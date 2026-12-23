@@ -416,7 +416,7 @@ func TestAcceptance_SearchDiscoverStreamAddSearch(t *testing.T) {
 	assert.Equal(t, "Chromatic", streamed.Name)
 	assert.Equal(t, []string{acceptanceBranch}, streamed.Versions)
 	assert.Equal(t, models.ProvenanceSeen, streamed.Provenance)
-	assert.Equal(t, 128, streamed.Stars)
+	assert.Equal(t, new(128), streamed.Stars)
 	assert.False(t, streamed.Installed)
 
 	// 4. The socket closes and the summary is read once.

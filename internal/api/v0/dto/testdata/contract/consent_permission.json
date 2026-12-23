@@ -1,0 +1,7 @@
+{
+  "type": "internet",
+  "arrow": "github.com/acme/game@stable",
+  "ports": [
+    "GAME_PORT"
+  ]
+}

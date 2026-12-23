@@ -2695,6 +2695,20 @@ const docTemplate = `{
                 "VariableTypeSelect"
             ]
         },
+        "dto.AcceptedTypeDTO": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "plural": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.AdoptRequestDTO": {
             "type": "object",
             "properties": {
@@ -2747,6 +2761,12 @@ const docTemplate = `{
         "dto.ArrowDetailDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.AcceptedTypeDTO"
+                    }
+                },
                 "active_run": {
                     "$ref": "#/definitions/dto.RunRecordDTO"
                 },
@@ -2754,6 +2774,12 @@ const docTemplate = `{
                     "$ref": "#/definitions/dto.AvailableDTO"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
                     "type": "string"
                 },
                 "inference": {
@@ -2774,6 +2800,12 @@ const docTemplate = `{
                 "license": {
                     "type": "string"
                 },
+                "methods": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.MethodDTO"
+                    }
+                },
                 "name": {
                     "type": "string"
                 },
@@ -2786,6 +2818,9 @@ const docTemplate = `{
                 "outdated": {
                     "description": "Outdated is true exactly when Available is set.",
                     "type": "boolean"
+                },
+                "parent": {
+                    "type": "string"
                 },
                 "resolved_ref": {
                     "type": "string"
@@ -2800,6 +2835,9 @@ const docTemplate = `{
                         "commit"
                     ]
                 },
+                "stars": {
+                    "type": "integer"
+                },
                 "state": {
                     "type": "string"
                 },
@@ -2809,6 +2847,9 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "usage": {
+                    "$ref": "#/definitions/dto.UsageDTO"
+                },
                 "user_installed": {
                     "type": "boolean"
                 }
@@ -2817,10 +2858,31 @@ const docTemplate = `{
         "dto.ArrowListItemDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.AcceptedTypeDTO"
+                    }
+                },
+                "compatible_os": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "confidence": {
                     "type": "string"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
+                    "type": "string"
+                },
+                "host_confidence": {
                     "type": "string"
                 },
                 "media": {
@@ -2834,6 +2896,12 @@ const docTemplate = `{
                 },
                 "origin": {
                     "type": "string"
+                },
+                "parent": {
+                    "type": "string"
+                },
+                "stars": {
+                    "type": "integer"
                 },
                 "tags": {
                     "type": "array",
@@ -2904,12 +2972,18 @@ const docTemplate = `{
                 "last_return": {
                     "$ref": "#/definitions/dto.ReturnDTO"
                 },
+                "last_side_return": {
+                    "$ref": "#/definitions/dto.ReturnDTO"
+                },
                 "namespace": {
                     "type": "string"
                 },
                 "settling": {
                     "description": "Settling is true while an update has not committed yet, including the\nmoment after its steps ended and before its row advanced. Only REST\nreads set it; streamed runtime events omit it.",
                     "type": "boolean"
+                },
+                "side_run": {
+                    "$ref": "#/definitions/dto.RunRecordDTO"
                 },
                 "state": {
                     "type": "string"
@@ -2964,7 +3038,19 @@ const docTemplate = `{
         "dto.CollectionArrowDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.AcceptedTypeDTO"
+                    }
+                },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
                     "type": "string"
                 },
                 "media": {
@@ -3113,6 +3199,40 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.ConsentDTO": {
+            "type": "object",
+            "properties": {
+                "permissions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ConsentPermissionDTO"
+                    }
+                },
+                "required": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "dto.ConsentPermissionDTO": {
+            "type": "object",
+            "properties": {
+                "arrow": {
+                    "type": "string"
+                },
+                "ports": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "internet"
+                    ]
+                }
+            }
+        },
         "dto.ConsoleCommandDTO": {
             "type": "object",
             "properties": {
@@ -3186,7 +3306,13 @@ const docTemplate = `{
         "dto.DiscoverRequestDTO": {
             "type": "object",
             "properties": {
+                "extends": {
+                    "type": "string"
+                },
                 "q": {
+                    "type": "string"
+                },
+                "type": {
                     "type": "string"
                 }
             }
@@ -3311,8 +3437,20 @@ const docTemplate = `{
                 "confidence": {
                     "type": "string"
                 },
+                "general_warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "generator": {
                     "type": "string"
+                },
+                "platforms": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/dto.PlatformInferenceDTO"
+                    }
                 },
                 "warnings": {
                     "type": "array",
@@ -3371,6 +3509,30 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.MethodDTO": {
+            "type": "object",
+            "properties": {
+                "available_in": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "consent": {
+                    "$ref": "#/definitions/dto.ConsentDTO"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "lifecycle",
+                        "custom"
+                    ]
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.PairingCodeDTO": {
             "type": "object",
             "properties": {
@@ -3399,6 +3561,20 @@ const docTemplate = `{
                 },
                 "on_path": {
                     "type": "boolean"
+                }
+            }
+        },
+        "dto.PlatformInferenceDTO": {
+            "type": "object",
+            "properties": {
+                "confidence": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -3431,7 +3607,8 @@ const docTemplate = `{
                     "enum": [
                         "success",
                         "failed",
-                        "cancelled"
+                        "cancelled",
+                        "unknown"
                     ]
                 },
                 "steps": {
@@ -3477,6 +3654,12 @@ const docTemplate = `{
         "dto.SearchResultDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.AcceptedTypeDTO"
+                    }
+                },
                 "compatible_os": {
                     "description": "CompatibleOS is a denormalised projection of the last compile and is\nadvisory: install-time re-resolution is authoritative.",
                     "type": "array",
@@ -3488,6 +3671,15 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
+                    "type": "string"
+                },
+                "host_confidence": {
                     "type": "string"
                 },
                 "installed": {
@@ -3577,6 +3769,9 @@ const docTemplate = `{
                 "note": {
                     "type": "string"
                 },
+                "output": {
+                    "type": "string"
+                },
                 "status": {
                     "type": "string"
                 },
@@ -3634,6 +3829,20 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "dto.UsageDTO": {
+            "type": "object",
+            "properties": {
+                "bytes": {
+                    "type": "integer"
+                },
+                "files": {
+                    "type": "integer"
+                },
+                "measured_at": {
+                    "type": "string"
                 }
             }
         },
@@ -3712,6 +3921,13 @@ const docTemplate = `{
         "libs.ErrResponse": {
             "type": "object",
             "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "detail": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "error": {
                     "type": "string"
                 },

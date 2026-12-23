@@ -14,6 +14,7 @@ type StepProgressDTO struct {
 	Type   string  `json:"type" yaml:"type"`
 	Error  *string `json:"error,omitempty" yaml:"error,omitempty"`
 	Note   *string `json:"note,omitempty" yaml:"note,omitempty"`
+	Output string  `json:"output,omitempty" yaml:"output,omitempty"`
 }
 
 func StepProgressDTOFrom(sp domainRuntime.StepProgress) StepProgressDTO {

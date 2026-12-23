@@ -1,0 +1,38 @@
+{
+  "namespace": "github.com/acme/crowbar-jira@stable",
+  "name": "Jira",
+  "description": "Jira issues beside every chat",
+  "license": "MIT",
+  "state": "ready",
+  "tags": [
+    "quiver-ext-crowbar"
+  ],
+  "installed_at": "2026-12-21T09:30:00Z",
+  "user_installed": true,
+  "selector_kind": "channel",
+  "resolved_ref": "v0.3.0",
+  "installed_commit": "91ce55d",
+  "outdated": false,
+  "origin": "declared",
+  "extends": "github.com/char2cs/crowbar",
+  "extension_type": "extension",
+  "parent": "github.com/char2cs/crowbar@stable",
+  "methods": [
+    {
+      "name": "install",
+      "kind": "lifecycle",
+      "consent": {
+        "required": false,
+        "permissions": []
+      }
+    },
+    {
+      "name": "uninstall",
+      "kind": "lifecycle",
+      "consent": {
+        "required": false,
+        "permissions": []
+      }
+    }
+  ]
+}

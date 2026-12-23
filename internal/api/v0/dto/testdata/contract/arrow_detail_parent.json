@@ -1,0 +1,24 @@
+{
+  "namespace": "github.com/char2cs/crowbar@stable",
+  "name": "Crowbar",
+  "description": "Many coding agents, one window",
+  "license": "MIT",
+  "state": "absent",
+  "tags": [
+    "developer-tools"
+  ],
+  "user_installed": false,
+  "selector_kind": "channel",
+  "resolved_ref": "",
+  "installed_commit": "",
+  "outdated": false,
+  "origin": "declared",
+  "accepts": [
+    {
+      "key": "theme",
+      "label": "Theme",
+      "plural": "Themes"
+    }
+  ],
+  "methods": []
+}

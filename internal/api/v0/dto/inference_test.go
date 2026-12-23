@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
@@ -25,4 +26,24 @@ func TestInferenceDTOFrom_MapsAllFields(t *testing.T) {
 	assert.Equal(t, "generator/1", got.Generator)
 	assert.Equal(t, "low", got.Confidence)
 	assert.Equal(t, []string{"name_mismatch", "emulated"}, got.Warnings)
+}
+
+func TestInferenceDTO_Platforms_MatchesContract(t *testing.T) {
+	contractexample.ContractExample(t, "testdata/contract/inference.json", dto.InferenceDTO{
+		Generator: "fletcher/1", Confidence: "medium", Warnings: []string{"emulated"},
+		Platforms: map[string]dto.PlatformInferenceDTO{
+			"darwin/arm64":  {Confidence: "high", Warnings: []string{}},
+			"windows/arm64": {Confidence: "medium", Warnings: []string{"emulated"}},
+		},
+	})
+}
+
+func TestInferenceDTO_GeneralWarnings_MatchesContract(t *testing.T) {
+	contractexample.ContractExample(t, "testdata/contract/inference_general_warnings.json", dto.InferenceDTO{
+		Generator: "fletcher/1", Confidence: "medium", Warnings: []string{"unpinned_rolling_tag"},
+		Platforms: map[string]dto.PlatformInferenceDTO{
+			"darwin/arm64": {Confidence: "medium", Warnings: []string{}},
+		},
+		GeneralWarnings: []string{"unpinned_rolling_tag"},
+	})
 }

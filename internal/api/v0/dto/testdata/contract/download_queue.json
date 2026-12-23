@@ -1,0 +1,30 @@
+{
+  "event": "queue",
+  "paused": false,
+  "jobs": [
+    {
+      "id": "0d6b8a54-3f1e-4c7d-9b60-2ae5d7f4c913",
+      "namespace": "github.com/char2cs/crowbar@stable",
+      "verb": "update",
+      "target_ref": "v1.5.0",
+      "stage": "downloading",
+      "position": 0,
+      "files": 3,
+      "received": 41943040,
+      "total": 176160768,
+      "queued_at": "2026-12-23T14:02:11Z"
+    },
+    {
+      "id": "77af2c19-e05b-4d86-8f3a-61b9c4d20e7f",
+      "namespace": "github.com/acme/blender@stable",
+      "verb": "install",
+      "target_ref": "v5.1.0",
+      "stage": "queued",
+      "position": 1,
+      "files": 1,
+      "received": 0,
+      "total": null,
+      "queued_at": "2026-12-23T14:02:40Z"
+    }
+  ]
+}

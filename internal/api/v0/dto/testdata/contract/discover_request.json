@@ -1,0 +1,5 @@
+{
+  "q": "jira",
+  "extends": "github.com/char2cs/crowbar",
+  "type": "extension"
+}

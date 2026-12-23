@@ -38,11 +38,15 @@ type SearchResultDTO struct {
 	// /v0/search result is known by construction. A client merging streamed
 	// results over an already-rendered list must keep its own row when this is
 	// true, or it will overwrite a correct provenance with a less specific one.
-	Known      bool   `json:"known" yaml:"known"`
-	Stars      int    `json:"stars" yaml:"stars"`
-	Source     string `json:"source,omitempty" yaml:"source,omitempty"`
-	Origin     string `json:"origin,omitempty" yaml:"origin,omitempty"`
-	Confidence string `json:"confidence,omitempty" yaml:"confidence,omitempty"`
+	Known          bool              `json:"known" yaml:"known"`
+	Stars          *int              `json:"stars,omitempty" yaml:"stars,omitempty"`
+	Source         string            `json:"source,omitempty" yaml:"source,omitempty"`
+	Origin         string            `json:"origin,omitempty" yaml:"origin,omitempty"`
+	Confidence     string            `json:"confidence,omitempty" yaml:"confidence,omitempty"`
+	HostConfidence string            `json:"host_confidence,omitempty" yaml:"host_confidence,omitempty"`
+	Extends        string            `json:"extends,omitempty" yaml:"extends,omitempty"`
+	ExtensionType  string            `json:"extension_type,omitempty" yaml:"extension_type,omitempty"`
+	Accepts        []AcceptedTypeDTO `json:"accepts,omitempty" yaml:"accepts,omitempty"`
 }
 
 func SearchResultDTOFrom(
@@ -64,7 +68,7 @@ func SearchResultDTOFrom(
 		Provenance:   r.Provenance,
 		Installed:    r.Installed,
 		Known:        r.Known,
-		Stars:        r.Stars,
+		Stars:        &r.Stars,
 		Source:       r.Source,
 		Origin:       r.Origin,
 		Confidence:   r.Confidence,

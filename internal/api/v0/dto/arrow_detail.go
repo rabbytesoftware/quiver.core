@@ -18,11 +18,18 @@ type ArrowDetailDTO struct {
 	InstalledCommit string        `json:"installed_commit" yaml:"installed_commit"`
 	Available       *AvailableDTO `json:"available,omitempty" yaml:"available,omitempty"`
 	// Outdated is true exactly when Available is set.
-	Outdated   bool          `json:"outdated" yaml:"outdated"`
-	ActiveRun  *RunRecordDTO `json:"active_run,omitempty" yaml:"active_run,omitempty"`
-	LastReturn *ReturnDTO    `json:"last_return,omitempty" yaml:"last_return,omitempty"`
-	Origin     string        `json:"origin" yaml:"origin"`
-	Inference  *InferenceDTO `json:"inference,omitempty" yaml:"inference,omitempty"`
+	Outdated      bool              `json:"outdated" yaml:"outdated"`
+	ActiveRun     *RunRecordDTO     `json:"active_run,omitempty" yaml:"active_run,omitempty"`
+	LastReturn    *ReturnDTO        `json:"last_return,omitempty" yaml:"last_return,omitempty"`
+	Origin        string            `json:"origin" yaml:"origin"`
+	Inference     *InferenceDTO     `json:"inference,omitempty" yaml:"inference,omitempty"`
+	Stars         *int              `json:"stars,omitempty" yaml:"stars,omitempty"`
+	Extends       string            `json:"extends,omitempty" yaml:"extends,omitempty"`
+	ExtensionType string            `json:"extension_type,omitempty" yaml:"extension_type,omitempty"`
+	Accepts       []AcceptedTypeDTO `json:"accepts,omitempty" yaml:"accepts,omitempty"`
+	Parent        string            `json:"parent,omitempty" yaml:"parent,omitempty"`
+	Methods       []MethodDTO       `json:"methods,omitzero" yaml:"methods,omitempty"`
+	Usage         *UsageDTO         `json:"usage,omitempty" yaml:"usage,omitempty"`
 }
 
 func ArrowDetailDTOFrom(

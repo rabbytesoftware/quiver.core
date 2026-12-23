@@ -17,14 +17,21 @@ type InstalledVersionItemDTO struct {
 }
 
 type ArrowListItemDTO struct {
-	Namespace   string                    `json:"namespace" yaml:"namespace"`
-	Name        string                    `json:"name" yaml:"name"`
-	Description string                    `json:"description" yaml:"description"`
-	Tags        []string                  `json:"tags" yaml:"tags"`
-	Media       domain.ArrowMedia         `json:"media" yaml:"media"`
-	Versions    []InstalledVersionItemDTO `json:"versions" yaml:"versions"`
-	Origin      string                    `json:"origin" yaml:"origin"`
-	Confidence  string                    `json:"confidence,omitempty" yaml:"confidence,omitempty"`
+	Namespace      string                    `json:"namespace" yaml:"namespace"`
+	Name           string                    `json:"name" yaml:"name"`
+	Description    string                    `json:"description" yaml:"description"`
+	Tags           []string                  `json:"tags" yaml:"tags"`
+	Media          domain.ArrowMedia         `json:"media" yaml:"media"`
+	Versions       []InstalledVersionItemDTO `json:"versions" yaml:"versions"`
+	Origin         string                    `json:"origin" yaml:"origin"`
+	Confidence     string                    `json:"confidence,omitempty" yaml:"confidence,omitempty"`
+	HostConfidence string                    `json:"host_confidence,omitempty" yaml:"host_confidence,omitempty"`
+	CompatibleOS   []string                  `json:"compatible_os,omitzero" yaml:"compatible_os,omitempty"`
+	Stars          *int                      `json:"stars,omitempty" yaml:"stars,omitempty"`
+	Extends        string                    `json:"extends,omitempty" yaml:"extends,omitempty"`
+	ExtensionType  string                    `json:"extension_type,omitempty" yaml:"extension_type,omitempty"`
+	Accepts        []AcceptedTypeDTO         `json:"accepts,omitempty" yaml:"accepts,omitempty"`
+	Parent         string                    `json:"parent,omitempty" yaml:"parent,omitempty"`
 }
 
 func ArrowListItemDTOFrom(

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -181,4 +182,30 @@ func TestArrowListItemDTOFrom_OriginAndConfidence(t *testing.T) {
 			assert.Equal(t, tc.wantKey, hasKey)
 		})
 	}
+}
+
+func TestArrowListItemDTO_Library_MatchesContract(t *testing.T) {
+	contractexample.ContractExample(t, "testdata/contract/arrow_list.json", []dto.ArrowListItemDTO{
+		{
+			Namespace: "github.com/char2cs/crowbar", Name: "Crowbar", Description: "Many coding agents, one window",
+			Tags: []string{"developer-tools"}, Media: domain.ArrowMedia{Icon: "https://example.com/crowbar.png", Banner: ""},
+			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", ResolvedRef: "v1.4.0", State: "running", InstalledAt: "2026-12-20T10:00:00Z", LastUsedAt: "2026-12-23T08:00:00Z"}},
+			Origin:   "declared", CompatibleOS: []string{"darwin/arm64", "linux/amd64"}, Stars: new(1240),
+			Accepts: []dto.AcceptedTypeDTO{{Key: "theme", Label: "Theme", Plural: "Themes"}},
+		},
+		{
+			Namespace: "github.com/acme/crowbar-jira", Name: "Jira", Description: "Jira issues beside every chat",
+			Tags: []string{"quiver-ext-crowbar"}, Media: domain.ArrowMedia{},
+			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", ResolvedRef: "v0.3.0", State: "ready", InstalledAt: "2026-12-21T09:30:00Z"}},
+			Origin:   "declared", CompatibleOS: []string{"darwin/arm64", "linux/amd64"},
+			Extends: "github.com/char2cs/crowbar", ExtensionType: "extension", Parent: "github.com/char2cs/crowbar@stable",
+		},
+		{
+			Namespace: "github.com/acme/blender", Name: "Blender", Description: "3D creation suite",
+			Tags: []string{"graphics"}, Media: domain.ArrowMedia{},
+			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", State: "absent"}},
+			Origin:   "inferred", Confidence: "medium", HostConfidence: "high",
+			CompatibleOS: []string{"darwin/arm64", "windows/arm64"}, Stars: new(0),
+		},
+	})
 }

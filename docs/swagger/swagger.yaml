@@ -364,6 +364,15 @@ definitions:
     - VariableTypeNumber
     - VariableTypeBoolean
     - VariableTypeSelect
+  dto.AcceptedTypeDTO:
+    properties:
+      key:
+        type: string
+      label:
+        type: string
+      plural:
+        type: string
+    type: object
   dto.AdoptRequestDTO:
     properties:
       resolved_ref:
@@ -401,11 +410,19 @@ definitions:
     type: object
   dto.ArrowDetailDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/dto.AcceptedTypeDTO'
+        type: array
       active_run:
         $ref: '#/definitions/dto.RunRecordDTO'
       available:
         $ref: '#/definitions/dto.AvailableDTO'
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
         type: string
       inference:
         $ref: '#/definitions/dto.InferenceDTO'
@@ -419,6 +436,10 @@ definitions:
         type: string
       license:
         type: string
+      methods:
+        items:
+          $ref: '#/definitions/dto.MethodDTO'
+        type: array
       name:
         type: string
       namespace:
@@ -428,6 +449,8 @@ definitions:
       outdated:
         description: Outdated is true exactly when Available is set.
         type: boolean
+      parent:
+        type: string
       resolved_ref:
         type: string
       selector_kind:
@@ -438,20 +461,38 @@ definitions:
         - constraint
         - commit
         type: string
+      stars:
+        type: integer
       state:
         type: string
       tags:
         items:
           type: string
         type: array
+      usage:
+        $ref: '#/definitions/dto.UsageDTO'
       user_installed:
         type: boolean
     type: object
   dto.ArrowListItemDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/dto.AcceptedTypeDTO'
+        type: array
+      compatible_os:
+        items:
+          type: string
+        type: array
       confidence:
         type: string
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
+        type: string
+      host_confidence:
         type: string
       media:
         $ref: '#/definitions/domain.ArrowMedia'
@@ -461,6 +502,10 @@ definitions:
         type: string
       origin:
         type: string
+      parent:
+        type: string
+      stars:
+        type: integer
       tags:
         items:
           type: string
@@ -506,6 +551,8 @@ definitions:
         $ref: '#/definitions/dto.RunRecordDTO'
       last_return:
         $ref: '#/definitions/dto.ReturnDTO'
+      last_side_return:
+        $ref: '#/definitions/dto.ReturnDTO'
       namespace:
         type: string
       settling:
@@ -514,6 +561,8 @@ definitions:
           moment after its steps ended and before its row advanced. Only REST
           reads set it; streamed runtime events omit it.
         type: boolean
+      side_run:
+        $ref: '#/definitions/dto.RunRecordDTO'
       state:
         type: string
     type: object
@@ -548,7 +597,15 @@ definitions:
     type: object
   dto.CollectionArrowDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/dto.AcceptedTypeDTO'
+        type: array
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
         type: string
       media:
         $ref: '#/definitions/domain.ArrowMedia'
@@ -645,6 +702,28 @@ definitions:
       message:
         type: string
     type: object
+  dto.ConsentDTO:
+    properties:
+      permissions:
+        items:
+          $ref: '#/definitions/dto.ConsentPermissionDTO'
+        type: array
+      required:
+        type: boolean
+    type: object
+  dto.ConsentPermissionDTO:
+    properties:
+      arrow:
+        type: string
+      ports:
+        items:
+          type: string
+        type: array
+      type:
+        enum:
+        - internet
+        type: string
+    type: object
   dto.ConsoleCommandDTO:
     properties:
       path:
@@ -692,7 +771,11 @@ definitions:
     type: object
   dto.DiscoverRequestDTO:
     properties:
+      extends:
+        type: string
       q:
+        type: string
+      type:
         type: string
     type: object
   dto.DiscoveryJobDTO:
@@ -781,8 +864,16 @@ definitions:
     properties:
       confidence:
         type: string
+      general_warnings:
+        items:
+          type: string
+        type: array
       generator:
         type: string
+      platforms:
+        additionalProperties:
+          $ref: '#/definitions/dto.PlatformInferenceDTO'
+        type: object
       warnings:
         items:
           type: string
@@ -820,6 +911,22 @@ definitions:
           $ref: '#/definitions/domain.Variable'
         type: array
     type: object
+  dto.MethodDTO:
+    properties:
+      available_in:
+        items:
+          type: string
+        type: array
+      consent:
+        $ref: '#/definitions/dto.ConsentDTO'
+      kind:
+        enum:
+        - lifecycle
+        - custom
+        type: string
+      name:
+        type: string
+    type: object
   dto.PairingCodeDTO:
     properties:
       code:
@@ -839,6 +946,15 @@ definitions:
         type: array
       on_path:
         type: boolean
+    type: object
+  dto.PlatformInferenceDTO:
+    properties:
+      confidence:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
     type: object
   dto.RedeemPairingCodeRequestDTO:
     properties:
@@ -863,6 +979,7 @@ definitions:
         - success
         - failed
         - cancelled
+        - unknown
         type: string
       steps:
         items:
@@ -892,6 +1009,10 @@ definitions:
     type: object
   dto.SearchResultDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/dto.AcceptedTypeDTO'
+        type: array
       compatible_os:
         description: |-
           CompatibleOS is a denormalised projection of the last compile and is
@@ -902,6 +1023,12 @@ definitions:
       confidence:
         type: string
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
+        type: string
+      host_confidence:
         type: string
       installed:
         description: |-
@@ -973,6 +1100,8 @@ definitions:
         type: integer
       note:
         type: string
+      output:
+        type: string
       status:
         type: string
       title:
@@ -1011,6 +1140,15 @@ definitions:
         items:
           type: string
         type: array
+    type: object
+  dto.UsageDTO:
+    properties:
+      bytes:
+        type: integer
+      files:
+        type: integer
+      measured_at:
+        type: string
     type: object
   dto.ValidationErrorDTO:
     properties:
@@ -1061,6 +1199,11 @@ definitions:
     type: object
   libs.ErrResponse:
     properties:
+      code:
+        type: string
+      detail:
+        additionalProperties: {}
+        type: object
       error:
         type: string
       namespace:

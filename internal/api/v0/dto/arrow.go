@@ -15,6 +15,7 @@ type ArrowDTO struct {
 	LastUsedAt    string            `json:"last_used_at,omitempty" yaml:"last_used_at,omitempty"`
 	Origin        string            `json:"origin" yaml:"origin"`
 	Inference     *InferenceDTO     `json:"inference,omitempty" yaml:"inference,omitempty"`
+	Stars         *int              `json:"stars,omitempty" yaml:"stars,omitempty"`
 }
 
 func ArrowDTOFrom(a domain.Arrow) ArrowDTO {
@@ -35,19 +36,20 @@ func ArrowDTOFrom(a domain.Arrow) ArrowDTO {
 	}
 }
 
-type arrowEventDTO struct {
+type ArrowEventDTO struct {
 	Event string `json:"event" yaml:"event"`
 	ArrowDTO
+	Replaces string `json:"replaces,omitempty" yaml:"replaces,omitempty"`
 }
 
-func ArrowEventDTOFrom(evt hub.ArrowEvent) arrowEventDTO {
+func ArrowEventDTOFrom(evt hub.ArrowEvent) ArrowEventDTO {
 	if evt.Kind == hub.CatalogRemoved {
-		return arrowEventDTO{
+		return ArrowEventDTO{
 			Event:    "removed",
 			ArrowDTO: ArrowDTO{Namespace: string(evt.Namespace)},
 		}
 	}
-	return arrowEventDTO{
+	return ArrowEventDTO{
 		Event:    "upserted",
 		ArrowDTO: ArrowDTOFrom(evt.Arrow),
 	}

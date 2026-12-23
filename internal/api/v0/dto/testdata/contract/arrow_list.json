@@ -1,0 +1,91 @@
+[
+  {
+    "namespace": "github.com/char2cs/crowbar",
+    "name": "Crowbar",
+    "description": "Many coding agents, one window",
+    "tags": [
+      "developer-tools"
+    ],
+    "media": {
+      "icon": "https://example.com/crowbar.png",
+      "banner": ""
+    },
+    "versions": [
+      {
+        "ref": "stable",
+        "resolved_ref": "v1.4.0",
+        "state": "running",
+        "installed_at": "2026-12-20T10:00:00Z",
+        "last_used_at": "2026-12-23T08:00:00Z"
+      }
+    ],
+    "origin": "declared",
+    "compatible_os": [
+      "darwin/arm64",
+      "linux/amd64"
+    ],
+    "stars": 1240,
+    "accepts": [
+      {
+        "key": "theme",
+        "label": "Theme",
+        "plural": "Themes"
+      }
+    ]
+  },
+  {
+    "namespace": "github.com/acme/crowbar-jira",
+    "name": "Jira",
+    "description": "Jira issues beside every chat",
+    "tags": [
+      "quiver-ext-crowbar"
+    ],
+    "media": {
+      "icon": "",
+      "banner": ""
+    },
+    "versions": [
+      {
+        "ref": "stable",
+        "resolved_ref": "v0.3.0",
+        "state": "ready",
+        "installed_at": "2026-12-21T09:30:00Z"
+      }
+    ],
+    "origin": "declared",
+    "compatible_os": [
+      "darwin/arm64",
+      "linux/amd64"
+    ],
+    "extends": "github.com/char2cs/crowbar",
+    "extension_type": "extension",
+    "parent": "github.com/char2cs/crowbar@stable"
+  },
+  {
+    "namespace": "github.com/acme/blender",
+    "name": "Blender",
+    "description": "3D creation suite",
+    "tags": [
+      "graphics"
+    ],
+    "media": {
+      "icon": "",
+      "banner": ""
+    },
+    "versions": [
+      {
+        "ref": "stable",
+        "resolved_ref": "",
+        "state": "absent"
+      }
+    ],
+    "origin": "inferred",
+    "confidence": "medium",
+    "host_confidence": "high",
+    "compatible_os": [
+      "darwin/arm64",
+      "windows/arm64"
+    ],
+    "stars": 0
+  }
+]
