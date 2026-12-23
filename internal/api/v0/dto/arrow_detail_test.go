@@ -10,6 +10,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/method"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -278,7 +279,7 @@ func TestArrowDetailDTO_Parent_MatchesContract(t *testing.T) {
 		Namespace: "github.com/char2cs/crowbar@stable", Name: "Crowbar", Description: "Many coding agents, one window", License: "MIT",
 		State: "absent", Tags: []string{"developer-tools"}, UserInstalled: false, SelectorKind: "channel", Origin: "declared",
 		Accepts: []dto.AcceptedTypeDTO{{Key: "theme", Label: "Theme", Plural: "Themes"}},
-		Methods: []dto.MethodDTO{},
+		Methods: []method.MethodDTO{},
 	})
 }
 
@@ -288,9 +289,19 @@ func TestArrowDetailDTO_Extension_MatchesContract(t *testing.T) {
 		State: "ready", Tags: []string{"quiver-ext-crowbar"}, InstalledAt: "2026-12-21T09:30:00Z", UserInstalled: true,
 		SelectorKind: "channel", ResolvedRef: "v0.3.0", InstalledCommit: "91ce55d", Origin: "declared",
 		Extends: "github.com/char2cs/crowbar", ExtensionType: "extension", Parent: "github.com/char2cs/crowbar@stable",
-		Methods: []dto.MethodDTO{
-			{Name: "install", Kind: "lifecycle", Consent: dto.ConsentDTO{Required: false, Permissions: []dto.ConsentPermissionDTO{}}},
-			{Name: "uninstall", Kind: "lifecycle", Consent: dto.ConsentDTO{Required: false, Permissions: []dto.ConsentPermissionDTO{}}},
+		Methods: []method.MethodDTO{
+			{Name: "install", Kind: "lifecycle", Consent: method.ConsentDTO{Required: false, Permissions: []method.ConsentPermissionDTO{}}},
+			{Name: "uninstall", Kind: "lifecycle", Consent: method.ConsentDTO{Required: false, Permissions: []method.ConsentPermissionDTO{}}},
 		},
 	})
+}
+
+func gameMethods() []method.MethodDTO {
+	return []method.MethodDTO{
+		{Name: "install", Kind: "lifecycle", Consent: method.ConsentDTO{Required: false, Permissions: []method.ConsentPermissionDTO{}}},
+		{Name: "execute", Kind: "lifecycle", Consent: method.ConsentDTO{Required: true, Permissions: []method.ConsentPermissionDTO{
+			{Type: "internet", Arrow: "github.com/acme/game@stable", Ports: []string{"GAME_PORT"}},
+		}}},
+		{Name: "backup", Kind: "custom", AvailableIn: []string{"running"}, Consent: method.ConsentDTO{Required: false, Permissions: []method.ConsentPermissionDTO{}}},
+	}
 }

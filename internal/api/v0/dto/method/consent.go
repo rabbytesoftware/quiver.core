@@ -1,4 +1,4 @@
-package dto
+package method
 
 type ConsentDTO struct {
 	Required    bool                   `json:"required" yaml:"required"`

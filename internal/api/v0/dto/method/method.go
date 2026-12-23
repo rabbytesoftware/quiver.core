@@ -1,4 +1,4 @@
-package dto
+package method
 
 type MethodDTO struct {
 	Name        string     `json:"name" yaml:"name"`

@@ -1,4 +1,4 @@
-package dto
+package method
 
 type ConsentPermissionDTO struct {
 	Type  string   `json:"type" yaml:"type" enums:"internet"`

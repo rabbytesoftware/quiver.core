@@ -1,15 +1,15 @@
-package dto_test
+package download_test
 
 import (
 	"testing"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
-	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 )
 
-func TestDownloadJobDTO_FinishedJobs_MatchesContract(t *testing.T) {
-	contractexample.ContractExample(t, "testdata/contract/download_jobs_finished.json", []dto.DownloadJobDTO{
+func TestJobDTO_FinishedJobs_MatchesContract(t *testing.T) {
+	contractexample.ContractExample(t, "../testdata/contract/download_jobs_finished.json", []download.JobDTO{
 		{
 			ID: "5f0c1d6e-7a3b-4c58-9d21-0e4b8f6a2c71", Namespace: "github.com/acme/site@stable",
 			Verb: "install", TargetRef: "v2.0.1", Stage: "done", Files: 2,
@@ -23,7 +23,7 @@ func TestDownloadJobDTO_FinishedJobs_MatchesContract(t *testing.T) {
 			Stage: "failed", Files: 3, Received: 176160768, Total: new(int64(176160768)),
 			QueuedAt:   time.Date(2026, 12, 23, 13, 44, 30, 0, time.UTC),
 			FinishedAt: new(time.Date(2026, 12, 23, 13, 46, 5, 0, time.UTC)),
-			Failure: &dto.DownloadFailureDTO{
+			Failure: &download.FailureDTO{
 				Code: "checksum_mismatch", Message: "a file is not the one the manifest names",
 				Detail: map[string]any{"url": "https://github.com/char2cs/crowbar/releases/download/nightly/crowbar.zip"},
 			},
@@ -34,7 +34,7 @@ func TestDownloadJobDTO_FinishedJobs_MatchesContract(t *testing.T) {
 			Received: 5242880, Total: new(int64(5242880)),
 			QueuedAt:   time.Date(2026, 12, 23, 13, 50, 0, 0, time.UTC),
 			FinishedAt: new(time.Date(2026, 12, 23, 13, 51, 12, 0, time.UTC)),
-			Failure:    &dto.DownloadFailureDTO{Code: "step_failed", Message: "a step of the arrow failed"},
+			Failure:    &download.FailureDTO{Code: "step_failed", Message: "a step of the arrow failed"},
 		},
 		{
 			ID: "e4b20f9d-6c17-4d3a-a5e2-9f81c70b3d56", Namespace: "github.com/acme/blender@stable",

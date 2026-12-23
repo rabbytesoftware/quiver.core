@@ -2803,7 +2803,7 @@ const docTemplate = `{
                 "methods": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/dto.MethodDTO"
+                        "$ref": "#/definitions/method.MethodDTO"
                     }
                 },
                 "name": {
@@ -3199,40 +3199,6 @@ const docTemplate = `{
                 }
             }
         },
-        "dto.ConsentDTO": {
-            "type": "object",
-            "properties": {
-                "permissions": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/dto.ConsentPermissionDTO"
-                    }
-                },
-                "required": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "dto.ConsentPermissionDTO": {
-            "type": "object",
-            "properties": {
-                "arrow": {
-                    "type": "string"
-                },
-                "ports": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "type": {
-                    "type": "string",
-                    "enum": [
-                        "internet"
-                    ]
-                }
-            }
-        },
         "dto.ConsoleCommandDTO": {
             "type": "object",
             "properties": {
@@ -3506,30 +3472,6 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/domain.Variable"
                     }
-                }
-            }
-        },
-        "dto.MethodDTO": {
-            "type": "object",
-            "properties": {
-                "available_in": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "consent": {
-                    "$ref": "#/definitions/dto.ConsentDTO"
-                },
-                "kind": {
-                    "type": "string",
-                    "enum": [
-                        "lifecycle",
-                        "custom"
-                    ]
-                },
-                "name": {
-                    "type": "string"
                 }
             }
         },
@@ -3968,6 +3910,64 @@ const docTemplate = `{
                 "data": {},
                 "success": {
                     "type": "boolean"
+                }
+            }
+        },
+        "method.ConsentDTO": {
+            "type": "object",
+            "properties": {
+                "permissions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/method.ConsentPermissionDTO"
+                    }
+                },
+                "required": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "method.ConsentPermissionDTO": {
+            "type": "object",
+            "properties": {
+                "arrow": {
+                    "type": "string"
+                },
+                "ports": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "internet"
+                    ]
+                }
+            }
+        },
+        "method.MethodDTO": {
+            "type": "object",
+            "properties": {
+                "available_in": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "consent": {
+                    "$ref": "#/definitions/method.ConsentDTO"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "lifecycle",
+                        "custom"
+                    ]
+                },
+                "name": {
+                    "type": "string"
                 }
             }
         },

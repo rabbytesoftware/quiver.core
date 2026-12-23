@@ -1,8 +1,8 @@
-package dto
+package download
 
-const DownloadProgressEvent = "progress"
+const ProgressEvent = "progress"
 
-type DownloadProgressDTO struct {
+type ProgressDTO struct {
 	Event      string `json:"event" yaml:"event" enums:"progress"`
 	JobID      string `json:"job_id" yaml:"job_id"`
 	Received   int64  `json:"received" yaml:"received"`

@@ -1,11 +1,11 @@
-package dto
+package output
 
 const (
-	OutputEventText  = "output"
-	OutputEventEnded = "ended"
+	EventText  = "output"
+	EventEnded = "ended"
 )
 
-type OutputEventDTO struct {
+type EventDTO struct {
 	Event       string  `json:"event" yaml:"event" enums:"output,ended"`
 	Method      string  `json:"method" yaml:"method"`
 	ExecutionID string  `json:"execution_id" yaml:"execution_id"`

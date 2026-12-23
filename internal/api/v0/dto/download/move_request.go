@@ -1,5 +1,5 @@
-package dto
+package download
 
-type DownloadMoveRequestDTO struct {
+type MoveRequestDTO struct {
 	Position *int `json:"position" yaml:"position"`
 }

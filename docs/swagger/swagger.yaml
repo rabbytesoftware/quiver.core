@@ -438,7 +438,7 @@ definitions:
         type: string
       methods:
         items:
-          $ref: '#/definitions/dto.MethodDTO'
+          $ref: '#/definitions/method.MethodDTO'
         type: array
       name:
         type: string
@@ -702,28 +702,6 @@ definitions:
       message:
         type: string
     type: object
-  dto.ConsentDTO:
-    properties:
-      permissions:
-        items:
-          $ref: '#/definitions/dto.ConsentPermissionDTO'
-        type: array
-      required:
-        type: boolean
-    type: object
-  dto.ConsentPermissionDTO:
-    properties:
-      arrow:
-        type: string
-      ports:
-        items:
-          type: string
-        type: array
-      type:
-        enum:
-        - internet
-        type: string
-    type: object
   dto.ConsoleCommandDTO:
     properties:
       path:
@@ -910,22 +888,6 @@ definitions:
         items:
           $ref: '#/definitions/domain.Variable'
         type: array
-    type: object
-  dto.MethodDTO:
-    properties:
-      available_in:
-        items:
-          type: string
-        type: array
-      consent:
-        $ref: '#/definitions/dto.ConsentDTO'
-      kind:
-        enum:
-        - lifecycle
-        - custom
-        type: string
-      name:
-        type: string
     type: object
   dto.PairingCodeDTO:
     properties:
@@ -1231,6 +1193,44 @@ definitions:
       data: {}
       success:
         type: boolean
+    type: object
+  method.ConsentDTO:
+    properties:
+      permissions:
+        items:
+          $ref: '#/definitions/method.ConsentPermissionDTO'
+        type: array
+      required:
+        type: boolean
+    type: object
+  method.ConsentPermissionDTO:
+    properties:
+      arrow:
+        type: string
+      ports:
+        items:
+          type: string
+        type: array
+      type:
+        enum:
+        - internet
+        type: string
+    type: object
+  method.MethodDTO:
+    properties:
+      available_in:
+        items:
+          type: string
+        type: array
+      consent:
+        $ref: '#/definitions/method.ConsentDTO'
+      kind:
+        enum:
+        - lifecycle
+        - custom
+        type: string
+      name:
+        type: string
     type: object
   netbridge.PortDef:
     properties:
