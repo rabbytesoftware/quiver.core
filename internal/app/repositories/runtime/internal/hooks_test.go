@@ -654,9 +654,15 @@ func (c emitNamedCmd) EventName() string { return c.eventName }
 
 func (c emitNamedCmd) ShouldSnapshot() bool { return false }
 
-func (c emitNamedCmd) Validate(_ *domainRuntime.ArrowRuntime) error { return nil }
+func (c emitNamedCmd) Validate(
+	_ *domainRuntime.ArrowRuntime,
+) error {
+	return nil
+}
 
-func (c emitNamedCmd) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+func (c emitNamedCmd) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
 	if current != nil {
 		return *current
 	}

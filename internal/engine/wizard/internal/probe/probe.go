@@ -22,11 +22,12 @@ func Check(
 	}
 
 	osArch := domain.CurrentOS().String()
-	var err error
-	for i := 0; i < len(req.Steps) && err == nil; i++ {
-		err = checkStep(i, req.Steps[i], osArch)
+	for i, s := range req.Steps {
+		if err := checkStep(i, s, osArch); err != nil {
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
 func checkStep(
@@ -74,11 +75,12 @@ func probeSteps(
 	runCtx, cancel := context.WithTimeout(ctx, MaxDuration)
 	defer cancel()
 
-	var err error
-	for i := 0; i < len(req.Steps) && err == nil; i++ {
-		err = probeStep(runCtx, req, i, execute)
+	for i := range req.Steps {
+		if err := probeStep(runCtx, req, i, execute); err != nil {
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
 func probeStep(

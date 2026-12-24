@@ -131,16 +131,26 @@ func TestStepList_FromTo_OverrideableResolution(
 			}
 			steps := step.StepList{tc.build(from, step.Overrideable[string]{Default: "./"})}
 
-			for os, want := range map[domain.OS]string{domain.OSLinuxAMD64: "./linux-amd64", domain.OSLinuxARM64: "./default"} {
-				rt, err := steplist.StepList(steps, os)
-				if err != nil {
-					t.Fatalf("%s: unexpected error: %v", os, err)
-				}
-				if got := tc.from(rt[0]); got != want {
-					t.Fatalf("%s: expected %s, got %q", os, want, got)
-				}
-			}
+			requireFrom(t, tc, steps, domain.OSLinuxAMD64, "./linux-amd64")
+			requireFrom(t, tc, steps, domain.OSLinuxARM64, "./default")
 		})
+	}
+}
+
+func requireFrom(
+	t *testing.T,
+	kind fromToKind,
+	steps step.StepList,
+	os domain.OS,
+	want string,
+) {
+	t.Helper()
+	resolved, err := steplist.StepList(steps, os)
+	if err != nil {
+		t.Fatalf("%s: unexpected error: %v", os, err)
+	}
+	if got := kind.from(resolved[0]); got != want {
+		t.Fatalf("%s: expected %s, got %q", os, want, got)
 	}
 }
 

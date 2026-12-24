@@ -317,7 +317,7 @@ In the runtime repository, `internal/launch/` holds the Begin* commands and the 
 
 `repositories/internal/` holds the container's wiring (§5.4): `lookup/` the catalog questions other repositories ask, `manifestrefresh/` the refresh of a row's manifest before a run, `preinstalled/` the probe of an arrow that is already installed, and `shelfconfig/` the shelf settings as the recommendation repository takes them.
 
-Outside the repositories: `app/internal/legacydevice/` opens the device database of an earlier release and sets it aside once it is copied, and `app/internal/readmodel/` closes the read-model databases. In `engine/manifold`, `internal/parser/` turns manifest bytes into arrows and collections, `internal/draft/` tells a draft built from another ref from one that is no release and `internal/published/` answers what a repository has released; `translator/arrow/v0/internal/` splits target selection into `basechain/`, `osmatch/` and `steplist/`. In `engine/wizard`, `internal/runner/` runs the steps of an execution and `internal/probe/` those of a probe.
+Outside the repositories: `app/internal/legacydevice/` opens the device database of an earlier release and sets it aside once it is copied, and `app/internal/readmodel/` closes the read-model databases. In `engine/manifold`, `internal/parser/` turns manifest bytes into arrows and collections, `internal/draft/` tells whether a draft was built from another release than the ref asked, and gives the error for it, and `internal/published/` answers what a repository has released; `translator/arrow/v0/internal/` splits target selection into `basechain/`, `osmatch/` and `steplist/`. In `engine/wizard`, `internal/runner/` runs the steps of an execution and `internal/probe/` those of a probe.
 
 ---
 

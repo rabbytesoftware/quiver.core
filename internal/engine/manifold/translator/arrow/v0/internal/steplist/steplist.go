@@ -15,18 +15,18 @@ func StepList(
 	if steps == nil {
 		return nil, nil
 	}
-	resolved := make(step.StepList, len(steps))
-	var err error
-	for i := 0; i < len(steps) && err == nil; i++ {
-		resolved[i], err = resolveAt(i, steps[i], os)
-	}
-	if err != nil {
-		return nil, err
+	resolved := make(step.StepList, 0, len(steps))
+	for i, s := range steps {
+		r, err := resolveNumbered(i, s, os)
+		if err != nil {
+			return nil, err
+		}
+		resolved = append(resolved, r)
 	}
 	return resolved, nil
 }
 
-func resolveAt(
+func resolveNumbered(
 	i int,
 	s step.Step,
 	os domain.OS,

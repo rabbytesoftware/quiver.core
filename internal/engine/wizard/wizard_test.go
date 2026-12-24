@@ -385,7 +385,9 @@ func TestProbe_ShutdownCancelsInFlight(t *testing.T) {
 	}
 }
 
-func TestPlan_ExposesTheTargetOfTheGivenOS(t *testing.T) {
+func TestPlan_ExposesTheTargetOfTheGivenOS(
+	t *testing.T,
+) {
 	arrow := &domain.Arrow{
 		ArrowMeta: domain.ArrowMeta{Media: domain.ArrowMedia{Icon: "icon.png"}},
 		Targets: map[domain.OS]domain.Target{
@@ -400,7 +402,9 @@ func TestPlan_ExposesTheTargetOfTheGivenOS(t *testing.T) {
 	assert.Equal(t, []domainstep.Step{run}, Plan(domain.MethodInstall, arrow, domain.OSDarwinARM64, []domainstep.Step{run}))
 }
 
-func TestStart_FetchChecksumMismatch_FailedEventCarriesSentinel(t *testing.T) {
+func TestStart_FetchChecksumMismatch_FailedEventCarriesSentinel(
+	t *testing.T,
+) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("payload"))
 	}))

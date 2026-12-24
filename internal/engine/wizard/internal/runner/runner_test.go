@@ -36,32 +36,45 @@ type testRecord struct {
 	Outcome        domainRuntime.ExecutionOutcome
 }
 
+func (r *testRecord) add(
+	e models.Event,
+) {
+	switch e.Kind {
+	case models.EventKindStepStarted:
+		r.Started = append(r.Started, e.StepIndex)
+	case models.EventKindStepCompleted:
+		r.Completed = append(r.Completed, e.StepIndex)
+		r.note(e)
+	case models.EventKindStepFailed:
+		r.Failed = append(r.Failed, e.StepIndex)
+	case models.EventKindPID:
+		r.PIDs = append(r.PIDs, e.PID)
+	case models.EventKindSurface:
+		r.Surfaces = append(r.Surfaces, e.Surface)
+	case models.EventKindSurfaceClosed:
+		r.SurfacesClosed++
+	case models.EventKindEnded:
+	}
+}
+
+func (r *testRecord) note(
+	e models.Event,
+) {
+	if e.Note == "" {
+		return
+	}
+	if r.Notes == nil {
+		r.Notes = map[int]string{}
+	}
+	r.Notes[e.StepIndex] = e.Note
+}
+
 func collectEvents(
 	exec models.Execution,
 ) testRecord {
 	var rec testRecord
 	for e := range exec.Events() {
-		switch e.Kind {
-		case models.EventKindStepStarted:
-			rec.Started = append(rec.Started, e.StepIndex)
-		case models.EventKindStepCompleted:
-			rec.Completed = append(rec.Completed, e.StepIndex)
-			if e.Note != "" {
-				if rec.Notes == nil {
-					rec.Notes = map[int]string{}
-				}
-				rec.Notes[e.StepIndex] = e.Note
-			}
-		case models.EventKindStepFailed:
-			rec.Failed = append(rec.Failed, e.StepIndex)
-		case models.EventKindPID:
-			rec.PIDs = append(rec.PIDs, e.PID)
-		case models.EventKindSurface:
-			rec.Surfaces = append(rec.Surfaces, e.Surface)
-		case models.EventKindSurfaceClosed:
-			rec.SurfacesClosed++
-		case models.EventKindEnded:
-		}
+		rec.add(e)
 	}
 	rec.Outcome = exec.Outcome()
 	return rec
@@ -155,36 +168,36 @@ func TestRun_ExtractAndPortableSteps_Dispatched(
 			want: "\x7fELFportable tool",
 		},
 	}
-	ceilings := []struct {
-		name        string
-		maxBytes    int64
-		wantOutcome domainRuntime.ExecutionOutcome
-	}{
-		{name: "within ceiling", maxBytes: testExtractMaxBytes, wantOutcome: domainRuntime.ExecutionOutcomeSuccess},
-		{name: "over ceiling", maxBytes: 4, wantOutcome: domainRuntime.ExecutionOutcomeFailed},
-	}
 
 	for _, kind := range kinds {
-		for _, ceiling := range ceilings {
-			t.Run(kind.name+" "+ceiling.name, func(t *testing.T) {
-				r := newRunner(t, t.TempDir(), nil, ceiling.maxBytes)
-				dir := t.TempDir()
-				require.NoError(t, os.WriteFile(filepath.Join(dir, kind.file), kind.data, 0o600))
-				req := newTestReq(kind.step)
-				req.WorkDir = dir
+		t.Run(kind.name, func(t *testing.T) {
+			outcome, dir := unpack(t, kind.step, kind.file, kind.data, testExtractMaxBytes)
+			tooBig, _ := unpack(t, kind.step, kind.file, kind.data, 4)
 
-				rec := runSync(context.Background(), r, req)
-
-				assert.Equal(t, ceiling.wantOutcome, rec.Outcome)
-				if ceiling.wantOutcome != domainRuntime.ExecutionOutcomeSuccess {
-					return
-				}
-				data, err := os.ReadFile(filepath.Join(dir, "bin", "tool"))
-				require.NoError(t, err)
-				assert.Equal(t, kind.want, string(data))
-			})
-		}
+			assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, outcome)
+			assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, tooBig, "over the ceiling")
+			data, err := os.ReadFile(filepath.Join(dir, "bin", "tool"))
+			require.NoError(t, err)
+			assert.Equal(t, kind.want, string(data))
+		})
 	}
+}
+
+func unpack(
+	t *testing.T,
+	s domainstep.Step,
+	file string,
+	data []byte,
+	maxBytes int64,
+) (domainRuntime.ExecutionOutcome, string) {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, file), data, 0o600))
+	req := newTestReq(s)
+	req.WorkDir = dir
+
+	rec := runSync(context.Background(), newRunner(t, t.TempDir(), nil, maxBytes), req)
+	return rec.Outcome, dir
 }
 
 func TestRun_UnknownStepType_Continue(

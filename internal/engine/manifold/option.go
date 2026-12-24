@@ -11,16 +11,20 @@ func WithFletcher(
 	enabled bool,
 ) Option {
 	if !enabled {
-		return (*manifold).dropFletcher
+		return dropFletcher
 	}
-	return (*manifold).buildFletcher
+	return buildFletcher
 }
 
-func (m *manifold) dropFletcher() {
+func dropFletcher(
+	m *manifold,
+) {
 	m.fl = nil
 }
 
-func (m *manifold) buildFletcher() {
+func buildFletcher(
+	m *manifold,
+) {
 	releases := published.New(m.snapshots)
 	m.fl = fletcher.New(m.hosts, fletcher.Releases{
 		LatestStable:  releases.LatestStable,
