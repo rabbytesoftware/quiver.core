@@ -1093,7 +1093,7 @@ func TestRecord_StampsTheTargetOfTheJob(
 
 const (
 	consumer = domain.Namespace("github.com/acme/shop@stable")
-	service  = domain.Namespace("github.com/acme/database@v2")
+	database = domain.Namespace("github.com/acme/database@v2")
 )
 
 func withService(
@@ -1113,10 +1113,10 @@ func withService(
 		},
 		BeginStopFn:   func(_ context.Context, ns domain.Namespace) error { return record("stop", ns) },
 		ForgetFn:      func(_ context.Context, ns domain.Namespace) error { return record("forget", ns) },
-		ServiceRunsFn: func(context.Context) ([]domain.Namespace, error) { return []domain.Namespace{service}, nil },
+		ServiceRunsFn: func(context.Context) ([]domain.Namespace, error) { return []domain.Namespace{database}, nil },
 	}
 	g := &mocks.MockGraph{ServicesFn: func(_ context.Context, ns domain.Namespace) ([]domain.Namespace, error) {
-		return map[domain.Namespace][]domain.Namespace{consumer: {service}}[ns], nil
+		return map[domain.Namespace][]domain.Namespace{consumer: {database}}[ns], nil
 	}}
 	return newUC(&mocks.MockArrow{}, rt, g)
 }
@@ -1128,7 +1128,7 @@ func TestUpdater_Execute_OnlyAStartTakesItsServicesAlong(
 		method string
 		want   []string
 	}{
-		{method: domain.MethodExecute, want: []string{"service " + service.String(), "_execute " + consumer.String(), "stop " + service.String()}},
+		{method: domain.MethodExecute, want: []string{"service " + database.String(), "_execute " + consumer.String(), "stop " + database.String()}},
 		{method: "backup", want: []string{"backup " + consumer.String()}},
 	}
 	for _, tc := range testCases {
@@ -1149,7 +1149,7 @@ func TestUpdater_Reset_StopsTheServicesOfTheRun(
 
 	require.NoError(t, withService(&log).Reset(t.Context(), consumer))
 
-	assert.Equal(t, []string{"forget " + consumer.String(), "stop " + service.String()}, log)
+	assert.Equal(t, []string{"forget " + consumer.String(), "stop " + database.String()}, log)
 }
 
 func TestUpdater_Update_ANumberThatCannotBeHad_LeavesTheRunningArrowAlone(

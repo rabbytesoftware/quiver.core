@@ -3,13 +3,23 @@ package deps
 import (
 	"context"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Runtime interface {
-	service.Runtime
+	GetState(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (domain.ArrowState, error)
+	GetRuntime(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error)
+	BeginStop(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	Methods(
 		arrow domain.Arrow,
 	) []domain.MethodEntry

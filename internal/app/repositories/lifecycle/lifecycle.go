@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -111,8 +112,9 @@ func New(
 	settler := settle.New(arrow, runtime, targets, inFlight, questionLimit)
 	held := holding.New(downloadsRoot)
 	withdrawing := &withdrawer{queue: queue, holding: held}
-	dependencies := deps.New(arrow, runtime, graph, targets, withdrawing.Withdraw, settler.OnUpdateEnded)
-	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, dependencies)
+	services := service.New(arrow, runtime, graph)
+	dependencies := deps.New(arrow, runtime, graph, targets, services, withdrawing.Withdraw, settler.OnUpdateEnded)
+	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services)
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,

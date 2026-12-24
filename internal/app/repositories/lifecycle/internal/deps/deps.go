@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -82,7 +81,7 @@ type Deps interface {
 type deps struct {
 	*installPlanner
 	*installAwaiter
-	service.Services
+	Services
 
 	arrow       Arrow
 	runtime     Runtime
@@ -96,6 +95,7 @@ func New(
 	runtime Runtime,
 	graph Graph,
 	brackets Brackets,
+	services Services,
 	withdraw func(ctx context.Context, ns domain.Namespace) error,
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) Deps {
@@ -105,7 +105,7 @@ func New(
 			brackets:      brackets,
 		},
 		installAwaiter: &installAwaiter{runtime: runtime},
-		Services:       service.New(arrow, runtime, graph),
+		Services:       services,
 		arrow:          arrow,
 		runtime:        runtime,
 		graph:          graph,

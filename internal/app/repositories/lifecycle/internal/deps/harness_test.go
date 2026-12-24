@@ -5,6 +5,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -34,7 +35,7 @@ func newUC(
 	g *mocks.MockGraph,
 ) *harness {
 	h := &harness{arrow: a}
-	h.deps = New(a, rt, g, bracket.NewTargets(), h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
+	h.deps = New(a, rt, g, bracket.NewTargets(), service.New(a, rt, g), h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
 		h.updatesEnded = append(h.updatesEnded, rt)
 	}).(*deps)
 	return h
@@ -59,19 +60,32 @@ func (h *harness) Install(
 	return true, nil
 }
 
-func (h *harness) Uninstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {
+func (h *harness) Uninstall(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
 	return h.deps.Uninstall(ctx, ns, vars)
 }
 
-func (h *harness) Stop(ctx context.Context, ns domain.Namespace) error {
+func (h *harness) Stop(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	return h.deps.Stop(ctx, ns)
 }
 
-func (h *harness) onRuntimeEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+func (h *harness) onRuntimeEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
 	h.deps.OnRuntimeEnded(ctx, rt)
 }
 
-func (h *harness) onUninstallEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+func (h *harness) onUninstallEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
 	h.deps.onUninstallEnded(ctx, rt)
 }
 
@@ -89,6 +103,9 @@ func (h *harness) syncDeps(
 	return h.deps.syncDeps(ctx, downloadjob.Job{Namespace: ns})
 }
 
-func (h *harness) maybeAutoUninstallStopped(ctx context.Context, ns domain.Namespace) {
+func (h *harness) maybeAutoUninstallStopped(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
 	h.deps.maybeAutoUninstallStopped(ctx, ns)
 }

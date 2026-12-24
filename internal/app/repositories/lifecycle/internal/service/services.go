@@ -154,21 +154,21 @@ func serviceFailed(
 }
 
 func (s *services) hold(
-	services []domain.Namespace,
+	needed []domain.Namespace,
 ) {
 	s.deciding.Lock()
 	defer s.deciding.Unlock()
-	for _, service := range services {
+	for _, service := range needed {
 		s.held[service]++
 	}
 }
 
 func (s *services) letGo(
-	services []domain.Namespace,
+	needed []domain.Namespace,
 ) {
 	s.deciding.Lock()
 	defer s.deciding.Unlock()
-	for _, service := range services {
+	for _, service := range needed {
 		s.held[service]--
 	}
 }
