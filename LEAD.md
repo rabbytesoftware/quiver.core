@@ -58,3 +58,6 @@ Checked on d5462f07 (paths under internal/).
 
 ## 18:35Z
 Checked on 534b726b: the release and folder-name points are fixed. Left: `internal/app/repositories/runtime/internal/assembler/extension_run_test.go:139` (`TestExtensionRun_AFolder`) still goes four levels deep (table loop, subtest, inner loop). `discovery.go` is fine as it is.
+
+## 18:42Z
+The rules half is ready to merge: claude/atlantis-ext-rules at e03ba8b8. Merge that one, not 7dced1b5. After it `RuleRunNotAllowed` and `RuleFetchNotAllowed` are gone: acceptance_test.go:88 and :170 and admission_test.go:67 become `step_not_allowed`. The `extends`/`extension_type` columns of the catalog moved to the version rows. A review of e03ba8b8 is being read; its points go to that session and would reach you as a newer hash. Then FINISHED with the new hash.
