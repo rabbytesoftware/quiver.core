@@ -123,7 +123,9 @@ func TestWriteErr_NoNamespace(t *testing.T) {
 	assert.False(t, hasNs, "namespace should be omitted when empty")
 }
 
-func TestWriteFailure_WritesCodeDetailAndNamespace(t *testing.T) {
+func TestWriteFailure_WritesCodeDetailAndNamespace(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name   string
 		err    error
@@ -162,7 +164,9 @@ func TestWriteFailure_WritesCodeDetailAndNamespace(t *testing.T) {
 	}
 }
 
-func TestWriteErr_HasNoCode(t *testing.T) {
+func TestWriteErr_HasNoCode(
+	t *testing.T,
+) {
 	c, w := newContext(http.MethodPost, "/")
 
 	libs.WriteErr(c, http.StatusBadRequest, "body must be a json object with a q field", "")
@@ -170,6 +174,21 @@ func TestWriteErr_HasNoCode(t *testing.T) {
 	example, err := os.ReadFile("../v0/dto/testdata/contract/error_without_code.json")
 	require.NoError(t, err)
 	assert.JSONEq(t, string(example), w.Body.String())
+}
+
+func TestWriteUnauthorized(
+	t *testing.T,
+) {
+	logged := captureLogs(t)
+	c, w := newContext(http.MethodGet, "/")
+
+	libs.WriteUnauthorized(c, "missing or malformed bearer token")
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.JSONEq(
+		t, `{"success":false,"error":"missing or malformed bearer token","code":"unauthorized"}`, w.Body.String(),
+	)
+	assert.Empty(t, logged.String())
 }
 
 func captureLogs(
@@ -186,7 +205,9 @@ func captureLogs(
 	return &buf
 }
 
-func TestWriteFailure_LogsOnlyWhatIsNotTheCallersFault(t *testing.T) {
+func TestWriteFailure_LogsOnlyFaults(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name string
 		err  error
@@ -195,6 +216,7 @@ func TestWriteFailure_LogsOnlyWhatIsNotTheCallersFault(t *testing.T) {
 		{"an error nobody named", errors.New("add: something specific"), []string{"something specific", "github.com/u/r", "code=internal"}},
 		{"a remote that failed", fmt.Errorf("add: dial: %w", apperrors.ErrFetchFailed), []string{"add: dial", "code=fetch_failed"}},
 		{"a request that was wrong", fmt.Errorf("get: %w", apperrors.ErrNotFound), nil},
+		{"an arrow without an open window", fmt.Errorf("ui: %w", apperrors.ErrNoSurface), nil},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1,4 +1,4 @@
-package apierr
+package errors
 
 type detailedError interface {
 	error

@@ -2041,39 +2041,44 @@ func TestRuntimeInstall_MarkUserInstalledError(t *testing.T) {
 	}
 }
 
-func TestUninstall_Dependents(t *testing.T) {
-	broken := errors.New("store error")
-	testCases := []struct {
-		name       string
-		dependents []domain.Namespace
-		err        error
-		want       error
-		wantText   string
-	}{
-		{
-			"names every dependent",
-			[]domain.Namespace{"github.com/acme/site@stable", "github.com/acme/shop@stable"},
-			nil,
-			apperrors.ErrDependentsExist,
-			"github.com/acme/site@stable, github.com/acme/shop@stable",
+func TestUninstall_NamesTheDependents(
+	t *testing.T,
+) {
+	dependents := []domain.Namespace{"github.com/acme/site@stable", "github.com/acme/shop@stable"}
+	g := &mocks.MockGraph{
+		HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
+			return true, nil
 		},
-		{"passes on a failed read", nil, broken, broken, "store error"},
+		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return dependents, nil
+		},
 	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			g := &mocks.MockGraph{
-				HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
-					return true, nil
-				},
-				GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
-					return tc.dependents, tc.err
-				},
-			}
 
-			err := newUC(&mocks.MockArrow{}, &mocks.MockRuntime{}, g).Uninstall(t.Context(), "test/arrow@v1", nil)
+	err := newUC(&mocks.MockArrow{}, &mocks.MockRuntime{}, g).Uninstall(t.Context(), "test/arrow@v1", nil)
 
-			require.ErrorIs(t, err, tc.want)
-			assert.ErrorContains(t, err, tc.wantText)
-		})
+	require.ErrorIs(t, err, apperrors.ErrDependentsExist)
+	var affected *apperrors.AffectedArrowsError
+	require.ErrorAs(t, err, &affected)
+	assert.Equal(t, map[string]any{
+		"namespaces": []string{"github.com/acme/site@stable", "github.com/acme/shop@stable"},
+	}, affected.Detail())
+}
+
+func TestUninstall_DependentsUnreadable(
+	t *testing.T,
+) {
+	broken := errors.New("store error")
+	g := &mocks.MockGraph{
+		HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
+			return true, nil
+		},
+		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return nil, broken
+		},
 	}
+
+	err := newUC(&mocks.MockArrow{}, &mocks.MockRuntime{}, g).Uninstall(t.Context(), "test/arrow@v1", nil)
+
+	assert.ErrorIs(t, err, broken)
+	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
 }

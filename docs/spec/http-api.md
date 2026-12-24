@@ -78,7 +78,7 @@ Two endpoints break the envelope by design and are noted inline in the catalog:
 
 ## 4. Error Format
 
-`libs.WriteFailure` answers an error a use case returned. `apierr.FailureOf` finds its row in one table and gives the status, the code, the sentence and the detail. The use case layer returns wrapped sentinels (`errors.Is`-friendly); a sentinel that wraps another one's failure comes first in the table, so a failed service answers `service_failed` whatever made it fail.
+`libs.WriteFailure` answers an error a use case returned. `apperrors.Describe` finds its row in one table, in `internal/app/errors/describe.go`, and gives the code, the sentence and the detail. `apierr.FailureOf` adds the HTTP status of that code. The table is in the app layer because a failed download job carries the same code, sentence and detail. The use case layer returns wrapped sentinels (`errors.Is`-friendly); a sentinel that wraps another one's failure comes first in the table, so a failed service answers `service_failed` whatever made it fail.
 
 Clients read `code`. It never changes once released. `error` is for people and may change.
 
@@ -123,13 +123,13 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrSearchWordsRequired` | 400 | `search_words_required` | `"searching inside an arrow needs words"` |
 | anything else | 500 | `internal` | `"internal error"` |
 
-"In the job" means the code is in a download job's `failure` and not in an answer. The table has 500 for those rows, and for `ErrExecutionSuperseded`, which never leaves Core.
+"In the job" means the code is in a download job's `failure` and not in an answer. They have no HTTP status of their own, so they would be 500.
 
 `detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one.
 
-A 5xx is logged with its whole chain, because the answer holds only a constant sentence. A 4xx already tells the caller what was wrong and isn't logged.
+A 5xx is logged with its whole chain, because the answer holds only a constant sentence. `no_surface` is a 503 but isn't logged: an arrow without an open window is an expected state. A 4xx already tells the caller what was wrong and isn't logged.
 
-A request the handler refuses by itself, such as a malformed body, is answered with `libs.WriteErr` and has no `code`. Neither has the 404 of a route that doesn't exist, which is how a client tells an older Core from a missing arrow.
+A request the handler refuses by itself, such as a malformed body, is answered with `libs.WriteErr` and has no `code`. Neither has the 404 of a route that doesn't exist, which is how a client tells an older Core from a missing arrow. A missing or malformed bearer token does have one: `unauthorized`, like a token Core doesn't know, with a sentence of its own.
 
 The provider and manifold layers have sentinels of their own. The arrow repository turns them into app-layer ones where it resolves a manifest, so a repository without a manifest answers `not_found`, an invalid one `invalid_manifest`, and a remote that can't be read `fetch_failed`. Where a row's next version is resolved, an unknown failure is `fetch_failed` too, because reading a manifest is a request to a remote.
 
@@ -379,7 +379,7 @@ Registered from `internal/api/v0/endpoints/search/routes.go`.
 
 **OS filter.** `os` selects arrows whose compiled targets include that platform, in both lanes. The discovery stream applies the same rule to its own results through `?os=` on the WebSocket, so passing the same value to both keeps them consistent.
 
-**Stream vs. re-query.** Every result a discovery pass streams has been written to the vault index before it is emitted, so the re-query for the same text (same `os`, `limit` large enough for the result set) returns it, keyed by the same bare `namespace`. The stream is unranked and its rows describe only what the pass knew; clients replace it with the re-query once the stream closes. A contract test (`internal/api/v0/dto/search_contract_test.go`) pins the shared key.
+**Stream vs. re-query.** Every result a discovery pass streams has been written to the vault index before it is emitted, so the re-query for the same text (same `os`, `limit` large enough for the result set) returns it, keyed by the same bare `namespace`. The stream is unranked and its rows describe only what the pass knew; clients replace it with the re-query once the stream closes. `known` is true when the arrow is already on this machine, in the catalog or as a manifest in the vault index, so every `GET /search` result has it. A client that shows a streamed row over its own list keeps its own row when `known` is true. `installed` is narrower: the catalog holds the arrow. `provenance` is empty when the pass doesn't know it, and `compatible_os` is what the last compile found; the install resolves it again. A contract test (`internal/api/v0/dto/search_contract_test.go`) pins the shared key.
 
 #### 6.4.1 Home
 

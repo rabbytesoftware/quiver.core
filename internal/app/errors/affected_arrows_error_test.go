@@ -9,7 +9,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestAffectedArrowsError(t *testing.T) {
+func TestAffectedArrowsError(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name       string
 		arrows     []domain.Namespace

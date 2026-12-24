@@ -479,7 +479,7 @@ sequenceDiagram
 
 ## 11. Error → HTTP mapping
 
-The HTTP layer (not the app layer) turns the sentinels of `internal/app/errors/errors.go` into a status, a code and a sentence. The table is in [http-api.md](http-api.md) §4.
+`apperrors.Describe` gives each sentinel of `internal/app/errors/errors.go` a code, a sentence and a detail. The HTTP layer (not the app layer) adds the status. The table is in [http-api.md](http-api.md) §4.
 
 ---
 

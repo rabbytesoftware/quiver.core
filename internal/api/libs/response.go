@@ -1,12 +1,14 @@
 package libs
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs/apierr"
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 )
 
 type apiResponse struct {
@@ -62,7 +64,7 @@ func WriteFailure(
 	namespace string,
 ) {
 	failure := apierr.FailureOf(err)
-	if failure.Status >= http.StatusInternalServerError {
+	if isFault(failure, err) {
 		slog.ErrorContext(
 			c.Request.Context(), "api: request failed",
 			"status", failure.Status,
@@ -71,7 +73,30 @@ func WriteFailure(
 			"err", err,
 		)
 	}
+	answer(c, failure, namespace)
+}
 
+func WriteUnauthorized(
+	c *gin.Context,
+	message string,
+) {
+	failure := apierr.FailureOf(apperrors.ErrUnauthorized)
+	failure.Message = message
+	answer(c, failure, "")
+}
+
+func isFault(
+	failure apierr.Failure,
+	err error,
+) bool {
+	return failure.Status >= http.StatusInternalServerError && !errors.Is(err, apperrors.ErrNoSurface)
+}
+
+func answer(
+	c *gin.Context,
+	failure apierr.Failure,
+	namespace string,
+) {
 	c.JSON(failure.Status, apiResponse{
 		Error:     &failure.Message,
 		Code:      failure.Code,

@@ -76,7 +76,7 @@ func (g *AuthGate) requireBearer(
 
 	token, ok := bearerToken(c.GetHeader("Authorization"))
 	if !ok {
-		libs.WriteErr(c, http.StatusUnauthorized, "missing or malformed bearer token", "")
+		libs.WriteUnauthorized(c, "missing or malformed bearer token")
 		c.Abort()
 		return
 	}

@@ -1,8 +1,7 @@
-package apierr
+package errors
 
-type failureRow struct {
+type namedError struct {
 	cause    error
-	status   int
 	code     string
 	sentence func(err error) string
 }

@@ -725,39 +725,44 @@ func TestArrowUsecase_Update_RechecksThroughTheLifecycle(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-func TestArrowRemove_Dependents(t *testing.T) {
-	broken := errors.New("store error")
-	testCases := []struct {
-		name       string
-		dependents []domain.Namespace
-		err        error
-		want       error
-		wantText   string
-	}{
-		{
-			"names every dependent",
-			[]domain.Namespace{"github.com/acme/site@stable", "github.com/acme/shop@stable"},
-			nil,
-			apperrors.ErrDependentsExist,
-			"github.com/acme/site@stable, github.com/acme/shop@stable",
+func TestArrowRemove_NamesTheDependents(
+	t *testing.T,
+) {
+	dependents := []domain.Namespace{"github.com/acme/site@stable", "github.com/acme/shop@stable"}
+	g := &ucmocks.MockGraph{
+		HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
+			return true, nil
 		},
-		{"passes on a failed read", nil, broken, broken, "store error"},
+		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return dependents, nil
+		},
 	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			g := &ucmocks.MockGraph{
-				HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
-					return true, nil
-				},
-				GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
-					return tc.dependents, tc.err
-				},
-			}
 
-			err := newArrowUC(&ucmocks.MockArrow{}, g, &ucmocks.MockRuntime{}).Remove(t.Context(), "test/arrow@v1")
+	err := newArrowUC(&ucmocks.MockArrow{}, g, &ucmocks.MockRuntime{}).Remove(t.Context(), "test/arrow@v1")
 
-			require.ErrorIs(t, err, tc.want)
-			assert.ErrorContains(t, err, tc.wantText)
-		})
+	require.ErrorIs(t, err, apperrors.ErrDependentsExist)
+	var affected *apperrors.AffectedArrowsError
+	require.ErrorAs(t, err, &affected)
+	assert.Equal(t, map[string]any{
+		"namespaces": []string{"github.com/acme/site@stable", "github.com/acme/shop@stable"},
+	}, affected.Detail())
+}
+
+func TestArrowRemove_DependentsUnreadable(
+	t *testing.T,
+) {
+	broken := errors.New("store error")
+	g := &ucmocks.MockGraph{
+		HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
+			return true, nil
+		},
+		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return nil, broken
+		},
 	}
+
+	err := newArrowUC(&ucmocks.MockArrow{}, g, &ucmocks.MockRuntime{}).Remove(t.Context(), "test/arrow@v1")
+
+	assert.ErrorIs(t, err, broken)
+	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
 }
