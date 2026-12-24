@@ -18,9 +18,20 @@ func newRuntime(
 	t *testing.T,
 ) Runtime {
 	t.Helper()
-	rt, err := New(NewTicker)
+	rt, err := New(everyTickAtOnce)
 	require.NoError(t, err)
 	return rt
+}
+
+func everyTickAtOnce(
+	every time.Duration,
+) (<-chan time.Time, func()) {
+	if every >= killPatience {
+		return nil, func() {}
+	}
+	ticks := make(chan time.Time)
+	close(ticks)
+	return ticks, func() {}
 }
 
 func startWaiting(
