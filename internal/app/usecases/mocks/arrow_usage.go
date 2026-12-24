@@ -17,7 +17,6 @@ func (m *MockArrow) MeasureUsage(
 func (m *MockArrow) RecordUsage(
 	_ context.Context,
 	_ domain.Namespace,
-	_ diskusage.Usage,
 ) error {
 	return nil
 }

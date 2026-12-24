@@ -135,7 +135,6 @@ type Arrow interface {
 	RecordUsage(
 		ctx context.Context,
 		ns domain.Namespace,
-		usage diskusage.Usage,
 	) error
 	CheckVersionNow(
 		ctx context.Context,
@@ -406,7 +405,6 @@ func (s *arrowService) Shutdown(
 	ctx context.Context,
 ) error {
 	s.stopChecks(ctx)
-	s.StopMeasuring(ctx)
 	s.store.Stop()
 	return s.axArrow.Shutdown(ctx)
 }
@@ -417,6 +415,7 @@ func (s *arrowService) stopChecks(
 	half, cancel := shutdown.Share(ctx, 2)
 	defer cancel()
 	s.StopCheckingStars(half)
+	s.StopMeasuring(half)
 }
 
 func (s *arrowService) ListChannels(

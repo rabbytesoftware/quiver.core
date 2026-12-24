@@ -69,7 +69,8 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 **Measuring** (`arrow/internal/measuring`) counts what an arrow's own folder takes. `MeasureUsage` only reads, and `RecordUsage` is what sends `arrow.measured`:
 
 - One walk of the folder serves everybody who asks for the same arrow while it runs. Somebody who leaves doesn't stop it for the others, and the last one to leave does.
-- `Shutdown` stops every walk, starts no other, and waits up to 5 seconds for them to end. A number lost that way comes back after the next install or update, and `GET /v0/arrow/{ns}/usage` measures again whenever it is asked.
+- `RecordUsage` never joins a walk that already runs. A client may have begun that one while the arrow was still being updated, and its count would then be of a half-updated folder.
+- `Shutdown` cancels every walk and starts no other. The wait for them shares the half of the time that is left with the star check below. A number lost that way comes back after the next install or update, and `GET /v0/arrow/{ns}/usage` measures again whenever it is asked.
 
 **The star check** (`arrow/internal/starcheck`) is what sends `arrow.stars_checked`:
 
@@ -128,7 +129,7 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 | Source callback | Reaction |
 |---|---|
 | `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — cascades stops/uninstalls of orphaned dependencies (see [usecases.md § Stop Cascade](usecases.md)) and hands an update's end to the settling |
-| `Runtime.OnRuntimeEnded` | `keepusage.KeepUsage` (`container.go::wireUsage`) — after an `_install` or `_update` that succeeded, measures the arrow's folder and records it (`MeasureUsage`, `RecordUsage`). It runs in the background: a walk of a big folder inside the subscriber would hold every later event of that runtime, and waiting there for the arrow aggregate could close a circle between the two aggregates' workers |
+| `Runtime.OnRuntimeEnded` | `keepusage` (`container.go::wireUsage`) — after an `_install` or `_update` that succeeded, has the arrow's folder measured and recorded (`Arrow.RecordUsage`). It runs in the background: a walk of a big folder inside the subscriber would hold every later event of that runtime, and waiting there for the arrow aggregate could close a circle between the two aggregates' workers. The container's shutdown ends and waits for it after the runtime drained and before the arrow store closes |
 
 `OnRuntimeEnded` is the linchpin of the stop and uninstall cascades. It dispatches on `rt.LastReturn.Method`:
 

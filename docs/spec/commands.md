@@ -93,7 +93,13 @@ Records what a star check learned (`Stars`) and when (`StarsCheckedAt`). One is 
 
 ### `RecordUsage` (`arrow.measured`)
 
-Records how much space the arrow's own folder takes (`Usage`: bytes, files, and when they were counted). Sent after an install or an update that ended well. Validation refuses a number that didn't change, so measuring the same folder twice is one event, a number older than the one the row has, and one for a row that nothing is installed from any more: the arrow may have been uninstalled while its folder was being counted. A refusal is not an error for the sender. Every other command keeps the number, except `MarkUninstalled`.
+Records how much space the arrow's own folder takes (`Usage`: bytes, files, and when they were counted). Sent after an install or an update that ended well. Validation refuses three things, and a refusal is not an error for the sender:
+
+- A number that didn't change. Measuring the same folder twice is one event.
+- A number whose count began before the one the row has.
+- A number for a row that isn't installed: the arrow may have been uninstalled while its folder was being counted.
+
+Every other command keeps the number, except `MarkUninstalled`.
 
 ### `RefreshManifest` (`arrow.manifest_refreshed`)
 

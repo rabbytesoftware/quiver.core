@@ -1,104 +1,115 @@
-package keepusage
+package keepusage_test
 
 import (
 	"context"
 	"errors"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepusage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 const ran = domain.Namespace("github.com/u/ran@stable")
 
-var usage = diskusage.Usage{Bytes: 10, Files: 1, MeasuredAt: time.Date(2026, 12, 23, 14, 5, 0, 0, time.UTC)}
-
-type record struct {
-	ns    domain.Namespace
-	usage diskusage.Usage
-}
-
 type catalog struct {
-	measureErr error
-	recordErr  error
-	recorded   chan record
-}
-
-func (c *catalog) MeasureUsage(
-	_ context.Context,
-	_ domain.Namespace,
-) (diskusage.Usage, error) {
-	return usage, c.measureErr
+	err      error
+	recorded []domain.Namespace
 }
 
 func (c *catalog) RecordUsage(
 	_ context.Context,
 	ns domain.Namespace,
-	usage diskusage.Usage,
 ) error {
-	c.recorded <- record{ns: ns, usage: usage}
-	return c.recordErr
+	c.recorded = append(c.recorded, ns)
+	return c.err
 }
 
-func TestKeepUsage_StoresWhatTheRunLeft(
-	t *testing.T,
-) {
-	cat := &catalog{recorded: make(chan record)}
-
-	KeepUsage(cat)(context.Background(), domainRuntime.ArrowRuntime{Ref: ran, LastReturn: &domainRuntime.Return{
-		Method: domain.MethodInstall, Outcome: domainRuntime.ExecutionOutcomeSuccess,
-	}})
-
-	assert.Equal(t, record{ns: ran, usage: usage}, <-cat.recorded)
+type heldCatalog struct {
+	asked chan struct{}
+	ended chan error
 }
 
-func TestKeep_StoresOnlyWhatWasMeasured(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name       string
-		measureErr error
-		recordErr  error
-		want       int
-	}{
-		{name: "measured", want: 1},
-		{name: "not measured", measureErr: errors.New("measuring has stopped")},
-		{name: "not stored", recordErr: errors.New("the store is closing"), want: 1},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			cat := &catalog{measureErr: tc.measureErr, recordErr: tc.recordErr, recorded: make(chan record, 1)}
-
-			keep(context.Background(), cat, ran)
-
-			assert.Len(t, cat.recorded, tc.want)
-		})
-	}
+func (c *heldCatalog) RecordUsage(
+	ctx context.Context,
+	_ domain.Namespace,
+) error {
+	c.asked <- struct{}{}
+	<-ctx.Done()
+	c.ended <- ctx.Err()
+	return ctx.Err()
 }
 
-func TestChangedItsFolder(
+func endedRun(
+	method string,
+	outcome domainRuntime.ExecutionOutcome,
+) domainRuntime.ArrowRuntime {
+	return domainRuntime.ArrowRuntime{Ref: ran, LastReturn: &domainRuntime.Return{Method: method, Outcome: outcome}}
+}
+
+func TestAfterRun_RecordsOnlyWhatChangedItsFolder(
 	t *testing.T,
 ) {
 	testCases := []struct {
 		name string
-		last *domainRuntime.Return
-		want bool
+		run  domainRuntime.ArrowRuntime
+		err  error
+		want []domain.Namespace
 	}{
-		{name: "never ran"},
-		{name: "an install", last: &domainRuntime.Return{Method: domain.MethodInstall, Outcome: domainRuntime.ExecutionOutcomeSuccess}, want: true},
-		{name: "an update", last: &domainRuntime.Return{Method: domain.MethodUpdate, Outcome: domainRuntime.ExecutionOutcomeSuccess}, want: true},
-		{name: "a failed install", last: &domainRuntime.Return{Method: domain.MethodInstall, Outcome: domainRuntime.ExecutionOutcomeFailed}},
-		{name: "a cancelled update", last: &domainRuntime.Return{Method: domain.MethodUpdate, Outcome: domainRuntime.ExecutionOutcomeCancelled}},
-		{name: "an uninstall", last: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess}},
-		{name: "a start", last: &domainRuntime.Return{Method: domain.MethodExecute, Outcome: domainRuntime.ExecutionOutcomeSuccess}},
+		{name: "never ran", run: domainRuntime.ArrowRuntime{Ref: ran}},
+		{name: "an install", run: endedRun(domain.MethodInstall, domainRuntime.ExecutionOutcomeSuccess), want: []domain.Namespace{ran}},
+		{name: "an update", run: endedRun(domain.MethodUpdate, domainRuntime.ExecutionOutcomeSuccess), want: []domain.Namespace{ran}},
+		{
+			name: "one that can't be kept", run: endedRun(domain.MethodUpdate, domainRuntime.ExecutionOutcomeSuccess),
+			err: errors.New("no disk"), want: []domain.Namespace{ran},
+		},
+		{name: "a failed install", run: endedRun(domain.MethodInstall, domainRuntime.ExecutionOutcomeFailed)},
+		{name: "a cancelled update", run: endedRun(domain.MethodUpdate, domainRuntime.ExecutionOutcomeCancelled)},
+		{name: "an uninstall", run: endedRun(domain.MethodUninstall, domainRuntime.ExecutionOutcomeSuccess)},
+		{name: "a start", run: endedRun(domain.MethodExecute, domainRuntime.ExecutionOutcomeSuccess)},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, changedItsFolder(tc.last))
+			synctest.Test(t, recordsAfter(tc.run, tc.err, tc.want))
 		})
 	}
+}
+
+func recordsAfter(
+	run domainRuntime.ArrowRuntime,
+	refusal error,
+	want []domain.Namespace,
+) func(*testing.T) {
+	return func(t *testing.T) {
+		cat := &catalog{err: refusal}
+
+		keepusage.New(cat).AfterRun(context.Background(), run)
+		synctest.Wait()
+
+		assert.Equal(t, want, cat.recorded)
+	}
+}
+
+func TestShutdown_EndsWhatIsBeingRecordedAndStartsNoOther(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		cat := &heldCatalog{asked: make(chan struct{}, 2), ended: make(chan error, 1)}
+		usage := keepusage.New(cat)
+		usage.AfterRun(context.Background(), endedRun(domain.MethodInstall, domainRuntime.ExecutionOutcomeSuccess))
+		<-cat.asked
+
+		err := usage.Shutdown(context.Background())
+		usage.AfterRun(context.Background(), endedRun(domain.MethodUpdate, domainRuntime.ExecutionOutcomeSuccess))
+		synctest.Wait()
+
+		require.NoError(t, err)
+		require.Len(t, cat.ended, 1)
+		require.ErrorIs(t, <-cat.ended, context.Canceled)
+		assert.Empty(t, cat.asked)
+	})
 }

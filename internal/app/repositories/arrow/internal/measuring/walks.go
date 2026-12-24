@@ -4,22 +4,19 @@ import (
 	"context"
 	"errors"
 	"sync"
-	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 )
-
-const stopTimeout = 5 * time.Second
 
 var errStopped = errors.New("measuring has stopped")
 
 type walks struct {
 	folders Folders
+	running shutdown.Group
 	mu      sync.Mutex
-	running map[domain.Namespace]*walk
-	stopped bool
-	ending  sync.WaitGroup
+	shared  map[domain.Namespace]*walk
 }
 
 func newWalks(
@@ -27,26 +24,43 @@ func newWalks(
 ) *walks {
 	return &walks{
 		folders: folders,
-		running: make(map[domain.Namespace]*walk),
+		running: shutdown.NewGroup(),
+		shared:  make(map[domain.Namespace]*walk),
 	}
 }
 
-func (w *walks) measure(
+func (w *walks) measureShared(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (diskusage.Usage, error) {
-	shared, err := w.join(ctx, ns)
+	joined, err := w.join(ctx, ns)
 	if err != nil {
 		return diskusage.Usage{}, err
 	}
-	defer w.leave(ns, shared)
+	defer w.leave(ns, joined)
 
 	select {
-	case <-shared.ended:
-		return shared.usage, shared.err
+	case <-joined.ended:
+		return joined.usage, joined.err
 	case <-ctx.Done():
 		return diskusage.Usage{}, ctx.Err()
 	}
+}
+
+func (w *walks) measureAnew(
+	ctx context.Context,
+	ns domain.Namespace,
+) (diskusage.Usage, error) {
+	own := &walk{ended: make(chan struct{})}
+	started := w.running.Go(ctx, func(ctx context.Context) {
+		defer close(own.ended)
+		own.usage, own.err = w.folders.Usage(ctx, ns)
+	})
+	if !started {
+		return diskusage.Usage{}, errStopped
+	}
+	<-own.ended
+	return own.usage, own.err
 }
 
 func (w *walks) join(
@@ -56,31 +70,29 @@ func (w *walks) join(
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if w.stopped {
-		return nil, errStopped
+	if running, ok := w.shared[ns]; ok {
+		running.waiting++
+		return running, nil
 	}
-	shared, ok := w.running[ns]
-	if !ok {
-		shared = w.start(ctx, ns)
-	}
-	shared.waiting++
-	return shared, nil
+	return w.start(ctx, ns)
 }
 
 func (w *walks) start(
 	ctx context.Context,
 	ns domain.Namespace,
-) *walk {
+) (*walk, error) {
 	walkCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	started := &walk{cancel: cancel, ended: make(chan struct{})}
-	w.running[ns] = started
-	w.ending.Add(1)
-	go func() {
-		defer w.ending.Done()
-		started.usage, started.err = w.folders.Usage(walkCtx, ns)
-		w.end(ns, started)
-	}()
-	return started
+	begun := &walk{waiting: 1, cancel: cancel, ended: make(chan struct{})}
+	started := w.running.Go(walkCtx, func(ctx context.Context) {
+		begun.usage, begun.err = w.folders.Usage(ctx, ns)
+		w.end(ns, begun)
+	})
+	if !started {
+		cancel()
+		return nil, errStopped
+	}
+	w.shared[ns] = begun
+	return begun, nil
 }
 
 func (w *walks) end(
@@ -113,36 +125,13 @@ func (w *walks) forget(
 	ns domain.Namespace,
 	gone *walk,
 ) {
-	if w.running[ns] == gone {
-		delete(w.running, ns)
+	if w.shared[ns] == gone {
+		delete(w.shared, ns)
 	}
 }
 
 func (w *walks) stop(
 	ctx context.Context,
-) {
-	w.cancelAll()
-
-	stopCtx, cancel := context.WithTimeout(ctx, stopTimeout)
-	defer cancel()
-	ended := make(chan struct{})
-	go func() {
-		defer close(ended)
-		w.ending.Wait()
-	}()
-
-	select {
-	case <-ended:
-	case <-stopCtx.Done():
-	}
-}
-
-func (w *walks) cancelAll() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	w.stopped = true
-	for _, running := range w.running {
-		running.cancel()
-	}
+) error {
+	return w.running.Stop(ctx)
 }

@@ -4,40 +4,56 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func KeepUsage(
-	cat Catalog,
-) func(ctx context.Context, rt domainRuntime.ArrowRuntime) {
-	return func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-		keepAfter(cat, rt)
-	}
+type KeepUsage interface {
+	AfterRun(
+		ctx context.Context,
+		ended domainRuntime.ArrowRuntime,
+	)
+	Shutdown(
+		ctx context.Context,
+	) error
 }
 
-func keepAfter(
+type keepUsage struct {
+	cat     Catalog
+	running shutdown.Group
+}
+
+func New(
 	cat Catalog,
-	rt domainRuntime.ArrowRuntime,
+) KeepUsage {
+	return &keepUsage{cat: cat, running: shutdown.NewGroup()}
+}
+
+func (k *keepUsage) AfterRun(
+	ctx context.Context,
+	ended domainRuntime.ArrowRuntime,
 ) {
-	if !changedItsFolder(rt.LastReturn) {
+	if !changedItsFolder(ended.LastReturn) {
 		return
 	}
-	go keep(context.Background(), cat, rt.Ref)
+	k.running.Go(context.WithoutCancel(ctx), func(ctx context.Context) {
+		k.record(ctx, ended.Ref)
+	})
 }
 
-func keep(
+func (k *keepUsage) Shutdown(
 	ctx context.Context,
-	cat Catalog,
+) error {
+	return k.running.Stop(ctx)
+}
+
+func (k *keepUsage) record(
+	ctx context.Context,
 	ns domain.Namespace,
 ) {
-	usage, err := cat.MeasureUsage(ctx, ns)
-	if err != nil {
-		slog.WarnContext(ctx, "usage: not measured after a run", "ns", ns, "err", err)
-		return
-	}
-	if err := cat.RecordUsage(ctx, ns, usage); err != nil {
-		slog.WarnContext(ctx, "usage: not recorded after a run", "ns", ns, "err", err)
+	if err := k.cat.RecordUsage(ctx, ns); err != nil {
+		slog.WarnContext(ctx, "usage: not kept after a run", "ns", ns, "err", err)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -22,7 +23,6 @@ type Measuring interface {
 	RecordUsage(
 		ctx context.Context,
 		ns domain.Namespace,
-		usage diskusage.Usage,
 	) error
 	StopMeasuring(
 		ctx context.Context,
@@ -55,7 +55,7 @@ func (m *measuring) MeasureUsage(
 	if err != nil {
 		return diskusage.Usage{}, fmt.Errorf("measure usage: %w", err)
 	}
-	usage, err := m.walks.measure(ctx, row)
+	usage, err := m.walks.measureShared(ctx, row)
 	if err != nil {
 		return diskusage.Usage{}, fmt.Errorf("measure usage %s: %w", row, err)
 	}
@@ -65,9 +65,12 @@ func (m *measuring) MeasureUsage(
 func (m *measuring) RecordUsage(
 	ctx context.Context,
 	ns domain.Namespace,
-	usage diskusage.Usage,
 ) error {
-	_, err := m.axArrow.SendWait(ctx, arrowcmds.RecordUsage{Namespace: ns, Usage: usage})
+	usage, err := m.walks.measureAnew(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("record usage %s: %w", ns, err)
+	}
+	_, err = m.axArrow.SendWait(ctx, arrowcmds.RecordUsage{Namespace: ns, Usage: usage})
 	if err != nil && !errors.Is(err, asynxModels.ErrValidation) {
 		return fmt.Errorf("record usage %s: %w", ns, err)
 	}
@@ -77,7 +80,9 @@ func (m *measuring) RecordUsage(
 func (m *measuring) StopMeasuring(
 	ctx context.Context,
 ) {
-	m.walks.stop(ctx)
+	if err := m.walks.stop(ctx); err != nil {
+		slog.WarnContext(ctx, "arrow measuring: still running", "err", err)
+	}
 }
 
 func (m *measuring) installedRow(

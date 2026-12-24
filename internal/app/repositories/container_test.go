@@ -23,7 +23,6 @@ import (
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
@@ -1302,42 +1301,50 @@ func TestDiscardCollection_LogsShutdownFailure(t *testing.T) {
 
 type measuredCatalog struct {
 	ucmocks.MockArrow
-	recorded chan diskusage.Usage
+	asked   chan domain.Namespace
+	history []string
 }
 
 func (c *measuredCatalog) RecordUsage(
-	_ context.Context,
-	_ domain.Namespace,
-	usage diskusage.Usage,
+	ctx context.Context,
+	ns domain.Namespace,
 ) error {
-	c.recorded <- usage
+	c.asked <- ns
+	<-ctx.Done()
+	c.history = append(c.history, "the usage ended")
+	return ctx.Err()
+}
+
+func (c *measuredCatalog) Shutdown(
+	context.Context,
+) error {
+	c.history = append(c.history, "the arrow store closed")
 	return nil
 }
 
-func (c *measuredCatalog) MeasureUsage(
-	_ context.Context,
-	_ domain.Namespace,
-) (diskusage.Usage, error) {
-	return diskusage.Usage{Bytes: 10, Files: 1}, nil
-}
-
-func TestWireUsage_ARunThatEndedWellIsMeasured(
+func TestWireUsage_ARunThatEndedWellIsMeasuredUntilTheStoreCloses(
 	t *testing.T,
 ) {
+	var order []string
 	var ended func(context.Context, domainRuntime.ArrowRuntime)
-	rt := &ucmocks.MockRuntime{OnRuntimeEndedFn: func(fn func(context.Context, domainRuntime.ArrowRuntime)) error {
+	cat := &measuredCatalog{asked: make(chan domain.Namespace)}
+	c := shutdownRecorder(&order, nil)
+	c.Arrow = cat
+	c.Runtime = &ucmocks.MockRuntime{OnRuntimeEndedFn: func(fn func(context.Context, domainRuntime.ArrowRuntime)) error {
 		ended = fn
 		return nil
 	}}
-	cat := &measuredCatalog{recorded: make(chan diskusage.Usage)}
-	c := &repositories.Container{Arrow: cat, Runtime: rt}
 	require.NoError(t, c.WireUsage())
 
-	ended(context.Background(), domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{
+	ended(context.Background(), domainRuntime.ArrowRuntime{Ref: "github.com/u/r@stable", LastReturn: &domainRuntime.Return{
 		Method: domain.MethodInstall, Outcome: domainRuntime.ExecutionOutcomeSuccess,
 	}})
+	asked := <-cat.asked
+	err := c.Shutdown(context.Background())
 
-	assert.Equal(t, diskusage.Usage{Bytes: 10, Files: 1}, <-cat.recorded)
+	require.NoError(t, err)
+	assert.Equal(t, domain.Namespace("github.com/u/r@stable"), asked)
+	assert.Equal(t, []string{"the usage ended", "the arrow store closed"}, cat.history)
 }
 
 func TestWireUsage_PropagatesRegistrationErrors(

@@ -53,6 +53,7 @@ type Container struct {
 	Config         repoconfig.Config
 	PairingCode    pairingcode.PairingCode
 	Device         device.Device
+	usage          keepusage.KeepUsage
 }
 
 func New(
@@ -249,31 +250,14 @@ func discardCollection(coll collection.Collection) {
 	}
 }
 
-// Shutdown drains every aggregate, blocking until in-flight commands have been
-// persisted or ctx expires.
-//
-// Cascade drains first: its background goroutine calls Runtime.Forget, so it
-// must finish (or be cut off) before Runtime itself shuts down underneath it.
-//
-// Runtime drains next and Arrow last. When an install finishes, the runtime
-// reaction's onEnd writes arrow.MarkInstalled and only then commits
-// EndExecution (runtime/internal/hooks.go). Draining Arrow first would lose
-// MarkInstalled while EndExecution still commits, leaving a ready runtime whose
-// arrow carries no installed ref — nothing reconciles that. Draining Runtime
-// first makes EndExecution the write that fails instead, so the runtime stays
-// in `installing`, which RecoverTransients re-drives on the next boot
-// (runtime/internal/recovery.go).
-//
-// Every phase runs even when an earlier one fails, and each gets its own share of
-// ctx rather than all three sharing it: an arrow whose process refuses to die
-// makes the runtime drain spend the whole budget, and with a shared context
-// Collection and Arrow would then be handed a dead one and skip their drain
-// entirely — right before the adapters close the databases under them.
-func (c *Container) Shutdown(ctx context.Context) error {
+func (c *Container) Shutdown(
+	ctx context.Context,
+) error {
 	return shutdown.Split(ctx, "repositories", []shutdown.Phase{
 		{Name: "recommendation shutdown", Run: c.shutdownRecommendation},
 		{Name: "cascade shutdown", Run: c.Cascade.Shutdown},
 		{Name: "runtime shutdown", Run: c.Runtime.Shutdown},
+		{Name: "usage shutdown", Run: c.shutdownUsage},
 		{Name: "collection shutdown", Run: c.Collection.Shutdown},
 		{Name: "arrow shutdown", Run: c.Arrow.Shutdown},
 		{Name: "pairingcode shutdown", Run: c.PairingCode.Shutdown},
@@ -367,10 +351,20 @@ func (c *Container) wire() error {
 }
 
 func (c *Container) wireUsage() error {
-	if err := c.Runtime.OnRuntimeEnded(keepusage.KeepUsage(c.Arrow)); err != nil {
+	c.usage = keepusage.New(c.Arrow)
+	if err := c.Runtime.OnRuntimeEnded(c.usage.AfterRun); err != nil {
 		return fmt.Errorf("repositories: wire usage: %w", err)
 	}
 	return nil
+}
+
+func (c *Container) shutdownUsage(
+	ctx context.Context,
+) error {
+	if c.usage == nil {
+		return nil
+	}
+	return c.usage.Shutdown(ctx)
 }
 
 func (c *Container) RegisterHubProjections(

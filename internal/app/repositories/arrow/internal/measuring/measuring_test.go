@@ -46,8 +46,10 @@ func newBench(
 	t.Helper()
 	es, err := sqlite.NewEventStore(":memory:")
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = es.Close() })
 	ss, err := sqlite.NewSnapshotStore(":memory:")
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = ss.Close() })
 	axArrow, err := asynx.New[domain.Arrow]().
 		WithEventStore(es).
 		WithSnapshotStore(ss).
@@ -194,6 +196,17 @@ func TestStopMeasuring_EndsTheWalksAndStartsNoOther(
 	assert.Empty(t, b.folders.started)
 }
 
+func (b *bench) record(
+	measured diskusage.Usage,
+) {
+	b.t.Helper()
+	recorded := make(chan error)
+	go func() { recorded <- b.measuring.RecordUsage(context.Background(), installed) }()
+	<-b.folders.started
+	b.folders.answers <- measured
+	require.NoError(b.t, <-recorded)
+}
+
 func TestRecordUsage_TheSameNumberTwiceIsOneEvent(
 	t *testing.T,
 ) {
@@ -206,9 +219,9 @@ func TestRecordUsage_TheSameNumberTwiceIsOneEvent(
 	grown.MeasuredAt = now.Add(2 * time.Hour)
 	grown.Files++
 
-	require.NoError(t, b.measuring.RecordUsage(context.Background(), installed, usage))
-	require.NoError(t, b.measuring.RecordUsage(context.Background(), installed, later))
-	require.NoError(t, b.measuring.RecordUsage(context.Background(), installed, grown))
+	b.record(usage)
+	b.record(later)
+	b.record(grown)
 
 	assert.Equal(t, &usage, (<-events).Aggregate.Usage)
 	assert.Equal(t, &grown, (<-events).Aggregate.Usage)
@@ -218,8 +231,12 @@ func TestRecordUsage_OfARowThatIsGoneIsNothing(
 	t *testing.T,
 ) {
 	b := newBench(t)
+	recorded := make(chan error)
 
-	require.NoError(t, b.measuring.RecordUsage(context.Background(), "github.com/u/gone@v1", usage))
+	go func() { recorded <- b.measuring.RecordUsage(context.Background(), "github.com/u/gone@v1") }()
+	b.folders.answers <- usage
+
+	require.NoError(t, <-recorded)
 }
 
 func TestRecordUsage_SaysWhyItWasNotStored(
@@ -227,6 +244,20 @@ func TestRecordUsage_SaysWhyItWasNotStored(
 ) {
 	b := newBench(t)
 	require.NoError(t, b.axArrow.Shutdown(context.Background()))
+	recorded := make(chan error)
 
-	require.Error(t, b.measuring.RecordUsage(context.Background(), installed, usage))
+	go func() { recorded <- b.measuring.RecordUsage(context.Background(), installed) }()
+	b.folders.answers <- usage
+
+	require.Error(t, <-recorded)
+}
+
+func TestRecordUsage_AfterMeasuringStoppedStoresNothing(
+	t *testing.T,
+) {
+	b := newBench(t)
+	b.measuring.StopMeasuring(context.Background())
+
+	require.Error(t, b.measuring.RecordUsage(context.Background(), installed))
+	assert.Empty(t, b.folders.started)
 }
