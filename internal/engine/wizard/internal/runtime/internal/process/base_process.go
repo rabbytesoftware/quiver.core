@@ -188,6 +188,10 @@ func (p *baseProcess) watch(
 
 func (p *baseProcess) collect() {
 	_ = p.cmd.Wait()
+	p.awaitKill()
+}
+
+func (p *baseProcess) awaitKill() {
 	isBeingKilled := p.unwatch != nil && !p.unwatch()
 	if isBeingKilled {
 		<-p.ended
@@ -332,21 +336,12 @@ func (p *baseProcess) howItEnded(
 	if ctx.Err() == nil {
 		return nil
 	}
-	if p.isOverWithoutUs() && isToGoOnWithoutUs(ctx) {
+	<-p.done
+	wentOnWithoutUs := !p.isKilled.Load() && isToGoOnWithoutUs(ctx)
+	if wentOnWithoutUs {
 		return nil
 	}
 	return ctx.Err()
-}
-
-func (p *baseProcess) isOverWithoutUs() bool {
-	timer := time.NewTimer(p.grace)
-	defer timer.Stop()
-	select {
-	case <-p.done:
-		return !p.isKilled.Load()
-	case <-timer.C:
-		return false
-	}
 }
 
 func (p *baseProcess) watchExit(
@@ -358,8 +353,7 @@ func (p *baseProcess) watchExit(
 	ended := make(chan error, 1)
 	go func() { ended <- awaitFirst(p.started.PID) }()
 	if !p.isFirstGone(ctx, ended) {
-		p.left = p.stillThere()
-		go p.reap(ended)
+		p.leaveFirst(ended)
 		return
 	}
 	p.noteFirstOver()
@@ -384,6 +378,8 @@ func (p *baseProcess) isFirstGone(
 	go func() { isOver <- p.open(p.latest()).Linger(lingering, followPoll, p.grace, tellNobody) }()
 	select {
 	case err := <-ended:
+		enough()
+		<-isOver
 		return p.saw(ctx, err)
 	case isGone := <-isOver:
 		return isGone && hasEnded(p.started.PID) && p.saw(ctx, <-ended)
@@ -403,13 +399,6 @@ func (p *baseProcess) saw(
 func tellNobody(
 	domainRuntime.Process,
 ) {
-}
-
-func (p *baseProcess) reap(
-	ended <-chan error,
-) {
-	<-ended
-	p.collect()
 }
 
 func (p *baseProcess) noteExit(

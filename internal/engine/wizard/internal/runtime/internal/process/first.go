@@ -17,3 +17,18 @@ func endsByItself(
 		return false
 	}
 }
+
+func (p *baseProcess) leaveFirst(
+	ended <-chan error,
+) {
+	p.awaitKill()
+	p.left = p.stillThere()
+	go p.reap(ended)
+}
+
+func (p *baseProcess) reap(
+	ended <-chan error,
+) {
+	<-ended
+	p.collect()
+}
