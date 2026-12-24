@@ -80,6 +80,9 @@ type Lifecycle interface {
 	StopUnneededServices(
 		ctx context.Context,
 	)
+	OnEndedLate(
+		ctx context.Context,
+	)
 }
 
 type lifecycle struct {
@@ -216,6 +219,13 @@ func (l *lifecycle) StopUnneededServices(
 	ctx context.Context,
 ) {
 	l.deps.StopUnneeded(ctx)
+}
+
+func (l *lifecycle) OnEndedLate(
+	ctx context.Context,
+) {
+	l.jobs.Wake()
+	l.StopUnneededServices(ctx)
 }
 
 func (l *lifecycle) Start() error {

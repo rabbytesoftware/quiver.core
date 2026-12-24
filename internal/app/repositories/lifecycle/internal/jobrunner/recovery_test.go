@@ -254,3 +254,59 @@ func TestRecovery_AVerbWithNothingToRecord_IsDoneWithItsRun(
 	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, h.reach("a", downloadjob.StageDone).Ending)
 	assert.Empty(t, h.core.recorded)
 }
+
+func stillUpdatingFor(
+	jobID string,
+) *domainRuntime.ArrowRuntime {
+	return &domainRuntime.ArrowRuntime{State: domain.ArrowStateUpdating, Execution: &domainRuntime.Execution{JobID: jobID}}
+}
+
+func TestRecovery_AStepThatStillLives_KeepsItsJobUntilItHasEnded(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		after *domainRuntime.ArrowRuntime
+		wakes func(h *harness)
+	}{
+		{"it was ended", &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}, func(h *harness) { h.runner.Wake() }},
+		{"its arrow was reset", nil, func(h *harness) { h.runner.Abandon(nsOf("a")) }},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.core.becomes(nsOf("a"), stillUpdatingFor("a"))
+			h.enqueue("a", "b")
+			require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+			h.start()
+			h.next("fetch v1", "b")
+			assert.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
+			assert.Empty(t, h.core.restoredOnes())
+			h.core.becomes(nsOf("a"), tc.after)
+			tc.wakes(h)
+
+			assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
+			assert.Equal(t, []domain.Namespace{nsOf("a")}, h.core.restoredOnes())
+		})
+	}
+}
+
+func TestRecovery_WhatIsLeftToRestore_WaitsUntilItsRowIsNoLongerUpdating(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.holdSize = true
+	h.keepInstalled("gone")
+	h.core.becomes(nsOf("gone"), stillUpdatingFor("an earlier job"))
+
+	h.start()
+	h.enqueue("a")
+	h.next("size", "a")
+	require.Empty(t, h.core.restoredOnes())
+	h.core.becomes(nsOf("gone"), &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady})
+	h.enqueue("b")
+	h.next("size", "b")
+
+	assert.Equal(t, []domain.Namespace{nsOf("gone")}, h.core.restoredOnes())
+}

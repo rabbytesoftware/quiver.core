@@ -56,10 +56,17 @@ func (h *harness) start(
 ) {
 	t.Helper()
 	require.NoError(t, h.lc.Start())
-	require.NoError(t, h.queue.OnChanged(func(_ context.Context, queue downloadjob.Queue) { h.changes <- queue }))
-	h.ready()
+	h.follow(t)
 	h.lc.StartJobs(context.Background())
 	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
+}
+
+func (h *harness) follow(
+	t *testing.T,
+) {
+	t.Helper()
+	require.NoError(t, h.queue.OnChanged(func(_ context.Context, queue downloadjob.Queue) { h.changes <- queue }))
+	h.ready()
 }
 
 func (h *harness) ending(
@@ -126,6 +133,35 @@ func TestLifecycle_StopUnneededServices(
 
 	newLifecycle(t, &mocks.MockArrow{}, runningService(&stopped), &mocks.MockGraph{}).lc.StopUnneededServices(t.Context())
 
+	assert.Equal(t, []domain.Namespace{service}, stopped)
+}
+
+func TestLifecycle_AProcessThatEndedLate_StopsUnneededServicesAndWakesTheJobs(
+	t *testing.T,
+) {
+	stopped, reads := []domain.Namespace{}, make(chan *domainRuntime.ArrowRuntime, 3)
+	stillCarrying := &domainRuntime.ArrowRuntime{Ref: row, Execution: &domainRuntime.Execution{JobID: "a"}}
+	reads <- stillCarrying
+	rt := runningService(&stopped)
+	rt.GetRuntimeFn = func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return <-reads, nil
+	}
+	h := newLifecycle(t, &mocks.MockArrow{}, rt, &mocks.MockGraph{})
+	h.follow(t)
+	job := downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbUpdate, Stage: downloadjob.StageQueued}
+	require.NoError(t, h.queue.Enqueue(t.Context(), job))
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+	h.lc.StartJobs(context.Background())
+	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
+	reads <- stillCarrying
+	reads <- &domainRuntime.ArrowRuntime{Ref: row}
+
+	h.lc.OnEndedLate(t.Context())
+
+	assert.Equal(t, "interrupted", h.ending("a").Code)
 	assert.Equal(t, []domain.Namespace{service}, stopped)
 }
 

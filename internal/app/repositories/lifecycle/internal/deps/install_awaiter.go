@@ -93,8 +93,11 @@ func isInstallOf(
 func installFailure(
 	rt domainRuntime.ArrowRuntime,
 ) error {
-	if rt.LastReturn == nil || rt.LastReturn.Succeeded() {
-		return nil
+	if rt.LastReturn != nil && !rt.LastReturn.Succeeded() {
+		return fmt.Errorf("install of %s: %w", rt.Ref, apperrors.ErrStepFailed)
 	}
-	return fmt.Errorf("install of %s: %w", rt.Ref, apperrors.ErrStepFailed)
+	if rt.State == domain.ArrowStateAbsent {
+		return fmt.Errorf("install of %s: %w", rt.Ref, apperrors.ErrInterrupted)
+	}
+	return nil
 }

@@ -88,6 +88,7 @@ func (r *jobRunner) Abandon(
 	ns domain.Namespace,
 ) {
 	r.carrier.abandon(ns)
+	r.Wake()
 }
 
 func (r *jobRunner) run(

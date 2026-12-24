@@ -65,6 +65,12 @@ func TestInstallAwaited_AnotherJobInstallsIt(
 	}{
 		{"its run ends well", []*domainRuntime.ArrowRuntime{installingFor("job-2")}, []domainRuntime.ArrowRuntime{ready}, nil},
 		{"its run fails", []*domainRuntime.ArrowRuntime{installingFor("job-2")}, []domainRuntime.ArrowRuntime{failed}, apperrors.ErrStepFailed},
+		{
+			"what the last Core left of it has ended",
+			[]*domainRuntime.ArrowRuntime{installingFor("job-0")},
+			[]domainRuntime.ArrowRuntime{{Ref: knownDep, State: domain.ArrowStateAbsent}},
+			apperrors.ErrInterrupted,
+		},
 		{"it was installed meanwhile", []*domainRuntime.ArrowRuntime{&ready}, nil, nil},
 		{"nothing installs it", []*domainRuntime.ArrowRuntime{nil}, nil, apperrors.ErrStateViolation},
 		{

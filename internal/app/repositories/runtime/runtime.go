@@ -400,20 +400,10 @@ func (s *runtimeRepository) GetRuntime(
 }
 
 func (s *runtimeRepository) ListenEnded(
-	ctx context.Context,
+	_ context.Context,
 	ns domain.Namespace,
 ) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-	ch, unsub, err := s.axRuntime.Listen("runtime.ended."+ns.String(), 1)
-	if err != nil {
-		return nil, nil, err
-	}
-	resultCh := make(chan domainRuntime.ArrowRuntime, 1)
-	go func() {
-		if evt, ok := <-ch; ok {
-			resultCh <- evt.Aggregate
-		}
-	}()
-	return resultCh, unsub, nil
+	return runtimeinternal.ListenEnded(s.axRuntime, ns)
 }
 
 func (s *runtimeRepository) AwaitStopped(

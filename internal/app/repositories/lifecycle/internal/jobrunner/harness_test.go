@@ -3,6 +3,7 @@ package jobrunner_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -165,6 +166,21 @@ func (f *fakeCore) GetRuntime(
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.runtimes[ns], f.readErr
+}
+
+func (f *fakeCore) becomes(
+	ns domain.Namespace,
+	runtime *domainRuntime.ArrowRuntime,
+) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runtimes[ns] = runtime
+}
+
+func (f *fakeCore) restoredOnes() []domain.Namespace {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.restored)
 }
 
 func (f *fakeCore) heal() {

@@ -574,7 +574,7 @@ Injected into usecases. Methods include: `GetState`, `GetRuntime`, `Prepare` (wh
 
 ### 15.14 Runtime verbs + update bracket — `app/repositories/lifecycle`
 
-Injected into usecases. Methods: `Install` and `Update` (both answer with a download job), `Uninstall`, `Execute`, `Stop`, `Reset`, `Recheck` (PATCH re-check / catalog advance), `Methods` (what an arrow can do, with the consent each needs), `StopUnneededServices`, `Settling`, `HoldBadge`, `Drain`, `Start` (subscribes its `runtime.ended` reaction; called by `repositories.New` through `wireLifecycle`). Read the interface in `internal/app/repositories/lifecycle/lifecycle.go`.
+Injected into usecases. Methods: `Install` and `Update` (both answer with a download job), `Uninstall`, `Execute`, `Stop`, `Reset`, `Recheck` (PATCH re-check / catalog advance), `Methods` (what an arrow can do, with the consent each needs), `StopUnneededServices`, `OnEndedLate` (a process the last Core left has ended: its arrow's job can be concluded), `Settling`, `HoldBadge`, `Drain`, `Start` (subscribes its `runtime.ended` reaction; called by `repositories.New` through `wireLifecycle`). Read the interface in `internal/app/repositories/lifecycle/lifecycle.go`.
 
 Services start with the arrow that needs them and stop when nothing running needs them; `internal/service/services.go` is the only place that starts or stops one.
 

@@ -1326,6 +1326,7 @@ func (m *MockRecommendation) OnHomeRefreshed(
 
 type MockLifecycle struct {
 	MockLifecycleJobs
+	MockLifecycleLateEnds
 
 	UninstallFn func(
 		ctx context.Context,

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -53,10 +54,26 @@ func (r *recovery) restoreLeft(
 		if found && job.Stage == downloadjob.StageInstalling {
 			continue
 		}
-		err := r.restore(ctx, downloadjob.Job{Namespace: ns, Verb: downloadjob.VerbUpdate})
-		if err == nil {
-			continue
-		}
+		r.restoreOnce(ctx, ns)
+	}
+}
+
+func (r *recovery) restoreOnce(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	rt, err := r.runtime.GetRuntime(ctx, ns)
+	if err == nil && isUpdating(rt) {
+		r.ledger.await(ns.String(), func(ctx context.Context) error {
+			r.restoreOnce(ctx, ns)
+			return nil
+		})
+		return
+	}
+	if err == nil {
+		err = r.restore(ctx, downloadjob.Job{Namespace: ns, Verb: downloadjob.VerbUpdate})
+	}
+	if err != nil {
 		slog.WarnContext(ctx, "job runner: what was installed could not be restored, trying again at the next start",
 			"ns", ns, "err", err)
 	}
@@ -101,6 +118,10 @@ func (r *recovery) conclude(
 	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
 	if err != nil {
 		return fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
+	}
+	if isCarrying(rt, job.ID) {
+		r.ledger.await(job.ID, func(ctx context.Context) error { return r.conclude(ctx, job) })
+		return nil
 	}
 	if !endedWell(rt, job.ID) {
 		return r.interrupt(ctx, job)
@@ -167,6 +188,19 @@ func isLasting(
 		errors.Is(err, apperrors.ErrFetchFailed) ||
 		errors.Is(err, apperrors.ErrInvalidManifest) ||
 		errors.Is(err, apperrors.ErrStateViolation)
+}
+
+func isUpdating(
+	rt *domainRuntime.ArrowRuntime,
+) bool {
+	return rt != nil && rt.State == domain.ArrowStateUpdating
+}
+
+func isCarrying(
+	rt *domainRuntime.ArrowRuntime,
+	jobID string,
+) bool {
+	return rt != nil && rt.Execution != nil && rt.Execution.JobID == jobID
 }
 
 func endedWell(

@@ -49,10 +49,17 @@ func (l *ledger) write(
 		return
 	}
 	slog.ErrorContext(ctx, "job runner: the queue could not be written, trying again later", "job", jobID, "err", err)
-	l.mu.Lock()
-	l.unwritten[jobID] = entry
-	l.mu.Unlock()
+	l.await(jobID, entry)
 	l.later()
+}
+
+func (l *ledger) await(
+	jobID string,
+	entry func(ctx context.Context) error,
+) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.unwritten[jobID] = entry
 }
 
 func isRefusal(
