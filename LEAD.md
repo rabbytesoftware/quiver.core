@@ -221,3 +221,9 @@ From the review of 432e2fdb..030ee638 (rules agree), into the same small state a
 60. `turnedRuntime.turns` gets a channel for each job and never drops it, so it grows as long as Core runs. A turn goes when nobody holds it or waits for it; a begin, a cancel and an end that come together still share one. Test: after many jobs none is left; a waiter that gives up leaves none.
 61. No test covers that `ledger.close()` keeps a late pause from waking the runner (`isClosed`).
 62. One parameter a line, in tests too: `AdvanceFn` and `TargetUnmovedFn` (`holdSettling`) in lifecycle_test.go, the func type of `checkBeginDuringTheTurn` in turned_runtime_test.go.
+
+## 22:56Z
+The behaviour review of 432e2fdb..030ee638 found two; into the same small state (58 to 62):
+63. (With 59.) following.go:63 and :75-80: `wasHandedOver` is "the job list closed and the run said success", with no look at which arrow and operation it is. An ordinary arrow whose steps succeeded while Core still commits, and then both sockets lost, gives success and exit code 0, although the commit can still fail and be rolled back. Handing over only holds for an update of Core's own namespace (without its ref); everything else says that the connection was lost and its outcome isn't known, with a failing code. Test an ordinary arrow.
+64. app/container.go:68-71 and settle/settler.go:295-307: when `EnsureRegistered` fails, `StartJobs` runs on, the row still holds the old commit, and an update of Core that worked is recorded as failed and its kept manifest deleted. What runs is known from the running build's own commit, not from the row: compare with that. When it can't be told, nothing is recorded and nothing deleted. Test with a registration that fails.
+A new rule of the owner, for everybody: never bring external libraries into Quiver's own code (no vendor folder, no copied or patched module).
