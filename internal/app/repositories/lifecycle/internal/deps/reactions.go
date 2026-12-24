@@ -32,7 +32,7 @@ func (d *deps) maybeAutoUninstallStopped(
 	ns domain.Namespace,
 ) {
 	arrow, err := d.arrow.Get(ctx, ns)
-	if err != nil || arrow == nil || arrow.UserInstalled {
+	if err != nil || arrow == nil || d.isWanted(ctx, ns, *arrow) {
 		return
 	}
 	parents, err := d.graph.GetDependents(ctx, ns)
@@ -78,10 +78,26 @@ func (d *deps) retireWithout(
 		return
 	}
 	arrow, err := d.arrow.Get(ctx, depNs)
-	if err != nil || arrow == nil || arrow.UserInstalled {
+	if err != nil || arrow == nil || d.isWanted(ctx, depNs, *arrow) {
 		return
 	}
 	d.retire(ctx, depNs, state)
+}
+
+func (d *deps) isWanted(
+	ctx context.Context,
+	ns domain.Namespace,
+	arrow domain.Arrow,
+) bool {
+	if arrow.UserInstalled {
+		return true
+	}
+	needed, err := d.extensions.NeedsParent(ctx, ns)
+	if err != nil {
+		slog.WarnContext(ctx, "retire a dependency: which extensions need it", "ns", ns, "err", err)
+		return true
+	}
+	return needed
 }
 
 func (d *deps) retire(

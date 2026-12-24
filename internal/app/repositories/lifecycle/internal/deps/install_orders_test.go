@@ -2,6 +2,7 @@ package deps
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -155,6 +156,9 @@ type extensionRecord struct {
 	joined  []domain.Namespace
 	older   []error
 	refusal error
+	marked  []domain.Namespace
+	markErr error
+	needed  bool
 }
 
 func (r *extensionRecord) JoinParent(
@@ -174,6 +178,21 @@ func (r *extensionRecord) JoinWithOlder(
 	return r.refusal
 }
 
+func (r *extensionRecord) MarkParent(
+	_ context.Context,
+	extension domain.Namespace,
+) error {
+	r.marked = append(r.marked, extension)
+	return r.markErr
+}
+
+func (r *extensionRecord) NeedsParent(
+	context.Context,
+	domain.Namespace,
+) (bool, error) {
+	return r.needed, r.refusal
+}
+
 func extending(
 	ns domain.Namespace,
 ) *domain.Arrow {
@@ -186,46 +205,48 @@ func (l *library) depsWith(
 	return New(l.arrow, l.runtime, l.graph, bracket.NewTargets(), nil, record, nil, nil).(*deps)
 }
 
-func TestOrders_ADependencyThatIsAnExtensionJoinsItsParent(
+func TestOrders_ADependencyThatIsAnExtensionIsRefused(
 	t *testing.T,
 ) {
-	added := unknownDep + "@stable"
+	missing := apperrors.NewAffectedArrows(apperrors.ErrExtensionParentMissing, []domain.Namespace{"github.com/acme/server"})
 	testCases := []struct {
-		name       string
-		change     func(l *library)
-		refusal    error
-		wantJoined []domain.Namespace
-		wantErr    error
+		name   string
+		change func(l *library)
+		want   error
 	}{
-		{"none is one", func(*library) {}, nil, nil, nil},
+		{"none is one", func(*library) {}, nil},
 		{"one with a row", func(l *library) {
 			l.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) { return extending(ns), nil }
-		}, nil, []domain.Namespace{knownDep}, nil},
-		{"one without a row is added first", func(l *library) {
-			l.arrow.ResolveManifestFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) { return extending(added), nil }
-			l.arrow.AddDependencyFn = func(context.Context, domain.Namespace) (domain.Namespace, error) { return added, nil }
-		}, nil, []domain.Namespace{added}, nil},
-		{"one its parent refuses", func(l *library) {
+		}, missing},
+		{"one without a row", func(l *library) {
+			l.arrow.ResolveManifestFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) { return extending(ns), nil }
+		}, missing},
+		{"one that is installed", func(l *library) {
 			l.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) { return extending(ns), nil }
-		}, apperrors.ErrExtensionParentMissing, []domain.Namespace{knownDep}, apperrors.ErrExtensionParentMissing},
-		{"one that cannot be added", func(l *library) {
-			l.arrow.ResolveManifestFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) { return extending(added), nil }
-			l.arrow.AddDependencyFn = func(context.Context, domain.Namespace) (domain.Namespace, error) { return "", assert.AnError }
-		}, nil, nil, assert.AnError},
-		{"one that cannot be read", func(l *library) {
-			l.arrow.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, assert.AnError }
-		}, nil, nil, assert.AnError},
+			l.states[knownDep] = domain.ArrowStateReady
+		}, nil},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			l, record := newLibrary(), &extensionRecord{refusal: tc.refusal}
+			l, record := newLibrary(), &extensionRecord{}
 			tc.change(l)
 
-			orders, err := l.depsWith(record).Orders(t.Context(), installJob())
+			_, err := l.depsWith(record).Orders(t.Context(), installJob())
 
-			require.ErrorIs(t, err, tc.wantErr)
-			assert.Equal(t, tc.wantErr == nil, len(orders) == 3)
-			assert.Equal(t, tc.wantJoined, record.joined)
+			assert.Equal(t, tc.want == nil, err == nil)
+			assert.ErrorIs(t, err, errors.Unwrap(tc.want))
+			assert.Empty(t, record.joined)
 		})
 	}
+}
+
+func TestOrders_ADependencyThatCannotBeReadIsAnError(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.arrow.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, assert.AnError }
+
+	_, err := l.deps().Orders(t.Context(), installJob())
+
+	assert.ErrorIs(t, err, assert.AnError)
 }

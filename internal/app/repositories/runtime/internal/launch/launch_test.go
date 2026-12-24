@@ -862,12 +862,12 @@ func withoutParent(
 	return "", false, nil
 }
 
-func leavingOut(
-	leftOut []assembler.LeftOutStep,
+func leavingUnfilled(
+	unfilled []assembler.UnfilledStep,
 ) *runtimeMocks.MockAssembler {
 	return &runtimeMocks.MockAssembler{
 		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
-			return assembler.ResolvedExecution{LeftOut: leftOut}, nil
+			return assembler.ResolvedExecution{Unfilled: unfilled}, nil
 		},
 	}
 }
@@ -893,23 +893,23 @@ func endsOfLines(
 	return ends
 }
 
-func TestBegin_TheLogNamesTheStepsLeftOut(
+func TestBegin_TheLogNamesWhatIsNotFilledIn(
 	t *testing.T,
 ) {
 	stop := func(l launch.Launch) error { return l.BeginStop(t.Context(), testNs()) }
 	uninstall := func(l launch.Launch) error { return l.BeginUninstall(t.Context(), testNs(), nil) }
-	two := []assembler.LeftOutStep{{Title: "remove", Names: []string{"REF"}}, {Title: "tidy", Names: []string{"REF", "TOOL"}}}
+	two := []assembler.UnfilledStep{{Title: "remove", Names: []string{"REF"}}, {Title: "tidy", Names: []string{"REF", "TOOL"}}}
 	testCases := []struct {
-		name    string
-		seed    func(t *testing.T, ax asynx.Asynx[domainRuntime.ArrowRuntime], ns domain.Namespace)
-		begin   func(l launch.Launch) error
-		leftOut []assembler.LeftOutStep
-		isBegun bool
-		want    []string
+		name     string
+		seed     func(t *testing.T, ax asynx.Asynx[domainRuntime.ArrowRuntime], ns domain.Namespace)
+		begin    func(l launch.Launch) error
+		unfilled []assembler.UnfilledStep
+		isBegun  bool
+		want     []string
 	}{
 		{"an uninstall", seedReadyRuntime, uninstall, two, true, []string{"uninstall step=remove names=[REF]", `uninstall step=tidy names="[REF TOOL]"`}},
 		{"a stop", seedRunningRuntime, stop, two[:1], true, []string{"stop step=remove names=[REF]"}},
-		{"none left out", seedReadyRuntime, uninstall, nil, true, []string{}},
+		{"every value is filled in", seedReadyRuntime, uninstall, nil, true, []string{}},
 		{"an uninstall that is refused", seedRunningRuntime, uninstall, two, false, []string{}},
 		{"a stop that is refused", seedReadyRuntime, stop, two, false, []string{}},
 	}
@@ -918,7 +918,7 @@ func TestBegin_TheLogNamesTheStepsLeftOut(
 			axRuntime, text := newTestAsynxRuntime(t), logged(t)
 			tc.seed(t, axRuntime, testNs())
 
-			err := tc.begin(launch.New(axRuntime, leavingOut(tc.leftOut), absent))
+			err := tc.begin(launch.New(axRuntime, leavingUnfilled(tc.unfilled), absent))
 
 			assert.Equal(t, tc.isBegun, err == nil)
 			assert.Equal(t, tc.want, endsOfLines(text.String()))

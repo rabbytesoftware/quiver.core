@@ -113,7 +113,7 @@ func New(
 	settler := settle.New(arrow, runtime, targets, inFlight, held)
 	withdrawing := &withdrawer{queue: queue, holding: held}
 	services := service.New(arrow, runtime, graph)
-	extensions := extension.New(arrow, runtime, graph, withdrawing.Withdraw, domain.CurrentOS())
+	extensions := extension.New(arrow, runtime, graph, withdrawing.Withdraw, withdrawing.hasJob, domain.CurrentOS())
 	dependencies := deps.New(arrow, runtime, graph, targets, services, extensions, withdrawing.Withdraw, settler.OnUpdateEnded)
 	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, extensions, held)
 	performers := map[downloadjob.Verb]jobrunner.Performer{

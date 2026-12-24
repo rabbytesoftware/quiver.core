@@ -28,6 +28,9 @@ type family struct {
 	rows     map[domain.Namespace]domain.Arrow
 	releases []domain.Arrow
 	linked   []domain.Namespace
+	parents  map[domain.Namespace]domain.Namespace
+	jobs     map[domain.Namespace]bool
+	stops    map[domain.Namespace]domainRuntime.Return
 	needing  map[domain.Namespace][]domain.Namespace
 	reasons  map[domain.Namespace]string
 	errors   map[string]error
@@ -54,7 +57,7 @@ func newFamily() *family {
 }
 
 func (f *family) extensions() Extension {
-	return New(f, f, f, f.withdraw, domain.OSLinuxAMD64)
+	return New(f, f, f, f.withdraw, f.hasJob, domain.OSLinuxAMD64)
 }
 
 func (f *family) Get(
@@ -154,6 +157,40 @@ func (f *family) ExtensionsOf(
 	return f.linked, f.errors["extensions"]
 }
 
+func (f *family) ParentOf(
+	_ context.Context,
+	extension domain.Namespace,
+) (parent domain.Namespace, linked bool, err error) {
+	parent, linked = f.parents[extension]
+	return parent, linked, f.errors["parent"]
+}
+
+func (f *family) hasJob(
+	_ context.Context,
+	ns domain.Namespace,
+) (bool, error) {
+	return f.jobs[ns], f.errors["job"]
+}
+
+func (f *family) BeginStop(
+	_ context.Context,
+	ns domain.Namespace,
+) error {
+	if err := f.record("stop " + ns.String()); err != nil {
+		return err
+	}
+	f.be(ns, domain.ArrowStateStopping)
+	return nil
+}
+
+func (f *family) AwaitStopped(
+	_ context.Context,
+	ns domain.Namespace,
+) error {
+	f.be(ns, domain.ArrowStateReady)
+	return f.errors["await stop"]
+}
+
 func (f *family) GetDependents(
 	_ context.Context,
 	ns domain.Namespace,
@@ -176,6 +213,9 @@ func (f *family) GetRuntime(
 ) (*domainRuntime.ArrowRuntime, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if stop, stopped := f.stops[ns]; stopped && f.states[ns] == domain.ArrowStateReady {
+		return &domainRuntime.ArrowRuntime{Ref: ns, State: f.states[ns], LastReturn: &stop}, f.errors["runtime"]
+	}
 	reason := f.reasons[ns]
 	last := &domainRuntime.Return{Steps: []domainRuntime.StepProgress{{Error: &reason}}}
 	return &domainRuntime.ArrowRuntime{Ref: ns, State: f.states[ns], LastReturn: last}, f.errors["runtime"]
@@ -255,5 +295,5 @@ func TestExtension_JoinsAParentAndLeavesWithIt(
 	require.NoError(t, extensions.JoinParent(t.Context(), maps))
 	require.NoError(t, family.remove(t.Context(), extensions))
 
-	assert.Equal(t, []string{linkMaps, wantServer, uninstallMaps, uninstallSkins, "leave"}, family.recorded())
+	assert.Equal(t, []string{linkMaps, uninstallMaps, uninstallSkins, "leave"}, family.recorded())
 }

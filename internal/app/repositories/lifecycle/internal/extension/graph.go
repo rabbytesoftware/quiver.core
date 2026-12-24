@@ -20,6 +20,10 @@ type Graph interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
+	ParentOf(
+		ctx context.Context,
+		extension domain.Namespace,
+	) (parent domain.Namespace, linked bool, err error)
 	ExtensionsOf(
 		ctx context.Context,
 		parent domain.Namespace,

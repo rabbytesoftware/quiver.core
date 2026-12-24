@@ -110,14 +110,7 @@ func (a *admission) join(
 	installed []domain.Arrow,
 	extension domain.Arrow,
 ) error {
-	parent := installed[a.accepting(installed, extension)].Namespace
-	if err := a.graph.LinkExtension(ctx, ns, parent); err != nil {
-		return err
-	}
-	if err := a.arrow.MarkUserInstalled(ctx, parent); err != nil {
-		return fmt.Errorf("mark %s as wanted: %w", parent, err)
-	}
-	return nil
+	return a.graph.LinkExtension(ctx, ns, installed[a.accepting(installed, extension)].Namespace)
 }
 
 func (a *admission) requireParents(

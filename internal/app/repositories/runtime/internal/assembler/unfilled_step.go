@@ -1,6 +1,6 @@
 package assembler
 
-type LeftOutStep struct {
+type UnfilledStep struct {
 	Title string
 	Names []string
 }

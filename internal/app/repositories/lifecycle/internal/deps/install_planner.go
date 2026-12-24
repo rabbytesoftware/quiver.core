@@ -48,7 +48,7 @@ func (p *installPlanner) PlanInstall(
 	if !needed {
 		return p.planMissing(ctx, ns)
 	}
-	if err := p.joining.Join(ctx, ns); err != nil {
+	if err := p.joinParent(ctx, ns); err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
 	if _, err := p.graph.Resolve(ctx, ns); err != nil {
@@ -59,6 +59,22 @@ func (p *installPlanner) PlanInstall(
 	}
 	target, err = p.recordedTarget(ctx, ns)
 	return target, err == nil, err
+}
+
+func (p *installPlanner) joinParent(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	closeBracket, err := p.brackets.Open(ctx, ns)
+	if err != nil {
+		return err
+	}
+	defer closeBracket()
+	waits, err := stateIs(ctx, p.runtime, ns, needsFiles)
+	if err != nil || !waits {
+		return err
+	}
+	return p.extensions.JoinParent(ctx, ns)
 }
 
 func (p *installPlanner) advancedNeedsInstall(

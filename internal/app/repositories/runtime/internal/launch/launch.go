@@ -280,18 +280,18 @@ func (l *launch) stop(
 	if err != nil {
 		return err
 	}
-	warnOfLeftOut(ctx, ns, domain.MethodStop, resolved.LeftOut)
+	warnOfUnfilled(ctx, ns, domain.MethodStop, resolved.Unfilled)
 	return nil
 }
 
-func warnOfLeftOut(
+func warnOfUnfilled(
 	ctx context.Context,
 	ns domain.Namespace,
 	method string,
-	leftOut []assembler.LeftOutStep,
+	unfilled []assembler.UnfilledStep,
 ) {
-	for _, step := range leftOut {
-		slog.WarnContext(ctx, "runtime: step not run, its command names a value that isn't plain", "ns", ns, "method", methodOp(method), "step", step.Title, "names", step.Names)
+	for _, step := range unfilled {
+		slog.WarnContext(ctx, "runtime: a name in the command of a step stays as it is written", "ns", ns, "method", methodOp(method), "step", step.Title, "names", step.Names)
 	}
 }
 
@@ -339,7 +339,7 @@ func (l *launch) uninstall(
 	if err != nil {
 		return l.answerSendError(ctx, ns, "begin uninstall", "uninstall", err)
 	}
-	warnOfLeftOut(ctx, ns, domain.MethodUninstall, resolved.LeftOut)
+	warnOfUnfilled(ctx, ns, domain.MethodUninstall, resolved.Unfilled)
 	return nil
 }
 

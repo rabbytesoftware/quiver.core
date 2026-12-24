@@ -16,6 +16,14 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domainRuntime.ArrowRuntime, error)
+	BeginStop(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	AwaitStopped(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	BeginUninstall(
 		ctx context.Context,
 		ns domain.Namespace,

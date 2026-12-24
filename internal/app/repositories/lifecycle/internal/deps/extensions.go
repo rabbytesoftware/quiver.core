@@ -16,6 +16,14 @@ type Extensions interface {
 		ns domain.Namespace,
 		refusal error,
 	) error
+	MarkParent(
+		ctx context.Context,
+		extension domain.Namespace,
+	) error
+	NeedsParent(
+		ctx context.Context,
+		parent domain.Namespace,
+	) (bool, error)
 	RemoveWithParent(
 		ctx context.Context,
 		parent domain.Namespace,

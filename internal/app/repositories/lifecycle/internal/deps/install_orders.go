@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/joining"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -15,7 +15,6 @@ type installOrders struct {
 	arrow   Arrow
 	runtime Runtime
 	graph   Graph
-	joining joining.Joining
 }
 
 func (o *installOrders) Orders(
@@ -79,11 +78,42 @@ func (o *installOrders) orderIf(
 	if err != nil || !holds {
 		return nil, err
 	}
-	order, err = o.joining.Joined(ctx, declared, order)
-	if err != nil {
+	if err := o.requireNoExtension(ctx, order); err != nil {
 		return nil, err
 	}
 	return []domainRuntime.RunOrder{order}, nil
+}
+
+func (o *installOrders) requireNoExtension(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	missing, err := stateIs(ctx, o.runtime, order.Namespace, needsFiles)
+	if err != nil || !missing {
+		return err
+	}
+	arrow, err := o.manifestOf(ctx, order)
+	if err != nil {
+		return err
+	}
+	if arrow.Extends == nil {
+		return nil
+	}
+	return apperrors.NewAffectedArrows(apperrors.ErrExtensionParentMissing, []domain.Namespace{arrow.Extends.Arrow})
+}
+
+func (o *installOrders) manifestOf(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) (*domain.Arrow, error) {
+	if order.Manifest != nil {
+		return order.Manifest, nil
+	}
+	row, err := o.arrow.Get(ctx, order.Namespace)
+	if err != nil {
+		return nil, fmt.Errorf("read dep %s: %w", order.Namespace, err)
+	}
+	return row, nil
 }
 
 func (o *installOrders) depOrder(

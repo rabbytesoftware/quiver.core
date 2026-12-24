@@ -2,6 +2,7 @@ package step
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -760,18 +761,19 @@ func TestDependenciesStep_Resolve_ReturnsItself(t *testing.T) {
 	assert.Equal(t, "install deps", got.Title())
 }
 
-func TestRunStep_WithoutRunning(
+func TestRunStep_LeavingAsWritten(
 	t *testing.T,
 ) {
-	left := NewRunStep("remove", "rm x", true, "1m", true).WithUI(UIOptions{Title: "x"}).WithoutRunning()
+	plain := NewRunStep("remove", "rm ${REF}", true, "1m", true)
+	left := plain.LeavingAsWritten([]string{"REF"})
 
-	data, err := json.Marshal(StepList{left})
+	data, err := json.Marshal(StepList{left, plain})
 	require.NoError(t, err)
 	var read StepList
 	require.NoError(t, json.Unmarshal(data, &read))
 
-	want := NewRunStep("remove", "", false, "", true)
-	want.LeftOut = true
-	assert.Equal(t, StepList{want}, read)
-	assert.Equal(t, want, left)
+	want := plain
+	want.AsWritten = []string{"REF"}
+	assert.Equal(t, StepList{want, plain}, read)
+	assert.Equal(t, 1, strings.Count(string(data), "as_written"))
 }

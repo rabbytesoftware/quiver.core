@@ -16,9 +16,7 @@ import (
 
 const (
 	linkMaps       = "link github.com/acme/maps@stable to github.com/acme/server@stable"
-	wantServer     = "want github.com/acme/server@stable"
 	linkMapsOlder  = "link github.com/acme/maps@stable to github.com/acme/server@v1.*"
-	wantOlder      = "want github.com/acme/server@v1.*"
 	walkMaps       = "walk the releases of github.com/acme/maps@stable"
 	unlinkMaps     = "unlink github.com/acme/maps@stable"
 	acceptedRun    = "./add map"
@@ -89,11 +87,11 @@ func TestJoinParent(
 		wantCalls []string
 		want      error
 	}{
-		{"the installed version", func(*family) {}, []string{linkMaps, wantServer}, nil},
+		{"the installed version", func(*family) {}, []string{linkMaps}, nil},
 		{
 			"the version last used of two that take it",
 			func(family *family) { family.states[olderServer] = domain.ArrowStateRunning },
-			[]string{linkMapsOlder, wantOlder},
+			[]string{linkMapsOlder},
 			nil,
 		},
 		{
@@ -102,7 +100,7 @@ func TestJoinParent(
 				family.states[olderServer] = domain.ArrowStateReady
 				family.rows[olderServer] = serverTaking("./old map", family.rows[olderServer].LastUsedAt)
 			},
-			[]string{linkMaps, wantServer},
+			[]string{linkMaps},
 			nil,
 		},
 		{
@@ -128,7 +126,7 @@ func TestJoinParent(
 				family.rows[maps] = extensionRunning(maps, notAcceptedRun)
 				family.releases = []domain.Arrow{family.rows[maps], extensionRunning(maps, acceptedRun)}
 			},
-			[]string{walkMaps, linkMaps, wantServer},
+			[]string{walkMaps, linkMaps},
 			nil,
 		},
 		{
@@ -205,7 +203,7 @@ func TestJoinWithOlder(
 		wantCalls []string
 		want      error
 	}{
-		{"a release fits", func(family *family) { family.releases = []domain.Arrow{older} }, []string{walkMaps, linkMaps, wantServer}, nil},
+		{"a release fits", func(family *family) { family.releases = []domain.Arrow{older} }, []string{walkMaps, linkMaps}, nil},
 		{"none fits", func(*family) {}, []string{walkMaps}, refusal},
 		{
 			"its parent is gone", func(family *family) { family.states[server] = domain.ArrowStateAbsent }, nil,
@@ -249,15 +247,6 @@ func TestJoinParent_WhatCannotBeReadLinksNothing(
 			assert.Empty(t, family.recorded())
 		})
 	}
-}
-
-func TestJoinParent_AParentThatCannotBeKeptIsAnError(
-	t *testing.T,
-) {
-	family := newAdmissionFamily()
-	family.errors[wantServer] = assert.AnError
-
-	assert.ErrorIs(t, family.extensions().JoinParent(t.Context(), maps), assert.AnError)
 }
 
 func TestRequireNoneStranded(

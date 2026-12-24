@@ -30,13 +30,20 @@ func (h *harness) withdraw(
 	return h.withdrawErr
 }
 
+func noJob(
+	context.Context,
+	domain.Namespace,
+) (bool, error) {
+	return false, nil
+}
+
 func newUC(
 	a *mocks.MockArrow,
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) *harness {
 	h := &harness{arrow: a}
-	extensions := extension.New(a, rt, g, h.withdraw, domain.CurrentOS())
+	extensions := extension.New(a, rt, g, h.withdraw, noJob, domain.CurrentOS())
 	h.deps = New(a, rt, g, bracket.NewTargets(), service.New(a, rt, g), extensions, h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
 		h.updatesEnded = append(h.updatesEnded, rt)
 	}).(*deps)

@@ -133,3 +133,24 @@ func TestOnRuntimeEnded_StopsTheServicesNothingNeeds(
 
 	assert.Equal(t, []domain.Namespace{neededNoMore}, stopped)
 }
+
+func TestIsWanted(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		arrow  domain.Arrow
+		record *extensionRecord
+		want   bool
+	}{
+		{"the person asked for it", domain.Arrow{UserInstalled: true}, &extensionRecord{}, true},
+		{"an extension needs it", domain.Arrow{}, &extensionRecord{needed: true}, true},
+		{"nobody does", domain.Arrow{}, &extensionRecord{}, false},
+		{"that cannot be read", domain.Arrow{}, &extensionRecord{refusal: assert.AnError}, true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, newLibrary().depsWith(tc.record).isWanted(t.Context(), knownDep, tc.arrow))
+		})
+	}
+}

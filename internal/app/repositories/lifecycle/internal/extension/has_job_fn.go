@@ -1,4 +1,4 @@
-package joining
+package extension
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type WaitsFn func(
+type HasJobFn func(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (bool, error)

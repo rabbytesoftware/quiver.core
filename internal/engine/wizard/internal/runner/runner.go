@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -151,7 +152,7 @@ func (r *runner) provisionApp(
 	s domainstep.Step,
 ) error {
 	run, ok := s.(domainstep.RunStep)
-	if !ok || !strings.Contains(run.Command.Resolve(sr.OSArch.String()), "${"+domain.VarArrowApp+"}") {
+	if !ok || slices.Contains(run.AsWritten, domain.VarArrowApp) || !strings.Contains(run.Command.Resolve(sr.OSArch.String()), "${"+domain.VarArrowApp+"}") {
 		return nil
 	}
 	app, err := r.shelf.AppEntry(ctx, sr.WorkDir)

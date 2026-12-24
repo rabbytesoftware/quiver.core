@@ -36,6 +36,17 @@ func (w *withdrawer) Withdraw(
 	return nil
 }
 
+func (w *withdrawer) hasJob(
+	ctx context.Context,
+	ns domain.Namespace,
+) (bool, error) {
+	_, found, err := w.queue.Find(ctx, ns)
+	if err != nil {
+		return false, fmt.Errorf("find the job of %s: %w", ns, err)
+	}
+	return found, nil
+}
+
 func endedMeanwhile(
 	err error,
 ) bool {

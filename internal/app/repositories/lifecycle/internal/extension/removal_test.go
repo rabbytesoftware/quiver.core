@@ -12,12 +12,34 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 const (
 	uninstallMaps  = "uninstall github.com/acme/maps@stable"
+	stopSkins      = "stop github.com/acme/skins@stable"
 	uninstallSkins = "uninstall github.com/acme/skins@stable"
 )
+
+func failedStop(
+	reason string,
+) domainRuntime.Return {
+	return domainRuntime.Return{
+		Method: domain.MethodStop, Outcome: domainRuntime.ExecutionOutcomeFailed,
+		Steps: []domainRuntime.StepProgress{{Error: &reason}},
+	}
+}
+
+func TestRemoveWithParent_AStopThatCannotBeAwaitedKeepsTheParent(
+	t *testing.T,
+) {
+	family := newFamily()
+	family.states[maps], family.errors["await stop"] = domain.ArrowStateRunning, assert.AnError
+
+	require.ErrorIs(t, family.remove(t.Context(), family.extensions()), assert.AnError)
+
+	assert.NotContains(t, family.recorded(), "leave")
+}
 
 func TestRemoveWithParent_Order(
 	t *testing.T,
@@ -71,10 +93,40 @@ func TestRemoveWithParent_Order(
 			&RemovalError{skins, []domain.Namespace{maps}, &stepError{"exit status 1"}},
 		},
 		{
-			"one that runs is not stopped",
+			"one that runs is stopped first",
 			func(family *family) { family.states[skins] = domain.ArrowStateRunning },
-			[]string{uninstallMaps, uninstallSkins},
-			&RemovalError{skins, []domain.Namespace{maps}, apperrors.NewStateViolation("uninstall", "running")},
+			[]string{uninstallMaps, stopSkins, uninstallSkins, "leave"},
+			nil,
+		},
+		{
+			"one that runs without Core is stopped too",
+			func(family *family) { family.states[skins] = domain.ArrowStateDetached },
+			[]string{uninstallMaps, stopSkins, uninstallSkins, "leave"},
+			nil,
+		},
+		{
+			"one that is stopping is waited for",
+			func(family *family) { family.states[skins] = domain.ArrowStateStopping },
+			[]string{uninstallMaps, uninstallSkins, "leave"},
+			nil,
+		},
+		{
+			"one that cannot be stopped",
+			func(family *family) {
+				family.states[skins] = domain.ArrowStateRunning
+				family.errors[stopSkins] = apperrors.ErrStateViolation
+			},
+			[]string{uninstallMaps, stopSkins},
+			&RemovalError{skins, []domain.Namespace{maps}, apperrors.ErrStateViolation},
+		},
+		{
+			"one whose stop fails",
+			func(family *family) {
+				family.states[skins] = domain.ArrowStateRunning
+				family.stops = map[domain.Namespace]domainRuntime.Return{skins: failedStop("exit status 1")}
+			},
+			[]string{uninstallMaps, stopSkins},
+			&RemovalError{skins, []domain.Namespace{maps}, &stepError{"exit status 1"}},
 		},
 		{
 			"one whose job already installs",

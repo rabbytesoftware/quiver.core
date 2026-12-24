@@ -98,7 +98,7 @@ func (d *deps) retireRemovedDep(
 		return
 	}
 	arrow, getErr := d.arrow.Get(ctx, depNs)
-	if getErr != nil || arrow == nil || arrow.UserInstalled {
+	if getErr != nil || arrow == nil || d.isWanted(ctx, depNs, *arrow) {
 		return
 	}
 	hasDeps, depsErr := d.graph.HasDependents(ctx, depNs, "")

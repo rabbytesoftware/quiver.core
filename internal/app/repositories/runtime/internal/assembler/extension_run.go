@@ -56,7 +56,7 @@ func (e *extensionRun) filledIn(
 	}
 	folders := append(e.folders(ctx, requested.target), vars[domain.VarInstallPath], folder)
 	if requested.leaves() {
-		filled.Steps, filled.LeftOut = e.withoutRunsReadByShell(requested.steps, filled.Variables, folders)
+		filled.Steps, filled.Unfilled = e.withNamesAsWritten(requested.steps, filled.Variables, folders)
 		return filled, nil
 	}
 	problems := e.problemsOf(requested, filled.Variables, folders)
@@ -66,11 +66,11 @@ func (e *extensionRun) filledIn(
 	return filled, nil
 }
 
-func (e *extensionRun) withoutRunsReadByShell(
+func (e *extensionRun) withNamesAsWritten(
 	steps []domainStep.Step,
 	vars map[string]string,
 	folders []string,
-) (kept []domainStep.Step, leftOut []LeftOutStep) {
+) (kept []domainStep.Step, unfilled []UnfilledStep) {
 	kept = slices.Clone(steps)
 	for i, step := range steps {
 		names := e.readByShell(step, vars, folders)
@@ -78,10 +78,10 @@ func (e *extensionRun) withoutRunsReadByShell(
 		if !isRun || len(names) == 0 {
 			continue
 		}
-		kept[i] = run.WithoutRunning()
-		leftOut = append(leftOut, LeftOutStep{Title: step.Title(), Names: names})
+		kept[i] = run.LeavingAsWritten(names)
+		unfilled = append(unfilled, UnfilledStep{Title: step.Title(), Names: names})
 	}
-	return kept, leftOut
+	return kept, unfilled
 }
 
 func (e *extensionRun) problemsOf(

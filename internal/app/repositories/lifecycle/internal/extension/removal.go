@@ -225,6 +225,9 @@ func (r *removal) uninstall(
 	ctx context.Context,
 	extension domain.Namespace,
 ) error {
+	if err := r.stop(ctx, extension); err != nil {
+		return err
+	}
 	refused := r.runtime.BeginUninstall(ctx, extension, nil)
 	if refused != nil && !r.isLeaving(ctx, extension) {
 		return refused
@@ -237,6 +240,63 @@ func (r *removal) uninstall(
 		return fmt.Errorf("get runtime of %s: %w", extension, err)
 	}
 	if rt == nil || !rt.State.IsInstalled() {
+		return nil
+	}
+	return newStepError(rt.LastReturn)
+}
+
+func (r *removal) stop(
+	ctx context.Context,
+	extension domain.Namespace,
+) error {
+	state, err := r.runtime.GetState(ctx, extension)
+	if err != nil {
+		return fmt.Errorf("get state of %s: %w", extension, err)
+	}
+	if !isUp(state) && !isEnding(state) {
+		return nil
+	}
+	if isUp(state) {
+		err = r.runtime.BeginStop(ctx, extension)
+	}
+	if err != nil && r.isStillUp(ctx, extension) {
+		return err
+	}
+	if err := r.runtime.AwaitStopped(ctx, extension); err != nil {
+		return err
+	}
+	return r.requireStopped(ctx, extension)
+}
+
+func isUp(
+	state domain.ArrowState,
+) bool {
+	return state == domain.ArrowStateRunning || state == domain.ArrowStateDetached
+}
+
+func isEnding(
+	state domain.ArrowState,
+) bool {
+	return state == domain.ArrowStateStopping || state == domain.ArrowStateDraining
+}
+
+func (r *removal) isStillUp(
+	ctx context.Context,
+	extension domain.Namespace,
+) bool {
+	state, err := r.runtime.GetState(ctx, extension)
+	return err != nil || isUp(state)
+}
+
+func (r *removal) requireStopped(
+	ctx context.Context,
+	extension domain.Namespace,
+) error {
+	rt, err := r.runtime.GetRuntime(ctx, extension)
+	if err != nil {
+		return fmt.Errorf("get runtime of %s: %w", extension, err)
+	}
+	if rt == nil || rt.LastReturn == nil || rt.LastReturn.Method != domain.MethodStop || rt.LastReturn.Succeeded() {
 		return nil
 	}
 	return newStepError(rt.LastReturn)

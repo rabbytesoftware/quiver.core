@@ -33,9 +33,6 @@ func (h *handler) Execute(
 	req wizstep.Request,
 	s domainstep.RunStep,
 ) error {
-	if s.LeftOut {
-		return nil
-	}
 	if req.WorkDir == "" {
 		return ErrNoWorkDir
 	}
@@ -50,7 +47,7 @@ func (h *handler) Execute(
 		defer cancel()
 	}
 
-	command := req.Expand(s.Command.Resolve(req.OSArch.String()))
+	text := textOf(req, s)
 
 	closeSurface, err := openSurface(req, s.UI)
 	if err != nil {
@@ -58,9 +55,10 @@ func (h *handler) Execute(
 	}
 	defer closeSurface()
 
-	config := runtime.NewConfig([]string{command})
+	config := runtime.NewConfig([]string{text.Command})
 	config.ShellWrap = true
 	config.WorkDir = req.WorkDir
+	config.Env = text.Env
 
 	proc, err := h.rt.Start(stepCtx, config)
 	if err != nil {

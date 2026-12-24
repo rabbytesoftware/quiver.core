@@ -160,7 +160,7 @@ func assertFolder(
 	require.NoError(t, leavingErr, command)
 	assert.Equal(t, isPlain, err == nil, command)
 	assert.Equal(t, isPlain, !errors.Is(err, apperrors.ErrExtensionNotAccepted), command)
-	assert.Equal(t, isPlain, len(left.LeftOut) == 0, command)
+	assert.Equal(t, isPlain, len(left.Unfilled) == 0, command)
 }
 
 func TestExtensionRun_EveryMethod(
@@ -240,14 +240,14 @@ func leavingSteps() domainStep.StepList {
 	}
 }
 
-func notRun(
-	title string,
-	exitOnFailure bool,
+func asWritten(
+	step domainStep.Step,
+	names ...string,
 ) domainStep.Step {
-	return domainStep.NewRunStep(title, "", false, "", exitOnFailure).WithoutRunning()
+	return step.(domainStep.RunStep).LeavingAsWritten(names)
 }
 
-func TestExtensionRun_OneThatLeavesDoesNotRunAStepWithAValueTheShellReads(
+func TestExtensionRun_OneThatLeavesKeepsTheNameOfAValueTheShellReads(
 	t *testing.T,
 ) {
 	steps := leavingSteps()
@@ -256,23 +256,23 @@ func TestExtensionRun_OneThatLeavesDoesNotRunAStepWithAValueTheShellReads(
 		ref  string
 		tool string
 		want []domainStep.Step
-		left []LeftOutStep
+		left []UnfilledStep
 	}{
 		{"every value is plain", "v1", "./tool", steps, nil},
 		{
 			"the version isn't", "v1;reboot", "./tool",
-			[]domainStep.Step{notRun("version", true), steps[1], notRun("both", false), steps[3], steps[4]},
-			[]LeftOutStep{{Title: "version", Names: []string{"REF"}}, {Title: "both", Names: []string{"REF"}}},
+			[]domainStep.Step{asWritten(steps[0], "REF"), steps[1], asWritten(steps[2], "REF"), steps[3], steps[4]},
+			[]UnfilledStep{{Title: "version", Names: []string{"REF"}}, {Title: "both", Names: []string{"REF"}}},
 		},
 		{
 			"the tool isn't", "v1", "--force",
-			[]domainStep.Step{steps[0], steps[1], notRun("both", false), steps[3], steps[4]},
-			[]LeftOutStep{{Title: "both", Names: []string{libraryTool}}},
+			[]domainStep.Step{steps[0], steps[1], asWritten(steps[2], libraryTool), steps[3], steps[4]},
+			[]UnfilledStep{{Title: "both", Names: []string{libraryTool}}},
 		},
 		{
 			"neither is", "v1;reboot", "--force",
-			[]domainStep.Step{notRun("version", true), steps[1], notRun("both", false), steps[3], steps[4]},
-			[]LeftOutStep{{Title: "version", Names: []string{"REF"}}, {Title: "both", Names: []string{"REF", libraryTool}}},
+			[]domainStep.Step{asWritten(steps[0], "REF"), steps[1], asWritten(steps[2], "REF", libraryTool), steps[3], steps[4]},
+			[]UnfilledStep{{Title: "version", Names: []string{"REF"}}, {Title: "both", Names: []string{"REF", libraryTool}}},
 		},
 	}
 	for _, tc := range testCases {
@@ -291,13 +291,13 @@ func TestExtensionRun_OneThatLeavesDoesNotRunAStepWithAValueTheShellReads(
 			require.NoError(t, uninstallErr)
 			assert.Equal(t, stop, uninstall)
 			assert.Equal(t, tc.want, uninstall.Steps)
-			assert.Equal(t, tc.left, uninstall.LeftOut)
+			assert.Equal(t, tc.left, uninstall.Unfilled)
 			assert.Equal(t, tc.ref, uninstall.Variables[domain.VarRef])
 		})
 	}
 }
 
-func TestExtensionRun_OneThatLeavesWithoutAParentDoesNotRunAStepWithItsFolder(
+func TestExtensionRun_OneThatLeavesWithoutAParentKeepsTheNameOfItsFolder(
 	t *testing.T,
 ) {
 	h := newHousehold()
@@ -307,8 +307,8 @@ func TestExtensionRun_OneThatLeavesWithoutAParentDoesNotRunAStepWithItsFolder(
 	got, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodUninstall, nil)
 
 	require.NoError(t, err)
-	assert.Equal(t, []domainStep.Step{notRun("add", true)}, got.Steps)
-	assert.Equal(t, []LeftOutStep{{Title: "add", Names: []string{"PARENT_PATH"}}}, got.LeftOut)
+	assert.Equal(t, []domainStep.Step{asWritten(domainStep.NewRunStep("add", "rm ${PARENT_PATH}/maps", false, "", true), "PARENT_PATH")}, got.Steps)
+	assert.Equal(t, []UnfilledStep{{Title: "add", Names: []string{"PARENT_PATH"}}}, got.Unfilled)
 }
 
 func TestExtensionRun_AnUpdateIsJudgedByItsNewManifest(
