@@ -65,18 +65,18 @@ func (g *group) start(
 	),
 	watch func(
 		run context.Context,
-		cancel context.CancelFunc,
+		cancel context.CancelCauseFunc,
 	),
 ) bool {
 	if !g.admit() {
 		return false
 	}
 
-	runCtx, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancelCause(ctx)
 	go watch(runCtx, cancel)
 	go func() {
 		defer g.running.Done()
-		defer cancel()
+		defer cancel(nil)
 		run(runCtx)
 	}()
 	return true
@@ -123,20 +123,20 @@ func (g *group) untilEnded(
 
 func (g *group) cancelAtStop(
 	run context.Context,
-	cancel context.CancelFunc,
+	cancel context.CancelCauseFunc,
 ) {
 	select {
 	case <-g.ending:
-		cancel()
+		cancel(ErrEnding)
 	case <-run.Done():
 	}
 }
 
 func (g *group) cancelHalfway(
 	run context.Context,
-	cancel context.CancelFunc,
+	cancel context.CancelCauseFunc,
 ) {
-	defer cancel()
+	defer cancel(ErrEnding)
 	select {
 	case <-run.Done():
 		return
