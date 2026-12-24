@@ -192,19 +192,19 @@ func runCLI(t *testing.T, f *fakeDaemon, outputFormat string, args ...string) (s
 
 // ─── Cmd ─────────────────────────────────────────────────────────────────────
 
-func TestCmd_ReturnsNineCommands(
+func TestCmd_ReturnsTenCommands(
 	t *testing.T,
 ) {
 	got := runtime.New(newSession(t, "unix:///unused.sock", false), runner.New(&runner.Flags{})).Cmd()
 
-	require.Len(t, got, 9)
+	require.Len(t, got, 10)
 
 	names := make([]string, 0, len(got))
 	for _, c := range got {
 		names = append(names, strings.Fields(c.Use)[0])
 	}
 	assert.Equal(t, []string{
-		"install", "run", "stop", "uninstall", "update", "ps", "status", "output", "watch",
+		"install", "run", "stop", "uninstall", "update", "switch", "ps", "status", "output", "watch",
 	}, names)
 }
 

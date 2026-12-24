@@ -38,7 +38,7 @@ func followingOf(
 		latest = run
 	}
 	return following{
-		ns: "github.com/user/app", op: "install", events: eventsOf(runs...),
+		ns: "github.com/user/app", op: "install", method: "install", events: eventsOf(runs...),
 		job:  followedJob{id: "a", subject: subject, queues: queuesOf(job)},
 		read: func(context.Context, string) (apidto.ArrowRuntimeDTO, error) { return latest, nil },
 	}
@@ -177,7 +177,7 @@ func TestFollowing_AMethodBesideTheArrow_ShowsItsOwnSteps(
 		ExecutionID: "side-1", Method: "backup", Outcome: "failed", Steps: saving("failed"),
 	}}
 	run := followingOf(download.JobDTO{}, apidto.ArrowRuntimeDTO{State: "running", ActiveRun: arrow}, beside, beside, over)
-	run.op, run.job = "backup", followedJob{}
+	run.op, run.method, run.job = "backup", "backup", followedJob{}
 
 	got := []flow.Event[output.Run]{}
 	for event := range run.stream(t.Context()) {

@@ -24,7 +24,7 @@ func TestAttach_RegistersEveryTopLevelCommand(
 	}
 
 	for _, want := range []string{
-		"install", "run", "stop", "uninstall", "update",
+		"install", "run", "stop", "uninstall", "update", "switch",
 		"ps", "status", "output", "watch",
 		"list", "search", "info", "methods",
 		"arrow", "collection", "context", "auth",

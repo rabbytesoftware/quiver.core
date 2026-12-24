@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"sync"
 
@@ -14,6 +15,7 @@ import (
 type following struct {
 	ns       string
 	op       string
+	method   string
 	events   <-chan apidto.ArrowRuntimeDTO
 	previous apidto.ArrowRuntimeDTO
 	job      followedJob
@@ -70,8 +72,8 @@ func (f following) runResult(
 	steps stepChanges,
 	show show,
 ) (lifecycle.Result, error) {
-	return lifecycle.Wait(ctx, f.events, f.op, f.previous, func(event apidto.ArrowRuntimeDTO) {
-		steps.reportRun(lifecycle.RunOf(event, f.op), show)
+	return lifecycle.Wait(ctx, f.events, f.method, f.previous, func(event apidto.ArrowRuntimeDTO) {
+		steps.reportRun(lifecycle.RunOf(event, f.method), show)
 	})
 }
 
@@ -96,7 +98,7 @@ func (f following) showSteps(
 ) {
 	event, open := receive(ctx, f.events)
 	for open {
-		steps.reportRun(lifecycle.RunOf(event, f.op), show)
+		steps.reportRun(lifecycle.RunOf(event, f.method), show)
 		event, open = receive(ctx, f.events)
 	}
 }
@@ -105,11 +107,11 @@ func (f following) jobResult(
 	ctx context.Context,
 	job download.JobDTO,
 ) (lifecycle.Result, error) {
-	runtime, err := f.read(ctx, f.ns)
+	runtime, err := f.read(ctx, cmp.Or(job.SwitchTo, f.ns))
 	if err != nil {
 		return lifecycle.Result{}, err
 	}
-	res, ran := lifecycle.ResultOf(runtime, f.op, f.previous)
+	res, ran := lifecycle.ResultOf(runtime, f.method, f.previous)
 	if ran {
 		return res, nil
 	}
