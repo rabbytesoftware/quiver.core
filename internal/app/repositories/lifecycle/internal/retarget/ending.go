@@ -128,7 +128,7 @@ func (r *retarget) Record(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	letBack, err := rest.Await(ctx, job, r.grip, r.runtime, r.jobs)
+	letBack, err := rest.Await(ctx, job, r.grip, r.runtime, r.waits)
 	if err != nil {
 		return fmt.Errorf("switch: %w", err)
 	}

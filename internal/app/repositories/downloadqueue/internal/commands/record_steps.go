@@ -1,6 +1,9 @@
 package commands
 
-import "github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+import (
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/commands/internal/rule"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+)
 
 type RecordSteps struct {
 	ID string
@@ -21,7 +24,7 @@ func (c RecordSteps) ShouldSnapshot() bool {
 func (c RecordSteps) Validate(
 	current *downloadjob.Queue,
 ) error {
-	return requireInstalling(current, c.ID)
+	return rule.RequireInstalling(queueOf(current), c.ID)
 }
 
 func (c RecordSteps) EmitEvent(

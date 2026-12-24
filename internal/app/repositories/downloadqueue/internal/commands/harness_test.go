@@ -51,7 +51,7 @@ func endedJob(
 	job.Variables = nil
 	job.Ending = &ending
 	job.FinishedAt = finishedAt()
-	return measured(job, progress)
+	return job.Measured(progress)
 }
 
 func progressOf(

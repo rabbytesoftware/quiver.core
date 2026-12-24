@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/commands/internal/rule"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
@@ -26,7 +27,7 @@ func (c Replan) ShouldSnapshot() bool {
 func (c Replan) Validate(
 	current *downloadjob.Queue,
 ) error {
-	return requireWaiting(current, c.ID)
+	return rule.RequireWaiting(queueOf(current), c.ID)
 }
 
 func (c Replan) EmitEvent(

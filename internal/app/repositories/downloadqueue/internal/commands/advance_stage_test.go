@@ -55,7 +55,7 @@ func TestAdvanceStage_TheRestOfTheQueueHasASay(
 func TestAdvanceStage_Leaves(
 	t *testing.T,
 ) {
-	started := measured(jobAt("a", downloadjob.StageInstalling), progressOf(40))
+	started := jobAt("a", downloadjob.StageInstalling).Measured(progressOf(40))
 	checkLeaves(t, []leavesCase{
 		{
 			"a job that starts its steps leaves the line",

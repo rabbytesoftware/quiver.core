@@ -16,15 +16,15 @@ func Await(
 	waits Waits,
 ) (letBack func(), err error) {
 	letBack, isResting, err := look(ctx, job, names, runtime)
-	if err == nil && !isResting {
-		letBack, err = awaitClosing(ctx, job, names, runtime, waits)
-	}
 	if err != nil {
 		return nil, err
 	}
-	if err := waits.EndWait(ctx, job.ID); err != nil {
+	if !isResting {
+		return awaitClosing(ctx, job, names, runtime, waits)
+	}
+	if err := endWait(ctx, job, waits); err != nil {
 		letBack()
-		return nil, fmt.Errorf("write down that %s is closed: %w", job.Namespace, err)
+		return nil, err
 	}
 	return letBack, nil
 }
@@ -64,6 +64,17 @@ func awaitOnce(
 	}
 	if err := runtime.AwaitRest(ctx, job.Namespace); err != nil {
 		return fmt.Errorf("wait until %s has ended: %w", job.Namespace, err)
+	}
+	return endWait(ctx, job, waits)
+}
+
+func endWait(
+	ctx context.Context,
+	job downloadjob.Job,
+	waits Waits,
+) error {
+	if err := waits.EndWait(ctx, job.ID); err != nil {
+		return fmt.Errorf("write down that %s is closed: %w", job.Namespace, err)
 	}
 	return nil
 }

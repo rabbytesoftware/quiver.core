@@ -72,7 +72,7 @@ func newWorld() *world {
 }
 
 func (w *world) retarget() *retarget {
-	return New(w, w, w, w, w, w, w, w, w.names, w, w, func(domain.Namespace) bool { return w.isSettling }).(*retarget)
+	return New(w, w, w, w, w, w, w, w, w, w.names, w, w, func(domain.Namespace) bool { return w.isSettling }).(*retarget)
 }
 
 func switchOver(

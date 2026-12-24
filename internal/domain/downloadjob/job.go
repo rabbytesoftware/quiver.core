@@ -34,3 +34,10 @@ func (j Job) Names() []domain.Namespace {
 	}
 	return []domain.Namespace{j.Namespace, j.SwitchTo}
 }
+
+func (j Job) Measured(
+	progress Progress,
+) Job {
+	j.Files, j.Received, j.Total = progress.Files, progress.Received, progress.Total
+	return j
+}

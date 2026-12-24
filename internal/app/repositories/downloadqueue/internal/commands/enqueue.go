@@ -2,6 +2,7 @@ package commands
 
 import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/commands/internal/rule"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -25,7 +26,7 @@ func (c Enqueue) Validate(
 	current *downloadjob.Queue,
 ) error {
 	if _, found := queueOf(current).Unfinished(c.Job.Namespace); found {
-		return refused(apperrors.ErrAlreadyExists)
+		return rule.Refused(apperrors.ErrAlreadyExists)
 	}
 	return nil
 }

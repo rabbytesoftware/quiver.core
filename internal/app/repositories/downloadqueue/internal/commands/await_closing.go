@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/commands/internal/rule"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
@@ -25,7 +26,7 @@ func (c AwaitClosing) ShouldSnapshot() bool {
 func (c AwaitClosing) Validate(
 	current *downloadjob.Queue,
 ) error {
-	return requireInstalling(current, c.ID)
+	return rule.RequireInstalling(queueOf(current), c.ID)
 }
 
 func (c AwaitClosing) EmitEvent(

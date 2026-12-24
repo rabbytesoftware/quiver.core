@@ -93,7 +93,7 @@ func TestAwait(
 	t *testing.T,
 ) {
 	looked := []string{"take", "leave apps", "look"}
-	round := slices.Concat(looked, []string{"let back", "lend", "say it waits", "await"})
+	round := slices.Concat(looked, []string{"let back", "lend", "say it waits", "await", "say it goes on"})
 	tests := []struct {
 		name    string
 		runs    int
@@ -101,12 +101,13 @@ func TestAwait(
 		calls   []string
 	}{
 		{name: "nothing runs", calls: slices.Concat(looked, []string{"say it goes on"})},
-		{name: "the app is open", runs: 1, calls: slices.Concat(round, looked, []string{"say it goes on"})},
-		{name: "it is opened again", runs: 2, calls: slices.Concat(round, round, looked, []string{"say it goes on"})},
+		{name: "the app is open", runs: 1, calls: slices.Concat(round, looked)},
+		{name: "it is opened again", runs: 2, calls: slices.Concat(round, round, looked)},
 		{name: "a name is taken", failing: "take", calls: []string{"take"}},
 		{name: "it can't be told", failing: "look", calls: slices.Concat(looked, []string{"let back"})},
 		{name: "that it waits can't be written", runs: 1, failing: "say it waits", calls: round[:6]},
-		{name: "it can't be waited for", runs: 1, failing: "await", calls: round},
+		{name: "it can't be waited for", runs: 1, failing: "await", calls: round[:7]},
+		{name: "that it is closed can't be written", runs: 1, failing: "say it goes on", calls: round},
 		{name: "that it goes on can't be written", failing: "say it goes on", calls: slices.Concat(looked, []string{"say it goes on", "let back"})},
 	}
 	for _, tt := range tests {
@@ -132,6 +133,7 @@ func TestAwait_AfterItEnded_ItCannotBeTold(
 	_, err := rest.Await(t.Context(), switchJob(), a, a, a)
 
 	require.ErrorIs(t, err, assert.AnError)
+	assert.Empty(t, a.waitsFor, "the app is closed all the same")
 }
 
 func TestAwait_WhileTheAppIsOpen_TheJobSaysSo(

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/commands/internal/rule"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -32,10 +33,10 @@ func (c Finish) Validate(
 ) error {
 	job, found := queueOf(current).Find(c.ID)
 	if !found {
-		return refused(apperrors.ErrDownloadNotFound)
+		return rule.Refused(apperrors.ErrDownloadNotFound)
 	}
 	if job.Stage.Finished() {
-		return refused(apperrors.ErrDownloadFinished)
+		return rule.Refused(apperrors.ErrDownloadFinished)
 	}
 	return nil
 }
@@ -47,5 +48,5 @@ func (c Finish) EmitEvent(
 	job, _ := queue.Find(c.ID)
 	job.FinishedAt = c.At
 	job.Ending = &c.Ending
-	return ended(current, measured(job, c.Progress), c.History)
+	return ended(current, job.Measured(c.Progress), c.History)
 }

@@ -42,6 +42,7 @@ type retarget struct {
 	stepping  stepping.Stepping
 	names     grip.Names
 	jobs      Jobs
+	waits     Waits
 
 	mu    sync.Mutex
 	begun map[string]bool
@@ -56,6 +57,7 @@ func New(
 	targetDeps TargetDeps,
 	manifests version.Manifests,
 	jobs Jobs,
+	waits Waits,
 	names grip.Names,
 	needs claim.Needs,
 	entrance claim.Entrance,
@@ -75,6 +77,7 @@ func New(
 		stepping:  stepping.New(),
 		names:     names,
 		jobs:      jobs,
+		waits:     waits,
 		begun:     map[string]bool{},
 	}
 }
