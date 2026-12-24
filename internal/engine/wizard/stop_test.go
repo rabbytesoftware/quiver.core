@@ -2,6 +2,7 @@ package wizard
 
 import (
 	"os"
+	"path/filepath"
 	goruntime "runtime"
 	"testing"
 
@@ -49,9 +50,10 @@ func TestStop_RunHasMoreSteps_NoneOfThemBegins(
 ) {
 	w := newTestWizard(t)
 	req := waitingRequest()
+	req.WorkDir = t.TempDir()
 	req.Steps = []domainstep.Step{
 		domainstep.NewRunStep("wait", req.Steps[0].(domainstep.RunStep).Command.Resolve(""), false, "", false),
-		domainstep.NewRunStep("never", "exit 0", false, "", true),
+		domainstep.NewRunStep("never", "echo begun > begun", false, "", true),
 	}
 	run := w.Start(t.Context(), req)
 	for ev := range run.Events() {
@@ -64,7 +66,7 @@ func TestStop_RunHasMoreSteps_NoneOfThemBegins(
 	rest := collectEvents(run)
 
 	assert.Empty(t, rest.Started)
-	assert.Empty(t, rest.PIDs)
+	assert.NoFileExists(t, filepath.Join(req.WorkDir, "begun"))
 	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, rest.Outcome)
 }
 
