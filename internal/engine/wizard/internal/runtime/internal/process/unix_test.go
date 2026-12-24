@@ -96,3 +96,17 @@ func TestAttributesOf_EveryProgramLeadsAGroupOfItsOwn(
 ) {
 	assert.Equal(t, &syscall.SysProcAttr{Setpgid: true}, attributesOf(models.NewConfig(nil)))
 }
+
+func TestStart_CannotBeRecognisedAndLeftItsGroup_IsEndedAllTheSame(
+	t *testing.T,
+) {
+	proc := newBaseProcess(t.Context(), models.NewConfig([]string{"sleep", "300"}), open)
+	proc.cmd.SysProcAttr = nil
+	blind := func(
+		int,
+	) (domainRuntime.ProcessID, error) {
+		return domainRuntime.ProcessID{}, os.ErrPermission
+	}
+
+	assert.ErrorIs(t, proc.start(t.Context(), blind), os.ErrPermission)
+}

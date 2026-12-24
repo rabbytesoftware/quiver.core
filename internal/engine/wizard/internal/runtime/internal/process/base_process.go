@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"sync"
 	"sync/atomic"
@@ -169,10 +170,18 @@ func (p *baseProcess) end(
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelGrace)
 	defer cancel()
 	err := p.open(process).Signal(ctx, domainstep.SignalKindKill)
-	if errors.Is(err, program.ErrNotRunning) {
+	if err == nil || errors.Is(err, program.ErrNotRunning) {
 		return nil
 	}
-	return err
+	return fmt.Errorf("process: end %d: %w", process.PID, err)
+}
+
+func (p *baseProcess) endFirst() error {
+	err := p.cmd.Process.Kill()
+	if err == nil || errors.Is(err, os.ErrProcessDone) {
+		return nil
+	}
+	return fmt.Errorf("process: end %d: %w", p.cmd.Process.Pid, err)
 }
 
 func isToGoOnWithoutUs(

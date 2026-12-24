@@ -67,7 +67,7 @@ func (p *baseProcess) endUnidentified(
 	begun time.Time,
 ) error {
 	pid := p.cmd.Process.Pid
-	err := p.cmd.Process.Kill()
+	err := p.endFirst()
 	running, unread := proclist.New().List(ctx)
 	if unread != nil {
 		return errors.Join(err, fmt.Errorf("process: who %d started: %w", pid, unread))

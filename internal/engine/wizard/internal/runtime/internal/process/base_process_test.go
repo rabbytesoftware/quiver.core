@@ -303,13 +303,11 @@ func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
 	t *testing.T,
 ) {
 	tests := map[string]struct {
-		before func(
-			process *baseProcess,
-		)
-		want bool
+		process *baseProcess
+		want    bool
 	}{
-		"the first one runs":    {func(*baseProcess) {}, true},
-		"the first one is over": {(*baseProcess).noteFirstOver, false},
+		"the first one runs":    {&baseProcess{patience: time.Minute}, true},
+		"the first one is over": {&baseProcess{patience: time.Minute, isFirstOver: true}, false},
 	}
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(shutdown.ErrEnding)
@@ -318,12 +316,9 @@ func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			process := &baseProcess{patience: time.Minute}
-			tc.before(process)
+			tc.process.noteKilled(ctx)
 
-			process.noteKilled(ctx)
-
-			assert.Equal(t, tc.want, process.isKilled.Load())
+			assert.Equal(t, tc.want, tc.process.isKilled.Load())
 		})
 	}
 }

@@ -4,6 +4,7 @@ package process
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"syscall"
@@ -38,8 +39,15 @@ func (p *baseProcess) endUnidentified(
 	_ context.Context,
 	_ time.Time,
 ) error {
-	if err := syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL); err != nil {
-		return fmt.Errorf("process: end the group of %d: %w", p.cmd.Process.Pid, err)
+	return errors.Join(endGroup(p.cmd.Process.Pid), p.endFirst())
+}
+
+func endGroup(
+	group int,
+) error {
+	err := syscall.Kill(-group, syscall.SIGKILL)
+	if err == nil || errors.Is(err, syscall.ESRCH) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("process: end group %d: %w", group, err)
 }
