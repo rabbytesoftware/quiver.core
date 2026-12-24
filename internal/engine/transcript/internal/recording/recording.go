@@ -52,7 +52,9 @@ type recording struct {
 	folder   string
 	label    label
 	oldest   int64
+	olderEnd int64
 	base     int64
+	isCut    bool
 	changed  chan struct{}
 	finished bool
 	end      int64
@@ -96,8 +98,11 @@ func Load(
 	if err != nil {
 		return nil, err
 	}
-	r.base = older
+	r.base, r.olderEnd = older, older
 	r.label = labelOf(root, r.name+labelSuffix)
+	if err := r.leaveOutRepeated(root, older); err != nil {
+		return nil, err
+	}
 	return r, removeIfPresent(root, r.name+copySuffix)
 }
 

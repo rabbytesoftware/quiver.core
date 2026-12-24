@@ -126,7 +126,7 @@ func TestTick_LabelCouldNotBeWritten_TriesAgainThoughNothingMoreIsPrinted(
 	rec, file := create(t, folder, "one")
 	require.NoError(t, os.Mkdir(inTheWay, 0o700))
 	write(t, file, "0123456789ab")
-	require.ErrorContains(t, rec.Tick(), "recording: dropped")
+	require.ErrorContains(t, rec.Tick(), "recording: label")
 	require.NoError(t, os.Remove(inTheWay))
 	require.NoError(t, rec.Tick())
 
@@ -134,4 +134,26 @@ func TestTick_LabelCouldNotBeWritten_TriesAgainThoughNothingMoreIsPrinted(
 
 	require.NoError(t, err)
 	assert.Equal(t, recording.Kept{Text: []byte("23456789ab"), Next: 10, Truncated: true}, last(t, again, everything))
+}
+
+func TestTick_FileCannotBeEmptied_GivesEachTextOnce(
+	t *testing.T,
+) {
+	if os.Geteuid() == 0 {
+		t.Skip("nothing is forbidden to root")
+	}
+	folder := t.TempDir()
+	rec, file := create(t, folder, "one")
+	current := filepath.Join(folder, "one.log")
+	write(t, file, "0123456789ab")
+	require.NoError(t, os.Chmod(current, 0o400))
+
+	require.ErrorContains(t, rec.Tick(), "recording: empty")
+	assert.Equal(t, recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true}, last(t, rec, everything))
+	write(t, file, "cd")
+	assert.Equal(t, recording.Kept{Text: []byte("23456789abcd"), Next: 14, Truncated: true}, last(t, rec, everything))
+
+	require.NoError(t, os.Chmod(current, 0o600))
+	require.NoError(t, rec.Tick())
+	assert.Equal(t, recording.Kept{Text: []byte("456789abcd"), Next: 14, Truncated: true}, last(t, rec, everything))
 }

@@ -78,9 +78,11 @@ Engines that need event sourcing (`netbridge`) hold their own private Asynx aggr
 | `latest.json` | Which run is the newest one. It is written aside and renamed over the old one, so it is always whole |
 | `<run>.log` | What the run printed last. The program itself writes to it, opened for appending |
 | `<run>.old` | The older half |
-| `<run>.json` | Whether text before the older half was removed, so a first line that was cut can be left out after a restart too, and who may still print into the run: the processes of its program, by number and birth |
+| `<run>.json` | Whether text before the older half was removed, so a first line that was cut can be left out after a restart too; while a new half begins, how much of `<run>.log` the older half repeats; and who may still print into the run: the processes of its program, by number and birth |
 
-When `<run>.log` holds half of `output.max_bytes` (10 MB by default), its text is copied to the older half and the file is emptied, because the program goes on writing to the same one. Reading joins both.
+When `<run>.log` holds half of `output.max_bytes` (10 MB by default), its text is copied to the older half and the file is emptied, because the program goes on writing to the same one. Reading joins both. Where the older half ends is known before the file is emptied, so a Core that ends in between, or a file that can't be emptied, gives no text twice: a start compares the two and leaves out what is repeated.
+
+What fails on a tick is tried again on the next, and logged once until it has worked in between.
 
 **A run owns its files.** A new run of the method gets files of its own and becomes the newest one. The files of the run before it are removed when its last reader is done, so somebody who still reads it reads it to its end, and Windows, which refuses to remove a file that is open, has nothing to refuse. What couldn't be removed is tried again with every tick, and a start of a method removes every run that `latest.json` doesn't name.
 

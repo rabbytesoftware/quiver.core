@@ -129,11 +129,11 @@ func (r *recording) read(
 	from int64,
 	limit int64,
 ) ([]byte, error) {
-	older, err := r.readHalf(olderSuffix, from-r.oldest, min(limit, r.base-from))
+	older, err := r.readHalf(olderSuffix, from-r.oldest, min(limit, r.olderEnd-from))
 	if err != nil {
 		return nil, err
 	}
-	current, err := r.readHalf(currentSuffix, max(from-r.base, 0), limit-int64(len(older)))
+	current, err := r.readHalf(currentSuffix, max(from, r.olderEnd)-r.base, limit-int64(len(older)))
 	if err != nil {
 		return nil, err
 	}

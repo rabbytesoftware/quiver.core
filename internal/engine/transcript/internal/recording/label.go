@@ -11,9 +11,10 @@ import (
 )
 
 type label struct {
-	Dropped bool                      `json:"dropped"`
-	Run     string                    `json:"run,omitempty"`
-	Writers []domainRuntime.ProcessID `json:"writers,omitempty"`
+	Dropped  bool                      `json:"dropped"`
+	Repeated int64                     `json:"repeated,omitempty"`
+	Run      string                    `json:"run,omitempty"`
+	Writers  []domainRuntime.ProcessID `json:"writers,omitempty"`
 }
 
 func labelOf(

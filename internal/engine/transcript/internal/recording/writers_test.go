@@ -84,7 +84,7 @@ func TestNoteWriters_LabelCouldNotBeWrittenBefore_SaysThatTextWasDropped(
 	rec, file := create(t, folder, "one")
 	require.NoError(t, os.Mkdir(inTheWay, 0o700))
 	write(t, file, "0123456789ab")
-	require.ErrorContains(t, rec.Tick(), "recording: dropped")
+	require.ErrorContains(t, rec.Tick(), "recording: label")
 	require.NoError(t, os.Remove(inTheWay))
 
 	require.NoError(t, rec.NoteWriters(writers))
