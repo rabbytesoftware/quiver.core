@@ -99,3 +99,19 @@ G18. repositories/lifecycle/internal/deps/install_planner.go, `recheckTarget`: w
 G19. repositories/lifecycle/internal/bracket/updater.go:157 and :171: between the check of the parent's new manifest and its writing the parent is stopped, and an extension that was queued can be installed against the old rules in that window. The check and the writing have to hold together against the start of an extension's install.
 G20. repositories/lifecycle/enqueuer.go:36 and install_planner.go:44 mark the row as wanted and may move it to a newer release before the parent is looked at (:51). With `extension_parent_missing`, and with `extension_not_accepted` before the job is queued, nothing has changed.
 G21. Two doubts, to prove or to rule out with a test: an extension of a type that allows dependencies names its own parent as a tool, and the parent can't be removed any more because of its own extension; and the adoption of an installed parent, which changes its manifest without a look at the extensions that would stop fitting.
+
+## 19:36Z
+From the review of the code of c0ed0941. With G13 to G21 this is all of it. Paths under internal/app, L = repositories/lifecycle.
+G22. Together with G19, one owner for all of it: what changes a parent with its extensions, and what begins or links an extension under that parent, take the parent's turn, or look again under it.
+  a. L/internal/extension/removal.go:121-137 reads which extensions are installed before their jobs are cancelled, so one that was installing and ends in between isn't seen: the parent goes and the extension stays without it. Cancel first, then read.
+  b. The turn of a parent (:80) covers removals only. `joinParent` (L/internal/deps/install_planner.go:64) and the beginning of an install still see it ready until `leave` (:88), so an extension can begin after the last look.
+  c. While a parent is updating (`isUsable`, L/internal/extension/admission.go:171) a new extension is judged against the old or a half-written manifest, and after a failed update against one that was taken back. It is judged against what the parent has once its update ended.
+  Tests that hold each of these windows open with a signal, not with time.
+G23. L/internal/bracket/update_planner.go:40 offers only the newest release: with v1 installed, v2 that fits and v3 that doesn't, v2 can't be reached, and arrow/internal/advance/accepted.go records v3, so "update available" stays for good. An update takes the newest release that fits, by the same choice as add and install, and only one that fits and is newer is recorded as available. Without one the update isn't started and the installed version stays.
+G24. usecases/internal/rowremoval/rowremoval.go:155 asks only whether the parent is needed. The row of an extension that another arrow needs goes with it, though its own removal answers `dependents_exist`. Ask for each before the first is removed.
+G25. Rules:
+  - usecases/arrow.go:14-15 imports two packages under internal/: only the composition root wires those.
+  - `Extension` has 7 methods, and the interfaces `Arrow`, `Graph`, `Runtime`, deps/extensions.go:9 and `store.ExtensionLinks` more than 3: split them by who uses them. `extension.Extension` repeats its package's name.
+  - advance/accepted.go: `AdvanceToAccepted` (:68) and `NewestFitting` (:13) change something and answer something; separate the two.
+  - cataloguing calls advance, and advance uses arrow/internal/store, all under one internal/: what they share goes to its owner above them, or comes in through an interface.
+  - One parameter a line in the function types at extension.go:53 and removal.go:19 and :27.
