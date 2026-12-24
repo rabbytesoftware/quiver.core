@@ -89,6 +89,12 @@ func (a Arrow) HostConfidence(
 	return a.Generator.Platforms[host].Confidence
 }
 
+func (a Arrow) Startable(
+	host OS,
+) bool {
+	return a.Targets[host].Startable()
+}
+
 type ArrowMedia struct {
 	Icon   string `yaml:"icon"   json:"icon"   gorm:"column:icon"`
 	Banner string `yaml:"banner" json:"banner" gorm:"column:banner"`

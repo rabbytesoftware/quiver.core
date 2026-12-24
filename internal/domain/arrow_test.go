@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
 func TestArrowState_IsActive_RunningReturnsTrue(t *testing.T) {
@@ -339,6 +340,27 @@ func TestArrow_HostConfidence(
 			arrow := Arrow{ArrowMeta: ArrowMeta{Generator: tc.generator}}
 
 			assert.Equal(t, tc.want, arrow.HostConfidence(tc.host))
+		})
+	}
+}
+
+func TestArrow_Startable(
+	t *testing.T,
+) {
+	startable := Target{Lifecycle: TargetLifecycle{Execute: step.StepList{step.NewRunStep("Start", "true", false, "", true)}}}
+	testCases := []struct {
+		name    string
+		targets map[OS]Target
+		want    bool
+	}{
+		{name: "execute on this machine", targets: map[OS]Target{OSLinuxAMD64: startable}, want: true},
+		{name: "execute on another machine only", targets: map[OS]Target{OSLinuxAMD64: {}, OSWindowsAMD64: startable}},
+		{name: "not made for this machine", targets: map[OS]Target{OSWindowsAMD64: startable}},
+		{name: "no targets"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, Arrow{Targets: tc.targets}.Startable(OSLinuxAMD64))
 		})
 	}
 }

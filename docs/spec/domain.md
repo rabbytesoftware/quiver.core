@@ -256,6 +256,10 @@ domain time).
 methods. `Update` is an authored override of the default install→uninstall→
 install dance.
 
+`Target.Startable()` is true when `Execute` has steps, and `Arrow.Startable(os)` asks
+the target of one platform (false without one). It is the only place that decides it:
+the runtime refuses an `_execute` by it, and the arrow list and stream report it.
+
 ---
 
 ## 5. `OS` enum
