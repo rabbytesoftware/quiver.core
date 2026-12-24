@@ -9,11 +9,9 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 )
 
-func TestGiveUpOn(
+func TestIsLasting(
 	t *testing.T,
 ) {
-	gone := fmt.Errorf("read: %w", apperrors.ErrReleaseMoved)
-
-	assert.Equal(t, &AbandonedError{cause: gone}, GiveUpOn(gone))
-	assert.Equal(t, apperrors.ErrFetchFailed, GiveUpOn(apperrors.ErrFetchFailed))
+	assert.True(t, isLasting(fmt.Errorf("read: %w", apperrors.ErrReleaseMoved)))
+	assert.False(t, isLasting(apperrors.ErrFetchFailed))
 }

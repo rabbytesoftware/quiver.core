@@ -31,9 +31,10 @@ func (w *world) Rehome(
 		return err
 	}
 	handOver(w.folders, from, to)
+	w.moved = map[domain.Namespace]domain.Namespace{to: from}
 	return nil
 }
 
 func (w *world) MovedFolders() (map[domain.Namespace]domain.Namespace, error) {
-	return nil, nil
+	return w.moved, nil
 }

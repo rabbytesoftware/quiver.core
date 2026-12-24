@@ -9,6 +9,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -118,4 +119,48 @@ func TestCarrier_AStopJustBeforeTheSteps_LeavesNobodyWaiting(
 
 	assert.Empty(t, h.core.works)
 	assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageInstalling}, h.stages())
+}
+
+func TestCancel_ASwitchThatWaitsForAnotherInstall_EndsAtOnce(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.needs = map[domain.Namespace][]domain.Namespace{nsOf("b"): {nsOf("a")}}
+	h.enqueue("a")
+	h.enqueueSwitch("b")
+	h.start()
+	h.next("fetch v1", "a").end <- nil
+	installing := h.next("install", "a")
+	h.next("fetch v2", "b").end <- nil
+	require.Equal(t, nsOf("a"), <-h.core.listened)
+
+	assert.True(t, h.runner.Cancel("b"))
+
+	h.reach("b", downloadjob.StageCancelled)
+	assert.Equal(t, []string{"b"}, h.core.restored)
+	assert.False(t, h.runner.Cancel("a"), "an install can't be ended")
+	assert.False(t, h.runner.Cancel("unknown"))
+	installing.end <- nil
+	h.reach("a", downloadjob.StageDone)
+}
+
+func TestCarrier_ACancelledSwitch_IsRestoredUntilItWorks(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.enqueueSwitch("a")
+	h.start()
+	h.next("fetch v2", "a").end <- nil
+	steps := h.next("install", "a")
+	assert.False(t, h.runner.Cancel("a"), "its steps run")
+	h.core.mu.Lock()
+	h.core.restErr = assert.AnError
+	h.core.mu.Unlock()
+
+	steps.end <- downloadjob.ErrCancelled
+	h.reach("a", downloadjob.StageInstalling)
+	h.core.heal()
+	h.runner.Wake()
+
+	h.reach("a", downloadjob.StageCancelled)
 }

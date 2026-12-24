@@ -32,6 +32,7 @@ type library struct {
 	pending *domainRuntime.DepSyncInfo
 	calls   []string
 	held    []domain.Namespace
+	onHold  func()
 }
 
 func newLibrary() *library {
@@ -118,7 +119,14 @@ func (l *library) Get(
 	_ context.Context,
 	ns domain.Namespace,
 ) (*domain.Arrow, error) {
-	return &domain.Arrow{Namespace: ns, SwitchedFrom: l.rows[ns]}, l.failing["get "+ns.Ref()]
+	if err := l.failing["get "+ns.Ref()]; err != nil {
+		return nil, err
+	}
+	previous, isListed := l.rows[ns]
+	if !isListed {
+		return nil, apperrors.ErrNotFound
+	}
+	return &domain.Arrow{Namespace: ns, SwitchedFrom: previous}, nil
 }
 
 func (l *library) ListRows(
@@ -172,6 +180,9 @@ func (l *library) hold(
 	names ...domain.Namespace,
 ) (letGo func(), err error) {
 	l.held = append(l.held, names...)
+	if l.onHold != nil {
+		l.onHold()
+	}
 	return func() {}, l.failing["hold"]
 }
 
@@ -199,14 +210,14 @@ func TestGoOn_AMoveThatCanNeverPass_IsUndone(
 			"the state", "state to nightly", apperrors.ErrAlreadyExists,
 			[]string{
 				"folder stable nightly", "ports stable nightly", "output stable nightly", "state stable nightly",
-				"folder nightly stable", "ports nightly stable", "output nightly stable",
+				"output nightly stable", "ports nightly stable", "folder nightly stable",
 			},
 		},
 		{
 			"the row", "row", apperrors.ErrAlreadyExists,
 			[]string{
 				"folder stable nightly", "ports stable nightly", "output stable nightly", "state stable nightly",
-				"folder nightly stable", "ports nightly stable", "output nightly stable", "state nightly stable",
+				"state nightly stable", "output nightly stable", "ports nightly stable", "folder nightly stable",
 			},
 		},
 	}
@@ -215,7 +226,7 @@ func TestGoOn_AMoveThatCanNeverPass_IsUndone(
 			l := newLibrary()
 			l.failing[tt.at] = tt.cause
 
-			err := l.moving().GoOn(t.Context(), job(), models.Release{})
+			err := l.moving().GoOn(t.Context(), job(), readable)
 
 			require.ErrorIs(t, err, tt.cause)
 			_, isAbandoned := errors.AsType[*moving.AbandonedError](err)
@@ -239,7 +250,7 @@ func TestGoOn_WhatCanPassLater_IsNotGivenUp(
 		{
 			"a move that can't be undone yet",
 			map[string]error{"state to nightly": apperrors.ErrAlreadyExists, "ports to stable": assert.AnError},
-			map[string]domain.Namespace{"folder": stable, "ports": nightly, "output": nightly, "state": stable},
+			map[string]domain.Namespace{"folder": nightly, "ports": nightly, "output": stable, "state": stable},
 		},
 		{"the old row can't go yet", map[string]error{"remove": assert.AnError}, allAt(nightly)},
 	}
@@ -248,18 +259,80 @@ func TestGoOn_WhatCanPassLater_IsNotGivenUp(
 			l := newLibrary()
 			l.failing = tt.failing
 
-			err := l.moving().GoOn(t.Context(), job(), models.Release{})
+			err := l.moving().GoOn(t.Context(), job(), readable)
 
 			require.Error(t, err)
 			_, isAbandoned := errors.AsType[*moving.AbandonedError](err)
 			assert.False(t, isAbandoned)
 			assert.Equal(t, tt.places, l.places)
 			l.failing = map[string]error{}
-			require.NoError(t, l.moving().GoOn(t.Context(), job(), models.Release{}))
+			require.NoError(t, l.moving().GoOn(t.Context(), job(), readable))
 			assert.Equal(t, allAt(nightly), l.places)
 			assert.Equal(t, map[domain.Namespace]domain.Namespace{nightly: stable}, l.rows)
 		})
 	}
+}
+
+func readable(
+	context.Context,
+) (models.Release, error) {
+	return models.Release{}, nil
+}
+
+func unreadable(
+	err error,
+) func(
+	ctx context.Context,
+) (models.Release, error) {
+	return func(context.Context) (models.Release, error) { return models.Release{}, err }
+}
+
+func TestGoOn_ResumedAndTheVersionCannotBeRead(
+	t *testing.T,
+) {
+	type rows = map[domain.Namespace]domain.Namespace
+	moved := rows{nightly: stable}
+	tests := []struct {
+		name    string
+		rows    rows
+		moved   rows
+		reason  error
+		failing string
+		place   domain.Namespace
+		want    rows
+		isOver  bool
+	}{
+		{"the new row is written", rows{stable: "", nightly: stable}, moved, apperrors.ErrReleaseMoved, "", nightly, rows{nightly: stable}, true},
+		{"only the folder and the state were moved", rows{stable: ""}, moved, apperrors.ErrReleaseMoved, "", stable, rows{stable: ""}, false},
+		{"it can be read later", rows{stable: ""}, moved, assert.AnError, "", nightly, rows{stable: ""}, false},
+		{"what was moved can't be told", rows{stable: ""}, moved, apperrors.ErrReleaseMoved, "moved folders", nightly, rows{stable: ""}, false},
+		{"the new name can't be looked at", rows{stable: ""}, moved, apperrors.ErrReleaseMoved, "get nightly", nightly, rows{stable: ""}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := newLibrary()
+			l.rows, l.moved, l.places = tt.rows, tt.moved, allAt(nightly)
+			l.failing[tt.failing] = assert.AnError
+
+			err := l.moving().GoOn(t.Context(), job(), unreadable(tt.reason))
+
+			assert.Equal(t, tt.isOver, err == nil)
+			assert.Equal(t, allAt(tt.place), l.places)
+			assert.Equal(t, tt.want, l.rows)
+		})
+	}
+}
+
+func TestGoOn_NothingWasMovedYet_NothingIsTakenBack(
+	t *testing.T,
+) {
+	l := newLibrary()
+
+	err := l.moving().GoOn(t.Context(), job(), unreadable(apperrors.ErrReleaseMoved))
+
+	_, isAbandoned := errors.AsType[*moving.AbandonedError](err)
+	assert.True(t, isAbandoned)
+	assert.Empty(t, l.calls)
 }
 
 func TestTakeAway(

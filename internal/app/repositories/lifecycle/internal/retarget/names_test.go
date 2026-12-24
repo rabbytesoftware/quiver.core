@@ -8,16 +8,23 @@ import (
 )
 
 type takenNames struct {
-	taken []domain.Namespace
-	err   error
+	taken  []domain.Namespace
+	err    error
+	onTake func()
 }
 
 func (n *takenNames) Take(
-	_ context.Context,
+	ctx context.Context,
 	names ...domain.Namespace,
 ) (letGo func(), err error) {
 	if n.err != nil {
 		return nil, n.err
+	}
+	if n.onTake != nil {
+		n.onTake()
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	n.taken = names
 	return func() { n.taken = nil }, nil

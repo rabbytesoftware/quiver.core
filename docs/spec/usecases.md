@@ -648,7 +648,7 @@ An update never creates a new aggregate. `PATCH /v0/arrow/{ns}` (`ArrowUsecase.U
 
 When anything before the moves fails, the row was never touched. What was installed only for the switch is taken away with `Retire`, and the names are let go.
 
-**Cancelling it** (`lifecycle.CancelJob`, `retarget/internal/stepping`). A switch can be ended from its start until its steps ended well. `Runtime.EndRuns` ends every run of the job, the install of a dependency too, and waits for them. Then the arrow's last return decides: steps that ended well in the same moment are followed by the moves, and anything else is undone as after a failure, with the job `cancelled`.
+**Cancelling it** (`lifecycle.CancelJob`, `retarget/internal/stepping`). A switch can be ended from its start until its steps ended well, also while it waits for the install of another job or for the names. `Runtime.EndRuns` ends every run of the job, the install of a dependency too, and waits for them. Then the arrow's last return decides: steps that ended well in the same moment are followed by the moves, and anything else is undone as after a failure, with the job `cancelled`. As long as it can't be read how the steps ended, nothing is undone and the names stay held; the job runner asks again later.
 
 **The moves** (`retarget/internal/moving`), in this order. Each one does nothing when it is done already:
 
@@ -664,7 +664,7 @@ When anything before the moves fails, the row was never touched. What was instal
 A move that fails is judged (`moving/lasting.go`):
 
 - **It can pass later**, such as a file that is in use or a disk that doesn't answer. It is logged and the moves are tried again from the first, later or when the same switch is asked again. Until then the job stays `installing` and the names stay held.
-- **It never can**, such as a new name that keeps files of its own (`work_dir_taken`) or that another arrow took. The moves that are done are undone, the job ends as `failed` with that error, and the names are let go. The arrow is usable under its old name, which holds its files again. What the steps wrote into the folder stays there. When a move can't be undone yet, nothing is given up: all of it is tried again later.
+- **It never can**, such as a new name that keeps files of its own (`work_dir_taken`) or that another arrow took. The moves that are done are undone, the job ends as `failed` with that error, and the names are let go. The arrow is usable under its old name, which holds its files again. What the steps wrote into the folder stays there. They are undone from the last to the first. When a move can't be undone yet, nothing is given up: all of it is tried again later. A version that can't be read any more after a restart counts here too, unless the new row is written: that one needs nothing from the host.
 
 Once the new row is written the switch always goes on. The folder is measured again after the last move.
 

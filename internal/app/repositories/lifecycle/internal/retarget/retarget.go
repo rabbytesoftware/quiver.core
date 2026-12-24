@@ -249,12 +249,6 @@ func (r *retarget) RefreshVersion(
 	return target.Arrow, true, nil
 }
 
-func (r *retarget) Cancel(
-	jobID string,
-) (isCancelled bool) {
-	return r.stepping.Cancel(jobID)
-}
-
 func (r *retarget) FinishRenames(
 	ctx context.Context,
 	jobs []downloadjob.Job,
@@ -284,59 +278,26 @@ func (r *retarget) CarryOut(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	if err := r.grip.take(ctx, job); err != nil {
+	doing, leave := r.enter(ctx, job)
+	defer leave()
+	err := r.grip.take(doing, job)
+	if err != nil && !isCancelled(doing) {
 		return fmt.Errorf("switch: %w", err)
 	}
-	err := r.runCancellable(ctx, job)
+	if err == nil {
+		err = r.run(doing, job)
+	}
+	leave()
 	if err == nil {
 		return r.Record(ctx, job)
 	}
-	if errors.Is(err, downloadjob.ErrCancelled) {
+	if isCancelled(doing) {
 		return r.cancelled(ctx, job)
 	}
 	if ctx.Err() == nil {
 		r.letGo(ctx, job, job.Namespace)
 	}
 	return fmt.Errorf("switch: %w", err)
-}
-
-func (r *retarget) runCancellable(
-	ctx context.Context,
-	job downloadjob.Job,
-) error {
-	doing, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
-	r.stepping.Enter(job, stop)
-	defer r.stepping.Leave(job.ID)
-	err := r.run(doing, job)
-	if err != nil && errors.Is(context.Cause(doing), downloadjob.ErrCancelled) {
-		return downloadjob.ErrCancelled
-	}
-	return err
-}
-
-func (r *retarget) cancelled(
-	ctx context.Context,
-	job downloadjob.Job,
-) error {
-	if err := r.runtime.EndRuns(ctx, job.ID); err != nil {
-		return fmt.Errorf("switch: %w: %w", downloadjob.ErrCancelled, err)
-	}
-	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
-	if err != nil {
-		return fmt.Errorf("switch: %w: read how it ended: %w", downloadjob.ErrCancelled, err)
-	}
-	if hasEndedWell(rt, job.ID) {
-		return r.Record(ctx, job)
-	}
-	return errors.Join(fmt.Errorf("switch: %w", downloadjob.ErrCancelled), r.Restore(ctx, job))
-}
-
-func hasEndedWell(
-	rt *domainRuntime.ArrowRuntime,
-	jobID string,
-) bool {
-	return rt != nil && rt.LastReturn.Succeeded() && rt.LastReturn.JobID == jobID
 }
 
 func (r *retarget) run(
@@ -401,20 +362,6 @@ func (r *retarget) TakeEnd(
 	return isOwn
 }
 
-func (r *retarget) takeBack(
-	ctx context.Context,
-	job downloadjob.Job,
-	added []domain.Namespace,
-) {
-	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
-	if err == nil {
-		err = r.moving.TakeAway(ctx, job.Namespace, added, rt.PendingDeps())
-	}
-	if err != nil {
-		slog.WarnContext(ctx, "switch: take away what was installed only for it", "ns", job.Namespace, "added", added, "err", err)
-	}
-}
-
 func (r *retarget) Hold(
 	ctx context.Context,
 	job downloadjob.Job,
@@ -431,7 +378,8 @@ func (r *retarget) Record(
 	}
 	err := r.move(ctx, job)
 	if _, isAbandoned := errors.AsType[*moving.AbandonedError](err); isAbandoned {
-		return errors.Join(fmt.Errorf("switch: %w", err), r.Restore(ctx, job))
+		r.undo(ctx, job)
+		return fmt.Errorf("switch: %w", err)
 	}
 	if err != nil {
 		return fmt.Errorf("switch: %w", err)
@@ -447,11 +395,13 @@ func (r *retarget) move(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	target, err := r.targets.of(ctx, job)
-	if err != nil {
-		return moving.GiveUpOn(fmt.Errorf("read the version %s goes to: %w", job.Namespace, err))
-	}
-	return r.moving.GoOn(ctx, job, releaseOf(target))
+	return r.moving.GoOn(ctx, job, func(ctx context.Context) (models.Release, error) {
+		target, err := r.targets.of(ctx, job)
+		if err != nil {
+			return models.Release{}, err
+		}
+		return releaseOf(target), nil
+	})
 }
 
 func (r *retarget) letGo(
@@ -466,21 +416,6 @@ func (r *retarget) letGo(
 	if job.Needed {
 		r.deps.TakeUnneeded(ctx, ns)
 	}
-}
-
-func (r *retarget) Restore(
-	ctx context.Context,
-	job downloadjob.Job,
-) error {
-	_, added, _, err := r.compare(ctx, job)
-	if err != nil {
-		slog.WarnContext(ctx, "switch: what was installed only for it can't be told, it stays", "ns", job.Namespace, "err", err)
-	}
-	if len(added) > 0 {
-		r.takeBack(ctx, job, added)
-	}
-	r.letGo(ctx, job, job.Namespace)
-	return nil
 }
 
 func releaseOf(

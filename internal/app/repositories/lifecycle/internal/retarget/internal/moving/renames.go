@@ -106,6 +106,10 @@ func (m *moving) finishHeld(
 		return err
 	}
 	defer letGo()
+	halves, err := m.halves(ctx)
+	if !slices.Contains(halves, half) {
+		return err
+	}
 	if !half.isWritten {
 		return m.folder(ctx, half.to, half.from)
 	}

@@ -24,6 +24,9 @@ type JobRunner interface {
 		ctx context.Context,
 	) error
 	Wake()
+	Cancel(
+		jobID string,
+	) (isCancelled bool)
 	Abandon(
 		ns domain.Namespace,
 	)
@@ -107,6 +110,12 @@ func (r *jobRunner) Stop(
 
 func (r *jobRunner) Wake() {
 	r.crew.wake()
+}
+
+func (r *jobRunner) Cancel(
+	jobID string,
+) (isCancelled bool) {
+	return r.carrier.cancel(jobID)
 }
 
 func (r *jobRunner) Abandon(

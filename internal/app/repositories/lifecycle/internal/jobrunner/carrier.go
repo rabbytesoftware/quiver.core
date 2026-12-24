@@ -2,6 +2,7 @@ package jobrunner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -183,6 +184,9 @@ func (c *carrier) carryOut(
 	defer c.ended(job.ID)
 	err := c.awaitOthers(carrying, awaited)
 	if err == nil {
+		err = c.begin(carrying, job.ID)
+	}
+	if err == nil {
 		err = c.performers[job.Verb].CarryOut(carrying, job)
 	}
 	if err == nil {
@@ -216,6 +220,9 @@ func (c *carrier) goesOn(
 	job downloadjob.Job,
 	reason error,
 ) bool {
+	if errors.Is(reason, downloadjob.ErrCancelled) {
+		return true
+	}
 	if job.SwitchTo == "" || conclusion.IsLasting(reason) {
 		return false
 	}
@@ -269,6 +276,29 @@ func (c *carrier) ended(
 	defer c.mu.Unlock()
 	c.carried[jobID].stop(nil)
 	delete(c.carried, jobID)
+}
+
+func (c *carrier) begin(
+	carrying context.Context,
+	jobID string,
+) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.carried[jobID].mayCancel = false
+	return context.Cause(carrying)
+}
+
+func (c *carrier) cancel(
+	jobID string,
+) (isCancelled bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	steps := c.carried[jobID]
+	if steps == nil || !steps.mayCancel {
+		return false
+	}
+	steps.stop(downloadjob.ErrCancelled)
+	return true
 }
 
 func (c *carrier) carries(

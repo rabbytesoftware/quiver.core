@@ -8,15 +8,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
-func GiveUpOn(
-	err error,
-) error {
-	if !isLasting(err) {
-		return err
-	}
-	return &AbandonedError{cause: err}
-}
-
 func isLasting(
 	err error,
 ) bool {

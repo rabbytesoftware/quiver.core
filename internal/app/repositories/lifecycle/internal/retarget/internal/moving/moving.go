@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -17,7 +18,9 @@ type Moving interface {
 	GoOn(
 		ctx context.Context,
 		job downloadjob.Job,
-		release models.Release,
+		read func(
+			ctx context.Context,
+		) (models.Release, error),
 	) error
 	Rename(
 		ctx context.Context,
@@ -61,16 +64,70 @@ func New(
 func (m *moving) GoOn(
 	ctx context.Context,
 	job downloadjob.Job,
-	release models.Release,
+	read func(
+		ctx context.Context,
+	) (models.Release, error),
 ) error {
+	isWritten, err := m.isWritten(ctx, job.Namespace, job.SwitchTo)
+	if err != nil {
+		return err
+	}
+	if isWritten {
+		return m.leaveOld(ctx, job)
+	}
+	release, err := read(ctx)
+	if err != nil {
+		return m.stay(ctx, job, fmt.Errorf("read the version %s goes to: %w", job.Namespace, err))
+	}
 	m.runtime.LookForApps(ctx)
 	if err := m.moveAll(ctx, job.Namespace, job.SwitchTo, release); err != nil {
 		return fmt.Errorf("move %s to %s: %w", job.Namespace, job.SwitchTo, err)
 	}
+	return m.leaveOld(ctx, job)
+}
+
+func (m *moving) isWritten(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) (bool, error) {
+	previous, err := m.switchedFrom(ctx, to)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return false, nil
+	}
+	return previous == from, err
+}
+
+func (m *moving) leaveOld(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
 	if err := m.removeOld(ctx, job.Namespace); err != nil {
 		return fmt.Errorf("remove the old row %s: %w", job.Namespace, err)
 	}
 	return m.TakeAway(ctx, job.SwitchTo, job.Retired, domainRuntime.DepSyncInfo{})
+}
+
+func (m *moving) stay(
+	ctx context.Context,
+	job downloadjob.Job,
+	reason error,
+) error {
+	if !isLasting(reason) {
+		return reason
+	}
+	moved, err := m.folders.MovedFolders()
+	if err != nil {
+		return &undoneError{reason: reason, cause: err}
+	}
+	if moved[job.SwitchTo] != job.Namespace {
+		return &AbandonedError{cause: reason}
+	}
+	return giveUp(ctx, m.moves(), job.Namespace, job.SwitchTo, reason)
+}
+
+func (m *moving) moves() []move {
+	return []move{m.folder, m.reservedPorts, m.runtime.RenameOutput, m.runtime.Inherit}
 }
 
 func (m *moving) moveAll(
@@ -79,7 +136,7 @@ func (m *moving) moveAll(
 	to domain.Namespace,
 	release models.Release,
 ) error {
-	moves := []move{m.folder, m.reservedPorts, m.runtime.RenameOutput, m.runtime.Inherit}
+	moves := m.moves()
 	for done, move := range moves {
 		if err := move(ctx, from, to); err != nil {
 			return giveUp(ctx, moves[:done], from, to, err)
@@ -101,7 +158,7 @@ func giveUp(
 	if !isLasting(reason) {
 		return reason
 	}
-	for _, move := range done {
+	for _, move := range slices.Backward(done) {
 		if err := move(ctx, to, from); err != nil {
 			return &undoneError{reason: reason, cause: err}
 		}

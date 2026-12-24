@@ -28,6 +28,7 @@ type world struct {
 	rows     map[domain.Namespace]*domain.Arrow
 	runtimes map[domain.Namespace]*domainRuntime.ArrowRuntime
 	folders  map[domain.Namespace]string
+	moved    map[domain.Namespace]domain.Namespace
 	ports    map[domain.Namespace]string
 	outputs  map[domain.Namespace]string
 	installs []domain.Namespace
@@ -400,36 +401,6 @@ func TestRecord_WhatIsOnlyNice_DoesNotFailIt(
 	assert.NoError(t, w.retarget().CarryOut(t.Context(), switchJob()))
 }
 
-func TestRestore_TakesBackWhatWasInstalledOnlyForIt(
-	t *testing.T,
-) {
-	w := droppingRedis()
-	w.kept[stable] = w.newest
-	w.installs = append(w.installs, java)
-	r := w.retarget()
-	require.NoError(t, r.Hold(t.Context(), switchJob()))
-
-	require.NoError(t, r.Restore(t.Context(), switchJob()))
-
-	assert.Equal(t, []domain.Namespace{redis}, w.installs)
-	assert.Equal(t, []string{"retire for stable", "badge stable"}, w.calls)
-	assert.True(t, w.names.areFree())
-}
-
-func TestRestore_TheManifestsAreGone_LetsTheNamesGo(
-	t *testing.T,
-) {
-	w := newWorld()
-	w.failing["fetch"] = assert.AnError
-	r := w.retarget()
-	require.NoError(t, r.Hold(t.Context(), switchJob()))
-
-	require.NoError(t, r.Restore(t.Context(), switchJob()))
-
-	assert.Equal(t, []string{"badge stable"}, w.calls)
-	assert.True(t, w.names.areFree())
-}
-
 func TestOwns_OnlyTheRunsItBegan(
 	t *testing.T,
 ) {
@@ -440,47 +411,6 @@ func TestOwns_OnlyTheRunsItBegan(
 	assert.True(t, r.TakeEnd(domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: jobID}}))
 	assert.False(t, r.TakeEnd(domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: "another"}}))
 	assert.False(t, r.TakeEnd(domainRuntime.ArrowRuntime{}))
-}
-
-func TestCancel_WhileItsStepsRun_EndsThemAndTakesBackWhatItAdded(
-	t *testing.T,
-) {
-	w := droppingRedis()
-	r := w.retarget()
-	assert.False(t, r.Cancel(jobID))
-	w.onCall = func(call string) {
-		if call == "run" {
-			assert.True(t, r.Cancel(jobID))
-		}
-	}
-	w.outcome = domainRuntime.ExecutionOutcomeCancelled
-
-	err := r.CarryOut(t.Context(), switchJob())
-
-	require.ErrorIs(t, err, downloadjob.ErrCancelled)
-	assert.Contains(t, w.calls, "end runs")
-	assert.Equal(t, []domain.Namespace{redis}, w.installs)
-	assert.NotNil(t, w.rows[stable])
-	assert.True(t, w.names.areFree())
-	assert.False(t, r.Cancel(jobID))
-}
-
-func TestCancel_AfterTheStepsEndedWell_ComesTooLate(
-	t *testing.T,
-) {
-	w := droppingRedis()
-	r := w.retarget()
-	job := switchJob()
-	job.Retired = w.retired
-	w.onCall = func(call string) {
-		if call == "folder" {
-			assert.False(t, r.Cancel(jobID))
-		}
-	}
-
-	require.NoError(t, r.CarryOut(t.Context(), job))
-
-	assert.Equal(t, afterTheSwitch(), w.result())
 }
 
 func TestCarryOut_NotNeededAnyMoreAtItsEnd_Goes(
@@ -590,64 +520,6 @@ func (w *world) freeAt(
 	call string,
 ) {
 	return func(call string) { *areFree = *areFree && (call != at || w.names.areFree()) }
-}
-
-func TestCancel_WhatIsWrittenByThen_Decides(
-	t *testing.T,
-) {
-	tests := []struct {
-		name    string
-		outcome domainRuntime.ExecutionOutcome
-		failing string
-		want    error
-		moved   bool
-	}{
-		{"the steps ended well in the same moment", domainRuntime.ExecutionOutcomeSuccess, "", nil, true},
-		{"the run doesn't end", domainRuntime.ExecutionOutcomeCancelled, "end runs", assert.AnError, false},
-		{"its end can't be read", domainRuntime.ExecutionOutcomeCancelled, "runtime", assert.AnError, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			w := newWorld()
-			r := w.retarget()
-			w.outcome = domainRuntime.ExecutionOutcomeCancelled
-			w.onCall = reacting(map[string]func(){"run": cancelling(r), "end runs": w.ending(tt.outcome, tt.failing, tt.want)})
-
-			err := r.CarryOut(t.Context(), switchJob())
-
-			require.ErrorIs(t, err, tt.want)
-			assert.Equal(t, tt.moved, w.rows[nightly] != nil)
-		})
-	}
-}
-
-func cancelling(
-	r *retarget,
-) func() {
-	return func() { r.Cancel(jobID) }
-}
-
-func (w *world) ending(
-	outcome domainRuntime.ExecutionOutcome,
-	failing string,
-	err error,
-) func() {
-	return func() {
-		w.runtimes[stable].LastReturn.Outcome = outcome
-		w.failing[failing] = err
-	}
-}
-
-func reacting(
-	reactions map[string]func(),
-) func(
-	call string,
-) {
-	return func(call string) {
-		if react := reactions[call]; react != nil {
-			react()
-		}
-	}
 }
 
 func TestPlan_WhoNeedsItCannotBeRead_IsRefused(

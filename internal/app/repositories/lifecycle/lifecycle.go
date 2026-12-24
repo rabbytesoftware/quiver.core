@@ -245,7 +245,7 @@ func (l *lifecycle) CancelJob(
 	ctx context.Context,
 	id string,
 ) error {
-	if l.retarget.Cancel(id) {
+	if l.jobs.Cancel(id) || l.retarget.Cancel(id) {
 		return nil
 	}
 	return l.queue.Cancel(ctx, id)

@@ -80,3 +80,15 @@ func TestRename_ARowThatCannotBeWritten_GivesTheFolderBack(
 	assert.Equal(t, stable, l.places["folder"])
 	assert.Equal(t, map[domain.Namespace]domain.Namespace{stable: ""}, l.rows)
 }
+
+func TestFinishRenames_WhatWasFinishedMeanwhile_StaysAsItIs(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.moved, l.places["folder"] = map[domain.Namespace]domain.Namespace{nightly: stable}, nightly
+	l.onHold = func() { l.rows = map[domain.Namespace]domain.Namespace{nightly: stable} }
+
+	l.moving().FinishRenames(t.Context(), l.hold)
+
+	assert.Equal(t, nightly, l.places["folder"])
+}
