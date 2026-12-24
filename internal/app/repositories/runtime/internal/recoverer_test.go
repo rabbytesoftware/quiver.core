@@ -23,7 +23,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-// mockCatalog is a minimal list-only catalog stub for crash recovery tests.
 type mockCatalog struct {
 	listResult []models.ArrowView
 	listErr    error
@@ -34,8 +33,6 @@ func (m *mockCatalog) listFn() func(ctx context.Context) ([]models.ArrowView, er
 		return m.listResult, m.listErr
 	}
 }
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
 
 func newTestAsynxRuntime(t *testing.T) asynx.Asynx[domainRuntime.ArrowRuntime] {
 	t.Helper()
@@ -105,8 +102,6 @@ func makeArrowView(ns domain.Namespace) models.ArrowView {
 		},
 	}
 }
-
-// ─── RecoverTransients tests ─────────────────────────────────────────────────
 
 func TestRecoverTransients_ListError_ReturnsEarly(
 	t *testing.T,
@@ -254,8 +249,6 @@ func TestRecoverTransients_RuntimeGetError_SkipsItem(
 	recoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
 }
 
-// ─── Verify ErrNotFound is properly handled ───────────────────────────────
-
 func TestRecoverTransients_AsynxGetNotFound_SkipsItem(
 	t *testing.T,
 ) {
@@ -270,8 +263,6 @@ func TestRecoverTransients_AsynxGetNotFound_SkipsItem(
 	_, err := axRuntime.Get(context.Background(), ns.String())
 	assert.True(t, isNotFoundErr(err))
 }
-
-// ─── a live process always recovers Detached ──
 
 func TestRecoverTransients_LivePID_Detaches(
 	t *testing.T,

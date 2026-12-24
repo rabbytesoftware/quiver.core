@@ -8,8 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func guardedOrders(
@@ -83,4 +85,45 @@ func noError(
 	domain.Namespace,
 ) error {
 	return nil
+}
+
+func TestGuarded_AProgramThatIsRecordedAfterTheCheck_IsKept(
+	t *testing.T,
+) {
+	living := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "1"}}}
+	orders := map[string]struct {
+		state domain.ArrowState
+		begin func(
+			l launch.Launch,
+		) error
+	}{
+		"install":   {domain.ArrowStateAbsent, func(l launch.Launch) error { return l.BeginInstall(t.Context(), installOrder(testNs())) }},
+		"update":    {domain.ArrowStateReady, func(l launch.Launch) error { return l.BeginUpdate(t.Context(), updateOrder(testNs(), "v2")) }},
+		"uninstall": {domain.ArrowStateReady, func(l launch.Launch) error { return l.BeginUninstall(t.Context(), testNs(), nil) }},
+		"start":     {domain.ArrowStateReady, func(l launch.Launch) error { return l.BeginExecution(t.Context(), testNs(), domain.MethodExecute, nil) }},
+		"service":   {domain.ArrowStateReady, func(l launch.Launch) error { return l.BeginService(t.Context(), testNs()) }},
+	}
+	for name, tc := range orders {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			ax := newTestAsynxRuntime(t)
+			_, err := ax.SendWait(t.Context(), setRuntimeStateCmd{ns: testNs(), state: tc.state})
+			require.NoError(t, err)
+			late := launch.Guarded(launch.New(ax, successAssembler(), absent), func(
+				ctx context.Context,
+				ns domain.Namespace,
+			) error {
+				_, err := ax.SendWait(ctx, commands.RecordUnended{Namespace: ns, Process: living})
+				return err
+			}, noError)
+
+			require.NoError(t, tc.begin(late))
+
+			got, err := ax.Get(t.Context(), testNs().String())
+			require.NoError(t, err)
+			assert.NotNil(t, got.Execution)
+			assert.Equal(t, domainRuntime.Processes{living}, got.Unended)
+		})
+	}
 }

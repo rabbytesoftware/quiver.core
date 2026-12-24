@@ -54,6 +54,5 @@ func (c BeginUpdate) EmitEvent(
 	}
 	next.PendingDepSync = nil
 	next.Process = nil
-	next.Unended = nil
 	return next
 }

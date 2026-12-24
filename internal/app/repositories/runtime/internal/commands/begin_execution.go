@@ -90,6 +90,5 @@ func (c BeginExecution) EmitEvent(
 	}
 	next.PendingDepSync = nil
 	next.Process = nil
-	next.Unended = nil
 	return next
 }
