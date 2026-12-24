@@ -312,16 +312,25 @@ func TestShutdown_StuckDrain_ReturnsWhenContextExpires(
 	t.Cleanup(func() { close(stalled.events) })
 
 	w := &mocks.Wizard{
-		StartFn: func(_ context.Context, _ wizardPkg.RunRequest) wizardPkg.Execution {
+		StartFn: func(
+			_ context.Context,
+			_ wizardPkg.RunRequest,
+		) wizardPkg.Execution {
 			return stalled
 		},
-		ShutdownFn: func(context.Context) error {
+		ShutdownFn: func(
+			context.Context,
+		) error {
 			return nil
 		},
 	}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(
+		context.Context,
+	) ([]domain.Namespace, error) {
+		return nil, nil
+	})
 	require.NoError(t, err)
 
 	require.NoError(t, lc.BeginInstall(context.Background(), testNs(), nil))
@@ -352,13 +361,20 @@ func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(
 	t.Cleanup(func() { close(stalled.events) })
 
 	w := &mocks.Wizard{
-		StartFn: func(_ context.Context, _ wizardPkg.RunRequest) wizardPkg.Execution {
+		StartFn: func(
+			_ context.Context,
+			_ wizardPkg.RunRequest,
+		) wizardPkg.Execution {
 			return stalled
 		},
 	}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(
+		context.Context,
+	) ([]domain.Namespace, error) {
+		return nil, nil
+	})
 	require.NoError(t, err)
 
 	seedReadyRuntime(t, axRuntime, ns)
@@ -808,11 +824,18 @@ func TestOnRuntimePreinstalled_FiresOnMarkReady(
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(
+		context.Context,
+	) ([]domain.Namespace, error) {
+		return nil, nil
+	})
 	require.NoError(t, err)
 
 	called := make(chan domainRuntime.ArrowRuntime, 1)
-	require.NoError(t, lc.OnRuntimePreinstalled(func(_ context.Context, rt domainRuntime.ArrowRuntime) {
+	require.NoError(t, lc.OnRuntimePreinstalled(func(
+		_ context.Context,
+		rt domainRuntime.ArrowRuntime,
+	) {
 		called <- rt
 	}))
 
@@ -831,7 +854,10 @@ func TestMarkOutdated_GenericError_ReturnsError(
 ) {
 	sendErr := errors.New("event store down")
 	ax := &appMocks.AsynxRuntime{
-		SendFn: func(context.Context, asynxModels.Command[domainRuntime.ArrowRuntime]) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
+		SendFn: func(
+			context.Context,
+			asynxModels.Command[domainRuntime.ArrowRuntime],
+		) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
 			return asynxModels.Event[domainRuntime.ArrowRuntime]{}, sendErr
 		},
 	}
@@ -845,7 +871,10 @@ func TestListenEnded_Error_ReturnsError(
 ) {
 	listenErr := errors.New("bus closed")
 	ax := &appMocks.AsynxRuntime{
-		ListenFn: func(string, int) (<-chan asynxModels.Event[domainRuntime.ArrowRuntime], func(), error) {
+		ListenFn: func(
+			string,
+			int,
+		) (<-chan asynxModels.Event[domainRuntime.ArrowRuntime], func(), error) {
 			return nil, nil, listenErr
 		},
 	}

@@ -155,6 +155,7 @@ func TestFollowOutput_StartsWithTheTailAndEndsWithTheRun(
 	assert.Equal(t, "run-1", feed.ExecutionID)
 	assert.Equal(t, "line 30\n", first)
 	assert.False(t, more)
+	assert.NoError(t, feed.Err())
 }
 
 func TestFollowOutput_ReaderLeaves_StopsReading(
@@ -171,6 +172,7 @@ func TestFollowOutput_ReaderLeaves_StopsReading(
 
 	_, more := <-feed.Text
 	assert.False(t, more)
+	assert.ErrorIs(t, feed.Err(), context.Canceled)
 }
 
 func TestFollowOutput_AnotherRunBeganMeanwhile_IsNotFound(

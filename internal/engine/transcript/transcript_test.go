@@ -181,9 +181,9 @@ func TestFollow_AcrossNewHalves_MissesNothing(
 	file := b.open(t, key)
 	write(t, file, "before\n")
 
-	parts, err := b.Follow(t.Context(), key, 1000)
+	feed, err := b.Follow(t.Context(), key, 1000)
 	require.NoError(t, err)
-	assert.Equal(t, "before\n", receive(t, parts, 7))
+	assert.Equal(t, "before\n", receive(t, feed.Parts(), 7))
 
 	var printed, got strings.Builder
 	for i := range 30 {
@@ -191,14 +191,14 @@ func TestFollow_AcrossNewHalves_MissesNothing(
 		printed.WriteString(text)
 		write(t, file, text)
 		b.tick()
-		got.WriteString(receive(t, parts, len(text)))
+		got.WriteString(receive(t, feed.Parts(), len(text)))
 	}
 	assert.Equal(t, printed.String(), got.String())
 
 	write(t, file, "last\n")
 	require.NoError(t, b.Close(t.Context(), key))
-	assert.Equal(t, "last\n", receive(t, parts, 5))
-	_, open := <-parts
+	assert.Equal(t, "last\n", receive(t, feed.Parts(), 5))
+	_, open := <-feed.Parts()
 	assert.False(t, open)
 }
 
@@ -208,12 +208,13 @@ func TestFollow_RunIsOver_GivesItAndEnds(
 	b := newBench(t, t.TempDir(), 20)
 	write(t, b.open(t, key), "done\n")
 
-	parts, err := newBench(t, b.folder, 20).Follow(t.Context(), key, 1000)
+	feed, err := newBench(t, b.folder, 20).Follow(t.Context(), key, 1000)
 
 	require.NoError(t, err)
-	assert.Equal(t, "done\n", <-parts)
-	_, open := <-parts
+	assert.Equal(t, "done\n", <-feed.Parts())
+	_, open := <-feed.Parts()
 	assert.False(t, open)
+	assert.NoError(t, feed.Err())
 }
 
 func TestFollow_MethodRunsAgain_EndsTheOldOne(
@@ -221,13 +222,13 @@ func TestFollow_MethodRunsAgain_EndsTheOldOne(
 ) {
 	b := newBench(t, t.TempDir(), 20)
 	b.open(t, key)
-	parts, err := b.Follow(t.Context(), key, 1000)
+	feed, err := b.Follow(t.Context(), key, 1000)
 	require.NoError(t, err)
-	assert.Empty(t, <-parts)
+	assert.Empty(t, <-feed.Parts())
 
 	b.open(t, transcript.Key{Owner: arrow, Method: "_execute", Run: "run-2"})
 
-	_, open := <-parts
+	_, open := <-feed.Parts()
 	assert.False(t, open)
 	got, err := b.Tail(t.Context(), key, 5)
 	require.NoError(t, err)
@@ -273,15 +274,15 @@ func TestClose_OfAnEarlierRun_LeavesTheNewOneGoing(
 	later := key
 	later.Run = "run-2"
 	file := b.open(t, later)
-	parts, err := b.Follow(t.Context(), later, 1000)
+	feed, err := b.Follow(t.Context(), later, 1000)
 	require.NoError(t, err)
-	require.Empty(t, <-parts)
+	require.Empty(t, <-feed.Parts())
 
 	require.NoError(t, b.Close(t.Context(), key))
 	write(t, file, "still here")
 	b.tick()
 
-	assert.Equal(t, "still here", <-parts)
+	assert.Equal(t, "still here", <-feed.Parts())
 }
 
 func TestRename_Version_TakesItsOutputAlong(
@@ -390,25 +391,24 @@ func TestLimit_OlderHalfCannotBeKept_StillHolds(
 	assert.Equal(t, transcript.Excerpt{Run: "run-1", Truncated: true}, got)
 }
 
-func TestShutdown_EndsWhoFollows(
+func TestShutdown_CutsOffWhoFollows(
 	t *testing.T,
 ) {
 	b := newBench(t, t.TempDir(), 100)
 	b.open(t, key)
 	waiting, err := b.Follow(t.Context(), key, 1000)
 	require.NoError(t, err)
-	require.Empty(t, <-waiting)
+	require.Empty(t, <-waiting.Parts())
 	unread, err := b.Follow(t.Context(), key, 1000)
 	require.NoError(t, err)
 
 	require.NoError(t, b.Shutdown(t.Context()))
 
-	for _, parts := range []<-chan string{waiting, unread} {
-		_, more := <-parts
-		assert.False(t, more)
-	}
 	late, err := b.Follow(t.Context(), key, 1000)
 	require.NoError(t, err)
-	_, more := <-late
-	assert.False(t, more)
+	for _, feed := range []transcript.Feed{waiting, unread, late} {
+		_, more := <-feed.Parts()
+		assert.False(t, more)
+		assert.ErrorIs(t, feed.Err(), context.Canceled)
+	}
 }

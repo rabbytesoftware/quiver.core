@@ -566,12 +566,7 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 		) {
 			target := rollingTarget()
 			f := newBracketFixture(domain.ArrowStateReady, &target)
-			f.arrow.GetFn = func(
-				_ context.Context,
-				ns domain.Namespace,
-			) (*domain.Arrow, error) {
-				return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: "c1"}}, nil
-			}
+			f.arrow.GetFn = installedFromC1
 			var restoredWithLiveCtx []bool
 			f.arrow.RefreshToTargetFn = notesRestores(f.arrow.RefreshToTargetFn, &restoredWithLiveCtx)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -1161,6 +1156,13 @@ func TestRuntimeUpdate_RuntimeCannotBeRead_StartsNothing(
 
 	assert.False(t, started)
 	require.ErrorIs(t, err, assert.AnError)
+}
+
+func installedFromC1(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: "c1"}}, nil
 }
 
 type refreshes func(

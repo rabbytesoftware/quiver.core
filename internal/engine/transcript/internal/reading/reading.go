@@ -28,40 +28,44 @@ func Follow(
 	kept []byte,
 	next int64,
 	parts chan<- string,
-) {
-	defer close(parts)
+) error {
 	f := &follower{source: source, position: next, parts: parts}
 	whole := wholeRunes(kept)
 	f.position -= int64(len(kept) - whole)
 
-	more := f.send(ctx, kept[:whole])
-	for more {
-		more = f.step(ctx)
+	if err := f.send(ctx, kept[:whole]); err != nil {
+		return err
+	}
+	for {
+		ended, err := f.step(ctx)
+		if ended || err != nil {
+			return err
+		}
 	}
 }
 
 func (f *follower) step(
 	ctx context.Context,
-) bool {
+) (bool, error) {
 	changed := f.source.Changed()
 	end, finished := f.source.End()
 
 	text, err := f.next(end, finished)
 	if err != nil {
-		return false
+		return false, err
 	}
 	if len(text) > 0 {
-		return f.send(ctx, text)
+		return false, f.send(ctx, text)
 	}
 	if finished {
-		return false
+		return true, nil
 	}
 
 	select {
 	case <-ctx.Done():
-		return false
+		return false, ctx.Err()
 	case <-changed:
-		return true
+		return false, nil
 	}
 }
 
@@ -93,12 +97,12 @@ func (f *follower) next(
 func (f *follower) send(
 	ctx context.Context,
 	text []byte,
-) bool {
+) error {
 	select {
 	case <-ctx.Done():
-		return false
+		return ctx.Err()
 	case f.parts <- string(text):
-		return true
+		return nil
 	}
 }
 

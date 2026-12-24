@@ -42,7 +42,9 @@ func TestWait_SupervisedDrainStillRunning_DoesNotWaitForIt(
 	t *testing.T,
 ) {
 	for _, method := range []string{domain.MethodExecute, "custom"} {
-		t.Run(method, func(t *testing.T) {
+		t.Run(method, func(
+			t *testing.T,
+		) {
 			drains := draining.New()
 			done, ok := drains.Add(method)
 			require.True(t, ok)

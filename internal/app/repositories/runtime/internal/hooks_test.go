@@ -110,7 +110,9 @@ func TestHooks_CallBackWithTheRuntimeOfTheirEvent(
 		{name: "OnRuntimePreinstalled", topic: "runtime.preinstalled.", register: runtimeinternal.Hooks.OnRuntimePreinstalled},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			axRuntime := newTestAsynxRuntimeForHooks(t)
 			ns := domain.Namespace("github.com/user/repo@v1.0.0")
 			called := make(chan domainRuntime.ArrowRuntime, 1)
@@ -127,5 +129,10 @@ func TestHooks_CallBackWithTheRuntimeOfTheirEvent(
 func sendTo(
 	called chan<- domainRuntime.ArrowRuntime,
 ) func(context.Context, domainRuntime.ArrowRuntime) {
-	return func(_ context.Context, rt domainRuntime.ArrowRuntime) { called <- rt }
+	return func(
+		_ context.Context,
+		rt domainRuntime.ArrowRuntime,
+	) {
+		called <- rt
+	}
 }

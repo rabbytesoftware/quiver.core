@@ -167,11 +167,11 @@ func (p *printout) FollowOutput(
 		return models.OutputFeed{}, fmt.Errorf("follow output: %w", notFound(err))
 	}
 	key.Run = last.Run
-	parts, err := p.transcript.Follow(ctx, key, lines)
+	feed, err := p.transcript.Follow(ctx, key, lines)
 	if err != nil {
 		return models.OutputFeed{}, fmt.Errorf("follow output: %w", notFound(err))
 	}
-	return models.OutputFeed{Method: method, ExecutionID: last.Run, Text: parts}, nil
+	return models.OutputFeed{Method: method, ExecutionID: last.Run, Text: feed.Parts(), Err: feed.Err}, nil
 }
 
 func (p *printout) RenameOutput(

@@ -70,9 +70,23 @@ func follow(
 	kept []byte,
 	next int64,
 ) <-chan string {
-	parts := make(chan string)
-	go reading.Follow(ctx, src, kept, next, parts)
+	parts, _ := followed(ctx, src, kept, next)
 	return parts
+}
+
+func followed(
+	ctx context.Context,
+	src reading.Source,
+	kept []byte,
+	next int64,
+) (<-chan string, <-chan error) {
+	parts := make(chan string)
+	ended := make(chan error, 1)
+	go func() {
+		defer close(parts)
+		ended <- reading.Follow(ctx, src, kept, next, parts)
+	}()
+	return parts, ended
 }
 
 func TestFollow_FinishedSource_GivesWhatIsKeptThenTheRest(
@@ -91,16 +105,16 @@ func TestFollow_FinishedSource_GivesWhatIsKeptThenTheRest(
 		{"a letter cut in two is given whole", &source{text: "aéb", finished: true, end: 4}, "a\xc3", []string{"a", "éb"}},
 		{"a letter that never ends is given as it is", &source{text: "a\xe2\x82", finished: true, end: 3}, "a", []string{"a", "\xe2\x82"}},
 		{"text that is not letters", &source{text: "\x80\x80\x80\x80", finished: true, end: 4}, "", []string{"", "\x80\x80\x80\x80"}},
-		{"reading fails", &source{err: errors.New("gone"), finished: true, end: 9}, "a", []string{"a"}},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
-			parts := follow(t.Context(), tc.src, []byte(tc.kept), int64(len(tc.kept)))
+			parts, ended := followed(t.Context(), tc.src, []byte(tc.kept), int64(len(tc.kept)))
 
 			assert.Equal(t, tc.want, collect(parts))
+			assert.NoError(t, <-ended)
 		})
 	}
 }
@@ -133,14 +147,27 @@ func TestFollow_ReaderGoesAway_Ends(
 			t *testing.T,
 		) {
 			ctx, cancel := context.WithCancel(t.Context())
-			parts := follow(ctx, &source{changed: make(chan struct{})}, nil, 0)
+			parts, ended := followed(ctx, &source{changed: make(chan struct{})}, nil, 0)
 			take(parts, tc.take)
 
 			cancel()
 
 			collect(parts)
+			assert.ErrorIs(t, <-ended, context.Canceled)
 		})
 	}
+}
+
+func TestFollow_ReadingFails_SaysSo(
+	t *testing.T,
+) {
+	gone := errors.New("gone")
+	src := &source{err: gone, finished: true, end: 9}
+
+	parts, ended := followed(t.Context(), src, []byte("a"), 1)
+
+	assert.Equal(t, []string{"a"}, collect(parts))
+	assert.Equal(t, gone, <-ended)
 }
 
 func TestFollow_ReadingFailsLater_Ends(

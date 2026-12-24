@@ -11,7 +11,7 @@ import (
 type Transcript struct {
 	OpenFn   func(ctx context.Context, key transcript.Key) (*os.File, error)
 	TailFn   func(ctx context.Context, key transcript.Key, lines int) (transcript.Excerpt, error)
-	FollowFn func(ctx context.Context, key transcript.Key, lines int) (<-chan string, error)
+	FollowFn func(ctx context.Context, key transcript.Key, lines int) (transcript.Feed, error)
 	WatchFn  func(ctx context.Context, key transcript.Key) error
 	CloseFn  func(ctx context.Context, key transcript.Key) error
 	RenameFn func(ctx context.Context, from, to domain.Namespace) error
@@ -43,7 +43,7 @@ func (m *Transcript) Follow(
 	ctx context.Context,
 	key transcript.Key,
 	lines int,
-) (<-chan string, error) {
+) (transcript.Feed, error) {
 	if m.FollowFn != nil {
 		return m.FollowFn(ctx, key, lines)
 	}

@@ -55,7 +55,12 @@ func errorAssembler(
 	err error,
 ) *runtimeMocks.MockAssembler {
 	return &runtimeMocks.MockAssembler{
-		AssembleFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) (assembler.ResolvedExecution, error) {
+		AssembleFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			_ string,
+			_ map[string]string,
+		) (assembler.ResolvedExecution, error) {
 			return assembler.ResolvedExecution{}, err
 		},
 	}
@@ -167,7 +172,12 @@ func TestBeginUninstall_Success(
 	ns := testNs()
 
 	asm := &runtimeMocks.MockAssembler{
-		AssembleFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) (assembler.ResolvedExecution, error) {
+		AssembleFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			_ string,
+			_ map[string]string,
+		) (assembler.ResolvedExecution, error) {
 			return assembler.ResolvedExecution{
 				Steps: domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
 			}, nil
@@ -263,7 +273,12 @@ func TestBeginStop_AssemblerMethodNotFound_FallsBackToEmptySteps(
 	ns := testNs()
 
 	notFoundAsm := &runtimeMocks.MockAssembler{
-		AssembleFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) (assembler.ResolvedExecution, error) {
+		AssembleFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			_ string,
+			_ map[string]string,
+		) (assembler.ResolvedExecution, error) {
 			return assembler.ResolvedExecution{}, apperrors.ErrMethodNotFound
 		},
 	}
@@ -283,7 +298,12 @@ func TestBeginStop_AssemblerGenericError_ReturnsError(
 	ns := testNs()
 
 	errAsm := &runtimeMocks.MockAssembler{
-		AssembleFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) (assembler.ResolvedExecution, error) {
+		AssembleFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			_ string,
+			_ map[string]string,
+		) (assembler.ResolvedExecution, error) {
 			return assembler.ResolvedExecution{}, errors.New("assembler internal error")
 		},
 	}
@@ -340,7 +360,10 @@ func TestBeginExecution_SendError_Generic(
 ) {
 	sendErr := errors.New("send failed")
 	ax := &appMocks.AsynxRuntime{
-		SendFn: func(_ context.Context, _ asynxModels.Command[domainRuntime.ArrowRuntime]) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
+		SendFn: func(
+			_ context.Context,
+			_ asynxModels.Command[domainRuntime.ArrowRuntime],
+		) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
 			return asynxModels.Event[domainRuntime.ArrowRuntime]{}, sendErr
 		},
 	}
@@ -379,7 +402,10 @@ func TestBeginUninstall_SendError_Generic(
 ) {
 	sendErr := errors.New("send failed")
 	ax := &appMocks.AsynxRuntime{
-		SendFn: func(_ context.Context, _ asynxModels.Command[domainRuntime.ArrowRuntime]) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
+		SendFn: func(
+			_ context.Context,
+			_ asynxModels.Command[domainRuntime.ArrowRuntime],
+		) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
 			return asynxModels.Event[domainRuntime.ArrowRuntime]{}, sendErr
 		},
 	}
@@ -412,7 +438,12 @@ func TestBeginUpdate_StoresResolvedVariables(
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 	asm := &runtimeMocks.MockAssembler{
-		AssembleFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) (assembler.ResolvedExecution, error) {
+		AssembleFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			_ string,
+			_ map[string]string,
+		) (assembler.ResolvedExecution, error) {
 			return assembler.ResolvedExecution{
 				Steps: domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
 				Variables: map[string]string{
@@ -463,7 +494,10 @@ func TestBeginUpdate_SendError_Generic(
 ) {
 	sendErr := errors.New("send failed")
 	ax := &appMocks.AsynxRuntime{
-		SendFn: func(_ context.Context, _ asynxModels.Command[domainRuntime.ArrowRuntime]) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
+		SendFn: func(
+			_ context.Context,
+			_ asynxModels.Command[domainRuntime.ArrowRuntime],
+		) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
 			return asynxModels.Event[domainRuntime.ArrowRuntime]{}, sendErr
 		},
 	}
@@ -478,7 +512,10 @@ func TestBeginStop_PipelineFailedEveryTime_StateViolation(
 	t *testing.T,
 ) {
 	ax := &appMocks.AsynxRuntime{
-		SendFn: func(_ context.Context, _ asynxModels.Command[domainRuntime.ArrowRuntime]) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
+		SendFn: func(
+			_ context.Context,
+			_ asynxModels.Command[domainRuntime.ArrowRuntime],
+		) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
 			return asynxModels.Event[domainRuntime.ArrowRuntime]{}, asynxModels.ErrPipelineFailed
 		},
 	}
@@ -523,7 +560,9 @@ func TestBeginUpdate_RefVariable(
 		{name: "no target falls back to resolved", available: &domain.Available{Ref: "v1.4.0", Commit: "newer"}, target: "", wantRef: "v1.2.0"},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			ax := newTestAsynxRuntime(t)
 			ns := domain.Namespace("github.com/user/crowbar@stable")
 			getArrow := alwaysArrow(updatableArrow(ns, tc.available))
@@ -543,7 +582,12 @@ func TestBeginUpdate_RefVariable(
 func alwaysArrow(
 	arrow *domain.Arrow,
 ) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
-	return func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, error) {
+		return arrow, nil
+	}
 }
 
 func TestBeginUpdate_CatalogReadFails_ReturnsError(
@@ -551,7 +595,12 @@ func TestBeginUpdate_CatalogReadFails_ReturnsError(
 ) {
 	ax := newTestAsynxRuntime(t)
 	ns := domain.Namespace("github.com/user/crowbar@stable")
-	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, assert.AnError }
+	getArrow := func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, error) {
+		return nil, assert.AnError
+	}
 	repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64), absent)
 	seedReadyRuntime(t, ax, ns)
 
@@ -570,7 +619,12 @@ func TestReassemble_KeepsTheAnswersAndDropsWhatQuiverComputed(
 ) {
 	var got map[string]string
 	asm := &runtimeMocks.MockAssembler{
-		AssembleFn: func(_ context.Context, _ domain.Namespace, _ string, vars map[string]string) (assembler.ResolvedExecution, error) {
+		AssembleFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			_ string,
+			vars map[string]string,
+		) (assembler.ResolvedExecution, error) {
 			got = vars
 			return assembler.ResolvedExecution{Steps: domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)}}, nil
 		},

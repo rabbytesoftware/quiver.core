@@ -32,7 +32,7 @@ type Transcript interface {
 		ctx context.Context,
 		key Key,
 		lines int,
-	) (<-chan string, error)
+	) (Feed, error)
 	Watch(
 		ctx context.Context,
 		key Key,
@@ -121,7 +121,7 @@ func (t *transcript) Follow(
 	ctx context.Context,
 	key Key,
 	lines int,
-) (<-chan string, error) {
+) (Feed, error) {
 	rec, err := t.find(key)
 	if err != nil {
 		return nil, fmt.Errorf("transcript: follow: %w", err)
@@ -143,13 +143,13 @@ func (t *transcript) follow(
 	rec recording.Recording,
 	first string,
 	next int64,
-) <-chan string {
+) Feed {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	parts := make(chan string)
+	f := &feed{parts: make(chan string)}
 	if t.stopped.Err() != nil {
-		close(parts)
-		return parts
+		f.end(t.stopped.Err())
+		return f
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -157,9 +157,9 @@ func (t *transcript) follow(
 	t.working.Go(func() {
 		defer cancel()
 		defer release()
-		reading.Follow(ctx, rec, []byte(first), next, parts)
+		f.end(reading.Follow(ctx, rec, []byte(first), next, f.parts))
 	})
-	return parts
+	return f
 }
 
 func (t *transcript) Watch(

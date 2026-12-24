@@ -390,11 +390,12 @@ func TestContainer_StopOutput_EndsWhoFollows(
 	file, err := c.Transcript.Open(t.Context(), key)
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
-	parts, err := c.Transcript.Follow(t.Context(), key, 1)
+	feed, err := c.Transcript.Follow(t.Context(), key, 1)
 	require.NoError(t, err)
 
 	require.NoError(t, c.StopOutput(t.Context()))
 
-	_, more := <-parts
+	_, more := <-feed.Parts()
 	assert.False(t, more)
+	assert.ErrorIs(t, feed.Err(), context.Canceled)
 }

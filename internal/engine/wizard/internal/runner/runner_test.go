@@ -170,7 +170,9 @@ func TestRun_ExtractAndPortableSteps_Dispatched(
 	}
 
 	for _, kind := range kinds {
-		t.Run(kind.name, func(t *testing.T) {
+		t.Run(kind.name, func(
+			t *testing.T,
+		) {
 			outcome, dir := unpack(t, kind.step, kind.file, kind.data, testExtractMaxBytes)
 			tooBig, _ := unpack(t, kind.step, kind.file, kind.data, 4)
 
@@ -270,7 +272,11 @@ func TestRun_CtxCancelledBetweenSteps_StopsEarly(
 	defer cancel()
 
 	executed := 0
-	r := newRunner(t, t.TempDir(), func(c context.Context, _ wizstep.Request, _ domainstep.DependenciesStep) error {
+	r := newRunner(t, t.TempDir(), func(
+		c context.Context,
+		_ wizstep.Request,
+		_ domainstep.DependenciesStep,
+	) error {
 		executed++
 		cancel()
 		return nil
@@ -302,7 +308,11 @@ func TestRun_CtxCancelledDuringLastStep_ReturnsCancelled(
 ) {
 	ctx, cancel := context.WithCancel(context.Background())
 
-	r := newRunner(t, t.TempDir(), func(_ context.Context, _ wizstep.Request, _ domainstep.DependenciesStep) error {
+	r := newRunner(t, t.TempDir(), func(
+		_ context.Context,
+		_ wizstep.Request,
+		_ domainstep.DependenciesStep,
+	) error {
 		cancel()
 		return nil
 	}, testExtractMaxBytes)
@@ -315,7 +325,11 @@ func TestRun_WithDepExecutor_InvokedOnDependenciesStep(
 	t *testing.T,
 ) {
 	called := false
-	r := newRunner(t, t.TempDir(), func(_ context.Context, _ wizstep.Request, _ domainstep.DependenciesStep) error {
+	r := newRunner(t, t.TempDir(), func(
+		_ context.Context,
+		_ wizstep.Request,
+		_ domainstep.DependenciesStep,
+	) error {
 		called = true
 		return nil
 	}, testExtractMaxBytes)
