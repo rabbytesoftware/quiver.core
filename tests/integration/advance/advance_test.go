@@ -520,10 +520,6 @@ func (s *AdvanceSuite) TestAdvance_RunningArrowIsStoppedBeforeAdvance() {
 	s.Equal([]string{"nightly"}, s.updateRuns(env, ns))
 }
 
-// The target gains a service: the row lands outdated with the dependency sync
-// pending, the sync installs the new dependency, and only then do the
-// target's own update steps run. Both steps append to one log, so the order
-// they ran in is recorded by the processes themselves.
 func (s *AdvanceSuite) TestAdvance_GainedDependency_SyncedBeforeUpdateSteps() {
 	logPath := filepath.Join(s.T().TempDir(), "events")
 	testName := s.T().Name()
@@ -547,8 +543,9 @@ func (s *AdvanceSuite) TestAdvance_GainedDependency_SyncedBeforeUpdateSteps() {
 
 	s.update(tc, ns)
 	advanced := s.waitAdvanced(tc, ns, v2)
-	env.WaitForState(s.T(), depNS, domain.ArrowStateRunning, wait)
+	env.WaitForState(s.T(), depNS, domain.ArrowStateReady, wait)
 
+	s.NotContains(env.StateHistory(depNS), string(domain.ArrowStateRunning), "an update starts no service")
 	s.Equal("v2", advanced.ResolvedRef)
 	s.Require().NotNil(advanced.LastReturn)
 	s.Equal(domain.MethodUpdate, advanced.LastReturn.Method)
