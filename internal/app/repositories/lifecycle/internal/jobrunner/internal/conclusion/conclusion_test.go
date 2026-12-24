@@ -28,6 +28,7 @@ type core struct {
 	stepsErr error
 	workErr  error
 	calls    []string
+	waited   []domain.Namespace
 	ending   *downloadjob.Ending
 }
 
@@ -66,9 +67,10 @@ func (c *core) Finish(
 }
 
 func (c *core) Record(
-	context.Context,
-	downloadjob.Job,
+	_ context.Context,
+	job downloadjob.Job,
 ) error {
+	c.waited = append(c.waited, job.WaitingFor)
 	c.calls = append(c.calls, "record")
 	return c.workErr
 }
@@ -196,4 +198,20 @@ func TestConclude_TheStepsCannotBeWrittenYet_AreNotForgotten(
 
 	assert.Equal(t, []string{"steps", "record"}, c.calls)
 	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, c.ending)
+}
+
+func TestConclude_WhetherItWaits_IsWhatIsStoredNow(
+	t *testing.T,
+) {
+	before := downloadjob.Job{ID: "a", Namespace: stable, SwitchTo: nightly, Verb: downloadjob.VerbSwitch, WaitingFor: stable, Stepped: true}
+	now := before
+	now.WaitingFor = ""
+	c := &core{queue: downloadjob.Queue{Jobs: []downloadjob.Job{before}}, workErr: assert.AnError}
+	concluded := conclusion.New(c, c, map[downloadjob.Verb]conclusion.Concluder{downloadjob.VerbSwitch: c})
+
+	require.Error(t, concluded.Conclude(t.Context(), before, apperrors.ErrInterrupted))
+	c.queue.Jobs[0] = now
+	require.Error(t, concluded.Conclude(t.Context(), before, apperrors.ErrInterrupted))
+
+	assert.Equal(t, []domain.Namespace{stable, ""}, c.waited)
 }

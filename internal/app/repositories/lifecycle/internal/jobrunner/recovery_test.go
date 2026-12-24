@@ -2,6 +2,7 @@ package jobrunner_test
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -266,4 +268,26 @@ func TestGoOn_WhileTheRunnerStillWritesTheSameJob_ForgetsNothing(
 
 	h.reach("a", downloadjob.StageDone)
 	assert.Equal(t, []string{"a"}, h.core.recorded)
+}
+
+func TestGoOn_ASwitchThatWaitedAndFailsAfterIt_WaitsNoMore(
+	t *testing.T,
+) {
+	h := interruptedSwitch(t)
+	h.runSince(succeeded("a"))
+	require.NoError(t, h.queue.AwaitClosing(t.Context(), "a", nsOf("a")))
+	waited := []domain.Namespace{}
+	h.core.onRecord = func(job downloadjob.Job) error {
+		waited = append(waited, job.WaitingFor)
+		if job.WaitingFor == "" {
+			return nil
+		}
+		return errors.Join(assert.AnError, h.queue.EndWait(context.Background(), job.ID))
+	}
+
+	h.start()
+	h.runner.GoOn()
+
+	h.reach("a", downloadjob.StageDone)
+	assert.Equal(t, []domain.Namespace{nsOf("a"), ""}, waited)
 }

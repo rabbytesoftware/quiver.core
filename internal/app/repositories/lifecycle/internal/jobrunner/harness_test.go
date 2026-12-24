@@ -45,6 +45,9 @@ type fakeCore struct {
 	ended    chan domainRuntime.ArrowRuntime
 	readErr  error
 	onRead   func()
+	onRecord func(
+		job downloadjob.Job,
+	) error
 	verdicts []verdict
 	refresh  []string
 	works    chan work
@@ -125,6 +128,9 @@ func (f *fakeCore) Record(
 	f.mu.Lock()
 	f.recorded = append(f.recorded, job.ID)
 	f.mu.Unlock()
+	if f.onRecord != nil {
+		return f.onRecord(job)
+	}
 	if err := f.whileOpen(ctx, job.ID); err != nil {
 		return err
 	}

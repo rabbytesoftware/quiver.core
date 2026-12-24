@@ -162,6 +162,11 @@ func (c *conclusion) record(
 	if concluder == nil {
 		return nil
 	}
+	stored, err := c.stored(ctx, job.ID)
+	if err != nil {
+		return err
+	}
+	job.WaitingFor = stored.WaitingFor
 	return concluder.Record(ctx, job)
 }
 
