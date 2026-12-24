@@ -61,6 +61,7 @@ type Container struct {
 func (c *Container) Start(
 	ctx context.Context,
 ) {
+	c.repos.KeepFolder(ctx)
 	c.repos.RecoverForgetCascade(ctx)
 	c.repos.KeepEdge(ctx)
 	c.Runtime.Start(ctx)

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
 )
 
 func TestRehome_FolderKeepsItsPlaceAndName(
@@ -115,7 +116,7 @@ func TestRehome_OldVersionAddedAgain_HasAFolderOfItsOwn(
 
 	require.NoError(t, v.DeleteWorkDir(ctx, nightlyRow))
 	assert.NoDirExists(t, moved)
-	assert.JSONEq(t, `{"version": 1, "folders": {}}`, readFolderRecord(t, nsDir))
+	assert.Empty(t, recordedRows(t, nsDir))
 }
 
 func TestRehome_Undone(
@@ -154,10 +155,11 @@ func TestRehome_SeveralSwitchesInARow(
 	require.NoError(t, err)
 	assert.Equal(t, dir, last)
 	requireSaveOf(t, dir, stableRow)
-	assert.JSONEq(t,
-		`{"version": 1, "folders": {"github.com/u/r@nightly":
-			{"folder": "github.com/u/r@stable", "moved_from": "github.com/u/r@stable"}}}`,
-		readFolderRecord(t, nsDir),
+	assert.Equal(t,
+		map[domain.Namespace]folderrecord.Entry{
+			nightlyRow: {Folder: stableRow.String(), MovedFrom: stableRow},
+		},
+		recordedRows(t, nsDir),
 	)
 }
 
@@ -328,7 +330,7 @@ func TestRehome_FolderThatCannotBeRead_ChangesNothing(
 
 			require.Error(t, v.Rehome(context.Background(), stableRow, nightlyRow))
 
-			assert.NoFileExists(t, filepath.Join(nsDir, "folders.json"))
+			assert.Empty(t, recordedRows(t, nsDir))
 		})
 	}
 }
@@ -384,7 +386,7 @@ func TestRehome_Names(
 			err := openVault(t, nsDir).Rehome(context.Background(), tt.from, tt.to)
 
 			require.ErrorIs(t, err, tt.want)
-			assert.NoFileExists(t, filepath.Join(nsDir, "folders.json"))
+			assert.Empty(t, recordedRows(t, nsDir))
 		})
 	}
 }

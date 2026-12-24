@@ -62,6 +62,11 @@ type Vault interface {
 		ns domain.Namespace,
 	) error
 
+	KeepFolders(
+		ctx context.Context,
+		rows []domain.Namespace,
+	) error
+
 	Rehome(
 		ctx context.Context,
 		from domain.Namespace,

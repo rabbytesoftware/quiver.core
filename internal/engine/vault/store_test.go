@@ -9,6 +9,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
 )
 
 func holdFile(
@@ -42,14 +45,14 @@ func TestDeleteWorkDir_FilesThatCannotBeDeleted_MarksTheRecord(
 
 	require.Error(t, v.DeleteWorkDir(ctx, nightlyRow))
 
-	assert.JSONEq(t,
-		`{"version": 1, "folders": {"github.com/u/r@nightly": {"folder": "github.com/u/r@stable", "removing": true}}}`,
-		readFolderRecord(t, nsDir),
+	assert.Equal(t,
+		map[domain.Namespace]folderrecord.Entry{nightlyRow: {Folder: stableRow.String(), Removing: true}},
+		recordedRows(t, nsDir),
 	)
 	release()
 	require.NoError(t, v.DeleteWorkDir(ctx, nightlyRow))
 	assert.NoDirExists(t, dir)
-	assert.JSONEq(t, `{"version": 1, "folders": {}}`, readFolderRecord(t, nsDir))
+	assert.Empty(t, recordedRows(t, nsDir))
 }
 
 func TestDeleteWorkDir_RecordThatCannotBeReplaced_DeletesNothing(
@@ -67,5 +70,5 @@ func TestDeleteWorkDir_RecordThatCannotBeReplaced_DeletesNothing(
 	requireSaveOf(t, dir, stableRow)
 	release()
 	require.NoError(t, v.DeleteWorkDir(ctx, nightlyRow))
-	assert.JSONEq(t, `{"version": 1, "folders": {}}`, readFolderRecord(t, nsDir))
+	assert.Empty(t, recordedRows(t, nsDir))
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -1223,7 +1224,47 @@ func TestKeepEdge_DatabaseOfAnEarlierBuild_IsCompletedFromTheCatalog(
 	}
 }
 
-func TestKeepEdge_CatalogThatCannotBeRead_HoldsNoStartUp(
+func TestKeepFolder_OldNestedFolders_KeepTheirPlaces(
+	t *testing.T,
+) {
+	const (
+		outer = domain.Namespace("github.com/user/game@release")
+		inner = domain.Namespace("github.com/user/game@release/1")
+		added = domain.Namespace("github.com/user/game@release/2")
+	)
+	ctx := context.Background()
+	home := t.TempDir()
+	v, err := vault.New(t.TempDir(), home, time.Hour)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = v.Close() })
+	db, err := adapterSQLite.OpenDB(filepath.Join(t.TempDir(), "store.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = adapterSQLite.CloseDB(db) })
+	c := newTestContainerOn(t, db, v, &mocks.Manifold{ParseArrowResult: &domain.Arrow{}})
+	adoptPins(t, c, []domain.Namespace{outer, inner, added})
+	c.Runtime = &ucmocks.MockRuntime{
+		GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+			return map[domain.Namespace]*domainRuntime.ArrowRuntime{outer: {}, inner: {}}[ns], nil
+		},
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(home, inner.String()), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(home, added.String()), 0o700))
+
+	c.KeepFolder(ctx)
+
+	got := map[domain.Namespace]string{}
+	for _, ns := range []domain.Namespace{outer, inner, added} {
+		got[ns], err = v.WorkDir(ctx, ns)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, map[domain.Namespace]string{
+		outer: filepath.Join(home, "github.com", "user", "game@release"),
+		inner: filepath.Join(home, "github.com", "user", "game@release", "1"),
+		added: filepath.Join(home, "github.com", "user", "game@release%2F2"),
+	}, got)
+}
+
+func TestKeepAtStart_CatalogThatCannotBeRead_HoldsNoStartUp(
 	t *testing.T,
 ) {
 	c := newTestContainer(t)
@@ -1231,6 +1272,7 @@ func TestKeepEdge_CatalogThatCannotBeRead_HoldsNoStartUp(
 		ListFn: func(context.Context, *bool) ([]models.ArrowView, error) { return nil, errors.New("disk full") },
 	}
 
+	assert.NotPanics(t, func() { c.KeepFolder(context.Background()) })
 	assert.NotPanics(t, func() { c.KeepEdge(context.Background()) })
 }
 

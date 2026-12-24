@@ -23,13 +23,16 @@ Package: `internal/engine/vault`
 | `store.go` | `store` struct, constructors `New` / `NewWithClock`, all interface dispatch, per-namespace locking, workdir handling |
 | `pathsafe.go` | Identity-safe percent-encoding of identity-derived filenames and directories (§4.1) |
 | `folders.go` | Which folder a row has: the record first, then the usual name, then a free one (§7.1) |
+| `keep_folders.go` | Recording, once, the folders an earlier layout put inside one another (§7.3) |
+| `place.go` | One folder: where it is, whose it is, and which recorded ones are inside it |
 | `rehome.go` | Giving the folder of one row to another version of it (§7.2) |
-| `internal/folderrecord/` | `folders.json`: read and checked, changed under a lock, replaced in one step, and its copy |
+| `internal/folderrecord/` | `folders.json`: read and checked, changed under a lock, replaced in one step, and its copy; the locks of the folders between processes (§9) |
+| `internal/nested/` | Recorded folders inside another: which there are, whether there is anything else, and removing everything else |
 | `manifest.go` | Arrow manifest read/write/delete, collection JSON envelope read/write/delete, list versions, atomic write helper, namespace path acquisition |
 | `vault_entry.go` | `ManifestFile`, `CollectionVaultEntry`, `VaultMetadata` |
 | `sweep.go` | TTL sweep over arrow meta files and cached collections |
 | `cached_collection.go` | Which `collection.json` files are cached collections (§6.3) |
-| `errors.go` | `ErrNotCached`, `ErrStale`, `ErrInvalidNamespace`, `ErrClosed`, `ErrWorkDirCollision`, `ErrWorkDirTaken`, `ErrFoldersUnreadable`, `ErrConfirmedAbsent` |
+| `errors.go` | `ErrNotCached`, `ErrStale`, `ErrInvalidNamespace`, `ErrClosed`, `ErrWorkDirCollision`, `ErrWorkDirTaken`, `ErrFoldersNotKept`, `ErrFoldersUnreadable`, `ErrConfirmedAbsent` |
 
 The engine container (`internal/engine/container.go`) constructs Vault via `vault.New(vaultPath, namespacesPath, 0)` and calls `Container.Start(ctx)` which spawns the sweep goroutine.
 
@@ -47,10 +50,11 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 | `GetCollection(ctx, ns) (*CollectionVaultEntry, string, error)` | Read cached `Collection` aggregate JSON. Same `ErrStale` / `ErrNotCached` semantics. Returns the on-disk path. |
 | `PutCollection(ctx, ns, collection) (string, error)` | Write a collection envelope as `collection.json` inside the namespace workdir. Returns the path written. |
 | `DeleteCollection(ctx, ns) error` | Idempotent delete of `collection.json`. |
-| `ListCachedCollections(ctx) ([]Namespace, error)` | List every cached collection (§6.3). |
+| `ListCachedCollections(ctx) ([]Namespace, error)` | List every cached collection (§6.3). A list of folders that can't be read is an error, not a shorter list. |
 | `WorkDir(ctx, ns) (string, error)` | Return the namespace workdir path, creating it on first call. Single source of truth — callers must not compute paths themselves. |
-| `Usage(ctx, ns) (diskusage.Usage, error)` | The bytes and files in `ns`'s own workdir right now, with the time the count began. Never creates the workdir: one that doesn't exist takes no space. A link counts as itself, a workdir that is itself a link is measured where it points, and what disappears or can't be read while counting is skipped. A workdir that can't be read itself, or that is a link to nothing, is an error and never 0. The walk is `fns.Footprint`, and it ends with `ctx`. |
-| `DeleteWorkDir(ctx, ns) error` | Remove the workdir tree. The cache (manifest + meta) is preserved. Prunes empty parent directories up to (but not including) `namespacesPath`, clearing macOS Finder metadata as needed. A recorded row is marked as being removed first, and forgotten once its folder is gone; when the folder can't be deleted (a file open on Windows) the mark stays, and the error is returned. A row that owns no folder deletes nothing. |
+| `Usage(ctx, ns) (diskusage.Usage, error)` | The bytes and files in `ns`'s own workdir right now, with the time the count began. Never creates the workdir: one that doesn't exist takes no space. A link counts as itself, a workdir that is itself a link is measured where it points, and what disappears or can't be read while counting is skipped. A workdir that can't be read itself, or that is a link to nothing, is an error and never 0. The walk is `fns.Footprint`, and it ends with `ctx`. The recorded folder of another row inside it isn't counted (§7.3). |
+| `DeleteWorkDir(ctx, ns) error` | Remove the workdir tree. The cache (manifest + meta) is preserved. Prunes empty parent directories up to (but not including) `namespacesPath`, clearing macOS Finder metadata as needed. A recorded row is marked as being removed first, and forgotten once its folder is gone; when the folder can't be deleted (a file open on Windows) the mark stays, and the error is returned. A row that owns no folder deletes nothing. The recorded folder of another row inside it stays (§7.3). |
+| `KeepFolders(ctx, rows) error` | Record, once for a home, the folders of `rows` that an earlier layout put inside one another (§7.3). |
 | `Rehome(ctx, from, to) error` | Give the folder of `from` to `to`, another version of the same arrow (§7.2). The folder itself isn't touched. |
 | `FindStars(ctx, ns) (*int, error)` | The stars the newest indexed find of `ns`'s repository carries, whatever ref or path `ns` names. Nil when no search learned them: the index keeps 0 for "never learned", so 0 is never an answer. |
 | `SearchArrows(ctx, query) ([]IndexRow, error)` | Search the index built from every manifest that was cached. A row outlives the manifest it was built from, so a hit doesn't mean `GetArrow` succeeds. |
@@ -100,6 +104,7 @@ The engine accepts `engine.WithHomeDir(dir)` for tests and isolated environments
     folders.json                                             ← rows whose folder has another name (§7.1)
     folders.json.bak                                         ← its copy
     folders.json.lock                                        ← held while it changes
+    folders.json.locks/                                      ← held while a folder is given away or deleted (§9)
     github.com/
       valve/
         steamcmd@stable/                                     ← workdir for steamcmd@stable
@@ -157,7 +162,8 @@ Existing data keeps working without a move. A workdir created under an earlier l
 the selector split on `/` into nested directories, each component escaping only what
 Windows refuses, or the selector not escaped at all (`repo@v1.*`, before paths were
 escaped) — is used when the new path does not exist and the old one does with exactly that
-spelling. Every existence check reads directory entries, so a case-folded sibling identity
+spelling. One that is inside the folder of another selector is used only when it is recorded
+(§7.3). Every existence check reads directory entries, so a case-folded sibling identity
 is never mistaken for it. When the new path exists only through case folding — on macOS or
 Windows, `repo@v1.0` landing in the directory an earlier layout gave `repo@V1.0` — it is
 another identity's workdir, and `WorkDir` refuses it (`ErrWorkDirCollision`) rather than
@@ -294,7 +300,7 @@ stateDiagram-v2
 Per tick:
 
 1. `sweepArrows` lists `vaultPath`, finds every `*.meta.json`, reads it, and calls `deleteArrow` for any whose `CachedAt + ttl` is in the past. Both manifest and meta files are removed; the encoded namespace is `url.PathUnescape`d to recover the key.
-2. `sweepCollections` goes over the cached collections and deletes the envelopes past TTL. `cachedCollections` finds them, for `ListCachedCollections` too: a `collection.json` three or four folders deep that holds a `collection` and a `cached_at`, in the folder its collection has. It doesn't look inside a folder with an `@` in its name, which is a row's own. An arrow may keep a `collection.json` of its own, and that is never listed, refetched over, or deleted.
+2. `sweepCollections` goes over the cached collections and deletes the envelopes past TTL. `cachedCollections` finds them, for `ListCachedCollections` too: a `collection.json` three or four folders deep that holds a `collection` and a `cached_at`, in the folder its collection has. It looks no deeper than a folder with an `@` in its name, which is a row's own. The sweep doesn't enter such a folder at all: a `collection.json` there may be a file of the arrow, whatever it looks like. So the envelope of a collection with a version stays after its TTL, which costs a little space, and `GetCollection` still answers it as stale.
 
 Sweep ignores read errors silently. The sweep goroutine has no retry — the next tick reattempts.
 
@@ -307,7 +313,7 @@ Sweep ignores read errors silently. The sweep goroutine has no retry — the nex
 - `assembler.Assemble` — sets `ResolvedExecution.WorkDir` for the runtime.
 - `assembler/internal/variables.go` — sets the `WORKDIR` and per-dependency workdir variables for execution.
 
-Caching a manifest makes no folder and records none, so adding, previewing and discovering an arrow work without the list of folders. What needs the folder fails when it can't be had, except a stop: it goes on without the arrow's stop steps and ends the process, and keeps the variables of the run it stops.
+Caching a manifest makes no folder and records none, so adding, previewing and discovering an arrow work without the list of folders. What needs the folder fails when it can't be had, except a stop. It takes the folder and the variables the run it stops has recorded, so the arrow's stop steps still save what they save. Only when nothing is recorded, as for a process that outlived its Core (`detached`), it ends the process without them, and says so: `steps_skipped` in the answer, in the run and in its return ([http-api.md](http-api.md)).
 
 `DeleteWorkDir(ctx, ns)` is wired to the arrow `OnForget` projection (`internal/app/repositories/arrow/internal/reactions.go`) so unfollowing an arrow tears down build artifacts. The cache files in `vaultPath` survive — re-installation does not need to re-fetch the manifest if the TTL has not expired.
 
@@ -321,6 +327,8 @@ A row's folder has the row's own name (§4.1), with exceptions. The exceptions a
 ```json
 {
   "version": 1,
+  "revision": 4,
+  "nested_kept": true,
   "folders": {
     "github.com/u/r@nightly": {
       "folder": "github.com/u/r@stable",
@@ -332,14 +340,15 @@ A row's folder has the row's own name (§4.1), with exceptions. The exceptions a
 
 `moved_from` says which row the folder was given from, so a repeated switch knows it is done.
 `removing` says the folder is being deleted: it is written before the first file goes, so files
-a failed removal left behind don't count as files somebody keeps.
+a failed removal left behind don't count as files somebody keeps. `revision` grows by one with
+every change, and `nested_kept` says that §7.3 was done.
 
 A folder is looked for in this order:
 
 1. the one `folders.json` gives the row;
 2. the one with the row's name, or with a name of an earlier layout, unless `folders.json`
-   gives it to another row. When the folder with the row's name belongs to another row, no
-   earlier layout is tried: those files are more likely that row's;
+   gives it to another row, or to one inside it (§7.3). When the folder with the row's name
+   belongs to another row, no earlier layout is tried: those files are more likely that row's;
 3. when another row has it: the same name with `~2`, `~3` and so on, the first that no row has
    and that isn't on disk. It is recorded before the folder is made, so a row never changes
    folder. git forbids `~` in a ref, so such a name is never another row's own.
@@ -351,13 +360,18 @@ case count as the same.
 **Writing it.** A change reads the list, writes a new one in full to a temporary file beside it,
 flushes that, and puts it in place in one step; the folder is flushed too where the system can.
 A stop in the middle leaves the earlier list and at most a `folders.json.*.tmp`, which the next
-write removes. `folders.json.lock` is held for the whole change, so two processes with one home
+write removes; one that can't be removed is logged. `folders.json.lock` is held for the whole change, so two processes with one home
 don't undo each other's. On Windows a file another program has open is tried again for a second,
 and a read-only list is made writable.
 
 **The copy.** `folders.json.bak` is a copy of the list. It holds the list as it was when the
 list is replaced, and the new one right after. It never stays one change behind: put back, such
 a copy would give the last switched arrow's folder to nobody.
+
+When somebody puts an older list back, the copy beside it is the newer one. Before the next change
+writes over such a copy, it is kept as `folders.json.bak.<revision>-<digest>`, and the log names
+it. So is a copy of the same age that says something else, and one this build can't read. The next
+list gets a higher `revision` than both.
 
 **A list that can't be read** is `ErrFoldersUnreadable` for every folder: nothing is handed out,
 made or deleted, because any answer could be the folder of another row. The error names both
@@ -366,10 +380,11 @@ files and says to put a good copy back and to delete neither. It is given when
 - the file is gone and its copy isn't;
 - it is damaged, or its `version` isn't one this build knows;
 - a folder in it isn't the folder of one arrow (`github.com/u` would be every arrow of that
-  user), or two rows name the same folder, in any case.
+  user, and `github.com/u/r` may hold those of a group), or two rows name the same folder, in any
+  case.
 
-A home without either file has no such rows: that is every home before its first switch. So
-losing both files can't be noticed. Then a switched arrow gets a new, empty folder, and its files
+A home without either file has no such rows: that is every home before its first start with this
+build. So losing both files can't be noticed. Then a switched arrow gets a new, empty folder, and its files
 belong to the row whose name the folder has.
 
 ### 7.2 Giving a folder to another version
@@ -402,6 +417,37 @@ the daemon answers, so nothing may call `Rehome` while Core starts, and a switch
 interrupted goes on only after the server listens. Between two builds that know `folders.json`,
 one that meets a newer `version` refuses it.
 
+### 7.3 Folders inside one another
+
+An earlier layout made a folder of every `/` in a selector, so the folder of `r@release/1` is
+inside the one of `r@release`. Nothing on disk tells such a folder from one that `r@release` made
+for itself with the name `1`. The catalog does, but only for as long as both rows have been there
+since then.
+
+So `KeepFolders` writes them down once for a home, at the start of Core and before anything can
+delete a folder ([usecases.md](usecases.md) §7): first every row whose folder is inside another
+one, then every row whose folder holds one of those. It is given only the rows that ever ran. A row
+that never did has no files, and the folder with its name can only be its neighbour's.
+`nested_kept` then says it is done. It isn't asked again, since a row added later never has a folder
+of the earlier layout.
+
+| Case | What happens |
+|---|---|
+| Both were there | Both are recorded and keep their folders. |
+| The inner one is added later | It gets a folder of its own, with the usual flat name. |
+| The outer one is added later | The folder with its name holds a recorded one, so it counts as taken and the row gets `~2`. |
+| One is removed | Everything in its folder goes, except the recorded folders inside. The rest of the folder goes with the last of them. |
+| One is given to another version | As always (§7.2). A recorded folder inside doesn't count as files of the outer one. |
+
+Until it is done nothing is guessed: a row whose folder is inside another one gets
+`ErrFoldersNotKept`, and no folder is deleted. That is the case when the catalog or a folder can't
+be read, and the next start tries again. On a filesystem that tells upper from lower case, two rows
+whose nested folders differ only in case can't both be recorded. The second gets a new folder, and
+the log names the old one.
+
+A link on the way to a recorded folder is left alone, and names are compared without case: in doubt
+a file stays.
+
 ---
 
 ## 8. Indirect dependencies
@@ -417,7 +463,8 @@ The previous spec carried `IndirectDependencies` as a field on `VaultEntry` and 
 | `s.mu` (`sync.RWMutex`) | The map of per-namespace mutexes | `namespaceLock` getter/creator |
 | Per-namespace `sync.Mutex` (lazy) | One per namespace key | All Get/Put/Delete operations on that namespace |
 | `folders.json.lock`, a lock of the operating system | `folders.json`, between processes | Every change of the record; taken after `s.foldersMu` |
-| Per-namespace folder `sync.Mutex` (lazy) | The folder of one row | `DeleteWorkDir`, and `Rehome` for both rows, in the order of their names |
+| Per-namespace folder `sync.Mutex` (lazy) | The folder of one row | `WorkDir`, `DeleteWorkDir`, and `Rehome` for both rows, in the order of their names |
+| `folders.json.locks/<n>`, locks of the operating system | The folder of one row, between processes. 16 files, by a hash of the row's name, so there isn't one for every row there ever was | `DeleteWorkDir` and `Rehome`; taken after the mutexes, in the order of the files' names |
 | `s.foldersMu` | `folders.json` | Every search for a folder and every change of the record; taken last |
 
 Both reads (`GetArrow`, `GetCollection`) and writes (`PutArrow`, `PutCollection`, `DeleteArrow`, `DeleteCollection`) acquire the per-namespace mutex — there is no read/write distinction at the vault level. The shared `s.mu` is only used to serialise lazy creation of new per-namespace mutexes.
@@ -443,6 +490,7 @@ Every `Put*` writes to a temp file in the destination directory and `os.Rename`s
 | Step assembly | `WorkDir` | `runtime/internal/assembler/assembler.go` |
 | Variable resolution | `WorkDir` for self and dependency edges | `runtime/internal/assembler/internal/variables.go` |
 | Engine startup | `Start(ctx)` to begin sweeping | `engine.Container.Start` |
+| Start of Core | `KeepFolders` with every catalogued row that ever ran | `repositories.Container.KeepFolder` (`repositories/internal/keepfolder`) |
 
 Forget-as-a-Service (asynx v0.4.0) supplies the `OnForget` event that the arrow repository wires to `DeleteWorkDir`. The collection repository wires its own `OnForget` to `DeleteCollection` symmetrically. Vault has no Asynx import — all reaction wiring happens in the app layer.
 
@@ -462,7 +510,8 @@ Forget-as-a-Service (asynx v0.4.0) supplies the `OnForget` event that the arrow 
 |-------|-------|------------------|
 | `ErrNotCached` | No meta file (or no manifest content) for the namespace | Fetch from Manifold and `PutArrow` / `PutCollection` |
 | `ErrStale` | Meta exists, content exists, but `now - CachedAt > ttl` | Refresh from Manifold; if refresh fails, parse the stale content |
-| `ErrFoldersUnreadable` | `folders.json` can't be trusted (§7.1) | Answer `folders_unreadable` with the paths of the list and its copy; a stop goes on without the folder |
+| `ErrFoldersUnreadable` | `folders.json` can't be trusted (§7.1) | Answer `folders_unreadable` with the paths of the list and its copy; a stop goes on with what the run recorded (§7) |
+| `ErrFoldersNotKept` | The folders of an earlier layout aren't recorded yet (§7.3) | Answer `work_dir_unavailable`; the next start records them |
 | `ErrWorkDirTaken` | The version a folder is given to keeps files of its own (§7.2) | Refuse the switch |
 | `ErrInvalidNamespace` | `Namespace.Validate()` failed, or path traversal attempt detected by `acquireNamespace` | Treat as a programmer error; do not retry |
 

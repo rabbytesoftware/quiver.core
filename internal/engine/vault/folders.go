@@ -5,17 +5,45 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/nested"
 )
 
 const (
 	folderLockPrefix = "folder "
 	firstSpare       = 2
 )
+
+func (s *store) holdFolders(
+	rows ...domain.Namespace,
+) (release func(), err error) {
+	rows = slices.Sorted(slices.Values(rows))
+	for _, ns := range rows {
+		s.folderLock(ns).Lock()
+	}
+	releaseRecord, err := s.folders.Hold(rows...)
+	if err != nil {
+		s.unlockFolders(rows)
+		return nil, fmt.Errorf("vault: %w", err)
+	}
+	return func() {
+		releaseRecord()
+		s.unlockFolders(rows)
+	}, nil
+}
+
+func (s *store) unlockFolders(
+	rows []domain.Namespace,
+) {
+	for _, ns := range rows {
+		s.folderLock(ns).Unlock()
+	}
+}
 
 func (s *store) folderLock(
 	ns domain.Namespace,
@@ -35,11 +63,11 @@ func (s *store) find(
 ) (place, error) {
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	entries, err := s.folders.Read()
+	folders, err := s.folders.Read()
 	if err != nil {
 		return place{}, fmt.Errorf("vault: %w", err)
 	}
-	return s.placeOf(entries, ns)
+	return s.placeOf(folders, ns)
 }
 
 func (s *store) claimPath(
@@ -51,12 +79,12 @@ func (s *store) claimPath(
 	}
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	err = s.folders.Change(func(entries map[domain.Namespace]folderrecord.Entry) (bool, error) {
-		found, err = s.placeOf(entries, ns)
+	err = s.folders.Change(func(folders *folderrecord.Folders) (bool, error) {
+		found, err = s.placeOf(*folders, ns)
 		if err != nil || (!found.spare && !found.removing) {
 			return false, err
 		}
-		entries[ns] = folderrecord.Entry{Folder: found.rel}
+		folders.Rows[ns] = folderrecord.Entry{Folder: found.rel}
 		return true, nil
 	})
 	if err != nil {
@@ -68,14 +96,20 @@ func (s *store) claimPath(
 func (s *store) markRemoving(
 	ns domain.Namespace,
 ) (found place, err error) {
-	found, err = s.find(ns)
-	if err != nil || !found.recorded {
-		return found, err
-	}
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	err = s.folders.Change(func(entries map[domain.Namespace]folderrecord.Entry) (bool, error) {
-		entries[ns] = folderrecord.Entry{Folder: found.rel, Removing: true}
+	err = s.folders.Change(func(folders *folderrecord.Folders) (bool, error) {
+		found, err = s.placeOf(*folders, ns)
+		if err != nil {
+			return false, err
+		}
+		if !folders.NestedKept {
+			return false, ErrFoldersNotKept
+		}
+		if !found.recorded {
+			return false, nil
+		}
+		folders.Rows[ns] = folderrecord.Entry{Folder: found.rel, Removing: true}
 		return true, nil
 	})
 	if err != nil {
@@ -89,8 +123,8 @@ func (s *store) forgetFolder(
 ) error {
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	err := s.folders.Change(func(entries map[domain.Namespace]folderrecord.Entry) (bool, error) {
-		delete(entries, ns)
+	err := s.folders.Change(func(folders *folderrecord.Folders) (bool, error) {
+		delete(folders.Rows, ns)
 		return true, nil
 	})
 	if err != nil {
@@ -100,27 +134,38 @@ func (s *store) forgetFolder(
 }
 
 func (s *store) placeOf(
-	entries map[domain.Namespace]folderrecord.Entry,
+	folders folderrecord.Folders,
 	ns domain.Namespace,
 ) (place, error) {
-	if entry, recorded := entries[ns]; recorded {
-		return s.recordedPlace(entry)
+	found, err := s.lookUp(folders, ns)
+	if err == nil && found.nested && !found.recorded {
+		return place{}, ErrFoldersNotKept
+	}
+	return found, err
+}
+
+func (s *store) lookUp(
+	folders folderrecord.Folders,
+	ns domain.Namespace,
+) (place, error) {
+	if entry, recorded := folders.Rows[ns]; recorded {
+		return s.recordedPlace(folders, entry)
 	}
 	usual, err := s.placeAt(identityDir(ns))
 	if err != nil {
 		return place{}, err
 	}
-	claimed, err := s.isClaimed(entries, usual.path)
+	claimed, err := s.isClaimed(folders, usual.path)
 	if err != nil {
 		return place{}, err
 	}
 	if claimed {
-		return s.sparePlace(entries, usual.rel)
+		return s.sparePlace(folders, usual.rel)
 	}
 	if hasExactEntry(usual.path) {
 		return usual, nil
 	}
-	earlier, found, err := s.earlierPlace(entries, ns)
+	earlier, found, err := s.earlierPlace(folders, ns)
 	if err != nil || found {
 		return earlier, err
 	}
@@ -131,12 +176,27 @@ func (s *store) placeOf(
 }
 
 func (s *store) recordedPlace(
+	folders folderrecord.Folders,
 	entry folderrecord.Entry,
 ) (place, error) {
 	recorded, err := s.placeAt(entry.Folder)
-	recorded.recorded = err == nil
+	if err != nil {
+		return place{}, err
+	}
+	recorded.recorded = true
 	recorded.removing = entry.Removing
-	return recorded, err
+	recorded.inside = nested.In(entry.Folder, recordedFolders(folders))
+	return recorded, nil
+}
+
+func recordedFolders(
+	folders folderrecord.Folders,
+) []string {
+	recorded := make([]string, 0, len(folders.Rows))
+	for _, entry := range folders.Rows {
+		recorded = append(recorded, entry.Folder)
+	}
+	return recorded
 }
 
 func (s *store) placeAt(
@@ -149,23 +209,41 @@ func (s *store) placeAt(
 	if err != nil {
 		return place{}, err
 	}
-	return place{rel: rel, path: path}, nil
+	return place{rel: rel, path: path, nested: len(nested.Holders(rel)) > 0}, nil
 }
 
 func (s *store) isClaimed(
-	entries map[domain.Namespace]folderrecord.Entry,
+	folders folderrecord.Folders,
 	path string,
 ) (bool, error) {
-	for ns, entry := range entries {
-		claimed, err := s.placeAt(entry.Folder)
+	for ns, entry := range folders.Rows {
+		claimed, err := s.claimedBy(folders, entry)
 		if err != nil {
 			return false, fmt.Errorf("recorded folder of %s: %w", ns, err)
 		}
-		if samePlace(path, claimed.path) {
+		if slices.ContainsFunc(claimed, func(claim string) bool { return samePlace(path, claim) }) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+func (s *store) claimedBy(
+	folders folderrecord.Folders,
+	entry folderrecord.Entry,
+) ([]string, error) {
+	recorded, err := s.placeAt(entry.Folder)
+	if err != nil {
+		return nil, err
+	}
+	claimed := []string{recorded.path}
+	if !folders.NestedKept {
+		return claimed, nil
+	}
+	for range nested.Holders(entry.Folder) {
+		claimed = append(claimed, filepath.Dir(claimed[len(claimed)-1]))
+	}
+	return claimed, nil
 }
 
 func samePlace(
@@ -185,11 +263,11 @@ func samePlace(
 }
 
 func (s *store) earlierPlace(
-	entries map[domain.Namespace]folderrecord.Entry,
+	folders folderrecord.Folders,
 	ns domain.Namespace,
 ) (earlier place, found bool, err error) {
 	for _, rel := range legacyIdentityDirs(ns) {
-		earlier, found, err = s.unclaimedPlace(entries, rel)
+		earlier, found, err = s.unclaimedPlace(folders, rel)
 		if err != nil || found {
 			return earlier, found, err
 		}
@@ -198,26 +276,31 @@ func (s *store) earlierPlace(
 }
 
 func (s *store) unclaimedPlace(
-	entries map[domain.Namespace]folderrecord.Entry,
+	folders folderrecord.Folders,
 	rel string,
 ) (earlier place, found bool, err error) {
 	earlier, err = s.placeAt(rel)
 	if err != nil {
 		return place{}, false, err
 	}
-	if !s.existsExactly(rel) {
+	isLeftBehind := earlier.nested && folders.NestedKept
+	if isLeftBehind {
 		return place{}, false, nil
 	}
-	claimed, err := s.isClaimed(entries, earlier.path)
+	isThere, err := s.existsExactly(rel)
+	if err != nil || !isThere {
+		return place{}, false, err
+	}
+	claimed, err := s.isClaimed(folders, earlier.path)
 	return earlier, !claimed && err == nil, err
 }
 
 func (s *store) sparePlace(
-	entries map[domain.Namespace]folderrecord.Entry,
+	folders folderrecord.Folders,
 	usual string,
 ) (place, error) {
 	for n := firstSpare; ; n++ {
-		spare, free, err := s.trySpare(entries, fmt.Sprintf("%s%s%d", usual, hashedMarker, n))
+		spare, free, err := s.trySpare(folders, fmt.Sprintf("%s%s%d", usual, hashedMarker, n))
 		if err != nil || free {
 			return spare, err
 		}
@@ -225,7 +308,7 @@ func (s *store) sparePlace(
 }
 
 func (s *store) trySpare(
-	entries map[domain.Namespace]folderrecord.Entry,
+	folders folderrecord.Folders,
 	rel string,
 ) (spare place, free bool, err error) {
 	spare, err = s.placeAt(rel)
@@ -233,7 +316,7 @@ func (s *store) trySpare(
 		return place{}, false, err
 	}
 	spare.spare = true
-	claimed, err := s.isClaimed(entries, spare.path)
+	claimed, err := s.isClaimed(folders, spare.path)
 	if err != nil || claimed {
 		return place{}, false, err
 	}

@@ -98,7 +98,9 @@ func TestDecodeNSDir_MalformedEscapeKeptVerbatim(t *testing.T) {
 	assert.Equal(t, domain.Namespace("h/u/r"), decodeNSDir("h/u/r"))
 }
 
-func TestVault_SelectorIdentity_PathsAreWindowsSafe(t *testing.T) {
+func TestVault_SelectorIdentity_PathsAreWindowsSafe(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name string
 		ns   domain.Namespace
@@ -111,11 +113,9 @@ func TestVault_SelectorIdentity_PathsAreWindowsSafe(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			vaultDir, nsDir := t.TempDir(), t.TempDir()
-			v, err := New(vaultDir, nsDir, time.Hour)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = v.Close() })
+			v := openVault(t, t.TempDir())
 			s := v.(*store)
+			vaultDir, nsDir := s.vaultPath, s.namespacesPath
 
 			dir, err := v.WorkDir(context.Background(), tc.ns)
 			require.NoError(t, err)
@@ -196,7 +196,7 @@ func TestVault_SelectorCollection_RoundTrips(
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = later.Close() })
 	later.(*store).sweepCollections()
-	assert.NoFileExists(t, path)
+	assert.FileExists(t, path, "the sweep never enters the folder of a version")
 }
 
 func TestEncodeNS_PlainRefLayoutUnchanged(t *testing.T) {
@@ -286,10 +286,9 @@ func TestVault_LongSelector_CachesListsAndSweeps(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotCached)
 }
 
-// An install made under an earlier layout keeps its workdir: a slash or an
-// upper-case selector was laid out differently, and moving the files would
-// lose what the arrow installed.
-func TestVault_LegacyWorkDir_StillUsed(t *testing.T) {
+func TestVault_LegacyWorkDir_StillUsed(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name   string
 		ns     domain.Namespace
@@ -301,13 +300,10 @@ func TestVault_LegacyWorkDir_StillUsed(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			nsDir := t.TempDir()
-			v, err := New(t.TempDir(), nsDir, time.Hour)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = v.Close() })
 			legacy := filepath.Join(nsDir, filepath.FromSlash(tc.legacy))
 			require.NoError(t, os.MkdirAll(legacy, 0o700))
 
-			dir, err := v.WorkDir(context.Background(), tc.ns)
+			dir, err := openVault(t, nsDir, tc.ns).WorkDir(context.Background(), tc.ns)
 			require.NoError(t, err)
 			assert.Equal(t, legacy, dir)
 		})
@@ -367,7 +363,7 @@ func TestVault_BareNamespaceClimbingOut_LegacyLayoutRejected(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidNamespace)
 }
 
-func TestVault_LongSelectorCollection_ListsAndSweeps(
+func TestVault_LongSelectorCollection_IsListedAndNeverSwept(
 	t *testing.T,
 ) {
 	nsDir := t.TempDir()
@@ -388,7 +384,7 @@ func TestVault_LongSelectorCollection_ListsAndSweeps(
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = later.Close() })
 	later.(*store).sweepCollections()
-	assert.NoFileExists(t, path)
+	assert.FileExists(t, path, "the sweep never enters the folder of a version")
 }
 
 func caseInsensitive(t *testing.T, dir string) bool {
@@ -399,17 +395,14 @@ func caseInsensitive(t *testing.T, dir string) bool {
 	return err == nil
 }
 
-// On a case-insensitive filesystem the plain v1.0 identity's path is the
-// directory an earlier layout gave V1.0; it must never be handed to v1.0,
-// where one uninstall would delete the other's files.
-func TestVault_CaseFoldedLegacyDirectory_IsNeverShared(t *testing.T) {
+func TestVault_CaseFoldedLegacyDirectory_IsNeverShared(
+	t *testing.T,
+) {
 	nsDir := t.TempDir()
 	if !caseInsensitive(t, nsDir) {
 		t.Skip("the filesystem tells the two spellings apart")
 	}
-	v, err := New(t.TempDir(), nsDir, time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = v.Close() })
+	v := openVault(t, nsDir)
 	legacy := filepath.Join(nsDir, "github.com", "u", "r@V1.0")
 	require.NoError(t, os.MkdirAll(legacy, 0o700))
 

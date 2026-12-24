@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
 )
 
 const (
@@ -22,6 +24,17 @@ const (
 )
 
 func openVault(
+	t *testing.T,
+	namespacesPath string,
+	rows ...domain.Namespace,
+) Vault {
+	t.Helper()
+	v := openVaultBeforeStart(t, namespacesPath)
+	require.NoError(t, v.KeepFolders(context.Background(), rows))
+	return v
+}
+
+func openVaultBeforeStart(
 	t *testing.T,
 	namespacesPath string,
 ) Vault {
@@ -81,6 +94,16 @@ func readFolderRecord(
 	got, err := os.ReadFile(filepath.Join(namespacesPath, "folders.json"))
 	require.NoError(t, err)
 	return string(got)
+}
+
+func recordedRows(
+	t *testing.T,
+	namespacesPath string,
+) map[domain.Namespace]folderrecord.Entry {
+	t.Helper()
+	folders, err := folderrecord.New(namespacesPath).Read()
+	require.NoError(t, err)
+	return folders.Rows
 }
 
 func blockRecord(
@@ -260,11 +283,11 @@ func TestWorkDir_LegacyFolderOfAnother_IsNotTakenOver(
 	t *testing.T,
 ) {
 	nsDir := t.TempDir()
-	v := openVault(t, nsDir)
 	row := domain.Namespace("github.com/u/r@release/1.0")
 	legacy := filepath.Join(nsDir, "github.com", "u", "r@release", "1.0")
 	require.NoError(t, os.MkdirAll(legacy, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(legacy, saveFile), []byte(row), 0o600))
+	v := openVault(t, nsDir, row)
 	require.NoError(t, v.Rehome(context.Background(), row, nightlyRow))
 
 	moved, err := v.WorkDir(context.Background(), nightlyRow)
@@ -287,7 +310,7 @@ func TestDeleteWorkDir_RecordLostAfterASwitch_KeepsTheFilesOfTheOther(
 	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
 	record := filepath.Join(nsDir, "folders.json")
 	require.NoError(t, os.Remove(record))
-	restarted := openVault(t, nsDir)
+	restarted := openVaultBeforeStart(t, nsDir)
 
 	_, err := restarted.WorkDir(ctx, stableRow)
 	require.ErrorIs(t, err, ErrFoldersUnreadable)
@@ -347,4 +370,134 @@ func TestPutArrow_MakesAndRecordsNoFolder(
 
 	assert.NoDirExists(t, dir+"~2")
 	assert.Equal(t, before, readFolderRecord(t, nsDir))
+}
+
+type racedRecord struct {
+	folderrecord.FolderRecord
+	before func()
+}
+
+func (r *racedRecord) Change(
+	change func(folders *folderrecord.Folders) (bool, error),
+) error {
+	r.before()
+	return r.FolderRecord.Change(change)
+}
+
+func TestDeleteWorkDir_FolderGivenAwayInBetween_IsKept(
+	t *testing.T,
+) {
+	nsDir := t.TempDir()
+	v := openVault(t, nsDir)
+	dir := workDirWithSave(t, v, stableRow)
+	v.(*store).folders = &racedRecord{
+		FolderRecord: folderrecord.New(nsDir),
+		before: func() {
+			writeFile(t, filepath.Join(nsDir, "folders.json"),
+				`{"version": 1, "revision": 9, "nested_kept": true, "folders":
+					{"github.com/u/r@nightly": {"folder": "github.com/u/r@stable"}}}`)
+		},
+	}
+
+	require.NoError(t, v.DeleteWorkDir(context.Background(), stableRow))
+
+	requireSaveOf(t, dir, stableRow)
+}
+
+type callOrder struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (o *callOrder) add(
+	call string,
+) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.calls = append(o.calls, call)
+}
+
+func workBeside(
+	t *testing.T,
+	v Vault,
+	work func(v Vault) error,
+	order *callOrder,
+) *sync.WaitGroup {
+	t.Helper()
+	waiting := &sync.WaitGroup{}
+	waiting.Go(func() {
+		assert.NoError(t, work(v))
+		order.add("this process")
+	})
+	return waiting
+}
+
+func TestFolderLocks_HoldBetweenProcesses(
+	t *testing.T,
+) {
+	tests := []struct {
+		name string
+		work func(v Vault) error
+	}{
+		{name: "a switch", work: func(v Vault) error { return v.Rehome(context.Background(), stableRow, nightlyRow) }},
+		{name: "a removal", work: func(v Vault) error { return v.DeleteWorkDir(context.Background(), stableRow) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nsDir := t.TempDir()
+			v := openVault(t, nsDir)
+			release, err := folderrecord.New(nsDir).Hold(stableRow)
+			require.NoError(t, err)
+			order := &callOrder{}
+			waiting := workBeside(t, v, tt.work, order)
+
+			order.add("the other process")
+			release()
+			waiting.Wait()
+
+			assert.Equal(t, []string{"the other process", "this process"}, order.calls)
+		})
+	}
+}
+
+func TestFolderLocks_ThatCannotBeTaken_ChangeNothing(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	nsDir := t.TempDir()
+	v := openVault(t, nsDir)
+	dir := workDirWithSave(t, v, stableRow)
+	writeFile(t, filepath.Join(nsDir, "folders.json.locks"), "")
+
+	require.ErrorContains(t, v.Rehome(ctx, stableRow, nightlyRow), "hold")
+	require.ErrorContains(t, v.DeleteWorkDir(ctx, stableRow), "hold")
+
+	assert.Equal(t, []string{dir}, dirsOf(t, v, stableRow))
+	requireSaveOf(t, dir, stableRow)
+}
+
+type watchedRecord struct {
+	folderrecord.FolderRecord
+	onRead func()
+}
+
+func (r *watchedRecord) Read() (folderrecord.Folders, error) {
+	r.onRead()
+	return r.FolderRecord.Read()
+}
+
+func TestWorkDir_WaitsForARemovalOfTheSameRow(
+	t *testing.T,
+) {
+	nsDir := t.TempDir()
+	s := openVault(t, nsDir).(*store)
+	isFree := []bool{}
+	s.folders = &watchedRecord{
+		FolderRecord: folderrecord.New(nsDir),
+		onRead:       func() { isFree = append(isFree, s.folderLock(stableRow).TryLock()) },
+	}
+
+	workDirWithSave(t, s, stableRow)
+
+	assert.Equal(t, []bool{false}, isFree)
 }

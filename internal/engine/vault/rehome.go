@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
@@ -22,13 +20,11 @@ func (s *store) Rehome(
 	if from == to {
 		return nil
 	}
-	locked := []domain.Namespace{from, to}
-	slices.Sort(locked)
-	for _, ns := range locked {
-		lock := s.folderLock(ns)
-		lock.Lock()
-		defer lock.Unlock()
+	release, err := s.holdFolders(from, to)
+	if err != nil {
+		return err
 	}
+	defer release()
 	if err := s.moveFolder(from, to); err != nil {
 		return fmt.Errorf("vault: rehome %s to %s: %w", from, to, err)
 	}
@@ -48,8 +44,8 @@ func (s *store) moveFolder(
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
 	replaced := place{}
-	err := s.folders.Change(func(entries map[domain.Namespace]folderrecord.Entry) (changed bool, err error) {
-		replaced, changed, err = s.giveFolder(entries, from, to)
+	err := s.folders.Change(func(folders *folderrecord.Folders) (changed bool, err error) {
+		replaced, changed, err = s.giveFolder(*folders, from, to)
 		return changed, err
 	})
 	if err == nil && replaced.path != "" {
@@ -59,38 +55,38 @@ func (s *store) moveFolder(
 }
 
 func (s *store) giveFolder(
-	entries map[domain.Namespace]folderrecord.Entry,
+	folders folderrecord.Folders,
 	from domain.Namespace,
 	to domain.Namespace,
 ) (replaced place, given bool, err error) {
-	leaving, fromHasFiles, err := s.lookInto(entries, from)
+	leaving, fromHasFiles, err := s.lookInto(folders, from)
 	if err != nil {
 		return place{}, false, err
 	}
-	movedBefore := entries[to].MovedFrom == from
+	movedBefore := folders.Rows[to].MovedFrom == from
 	if movedBefore && !fromHasFiles {
 		return place{}, false, nil
 	}
-	replaced, toKeepsFiles, err := s.lookIntoNew(entries, to)
+	replaced, toKeepsFiles, err := s.lookIntoNew(folders, to)
 	if err != nil {
 		return place{}, false, err
 	}
 	if movedBefore || toKeepsFiles {
 		return place{}, false, ErrWorkDirTaken
 	}
-	delete(entries, from)
-	entries[to] = folderrecord.Entry{Folder: leaving.rel, MovedFrom: from}
+	delete(folders.Rows, from)
+	folders.Rows[to] = folderrecord.Entry{Folder: leaving.rel, MovedFrom: from}
 	return replaced, true, nil
 }
 
 func (s *store) lookIntoNew(
-	entries map[domain.Namespace]folderrecord.Entry,
+	folders folderrecord.Folders,
 	to domain.Namespace,
 ) (replaced place, keepsFiles bool, err error) {
-	if entries[to].Removing {
+	if folders.Rows[to].Removing {
 		return place{}, false, nil
 	}
-	replaced, hasFiles, err := s.lookInto(entries, to)
+	replaced, hasFiles, err := s.lookInto(folders, to)
 	if errors.Is(err, ErrWorkDirCollision) {
 		return place{}, false, nil
 	}
@@ -98,28 +94,13 @@ func (s *store) lookIntoNew(
 }
 
 func (s *store) lookInto(
-	entries map[domain.Namespace]folderrecord.Entry,
+	folders folderrecord.Folders,
 	ns domain.Namespace,
 ) (found place, hasFiles bool, err error) {
-	found, err = s.placeOf(entries, ns)
+	found, err = s.placeOf(folders, ns)
 	if err != nil {
 		return place{}, false, err
 	}
-	hasFiles, err = holdsFiles(found.path)
+	hasFiles, err = found.inside.HasOthers(found.path, isFinderFile)
 	return found, hasFiles, err
-}
-
-func holdsFiles(
-	dir string,
-) (bool, error) {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("look into folder: %w", err)
-	}
-	return slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
-		return !isFinderFile(entry.Name())
-	}), nil
 }

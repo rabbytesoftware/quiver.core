@@ -1682,6 +1682,7 @@ func newSwitchedCatalog(
 	ctx := context.Background()
 	folders, err := vault.New(t.TempDir(), t.TempDir(), time.Hour)
 	require.NoError(t, err)
+	require.NoError(t, folders.KeepFolders(ctx, nil))
 	t.Cleanup(func() { _ = folders.Close() })
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)

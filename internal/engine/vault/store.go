@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
-	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/nested"
 )
 
 const (
@@ -216,6 +216,9 @@ func (s *store) WorkDir(
 	if err := ns.Validate(); err != nil {
 		return "", ErrInvalidNamespace
 	}
+	lock := s.folderLock(ns)
+	lock.Lock()
+	defer lock.Unlock()
 	dir, err := s.claimPath(ns)
 	if err != nil {
 		return "", err
@@ -233,12 +236,12 @@ func (s *store) Usage(
 	if err := ns.Validate(); err != nil {
 		return diskusage.Usage{}, ErrInvalidNamespace
 	}
-	dir, err := s.namespacePath(ns)
+	found, err := s.find(ns)
 	if err != nil {
 		return diskusage.Usage{}, err
 	}
 	begun := s.clock().UTC()
-	bytes, files, err := fns.Footprint(ctx, dir)
+	bytes, files, err := found.footprint(ctx)
 	if err != nil {
 		return diskusage.Usage{}, fmt.Errorf("workdir usage %s: %w", ns, err)
 	}
@@ -301,7 +304,7 @@ func (s *store) PutCollection(
 func (s *store) ListCachedCollections(
 	_ context.Context,
 ) ([]domain.Namespace, error) {
-	cached, err := s.cachedCollections()
+	cached, err := s.cachedCollections(isNoFolder)
 	if err != nil {
 		return []domain.Namespace{}, err
 	}
@@ -329,9 +332,11 @@ func (s *store) DeleteWorkDir(
 	if err := ns.Validate(); err != nil {
 		return ErrInvalidNamespace
 	}
-	lock := s.folderLock(ns)
-	lock.Lock()
-	defer lock.Unlock()
+	release, err := s.holdFolders(ns)
+	if err != nil {
+		return err
+	}
+	defer release()
 	found, err := s.markRemoving(ns)
 	hasNoFolder := found.spare || errors.Is(err, ErrWorkDirCollision)
 	if hasNoFolder {
@@ -340,22 +345,24 @@ func (s *store) DeleteWorkDir(
 	if err != nil {
 		return err
 	}
-	if err := os.RemoveAll(found.path); err != nil {
+	if err := found.inside.RemoveOthers(found.path); err != nil {
 		return fmt.Errorf("workdir delete %s: %w", ns, err)
 	}
-	s.removeEmptyParents(found.path)
+	s.removeEmpty(found.path)
 	if !found.recorded {
 		return nil
 	}
 	return s.forgetFolder(ns)
 }
 
-func (s *store) removeEmptyParents(
+func (s *store) removeEmpty(
 	dir string,
 ) {
-	parent := filepath.Dir(dir)
-	for parent != s.namespacesPath && removeIfEmpty(parent) {
-		parent = filepath.Dir(parent)
+	if !exists(dir) {
+		dir = filepath.Dir(dir)
+	}
+	for dir != s.namespacesPath && removeIfEmpty(dir) {
+		dir = filepath.Dir(dir)
 	}
 }
 
@@ -366,7 +373,7 @@ func removeIfEmpty(
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	hasFiles, err := holdsFiles(dir)
+	hasFiles, err := nested.Inside{}.HasOthers(dir, isFinderFile)
 	if err != nil || hasFiles {
 		return false
 	}

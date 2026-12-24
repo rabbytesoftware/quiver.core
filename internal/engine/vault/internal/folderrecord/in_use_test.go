@@ -2,16 +2,28 @@ package folderrecord
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
+
+type attemptCalls struct {
+	answers []error
+	tries   int
+}
+
+func (c *attemptCalls) next() error {
+	c.tries++
+	return c.answers[c.tries-1]
+}
 
 func TestWhileInUse(
 	t *testing.T,
 ) {
 	busy := errors.New("in use")
 	broken := errors.New("broken")
+	isBusy := func(err error) bool { return errors.Is(err, busy) }
 	tests := []struct {
 		name      string
 		busyTimes int
@@ -26,18 +38,14 @@ func TestWhileInUse(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tries := 0
+			answers := slices.Repeat([]error{busy}, tt.busyTimes)
+			answers = append(answers, tt.then)
+			calls := &attemptCalls{answers: answers}
 
-			err := whileInUse(func(err error) bool { return errors.Is(err, busy) }, 0, func() error {
-				tries++
-				if tries <= tt.busyTimes {
-					return busy
-				}
-				return tt.then
-			})
+			err := whileInUse(isBusy, 0, calls.next)
 
 			assert.Equal(t, tt.want, err)
-			assert.Equal(t, tt.wantTries, tries)
+			assert.Equal(t, tt.wantTries, calls.tries)
 		})
 	}
 }

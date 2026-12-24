@@ -17,33 +17,41 @@ const (
 )
 
 type contents struct {
-	Version int                        `json:"version"`
-	Folders map[domain.Namespace]Entry `json:"folders"`
+	Version    int                        `json:"version"`
+	Revision   int                        `json:"revision"`
+	NestedKept bool                       `json:"nested_kept"`
+	Folders    map[domain.Namespace]Entry `json:"folders"`
 }
 
 func encode(
-	entries map[domain.Namespace]Entry,
+	folders Folders,
+	revision int,
 ) ([]byte, error) {
-	if err := check(entries); err != nil {
+	if err := check(folders.Rows); err != nil {
 		return nil, err
 	}
-	return json.MarshalIndent(contents{Version: formatVersion, Folders: entries}, "", "  ")
+	return json.MarshalIndent(contents{
+		Version:    formatVersion,
+		Revision:   revision,
+		NestedKept: folders.NestedKept,
+		Folders:    folders.Rows,
+	}, "", "  ")
 }
 
 func decode(
 	data []byte,
-) (map[domain.Namespace]Entry, error) {
+) (contents, error) {
 	read := contents{}
 	if err := json.Unmarshal(data, &read); err != nil {
-		return nil, err
+		return contents{}, err
 	}
 	if read.Version != formatVersion {
-		return nil, fmt.Errorf("its format is %d, and this build knows only %d", read.Version, formatVersion)
+		return contents{}, fmt.Errorf("its format is %d, and this build knows only %d", read.Version, formatVersion)
 	}
 	if read.Folders == nil {
-		return nil, errors.New("it holds no list of folders")
+		return contents{}, errors.New("it holds no list of folders")
 	}
-	return read.Folders, check(read.Folders)
+	return read, check(read.Folders)
 }
 
 func check(
@@ -51,7 +59,7 @@ func check(
 ) error {
 	owners := make(map[string]domain.Namespace, len(entries))
 	for ns, entry := range entries {
-		if !IsArrowFolder(entry.Folder) {
+		if !IsArrowFolder(entry.Folder) || !strings.Contains(entry.Folder, "@") {
 			return fmt.Errorf("the folder %q of %s is not the folder of one arrow", entry.Folder, ns)
 		}
 		name := strings.ToLower(entry.Folder)

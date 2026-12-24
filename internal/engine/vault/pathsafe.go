@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
@@ -190,19 +191,17 @@ func decodeNSDir(rel string) domain.Namespace {
 
 func legacyIdentityDirs(
 	ns domain.Namespace,
-) (dirs []string) {
+) []string {
 	current := identityDir(ns)
-	for _, rel := range []string{legacyIdentityDir(ns), string(ns)} {
-		if rel != current && folderrecord.IsArrowFolder(rel) && !slices.Contains(dirs, rel) {
-			dirs = append(dirs, rel)
-		}
-	}
-	return dirs
+	dirs := slices.Compact([]string{legacyIdentityDir(ns), string(ns)})
+	return slices.DeleteFunc(dirs, func(rel string) bool {
+		return rel == current || !folderrecord.IsArrowFolder(rel)
+	})
 }
 
-// hasExactEntry reports whether path's own directory entry exists under
-// exactly its spelling.
-func hasExactEntry(path string) bool {
+func hasExactEntry(
+	path string,
+) bool {
 	entries, err := os.ReadDir(filepath.Dir(path))
 	return err == nil && hasEntry(entries, filepath.Base(path))
 }
@@ -233,19 +232,24 @@ func (s *store) underNamespaces(rel string) (string, error) {
 	return resolved, nil
 }
 
-// existsExactly reports whether rel exists under namespacesPath with exactly
-// this spelling: on a case-insensitive filesystem a plain stat would also
-// find another identity's directory that differs only by case.
-func (s *store) existsExactly(rel string) bool {
+func (s *store) existsExactly(
+	rel string,
+) (bool, error) {
 	dir := filepath.Clean(s.namespacesPath)
 	for _, component := range strings.Split(rel, "/") {
 		entries, err := os.ReadDir(dir)
-		if err != nil || !hasEntry(entries, component) {
-			return false
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("look for an earlier folder: %w", err)
+		}
+		if !hasEntry(entries, component) {
+			return false, nil
 		}
 		dir = filepath.Join(dir, component)
 	}
-	return true
+	return true, nil
 }
 
 func hasEntry(

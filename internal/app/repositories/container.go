@@ -18,6 +18,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepedge"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepfolder"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepusage"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/manifestrefresh"
@@ -42,19 +43,19 @@ import (
 )
 
 type Container struct {
-	Arrow      repoarrow.Arrow
-	Runtime    runtime.Runtime
-	Collection collection.Collection
-	Graph      graph.Graph
-	Lifecycle  lifecycle.Lifecycle
-	Cascade    cascade.Cascade
-	Discovery  discovery.Discovery
-	// Recommendation is nil when Discovery is: it refreshes through it.
+	Arrow          repoarrow.Arrow
+	Runtime        runtime.Runtime
+	Collection     collection.Collection
+	Graph          graph.Graph
+	Lifecycle      lifecycle.Lifecycle
+	Cascade        cascade.Cascade
+	Discovery      discovery.Discovery
 	Recommendation recommendation.Recommendation
 	Config         repoconfig.Config
 	PairingCode    pairingcode.PairingCode
 	Device         device.Device
 	usage          keepusage.KeepUsage
+	folders        keepfolder.Folders
 }
 
 func New(
@@ -145,6 +146,7 @@ func New(
 		Config:         repoconfig.New(),
 		PairingCode:    pc,
 		Device:         dev,
+		folders:        v,
 	}
 
 	if err := c.wire(); err != nil {
@@ -286,6 +288,14 @@ func (c *Container) StartRecommendation(
 		return
 	}
 	c.Recommendation.Start(ctx)
+}
+
+func (c *Container) KeepFolder(
+	ctx context.Context,
+) {
+	if err := keepfolder.KeepFolder(ctx, c.Arrow, c.Runtime, c.folders); err != nil {
+		slog.ErrorContext(ctx, "repositories: folders of an earlier layout", "err", err)
+	}
 }
 
 func (c *Container) KeepEdge(

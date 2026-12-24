@@ -16,12 +16,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/mocks"
 )
 
-func newTestVault(t *testing.T) Vault {
+func newTestVault(
+	t *testing.T,
+) Vault {
 	t.Helper()
-	v, err := New(t.TempDir(), t.TempDir(), time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = v.Close() })
-	return v
+	return openVault(t, t.TempDir())
 }
 
 var testManifest = ManifestFile{Content: []byte("# test arrow"), Filename: "ARROW.md"}

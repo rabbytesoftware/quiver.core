@@ -53,7 +53,7 @@ func (s *store) sweepCacheEntry(name string) {
 }
 
 func (s *store) sweepCollections() {
-	cached, err := s.cachedCollections()
+	cached, err := s.cachedCollections(isArrowFolder)
 	if err != nil {
 		slog.WarnContext(context.Background(), "vault sweep: look for collections", "err", err)
 	}

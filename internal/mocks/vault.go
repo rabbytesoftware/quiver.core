@@ -116,6 +116,13 @@ func (m *Vault) DeleteWorkDir(
 	return nil
 }
 
+func (m *Vault) KeepFolders(
+	_ context.Context,
+	_ []domain.Namespace,
+) error {
+	return nil
+}
+
 func (m *Vault) Rehome(
 	_ context.Context,
 	_ domain.Namespace,

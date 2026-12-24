@@ -22,7 +22,9 @@ type cachedCollection struct {
 	cachedAt time.Time
 }
 
-func (s *store) cachedCollections() ([]cachedCollection, error) {
+func (s *store) cachedCollections(
+	isSkipped func(folder string) bool,
+) ([]cachedCollection, error) {
 	info, err := os.Stat(s.namespacesPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return []cachedCollection{}, nil
@@ -33,12 +35,13 @@ func (s *store) cachedCollections() ([]cachedCollection, error) {
 	if !info.IsDir() {
 		return []cachedCollection{}, fmt.Errorf("vault collections: %s is not a directory", s.namespacesPath)
 	}
-	return s.collectionsUnder("", 0)
+	return s.collectionsUnder("", 0, isSkipped)
 }
 
 func (s *store) collectionsUnder(
 	rel string,
 	depth int,
+	isSkipped func(folder string) bool,
 ) ([]cachedCollection, error) {
 	dir := filepath.Join(s.namespacesPath, filepath.FromSlash(rel))
 	entries, err := os.ReadDir(dir)
@@ -48,10 +51,10 @@ func (s *store) collectionsUnder(
 	found := []cachedCollection{}
 	failures := []error{}
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() || isSkipped(entry.Name()) {
 			continue
 		}
-		below, err := s.collectionsAt(strings.TrimPrefix(rel+"/"+entry.Name(), "/"), depth+1)
+		below, err := s.collectionsAt(strings.TrimPrefix(rel+"/"+entry.Name(), "/"), depth+1, isSkipped)
 		found = append(found, below...)
 		failures = append(failures, err)
 	}
@@ -61,42 +64,67 @@ func (s *store) collectionsUnder(
 func (s *store) collectionsAt(
 	rel string,
 	depth int,
+	isSkipped func(folder string) bool,
 ) ([]cachedCollection, error) {
 	if depth < shallowestCollection {
-		return s.collectionsUnder(rel, depth)
+		return s.collectionsUnder(rel, depth, isSkipped)
 	}
-	if own, isCollection := s.collectionIn(rel); isCollection {
+	own, isCollection, err := s.collectionIn(rel)
+	if err != nil {
+		return []cachedCollection{}, fmt.Errorf("vault collections: %s: %w", rel, err)
+	}
+	if isCollection {
 		return []cachedCollection{own}, nil
 	}
 	if depth == deepestCollection || strings.Contains(rel, "@") {
 		return []cachedCollection{}, nil
 	}
-	return s.collectionsUnder(rel, depth)
+	return s.collectionsUnder(rel, depth, isSkipped)
 }
 
 func (s *store) collectionIn(
 	rel string,
-) (found cachedCollection, isCollection bool) {
+) (found cachedCollection, isCollection bool, err error) {
 	path := filepath.Join(s.namespacesPath, filepath.FromSlash(rel), quiverFilename)
 	data, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return cachedCollection{}, false
+		return cachedCollection{}, false, nil
 	}
 	onDisk := quiverOnDisk{}
 	if json.Unmarshal(data, &onDisk) != nil || onDisk.Collection == nil || onDisk.CachedAt.IsZero() {
-		return cachedCollection{}, false
+		return cachedCollection{}, false, nil
 	}
 	ns := decodeNSDir(rel)
 	if isHashed(rel) {
 		ns = onDisk.Collection.Namespace
 	}
-	return cachedCollection{ns: ns, cachedAt: onDisk.CachedAt}, ns != "" && s.isFolderOf(ns, rel)
+	if ns == "" {
+		return cachedCollection{}, false, nil
+	}
+	isCollection, err = s.isFolderOf(ns, rel)
+	return cachedCollection{ns: ns, cachedAt: onDisk.CachedAt}, isCollection, err
 }
 
 func (s *store) isFolderOf(
 	ns domain.Namespace,
 	rel string,
-) bool {
+) (bool, error) {
 	found, err := s.find(ns)
-	return err == nil && found.rel == rel
+	isOfNobody := errors.Is(err, ErrWorkDirCollision) || errors.Is(err, ErrInvalidNamespace)
+	if isOfNobody {
+		return false, nil
+	}
+	return err == nil && found.rel == rel, err
+}
+
+func isArrowFolder(
+	folder string,
+) bool {
+	return strings.Contains(folder, "@")
+}
+
+func isNoFolder(
+	_ string,
+) bool {
+	return false
 }

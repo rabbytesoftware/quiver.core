@@ -58,7 +58,9 @@ func TestSweep_FreshArrow_PreservesFiles(t *testing.T) {
 	assert.FileExists(t, s.metaFilePath(ns))
 }
 
-func TestSweep_StaleQuiver_DeletesFile(t *testing.T) {
+func TestSweep_StaleQuiver_DeletesFile(
+	t *testing.T,
+) {
 	vaultDir := t.TempDir()
 	nsDir := t.TempDir()
 	now := time.Now()
@@ -69,7 +71,7 @@ func TestSweep_StaleQuiver_DeletesFile(t *testing.T) {
 	t.Cleanup(func() { _ = v.Close() })
 	s := v.(*store)
 
-	ns := domain.Namespace("github.com/org/quiver@v1")
+	ns := domain.Namespace("github.com/org/quiver")
 	_, err = s.PutCollection(context.Background(), ns, &domain.Collection{})
 	require.NoError(t, err)
 
@@ -82,7 +84,9 @@ func TestSweep_StaleQuiver_DeletesFile(t *testing.T) {
 	assert.NoFileExists(t, quiverFile)
 }
 
-func TestSweep_FreshQuiver_PreservesFile(t *testing.T) {
+func TestSweep_FreshQuiver_PreservesFile(
+	t *testing.T,
+) {
 	vaultDir := t.TempDir()
 	nsDir := t.TempDir()
 	now := time.Now()
@@ -93,7 +97,7 @@ func TestSweep_FreshQuiver_PreservesFile(t *testing.T) {
 	t.Cleanup(func() { _ = v.Close() })
 	s := v.(*store)
 
-	ns := domain.Namespace("github.com/org/quiver@v1")
+	ns := domain.Namespace("github.com/org/quiver")
 	_, err = s.PutCollection(context.Background(), ns, &domain.Collection{})
 	require.NoError(t, err)
 

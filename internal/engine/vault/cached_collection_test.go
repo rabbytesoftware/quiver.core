@@ -34,11 +34,12 @@ func TestCachedCollections(
 	dir := workDirWithSave(t, v, stableRow)
 	kept := []string{
 		filepath.Join(dir, quiverFilename),
+		filepath.Join(nsDir, "github.com", "u", "r@beta", quiverFilename),
 		filepath.Join(dir, "data", quiverFilename),
 		filepath.Join(nsDir, "github.com", "u", "games", "cs2@stable", quiverFilename),
 		filepath.Join(nsDir, "github.com", "u", "bare", "deep", "deeper", quiverFilename),
 	}
-	contents := []string{arrowsOwn, likeAnEntry, arrowsOwn, likeAnEntry}
+	contents := []string{arrowsOwn, likeAnEntry, likeAnEntry, arrowsOwn, likeAnEntry}
 	for i, path := range kept {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 		writeFile(t, path, contents[i])
@@ -46,7 +47,7 @@ func TestCachedCollections(
 
 	listed, err := v.ListCachedCollections(ctx)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []domain.Namespace{games, otherGames}, listed)
+	assert.ElementsMatch(t, []domain.Namespace{games, otherGames, betaRow}, listed)
 
 	later := openVault(t, nsDir).(*store)
 	later.clock = fixedClock(time.Now().Add(2 * time.Hour))
@@ -59,6 +60,22 @@ func TestCachedCollections(
 	}
 	listed, err = v.ListCachedCollections(ctx)
 	require.NoError(t, err)
+	assert.ElementsMatch(t, []domain.Namespace{otherGames, betaRow}, listed)
+}
+
+func TestListCachedCollections_UnreadableFolderRecord(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	nsDir := t.TempDir()
+	v := openVault(t, nsDir)
+	_, err := v.PutCollection(ctx, games, &domain.Collection{})
+	require.NoError(t, err)
+	writeFile(t, filepath.Join(nsDir, "folders.json"), "{")
+
+	listed, err := v.ListCachedCollections(ctx)
+
+	require.ErrorIs(t, err, ErrFoldersUnreadable)
 	assert.Empty(t, listed)
 }
 

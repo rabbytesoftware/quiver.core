@@ -2,9 +2,9 @@ package folderrecord_test
 
 import (
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -57,21 +57,31 @@ func replaceWith(
 	record folderrecord.FolderRecord,
 	wanted entries,
 ) error {
-	return record.Change(func(current entries) (bool, error) {
-		clear(current)
-		maps.Copy(current, wanted)
+	return record.Change(func(current *folderrecord.Folders) (bool, error) {
+		current.Rows = wanted
 		return true, nil
 	})
+}
+
+func readBack(
+	t *testing.T,
+	dir string,
+	file string,
+) string {
+	t.Helper()
+	got, err := os.ReadFile(filepath.Join(dir, file))
+	require.NoError(t, err)
+	return string(got)
 }
 
 func TestFolderRecord_Read(
 	t *testing.T,
 ) {
 	tests := []struct {
-		name    string
-		arrange func(t *testing.T, dir string)
-		want    entries
-		wantErr string
+		name     string
+		arrange  func(t *testing.T, dir string)
+		want     entries
+		wantKept bool
 	}{
 		{name: "nothing recorded yet", arrange: func(*testing.T, string) {}, want: entries{}},
 		{
@@ -84,6 +94,34 @@ func TestFolderRecord_Read(
 				"h/u/r@c": {Folder: "h/u/r@c", Removing: true},
 			},
 		},
+		{
+			name:     "with the folders of the earlier layout recorded",
+			arrange:  records(`{"version": 1, "revision": 3, "nested_kept": true, "folders": {}}`),
+			want:     entries{},
+			wantKept: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tt.arrange(t, dir)
+
+			got, err := folderrecord.New(dir).Read()
+
+			require.NoError(t, err)
+			assert.Equal(t, folderrecord.Folders{Rows: tt.want, NestedKept: tt.wantKept}, got)
+		})
+	}
+}
+
+func TestFolderRecord_Read_ListThatCannotBeTrusted(
+	t *testing.T,
+) {
+	tests := []struct {
+		name    string
+		arrange func(t *testing.T, dir string)
+		wantErr string
+	}{
 		{name: "cut short", arrange: records(`{"version": 1, "folders": {"h/u/r@b": {"fol`), wantErr: "unexpected end"},
 		{name: "no list of folders", arrange: records(`{"version": 1}`), wantErr: "no list of folders"},
 		{name: "a newer format", arrange: records(`{"version": 2, "folders": {}}`), wantErr: "its format is 2"},
@@ -121,6 +159,11 @@ func TestFolderRecord_Read(
 				"h/u/r@b": {"folder": "h/u/r@a"}, "h/u/r@c": {"folder": "h/U/R@a"}}}`),
 			wantErr: "name the same folder",
 		},
+		{
+			name:    "the folder of a repository, which holds the ones of others",
+			arrange: records(`{"version": 1, "folders": {"h/u/r@b": {"folder": "h/u/r"}}}`),
+			wantErr: "is not the folder of one arrow",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,13 +172,9 @@ func TestFolderRecord_Read(
 
 			got, err := folderrecord.New(dir).Read()
 
-			assert.Equal(t, tt.want, got)
-			if tt.wantErr == "" {
-				require.NoError(t, err)
-				return
-			}
 			require.ErrorIs(t, err, folderrecord.ErrUnreadable)
-			assert.ErrorContains(t, err, tt.wantErr)
+			require.ErrorContains(t, err, tt.wantErr)
+			assert.Equal(t, folderrecord.Folders{}, got)
 		})
 	}
 }
@@ -149,7 +188,7 @@ func TestFolderRecord_Change_LostRecordIsGotBackFromTheCopy(
 	require.NoError(t, replaceWith(record, movedRow()))
 	got, err := folderrecord.New(dir).Read()
 	require.NoError(t, err)
-	require.Equal(t, movedRow(), got)
+	require.Equal(t, movedRow(), got.Rows)
 	require.NoError(t, os.Remove(filepath.Join(dir, recordName)))
 
 	_, err = record.Read()
@@ -159,41 +198,102 @@ func TestFolderRecord_Change_LostRecordIsGotBackFromTheCopy(
 
 	got, err = record.Read()
 	require.NoError(t, err)
-	assert.Equal(t, movedRow(), got)
+	assert.Equal(t, movedRow(), got.Rows)
 }
 
 func TestFolderRecord_Change_BringsAnOldCopyUpToDate(
 	t *testing.T,
 ) {
 	dir := t.TempDir()
-	current := `{"version": 1, "folders": {"h/u/r@b": {"folder": "h/u/r@a"}}}`
+	current := `{"version": 1, "revision": 2, "folders": {"h/u/r@b": {"folder": "h/u/r@a"}}}`
 	records(current)(t, dir)
-	writes(backupName, `{"version": 1, "folders": {}}`)(t, dir)
+	writes(backupName, `{"version": 1, "revision": 1, "folders": {}}`)(t, dir)
 
-	err := folderrecord.New(dir).Change(func(entries) (bool, error) { return false, nil })
+	require.NoError(t, folderrecord.New(dir).Change(changesNothing))
 
+	assert.Equal(t, current, readBack(t, dir, backupName))
+	assert.Empty(t, asideIn(t, dir))
+}
+
+func changesNothing(
+	*folderrecord.Folders,
+) (bool, error) {
+	return false, nil
+}
+
+func asideIn(
+	t *testing.T,
+	dir string,
+) []string {
+	t.Helper()
+	found, err := os.ReadDir(dir)
 	require.NoError(t, err)
-	got, err := os.ReadFile(filepath.Join(dir, backupName))
-	require.NoError(t, err)
-	assert.JSONEq(t, current, string(got))
+	aside := []string{}
+	for _, file := range found {
+		if strings.HasPrefix(file.Name(), backupName+".") {
+			aside = append(aside, file.Name())
+		}
+	}
+	return aside
+}
+
+func TestFolderRecord_Change_OlderListPutBack_KeepsTheNewerOneAside(
+	t *testing.T,
+) {
+	older := `{"version": 1, "revision": 1, "folders": {}}`
+	tests := []struct {
+		name         string
+		newer        string
+		wantRevision string
+	}{
+		{
+			name:         "a newer copy",
+			newer:        `{"version": 1, "revision": 7, "folders": {"h/u/r@b": {"folder": "h/u/r@a"}}}`,
+			wantRevision: `"revision": 8`,
+		},
+		{
+			name:         "a copy of the same age that says something else",
+			newer:        `{"version": 1, "revision": 1, "folders": {"h/u/r@b": {"folder": "h/u/r@a"}}}`,
+			wantRevision: `"revision": 2`,
+		},
+		{
+			name:         "a copy that only a newer build can read",
+			newer:        `{"version": 2, "revision": 9}`,
+			wantRevision: `"revision": 2`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			records(older)(t, dir)
+			writes(backupName, tt.newer)(t, dir)
+
+			require.NoError(t, replaceWith(folderrecord.New(dir), movedRow()))
+
+			aside := asideIn(t, dir)
+			require.Len(t, aside, 1)
+			assert.Equal(t, tt.newer, readBack(t, dir, aside[0]))
+			assert.Contains(t, readBack(t, dir, recordName), tt.wantRevision)
+			assert.Equal(t, readBack(t, dir, recordName), readBack(t, dir, backupName))
+		})
+	}
 }
 
 func TestFolderRecord_Change_AfterAWriteThatNeverFinished(
 	t *testing.T,
 ) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "home [of] a person")
 	record := folderrecord.New(dir)
 	require.NoError(t, replaceWith(record, movedRow()))
 	writes("folders.json.123.tmp", `{"version": 1, "fol`)(t, dir)
+	makes("folders.json.held.tmp", "by", "somebody")(t, dir)
 
 	got, err := record.Read()
 	require.NoError(t, err)
-	require.Equal(t, movedRow(), got)
+	require.Equal(t, movedRow(), got.Rows)
 	require.NoError(t, replaceWith(record, movedRow()))
 
-	left, err := filepath.Glob(filepath.Join(dir, "*.tmp"))
-	require.NoError(t, err)
-	assert.Empty(t, left)
+	assert.NoFileExists(t, filepath.Join(dir, "folders.json.123.tmp"))
 }
 
 func TestFolderRecord_Change_ReplacesAReadOnlyRecord(
@@ -208,7 +308,14 @@ func TestFolderRecord_Change_ReplacesAReadOnlyRecord(
 
 	got, err := record.Read()
 	require.NoError(t, err)
-	assert.Equal(t, movedRow(), got)
+	assert.Equal(t, movedRow(), got.Rows)
+}
+
+func answers(
+	changed bool,
+	err error,
+) func(*folderrecord.Folders) (bool, error) {
+	return func(*folderrecord.Folders) (bool, error) { return changed, err }
 }
 
 func TestFolderRecord_Change_WritesOnlyWhatChanged(
@@ -227,7 +334,7 @@ func TestFolderRecord_Change_WritesOnlyWhatChanged(
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 
-			err := folderrecord.New(dir).Change(func(entries) (bool, error) { return tt.changed, tt.err })
+			err := folderrecord.New(dir).Change(answers(tt.changed, tt.err))
 
 			require.ErrorIs(t, err, tt.err)
 			assert.NoFileExists(t, filepath.Join(dir, recordName))
@@ -272,7 +379,7 @@ func TestFolderRecord_Change_Failure(
 			require.ErrorContains(t, err, tt.wantErr)
 			got, err := record.Read()
 			require.NoError(t, err)
-			assert.Equal(t, entries{}, got)
+			assert.Equal(t, entries{}, got.Rows)
 		})
 	}
 }
@@ -286,6 +393,15 @@ func TestFolderRecord_Change_FolderThatCannotBeMade(
 	assert.Error(t, replaceWith(folderrecord.New(dir), entries{}))
 }
 
+func adds(
+	ns domain.Namespace,
+) func(*folderrecord.Folders) (bool, error) {
+	return func(current *folderrecord.Folders) (bool, error) {
+		current.Rows[ns] = folderrecord.Entry{Folder: ns.String()}
+		return true, nil
+	}
+}
+
 func TestFolderRecord_Change_SeveralOwnersAtOnce_LoseNothing(
 	t *testing.T,
 ) {
@@ -295,17 +411,12 @@ func TestFolderRecord_Change_SeveralOwnersAtOnce_LoseNothing(
 	owners := sync.WaitGroup{}
 	for _, ns := range rows {
 		want[ns] = folderrecord.Entry{Folder: ns.String()}
-		owners.Go(func() {
-			assert.NoError(t, folderrecord.New(dir).Change(func(current entries) (bool, error) {
-				current[ns] = folderrecord.Entry{Folder: ns.String()}
-				return true, nil
-			}))
-		})
+		owners.Go(func() { assert.NoError(t, folderrecord.New(dir).Change(adds(ns))) })
 	}
 
 	owners.Wait()
 
 	got, err := folderrecord.New(dir).Read()
 	require.NoError(t, err)
-	assert.Equal(t, want, got)
+	assert.Equal(t, want, got.Rows)
 }
