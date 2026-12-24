@@ -24,7 +24,7 @@ type Settler interface {
 	IsDecided(
 		ns domain.Namespace,
 	) bool
-	KnowsWhatRuns(
+	IsAdopted(
 		ns domain.Namespace,
 	) bool
 	Record(

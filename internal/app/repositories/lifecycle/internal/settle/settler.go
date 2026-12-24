@@ -52,7 +52,7 @@ type Settler interface {
 	IsDecided(
 		ns domain.Namespace,
 	) bool
-	KnowsWhatRuns(
+	IsAdopted(
 		ns domain.Namespace,
 	) bool
 	Leave()
@@ -351,10 +351,10 @@ func (s *settler) IsDecided(
 	return s.handover.isDecided(ns)
 }
 
-func (s *settler) KnowsWhatRuns(
+func (s *settler) IsAdopted(
 	ns domain.Namespace,
 ) bool {
-	return s.handover.isOf(ns) && s.handover.runs() != ""
+	return s.handover.isOf(ns)
 }
 
 func (s *settler) Leave() {

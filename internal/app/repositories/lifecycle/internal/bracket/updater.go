@@ -40,7 +40,7 @@ type Updater interface {
 	IsDecided(
 		job downloadjob.Job,
 	) bool
-	KnowsWhatRuns(
+	IsAdopted(
 		job downloadjob.Job,
 	) bool
 	Record(
@@ -143,10 +143,10 @@ func (u *updater) IsDecided(
 	return u.settler.IsDecided(job.Namespace)
 }
 
-func (u *updater) KnowsWhatRuns(
+func (u *updater) IsAdopted(
 	job downloadjob.Job,
 ) bool {
-	return u.settler.KnowsWhatRuns(job.Namespace)
+	return u.settler.IsAdopted(job.Namespace)
 }
 
 func (u *updater) Record(

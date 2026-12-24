@@ -500,6 +500,61 @@ func TestLifecycle_NothingTakesOverFromCore_ItsUpdateFails(
 	})
 }
 
+func TestLifecycle_TheEndOfCoresUpdateWasNeverWritten_TheBuildThatRunsDecides(
+	t *testing.T,
+) {
+	for commit, want := range map[string]downloadjob.Stage{
+		"c1": downloadjob.StageFailed, "c2": downloadjob.StageDone, "": downloadjob.StageInstalling,
+	} {
+		t.Run("runs "+commit, func(
+			t *testing.T,
+		) {
+			checkWithoutAnEnd(t, commit, want)
+		})
+	}
+}
+
+func checkWithoutAnEnd(
+	t *testing.T,
+	commit string,
+	want downloadjob.Stage,
+) {
+	t.Helper()
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		assert.Equal(t, want, stageWithoutAnEnd(t, commit))
+	})
+}
+
+func stageWithoutAnEnd(
+	t *testing.T,
+	commit string,
+) downloadjob.Stage {
+	t.Helper()
+	rt := &mocks.MockRuntime{GetRuntimeFn: func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return &domainRuntime.ArrowRuntime{Ref: row, State: domain.ArrowStateReady}, nil
+	}}
+	a := &mocks.MockArrow{GetFn: func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: row, Resolved: domain.Resolved{Commit: commit}}, nil
+	}}
+	h := newLifecycle(t, a, rt, &mocks.MockGraph{})
+	left := downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbUpdate, Target: domain.Available{Ref: "v2", Commit: "c2"}}
+	require.NoError(t, h.queue.Enqueue(t.Context(), left))
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+	h.lc.StartJobs(context.Background(), row.BareNamespace(), commit)
+	h.lc.Answered()
+	synctest.Wait()
+	require.NoError(t, h.lc.StopJobs(t.Context()))
+	return h.lastStage(t)
+}
+
 func TestLifecycle_ABuildThatDoesNotKnowItself_LeavesTheJobUntilItsRowIsReset(
 	t *testing.T,
 ) {
@@ -539,11 +594,11 @@ func updatedCore(
 	return s
 }
 
-func (s *server) lastStage(
+func (h *harness) lastStage(
 	t *testing.T,
 ) downloadjob.Stage {
 	t.Helper()
-	queue, err := s.queue.Queue(t.Context())
+	queue, err := h.queue.Queue(t.Context())
 	require.NoError(t, err)
 	return queue.Jobs[len(queue.Jobs)-1].Stage
 }

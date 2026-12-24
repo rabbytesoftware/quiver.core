@@ -489,7 +489,7 @@ func TestRecovery_ARunWhoseEndNobodyWrote_IsToldByWhatRuns(
 ) {
 	h := newHarness(t)
 	h.core.runtimes[nsOf("a")] = &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}
-	h.core.knowsWhatRuns = true
+	h.core.isAdopted = true
 	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: nsOf("a"), Verb: downloadjob.VerbUpdate}))
 	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
 

@@ -55,8 +55,8 @@ type fakeCore struct {
 	holdSize bool
 	stuck    chan struct{}
 
-	isUndecided   atomic.Bool
-	knowsWhatRuns bool
+	isUndecided atomic.Bool
+	isAdopted   bool
 }
 
 type verdict struct {
@@ -100,10 +100,10 @@ func (f *fakeCore) Refresh(
 	return nil
 }
 
-func (f *fakeCore) KnowsWhatRuns(
+func (f *fakeCore) IsAdopted(
 	downloadjob.Job,
 ) bool {
-	return f.knowsWhatRuns
+	return f.isAdopted
 }
 
 func (f *fakeCore) IsDecided(

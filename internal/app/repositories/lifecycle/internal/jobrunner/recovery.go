@@ -155,7 +155,8 @@ func (r *recovery) conclude(
 	if err != nil {
 		return fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
 	}
-	if ranThrough(rt, job.ID) || r.knowsWhatRuns(job) {
+	wasReset := rt == nil
+	if ranThrough(rt, job.ID) || (!wasReset && r.isAdopted(job)) {
 		return r.recordDone(ctx, job)
 	}
 	return r.interrupt(ctx, job)
@@ -224,11 +225,11 @@ func (r *recovery) restore(
 	return concluder.Restore(ctx, job)
 }
 
-func (r *recovery) knowsWhatRuns(
+func (r *recovery) isAdopted(
 	job downloadjob.Job,
 ) bool {
 	concluder, concludes := r.performers[job.Verb].(Concluder)
-	return concludes && concluder.KnowsWhatRuns(job)
+	return concludes && concluder.IsAdopted(job)
 }
 
 func (r *recovery) isDecided(

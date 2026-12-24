@@ -10,7 +10,7 @@ type Concluder interface {
 	IsDecided(
 		job downloadjob.Job,
 	) bool
-	KnowsWhatRuns(
+	IsAdopted(
 		job downloadjob.Job,
 	) bool
 	Record(
