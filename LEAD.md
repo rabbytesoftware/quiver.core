@@ -99,3 +99,6 @@ S25. New, decided by the owner: clients have to be able to say that a switch wai
 ## 21:54Z
 S26. engine/transcript, `Rename` after a Core that ended between linking and removing the old names: the retry can go on failing with "file exists" for as long as a program still writes the copy under the new name. The same file under both names is a move that is half done, not a stranger's: compare them (os.SameFile) and go on from there. Test with Core ended at that point and a writer that lives.
 For later, when claude/atlantis-output is merged: `Move` has to carry `r.suffixes()`, with a waiting `.old-<n>`, and to hold `work` as the output part does.
+
+## 22:26Z
+This part goes on in another session from fee94bc3 (claude/atlantis-switch2), because this one stood still since 21:35Z. Write and push nothing more here; end your turn.
