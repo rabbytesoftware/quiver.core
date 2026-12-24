@@ -27,16 +27,12 @@ func everyArrow(
 
 func (s *stream) send(
 	result Result,
-) (sent bool) {
-	if !s.wanted(result.Arrow) {
-		return false
-	}
+) {
 	if s.emit == nil {
-		return true
+		return
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.emit(result)
-	return true
 }

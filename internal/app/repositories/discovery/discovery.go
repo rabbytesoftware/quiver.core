@@ -377,6 +377,9 @@ func (d *discovery) verifyOne(
 		resolvedNs = arrow.Namespace
 	}
 	arrow.Namespace = resolvedNs
+	if !stream.wanted(*arrow) {
+		return false
+	}
 
 	inCatalog := d.inCatalog(ctx, arrow.Namespace)
 	inVault := d.inVault(ctx, arrow.Namespace)
@@ -389,7 +392,7 @@ func (d *discovery) verifyOne(
 		return false
 	}
 
-	return stream.send(Result{
+	stream.send(Result{
 		Arrow:     *arrow,
 		Namespace: bare,
 		Stars:     candidate.Stars,
@@ -397,6 +400,7 @@ func (d *discovery) verifyOne(
 		InCatalog: inCatalog,
 		InVault:   inVault,
 	})
+	return true
 }
 
 func (d *discovery) index(

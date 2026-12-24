@@ -429,10 +429,11 @@ listed with an empty entry, such as `stop: {}`.
 **How a text is read.** Everything but `*` stands for itself; nothing is escaped. A `*` is one
 piece of text and never empty. It holds letters, digits, `.` `_` `-` `+` `@` `:` `=` and names
 Quiver fills in, such as `${REF}`: the built-in names (§10.1) and the ports the extension
-declares. It starts with a letter, a digit, `_` or such a name, and never has two dots in a
+declares, as far as a port has a plain name: letters, digits and `_`, no digit first, and no
+built-in name. It starts with a letter, a digit, `_` or such a name, and never has two dots in a
 row. So it can't take in a space, a slash, a character the shell reads, an option or `..`. The
 whole text has to fit, not a part of it. It is compared with what the author of the extension
-wrote, before names are filled in. Where a step has one text a platform, the one for this
+wrote, before names are filled in, so it says nothing about the value a name gets. Where a step has one text a platform, the one for this
 computer counts. A value of another arrow (`${namespace.NAME}`) is never part of a `*`, because
 that arrow decides what it holds.
 
@@ -454,7 +455,7 @@ once, with a fixed rule:
 | `other_parent` | `extends.arrow` is another arrow, or the arrow extends nothing |
 | `unknown_extension_type` | The extended arrow has no such type |
 | `variables_not_allowed`, `extensions_not_allowed`, `expose_not_allowed` | A part no extension may have |
-| `ports_not_allowed`, `dependencies_not_allowed` | A part this type doesn't allow |
+| `ports_not_allowed`, `dependencies_not_allowed` | A part this type doesn't allow, or a port without a plain name |
 | `method_not_allowed` | A method the type doesn't list, or `preinstalled` |
 | `fetch_not_allowed`, `run_not_allowed` | A step that fits no text |
 | `outside_folder` | A path outside the extension's own folder |

@@ -3,6 +3,7 @@ package discovery_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
 const crowbar = domain.Namespace("github.com/char2cs/crowbar")
@@ -60,6 +62,7 @@ func hostedArrows() map[domain.Namespace]*domain.Arrow {
 func extensionDiscovery(
 	t *testing.T,
 	host *stubProvider,
+	index vault.Vault,
 	parents discovery.ParentsFn,
 ) discovery.Discovery {
 	t.Helper()
@@ -74,7 +77,7 @@ func extensionDiscovery(
 		}
 		return new(*arrow), []byte("schema: arrow@v0\n"), "ARROW.md", nil
 	}}
-	d, err := discovery.New([]provider.Provider{host}, hosted, newVault(t), neverKnown, parents, discovery.Config{
+	d, err := discovery.New([]provider.Provider{host}, hosted, index, neverKnown, parents, discovery.Config{
 		Topics:           []string{"quiver-arrow"},
 		PerProviderLimit: 25,
 		Unmarked:         discovery.UnmarkedConfig{ProbeLimit: 10},
@@ -100,7 +103,8 @@ func TestDiscoverExtensions(
 			host := &stubProvider{host: "github.com", queries: make(chan provider.SearchRequest, 4)}
 			var found collector
 
-			outcome, err := extensionDiscovery(t, host, crowbarAlone).DiscoverExtensions(
+			index := newVault(t)
+			outcome, err := extensionDiscovery(t, host, index, crowbarAlone).DiscoverExtensions(
 				t.Context(), discovery.ExtensionQuery{Text: "  jira ", Parent: crowbar, Type: tc.extensionType}, found.emit)
 
 			require.NoError(t, err)
@@ -108,6 +112,7 @@ func TestDiscoverExtensions(
 			assert.Equal(t, provider.SearchRequest{Text: "jira", Topics: []string{"quiver-ext-crowbar"}, Limit: 25}, <-host.queries)
 			assert.Empty(t, host.queries)
 			assert.Equal(t, tc.want, namespacesFound(found.all()))
+			assert.Equal(t, tc.want, namespacesKept(t, index))
 			total := len(hostedArrows())
 			assert.Equal(t, discovery.Outcome{
 				Found: total, Verified: len(tc.want), Skipped: total - len(tc.want),
@@ -115,6 +120,21 @@ func TestDiscoverExtensions(
 			}, outcome)
 		})
 	}
+}
+
+func namespacesKept(
+	t *testing.T,
+	index vault.Vault,
+) (kept []domain.Namespace) {
+	t.Helper()
+	for _, ns := range slices.Sorted(maps.Keys(hostedArrows())) {
+		_, err := index.GetArrow(t.Context(), ns+"@main")
+		if err != nil {
+			continue
+		}
+		kept = append(kept, ns)
+	}
+	return kept
 }
 
 func namespacesFound(
@@ -149,7 +169,7 @@ func TestDiscoverExtensions_Refused(
 		t.Run(tc.name, func(t *testing.T) {
 			host := &stubProvider{host: "github.com", queries: make(chan provider.SearchRequest, 1)}
 
-			outcome, err := extensionDiscovery(t, host, tc.parents).DiscoverExtensions(
+			outcome, err := extensionDiscovery(t, host, newVault(t), tc.parents).DiscoverExtensions(
 				t.Context(), discovery.ExtensionQuery{Text: tc.text, Parent: crowbar}, nil)
 
 			require.ErrorIs(t, err, tc.want)
@@ -165,7 +185,7 @@ func TestDiscover_ExtensionWithTheGeneralTopic_IsFoundAsWell(
 	host := &stubProvider{host: "github.com"}
 	var found collector
 
-	_, err := extensionDiscovery(t, host, crowbarAlone).Discover(t.Context(), "jira", found.emit)
+	_, err := extensionDiscovery(t, host, newVault(t), crowbarAlone).Discover(t.Context(), "jira", found.emit)
 
 	require.NoError(t, err)
 	assert.Contains(t, namespacesFound(found.all()), domain.Namespace("github.com/acme/jira"))
