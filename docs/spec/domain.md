@@ -105,7 +105,7 @@ manifold contexts) — in those uses the installation fields stay zero.
 | `Extends`              | `*Extends{Arrow, Type}`             | The arrow this one is an extension of, and as which type; `nil` for every other arrow. |
 | `Extensions`           | `[]ExtensionType`                   | The types of extension this arrow accepts, in the manifest's order. Each has `Key`, `Label`, `Plural`, `Rules` (a `StepRule{Fetch, Run}` for each method it lists, under the manifest's name of it) and `Allow`. |
 | `Readme`               | `string`                            | The prose around the manifest block of an `ARROW.md`; empty for `arrow.yaml`. It is here and not in `ArrowMeta`, because every catalog and search row embeds `ArrowMeta`. |
-| `InstalledAt`          | `time.Time`                         | Timestamp written when the install transitions to `ready`; zero until then and again after an uninstall. |
+| `InstalledAt`          | `time.Time`                         | When what is on disk was put there: written when an install transitions to `ready`, and by an adoption that records another commit or version than the row had, also on a new row. The same version announced again keeps it, and an update does too, because its job says so. Zero until then and again after an uninstall. A manifest adopted without a commit (a seeded one, or one of a collection) says nothing about the disk and leaves it. |
 | `LastUsedAt`           | `time.Time`                         | Timestamp written when an `_execute` run completes successfully; zero if the arrow has never been run. |
 | `UserInstalled`        | `bool`                              | True when a user explicitly installed this arrow; false for deps.     |
 | `SelectorKind`         | `SelectorKind`                      | How the selector is followed: `pin` (the zero value), `channel`, `constraint`, `commit`, refined by the ref it named at creation (`pin:tag`, `pin:branch`, `channel:ordered`, `channel:pointer`, `channel:branch`; `Family()` maps back). Decided at creation and stored. |
@@ -164,7 +164,7 @@ a dependency of its parent or the other way round.
 | Use site                      | `InstalledAt` | `UserInstalled`/`SelectorKind`/`Resolved`/`Available` | Notes                          |
 |-------------------------------|---------------|-------------------------------------------------------|--------------------------------|
 | Vault entry / manifold output | zero          | zero/empty                                            | Pure manifest data             |
-| Arrow aggregate (catalogued)  | zero until `_install` succeeds | populated                            | Result of an add, adoption or dependency install |
+| Arrow aggregate (catalogued)  | zero until `_install` succeeds or an adoption names a commit | populated                            | Result of an add, adoption or dependency install |
 
 The same struct serves both modes; the app layer decides which fields are valid
 in each context.

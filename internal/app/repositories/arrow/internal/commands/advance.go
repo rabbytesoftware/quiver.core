@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"time"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
@@ -20,6 +21,7 @@ type AdvanceArrow struct {
 	Readme             string
 	Resolved           domain.Resolved
 	KeepNewerAvailable bool
+	InstalledAt        time.Time
 }
 
 func (c AdvanceArrow) AggregateID() string {
@@ -55,6 +57,9 @@ func (c AdvanceArrow) EmitEvent(
 	next.Extensions = c.Extensions
 	next.Readme = c.Readme
 	next.Resolved = c.Resolved
+	if !c.InstalledAt.IsZero() {
+		next.InstalledAt = c.InstalledAt
+	}
 	if !c.KeepNewerAvailable || c.names(next.Available) {
 		next.Available = nil
 	}

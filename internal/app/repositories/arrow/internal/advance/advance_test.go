@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
@@ -572,4 +573,40 @@ func TestAdoptInstalled_ManifestThatDoesNotParse_IsAnInvalidManifest(
 	err := cat.AdoptInstalled(context.Background(), adoptBare.WithRef("stable"), "v1.2.0")
 
 	require.ErrorIs(t, err, apperrors.ErrInvalidManifest)
+}
+
+func TestAdopt_StampsWhatWasPutThere(
+	t *testing.T,
+) {
+	before := domain.Resolved{Ref: "v1", Commit: "c1", Fingerprint: "c1"}
+	testCases := []struct {
+		name    string
+		kind    domain.SelectorKind
+		known   bool
+		adopted domain.Resolved
+		stamped bool
+	}{
+		{"another version", domain.SelectorChannel, true, domain.Resolved{Ref: "v2", Commit: "c2"}, true},
+		{"another commit of the same version", domain.SelectorChannel, true, domain.Resolved{Ref: "v1", Commit: "c2"}, true},
+		{"the same version again", domain.SelectorChannel, true, before, false},
+		{"a new row", domain.SelectorChannel, false, before, true},
+		{"a manifest without a release", domain.SelectorPin, false, domain.Resolved{Ref: "v1"}, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ax, start := newTestAsynxArrow(t), time.Now()
+			ns := adoptBare.WithRef("stable")
+			if tc.known {
+				seedSelectorRow(t, ax, ns, tc.kind, before)
+			}
+			cat := newTestable(&arrowStoreMocks.MockCQRS{}, ax, &mocks.Vault{}, &mocks.Manifold{ParseArrowResult: adoptedManifest("Old")})
+
+			require.NoError(t, cat.Adopt(t.Context(), ns, tc.kind, tc.adopted, []byte("raw"), "ARROW.md"))
+
+			row, err := ax.Get(t.Context(), ns.String())
+			require.NoError(t, err)
+			assert.Equal(t, tc.stamped, !row.InstalledAt.Before(start))
+			assert.Equal(t, tc.stamped, !row.InstalledAt.IsZero())
+		})
+	}
 }

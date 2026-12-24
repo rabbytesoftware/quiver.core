@@ -97,7 +97,7 @@ Four methods watch the versions of installed rows:
 
 `CheckAvailable` answers nil when the row is current. `MarkUserInstalled` does nothing when the row already is user-installed; it is what keeps the orphan clean-up of a parent's uninstall away from an arrow somebody asked for. `OnArrowUpdated` hands over the whole arrow, so the dependency graph can be synced without reading it again.
 
-`MeasureUsage` counts an installed arrow's folder and stores nothing, and clients that ask at the same time share one count. `RecordUsage` counts by itself and stores the number when it changed. The container has it called after an `_install` or `_update` that succeeded (`internal/keepusage`).
+`MeasureUsage` counts an installed arrow's folder and stores nothing, and clients that ask at the same time share one count. `RecordUsage` counts by itself and stores the number when it changed. The container has it called after an adoption that stamped `InstalledAt` and after an `_install` or `_update` that succeeded (`internal/keepusage`).
 
 ### 2.2 Runtime repository
 

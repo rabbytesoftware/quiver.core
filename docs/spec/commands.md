@@ -77,7 +77,7 @@ Promotes an existing arrow to user-installed status without mutating any other f
 
 ### `MarkInstalled` / `MarkUninstalled` (`arrow.installed` / `arrow.uninstalled`)
 
-Stamp and clear `InstalledAt`. Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. An uninstall also forgets `Usage`, since there is nothing left to measure. It leaves everything else: `UserInstalled` records the wish to keep the arrow in the catalog, which an uninstall doesn't take back.
+Stamp and clear `InstalledAt`. (An adoption stamps it itself, with the `InstalledAt` of its `AddArrow` or `AdvanceArrow`.) Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. An uninstall also forgets `Usage`, since there is nothing left to measure. It leaves everything else: `UserInstalled` records the wish to keep the arrow in the catalog, which an uninstall doesn't take back.
 
 ### `MarkLastUsed` (`arrow.last_used`)
 

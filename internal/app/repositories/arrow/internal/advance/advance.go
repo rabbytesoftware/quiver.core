@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -158,11 +159,9 @@ func (a *advancer) Advance(
 		return fmt.Errorf("advance %s: %w", ns, err)
 	}
 
-	return a.sendAdvance(ctx, ns, m, domain.Resolved{
-		Ref:         target.Ref,
-		Commit:      target.Commit,
-		Fingerprint: target.Commit,
-	}, true)
+	command := advanceTo(ns, m, domain.Resolved{Ref: target.Ref, Commit: target.Commit, Fingerprint: target.Commit})
+	command.KeepNewerAvailable = true
+	return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
 }
 
 func (a *advancer) Adopt(
@@ -253,7 +252,9 @@ func (a *advancer) adoptOnto(
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
 	if advance {
-		return a.sendAdvance(ctx, ns, m, resolved, false)
+		command := advanceTo(ns, m, resolved)
+		command.InstalledAt = adoptedAt(resolved)
+		return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
 	}
 	err := a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
 		Namespace:  ns,
@@ -311,26 +312,31 @@ func (a *advancer) replaceCachedManifest(
 	return nil
 }
 
-func (a *advancer) sendAdvance(
-	ctx context.Context,
+func advanceTo(
 	ns domain.Namespace,
 	m *domain.Arrow,
 	resolved domain.Resolved,
-	keepNewer bool,
-) error {
-	err := a.sendRetryingConflicts(ctx, arrowcmds.AdvanceArrow{
-		Namespace:          ns,
-		ArrowMeta:          m.ArrowMeta,
-		Variables:          m.Variables,
-		Netbridge:          m.Netbridge,
-		Targets:            m.Targets,
-		Extends:            m.Extends,
-		Extensions:         m.Extensions,
-		Readme:             m.Readme,
-		Resolved:           resolved,
-		KeepNewerAvailable: keepNewer,
-	})
-	return mapSendErr("advance", ns, err)
+) arrowcmds.AdvanceArrow {
+	return arrowcmds.AdvanceArrow{
+		Namespace:  ns,
+		ArrowMeta:  m.ArrowMeta,
+		Variables:  m.Variables,
+		Netbridge:  m.Netbridge,
+		Targets:    m.Targets,
+		Extends:    m.Extends,
+		Extensions: m.Extensions,
+		Readme:     m.Readme,
+		Resolved:   resolved,
+	}
+}
+
+func adoptedAt(
+	resolved domain.Resolved,
+) time.Time {
+	if resolved.Commit == "" {
+		return time.Time{}
+	}
+	return time.Now().UTC()
 }
 
 // sendRetryingConflicts resends a write whose event depends only on the row
@@ -368,6 +374,7 @@ func (a *advancer) sendAdopted(
 		DirectInstall: true,
 		SelectorKind:  kind,
 		Resolved:      resolved,
+		InstalledAt:   adoptedAt(resolved),
 	})
 	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
 		return fmt.Errorf("adopt %s: %w", ns, apperrors.ErrAlreadyExists)

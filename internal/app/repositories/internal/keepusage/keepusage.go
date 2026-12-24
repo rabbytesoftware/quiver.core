@@ -14,6 +14,9 @@ type KeepUsage interface {
 		ctx context.Context,
 		ended domainRuntime.ArrowRuntime,
 	)
+	AfterAdoption(
+		arrow domain.Arrow,
+	)
 	Shutdown(
 		ctx context.Context,
 	) error
@@ -42,6 +45,18 @@ func (k *keepUsage) AfterRun(
 	})
 }
 
+func (k *keepUsage) AfterAdoption(
+	arrow domain.Arrow,
+) {
+	isMeasured := arrow.Usage != nil && !arrow.Usage.MeasuredAt.Before(arrow.InstalledAt)
+	if arrow.InstalledAt.IsZero() || isMeasured {
+		return
+	}
+	k.running.Go(context.Background(), func(ctx context.Context) {
+		k.record(ctx, arrow.Namespace)
+	})
+}
+
 func (k *keepUsage) Shutdown(
 	ctx context.Context,
 ) error {
@@ -53,7 +68,7 @@ func (k *keepUsage) record(
 	ns domain.Namespace,
 ) {
 	if err := k.cat.RecordUsage(ctx, ns); err != nil {
-		slog.WarnContext(ctx, "usage: not kept after a run", "ns", ns, "err", err)
+		slog.WarnContext(ctx, "usage: not kept", "ns", ns, "err", err)
 	}
 }
 

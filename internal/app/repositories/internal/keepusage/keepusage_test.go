@@ -5,12 +5,14 @@ import (
 	"errors"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepusage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -112,4 +114,34 @@ func TestShutdown_EndsWhatIsBeingRecordedAndStartsNoOther(
 		require.ErrorIs(t, <-cat.ended, context.Canceled)
 		assert.Empty(t, cat.asked)
 	})
+}
+
+func TestAfterAdoption_RecordsWhatWasPutThere(
+	t *testing.T,
+) {
+	adopted := time.Date(2026, 12, 24, 21, 0, 0, 0, time.UTC)
+	testCases := []struct {
+		name  string
+		arrow domain.Arrow
+		want  []domain.Namespace
+	}{
+		{"it isn't installed", domain.Arrow{Namespace: ran}, nil},
+		{"it was never measured", domain.Arrow{Namespace: ran, InstalledAt: adopted}, []domain.Namespace{ran}},
+		{"it was measured before", domain.Arrow{Namespace: ran, InstalledAt: adopted, Usage: &diskusage.Usage{MeasuredAt: adopted.Add(-time.Hour)}}, []domain.Namespace{ran}},
+		{"it was measured since", domain.Arrow{Namespace: ran, InstalledAt: adopted, Usage: &diskusage.Usage{MeasuredAt: adopted.Add(time.Hour)}}, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				kept := &catalog{}
+				usage := keepusage.New(kept)
+
+				usage.AfterAdoption(tc.arrow)
+				synctest.Wait()
+
+				require.NoError(t, usage.Shutdown(t.Context()))
+				assert.Equal(t, tc.want, kept.recorded)
+			})
+		})
+	}
 }
