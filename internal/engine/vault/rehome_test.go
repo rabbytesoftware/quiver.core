@@ -475,3 +475,19 @@ func TestRehome_LinkUnderTheNewName_IsLeftAlone(
 	_, err := os.Lstat(link)
 	assert.NoError(t, err)
 }
+
+func TestMovedFolders_WhoHasTheFolderOfWhom(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	nsDir := t.TempDir()
+	v := openVault(t, nsDir)
+	workDirWithSave(t, v, stableRow)
+	workDirWithSave(t, v, games.WithRef("v1"))
+	require.NoError(t, v.Rehome(ctx, stableRow, betaRow, rowsOf()))
+
+	moved, err := v.MovedFolders()
+
+	require.NoError(t, err)
+	assert.Equal(t, map[domain.Namespace]domain.Namespace{betaRow: stableRow}, moved)
+}

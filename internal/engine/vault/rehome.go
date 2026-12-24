@@ -96,3 +96,18 @@ func (s *store) lookInto(
 	hasFiles, err = found.inside.HasOthers(found.path, isFinderFile)
 	return found, hasFiles, err
 }
+
+func (s *store) MovedFolders() (map[domain.Namespace]domain.Namespace, error) {
+	folders, err := s.readFolders()
+	if err != nil {
+		return nil, fmt.Errorf("vault: moved folders: %w", err)
+	}
+	moved := map[domain.Namespace]domain.Namespace{}
+	for row, entry := range folders.Rows {
+		if entry.MovedFrom == "" {
+			continue
+		}
+		moved[row] = entry.MovedFrom
+	}
+	return moved, nil
+}

@@ -156,6 +156,10 @@ func (m *Vault) FinishRemovals(
 	return nil
 }
 
+func (m *Vault) MovedFolders() (map[domain.Namespace]domain.Namespace, error) {
+	return nil, nil
+}
+
 func (m *Vault) Rehome(
 	_ context.Context,
 	_ domain.Namespace,

@@ -91,6 +91,8 @@ type Vault interface {
 		catalog []domain.Namespace,
 	) error
 
+	MovedFolders() (map[domain.Namespace]domain.Namespace, error)
+
 	Rehome(
 		ctx context.Context,
 		from domain.Namespace,
