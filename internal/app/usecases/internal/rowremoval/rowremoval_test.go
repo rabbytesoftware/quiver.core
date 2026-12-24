@@ -29,6 +29,7 @@ type libraryRow struct {
 type library struct {
 	rows       map[domain.Namespace]libraryRow
 	extensions []domain.Namespace
+	needing    map[domain.Namespace][]domain.Namespace
 	queue      ucmocks.MockDownloadQueue
 	removed    []domain.Namespace
 	failing    string
@@ -61,7 +62,11 @@ func (l *library) removal() rowremoval.RowRemoval {
 			return &domainRuntime.ArrowRuntime{Ref: ns, State: row.state, LastReturn: row.last}, l.errorIf("runtime")
 		},
 	}
-	graph := &ucmocks.MockGraph{MockGraphExtensions: ucmocks.MockGraphExtensions{
+	graph := &ucmocks.MockGraph{HasDependentsFn: func(_ context.Context, ns, _ domain.Namespace) (bool, error) {
+		return len(l.needing[ns]) > 0, l.errorIf("needed")
+	}, GetDependentsFn: func(_ context.Context, ns domain.Namespace) ([]domain.Namespace, error) {
+		return l.needing[ns], l.errorIf("dependents")
+	}, MockGraphExtensions: ucmocks.MockGraphExtensions{
 		ExtensionsOfFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
 			return l.extensions, l.errorIf("extensions")
 		},
@@ -204,6 +209,39 @@ func TestRowRemoval_StopsAtWhatItCannotReadOrRemove(
 
 			assert.ErrorIs(t, err, assert.AnError)
 			assert.Equal(t, tc.wantRemoved, library.removed)
+		})
+	}
+}
+
+func TestRowRemoval_WhatOthersNeedStaysWithTheWholeFamily(
+	t *testing.T,
+) {
+	const siteRow = domain.Namespace("github.com/acme/site@stable")
+	testCases := []struct {
+		name        string
+		needing     map[domain.Namespace][]domain.Namespace
+		wantNamed   []domain.Namespace
+		wantRemoved []domain.Namespace
+	}{
+		{"another arrow needs an extension", map[domain.Namespace][]domain.Namespace{mapsRow: {siteRow}}, []domain.Namespace{siteRow}, nil},
+		{"another arrow needs the parent", map[domain.Namespace][]domain.Namespace{serverRow: {mapsRow, siteRow}}, []domain.Namespace{siteRow}, nil},
+		{"an extension needs its parent", map[domain.Namespace][]domain.Namespace{serverRow: {mapsRow}}, nil, []domain.Namespace{mapsRow, skinsRow, serverRow}},
+		{"an extension needs another", map[domain.Namespace][]domain.Namespace{mapsRow: {skinsRow}}, nil, []domain.Namespace{mapsRow, skinsRow, serverRow}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &library{extensions: []domain.Namespace{mapsRow, skinsRow}, needing: tc.needing}
+
+			err := l.removal().Remove(t.Context(), serverRow)
+
+			assert.Equal(t, tc.wantRemoved, l.removed)
+			assert.Equal(t, tc.wantNamed == nil, err == nil)
+			if tc.wantNamed == nil {
+				return
+			}
+			_, _, detail := apperrors.Describe(err)
+			_, _, want := apperrors.Describe(apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, tc.wantNamed))
+			assert.Equal(t, want, detail)
 		})
 	}
 }

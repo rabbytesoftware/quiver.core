@@ -10,8 +10,12 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
+	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/parentage"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/rowremoval"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
@@ -24,7 +28,16 @@ func newArrowUC(
 	g *ucmocks.MockGraph,
 	rt *ucmocks.MockRuntime,
 ) ArrowUsecase {
-	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, ""))
+	return arrowUCWith(a, g, rt, lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, ""))
+}
+
+func arrowUCWith(
+	a arrowrepo.Arrow,
+	g graph.Graph,
+	rt runtimerepo.Runtime,
+	lc lifecycle.Lifecycle,
+) ArrowUsecase {
+	return NewArrowUsecase(a, g, rt, lc, rowremoval.New(a, g, rt, lc), parentage.New(g))
 }
 
 // --- tests ---
@@ -431,7 +444,7 @@ func TestArrowGetDetail_Methods(
 			var asked domain.Arrow
 			lc := lifecycleAnswering(&asked, tc.methods, tc.err)
 
-			detail, err := NewArrowUsecase(arrowShowing(installed), &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc).GetDetail(t.Context(), "test/arrow")
+			detail, err := arrowUCWith(arrowShowing(installed), &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc).GetDetail(t.Context(), "test/arrow")
 
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, installed, asked)
@@ -781,7 +794,7 @@ func TestArrowUsecase_Update_RechecksThroughTheLifecycle(t *testing.T) {
 		},
 	}
 
-	got, err := NewArrowUsecase(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc).Update(context.Background(), ns)
+	got, err := arrowUCWith(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc).Update(context.Background(), ns)
 
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
@@ -864,7 +877,7 @@ func checkRemoval(
 	}
 	g, rt := &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}
 
-	err := NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, queue, "")).Remove(t.Context(), ns)
+	err := arrowUCWith(a, g, rt, lifecycle.New(a, rt, g, queue, "")).Remove(t.Context(), ns)
 
 	require.ErrorIs(t, err, tc.cancelled)
 	assert.Equal(t, []string{"cancel a"}, queue.Calls)
@@ -888,7 +901,7 @@ func (m *measuredArrow) MeasureUsage(
 func TestArrowUsecase_MeasureUsage(
 	t *testing.T,
 ) {
-	uc := NewArrowUsecase(&measuredArrow{}, nil, nil, nil)
+	uc := NewArrowUsecase(&measuredArrow{}, nil, nil, nil, nil, nil)
 
 	got, err := uc.MeasureUsage(context.Background(), "github.com/user/repo@stable")
 	_, refused := uc.MeasureUsage(context.Background(), "github.com/user/other@stable")

@@ -67,7 +67,13 @@ func (r *rowRemoval) requireRemovable(
 	if err := r.requireExtensionsGone(ctx, extensions); err != nil {
 		return err
 	}
-	return r.requireUnneeded(ctx, ns)
+	family := append(slices.Clone(extensions), ns)
+	for _, row := range family {
+		if err := r.requireUnneeded(ctx, row, family); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *rowRemoval) requireGone(
@@ -125,20 +131,26 @@ func (r *rowRemoval) requireExtensionsGone(
 
 func (r *rowRemoval) requireUnneeded(
 	ctx context.Context,
-	ns domain.Namespace,
+	row domain.Namespace,
+	family []domain.Namespace,
 ) error {
-	needed, err := r.graph.HasDependents(ctx, ns, "")
+	needed, err := r.graph.HasDependents(ctx, row, "")
 	if err != nil {
 		return fmt.Errorf("check dependents: %w", err)
 	}
 	if !needed {
 		return nil
 	}
-	dependents, err := r.graph.GetDependents(ctx, ns)
+	dependents, err := r.graph.GetDependents(ctx, row)
 	if err != nil {
 		return fmt.Errorf("name dependents: %w", err)
 	}
-	return apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents)
+	goesToo := func(dependent domain.Namespace) bool { return slices.Contains(family, dependent) }
+	others := slices.DeleteFunc(slices.Clone(dependents), goesToo)
+	if len(dependents) > 0 && len(others) == 0 {
+		return nil
+	}
+	return apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, others)
 }
 
 func (r *rowRemoval) removeRows(
