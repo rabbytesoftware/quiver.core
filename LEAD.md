@@ -95,3 +95,7 @@ Then the full checks, also `go test -race -p 1 -parallel 1` as the job `test-cov
 
 ## 21:43Z
 S25. New, decided by the owner: clients have to be able to say that a switch waits for an open app, now it only says `installing`. One more field on the job, `waiting_for`, in the REST body and the WebSocket's: the namespace of the arrow whose app has to be closed before the job goes on. It is there only while the job waits for that, left out otherwise; the stage stays `installing`. Set wherever a job of this part waits for an app to end, gone as soon as it goes on, is refused or ends; every change is sent to the subscribers as any change of a job is; right after a restart of Core that finds the job waiting. dto/download/job.go, the domain's job, docs/spec (http-api, websocket), the examples of the contract, openapi and asyncapi. Tests: a switch with the app open, then closed, seen over the WebSocket against a whole Core; the same over a restart.
+
+## 21:54Z
+S26. engine/transcript, `Rename` after a Core that ended between linking and removing the old names: the retry can go on failing with "file exists" for as long as a program still writes the copy under the new name. The same file under both names is a move that is half done, not a stranger's: compare them (os.SameFile) and go on from there. Test with Core ended at that point and a writer that lives.
+For later, when claude/atlantis-output is merged: `Move` has to carry `r.suffixes()`, with a waiting `.old-<n>`, and to hold `work` as the output part does.
