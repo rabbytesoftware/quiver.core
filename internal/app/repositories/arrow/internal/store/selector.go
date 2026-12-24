@@ -480,7 +480,7 @@ func (r *storeService) CheckDrift(
 	if err != nil {
 		return nil, false
 	}
-	if !outdated || r.KnownAbsent(ctx, arrow.Namespace, target) {
+	if !outdated || arrow.Extends == nil && r.KnownAbsent(ctx, arrow.Namespace, target) {
 		return nil, true
 	}
 	return &target, true

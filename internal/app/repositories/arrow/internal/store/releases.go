@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -69,25 +68,8 @@ func (r *storeService) NewerAccepted(
 	if err != nil {
 		return nil, fmt.Errorf("releases of %s: %w", current.Namespace, wrapManifoldErr("snapshot", err))
 	}
-	releases := manifold.Releases(current.SelectorKind, current.Namespace.Ref(), snap)
-	if len(releases) == 0 {
-		releases = []domain.Available{ahead}
-	}
-	return r.firstAccepted(ctx, current.Namespace, current.SelectorKind, newerThan(current.Resolved, releases), check)
-}
-
-func newerThan(
-	installed domain.Resolved,
-	releases []domain.Available,
-) []domain.Available {
-	at := slices.IndexFunc(releases, func(release domain.Available) bool { return release.Ref == installed.Ref })
-	if at < 0 {
-		return releases[:1]
-	}
-	if releases[at].Commit != installed.Commit {
-		at++
-	}
-	return releases[:at]
+	releases := manifold.NewerReleases(current.SelectorKind, current.Namespace.Ref(), current.Resolved, ahead, snap)
+	return r.firstAccepted(ctx, current.Namespace, current.SelectorKind, releases, check)
 }
 
 func (r *storeService) firstAccepted(

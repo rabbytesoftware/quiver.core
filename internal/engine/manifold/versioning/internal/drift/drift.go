@@ -84,11 +84,19 @@ func isDowngrade(
 	if _, installed := snap.Tags[resolved.Ref]; !installed {
 		return false
 	}
+	return outranks(kind, resolved.Ref, target.Ref)
+}
+
+func outranks(
+	kind domain.SelectorKind,
+	one string,
+	other string,
+) bool {
 	switch kind {
 	case domain.SelectorChannel, domain.SelectorOrderedChannel:
-		return resolvers.Outranks(resolved.Ref, target.Ref)
+		return resolvers.Outranks(one, other)
 	case domain.SelectorConstraint:
-		return resolvers.ConstraintOutranks(resolved.Ref, target.Ref)
+		return resolvers.ConstraintOutranks(one, other)
 	case domain.SelectorPin, domain.SelectorTagPin, domain.SelectorBranchPin,
 		domain.SelectorPointerChannel, domain.SelectorBranchChannel, domain.SelectorCommit:
 	}

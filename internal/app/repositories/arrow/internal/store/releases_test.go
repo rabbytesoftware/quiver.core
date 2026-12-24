@@ -129,7 +129,8 @@ func TestNewerAccepted(
 		{"none that is newer", domain.SelectorOrderedChannel, domain.Resolved{Ref: "v1.1.0", Commit: "c1"}, accepting("v1.1.0"), nil, []string{"v1.3.0", "v1.2.0"}},
 		{"its own that moved", domain.SelectorOrderedChannel, domain.Resolved{Ref: "v1.3.0", Commit: "c0"}, accepting("v1.3.0"), releaseAt("v1.3.0", "c3"), []string{"v1.3.0"}},
 		{"it has the newest", domain.SelectorOrderedChannel, domain.Resolved{Ref: "v1.3.0", Commit: "c3"}, accepting("v1.3.0"), nil, nil},
-		{"one that isn't listed any more", domain.SelectorOrderedChannel, domain.Resolved{Ref: "v0.9.0", Commit: "x"}, accepting("v1.0.0"), nil, []string{"v1.3.0"}},
+		{"it isn't listed any more", domain.SelectorOrderedChannel, domain.Resolved{Ref: "v1.1.5", Commit: "x"}, accepting("v1.2.0", "v1.1.0"), releaseAt("v1.2.0", "c2"), []string{"v1.3.0", "v1.2.0"}},
+		{"it isn't listed any more and only older ones fit", domain.SelectorOrderedChannel, domain.Resolved{Ref: "v1.1.5", Commit: "x"}, accepting("v1.1.0"), nil, []string{"v1.3.0", "v1.2.0"}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
