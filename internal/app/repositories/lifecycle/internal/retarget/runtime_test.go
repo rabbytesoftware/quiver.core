@@ -108,3 +108,31 @@ func (w *world) EndRuns(
 ) error {
 	return w.call("end runs")
 }
+
+func (w *world) LeaveApps(
+	_ context.Context,
+	names ...domain.Namespace,
+) (letBack func()) {
+	_ = w.call("look for apps")
+	w.left = names
+	return func() { w.left = nil }
+}
+
+func (w *world) IsAtRest(
+	_ context.Context,
+	ns domain.Namespace,
+) (bool, error) {
+	rt := w.runtimes[ns]
+	return rt == nil || rt.State != domain.ArrowStateRunning, w.failing["rest"]
+}
+
+func (w *world) AwaitRest(
+	_ context.Context,
+	ns domain.Namespace,
+) error {
+	if err := w.call("await rest"); err != nil {
+		return err
+	}
+	w.runtimes[ns].State = domain.ArrowStateReady
+	return nil
+}

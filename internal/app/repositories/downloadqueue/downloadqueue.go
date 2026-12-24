@@ -36,6 +36,10 @@ type DownloadQueue interface {
 		target domain.Available,
 		retired []domain.Namespace,
 	) error
+	RecordSteps(
+		ctx context.Context,
+		id string,
+	) error
 	Finish(
 		ctx context.Context,
 		id string,
@@ -146,6 +150,13 @@ func (d *downloadQueue) Replan(
 	retired []domain.Namespace,
 ) error {
 	return d.send(ctx, "replan", commands.Replan{ID: id, Target: target, Retired: retired})
+}
+
+func (d *downloadQueue) RecordSteps(
+	ctx context.Context,
+	id string,
+) error {
+	return d.send(ctx, "record steps", commands.RecordSteps{ID: id})
 }
 
 func (d *downloadQueue) Finish(

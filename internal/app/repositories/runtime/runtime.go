@@ -220,6 +220,7 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	Rest
 	EndRuns(
 		ctx context.Context,
 		jobID string,

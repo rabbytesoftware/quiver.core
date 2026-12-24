@@ -1,6 +1,7 @@
 package retarget
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -59,7 +60,7 @@ func TestCancel_WhileItsStepsRun_EndsThemAndTakesBackWhatItAdded(
 	}
 	w.outcome = domainRuntime.ExecutionOutcomeCancelled
 
-	err := r.CarryOut(t.Context(), switchJob())
+	err := switchOver(t, r, switchJob())
 
 	require.ErrorIs(t, err, downloadjob.ErrCancelled)
 	assert.Contains(t, w.calls, "end runs")
@@ -84,7 +85,7 @@ func TestCancel_AfterTheStepsEndedWell_ComesTooLate(
 		}
 	}
 
-	require.NoError(t, r.CarryOut(t.Context(), job))
+	require.NoError(t, switchOver(t, r, job))
 
 	assert.Equal(t, afterTheSwitch(), w.result())
 }
@@ -110,7 +111,7 @@ func TestCancel_WhatIsWrittenByThen_Decides(
 			w.outcome = domainRuntime.ExecutionOutcomeCancelled
 			w.onCall = reacting(map[string]func(){"run": cancelling(r), "end runs": w.ending(tt.outcome, tt.failing, tt.want)})
 
-			err := r.CarryOut(t.Context(), switchJob())
+			err := switchOver(t, r, switchJob())
 
 			require.ErrorIs(t, err, tt.want)
 			assert.Equal(t, tt.moved, w.rows[nightly] != nil)
@@ -172,7 +173,7 @@ func TestCancel_WhileItWaitsForTheNames_EndsIt(
 	r := w.retarget()
 	w.names.onTake = cancelling(r)
 
-	err := r.CarryOut(t.Context(), switchJob())
+	err := switchOver(t, r, switchJob())
 
 	require.ErrorIs(t, err, downloadjob.ErrCancelled)
 	assert.Equal(t, []string{"end runs"}, w.calls)
@@ -239,7 +240,7 @@ func TestCarryOut_EveryMoveInItsOrder(
 	job := switchJob()
 	job.Retired = w.retired
 
-	require.NoError(t, r.CarryOut(t.Context(), job))
+	require.NoError(t, switchOver(t, r, job))
 
 	assert.Equal(t, []string{
 		"look for apps", "install added", "run",
@@ -260,7 +261,7 @@ func TestRecord_CoreEndedAtAnyMove_TheNextStartGoesOn(
 			job := switchJob()
 			job.Retired = w.retired
 			w.failing[move] = assert.AnError
-			first := w.retarget().CarryOut(t.Context(), job)
+			first := switchOver(t, w.retarget(), job)
 			assert.True(t, w.names.IsTaken(stable) == (first != nil))
 			w.failing = map[string]error{}
 
@@ -282,7 +283,7 @@ func TestRecord_Again_ChangesNothing(
 	r := w.retarget()
 	job := switchJob()
 	job.Retired = w.retired
-	require.NoError(t, r.CarryOut(t.Context(), job))
+	require.NoError(t, switchOver(t, r, job))
 
 	require.NoError(t, r.Record(t.Context(), job))
 
@@ -297,7 +298,7 @@ func TestRecord_ADependencyThatCannotGo_IsLeftToTheNextStart(
 	job := switchJob()
 	job.Retired = w.retired
 
-	require.NoError(t, w.retarget().CarryOut(t.Context(), job))
+	require.NoError(t, switchOver(t, w.retarget(), job))
 
 	assert.Equal(t, &domainRuntime.DepSyncInfo{LeftDeps: []domain.Namespace{redis}}, w.runtimes[nightly].PendingDepSync)
 	assert.Equal(t, []domain.Namespace{redis, java}, w.installs)
@@ -311,7 +312,7 @@ func TestRecord_TheVersionCannotBeRead_NothingMoves(
 
 	require.ErrorIs(t, w.retarget().Record(t.Context(), switchJob()), assert.AnError)
 
-	assert.Empty(t, w.calls)
+	assert.Equal(t, []string{"look for apps"}, w.calls)
 	assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
 }
 
@@ -321,7 +322,7 @@ func TestRecord_WhatIsOnlyNice_DoesNotFailIt(
 	w := newWorld()
 	w.failing = map[string]error{"badge nightly": assert.AnError, "measure nightly": assert.AnError}
 
-	assert.NoError(t, w.retarget().CarryOut(t.Context(), switchJob()))
+	assert.NoError(t, switchOver(t, w.retarget(), switchJob()))
 }
 
 func TestRecord_AMoveThatCanNeverPass_LeavesTheFilesWhatTheyNeed(
@@ -332,7 +333,7 @@ func TestRecord_AMoveThatCanNeverPass_LeavesTheFilesWhatTheyNeed(
 			w := droppingRedis()
 			w.failing[move] = cause
 
-			err := w.retarget().CarryOut(t.Context(), switchJob())
+			err := switchOver(t, w.retarget(), switchJob())
 
 			require.ErrorIs(t, err, cause)
 			assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
@@ -351,7 +352,7 @@ func TestCarryOut_OneThatIsLeft_IsTakenAtTheNextStart(
 	w.outcome, w.cannotGo = domainRuntime.ExecutionOutcomeFailed, []domain.Namespace{java}
 	w.runtimes[stable].PendingDepSync = &domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{redis}}
 
-	require.ErrorIs(t, w.retarget().CarryOut(t.Context(), switchJob()), apperrors.ErrStepFailed)
+	require.ErrorIs(t, switchOver(t, w.retarget(), switchJob()), apperrors.ErrStepFailed)
 
 	assert.Equal(t, &domainRuntime.DepSyncInfo{
 		KeptDeps: []domain.Namespace{redis}, LeftDeps: []domain.Namespace{java},
@@ -380,7 +381,7 @@ func TestCarryOut_NotNeededAnyMoreAtItsEnd_Goes(
 			areFree := true
 			w.onCall = w.freeAt(tt.want, &areFree)
 
-			assert.ErrorIs(t, r.CarryOut(t.Context(), job), tt.err)
+			assert.ErrorIs(t, switchOver(t, r, job), tt.err)
 
 			assert.True(t, areFree)
 			assert.Contains(t, w.calls, tt.want)
@@ -394,8 +395,70 @@ func TestCarryOut_WhatItAddsCannotBeWrittenDown_InstallsNothing(
 	w := droppingRedis()
 	w.failing["settle"] = assert.AnError
 
-	require.ErrorIs(t, w.retarget().CarryOut(t.Context(), switchJob()), assert.AnError)
+	require.ErrorIs(t, switchOver(t, w.retarget(), switchJob()), assert.AnError)
 
 	assert.Equal(t, []domain.Namespace{redis}, w.installs)
 	assert.True(t, w.names.areFree())
+}
+
+func TestRecord_TheAppIsOpen_WaitsAndLetsThePersonStopIt(
+	t *testing.T,
+) {
+	w := droppingRedis()
+	job := switchJob()
+	job.Retired = w.retired
+	r := w.retarget()
+	require.NoError(t, r.CarryOut(t.Context(), job))
+	w.runtimes[stable].State = domain.ArrowStateRunning
+	w.calls = nil
+	var names []domain.Namespace
+	w.onCall = reacting(map[string]func(){"await rest": func() {
+		names = slices.Clone(w.names.taken)
+		assert.Empty(t, w.left, "the app is followed while it runs")
+		assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
+	}, "folder": func() { assert.Equal(t, job.Names(), w.left) }})
+
+	require.NoError(t, r.Record(t.Context(), job))
+
+	assert.Equal(t, []domain.Namespace{nightly}, names, "the old name is free, the new one isn't")
+	assert.Equal(t, []string{"look for apps", "await rest", "look for apps", "folder"}, w.calls[:4])
+	assert.Equal(t, afterTheSwitch(), w.result())
+	assert.Empty(t, w.left)
+	assert.True(t, w.names.areFree())
+}
+
+func TestRecord_WhetherItRunsCannotBeTold_NothingMoves(
+	t *testing.T,
+) {
+	for _, failing := range []string{"rest", "await rest"} {
+		w := newWorld()
+		w.runtimes[stable].State = domain.ArrowStateRunning
+		w.failing[failing] = assert.AnError
+
+		require.ErrorIs(t, w.retarget().Record(t.Context(), switchJob()), assert.AnError, failing)
+
+		assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
+		assert.Empty(t, w.left)
+	}
+}
+
+func TestRecord_TheStateIsRefused_TheMovesAreTakenBackAndTriedAgain(
+	t *testing.T,
+) {
+	w := droppingRedis()
+	job := switchJob()
+	job.Retired = w.retired
+	r := w.retarget()
+	require.NoError(t, r.CarryOut(t.Context(), job))
+	w.failing["inherit"] = apperrors.ErrStateViolation
+
+	require.ErrorIs(t, r.Record(t.Context(), job), apperrors.ErrStateViolation)
+	assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
+	assert.Equal(t, map[domain.Namespace]string{stable: "7777"}, w.ports)
+	assert.Equal(t, map[domain.Namespace]string{stable: "it ran"}, w.outputs)
+	assert.True(t, w.names.IsTaken(stable))
+
+	delete(w.failing, "inherit")
+	require.NoError(t, r.Record(t.Context(), job))
+	assert.Equal(t, afterTheSwitch(), w.result())
 }

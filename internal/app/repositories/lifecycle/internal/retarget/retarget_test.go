@@ -33,6 +33,7 @@ type world struct {
 	installs []domain.Namespace
 	kept     map[domain.Namespace]manifest.Fetched
 	names    *takenNames
+	left     []domain.Namespace
 
 	newest     manifest.Fetched
 	needing    []domain.Namespace
@@ -67,6 +68,18 @@ func newWorld() *world {
 
 func (w *world) retarget() *retarget {
 	return New(w, w, w, w, w, w, w, w.names, w, func(domain.Namespace) bool { return w.isSettling }).(*retarget)
+}
+
+func switchOver(
+	t *testing.T,
+	r *retarget,
+	job downloadjob.Job,
+) error {
+	t.Helper()
+	if err := r.CarryOut(t.Context(), job); err != nil {
+		return err
+	}
+	return r.Record(t.Context(), job)
 }
 
 func (w *world) call(
@@ -302,7 +315,7 @@ func TestCarryOut_WhatFailsBeforeTheMoves_TakesBackWhatItAdded(
 			tt.spoil(w)
 			before := *w.rows[stable]
 
-			err := w.retarget().CarryOut(t.Context(), switchJob())
+			err := switchOver(t, w.retarget(), switchJob())
 
 			require.ErrorIs(t, err, tt.want)
 			assert.Equal(t, map[domain.Namespace]*domain.Arrow{stable: &before}, w.rows)
@@ -322,7 +335,7 @@ func TestCarryOut_WhatItAddsIsNeededWhileItRuns(
 	needed := map[string][]domain.Namespace{}
 	w.onCall = func(name string) { needed[name] = w.needed }
 
-	require.NoError(t, w.retarget().CarryOut(t.Context(), switchJob()))
+	require.NoError(t, switchOver(t, w.retarget(), switchJob()))
 
 	assert.Equal(t, []domain.Namespace{java}, needed["install added"])
 	assert.Equal(t, []domain.Namespace{java}, needed["run"])
@@ -350,7 +363,7 @@ func TestCarryOut_NotInstalledAnyMore_IsRefused(
 	w := newWorld()
 	w.runtimes = map[domain.Namespace]*domainRuntime.ArrowRuntime{}
 
-	assert.ErrorIs(t, w.retarget().CarryOut(t.Context(), switchJob()), apperrors.ErrStateViolation)
+	assert.ErrorIs(t, switchOver(t, w.retarget(), switchJob()), apperrors.ErrStateViolation)
 }
 
 func TestCarryOut_AndRecord_NamesOfAnotherSwitch(
@@ -360,7 +373,7 @@ func TestCarryOut_AndRecord_NamesOfAnotherSwitch(
 	w.names.err = apperrors.ErrStateViolation
 	r := w.retarget()
 
-	require.ErrorIs(t, r.CarryOut(t.Context(), switchJob()), apperrors.ErrStateViolation)
+	require.ErrorIs(t, switchOver(t, r, switchJob()), apperrors.ErrStateViolation)
 	require.ErrorIs(t, r.Record(t.Context(), switchJob()), apperrors.ErrStateViolation)
 
 	assert.Empty(t, w.calls)
@@ -372,7 +385,7 @@ func TestCarryOut_TheVersionCannotBeReadAnyMore(
 	w := newWorld()
 	w.failing["fetch"] = assert.AnError
 
-	require.ErrorIs(t, w.retarget().CarryOut(t.Context(), switchJob()), assert.AnError)
+	require.ErrorIs(t, switchOver(t, w.retarget(), switchJob()), assert.AnError)
 
 	assert.True(t, w.names.areFree())
 }
@@ -382,7 +395,7 @@ func TestOwns_OnlyTheRunsItBegan(
 ) {
 	w := newWorld()
 	r := w.retarget()
-	require.NoError(t, r.CarryOut(t.Context(), switchJob()))
+	require.NoError(t, switchOver(t, r, switchJob()))
 
 	assert.True(t, r.TakeEnd(domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: jobID}}))
 	assert.False(t, r.TakeEnd(domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: "another"}}))
@@ -409,7 +422,7 @@ func TestRefreshVersion_OnlyWhileItsStepsRun(
 		asked[version != nil] = err
 	}
 
-	require.NoError(t, r.CarryOut(t.Context(), switchJob()))
+	require.NoError(t, switchOver(t, r, switchJob()))
 
 	assert.NoError(t, asked[true])
 	assert.ErrorIs(t, asked[false], assert.AnError)

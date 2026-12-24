@@ -190,7 +190,7 @@ func (c *carrier) carryOut(
 		err = c.performers[job.Verb].CarryOut(carrying, job)
 	}
 	if err == nil {
-		c.ledger.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
+		c.over(ctx, job)
 		return
 	}
 	if ctx.Err() != nil {
@@ -206,13 +206,65 @@ func (c *carrier) carryOut(
 	c.ledger.fail(ctx, job, err)
 }
 
+func (c *carrier) over(
+	ctx context.Context,
+	job downloadjob.Job,
+) {
+	if job.SwitchTo == "" {
+		c.ledger.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
+		return
+	}
+	c.apart(ctx, job.ID, func(ctx context.Context) error {
+		if err := c.queue.RecordSteps(context.WithoutCancel(ctx), job.ID); err != nil {
+			return err
+		}
+		return c.conclusion.Conclude(ctx, job, apperrors.ErrInterrupted)
+	})
+}
+
 func (c *carrier) goOnWith(
 	ctx context.Context,
 	job downloadjob.Job,
 	reason error,
 ) {
 	slog.WarnContext(ctx, "job runner: a job isn't finished, going on with it", "job", job.ID, "ns", job.Namespace, "err", reason)
-	c.ledger.write(ctx, job.ID, func(ctx context.Context) error { return c.conclusion.Conclude(ctx, job, reason) })
+	c.apart(ctx, job.ID, func(ctx context.Context) error { return c.conclusion.Conclude(ctx, job, reason) })
+}
+
+func (c *carrier) apart(
+	ctx context.Context,
+	jobID string,
+	entry func(
+		ctx context.Context,
+	) error,
+) {
+	if err := entry(ctx); err != nil {
+		c.ledger.postpone(ctx, jobID, c.spawning(jobID, entry), err)
+	}
+}
+
+func (c *carrier) spawning(
+	jobID string,
+	entry func(
+		ctx context.Context,
+	) error,
+) func(
+	ctx context.Context,
+) error {
+	return func(ctx context.Context) error {
+		c.spawnApart(ctx, jobID, entry)
+		return nil
+	}
+}
+
+func (c *carrier) spawnApart(
+	ctx context.Context,
+	jobID string,
+	entry func(
+		ctx context.Context,
+	) error,
+) {
+	c.crew.spawn(ctx, func() { c.apart(ctx, jobID, entry) })
 }
 
 func (c *carrier) goesOn(

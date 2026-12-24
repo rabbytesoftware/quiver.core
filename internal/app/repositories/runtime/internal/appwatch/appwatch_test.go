@@ -237,3 +237,33 @@ func TestWatchApps_TurnedOff_StartsNothing(
 	assert.Empty(t, s.asked)
 	assert.False(t, s.stopped)
 }
+
+func stateOf(
+	t *testing.T,
+	s *shop,
+	ns domain.Namespace,
+) domain.ArrowState {
+	t.Helper()
+	row, err := s.ax.Get(t.Context(), ns.String())
+	require.NoError(t, err)
+	return row.State
+}
+
+func TestLeaveApps_LooksOnceMoreAndThenLeavesThemAlone(
+	t *testing.T,
+) {
+	s := newShop(t, resting(blender, domain.ArrowStateReady), resting(nightly, domain.ArrowStateReady))
+
+	letBack := s.LeaveApps(t.Context(), blender, nightly)
+	s.found = []wizardPkg.Detection{{Namespace: blender, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: app}}}}
+	s.LookForApps(t.Context())
+	whileLeft, asked := stateOf(t, s, blender), len(s.asked)
+	letBack()
+	letBack()
+	s.LookForApps(t.Context())
+
+	assert.Equal(t, domain.ArrowStateReady, whileLeft)
+	assert.Equal(t, 1, asked, "it looked when it was asked to leave them")
+	assert.Equal(t, domain.ArrowStateRunning, stateOf(t, s, blender))
+	assert.Empty(t, s.left)
+}

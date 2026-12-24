@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/grip"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/moving"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/stepping"
 
@@ -83,9 +84,9 @@ type retarget struct {
 	admission *admission
 	moving    moving.Moving
 	targets   *targets
-	grip      *grip
+	grip      grip.Grip
 	stepping  stepping.Stepping
-	names     Names
+	names     grip.Names
 
 	mu    sync.Mutex
 	begun map[string]bool
@@ -99,7 +100,7 @@ func New(
 	deps Deps,
 	targetDeps TargetDeps,
 	manifests Manifests,
-	names Names,
+	names grip.Names,
 	needs Needs,
 	settling func(
 		ns domain.Namespace,
@@ -114,7 +115,7 @@ func New(
 		admission: &admission{arrow: arrow, runtime: runtime, deps: deps, targetDeps: targetDeps, settling: settling},
 		moving:    moving.New(arrow, runtime, folders, ports, targetDeps),
 		targets:   targets,
-		grip:      newGrip(names),
+		grip:      grip.New(names),
 		stepping:  stepping.New(),
 		names:     names,
 		begun:     map[string]bool{},
@@ -147,10 +148,10 @@ func (r *retarget) Rename(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	if err := r.grip.take(ctx, job); err != nil {
+	if err := r.grip.Take(ctx, job); err != nil {
 		return fmt.Errorf("switch: %w", err)
 	}
-	defer r.grip.release(job.ID)
+	defer r.grip.Release(job.ID)
 	target, err := r.targets.of(ctx, job)
 	if err != nil {
 		return fmt.Errorf("switch: %w", err)
@@ -279,7 +280,7 @@ func (r *retarget) CarryOut(
 ) error {
 	doing, leave := r.enter(ctx, job)
 	defer leave()
-	err := r.grip.take(doing, job)
+	err := r.grip.Take(doing, job)
 	if err != nil && !isCancelled(doing) {
 		return fmt.Errorf("switch: %w", err)
 	}
@@ -288,7 +289,7 @@ func (r *retarget) CarryOut(
 	}
 	leave()
 	if err == nil {
-		return r.Record(ctx, job)
+		return nil
 	}
 	if isCancelled(doing) {
 		return r.cancelled(ctx, job)
@@ -388,7 +389,7 @@ func (r *retarget) Hold(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	return r.grip.take(ctx, job)
+	return r.grip.Take(ctx, job)
 }
 
 func releaseOf(

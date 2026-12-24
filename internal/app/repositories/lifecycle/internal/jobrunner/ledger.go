@@ -41,10 +41,17 @@ func (l *ledger) write(
 	entry func(ctx context.Context) error,
 ) {
 	l.forget(jobID)
-	err := entry(ctx)
-	if err == nil {
-		return
+	if err := entry(ctx); err != nil {
+		l.postpone(ctx, jobID, entry, err)
 	}
+}
+
+func (l *ledger) postpone(
+	ctx context.Context,
+	jobID string,
+	entry func(ctx context.Context) error,
+	err error,
+) {
 	if isRefusal(err) {
 		slog.InfoContext(ctx, "job runner: a job went on without this", "job", jobID, "err", err)
 		return

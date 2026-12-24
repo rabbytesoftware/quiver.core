@@ -59,7 +59,7 @@ func New(
 		holding:  holding,
 		crew:     crew,
 		ledger:   ledger,
-		recovery: newRecovery(ledger, queue, performers, ending),
+		recovery: newRecovery(ledger, queue, performers, ending, carrier),
 		sizer:    sizer,
 		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier),
 		carrier:  carrier,

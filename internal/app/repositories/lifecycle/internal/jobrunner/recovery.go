@@ -17,6 +17,7 @@ type recovery struct {
 	queue      Queue
 	performers map[downloadjob.Verb]Performer
 	conclusion conclusion.Conclusion
+	carrier    *carrier
 	done       bool
 
 	mu        sync.Mutex
@@ -29,8 +30,9 @@ func newRecovery(
 	queue Queue,
 	performers map[downloadjob.Verb]Performer,
 	ending conclusion.Conclusion,
+	carrier *carrier,
 ) *recovery {
-	return &recovery{ledger: ledger, queue: queue, performers: performers, conclusion: ending}
+	return &recovery{ledger: ledger, queue: queue, performers: performers, conclusion: ending, carrier: carrier}
 }
 
 func (r *recovery) recover(
@@ -93,10 +95,11 @@ func (r *recovery) concludeOrPostpone(
 	if err := switcher.Hold(ctx, job); err != nil {
 		slog.WarnContext(ctx, "job runner: hold the names of a job", "job", job.ID, "ns", job.Namespace, "err", err)
 	}
+	r.write(ctx, job, r.recordSteps)
 	if r.postpone(job) {
 		return
 	}
-	r.write(ctx, job, r.conclude)
+	r.write(ctx, job, r.concludeApart)
 }
 
 func (r *recovery) postpone(
@@ -120,8 +123,26 @@ func (r *recovery) goOn(
 	r.postponed = nil
 	r.mu.Unlock()
 	for _, job := range postponed {
-		r.write(ctx, job, r.conclude)
+		r.write(ctx, job, r.concludeApart)
 	}
+}
+
+func (r *recovery) recordSteps(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	isOver, err := r.conclusion.EndedWell(ctx, job)
+	if err != nil || !isOver {
+		return err
+	}
+	return r.queue.RecordSteps(context.WithoutCancel(ctx), job.ID)
+}
+
+func (r *recovery) concludeApart(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	return r.carrier.spawning(job.ID, func(ctx context.Context) error { return r.conclude(ctx, job) })(ctx)
 }
 
 func (r *recovery) conclude(

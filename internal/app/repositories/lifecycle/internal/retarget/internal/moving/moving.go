@@ -79,7 +79,6 @@ func (m *moving) GoOn(
 	if err != nil {
 		return m.stay(ctx, job, fmt.Errorf("read the version %s goes to: %w", job.Namespace, err))
 	}
-	m.runtime.LookForApps(ctx)
 	if err := m.moveAll(ctx, job.Namespace, job.SwitchTo, release); err != nil {
 		return fmt.Errorf("move %s to %s: %w", job.Namespace, job.SwitchTo, err)
 	}
@@ -155,13 +154,16 @@ func giveUp(
 	to domain.Namespace,
 	reason error,
 ) error {
-	if !isLasting(reason) {
+	if !isLasting(reason) && !errors.Is(reason, apperrors.ErrStateViolation) {
 		return reason
 	}
 	for _, move := range slices.Backward(done) {
 		if err := move(ctx, to, from); err != nil {
 			return &undoneError{reason: reason, cause: err}
 		}
+	}
+	if !isLasting(reason) {
+		return reason
 	}
 	return &AbandonedError{cause: reason}
 }

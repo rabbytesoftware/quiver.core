@@ -26,8 +26,10 @@ func (n *takenNames) Take(
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	n.taken = names
-	return func() { n.taken = nil }, nil
+	n.taken = append(n.taken, names...)
+	return func() {
+		n.taken = slices.DeleteFunc(n.taken, func(ns domain.Namespace) bool { return slices.Contains(names, ns) })
+	}, nil
 }
 
 func (n *takenNames) IsTaken(

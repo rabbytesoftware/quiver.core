@@ -62,11 +62,6 @@ func (l *library) carry(
 	return nil
 }
 
-func (l *library) LookForApps(
-	context.Context,
-) {
-}
-
 func (l *library) Rehome(
 	_ context.Context,
 	from domain.Namespace,

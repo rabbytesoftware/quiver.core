@@ -152,3 +152,61 @@ func TestSwitch_AReleaseThatMoved_IsPlannedWithWhatGoesThen(
 	}, "a")
 	assert.Equal(t, redis, job.Retired)
 }
+
+func TestSwitch_ThatWaitsForAnOpenApp_HoldsNobodyElseUp(
+	t *testing.T,
+) {
+	tests := map[string]func(
+		t *testing.T,
+	) *harness{
+		"after its steps": func(t *testing.T) *harness {
+			h := newHarness(t)
+			h.core.open = make(chan struct{})
+			h.enqueueSwitch("a")
+			h.start()
+			h.next("fetch v2", "a").end <- nil
+			h.next("install", "a").end <- nil
+			return h
+		},
+		"after a restart": func(t *testing.T) *harness {
+			h := interruptedSwitch(t)
+			h.core.open = make(chan struct{})
+			h.core.runtimes = map[domain.Namespace]*domainRuntime.ArrowRuntime{nsOf("a"): succeeded("a")}
+			h.start()
+			h.runner.GoOn(t.Context())
+			return h
+		},
+	}
+	for name, begin := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := begin(t)
+			require.Equal(t, "a", <-h.core.waits)
+			h.enqueue("b")
+			h.next("fetch v1", "b").end <- nil
+			h.next("install", "b").end <- nil
+			h.reach("b", downloadjob.StageDone)
+			assert.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
+
+			close(h.core.open)
+
+			assert.True(t, h.reach("a", downloadjob.StageDone).Stepped)
+		})
+	}
+}
+
+func TestSwitch_TheAppRanSinceItsStepsEnded_StillGoesForward(
+	t *testing.T,
+) {
+	h := interruptedSwitch(t)
+	h.core.runtimes = map[domain.Namespace]*domainRuntime.ArrowRuntime{nsOf("a"): succeeded("a")}
+	h.start()
+	h.await(func(queue downloadjob.Queue) bool { return queue.Jobs[0].Stepped }, "a")
+	h.core.mu.Lock()
+	h.core.runtimes = map[domain.Namespace]*domainRuntime.ArrowRuntime{nsOf("a"): succeeded("the app")}
+	h.core.mu.Unlock()
+
+	h.runner.GoOn(t.Context())
+
+	h.reach("a", downloadjob.StageDone)
+	assert.Empty(t, h.core.restored)
+}

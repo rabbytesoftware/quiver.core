@@ -5,6 +5,7 @@ package switching_test
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/suite"
 
@@ -22,7 +23,7 @@ func TestDaemon(
 }
 
 func (s *DaemonSuite) TestServes() {
-	kit.ServeKillable(&s.IntegrationSuite)
+	kit.ServeKillable(&s.IntegrationSuite, kit.WithAppWatch(time.Hour))
 }
 
 func hasProcess(

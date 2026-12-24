@@ -31,6 +31,8 @@ type fakeCore struct {
 	mu       sync.Mutex
 	recorded []string
 	recErr   error
+	open     chan struct{}
+	waits    chan string
 	runtimes map[domain.Namespace]*domainRuntime.ArrowRuntime
 	sizes    map[domain.Namespace]downloadjob.Size
 	sizeErr  map[domain.Namespace]error
@@ -120,8 +122,15 @@ func (f *fakeCore) Record(
 	job downloadjob.Job,
 ) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	open := f.open
 	f.recorded = append(f.recorded, job.ID)
+	f.mu.Unlock()
+	if open != nil {
+		f.waits <- job.ID
+		<-open
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.recErr
 }
 
@@ -320,6 +329,7 @@ func newHarness(
 			stopped:  make(chan string, 100),
 			listened: make(chan domain.Namespace, 100),
 			ended:    make(chan domainRuntime.ArrowRuntime, 1),
+			waits:    make(chan string, 100),
 		},
 	}
 	h.switches = &switchCore{fakeCore: h.core}

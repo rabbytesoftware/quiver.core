@@ -23,6 +23,8 @@ const (
 type core struct {
 	runtimes map[domain.Namespace]*domainRuntime.ArrowRuntime
 	readErr  error
+	queue    downloadjob.Queue
+	queueErr error
 	workErr  error
 	calls    []string
 	ending   *downloadjob.Ending
@@ -33,6 +35,12 @@ func (c *core) GetRuntime(
 	ns domain.Namespace,
 ) (*domainRuntime.ArrowRuntime, error) {
 	return c.runtimes[ns], c.readErr
+}
+
+func (c *core) Queue(
+	context.Context,
+) (downloadjob.Queue, error) {
+	return c.queue, c.queueErr
 }
 
 func (c *core) Finish(
@@ -132,6 +140,11 @@ func TestConclude(
 			name: "a switch whose step failed", job: switching, reason: apperrors.ErrStepFailed, calls: []string{"restore"},
 			ending: &downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: "step_failed", Message: apperrors.ErrStepFailed.Error()},
 		},
+		{
+			name: "a switch whose app ran since its steps ended", job: switching,
+			core: core{queue: downloadjob.Queue{Jobs: []downloadjob.Job{{ID: "a", Stepped: true}}}}, calls: []string{"record"}, ending: done,
+		},
+		{name: "the queue can't be read", job: switching, core: core{queueErr: assert.AnError}, isAgain: true},
 		{name: "the runtime can't be read", job: switching, core: core{readErr: assert.AnError}, isAgain: true},
 	}
 	for _, tt := range tests {

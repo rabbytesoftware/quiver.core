@@ -252,6 +252,7 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
+	MockResting
 	MockSwitchedRuntime
 
 	PrepareFn        func(ctx context.Context, order domainRuntime.RunOrder) error

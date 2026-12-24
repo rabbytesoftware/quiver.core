@@ -125,6 +125,14 @@ func (c *conclusion) EndedWell(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (bool, error) {
+	queue, err := c.queue.Queue(context.WithoutCancel(ctx))
+	if err != nil {
+		return false, fmt.Errorf("read the job: %w", err)
+	}
+	stored, _ := queue.Find(job.ID)
+	if stored.Stepped {
+		return true, nil
+	}
 	for _, ns := range job.Names() {
 		rt, err := c.runtime.GetRuntime(ctx, ns)
 		if err != nil {

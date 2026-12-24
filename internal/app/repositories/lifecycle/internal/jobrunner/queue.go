@@ -22,6 +22,10 @@ type Queue interface {
 		target domain.Available,
 		retired []domain.Namespace,
 	) error
+	RecordSteps(
+		ctx context.Context,
+		id string,
+	) error
 	Finish(
 		ctx context.Context,
 		id string,

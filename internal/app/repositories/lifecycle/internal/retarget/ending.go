@@ -45,7 +45,7 @@ func (r *retarget) cancelled(
 ) error {
 	isDone, err := r.endsWell(ctx, job)
 	if err == nil && isDone {
-		return r.Record(ctx, job)
+		return nil
 	}
 	return errors.Join(fmt.Errorf("switch: %w", downloadjob.ErrCancelled), err)
 }
@@ -112,10 +112,12 @@ func (r *retarget) Record(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	if err := r.grip.take(ctx, job); err != nil {
+	letBack, err := r.rest(ctx, job)
+	if err != nil {
 		return fmt.Errorf("switch: %w", err)
 	}
-	err := r.move(ctx, job)
+	defer letBack()
+	err = r.move(ctx, job)
 	if _, isAbandoned := errors.AsType[*moving.AbandonedError](err); isAbandoned {
 		r.undo(ctx, job)
 		return fmt.Errorf("switch: %w", err)
@@ -128,6 +130,36 @@ func (r *retarget) Record(
 		slog.WarnContext(ctx, "switch: measure the folder", "ns", job.SwitchTo, "err", err)
 	}
 	return nil
+}
+
+func (r *retarget) rest(
+	ctx context.Context,
+	job downloadjob.Job,
+) (letBack func(), err error) {
+	letBack, isResting, err := r.lookAtRest(ctx, job)
+	for err == nil && !isResting {
+		r.grip.Lend(job.ID)
+		if err := r.runtime.AwaitRest(ctx, job.Namespace); err != nil {
+			return nil, fmt.Errorf("wait until %s has ended: %w", job.Namespace, err)
+		}
+		letBack, isResting, err = r.lookAtRest(ctx, job)
+	}
+	return letBack, err
+}
+
+func (r *retarget) lookAtRest(
+	ctx context.Context,
+	job downloadjob.Job,
+) (letBack func(), isResting bool, err error) {
+	if err := r.grip.Take(ctx, job); err != nil {
+		return nil, false, err
+	}
+	letBack = r.runtime.LeaveApps(ctx, job.Names()...)
+	isResting, err = r.runtime.IsAtRest(ctx, job.Namespace)
+	if err != nil || !isResting {
+		letBack()
+	}
+	return letBack, isResting, err
 }
 
 func (r *retarget) move(
@@ -148,7 +180,7 @@ func (r *retarget) letGo(
 	job downloadjob.Job,
 	ns domain.Namespace,
 ) {
-	r.grip.release(job.ID)
+	r.grip.Release(job.ID)
 	if err := r.runtime.ReconcileVersionBadge(ctx, ns); err != nil {
 		slog.WarnContext(ctx, "switch: reconcile the badge", "ns", ns, "err", err)
 	}

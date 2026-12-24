@@ -27,6 +27,21 @@ type Runtime interface {
 		ctx context.Context,
 		order domainRuntime.RunOrder,
 	) error
+	LookForApps(
+		ctx context.Context,
+	)
+	LeaveApps(
+		ctx context.Context,
+		names ...domain.Namespace,
+	) (letBack func())
+	IsAtRest(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (bool, error)
+	AwaitRest(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	EndRuns(
 		ctx context.Context,
 		jobID string,

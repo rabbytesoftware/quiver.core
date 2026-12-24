@@ -7,6 +7,9 @@ import (
 )
 
 type Queue interface {
+	Queue(
+		ctx context.Context,
+	) (downloadjob.Queue, error)
 	Finish(
 		ctx context.Context,
 		id string,

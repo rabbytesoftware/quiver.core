@@ -8,9 +8,6 @@ import (
 )
 
 type Runtime interface {
-	LookForApps(
-		ctx context.Context,
-	)
 	RenameOutput(
 		ctx context.Context,
 		from domain.Namespace,
