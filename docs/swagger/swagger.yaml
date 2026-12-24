@@ -2492,7 +2492,9 @@ paths:
       consumes:
       - application/json
       description: Puts a waiting job at another place of the queue. Position 0 downloads
-        it now, and also ends a pause. A position past the end means last.
+        it now, and also ends a pause. One that has to wait for another arrow goes
+        behind the job at the front instead, and ends no pause. A position past the
+        end means last.
       parameters:
       - description: Job id
         in: path

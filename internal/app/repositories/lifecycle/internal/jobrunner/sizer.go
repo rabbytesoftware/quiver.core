@@ -6,7 +6,6 @@ import (
 	"maps"
 	"sync"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/gate"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -19,7 +18,6 @@ type sizer struct {
 	performers map[downloadjob.Verb]Performer
 	holding    Holding
 	carrier    *carrier
-	gate       *gate.Gate
 
 	mu     sync.Mutex
 	asking map[string]*task
@@ -34,7 +32,6 @@ func newSizer(
 	performers map[downloadjob.Verb]Performer,
 	holding Holding,
 	carrier *carrier,
-	entrance *gate.Gate,
 ) *sizer {
 	return &sizer{
 		crew:       crew,
@@ -44,7 +41,6 @@ func newSizer(
 		performers: performers,
 		holding:    holding,
 		carrier:    carrier,
-		gate:       entrance,
 		asking:     map[string]*task{},
 		sized:      map[string]sizes{},
 	}
@@ -54,10 +50,6 @@ func (s *sizer) start(
 	ctx context.Context,
 	queue downloadjob.Queue,
 ) {
-	for _, jobID := range s.gate.Returning(ctx, queue) {
-		s.gate.TakeBack(jobID)
-		s.askAgain(jobID)
-	}
 	for _, job := range queue.Waiting() {
 		isBehind := queue.IsBehindAnother(job) || s.carrier.isAtWorkOn(job.Namespace)
 		if isBehind || !s.needsSizes(job) {
@@ -105,7 +97,6 @@ func (s *sizer) size(
 	s.remember(job.ID, found)
 	if err != nil {
 		slog.WarnContext(ctx, "job runner: ask how big a job is", "job", job.ID, "ns", job.Namespace, "err", err)
-		s.gate.LineUp(job.ID)
 		return
 	}
 	progress := found.progress()
@@ -113,7 +104,6 @@ func (s *sizer) size(
 		s.proceed(ctx, asking, job, orders)
 		return
 	}
-	s.gate.LineUp(job.ID)
 	s.queue.Report(context.WithoutCancel(ctx), job.ID, progress)
 }
 

@@ -3,6 +3,7 @@ package keepusage_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -145,10 +146,12 @@ func adopting(
 		kept := &catalog{}
 		usage := keepusage.New(kept)
 
-		usage.AfterAdoption(arrow)
+		require.NoError(t, usage.AfterAdding(t.Context(), arrow.Namespace, arrow))
+		synctest.Wait()
+		require.NoError(t, usage.AfterAdvancing(t.Context(), arrow.Namespace, &arrow))
 		synctest.Wait()
 
 		require.NoError(t, usage.Shutdown(t.Context()))
-		assert.Equal(t, want, kept.recorded)
+		assert.Equal(t, slices.Concat(want, want), kept.recorded)
 	}
 }

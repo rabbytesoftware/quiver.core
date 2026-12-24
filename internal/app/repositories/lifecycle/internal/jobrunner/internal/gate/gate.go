@@ -15,13 +15,12 @@ type Gate struct {
 
 	mu   sync.Mutex
 	away map[string]bool
-	back map[string]bool
 }
 
 func New(
 	families Families,
 ) *Gate {
-	return &Gate{families: families, away: map[string]bool{}, back: map[string]bool{}}
+	return &Gate{families: families, away: map[string]bool{}}
 }
 
 func (g *Gate) Enter(
@@ -41,7 +40,6 @@ func (g *Gate) sendAway(
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.away[jobID] = true
-	delete(g.back, jobID)
 }
 
 func (g *Gate) Next(
@@ -51,7 +49,7 @@ func (g *Gate) Next(
 ) (next downloadjob.Job, waits bool) {
 	waiting := queue.Waiting()
 	at := slices.IndexFunc(waiting, func(job downloadjob.Job) bool {
-		return job.ID == running || !g.isAway(job.ID) && g.mayEnter(ctx, queue, job)
+		return job.ID == running || !g.isSentAway(job.ID) && g.mayEnter(ctx, queue, job)
 	})
 	if at < 0 {
 		return downloadjob.Job{}, false
@@ -95,14 +93,6 @@ func (g *Gate) IsFree(
 	return isFree
 }
 
-func (g *Gate) isAway(
-	jobID string,
-) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.away[jobID] || g.back[jobID]
-}
-
 func (g *Gate) isSentAway(
 	jobID string,
 ) bool {
@@ -117,15 +107,6 @@ func (g *Gate) TakeBack(
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.away, jobID)
-	g.back[jobID] = true
-}
-
-func (g *Gate) LineUp(
-	jobID string,
-) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	delete(g.back, jobID)
 }
 
 func (g *Gate) Forget(
@@ -133,7 +114,5 @@ func (g *Gate) Forget(
 ) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	ofGoneJob := func(jobID string, _ bool) bool { return isGone(jobID) }
-	maps.DeleteFunc(g.away, ofGoneJob)
-	maps.DeleteFunc(g.back, ofGoneJob)
+	maps.DeleteFunc(g.away, func(jobID string, _ bool) bool { return isGone(jobID) })
 }

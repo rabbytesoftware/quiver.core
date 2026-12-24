@@ -433,12 +433,15 @@ func TestDiscovery_OnResult_NilListenerIgnored(t *testing.T) {
 	waitCompleted(t, uc, started.ID)
 }
 
-func TestContainerNew_WithoutDiscovery_LeavesUsecaseNil(t *testing.T) {
+func TestContainerNew_WithoutDiscovery_LeavesUsecaseNil(
+	t *testing.T,
+) {
 	repos := &repositories.Container{
 		Arrow:      &ucmocks.MockArrow{},
 		Runtime:    &ucmocks.MockRuntime{},
 		Collection: &ucmocks.MockCollection{},
 		Graph:      &ucmocks.MockGraph{},
+		Lifecycle:  &ucmocks.MockLifecycle{},
 	}
 
 	c, err := New(repos, nil, nil, nil, nil)
@@ -446,12 +449,15 @@ func TestContainerNew_WithoutDiscovery_LeavesUsecaseNil(t *testing.T) {
 	assert.Nil(t, c.Discovery)
 }
 
-func TestContainerNew_WithDiscovery_BuildsUsecase(t *testing.T) {
+func TestContainerNew_WithDiscovery_BuildsUsecase(
+	t *testing.T,
+) {
 	repos := &repositories.Container{
 		Arrow:      &ucmocks.MockArrow{},
 		Runtime:    &ucmocks.MockRuntime{},
 		Collection: &ucmocks.MockCollection{},
 		Graph:      &ucmocks.MockGraph{},
+		Lifecycle:  &ucmocks.MockLifecycle{},
 		Discovery:  &stubPipeline{},
 	}
 

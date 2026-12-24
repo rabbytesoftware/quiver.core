@@ -55,7 +55,7 @@ type Container struct {
 	PairingCode    pairingcode.PairingCode
 	Device         device.Device
 	Downloads      downloadqueue.DownloadQueue
-	usage          keepusage.KeepUsage
+	usage          *keepusage.KeepUsage
 }
 
 func New(
@@ -388,25 +388,10 @@ func (c *Container) wireUsage() error {
 	if err := c.Runtime.OnRuntimeEnded(c.usage.AfterRun); err != nil {
 		return fmt.Errorf("repositories: wire usage: %w", err)
 	}
-	afterAdding := func(
-		_ context.Context,
-		_ domain.Namespace,
-		arrow domain.Arrow,
-	) error {
-		c.usage.AfterAdoption(arrow)
-		return nil
-	}
-	if err := c.Arrow.OnArrowAdded(afterAdding); err != nil {
+	if err := c.Arrow.OnArrowAdded(c.usage.AfterAdding); err != nil {
 		return fmt.Errorf("repositories: wire usage: %w", err)
 	}
-	afterAdvancing := func(
-		ctx context.Context,
-		ns domain.Namespace,
-		arrow *domain.Arrow,
-	) error {
-		return afterAdding(ctx, ns, *arrow)
-	}
-	if err := c.Arrow.OnArrowUpdated(afterAdvancing); err != nil {
+	if err := c.Arrow.OnArrowUpdated(c.usage.AfterAdvancing); err != nil {
 		return fmt.Errorf("repositories: wire usage: %w", err)
 	}
 	return nil

@@ -165,6 +165,84 @@ func TestFamilies_ADownloadWhoseFamilyGetsBusyGoesOnAndWaitsThen(
 	h.next("install", "maps").end <- nil
 }
 
+type watchedCore struct {
+	*fakeCore
+	fetches chan context.Context
+}
+
+func (w *watchedCore) Fetch(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+	report func(progress downloadjob.Progress),
+) error {
+	w.fetches <- ctx
+	return w.fakeCore.Fetch(ctx, order, report)
+}
+
+type watchedHolding struct {
+	jobrunner.Holding
+	atNextSweep chan func()
+}
+
+func (w *watchedHolding) Sweep(
+	queue downloadjob.Queue,
+) error {
+	select {
+	case act := <-w.atNextSweep:
+		act()
+	default:
+	}
+	return w.Holding.Sweep(queue)
+}
+
+func TestFamilies_ADownloadThatEndsWhileTheRunnerDecidesIsNotFetchedAgain(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.extends[nsOf("maps")] = nsOf("server")
+	core := &watchedCore{fakeCore: h.core, fetches: make(chan context.Context, 10)}
+	held := &watchedHolding{Holding: h.held, atNextSweep: make(chan func(), 1)}
+	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
+	h.runner = jobrunner.New(h.queue, core, performers, held, h.turns)
+	h.enqueue("maps")
+	h.start()
+	fetching, ended := h.next("fetch v1", "maps"), (<-core.fetches).Done()
+	done, _, err := h.turns.TakeToUninstall(nsOf("server"), nil)
+	require.NoError(t, err)
+	defer done()
+
+	held.atNextSweep <- func() {
+		fetching.end <- nil
+		<-ended
+	}
+	h.enqueue("other")
+
+	h.next("fetch v1", "other")
+}
+
+func TestFamilies_OneThatGotFreeDuringAPauseIsTakenWhenItIsMovedToTheFront(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.extends[nsOf("maps")] = nsOf("server")
+	h.enqueue("maps")
+	h.start()
+	fetching := h.next("fetch v1", "maps")
+	done, _, err := h.turns.TakeToUninstall(nsOf("server"), nil)
+	require.NoError(t, err)
+	h.enqueue("other")
+	fetching.end <- nil
+	h.next("fetch v1", "other")
+	require.NoError(t, h.queue.Pause(t.Context(), "other"))
+	assert.Equal(t, "fetch v1 other", <-h.core.stopped)
+	done()
+
+	require.NoError(t, h.queue.Move(t.Context(), "maps", 0))
+
+	h.next("fetch v1", "maps")
+	assert.Equal(t, []string{"maps", "other"}, h.order())
+}
+
 func TestFamilies_WhoWaitsCanBeCancelled(
 	t *testing.T,
 ) {

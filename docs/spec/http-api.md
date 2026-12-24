@@ -537,7 +537,7 @@ Every install and every update is a job in one queue. Its files are downloaded f
 | DELETE | `/download` | Clears the finished jobs |
 | POST | `/download/{job}/pause` | Pauses the queue. The job must be at the front |
 | POST | `/download/{job}/resume` | Lets the queue go on. The same rule |
-| POST | `/download/{job}/move` | Body `{"position": 2}`. 0 is "Download now", and also ends a pause. A number past the end means last |
+| POST | `/download/{job}/move` | Body `{"position": 2}`. 0 is "Download now", and also ends a pause unless the job has to wait for another arrow (below). A number past the end means last |
 | DELETE | `/download/{job}` | Cancels a job whose steps haven't started |
 
 All of them answer **200**. `GET /download` answers `{"paused": bool, "jobs": [...]}`:

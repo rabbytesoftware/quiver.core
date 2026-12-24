@@ -52,7 +52,7 @@ func New(
 	conclude := conclusion.New(queue, finishersOf(performers)).Done
 	families.OnFree(crew.wake)
 	carrier := newCarrier(crew, ledger, queue, runtime, performers, conclude, entrance)
-	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier, entrance)
+	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier)
 	return &jobRunner{
 		queue:    queue,
 		holding:  holding,
@@ -152,7 +152,9 @@ func (r *jobRunner) step(
 	}
 	r.recovery.goOn(ctx)
 	r.forgetGone(queue)
-	next, waits := r.gate.Next(ctx, queue, r.fetcher.running())
+	r.takeBack(ctx, queue)
+	running := r.fetcher.running()
+	next, waits := r.gate.Next(ctx, queue, running)
 	if r.fetcher.stopReplaced(queue, next) {
 		return nil
 	}
@@ -166,10 +168,20 @@ func (r *jobRunner) step(
 		return err
 	}
 	r.sizer.start(ctx, queue)
-	if queue.Paused || !waits {
+	if queue.Paused || !waits || next.ID == running {
 		return nil
 	}
 	return r.fetcher.start(ctx, next)
+}
+
+func (r *jobRunner) takeBack(
+	ctx context.Context,
+	queue downloadjob.Queue,
+) {
+	for _, jobID := range r.gate.Returning(ctx, queue) {
+		r.gate.TakeBack(jobID)
+		r.sizer.askAgain(jobID)
+	}
 }
 
 func (r *jobRunner) forgetGone(

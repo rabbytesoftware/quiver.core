@@ -9,31 +9,18 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type KeepUsage interface {
-	AfterRun(
-		ctx context.Context,
-		ended domainRuntime.ArrowRuntime,
-	)
-	AfterAdoption(
-		arrow domain.Arrow,
-	)
-	Shutdown(
-		ctx context.Context,
-	) error
-}
-
-type keepUsage struct {
+type KeepUsage struct {
 	cat     Catalog
 	running shutdown.Group
 }
 
 func New(
 	cat Catalog,
-) KeepUsage {
-	return &keepUsage{cat: cat, running: shutdown.NewGroup()}
+) *KeepUsage {
+	return &KeepUsage{cat: cat, running: shutdown.NewGroup()}
 }
 
-func (k *keepUsage) AfterRun(
+func (k *KeepUsage) AfterRun(
 	ctx context.Context,
 	ended domainRuntime.ArrowRuntime,
 ) {
@@ -45,7 +32,25 @@ func (k *keepUsage) AfterRun(
 	})
 }
 
-func (k *keepUsage) AfterAdoption(
+func (k *KeepUsage) AfterAdding(
+	_ context.Context,
+	_ domain.Namespace,
+	arrow domain.Arrow,
+) error {
+	k.afterAdoption(arrow)
+	return nil
+}
+
+func (k *KeepUsage) AfterAdvancing(
+	_ context.Context,
+	_ domain.Namespace,
+	arrow *domain.Arrow,
+) error {
+	k.afterAdoption(*arrow)
+	return nil
+}
+
+func (k *KeepUsage) afterAdoption(
 	arrow domain.Arrow,
 ) {
 	isMeasured := arrow.Usage != nil && !arrow.Usage.MeasuredAt.Before(arrow.InstalledAt)
@@ -57,13 +62,13 @@ func (k *keepUsage) AfterAdoption(
 	})
 }
 
-func (k *keepUsage) Shutdown(
+func (k *KeepUsage) Shutdown(
 	ctx context.Context,
 ) error {
 	return k.running.Stop(ctx)
 }
 
-func (k *keepUsage) record(
+func (k *KeepUsage) record(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {

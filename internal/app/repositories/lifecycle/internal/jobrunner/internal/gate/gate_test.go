@@ -82,6 +82,8 @@ func TestReturning_OnceItsFamilyIsFree(
 	require.NoError(t, err)
 	require.False(t, entered)
 	assert.Empty(t, gate.Returning(t.Context(), queue))
+	next, _ := gate.Next(t.Context(), queue, "")
+	assert.Equal(t, "b", next.ID)
 	families.jobs = nil
 	paused := queue
 	paused.Paused = true
@@ -91,9 +93,6 @@ func TestReturning_OnceItsFamilyIsFree(
 	gate.TakeBack("a")
 	assert.Empty(t, gate.Returning(t.Context(), queue))
 
-	next, _ := gate.Next(t.Context(), queue, "")
-	assert.Equal(t, "b", next.ID)
-	gate.LineUp("a")
 	next, _ = gate.Next(t.Context(), queue, "")
 	assert.Equal(t, "a", next.ID)
 }
