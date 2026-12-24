@@ -195,3 +195,12 @@ Then the full checks, `test-coverage` as ci.yml has it, one reader who wrote not
 43 to 50 are read once and look right; two reviewers read 988b0d43..432e2fdb now. Meanwhile:
 51. No test waits on real time. internal/jobrunner: carrier_test.go:51 and :69, recovery_test.go:165 and fetcher_test.go:177 now sit through the ledger's real pause (three seconds each), and fetcher_test.go:187 went from 5 rounds to 2 for it. Run them under `testing/synctest`, or give the ledger its pause from outside and let the test end it; the 5 rounds come back.
 Leave the output at 7c82d6d6, its last state is joined later.
+
+## 22:19Z
+From the review of the code at 432e2fdb; the one of the behaviour still runs. No fault in the mends themselves.
+51 also holds for a fifth test: `TestRecovery_HowTheOwnRunEndedCannotBeReadYet_IsAskedAgain` (jobrunner/recovery_test.go) sits through `firstPause`.
+52. 44 is tested only at `turnedRuntime`. `w.endLost` without `whileNothingBegins`, or the plain runtime given to `deps.New` or `NewUpdater` in lifecycle.go, would leave every test green. A test through the lifecycle where a begin comes between the look and the end, and one for each place it is wired.
+53. `TestLedger_WritesOfOneJobAtOnce_LeaveNoTimeWithoutAnEntry` depends on how 64 goroutines fall. Hold one write at the point in question by a signal, so that it fails each time without 1f571211.
+54. docs/spec/usecases.md:160 names internal/recovery.go for what recoverer.go does; the row `installing` of its table isn't true for Core's own row (versioning.md has it right); repositories/container.go above `RecoverForgetCascade` names the old file too: that old comment goes, or says recoverer.go if it has to stay.
+55. One parameter a line in the function literals and types of settle/settler_test.go (`installedAt`, `adding`) and withdrawer_test.go (`aStepBesideAnUnreadRow`).
+56. The drain of the settling can still leave the target of a rolled-back update on Core's own row until the next start. Mend it with 49's rule, in the same place.
