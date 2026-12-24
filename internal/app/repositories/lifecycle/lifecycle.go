@@ -84,6 +84,10 @@ type Lifecycle interface {
 	OnEndedLate(
 		ctx context.Context,
 	)
+	ForgetInstalled(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
 }
 
 type lifecycle struct {
@@ -245,7 +249,7 @@ func (l *lifecycle) onRuntimeEnded(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	if isUninstalled(rt) {
-		l.forgetInstalled(ctx, rt.Ref)
+		l.ForgetInstalled(ctx, rt.Ref)
 	}
 	l.deps.OnRuntimeEnded(ctx, rt)
 }

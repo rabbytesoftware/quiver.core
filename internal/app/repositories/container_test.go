@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1499,4 +1500,41 @@ func TestWireUsage_PropagatesRegistrationErrors(
 	}
 
 	require.ErrorIs(t, c.WireUsage(), boom)
+}
+
+func TestWireLifecycle_ARemovedArrowIsForgottenWithItsKeptManifest(
+	t *testing.T,
+) {
+	for name, refused := range map[string]error{"wired": nil, "refused": assert.AnError} {
+		t.Run(name, func(t *testing.T) {
+			const ns = domain.Namespace("github.com/user/pkg@v1.0.0")
+			removed := func(context.Context, domain.Namespace) error { return assert.AnError }
+			forgotten := []domain.Namespace{}
+			lc := &ucmocks.MockLifecycle{}
+			lc.ForgetInstalledFn = func(_ context.Context, ns domain.Namespace) { forgotten = append(forgotten, ns) }
+			arrow := &ucmocks.MockArrow{OnArrowRemovedFn: registering(&removed, refused)}
+
+			err := (&repositories.Container{Arrow: arrow, Lifecycle: lc}).WireLifecycle()
+
+			require.ErrorIs(t, err, refused)
+			require.ErrorIs(t, removed(t.Context(), ns), refused)
+			assert.Equal(t, refused == nil, slices.Contains(forgotten, ns))
+		})
+	}
+}
+
+func registering(
+	registered *func(context.Context, domain.Namespace) error,
+	refused error,
+) func(
+	fn func(context.Context, domain.Namespace) error,
+) error {
+	return func(
+		fn func(context.Context, domain.Namespace) error,
+	) error {
+		if refused == nil {
+			*registered = fn
+		}
+		return refused
+	}
 }

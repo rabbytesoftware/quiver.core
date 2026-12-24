@@ -359,10 +359,15 @@ func (c *Container) wireCallbacks() error {
 	return nil
 }
 
-// wireLifecycle lets a version check hold the badge of a row whose update is
-// settling, and subscribes the lifecycle's reactions to a runtime's end.
 func (c *Container) wireLifecycle() error {
 	c.Arrow.HoldBadgeWhile(c.Lifecycle.HoldBadge)
+	forget := func(ctx context.Context, ns domain.Namespace) error {
+		c.Lifecycle.ForgetInstalled(ctx, ns)
+		return nil
+	}
+	if err := c.Arrow.OnArrowRemoved(forget); err != nil {
+		return fmt.Errorf("repositories: wire OnArrowRemoved: %w", err)
+	}
 
 	if err := c.Lifecycle.Start(); err != nil {
 		return fmt.Errorf("repositories: wire lifecycle: %w", err)

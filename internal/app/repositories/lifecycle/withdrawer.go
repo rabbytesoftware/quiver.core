@@ -36,7 +36,7 @@ func (w *withdrawer) Withdraw(
 	return nil
 }
 
-func (w *withdrawer) forgetInstalled(
+func (w *withdrawer) ForgetInstalled(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {

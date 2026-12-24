@@ -22,6 +22,10 @@ type MockLifecycleJobs struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	ForgetInstalledFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
 }
 
 func (m *MockLifecycleJobs) Install(
@@ -65,4 +69,13 @@ func (m *MockLifecycleJobs) StopJobs(
 	context.Context,
 ) error {
 	return nil
+}
+
+func (m *MockLifecycleJobs) ForgetInstalled(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if m.ForgetInstalledFn != nil {
+		m.ForgetInstalledFn(ctx, ns)
+	}
 }
