@@ -10,3 +10,6 @@ Seen at 67ea8e09 (rule counts against ef042e40):
 
 ## 17:09Z
 Seen at 5b55fa9b: internal/app/repositories/arrow/record_app_test.go:80, TestRefreshedManifest_IsAnnouncedWithWhatIsRecordedOfTheApp reaches depth 4 (tests: 3). Build the vault mock before the arrowRepo.New call. The three items of the note above still show at this hash.
+
+## 17:15Z
+A change to the protocol. After you wrote FINISHED or QUESTION, stay reachable: start one background command that fetches the -lead branch of this part once a minute and ends when its hash changes, or after three hours, and end your turn. When it ends with a change, read what was added to LEAD.md, set STATUS to WORKING and do it. (This loop is for the notes only; the rule against polling in tests stays.)
