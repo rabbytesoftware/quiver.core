@@ -80,7 +80,7 @@ The app layer is where engines, adapters, and the read/write API meet. It is spl
 flowchart LR
     api["api layer"]
     usecases["usecases/<br/>Arrow / Runtime / Collection"]
-    repositories["repositories/<br/>arrow / runtime / collection / graph"]
+    repositories["repositories/<br/>arrow / runtime / collection / downloadqueue / graph"]
     hub["hub/<br/>WebSocketHub fan-out"]
     models["models/<br/>views, DTOs, mappers"]
     appErrors["errors/<br/>shared sentinels"]
@@ -104,18 +104,19 @@ flowchart LR
 
 ### 3.2 Repositories
 
-`repositories/` is the only place that owns Asynx aggregate handles. Four repositories sit side by side:
+`repositories/` is the only place that owns Asynx aggregate handles. Five repositories sit side by side:
 
 | Repository | Asynx aggregate | Backing store |
 |------------|-----------------|---------------|
 | `arrow` | `Asynx[domain.Arrow]` | event store (SQLite) + GORM read model |
 | `runtime` | `Asynx[domainRuntime.ArrowRuntime]` | event store (SQLite); transient state recovered on Start |
 | `collection` | `Asynx[domain.Collection]` | event store (SQLite) + dedicated read-model SQLite DB |
+| `downloadqueue` | `Asynx[downloadjob.Queue]` | event store (SQLite, `downloads.db`); bytes in memory |
 | `graph` | none — derived projection | dependency-edge SQLite table |
 
 Each repository's `internal/` subtree holds its commands, upcasters, store schema, and reactions. The graph repository is special: it has no aggregate of its own — it subscribes to arrow events and rebuilds the dep-edge table as a projection.
 
-`lifecycle` owns no aggregate either: it orchestrates the runtime verbs (installs with their dependencies, uninstalls, stops, executions) and the update bracket over the arrow, runtime and graph repositories, which it reaches only through the interfaces `lifecycle.go` declares. Its `internal/` splits the per-row bracket (`bracket/`), the detached commits a shutdown drains (`commits/`), the settling of an ended update (`settle/`) and the dependency work and cascades (`deps/`). The repositories container builds it, lets the arrow repository's version check ask it whether to hold a settling row's badge, and starts its `runtime.ended` reaction.
+`lifecycle` owns no aggregate either: it orchestrates the runtime verbs (installs with their dependencies, uninstalls, stops, executions) and the update bracket over the arrow, runtime, graph and download queue repositories, which it reaches only through the interfaces `lifecycle.go` declares. Its `internal/` splits the per-row bracket (`bracket/`), the detached commits a shutdown drains (`commits/`), the settling of an ended update (`settle/`), the dependency work and cascades (`deps/`), the goroutine that carries out the download queue (`jobrunner/`) and the folders the files wait in (`holding/`). Installs and updates are split in two: planning answers what would run and changes nothing, and carrying out runs it once the files are here. The repositories container builds it, lets the arrow repository's version check ask it whether to hold a settling row's badge, and starts its `runtime.ended` reaction.
 
 ### 3.3 Hub
 
@@ -135,13 +136,14 @@ For the per-method usecase contract see [usecases.md](usecases.md). For command 
 
 ## 4. Orchestration Story — Where Asynx Lives
 
-Asynx is the event-sourcing kernel. There are four Asynx aggregates in a running daemon:
+Asynx is the event-sourcing kernel. These are the Asynx aggregates of a running daemon that the app layer and netbridge own:
 
 | Aggregate | Owner | Stream |
 |-----------|-------|--------|
 | `Asynx[Arrow]` | `app/repositories/arrow` | `arrow.*` |
 | `Asynx[ArrowRuntime]` | `app/repositories/runtime` | `runtime.*` |
 | `Asynx[Collection]` | `app/repositories/collection` | `collection.*` |
+| `Asynx[downloadjob.Queue]` | `app/repositories/downloadqueue` | `download.*` |
 | `Asynx[PortAllocation]` | `engine/netbridge/internal` | `port.*` |
 
 A user-facing mutation flows like this:
@@ -251,10 +253,10 @@ For the full type catalog see [domain.md](domain.md). For namespaces and `namesp
 
 | Package | Provides |
 |---------|----------|
-| `adapter/eventstore/sqlite` | `asynxModels.Store` — SQLite-backed Asynx event log. Used by every Asynx aggregate (`arrow.db`, `runtime.db`, `collection.db`, `netbridge.db`). |
+| `adapter/eventstore/sqlite` | `asynxModels.Store` — SQLite-backed Asynx event log. Used by every Asynx aggregate (`arrow.db`, `runtime.db`, `collection.db`, `downloads.db`, `netbridge.db`). |
 | `adapter/store` | Generic `Store[T, K]` interface with `sqlite/` and `memory/` implementations. Used by repositories that need a queryable read model independent of Asynx (e.g. collection store, dep-edge store). |
 
-`adapter.Container` constructs three event-store handles (arrow, runtime, collection) and tracks them as `io.Closer`s for shutdown. The netbridge event store is constructed inside `engine.New` because it is engine-private.
+`adapter.Container` constructs the event-store handles of the app layer (arrow, runtime, collection, downloads and the two of pairing) and tracks them as `io.Closer`s for shutdown. The netbridge event store is constructed inside `engine.New` because it is engine-private.
 
 ---
 

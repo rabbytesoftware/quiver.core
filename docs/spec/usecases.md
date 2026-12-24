@@ -48,6 +48,7 @@ Each repository owns exactly one Asynx aggregate (or in `Graph`'s case, a derive
 | `repositories/arrow.Arrow` | `Asynx[domain.Arrow]` + GORM view-model store (`arrows.db`) | `vault`, `manifold` | Catalog CRUD, selector resolution, version checks, in-place advance, adoption, manifest validation, install/uninstall/last-used stamps. |
 | `repositories/runtime.Runtime` | `Asynx[domainRuntime.ArrowRuntime]` | `wizard`, `vault`, `netbridge` (via assembler) | Begin* commands, drain goroutine that consumes wizard events, crash recovery, drain-tracking shutdown. |
 | `repositories/collection.Collection` | `Asynx[domain.Collection]` + Bolt store at `collections.db` | `vault`, `manifold` | Follow / Unfollow lifecycle, vault fallback for unfollowed-but-cached collections. |
+| `repositories/downloadqueue.DownloadQueue` | `Asynx[downloadjob.Queue]` (`downloads.db`) | — | The queue of installs and updates: order, pause, stages, the finished list, and the bytes of the current download in memory. |
 | `repositories/graph.Graph` | Derived dep-edge table on the shared GORM DB | `manifold`, `deptree` | Topological resolution, reverse-dependency lookup, dep diffing. Kept in sync through the arrow repository's `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks. |
 | `repositories/recommendation.Recommendation` | Derived snapshot tables on the shared GORM DB (`recommendation_shelves`, `recommendation_entries`); no aggregate | `discovery` (and through it `manifold`, `vault`, the providers), `vault` index | The query-less shelves the desktop home shows: refresh through `discovery.Browse`, atomic per-shelf swap, single-flight scheduler, snapshot reads. Exists only when discovery does. |
 
@@ -81,7 +82,7 @@ Callers that ask for the same uncatalogued namespace at once share one resolutio
 
 ### 2.2 Runtime repository
 
-Public methods: `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `RuntimeExists`, `GetState`, `GetRuntime`, `ListenEnded`, `MarkOutdated`, `Forget`, `Start`, `Shutdown`, plus eight `OnRuntime*` callbacks (`Begun`, `Ended`, `Recovered`, `Detached`, `PIDRecorded`, `Outdated`, `OutdatedCleared`, `StepAdvanced`).
+Public methods: `Prepare`, `Fetch`, `FetchSize`, `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `RuntimeExists`, `GetState`, `GetRuntime`, `ListenEnded`, `MarkOutdated`, `Forget`, `Start`, `Shutdown`, plus eight `OnRuntime*` callbacks (`Begun`, `Ended`, `Recovered`, `Detached`, `PIDRecorded`, `Outdated`, `OutdatedCleared`, `StepAdvanced`).
 
 Commands (one file each in `internal/commands/`):
 
@@ -100,6 +101,16 @@ Commands (one file each in `internal/commands/`):
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (per `stableStateFor`) | Resets transient states after a crash. |
 
 Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, method, vars)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. They live in `internal/launch`. The assembler they use is wrapped by `internal/assembler/planned.go`, which adds the steps the wizard plans. Validation errors are mapped to `apperrors.ErrStateViolation`, naming the operation and the state the arrow is in.
+
+#### Before a run: `Prepare`, `Fetch`, `FetchSize`
+
+All three take the `domainRuntime.RunOrder` that `BeginInstall` and `BeginUpdate` take, and build the same request.
+
+- **`Prepare`** answers whether the run could start (state, variables, platform). It changes nothing and reserves no port.
+- **`Fetch`** hands the request to the wizard's `Fetch`, which downloads its files into the order's holding folder.
+- **`FetchSize`** asks how big those files are.
+
+An order can carry a manifest that isn't on the row yet, which is how the files of an update are read before the row changes.
 
 #### Runtimes that need no install
 
@@ -217,9 +228,10 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 
 | Method | Engines / repositories | Behaviour | Errors |
 |--------|------------------------|-----------|--------|
-| `Install(ctx, ns, userVars)` | `arrow.ResolveCatalogued`, `arrow.Exists`, `arrow.CheckAvailable`, `arrow.Advance`, `graph.Resolve`, `arrow.AddDependency`, `runtime.BeginInstall` (per dep, then root), `runtime.ListenEnded` (sync wait), `runtime.BeginExecution` for service deps. | A row nothing is installed from whose `Available` is set is first judged again against a fresh snapshot and advanced in place to what stands ahead now (an unreachable re-check falls back to the recorded `Available`; a target that cannot be read is logged and the recorded release installs); then resolves the dep plan; catalogues every declared dependency that has no row yet (as a non-user-installed row keyed by its declared selector) before installing any; installs each dep synchronously by sending `BeginInstall` and waiting on `runtime.ended.<dep>`; auto-starts service deps; finally sends `BeginInstall` for the root. Idempotent — skips deps already in non-absent states. | `ErrNotFound`, `ErrFetchFailed`, plus dep-install failures. |
-| `Uninstall(ctx, ns, userVars)` | `graph.HasDependents`, `runtime.BeginUninstall` | Refuses if any other installed arrow depends on `ns`. The `runtime.ended.<ns>` reaction (`onUninstallEnded`) handles cascading orphan cleanup of non-user-installed deps. | `ErrDependentsExist`, `ErrStateViolation`. |
-| `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` (default) or the lifecycle's update bracket (when `method == _update`) | For `_update` on a `ready`, `outdated` or `running` row, runs the update bracket: re-resolve and record `Available` (nothing ahead: no-op; `Update` reports it as not started, which the API answers with 200), stop if running, stage the target manifest (`arrow.RefreshToTarget`), mark and sync dependency changes, then `BeginUpdate`, which runs the target's `update:` steps — or, for a target that declares none (every manifest Fletcher drafts), its `install:` steps again, in place. The settling of its end commits it (see below). A second bracket for a row whose previous one is unsettled is refused. For all other methods, plain `BeginExecution`. | `ErrStateViolation`. |
+| `Install(ctx, ns, userVars)` | `arrow.ResolveCatalogued`, `lifecycle.Install`, `downloadqueue.Enqueue` | Marks the arrow as wanted, plans the install and puts a job in the queue. Answers with the job. An arrow with an unfinished job gets that job again, and an installed one gets none. The carrying out is in §8. | `ErrNotFound`, `ErrFetchFailed`, `ErrStateViolation`, `ErrMissingVariable`. A later failure is on the job. |
+| `Update(ctx, ns, userVars)` | `lifecycle.Update`, `arrow.CheckAvailable`, `arrow.ManifestAt`, `downloadqueue.Enqueue` | The same for an update: re-resolve and record `Available`; nothing ahead means no job. The app keeps running until the job's steps start. | `ErrNotFound`, `ErrFetchFailed`, `ErrStateViolation`. |
+| `Uninstall(ctx, ns, userVars)` | `graph.HasDependents`, `runtime.BeginUninstall` | Refuses if any other installed arrow depends on `ns`. Cancels a job that is still waiting or downloading; one whose steps run refuses it. The `runtime.ended.<ns>` reaction (`onUninstallEnded`) handles cascading orphan cleanup of non-user-installed deps. | `ErrDependentsExist`, `ErrStateViolation`. |
+| `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` | Runs `execute` or a custom method. `_update` goes to `Update`. | `ErrStateViolation`. |
 | `Stop(ctx, ns)` | `arrow.ResolveCatalogued`, `runtime.BeginStop` | The wizard cancellation happens inside the runtime repository's drain machinery. | `ErrStateViolation`. |
 | `RuntimeExists(ctx, ns)` | `runtime.RuntimeExists` | — | — |
 | `Start(ctx)` | `runtime.Start` | Triggers `RecoverTransients`. Called by `app.Container.Start`. | — |
@@ -260,6 +272,12 @@ Composes the `recommendation` repository. Present only when discovery is (`useca
 
 ---
 
+### 3.5 DownloadUsecase — `usecases/download.go`
+
+One call for each route of `/v0/download`: `Queue`, `Pause`, `Resume`, `Move`, `Cancel`, `ClearFinished`. Each goes straight to the `downloadqueue` repository. The job runner sees the change and acts on it.
+
+---
+
 ## 4. Variable resolution
 
 Variable resolution happens inside the runtime repository's assembler — specifically `repositories/runtime/internal/assembler/internal/variables.go`. It is invoked from every `Begin*` method during `assembler.Assemble`.
@@ -287,6 +305,14 @@ The resolved map is attached to the `Begin*` command and flows through to the wi
 
 `RuntimeUsecase.Start(ctx)` — invoked by `app.Container.Start` from the host process — delegates to `runtime.Start(ctx)`, which calls `RecoverTransients` (see §2.2). Recovery is best-effort: per-arrow failures log a warning and continue.
 
+The download queue recovers after it (`lifecycle.StartJobs`, `jobrunner/recovery.go`):
+
+| The job was | On the next start |
+|---|---|
+| `queued` | still queued, in the same place |
+| `downloading` | queued at the front, and continues from its partial file |
+| `installing` | `done` if the arrow's `LastReturn` has the job's id and succeeded, otherwise `failed` with `interrupted` |
+
 Recovery emits regular events on `Asynx[ArrowRuntime]` (`runtime.recovered.*` or `runtime.detached.*`), so any subscriber — including the WebSocket hub — sees the post-recovery state.
 
 ---
@@ -309,6 +335,8 @@ Recovery emits regular events on `Asynx[ArrowRuntime]` (`runtime.recovered.*` or
 | `runtime.step_advanced.*` | `OnRuntimeStepAdvanced` | `BroadcastArrowRuntime(rt)` |
 | `collection.followed` | `OnCollectionFollowed` | `BroadcastCollection(coll)` |
 | Collection `OnForget` | `OnCollectionUnfollowed` | `BroadcastCollection({Namespace})` (empty body except namespace) |
+| `download.*.local` | `OnChanged` | `BroadcastDownloads({Queue})` |
+| — (progress is no event) | `OnProgress` | `BroadcastDownloads({JobID, Progress})` |
 
 Arrow broadcasts are wired separately: the arrow repository registers one subscriber per arrow topic when `arrow.New(... hub)` is constructed (`RegisterReactions` in `repositories/arrow/internal/reactions.go`), which runs the `OnArrow*` callbacks, writes the read model, and then broadcasts. After persisting each `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*` event — and after the `OnForget` cleanup — it calls `hub.BroadcastArrow`.
 
@@ -321,17 +349,17 @@ See [subscriptions.md](subscriptions.md) for the broader coordinator/subscriptio
 `app.New(engines, adapters, opts...)` is the single entry point. It:
 
 1. Resolves the home dir (default or via `WithHomeDir`) and computes the store path under it.
-2. Builds three Asynx instances (`Arrow`, `ArrowRuntime`, `Collection`), each with `8` shards and a `1000`-deep queue, backed by the adapter event stores.
+2. Builds the Asynx instances (`Arrow`, `ArrowRuntime`, `Collection`, `Queue` and the two of pairing), each with `8` shards and a `1000`-deep queue, backed by the adapter event stores.
 3. Opens the shared GORM DB at `<store>/arrows.db` and prepares the Bolt path at `<store>/collections.db`.
 4. Creates an in-process `Hub`.
-5. Builds `repositories.Container` (`Arrow`, `Runtime`, `Collection`, `Graph`) and wires their cross-callbacks (`OnArrowAdded` / `OnArrowUpdated` → `Graph.SyncDependencies`; `OnArrowRemoved` → `Graph.RemoveDependencies` + `Runtime.Forget`).
+5. Builds `repositories.Container` (`Arrow`, `Runtime`, `Collection`, `Downloads`, `Graph`) and wires their cross-callbacks (`OnArrowAdded` / `OnArrowUpdated` → `Graph.SyncDependencies`; `OnArrowRemoved` → `Graph.RemoveDependencies` + `Runtime.Forget`).
    - The graph gets `Arrow.ResolveManifest`, the vault-aware resolver every other read goes through, so a manifest fetched once also serves the dependency walk.
    - `internal/lookup` holds the questions other repositories are handed instead of the repository or aggregate that answers them: read one arrow, list the catalog, whether it has an arrow, whether anything still depends on one. A catalog that can't be read answers with its error, never with "not known".
    - The arrow and runtime repositories each need something of the other, so each gets functions. `internal/preinstalled` gives the arrow repository its probe and the two runtime marks. It is a call on `Add`'s own goroutine and not a reaction to `arrow.added`, which would have to probe inside an asynx worker and could wait on the other instance in a circle.
    - `internal/manifestrefresh` gives the runtime its `RefreshManifest` hook. The lifecycle that remembers an update's target is built after the runtime, so `UpdateTargets` answers "none" until it is set.
    - Discovery needs a manifold to parse with and a vault to write to, and recommendation needs discovery. Without them the field is `nil`, never a half-built one. `internal/shelfconfig` turns the settings into what recommendation takes. Both read their settings once.
 6. Calls `repos.RegisterHubProjections(hub)`.
-   It also builds `lifecycle` over the arrow, runtime and graph repositories and wires it (`wireLifecycle`): the arrow repository's version check asks it whether to hold a settling row's badge, and its `OnRuntimeEnded` reaction is subscribed.
+   It also builds `lifecycle` over the arrow, runtime, graph and download queue repositories and wires it (`wireLifecycle`): the arrow repository's version check asks it whether to hold a settling row's badge, and its `OnRuntimeEnded` reaction is subscribed.
 7. Builds `usecases.Container` (`Arrow`, `Runtime`, `Collection`, …) over the repositories, `Lifecycle` included. It wires nothing.
 
 ```mermaid
@@ -368,7 +396,7 @@ flowchart TB
     Repos --> Netbridge
 ```
 
-`Container.Shutdown(ctx)` goes in one order, and before the event and snapshot stores close, since a write in flight would land on a closed database. Update commits drain first: they write to both aggregates, off either one's queue. Then the repositories shut down. `arrows.db` closes last, here and not in a repository, because the arrow and the graph read models share it and the arrow aggregate's projections feed both. A `New` that fails half way releases what it had opened: the repositories, with the collections database, and the arrows and device handles.
+`Container.Shutdown(ctx)` goes in one order, and before the event and snapshot stores close, since a write in flight would land on a closed database. The job runner stops first: a running download ends, keeps its partial file, and is continued on the next start. It takes at most half of the time its phase has. Update commits drain next: they write to both aggregates, off either one's queue. Then the repositories shut down. `arrows.db` closes last, here and not in a repository, because the arrow and the graph read models share it and the arrow aggregate's projections feed both. A `New` that fails half way releases what it had opened: the repositories, with the collections database, and the arrows and device handles.
 
 The lifecycle hooks `Container.Start(ctx)` and `Container.Shutdown(ctx)` delegate to the runtime use case so the host process only owns one start / shutdown path.
 
@@ -379,49 +407,47 @@ The lifecycle hooks `Container.Start(ctx)` and `Container.Shutdown(ctx)` delegat
 ```mermaid
 sequenceDiagram
     participant API as HTTP API
-    participant UC as RuntimeUsecase
-    participant Arrow as Arrow repo
-    participant Graph as Graph repo
+    participant LC as lifecycle
+    participant Q as downloadqueue
+    participant JR as jobrunner
     participant Run as Runtime repo
     participant Wiz as Wizard
-    participant AxR as Asynx[ArrowRuntime]
 
-    API->>UC: Install(ns, userVars)
-    UC->>Arrow: ResolveCatalogued(ns) + Exists(ns)
-    UC->>Graph: Resolve(ns)
-    Graph-->>UC: plan = [dep1, dep2, ...] (declared selectors)
-
-    loop for each dep with no row yet
-        UC->>Arrow: AddDependency(dep)
-        Arrow-->>UC: identity (bare deps get their default channel)
+    API->>LC: Install(ns, userVars)
+    LC->>LC: plan: catalogued? version? Runtime.Prepare
+    LC->>Q: Enqueue(job)
+    LC-->>API: job (202)
+    Q-->>JR: changed (wakes it)
+    JR->>Q: Advance(downloading)
+    loop each missing dependency, then the arrow
+        JR->>Run: Fetch(order)
+        Run->>Wiz: Fetch(request) into the holding folder
+        Wiz-->>Q: Report(bytes)
     end
-
-    loop for each dep in plan (topo order)
-        UC->>Run: ListenEnded(dep)
-        UC->>Run: BeginInstall(dep, nil)
-        Run->>AxR: send BeginInstall
-        AxR-->>Wiz: runtime.begun.<dep> reaction starts wizard
-        Wiz-->>AxR: AdvanceStep / RecordPID / Ended
-        AxR-->>Run: drain → EndExecution
-        AxR-->>UC: runtime.ended.<dep> via ListenEnded
-        opt entry.Type == ServiceDep
-            UC->>Run: BeginExecution(dep, _execute)
+    JR->>LC: is the version still the same?
+    JR->>Q: Advance(installing)
+    Note over JR: the next job starts to download here
+    loop each missing dependency, in order
+        JR->>LC: AddDependency, BeginInstall, wait for runtime.ended
+        opt a service
+            LC->>Run: BeginExecution(dep, _execute)
         end
     end
-
-    UC->>Run: BeginInstall(ns, userVars)
-    Run->>AxR: send BeginInstall
-    AxR-->>Wiz: runtime.begun.<ns> reaction starts wizard
-    Wiz-->>AxR: ...steps...
-    AxR-->>Run: drain → MarkInstalled (on success) + EndExecution
-    AxR-->>API: runtime.ended.<ns> (via WS hub)
+    LC->>Run: BeginInstall(order with job id and holding folder)
+    Run-->>LC: runtime.ended.<ns>
+    JR->>Q: Finish(done or failed)
 ```
 
-If any dep install fails, `Install` returns the error immediately. There is no automatic rollback in the use case — already-installed deps stay installed and become orphan-eligible only after a future `_uninstall` of the requesting arrow (via `onUninstallEnded` cascading cleanup).
+- **Nothing to download** goes straight to `installing`. It takes no turn, and a pause doesn't hold it.
+- **One download at a time.** The next one starts while the previous job installs.
+- **The version moved while downloading:** the job is planned once more for the new one (`Replan`). If it moves again it fails with `release_moved`.
+- **A wrong checksum:** the manifest is read again and the job is planned once more. A second failure is `checksum_mismatch`.
+- **A dependency that fails** ends the job with `dependency_failed`. The ones before it stay installed, and become orphans when the arrow is uninstalled.
+- **The network or the disk fails:** `download_failed`. The files stay, so asking again continues from there.
 
 ### 8.1 Update flow
 
-An update never creates a new aggregate. `PATCH /v0/arrow/{ns}` (`ArrowUsecase.Update`) only re-resolves and records `Available`, advancing the row in place when nothing is installed from it. `POST /v0/runtime/{ns}/update` (`RuntimeUsecase.Update`, which reports whether an update started; `Execute` with `_update` reaches the same bracket) is the only path that runs update steps: it opens a per-row bracket, stages the target manifest, runs its `update:` steps, and on success re-resolves the target once more before `arrow.Advance` stamps it. The full sequence, and why a target that moved mid-update is never stamped, is in [manifests/v0/versioning.md §8](manifests/v0/versioning.md).
+An update never creates a new aggregate. `PATCH /v0/arrow/{ns}` (`ArrowUsecase.Update`) only re-resolves and records `Available`, advancing the row in place when nothing is installed from it. `POST /v0/runtime/{ns}/update` (`RuntimeUsecase.Update`, which answers with the job; `Execute` with `_update` reaches the same one) is the only path that runs update steps. The target's manifest is read without touching the row, its files are downloaded while the app keeps running, and then the job opens a per-row bracket, stops the app, stages the target manifest, runs its `update:` steps, and on success re-resolves the target once more before `arrow.Advance` stamps it. The full sequence, and why a target that moved mid-update is never stamped, is in [manifests/v0/versioning.md §8](manifests/v0/versioning.md).
 
 ---
 

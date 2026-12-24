@@ -568,10 +568,14 @@ sequenceDiagram
     participant R as runtime repo
 
     User->>U: POST /runtime/{ns}/update
-    U->>U: open per-row bracket; refuse if a previous one is unsettled
     U->>A: CheckAvailable(ns)
     A->>M: FreshSnapshot + Drift
     A-->>U: Available (nil -> nothing to do, HTTP 200 no-op)
+    U->>A: ManifestAt(ns, target), the row untouched
+    U-->>User: 202 with the job in the download queue
+    U->>R: Fetch the target's files into the holding folder, the app still running
+    U->>A: TargetUnmoved(ns, target), before the steps
+    U->>U: open per-row bracket
     U->>R: stop and wait, if running
     U->>A: RefreshToTarget(ns, target)
     A->>M: manifest at target commit
@@ -589,18 +593,19 @@ sequenceDiagram
     U->>R: ReconcileVersionBadge (from the row as it stands)
 ```
 
-1. **Serialize.** Brackets of one row are serialized up to `BeginUpdate`, and with the
-   installs and catalog advances of that row (§8.1); a bracket whose
-   predecessor began but has not settled yet — its steps still running, or ended with its
-   commit or restore not landed (the row reads `settling`) — is refused with a state
-   violation (422), so the update steps never run twice toward one target.
+1. **One job.** A row has one unfinished job in the download queue. Asking again while it is
+   queued, downloading or running its steps answers 202 with the same job, so the update steps
+   never run twice toward one target. Brackets of one row are also serialized up to
+   `BeginUpdate`, and with the installs and catalog advances of that row (§8.1).
 2. **Re-resolve.** The last check may be an hour old, so the target is resolved again
    against a fresh snapshot and recorded as `Available`. Nothing ahead: nothing to do, and
    the request is answered **200** as an idempotent no-op (no runtime event follows)
    instead of 202.
-   A runtime not in `ready`, `outdated` or `running` skips the bracket and goes to the
-   runtime's ordinary method path, which applies its own state rules.
-3. **Stop.** A running arrow is stopped, and the bracket waits for the stop to finish.
+   A runtime not in `ready`, `outdated` or `running` is refused with a state violation (422).
+   The manifest of the target is read, but nothing of the row changes, and its files are
+   downloaded. If the target moved by the time they are here, the job is planned once more
+   for the new one; if it moves again, the job fails with `release_moved`.
+3. **Stop.** Only now a running arrow is stopped, and the bracket waits for the stop to finish.
 4. **Stage the target manifest.** `RefreshToTarget` fetches the manifest at the target
    commit, replaces the vault cache and sends `RefreshManifest`
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the
@@ -619,7 +624,8 @@ sequenceDiagram
    target commit is the row advanced; a newer release a check recorded while the steps ran
    stays in `Available` and keeps being offered. If the target moved while the steps ran,
    the installed bits may not be the target's, so nothing is stamped and the row stays
-   outdated. The worst case is an extra update, never a wrong stamp or a missed one.
+   outdated, and the job fails with `release_moved`. The worst case is an extra update, never a
+   wrong stamp or a missed one.
    Either way the runtime's version badge is then re-derived from the row as it stands
    (`ReconcileVersionBadge`): `ready` when nothing is available, `outdated` otherwise.
    The badge is re-derived here, once, and not when `_update` ends: until the commit lands
@@ -645,7 +651,7 @@ clearing the badge waits on the same runtime event queue the handler is delivere
 
 Detached is not untracked. From `BeginUpdate` until its commit (or its restore, step 8)
 has landed, the row is **settling**: `GET /v0/runtime` reports `settling: true` even once the runtime reads
-`ready` or `outdated`, and the CLI never idle-stops a daemon with a settling row. A graceful
+`ready` or `outdated`, and the CLI never idle-stops a daemon with a settling row, nor one with a job that waits, downloads or installs (a paused queue may be stopped: it goes on where it was). A graceful
 shutdown drains the commits in flight before any aggregate or store closes, under a budget
 of its own (30 s in the daemon); a commit that begins after the drain started is refused,
 and one the budget runs out on is aborted. An aborted settling writes nothing more. A

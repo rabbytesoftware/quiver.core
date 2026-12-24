@@ -12,6 +12,8 @@ The domain model has three primitives:
 
 Arrows and Collections are aggregates that live in their own manifests and are served by their own repositories. Namespaces are not aggregates — they are the identifiers that bind everything together.
 
+A fourth thing is stored but isn't published by anybody: a **download job** (`internal/domain/downloadjob`). It is one install or one update of an arrow, with its dependencies: its files are downloaded first, then its steps run. An arrow has one unfinished job at a time. Its stage goes from `queued` to `downloading` to `installing` and ends as `done`, `failed` or `cancelled`. A job names the version it was made for. It doesn't store its manifest or its dependencies: they are read again when it downloads and when it installs.
+
 Detailed manifest formats live in companion specs: see [manifests/v0/arrow.md](manifests/v0/arrow.md), [manifests/v0/versioning.md](manifests/v0/versioning.md), and [manifests/v0/collection.md](manifests/v0/collection.md). This document describes the entities themselves — what they are, what they contain, where they live, and how they relate.
 
 ---

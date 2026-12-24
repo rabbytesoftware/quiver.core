@@ -100,7 +100,13 @@ The engine accepts `engine.WithHomeDir(dir)` for tests and isolated environments
           collection.json                                    ← collection envelope
           cs2/                                               ← arrow workdir under collection
             cs2_ds
+  downloads/                                                 ← not Vault's: one folder per download job
+    github.com%2Fvalve%2Fsteamcmd@stable/
+      3b7e…                                                  ← a whole file, named by its address and checksum
+      9f02….part                                             ← a partial one
 ```
+
+`downloads/` is beside Vault's two trees and belongs to `lifecycle/internal/holding`. Vault only gives it the folder's name: `vault.FolderName(ns)`, the same encoding as a cache file. `paths.Downloads()` is its root. A folder is deleted when its job is done or cancelled, or when a failed one is cleared from the list. Folders no job owns are deleted too.
 
 Two distinct keying strategies coexist:
 

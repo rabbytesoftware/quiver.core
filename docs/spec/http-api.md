@@ -332,14 +332,14 @@ Triggers a lifecycle method. The optional JSON body is `{"variables": {"KEY": "v
 
 | `{method}` | Use case call |
 |---|---|
-| `install` | `Install(ns, vars)` — full dependency-resolved install |
+| `install` | `Install(ns, vars)` — puts an install job in the download queue; its dependencies are part of it |
 | `uninstall` | `Uninstall(ns, vars)` — reverse-deps check + cascade cleanup |
 | `execute` | `Execute(ns, MethodExecute, vars)` — run the manifest's `_execute` |
 | `stop` | `Stop(ns)` — stop a running execution; ignores body variables |
-| `update` / `_update` | `Update(ns, vars)` — the update bracket: re-resolve the selector, stop if running, stage the target manifest, sync dependency changes, run the target's `update` steps, and advance the row in place only if the target is unmoved when they succeed. A row with nothing ahead begins nothing and the response is **200** (idempotent no-op; no runtime event follows). A row whose previous update has not settled — still updating, or its steps ended and its commit has not landed (`settling: true`) — is refused with **422** (state violation) and runs nothing. The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
+| `update` / `_update` | `Update(ns, vars)` — re-resolve the selector and put an update job in the download queue. The app keeps running while its files download; then the job stops it, stages the target manifest, syncs dependency changes, runs the target's `update` steps, and advances the row only if the target is unmoved when they succeed. A row with nothing ahead gets no job and the response is **200**. The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
 | anything else | `Execute(ns, method, vars)` — custom user-defined method |
 
-Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed exclusively via the `/runtime` WS endpoints — no polling endpoint exists. Errors: 404 (arrow not found, method not found), 422 (state violation, missing required variable, no platform target, dependents block uninstall), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
+Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. For `install` and `update`, `data.job_id` names the job in the download queue (§6.8); asking again while the job isn't finished answers 202 with the same job. The first runtime event of such a job comes after its download, and a failure of the download is only on the job. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed exclusively via the `/runtime` WS endpoints — no polling endpoint exists. Errors: 404 (arrow not found, method not found), 422 (state violation, missing required variable, no platform target, dependents block uninstall), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
 
 #### GET /runtime, GET /runtime/{ns} — WebSocket subscriptions
 
@@ -460,6 +460,35 @@ Errors: 422 (the daemon was built without a way to stop itself), 500.
 
 `GET /console/logs` (WebSocket), `GET /console/commands` and `POST /console/exec` (NDJSON stream), behind the same bearer gate as every other route. See [console.md](console.md). `GET /versions` also reports `commit`, `built_at`, `channel` and `features` (`console.v1`).
 
+### 6.8 Downloads
+
+Every install and every update is a job in one queue. Its files are downloaded first and then its steps run. One job downloads at a time, and the next one starts while the previous one installs.
+
+| Method | Path | Summary |
+|---|---|---|
+| GET | `/download` | The queue and the finished jobs. With an upgrade header, the live stream |
+| DELETE | `/download` | Clears the finished jobs |
+| POST | `/download/{job}/pause` | Pauses the queue. The job must be at the front |
+| POST | `/download/{job}/resume` | Lets the queue go on. The same rule |
+| POST | `/download/{job}/move` | Body `{"position": 2}`. 0 is "Download now", and also ends a pause. A number past the end means last |
+| DELETE | `/download/{job}` | Cancels a job whose steps haven't started |
+
+All of them answer **200**. `GET /download` answers `{"paused": bool, "jobs": [...]}`:
+
+| Field | Notes |
+|---|---|
+| `id`, `namespace`, `verb`, `target_ref` | `verb` is `install`, `update` or `switch` |
+| `switch_to` | Only on a switch: the namespace the row will have |
+| `stage` | `queued`, `downloading`, `installing`, then `done`, `failed` or `cancelled` |
+| `position` | 0 is the front; `null` once the steps started |
+| `files`, `received`, `total` | `received` is what is on the disk. `total` is `null` until the sizes were asked, or when a server doesn't tell |
+| `queued_at`, `finished_at` | `finished_at` only on finished jobs |
+| `failure` | Only on `failed`: `code`, `message` and `detail`, as in §4 |
+
+The codes of a failed job are `download_failed`, `checksum_mismatch`, `release_moved`, `dependency_failed`, `step_failed` and `interrupted`, or the code of the refusal that ended it. A job's variables are never in an answer.
+
+Errors: 400 (no position, or a negative one), 404 (no such job), 422 (it isn't at the front, its steps started, or it is finished), 500.
+
 ---
 
 ## 7. Async vs Sync Summary
@@ -490,12 +519,16 @@ Errors: 422 (the daemon was built without a way to stop itself), 500.
 | `GET /v0/runtime` | WS only | 101 (Switching Protocols) |
 | `GET /v0/runtime/{ns}` | WS only | 101 |
 | `ANY /v0/ui/{ns}/*path` | Proxy | the arrow's own status; 404 / 502 / 503 as in §6.3.1 |
+| `GET /v0/download` | Sync (or WS) | 200 |
+| `DELETE /v0/download` | Sync | 200 |
+| `DELETE /v0/download/{job}` | Sync | 200 |
+| `POST /v0/download/{job}/pause`, `/resume`, `/move` | Sync | 200 |
 | `GET /v0/health` | Sync | 200 |
 | `GET /v0/system/path` | Sync | 200 |
 | `POST /v0/system/path` | Sync | 200 |
 | `POST /v0/system/shutdown` | Sync | 200 |
 
-Async endpoints return immediately after the use case layer accepts the command. The client observes execution progress by connecting to the WebSocket feed at `/v0/runtime` or `/v0/runtime/{ns}` ([websocket.md](websocket.md)).
+Async endpoints return immediately after the use case layer accepts the command. The client observes a download at `/v0/download` and execution progress by connecting to the WebSocket feed at `/v0/runtime` or `/v0/runtime/{ns}` ([websocket.md](websocket.md)).
 
 ---
 

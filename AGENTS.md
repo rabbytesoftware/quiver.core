@@ -187,7 +187,7 @@ asynx v1 lets a read model commit **in the event's own transaction** (`WithSyncP
 - `bind.Projection(ax, pattern, fn)` — a sync route; `fn` writes through `eventstore.TxSession(ctx, db, tx)`, never through the pinned single connection directly (that deadlocks). It reports false on an instance that cannot host one, and the repository keeps a durable path.
 - Hosted read models: **collections** (`collection.db`), **devices** (`device.db`) and **netbridge ports** (`netbridge.db`) keep their table in the aggregate's own events database (`bind.Host(ax)`, `eventstore.Hosted`). The row is readable the moment `Send` returns and a failed write drops the event. Rows an earlier release kept in `store/collections.db`, `store/device_store.db` and `store/netbridge_ports.db` are copied in on first boot (existing rows win) and the old file is kept as `<name>.migrated`; a downgrade to a release without hosted read models therefore starts with empty versions of them until that file is renamed back.
 - The **arrow catalog** stays in `store/arrows.db` and is fed by a durable (not sync) route: its projection runs the dependency-graph reaction first, which reads the catalog and the manifest (network), so it cannot run inside a transaction holding the events database's one connection, and the row must not become readable before its edges exist (`reactions.project` in `repositories/arrow/internal/reactions.go`). A failed read-model write is now retried instead of dropped.
-- Hub broadcasts and cross-repository callbacks (`OnRuntimeXxx` except `OnRuntimeEnded`, `OnCollectionFollowed`) are durable. `OnRuntimeEndedDurable` is the hub's; `OnRuntimeEnded` stays plain for the update bracket.
+- Hub broadcasts and cross-repository callbacks (`OnRuntimeXxx` except `OnRuntimeEnded`, `OnCollectionFollowed`) are durable. So is `downloadqueue.OnChanged`, for the hub and for the job runner it wakes. `OnRuntimeEndedDurable` is the hub's; `OnRuntimeEnded` stays plain for the update bracket.
 - Delivery failures reach `WithDeliveryErrorHandler` (logged with the attempt); an aggregate that exhausts its attempts is parked and redelivered by the next boot.
 - A `SendWait` from a context derived from a handler's, to the aggregate that handler is handling, fails with `ErrSendWaitFromHandler`. `runtime.SetVersionOutdated` sends from `outsideHandler(ctx)` for that reason; only the integration suite catches the class (`make test-integration`).
 
@@ -241,7 +241,7 @@ Every call site wraps with context: `fmt.Errorf("operation: dep call %s: %w", ns
 
 ### 5.4 Repository callback wiring
 
-Cross-repository reactions wire in `repositories/container.go` via a `wireCallbacks()` helper. Pattern: `c.Arrow.OnArrowAdded(func(...) { c.Graph.SyncDependencies(...) })`. All wiring errors use the prefix `repositories: wire <EventName>: %w`. A repository never imports a sibling repository: one that needs others (`lifecycle`) declares the small interfaces it uses in its own package and is handed the concrete repositories by the container (`wireLifecycle` also starts its `runtime.ended` reaction and lets the arrow repository's version check hold a settling row's badge). The packages under `repositories/internal/` are the container's wiring: they may import the repositories they connect, and no repository imports them.
+Cross-repository reactions wire in `repositories/container.go` via a `wireCallbacks()` helper. Pattern: `c.Arrow.OnArrowAdded(func(...) { c.Graph.SyncDependencies(...) })`. All wiring errors use the prefix `repositories: wire <EventName>: %w`. A repository never imports a sibling repository: one that needs others (`lifecycle`) declares the small interfaces it uses in its own package and is handed the concrete repositories by the container (`wireLifecycle` also starts its `runtime.ended` reaction and lets the arrow repository's version check hold a settling row's badge). The packages under `repositories/internal/` are the container's wiring: they may import the repositories they connect, and no repository imports them (`writerace/`, a question about an error, is the exception).
 
 ### 5.5 Hub broadcast registration
 
@@ -311,11 +311,11 @@ repositories/<name>/
     mocks/               ← test doubles for this repository
 ```
 
-`repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync and the stop/uninstall cascades. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, `internal/cataloguing/` adding and removing a row and marking it as asked for by the user, `internal/validation/` the answer about a manifest, `internal/versioncheck/` one version check and the outdated badge it leaves, and `internal/watch/` the periodic version check. Its `internal/store/` answers through one folder per question under `store/internal/`: `listing/` the catalog's list, `catalogued/` the row a namespace names, `detail/` the detail view and the preview of what has no row, `uncatalogued/` the manifest of a namespace with no row, resolved once for everyone who asks at the same time, `search/` the catalog's search, and `versionclaim/` who may run the passive version check. `store/` itself keeps the interface, the vault and manifold resolution (`resolver.go`, `held.go`) and the selectors (`selector.go`).
+`repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime, graph and download queue repositories. `lifecycle.go` holds the interface, the consumer-side interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync and the stop/uninstall cascades, `internal/jobrunner/` the goroutine that carries out the download queue (one download at a time, each install on its own goroutine, and what a restart does with each job), and `internal/holding/` the folders under `~/.quiver/downloads` the files wait in. An install and an update are each split in two: planning (`deps/plan_install.go`, `bracket/plan_update.go`) answers what would run and changes nothing, and carrying out runs it once the files are here. In the download queue repository, `internal/meter/` holds the bytes of the current download, which are in memory and never events. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, `internal/cataloguing/` adding and removing a row and marking it as asked for by the user, `internal/validation/` the answer about a manifest, `internal/versioncheck/` one version check and the outdated badge it leaves, and `internal/watch/` the periodic version check. Its `internal/store/` answers through one folder per question under `store/internal/`: `listing/` the catalog's list, `catalogued/` the row a namespace names, `detail/` the detail view and the preview of what has no row, `uncatalogued/` the manifest of a namespace with no row, resolved once for everyone who asks at the same time, `search/` the catalog's search, and `versionclaim/` who may run the passive version check. `store/` itself keeps the interface, the vault and manifold resolution (`resolver.go`, `held.go`) and the selectors (`selector.go`).
 
-In the runtime repository, `internal/launch/` holds the Begin* commands and the errors they answer with, `internal/draining/` the count of one-shot drains a shutdown waits for, and `internal/assembler/` what a run is made of (`planned.go` adds the exposed entries to it).
+In the runtime repository, `internal/launch/` holds the Begin* commands and the errors they answer with, `internal/draining/` the count of one-shot drains a shutdown waits for, `internal/prefetch/` what a run would fetch (`Prepare`, `Fetch`, `FetchSize`), and `internal/assembler/` what a run is made of (`planned.go` adds the exposed entries to it).
 
-`repositories/internal/` holds the container's wiring (§5.4): `lookup/` the catalog questions other repositories ask, `manifestrefresh/` the refresh of a row's manifest before a run, `preinstalled/` the probe of an arrow that is already installed, and `shelfconfig/` the shelf settings as the recommendation repository takes them.
+`repositories/internal/` holds the container's wiring (§5.4): `lookup/` the catalog questions other repositories ask, `manifestrefresh/` the refresh of a row's manifest before a run, `preinstalled/` the probe of an arrow that is already installed, `shelfconfig/` the shelf settings as the recommendation repository takes them, and `writerace/` whether a command lost a write race and can be sent again. `writerace/` is the one a repository may import.
 
 Outside the repositories: `app/internal/legacydevice/` opens the device database of an earlier release and sets it aside once it is copied, and `app/internal/readmodel/` closes the read-model databases. In `engine/manifold`, `internal/parser/` turns manifest bytes into arrows and collections, `internal/draft/` tells whether a draft was built from another release than the ref asked, and gives the error for it, and `internal/published/` answers what a repository has released; `translator/arrow/v0/internal/` splits target selection into `basechain/`, `osmatch/` and `steplist/`. In `engine/wizard`, `internal/runner/` runs the steps of an execution and `internal/probe/` those of a probe.
 
@@ -433,11 +433,11 @@ Handler validates namespace + `{"resolved_ref"}` → ArrowUsecase.AdoptInstalled
 
 ### Install arrow (POST /v0/runtime/:ns/install)
 
-RuntimeUsecase.Install → lifecycle.Install: dependency graph resolves topological order (deps named by their declared selector) → catalogue every dep that has no row yet (`AddDependency`) → for each dep: begin install, wait for completion → an absent target row with a release ahead is re-checked and advanced to the freshest target first → begin install on target arrow → reaction starts wizard → wizard spawns process → step advance/PID events flow back → end execution event → arrow marked installed.
+RuntimeUsecase.Install → lifecycle.Install: an absent row with a release ahead is re-checked and advanced to the freshest target → `Runtime.Prepare` answers whether it could start → `DownloadQueue.Enqueue`, answered 202 with the job. The job runner takes it: `Runtime.Fetch` for each missing dependency and for the arrow, into the holding folder → `Advance(installing)` → catalogue every dep that has no row yet (`AddDependency`, deps named by their declared selector, in topological order) → for each dep: begin install, wait for completion → begin install on target arrow → reaction starts wizard → wizard spawns process → step advance/PID events flow back → end execution event → arrow marked installed → `DownloadQueue.Finish`.
 
 ### Update arrow (advance)
 
-`PATCH /v0/arrow/:ns` → ArrowUsecase.Update → lifecycle.Recheck: re-resolve against a fresh snapshot, record `Available`; advance in place only if nothing is installed. `POST /v0/runtime/:ns/update` → RuntimeUsecase.Update → the lifecycle opens a per-row bracket: re-resolve + record `Available` (nothing ahead → no-op, answered 200 instead of 202, no runtime events) → stop if running → stage the target manifest (`RefreshManifest`) → sync dep changes → `BeginUpdate` (target's `update:` steps). On `runtime.ended`: re-resolve, and only if the target ref still stands at the target commit, `Advance` + clear the runtime badge; otherwise stamp nothing. quiver.core's own row settles like any other (its update ends by handing over to `quiver self-update`, §2); a rolled-back swap is corrected by the old build adopting itself on boot.
+`PATCH /v0/arrow/:ns` → ArrowUsecase.Update → lifecycle.Recheck: re-resolve against a fresh snapshot, record `Available`; advance in place only if nothing is installed. `POST /v0/runtime/:ns/update` → RuntimeUsecase.Update → lifecycle.Update: re-resolve + record `Available` (nothing ahead → no-op, answered 200 instead of 202, no runtime events) → read the target's manifest without touching the row → `DownloadQueue.Enqueue`, 202 with the job. The app runs while its files download. Then the job opens a per-row bracket: stop if running → stage the target manifest (`RefreshManifest`) → sync dep changes → `BeginUpdate` (target's `update:` steps). On `runtime.ended`: re-resolve, and only if the target ref still stands at the target commit, `Advance` + clear the runtime badge; otherwise stamp nothing. quiver.core's own row settles like any other (its update ends by handing over to `quiver self-update`, §2); a rolled-back swap is corrected by the old build adopting itself on boot.
 
 ### Runtime reaction flow
 
@@ -495,7 +495,7 @@ Call `config.GetAPI()`, `config.GetManifold()`, `config.GetVault()`, `config.Get
 
 ### 15.3 Paths — `internal/core/paths`
 
-Call `paths.Events()`, `paths.Store()`, `paths.Namespaces()`, `paths.Logs()` to get directories. Each call runs `os.MkdirAll` with a per-path mutex (safe for concurrent first-time creation). Test-safe variants `paths.EventsAt(homeDir)`, `paths.StoreAt(homeDir)` etc. accept a temp dir.
+Call `paths.Events()`, `paths.Store()`, `paths.Namespaces()`, `paths.Downloads()`, `paths.Logs()` to get directories. Each call runs `os.MkdirAll` with a per-path mutex (safe for concurrent first-time creation). Test-safe variants `paths.EventsAt(homeDir)`, `paths.StoreAt(homeDir)` etc. accept a temp dir.
 
 **Do NOT:** string-concatenate `~/.quiver/...` paths manually, call `os.MkdirAll` directly.
 
@@ -512,7 +512,7 @@ in §2).
 
 ### 15.5 File + HTTP I/O — `internal/core/fns`
 
-Single API for local files and HTTP/HTTPS. `fns.Read`, `fns.Write`, `fns.Fetch`, `fns.Download`, `fns.DownloadStream`, `fns.MkdirAll`, `fns.Remove`, `fns.Copy`, `fns.Rename`, `fns.List`. Strategy dispatches automatically — file path → local strategy, `http://`/`https://` → remote strategy.
+Single API for local files and HTTP/HTTPS. `fns.Read`, `fns.Write`, `fns.Fetch`, `fns.Download`, `fns.DownloadStream`, `fns.MkdirAll`, `fns.Remove`, `fns.Copy`, `fns.Rename`, `fns.List`, `fns.Resume` (a download that continues a partial file), `fns.Size` (how big a file is, without reading it). Strategy dispatches automatically — file path → local strategy, `http://`/`https://` → remote strategy.
 
 **Do NOT:** use `os.ReadFile`, `os.WriteFile`, or `http.Get` directly.
 
@@ -535,6 +535,8 @@ Injected via DI. Use vault to: store resolved manifests, retrieve cached manifes
 ### 15.8 Running steps — `engine/wizard`
 
 Injected via DI. Call `Start` from inside the `runtime` repository's reaction goroutine ONLY — never from usecases or handlers; the one usecase that holds the wizard is `PathUsecase`, and only for `PathStatus`/`SetupPath`. `wizard.Start(ctx, RunRequest)` returns a channel of WizardEvents. Drain the channel: step progress → AdvanceStep command, PID → RecordPID command, outcome → EndExecution command. Read `internal/engine/wizard/` for current types.
+
+`wizard.Fetch(ctx, RunRequest, report)` downloads the files of a run before it starts, and `wizard.FetchSize` asks how big they are. The runtime repository calls both.
 
 **Do NOT:** call wizard lifecycle methods from usecases, check process state via `os.FindProcess`.
 
@@ -564,19 +566,19 @@ Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `
 
 ### 15.13 Runtime execution state — `app/repositories/runtime`
 
-Injected into usecases. Methods include: `GetState`, `GetRuntime`, `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `MarkOutdated`, `ListenEnded`, `ReconcileVersionBadge`, and event hooks. Read the interface in `internal/app/repositories/runtime/runtime.go`.
+Injected into usecases. Methods include: `GetState`, `GetRuntime`, `Prepare`, `Fetch`, `FetchSize`, `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `MarkOutdated`, `ListenEnded`, `ReconcileVersionBadge`, and event hooks. Read the interface in `internal/app/repositories/runtime/runtime.go`.
 
 **Do NOT:** check process state via `os.FindProcess`, subscribe to Asynx topics for runtime events from usecases.
 
 ### 15.14 Runtime verbs + update bracket — `app/repositories/lifecycle`
 
-Injected into usecases. Methods: `Install` (with dependencies), `Uninstall`, `Execute`, `Update`, `Stop`, `Reset`, `Recheck` (PATCH re-check / catalog advance), `Settling`, `HoldBadge`, `Drain`, `Start` (subscribes its `runtime.ended` reaction; called by `repositories.New` through `wireLifecycle`). Read the interface in `internal/app/repositories/lifecycle/lifecycle.go`.
+Injected into usecases. Methods: `Install` and `Update` (both answer with a download job), `Uninstall`, `Execute`, `Stop`, `Reset`, `Recheck` (PATCH re-check / catalog advance), `Settling`, `HoldBadge`, `Drain`, `Start` (subscribes its `runtime.ended` reaction; called by `repositories.New` through `wireLifecycle`). Read the interface in `internal/app/repositories/lifecycle/lifecycle.go`.
 
-**Do NOT:** orchestrate runtime verbs, take per-row locks or start goroutines in usecases; import the arrow, runtime or graph repository packages from `lifecycle` (declare the interface it needs in `lifecycle.go`).
+**Do NOT:** orchestrate runtime verbs, take per-row locks or start goroutines in usecases; import the arrow, runtime, graph or download queue repository packages from `lifecycle` (declare the interface it needs in `lifecycle.go`).
 
 ### 15.15 WebSocket broadcasts — `app/hub`
 
-Injected into repositories. Fire-and-forget. Three broadcast methods, each accepting a typed event wrapper. `CatalogUpserted` = add/update, `CatalogRemoved` = delete/unfollow. Registered in `repositories/container.go → RegisterHubProjections`.
+Injected into repositories. Fire-and-forget. Four broadcast methods, each accepting a typed event wrapper. `CatalogUpserted` = add/update, `CatalogRemoved` = delete/unfollow. Registered in `repositories/container.go → RegisterHubProjections`.
 
 **Do NOT:** write to WS connections directly from repositories or usecases, call broadcasts from usecases.
 
@@ -602,7 +604,9 @@ Injected into repositories. Fire-and-forget. Three broadcast methods, each accep
 | Expose entries / `PATH` setup | `internal/engine/wizard` (`expose`/`unexpose` steps from `wizard.Plan`, per-OS strategies in `shelf/internal/platform`; `PathStatus`/`SetupPath` from `PathUsecase` only) |
 | Read/write arrow catalog | `internal/app/repositories/arrow` |
 | Read/write runtime state | `internal/app/repositories/runtime` |
-| Install/update/stop orchestration, update bracket | `internal/app/repositories/lifecycle` |
+| Order, pause and stages of the download queue | `internal/app/repositories/downloadqueue` |
+| Lost write race, can it be sent again | `internal/app/repositories/internal/writerace` |
+| Install/update/stop orchestration, carrying out download jobs, update bracket | `internal/app/repositories/lifecycle` |
 | Broadcast to WS clients | `internal/app/hub` |
 | Error type → code and sentence | `internal/app/errors` |
 | Error code → HTTP status | `internal/api/libs/apierr` |

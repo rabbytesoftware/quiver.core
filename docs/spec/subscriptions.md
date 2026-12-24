@@ -8,15 +8,16 @@ Subscriptions are the reactive layer. When a command is sent to an Asynx instanc
 
 No read projections double as the query layer: `Asynx[T].Get()` is the canonical query path. Projections that exist write to side stores (catalog SQLite, graph dep edges, collection SQLite) for queries that the event store cannot answer directly (cross-aggregate listings, dependency graph lookups).
 
-Three Asynx instances are subscribed across the app layer:
+Four Asynx instances are subscribed across the app layer:
 
 | Instance | Aggregate | Event name shape |
 |---|---|---|
 | `Asynx[domain.Arrow]` | Arrow catalog entries | `arrow.<verb>.<namespace>` |
 | `Asynx[domainRuntime.ArrowRuntime]` | Per-arrow runtime state | `runtime.<verb>.<namespace>` |
 | `Asynx[domain.Collection]` | Collection (followed quivers) | `collection.followed` (literal, not namespaced) |
+| `Asynx[downloadjob.Queue]` | The download queue, one aggregate | `download.<verb>.local` |
 
-The fourth Asynx instance in the codebase — `Asynx[ports.PortAllocation]` in `engine/netbridge` — is engine-internal and not exposed to the app layer; it is excluded from this spec.
+One more Asynx instance in the codebase — `Asynx[ports.PortAllocation]` in `engine/netbridge` — is engine-internal and not exposed to the app layer; it is excluded from this spec.
 
 Cross-references: see [domain.md](domain.md) for aggregate definitions, [commands.md](commands.md) for the commands that emit each event, [usecases.md](usecases.md) for the use-case orchestration that wires reactions, [websocket.md](websocket.md) for the hub layer that pushes broadcasts to clients, [wizard.md](wizard.md) for the stateless execution engine driven by the runtime reaction, and [runtime.md](runtime.md) for crash recovery and the PID-based stop path.
 
@@ -97,6 +98,18 @@ The collection event name is a single literal string — `FollowCollection.Event
 
 ---
 
+### Download Queue Repository — `Asynx[downloadjob.Queue]`
+
+| Pattern | Where registered | Purpose |
+|---|---|---|
+| `download.*.local` | `downloadqueue/internal/hooks.go::OnChanged()` (callback API) | Public registration shape — wired to hub and to the job runner |
+
+`OnProgress` isn't a subscription: progress isn't a fact. The repository calls it from `Report`, at most once every `downloads.progress_interval`.
+
+The job runner's callback only wakes it. It reads the queue on its own goroutine and sends its commands from there. A command sent from inside the callback would wait for itself.
+
+---
+
 ## Use-Case Wiring
 
 The repository container's `wireCallbacks()` registers cross-repository handlers using each repository's public callback API:
@@ -107,11 +120,12 @@ The repository container's `wireCallbacks()` registers cross-repository handlers
 | `Arrow.OnArrowUpdated` | `Graph.SyncDependencies(ctx, ns, arrow)` |
 | `Arrow.OnArrowRemoved` | `Graph.RemoveDependencies(ctx, ns)` then `Runtime.Forget(ctx, ns)` |
 
-The lifecycle repository (`app/repositories/lifecycle`) registers one further callback when the repositories container wires it (`wireLifecycle` → `lifecycle.Start`); no use case subscribes to anything:
+The lifecycle repository (`app/repositories/lifecycle`) registers two further callbacks when the repositories container wires it (`wireLifecycle` → `lifecycle.Start`); no use case subscribes to anything:
 
 | Source callback | Reaction |
 |---|---|
 | `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — cascades stops/uninstalls of orphaned dependencies (see [usecases.md § Stop Cascade](usecases.md)) and hands an update's end to the settling |
+| `Downloads.OnChanged` | wakes the lifecycle's job runner |
 
 `OnRuntimeEnded` is the linchpin of the stop and uninstall cascades. It dispatches on `rt.LastReturn.Method`:
 
@@ -124,7 +138,7 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 
 ## Hub Broadcasts
 
-`RegisterHubProjections(hub)` runs after the app container has built the WebSocket hub and wires all eight runtime callbacks plus both collection callbacks to the hub's broadcast methods. This is where the "websocket feed" subscriptions live; it is not the catalog hub feed for arrows — those are wired directly inside the catalog projection (one fewer hop).
+`RegisterHubProjections(hub)` runs after the app container has built the WebSocket hub and wires the runtime callbacks, both collection callbacks and both callbacks of the download queue to the hub's broadcast methods. This is where the "websocket feed" subscriptions live; it is not the catalog hub feed for arrows — those are wired directly inside the catalog projection (one fewer hop).
 
 | Source callback | Hub method | DTO pushed |
 |---|---|---|
@@ -138,6 +152,8 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 | `Runtime.OnRuntimeStepAdvanced` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Collection.OnCollectionFollowed` | `BroadcastCollection` | `Collection` |
 | `Collection.OnCollectionUnfollowed` | `BroadcastCollection` | `Collection{Namespace: ns}` (zero-valued except for the namespace, signalling deletion) |
+| `Downloads.OnChanged` | `BroadcastDownloads` | the whole `Queue` |
+| `Downloads.OnProgress` | `BroadcastDownloads` | the job's id and its `Progress` |
 
 Arrow broadcasts go through the arrow repository's own subscribers directly: each calls `hub.BroadcastArrow` after the read-model write (or after the on-forget cleanup) instead of via a separate callback wiring. This keeps the projection's storage write and the broadcast on the same goroutine and event order.
 
@@ -161,6 +177,8 @@ The hub fans out to all registered API-version `Subscriber`s. The current v0 sub
 | `runtime.outdated_cleared.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `collection.followed` | `/v0/collection`, `/v0/collection/:ns` | `dto.QuiverDTO` (namespace filter via `StreamDef.Namespace`) |
 | Asynx forget on collection | `/v0/collection`, `/v0/collection/:ns` | `dto.QuiverDTO` (zero aggregate carrying the namespace) |
+| `download.*.local` | `/v0/download` | `download.QueueEventDTO` |
+| progress of the current download (no event) | `/v0/download` | `download.ProgressDTO` |
 
 `runtime.step_advanced.*` is the high-frequency message — it fires on every step transition (`Running` → `Completed`/`Failed`). Runtime events push only on the runtime channels; the arrow catalog channels see no runtime traffic.
 
