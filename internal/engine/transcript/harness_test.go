@@ -14,10 +14,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
+)
+
+const (
+	arrow    = domain.Namespace("github.com/user/repo@stable")
+	renamed  = domain.Namespace("github.com/user/repo@nightly")
+	folder   = "github.com%2Fuser%2Frepo@stable"
+	printEnv = "QUIVER_TRANSCRIPT_PRINTER"
 )
 
 var key = transcript.Key{Owner: arrow, Method: "_execute", Run: "run-1"}
@@ -177,4 +186,38 @@ func sizeOf(
 		size += info.Size()
 	}
 	return size
+}
+
+func assertOver(
+	t *testing.T,
+	feed transcript.Feed,
+) {
+	t.Helper()
+	_, more := <-feed.Parts()
+	assert.False(t, more)
+	assert.NoError(t, feed.Err())
+}
+
+func assertNotRecorded(
+	t *testing.T,
+	b *bench,
+) {
+	t.Helper()
+	_, err := b.Tail(t.Context(), key, 1)
+	require.ErrorIs(t, err, transcript.ErrNotRecorded)
+	_, err = b.Follow(t.Context(), key, 1000)
+	require.ErrorIs(t, err, transcript.ErrNotRecorded)
+}
+
+func assertTail(
+	t *testing.T,
+	b *bench,
+	key transcript.Key,
+	lines int,
+	want transcript.Excerpt,
+) {
+	t.Helper()
+	got, err := b.Tail(t.Context(), key, lines)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
 }
