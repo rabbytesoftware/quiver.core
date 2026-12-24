@@ -47,3 +47,11 @@ A correction: the other half gets a few more fixes after 54b909ca (a step that f
 
 ## 18:25Z
 For the merge of the newer claude/atlantis-ext-rules: RuleRunNotAllowed and RuleFetchNotAllowed are gone there, both are RuleStepNotAllowed (`step_not_allowed`). Change what still names the old ones: lifecycle/internal/extension/admission_test.go:65, arrow/internal/acceptance/acceptance_test.go:88 and :170, docs/spec/manifests/v0/arrow.md:465.
+
+## 18:31Z
+Checked on d5462f07 (paths under internal/).
+
+- Fault: `app/repositories/arrow/internal/advance/accepted.go` (`NewestFitting`). When the newest release of an extension is refused, an older release with no `extends` passes `acceptance.Check` (current is nil, so `extendedBy` is nil), and so does one that extends another arrow that isn't in the library. The add or the dependency add then records that release, which is not an extension of the same arrow. An older release should fit only if its `extends.arrow` equals the newest one's. Please add a test for both cases.
+- Small: `app/repositories/runtime/internal/assembler/extension_run.go` (`nameIn`) cuts at the first `/<host>/` in the path. If the directory above the vault holds that segment too, parts of it are judged and can be refused. Cut at the folder's own start.
+- Rules: old comments stay on the methods of the `Store` interface you changed (`app/repositories/arrow/internal/store/store.go`, lines 58 to 155).
+- Third level of nesting that is not a one-line guard: `engine/manifold/versioning/internal/drift/releases.go:21`, `app/repositories/discovery/discovery.go:321`. Fourth level in tests: `advance/accepted_test.go:152`, `lifecycle/internal/deps/joining_test.go:129`, `runtime/internal/assembler/extension_run_test.go:117`.
