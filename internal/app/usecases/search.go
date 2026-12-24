@@ -12,6 +12,7 @@ import (
 	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	collectionrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/collection"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extension"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/ranking"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
@@ -243,26 +244,20 @@ func seenResult(
 	}
 }
 
-// merge scores each source against its own result set — bm25 is corpus-relative,
-// so the two are not comparable until each has been normalised — and then
-// orders the union.
 func merge(
 	query string,
 	catalog []models.SearchResult,
 	seen []models.SearchResult,
 	followed map[domain.Namespace]struct{},
 ) []models.SearchResult {
-	items := make([]scored, 0, len(catalog)+len(seen))
+	items := make([]ranking.Scored, 0, len(catalog)+len(seen))
 	items = append(items, scoreSet(query, catalog, followed)...)
-	// Curation applies to vault rows too: Follow caches a collection's arrows
-	// into the vault without creating catalog rows, so restricting the boost to
-	// catalog hits would make it dead code in exactly the case it exists for.
 	items = append(items, scoreSet(query, seen, followed)...)
-	sortScored(items)
+	ranking.Sort(items)
 
 	results := make([]models.SearchResult, 0, len(items))
 	for _, item := range items {
-		results = append(results, item.result)
+		results = append(results, item.Result)
 	}
 	return results
 }
@@ -271,15 +266,15 @@ func scoreSet(
 	query string,
 	results []models.SearchResult,
 	followed map[domain.Namespace]struct{},
-) []scored {
-	bases := normalise(positionScores(len(results)))
+) []ranking.Scored {
+	bases := ranking.Normalise(ranking.PositionScores(len(results)))
 
-	items := make([]scored, 0, len(results))
+	items := make([]ranking.Scored, 0, len(results))
 	for i, result := range results {
 		_, isFollowed := followed[result.Namespace]
-		items = append(items, scored{
-			result: result,
-			score:  applyBoosts(bases[i], result, query, isFollowed),
+		items = append(items, ranking.Scored{
+			Result: result,
+			Score:  ranking.ApplyBoosts(bases[i], result, query, isFollowed),
 		})
 	}
 	return items

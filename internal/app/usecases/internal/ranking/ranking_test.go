@@ -1,4 +1,4 @@
-package usecases
+package ranking
 
 import (
 	"math"
@@ -11,21 +11,27 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestNormalise_EmptySet(t *testing.T) {
-	assert.Empty(t, normalise(nil))
-	assert.Empty(t, normalise([]float64{}))
+func TestNormalise_EmptySet(
+	t *testing.T,
+) {
+	assert.Empty(t, Normalise(nil))
+	assert.Empty(t, Normalise([]float64{}))
 }
 
-func TestNormalise_SingleElement(t *testing.T) {
-	got := normalise(positionScores(1))
+func TestNormalise_SingleElement(
+	t *testing.T,
+) {
+	got := Normalise(PositionScores(1))
 
 	require.Len(t, got, 1)
 	assert.False(t, math.IsNaN(got[0]), "a single-element set must not divide by a zero range")
 	assert.InDelta(t, 1.0, got[0], 1e-9)
 }
 
-func TestNormalise_AllEqualMapToOne(t *testing.T) {
-	got := normalise([]float64{7, 7, 7})
+func TestNormalise_AllEqualMapToOne(
+	t *testing.T,
+) {
+	got := Normalise([]float64{7, 7, 7})
 
 	require.Len(t, got, 3)
 	for _, v := range got {
@@ -33,8 +39,10 @@ func TestNormalise_AllEqualMapToOne(t *testing.T) {
 	}
 }
 
-func TestNormalise_DescendsLinearly(t *testing.T) {
-	got := normalise(positionScores(5))
+func TestNormalise_DescendsLinearly(
+	t *testing.T,
+) {
+	got := Normalise(PositionScores(5))
 
 	require.Len(t, got, 5)
 	for i, want := range []float64{1.0, 0.75, 0.5, 0.25, 0.0} {
@@ -42,7 +50,9 @@ func TestNormalise_DescendsLinearly(t *testing.T) {
 	}
 }
 
-func TestNormalise_ArbitraryScoresMapToUnitRange(t *testing.T) {
+func TestNormalise_ArbitraryScoresMapToUnitRange(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name string
 		in   []float64
@@ -55,7 +65,7 @@ func TestNormalise_ArbitraryScoresMapToUnitRange(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := normalise(tc.in)
+			got := Normalise(tc.in)
 			require.Len(t, got, len(tc.want))
 			for i, want := range tc.want {
 				assert.InDelta(t, want, got[i], 1e-9, "index %d", i)
@@ -64,9 +74,11 @@ func TestNormalise_ArbitraryScoresMapToUnitRange(t *testing.T) {
 	}
 }
 
-func TestPositionScores_FirstRowRanksHighest(t *testing.T) {
-	assert.Empty(t, positionScores(0))
-	assert.Equal(t, []float64{2, 1, 0}, positionScores(3))
+func TestPositionScores_FirstRowRanksHighest(
+	t *testing.T,
+) {
+	assert.Empty(t, PositionScores(0))
+	assert.Equal(t, []float64{2, 1, 0}, PositionScores(3))
 }
 
 func TestApplyBoosts_ExactNameBeatsHighStarFuzzyMatch(
@@ -74,8 +86,8 @@ func TestApplyBoosts_ExactNameBeatsHighStarFuzzyMatch(
 ) {
 	exact := models.SearchResult{Name: "kafka", Stars: new(0)}
 	popular := models.SearchResult{Name: "kafka-ui", Stars: new(400000)}
-	exactScore := applyBoosts(0.5, exact, "kafka", false)
-	popularScore := applyBoosts(0.5, popular, "kafka", false)
+	exactScore := ApplyBoosts(0.5, exact, "kafka", false)
+	popularScore := ApplyBoosts(0.5, popular, "kafka", false)
 
 	assert.Greater(t, exactScore, popularScore)
 	assert.Less(t, starBoostMax, exactNameBoost)
@@ -84,15 +96,15 @@ func TestApplyBoosts_ExactNameBeatsHighStarFuzzyMatch(
 func TestApplyBoosts_ExactNameSurvivesTheWorstPosition(
 	t *testing.T,
 ) {
-	bases := normalise(positionScores(2))
+	bases := Normalise(PositionScores(2))
 
-	stranger := applyBoosts(
+	stranger := ApplyBoosts(
 		bases[0],
 		models.SearchResult{Name: "widget-ui", Stars: new(400000)},
 		"widget",
 		false,
 	)
-	exact := applyBoosts(
+	exact := ApplyBoosts(
 		bases[1],
 		models.SearchResult{Name: "widget", Stars: new(0)},
 		"widget",
@@ -105,21 +117,22 @@ func TestApplyBoosts_ExactNameSurvivesTheWorstPosition(
 		"exactNameBoost must exceed the whole normalised span plus every rival boost")
 }
 
-func TestApplyBoosts_ExactNameIsCaseInsensitive(t *testing.T) {
+func TestApplyBoosts_ExactNameIsCaseInsensitive(
+	t *testing.T,
+) {
 	r := models.SearchResult{Name: "Kafka"}
-
-	// Asserted against the constant, not its value: this test is about casing
-	// and trimming, and should not fail when the boost is retuned.
-	assert.InDelta(t, exactNameBoost, applyBoosts(0.0, r, "  kAfKa  ", false), 1e-9)
-	assert.InDelta(t, 0.0, applyBoosts(0.0, r, "kafk", false), 1e-9)
+	assert.InDelta(t, exactNameBoost, ApplyBoosts(0.0, r, "  kAfKa  ", false), 1e-9)
+	assert.InDelta(t, 0.0, ApplyBoosts(0.0, r, "kafk", false), 1e-9)
 }
 
-func TestApplyBoosts_FollowedCollectionBeatsEqualStranger(t *testing.T) {
+func TestApplyBoosts_FollowedCollectionBeatsEqualStranger(
+	t *testing.T,
+) {
 	member := models.SearchResult{Name: "one", Namespace: domain.Namespace("github.com/a/one")}
 	stranger := models.SearchResult{Name: "two", Namespace: domain.Namespace("github.com/b/two")}
 
-	followedScore := applyBoosts(0.5, member, "query", true)
-	strangerScore := applyBoosts(0.5, stranger, "query", false)
+	followedScore := ApplyBoosts(0.5, member, "query", true)
+	strangerScore := ApplyBoosts(0.5, stranger, "query", false)
 
 	assert.Greater(t, followedScore, strangerScore)
 	assert.InDelta(t, followedBoost, followedScore-strangerScore, 1e-9)
@@ -133,7 +146,7 @@ func TestApplyBoosts_StarBoostSaturates(
 	starsOf := func(n int) float64 {
 		r := base
 		r.Stars = &n
-		return applyBoosts(0.0, r, "query", false)
+		return ApplyBoosts(0.0, r, "query", false)
 	}
 	assert.InDelta(t, starBoostMax, starsOf(400000), 1e-9)
 	assert.InDelta(t, starBoostMax, starsOf(4000000), 1e-9)
@@ -158,21 +171,23 @@ func TestApplyBoosts_NoStarsAddNothing(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := models.SearchResult{Name: "thing", Stars: tc.stars}
-			assert.InDelta(t, 0.42, applyBoosts(0.42, r, "query", false), 1e-9)
+			assert.InDelta(t, 0.42, ApplyBoosts(0.42, r, "query", false), 1e-9)
 		})
 	}
 }
 
-func TestSortScored_DescendingScoreThenNamespace(t *testing.T) {
-	items := []scored{
-		{result: models.SearchResult{Namespace: domain.Namespace("github.com/b/two")}, score: 0.5},
-		{result: models.SearchResult{Namespace: domain.Namespace("github.com/a/one")}, score: 0.5},
-		{result: models.SearchResult{Namespace: domain.Namespace("github.com/c/three")}, score: 0.9},
+func TestSortScored_DescendingScoreThenNamespace(
+	t *testing.T,
+) {
+	items := []Scored{
+		{Result: models.SearchResult{Namespace: domain.Namespace("github.com/b/two")}, Score: 0.5},
+		{Result: models.SearchResult{Namespace: domain.Namespace("github.com/a/one")}, Score: 0.5},
+		{Result: models.SearchResult{Namespace: domain.Namespace("github.com/c/three")}, Score: 0.9},
 	}
 
-	sortScored(items)
+	Sort(items)
 
-	assert.Equal(t, domain.Namespace("github.com/c/three"), items[0].result.Namespace)
-	assert.Equal(t, domain.Namespace("github.com/a/one"), items[1].result.Namespace)
-	assert.Equal(t, domain.Namespace("github.com/b/two"), items[2].result.Namespace)
+	assert.Equal(t, domain.Namespace("github.com/c/three"), items[0].Result.Namespace)
+	assert.Equal(t, domain.Namespace("github.com/a/one"), items[1].Result.Namespace)
+	assert.Equal(t, domain.Namespace("github.com/b/two"), items[2].Result.Namespace)
 }
