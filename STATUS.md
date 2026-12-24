@@ -1,9 +1,16 @@
-WORKING S33
-2026-12-24T23:49:39Z
+FINISHED e72c98144751091c251789b187403973a9586c4b
+2026-12-24T23:56:14Z
 
-## Report, at 0d4b9d51 (from fee94bc3)
+## Report, at e72c9814 (from fee94bc3)
 
-Eight commits. The last four came after the first report: 20c9efa1 (S27, S28), 077ba18c (S29), 3763ffbb (found on the way), 0d4b9d51 (the test for S30).
+Eleven commits. New since 0d4b9d51: 1 for S32, 1 for S31 and S34 (644edf93), 1 for S33 (e72c9814).
+
+### S31 to S34
+- S31: `_uninstall` and `_install` go to the ordinary uninstall and install, in the handler and in `Execute`. An arrow that others need is refused with `dependents_exist`, by either name. Something was skipped for `_install` too: the dependencies, the question whether it is installed already, the download as a job, and the note that a person asked for it. By that name it only ran the install steps once more on an arrow that was installed, and was refused on one that wasn't. Now it answers like `install`, with a job or with 200 when nothing is to do. So nobody can run the steps of an installed arrow again by that name any more.
+- What `_uninstall` does otherwise: it was possible from ready and outdated and still is; it is possible now too for an arrow whose dependencies are outdated. While it runs, the state reads `uninstalling` and no longer `running`. A download job of the arrow that hasn't started its steps is cancelled first, as for any uninstall.
+- S32: a late event of a run is refused as superseded when the row is gone. That is what happened: the stop had ended the run, and its state had moved on. One existing test said the opposite (`TestEndExecution_NoRuntime_IsNotSuperseded`) and says this now. An event the store refuses still logs its ERROR; both are tested. The switching tests, which logged that ERROR before, log none.
+- S33: the conclusion takes `waiting_for` from the stored job each time it is tried. Tested in the conclusion, in the runner and with a move that fails; without the change the first of them fails.
+- S34: `changesTheArrow` and the `TrimPrefix` are gone with S31.
 
 ### S30: the hang, its cause
 It was a fault of the runner and not of the test: an entry that was still owed got lost, so nobody finished the job.
@@ -29,7 +36,7 @@ Eight processes side by side, `-test.timeout 60s`. Every hang was in `TestSwitch
 
 ### S27 to S29
 - S27: the new name has the sentence of the wait too, and stays refused for everything. Both names are tested.
-- S28: `_install`, `_update` and `_uninstall` asked for as a method enter the name and are refused with 422. Tested with an `EndWait` that fails, and over a whole Core.
+- S28: `_install`, `_update` and `_uninstall` asked for as a method enter the name and are refused with 422 (since S31 by the ordinary install and uninstall). Tested with an `EndWait` that fails, and over a whole Core.
 - S29: what goes on after a restart runs in the loop of the runner and lives as long as it. The fakes honour their context; the app is awaited once and no error is logged. Stopping Core during the wait logs none either.
 - Found on the way (3763ffbb): right after a restart a stop could be refused for a moment, although the job said that the app has to be closed. The old name is lent from the start now, with a test against a whole Core.
 
@@ -55,7 +62,7 @@ Each has its code and a test, apart from what is listed here. fee94bc3 holds: wh
 - S22: `ListRows`, `FindRows` and `Edit` were still in long interfaces, now they stand in small ones.
 - `ending_test.go` had grown over 500 lines; the tests of `Record` are in `concluding_test.go`.
 
-### Checks at 0d4b9d51
+### Checks at e72c9814
 | Check | Result |
 |---|---|
 | `gofmt -l`, `go build ./...`, `go vet ./...`, also windows, darwin and the integration tag | clean |
@@ -66,12 +73,10 @@ Each has its code and a test, apart from what is listed here. fee94bc3 holds: wh
 | `go test -race -p 1 -parallel 1` over everything, as root, BusyBox first in PATH, on Ubuntu and not in the Alpine image | no data race; the two netbridge tests and the four known wizard tests fail |
 | `make build-docs` | no difference |
 
-One reader who wrote nothing went over the diff and S14 to S26 at 338dad7f. It found no lost data and no race. Its three points were fixed in 47b18695: 17 files in a folder, an interface of four methods, `waiting_for` that stayed for up to a minute after an error. The commits after 47b18695 were read by nobody else.
+One reader who wrote nothing went over the diff and S14 to S26 at 338dad7f. It found no lost data and no race. Its three points were fixed in 47b18695: 17 files in a folder, an interface of four methods, `waiting_for` that stayed for up to a minute after an error. No reader of mine has read the commits after it; those up to 0d4b9d51 went to your reviews.
 
 ### Not certain
-- `TestStop_TheAppAndTheBrowserItOpenedBothRun_OnlyTheAppEnds` in engine/wizard failed in two of the four full runs of `go test ./...` on this branch, and passed in the last one. The stop can come before the stand-in browser has started. The file belongs to the output part and is gone on its branch, so nothing was changed here.
-- One ERROR is logged when an app is closed that a switch waited for: `runtime: recording an event failed ... event=end`. The run of the app tells its end when its state has moved to the new name already. Nothing is lost. The rule behind it (no row is a refusal, not "superseded") and its test belong to the output part, so I left it. Say if it should be mended here.
-- An arrow that isn't being switched can be uninstalled through `POST /v0/runtime/{ns}/_uninstall` without the question who needs it. That was so before this part; it is unchanged.
+- `TestStop_TheAppAndTheBrowserItOpenedBothRun_OnlyTheAppEnds` in engine/wizard failed in two of six runs of `go test ./...` on this branch, and passed in the last one. The stop can come before the stand-in browser has started. The file belongs to the output part and is gone on its branch, so nothing was changed here.
 - Windows: a file that a program holds open may keep its old name until the next start. Not tried on Windows.
 
 ### Chosen
