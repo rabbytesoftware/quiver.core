@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -15,6 +17,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/selfmanifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
+
+const unstampedVersion = "dev"
 
 // arrowCatalog is the subset of the arrow catalog EnsureRegistered needs.
 type arrowCatalog interface {
@@ -69,14 +73,6 @@ func Channel(
 	return built
 }
 
-// EnsureRegistered adopts the running build as quiver.core's own catalog row,
-// offline, from the embedded manifest: quiver.core@<channel> tracking that
-// channel, or quiver.core@<version> pinned to it when no channel is known (a
-// build that declares none). The identity survives updates, so the boot after
-// one only moves the row onto the new state. Rows earlier builds filed under
-// any other identity are removed, and the row's runtime is settled at ready:
-// reaching this function running is proof of that. A no-op for an unstamped
-// build (empty version, or "dev"), since neither is a resolvable ref.
 func EnsureRegistered(
 	ctx context.Context,
 	arrows arrowCatalog,
@@ -85,7 +81,7 @@ func EnsureRegistered(
 	commit string,
 	channel string,
 ) error {
-	if version == "" || version == "dev" {
+	if !(Build{Version: version}).isStamped() {
 		return nil
 	}
 
@@ -96,6 +92,9 @@ func EnsureRegistered(
 	}
 	resolved := domain.Resolved{Ref: version, Commit: commit, Fingerprint: commit}
 
+	if err := forgetMisjudged(ctx, arrows, ns, kind); err != nil {
+		return err
+	}
 	if err := arrows.Adopt(ctx, ns, kind, resolved, selfmanifest.Raw(), "ARROW.md"); err != nil {
 		return fmt.Errorf("selfarrow: ensure registered: %w", err)
 	}
@@ -106,9 +105,6 @@ func EnsureRegistered(
 	return removeOtherSelfRows(ctx, arrows, self, ns)
 }
 
-// selfChannelKind names how the core's own channel row follows its channel,
-// offline: a build published under the channel's own name is a rolling tag
-// (nightly-latest), any other is a member of an ordered channel.
 func selfChannelKind(
 	version string,
 	channel string,
@@ -116,7 +112,32 @@ func selfChannelKind(
 	if version == channel {
 		return domain.SelectorPointerChannel
 	}
-	return domain.SelectorOrderedChannel
+	if strings.HasPrefix(version, channel+"-") {
+		return domain.SelectorOrderedChannel
+	}
+	return domain.SelectorChannel
+}
+
+func forgetMisjudged(
+	ctx context.Context,
+	arrows arrowCatalog,
+	ns domain.Namespace,
+	kind domain.SelectorKind,
+) error {
+	if kind != domain.SelectorChannel {
+		return nil
+	}
+	row, err := listed(ctx, arrows, ns)
+	if err != nil {
+		return fmt.Errorf("selfarrow: ensure registered: %w", err)
+	}
+	if row == nil || row.Metadata.SelectorKind != domain.SelectorOrderedChannel {
+		return nil
+	}
+	if err := arrows.Remove(ctx, ns); err != nil && !errors.Is(err, apperrors.ErrNotFound) {
+		return fmt.Errorf("selfarrow: ensure registered: %w", err)
+	}
+	return nil
 }
 
 // settleRuntime lands ns's runtime at Ready. An absent runtime is marked
@@ -159,25 +180,36 @@ func settleRuntime(
 	return nil
 }
 
-// availableOf reads what the catalog records as available ahead of ns; nil
-// when nothing is, or when ns is not listed.
 func availableOf(
 	ctx context.Context,
 	arrows arrowCatalog,
 	ns domain.Namespace,
 ) (*domain.Available, error) {
+	row, err := listed(ctx, arrows, ns)
+	if err != nil || row == nil {
+		return nil, err
+	}
+	return row.Metadata.Available, nil
+}
+
+func listed(
+	ctx context.Context,
+	arrows arrowCatalog,
+	ns domain.Namespace,
+) (*models.VersionView, error) {
 	views, err := arrows.List(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
+	rows := make([]models.VersionView, 0, len(views))
 	for _, view := range views {
-		for _, version := range view.Versions {
-			if version.Namespace == ns {
-				return version.Metadata.Available, nil
-			}
-		}
+		rows = append(rows, view.Versions...)
 	}
-	return nil, nil
+	position := slices.IndexFunc(rows, func(row models.VersionView) bool { return row.Namespace == ns })
+	if position < 0 {
+		return nil, nil
+	}
+	return &rows[position], nil
 }
 
 // removeOtherSelfRows removes every quiver.core row but current, through the
