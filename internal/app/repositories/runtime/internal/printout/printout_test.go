@@ -331,6 +331,7 @@ func TestPrintout_DiskFails_NeverStopsTheArrow(
 
 	p.Close(t.Context(), ns, domain.MethodUninstall, "run-1")
 	assert.Equal(t, "run-1", p.Resume(t.Context(), ns, "_execute", "run-1"))
+	assert.Empty(t, p.Resume(t.Context(), ns, "_execute", ""))
 	assert.Empty(t, p.LastLines(t.Context(), ns, "_execute", "run-1"))
 	require.ErrorIs(t, p.RenameOutput(t.Context(), ns, other), broken)
 	_, err := p.ReadOutput(t.Context(), ns, "_execute", 1)

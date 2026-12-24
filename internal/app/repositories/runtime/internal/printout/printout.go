@@ -111,16 +111,26 @@ func (p *printout) Resume(
 	method string,
 	executionID string,
 ) string {
-	key := transcript.Key{Owner: ns, Method: method, Run: executionID}
-	if executionID == "" {
-		last, _ := p.transcript.Tail(ctx, key, 0)
-		key.Run = last.Run
+	key, err := p.latest(ctx, transcript.Key{Owner: ns, Method: method, Run: executionID})
+	if err == nil {
+		err = p.transcript.Watch(ctx, key)
 	}
-	err := p.transcript.Watch(ctx, key)
 	if err != nil && !errors.Is(err, transcript.ErrNotRecorded) {
 		slog.WarnContext(ctx, "runtime: keeping the output's limit again failed", "ns", ns, "method", method, "err", err)
 	}
 	return key.Run
+}
+
+func (p *printout) latest(
+	ctx context.Context,
+	key transcript.Key,
+) (transcript.Key, error) {
+	if key.Run != "" {
+		return key, nil
+	}
+	last, err := p.transcript.Tail(ctx, key, 0)
+	key.Run = last.Run
+	return key, err
 }
 
 func (p *printout) Remove(

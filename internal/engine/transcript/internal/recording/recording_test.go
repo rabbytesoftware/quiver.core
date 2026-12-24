@@ -368,3 +368,20 @@ func TestLoad_OlderHalfLeadsOutside_Fails(
 
 	assert.ErrorContains(t, err, "recording: size")
 }
+
+func TestFinish_SizeCannotBeRead_StillEnds(
+	t *testing.T,
+) {
+	folder := filepath.Join(t.TempDir(), "owner")
+	rec, file := create(t, folder, "one")
+	write(t, file, "0123")
+	require.NoError(t, file.Close())
+	require.NoError(t, os.RemoveAll(folder))
+	require.NoError(t, os.WriteFile(folder, nil, 0o600))
+
+	rec.Finish()
+
+	end, finished := rec.End()
+	assert.True(t, finished)
+	assert.Zero(t, end)
+}

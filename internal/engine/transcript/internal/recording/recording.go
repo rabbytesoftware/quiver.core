@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -261,7 +262,10 @@ func (r *recording) finish() {
 	if r.finished {
 		return
 	}
-	size, _ := r.currentSize()
+	size, err := r.currentSize()
+	if ignoreMissing(err) != nil {
+		slog.Warn("recording: the end of the run is not known", "method", r.name, "err", err)
+	}
 	r.finished = true
 	r.end = r.base + size
 }
