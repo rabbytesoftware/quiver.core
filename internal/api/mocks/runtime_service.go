@@ -4,14 +4,17 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type RuntimeService struct {
+	InstallJob          downloadjob.Job
 	InstallStarted      bool
 	InstallErr          error
 	UninstallErr        error
 	ExecuteErr          error
+	UpdateJob           downloadjob.Job
 	UpdateStarted       bool
 	UpdateErr           error
 	StopErr             error
@@ -43,8 +46,8 @@ func (m *RuntimeService) Install(
 	_ context.Context,
 	_ domain.Namespace,
 	_ map[string]string,
-) (bool, error) {
-	return m.InstallStarted, m.InstallErr
+) (job downloadjob.Job, queued bool, err error) {
+	return m.InstallJob, m.InstallStarted, m.InstallErr
 }
 
 func (m *RuntimeService) Uninstall(
@@ -68,8 +71,8 @@ func (m *RuntimeService) Update(
 	_ context.Context,
 	_ domain.Namespace,
 	_ map[string]string,
-) (bool, error) {
-	return m.UpdateStarted, m.UpdateErr
+) (job downloadjob.Job, queued bool, err error) {
+	return m.UpdateJob, m.UpdateStarted, m.UpdateErr
 }
 
 func (m *RuntimeService) Stop(

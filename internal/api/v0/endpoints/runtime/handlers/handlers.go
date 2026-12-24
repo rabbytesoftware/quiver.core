@@ -1,15 +1,18 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -22,14 +25,14 @@ func New(svc usecases.RuntimeUsecase) *Handlers {
 }
 
 // @Summary      Execute method
-// @Description  Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.
+// @Description  Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. An install or an update becomes a job of the download queue: the 202 carries data.job_id, and asking again before that job ends answers with the same one. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.
 // @Tags         runtime
 // @Accept       json
 // @Param        ns      path  string                          true   "Arrow namespace"
 // @Param        method  path  string                          true   "Method name (install | uninstall | execute | stop | update | <custom>)"
 // @Param        body    body  apidto.ExecuteMethodRequestDTO  false  "Optional variables"
 // @Success      200     {object}  libs.MutationResponse             "No-op: already installed, or nothing newer to update to"
-// @Success      202     {object}  libs.MutationResponse             "Method accepted"
+// @Success      202     {object}  libs.MutationResultResponse{data=download.AcceptedJobDTO}  "Method accepted; data is there for an install and an update"
 // @Failure      400     {object}  libs.ErrResponse                  "Invalid request, or a reserved variable was set"
 // @Failure      404     {object}  libs.ErrResponse                  "Arrow not found"
 // @Failure      409     {object}  libs.ErrResponse                  "Arrow already running, a cyclic dependency, or another identity's workdir occupies this identity's path (no step runs)"
@@ -47,35 +50,60 @@ func (h *Handlers) Execute(
 		req = apidto.ExecuteMethodRequestDTO{}
 	}
 
-	var (
-		err     error
-		started = true
-	)
 	switch method {
 	case "install":
-		started, err = h.svc.Install(c.Request.Context(), ns, req.Variables)
-	case "uninstall":
-		err = h.svc.Uninstall(c.Request.Context(), ns, req.Variables)
-	case "execute":
-		err = h.svc.Execute(c.Request.Context(), ns, domain.MethodExecute, req.Variables)
-	case "stop":
-		err = h.svc.Stop(c.Request.Context(), ns)
+		h.enqueue(c, ns, req.Variables, h.svc.Install)
 	case "_update", "update":
-		started, err = h.svc.Update(c.Request.Context(), ns, req.Variables)
+		h.enqueue(c, ns, req.Variables, h.svc.Update)
 	default:
-		err = h.svc.Execute(c.Request.Context(), ns, method, req.Variables)
+		h.begin(c, ns, method, req.Variables)
 	}
+}
 
+func (h *Handlers) enqueue(
+	c *gin.Context,
+	ns domain.Namespace,
+	variables map[string]string,
+	ask func(
+		ctx context.Context,
+		ns domain.Namespace,
+		variables map[string]string,
+	) (job downloadjob.Job, queued bool, err error),
+) {
+	job, queued, err := ask(c.Request.Context(), ns, variables)
 	if err != nil {
 		libs.WriteFailure(c, err, string(ns))
 		return
 	}
-
-	status := http.StatusAccepted
-	if !started {
-		status = http.StatusOK
+	if !queued {
+		libs.WriteMutationOK(c, http.StatusOK, string(ns))
+		return
 	}
-	libs.WriteMutationOK(c, status, string(ns))
+	libs.WriteMutationResult(c, http.StatusAccepted, string(ns), download.AcceptedJobDTO{JobID: job.ID})
+}
+
+func (h *Handlers) begin(
+	c *gin.Context,
+	ns domain.Namespace,
+	method string,
+	variables map[string]string,
+) {
+	var err error
+	switch method {
+	case "uninstall":
+		err = h.svc.Uninstall(c.Request.Context(), ns, variables)
+	case "execute":
+		err = h.svc.Execute(c.Request.Context(), ns, domain.MethodExecute, variables)
+	case "stop":
+		err = h.svc.Stop(c.Request.Context(), ns)
+	default:
+		err = h.svc.Execute(c.Request.Context(), ns, method, variables)
+	}
+	if err != nil {
+		libs.WriteFailure(c, err, string(ns))
+		return
+	}
+	libs.WriteMutationOK(c, http.StatusAccepted, string(ns))
 }
 
 // @Summary      Get runtime

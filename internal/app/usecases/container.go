@@ -14,6 +14,7 @@ import (
 type Container struct {
 	Arrow      ArrowUsecase
 	Runtime    RuntimeUsecase
+	Download   DownloadUsecase
 	Collection CollectionUsecase
 	Search     SearchUsecase
 	// Discovery is nil when the container was built without a vault or a
@@ -75,6 +76,7 @@ func New(
 	return &Container{
 		Arrow:      arrowUC,
 		Runtime:    runtimeUC,
+		Download:   NewDownloadUsecase(repos.Downloads),
 		Collection: quiverUC,
 		Search:     searchUC,
 		Discovery:  discoveryUC,

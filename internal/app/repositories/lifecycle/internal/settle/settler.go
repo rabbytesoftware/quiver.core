@@ -2,9 +2,11 @@ package settle
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -30,6 +32,9 @@ type Settler interface {
 	// while ns settles, the row still names the target about to be stamped.
 	// A held check is remembered, and the settle re-derives the badge for it.
 	HoldBadge(ns domain.Namespace) bool
+	Outcome(
+		ns domain.Namespace,
+	) (<-chan error, func())
 	OnUpdateEnded(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -50,6 +55,7 @@ type settler struct {
 	targets Targets
 	commits Commits
 	holds   *badgeHolds
+	results *outcomes
 	detach  func(fn func())
 	// commitTimeout bounds a detached update commit, which has no caller
 	// whose context would end it.
@@ -86,6 +92,7 @@ func New(
 		targets:       targets,
 		commits:       commits,
 		holds:         &badgeHolds{dirty: map[domain.Namespace]bool{}},
+		results:       &outcomes{listeners: map[domain.Namespace]chan error{}},
 		detach:        func(fn func()) { go fn() },
 		commitTimeout: commitTimeout,
 	}
@@ -125,17 +132,16 @@ func (s *settler) RestoreAbandoned(
 	s.restoreInstalled(restoreCtx, ns)
 }
 
-// OnUpdateEnded closes the update bracket: it always releases the row's
-// remembered target, so the next update is admitted, and settles the row:
-// it commits the target once the update steps succeeded, and otherwise puts
-// the installed release's manifest back on the row.
-//
-// The settling runs detached because this handler is delivered on the
-// runtime aggregate's own ordered event queue, and clearing the badge waits
-// for that same queue: done inline, it would wait for itself. Detached is not
-// untracked: the row reads settling until it is done, and a shutdown drains
-// it before closing the stores.
-func (s *settler) OnUpdateEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+func (s *settler) Outcome(
+	ns domain.Namespace,
+) (<-chan error, func()) {
+	return s.results.listen(ns)
+}
+
+func (s *settler) OnUpdateEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
 	admitted := s.commits.Begin(rt.Ref)
 	target, recorded := s.targets.Take(rt.Ref)
 	if !admitted {
@@ -146,8 +152,9 @@ func (s *settler) OnUpdateEnded(ctx context.Context, rt domainRuntime.ArrowRunti
 	s.detach(func() {
 		settleCtx, cancel := s.commits.Bound(context.WithoutCancel(ctx), s.commitTimeout)
 		defer cancel()
-		defer s.releaseSettled(settleCtx, rt.Ref)
-		s.settleUpdate(settleCtx, rt, target, recorded)
+		outcome := s.settleUpdate(settleCtx, rt, target, recorded)
+		s.releaseSettled(settleCtx, rt.Ref)
+		s.results.publish(rt.Ref, outcome)
 	})
 }
 
@@ -177,32 +184,39 @@ func (s *settler) releaseSettled(
 	}
 }
 
-// settleUpdate commits a succeeded update, or restores the installed
-// release's manifest when nothing is stamped: a failed update, or one whose
-// target moved, leaves the row reporting what it had installed, so the next
-// install or execution runs that release's own steps for its own ${REF}.
 func (s *settler) settleUpdate(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 	target domain.Available,
 	recorded bool,
-) {
-	succeeded := rt.LastReturn != nil && rt.LastReturn.Outcome == domainRuntime.ExecutionOutcomeSuccess
+) error {
+	failure := runFailure(rt)
 	if !recorded {
-		if succeeded {
-			slog.WarnContext(ctx, "update: no target recorded for a finished update", "ns", rt.Ref)
-		}
-		return
+		slog.WarnContext(ctx, "update: no target recorded for a finished update", "ns", rt.Ref, "failure", failure)
+		return failure
 	}
-	if succeeded && s.commitUpdate(ctx, rt.Ref, target) {
-		return
+	if failure == nil {
+		failure = s.commitUpdate(ctx, rt.Ref, target)
+	}
+	if failure == nil {
+		return nil
 	}
 	restoreCtx, cancel, ok := s.afterSettle(ctx)
 	if !ok {
-		return
+		return failure
 	}
 	defer cancel()
 	s.restoreInstalled(restoreCtx, rt.Ref)
+	return failure
+}
+
+func runFailure(
+	rt domainRuntime.ArrowRuntime,
+) error {
+	if rt.LastReturn != nil && rt.LastReturn.Outcome == domainRuntime.ExecutionOutcomeSuccess {
+		return nil
+	}
+	return fmt.Errorf("update of %s: %w", rt.Ref, apperrors.ErrStepFailed)
 }
 
 // afterSettle gives the writes that close a settling their own context once
@@ -223,32 +237,27 @@ func (s *settler) afterSettle(
 	return fresh, cancel, true
 }
 
-// commitUpdate stamps target as installed only if it is still what its ref
-// names: when the target moved while its update ran, the installed bits are
-// not the target's, so nothing is stamped and the row stays outdated. The
-// worst case is an extra update, never a missed one. It reports whether the
-// row advanced.
 func (s *settler) commitUpdate(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
-) bool {
+) error {
 	unmoved, err := s.arrow.TargetUnmoved(ctx, ns, target)
 	if err != nil {
 		slog.WarnContext(ctx, "update: re-resolve target", "ns", ns, "err", err)
-		return false
+		return fmt.Errorf("update: re-resolve the target of %s: %w", ns, err)
 	}
 	if !unmoved {
 		slog.WarnContext(ctx, "update: target moved during update",
 			"ns", ns, "ref", target.Ref, "commit", target.Commit)
-		return false
+		return fmt.Errorf("update of %s to %s: %w", ns, target.Ref, apperrors.ErrReleaseMoved)
 	}
 
 	if err := s.arrow.Advance(ctx, ns, target); err != nil {
 		slog.ErrorContext(ctx, "update: advance", "ns", ns, "err", err)
-		return false
+		return fmt.Errorf("update: advance %s: %w", ns, err)
 	}
-	return true
+	return nil
 }
 
 // reconcileBadge lands the runtime badge on the row as the settled update

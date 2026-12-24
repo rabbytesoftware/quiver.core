@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -69,7 +70,7 @@ func TestSyncTargetDeps_LandsTheDiffThenSyncsWhatIsPending(t *testing.T) {
 			g := &mocks.MockGraph{DiffDepsFn: func(_, _ *domain.Arrow) models.DepDiff { return tc.diff }}
 			uc := newUC(&mocks.MockArrow{}, rt, g)
 
-			err := uc.deps.SyncTargetDeps(context.Background(), rollingRow, &domain.Arrow{}, &domain.Arrow{})
+			err := uc.deps.SyncTargetDeps(context.Background(), downloadjob.Job{Namespace: rollingRow}, &domain.Arrow{}, &domain.Arrow{})
 
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)

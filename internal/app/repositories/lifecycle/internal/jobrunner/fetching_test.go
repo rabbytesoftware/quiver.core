@@ -1,0 +1,166 @@
+package jobrunner_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+)
+
+const fileURL = "https://acme.test/app.zip"
+
+func TestFetching_AMoveStopsTheCurrentDownload(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.start()
+	h.enqueue("a", "b")
+	h.next("fetch v1", "a")
+
+	require.NoError(t, h.queue.Move(t.Context(), "b", 0))
+
+	second := h.next("fetch v1", "b")
+	assert.Equal(t, map[string]downloadjob.Stage{
+		"a": downloadjob.StageQueued, "b": downloadjob.StageDownloading,
+	}, h.stages())
+	second.end <- nil
+	both := h.nextTwo()
+	assert.Contains(t, both, "fetch v1 a", "the one it replaced continues afterwards")
+}
+
+func TestFetching_APauseHoldsTheQueueUntilItIsResumed(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.start()
+	h.enqueue("a", "b")
+	h.next("fetch v1", "a")
+
+	require.NoError(t, h.queue.Pause(t.Context(), "a"))
+	require.Equal(t, "fetch v1 a", <-h.core.stopped)
+	require.NoError(t, h.queue.Resume(t.Context(), "a"))
+	h.next("fetch v1", "a")
+	require.NoError(t, h.queue.Pause(t.Context(), "a"))
+	require.NoError(t, h.queue.Move(t.Context(), "b", 0))
+
+	h.next("fetch v1", "b")
+	assert.Equal(t, map[string]downloadjob.Stage{
+		"a": downloadjob.StageQueued, "b": downloadjob.StageDownloading,
+	}, h.stages())
+}
+
+func TestFetching_ACancelStartsTheNextOne(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.start()
+	h.enqueue("a", "b")
+	h.next("fetch v1", "a")
+
+	require.NoError(t, h.queue.Cancel(t.Context(), "a"))
+
+	h.next("fetch v1", "b")
+	assert.Equal(t, map[string]downloadjob.Stage{
+		"a": downloadjob.StageCancelled, "b": downloadjob.StageDownloading,
+	}, h.stages())
+}
+
+func TestFetching_AStopThatMeetsTheEndOfTheDownload(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		stop func(h *harness) error
+	}{
+		{"pause", func(h *harness) error { return h.queue.Pause(h.t.Context(), "a") }},
+		{"cancel", func(h *harness) error { return h.queue.Cancel(h.t.Context(), "a") }},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.start()
+			h.enqueue("a")
+			h.next("fetch v1", "a").end <- nil
+
+			refused := tc.stop(h)
+			if refused != nil {
+				require.Error(t, refused)
+				h.next("install", "a")
+				assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageInstalling}, h.stages())
+				return
+			}
+
+			require.NoError(t, h.runner.Stop(t.Context()))
+			assert.Empty(t, h.core.works, "a stop that was accepted keeps the steps from running")
+		})
+	}
+}
+
+func TestFetching_AVersionThatMovedIsPlannedOnceMore(
+	t *testing.T,
+) {
+	moved := verdict{target: domain.Available{Ref: "v2", Commit: "c2"}, moved: true}
+	again := verdict{target: domain.Available{Ref: "v3", Commit: "c3"}, moved: true}
+	h := newHarness(t)
+	h.core.verdicts = []verdict{moved, again}
+	h.start()
+	h.enqueue("a")
+
+	h.next("fetch v1", "a").end <- nil
+	h.next("fetch v2", "a").end <- nil
+
+	failed := h.reach("a", downloadjob.StageFailed)
+	assert.Equal(t, moved.target, failed.Target)
+	assert.Equal(t, &downloadjob.Ending{
+		Outcome: downloadjob.StageFailed, Code: "release_moved", Message: "the version changed while it was downloaded",
+	}, failed.Ending)
+}
+
+func TestFetching_AFileThatFailsItsChecksumIsPlannedOnceMore(
+	t *testing.T,
+) {
+	mismatch := apperrors.NewFileError(apperrors.ErrChecksumMismatch, fileURL, apperrors.ErrChecksumMismatch)
+	h := newHarness(t)
+	h.start()
+	h.enqueue("a")
+
+	h.next("fetch v1", "a").end <- mismatch
+	h.next("fetch v1", "a").end <- mismatch
+
+	failed := h.reach("a", downloadjob.StageFailed)
+	assert.Equal(t, "checksum_mismatch", failed.Ending.Code)
+	assert.Equal(t, map[string]any{"url": fileURL}, failed.Ending.Detail)
+	assert.Equal(t, []string{"a"}, h.core.refresh)
+}
+
+func TestFetching_WhatEndsTheJobAsFailed(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		arrange func(core *fakeCore)
+		fetched error
+		code    string
+	}{
+		{"the network", func(*fakeCore) {}, apperrors.ErrDownloadFailed, "download_failed"},
+		{"a version that cannot be judged", func(core *fakeCore) {
+			core.verdicts = []verdict{{err: apperrors.ErrReleaseMoved}}
+		}, nil, "release_moved"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			tc.arrange(h.core)
+			h.start()
+			h.enqueue("a")
+
+			h.next("fetch v1", "a").end <- tc.fetched
+
+			assert.Equal(t, tc.code, h.reach("a", downloadjob.StageFailed).Ending.Code)
+		})
+	}
+}

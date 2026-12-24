@@ -9,7 +9,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/auth"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -395,14 +394,6 @@ func (m *MockArrow) TargetUnmoved(
 	return true, nil
 }
 
-func (m *MockArrow) ManifestAt(
-	_ context.Context,
-	ns domain.Namespace,
-	_ domain.Available,
-) (*domain.Arrow, error) {
-	return &domain.Arrow{Namespace: ns}, nil
-}
-
 func (m *MockArrow) RefreshToTarget(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -484,7 +475,8 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
-	BeginInstallFn   func(ctx context.Context, order domainRuntime.RunOrder) error
+	MockRuntimeOrders
+
 	BeginExecutionFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -500,7 +492,6 @@ type MockRuntime struct {
 		ns domain.Namespace,
 		vars map[string]string,
 	) error
-	BeginUpdateFn   func(ctx context.Context, order domainRuntime.RunOrder) error
 	RuntimeExistsFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -589,38 +580,6 @@ type MockRuntime struct {
 	ForgetErr           error
 }
 
-func (m *MockRuntime) Prepare(
-	context.Context,
-	domainRuntime.RunOrder,
-) error {
-	return nil
-}
-
-func (m *MockRuntime) Fetch(
-	context.Context,
-	domainRuntime.RunOrder,
-	func(progress downloadjob.Progress),
-) error {
-	return nil
-}
-
-func (m *MockRuntime) FetchSize(
-	context.Context,
-	domainRuntime.RunOrder,
-) (downloadjob.Size, error) {
-	return downloadjob.Size{}, nil
-}
-
-func (m *MockRuntime) BeginInstall(
-	ctx context.Context,
-	order domainRuntime.RunOrder,
-) error {
-	if m.BeginInstallFn != nil {
-		return m.BeginInstallFn(ctx, order)
-	}
-	return nil
-}
-
 func (m *MockRuntime) BeginExecution(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -643,16 +602,6 @@ func (m *MockRuntime) BeginStop(ctx context.Context, ns domain.Namespace) error 
 func (m *MockRuntime) BeginUninstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {
 	if m.BeginUninstallFn != nil {
 		return m.BeginUninstallFn(ctx, ns, vars)
-	}
-	return nil
-}
-
-func (m *MockRuntime) BeginUpdate(
-	ctx context.Context,
-	order domainRuntime.RunOrder,
-) error {
-	if m.BeginUpdateFn != nil {
-		return m.BeginUpdateFn(ctx, order)
 	}
 	return nil
 }
@@ -1305,11 +1254,8 @@ func (m *MockRecommendation) OnHomeRefreshed(
 }
 
 type MockLifecycle struct {
-	InstallFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) (bool, error)
+	MockLifecycleJobs
+
 	UninstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -1321,11 +1267,6 @@ type MockLifecycle struct {
 		method string,
 		vars map[string]string,
 	) error
-	UpdateFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) (bool, error)
 	StopFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -1345,13 +1286,6 @@ type MockLifecycle struct {
 	StartFn        func() error
 }
 
-func (m *MockLifecycle) Install(ctx context.Context, ns domain.Namespace, vars map[string]string) (bool, error) {
-	if m.InstallFn != nil {
-		return m.InstallFn(ctx, ns, vars)
-	}
-	return false, nil
-}
-
 func (m *MockLifecycle) Uninstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {
 	if m.UninstallFn != nil {
 		return m.UninstallFn(ctx, ns, vars)
@@ -1364,13 +1298,6 @@ func (m *MockLifecycle) Execute(ctx context.Context, ns domain.Namespace, method
 		return m.ExecuteFn(ctx, ns, method, vars)
 	}
 	return nil
-}
-
-func (m *MockLifecycle) Update(ctx context.Context, ns domain.Namespace, vars map[string]string) (bool, error) {
-	if m.UpdateFn != nil {
-		return m.UpdateFn(ctx, ns, vars)
-	}
-	return false, nil
 }
 
 func (m *MockLifecycle) Stop(ctx context.Context, ns domain.Namespace) error {

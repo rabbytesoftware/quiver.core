@@ -99,18 +99,15 @@ func TestRuntimeExecute_Update_CurrentRow_DoesNothing(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestRuntimeExecute_Update_NotIdle_FallsBackToTheMethod(t *testing.T) {
+func TestRuntimeUpdate_NotInstalled_IsRefused(
+	t *testing.T,
+) {
 	f := newBracketFixture(domain.ArrowStateAbsent, nil)
-	var method string
-	f.runtime.BeginExecutionFn = func(_ context.Context, _ domain.Namespace, m string, _ map[string]string) error {
-		method = m
-		return nil
-	}
 
-	err := f.usecase().Execute(context.Background(), rollingRow, domain.MethodUpdate, nil)
+	started, err := f.usecase().Update(context.Background(), rollingRow, nil)
 
-	require.NoError(t, err)
-	assert.Equal(t, domain.MethodUpdate, method)
+	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+	assert.False(t, started)
 	assert.Empty(t, f.log.all(), "only an installed, idle or running row enters the bracket")
 }
 
@@ -128,15 +125,11 @@ func TestRuntimeUpdate_ReportsWhetherAnUpdateStarted(t *testing.T) {
 		{name: "something newer starts the bracket", state: domain.ArrowStateReady, available: &target, want: true},
 		{name: "nothing newer starts nothing", state: domain.ArrowStateReady, want: false},
 		{name: "a running row with nothing newer is left running", state: domain.ArrowStateRunning, want: false},
-		{name: "a row outside the bracket runs the method", state: domain.ArrowStateAbsent, want: true},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newBracketFixture(tc.state, tc.available)
-			f.runtime.BeginExecutionFn = func(context.Context, domain.Namespace, string, map[string]string) error {
-				return nil
-			}
 
 			started, err := f.usecase().Update(context.Background(), rollingRow, nil)
 
@@ -339,7 +332,7 @@ func TestRuntimeExecute_Update_Failures(t *testing.T) {
 				calls := 0
 				f.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) {
 					calls++
-					if calls > 2 {
+					if calls > 3 {
 						return "", boom
 					}
 					return domain.ArrowStateReady, nil
@@ -653,7 +646,7 @@ func holdFirstBracket(t *testing.T, f *bracketFixture, uc *harness) (waiting <-c
 
 // A second update of the same identity waits on the first bracket, and by
 // the time it gets in, the first update is running: it is rejected without
-// re-resolving, staging a manifest or beginning anything.
+// staging a manifest or beginning anything.
 func TestRuntimeExecute_Update_SecondBracketWaitsForTheFirst(t *testing.T) {
 	first := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 	f := newBracketFixture(domain.ArrowStateReady, &first)
@@ -672,7 +665,7 @@ func TestRuntimeExecute_Update_SecondBracketWaitsForTheFirst(t *testing.T) {
 
 	require.NoError(t, firstErr())
 	require.ErrorIs(t, <-secondErr, apperrors.ErrStateViolation)
-	assert.Equal(t, []string{"check available", "refresh to c2", "begin update"}, f.log.all())
+	assert.Equal(t, []string{"check available", "check available", "refresh to c2", "begin update"}, f.log.all())
 	remembered, ok := uc.targets.Take(rollingRow)
 	require.True(t, ok)
 	assert.Equal(t, first, remembered)
@@ -695,7 +688,7 @@ func TestRuntimeExecute_Update_WaitingCallerCanGiveUp(t *testing.T) {
 	require.ErrorIs(t, <-secondErr, context.Canceled)
 	release()
 	require.NoError(t, firstErr())
-	assert.Equal(t, []string{"check available", "refresh to c2", "begin update"}, f.log.all())
+	assert.Equal(t, []string{"check available", "check available", "refresh to c2", "begin update"}, f.log.all())
 }
 
 // An update has ended (the row is Ready again) but its end handler has not

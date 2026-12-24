@@ -8,6 +8,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -30,21 +31,71 @@ func newUC(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph) *harne
 		detach:  func(fn func()) { fn() },
 	}
 	h.settler = settle.New(a, rt, h.targets, h.commits, settle.WithDetach(func(fn func()) { h.detach(fn) }))
-	h.deps = deps.New(a, rt, g, h.targets, h.settler.OnUpdateEnded)
-	h.updater = NewUpdater(a, rt, h.targets, h.settler, h.deps)
+	h.deps = deps.New(a, rt, g, h.targets, withdrawNothing, h.settler.OnUpdateEnded)
+	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps)
 	return h
 }
 
-func (h *harness) Install(ctx context.Context, ns domain.Namespace, vars map[string]string) (bool, error) {
-	return h.deps.Install(ctx, ns, vars)
+func (h *harness) Install(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) (bool, error) {
+	if err := h.deps.MarkWanted(ctx, ns); err != nil {
+		return false, err
+	}
+	target, needed, err := h.deps.PlanInstall(ctx, ns, vars)
+	if err != nil || !needed {
+		return false, err
+	}
+	job := downloadjob.Job{Namespace: ns, Verb: downloadjob.VerbInstall, Target: target, Variables: vars}
+	if err := h.deps.CarryOut(ctx, job); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
-func (h *harness) Execute(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error {
-	return h.updater.Execute(ctx, ns, method, vars)
+func (h *harness) Execute(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
+	if method != domain.MethodUpdate {
+		return h.updater.Execute(ctx, ns, method, vars)
+	}
+	_, err := h.Update(ctx, ns, vars)
+	return err
 }
 
-func (h *harness) Update(ctx context.Context, ns domain.Namespace, vars map[string]string) (bool, error) {
-	return h.updater.Update(ctx, ns, vars)
+func withdrawNothing(
+	context.Context,
+	domain.Namespace,
+) error {
+	return nil
+}
+
+func updateJob(
+	ns domain.Namespace,
+	target domain.Available,
+	vars map[string]string,
+) downloadjob.Job {
+	return downloadjob.Job{ID: "job-1", Namespace: ns, Verb: downloadjob.VerbUpdate, Target: target, Variables: vars, Holding: "/held"}
+}
+
+func (h *harness) Update(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) (bool, error) {
+	target, ahead, err := h.updater.PlanUpdate(ctx, ns, vars)
+	if err != nil || !ahead {
+		return false, err
+	}
+	if err := h.updater.Begin(ctx, updateJob(ns, target, vars)); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (h *harness) Reset(ctx context.Context, ns domain.Namespace) error {

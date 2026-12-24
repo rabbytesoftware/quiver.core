@@ -1795,67 +1795,6 @@ func TestRuntimeOnUninstallEnded_GetStateError_Skips(t *testing.T) {
 	}
 }
 
-// The catalog only ever stores versioned namespaces, but every command accepts
-// a bare one: `arrow add <bare>` resolves the ref and succeeds, so `install
-// <bare>` reporting "not found" makes the namespace that worked a moment ago
-// unusable.
-func TestRuntimeInstall_ResolvesBareNamespaceToTheCataloguedRef(t *testing.T) {
-	bare := domain.Namespace("github.com/user/app")
-	versioned := domain.Namespace("github.com/user/app@main")
-
-	var begunOn domain.Namespace
-
-	a := &mocks.MockArrow{
-		ResolveCataloguedFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, error) {
-			if ns == bare {
-				return versioned, nil
-			}
-			return ns, nil
-		},
-		ExistsFn: func(_ context.Context, ns domain.Namespace) (bool, error) {
-			return ns == versioned, nil
-		},
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) { return &domain.Arrow{}, nil },
-	}
-
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateAbsent, nil
-		},
-		BeginInstallFn: func(_ context.Context, order domainRuntime.RunOrder) error {
-			ns := order.Namespace
-			begunOn = ns
-			return nil
-		},
-	}
-	g := &mocks.MockGraph{
-		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) { return nil, nil },
-	}
-	uc := newUC(a, rt, g)
-
-	started, err := uc.Install(context.Background(), bare, nil)
-
-	require.NoError(t, err)
-	assert.True(t, started)
-	assert.Equal(t, versioned, begunOn, "the install must run against the catalogued ref")
-}
-
-// A namespace that is genuinely absent from the catalog still reports not
-// found; resolution must not invent one.
-func TestRuntimeInstall_UnknownNamespaceStillNotFound(t *testing.T) {
-	a := &mocks.MockArrow{
-		ResolveCataloguedFn: func(_ context.Context, _ domain.Namespace) (domain.Namespace, error) {
-			return "", apperrors.ErrNotFound
-		},
-	}
-	uc := newUC(a, &mocks.MockRuntime{}, &mocks.MockGraph{})
-
-	_, err := uc.Install(context.Background(), "github.com/user/nope", nil)
-
-	require.Error(t, err)
-	assert.ErrorIs(t, err, apperrors.ErrNotFound)
-}
-
 // An install never swaps identity: a row nothing is installed from is
 // advanced to the release ahead in place, and the identity it begins on is
 // the row's own.

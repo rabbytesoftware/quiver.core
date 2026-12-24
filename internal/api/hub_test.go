@@ -30,6 +30,11 @@ func (s *stubVersion) PushArrowRuntime(r domainRuntime.ArrowRuntime) {
 }
 func (s *stubVersion) PushCollection(e apphub.CollectionEvent) { s.quivers = append(s.quivers, e) }
 
+func (s *stubVersion) PushDownloads(
+	apphub.DownloadEvent,
+) {
+}
+
 func TestHub_BroadcastArrow_FansOutToAllVersions(t *testing.T) {
 	stub1 := &stubVersion{}
 	stub2 := &stubVersion{}

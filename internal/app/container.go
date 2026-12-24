@@ -27,6 +27,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 )
@@ -34,6 +35,7 @@ import (
 type Container struct {
 	Arrow      usecases.ArrowUsecase
 	Runtime    usecases.RuntimeUsecase
+	Download   usecases.DownloadUsecase
 	Surface    usecases.SurfaceUsecase
 	Collection usecases.CollectionUsecase
 	Search     usecases.SearchUsecase
@@ -58,23 +60,18 @@ type Container struct {
 	homeDir  string
 }
 
-// Start recovers any in-flight forget cascade, starts the runtime usecase,
-// promotes the running binary to the stable self-install path, and only then
-// registers this build into its own arrow catalog. Promotion must precede
-// registration: after a self-update the process may be exec'd out of a
-// self-arrow row's vault workdir, and EnsureRegistered removes the rows
-// earlier builds filed under other identities along with their workdirs, so
-// registering first can leave promotion nothing to copy and revert the next
-// cold start to the previous version. Failures beyond the first two
-// steps are logged, not fatal — they must never block a self-update that
-// already succeeded.
-func (c *Container) Start(ctx context.Context) {
+func (c *Container) Start(
+	ctx context.Context,
+) {
 	c.repos.RecoverForgetCascade(ctx)
 	c.Runtime.Start(ctx)
 	c.promoteRunningBinary(ctx)
 	channel := selfarrow.Channel(config.GetArrows().SelfUpdateChannel, c.channel)
 	if err := selfarrow.EnsureRegistered(ctx, c.repos.Arrow, c.repos.Runtime, c.version, c.commit, channel); err != nil {
 		slog.WarnContext(ctx, "app: self-registration failed", "err", err)
+	}
+	if err := c.repos.Lifecycle.StartJobs(ctx); err != nil {
+		slog.ErrorContext(ctx, "app: the downloads did not start", "err", err)
 	}
 	c.repos.Arrow.WatchVersions(ctx)
 }
@@ -134,14 +131,22 @@ func (c *Container) stopWatchingVersions() {
 	c.repos.Arrow.StopWatchingVersions()
 }
 
-// DrainUpdates waits for the update commits still in flight; see
-// usecases.RuntimeUsecase.Drain. It is safe to call before Shutdown, which
-// drains again and then finds nothing left.
-func (c *Container) DrainUpdates(ctx context.Context) error {
+func (c *Container) DrainUpdates(
+	ctx context.Context,
+) error {
 	if c.Runtime == nil {
 		return nil
 	}
-	return c.Runtime.Drain(ctx)
+	return errors.Join(c.stopJobs(ctx), c.Runtime.Drain(ctx))
+}
+
+func (c *Container) stopJobs(
+	ctx context.Context,
+) error {
+	if c.repos == nil {
+		return nil
+	}
+	return c.repos.Lifecycle.StopJobs(ctx)
 }
 
 func (c *Container) shutdownRepos(ctx context.Context) error {
@@ -198,6 +203,11 @@ func New(
 		return nil, fmt.Errorf("app container: asynx quiver: %w", err)
 	}
 
+	axDownload, downloadsRoot, err := newDownloads(adapters, cfg.homeDir)
+	if err != nil {
+		return nil, fmt.Errorf("app container: %w", err)
+	}
+
 	db, err := adapterSqlite.OpenDB(filepath.Join(storePath, "arrows.db"))
 	if err != nil {
 		return nil, fmt.Errorf("app container: open db: %w", err)
@@ -209,8 +219,6 @@ func New(
 		return nil, err
 	}
 
-	quiverDBPath := filepath.Join(storePath, "collections.db")
-
 	h := hub.NewHub()
 
 	repos, err := repositories.New(
@@ -218,7 +226,7 @@ func New(
 		axArrow,
 		axRuntime,
 		axCollection,
-		quiverDBPath,
+		filepath.Join(storePath, "collections.db"),
 		engines.Vault,
 		engines.Manifold,
 		engines.Wizard,
@@ -231,6 +239,8 @@ func New(
 		axPairingCode,
 		axDevice,
 		deviceDB,
+		axDownload,
+		downloadsRoot,
 		repoOptions(cfg)...,
 	)
 	if err != nil {
@@ -257,6 +267,7 @@ func New(
 	axCollection.Ready()
 	axPairingCode.Ready()
 	axDevice.Ready()
+	axDownload.Ready()
 
 	container := assemble(cfg, uc, h, repos, db, deviceDB)
 	container.Surface = usecases.NewSurfaceUsecase(uc.Runtime, engines.Surface)
@@ -274,6 +285,7 @@ func assemble(
 	return &Container{
 		Arrow:      uc.Arrow,
 		Runtime:    uc.Runtime,
+		Download:   uc.Download,
 		Collection: uc.Collection,
 		Search:     uc.Search,
 		Discovery:  uc.Discovery,
@@ -301,6 +313,30 @@ func resolveStorePath(homeDir string) (string, error) {
 		return paths.StoreAt(homeDir)
 	}
 	return paths.Store()
+}
+
+func newDownloads(
+	adapters *adapter.Container,
+	homeDir string,
+) (ax bind.Bound[downloadjob.Queue], root string, err error) {
+	ax, err = newAsynx[downloadjob.Queue](adapters.Download)
+	if err != nil {
+		return nil, "", fmt.Errorf("asynx download: %w", err)
+	}
+	root, err = resolveDownloadsPath(homeDir)
+	if err != nil {
+		return nil, "", fmt.Errorf("downloads path: %w", err)
+	}
+	return ax, root, nil
+}
+
+func resolveDownloadsPath(
+	homeDir string,
+) (string, error) {
+	if homeDir != "" {
+		return paths.DownloadsAt(homeDir)
+	}
+	return paths.Downloads()
 }
 
 // listRuntimeAggregates returns a ListRuntimeAggregatesFn backed by events,

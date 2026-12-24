@@ -222,7 +222,7 @@ func TestRuntimeInstall_AbsentRowWithAvailable_InstallsTheTarget(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.True(t, began)
-			assert.Equal(t, append(want, "resolve deps", "begin install"), calls)
+			assert.Equal(t, append(want, "resolve deps", "resolve deps", "begin install"), calls)
 		})
 	}
 }

@@ -18,6 +18,7 @@ type Container struct {
 	Quiver      Stores
 	PairingCode Stores
 	Device      Stores
+	Download    Stores
 	closers     []io.Closer
 }
 
@@ -93,12 +94,20 @@ func New(opts ...Option) (*Container, error) {
 	}
 	closers = append(closers, deviceClosers...)
 
+	download, downloadClosers, err := openStores(eventsPath, "download", "downloads.db", "downloads_snapshots.db")
+	if err != nil {
+		shutdown.CloseAll(closers...)
+		return nil, err
+	}
+	closers = append(closers, downloadClosers...)
+
 	return &Container{
 		Arrow:       arrow,
 		Runtime:     runtime,
 		Quiver:      quiver,
 		PairingCode: pairingCode,
 		Device:      device,
+		Download:    download,
 		closers:     closers,
 	}, nil
 }

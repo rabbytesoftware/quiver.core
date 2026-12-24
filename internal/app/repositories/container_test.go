@@ -23,6 +23,7 @@ import (
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
@@ -90,6 +91,24 @@ func newTestAsynxDevice(t *testing.T) asynx.Asynx[authdomain.Device] {
 	return ax
 }
 
+func newTestAsynxDownload(
+	t *testing.T,
+) asynx.Asynx[downloadjob.Queue] {
+	t.Helper()
+	es, err := sqlite.NewEventStore(":memory:")
+	require.NoError(t, err)
+	ss, err := sqlite.NewSnapshotStore(":memory:")
+	require.NoError(t, err)
+	ax, err := asynx.New[downloadjob.Queue]().
+		WithEventStore(es).
+		WithSnapshotStore(ss).
+		WithShardingOpts(asynx.ShardingOpts{Shards: 2, QueueDepth: 100}).
+		Build()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ax.Shutdown(context.Background()) })
+	return ax
+}
+
 func newTestAsynxCollection(t *testing.T) asynx.Asynx[domain.Collection] {
 	t.Helper()
 	es, err := sqlite.NewEventStore(":memory:")
@@ -143,6 +162,7 @@ func newTestContainer(t *testing.T) *repositories.Container {
 		axPairingCode,
 		axDevice,
 		db,
+		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.NoError(t, err)
 	return c
@@ -193,6 +213,7 @@ func newTestContainerWithVaultAndManifold(
 		axPairingCode,
 		axDevice,
 		db,
+		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.NoError(t, err)
 	return c
@@ -242,6 +263,7 @@ func TestNew_RuntimeWiringFails_ReleasesCollectionStore(t *testing.T) {
 		nil, nil, nil, nil,
 		nil, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
+		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.Error(t, err)
 
@@ -296,6 +318,7 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
 		axPairingCode,
 		axDevice,
 		db,
+		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.NoError(t, err)
 
@@ -379,6 +402,7 @@ type stubHub struct {
 	arrowBroadcasts   atomic.Int32
 	runtimeBroadcasts atomic.Int32
 	quiverBroadcasts  atomic.Int32
+	downloads         chan apphub.DownloadEvent
 }
 
 func (h *stubHub) BroadcastArrow(_ apphub.ArrowEvent) {
@@ -391,6 +415,12 @@ func (h *stubHub) BroadcastArrowRuntime(_ domainRuntime.ArrowRuntime) {
 
 func (h *stubHub) BroadcastCollection(_ apphub.CollectionEvent) {
 	h.quiverBroadcasts.Add(1)
+}
+
+func (h *stubHub) BroadcastDownloads(
+	e apphub.DownloadEvent,
+) {
+	h.downloads <- e
 }
 
 // ─── Shutdown ─────────────────────────────────────────────────────────────────
@@ -409,6 +439,10 @@ func shutdownRecorder(
 		Runtime: &ucmocks.MockRuntime{ShutdownFn: func(_ context.Context) error {
 			*order = append(*order, "runtime")
 			return runtimeErr
+		}},
+		Downloads: &ucmocks.MockDownloadQueue{ShutdownFn: func(_ context.Context) error {
+			*order = append(*order, "downloads")
+			return nil
 		}},
 		Collection: &ucmocks.MockCollection{ShutdownFn: func(_ context.Context) error {
 			*order = append(*order, "collection")
@@ -435,7 +469,7 @@ func TestContainer_Shutdown_DrainsRuntimeBeforeArrow(t *testing.T) {
 	c := shutdownRecorder(&order, nil)
 
 	require.NoError(t, c.Shutdown(context.Background()))
-	assert.Equal(t, []string{"cascade", "runtime", "collection", "arrow", "pairingcode", "device"}, order,
+	assert.Equal(t, []string{"cascade", "runtime", "downloads", "collection", "arrow", "pairingcode", "device"}, order,
 		"arrow must drain last among the arrow-related aggregates so a lost MarkInstalled cannot leave a ready runtime with no installed ref")
 }
 
@@ -448,7 +482,7 @@ func TestContainer_Shutdown_RunsEveryPhaseDespiteFailure(t *testing.T) {
 	err := c.Shutdown(context.Background())
 	require.Error(t, err)
 	assert.ErrorIs(t, err, drainErr)
-	assert.Equal(t, []string{"cascade", "runtime", "collection", "arrow", "pairingcode", "device"}, order,
+	assert.Equal(t, []string{"cascade", "runtime", "downloads", "collection", "arrow", "pairingcode", "device"}, order,
 		"a failed drain must not skip the remaining aggregates")
 }
 
@@ -464,6 +498,7 @@ func TestContainer_Shutdown_CollectsEveryPhaseError(t *testing.T) {
 		Arrow:       &ucmocks.MockArrow{ShutdownFn: func(_ context.Context) error { return arrowErr }},
 		PairingCode: &ucmocks.MockPairingCode{},
 		Device:      &ucmocks.MockDevice{},
+		Downloads:   &ucmocks.MockDownloadQueue{},
 	}
 
 	err := c.Shutdown(context.Background())
@@ -498,6 +533,7 @@ func TestContainer_Shutdown_SlowRuntimeDrain_DoesNotStarveTheOthers(t *testing.T
 		}},
 		PairingCode: &ucmocks.MockPairingCode{},
 		Device:      &ucmocks.MockDevice{},
+		Downloads:   &ucmocks.MockDownloadQueue{},
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -604,6 +640,7 @@ func newDiscoverableContainer(
 		axPairingCode,
 		axDevice,
 		db,
+		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.NoError(t, err)
 	return c, axArrow
@@ -1059,6 +1096,8 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(t *testing.T) {
 		{name: "outdated cleared"},
 		{name: "step advanced"},
 		{name: "preinstalled"},
+		{name: "downloads changed"},
+		{name: "downloads progressed"},
 		{
 			name: "collection followed",
 			collection: &ucmocks.MockCollection{
@@ -1077,14 +1116,27 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(t *testing.T) {
 		},
 	}
 
+	refuse := map[string]*ucmocks.MockDownloadQueue{
+		"downloads changed": {
+			OnChangedFn: func(func(context.Context, downloadjob.Queue)) error { return boom },
+		},
+		"downloads progressed": {
+			OnProgressFn: func(func(context.Context, string, downloadjob.Progress)) error { return boom },
+		},
+	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			downloads, refused := refuse[tc.name]
+			if !refused {
+				downloads = &ucmocks.MockDownloadQueue{}
+			}
 			coll := tc.collection
 			if coll == nil {
 				coll = &ucmocks.MockCollection{}
 			}
 			c := &repositories.Container{
 				Runtime:    runtimeHook(tc.name),
+				Downloads:  downloads,
 				Collection: coll,
 			}
 
@@ -1133,7 +1185,7 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(t *testing.T) {
 		},
 	}
 
-	c := &repositories.Container{Runtime: runtimeMock, Collection: collectionMock}
+	c := &repositories.Container{Runtime: runtimeMock, Collection: collectionMock, Downloads: &ucmocks.MockDownloadQueue{}}
 	hub := &stubHub{}
 	require.NoError(t, c.RegisterHubProjections(hub))
 
@@ -1175,6 +1227,7 @@ func TestNew_GraphFails_ReturnsError(t *testing.T) {
 		nil, nil, nil, nil,
 		nil, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
+		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
@@ -1207,6 +1260,7 @@ func TestNew_ArrowFails_ReturnsError(t *testing.T) {
 		nil, nil, nil, nil,
 		nil, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
+		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.Error(t, err)
 	require.ErrorIs(t, err, errSubscribeBoom)
@@ -1232,6 +1286,7 @@ func TestNew_CollectionFails_ReturnsError(t *testing.T) {
 		nil, nil, nil, nil,
 		nil, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
+		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
@@ -1255,6 +1310,7 @@ func TestNew_PairingCodeFails_ReturnsError(t *testing.T) {
 		nil, nil, nil, nil,
 		nil, domain.OSDarwinARM64, nil, nil,
 		nil, nil, newTestAsynxDevice(t), db,
+		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
@@ -1278,6 +1334,7 @@ func TestNew_DeviceFails_ReturnsError(t *testing.T) {
 		nil, nil, nil, nil,
 		nil, domain.OSDarwinARM64, nil, nil,
 		nil, newTestAsynxPairingCode(t), nil, db,
+		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
@@ -1295,4 +1352,31 @@ func TestDiscardCollection_LogsShutdownFailure(t *testing.T) {
 	})
 
 	assert.True(t, called)
+}
+
+func TestRegisterHubProjections_DownloadsReachTheHub(
+	t *testing.T,
+) {
+	hub := &stubHub{downloads: make(chan apphub.DownloadEvent, 2)}
+	queue := downloadjob.Queue{Paused: true}
+	progress := downloadjob.Progress{Received: 5}
+	c := &repositories.Container{
+		Runtime:    &ucmocks.MockRuntime{},
+		Collection: &ucmocks.MockCollection{},
+		Downloads: &ucmocks.MockDownloadQueue{
+			OnChangedFn: func(react func(context.Context, downloadjob.Queue)) error {
+				react(t.Context(), queue)
+				return nil
+			},
+			OnProgressFn: func(react func(context.Context, string, downloadjob.Progress)) error {
+				react(t.Context(), "job-1", progress)
+				return nil
+			},
+		},
+	}
+
+	require.NoError(t, c.RegisterHubProjections(hub))
+
+	assert.Equal(t, apphub.DownloadEvent{Queue: queue}, <-hub.downloads)
+	assert.Equal(t, apphub.DownloadEvent{JobID: "job-1", Progress: &progress}, <-hub.downloads)
 }

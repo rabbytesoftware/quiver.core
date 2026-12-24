@@ -1,0 +1,61 @@
+package jobrunner_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+)
+
+func installing(
+	t *testing.T,
+) (*harness, work) {
+	t.Helper()
+	h := newHarness(t)
+	h.start()
+	h.enqueue("a")
+	h.next("fetch v1", "a").end <- nil
+	return h, h.next("install", "a")
+}
+
+func TestCarrying_StepsThatFailedFailTheJob(
+	t *testing.T,
+) {
+	h, steps := installing(t)
+
+	steps.end <- apperrors.ErrStepFailed
+
+	assert.Equal(t, &downloadjob.Ending{
+		Outcome: downloadjob.StageFailed, Code: "step_failed", Message: "a step of the arrow failed",
+	}, h.reach("a", downloadjob.StageFailed).Ending)
+}
+
+func TestCarrying_AnAbandonedArrowLeavesItsJobInterrupted(
+	t *testing.T,
+) {
+	h, _ := installing(t)
+
+	h.runner.Abandon(nsOf("other"))
+	h.runner.Abandon(nsOf("a"))
+
+	assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
+}
+
+func TestConcluded_WaitsForTheJobToBeRecorded(
+	t *testing.T,
+) {
+	h, steps := installing(t)
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, h.runner.Concluded(gone, "a"), context.Canceled)
+
+	steps.end <- nil
+	require.NoError(t, h.runner.Concluded(t.Context(), "a"))
+
+	assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageDone}, h.stages())
+	assert.NoError(t, h.runner.Concluded(t.Context(), "never seen"))
+}

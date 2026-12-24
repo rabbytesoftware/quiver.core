@@ -164,6 +164,9 @@ func (u *arrowUsecase) Remove(
 	if hasDeps {
 		return u.refuseRemoval(ctx, ns)
 	}
+	if err := u.lifecycle.Withdraw(ctx, ns); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
 
 	return u.arrow.Remove(ctx, ns)
 }

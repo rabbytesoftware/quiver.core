@@ -7,6 +7,7 @@ import (
 	authendpoint "github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/auth"
 	quivers "github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/collections"
 	consoleendpoint "github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/console"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/downloads"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/health"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/home"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/runtime"
@@ -15,18 +16,15 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/ui"
 )
 
-// Register mounts every v0 route. Everything except health and the pairing
-// endpoints themselves sits behind AuthGate.RequireBearer — a no-op when the
-// daemon is bound to unix://, enforced once it is bound to tcp:// (set by
-// internal.Container.Start). The pairing group gates itself per-route
-// instead: generate/list/revoke are loopback-only, and redeem carries no
-// token at all since the whole point is to mint one.
-func (c *Container) Register(rg *gin.RouterGroup) {
+func (c *Container) Register(
+	rg *gin.RouterGroup,
+) {
 	protected := rg.Group("")
 	protected.Use(c.AuthGate.RequireBearer())
 
 	arrows.Register(protected, c.arrowSvc, c.wsHandler.Arrow.Handle)
 	runtime.Register(protected, c.runtimeSvc, c.wsHandler.Runtime.Handle)
+	downloads.Register(protected, c.downloadSvc, c.wsHandler.Downloads.Handle)
 	ui.Register(protected, c.surfaceSvc)
 	quivers.Register(protected, c.collectionSvc, c.wsHandler.Collection.Handle)
 	search.Register(protected, c.searchSvc, c.discoverySvc, c.wsHandler.Discovery.Handle)

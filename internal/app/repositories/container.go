@@ -16,6 +16,7 @@ import (
 	repoconfig "github.com/rabbytesoftware/quiver.core/internal/app/repositories/config"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/device"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/manifestrefresh"
@@ -30,6 +31,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
@@ -52,6 +54,7 @@ type Container struct {
 	Config         repoconfig.Config
 	PairingCode    pairingcode.PairingCode
 	Device         device.Device
+	Downloads      downloadqueue.DownloadQueue
 }
 
 func New(
@@ -72,6 +75,8 @@ func New(
 	axPairingCode asynx.Asynx[authdomain.PairingCode],
 	axDevice asynx.Asynx[authdomain.Device],
 	deviceDB *gormdb.DB,
+	axDownload asynx.Asynx[downloadjob.Queue],
+	downloadsRoot string,
 	opts ...Option,
 ) (*Container, error) {
 	cfg := resolveOpts(opts)
@@ -115,19 +120,19 @@ func New(
 		return nil, fmt.Errorf("repositories: recommendation: %w", err)
 	}
 
-	pc, err := pairingcode.New(axPairingCode)
+	pc, dev, err := newAuth(axPairingCode, axDevice, deviceDB)
 	if err != nil {
 		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: pairingcode: %w", err)
+		return nil, fmt.Errorf("repositories: %w", err)
 	}
 
-	dev, err := device.New(deviceDB, axDevice)
+	downloads, err := downloadqueue.New(axDownload)
 	if err != nil {
 		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: device: %w", err)
+		return nil, fmt.Errorf("repositories: %w", err)
 	}
 
-	lc := lifecycle.New(cat, rt, g)
+	lc := lifecycle.New(cat, rt, g, downloads, downloadsRoot)
 	targets.Set(lc.UpdateTarget)
 
 	c := &Container{
@@ -142,19 +147,31 @@ func New(
 		Config:         repoconfig.New(),
 		PairingCode:    pc,
 		Device:         dev,
+		Downloads:      downloads,
 	}
 
-	if err := c.wireCallbacks(); err != nil {
-		discardCollection(coll)
-		return nil, err
-	}
-
-	if err := c.wireLifecycle(); err != nil {
+	if err := c.wire(); err != nil {
 		discardCollection(coll)
 		return nil, err
 	}
 
 	return c, nil
+}
+
+func newAuth(
+	axPairingCode asynx.Asynx[authdomain.PairingCode],
+	axDevice asynx.Asynx[authdomain.Device],
+	deviceDB *gormdb.DB,
+) (pc pairingcode.PairingCode, dev device.Device, err error) {
+	pc, err = pairingcode.New(axPairingCode)
+	if err != nil {
+		return nil, nil, fmt.Errorf("pairingcode: %w", err)
+	}
+	dev, err = device.New(deviceDB, axDevice)
+	if err != nil {
+		return nil, nil, fmt.Errorf("device: %w", err)
+	}
+	return pc, dev, nil
 }
 
 func newRuntime(
@@ -278,6 +295,7 @@ func (c *Container) Shutdown(ctx context.Context) error {
 		{Name: "recommendation shutdown", Run: c.shutdownRecommendation},
 		{Name: "cascade shutdown", Run: c.Cascade.Shutdown},
 		{Name: "runtime shutdown", Run: c.Runtime.Shutdown},
+		{Name: "downloads shutdown", Run: c.Downloads.Shutdown},
 		{Name: "collection shutdown", Run: c.Collection.Shutdown},
 		{Name: "arrow shutdown", Run: c.Arrow.Shutdown},
 		{Name: "pairingcode shutdown", Run: c.PairingCode.Shutdown},
@@ -317,6 +335,13 @@ func (c *Container) RecoverForgetCascade(ctx context.Context) {
 	if err := c.Cascade.Drain(ctx); err != nil {
 		slog.ErrorContext(ctx, "repositories: forget cascade recovery", "err", err)
 	}
+}
+
+func (c *Container) wire() error {
+	if err := c.wireCallbacks(); err != nil {
+		return err
+	}
+	return c.wireLifecycle()
 }
 
 // wireCallbacks runs before any other registration, so the dependency graph is
@@ -419,5 +444,22 @@ func (c *Container) RegisterHubProjections(
 		return fmt.Errorf("repositories: hub OnCollectionUnfollowed: %w", err)
 	}
 
+	return c.registerDownloads(hub)
+}
+
+func (c *Container) registerDownloads(
+	hub apphub.WebSocketHub,
+) error {
+	if err := c.Downloads.OnChanged(func(_ context.Context, queue downloadjob.Queue) {
+		hub.BroadcastDownloads(apphub.DownloadEvent{Queue: queue})
+	}); err != nil {
+		return fmt.Errorf("repositories: hub OnChanged: %w", err)
+	}
+
+	if err := c.Downloads.OnProgress(func(_ context.Context, id string, progress downloadjob.Progress) {
+		hub.BroadcastDownloads(apphub.DownloadEvent{JobID: id, Progress: &progress})
+	}); err != nil {
+		return fmt.Errorf("repositories: hub OnProgress: %w", err)
+	}
 	return nil
 }

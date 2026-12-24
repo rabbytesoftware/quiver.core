@@ -10,6 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -18,7 +19,7 @@ type RuntimeUsecase interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		userVars map[string]string,
-	) (bool, error)
+	) (job downloadjob.Job, queued bool, err error)
 	Uninstall(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -30,14 +31,11 @@ type RuntimeUsecase interface {
 		method string,
 		userVars map[string]string,
 	) error
-	// Update updates ns to what is ahead of it and reports whether an update
-	// started: false when nothing is newer, an idempotent no-op no runtime
-	// event will follow.
 	Update(
 		ctx context.Context,
 		ns domain.Namespace,
 		userVars map[string]string,
-	) (bool, error)
+	) (job downloadjob.Job, queued bool, err error)
 	Stop(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -57,13 +55,15 @@ type RuntimeUsecase interface {
 	ListRuntimes(
 		ctx context.Context,
 	) ([]domainRuntime.ArrowRuntime, error)
-	// Settling reports whether an update of ns began and has not committed
-	// yet. See lifecycle.Lifecycle.Settling.
-	Settling(ns domain.Namespace) bool
-	Start(ctx context.Context)
-	// Drain waits for every update commit in flight. See
-	// lifecycle.Lifecycle.Drain.
-	Drain(ctx context.Context) error
+	Settling(
+		ns domain.Namespace,
+	) bool
+	Start(
+		ctx context.Context,
+	)
+	Drain(
+		ctx context.Context,
+	) error
 }
 
 type runtimeUsecase struct {
@@ -102,9 +102,9 @@ func (u *runtimeUsecase) Install(
 	ctx context.Context,
 	ns domain.Namespace,
 	userVars map[string]string,
-) (bool, error) {
+) (job downloadjob.Job, queued bool, err error) {
 	if err := rejectReservedVariables(userVars); err != nil {
-		return false, fmt.Errorf("install: %w", err)
+		return downloadjob.Job{}, false, fmt.Errorf("install: %w", err)
 	}
 	return u.lifecycle.Install(ctx, ns, userVars)
 }
@@ -136,9 +136,9 @@ func (u *runtimeUsecase) Update(
 	ctx context.Context,
 	ns domain.Namespace,
 	userVars map[string]string,
-) (bool, error) {
+) (job downloadjob.Job, queued bool, err error) {
 	if err := rejectReservedVariables(userVars); err != nil {
-		return false, fmt.Errorf("update: %w", err)
+		return downloadjob.Job{}, false, fmt.Errorf("update: %w", err)
 	}
 	return u.lifecycle.Update(ctx, ns, userVars)
 }

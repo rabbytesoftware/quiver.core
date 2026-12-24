@@ -8,6 +8,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -15,7 +16,6 @@ import (
 // must happen even then.
 const restoreTimeout = 30 * time.Second
 
-// Updater opens update brackets and runs the verbs that go through one.
 type Updater interface {
 	Execute(
 		ctx context.Context,
@@ -23,17 +23,31 @@ type Updater interface {
 		method string,
 		vars map[string]string,
 	) error
-	// Update updates ns to what is ahead of it and reports whether an update
-	// started: false when nothing is newer, an idempotent no-op no runtime
-	// event will follow.
-	Update(
+	PlanUpdate(
 		ctx context.Context,
 		ns domain.Namespace,
 		vars map[string]string,
-	) (bool, error)
-	// Reset forgets the runtime aggregate, clearing a runtime stuck in a
-	// transient state, and the target an update of it remembered. The
-	// catalog entry is left intact so the arrow can be re-installed.
+	) (target domain.Available, ahead bool, err error)
+	Orders(
+		ctx context.Context,
+		job downloadjob.Job,
+	) ([]domainRuntime.RunOrder, error)
+	Judge(
+		ctx context.Context,
+		job downloadjob.Job,
+	) (target domain.Available, moved bool, err error)
+	Refresh(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error
+	Begin(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error
+	CarryOut(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error
 	Reset(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -43,6 +57,7 @@ type Updater interface {
 type updater struct {
 	arrow   Arrow
 	runtime Runtime
+	graph   Graph
 	targets Targets
 	settler Settler
 	deps    Deps
@@ -51,6 +66,7 @@ type updater struct {
 func NewUpdater(
 	arrow Arrow,
 	runtime Runtime,
+	graph Graph,
 	targets Targets,
 	settler Settler,
 	deps Deps,
@@ -58,6 +74,7 @@ func NewUpdater(
 	return &updater{
 		arrow:   arrow,
 		runtime: runtime,
+		graph:   graph,
 		targets: targets,
 		settler: settler,
 		deps:    deps,
@@ -74,24 +91,7 @@ func (u *updater) Execute(
 	if err != nil {
 		return fmt.Errorf("execute: %w", err)
 	}
-
-	if method == domain.MethodUpdate {
-		_, err := u.executeUpdate(ctx, ns, vars)
-		return err
-	}
 	return u.runtime.BeginExecution(ctx, ns, method, vars)
-}
-
-func (u *updater) Update(
-	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-) (bool, error) {
-	ns, err := u.arrow.ResolveCatalogued(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("update: %w", err)
-	}
-	return u.executeUpdate(ctx, ns, vars)
 }
 
 func (u *updater) Reset(
@@ -105,105 +105,119 @@ func (u *updater) Reset(
 	return nil
 }
 
-// executeUpdate opens the update bracket: it re-resolves what is ahead of
-// the row, stops it if it runs, stages the target's manifest so the target's
-// own update steps run, installs any dependency the target gained, and
-// begins the update, reporting whether it started one. The update's end
-// closes the bracket. Brackets of one row are serialized up to BeginUpdate,
-// so a second one finds the first running instead of staging its own target
-// under it, and one that arrives while the first is still settling (its
-// commit or restore not landed yet) is refused rather than running the steps
-// again.
-func (u *updater) executeUpdate(
+func (u *updater) CarryOut(
 	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-) (bool, error) {
-	closeBracket, err := u.targets.Open(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("update: %w", err)
-	}
-	defer closeBracket()
-	if !u.awaitSettled(ctx, ns) {
-		return false, fmt.Errorf("update: previous update of %s not settled: %w", ns, apperrors.ErrStateViolation)
-	}
-
-	state, err := u.runtime.GetState(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("execute: get state: %w", err)
-	}
-	if state != domain.ArrowStateReady &&
-		state != domain.ArrowStateOutdated &&
-		state != domain.ArrowStateRunning {
-		if err := u.runtime.BeginExecution(ctx, ns, domain.MethodUpdate, vars); err != nil {
-			return false, err
-		}
-		return true, nil
-	}
-
-	current, err := u.arrow.Get(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("update: get current: %w", err)
-	}
-	available, err := u.arrow.CheckAvailable(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("update: %w", err)
-	}
-	if available == nil {
-		return false, nil
-	}
-
-	if err := u.deps.StopIfRunning(ctx, ns); err != nil {
-		return false, fmt.Errorf("update: stop: %w", err)
-	}
-	if err := u.stageAndBegin(ctx, ns, current, *available, vars); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-// stageAndBegin stages the target's manifest, syncs the dependencies it
-// changes and begins its update. Anything that fails once the target is
-// staged restores the installed release's manifest before returning: no run
-// began, so nothing would ever end to restore it, and the next install would
-// run the target's recipe for the installed ${REF}.
-func (u *updater) stageAndBegin(
-	ctx context.Context,
-	ns domain.Namespace,
-	current *domain.Arrow,
-	available domain.Available,
-	vars map[string]string,
-) (err error) {
-	target, err := u.arrow.RefreshToTarget(ctx, ns, available)
-	if err != nil {
-		u.rejudge(ctx, ns)
-		return fmt.Errorf("update: %w", err)
-	}
-	began := false
-	defer func() {
-		if err == nil || began {
-			return
-		}
-		u.settler.RestoreAbandoned(ctx, ns)
-	}()
-
-	if err := u.deps.SyncTargetDeps(ctx, ns, current, target); err != nil {
-		return fmt.Errorf("update: %w", err)
-	}
-	undo := u.targets.Put(ns, available)
-	err = u.runtime.BeginUpdate(ctx, domainRuntime.RunOrder{
-		Namespace: ns,
-		Method:    domain.MethodUpdate,
-		Variables: vars,
-		TargetRef: available.Ref,
-	})
-	if err != nil {
-		if began = ctx.Err() != nil && u.updateBegan(ctx, ns); !began {
-			undo()
-		}
+	job downloadjob.Job,
+) error {
+	settled, stop := u.settler.Outcome(job.Namespace)
+	defer stop()
+	if err := u.Begin(ctx, job); err != nil {
 		return err
 	}
-	return nil
+	select {
+	case outcome := <-settled:
+		return outcome
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (u *updater) Begin(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	closeBracket, err := u.targets.Open(ctx, job.Namespace)
+	if err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
+	defer closeBracket()
+	if err := u.requireSettled(ctx, job.Namespace); err != nil {
+		return err
+	}
+
+	state, err := u.runtime.GetState(ctx, job.Namespace)
+	if err != nil {
+		return fmt.Errorf("update: get state: %w", err)
+	}
+	if !updatable(state) {
+		return fmt.Errorf("update: %w", apperrors.NewStateViolation("update", string(state)))
+	}
+	current, err := u.arrow.Get(ctx, job.Namespace)
+	if err != nil {
+		return fmt.Errorf("update: get current: %w", err)
+	}
+
+	if err := u.deps.StopIfRunning(ctx, job.Namespace); err != nil {
+		return fmt.Errorf("update: stop: %w", err)
+	}
+	return u.stageAndBegin(ctx, job, current)
+}
+
+func updatable(
+	state domain.ArrowState,
+) bool {
+	return state == domain.ArrowStateReady || state == domain.ArrowStateOutdated || state == domain.ArrowStateRunning
+}
+
+func (u *updater) requireSettled(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if u.awaitSettled(ctx, ns) {
+		return nil
+	}
+	return fmt.Errorf("update: previous update of %s not settled: %w", ns, apperrors.ErrStateViolation)
+}
+
+func (u *updater) stageAndBegin(
+	ctx context.Context,
+	job downloadjob.Job,
+	current *domain.Arrow,
+) error {
+	target, err := u.arrow.RefreshToTarget(ctx, job.Namespace, job.Target)
+	if err != nil {
+		u.rejudge(ctx, job.Namespace)
+		return fmt.Errorf("update: %w", err)
+	}
+	began, err := u.beginStaged(ctx, job, current, target)
+	if err != nil && !began {
+		u.settler.RestoreAbandoned(ctx, job.Namespace)
+	}
+	return err
+}
+
+func (u *updater) beginStaged(
+	ctx context.Context,
+	job downloadjob.Job,
+	current *domain.Arrow,
+	target *domain.Arrow,
+) (began bool, err error) {
+	if err := u.deps.SyncTargetDeps(ctx, job, current, target); err != nil {
+		return false, fmt.Errorf("update: %w", err)
+	}
+	undo := u.targets.Put(job.Namespace, job.Target)
+	err = u.runtime.BeginUpdate(ctx, orderOf(job))
+	if err == nil {
+		return true, nil
+	}
+	if ctx.Err() != nil && u.updateBegan(ctx, job.Namespace) {
+		return true, err
+	}
+	undo()
+	return false, err
+}
+
+func orderOf(
+	job downloadjob.Job,
+) domainRuntime.RunOrder {
+	return domainRuntime.RunOrder{
+		Namespace: job.Namespace,
+		Method:    domain.MethodUpdate,
+		Variables: job.Variables,
+		TargetRef: job.Target.Ref,
+		JobID:     job.ID,
+		Holding:   job.Holding,
+	}
 }
 
 // rejudge checks ns again after its target could not be staged: a target the

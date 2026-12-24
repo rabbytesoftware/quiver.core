@@ -16,6 +16,7 @@ import (
 type Container struct {
 	arrowSvc      usecases.ArrowUsecase
 	runtimeSvc    usecases.RuntimeUsecase
+	downloadSvc   usecases.DownloadUsecase
 	surfaceSvc    usecases.SurfaceUsecase
 	collectionSvc usecases.CollectionUsecase
 	searchSvc     usecases.SearchUsecase
@@ -50,15 +51,12 @@ func New(
 		return nil, fmt.Errorf("v0: app container is required")
 	}
 
-	var wsOpts []wshandler.Option
+	wsOpts := []wshandler.Option{wshandler.WithDownloads(appContainer.Download)}
 	if appContainer.Discovery != nil {
 		wsOpts = append(wsOpts, wshandler.WithDiscoveryJobs(appContainer.Discovery))
 	}
 	wsHandler := wshandler.NewHandler(wsOpts...)
 
-	// Discovery results are not domain aggregates and have no projection behind
-	// them, so they reach clients straight from the usecase rather than through
-	// the domain hub.
 	if appContainer.Discovery != nil {
 		appContainer.Discovery.OnResult(wsHandler.PushDiscovery)
 	}
@@ -73,6 +71,7 @@ func New(
 	return &Container{
 		arrowSvc:      appContainer.Arrow,
 		runtimeSvc:    appContainer.Runtime,
+		downloadSvc:   appContainer.Download,
 		surfaceSvc:    appContainer.Surface,
 		collectionSvc: appContainer.Collection,
 		searchSvc:     appContainer.Search,

@@ -749,6 +749,11 @@ func (h *recordingHub) BroadcastArrowRuntime(_ domainRuntime.ArrowRuntime) {}
 
 func (h *recordingHub) BroadcastCollection(_ apphub.CollectionEvent) {}
 
+func (h *recordingHub) BroadcastDownloads(
+	apphub.DownloadEvent,
+) {
+}
+
 func (h *recordingHub) count() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()

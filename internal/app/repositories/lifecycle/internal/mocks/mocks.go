@@ -5,6 +5,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -31,6 +32,7 @@ type MockArrow struct {
 		target domain.Available,
 	) (bool, error)
 	ManifestAtFn      func(ctx context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error)
+	ResolveManifestFn func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
 	RefreshToTargetFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -70,7 +72,7 @@ func (m *MockArrow) Get(
 	if m.GetFn != nil {
 		return m.GetFn(ctx, ns)
 	}
-	return nil, nil
+	return &domain.Arrow{Namespace: ns}, nil
 }
 
 func (m *MockArrow) Exists(
@@ -111,6 +113,16 @@ func (m *MockArrow) ManifestAt(
 ) (*domain.Arrow, error) {
 	if m.ManifestAtFn != nil {
 		return m.ManifestAtFn(ctx, ns, target)
+	}
+	return &domain.Arrow{Namespace: ns}, nil
+}
+
+func (m *MockArrow) ResolveManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	if m.ResolveManifestFn != nil {
+		return m.ResolveManifestFn(ctx, ns)
 	}
 	return &domain.Arrow{Namespace: ns}, nil
 }
@@ -158,6 +170,7 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
+	PrepareFn        func(ctx context.Context, order domainRuntime.RunOrder) error
 	BeginInstallFn   func(ctx context.Context, order domainRuntime.RunOrder) error
 	BeginExecutionFn func(
 		ctx context.Context,
@@ -207,6 +220,31 @@ type MockRuntime struct {
 	) error
 	ForgottenNamespaces []domain.Namespace
 	ForgetErr           error
+}
+
+func (m *MockRuntime) Prepare(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	if m.PrepareFn != nil {
+		return m.PrepareFn(ctx, order)
+	}
+	return nil
+}
+
+func (m *MockRuntime) Fetch(
+	context.Context,
+	domainRuntime.RunOrder,
+	func(progress downloadjob.Progress),
+) error {
+	return nil
+}
+
+func (m *MockRuntime) FetchSize(
+	context.Context,
+	domainRuntime.RunOrder,
+) (downloadjob.Size, error) {
+	return downloadjob.Size{}, nil
 }
 
 func (m *MockRuntime) BeginInstall(
@@ -292,6 +330,7 @@ func (m *MockRuntime) ListenEnded(
 		return m.ListenEndedFn(ctx, ns)
 	}
 	ch := make(chan domainRuntime.ArrowRuntime, 1)
+	ch <- domainRuntime.ArrowRuntime{Ref: ns}
 	return ch, func() {}, nil
 }
 
