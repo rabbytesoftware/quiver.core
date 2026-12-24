@@ -19,12 +19,3 @@ type Execution struct {
 	JobID     string            `json:"jobId,omitempty"`
 	Holding   string            `json:"holding,omitempty"`
 }
-
-type Return struct {
-	ExecutionID string            `json:"executionId,omitempty"`
-	Method      string            `json:"method"`
-	Outcome     ExecutionOutcome  `json:"outcome"`
-	Steps       []StepProgress    `json:"steps"`
-	Variables   map[string]string `json:"variables"`
-	JobID       string            `json:"jobId,omitempty"`
-}

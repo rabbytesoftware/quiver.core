@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -340,5 +341,29 @@ func TestArrow_HostConfidence(
 
 			assert.Equal(t, tc.want, arrow.HostConfidence(tc.host))
 		})
+	}
+}
+
+func TestArrowState_CanBegin(
+	t *testing.T,
+) {
+	all := []ArrowState{
+		"", ArrowStateAbsent, ArrowStateInstalling, ArrowStateUpdating, ArrowStateReady, ArrowStateRunning,
+		ArrowStateStopping, ArrowStateDraining, ArrowStateDetached, ArrowStateUninstalling, ArrowStateRemoved,
+		ArrowStateOutdated,
+	}
+	canBegin := func(method string) []ArrowState {
+		return slices.DeleteFunc(slices.Clone(all), func(state ArrowState) bool { return !state.CanBegin(method) })
+	}
+	testCases := []struct {
+		method string
+		want   []ArrowState
+	}{
+		{MethodInstall, []ArrowState{ArrowStateAbsent, ArrowStateRemoved}},
+		{MethodUninstall, []ArrowState{ArrowStateReady, ArrowStateOutdated}},
+		{MethodUpdate, []ArrowState{ArrowStateReady, ArrowStateRunning, ArrowStateOutdated}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.method, func(t *testing.T) { assert.Equal(t, tc.want, canBegin(tc.method)) })
 	}
 }

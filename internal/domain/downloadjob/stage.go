@@ -19,6 +19,10 @@ func (s Stage) Finished() bool {
 	return s == StageDone || s == StageFailed || s == StageCancelled
 }
 
+func (s Stage) Known() bool {
+	return s == StageInstalling || s.Waiting() || s.Finished()
+}
+
 func (s Stage) CanAdvanceTo(
 	next Stage,
 ) bool {

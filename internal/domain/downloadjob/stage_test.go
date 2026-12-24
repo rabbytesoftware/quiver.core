@@ -38,25 +38,28 @@ func TestStage_CanAdvanceTo(
 	}
 }
 
-func TestStage_WaitingAndFinished(
+func TestStage_WaitingFinishedAndKnown(
 	t *testing.T,
 ) {
 	testCases := []struct {
 		stage    downloadjob.Stage
 		waiting  bool
 		finished bool
+		known    bool
 	}{
-		{downloadjob.StageQueued, true, false},
-		{downloadjob.StageDownloading, true, false},
-		{downloadjob.StageInstalling, false, false},
-		{downloadjob.StageDone, false, true},
-		{downloadjob.StageFailed, false, true},
-		{downloadjob.StageCancelled, false, true},
+		{downloadjob.StageQueued, true, false, true},
+		{downloadjob.StageDownloading, true, false, true},
+		{downloadjob.StageInstalling, false, false, true},
+		{downloadjob.StageDone, false, true, true},
+		{downloadjob.StageFailed, false, true, true},
+		{downloadjob.StageCancelled, false, true, true},
+		{"unpacking", false, false, false},
 	}
 	for _, tc := range testCases {
 		t.Run(string(tc.stage), func(t *testing.T) {
 			assert.Equal(t, tc.waiting, tc.stage.Waiting())
 			assert.Equal(t, tc.finished, tc.stage.Finished())
+			assert.Equal(t, tc.known, tc.stage.Known())
 		})
 	}
 }

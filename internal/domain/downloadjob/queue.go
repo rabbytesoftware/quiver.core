@@ -1,14 +1,16 @@
 package downloadjob
 
 import (
+	"encoding/json"
+	"fmt"
 	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 type Queue struct {
-	Paused bool  `json:"paused" yaml:"paused"`
-	Jobs   []Job `json:"jobs" yaml:"jobs"`
+	Paused bool
+	Jobs   []Job
 }
 
 func (q Queue) Find(
@@ -51,4 +53,19 @@ func (q Queue) Front() (Job, bool) {
 		return Job{}, false
 	}
 	return waiting[0], true
+}
+
+func (q Queue) MarshalJSON() ([]byte, error) {
+	return json.Marshal(storedQueueOf(q))
+}
+
+func (q *Queue) UnmarshalJSON(
+	data []byte,
+) error {
+	stored := storedQueue{}
+	if err := json.Unmarshal(data, &stored); err != nil {
+		return fmt.Errorf("read the stored queue: %w", err)
+	}
+	*q = stored.queue()
+	return nil
 }

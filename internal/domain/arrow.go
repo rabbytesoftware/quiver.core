@@ -147,3 +147,15 @@ func (s ArrowState) IsActive() bool {
 		s == ArrowStateInstalling ||
 		s == ArrowStateUpdating
 }
+
+func (s ArrowState) CanBegin(
+	method string,
+) bool {
+	switch method {
+	case MethodInstall:
+		return s == ArrowStateAbsent || s == ArrowStateRemoved
+	case MethodUninstall:
+		return s == ArrowStateReady || s == ArrowStateOutdated
+	}
+	return s == ArrowStateReady || s == ArrowStateOutdated || s == ArrowStateRunning
+}
