@@ -75,3 +75,10 @@ The rules half gets one more hash after 586b4c22: merge it when claude/atlantis-
 
 ## 19:03Z
 The rules half is final: merge claude/atlantis-ext-rules at ae1f0f68, one commit after 586b4c22. Nothing more comes from there. Then G9 to G12, and FINISHED with the new hash.
+
+## 19:13Z
+4b641101, internal/engine/wizard/internal/step/run/internal/shelltext (from reading the code, nothing run):
+
+1. writer.go textOf/carry: a second shell can still expand a kept name to nothing. Inside single quotes textOf returns early, so env[name] is never set, also for a reserved name: `sh -c 'rm -rf "dir/${REF}"'` gives the inner sh the text ${REF}, it has no REF, and removes dir/. A name that is not reserved gets no env entry at all, so `sh -c "rm -rf dir/${DATA_DIR}"` (DATA_DIR unfilled) does the same. Right: whatever a second shell expands for a kept name is its own text, however it is quoted (mind names the process environment already holds, such as HOME).
+
+2. reader.go takenInCommand: `<<` inside $(( )) is a shift, but it opens a here document that never ends. In `n=$((1<<2))` followed by `rm -rf 'dir/${REF}'` on the next line, the program gets ${QUIVER_TEXT_1} inside the single quotes.
