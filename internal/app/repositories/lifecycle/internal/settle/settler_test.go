@@ -728,3 +728,56 @@ func checkInterrupted(
 	require.ErrorIs(t, err, tc.want)
 	assert.Equal(t, tc.wantLog, log.all())
 }
+
+func TestSettler_WhatWasKeptGoesOnceItIsNoLongerNeeded(
+	t *testing.T,
+) {
+	record := func(uc *harness) error { return uc.settler.Record(t.Context(), rollingRow, rollingTarget()) }
+	restore := func(uc *harness) error { return uc.settler.RestoreInterrupted(t.Context(), rollingRow) }
+	end := func(outcome domainRuntime.ExecutionOutcome) func(uc *harness) error {
+		return func(uc *harness) error {
+			uc.targets.Put(rollingRow, rollingTarget())
+			uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, outcome))
+			return nil
+		}
+	}
+	unwritable := func(a *mocks.MockArrow) {
+		a.StageTargetFn = func(context.Context, domain.Namespace, manifest.Fetched) (*domain.Arrow, error) {
+			return nil, assert.AnError
+		}
+	}
+	gone := func(a *mocks.MockArrow) {
+		a.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, apperrors.ErrNotFound }
+	}
+	asItIs := func(*mocks.MockArrow) {}
+	testCases := []struct {
+		name  string
+		hurt  func(a *mocks.MockArrow)
+		do    func(uc *harness) error
+		fails error
+		goes  int
+	}{
+		{"the update is done", asItIs, end(domainRuntime.ExecutionOutcomeSuccess), nil, 1},
+		{"the update failed and is restored", asItIs, end(domainRuntime.ExecutionOutcomeFailed), nil, 1},
+		{"the update failed and cannot be restored", unwritable, end(domainRuntime.ExecutionOutcomeFailed), nil, 0},
+		{"a finished update is recorded", asItIs, record, nil, 1},
+		{"a cut-off update is restored", asItIs, restore, nil, 1},
+		{"a cut-off update cannot be restored", unwritable, restore, assert.AnError, 0},
+		{"the arrow is gone", gone, restore, apperrors.ErrNotFound, 1},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, rt, _ := commitFixture(true, nil)
+			tc.hurt(a)
+			uc, forgotten := newUC(a, rt, &mocks.MockGraph{}), 0
+			uc.kept.ForgetInstalledFn = func(domain.Namespace) error {
+				forgotten++
+				return assert.AnError
+			}
+
+			require.ErrorIs(t, tc.do(uc), tc.fails)
+
+			assert.Equal(t, tc.goes, forgotten)
+		})
+	}
+}

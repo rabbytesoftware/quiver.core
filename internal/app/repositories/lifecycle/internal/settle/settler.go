@@ -2,6 +2,7 @@ package settle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -190,6 +191,7 @@ func (s *settler) settleUpdate(
 		failure = s.commitUpdate(ctx, rt.Ref, target)
 	}
 	if failure == nil {
+		s.forgetInstalled(ctx, rt.Ref)
 		return nil
 	}
 	restoreCtx, cancel, ok := s.afterSettle(ctx)
@@ -279,6 +281,7 @@ func (s *settler) Record(
 	if err != nil {
 		return fmt.Errorf("update: advance %s: %w", ns, err)
 	}
+	s.forgetInstalled(ctx, ns)
 	return s.reconciled(ctx, ns)
 }
 
@@ -324,6 +327,9 @@ func (s *settler) stageInstalled(
 	ns domain.Namespace,
 ) error {
 	row, err := s.arrow.Get(ctx, ns)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		s.forgetInstalled(ctx, ns)
+	}
 	if err != nil {
 		return fmt.Errorf("read %s to restore its installed manifest: %w", ns, err)
 	}
@@ -334,5 +340,15 @@ func (s *settler) stageInstalled(
 	if _, err := s.arrow.StageTarget(ctx, ns, *installed); err != nil {
 		return fmt.Errorf("restore the installed manifest of %s: %w", ns, err)
 	}
+	s.forgetInstalled(ctx, ns)
 	return nil
+}
+
+func (s *settler) forgetInstalled(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if err := s.manifests.ForgetInstalled(ns); err != nil {
+		slog.WarnContext(ctx, "update: delete the manifest kept for a restore", "ns", ns, "err", err)
+	}
 }

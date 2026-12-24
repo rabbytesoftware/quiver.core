@@ -409,12 +409,13 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 		restored []bool
 	}{
 		{
-			name: "stop fails before anything is staged",
+			name: "stop fails",
 			arrange: func(f *bracketFixture, _ context.CancelFunc) {
 				f.setState(domain.ArrowStateRunning)
 				f.runtime.BeginStopFn = func(context.Context, domain.Namespace) error { return boom }
 			},
-			wantErr: boom,
+			wantErr:  boom,
+			restored: underALiveContext,
 		},
 		{
 			name: "staging itself fails",

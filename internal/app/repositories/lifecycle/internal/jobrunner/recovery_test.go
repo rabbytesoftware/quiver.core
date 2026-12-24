@@ -9,6 +9,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -115,7 +116,7 @@ func TestRecovery_ARunThatWasCutOff_IsRestoredBeforeItsJobIsOver(
 			h.start()
 
 			assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
-			assert.Equal(t, []string{"a"}, h.core.restored)
+			assert.Equal(t, []domain.Namespace{nsOf("a")}, h.core.restored)
 		})
 	}
 }
@@ -134,6 +135,26 @@ func TestRecovery_WhatCannotBeRestoredYet_IsRestoredLater(
 	h.runner.Wake()
 
 	assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
+}
+
+func TestRecovery_WhatAnEarlierJobCouldNotRestore_IsTriedAtTheNextStart(
+	t *testing.T,
+) {
+	for name, restErr := range map[string]error{"restored": nil, "still not": assert.AnError} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.core.restErr = restErr
+			h.keepInstalled("gone", "a", "b")
+			h.enqueue("a", "b")
+			require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+			h.core.runtimes[nsOf("a")] = succeeded("a")
+
+			h.start()
+
+			h.next("fetch v1", "b")
+			assert.ElementsMatch(t, []domain.Namespace{nsOf("gone"), nsOf("b")}, h.core.restored)
+		})
+	}
 }
 
 func TestRecovery_AnEndThatCannotBeWritten_IsWrittenLater(

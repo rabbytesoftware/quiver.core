@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	queuemocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
@@ -36,7 +37,7 @@ type fakeCore struct {
 	sizeErr  map[domain.Namespace]error
 	orderErr error
 	needs    map[domain.Namespace][]domain.Namespace
-	restored []string
+	restored []domain.Namespace
 	restErr  error
 	lisErr   error
 	listened chan domain.Namespace
@@ -107,7 +108,7 @@ func (f *fakeCore) Restore(
 ) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.restored = append(f.restored, job.ID)
+	f.restored = append(f.restored, job.Namespace)
 	return f.restErr
 }
 
@@ -275,7 +276,7 @@ func newHarness(
 			ended:    make(chan domainRuntime.ArrowRuntime, 1),
 		},
 	}
-	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
+	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core}
 	h.runner = jobrunner.New(queue, h.core, performers, h.held)
 	require.NoError(t, queue.OnChanged(h.changed))
 	stored.Ready()
@@ -310,6 +311,16 @@ func (h *harness) enqueue(
 			ID: id, Namespace: nsOf(id), Verb: downloadjob.VerbInstall,
 			Target: domain.Available{Ref: "v1", Commit: "c1"}, Holding: h.held.Folder(nsOf(id)),
 		}))
+	}
+}
+
+func (h *harness) keepInstalled(
+	ids ...string,
+) {
+	h.t.Helper()
+	for _, id := range ids {
+		installed := manifest.Fetched{Arrow: &domain.Arrow{Namespace: nsOf(id)}}
+		require.NoError(h.t, h.held.KeepInstalled(nsOf(id), installed))
 	}
 }
 

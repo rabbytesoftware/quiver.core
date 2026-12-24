@@ -113,7 +113,7 @@ The engine accepts `engine.WithHomeDir(dir)` for tests and isolated environments
       installed.json                                         ← an update's: the manifest of what is installed
 ```
 
-`downloads/` is beside Vault's two trees and belongs to `lifecycle/internal/holding`. Vault only gives it the folder's name: `vault.FolderName(ns)`, the same encoding as a cache file. `paths.Downloads()` is its root. The two manifests are written before the steps that may need them and deleted when the job is over, also a failed one whose files stay ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). A folder is deleted when its job is done or cancelled, when a failed one is cleared from the list, and when the arrow is uninstalled or removed. At a start, folders no job owns are deleted too: only names `vault.FolderName` can have made, and never through a link.
+`downloads/` is beside Vault's two trees and belongs to `lifecycle/internal/holding`. Vault only gives it the folder's name: `vault.FolderName(ns)`, the same encoding as a cache file. `paths.Downloads()` is its root. The two manifests are written before the steps that may need them. `target.json` is deleted when the job is over, also a failed one whose files stay; `installed.json` only when the update is recorded or the installed manifest is back on the row, else the next start tries again ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). A folder is deleted when its job is done or cancelled, when a failed one is cleared from the list, and when the arrow is uninstalled or removed. At a start, folders no job owns are deleted too: only names `vault.FolderName` can have made, and never through a link.
 
 Two distinct keying strategies coexist:
 

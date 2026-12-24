@@ -16,6 +16,7 @@ type recovery struct {
 	queue      Queue
 	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
+	holding    Holding
 	done       bool
 }
 
@@ -24,8 +25,9 @@ func newRecovery(
 	queue Queue,
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
+	holding Holding,
 ) *recovery {
-	return &recovery{ledger: ledger, queue: queue, runtime: runtime, performers: performers}
+	return &recovery{ledger: ledger, queue: queue, runtime: runtime, performers: performers, holding: holding}
 }
 
 func (r *recovery) recover(
@@ -33,11 +35,30 @@ func (r *recovery) recover(
 	queue downloadjob.Queue,
 ) {
 	r.done = true
+	r.restoreLeft(ctx, queue)
 	for _, job := range queue.Jobs {
 		if job.Stage.Finished() {
 			continue
 		}
 		r.recoverJob(ctx, job)
+	}
+}
+
+func (r *recovery) restoreLeft(
+	ctx context.Context,
+	queue downloadjob.Queue,
+) {
+	for _, ns := range r.holding.Unrestored() {
+		job, found := queue.Unfinished(ns)
+		if found && job.Stage == downloadjob.StageInstalling {
+			continue
+		}
+		err := r.restore(ctx, downloadjob.Job{Namespace: ns, Verb: downloadjob.VerbUpdate})
+		if err == nil {
+			continue
+		}
+		slog.WarnContext(ctx, "job runner: what was installed could not be restored, trying again at the next start",
+			"ns", ns, "err", err)
 	}
 }
 

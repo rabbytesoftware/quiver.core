@@ -31,6 +31,7 @@ func (b *beginning) BeginUpdate(
 type harness struct {
 	targets bracket.Targets
 	commits *mocks.Commits
+	kept    *mocks.Manifests
 	settler Settler
 	deps    deps.Deps
 	updater bracket.Updater
@@ -46,11 +47,12 @@ func newDetachedUC(
 	h := &harness{
 		targets: bracket.NewTargets(),
 		commits: mocks.NewCommits(),
+		kept:    &mocks.Manifests{},
 		runtime: &beginning{MockRuntime: rt, begun: make(chan struct{}, 1)},
 	}
-	h.settler = New(a, rt, h.targets, h.commits, &mocks.Manifests{})
+	h.settler = New(a, rt, h.targets, h.commits, h.kept)
 	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
-	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, &mocks.Manifests{})
+	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, h.kept)
 	return h
 }
 

@@ -159,14 +159,7 @@ func (u *updater) begin(
 	if err := u.keepInstalled(ctx, job.Namespace); err != nil {
 		return err
 	}
-
-	if err := u.deps.StopIfRunning(ctx, job.Namespace); err != nil {
-		return fmt.Errorf("update: stop: %w", err)
-	}
-	if err := u.runtime.SettlePorts(ctx, job.Namespace); err != nil {
-		return fmt.Errorf("update: close the ports: %w", err)
-	}
-	began, err := u.stageAndBegin(ctx, job, current, target)
+	began, err := u.stopAndBegin(ctx, job, current, target)
 	if err != nil && !began {
 		u.settler.RestoreAbandoned(ctx, job.Namespace)
 	}
@@ -185,6 +178,21 @@ func (u *updater) keepInstalled(
 		return fmt.Errorf("update: %w", err)
 	}
 	return nil
+}
+
+func (u *updater) stopAndBegin(
+	ctx context.Context,
+	job downloadjob.Job,
+	current *domain.Arrow,
+	target manifest.Fetched,
+) (began bool, err error) {
+	if err := u.deps.StopIfRunning(ctx, job.Namespace); err != nil {
+		return false, fmt.Errorf("update: stop: %w", err)
+	}
+	if err := u.runtime.SettlePorts(ctx, job.Namespace); err != nil {
+		return false, fmt.Errorf("update: close the ports: %w", err)
+	}
+	return u.stageAndBegin(ctx, job, current, target)
 }
 
 func (u *updater) stageAndBegin(

@@ -12,6 +12,9 @@ type Manifests struct {
 		ns domain.Namespace,
 		installed manifest.Fetched,
 	) error
+	ForgetInstalledFn func(
+		ns domain.Namespace,
+	) error
 	KeepTargetFn func(
 		ns domain.Namespace,
 		target manifest.Fetched,
@@ -40,6 +43,15 @@ func (m *Manifests) Installed(
 		return nil
 	}
 	return &manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}, Filename: InstalledFilename, Release: release}
+}
+
+func (m *Manifests) ForgetInstalled(
+	ns domain.Namespace,
+) error {
+	if m.ForgetInstalledFn != nil {
+		return m.ForgetInstalledFn(ns)
+	}
+	return nil
 }
 
 func (m *Manifests) KeepTarget(
