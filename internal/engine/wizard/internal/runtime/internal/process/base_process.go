@@ -43,7 +43,8 @@ type baseProcess struct {
 	done    chan struct{}
 	left    []domainRuntime.ProcessID
 
-	isKilled atomic.Bool
+	isGivenUp bool
+	isKilled  atomic.Bool
 
 	mu          sync.RWMutex
 	isFirstOver bool
@@ -116,7 +117,7 @@ func (p *baseProcess) start(
 	ctx context.Context,
 	identify Identify,
 ) error {
-	held, err := newLeash(p.cmd, p.config)
+	held, err := newLeash(p.cmd)
 	if err != nil {
 		return fmt.Errorf("process: start: %w", err)
 	}
@@ -158,6 +159,7 @@ func (p *baseProcess) giveUp(
 	cause error,
 ) error {
 	err := p.endFirst()
+	p.isGivenUp = true
 	close(p.known)
 	if err != nil {
 		go p.collect()
@@ -175,6 +177,9 @@ func (p *baseProcess) kill(
 	ctx context.Context,
 ) error {
 	<-p.known
+	if p.isGivenUp {
+		return nil
+	}
 	p.noteKilled(ctx)
 	if !p.isKilled.Load() {
 		return nil
@@ -192,7 +197,7 @@ func (p *baseProcess) noteKilled(
 ) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	mayGoOn := p.started.PID > 0 && p.patience > 0 && isToGoOnWithoutUs(ctx)
+	mayGoOn := p.patience > 0 && isToGoOnWithoutUs(ctx)
 	isFirstOver := p.isFirstOver || hasEnded(p.started.PID)
 	p.isKilled.Store(!mayGoOn || !isFirstOver)
 	if mayGoOn && !isFirstOver {

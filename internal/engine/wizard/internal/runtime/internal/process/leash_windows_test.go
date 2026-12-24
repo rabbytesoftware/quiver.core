@@ -3,6 +3,7 @@
 package process
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 )
 
@@ -23,7 +23,7 @@ func leashed(
 ) *leash {
 	t.Helper()
 	cmd.SysProcAttr = &syscall.SysProcAttr{}
-	held, err := newLeash(cmd, &models.Config{})
+	held, err := newLeash(cmd)
 	require.NoError(t, err)
 	require.NoError(t, held.start(t.Context(), cmd))
 	found, err := proclist.New().Identify(cmd.Process.Pid)
@@ -73,4 +73,22 @@ func TestLeash_ItIsGoneAlready_IsNoFailure(
 
 	assert.NoError(t, held.letRun(cmd.Process.Pid))
 	held.collect(cmd)
+}
+
+func TestLeash_TheRunIsOverAlready_CreatesNoProgram(
+	t *testing.T,
+) {
+	mark := filepath.Join(t.TempDir(), "mark")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cmd := exec.CommandContext(ctx, "cmd.exe", "/C", "echo ran > "+mark)
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	held, err := newLeash(cmd)
+	require.NoError(t, err)
+	defer held.release()
+
+	require.ErrorIs(t, held.start(ctx, cmd), context.Canceled)
+
+	assert.Nil(t, cmd.Process)
+	assert.NoFileExists(t, mark)
 }

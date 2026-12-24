@@ -11,7 +11,6 @@ import (
 	"syscall"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
 const (
@@ -26,9 +25,8 @@ type leash struct {
 
 func newLeash(
 	cmd *exec.Cmd,
-	config *models.Config,
 ) (*leash, error) {
-	if !config.ShellWrap {
+	if !isShellLine(cmd.Args) {
 		return &leash{}, nil
 	}
 	hears, says, err := os.Pipe()

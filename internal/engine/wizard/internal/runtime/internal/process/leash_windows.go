@@ -12,7 +12,6 @@ import (
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/job"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
 type leash struct {
@@ -25,7 +24,6 @@ type leash struct {
 
 func newLeash(
 	_ *exec.Cmd,
-	_ *models.Config,
 ) (*leash, error) {
 	ours, err := job.EndingWithUs()
 	if err != nil {
@@ -38,6 +36,9 @@ func (l *leash) start(
 	ctx context.Context,
 	cmd *exec.Cmd,
 ) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	begun, err := spawn(cmd, l.ours.Handle())
 	if err != nil {
 		return err

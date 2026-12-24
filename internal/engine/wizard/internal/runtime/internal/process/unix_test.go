@@ -110,3 +110,19 @@ func TestNew_WhatTheProgramSees_IsAsIfNothingHadHeldIt(
 	assert.Equal(t, []string{"sh", strconv.Itoa(os.Getpid())}, fields[:2])
 	assert.Equal(t, fields[2], fields[3])
 }
+
+func TestEndsByItself_AnotherSignalThanOurs_IsNotUs(
+	t *testing.T,
+) {
+	tests := map[syscall.Signal]bool{syscall.SIGTERM: true, syscall.SIGINT: true, syscall.SIGKILL: false}
+	for signal, want := range tests {
+		t.Run(signal.String(), func(
+			t *testing.T,
+		) {
+			pid := startEcho(t)
+			require.NoError(t, syscall.Kill(pid, signal))
+
+			assert.Equal(t, want, endsByItself(pid, testGrace))
+		})
+	}
+}

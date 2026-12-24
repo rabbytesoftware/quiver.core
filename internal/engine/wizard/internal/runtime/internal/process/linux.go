@@ -5,11 +5,16 @@ package process
 import (
 	"errors"
 	"fmt"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
 
-const byASignal = 2
+const (
+	byASignal   = 2
+	fieldsTold  = 32
+	statusField = 6
+)
 
 func awaitFirst(
 	pid int,
@@ -40,5 +45,7 @@ func awaitEndByItself(
 	for errors.Is(err, unix.EINTR) {
 		err = unix.Waitid(unix.P_PID, pid, &told, unix.WEXITED|unix.WNOWAIT, nil)
 	}
-	return err == nil && told.Code != byASignal
+	status := (*[fieldsTold]int32)(unsafe.Pointer(&told))[statusField]
+	isOurs := told.Code == byASignal && status == int32(unix.SIGKILL)
+	return err == nil && !isOurs
 }

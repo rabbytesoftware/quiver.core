@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 )
 
 func numbered(
@@ -95,6 +97,35 @@ func TestEndFirstAlone_ItEndedByItselfBeforeTheSignal_TheOthersGoOn(
 			process.isKilled.Store(true)
 
 			process.endFirstAlone(t.Context())
+
+			assert.Equal(t, tc.want, process.isKilled.Load())
+		})
+	}
+}
+
+func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
+	t *testing.T,
+) {
+	over, running := startOver(t), startEcho(t)
+	tests := map[string]struct {
+		pid         int
+		isFirstOver bool
+		want        bool
+	}{
+		"the first one runs":                {running, false, true},
+		"the first one is over":             {running, true, false},
+		"nobody has noticed yet that it is": {over, false, false},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			process := &baseProcess{patience: time.Minute, grace: testGrace, isFirstOver: tc.isFirstOver}
+			process.cmd = &exec.Cmd{Process: numbered(t, tc.pid)}
+			process.started.PID = tc.pid
+
+			process.noteKilled(endingWith(t, shutdown.ErrEnding))
 
 			assert.Equal(t, tc.want, process.isKilled.Load())
 		})

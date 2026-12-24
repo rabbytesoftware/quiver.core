@@ -137,3 +137,20 @@ func TestBelongs_ItsFolderOrAnyOfItsPrograms(
 		})
 	}
 }
+
+func TestBelongs_AnArgumentThroughALink_IsTheSamePlace(
+	t *testing.T,
+) {
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	own, link := filepath.Join(folder, "arrow"), filepath.Join(folder, "link")
+	require.NoError(t, os.Mkdir(own, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(own, "server.py"), nil, 0o600))
+	if err := os.Symlink(own, link); err != nil {
+		t.Skipf("this system makes no links: %v", err)
+	}
+	places := placesIn(map[int][]string{1: {filepath.Join(link, "server.py")}})
+	python := runtime.Entry{ProcessID: domainRuntime.ProcessID{PID: 1}, Path: "/usr/bin/python3"}
+
+	assert.True(t, sighting.Belongs([]runtime.Entry{python}, places, []string{own}))
+}

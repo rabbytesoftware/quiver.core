@@ -83,6 +83,7 @@ func (s *stopping) withoutIdentity(
 	found, recognition := s.recognise(ctx, models.RecogniseRequest{PID: process.PID, WorkDir: req.WorkDir, Before: req.Recorded})
 	switch recognition {
 	case models.RecognitionArrow:
+		req.Process = found
 		return s.identified(ctx, req, found, exec)
 	case models.RecognitionNobody:
 		return s.runner.Run(ctx, req, nobody{}, exec)

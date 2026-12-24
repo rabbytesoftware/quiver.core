@@ -11,8 +11,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
 func leashed(
@@ -21,7 +19,7 @@ func leashed(
 ) (*exec.Cmd, *leash) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", line)
-	held, err := newLeash(cmd, &models.Config{ShellWrap: true})
+	held, err := newLeash(cmd)
 	require.NoError(t, err)
 	return cmd, held
 }
@@ -87,7 +85,7 @@ func TestLeash_AProgramWithoutAShell_IsNotHeld(
 	t *testing.T,
 ) {
 	cmd := exec.CommandContext(t.Context(), "true")
-	held, err := newLeash(cmd, &models.Config{})
+	held, err := newLeash(cmd)
 	require.NoError(t, err)
 	begin(t, cmd, held)
 

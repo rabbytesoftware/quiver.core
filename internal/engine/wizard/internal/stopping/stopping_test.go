@@ -345,3 +345,19 @@ func TestStop_ItIsKnownWhoseTheNumberIs(
 		})
 	}
 }
+
+func TestStop_ARecognisedProgramAndTheStopIsOver_IsLeftAlone(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var asked models.RecogniseRequest
+	unidentified := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42}}}
+	programs := &fakeRuntime{program: &fakeProgram{isRunning: true}}
+	exec := models.NewExecution(1)
+
+	New(fakeRunner{run: onlySteps}, programs, answering(models.RecognitionArrow, &asked)).Stop(ctx, requestOf(unidentified), nil, exec)
+
+	assert.Empty(t, programs.ended)
+	assert.Equal(t, &recorded, exec.Left())
+}

@@ -81,10 +81,23 @@ func awaitEndByItself(
 func endAlone(
 	first *os.Process,
 ) error {
-	process, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(first.Pid))
-	if err != nil {
+	var err error
+	heldErr := first.WithHandle(func(
+		handle uintptr,
+	) {
+		err = terminate(windows.Handle(handle))
+	})
+	return errors.Join(heldErr, err)
+}
+
+func terminate(
+	process windows.Handle,
+) error {
+	self := windows.CurrentProcess()
+	var ending windows.Handle
+	if err := windows.DuplicateHandle(self, process, self, &ending, windows.PROCESS_TERMINATE, false, 0); err != nil {
 		return err
 	}
-	defer func() { _ = windows.CloseHandle(process) }()
-	return windows.TerminateProcess(process, endedByUs)
+	defer func() { _ = windows.CloseHandle(ending) }()
+	return windows.TerminateProcess(ending, endedByUs)
 }

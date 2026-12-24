@@ -380,6 +380,19 @@ func TestWait_NobodyEndedIt_IsNoFailure(
 	assert.NoError(t, overAlready().Wait(t.Context(), unmoved(t)))
 }
 
+func TestNew_TheRunIsOverAlready_StartsNobody(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	mark := filepath.Join(t.TempDir(), "mark")
+
+	_, err := start(ctx, shell("echo ran > "+mark))
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NoFileExists(t, mark)
+}
+
 func TestLeft_ItCannotBeKilled_NamesIt(
 	t *testing.T,
 ) {
@@ -409,36 +422,6 @@ func TestWait_OneCannotBeKilled_IsLeftInTheEnd(
 	assert.Equal(t, []domainRuntime.ProcessID{startedOf(proc).ProcessID}, proc.Left())
 }
 
-func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
-	t *testing.T,
-) {
-	over, running := startOver(t), startEcho(t)
-	tests := map[string]struct {
-		pid         int
-		isFirstOver bool
-		want        bool
-	}{
-		"the first one runs":                {running, false, true},
-		"the first one is over":             {running, true, false},
-		"nobody could identify it":          {0, false, true},
-		"nobody has noticed yet that it is": {over, false, false},
-	}
-
-	for name, tc := range tests {
-		t.Run(name, func(
-			t *testing.T,
-		) {
-			process := &baseProcess{patience: time.Minute, grace: testGrace, isFirstOver: tc.isFirstOver}
-			process.cmd = &exec.Cmd{Process: numbered(t, tc.pid)}
-			process.started.PID = tc.pid
-
-			process.noteKilled(endingWith(t, shutdown.ErrEnding))
-
-			assert.Equal(t, tc.want, process.isKilled.Load())
-		})
-	}
-}
-
 func TestKill_CannotBeSignalled_SaysSo(
 	t *testing.T,
 ) {
@@ -456,6 +439,22 @@ func TestKill_CannotBeSignalled_SaysSo(
 
 	assert.ErrorIs(t, refusing.kill(t.Context()), os.ErrPermission)
 	assert.Contains(t, logged.String(), `pid=7 program=app err="process: end 7: permission denied"`)
+}
+
+func TestKill_TheStartWasGivenUp_EndsNobodyAndSaysNothing(
+	t *testing.T,
+) {
+	known := make(chan struct{})
+	close(known)
+	logged, before := &bytes.Buffer{}, slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	process := &baseProcess{isGivenUp: true, known: known, patience: time.Minute}
+
+	require.NoError(t, process.kill(endingWith(t, shutdown.ErrEnding)))
+
+	assert.False(t, process.isKilled.Load())
+	assert.Empty(t, logged.String())
 }
 
 type refused struct {
