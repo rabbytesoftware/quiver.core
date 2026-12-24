@@ -30,3 +30,6 @@ Layout only, checked on afd9dfd2. Please tidy before the last commit:
 
 ## 17:47Z
 Layout only, checked on eacd394e: `internal/app/repositories/runtime/internal/launch/launch_test.go:915` (`TestBegin_TheLogNamesTheStepsLeftOut`) goes four levels deep. Please tidy it with the other two deep spots before the last commit.
+
+## 17:52Z
+Layout only, checked on a2f6b482: `internal/engine/vault/opened_folder_test.go:175` (`TestVault_LegacyWorkDir_StillUsed`) goes four levels deep with the closure given to `t.Cleanup`. The nesting notes before this one are done.
