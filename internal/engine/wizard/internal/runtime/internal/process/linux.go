@@ -3,17 +3,20 @@
 package process
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
-	"unsafe"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
 const (
-	byASignal   = 2
-	fieldsTold  = 32
-	statusField = 6
+	byASignal = 2
+	exitField = 49
 )
 
 func awaitFirst(
@@ -45,7 +48,21 @@ func awaitEndByItself(
 	for errors.Is(err, unix.EINTR) {
 		err = unix.Waitid(unix.P_PID, pid, &told, unix.WEXITED|unix.WNOWAIT, nil)
 	}
-	status := (*[fieldsTold]int32)(unsafe.Pointer(&told))[statusField]
-	isOurs := told.Code == byASignal && status == int32(unix.SIGKILL)
-	return err == nil && !isOurs
+	return err == nil && (told.Code != byASignal || isEndedByAnotherSignal(pid))
+}
+
+func isEndedByAnotherSignal(
+	pid int,
+) bool {
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(string(raw[bytes.LastIndexByte(raw, ')')+1:]))
+	if len(fields) <= exitField {
+		return false
+	}
+	code, err := strconv.ParseUint(fields[exitField], 10, 32)
+	status := unix.WaitStatus(code)
+	return err == nil && status.Signaled() && status.Signal() != unix.SIGKILL
 }
