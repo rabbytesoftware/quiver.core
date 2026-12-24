@@ -314,6 +314,31 @@ An Arrow's **origin** is derived from it: `inferred` when `generator.name` is no
 `declared` otherwise. Hand-written manifests should omit `generator:`; the API reports any
 manifest carrying it as inferred.
 
+### 3.3 `netbridge:` — ports
+
+| Field | Meaning |
+|-------|---------|
+| `name` | The variable steps and the program read the number from, as `${NAME}` |
+| `protocol` | `tcp`, `udp` or `tcp/udp` |
+| `default` | The number to prefer. Another one is given when it is taken, so a program must read the variable |
+| `required` | Whether a run is refused when there is no number for it |
+
+A port has a number and, while something needs it, an opening to the internet. The number is
+reserved the first time a method uses the port, belongs to the Arrow under that name for as
+long as the Arrow is there, and is a variable of every method. Whether other computers on the
+internet can reach it depends on what runs:
+
+| Method | Opens |
+|--------|-------|
+| `execute` | Every declared port, except one that a custom method names and the steps of `install`, `update` and `execute` don't |
+| A custom method | The ports its steps name |
+| `install`, `update`, `stop`, `uninstall` | None. A step may still write a number into a file |
+
+A port is open from the moment the run has begun until it has ended, however it ended. A
+client asks the person before a method that opens one, and names the ports, so give them names
+a person can read. A router may refuse: the program then runs as always and can be reached
+from this computer and the local network.
+
 ---
 
 ## 4. Targets
@@ -625,9 +650,16 @@ tools:
 
 ### 7.2 `services:` — runtime service dependencies
 
-`services:` lists service Arrows that must be running alongside this Arrow during execution.
-Declaring an Arrow in `services:` implies install-time installation as well. The same
-namespace must not appear in both `tools:` and `services:` within the same target —
+`services:` lists service Arrows that run alongside this Arrow during execution. They are
+installed with it and nothing more: installing, updating or switching starts none.
+
+Starting the Arrow starts its services first, in the order listed, each after its own. They
+stop when the Arrow has ended, however it ended, unless another running Arrow needs them or
+the person started them. A service that can't be started stops the start. Quiver knows that a
+service runs, not that it is ready to answer: an Arrow that needs an answer from it must wait
+for one itself.
+
+The same namespace must not appear in both `tools:` and `services:` within the same target —
 `ToolsServicesRule` raises `tools_services_overlap`.
 
 ```yaml
@@ -636,7 +668,7 @@ services:
 ```
 
 A target that declares any `services:` must also define both `execute:` and `stop:` —
-otherwise the consumer would have no way to bracket the service's lifetime. This is enforced
+the time between them is when its services run. This is enforced
 by `ServiceConsumerLifecycleRule`.
 
 ### 7.3 `exports:` — named values exposed to dependents
@@ -1202,6 +1234,9 @@ methods:
     steps: [steps]           # required
 ```
 
+Clients list custom methods in the order the manifest has them. In a target with a `base:`
+the base's come first, and then the ones the target adds.
+
 ### 9.2 Per-target autonomy
 
 Each target declares only the methods that are meaningful for it. There is no cross-target
@@ -1233,8 +1268,8 @@ ones.
 | 1 (lowest) | Built-in runtime variables | `${INSTALL_PATH}`, `${WORKDIR}`, `${ARROW_NAMESPACE}`, `${PLATFORM}`, `${REF}` |
 | 2 | Dependency exports + their built-ins | `${github.com/valve/steamcmd.steamcmd}` |
 | 3 | Manifest-level `variables:` defaults | `variables[].default` |
-| 4 | Netbridge port allocations | Port `name` → allocated port number as string |
-| 5 | Stored variables | Most recent completed execution — answers only: never a built-in such as `${REF}` or a dependency's value, which are computed for every run |
+| 4 | Stored variables | Most recent completed execution — answers only: never a built-in such as `${REF}` or a dependency's value, which are computed for every run |
+| 5 | Ports | Port `name` → its number as string, for every port the Arrow holds |
 | 6 (highest) | User-provided overrides | Key-value pairs from the request body |
 
 ### 10.1 Built-in variables

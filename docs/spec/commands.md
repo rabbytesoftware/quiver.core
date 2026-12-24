@@ -128,6 +128,8 @@ Starts the uninstall lifecycle. Validation requires `State == ready` and no in-f
 
 Starts a custom or built-in `_execute`-style method from `ready` (or another whitelist supplied via the `AvailableIn` field). Validation rejects nil aggregates and any in-flight execution. When `AvailableIn` is empty the only allowed source state is `ready`; otherwise the current state must appear in the list — the use case layer populates `AvailableIn` from `method.AvailableIn` in the manifest. The emitted aggregate sets `State = running` and seeds `Execution` with the requested method.
 
+It also records `Ports`, the names of the ports this run opens, and `Service`, which is true only when Quiver started the arrow because another one needs it (`runtime.BeginService`). A stop replaces the execution but carries both along: its ports stay open until the arrow has stopped, and the stop of a service is still the stop of a service.
+
 ### `BeginStop` (`runtime.begun`)
 
 Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, replaces `Execution` with the `_stop` method block, and preserves the prior PID so the reaction can locate the process. If concurrent `AdvanceStep`/`RecordPID` writes from the running execution cause an OCC conflict, the repository retries the send up to five times before surfacing `ErrStateViolation`.
@@ -146,7 +148,7 @@ Records that one step inside the active execution changed status (`pending → r
 
 ### `RestartExecution` (`runtime.step_advanced`)
 
-Replaces the active execution's steps with fresh ones, all `pending`, and clears its PID; the execution's id, method, variables and work directory, the state and `LastReturn` stay. Sent by the drain goroutine when an install or update failed on a checksum mismatch and the manifest, refreshed from its host, produced different steps (see [usecases.md](./usecases.md#drain-goroutine--wizard--asynx-bridge)). It carries the `runtime.step_advanced` event name so the step-progress subscribers, and through them the WebSocket hub, republish the reset snapshot. A stale execution id is rejected with `ErrExecutionSuperseded`, like every other progress command.
+Replaces the active execution's steps with fresh ones, all `pending`, and clears its PID; the execution's id, method, variables, work directory, `Ports` and `Service`, the state and `LastReturn` stay. Sent by the drain goroutine when an install or update failed on a checksum mismatch and the manifest, refreshed from its host, produced different steps (see [usecases.md](./usecases.md#drain-goroutine--wizard--asynx-bridge)). It carries the `runtime.step_advanced` event name so the step-progress subscribers, and through them the WebSocket hub, republish the reset snapshot. A stale execution id is rejected with `ErrExecutionSuperseded`, like every other progress command.
 
 ### `RecordPID` (`runtime.pid_recorded`)
 
@@ -182,20 +184,17 @@ Triggered when the user follows a collection through the API. The use case layer
 
 ## PortAllocation Commands
 
-`PortAllocation` is the netbridge engine's aggregate. Each port (TCP or UDP, specific number) is a distinct aggregate identified by the port string. The aggregate carries the port number, protocol, owner key (the consumer that holds the lease), and a flag indicating whether external port forwarding has been configured. Both commands snapshot, like every command (see Snapshot Policy).
+`PortAllocation` is the netbridge engine's aggregate. Each port number is one aggregate, identified by that number. It carries the protocol, the owner, the name the manifest gives the port, and whether it should be open on the router. Every command snapshots (see Snapshot Policy).
 
 | Command | Event Name | Snapshot | Validates |
 |---|---|---|---|
-| `AllocatePort` | `port.Allocated` | yes | `current == nil` or zero-valued (port currently unallocated) |
-| `DeallocatePort` | `port.Deallocated` | yes | `current != nil` (port currently allocated) |
+| `AllocatePort` | `port.Allocated` | yes | the number is not allocated |
+| `OpenPort` | `port.Opened` | yes | allocated, and closed |
+| `ClosePort` | `port.Closed` | yes | allocated, and open |
+| `ReassignPort` | `port.Reassigned` | yes | allocated |
+| `DeallocatePort` | `port.Deallocated` | yes | allocated |
 
-### `AllocatePort` (`port.Allocated`)
-
-Records that a caller leased a specific port. Validation rejects the command if a non-zero allocation already exists for that port. The emitted aggregate stores the port, protocol, owner key, and forwarding flag.
-
-### `DeallocatePort` (`port.Deallocated`)
-
-Releases a port. Validation requires an existing allocation. The emitted aggregate is the zero value of `PortAllocation`, which the kernel treats as "available" for the next `AllocatePort`.
+`AllocatePort` gives a number to an owner under a name, closed. `OpenPort` is recorded before the router is asked and `ClosePort` after it, so a port the router may have open is always recorded as open. `ReassignPort` changes the owner, or gives a name to a port that an earlier Quiver allocated without one; whether it is open stays. `DeallocatePort` emits the zero value, which counts as free for the next `AllocatePort`. The rules around them are in [netbridge.md](netbridge.md).
 
 ---
 

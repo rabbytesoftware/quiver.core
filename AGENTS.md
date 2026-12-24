@@ -311,7 +311,7 @@ repositories/<name>/
     mocks/               ← test doubles for this repository
 ```
 
-`repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync and the stop/uninstall cascades. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, and `internal/watch/` the periodic version check.
+`repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync, the services that run with an arrow, and removing dependencies nobody needs. In the runtime repository, `internal/launch/` begins runs, `internal/exposure/` keeps an arrow's open ports equal to its run, `internal/openports/` names the ports a run opens, `internal/methodlist/` lists what an arrow can do, and `internal/serviceruns/` finds the services that run for another arrow. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, and `internal/watch/` the periodic version check.
 
 ---
 
@@ -402,7 +402,7 @@ Each engine is an interface received through DI. Read the interface definitions 
 | `Vault` | `engine/vault` | Cache manifests to disk; manage workdirs; TTL sweep |
 | `Wizard` | `engine/wizard` | Spawn and supervise processes for lifecycle steps; expose an arrow's `expose` entries on the OS (CLI commands, desktop entries) as part of its `_install`/`_update`/`_uninstall` runs; report and set up `PATH` |
 | `DepTree` | `engine/deptree` | Topological sort of dependency graphs |
-| `Netbridge` | `engine/netbridge` | Allocate/deallocate ephemeral ports |
+| `Netbridge` | `engine/netbridge` | Reserve port numbers for arrows, and open them on the router while a run needs them (see `docs/spec/netbridge.md`) |
 | `Surface` | `engine/surface` | Provision the unix socket an arrow serves its interface on, probe readiness, and build the handlers behind `/v0/ui/:ns/*path` (see `docs/spec/surface.md`) |
 
 ---
@@ -540,7 +540,9 @@ From usecases, always use the app-layer `graph.Graph` (not `engine/deptree` dire
 
 ### 15.10 Port allocation — `engine/netbridge`
 
-Called internally by the variable assembler when resolving port variables. You will rarely call this directly. New features needing ports should declare them as `netbridge` entries in the manifest.
+Called only by the runtime repository: the variable assembler reserves the ports a method uses (`Reserve`, `Ports`), and `runtime/internal/exposure` opens and closes them as runs begin and end (`Expose`). Which ports a method uses is `methodports.MethodPorts`, the one answer for reserving, opening and consent. New features needing ports should declare them as `netbridge` entries in the manifest.
+
+**Do NOT:** open or close a port anywhere else, wait for a router while an arrow starts, decide which ports a method uses a second time, reach a real router from a test (`internal/mocks.Netbridge`, or `WithStrategies` fakes inside the engine).
 
 ### 15.11 OS exposure + PATH — inside `engine/wizard`
 
@@ -558,15 +560,17 @@ Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `
 
 ### 15.13 Runtime execution state — `app/repositories/runtime`
 
-Injected into usecases. Methods include: `GetState`, `GetRuntime`, `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `MarkOutdated`, `ListenEnded`, `ReconcileVersionBadge`, and event hooks. Read the interface in `internal/app/repositories/runtime/runtime.go`.
+Injected into usecases. Methods include: `GetState`, `GetRuntime`, `BeginInstall`, `BeginExecution`, `BeginService` (the same start, recorded as made for another arrow), `ServiceRuns`, `Methods`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `MarkOutdated`, `ListenEnded`, `ReconcileVersionBadge`, and event hooks. Read the interface in `internal/app/repositories/runtime/runtime.go`.
 
 **Do NOT:** check process state via `os.FindProcess`, subscribe to Asynx topics for runtime events from usecases.
 
 ### 15.14 Runtime verbs + update bracket — `app/repositories/lifecycle`
 
-Injected into usecases. Methods: `Install` (with dependencies), `Uninstall`, `Execute`, `Update`, `Stop`, `Reset`, `Recheck` (PATCH re-check / catalog advance), `Settling`, `HoldBadge`, `Drain`, `Start` (subscribes its `runtime.ended` reaction; called by `repositories.New` through `wireLifecycle`). Read the interface in `internal/app/repositories/lifecycle/lifecycle.go`.
+Injected into usecases. Methods: `Install` (with dependencies), `Uninstall`, `Execute`, `Update`, `Stop`, `Reset`, `Recheck` (PATCH re-check / catalog advance), `Methods` (what an arrow can do, with the consent each needs), `StopUnneededServices`, `Settling`, `HoldBadge`, `Drain`, `Start` (subscribes its `runtime.ended` reaction; called by `repositories.New` through `wireLifecycle`). Read the interface in `internal/app/repositories/lifecycle/lifecycle.go`.
 
-**Do NOT:** orchestrate runtime verbs, take per-row locks or start goroutines in usecases; import the arrow, runtime or graph repository packages from `lifecycle` (declare the interface it needs in `lifecycle.go`).
+Services start with the arrow that needs them and stop when nothing running needs them; `internal/deps/services.go` is the only place that starts or stops one.
+
+**Do NOT:** start a service at install, update or switch, stop one a person started, orchestrate runtime verbs, take per-row locks or start goroutines in usecases; import the arrow, runtime or graph repository packages from `lifecycle` (declare the interface it needs in `lifecycle.go`).
 
 ### 15.15 WebSocket broadcasts — `app/hub`
 

@@ -1788,7 +1788,7 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-                        "description": "State violation, e.g. an update while the previous one is still settling",
+                        "description": "State violation, e.g. an update while the previous one is still settling, or a service of the arrow could not be started",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
@@ -2264,6 +2264,9 @@ const docTemplate = `{
                     "type": "integer",
                     "maximum": 65535,
                     "minimum": 1
+                },
+                "lease": {
+                    "type": "string"
                 }
             }
         },
@@ -2609,6 +2612,12 @@ const docTemplate = `{
                 },
                 "lifecycle": {
                     "$ref": "#/definitions/domain.TargetLifecycle"
+                },
+                "method_order": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "methods": {
                     "type": "object",
