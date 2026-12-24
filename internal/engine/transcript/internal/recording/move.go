@@ -3,6 +3,7 @@ package recording
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -13,24 +14,31 @@ func (r *recording) Move(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if err := r.rename(r.folder, folder); err != nil {
-		return fmt.Errorf("recording: move: %w", errors.Join(err, r.rename(folder, r.folder)))
+	moved, err := r.rename([]string{currentSuffix, olderSuffix, labelSuffix}, r.folder, folder)
+	if err != nil {
+		_, backErr := r.rename(moved, folder, r.folder)
+		return fmt.Errorf("recording: move: %w", errors.Join(err, backErr))
 	}
 	r.folder = folder
 	return nil
 }
 
 func (r *recording) rename(
+	suffixes []string,
 	from string,
 	to string,
-) error {
-	for _, suffix := range []string{currentSuffix, olderSuffix, labelSuffix} {
+) (moved []string, err error) {
+	for _, suffix := range suffixes {
 		err := os.Rename(filepath.Join(from, r.name+suffix), filepath.Join(to, r.name+suffix))
-		if ignoreMissing(err) != nil {
-			return err
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
+		if err != nil {
+			return moved, err
+		}
+		moved = append(moved, suffix)
 	}
-	return nil
+	return moved, nil
 }
 
 func (r *recording) Remove() error {

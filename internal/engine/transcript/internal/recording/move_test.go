@@ -46,6 +46,7 @@ func TestMove_CannotBeDone_StaysWhereItWas(
 	_, err := rec.Last(everything)
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(from, "one.log"))
+	assert.DirExists(t, filepath.Join(to, "one.old", "inside"), "what was there before stays there")
 }
 
 func TestRemove_TakesEveryFile(
