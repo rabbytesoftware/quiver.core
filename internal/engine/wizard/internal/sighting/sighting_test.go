@@ -90,6 +90,18 @@ func TestIsFrom_OnlyAProgramThatWasPlaced(
 	assert.False(t, sighting.IsFrom(runtime.Entry{Path: placed}, nil))
 }
 
+func placesIn(
+	known map[int][]string,
+) func(
+	pid int,
+) []string {
+	return func(
+		pid int,
+	) []string {
+		return known[pid]
+	}
+}
+
 func TestBelongs_ItsFolderOrAnyOfItsPrograms(
 	t *testing.T,
 ) {
@@ -121,13 +133,7 @@ func TestBelongs_ItsFolderOrAnyOfItsPrograms(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			placesOf := func(
-				pid int,
-			) []string {
-				return tc.places[pid]
-			}
-
-			assert.Equal(t, tc.want, sighting.Belongs(tc.programs, placesOf, own))
+			assert.Equal(t, tc.want, sighting.Belongs(tc.programs, placesIn(tc.places), own))
 		})
 	}
 }

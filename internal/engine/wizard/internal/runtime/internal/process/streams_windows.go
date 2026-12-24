@@ -21,11 +21,9 @@ func streamsOf(
 	cmd *exec.Cmd,
 ) (*streams, error) {
 	s := &streams{}
-	for _, stream := range []any{cmd.Stdin, cmd.Stdout, cmd.Stderr} {
-		if err := s.add(stream); err != nil {
-			s.close()
-			return nil, err
-		}
+	if err := errors.Join(s.add(cmd.Stdin), s.add(cmd.Stdout), s.add(cmd.Stderr)); err != nil {
+		s.close()
+		return nil, err
 	}
 	return s, nil
 }

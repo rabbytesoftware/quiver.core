@@ -79,26 +79,25 @@ func Belongs(
 	) []string,
 	own []string,
 ) bool {
-	return slices.ContainsFunc(programs, func(
-		program runtime.Entry,
+	places := make([]string, 0, len(programs))
+	for _, program := range programs {
+		places = append(places, program.Path)
+		places = append(places, placesOf(program.PID)...)
+	}
+	return slices.ContainsFunc(own, func(
+		folder string,
 	) bool {
-		places := append(placesOf(program.PID), program.Path)
-		return slices.ContainsFunc(places, isInside(own))
+		return isAnyInside(places, folder)
 	})
 }
 
-func isInside(
-	own []string,
-) func(
-	path string,
+func isAnyInside(
+	places []string,
+	folder string,
 ) bool {
-	return func(
-		path string,
+	return slices.ContainsFunc(places, func(
+		place string,
 	) bool {
-		return path != "" && slices.ContainsFunc(own, func(
-			folder string,
-		) bool {
-			return workfs.Inside(folder, path)
-		})
-	}
+		return place != "" && workfs.Inside(folder, place)
+	})
 }

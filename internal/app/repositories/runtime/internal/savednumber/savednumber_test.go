@@ -3,6 +3,7 @@ package savednumber_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
@@ -83,6 +84,21 @@ func newRuntimes(
 	return ax
 }
 
+func saveAll(
+	t *testing.T,
+	ax asynx.Asynx[domainRuntime.ArrowRuntime],
+	rows []domainRuntime.ArrowRuntime,
+) map[int]time.Time {
+	t.Helper()
+	times := map[int]time.Time{never: {}}
+	for i, row := range rows {
+		event, err := ax.SendWait(t.Context(), savedRow{row: row})
+		require.NoError(t, err)
+		times[i] = event.OccurredAt
+	}
+	return times
+}
+
 func TestSavedAt_IsTheTimeOfTheEventThatSavedTheNumber(
 	t *testing.T,
 ) {
@@ -120,18 +136,12 @@ func TestSavedAt_IsTheTimeOfTheEventThatSavedTheNumber(
 			t *testing.T,
 		) {
 			ax := newRuntimes(t)
-			times := map[int]int64{never: 0}
-			for i, row := range tc.rows {
-				event, err := ax.SendWait(t.Context(), savedRow{row: row})
-				require.NoError(t, err)
-				times[i] = event.OccurredAt.UnixNano()
-			}
+			times := saveAll(t, ax, tc.rows)
 
 			at, err := savednumber.SavedAt(t.Context(), ax, arrow, saved)
 
 			require.NoError(t, err)
-			assert.Equal(t, tc.want == never, at.IsZero())
-			assert.True(t, tc.want == never || at.UnixNano() == times[tc.want])
+			assert.True(t, times[tc.want].Equal(at))
 		})
 	}
 }

@@ -6,6 +6,16 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func isOpenAfter(
+	text string,
+) bool {
+	a := &arithmetic{}
+	for _, r := range text {
+		a.take(r)
+	}
+	return a.isOpen()
+}
+
 func TestArithmetic_IsOpenBetweenItsTwoParentheses(
 	t *testing.T,
 ) {
@@ -24,12 +34,7 @@ func TestArithmetic_IsOpenBetweenItsTwoParentheses(
 		t.Run(text, func(
 			t *testing.T,
 		) {
-			a := &arithmetic{}
-			for _, r := range text {
-				a.take(r)
-			}
-
-			assert.Equal(t, want, a.isOpen())
+			assert.Equal(t, want, isOpenAfter(text))
 		})
 	}
 }
