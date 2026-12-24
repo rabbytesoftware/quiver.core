@@ -652,7 +652,7 @@ When anything before the moves fails, the row was never touched. What was instal
 |---|---|---|
 | 1 | Folder | `vault.Rehome`. The folder keeps its place and its name ([vault.md §7.2](vault.md)) |
 | 2 | Ports | `netbridge.Reassign` |
-| 3 | Output | `Runtime.RenameOutput` |
+| 3 | Output | `Runtime.RenameOutput`, one method after the other. Under the new name only the output of a method that is about to move there is replaced, so what an earlier try moved stays |
 | 4 | State | `Runtime.Inherit`, then the old runtime is forgotten |
 | 5 | Row | `Arrow.Retarget` with the release of the job, then `Arrow.Remove` of the old one ([commands.md](commands.md)). The removal orders the folder of the old name and not the one that was moved |
 | 6 | Dependencies | `Retire` of what only the old version needed. The names are kept in the job. One that something else needs stays, and one that can't go now is kept in `PendingDepSync` for the next start |

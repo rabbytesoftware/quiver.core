@@ -65,17 +65,30 @@ func (a *archive) Rename(
 	if owner == next || len(moving)+len(lost) == 0 {
 		return nil
 	}
-	if err := a.remove(next); err != nil {
+	for _, slot := range slices.AppendSeq(slices.Clone(moving), maps.Keys(lost)) {
+		err = errors.Join(err, a.clear(slot.of(next)))
+	}
+	if err != nil {
 		return err
 	}
 	for _, slot := range moving {
-		err = errors.Join(err, a.move(slot, Slot{owner: next, method: slot.method}))
+		err = errors.Join(err, a.move(slot, slot.of(next)))
 	}
 	for slot, run := range lost {
 		delete(a.lost, slot)
-		a.lost[Slot{owner: next, method: slot.method}] = run
+		a.lost[slot.of(next)] = run
 	}
 	return err
+}
+
+func (a *archive) clear(
+	slot Slot,
+) error {
+	delete(a.lost, slot)
+	if _, isTaken := a.latest[slot]; !isTaken {
+		return nil
+	}
+	return a.forget(slot)
 }
 
 func (a *archive) move(
