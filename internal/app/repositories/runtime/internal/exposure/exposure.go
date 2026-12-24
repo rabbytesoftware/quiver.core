@@ -86,6 +86,7 @@ func (e *exposure) settle(
 ) {
 	done, err := e.turns.Take(ctx, ns)
 	if err != nil {
+		slog.WarnContext(ctx, "runtime: ports not settled", "ns", ns, "err", err)
 		return
 	}
 	defer done()
