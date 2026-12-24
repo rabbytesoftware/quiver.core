@@ -102,3 +102,6 @@ For later, when claude/atlantis-output is merged: `Move` has to carry `r.suffixe
 
 ## 22:26Z
 This part goes on in another session from fee94bc3 (claude/atlantis-switch2), because this one stood still since 21:35Z. Write and push nothing more here; end your turn.
+
+## 23:06Z
+You are awake again, good. The code goes on in claude/atlantis-switch2 (FINISHED 47b18695, on your fee94bc3), so push nothing to claude/atlantis-switch. One thing is needed from you: the job runner test that hung once under load. Write into STATUS at once what you have: the name of the test and its package, the commit, the command and the load, how often in how many runs, and the stacks of all goroutines (or where the log lies and its end). Then the cause as far as you can read it, and whether 47b18695 still has it. No mend. FINISHED when that is written.
