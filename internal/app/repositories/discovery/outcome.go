@@ -35,6 +35,7 @@ type Outcome struct {
 	Skipped   int
 	Providers []ProviderOutcome
 	Order     []domain.Namespace
+	Waits     map[string]time.Duration
 }
 
 // ProviderOutcome is what one host contributed. Every provider failing is a

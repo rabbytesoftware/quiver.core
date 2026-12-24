@@ -21,3 +21,5 @@ var ErrManifestNotFound = resolvers.ErrManifestNotFound
 var ErrFetchFailed = resolvers.ErrFetchFailed
 
 var ErrRepositoryTooLarge = resolvers.ErrRepositoryTooLarge
+
+type HostBusyError = resolvers.HostBusyError

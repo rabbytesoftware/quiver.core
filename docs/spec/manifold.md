@@ -187,6 +187,7 @@ Resolver-side errors:
 | `resolver.ErrNotFound` | Manifest file does not exist at any candidate path on the remote (HTTP 404 or missing path in cloned worktree). |
 | `resolver.ErrManifestNotFound` | Wraps `ErrNotFound`; returned only when **every** fetcher definitively reported the file absent, or when HTTP alone reported it absent at a pinned ref (`resolvers.ErrAbsentAtRef`, see above). A transport, timeout or rate-limit failure on any fetcher that ran keeps its own error instead. This is the only error that lets Fletcher run (§4.1). |
 | `resolver.ErrFetchFailed` | Network/transport failure: non-2xx HTTP status, clone failure, body read error, etc. |
+| `*resolver.HostBusyError` | Wraps `ErrFetchFailed`: the host answered 429, or 403 with a time to wait, which it carries. The other candidate names are not asked for. |
 | `resolver.ErrRepositoryTooLarge` | Wraps `ErrFetchFailed`: a fetch through git passed its limit on disk. |
 | `resolver.ErrUnsupportedPlatform` | Reserved for namespaces whose domain neither HTTP nor git can serve (currently unused — git is universal). |
 

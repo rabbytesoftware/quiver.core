@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -54,6 +56,7 @@ func (r *refresher) Refresh(
 	ctx context.Context,
 ) error {
 	var errs []error
+	busy := map[string]time.Duration{}
 	replaced := 0
 
 	for _, shelf := range r.cfg.Shelves {
@@ -61,11 +64,11 @@ func (r *refresher) Refresh(
 			errs = append(errs, fmt.Errorf("recommendation: refresh: %w", err))
 			break
 		}
-		swapped, err := r.refreshShelf(ctx, shelf)
-		if err != nil {
-			errs = append(errs, err)
+		if shelf.asksOneOf(busy) {
 			continue
 		}
+		swapped, err := r.refreshShelf(ctx, shelf, busy)
+		errs = append(errs, err)
 		if swapped {
 			replaced++
 		}
@@ -74,16 +77,19 @@ func (r *refresher) Refresh(
 	if replaced > 0 {
 		r.cfg.Hooks.Fire(ctx)
 	}
+	if len(busy) > 0 {
+		errs = append(errs, &HostsBusyError{RetryAfter: slices.Max(slices.Collect(maps.Values(busy)))})
+	}
 	return errors.Join(errs...)
 }
 
-// refreshShelf reports whether it replaced the shelf. A pass that found nothing
-// for a shelf that already has a snapshot leaves that snapshot alone.
 func (r *refresher) refreshShelf(
 	ctx context.Context,
 	shelf Shelf,
+	busy map[string]time.Duration,
 ) (bool, error) {
-	found, err := r.browse(ctx, shelf)
+	found, waits, err := r.browse(ctx, shelf)
+	maps.Copy(busy, waits)
 	if err != nil {
 		return false, fmt.Errorf("recommendation: refresh shelf %s: %w", shelf.ID, err)
 	}
@@ -91,6 +97,9 @@ func (r *refresher) refreshShelf(
 	previous, err := r.cfg.Store.Snapshot(ctx, shelf.ID)
 	if err != nil {
 		return false, fmt.Errorf("recommendation: refresh shelf %s: %w", shelf.ID, err)
+	}
+	if len(waits) > 0 && (len(previous.Entries) > 0 || len(found) == 0) {
+		return false, nil
 	}
 
 	entries := padded(found, previous.Entries, r.cfg.MinEntries)
@@ -103,26 +112,23 @@ func (r *refresher) refreshShelf(
 	return true, nil
 }
 
-// browse asks discovery for one shelf and returns its entries in search order.
-// A cancelled pass and a pass no provider answered both return an error, so the
-// caller never swaps a shelf for an empty list that only reflects an outage.
 func (r *refresher) browse(
 	ctx context.Context,
 	shelf Shelf,
-) ([]store.Entry, error) {
+) ([]store.Entry, map[string]time.Duration, error) {
 	var collected results
 
 	outcome, err := r.cfg.Browser.Browse(ctx, request(shelf, r.cfg.Budget), collected.add)
 	if err != nil {
-		return nil, fmt.Errorf("browse: %w", err)
+		return nil, nil, fmt.Errorf("browse: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("browse: %w", err)
+		return nil, outcome.Waits, fmt.Errorf("browse: %w", err)
 	}
 	if noneAnswered(outcome) {
-		return nil, errors.New("browse: no provider answered")
+		return nil, outcome.Waits, errors.New("browse: no provider answered")
 	}
-	return collected.ordered(outcome.Order, shelf.Limit), nil
+	return collected.ordered(outcome.Order, shelf.Limit), outcome.Waits, nil
 }
 
 func request(

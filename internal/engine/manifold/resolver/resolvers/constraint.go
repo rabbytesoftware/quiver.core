@@ -52,7 +52,7 @@ func (c *constraintResolver) refsWithCloneURL(
 		return snapshotOf(nil), nil
 	}
 	if err != nil {
-		return domain.RefSnapshot{}, fmt.Errorf("refs: list refs for %s: %w", cloneURL, err)
+		return domain.RefSnapshot{}, fmt.Errorf("refs: list refs for %s: %w", cloneURL, gitRefusal(err))
 	}
 	return snapshotOf(refs), nil
 }

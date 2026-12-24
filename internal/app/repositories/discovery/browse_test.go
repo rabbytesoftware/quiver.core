@@ -503,3 +503,49 @@ func TestBrowse_ManyRepositoriesWithoutAManifest_ClonesNone(
 		})
 	}
 }
+
+func TestBrowse_HostThatAsksToWait_IsNotAskedForTheRest(
+	t *testing.T,
+) {
+	refused := fmt.Errorf("raw: %w", &manifoldresolver.HostBusyError{RetryAfter: time.Minute})
+	testCases := []struct {
+		name        string
+		found       []string
+		snapshotErr error
+		resolveErr  error
+		searchErr   error
+		wantWaits   map[string]time.Duration
+		wantAsked   int
+		wantSkipped int
+	}{
+		{name: "for manifests", found: []string{"a", "b", "c"}, resolveErr: refused, wantWaits: map[string]time.Duration{"github.com": time.Minute}, wantAsked: 1, wantSkipped: 3},
+		{name: "for refs", found: []string{"a", "b", "c"}, snapshotErr: refused, resolveErr: errors.New("nobody asks for a manifest"), wantWaits: map[string]time.Duration{"github.com": time.Minute}, wantSkipped: 3},
+		{name: "for searches", resolveErr: errors.New("nothing was found to ask for"), searchErr: &provider.RateLimitedError{Host: "github.com", RetryAfter: time.Hour}, wantWaits: map[string]time.Duration{"github.com": time.Hour}},
+		{name: "another failure stops nobody", found: []string{"a", "b", "c"}, resolveErr: manifoldresolver.ErrFetchFailed, wantWaits: map[string]time.Duration{}, wantAsked: 3, wantSkipped: 3},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			p := browseProvider(tc.found...)
+			p.unmarkedErr = tc.searchErr
+			m := &stubManifold{snapshotErr: tc.snapshotErr, resolve: func(
+				context.Context,
+				domain.Namespace,
+			) (*domain.Arrow, []byte, string, error) {
+				return nil, nil, "", tc.resolveErr
+			}}
+			d := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, oneAtATime)
+
+			outcome, err := d.Browse(context.Background(), discovery.BrowseRequest{
+				Sources: []discovery.BrowseSource{browseSource("github")},
+				Budget:  5,
+			}, func(discovery.Result) {})
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantWaits, outcome.Waits)
+			assert.Len(t, m.requests(), tc.wantAsked)
+			assert.Equal(t, tc.wantSkipped, outcome.Skipped)
+		})
+	}
+}

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
@@ -39,7 +41,22 @@ func (d *discovery) Browse(
 		Skipped:   plan.absent + counted.skipped,
 		Providers: outcomes,
 		Order:     plan.order,
+		Waits:     waitsOf(outcomes, counted.waits),
 	}, nil
+}
+
+func waitsOf(
+	searched []ProviderOutcome,
+	verified map[string]time.Duration,
+) map[string]time.Duration {
+	waits := map[string]time.Duration{}
+	maps.Copy(waits, verified)
+	for _, provider := range searched {
+		if provider.Reason == ReasonRateLimited {
+			waits[provider.Host] = max(waits[provider.Host], provider.RetryAfter)
+		}
+	}
+	return waits
 }
 
 // resolvePending resolves the new candidates in search order, stopping early

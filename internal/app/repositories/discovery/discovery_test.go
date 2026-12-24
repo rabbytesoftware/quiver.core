@@ -110,6 +110,8 @@ type stubManifold struct {
 	resolve   func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, []byte, string, error)
 	parse     func(raw []byte) (*domain.Arrow, error)
 	snap      *domain.RefSnapshot
+
+	snapshotErr error
 }
 
 func (s *stubManifold) ResolveFoundArrow(
@@ -177,6 +179,9 @@ func (s *stubManifold) Snapshot(
 	_ context.Context,
 	_ domain.Namespace,
 ) (domain.RefSnapshot, error) {
+	if s.snapshotErr != nil {
+		return domain.RefSnapshot{}, s.snapshotErr
+	}
 	if s.snap == nil {
 		return domain.RefSnapshot{}, errors.New("not used")
 	}

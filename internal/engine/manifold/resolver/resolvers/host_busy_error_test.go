@@ -1,0 +1,104 @@
+package resolvers
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
+)
+
+type busyHost struct {
+	hosts.Host
+	url string
+}
+
+func (h busyHost) RawFileURL(
+	_ domain.Namespace,
+	ref string,
+	file string,
+) (string, error) {
+	return h.url + "/" + ref + "/" + file, nil
+}
+
+func (h busyHost) DefaultBranches() []string {
+	return []string{"main", "master"}
+}
+
+func serveRefusals(
+	t *testing.T,
+	status int,
+	after string,
+) (string, <-chan string) {
+	t.Helper()
+	asked := make(chan string, 100)
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		asked <- r.URL.Path
+		w.Header().Set("Retry-After", after)
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL, asked
+}
+
+func TestHTTPFetcher_HostThatAsksToWait_IsAskedOnce(
+	t *testing.T,
+) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(
+			t *testing.T,
+		) {
+			url, asked := serveRefusals(t, status, "40")
+			fetcher := NewHTTP(func(
+				domain.Namespace,
+			) (hosts.Host, bool) {
+				return busyHost{url: url}, true
+			})
+
+			_, _, err := fetcher.Fetch(context.Background(), "github.com/user/repo", []string{"ARROW.md", "arrow.yaml"}, time.Minute)
+
+			var busy *HostBusyError
+			require.ErrorAs(t, err, &busy)
+			assert.Equal(t, 40*time.Second, busy.RetryAfter)
+			require.ErrorIs(t, err, ErrFetchFailed)
+			assert.Len(t, asked, 1)
+			assert.ErrorContains(t, err, "the host asks to wait 40s")
+		})
+	}
+}
+
+func TestConstraintResolver_HostThatAsksToWait(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name     string
+		status   int
+		wantBusy bool
+	}{
+		{name: "asks to wait", status: http.StatusTooManyRequests, wantBusy: true},
+		{name: "only fails", status: http.StatusBadGateway},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			url, _ := serveRefusals(t, tc.status, "40")
+
+			_, err := newCR(time.Minute).refsWithCloneURL(context.Background(), url)
+
+			require.Error(t, err)
+			var busy *HostBusyError
+			assert.Equal(t, tc.wantBusy, errors.As(err, &busy))
+		})
+	}
+}

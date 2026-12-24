@@ -34,10 +34,6 @@ func (h *httpFetcher) CanResolve(
 	return ok
 }
 
-// Fetch is a mechanical wrap around fetchBranches, unchanged internally: an
-// HTTP fetch is cheap (no clone), so there is no per-clone cost to save by
-// restructuring it the way the git fetcher's Fetch is. It simply tries each
-// candidate filename in turn, returning as soon as one succeeds.
 func (h *httpFetcher) Fetch(
 	ctx context.Context,
 	namespace domain.Namespace,
@@ -60,6 +56,10 @@ func (h *httpFetcher) Fetch(
 		data, err := h.fetchBranches(ctx, host, namespace, filePath, branches, timeout)
 		if err == nil {
 			return data, filePath, nil
+		}
+		var busy *HostBusyError
+		if errors.As(err, &busy) {
+			return nil, "", err
 		}
 		if failure == nil && !errors.Is(err, ErrNotFound) {
 			failure = err
@@ -133,7 +133,7 @@ func fetchHTTP(
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, rawURL)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%w: HTTP %d: %s", ErrFetchFailed, resp.StatusCode, rawURL)
+		return nil, refusal(resp, rawURL)
 	}
 
 	data, err := io.ReadAll(resp.Body)
