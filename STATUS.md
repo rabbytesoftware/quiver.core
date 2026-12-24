@@ -1,5 +1,5 @@
-WORKING downloads at 030ee638 merged as d0752e75 on claude/atlantis-corejoin-downloads, full checks running
-2026-12-24T23:33:42Z
+WORKING output at 6ea4305c merged as ffc822eb on claude/atlantis-corejoin, checks wait for the downloads' run
+2026-12-24T23:36:35Z
 
 Report, code only.
 
