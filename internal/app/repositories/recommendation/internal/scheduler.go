@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const shortestWait = time.Minute
+
 // Scheduler runs refreshes one at a time.
 type Scheduler interface {
 	// Start launches the loop and returns at once. It refreshes immediately when
@@ -179,7 +181,7 @@ func (s *scheduler) comeBack(
 		return
 	}
 	select {
-	case s.busy <- busy.RetryAfter:
+	case s.busy <- max(busy.RetryAfter, shortestWait):
 	default:
 	}
 }

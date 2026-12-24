@@ -101,9 +101,6 @@ var errNotDiscovery = errors.New("stub provider: discovery never asks this")
 
 // ─── stub manifold ───────────────────────────────────────────────────────────
 
-// stubManifold answers ResolveArrow from a table keyed by the exact namespace
-// it was asked for, and records every namespace so tests can assert on the
-// requests made rather than only on what came back.
 type stubManifold struct {
 	mu        sync.Mutex
 	requested []domain.Namespace

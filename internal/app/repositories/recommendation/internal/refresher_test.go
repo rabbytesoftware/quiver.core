@@ -331,6 +331,17 @@ func TestRefresher_Refresh_OutcomeWithNoProviders_IsNotTreatedAsAnOutage(t *test
 	assert.True(t, fixedNow.Equal(snapshotOf(t, f, "popular").RefreshedAt))
 }
 
+func refreshTimes(
+	t *testing.T,
+	r recommendationinternal.Refresher,
+	times int,
+) {
+	t.Helper()
+	for range times {
+		require.NoError(t, r.Refresh(context.Background()))
+	}
+}
+
 func TestRefresher_Refresh_HostThatAsksToWait(
 	t *testing.T,
 ) {
@@ -359,9 +370,7 @@ func TestRefresher_Refresh_HostThatAsksToWait(
 			shelves := append(popular(24), recommendationinternalShelf("second"))
 			shelves[1].Sources = shelves[0].Sources
 			r := f.refresher(shelves, 1)
-			for range len(tc.earlier) / len(shelves) {
-				require.NoError(t, r.Refresh(context.Background()))
-			}
+			refreshTimes(t, r, len(tc.earlier)/len(shelves))
 			asked := len(f.browser.Requests)
 
 			err := r.Refresh(context.Background())

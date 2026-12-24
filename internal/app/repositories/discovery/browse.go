@@ -52,9 +52,10 @@ func waitsOf(
 	waits := map[string]time.Duration{}
 	maps.Copy(waits, verified)
 	for _, provider := range searched {
-		if provider.Reason == ReasonRateLimited {
-			waits[provider.Host] = max(waits[provider.Host], provider.RetryAfter)
+		if provider.Reason != ReasonRateLimited {
+			continue
 		}
+		waits[provider.Host] = max(waits[provider.Host], provider.RetryAfter)
 	}
 	return waits
 }

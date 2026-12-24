@@ -295,7 +295,6 @@ func (d *discovery) verifyUntil(
 ) tally {
 	slots := make(chan struct{}, d.concurrency)
 	stream := newStream(emit)
-
 	counted := newCounters()
 	var wg sync.WaitGroup
 
@@ -303,22 +302,26 @@ func (d *discovery) verifyUntil(
 		if counted.reached(goal) || !acquire(ctx, slots) {
 			break
 		}
-		host := candidate.Namespace.Domain()
-		if counted.reached(goal) || counted.skipIfBusy(host) {
+		if counted.reached(goal) || counted.skipIfBusy(candidate.Namespace.Domain()) {
 			<-slots
 			continue
 		}
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-slots }()
-			counted.add(host, d.verifyOne(ctx, candidate, stream))
-		}()
+		wg.Go(func() { d.verifyInSlot(ctx, candidate, stream, counted, slots) })
 	}
 
 	wg.Wait()
 	return counted.read()
+}
+
+func (d *discovery) verifyInSlot(
+	ctx context.Context,
+	candidate provider.Candidate,
+	stream *stream,
+	counted *counters,
+	slots <-chan struct{},
+) {
+	defer func() { <-slots }()
+	counted.add(candidate.Namespace.Domain(), d.verifyOne(ctx, candidate, stream))
 }
 
 // acquire takes a fetch slot, reporting false once the context is done. The

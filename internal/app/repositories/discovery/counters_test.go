@@ -41,12 +41,7 @@ func TestBrowse_HostThatAsksToWait_IsNotAskedForTheRest(
 		) {
 			p := browseProvider(tc.found...)
 			p.unmarkedErr = tc.searchErr
-			m := &stubManifold{snapshotErr: tc.snapshotErr, resolve: func(
-				context.Context,
-				domain.Namespace,
-			) (*domain.Arrow, []byte, string, error) {
-				return nil, nil, "", tc.resolveErr
-			}}
+			m := &stubManifold{snapshotErr: tc.snapshotErr, resolve: failsWith(tc.resolveErr)}
 			d := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, oneAtATime)
 
 			outcome, err := d.Browse(context.Background(), discovery.BrowseRequest{
@@ -59,6 +54,20 @@ func TestBrowse_HostThatAsksToWait_IsNotAskedForTheRest(
 			assert.Len(t, m.requests(), tc.wantAsked)
 			assert.Equal(t, tc.wantSkipped, outcome.Skipped)
 		})
+	}
+}
+
+func failsWith(
+	err error,
+) func(
+	context.Context,
+	domain.Namespace,
+) (*domain.Arrow, []byte, string, error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, []byte, string, error) {
+		return nil, nil, "", err
 	}
 }
 
