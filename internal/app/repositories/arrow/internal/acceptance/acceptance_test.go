@@ -158,48 +158,15 @@ func TestAcceptance_Check_LibraryNotRead(
 func TestAcceptance_Check_Manifests(
 	t *testing.T,
 ) {
-	fetchTo := func(place string) string {
-		return `{type: fetch, url: "` + jiraDownload + `", to: "` + place + `"}`
-	}
-	fetch := fetchTo("./jira.crowbar-ext")
+	const fetch = `{type: fetch, url: "` + jiraDownload + `", to: "./jira.crowbar-ext"}`
 	testCases := []struct {
 		name    string
 		written string
 		want    []string
 	}{
 		{name: "an extension", written: jiraWith("", "", fetch+", "+jiraRuns)},
-		{name: "a variable", written: jiraWith("variables: [{name: TOKEN, type: string}]\n", "", fetch), want: []string{extensionfit.RuleVariablesNotAllowed}},
 		{name: "a port", written: jiraWith("netbridge: [{name: PORT, protocol: tcp}]\n", "", fetch), want: []string{extensionfit.RulePortsNotAllowed}},
-		{
-			name:    "extensions of its own",
-			written: jiraWith("extensions: {theme: {label: a, plural: b, install: {}}}\n", "", fetch),
-			want:    []string{extensionfit.RuleExtensionsNotAllowed},
-		},
 		{name: "a tool", written: jiraWith("", "tools: [github.com/acme/tool], ", fetch), want: []string{extensionfit.RuleDependenciesNotAllowed}},
-		{
-			name:    "a command of its own",
-			written: jiraWith("", "expose: {cli: [{name: jira, path: auto}]}, ", fetch),
-			want:    []string{extensionfit.RuleExposeNotAllowed},
-		},
-		{
-			name:    "a probe",
-			written: jiraExtends + "targets: {\"*\": {lifecycle: {preinstalled: [{type: run, command: id}], install: [" + fetch + "], " + jiraRemoves + "}}}\n",
-			want:    []string{extensionfit.RuleMethodNotAllowed},
-		},
-		{
-			name:    "more rights",
-			written: jiraWith("", "", `{type: run, elevated: true, command: "${PARENT_PATH}/crowbar ext install ./jira.crowbar-ext"}`),
-			want:    []string{extensionfit.RuleElevatedNotAllowed},
-		},
-		{
-			name:    "an interface",
-			written: jiraWith("", "", `{type: run, ui: {static: web}, command: "${PARENT_PATH}/crowbar ext install ./jira.crowbar-ext"}`),
-			want:    []string{extensionfit.RuleUINotAllowed},
-		},
-		{name: "a download into the folder above", written: jiraWith("", "", fetchTo("../jira")), want: []string{extensionfit.RuleOutsideFolder}},
-		{name: "a download to a full path", written: jiraWith("", "", fetchTo("/tmp/jira")), want: []string{extensionfit.RuleOutsideFolder}},
-		{name: "an archive into the folder above", written: jiraWith("", "", "{type: extract, from: ./a, to: ../b}"), want: []string{extensionfit.RuleOutsideFolder}},
-		{name: "an app into the folder above", written: jiraWith("", "", "{type: portable, from: ./a, to: ../b}"), want: []string{extensionfit.RuleOutsideFolder}},
 		{name: "a command after the command", written: jiraWith("", "", `{type: run, command: "${PARENT_PATH}/crowbar ext install ./jira.crowbar-ext; id"}`), want: []string{extensionfit.RuleRunNotAllowed}},
 	}
 	parent := parsed(t, crowbarManifest)
@@ -224,14 +191,4 @@ func rulesOf(
 		rules = append(rules, problem.Rule)
 	}
 	return rules
-}
-
-func TestManifest_WritingIntoTheParentsFolder_IsNoManifest(
-	t *testing.T,
-) {
-	written := jiraWith("", "", `{type: fetch, url: "`+jiraDownload+`", to: "${PARENT_PATH}/jira"}`)
-
-	_, err := manifold.New(time.Second, nil, 0).ParseArrow([]byte(written))
-
-	require.ErrorIs(t, err, manifold.ErrInvalidManifest)
 }

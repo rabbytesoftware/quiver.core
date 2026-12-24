@@ -135,7 +135,7 @@ A `Credit` is `{Name, Email, URL}`; only `Name` is required.
 
 `extensionfit.ExtensionFit(parent, extension, platform)` is the one answer to whether an arrow
 accepts an extension. It reads two arrows and nothing else, and lists every `Problem{Rule, Method,
-Step, Text}`; none means it fits. `ClosestFit` asks several versions of the parent and answers with
+Step, Text}`; none means it fits. `NeverAllowed(extension, platform)` is the part of it that needs no parent, which the ruleset asks as well. `ClosestFit` asks several versions of the parent and answers with
 the one that has the fewest problems, so one version that accepts the extension is enough, and no
 version at all accepts nothing. `ExtensionType.RuleFor` holds the exception that an `update` that
 isn't listed follows `install`. `allowance.Allowance` names the two things a type can allow, and

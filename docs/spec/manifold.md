@@ -587,7 +587,7 @@ The ruleset is a set of independent business rules composed concurrently. Each r
 | `ShapeRule` | `extends` names one namespace without a version and a type; every type in `extensions` has a label, a plural and `install`, and allows only what can be allowed. |
 | `WildcardRule` | No text in `extensions` is empty or has two `*` in a row. |
 
-Whether an extension fits the arrow it extends isn't a rule here: a manifest is checked alone, and the answer needs both ([domain.md §2](domain.md)).
+Whether an extension fits the arrow it extends isn't a rule here: a manifest is checked alone, and the answer needs both ([domain.md §2](domain.md)). What no extension may have, whatever that arrow says, is one: `ForbiddenRule` below.
 
 ### 7.2 Arrow compiled rules
 
@@ -601,6 +601,7 @@ Whether an extension fits the arrow it extends isn't a rule here: a manifest is 
 | `ServiceConsumerLifecycleRule` | A target that declares `services:` must define both `execute` and `stop`. |
 | `TimeoutFormatRule` | Step timeouts (default value only) match `^\d+[sm]$`. |
 | `MethodStatesRule` | Method `available_in` values are `ready` or `running`. |
+| `ForbiddenRule` | A manifest with `extends` has nothing that no extension may have, on any system it serves. It asks `extensionfit.NeverAllowed`, as `ExtensionFit` does, and names the method and the step. |
 | `NoDependenciesStepRule` | `type: dependencies` must not appear in any manifest step — the runtime injects the synthetic dependency-resolve step. |
 
 After all compiled rules run, the manifold ruleset adds one more check: `len(manifest.Targets) == 0` becomes a `no_supported_platform` rule failure, so a manifest that compiles cleanly but yields zero usable targets fails fast.

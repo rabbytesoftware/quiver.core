@@ -440,7 +440,8 @@ wrote, before names are filled in, so it says nothing about the value a name get
 computer counts. A value of another arrow (`${namespace.NAME}`) is never part of a `*`, because
 that arrow decides what it holds.
 
-**What no extension may have**, whatever the type says:
+**What no extension may have**, whatever the type says. All but the last of these make the
+extension's manifest invalid by itself, on every system it serves:
 
 - a `fetch`, `extract` or `portable` step that reads or writes outside its own folder: `..`, a
   full path, or a name that isn't `${INSTALL_PATH}` or `${WORKDIR}` at the start, or `${REF}`,
@@ -1553,6 +1554,7 @@ is a separate `*.go` file under `internal/engine/manifold/ruleset/arrow/`.
 | `no_dependencies_step` | `no_dependencies_step.go` | `type: dependencies` may not appear in any manifest step list |
 | `expose_entries` | `expose_entries.go` | Every `expose` entry's `path` is `auto` or workdir-anchored with no `..`; `icon` is empty, an http(s) URL, or workdir-anchored with no `..` (`invalid_expose_icon`); `name` matches `^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`; darwin `desktop` paths end in `.app` unless `auto`; no duplicate `name` within a kind |
 | `run_ui` | `run_ui.go` | For the `ui` node of a `run` step: none in `preinstalled`; `listen` and `static` are mutually exclusive; every `listen` kind is `unix` or `pipe` and the list includes `unix` (v0 provisions no pipe); `static` is a local relative path; `path` starts with `/`; `${ARROW_UI_LISTEN}` in a `run` command only when that run's own `ui` listens |
+| `extension_forbidden` | `internal/extensionrule/forbidden_rule.go` | A manifest with `extends` has nothing that no extension may have (§3.5), with the rules named there |
 | `portable_name` | `portable_name.go` | A `portable` step's optional `name` matches `^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`, does not end in a dot, and is not a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, any case, with or without an extension) (`invalid_name`) |
 
 ### Aggregate post-checks

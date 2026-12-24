@@ -17,20 +17,26 @@ func ExtensionFit(
 	extension domain.Arrow,
 	platform domain.OS,
 ) (problems []Problem) {
-	target := extension.Targets[platform]
-	problems = append(problems, neverInArrow(extension, target)...)
+	problems = NeverAllowed(extension, platform)
 	extendsParent := extension.Extends != nil && extension.Extends.Arrow == parent.Namespace.BareNamespace()
 	if !extendsParent {
 		problems = append(problems, Problem{Rule: RuleOtherParent})
 	}
 	accepted, isKnown := typeOf(parent, extension)
 	if !isKnown {
-		problems = append(problems, Problem{Rule: RuleUnknownType})
-		return append(problems, neverInMethods(extension, target, platform)...)
+		return append(problems, Problem{Rule: RuleUnknownType})
 	}
+	target := extension.Targets[platform]
 	problems = append(problems, notAllowedByType(extension, target, accepted)...)
-	problems = append(problems, neverInMethods(extension, target, platform)...)
 	return append(problems, unlistedInMethods(extension, target, platform, accepted)...)
+}
+
+func NeverAllowed(
+	extension domain.Arrow,
+	platform domain.OS,
+) []Problem {
+	target := extension.Targets[platform]
+	return append(neverInArrow(extension, target), neverInMethods(extension, target, platform)...)
 }
 
 func typeOf(
@@ -54,6 +60,9 @@ func neverInArrow(
 	if len(extension.Extensions) > 0 {
 		problems = append(problems, Problem{Rule: RuleExtensionsNotAllowed})
 	}
+	if !hasPlainPorts(extension) {
+		problems = append(problems, Problem{Rule: RulePortsNotAllowed})
+	}
 	if !target.Expose.IsEmpty() {
 		problems = append(problems, Problem{Rule: RuleExposeNotAllowed})
 	}
@@ -69,10 +78,8 @@ func notAllowedByType(
 	accepted domain.ExtensionType,
 ) (problems []Problem) {
 	hasDependencies := len(target.Tools)+len(target.Services) > 0
-	hasPorts := len(extension.Netbridge) > 0
-	hasPlainNames := len(plainPorts(extension)) == len(extension.Netbridge)
-	portsFit := hasPlainNames && accepted.Allows(allowance.Ports)
-	if hasPorts && !portsFit {
+	hasPorts := len(extension.Netbridge) > 0 && hasPlainPorts(extension)
+	if hasPorts && !accepted.Allows(allowance.Ports) {
 		problems = append(problems, Problem{Rule: RulePortsNotAllowed})
 	}
 	if hasDependencies && !accepted.Allows(allowance.Dependencies) {
@@ -170,6 +177,12 @@ func located(
 		found[i].Step = &index
 	}
 	return found
+}
+
+func hasPlainPorts(
+	extension domain.Arrow,
+) bool {
+	return len(plainPorts(extension)) == len(extension.Netbridge)
 }
 
 func plainPorts(

@@ -122,8 +122,8 @@ func TestExtensionFit(
 				target.Lifecycle.Install = step.StepList{fetchOf(jiraDownload, "/etc/jira")}
 			},
 			want: []extensionfit.Problem{
-				{Rule: extensionfit.RuleUnknownType},
 				about(extensionfit.RuleOutsideFolder, "install", 0, "/etc/jira"),
+				{Rule: extensionfit.RuleUnknownType},
 			},
 		},
 		{
