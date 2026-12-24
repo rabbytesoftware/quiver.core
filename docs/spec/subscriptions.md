@@ -55,6 +55,7 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 | `arrow.installed.*` | `projectInstallStamp` | — | Read-model write (stamps `InstalledAt`) + broadcast |
 | `arrow.uninstalled.*` | `projectInstallStamp` | — | Read-model write (clears `InstalledAt`) + broadcast |
 | `arrow.available_checked.*` | `projectVersionCheck` | — | Read-model write (`Available`) + broadcast |
+| `arrow.stars_checked.*` | `projectStars` | — | Read-model write (`Stars`, `StarsCheckedAt`) + broadcast |
 | `arrow.user_installed.*` | `projectUsage` | — | Read-model write (`UserInstalled`) + broadcast |
 | `arrow.last_used.*` | `projectUsage` | — | Read-model write (`LastUsedAt`) + broadcast |
 | `OnForget` | `projectForgotten` | — | Read-model delete, then `OnArrowRemoved` callbacks, vault `DeleteWorkDir`, broadcast (removed) |
@@ -63,6 +64,14 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 - **A forgotten arrow** goes the other way round. Its row goes first, because an arrow may be readable only while its dependency edges exist, and the edges go once nothing can read it. If the row can't be deleted, nothing after it runs. The removal is announced last.
 - **`Add` and `Remove`** return after these steps and not only after the write. The caller's next move is to install the arrow, and that reads the edges the event produced: returning earlier would let an arrow be removed while another still needs it.
 - **`MarkInstalled`, `MarkUninstalled` and `MarkLastUsed`** don't wait. They are sent while a run ends, and waiting there could close a circle between the two aggregates' workers.
+
+**The star check** (`arrow/internal/starcheck`) is what sends `arrow.stars_checked`:
+
+- Opening the page of an arrow in the library (`GetDetail`) starts one in the background when the row's number is older than `arrows.star_ttl` (default `24h`). The page doesn't wait for it. A list never starts one, and an arrow that isn't in the library asks nothing.
+- One request serves every row of the repository, and pages opened at the same time share it. A row added later takes the number the others have. A fork is a repository of its own.
+- A repository is asked at most once per `arrows.star_ttl`, whether it answers or not.
+- An arrow without a number of its own shows what the repository's other rows have, or else what a search found (`vault.FindStars`). When neither knows, there is no number: never 0.
+- `Shutdown` starts no new check and waits up to 5 seconds for a running one, so the event store still has half of its budget to drain.
 
 The graph repository has no subscription of its own: its edges are written by the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks the repositories container wires (see [Use-Case Wiring](#use-case-wiring)).
 

@@ -150,6 +150,7 @@ func TestSaveAt_EveryFieldRoundTrips(t *testing.T) {
 			AutoRetry:            ArrowAutoRetry{Enabled: false, Retries: 7},
 			VersionCheckTTL:      "2h",
 			VersionCheckInterval: "3h",
+			StarTTL:              "12h",
 			ExtractMaxBytes:      1073741824,
 		},
 		Search: Search{

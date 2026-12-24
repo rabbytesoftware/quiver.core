@@ -102,12 +102,15 @@ manifold contexts) — in those uses the installation fields stay zero.
 | `Variables`            | `[]Variable`                        | User-configurable parameters declared by the manifest.                |
 | `Netbridge`            | `[]netbridge.PortDef`               | Required network ports.                                               |
 | `Targets`              | `map[OS]Target`                     | Per-OS execution recipes — already compiled from manifest globs.      |
+| `Readme`               | `string`                            | The prose around the manifest block of an `ARROW.md`; empty for `arrow.yaml`. It is here and not in `ArrowMeta`, because every catalog and search row embeds `ArrowMeta`. |
 | `InstalledAt`          | `time.Time`                         | Timestamp written when the install transitions to `ready`; zero until then and again after an uninstall. |
 | `LastUsedAt`           | `time.Time`                         | Timestamp written when an `_execute` run completes successfully; zero if the arrow has never been run. |
 | `UserInstalled`        | `bool`                              | True when a user explicitly installed this arrow; false for deps.     |
 | `SelectorKind`         | `SelectorKind`                      | How the selector is followed: `pin` (the zero value), `channel`, `constraint`, `commit`, refined by the ref it named at creation (`pin:tag`, `pin:branch`, `channel:ordered`, `channel:pointer`, `channel:branch`; `Family()` maps back). Decided at creation and stored. |
 | `Resolved`             | `Resolved{Ref, Commit, Fingerprint}`| What is installed: the ref, its full commit, and a fingerprint (the commit today). Moved only by an advance or an adoption. |
 | `Available`            | `*Available{Ref, Commit}`           | What the last version check found ahead of `Resolved`; `nil` when current. "Outdated" is derived from it. |
+| `Stars`                | `*int`                              | The repository's stars; `nil` when they were never learned, which is not 0. |
+| `StarsCheckedAt`       | `time.Time`                         | When the host was last asked for them, also when it didn't answer; zero if never. |
 
 `ArrowMeta` carries: `Name`, `Description`, `License`, `URL`,
 `Maintainers []Credit`, `Credits []Credit`, `Tags []string`, `Media`, and `Generator *ArrowGenerator`

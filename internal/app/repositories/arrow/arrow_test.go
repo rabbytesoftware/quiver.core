@@ -56,7 +56,7 @@ func newProjectingTestable(
 	axArrow asynx.Asynx[domain.Arrow],
 ) arrowRepo.Arrow {
 	t.Helper()
-	cat, err := arrowRepo.NewTestableProjecting(r, axArrow, nil, nil, nil)
+	cat, err := arrowRepo.NewTestableProjecting(r, axArrow, &mocks.Vault{}, nil, nil)
 	require.NoError(t, err)
 	return cat
 }
@@ -136,7 +136,7 @@ func TestGetDetail_DelegatesToCQRS(t *testing.T) {
 			return expected, nil
 		},
 	}
-	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), nil, nil)
+	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), &mocks.Vault{}, nil)
 	got, err := cat.GetDetail(context.Background(), testNs())
 	require.NoError(t, err)
 	assert.Equal(t, expected, got)
@@ -155,7 +155,7 @@ func TestGetDetail_NilView_SkipsVersionCheck(t *testing.T) {
 			return false, nil
 		},
 	}
-	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), nil, nil)
+	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), &mocks.Vault{}, nil)
 
 	view, err := cat.GetDetail(context.Background(), testNs())
 	require.NoError(t, err)
@@ -170,7 +170,7 @@ func TestGetDetail_StoreError_PropagatesAndSkipsCheck(t *testing.T) {
 			return nil, wantErr
 		},
 	}
-	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), nil, nil)
+	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), &mocks.Vault{}, nil)
 
 	_, err := cat.GetDetail(context.Background(), testNs())
 	assert.ErrorIs(t, err, wantErr)
@@ -191,7 +191,7 @@ func TestGetDetail_DoesNotNeedCheck_NeverCallsDrift(t *testing.T) {
 			return &domain.Available{Ref: "v2.0.0", Commit: "c2"}, true
 		},
 	}
-	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), nil, nil)
+	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), &mocks.Vault{}, nil)
 
 	_, err := cat.GetDetail(context.Background(), ns)
 	require.NoError(t, err)
@@ -215,7 +215,7 @@ func TestGetDetail_NeedsVersionCheckErrors_StillReturnsView(t *testing.T) {
 			return &domain.Available{Ref: "v2.0.0", Commit: "c2"}, true
 		},
 	}
-	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), nil, nil)
+	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), &mocks.Vault{}, nil)
 
 	view, err := cat.GetDetail(context.Background(), ns)
 	require.NoError(t, err)
@@ -248,7 +248,7 @@ func TestGetDetail_NeedsCheck_LaunchesBackgroundCheckThatLands(t *testing.T) {
 			return &domain.Available{Ref: "v2.0.0", Commit: "c2"}, true
 		},
 	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
+	cat := arrowRepo.NewTestable(r, axArrow, &mocks.Vault{}, nil)
 
 	_, err = cat.GetDetail(context.Background(), ns)
 	require.NoError(t, err)
@@ -828,7 +828,7 @@ func TestArrowService_Add_PreinstalledDetected_MarksReadyDirectly(t *testing.T) 
 	axRuntime := newTestAsynxRuntime(t)
 
 	cat := arrowRepo.NewTestable(
-		resolvesTo(ns, preinstalledArrow(ns)), axArrow, nil, nil,
+		resolvesTo(ns, preinstalledArrow(ns)), axArrow, &mocks.Vault{}, nil,
 		arrowRepo.WithPreinstalledDetection(
 			domain.CurrentOS(), detects(), runtimeRepo.MarkPreinstalled(axRuntime),
 			runtimeRepo.ForgetPreinstalled(axRuntime),
@@ -862,7 +862,7 @@ func TestArrowService_Add_PreinstalledDetected_NoAbsentWindow(t *testing.T) {
 	axRuntime := newTestAsynxRuntime(t)
 
 	cat, err := arrowRepo.NewTestableProjecting(
-		resolvesTo(ns, preinstalledArrow(ns)), axArrow, nil, nil, nil,
+		resolvesTo(ns, preinstalledArrow(ns)), axArrow, &mocks.Vault{}, nil, nil,
 		arrowRepo.WithPreinstalledDetection(
 			domain.CurrentOS(), detects(), runtimeRepo.MarkPreinstalled(axRuntime),
 			runtimeRepo.ForgetPreinstalled(axRuntime),
@@ -916,7 +916,7 @@ func TestArrowService_Add_NoPreinstalledBlock_UnchangedBehavior(t *testing.T) {
 
 	var probed, marked, forgotten atomic.Bool
 	cat := arrowRepo.NewTestable(
-		resolvesTo(ns, testArrow()), axArrow, nil, nil,
+		resolvesTo(ns, testArrow()), axArrow, &mocks.Vault{}, nil,
 		arrowRepo.WithPreinstalledDetection(
 			domain.CurrentOS(),
 			func(_ context.Context, _ domain.Namespace, _ domainStep.StepList, _ map[string]string) error {
@@ -961,7 +961,7 @@ func TestArrowService_Add_PreinstalledNotDetected_UnchangedBehavior(t *testing.T
 
 	var marked, forgotten atomic.Bool
 	cat := arrowRepo.NewTestable(
-		resolvesTo(ns, preinstalledArrow(ns)), axArrow, nil, nil,
+		resolvesTo(ns, preinstalledArrow(ns)), axArrow, &mocks.Vault{}, nil,
 		arrowRepo.WithPreinstalledDetection(
 			domain.CurrentOS(),
 			func(_ context.Context, _ domain.Namespace, _ domainStep.StepList, _ map[string]string) error {
@@ -1025,7 +1025,7 @@ func TestArrowService_Add_PreinstalledNotDetected_ClearsOrphanRuntime(t *testing
 	// Step 3: a later Add for the same namespace, whose own probe finds
 	// nothing this time (the software was removed from the machine).
 	cat := arrowRepo.NewTestable(
-		resolvesTo(ns, preinstalledArrow(ns)), axArrow, nil, nil,
+		resolvesTo(ns, preinstalledArrow(ns)), axArrow, &mocks.Vault{}, nil,
 		arrowRepo.WithPreinstalledDetection(
 			domain.CurrentOS(),
 			func(_ context.Context, _ domain.Namespace, _ domainStep.StepList, _ map[string]string) error {
@@ -1063,7 +1063,7 @@ func TestArrowService_Add_PreinstalledForgetFails_AddsNothing(t *testing.T) {
 
 	forgetErr := errors.New("runtime store is down")
 	cat := arrowRepo.NewTestable(
-		resolvesTo(ns, preinstalledArrow(ns)), axArrow, nil, nil,
+		resolvesTo(ns, preinstalledArrow(ns)), axArrow, &mocks.Vault{}, nil,
 		arrowRepo.WithPreinstalledDetection(
 			domain.CurrentOS(),
 			func(_ context.Context, _ domain.Namespace, _ domainStep.StepList, _ map[string]string) error {
@@ -1095,7 +1095,7 @@ func TestArrowService_Add_PreinstalledMarkFails_AddsNothing(t *testing.T) {
 	t.Cleanup(func() { _ = axArrow.Shutdown(ctx) })
 
 	cat := arrowRepo.NewTestable(
-		resolvesTo(ns, preinstalledArrow(ns)), axArrow, nil, nil,
+		resolvesTo(ns, preinstalledArrow(ns)), axArrow, &mocks.Vault{}, nil,
 		arrowRepo.WithPreinstalledDetection(
 			domain.CurrentOS(), detects(),
 			func(_ context.Context, _ domain.Namespace) error {
@@ -1127,7 +1127,7 @@ func TestArrowService_Add_PreinstalledAlreadyCatalogued_SkipsProbe(t *testing.T)
 
 	var probed atomic.Bool
 	cat := arrowRepo.NewTestable(
-		resolvesTo(ns, preinstalledArrow(ns)), axArrow, nil, nil,
+		resolvesTo(ns, preinstalledArrow(ns)), axArrow, &mocks.Vault{}, nil,
 		arrowRepo.WithPreinstalledDetection(
 			domain.CurrentOS(),
 			func(_ context.Context, _ domain.Namespace, _ domainStep.StepList, _ map[string]string) error {
@@ -1160,7 +1160,7 @@ func TestArrowService_Add_PreinstalledForeignPlatform_SkipsProbe(t *testing.T) {
 
 	var probed atomic.Bool
 	cat := arrowRepo.NewTestable(
-		resolvesTo(ns, arrow), axArrow, nil, nil,
+		resolvesTo(ns, arrow), axArrow, &mocks.Vault{}, nil,
 		arrowRepo.WithPreinstalledDetection(
 			domain.CurrentOS(),
 			func(_ context.Context, _ domain.Namespace, _ domainStep.StepList, _ map[string]string) error {
@@ -1198,7 +1198,7 @@ func TestArrowService_Add_PreinstalledProbeVariables(t *testing.T) {
 		vars map[string]string
 	)
 	cat := arrowRepo.NewTestable(
-		resolvesTo(ns, arrow), axArrow, nil, nil,
+		resolvesTo(ns, arrow), axArrow, &mocks.Vault{}, nil,
 		arrowRepo.WithPreinstalledDetection(
 			domain.CurrentOS(),
 			func(_ context.Context, _ domain.Namespace, _ domainStep.StepList, got map[string]string) error {
@@ -1240,7 +1240,7 @@ func TestArrowService_Add_PreinstalledCatalogLookupFails_AddsNothing(t *testing.
 	}
 
 	cat := arrowRepo.NewTestable(
-		resolvesTo(ns, preinstalledArrow(ns)), axArrow, nil, nil,
+		resolvesTo(ns, preinstalledArrow(ns)), axArrow, &mocks.Vault{}, nil,
 		arrowRepo.WithPreinstalledDetection(
 			domain.CurrentOS(),
 			func(_ context.Context, _ domain.Namespace, _ domainStep.StepList, _ map[string]string) error {
@@ -1611,7 +1611,7 @@ func TestArrowService_Add_ExecuteWithoutInstall_IsReady(t *testing.T) {
 		},
 	}
 	cat := arrowRepo.NewTestable(
-		resolvesTo(ns, arrow), axArrow, nil, nil,
+		resolvesTo(ns, arrow), axArrow, &mocks.Vault{}, nil,
 		arrowRepo.WithPreinstalledDetection(
 			domain.CurrentOS(),
 			func(_ context.Context, _ domain.Namespace, _ domainStep.StepList, _ map[string]string) error {

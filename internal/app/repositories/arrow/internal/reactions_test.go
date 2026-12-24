@@ -180,6 +180,28 @@ func TestProjectUninstalled_WritesReadModelAndAnnounces(t *testing.T) {
 	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, hub.kinds())
 }
 
+func TestProjectStarsChecked_WritesReadModelAndAnnounces(
+	t *testing.T,
+) {
+	ns := testNs()
+	axArrow := newTestAsynxArrow(t)
+	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
+	hub := &recordingHub{}
+	projected := make(chan domain.Arrow, 1)
+	r := &arrowStoreMocks.MockCQRS{
+		ProjectFn: func(_ context.Context, arrow domain.Arrow) error {
+			projected <- arrow
+			return nil
+		},
+	}
+	registerHooks(t, r, axArrow, nil, hub)
+
+	_, err := axArrow.SendWait(context.Background(), emitArrowCmd{ns: ns, eventName: "arrow.stars_checked." + ns.String()})
+	require.NoError(t, err)
+
+	assert.Equal(t, []apphub.ArrowEvent{{Kind: apphub.CatalogUpserted, Arrow: <-projected}}, hub.events)
+}
+
 func TestProjectAvailableChecked_WritesReadModelAndAnnounces(t *testing.T) {
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)
