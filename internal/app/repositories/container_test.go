@@ -1275,7 +1275,7 @@ func TestUpdate_ThatNeverBegins_PutsTheEdgesBackBeforeItRetires(
 	runtime := &refusingRuntime{graph: c.Graph, watched: javaOld, refusal: refusal}
 	ahead := &aheadArrow{Arrow: c.Arrow, available: domain.Available{Ref: "v1", Commit: "c2"}}
 
-	jobs := lifecycle.New(ahead, runtime, c.Graph, nil, nil, c.Downloads, t.TempDir())
+	jobs := lifecycle.New(ahead, runtime, c.Graph, nil, nil, c.Downloads, t.TempDir(), nil)
 	job, queued, err := jobs.Update(ctx, game, nil)
 	require.NoError(t, err)
 	require.True(t, queued)

@@ -29,6 +29,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/pairingcode"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/app/selfarrow"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
@@ -141,7 +142,8 @@ func New(
 		return nil, fmt.Errorf("repositories: %w", err)
 	}
 
-	lc := lifecycle.New(cat, rt, g, v, nb, downloads, downloadsRoot)
+	settings := repoconfig.New()
+	lc := lifecycle.New(cat, rt, g, v, nb, downloads, downloadsRoot, selfarrow.NewFollower(cat, rt, settings, cfg.build))
 	targets.Set(lc.UpdateTarget)
 	switches.Set(lc.RefreshSwitch)
 
@@ -154,7 +156,7 @@ func New(
 		Cascade:        fc,
 		Discovery:      disc,
 		Recommendation: rec,
-		Config:         repoconfig.New(),
+		Config:         settings,
 		PairingCode:    pc,
 		Device:         dev,
 		folders:        v,

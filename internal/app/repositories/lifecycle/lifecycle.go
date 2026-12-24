@@ -118,7 +118,7 @@ type Lifecycle interface {
 }
 
 type lifecycle struct {
-	*switcher
+	*ownSwitcher
 	*withdrawer
 
 	arrow    Arrow
@@ -142,6 +142,7 @@ func New(
 	ports Ports,
 	queue Queue,
 	downloadsRoot string,
+	own OwnRow,
 ) Lifecycle {
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
@@ -165,20 +166,21 @@ func New(
 		downloadjob.VerbSwitch:  switching,
 	}
 	jobs := &enqueuer{arrow: arrow, queue: queue, holding: held, deps: dependencies, updater: updater}
+	ordinary := &switcher{enqueuer: jobs, retarget: switching}
 	return &lifecycle{
-		switcher:   &switcher{enqueuer: jobs, retarget: switching},
-		withdrawer: withdrawing,
-		arrow:      arrow,
-		runtime:    runtime,
-		queue:      queue,
-		names:      names,
-		targets:    targets,
-		commits:    inFlight,
-		settler:    settler,
-		deps:       dependencies,
-		updater:    updater,
-		advancer:   bracket.NewAdvancer(arrow, runtime, graph, targets),
-		jobs:       jobrunner.New(queue, runtime, performers, held),
+		ownSwitcher: &ownSwitcher{switcher: ordinary, own: own, runtime: runtime, names: names},
+		withdrawer:  withdrawing,
+		arrow:       arrow,
+		runtime:     runtime,
+		queue:       queue,
+		names:       names,
+		targets:     targets,
+		commits:     inFlight,
+		settler:     settler,
+		deps:        dependencies,
+		updater:     updater,
+		advancer:    bracket.NewAdvancer(arrow, runtime, graph, targets),
+		jobs:        jobrunner.New(queue, runtime, performers, held),
 	}
 }
 
@@ -225,7 +227,7 @@ func (l *lifecycle) Switch(
 	vars map[string]string,
 ) (job downloadjob.Job, queued bool, err error) {
 	l.runtime.LookForApps(ctx)
-	job, queued, err = l.switcher.Switch(ctx, ns, selector, vars)
+	job, queued, err = l.ownSwitcher.Switch(ctx, ns, selector, vars)
 	if queued {
 		l.jobs.Wake()
 	}

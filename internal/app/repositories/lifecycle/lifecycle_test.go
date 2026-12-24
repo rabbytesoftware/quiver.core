@@ -22,6 +22,7 @@ import (
 const row = domain.Namespace("github.com/user/app@stable")
 
 type harness struct {
+	own     *mocks.MockOwnRow
 	lc      lifecycle.Lifecycle
 	queue   downloadqueue.DownloadQueue
 	root    string
@@ -47,8 +48,8 @@ func newLifecycle(
 ) *harness {
 	t.Helper()
 	queue := openQueue(t)
-	h := &harness{queue: queue, root: t.TempDir(), changes: make(chan downloadjob.Queue, 100), ready: queue.Ready}
-	h.lc = lifecycle.New(a, rt, g, &enginemocks.Vault{}, &enginemocks.Netbridge{}, queue, h.root)
+	h := &harness{own: &mocks.MockOwnRow{}, queue: queue, root: t.TempDir(), changes: make(chan downloadjob.Queue, 100), ready: queue.Ready}
+	h.lc = lifecycle.New(a, rt, g, &enginemocks.Vault{}, &enginemocks.Netbridge{}, queue, h.root, h.own)
 	return h
 }
 

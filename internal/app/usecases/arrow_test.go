@@ -25,7 +25,7 @@ func newArrowUC(
 	g *ucmocks.MockGraph,
 	rt *ucmocks.MockRuntime,
 ) ArrowUsecase {
-	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, nil, nil, &ucmocks.MockDownloadQueue{}, ""))
+	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, nil, nil, &ucmocks.MockDownloadQueue{}, "", nil))
 }
 
 // --- tests ---
@@ -857,7 +857,7 @@ func checkRemoval(
 	}
 	g, rt := &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}
 
-	err := NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, nil, nil, queue, "")).Remove(t.Context(), ns)
+	err := NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, nil, nil, queue, "", nil)).Remove(t.Context(), ns)
 
 	require.ErrorIs(t, err, tc.cancelled)
 	assert.Equal(t, []string{"cancel a"}, queue.Calls)

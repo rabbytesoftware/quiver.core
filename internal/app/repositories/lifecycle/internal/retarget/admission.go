@@ -138,7 +138,7 @@ func (a *admission) plan(
 		return plan{}, nil
 	}
 	if err := a.runtime.Prepare(ctx, orderAt(job, target)); err != nil {
-		return plan{}, err
+		return plan{}, fmt.Errorf("prepare %s: %w", job.SwitchTo, err)
 	}
 	return plan{isInstalled: true, added: added, retired: retired}, nil
 }

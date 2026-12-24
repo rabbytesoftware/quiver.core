@@ -86,7 +86,7 @@ func (h *Handlers) Resume(
 }
 
 // @Summary      Cancel a download
-// @Description  Takes a waiting job out of the queue and deletes its files. A job whose steps have started can no longer be cancelled.
+// @Description  Takes a waiting job out of the queue and deletes its files. A job whose steps have started can no longer be cancelled, except a switch: its steps are ended and the arrow stays the version it was.
 // @Tags         downloads
 // @Param        job  path  string  true  "Job id"
 // @Success      200  {object}  libs.MutationResponse

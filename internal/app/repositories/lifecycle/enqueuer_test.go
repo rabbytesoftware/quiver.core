@@ -263,7 +263,7 @@ func TestEnqueue_AQueueThatCannotBeWritten(
 	t *testing.T,
 ) {
 	rt := runtimeIn(&arrowState{state: domain.ArrowStateAbsent})
-	lc := lifecycle.New(cataloguedArrow(), rt, &mocks.MockGraph{}, nil, nil, brokenQueue{jobQueue: openQueue(t)}, t.TempDir())
+	lc := lifecycle.New(cataloguedArrow(), rt, &mocks.MockGraph{}, nil, nil, brokenQueue{jobQueue: openQueue(t)}, t.TempDir(), &mocks.MockOwnRow{})
 
 	job, queued, err := lc.Install(t.Context(), row, nil)
 
