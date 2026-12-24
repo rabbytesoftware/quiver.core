@@ -307,6 +307,10 @@ func (w *wizard) Attach(
 	startedAt time.Time,
 ) Execution {
 	exec := models.NewExecution()
+	if !w.enter(true) {
+		exec.Release()
+		return exec
+	}
 	go w.follow(ctx, w.runtime.Watch(pid, startedAt), exec)
 	return exec
 }
@@ -316,6 +320,7 @@ func (w *wizard) follow(
 	running func() bool,
 	exec *models.ExecutionImpl,
 ) {
+	defer w.wg.Done()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(w.shutdownCtx, cancel)
@@ -323,9 +328,11 @@ func (w *wizard) follow(
 	ticks, stopTicks := w.ticker(attachPoll)
 	defer stopTicks()
 
-	if attachment.Attachment(ctx, running, ticks) {
-		exec.Finish(domainRuntime.ExecutionOutcomeUnknown)
+	if !attachment.Attachment(ctx, running, ticks) {
+		exec.Release()
+		return
 	}
+	exec.Finish(domainRuntime.ExecutionOutcomeUnknown)
 }
 
 func (w *wizard) Detect(

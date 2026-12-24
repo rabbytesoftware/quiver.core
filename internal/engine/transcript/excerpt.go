@@ -16,11 +16,11 @@ func (e Excerpt) Last(
 	}
 
 	start := len(strings.TrimSuffix(e.Text, "\n"))
-	for found := 0; found < lines && start >= 0; found++ {
+	for range lines {
 		start = strings.LastIndexByte(e.Text[:start], '\n')
-	}
-	if start < 0 {
-		return e
+		if start < 0 {
+			return e
+		}
 	}
 	return Excerpt{Run: e.Run, Text: e.Text[start+1:], Truncated: true}
 }

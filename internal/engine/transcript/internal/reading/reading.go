@@ -27,19 +27,10 @@ func Follow(
 	source Source,
 	kept []byte,
 	next int64,
-) <-chan string {
-	parts := make(chan string)
-	f := &follower{source: source, position: next, parts: parts}
-	go f.run(ctx, kept, parts)
-	return parts
-}
-
-func (f *follower) run(
-	ctx context.Context,
-	kept []byte,
-	parts chan string,
+	parts chan<- string,
 ) {
 	defer close(parts)
+	f := &follower{source: source, position: next, parts: parts}
 	whole := wholeRunes(kept)
 	f.position -= int64(len(kept) - whole)
 

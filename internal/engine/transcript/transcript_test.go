@@ -2,6 +2,7 @@ package transcript_test
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -64,7 +65,8 @@ func newBench(
 ) *bench {
 	t.Helper()
 	b := &bench{folder: folder, ticks: make(chan time.Time)}
-	b.Transcript = transcript.New(t.Context(), b.folder, limit, b.ticks)
+	b.Transcript = transcript.New(b.folder, limit, b.ticks)
+	t.Cleanup(func() { require.NoError(t, b.Shutdown(context.Background())) })
 	return b
 }
 
@@ -153,7 +155,7 @@ func TestNotRecorded_EveryRead_SaysSo(
 	_, err := b.Tail(t.Context(), key, 1)
 	require.ErrorIs(t, err, transcript.ErrNotRecorded)
 
-	_, err = b.Follow(t.Context(), key)
+	_, err = b.Follow(t.Context(), key, 1000)
 	require.ErrorIs(t, err, transcript.ErrNotRecorded)
 
 	require.ErrorIs(t, b.Watch(t.Context(), key), transcript.ErrNotRecorded)
@@ -179,7 +181,7 @@ func TestFollow_AcrossNewHalves_MissesNothing(
 	file := b.open(t, key)
 	write(t, file, "before\n")
 
-	parts, err := b.Follow(t.Context(), key)
+	parts, err := b.Follow(t.Context(), key, 1000)
 	require.NoError(t, err)
 	assert.Equal(t, "before\n", receive(t, parts, 7))
 
@@ -206,7 +208,7 @@ func TestFollow_RunIsOver_GivesItAndEnds(
 	b := newBench(t, t.TempDir(), 20)
 	write(t, b.open(t, key), "done\n")
 
-	parts, err := newBench(t, b.folder, 20).Follow(t.Context(), key)
+	parts, err := newBench(t, b.folder, 20).Follow(t.Context(), key, 1000)
 
 	require.NoError(t, err)
 	assert.Equal(t, "done\n", <-parts)
@@ -219,7 +221,7 @@ func TestFollow_MethodRunsAgain_EndsTheOldOne(
 ) {
 	b := newBench(t, t.TempDir(), 20)
 	b.open(t, key)
-	parts, err := b.Follow(t.Context(), key)
+	parts, err := b.Follow(t.Context(), key, 1000)
 	require.NoError(t, err)
 	assert.Empty(t, <-parts)
 
@@ -271,7 +273,7 @@ func TestClose_OfAnEarlierRun_LeavesTheNewOneGoing(
 	later := key
 	later.Run = "run-2"
 	file := b.open(t, later)
-	parts, err := b.Follow(t.Context(), later)
+	parts, err := b.Follow(t.Context(), later, 1000)
 	require.NoError(t, err)
 	require.Empty(t, <-parts)
 
@@ -369,7 +371,7 @@ func TestReads_FileWasDeletedByHand_Fail(
 	_, err := b.Tail(t.Context(), key, 1)
 	require.ErrorContains(t, err, "transcript: tail")
 
-	_, err = b.Follow(t.Context(), key)
+	_, err = b.Follow(t.Context(), key, 1000)
 	require.ErrorContains(t, err, "transcript: follow")
 }
 
@@ -386,4 +388,27 @@ func TestLimit_OlderHalfCannotBeKept_StillHolds(
 	got, err := b.Tail(t.Context(), key, 1)
 	require.NoError(t, err)
 	assert.Equal(t, transcript.Excerpt{Run: "run-1", Truncated: true}, got)
+}
+
+func TestShutdown_EndsWhoFollows(
+	t *testing.T,
+) {
+	b := newBench(t, t.TempDir(), 100)
+	b.open(t, key)
+	waiting, err := b.Follow(t.Context(), key, 1000)
+	require.NoError(t, err)
+	require.Empty(t, <-waiting)
+	unread, err := b.Follow(t.Context(), key, 1000)
+	require.NoError(t, err)
+
+	require.NoError(t, b.Shutdown(t.Context()))
+
+	for _, parts := range []<-chan string{waiting, unread} {
+		_, more := <-parts
+		assert.False(t, more)
+	}
+	late, err := b.Follow(t.Context(), key, 1000)
+	require.NoError(t, err)
+	_, more := <-late
+	assert.False(t, more)
 }

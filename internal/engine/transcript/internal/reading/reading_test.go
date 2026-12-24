@@ -64,6 +64,17 @@ func take(
 	}
 }
 
+func follow(
+	ctx context.Context,
+	src reading.Source,
+	kept []byte,
+	next int64,
+) <-chan string {
+	parts := make(chan string)
+	go reading.Follow(ctx, src, kept, next, parts)
+	return parts
+}
+
 func TestFollow_FinishedSource_GivesWhatIsKeptThenTheRest(
 	t *testing.T,
 ) {
@@ -87,7 +98,7 @@ func TestFollow_FinishedSource_GivesWhatIsKeptThenTheRest(
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
-			parts := reading.Follow(t.Context(), tc.src, []byte(tc.kept), int64(len(tc.kept)))
+			parts := follow(t.Context(), tc.src, []byte(tc.kept), int64(len(tc.kept)))
 
 			assert.Equal(t, tc.want, collect(parts))
 		})
@@ -100,7 +111,7 @@ func TestFollow_LongText_ComesInParts(
 	text := strings.Repeat("0123456789", 10_000)
 	src := &source{text: text, finished: true, end: int64(len(text))}
 
-	got := collect(reading.Follow(t.Context(), src, nil, 0))
+	got := collect(follow(t.Context(), src, nil, 0))
 
 	assert.Len(t, got, 3)
 	assert.Equal(t, text, strings.Join(got, ""))
@@ -122,7 +133,7 @@ func TestFollow_ReaderGoesAway_Ends(
 			t *testing.T,
 		) {
 			ctx, cancel := context.WithCancel(t.Context())
-			parts := reading.Follow(ctx, &source{changed: make(chan struct{})}, nil, 0)
+			parts := follow(ctx, &source{changed: make(chan struct{})}, nil, 0)
 			take(parts, tc.take)
 
 			cancel()
@@ -136,7 +147,7 @@ func TestFollow_ReadingFailsLater_Ends(
 	t *testing.T,
 ) {
 	src := &source{changed: make(chan struct{}), text: "ab", errLater: errors.New("gone")}
-	parts := reading.Follow(t.Context(), src, []byte("ab"), 2)
+	parts := follow(t.Context(), src, []byte("ab"), 2)
 	assert.Equal(t, "ab", <-parts)
 
 	close(src.changed)

@@ -60,3 +60,8 @@ func (e *ExecutionImpl) Finish(
 	close(e.events)
 	close(e.done)
 }
+
+func (e *ExecutionImpl) Release() {
+	close(e.events)
+	close(e.done)
+}

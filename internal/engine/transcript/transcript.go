@@ -31,6 +31,7 @@ type Transcript interface {
 	Follow(
 		ctx context.Context,
 		key Key,
+		lines int,
 	) (<-chan string, error)
 	Watch(
 		ctx context.Context,
@@ -49,6 +50,9 @@ type Transcript interface {
 		ctx context.Context,
 		owner domain.Namespace,
 	) error
+	Shutdown(
+		ctx context.Context,
+	) error
 }
 
 type transcript struct {
@@ -57,10 +61,13 @@ type transcript struct {
 
 	mu         sync.Mutex
 	recordings map[Key]recording.Recording
+
+	stopped context.Context
+	stop    context.CancelFunc
+	working sync.WaitGroup
 }
 
 func New(
-	ctx context.Context,
 	folder string,
 	limit int64,
 	ticks <-chan time.Time,
@@ -70,7 +77,10 @@ func New(
 		half:       max(limit/2, 1),
 		recordings: make(map[Key]recording.Recording),
 	}
-	go t.keepLimit(ctx, ticks)
+	t.stopped, t.stop = context.WithCancel(context.Background())
+	t.working.Go(func() {
+		t.keepLimit(ticks)
+	})
 	return t
 }
 
@@ -110,6 +120,7 @@ func (t *transcript) Tail(
 func (t *transcript) Follow(
 	ctx context.Context,
 	key Key,
+	lines int,
 ) (<-chan string, error) {
 	rec, err := t.find(key)
 	if err != nil {
@@ -120,7 +131,35 @@ func (t *transcript) Follow(
 	if err != nil {
 		return nil, fmt.Errorf("transcript: follow: %w", err)
 	}
-	return reading.Follow(ctx, rec, kept.Text, kept.Next), nil
+	if key.Run != "" && key.Run != kept.Run {
+		return nil, fmt.Errorf("transcript: follow: %w", ErrNotRecorded)
+	}
+	first := Excerpt{Text: string(kept.Text)}.Last(lines)
+	return t.follow(ctx, rec, first.Text, kept.Next), nil
+}
+
+func (t *transcript) follow(
+	ctx context.Context,
+	rec recording.Recording,
+	first string,
+	next int64,
+) <-chan string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	parts := make(chan string)
+	if t.stopped.Err() != nil {
+		close(parts)
+		return parts
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	release := context.AfterFunc(t.stopped, cancel)
+	t.working.Go(func() {
+		defer cancel()
+		defer release()
+		reading.Follow(ctx, rec, []byte(first), next, parts)
+	})
+	return parts
 }
 
 func (t *transcript) Watch(
@@ -191,21 +230,40 @@ func (t *transcript) Remove(
 	return nil
 }
 
-func (t *transcript) keepLimit(
+func (t *transcript) Shutdown(
 	ctx context.Context,
+) error {
+	t.mu.Lock()
+	t.stop()
+	t.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		t.working.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("transcript: shutdown: %w", ctx.Err())
+	}
+}
+
+func (t *transcript) keepLimit(
 	ticks <-chan time.Time,
 ) {
-	for t.awaitTick(ctx, ticks) {
+	for t.awaitTick(ticks) {
 		t.tick()
 	}
 }
 
 func (t *transcript) awaitTick(
-	ctx context.Context,
 	ticks <-chan time.Time,
 ) bool {
 	select {
-	case <-ctx.Done():
+	case <-t.stopped.Done():
 		return false
 	case <-ticks:
 		return true

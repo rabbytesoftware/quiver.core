@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -184,7 +186,9 @@ func TestContainer_Shutdown_ClosesTheVaultIndex(t *testing.T) {
 		"the container owns the vault index and must close it on shutdown")
 }
 
-func TestContainer_Shutdown_RunsEveryPhaseDespiteFailure(t *testing.T) {
+func TestContainer_Shutdown_RunsEveryPhaseDespiteFailure(
+	t *testing.T,
+) {
 	drainErr := errors.New("drain boom")
 	eventsErr := errors.New("events boom")
 	snapshotsErr := errors.New("snapshots boom")
@@ -194,6 +198,8 @@ func TestContainer_Shutdown_RunsEveryPhaseDespiteFailure(t *testing.T) {
 	c := &Container{
 		Vault:              v,
 		Netbridge:          &mocks.Netbridge{ShutdownErr: drainErr},
+		Transcript:         &mocks.Transcript{},
+		outputTicker:       time.NewTicker(time.Hour),
 		netbridgeEvents:    &countingCloser{err: eventsErr},
 		netbridgeSnapshots: &countingCloser{err: snapshotsErr},
 	}
@@ -207,11 +213,9 @@ func TestContainer_Shutdown_RunsEveryPhaseDespiteFailure(t *testing.T) {
 	assert.Equal(t, 1, v.CloseCalls)
 }
 
-// Callers share one budget across sibling layers (tests/kit does), so the drain
-// can arrive here with nothing left on the clock. Releasing handles is local
-// work that owes that budget nothing: a context already spent must still leave
-// every database closed.
-func TestContainer_Shutdown_ExhaustedContext_StillReleasesEveryHandle(t *testing.T) {
+func TestContainer_Shutdown_ExhaustedContext_StillReleasesEveryHandle(
+	t *testing.T,
+) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -221,6 +225,8 @@ func TestContainer_Shutdown_ExhaustedContext_StillReleasesEveryHandle(t *testing
 	c := &Container{
 		Vault:              v,
 		Netbridge:          &mocks.Netbridge{},
+		Transcript:         &mocks.Transcript{},
+		outputTicker:       time.NewTicker(time.Hour),
 		netbridgeEvents:    events,
 		netbridgeSnapshots: snapshots,
 	}
@@ -372,4 +378,23 @@ func TestAbandonNetbridge_ShutsItDownAndClosesTheStores(t *testing.T) {
 	assert.Equal(t, 1, nb.ShutdownCalls)
 	assert.Equal(t, 1, es.calls)
 	assert.Equal(t, 1, ss.calls)
+}
+
+func TestContainer_StopOutput_EndsWhoFollows(
+	t *testing.T,
+) {
+	c, err := New(t.Context(), WithHomeDir(t.TempDir()))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, c.Shutdown(context.Background())) })
+	key := transcript.Key{Owner: "github.com/user/repo@stable", Method: "_execute", Run: "run-1"}
+	file, err := c.Transcript.Open(t.Context(), key)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	parts, err := c.Transcript.Follow(t.Context(), key, 1)
+	require.NoError(t, err)
+
+	require.NoError(t, c.StopOutput(t.Context()))
+
+	_, more := <-parts
+	assert.False(t, more)
 }

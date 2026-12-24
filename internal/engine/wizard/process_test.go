@@ -119,11 +119,13 @@ func TestWizard_Shutdown_StopsFollowingWithoutSayingItEnded(
 	require.NoError(t, w.Shutdown(t.Context()))
 
 	<-ticker.stopped
-	select {
-	case <-attached.Done():
-		t.Fatal("the run was reported as ended while its process still ran")
-	default:
-	}
+	<-attached.Done()
+	_, more := <-attached.Events()
+	assert.False(t, more)
+	assert.Empty(t, attached.Outcome())
+	late := w.Attach(t.Context(), child.pid, child.startedAt)
+	<-late.Done()
+	assert.Empty(t, late.Outcome())
 	assert.True(t, w.IsSameProcess(child.pid, child.startedAt))
 }
 
