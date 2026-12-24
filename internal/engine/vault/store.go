@@ -234,11 +234,12 @@ func (s *store) Usage(
 	if err != nil {
 		return diskusage.Usage{}, err
 	}
+	begun := s.clock().UTC()
 	bytes, files, err := fns.Footprint(ctx, dir)
 	if err != nil {
 		return diskusage.Usage{}, fmt.Errorf("workdir usage %s: %w", ns, err)
 	}
-	return diskusage.Usage{Bytes: bytes, Files: files, MeasuredAt: s.clock().UTC()}, nil
+	return diskusage.Usage{Bytes: bytes, Files: files, MeasuredAt: begun}, nil
 }
 
 func (s *store) GetArrow(

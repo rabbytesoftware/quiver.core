@@ -857,6 +857,25 @@ func fillWorkDir(
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "app"), make([]byte, bytes), 0o600))
 }
 
+func TestUsage_IsDatedWhenTheCountBegan(
+	t *testing.T,
+) {
+	begun := time.Date(2026, 12, 23, 14, 5, 0, 0, time.UTC)
+	written := func() {}
+	v, err := NewWithClock(t.TempDir(), t.TempDir(), time.Hour, func() time.Time {
+		written()
+		return begun
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = v.Close() })
+	written = func() { fillWorkDir(t, v, "github.com/user/repo@stable", 100) }
+
+	got, err := v.Usage(context.Background(), "github.com/user/repo@stable")
+
+	require.NoError(t, err)
+	assert.Equal(t, diskusage.Usage{Bytes: 100, Files: 1, MeasuredAt: begun}, got)
+}
+
 func TestUsage_AFolderThatWasNeverMadeStaysUnmade(
 	t *testing.T,
 ) {

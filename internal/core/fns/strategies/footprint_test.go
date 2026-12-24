@@ -175,6 +175,33 @@ func TestFootprint_AnUnreadableFolderIsSkipped(
 	assert.Equal(t, size{bytes: 3, files: 2}, measure(t, context.Background(), root))
 }
 
+func TestFootprint_AFolderThatCannotBeReadItselfIsAnError(
+	t *testing.T,
+) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("nothing is unreadable to this user")
+	}
+	root := t.TempDir()
+	writeFiles(t, root, map[string]int{"file": 50})
+	require.NoError(t, os.Chmod(root, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+
+	_, _, err := Footprint(context.Background(), root)
+
+	require.ErrorIs(t, err, os.ErrPermission)
+}
+
+func TestFootprint_AFolderThatIsALinkToNothingIsAnError(
+	t *testing.T,
+) {
+	moved := filepath.Join(t.TempDir(), "moved")
+	link(t, filepath.Join(t.TempDir(), "unplugged"), moved)
+
+	_, _, err := Footprint(context.Background(), moved)
+
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func TestFootprint_WhatDisappearsWhileCountingIsSkipped(
 	t *testing.T,
 ) {
