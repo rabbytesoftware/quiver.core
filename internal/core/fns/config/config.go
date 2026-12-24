@@ -9,12 +9,14 @@ const (
 	DefaultMaxMemorySize = 20 * 1024 * 1024
 	DefaultBufferSize    = 32 * 1024
 	DefaultHTTPTimeout   = 30 * time.Second
+	DefaultIdleTimeout   = 30 * time.Second
 )
 
 type Config struct {
 	MaxMemorySize int64
 	HTTPClient    *http.Client
 	BufferSize    int
+	IdleTimeout   time.Duration
 }
 
 func Default() Config {
@@ -28,7 +30,8 @@ func Default() Config {
 				IdleConnTimeout:     90 * time.Second,
 			},
 		},
-		BufferSize: DefaultBufferSize,
+		BufferSize:  DefaultBufferSize,
+		IdleTimeout: DefaultIdleTimeout,
 	}
 }
 
@@ -58,6 +61,16 @@ func WithoutRedirects() Option {
 	return func(c *Config) {
 		c.HTTPClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
+		}
+	}
+}
+
+func WithIdleTimeout(
+	d time.Duration,
+) Option {
+	return func(c *Config) {
+		if d > 0 {
+			c.IdleTimeout = d
 		}
 	}
 }

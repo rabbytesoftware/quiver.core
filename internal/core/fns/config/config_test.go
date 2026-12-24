@@ -207,3 +207,18 @@ func TestMultipleOptions(t *testing.T) {
 		t.Errorf("Expected BufferSize 128KB, got %d", cfg.BufferSize)
 	}
 }
+
+func TestWithIdleTimeout(
+	t *testing.T,
+) {
+	cfg := Default()
+	WithIdleTimeout(time.Second)(&cfg)
+	if cfg.IdleTimeout != time.Second {
+		t.Errorf("Expected IdleTimeout 1s, got %v", cfg.IdleTimeout)
+	}
+
+	WithIdleTimeout(0)(&cfg)
+	if cfg.IdleTimeout != time.Second {
+		t.Errorf("Expected IdleTimeout to stay 1s, got %v", cfg.IdleTimeout)
+	}
+}
