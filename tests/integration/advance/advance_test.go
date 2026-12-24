@@ -551,7 +551,7 @@ func (s *AdvanceSuite) TestAdvance_GainedDependency_SyncedBeforeUpdateSteps() {
 	s.Equal(domain.MethodUpdate, advanced.LastReturn.Method)
 	s.Equal("success", advanced.LastReturn.Outcome)
 
-	events, err := os.ReadFile(logPath) // #nosec G304 -- a temp file this test owns
+	events, err := os.ReadFile(logPath)
 	s.Require().NoError(err)
 	s.Equal([]string{"dependency-installed", "update-ran"}, strings.Fields(string(events)),
 		"the gained dependency is installed before the update steps run")
