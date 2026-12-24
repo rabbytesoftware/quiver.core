@@ -101,6 +101,11 @@ func (s *StoppingSuite) TestUpdate_TheProgramIsGoneThenThePortsThenTheNewVersion
 	s.Require().NoError(os.WriteFile(filepath.Join(gates, "leave"), nil, 0o600))
 	<-router.closing
 	s.False(sc.env.ProcessAlive(pid))
+	kit.WaitForRuntime(s.T(), sc.client, sc.ns, "its badge again", patience, func(
+		rt dto.ArrowRuntimeDTO,
+	) bool {
+		return rt.State == "outdated"
+	})
 	s.Equal([2]string{"v1", "outdated"}, sc.refAndState())
 	s.Empty(answered)
 
