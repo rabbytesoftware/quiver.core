@@ -358,8 +358,7 @@ func (p *baseProcess) watchExit(
 	}
 	p.noteFirstOver()
 	p.awaitRest(ctx)
-	p.collect()
-	p.noteExit(p.cmd.ProcessState.ExitCode())
+	p.collectFirst()
 }
 
 func (p *baseProcess) isFirstGone(

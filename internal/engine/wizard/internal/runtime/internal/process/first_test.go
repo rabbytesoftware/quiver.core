@@ -2,6 +2,7 @@ package process
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func numbered(
@@ -189,6 +191,30 @@ func staysUntilKilled(
 
 		<-through
 	}
+}
+
+func TestCollectFirst_ItIsStillThere_IsCollectedLater(
+	t *testing.T,
+) {
+	first := domainRuntime.ProcessID{PID: 7, Birth: "born"}
+	reader, writer := io.Pipe()
+	collected := make(chan struct{}, 2)
+	p := &baseProcess{cmd: exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$"), exitCode: stillGoing, left: []domainRuntime.ProcessID{first}}
+	p.started.ProcessID = first
+	p.cmd.Stdin = reader
+	p.unwatch = func() bool {
+		collected <- struct{}{}
+		return true
+	}
+	require.NoError(t, p.cmd.Start())
+
+	p.collectFirst()
+
+	assert.Equal(t, stillGoing, p.ExitCode())
+	<-collected
+	assert.Empty(t, collected, "it is still waited for")
+	require.NoError(t, writer.Close())
+	<-collected
 }
 
 func isUnderWay() bool {

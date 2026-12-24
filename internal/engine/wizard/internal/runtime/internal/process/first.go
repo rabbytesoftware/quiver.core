@@ -1,6 +1,9 @@
 package process
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 func endsByItself(
 	pid int,
@@ -16,6 +19,17 @@ func endsByItself(
 	case <-timer.C:
 		return false
 	}
+}
+
+func (p *baseProcess) collectFirst() {
+	isStillThere := slices.Contains(p.left, p.started.ProcessID)
+	if isStillThere {
+		p.awaitKill()
+		go p.collect()
+		return
+	}
+	p.collect()
+	p.noteExit(p.cmd.ProcessState.ExitCode())
 }
 
 func (p *baseProcess) leaveFirst(

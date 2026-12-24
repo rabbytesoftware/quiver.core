@@ -246,7 +246,12 @@ func TestSplit_CancelledOnItsWay_TheOthersStillGetTheirShare(
 		var share time.Duration
 
 		err := shutdown.Split(ctx, "test", []shutdown.Phase{
-			{Name: "one", Run: func(context.Context) error { cancel(); return nil }},
+			{Name: "one", Run: func(
+				context.Context,
+			) error {
+				cancel()
+				return nil
+			}},
 			{Name: "two", Run: taking(0, &share)},
 		})
 
