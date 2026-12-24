@@ -266,10 +266,8 @@ func (s *KilledSuite) TestInstall_IsEndedWithAWindowOrWithout() {
 	}
 }
 
-func (s *KilledSuite) TestUninstall_IsEndedOnlyWithAWindow() {
-	tests := map[string]bool{"killed-window": false, "killed-service": true}
-
-	for fixture, stays := range tests {
+func (s *KilledSuite) TestUninstall_IsEndedWithAWindowOrWithout() {
+	for _, fixture := range []string{"killed-window", "killed-service"} {
 		s.Run(fixture, func() {
 			sc := s.scene(fixture).installed()
 			pid := sc.starts("uninstall")
@@ -277,7 +275,7 @@ func (s *KilledSuite) TestUninstall_IsEndedOnlyWithAWindow() {
 			env, _ := sc.killed()
 
 			env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
-			s.Equal(stays, env.ProcessAlive(pid))
+			s.False(env.ProcessAlive(pid))
 		})
 	}
 }

@@ -2,6 +2,7 @@ package runtimeinternal
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 
 	asynxModels "github.com/char2cs/asynx/models"
@@ -52,7 +53,7 @@ func (r *recovery) endBeside(
 	if rt.SideRun == nil {
 		return
 	}
-	cancel := func(
+	r.end(ctx, ns, processOf(rt.SideRun), func(
 		ctx context.Context,
 	) {
 		r.record(ctx, rt, side.End{
@@ -60,8 +61,33 @@ func (r *recovery) endBeside(
 			ExecutionID: rt.SideRun.ID,
 			Outcome:     domainRuntime.ExecutionOutcomeCancelled,
 		})
-	}
-	r.end(ctx, ns, processOf(rt.SideRun), cancel, cancel)
+	}, func(
+		ctx context.Context,
+		reason error,
+	) {
+		r.failBeside(ctx, ns, rt, reason)
+	})
+}
+
+func (r *recovery) failBeside(
+	ctx context.Context,
+	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
+	reason error,
+) {
+	message := reason.Error()
+	r.record(ctx, rt, side.Advance{
+		Namespace:   ns,
+		ExecutionID: rt.SideRun.ID,
+		StepIndex:   rt.SideRun.StepAtWork(),
+		ToStatus:    domainRuntime.StepStatusFailed,
+		Error:       &message,
+	})
+	r.record(ctx, rt, side.End{
+		Namespace:   ns,
+		ExecutionID: rt.SideRun.ID,
+		Outcome:     domainRuntime.ExecutionOutcomeFailed,
+	})
 }
 
 func (r *recovery) running(
@@ -87,6 +113,7 @@ func (r *recovery) running(
 	}
 	r.end(ctx, ns, process, r.interruption(ns, rt), func(
 		ctx context.Context,
+		_ error,
 	) {
 		r.follow(ctx, rt, *process)
 	})
@@ -108,6 +135,7 @@ func (r *recovery) stopping(
 	}
 	r.end(ctx, ns, process, r.interruption(ns, rt), func(
 		ctx context.Context,
+		_ error,
 	) {
 		r.takeBack(ctx, ns, rt)
 	})
@@ -141,18 +169,48 @@ func (r *recovery) lifecycle(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	process := processOf(rt.Execution)
-	if !process.HasInterface && !isPutTogether(rt.State) {
+	if !process.HasInterface && !changesFiles(rt.State) {
 		r.interrupt(ctx, ns, rt)
 		return
 	}
-	interrupt := r.interruption(ns, rt)
-	r.end(ctx, ns, process, interrupt, interrupt)
+	r.end(ctx, ns, process, r.interruption(ns, rt), func(
+		ctx context.Context,
+		reason error,
+	) {
+		r.fail(ctx, ns, rt, reason)
+	})
 }
 
-func isPutTogether(
+func changesFiles(
 	state domain.ArrowState,
 ) bool {
-	return state == domain.ArrowStateInstalling || state == domain.ArrowStateUpdating
+	return state == domain.ArrowStateInstalling ||
+		state == domain.ArrowStateUpdating ||
+		state == domain.ArrowStateUninstalling
+}
+
+func (r *recovery) fail(
+	ctx context.Context,
+	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
+	reason error,
+) {
+	message := reason.Error()
+	r.record(ctx, rt, runtimecmds.AdvanceStep{
+		Namespace:   ns,
+		ExecutionID: rt.Execution.ID,
+		StepIndex:   rt.Execution.StepAtWork(),
+		ToStatus:    domainRuntime.StepStatusFailed,
+		Error:       &message,
+	})
+	isRecorded := r.record(ctx, rt, runtimecmds.EndExecution{
+		Namespace:   ns,
+		ExecutionID: rt.Execution.ID,
+		Outcome:     domainRuntime.ExecutionOutcomeFailed,
+	})
+	if isRecorded {
+		r.closeSurface(ns, rt)
+	}
 }
 
 func (r *recovery) interruption(
@@ -179,12 +237,20 @@ func (r *recovery) interrupt(
 	if !r.record(ctx, rt, interrupted) {
 		return
 	}
-	if hadInterface(rt) && r.hooks.CloseSurface != nil {
-		r.hooks.CloseSurface(ns)
-	}
+	r.closeSurface(ns, rt)
 	if r.dependencies[ns] && rt.State == domain.ArrowStateUninstalling {
 		r.markUninstalled(ctx, ns)
 	}
+}
+
+func (r *recovery) closeSurface(
+	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
+) {
+	if !hadInterface(rt) || r.hooks.CloseSurface == nil {
+		return
+	}
+	r.hooks.CloseSurface(ns)
 }
 
 func (r *recovery) markUninstalled(
@@ -203,8 +269,13 @@ func (r *recovery) end(
 	ctx context.Context,
 	ns domain.Namespace,
 	process *domainRuntime.Process,
-	gone func(ctx context.Context),
-	goesOn func(ctx context.Context),
+	gone func(
+		ctx context.Context,
+	),
+	goesOn func(
+		ctx context.Context,
+		reason error,
+	),
 ) {
 	if !r.processes.IsSameProcess(process.ProcessID) {
 		gone(ctx)
@@ -213,10 +284,28 @@ func (r *recovery) end(
 	r.hooks.Drains.Linger(context.WithoutCancel(ctx), func(
 		ctx context.Context,
 	) {
-		then := r.ended(ctx, ns, *process, gone, goesOn)
-		then(context.WithoutCancel(ctx))
+		err := r.endLeft(ctx, ns, *process)
+		conclude(context.WithoutCancel(ctx), err, gone, goesOn)
 		r.tellEnded(ctx)
 	})
+}
+
+func conclude(
+	ctx context.Context,
+	reason error,
+	gone func(
+		ctx context.Context,
+	),
+	goesOn func(
+		ctx context.Context,
+		reason error,
+	),
+) {
+	if reason != nil {
+		goesOn(ctx, reason)
+		return
+	}
+	gone(ctx)
 }
 
 func (r *recovery) tellEnded(
@@ -229,20 +318,18 @@ func (r *recovery) tellEnded(
 	r.endedLate(context.WithoutCancel(ctx))
 }
 
-func (r *recovery) ended(
+func (r *recovery) endLeft(
 	ctx context.Context,
 	ns domain.Namespace,
 	process domainRuntime.Process,
-	gone func(ctx context.Context),
-	goesOn func(ctx context.Context),
-) func(ctx context.Context) {
+) error {
 	if err := r.processes.EndProcess(ctx, process); err != nil {
 		slog.WarnContext(ctx, "crash recovery: a process that was left behind can't be ended",
 			"ns", ns, "pid", process.PID, "err", err)
-		return goesOn
+		return fmt.Errorf("process %d was left behind when Core ended and can't be ended: %w", process.PID, err)
 	}
 	slog.InfoContext(ctx, "crash recovery: ended a process that was left behind", "ns", ns, "pid", process.PID)
-	return gone
+	return nil
 }
 
 func (r *recovery) record(

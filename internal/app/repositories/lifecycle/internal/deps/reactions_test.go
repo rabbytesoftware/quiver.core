@@ -60,10 +60,41 @@ func TestUninstallUnneeded_WithdrawsTheJobFirst(
 			var begun []domain.Namespace
 			uc := unneededDependency(&begun, tc)
 
-			uc.onUninstallEnded(t.Context(), domainRuntime.ArrowRuntime{Ref: "test/app@v1"})
+			uc.onUninstallEnded(t.Context(), uninstallEnded(domainRuntime.ExecutionOutcomeSuccess))
 
 			assert.Equal(t, []domain.Namespace{neededNoMore}, uc.withdrawn)
 			assert.Equal(t, tc.want, begun)
+		})
+	}
+}
+
+func uninstallEnded(
+	outcome domainRuntime.ExecutionOutcome,
+) domainRuntime.ArrowRuntime {
+	return domainRuntime.ArrowRuntime{
+		Ref:        "test/app@v1",
+		State:      domain.ArrowStateReady,
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: outcome},
+	}
+}
+
+func TestOnRuntimeEnded_AnUninstallThatFailed_KeepsWhatTheArrowNeeds(
+	t *testing.T,
+) {
+	for _, outcome := range []domainRuntime.ExecutionOutcome{
+		domainRuntime.ExecutionOutcomeFailed,
+		domainRuntime.ExecutionOutcomeCancelled,
+	} {
+		t.Run(string(outcome), func(
+			t *testing.T,
+		) {
+			var begun []domain.Namespace
+			uc := unneededDependency(&begun, unneededCase{})
+
+			uc.onRuntimeEnded(t.Context(), uninstallEnded(outcome))
+
+			assert.Empty(t, uc.withdrawn)
+			assert.Empty(t, begun)
 		})
 	}
 }

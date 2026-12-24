@@ -311,9 +311,10 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 | `Stopping` | the same one, no interface | `stop.TakeBack` → `runtime.recovered.<ns>` (state → Running, with the run that was being stopped) |
 | `Stopping` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
 | `Stopping` | gone | `RecoverInterrupted` (state → Ready) |
-| `Installing` / `Updating` | the same one | the process is ended, then `RecoverInterrupted` (state → Absent for installing, Ready for updating) |
-| `Installing` / `Updating` | gone, or another program | `RecoverInterrupted`, with the same states |
-| `Draining` / `Uninstalling` | ended if its step had an interface | `RecoverInterrupted` (state → Ready; Absent for the uninstall of an arrow the person did not install) |
+| `Installing` / `Updating` / `Uninstalling` | the same one | the process is ended, then `RecoverInterrupted` (state → Absent for installing, Ready for updating, and for uninstalling Ready, or Absent when the person did not install the arrow) |
+| `Installing` / `Updating` / `Uninstalling` | the same one, and it can't be ended | `AdvanceStep` with the reason and `EndExecution` as failed (state → Absent for installing, Ready otherwise) |
+| `Installing` / `Updating` / `Uninstalling` | gone, or another program | `RecoverInterrupted`, with the same states |
+| `Draining` | ended if its step had an interface | `RecoverInterrupted` (state → Ready) |
 | any state, with a method beside the arrow | ended | `side.End{cancelled}` → `runtime.side_ended.<ns>`, before the row itself is looked at |
 | `Running`, saved without a birth | its number is in use | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
 | `Ready` / `Absent` / `Detached` / `Removed` / `Outdated` | — | none |

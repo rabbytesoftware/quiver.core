@@ -288,8 +288,8 @@ flowchart TD
     EndSide --> State{rt.State?}
     State -->|running| Same{same process?}
     State -->|stopping| SameStop{same process?}
-    State -->|install, update| Built[end the process of its step]
-    State -->|uninstall, draining| Lost[end the process if its step had an interface]
+    State -->|install, update, uninstall| Changing[end the process of its step]
+    State -->|draining| Lost[end the process if its step had an interface]
     State -->|at rest| Skip[nothing]
     Same -->|no| Interrupted[RecoverInterrupted]
     Same -->|yes, with an interface| EndIt[end it]
@@ -298,7 +298,8 @@ flowchart TD
     SameStop -->|yes, with an interface| EndIt
     SameStop -->|yes| Adopt[stop.TakeBack: running again, with the run that was being stopped]
     EndIt --> Interrupted
-    Built --> Interrupted
+    Changing --> Interrupted
+    Changing -->|it can't be ended| Failed[AdvanceStep and EndExecution: failed]
     Lost --> Interrupted
 ```
 
@@ -308,13 +309,13 @@ flowchart TD
 | Running, with an interface | The process is ended and the run recorded as interrupted. Nothing can show that interface again. |
 | Stopping, no interface | If the arrow's process is still there, the arrow is running again with it, and Stop can be pressed again. What its stop steps started is left alone: it may be saving something. |
 | Stopping, with an interface | The process is ended. The arrow is stopped. |
-| Install or update | The process of the step that ran is ended, with an interface or without one: nobody follows it any more, and it would go on writing into the arrow's folder. The row stays `installing` or `updating` until then. Then it is interrupted: `absent` after an install, `ready` after an update, because the files and the person's data are still there. |
-| Uninstall | Interrupted. If the step that ran had an interface, its process is ended first; one without goes on. The arrow is `ready`, for the same reason. The exception is an arrow the person did not install (`UserInstalled` is false on its row), which is a dependency being taken away: it is `absent`, so the next arrow that needs it installs it anew. |
+| Install or update | The process of the step that ran is ended, with an interface or without one: nobody follows it any more, and it would go on writing into the arrow's folder. The row keeps its state until then. Then it is interrupted: `absent` after an install, `ready` after an update, because the files and the person's data are still there. |
+| Uninstall | The process of the step that ran is ended in the same way, and then it is interrupted. The arrow is `ready`, for the same reason. The exception is an arrow the person did not install (`UserInstalled` is false on its row), which is a dependency being taken away: it is `absent`, so the next arrow that needs it installs it anew. |
 | A method beside the arrow | Recorded as cancelled, and its process is ended. |
 | The process is gone, or is another one | Interrupted. Nothing is ended. |
 | Saved by a version without births, and the number is in use | Marked `detached`, as that version did. Nothing new becomes detached. |
 
-A process that can't be ended is named in the log. A running or stopping arrow is then taken back, so Stop can be tried; any other row is recorded as interrupted.
+A process that can't be ended is named in the log. A running or stopping arrow is then taken back, so Stop can be tried. An install, an update or an uninstall ends as `failed` instead of interrupted: its step holds the reason with the number of the process, in the row's last return, where the person sees why and can end that process and order it again. The state is the one a failed run leaves: `absent` after an install, `ready` otherwise, also for a dependency being taken away. A method beside the arrow fails in the same way.
 
 A row that was running and is taken back doesn't change, so no event follows. Clients read it when they connect.
 

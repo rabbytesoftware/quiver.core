@@ -2,6 +2,7 @@ package runtimeinternal_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -80,8 +81,20 @@ func TestRecover_EveryRowOfTheTable(
 			row:   rowOf(domain.ArrowStateUpdating, domain.MethodUpdate, stepPID, plainSteps()),
 			stuck: true, state: domain.ArrowStateReady,
 		},
+		"install, its step can't be ended": {
+			row:   rowOf(domain.ArrowStateInstalling, domain.MethodInstall, stepPID, plainSteps()),
+			stuck: true, state: domain.ArrowStateAbsent,
+		},
 		"uninstall": {
 			row:   rowOf(domain.ArrowStateUninstalling, domain.MethodUninstall, stepPID, plainSteps()),
+			state: domain.ArrowStateReady, ended: []int{stepPID},
+		},
+		"uninstall, its step can't be ended": {
+			row:   rowOf(domain.ArrowStateUninstalling, domain.MethodUninstall, stepPID, plainSteps()),
+			stuck: true, state: domain.ArrowStateReady,
+		},
+		"draining, no interface": {
+			row:   rowOf(domain.ArrowStateDraining, domain.MethodExecute, stepPID, plainSteps()),
 			state: domain.ArrowStateReady,
 		},
 		"uninstall, its step had an interface that can't be ended": {
@@ -415,4 +428,75 @@ func TestRecover_AStepThatStillLives_KeepsItsRowUntilItHasEnded(
 	after, err := ax.Get(t.Context(), testNs().String())
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateReady, after.State)
+}
+
+func TestRecover_AStepThatCannotBeEnded_FailsWithTheReason(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		row   domainRuntime.ArrowRuntime
+		state domain.ArrowState
+	}{
+		"install":   {rowOf(domain.ArrowStateInstalling, domain.MethodInstall, stepPID, twoSteps()), domain.ArrowStateAbsent},
+		"update":    {rowOf(domain.ArrowStateUpdating, domain.MethodUpdate, stepPID, twoSteps()), domain.ArrowStateReady},
+		"uninstall": {rowOf(domain.ArrowStateUninstalling, domain.MethodUninstall, stepPID, twoSteps()), domain.ArrowStateReady},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			m := &machine{alive: map[int]bool{stepPID: true}, stuck: true}
+			tc.row.Execution.JobID = "job-1"
+
+			_, got := recoverRow(t, m, tc.row)
+
+			assert.Equal(t, domainRuntime.ArrowRuntime{
+				Ref:   testNs(),
+				State: tc.state,
+				LastReturn: &domainRuntime.Return{
+					ExecutionID: "run-1",
+					Method:      tc.row.Execution.Method,
+					Outcome:     domainRuntime.ExecutionOutcomeFailed,
+					Steps:       failedAtTheSecond("process 5000 was left behind when Core ended and can't be ended: permission denied"),
+					JobID:       "job-1",
+				},
+			}, got)
+		})
+	}
+}
+
+func TestRecover_AMethodBesideThatCannotBeEnded_FailsWithTheReason(
+	t *testing.T,
+) {
+	row := withSide(domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateReady})
+	row.SideRun.Steps = twoSteps()
+	m := &machine{alive: map[int]bool{sidePID: true}, stuck: true}
+
+	_, got := recoverRow(t, m, row)
+
+	assert.Equal(t, domainRuntime.ArrowRuntime{
+		Ref:   testNs(),
+		State: domain.ArrowStateReady,
+		LastSideReturn: &domainRuntime.Return{
+			ExecutionID: "side-1",
+			Method:      "backup",
+			Outcome:     domainRuntime.ExecutionOutcomeFailed,
+			Steps:       failedAtTheSecond("process 6000 was left behind when Core ended and can't be ended: permission denied"),
+		},
+	}, got)
+}
+
+func twoSteps() []domainRuntime.StepProgress {
+	steps := slices.Concat(plainSteps(), plainSteps())
+	steps[0].Status = domainRuntime.StepStatusCompleted
+	steps[1].Index, steps[1].Status = 1, domainRuntime.StepStatusRunning
+	return steps
+}
+
+func failedAtTheSecond(
+	message string,
+) []domainRuntime.StepProgress {
+	steps := twoSteps()
+	steps[1].Status, steps[1].Error = domainRuntime.StepStatusFailed, &message
+	return steps
 }

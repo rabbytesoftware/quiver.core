@@ -122,6 +122,11 @@ func WaitForArrowState(
 	defer cancel()
 	events, err := connected.SubscribeRuntime(ctx, ns)
 	require.NoError(t, err)
+	current, err := connected.GetRuntime(ctx, ns)
+	require.NoError(t, err)
+	if current.State == string(want) {
+		return
+	}
 	for event := range events {
 		if event.State == string(want) {
 			return

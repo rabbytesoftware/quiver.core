@@ -49,6 +49,9 @@ func (d *deps) onUninstallEnded(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 ) {
+	if !rt.LastReturn.Succeeded() {
+		return
+	}
 	plan, err := d.graph.Resolve(ctx, rt.Ref)
 	if err != nil {
 		return

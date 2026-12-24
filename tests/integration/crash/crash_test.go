@@ -78,22 +78,22 @@ func (s *CrashSuite) TestCrash_MidInstall_Recovery() {
 }
 
 func (s *CrashSuite) TestCrash_MidUninstall_Recovery() {
-	home := s.T().TempDir()
+	manifest, release := s.heldIn("tool-a-slow")
+	defer release()
+	quickly := strings.Replace(manifest, "curl", "true || curl", 1)
+	s.Require().NotEqual(manifest, quickly)
+	home, arrows := s.T().TempDir(), s.manifestFolder("slow", quickly)
+	ns := kit.NSFor("quiver-test/slow", "v1")
+	daemon := kit.StartDaemon(s.T(), home, arrows)
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), ns))
+	kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, ns, "install"), kit.Finished)
+	_, _, err := daemon.ExecuteMethod(s.T().Context(), ns, "uninstall", nil)
+	s.Require().NoError(err)
+	kit.WaitForArrowState(s.T(), daemon.Client, ns, domain.ArrowStateUninstalling)
 
-	env1 := s.NewEnvWithHome(home)
-	tc1 := env1.TypedClient(s.T())
-	s.Equal(http.StatusCreated, tc1.Add(kit.NSFor("quiver-test/tool-a-slow", "v1")))
-	env1.WaitForListLen(s.T(), 1, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Install(kit.NSFor("quiver-test/tool-a-slow", "v1"), nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a-slow", "v1"), domain.ArrowStateReady, 120*time.Second)
-	env1.WaitForIdleQueue(s.T())
-	s.Equal(http.StatusAccepted, tc1.Uninstall(kit.NSFor("quiver-test/tool-a-slow", "v1"), nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a-slow", "v1"), domain.ArrowStateUninstalling, 120*time.Second)
-	env1.CloseCrashing()
+	daemon.Kill()
 
-	env2 := s.NewEnvWithHome(home)
-	env2.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a-slow", "v1"), domain.ArrowStateReady, 120*time.Second)
-	env2.Close()
+	kit.WaitForArrowState(s.T(), kit.StartDaemon(s.T(), home, arrows).Client, ns, domain.ArrowStateReady)
 }
 
 func (s *CrashSuite) TestCrash_MidUpdate_Recovery() {

@@ -46,3 +46,11 @@ func (e Execution) HasInterface() bool {
 		return step.OpensSurface(progress.Step)
 	})
 }
+
+func (e Execution) StepAtWork() int {
+	return max(0, slices.IndexFunc(e.Steps, func(
+		progress StepProgress,
+	) bool {
+		return progress.Status == StepStatusRunning
+	}))
+}

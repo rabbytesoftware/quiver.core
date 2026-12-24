@@ -411,7 +411,7 @@ The wizard contributes two primitives to crash recovery; the app layer drives th
 |-----------|----------|
 | `Wizard.IsSameProcess(process)` | Compares number and birth on every system |
 | `Wizard.Attach(ctx, process)` | Follows the process until it ends |
-| `Wizard.EndProcess(ctx, process)` | Ends what nothing can take back: a process with an interface, a method that ran beside its arrow, or a step of an install or an update |
+| `Wizard.EndProcess(ctx, process)` | Ends what nothing can take back: a process with an interface, a method that ran beside its arrow, or a step of an install, an update or an uninstall |
 
 The wizard itself starts empty. `RecoverTransients` (`internal/app/repositories/runtime/internal/recovery.go`, the rows of the table in `recovery_row.go`) walks the persisted aggregates and decides. The table is in [runtime.md § After a restart](runtime.md#after-a-restart).
 

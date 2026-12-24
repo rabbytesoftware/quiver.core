@@ -67,3 +67,24 @@ func TestExecution_PlannedSteps_InTheirOrder(
 	assert.Equal(t, []step.Step{first, second}, Execution{Steps: []StepProgress{{Step: first}, {Step: second}}}.PlannedSteps())
 	assert.Empty(t, Execution{}.PlannedSteps())
 }
+
+func TestExecution_StepAtWork(
+	t *testing.T,
+) {
+	done, atWork, waiting := StepProgress{Status: StepStatusCompleted}, StepProgress{Status: StepStatusRunning}, StepProgress{Status: StepStatusPending}
+	tests := map[string]struct {
+		steps []StepProgress
+		want  int
+	}{
+		"the second one runs": {[]StepProgress{done, atWork, waiting}, 1},
+		"none has begun":      {[]StepProgress{waiting, waiting}, 0},
+		"there are none":      {nil, 0},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			assert.Equal(t, tc.want, Execution{Steps: tc.steps}.StepAtWork())
+		})
+	}
+}
