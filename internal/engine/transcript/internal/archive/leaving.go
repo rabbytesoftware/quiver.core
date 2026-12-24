@@ -134,7 +134,7 @@ func (a *archive) discard() {
 func (a *archive) isGone(
 	run *held,
 ) bool {
-	if run.readers > 0 {
+	if run.readers > 0 || run.isWritten(a.isRunning) {
 		return false
 	}
 	if err := run.Remove(); err != nil {

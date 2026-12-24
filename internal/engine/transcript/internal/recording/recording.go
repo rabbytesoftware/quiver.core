@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/filename"
 )
 
@@ -32,6 +33,10 @@ type Recording interface {
 	Tick() error
 	Finish()
 	Resume()
+	Writers() []domainRuntime.ProcessID
+	NoteWriters(
+		writers []domainRuntime.ProcessID,
+	) error
 	Move(
 		folder string,
 	) error
@@ -39,12 +44,13 @@ type Recording interface {
 }
 
 type recording struct {
+	run  string
 	name string
 	half int64
 
 	mu       sync.RWMutex
 	folder   string
-	dropped  bool
+	label    label
 	oldest   int64
 	base     int64
 	changed  chan struct{}
@@ -91,7 +97,7 @@ func Load(
 		return nil, err
 	}
 	r.base = older
-	r.dropped = hasDropped(root, r.name+labelSuffix)
+	r.label = labelOf(root, r.name+labelSuffix)
 	return r, removeIfPresent(root, r.name+copySuffix)
 }
 
@@ -101,6 +107,7 @@ func newRecording(
 	half int64,
 ) *recording {
 	return &recording{
+		run:     run,
 		name:    filename.Filename(run),
 		half:    half,
 		folder:  folder,

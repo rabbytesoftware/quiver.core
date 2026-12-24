@@ -10,6 +10,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 )
 
@@ -33,6 +34,13 @@ type Printout interface {
 		executionID string,
 		within transcript.Part,
 	) string
+	NoteWriters(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		executionID string,
+		writers []domainRuntime.ProcessID,
+	)
 	Close(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -90,6 +98,19 @@ func (p *printout) LastLines(
 		slog.WarnContext(ctx, "runtime: the last lines can't be read", "ns", ns, "method", method, "err", err)
 	}
 	return strings.ToValidUTF8(last.Text, "")
+}
+
+func (p *printout) NoteWriters(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	executionID string,
+	writers []domainRuntime.ProcessID,
+) {
+	err := p.transcript.NoteWriters(ctx, transcript.Key{Owner: ns, Method: method, Run: executionID}, writers)
+	if err != nil && !errors.Is(err, transcript.ErrNotRecorded) {
+		slog.WarnContext(ctx, "runtime: who prints into the output can't be noted", "ns", ns, "method", method, "err", err)
+	}
 }
 
 func (p *printout) Close(

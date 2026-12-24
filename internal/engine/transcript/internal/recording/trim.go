@@ -62,9 +62,9 @@ func (r *recording) replaceOlder(
 func (r *recording) noteDropped(
 	root *os.Root,
 ) error {
-	if r.dropped {
+	if r.label.Dropped {
 		return nil
 	}
-	r.dropped = true
-	return note.Write(root, r.name+labelSuffix, label{Dropped: true})
+	r.label.Dropped = true
+	return note.Write(root, r.name+labelSuffix, r.label)
 }

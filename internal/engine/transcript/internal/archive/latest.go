@@ -28,6 +28,23 @@ func nameLatest(
 	return note.Write(root, latestFile, latest{Run: run})
 }
 
+func loadLatest(
+	folder string,
+	half int64,
+) (*held, error) {
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return nil, fmt.Errorf("archive: folder: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	named, err := note.Read[latest](root, latestFile)
+	if err != nil {
+		return nil, fmt.Errorf("archive: latest run: %w", err)
+	}
+	return load(folder, named.Run, half)
+}
+
 func unnameLatest(
 	folder string,
 ) error {

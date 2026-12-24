@@ -87,6 +87,7 @@ func (d *drain) apply(
 	ctx context.Context,
 	evt wizardPkg.Event,
 ) {
+	d.noteWriters(ctx, evt.Writers())
 	if d.report.superseded {
 		return
 	}
@@ -105,8 +106,18 @@ func (d *drain) apply(
 	case wizardPkg.EventKindSurfaceClosed:
 		d.report.superseded = closeSurface(ctx, d.hooks, d.axRuntime, d.ns, d.executionID)
 		d.report.surfaceReleased = !d.report.superseded
-	case wizardPkg.EventKindEnded:
+	case wizardPkg.EventKindLeft, wizardPkg.EventKindEnded:
 	}
+}
+
+func (d *drain) noteWriters(
+	ctx context.Context,
+	writers []domainRuntime.ProcessID,
+) {
+	if d.hooks.Printout == nil || len(writers) == 0 {
+		return
+	}
+	d.hooks.Printout.NoteWriters(ctx, d.ns, d.method, d.executionID, writers)
 }
 
 func (d *drain) step(

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 )
 
@@ -21,6 +22,13 @@ type printout interface {
 		executionID string,
 		within transcript.Part,
 	) string
+	NoteWriters(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		executionID string,
+		writers []domainRuntime.ProcessID,
+	)
 	Close(
 		ctx context.Context,
 		ns domain.Namespace,

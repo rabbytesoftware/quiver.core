@@ -3,14 +3,13 @@ package archive
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 
-	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/note"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"
 )
 
@@ -30,6 +29,11 @@ type Archive interface {
 		slot Slot,
 		run string,
 	)
+	NoteWriters(
+		slot Slot,
+		run string,
+		writers []domainRuntime.ProcessID,
+	) error
 	Rename(
 		from string,
 		to string,
@@ -41,8 +45,11 @@ type Archive interface {
 }
 
 type archive struct {
-	folder string
-	half   int64
+	folder    string
+	half      int64
+	isRunning func(
+		process domainRuntime.ProcessID,
+	) bool
 
 	mu     sync.Mutex
 	latest map[Slot]*held
@@ -53,8 +60,17 @@ type archive struct {
 func New(
 	folder string,
 	half int64,
+	isRunning func(
+		process domainRuntime.ProcessID,
+	) bool,
 ) Archive {
-	a := &archive{folder: folder, half: half, latest: make(map[Slot]*held), lost: make(map[Slot]*LostError)}
+	a := &archive{
+		folder:    folder,
+		half:      half,
+		isRunning: isRunning,
+		latest:    make(map[Slot]*held),
+		lost:      make(map[Slot]*LostError),
+	}
 	a.sweep()
 	return a
 }
@@ -148,14 +164,14 @@ func (a *archive) recover(
 	slot Slot,
 	run string,
 ) error {
-	rec, err := recording.Load(a.pathOf(slot), run, a.half)
+	found, err := load(a.pathOf(slot), run, a.half)
 	if errors.Is(err, recording.ErrNoFile) {
 		return ErrNoRun
 	}
 	if err != nil {
 		return err
 	}
-	a.latest[slot] = &held{Run: Run{Recording: rec, ID: run}}
+	a.latest[slot] = found
 	delete(a.lost, slot)
 	return nameLatest(a.pathOf(slot), run)
 }
@@ -194,58 +210,4 @@ func (a *archive) pathOf(
 	slot Slot,
 ) string {
 	return filepath.Join(a.folder, slot.folder())
-}
-
-func (a *archive) sweep() {
-	for _, owner := range foldersIn(a.folder) {
-		a.sweepOwner(owner)
-	}
-}
-
-func (a *archive) sweepOwner(
-	owner string,
-) {
-	for _, method := range foldersIn(filepath.Join(a.folder, owner)) {
-		a.sweepSlot(Slot{owner: owner, method: method})
-	}
-}
-
-func (a *archive) sweepSlot(
-	slot Slot,
-) {
-	folder := a.pathOf(slot)
-	run, err := loadLatest(folder, a.half)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, recording.ErrNoFile) {
-		warn(os.RemoveAll(folder))
-		tidy(folder)
-		return
-	}
-	if err != nil {
-		warn(errors.Join(err, unnameLatest(folder)))
-		return
-	}
-	run.Finish()
-	a.latest[slot] = run
-	warn(keepOnly(folder, run.ID))
-}
-
-func loadLatest(
-	folder string,
-	half int64,
-) (*held, error) {
-	root, err := os.OpenRoot(folder)
-	if err != nil {
-		return nil, fmt.Errorf("archive: folder: %w", err)
-	}
-	defer func() { _ = root.Close() }()
-
-	named, err := note.Read[latest](root, latestFile)
-	if err != nil {
-		return nil, fmt.Errorf("archive: latest run: %w", err)
-	}
-	rec, err := recording.Load(folder, named.Run, half)
-	if err != nil {
-		return nil, fmt.Errorf("archive: latest run: %w", err)
-	}
-	return &held{Run: Run{Recording: rec, ID: named.Run}}, nil
 }

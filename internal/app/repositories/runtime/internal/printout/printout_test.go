@@ -17,6 +17,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -25,6 +26,12 @@ const (
 	ns    = domain.Namespace("github.com/user/repo@stable")
 	other = domain.Namespace("github.com/user/repo@nightly")
 )
+
+func isAlive(
+	process domainRuntime.ProcessID,
+) bool {
+	return process.PID == 1
+}
 
 type desk struct {
 	printout.Printout
@@ -44,7 +51,7 @@ func (d *desk) over(
 	t *testing.T,
 ) printout.Printout {
 	t.Helper()
-	kept := transcript.New(d.folder, 64<<10, make(chan time.Time))
+	kept := transcript.New(d.folder, 64<<10, make(chan time.Time), isAlive)
 	t.Cleanup(func() { require.NoError(t, kept.Shutdown(context.Background())) })
 	return printout.New(kept)
 }
@@ -120,6 +127,27 @@ func TestOutput_CouldNotBeKept_SaysWhy(
 		_, sentence, _ := apperrors.Describe(err)
 		assert.Contains(t, sentence, "the output of the last run could not be kept: ")
 	}
+}
+
+func TestNoteWriters_ARunThatIsStillPrintedInto_KeepsItsFile(
+	t *testing.T,
+) {
+	d := newDesk(t)
+	for run, pid := range map[string]int{"run-1": 1, "run-2": 2} {
+		d.prints(t, "backup", run, "saved\n")
+		d.NoteWriters(t.Context(), ns, "backup", run, []domainRuntime.ProcessID{{PID: pid, Birth: "born"}})
+	}
+	d.prints(t, "backup", "run-3", "saved\n")
+
+	d.NoteWriters(t.Context(), ns, "backup", "run-4", nil)
+
+	kept, err := filepath.Glob(filepath.Join(d.folder, "*", "backup", "*.log"))
+	require.NoError(t, err)
+	names := make([]string, 0, len(kept))
+	for _, path := range kept {
+		names = append(names, filepath.Base(path))
+	}
+	assert.Equal(t, []string{"run-1.log", "run-3.log"}, names)
 }
 
 func TestOutput_NeverRan_IsNotFound(

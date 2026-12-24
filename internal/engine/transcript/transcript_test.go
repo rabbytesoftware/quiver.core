@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 )
 
@@ -34,8 +35,15 @@ var key = transcript.Key{Owner: arrow, Method: "_execute", Run: "run-1"}
 
 type bench struct {
 	transcript.Transcript
-	folder string
-	ticks  chan time.Time
+	folder  string
+	ticks   chan time.Time
+	running sync.Map
+}
+
+type printer struct {
+	cmd      *exec.Cmd
+	requests io.WriteCloser
+	answers  *bufio.Reader
 }
 
 func TestMain(
@@ -68,9 +76,16 @@ func newBench(
 ) *bench {
 	t.Helper()
 	b := &bench{folder: folder, ticks: make(chan time.Time)}
-	b.Transcript = transcript.New(b.folder, limit, b.ticks)
+	b.Transcript = transcript.New(b.folder, limit, b.ticks, b.isRunning)
 	t.Cleanup(func() { require.NoError(t, b.Shutdown(context.Background())) })
 	return b
+}
+
+func (b *bench) isRunning(
+	process domainRuntime.ProcessID,
+) bool {
+	_, isRunning := b.running.Load(process)
+	return isRunning
 }
 
 func (b *bench) tick() {
@@ -530,32 +545,92 @@ func TestRemove_Arrow_LeavesOnlyTheOthers(
 	assert.Equal(t, transcript.Excerpt{Run: "other", Running: true}, got)
 }
 
+func (p *printer) print(
+	t *testing.T,
+	letters int,
+) {
+	t.Helper()
+	_, err := fmt.Fprintln(p.requests, letters)
+	require.NoError(t, err)
+	_, err = p.answers.ReadString('\n')
+	require.NoError(t, err)
+}
+
+func (p *printer) end(
+	t *testing.T,
+) {
+	t.Helper()
+	require.NoError(t, p.requests.Close())
+	require.NoError(t, p.cmd.Wait())
+}
+
+func startPrinter(
+	t *testing.T,
+	file *os.File,
+) *printer {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0])
+	cmd.Env = append(os.Environ(), printEnv+"=1")
+	cmd.Stdout = file
+	requests, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stderr, err := cmd.StderrPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	require.NoError(t, file.Close())
+	return &printer{cmd: cmd, requests: requests, answers: bufio.NewReader(stderr)}
+}
+
+func TestLimit_AProgramOfTheRunBeforeGoesOnPrinting_IsKeptUntilItEnds(
+	t *testing.T,
+) {
+	b := newBench(t, t.TempDir(), 2000)
+	place := filepath.Join(b.folder, folder, "_execute")
+	program := startPrinter(t, b.open(t, key))
+	left := domainRuntime.ProcessID{PID: program.cmd.Process.Pid, Birth: "born"}
+	b.running.Store(left, true)
+	require.NoError(t, b.NoteWriters(t.Context(), key, []domainRuntime.ProcessID{left}))
+	require.NoError(t, b.open(t, transcript.Key{Owner: arrow, Method: "_execute", Run: "run-2"}).Close())
+
+	for range 3 {
+		program.print(t, 5000)
+		b.tick()
+		assert.LessOrEqual(t, sizeOf(t, place), int64(2000))
+	}
+
+	program.end(t)
+	b.running.Delete(left)
+	b.tick()
+	assert.NoFileExists(t, filepath.Join(place, "run-1.log"))
+	assert.FileExists(t, filepath.Join(place, "run-2.log"))
+	gone := transcript.Key{Owner: arrow, Method: "_execute", Run: "run-1"}
+	assert.ErrorIs(t, b.NoteWriters(t.Context(), gone, nil), transcript.ErrNotRecorded)
+}
+
+func sizeOf(
+	t *testing.T,
+	place string,
+) (size int64) {
+	t.Helper()
+	for _, name := range []string{"run-1.log", "run-1.old"} {
+		info, err := os.Stat(filepath.Join(place, name))
+		require.NoError(t, err)
+		size += info.Size()
+	}
+	return size
+}
+
 func TestLimit_AnotherProgramWrites_FileIsSmallAfterwards(
 	t *testing.T,
 ) {
 	b := newBench(t, t.TempDir(), 2000)
-	file := b.open(t, key)
-
-	program := exec.CommandContext(t.Context(), os.Args[0])
-	program.Env = append(os.Environ(), printEnv+"=1")
-	program.Stdout = file
-	requests, err := program.StdinPipe()
-	require.NoError(t, err)
-	stderr, err := program.StderrPipe()
-	require.NoError(t, err)
-	require.NoError(t, program.Start())
-	require.NoError(t, file.Close())
-	answers := bufio.NewReader(stderr)
+	program := startPrinter(t, b.open(t, key))
 
 	for _, n := range []int{5000, 300} {
-		_, err = fmt.Fprintln(requests, n)
-		require.NoError(t, err)
-		_, err = answers.ReadString('\n')
-		require.NoError(t, err)
+		program.print(t, n)
 		b.tick()
 	}
-	require.NoError(t, requests.Close())
-	require.NoError(t, program.Wait())
+	program.end(t)
 
 	raw, err := os.ReadFile(filepath.Join(b.folder, folder, "_execute", "run-1.log"))
 	require.NoError(t, err)

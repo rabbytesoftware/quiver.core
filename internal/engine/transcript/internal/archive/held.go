@@ -1,11 +1,38 @@
 package archive
 
-import "log/slog"
+import (
+	"fmt"
+	"log/slog"
+	"slices"
+
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"
+)
 
 type held struct {
 	Run
 	readers  int
 	reported bool
+}
+
+func load(
+	folder string,
+	run string,
+	half int64,
+) (*held, error) {
+	rec, err := recording.Load(folder, run, half)
+	if err != nil {
+		return nil, fmt.Errorf("archive: run %s: %w", run, err)
+	}
+	return &held{Run: Run{Recording: rec, ID: run}}, nil
+}
+
+func (h *held) isWritten(
+	isRunning func(
+		process domainRuntime.ProcessID,
+	) bool,
+) bool {
+	return slices.ContainsFunc(h.Writers(), isRunning)
 }
 
 func (h *held) report(

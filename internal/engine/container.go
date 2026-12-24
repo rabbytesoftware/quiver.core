@@ -195,7 +195,7 @@ func New(
 		Netbridge:  nb,
 		DepTree:    deptree.New(),
 		Surface:    surface.New(dirs.run),
-		Transcript: transcript.New(dirs.output, config.GetOutput().MaxBytes, outputTicker.C),
+		Transcript: transcript.New(dirs.output, config.GetOutput().MaxBytes, outputTicker.C, wiz.IsSameProcess),
 		Providers:  providers,
 
 		netbridgeEvents:    es,

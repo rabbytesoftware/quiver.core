@@ -16,7 +16,7 @@ func TestRemove_TakesEveryMethodOfTheArrowAlone(
 	t *testing.T,
 ) {
 	folder := t.TempDir()
-	a := archive.New(folder, half)
+	a := archive.New(folder, half, nobodyRuns)
 	begin(t, a, serve, "one", "serving")
 	begin(t, a, archive.NewSlot(owner, "backup"), "two", "saving")
 	other := archive.NewSlot("other", "_execute")
@@ -34,7 +34,7 @@ func TestRemove_FilesCannotGoYet_TriesAgainOnTheNextTick(
 	t *testing.T,
 ) {
 	folder := t.TempDir()
-	a := archive.New(folder, half)
+	a := archive.New(folder, half, nobodyRuns)
 	begin(t, a, serve, "one", "serving")
 	stuck := filepath.Join(folder, owner, "_execute", "one.old")
 	require.NoError(t, os.MkdirAll(filepath.Join(stuck, "inside"), 0o700))
@@ -53,7 +53,7 @@ func TestRemove_CannotBeForgotten_StaysReadable(
 	t *testing.T,
 ) {
 	folder := t.TempDir()
-	a := archive.New(folder, half)
+	a := archive.New(folder, half, nobodyRuns)
 	begin(t, a, serve, "one", "serving")
 	named := filepath.Join(folder, owner, "_execute", "latest.json")
 	require.NoError(t, os.Remove(named))
@@ -69,7 +69,7 @@ func TestRename_TakesTheRunsAlongAndReplacesWhatWasThere(
 	t *testing.T,
 ) {
 	folder := t.TempDir()
-	a := archive.New(folder, half)
+	a := archive.New(folder, half, nobodyRuns)
 	begin(t, a, serve, "one", "serving")
 	begin(t, a, archive.NewSlot("next", "backup"), "stale", "stale")
 	run, release, err := a.Hold(serve)
@@ -82,7 +82,7 @@ func TestRename_TakesTheRunsAlongAndReplacesWhatWasThere(
 
 	assert.Equal(t, []string{"next"}, names(t, folder))
 	assert.Equal(t, []string{"_execute"}, names(t, filepath.Join(folder, "next")))
-	id, text := read(t, archive.New(folder, half), archive.NewSlot("next", "_execute"))
+	id, text := read(t, archive.New(folder, half, nobodyRuns), archive.NewSlot("next", "_execute"))
 	assert.Equal(t, []string{"one", "serving"}, []string{id, text})
 	still, _, err := run.Read(0, 100)
 	require.NoError(t, err)
@@ -103,7 +103,7 @@ func TestRename_CannotBeDone_KeepsItUnderTheOldName(
 			t *testing.T,
 		) {
 			folder := t.TempDir()
-			a := archive.New(folder, half)
+			a := archive.New(folder, half, nobodyRuns)
 			begin(t, a, serve, "one", "serving")
 			take(t, folder, taken)
 
@@ -132,7 +132,7 @@ func TestRename_ARunWithoutItsOutput_IsStillSaid(
 	t *testing.T,
 ) {
 	folder := t.TempDir()
-	a := archive.New(folder, half)
+	a := archive.New(folder, half, nobodyRuns)
 	lose(t, folder, a)
 
 	require.NoError(t, a.Rename(owner, "next"))
@@ -148,7 +148,7 @@ func TestRemove_ARunWithoutItsOutput_IsForgotten(
 	t *testing.T,
 ) {
 	folder := t.TempDir()
-	a := archive.New(folder, half)
+	a := archive.New(folder, half, nobodyRuns)
 	lose(t, folder, a)
 
 	require.NoError(t, a.Remove(owner))

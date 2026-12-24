@@ -27,13 +27,23 @@ func TestKeepOnly_KeepsTheFilesOfTheRunAndItsName(
 ) {
 	folder := filled(t, "one.log", "one.old", "two.log", latestFile)
 
-	require.NoError(t, keepOnly(folder, "one"))
+	require.NoError(t, keepOnly(folder, []*held{{Run: Run{ID: "one"}}}))
 
 	entries, err := os.ReadDir(folder)
 	require.NoError(t, err)
 	assert.Len(t, entries, 3)
 	assert.NoFileExists(t, filepath.Join(folder, "two.log"))
-	assert.Error(t, keepOnly(filepath.Join(folder, "gone"), "one"))
+	assert.Error(t, keepOnly(filepath.Join(folder, "gone"), []*held{{Run: Run{ID: "one"}}}))
+}
+
+func TestKeepOnly_NothingIsKept_TheFolderGoes(
+	t *testing.T,
+) {
+	folder := filled(t, "one.log", latestFile)
+
+	require.NoError(t, keepOnly(folder, nil))
+
+	assert.NoDirExists(t, filepath.Dir(folder))
 }
 
 func TestFoldersIn_AreNotItsFiles(

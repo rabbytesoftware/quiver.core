@@ -30,11 +30,12 @@ func TestProgress_StepsOfTheMethod_AreRecordedToItsEnd(
 			wizard.Event{Kind: wizard.EventKindStepStarted, StepIndex: 1},
 			wizard.Event{Kind: wizard.EventKindPID, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(91), Group: 91}}},
 			wizard.Event{Kind: wizard.EventKindStepFailed, StepIndex: 1, Err: os.ErrPermission, Printed: wizard.Passage{From: 5, To: 9}},
+			wizard.Event{Kind: wizard.EventKindLeft, StepIndex: 1, Left: []domainRuntime.ProcessID{program(92)}},
 			wizard.Event{Kind: wizard.EventKindEnded},
 		)
 	}}
-	drains := newAnnounced()
-	require.NoError(t, siderun.SideRun(ax, w, &printed{}, drains, noPorts))
+	drains, out := newAnnounced(), &printed{}
+	require.NoError(t, siderun.SideRun(ax, w, out, drains, noPorts))
 	first := domainStep.NewRunStep("Look", "look.sh", false, "", true)
 	second := domainStep.NewRunStep("Copy", "copy.sh", false, "", true)
 
@@ -43,6 +44,7 @@ func TestProgress_StepsOfTheMethod_AreRecordedToItsEnd(
 
 	got, err := ax.Get(t.Context(), ns.String())
 	require.NoError(t, err)
+	assert.Equal(t, []domainRuntime.ProcessID{program(91), program(92)}, out.writers)
 	assert.Nil(t, got.SideRun)
 	assert.Equal(t, domain.ArrowStateRunning, got.State)
 	assert.Equal(t, &domainRuntime.Return{

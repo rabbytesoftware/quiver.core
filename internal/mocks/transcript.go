@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 )
 
@@ -35,6 +36,11 @@ type Transcript struct {
 		ctx context.Context,
 		key transcript.Key,
 	)
+	NoteWritersFn func(
+		ctx context.Context,
+		key transcript.Key,
+		writers []domainRuntime.ProcessID,
+	) error
 	RenameFn func(
 		ctx context.Context,
 		from domain.Namespace,
@@ -106,6 +112,17 @@ func (m *Transcript) Close(
 	if m.CloseFn != nil {
 		m.CloseFn(ctx, key)
 	}
+}
+
+func (m *Transcript) NoteWriters(
+	ctx context.Context,
+	key transcript.Key,
+	writers []domainRuntime.ProcessID,
+) error {
+	if m.NoteWritersFn != nil {
+		return m.NoteWritersFn(ctx, key, writers)
+	}
+	return nil
 }
 
 func (m *Transcript) Rename(

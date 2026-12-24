@@ -6,24 +6,27 @@ import (
 	"log/slog"
 	"os"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/note"
 )
 
 type label struct {
-	Dropped bool `json:"dropped"`
+	Dropped bool                      `json:"dropped"`
+	Run     string                    `json:"run,omitempty"`
+	Writers []domainRuntime.ProcessID `json:"writers,omitempty"`
 }
 
-func hasDropped(
+func labelOf(
 	root *os.Root,
 	name string,
-) bool {
+) label {
 	read, err := note.Read[label](root, name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return false
+		return label{}
 	}
 	if err != nil {
 		slog.Warn("recording: whether text was dropped is not known", "err", err)
-		return true
+		return label{Dropped: true}
 	}
-	return read.Dropped
+	return read
 }

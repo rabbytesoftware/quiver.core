@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/archive"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/reading"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"
@@ -44,6 +45,11 @@ type Transcript interface {
 		ctx context.Context,
 		key Key,
 	)
+	NoteWriters(
+		ctx context.Context,
+		key Key,
+		writers []domainRuntime.ProcessID,
+	) error
 	Rename(
 		ctx context.Context,
 		from domain.Namespace,
@@ -68,11 +74,14 @@ func New(
 	folder string,
 	limit int64,
 	ticks <-chan time.Time,
+	isRunning func(
+		process domainRuntime.ProcessID,
+	) bool,
 ) Transcript {
 	half := max(limit/2, 1)
 	t := &transcript{
 		limit:   2 * half,
-		archive: archive.New(folder, half),
+		archive: archive.New(folder, half, isRunning),
 		work:    shutdown.NewGroup(),
 	}
 	t.work.Go(context.Background(), func(ctx context.Context) { t.keepLimit(ctx, ticks) })
@@ -169,6 +178,17 @@ func (t *transcript) Close(
 	key Key,
 ) {
 	t.archive.Finish(key.slot(), key.Run)
+}
+
+func (t *transcript) NoteWriters(
+	_ context.Context,
+	key Key,
+	writers []domainRuntime.ProcessID,
+) error {
+	if err := t.archive.NoteWriters(key.slot(), key.Run, writers); err != nil {
+		return fmt.Errorf("transcript: note who prints: %w", notRecorded(err))
+	}
+	return nil
 }
 
 func (t *transcript) Rename(

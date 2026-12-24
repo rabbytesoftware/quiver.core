@@ -2,6 +2,7 @@ package runtimeinternal_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -197,6 +198,30 @@ func TestDrainExecution_PIDEvent_SendsRecordPID(
 	got, err := axRuntime.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateReady, got.State)
+}
+
+func TestDrain_ProgramsThatPrint_AreNotedWithTheOutput(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	for name, executionID := range map[string]string{"the run goes on": testExecutionID, "another run took its place": "another"} {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			ax := newTestAsynxRuntimeForHooks(t)
+			seedRunningRuntimeForHooks(t, ax, ns)
+			exec, out := newFakeExecution(domainRuntime.ExecutionOutcomeFailed), &prints{calls: make(chan string, 2)}
+			exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
+			exec.emit(wizard.Event{Kind: wizard.EventKindLeft, Left: []domainRuntime.ProcessID{program(43)}})
+			exec.close()
+
+			runtimeinternal.DrainEvents(t.Context(), exec, ns.String(), executionID, runtimeinternal.CatalogHooks{Printout: out}, ax)
+
+			close(out.calls)
+			assert.Equal(t, fmt.Sprint("writers  ", executionID, " ", []domainRuntime.ProcessID{program(42)}), <-out.calls)
+			assert.Equal(t, fmt.Sprint("writers  ", executionID, " ", []domainRuntime.ProcessID{program(43)}), <-out.calls)
+		})
+	}
 }
 
 func TestDrainExecution_InstallSuccess_CallsMarkInstalled(

@@ -31,6 +31,9 @@ func (p *progress) apply(
 	ctx context.Context,
 	evt wizardPkg.Event,
 ) {
+	if writers := evt.Writers(); len(writers) > 0 {
+		p.owner.printout.NoteWriters(ctx, p.ns, p.run.Method, p.run.ID, writers)
+	}
 	switch evt.Kind {
 	case wizardPkg.EventKindStepStarted:
 		p.step = evt.StepIndex
@@ -44,7 +47,7 @@ func (p *progress) apply(
 	case wizardPkg.EventKindStepFailed:
 		p.process = domainRuntime.Process{}
 		p.advance(ctx, evt, domainRuntime.StepStatusFailed)
-	case wizardPkg.EventKindSurface, wizardPkg.EventKindSurfaceClosed, wizardPkg.EventKindEnded:
+	case wizardPkg.EventKindSurface, wizardPkg.EventKindSurfaceClosed, wizardPkg.EventKindLeft, wizardPkg.EventKindEnded:
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/filename"
@@ -13,13 +14,21 @@ import (
 
 func keepOnly(
 	folder string,
-	run string,
+	kept []*held,
 ) error {
+	if len(kept) == 0 {
+		err := os.RemoveAll(folder)
+		tidy(folder)
+		return err
+	}
+	names := make([]string, 0, len(kept))
+	for _, run := range kept {
+		names = append(names, filename.Filename(run.ID))
+	}
 	entries, err := os.ReadDir(folder)
-	name := filename.Filename(run)
 	for _, entry := range entries {
-		isKept := entry.Name() == latestFile || strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name())) == name
-		if isKept {
+		name := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+		if entry.Name() == latestFile || slices.Contains(names, name) {
 			continue
 		}
 		err = errors.Join(err, os.Remove(filepath.Join(folder, entry.Name())))
