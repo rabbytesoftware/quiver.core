@@ -44,7 +44,7 @@ func New(
 ) JobRunner {
 	crew := newCrew()
 	ledger := newLedger(queue, crew.wake)
-	carrier := newCarrier(crew, ledger, queue, performers)
+	carrier := newCarrier(crew, ledger, queue, runtime, performers)
 	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier)
 	return &jobRunner{
 		queue:    queue,

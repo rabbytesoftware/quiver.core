@@ -18,6 +18,10 @@ type Runtime interface {
 		ctx context.Context,
 		order domainRuntime.RunOrder,
 	) (downloadjob.Size, error)
+	ListenEnded(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (<-chan domainRuntime.ArrowRuntime, func(), error)
 	GetRuntime(
 		ctx context.Context,
 		ns domain.Namespace,

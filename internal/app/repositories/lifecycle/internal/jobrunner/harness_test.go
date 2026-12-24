@@ -35,8 +35,12 @@ type fakeCore struct {
 	sizes    map[domain.Namespace]downloadjob.Size
 	sizeErr  map[domain.Namespace]error
 	orderErr error
+	needs    map[domain.Namespace][]domain.Namespace
 	restored []string
 	restErr  error
+	lisErr   error
+	listened chan domain.Namespace
+	ended    chan domainRuntime.ArrowRuntime
 	readErr  error
 	verdicts []verdict
 	refresh  []string
@@ -56,7 +60,11 @@ func (f *fakeCore) Orders(
 	_ context.Context,
 	job downloadjob.Job,
 ) ([]domainRuntime.RunOrder, error) {
-	return []domainRuntime.RunOrder{{Namespace: job.Namespace, JobID: job.ID, TargetRef: job.Target.Ref}}, f.orderErr
+	orders := make([]domainRuntime.RunOrder, 0, len(f.needs[job.Namespace])+1)
+	for _, ns := range f.needs[job.Namespace] {
+		orders = append(orders, domainRuntime.RunOrder{Namespace: ns, JobID: job.ID, TargetRef: "needed"})
+	}
+	return append(orders, domainRuntime.RunOrder{Namespace: job.Namespace, JobID: job.ID, TargetRef: job.Target.Ref}), f.orderErr
 }
 
 func (f *fakeCore) Judge(
@@ -139,6 +147,14 @@ func (f *fakeCore) FetchSize(
 		size = downloadjob.Size{Files: 1, Total: new(fileSize)}
 	}
 	return size, f.sizeErr[order.Namespace]
+}
+
+func (f *fakeCore) ListenEnded(
+	_ context.Context,
+	ns domain.Namespace,
+) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+	f.listened <- ns
+	return f.ended, func() {}, f.lisErr
 }
 
 func (f *fakeCore) GetRuntime(
@@ -255,6 +271,8 @@ func newHarness(
 			sizeErr:  map[domain.Namespace]error{},
 			works:    make(chan work, 100),
 			stopped:  make(chan string, 100),
+			listened: make(chan domain.Namespace, 100),
+			ended:    make(chan domainRuntime.ArrowRuntime, 1),
 		},
 	}
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}

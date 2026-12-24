@@ -11,6 +11,8 @@ type task struct {
 	jobID     string
 	namespace domain.Namespace
 	stop      context.CancelCauseFunc
+	over      <-chan struct{}
+	installs  []domain.Namespace
 }
 
 func newTask(
@@ -18,5 +20,5 @@ func newTask(
 	job downloadjob.Job,
 ) (context.Context, *task) {
 	doing, stop := context.WithCancelCause(ctx)
-	return doing, &task{jobID: job.ID, namespace: job.Namespace, stop: stop}
+	return doing, &task{jobID: job.ID, namespace: job.Namespace, stop: stop, over: doing.Done()}
 }

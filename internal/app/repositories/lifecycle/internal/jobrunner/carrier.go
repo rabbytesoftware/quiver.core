@@ -4,17 +4,20 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type carrier struct {
 	crew       *crew
 	ledger     *ledger
 	queue      Queue
+	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
 
 	mu        sync.Mutex
@@ -26,12 +29,14 @@ func newCarrier(
 	crew *crew,
 	ledger *ledger,
 	queue Queue,
+	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
 ) *carrier {
 	return &carrier{
 		crew:       crew,
 		ledger:     ledger,
 		queue:      queue,
+		runtime:    runtime,
 		performers: performers,
 		carried:    map[string]*task{},
 		replanned:  map[string]bool{},
@@ -42,6 +47,7 @@ func (c *carrier) proceed(
 	ctx context.Context,
 	doing context.Context,
 	job downloadjob.Job,
+	orders []domainRuntime.RunOrder,
 ) (moved bool) {
 	moved, err := c.replanMoved(ctx, doing, job)
 	if doing.Err() != nil || moved {
@@ -51,7 +57,7 @@ func (c *carrier) proceed(
 		c.ledger.fail(ctx, job, err)
 		return false
 	}
-	c.ledger.write(ctx, job.ID, func(ctx context.Context) error { return c.install(ctx, job) })
+	c.ledger.write(ctx, job.ID, func(ctx context.Context) error { return c.install(ctx, job, orders) })
 	return false
 }
 
@@ -96,25 +102,68 @@ func (c *carrier) replan(
 func (c *carrier) install(
 	ctx context.Context,
 	job downloadjob.Job,
+	orders []domainRuntime.RunOrder,
 ) error {
 	carrying, steps := newTask(ctx, job)
-	c.mu.Lock()
-	c.carried[job.ID] = steps
-	c.mu.Unlock()
+	awaited := c.take(steps, orders)
 	err := c.queue.Advance(context.WithoutCancel(ctx), job.ID, downloadjob.StageInstalling)
-	if err != nil || !c.crew.spawn(ctx, func() { c.carryOut(ctx, carrying, job) }) {
+	if err != nil || !c.crew.spawn(ctx, func() { c.carryOut(ctx, carrying, job, awaited) }) {
 		c.ended(job.ID)
 	}
 	return err
+}
+
+func (c *carrier) take(
+	steps *task,
+	orders []domainRuntime.RunOrder,
+) (awaited map[domain.Namespace]<-chan struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	awaited = make(map[domain.Namespace]<-chan struct{}, len(orders))
+	for _, order := range orders {
+		steps.installs = append(steps.installs, order.Namespace)
+		other := c.installerOf(order.Namespace)
+		if other == nil {
+			continue
+		}
+		awaited[order.Namespace] = other.over
+	}
+	c.carried[steps.jobID] = steps
+	return awaited
+}
+
+func (c *carrier) installerOf(
+	ns domain.Namespace,
+) *task {
+	for _, steps := range c.carried {
+		if slices.Contains(steps.installs, ns) {
+			return steps
+		}
+	}
+	return nil
+}
+
+func (c *carrier) withoutThoseOfOthers(
+	orders []domainRuntime.RunOrder,
+) []domainRuntime.RunOrder {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(orders), func(order domainRuntime.RunOrder) bool {
+		return c.installerOf(order.Namespace) != nil
+	})
 }
 
 func (c *carrier) carryOut(
 	ctx context.Context,
 	carrying context.Context,
 	job downloadjob.Job,
+	awaited map[domain.Namespace]<-chan struct{},
 ) {
 	defer c.ended(job.ID)
-	err := c.performers[job.Verb].CarryOut(carrying, job)
+	err := c.awaitOthers(carrying, awaited)
+	if err == nil {
+		err = c.performers[job.Verb].CarryOut(carrying, job)
+	}
 	if err == nil {
 		c.ledger.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
 		return
@@ -126,6 +175,45 @@ func (c *carrier) carryOut(
 		err = context.Cause(carrying)
 	}
 	c.ledger.fail(ctx, job, err)
+}
+
+func (c *carrier) awaitOthers(
+	ctx context.Context,
+	awaited map[domain.Namespace]<-chan struct{},
+) error {
+	for ns, over := range awaited {
+		if err := c.awaitInstalled(ctx, ns, over); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *carrier) awaitInstalled(
+	ctx context.Context,
+	ns domain.Namespace,
+	over <-chan struct{},
+) error {
+	ended, stop, err := c.runtime.ListenEnded(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("listen to %s: %w", ns, err)
+	}
+	defer stop()
+	rt, err := c.runtime.GetRuntime(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get runtime of %s: %w", ns, err)
+	}
+	if rt != nil && rt.State.IsInstalled() {
+		return nil
+	}
+	select {
+	case <-ended:
+		return nil
+	case <-over:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (c *carrier) ended(

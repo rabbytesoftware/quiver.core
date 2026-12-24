@@ -366,3 +366,22 @@ func TestArrowState_CanBegin(
 		t.Run(tc.method, func(t *testing.T) { assert.Equal(t, tc.want, canBegin(tc.method)) })
 	}
 }
+
+func TestArrowState_IsInstalled(
+	t *testing.T,
+) {
+	installed := map[ArrowState]bool{
+		"":                     false,
+		ArrowStateAbsent:       false,
+		ArrowStateRemoved:      false,
+		ArrowStateInstalling:   false,
+		ArrowStateReady:        true,
+		ArrowStateOutdated:     true,
+		ArrowStateRunning:      true,
+		ArrowStateUpdating:     true,
+		ArrowStateUninstalling: true,
+	}
+	for state, want := range installed {
+		assert.Equal(t, want, state.IsInstalled(), string(state))
+	}
+}

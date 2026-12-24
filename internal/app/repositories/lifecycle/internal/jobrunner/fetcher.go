@@ -137,12 +137,12 @@ func (f *fetcher) download(
 	known sizes,
 ) {
 	defer f.ended()
-	err := f.fetch(fetching, job, known)
+	orders, err := f.fetch(fetching, job, known)
 	if fetching.Err() != nil {
 		return
 	}
 	if err == nil {
-		f.proceed(ctx, fetching, job)
+		f.proceed(ctx, fetching, job, orders)
 		return
 	}
 	if errors.Is(err, apperrors.ErrChecksumMismatch) {
@@ -164,8 +164,9 @@ func (f *fetcher) proceed(
 	ctx context.Context,
 	fetching context.Context,
 	job downloadjob.Job,
+	orders []domainRuntime.RunOrder,
 ) {
-	if f.carrier.proceed(ctx, fetching, job) {
+	if f.carrier.proceed(ctx, fetching, job, orders) {
 		f.sizer.askAgain(job.ID)
 	}
 }
@@ -216,22 +217,27 @@ func (f *fetcher) fetch(
 	ctx context.Context,
 	job downloadjob.Job,
 	known sizes,
-) error {
-	if err := f.holding.Claim(job); err != nil {
-		return fmt.Errorf("%w: %w", apperrors.ErrDownloadFailed, err)
-	}
-	orders, err := f.performers[job.Verb].Orders(ctx, job)
+) (orders []domainRuntime.RunOrder, err error) {
+	err = f.holding.Claim(job)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("%w: %w", apperrors.ErrDownloadFailed, err)
 	}
-	counted := known.of(orders)
-	for _, order := range orders {
+	orders, err = f.performers[job.Verb].Orders(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+	own := f.carrier.withoutThoseOfOthers(orders)
+	counted := known.of(own)
+	if len(own) < len(orders) {
+		f.queue.Report(context.WithoutCancel(ctx), job.ID, counted.progress())
+	}
+	for _, order := range own {
 		counted, err = f.fetchOne(ctx, job, order, counted)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return orders, nil
 }
 
 func (f *fetcher) fetchOne(

@@ -135,6 +135,10 @@ func (s ArrowState) CanTransitionTo(
 	return false
 }
 
+func (s ArrowState) IsInstalled() bool {
+	return s != "" && s != ArrowStateAbsent && s != ArrowStateRemoved && s != ArrowStateInstalling
+}
+
 func (s ArrowState) IsActive() bool {
 	return s == ArrowStateRunning ||
 		s == ArrowStateStopping ||

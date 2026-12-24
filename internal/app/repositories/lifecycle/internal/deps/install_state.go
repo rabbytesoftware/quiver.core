@@ -10,7 +10,7 @@ import (
 func needsInstall(
 	state domain.ArrowState,
 ) bool {
-	return needsFiles(state) || state == domain.ArrowStateInstalling
+	return !state.IsInstalled()
 }
 
 func needsFiles(

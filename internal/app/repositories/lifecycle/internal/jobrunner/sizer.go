@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type sizer struct {
@@ -88,7 +89,7 @@ func (s *sizer) size(
 	job downloadjob.Job,
 ) {
 	defer s.ended(job.ID)
-	found, err := s.sizesOf(asking, job)
+	found, orders, err := s.sizesOf(asking, job)
 	if asking.Err() != nil {
 		return
 	}
@@ -99,7 +100,7 @@ func (s *sizer) size(
 	}
 	progress := found.progress()
 	if progress.Files == 0 {
-		s.proceed(ctx, asking, job)
+		s.proceed(ctx, asking, job, orders)
 		return
 	}
 	s.queue.Report(context.WithoutCancel(ctx), job.ID, progress)
@@ -109,8 +110,9 @@ func (s *sizer) proceed(
 	ctx context.Context,
 	asking context.Context,
 	job downloadjob.Job,
+	orders []domainRuntime.RunOrder,
 ) {
-	if s.carrier.proceed(ctx, asking, job) {
+	if s.carrier.proceed(ctx, asking, job, orders) {
 		s.askAgain(job.ID)
 	}
 }
@@ -118,22 +120,23 @@ func (s *sizer) proceed(
 func (s *sizer) sizesOf(
 	ctx context.Context,
 	job downloadjob.Job,
-) (sizes, error) {
-	if err := s.holding.Claim(job); err != nil {
-		return nil, err
-	}
-	orders, err := s.performers[job.Verb].Orders(ctx, job)
+) (found sizes, orders []domainRuntime.RunOrder, err error) {
+	err = s.holding.Claim(job)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	found := make(sizes, len(orders))
-	for _, order := range orders {
+	orders, err = s.performers[job.Verb].Orders(ctx, job)
+	if err != nil {
+		return nil, nil, err
+	}
+	found = make(sizes, len(orders))
+	for _, order := range s.carrier.withoutThoseOfOthers(orders) {
 		found[order.Namespace], err = s.runtime.FetchSize(ctx, order)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return found, nil
+	return found, orders, nil
 }
 
 func (s *sizer) remember(
