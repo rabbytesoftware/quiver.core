@@ -139,6 +139,20 @@ func RunAt(
 	)
 }
 
+func Downloads() (string, error) {
+	return ensure(
+		metadata.GetDownloadsPath(),
+	)
+}
+
+func DownloadsAt(
+	homeDir string,
+) (string, error) {
+	return ensure(
+		metadata.GetDownloadsPathAt(homeDir),
+	)
+}
+
 // SelfAsidePrefix names the files a self-update moves the previous binary to,
 // next to the self path.
 const SelfAsidePrefix = "quiver.old-"
