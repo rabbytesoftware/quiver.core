@@ -51,6 +51,7 @@ func (s *StoppingSuite) installed(
 	s.Require().Equal(http.StatusCreated, sc.client.Add(ns))
 	s.Require().Equal(http.StatusAccepted, sc.client.Install(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, patience)
+	env.WaitForIdleQueue(s.T())
 	return sc
 }
 
@@ -120,15 +121,18 @@ func (s *StoppingSuite) TestProgramGoesOn_TheArrowRunsAndEveryoneIsTold() {
 	sc.env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
 }
 
-func (s *StoppingSuite) TestProgramGoesOn_AnUpdateIsRefused() {
+func (s *StoppingSuite) TestProgramGoesOn_AnUpdateFails() {
 	const key = "quiver-test/stubborn-upgrade"
 	next := s.release(key, kit.ReadFixture(s.T(), filepath.Join("stubborn-service", "arrow.yaml")))
 	sc := s.installed(kit.NSForGlob(key, "v*"))
 	pid := sc.starts()
 	next()
 
-	s.Equal(http.StatusUnprocessableEntity, sc.client.Execute(sc.ns, domain.MethodUpdate, nil))
+	quiver := sc.env.CLIClient(s.T())
+	job := kit.WaitForJob(s.T(), quiver, kit.Begin(s.T(), quiver, sc.ns, "update"), kit.Finished)
 
+	s.Require().NotNil(job.Failure)
+	s.Equal("state_violation", job.Failure.Code)
 	detail, _ := sc.client.GetDetail(sc.ns)
 	s.Equal("running", detail.State)
 	s.Equal("v1", detail.ResolvedRef)
