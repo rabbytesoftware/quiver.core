@@ -1,2 +1,5 @@
 ## 16:27Z
 A change to the protocol. STATUS.md may have more than two lines: after a blank line, the text of an open question (file and line, what you'd choose and why), and at the end the report. Only about the code, in your own words, nothing from the brief. That is where questions and reports are read; answers come here. A question that is answered goes out of the file, and line 1 is WORKING again as long as you have other work.
+
+## 16:46Z
+Your question on recovery_row.go, lifecycle: yes. A step of an install or an update that outlived Core is ended, with an interface or without one, in the background as today; the row leaves `updating` or `installing` only after that end, and the job is concluded and the manifest put back only then. If the process can't be ended, the log says so and it goes on as with an interface. An uninstall stays as it is. An app the arrow only placed on the machine, or a program that isn't the step's own, isn't touched: only the process on record, by number and birth. Killed tests for install and update without an interface, and docs/spec where the table of what happens after a crash is.
