@@ -77,6 +77,10 @@ linters:
           - gosec
         path: internal/engine/wizard/internal/runtime/internal/process/base_process\.go
         text: '(G204|G702):'
+      - linters:
+          - gosec
+        path: internal/cli/selfupdate/launch\.go
+        text: '(G204|G702):'
     paths:
       - third_party$
       - builtin$

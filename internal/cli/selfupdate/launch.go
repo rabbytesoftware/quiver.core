@@ -51,7 +51,7 @@ func launchWith(
 	args []string,
 	attrs *syscall.SysProcAttr,
 ) (*os.Process, error) {
-	cmd := exec.Command(exe, args...) // #nosec G204 G702 -- this binary's own path, or the daemon's own recorded command line
+	cmd := exec.Command(exe, args...)
 	cmd.SysProcAttr = attrs
 	if err := cmd.Start(); err != nil {
 		return nil, err

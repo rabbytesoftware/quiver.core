@@ -21,6 +21,7 @@ GOFUMPT        := $(GOBIN)/gofumpt
 GOLANGCI_LINT  := $(GOBIN)/golangci-lint
 SWAG           := $(GOBIN)/swag
 GOSEC_EXCLUSIONS := \
+	internal/cli/selfupdate/launch\.go:G204,G702 \
 	internal/engine/wizard/internal/runtime/internal/process/base_process\.go:G204,G702 \
 	internal/engine/wizard/internal/unpack/internal/appimage/launcher\.go:G302,G306 \
 	internal/engine/wizard/internal/unpack/internal/guard/guard\.go:G301
