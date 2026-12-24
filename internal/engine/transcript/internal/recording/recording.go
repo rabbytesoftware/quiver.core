@@ -44,7 +44,11 @@ type Recording interface {
 	Move(
 		folder string,
 	) error
-	Remove() error
+	RemoveUnwritten(
+		isRunning func(
+			process domainRuntime.ProcessID,
+		) bool,
+	) (isGone bool, err error)
 }
 
 type recording struct {

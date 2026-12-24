@@ -136,13 +136,15 @@ func (a *archive) discard() {
 func (a *archive) isGone(
 	run *held,
 ) bool {
-	if run.readers > 0 || run.isWritten(a.isRunning) {
+	if run.readers > 0 {
 		return false
 	}
-	if err := run.Remove(); err != nil {
+	isRemoved, err := run.RemoveUnwritten(a.isRunning)
+	if err != nil {
 		run.report(err)
-		return false
 	}
-	tidy(run.Folder())
-	return true
+	if isRemoved {
+		tidy(run.Folder())
+	}
+	return isRemoved
 }

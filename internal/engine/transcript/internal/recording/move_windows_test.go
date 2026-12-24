@@ -31,13 +31,14 @@ func TestRemove_AProgramHoldsTheFile_IsStillTrimmed(
 	rec, file := create(t, folder, "one")
 	write(t, file, "0123456789ab")
 	letGo := holdAgainstRemoving(t, filepath.Join(folder, "one.log"))
-	require.ErrorIs(t, rec.Remove(), windows.ERROR_SHARING_VIOLATION)
+	_, err := rec.RemoveUnwritten(nobodyRuns)
+	require.ErrorIs(t, err, windows.ERROR_SHARING_VIOLATION)
 
 	tick(t, rec)
 
 	assert.Equal(t, map[string]string{"one.log": "", "one.old": "23456789ab"}, filesIn(t, folder))
 	letGo()
 	require.NoError(t, file.Close())
-	require.NoError(t, rec.Remove())
+	remove(t, rec)
 	assert.Empty(t, filesIn(t, folder))
 }

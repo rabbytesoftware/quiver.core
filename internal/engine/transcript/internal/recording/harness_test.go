@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"
@@ -92,4 +93,14 @@ func filesIn(
 		found[entry.Name()] = string(text)
 	}
 	return found
+}
+
+func remove(
+	t *testing.T,
+	rec recording.Recording,
+) {
+	t.Helper()
+	isGone, err := rec.RemoveUnwritten(nobodyRuns)
+	require.NoError(t, err)
+	assert.True(t, isGone)
 }
