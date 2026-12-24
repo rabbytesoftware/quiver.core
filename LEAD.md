@@ -27,3 +27,9 @@ A and B of the note before this one are taken over by another session, on claude
 ## 20:44Z
 The coverage job of the pull request failed for b988305b: three tests of process output take GNU programs for granted, and that job runs in `golang:<version>-alpine` with BusyBox, as root. They are being mended in claude/atlantis-output and come with its next hash; nothing to do for them here.
 From now on the checks of a joining include that job as .github/workflows/ci.yml has it (`test-coverage`: `-race -p 1 -parallel 1 -covermode=atomic`, and at least 90 % in all): in that image if you can have it, or else with BusyBox's applets first in PATH and as root. Say which of the two, and the coverage.
+
+## 21:26Z
+Merge claude/atlantis-output at 7c82d6d6 into claude/atlantis-corejoin now. All its checks passed, also in golang:1.26.2-alpine, and the reviews of it are over; the small mends 50 to 60 that came from them follow in a later hash. It goes to the pull request already, so that its Windows and macOS jobs run for the first time.
+- Conflicts: AGENTS.md, recovery_row_test.go, tests/integration/killed with its three arrows. Both sides mended the tests of `killed`: the output part's version stays. Your mends of startable stay on top. Read what both sides changed for sense, not only for text.
+- Checks: gofmt, build, vet for the three systems, the linter from 62dbe360, build-docs, go test ./..., and the job `test-coverage` as described at 20:44Z. The long repeated runs can wait for the later hash.
+Then `WORKING output joined <hash>`, and wait again. Next here: the later hash of output, and the one of claude/atlantis-runaway.
