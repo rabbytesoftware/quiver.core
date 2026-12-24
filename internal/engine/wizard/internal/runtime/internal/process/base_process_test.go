@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -413,10 +412,7 @@ func TestWait_OneCannotBeKilled_IsLeftInTheEnd(
 func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
 	t *testing.T,
 ) {
-	over, running := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$"), startEcho(t)
-	require.NoError(t, over.Start())
-	t.Cleanup(func() { _ = over.Wait() })
-	require.NoError(t, awaitFirst(over.Process.Pid))
+	over, running := startOver(t), startEcho(t)
 	tests := map[string]struct {
 		pid         int
 		isFirstOver bool
@@ -424,14 +420,14 @@ func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
 	}{
 		"the first one runs":                {running, false, true},
 		"the first one is over":             {running, true, false},
-		"nobody has noticed yet that it is": {over.Process.Pid, false, false},
+		"nobody has noticed yet that it is": {over, false, false},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			process := &baseProcess{patience: time.Minute, isFirstOver: tc.isFirstOver}
+			process := &baseProcess{patience: time.Minute, grace: testGrace, isFirstOver: tc.isFirstOver}
 			process.started.PID = tc.pid
 
 			process.noteKilled(endingWith(t, shutdown.ErrEnding))
@@ -439,19 +435,6 @@ func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
 			assert.Equal(t, tc.want, process.isKilled.Load())
 		})
 	}
-}
-
-func startEcho(
-	t *testing.T,
-) int {
-	t.Helper()
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestEcho$")
-	cmd.Env = append(os.Environ(), echoEnv+"=1")
-	_, err := cmd.StdinPipe()
-	require.NoError(t, err)
-	require.NoError(t, cmd.Start())
-	t.Cleanup(func() { _ = errors.Join(cmd.Process.Kill(), cmd.Wait()) })
-	return cmd.Process.Pid
 }
 
 func TestKill_CannotBeSignalled_SaysSo(

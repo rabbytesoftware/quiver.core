@@ -96,6 +96,7 @@ One goroutine waits for all of it, sets the exit code and closes `Done`. It wait
 
 - What still runs after that is left alone. It isn't ended, it doesn't count, the log names its number and its name, and the method goes on with the exit code of the first process. That is so too when the `timeout` runs out during this wait. A `timeout` that runs out while the first process still runs is a failure and ends the program, as before.
 - A person who cancels the run during this wait ends all of the program. Core that ends or updates itself leaves it alone, as the 30 seconds would have, and a step whose first process ended with 0 is recorded as completed. No further step begins, and the run itself is recorded as cancelled, also when that process ended with another code. The two are told apart by the cause of the context: `shutdown.Group` cancels with `shutdown.ErrEnding`.
+- Whether the first process still runs is asked and then acted on, and it may end in between. So where the program may go on without Core, the first process is ended alone, and how it ended decides: by itself, and the rest is left alone; by a signal, and the whole program is ended. On macOS and Linux its status says so, which stays readable until it is collected. On Windows it is an exit code only Core ends programs with.
 - An app the arrow has on the machine, and what that app started, doesn't hold the step at all (`Config.IsApart`). The shelf names it (`Expected`): the app it placed before, and each declared desktop entry whose program is there by then. An entry with `path: auto` is known only after it was placed, so the first install of such an arrow waits the 30 seconds when its installer opens the app. The app is found as a running one afterwards ([wizard.md](wizard.md)).
 
 **A program does nothing before Core knows it.** `Start` identifies it, holds it and hands its number to `Config.Record`, and only when that has answered without an error the program may run. The run handler sends the number as an event and waits for `Event.Answer`, which the runtime repository gives once the row has it (`drain.go`, and `siderun` for a method beside the arrow). When the number can't be saved, or Core is gone before, the program ends without having run.
@@ -232,7 +233,7 @@ A process gets one file for both kinds of output, opened for appending. It is th
 
 | Package | macOS and Linux | Windows |
 |---------|-----------------|---------|
-| `process/` | `unix.go`; `darwin.go` and `linux.go` for `awaitFirst` and `hasEnded`; `leash_unix.go` holds a program back and lets it run | `windows.go`; `leash_windows.go` holds a program back and lets it run, `spawned_windows.go` creates it inside a job, with `environment_windows.go` and `streams_windows.go` for what it is given |
+| `process/` | `unix.go`; `darwin.go` and `linux.go` for `awaitFirst`, `awaitEndByItself` and `hasEnded`; `leash_unix.go` holds a program back and lets it run | `windows.go`; `leash_windows.go` holds a program back and lets it run, `spawned_windows.go` creates it inside a job, with `environment_windows.go` and `streams_windows.go` for what it is given |
 | `job/` | — | `job_windows.go` |
 | `browser/` | `darwin.go`; `linux.go`, `defaults_linux.go`, `key_file_linux.go`, `launcher_linux.go` | `windows.go` |
 | `command/` | `unix.go` | `windows.go` |

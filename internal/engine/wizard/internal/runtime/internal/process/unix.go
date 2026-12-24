@@ -23,3 +23,9 @@ func attributesOf(
 ) *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setpgid: true}
 }
+
+func endAlone(
+	pid int,
+) error {
+	return syscall.Kill(pid, syscall.SIGKILL)
+}

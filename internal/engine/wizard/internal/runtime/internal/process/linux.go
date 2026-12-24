@@ -9,6 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const byASignal = 2
+
 func awaitFirst(
 	pid int,
 ) error {
@@ -28,4 +30,15 @@ func hasEnded(
 	var told unix.Siginfo
 	err := unix.Waitid(unix.P_PID, pid, &told, unix.WEXITED|unix.WNOWAIT|unix.WNOHANG, nil)
 	return err == nil && told.Signo == int32(unix.SIGCHLD)
+}
+
+func awaitEndByItself(
+	pid int,
+) bool {
+	var told unix.Siginfo
+	err := unix.Waitid(unix.P_PID, pid, &told, unix.WEXITED|unix.WNOWAIT, nil)
+	for errors.Is(err, unix.EINTR) {
+		err = unix.Waitid(unix.P_PID, pid, &told, unix.WEXITED|unix.WNOWAIT, nil)
+	}
+	return err == nil && told.Code != byASignal
 }
