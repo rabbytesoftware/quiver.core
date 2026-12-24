@@ -65,7 +65,10 @@ func (d *deps) onStopEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
 	d.maybeAutoUninstallStopped(ctx, rt.Ref)
 }
 
-func (d *deps) maybeAutoUninstallStopped(ctx context.Context, ns domain.Namespace) {
+func (d *deps) maybeAutoUninstallStopped(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
 	arrow, err := d.arrow.Get(ctx, ns)
 	if err != nil || arrow == nil {
 		return
@@ -74,7 +77,7 @@ func (d *deps) maybeAutoUninstallStopped(ctx context.Context, ns domain.Namespac
 		return
 	}
 
-	parents, err := d.graph.GetDependents(ctx, ns)
+	parents, err := d.graph.VersionDependents(ctx, ns)
 	if err != nil {
 		return
 	}

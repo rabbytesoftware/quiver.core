@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -110,41 +111,12 @@ func (d *deps) ensureAddedDeps(
 	return identities, nil
 }
 
-// retireRemovedDep uninstalls, or stops, a dependency a row no longer
-// declares once nothing else needs it. The declaration is mapped onto the
-// row the catalog holds it under, since it may spell a commit in another case.
 func (d *deps) retireRemovedDep(
 	ctx context.Context,
 	declared domain.Namespace,
 ) {
-	depNs, err := d.arrow.ResolveCatalogued(ctx, declared)
-	if err != nil {
-		return
-	}
-	arrow, getErr := d.arrow.Get(ctx, depNs)
-	if getErr != nil || arrow == nil || arrow.UserInstalled {
-		return
-	}
-	hasDeps, depsErr := d.graph.HasDependents(ctx, depNs, "")
-	if depsErr != nil || hasDeps {
-		return
-	}
-	depState, stateErr := d.runtime.GetState(ctx, depNs)
-	if stateErr != nil {
-		return
-	}
-	switch depState {
-	case domain.ArrowStateReady, domain.ArrowStateOutdated:
-		_ = d.runtime.BeginUninstall(ctx, depNs, nil)
-	case domain.ArrowStateRunning, domain.ArrowStateStopping:
-		_ = d.runtime.BeginStop(ctx, depNs)
-	case domain.ArrowStateAbsent,
-		domain.ArrowStateInstalling,
-		domain.ArrowStateUpdating,
-		domain.ArrowStateDraining,
-		domain.ArrowStateDetached,
-		domain.ArrowStateUninstalling,
-		domain.ArrowStateRemoved:
+	if err := d.targetDeps.Retire(ctx, []domain.Namespace{declared}); err != nil {
+		slog.WarnContext(ctx, "sync deps: dependency stays", "ns", declared, "err", err)
 	}
 }
 

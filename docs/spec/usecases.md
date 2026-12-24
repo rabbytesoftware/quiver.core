@@ -177,7 +177,7 @@ A projection on `collection.followed` mirrors the aggregate into a Bolt store (`
 
 ### 2.4 Graph repository
 
-Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`.
+Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`, `Declared`, `VersionDependents`.
 
 Owns a `dep_edges` table keyed by (from\_namespace, from\_version, to\_namespace, to\_version, constraint, dep\_type); both versions are selectors. `SyncDependencies` upserts an arrow's edges and `RemoveDependencies` deletes them; the repositories container calls them from the arrow repository's `OnArrowAdded` / `OnArrowUpdated` (added and advanced or refreshed rows) and `OnArrowRemoved` callbacks.
 

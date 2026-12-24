@@ -98,6 +98,13 @@ type Graph interface {
 	DiffDeps(
 		old, new *domain.Arrow,
 	) models.DepDiff
+	Declared(
+		arrow *domain.Arrow,
+	) []domain.Namespace
+	VersionDependents(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
 }
 
 // Brackets serializes what moves or begins one row.

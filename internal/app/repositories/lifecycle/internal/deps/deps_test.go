@@ -720,7 +720,9 @@ func TestMaybeAutoUninstallStopped_GetArrowNil_NoOp(t *testing.T) {
 	}
 }
 
-func TestMaybeAutoUninstallStopped_ParentsStillRunning_NoOp(t *testing.T) {
+func TestMaybeAutoUninstallStopped_ParentsStillRunning_NoOp(
+	t *testing.T,
+) {
 	parentNs := domain.Namespace("test/parent@v1")
 	beginCalled := false
 
@@ -730,7 +732,7 @@ func TestMaybeAutoUninstallStopped_ParentsStillRunning_NoOp(t *testing.T) {
 		},
 	}
 	g := &mocks.MockGraph{
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
+		VersionDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
 			return []domain.Namespace{parentNs}, nil
 		},
 	}
@@ -752,7 +754,9 @@ func TestMaybeAutoUninstallStopped_ParentsStillRunning_NoOp(t *testing.T) {
 	}
 }
 
-func TestMaybeAutoUninstallStopped_NoRunningParents_Uninstalls(t *testing.T) {
+func TestMaybeAutoUninstallStopped_NoRunningParents_Uninstalls(
+	t *testing.T,
+) {
 	beginCalled := false
 	a := &mocks.MockArrow{
 		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
@@ -760,7 +764,7 @@ func TestMaybeAutoUninstallStopped_NoRunningParents_Uninstalls(t *testing.T) {
 		},
 	}
 	g := &mocks.MockGraph{
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
+		VersionDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
 			return nil, nil
 		},
 	}
@@ -1214,7 +1218,9 @@ func TestRuntimeSyncDeps_WithAddedDep_AlreadyExists(t *testing.T) {
 	}
 }
 
-func TestRuntimeSyncDeps_WithRemovedDep_NotUserInstalled_Uninstalls(t *testing.T) {
+func TestRuntimeSyncDeps_WithRemovedDep_NotUserInstalled_Uninstalls(
+	t *testing.T,
+) {
 	ns := domain.Namespace("test/arrow@v1")
 	depNs := domain.Namespace("test/dep@v1")
 	beginCalled := false
@@ -1248,8 +1254,8 @@ func TestRuntimeSyncDeps_WithRemovedDep_NotUserInstalled_Uninstalls(t *testing.T
 		},
 	}
 	g := &mocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) {
-			return false, nil
+		VersionDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return nil, nil
 		},
 		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
 			return models.Plan{}, nil
@@ -1464,7 +1470,9 @@ func TestRuntimeSyncDeps_RemovedDep_GetArrowError_Skips(t *testing.T) {
 	}
 }
 
-func TestRuntimeSyncDeps_RemovedDep_HasDependents_Skips(t *testing.T) {
+func TestRuntimeSyncDeps_RemovedDep_HasDependents_Skips(
+	t *testing.T,
+) {
 	ns := domain.Namespace("test/arrow@v1")
 	depNs := domain.Namespace("test/dep@v1")
 	beginCalled := false
@@ -1478,6 +1486,9 @@ func TestRuntimeSyncDeps_RemovedDep_HasDependents_Skips(t *testing.T) {
 				},
 			}, nil
 		},
+		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
+			return domain.ArrowStateReady, nil
+		},
 		BeginUninstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
 			beginCalled = true
 			return nil
@@ -1489,8 +1500,8 @@ func TestRuntimeSyncDeps_RemovedDep_HasDependents_Skips(t *testing.T) {
 		},
 	}
 	g := &mocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) {
-			return true, nil
+		VersionDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return []domain.Namespace{"test/other@v1"}, nil
 		},
 	}
 	uc := newUC(a, rt, g)
@@ -1502,7 +1513,9 @@ func TestRuntimeSyncDeps_RemovedDep_HasDependents_Skips(t *testing.T) {
 	}
 }
 
-func TestRuntimeSyncDeps_RemovedDep_GetStateError_Skips(t *testing.T) {
+func TestRuntimeSyncDeps_RemovedDep_GetStateError_Skips(
+	t *testing.T,
+) {
 	ns := domain.Namespace("test/arrow@v1")
 	depNs := domain.Namespace("test/dep@v1")
 	beginCalled := false
@@ -1530,8 +1543,8 @@ func TestRuntimeSyncDeps_RemovedDep_GetStateError_Skips(t *testing.T) {
 		},
 	}
 	g := &mocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) {
-			return false, nil
+		VersionDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return nil, nil
 		},
 	}
 	uc := newUC(a, rt, g)
@@ -1543,7 +1556,9 @@ func TestRuntimeSyncDeps_RemovedDep_GetStateError_Skips(t *testing.T) {
 	}
 }
 
-func TestRuntimeSyncDeps_RemovedDep_Running_Stops(t *testing.T) {
+func TestRuntimeSyncDeps_RemovedDep_Running_Stops(
+	t *testing.T,
+) {
 	ns := domain.Namespace("test/arrow@v1")
 	depNs := domain.Namespace("test/dep@v1")
 	stopCalled := false
@@ -1571,8 +1586,8 @@ func TestRuntimeSyncDeps_RemovedDep_Running_Stops(t *testing.T) {
 		},
 	}
 	g := &mocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) {
-			return false, nil
+		VersionDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return nil, nil
 		},
 	}
 	uc := newUC(a, rt, g)
@@ -1723,16 +1738,18 @@ func TestRuntimeOnStopEnded_FilteredParentsPreservesOther(t *testing.T) {
 	}
 }
 
-func TestMaybeAutoUninstallStopped_GetDependentsError_NoOp(t *testing.T) {
+func TestMaybeAutoUninstallStopped_DependentsError_NoOp(
+	t *testing.T,
+) {
 	ns := domain.Namespace("test/dep@v1")
 	beginCalled := false
 	g := &mocks.MockGraph{
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
+		VersionDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
 			return nil, errors.New("get dependents error")
 		},
 	}
 	rt := &mocks.MockRuntime{
-		BeginExecutionFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) error {
+		BeginUninstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
 			beginCalled = true
 			return nil
 		},
@@ -1744,7 +1761,7 @@ func TestMaybeAutoUninstallStopped_GetDependentsError_NoOp(t *testing.T) {
 	}, rt, g)
 	uc.maybeAutoUninstallStopped(context.Background(), ns)
 	if beginCalled {
-		t.Fatal("expected no BeginExecution when GetDependents fails")
+		t.Fatal("expected no BeginUninstall when the dependents are unknown")
 	}
 }
 

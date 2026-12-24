@@ -53,6 +53,7 @@ type deps struct {
 	graph       Graph
 	brackets    Brackets
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
+	targetDeps  TargetDeps
 }
 
 func New(
@@ -68,6 +69,7 @@ func New(
 		graph:       graph,
 		brackets:    brackets,
 		updateEnded: updateEnded,
+		targetDeps:  NewTargetDeps(arrow, runtime, graph),
 	}
 }
 

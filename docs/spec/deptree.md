@@ -263,6 +263,8 @@ a higher-level API to the use cases. Forward queries flow through DepTree:
 | `SyncDependencies(ctx, ns, arrow)` | Persists the per-arrow direct-dep edges to the `dep_edges` SQLite table when manifests are added/updated | No — DB write |
 | `RemoveDependencies(ctx, ns)` | Deletes both outgoing and incoming edges for a namespace | No — DB write |
 | `DiffDeps(old, new)` | Pure in-memory diff of two manifests' dependency edges by bare namespace | No |
+| `Declared(arrow)` | The rows a manifest's tools and services name on this platform, with their selectors | No |
+| `VersionDependents(ctx, ns)` | The rows that need this version: their edge names it, or names no version. A commit matches in any case | No — pure DB query |
 
 **Reverse-dep queries are app-layer concerns, not DepTree's.** The engine's DepTree exposes
 only the forward DFS — no reverse adjacency, no edge index, no namespace registry. Reverse
@@ -317,7 +319,16 @@ flowchart TD
     ULoop --> CleanVault[Clean vault entries]
 ```
 
-### 6.4 Vault Interaction
+### 6.4 Dependencies between two versions
+
+`TargetDeps` in `repositories/lifecycle/internal/deps/target_deps.go` answers what another version of an arrow changes in what it needs.
+
+- `Compare(current, target)` lists what the target adds and what only the current one needs, by full name: `java@v17` against `java@v21` is one added and one retired. A target that needs either of the two rows, or the arrow without a version, is `ErrInvalidManifest`, since that row is the one being replaced.
+- `Retire(names)` takes dependencies away: an installed one is uninstalled, a running one stopped and then uninstalled when the stop ends. One that somebody asked for, or that another row needs in that version, stays. One that is gone already is fine, so it can be asked again. A failure is returned after the others were tried.
+
+An update drops the dependencies its target no longer declares through the same `Retire`, and logs a failure instead of returning it. An update still compares by bare namespace (`DiffDeps`), so a dependency that only changes version isn't seen there.
+
+### 6.5 Vault Interaction
 
 DepTree never reads or writes Vault. After a successful install, the use case persists the
 DFS result on the Vault entry as `indirect_dependencies` (transitive deps not in the

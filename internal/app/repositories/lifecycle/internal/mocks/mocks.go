@@ -330,7 +330,12 @@ type MockGraph struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
-	DiffDepsFn func(old, new *domain.Arrow) models.DepDiff
+	DiffDepsFn          func(old, new *domain.Arrow) models.DepDiff
+	DeclaredFn          func(arrow *domain.Arrow) []domain.Namespace
+	VersionDependentsFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
 }
 
 func (m *MockGraph) Resolve(
@@ -371,4 +376,23 @@ func (m *MockGraph) DiffDeps(
 		return m.DiffDepsFn(old, new)
 	}
 	return models.DepDiff{}
+}
+
+func (m *MockGraph) Declared(
+	arrow *domain.Arrow,
+) []domain.Namespace {
+	if m.DeclaredFn != nil {
+		return m.DeclaredFn(arrow)
+	}
+	return nil
+}
+
+func (m *MockGraph) VersionDependents(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	if m.VersionDependentsFn != nil {
+		return m.VersionDependentsFn(ctx, ns)
+	}
+	return nil, nil
 }
