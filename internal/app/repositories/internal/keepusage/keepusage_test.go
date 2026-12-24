@@ -132,16 +132,23 @@ func TestAfterAdoption_RecordsWhatWasPutThere(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				kept := &catalog{}
-				usage := keepusage.New(kept)
-
-				usage.AfterAdoption(tc.arrow)
-				synctest.Wait()
-
-				require.NoError(t, usage.Shutdown(t.Context()))
-				assert.Equal(t, tc.want, kept.recorded)
-			})
+			synctest.Test(t, adopting(tc.arrow, tc.want))
 		})
+	}
+}
+
+func adopting(
+	arrow domain.Arrow,
+	want []domain.Namespace,
+) func(t *testing.T) {
+	return func(t *testing.T) {
+		kept := &catalog{}
+		usage := keepusage.New(kept)
+
+		usage.AfterAdoption(arrow)
+		synctest.Wait()
+
+		require.NoError(t, usage.Shutdown(t.Context()))
+		assert.Equal(t, want, kept.recorded)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -575,6 +576,18 @@ func TestAdoptInstalled_ManifestThatDoesNotParse_IsAnInvalidManifest(
 	require.ErrorIs(t, err, apperrors.ErrInvalidManifest)
 }
 
+func seedEach(
+	t *testing.T,
+	ax asynx.Asynx[domain.Arrow],
+	ns domain.Namespace,
+	known []domain.Resolved,
+) {
+	t.Helper()
+	for _, installed := range known {
+		seedSelectorRow(t, ax, ns, domain.SelectorChannel, installed)
+	}
+}
+
 func TestAdopt_StampsWhatWasPutThere(
 	t *testing.T,
 ) {
@@ -582,23 +595,21 @@ func TestAdopt_StampsWhatWasPutThere(
 	testCases := []struct {
 		name    string
 		kind    domain.SelectorKind
-		known   bool
+		known   []domain.Resolved
 		adopted domain.Resolved
 		stamped bool
 	}{
-		{"another version", domain.SelectorChannel, true, domain.Resolved{Ref: "v2", Commit: "c2"}, true},
-		{"another commit of the same version", domain.SelectorChannel, true, domain.Resolved{Ref: "v1", Commit: "c2"}, true},
-		{"the same version again", domain.SelectorChannel, true, before, false},
-		{"a new row", domain.SelectorChannel, false, before, true},
-		{"a manifest without a release", domain.SelectorPin, false, domain.Resolved{Ref: "v1"}, false},
+		{"another version", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v2", Commit: "c2"}, true},
+		{"another commit of the same version", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v1", Commit: "c2"}, true},
+		{"the same version again", domain.SelectorChannel, []domain.Resolved{before}, before, false},
+		{"a new row", domain.SelectorChannel, nil, before, true},
+		{"a manifest without a release", domain.SelectorPin, nil, domain.Resolved{Ref: "v1"}, false},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ax, start := newTestAsynxArrow(t), time.Now()
 			ns := adoptBare.WithRef("stable")
-			if tc.known {
-				seedSelectorRow(t, ax, ns, tc.kind, before)
-			}
+			seedEach(t, ax, ns, tc.known)
 			cat := newTestable(&arrowStoreMocks.MockCQRS{}, ax, &mocks.Vault{}, &mocks.Manifold{ParseArrowResult: adoptedManifest("Old")})
 
 			require.NoError(t, cat.Adopt(t.Context(), ns, tc.kind, tc.adopted, []byte("raw"), "ARROW.md"))
