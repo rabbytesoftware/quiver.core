@@ -4,19 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
+	"time"
 
 	"github.com/huin/goupnp/dcps/internetgateway2"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
-// ErrNoIGD indicates no internet gateway device was found.
 var ErrNoIGD = errors.New("upnp: no internet gateway device found")
 
-// upnpIGD defines the interface for UPnP Internet Gateway Device operations.
+const maxUPnPLease = 7 * 24 * time.Hour
+
 type upnpIGD interface {
-	AddPortMapping(
+	AddPortMappingCtx(
+		ctx context.Context,
 		remoteHost string,
 		externalPort uint16,
 		protocol string,
@@ -26,7 +29,8 @@ type upnpIGD interface {
 		description string,
 		leaseDuration uint32,
 	) error
-	DeletePortMapping(
+	DeletePortMappingCtx(
+		ctx context.Context,
 		remoteHost string,
 		externalPort uint16,
 		protocol string,
@@ -65,46 +69,24 @@ func (s *upnpStrategy) Forward(
 	ctx context.Context,
 	port int,
 	protocol netbridge.Protocol,
+	lease time.Duration,
 ) error {
-	igds, err := s.discover(ctx)
+	igd, err := s.gateway(ctx)
 	if err != nil {
 		return err
 	}
-
-	if len(igds) == 0 {
-		return ErrNoIGD
-	}
-
 	ip, err := s.localIP()
 	if err != nil {
 		return err
 	}
-
-	protos := upnpProtocols(protocol)
-	igd := igds[0]
-
-	// Validate port is in uint16 range before conversion
-	if port < 1 || port > 65535 {
-		return fmt.Errorf("port out of valid range: %d", port)
+	number, err := portNumber(port)
+	if err != nil {
+		return err
 	}
-
-	for _, proto := range protos {
-		err := igd.AddPortMapping(
-			"",
-			uint16(port),
-			proto,
-			uint16(port),
-			ip,
-			true,
-			"quiver",
-			3600,
-		)
-		if err != nil {
-			return err
-		}
+	for _, proto := range upnpProtocols(protocol) {
+		err = errors.Join(err, igd.AddPortMappingCtx(ctx, "", number, proto, number, ip, true, "quiver", upnpLease(lease)))
 	}
-
-	return nil
+	return err
 }
 
 func (s *upnpStrategy) Reverse(
@@ -112,31 +94,46 @@ func (s *upnpStrategy) Reverse(
 	port int,
 	protocol netbridge.Protocol,
 ) error {
-	igds, err := s.discover(ctx)
+	igd, err := s.gateway(ctx)
 	if err != nil {
 		return err
 	}
+	number, err := portNumber(port)
+	if err != nil {
+		return err
+	}
+	for _, proto := range upnpProtocols(protocol) {
+		err = errors.Join(err, igd.DeletePortMappingCtx(ctx, "", number, proto))
+	}
+	return err
+}
 
+func (s *upnpStrategy) gateway(
+	ctx context.Context,
+) (upnpIGD, error) {
+	igds, err := s.discover(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if len(igds) == 0 {
-		return ErrNoIGD
+		return nil, ErrNoIGD
 	}
+	return igds[0], nil
+}
 
-	protos := upnpProtocols(protocol)
-	igd := igds[0]
-
-	// Validate port is in uint16 range before conversion
-	if port < 1 || port > 65535 {
-		return fmt.Errorf("port out of valid range: %d", port)
+func portNumber(
+	port int,
+) (uint16, error) {
+	if port < 1 || port > math.MaxUint16 {
+		return 0, fmt.Errorf("port out of valid range: %d", port)
 	}
+	return uint16(port), nil
+}
 
-	for _, proto := range protos {
-		err := igd.DeletePortMapping("", uint16(port), proto)
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
+func upnpLease(
+	lease time.Duration,
+) uint32 {
+	return uint32(min(max(lease, time.Second), maxUPnPLease).Seconds())
 }
 
 func upnpProtocols(p netbridge.Protocol) []string {

@@ -366,11 +366,12 @@ func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) 
 	return fmt.Errorf("mark ready %s: %w", ns, err)
 }
 
-func (s *runtimeRepository) Forget(ctx context.Context, ns domain.Namespace) error {
-	if s.netbridge != nil {
-		if err := s.netbridge.DeallocateByOwner(ctx, ns.String()); err != nil {
-			return fmt.Errorf("forget runtime: release ports: %w", err)
-		}
+func (s *runtimeRepository) Forget(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if err := s.releasePorts(ctx, ns); err != nil {
+		return fmt.Errorf("forget runtime: release ports: %w", err)
 	}
 	exists, err := s.axRuntime.Exists(ctx, ns.String())
 	if err != nil {
@@ -380,4 +381,14 @@ func (s *runtimeRepository) Forget(ctx context.Context, ns domain.Namespace) err
 		return nil
 	}
 	return apperrors.FromForget(s.axRuntime.Forget(ctx, ns.String()))
+}
+
+func (s *runtimeRepository) releasePorts(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if s.netbridge == nil {
+		return nil
+	}
+	return s.netbridge.Release(ctx, ns.String())
 }

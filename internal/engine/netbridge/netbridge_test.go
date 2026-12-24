@@ -1,856 +1,532 @@
-package netbridge
+package netbridge_test
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
-	"github.com/char2cs/asynx"
 	"github.com/char2cs/asynx/models"
 	asynxstore "github.com/char2cs/asynx/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
-	"github.com/rabbytesoftware/quiver.core/internal/core/config"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/commands"
+	domainNetbridge "github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/mocks"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/strategies"
 )
 
-func buildNetbridgeWithStrategy(
+const (
+	game     = "github.com/acme/game@stable"
+	nightly  = "github.com/acme/game@nightly"
+	database = "github.com/acme/database@stable"
+)
+
+var errRouter = errors.New("the router said no")
+
+type fixture struct {
+	netbridge.Netbridge
+	router *mocks.Router
+	ticks  chan time.Time
+	now    *time.Time
+}
+
+func newFixture(
 	t *testing.T,
-	strategy strategies.Strategy,
-) *netbridgeService {
+	configure ...func(b *netbridge.Builder),
+) fixture {
 	t.Helper()
-
-	es := asynxstore.New()
-	ss := asynxstore.NewSnapshots()
-
-	nb, err := New().WithEventStore(es).WithSnapshotStore(ss).WithStrategies([]strategies.Strategy{strategy}).Build(context.Background())
-	require.NoError(t, err)
-
-	impl, ok := nb.(*netbridgeService)
-	require.True(t, ok)
-	return impl
-}
-
-func buildNetbridge(
-	t *testing.T,
-) *netbridgeService {
-	t.Helper()
-
-	es := asynxstore.New()
-	ss := asynxstore.NewSnapshots()
-
-	nb, err := New().WithEventStore(es).WithSnapshotStore(ss).WithStrategies([]strategies.Strategy{}).Build(context.Background())
-	require.NoError(t, err)
-	require.NotNil(t, nb)
-
-	impl, ok := nb.(*netbridgeService)
-	require.True(t, ok)
-	return impl
-}
-
-func TestBuilder_BuildSucceeds(
-	t *testing.T,
-) {
-	es := asynxstore.New()
-	ss := asynxstore.NewSnapshots()
-
-	nb, err := New().WithEventStore(es).WithSnapshotStore(ss).Build(context.Background())
-	require.NoError(t, err)
-	assert.NotNil(t, nb)
-}
-
-func TestBuilder_WithStore(
-	t *testing.T,
-) {
-	es := asynxstore.New()
-	ss := asynxstore.NewSnapshots()
-
-	custom := store.NewPortMemory()
-	nb, err := New().WithStore(custom).WithEventStore(es).WithSnapshotStore(ss).Build(context.Background())
-	require.NoError(t, err)
-	require.NotNil(t, nb)
-
-	impl := nb.(*netbridgeService)
-	assert.Equal(t, custom, impl.readModel)
-}
-
-func TestBuilder_WithDatabasePath(
-	t *testing.T,
-) {
-	es := asynxstore.New()
-	ss := asynxstore.NewSnapshots()
-
-	nb, err := New().WithEventStore(es).WithSnapshotStore(ss).Build(context.Background())
-	require.NoError(t, err)
-	assert.NotNil(t, nb)
-}
-
-func TestBuilder_WithDatabasePath_InvalidPath(
-	t *testing.T,
-) {
-	es := asynxstore.New()
-	ss := asynxstore.NewSnapshots()
-
-	nb, err := New().WithEventStore(es).WithSnapshotStore(ss).Build(context.Background())
-	require.NoError(t, err)
-	assert.NotNil(t, nb)
-}
-
-func TestAllocate_ReturnsValidPort(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-
-	port, err := nb.Allocate(context.Background(), "owner1", netbridge.ProtocolTCP, 0)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, port, 1)
-	assert.LessOrEqual(t, port, 65535)
-}
-
-func TestAllocate_HonorsPreferredPort(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-
-	preferred := freePort(t)
-	port, err := nb.Allocate(context.Background(), "owner1", netbridge.ProtocolTCP, preferred)
-	require.NoError(t, err)
-	assert.Equal(t, preferred, port)
-}
-
-func TestAllocate_UDPProtocol(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-
-	port, err := nb.Allocate(context.Background(), "owner1", netbridge.ProtocolUDP, 0)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, port, testEphemeralPortStart)
-}
-
-func TestAllocate_TCPUDPProtocol(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-
-	port, err := nb.Allocate(context.Background(), "owner1", netbridge.ProtocolTCPUDP, 0)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, port, testEphemeralPortStart)
-}
-
-func TestAllocate_ReturnsErrPortOutOfRange(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-	ctx := context.Background()
-
-	cases := []int{-1, 99999}
-	for _, preferred := range cases {
-		_, err := nb.Allocate(ctx, "owner1", netbridge.ProtocolTCP, preferred)
-		assert.ErrorIs(t, err, ErrPortOutOfRange, "expected ErrPortOutOfRange for preferred=%d", preferred)
-	}
-}
-
-func TestAllocate_WithActiveStrategy_SetsForwarded(
-	t *testing.T,
-) {
-	strat := &mocks.AlwaysAvailableStrategy{}
-	nb := buildNetbridgeWithStrategy(t, strat)
-	ctx := context.Background()
-
-	preferred := freePort(t)
-	port, err := nb.Allocate(ctx, "owner-fwd", netbridge.ProtocolTCP, preferred)
-	require.NoError(t, err)
-	assert.Equal(t, preferred, port)
-
-	nb.waitForProjection()
-
-	alloc, err := nb.readModel.FindByPort(ctx, port)
-	require.NoError(t, err)
-	require.NotNil(t, alloc)
-	assert.True(t, alloc.Forwarded)
-}
-
-func TestAllocate_SendErrorOnCancelledContext(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	_, err := nb.Allocate(ctx, "owner-cancel", netbridge.ProtocolTCP, 0)
-	assert.Error(t, err)
-}
-
-func TestDeallocateByOwner_ReleasesAllPorts(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-	ctx := context.Background()
-
-	const ownerKey = "owner-dealloc"
-	free := freePorts(t, 2)
-	preferred1, preferred2 := free[0], free[1]
-
-	port1, err := nb.Allocate(ctx, ownerKey, netbridge.ProtocolTCP, preferred1)
-	require.NoError(t, err)
-	assert.Equal(t, preferred1, port1)
-
-	port2, err := nb.Allocate(ctx, ownerKey, netbridge.ProtocolTCP, preferred2)
-	require.NoError(t, err)
-	assert.Equal(t, preferred2, port2)
-
-	nb.waitForProjection()
-
-	err = nb.DeallocateByOwner(ctx, ownerKey)
-	require.NoError(t, err)
-	nb.waitForProjection()
-
-	realloc1, err := nb.Allocate(ctx, ownerKey, netbridge.ProtocolTCP, preferred1)
-	require.NoError(t, err)
-	assert.Equal(t, preferred1, realloc1)
-
-	realloc2, err := nb.Allocate(ctx, ownerKey, netbridge.ProtocolTCP, preferred2)
-	require.NoError(t, err)
-	assert.Equal(t, preferred2, realloc2)
-}
-
-func TestDeallocateByOwner_NoOpForUnknownOwner(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-
-	err := nb.DeallocateByOwner(context.Background(), "unknown-owner")
-	assert.NoError(t, err)
-}
-
-func TestDeallocateByOwner_WithActiveStrategy_CallsReverse(
-	t *testing.T,
-) {
-	strat := &mocks.AlwaysAvailableStrategy{}
-	nb := buildNetbridgeWithStrategy(t, strat)
-	ctx := context.Background()
-
-	preferred := freePort(t)
-	port, err := nb.Allocate(ctx, "owner-rev", netbridge.ProtocolTCP, preferred)
-	require.NoError(t, err)
-	assert.Equal(t, preferred, port)
-
-	nb.waitForProjection()
-
-	err = nb.DeallocateByOwner(ctx, "owner-rev")
-	require.NoError(t, err)
-
-	assert.Equal(t, []int{preferred}, strat.ReverseCalledWith)
-}
-
-func TestDeallocateByOwner_SendErrorOnCancelledContext(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-
-	preferred := freePort(t)
-	port, allocErr := nb.Allocate(context.Background(), "owner-cancel", netbridge.ProtocolTCP, preferred)
-	require.NoError(t, allocErr)
-	assert.Equal(t, preferred, port)
-	nb.waitForProjection()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	err := nb.DeallocateByOwner(ctx, "owner-cancel")
-	assert.Error(t, err)
-}
-
-func TestDeallocateByOwner_FindByOwnerError(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-	nb.readModel = &mocks.ErrFindByOwnerReadModel{
-		PortStore: nb.readModel,
-		Err:       errors.New("read model failure"),
-	}
-
-	err := nb.DeallocateByOwner(context.Background(), "some-owner")
-	assert.Error(t, err)
-}
-
-func TestBuilder_WithEphemeralPortRange_AppliedToBuild(
-	t *testing.T,
-) {
-	es := asynxstore.New()
-	ss := asynxstore.NewSnapshots()
-
-	nb, err := New().
-		WithEventStore(es).
-		WithSnapshotStore(ss).
-		WithStrategies([]strategies.Strategy{}).
-		WithEphemeralPortRange(50000, 50100).
-		Build(context.Background())
-	require.NoError(t, err)
-	require.NotNil(t, nb)
-
-	impl := nb.(*netbridgeService)
-	assert.Equal(t, 50000, impl.portStart)
-	assert.Equal(t, 50100, impl.portEnd)
-}
-
-func TestBuilder_Build_MissingEventStore_ReturnsError(
-	t *testing.T,
-) {
-	_, err := New().Build(context.Background())
-	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrBuildFailed)
-}
-
-func TestBuilder_Build_MissingSnapshotStoreReturnsError(
-	t *testing.T,
-) {
-	_, err := New().WithEventStore(asynxstore.New()).Build(context.Background())
-	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrBuildFailed)
-	assert.Contains(t, err.Error(), "missing SnapshotStore")
-}
-
-func TestAllocate_WithEphemeralPortRange_UsesCustomRange(
-	t *testing.T,
-) {
-	es := asynxstore.New()
-	ss := asynxstore.NewSnapshots()
-
-	nb, err := New().
-		WithEventStore(es).
-		WithSnapshotStore(ss).
-		WithStrategies([]strategies.Strategy{}).
-		WithEphemeralPortRange(50200, 50300).
-		Build(context.Background())
-	require.NoError(t, err)
-
-	// preferred=0 forces ephemeral allocation from the custom range.
-	port, allocErr := nb.Allocate(context.Background(), "owner-custom", netbridge.ProtocolTCP, 0)
-	require.NoError(t, allocErr)
-	assert.GreaterOrEqual(t, port, 50200)
-	assert.LessOrEqual(t, port, 50300)
-}
-
-func TestNetbridge_Allocate_WritesSnapshot(
-	t *testing.T,
-) {
-	ss := asynxstore.NewSnapshots()
-	nb, err := New().
-		WithEventStore(asynxstore.New()).
-		WithSnapshotStore(ss).
-		WithStrategies([]strategies.Strategy{}).
-		Build(context.Background())
-	require.NoError(t, err)
-
-	port, err := nb.Allocate(context.Background(), "owner-1", netbridge.ProtocolTCP, 50000)
-	require.NoError(t, err)
-
-	_, found, err := ss.Get(context.Background(), strconv.Itoa(port))
-	require.NoError(t, err)
-	assert.True(t, found, "allocate must persist a snapshot; without one every read cold-replays the port's full history forever")
-}
-
-func TestAllocate_SamePreferredPortTwiceGetsDifferentPort(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-	ctx := context.Background()
-
-	preferred := freePort(t)
-
-	port1, err := nb.Allocate(ctx, "owner-a", netbridge.ProtocolTCP, preferred)
-	require.NoError(t, err)
-	assert.Equal(t, preferred, port1)
-
-	nb.waitForProjection()
-
-	port2, err := nb.Allocate(ctx, "owner-b", netbridge.ProtocolTCP, preferred)
-	require.NoError(t, err)
-	assert.NotEqual(t, preferred, port2)
-	assert.GreaterOrEqual(t, port2, testEphemeralPortStart)
-	assert.LessOrEqual(t, port2, testEphemeralPortEnd)
-}
-
-// The assembler allocates every declared port back to back. The read model is
-// projected asynchronously, so without Allocate waiting for its own projection
-// the second call picks the port the first just took and the command is rejected.
-func TestAllocate_BackToBack_NeverReusesAPortStillBeingProjected(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-	ctx := context.Background()
-
-	taken := freePort(t)
-	_, err := nb.Allocate(ctx, "owner-a", netbridge.ProtocolTCP, taken)
-	require.NoError(t, err)
-
-	seen := map[int]bool{taken: true}
-	for i := 0; i < 20; i++ {
-		proto := netbridge.ProtocolTCP
-		if i%2 == 1 {
-			proto = netbridge.ProtocolUDP
-		}
-		port, err := nb.Allocate(ctx, "owner-b", proto, taken)
-		require.NoError(t, err, "allocation %d", i)
-		require.False(t, seen[port], "port %d handed out twice", port)
-		seen[port] = true
-	}
-}
-
-func TestAllocate_Concurrent_NeverHandsOutAPortTwice(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-	ctx := context.Background()
-
-	const workers = 16
-	ports := make(chan int, workers)
-	errs := make(chan error, workers)
-	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			port, err := nb.Allocate(ctx, fmt.Sprintf("owner-%d", i), netbridge.ProtocolTCP, 0)
-			if err != nil {
-				errs <- err
-				return
-			}
-			ports <- port
-		}()
-	}
-	wg.Wait()
-	close(ports)
-	close(errs)
-
-	for err := range errs {
-		require.NoError(t, err)
-	}
-	seen := map[int]bool{}
-	for port := range ports {
-		require.False(t, seen[port], "port %d handed out twice", port)
-		seen[port] = true
-	}
-	assert.Len(t, seen, workers)
-}
-
-func TestDeallocateByOwner_FreesThePortsForTheNextAllocation(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-	ctx := context.Background()
-
-	preferred := freePort(t)
-	first, err := nb.Allocate(ctx, "owner-a", netbridge.ProtocolTCP, preferred)
-	require.NoError(t, err)
-	require.Equal(t, preferred, first)
-
-	require.NoError(t, nb.DeallocateByOwner(ctx, "owner-a"))
-
-	again, err := nb.Allocate(ctx, "owner-b", netbridge.ProtocolTCP, preferred)
-	require.NoError(t, err)
-	assert.Equal(t, preferred, again, "a released port is immediately available again")
-}
-
-// newNetbridgeWithDiscovery builds a Netbridge whose router discovery is the
-// given channel, so a test controls when (and whether) it finishes.
-func newNetbridgeWithDiscovery(
-	t *testing.T,
-	discovery <-chan []strategies.Strategy,
-	wait time.Duration,
-) *netbridgeService {
-	t.Helper()
-
-	ax, err := asynx.New[ports.PortAllocation]().
+	now := time.Date(2026, time.December, 23, 12, 0, 0, 0, time.UTC)
+	f := fixture{router: &mocks.Router{}, ticks: make(chan time.Time), now: &now}
+	builder := netbridge.New().
 		WithEventStore(asynxstore.New()).
 		WithSnapshotStore(asynxstore.NewSnapshots()).
-		WithShardingOpts(asynx.ShardingOpts{Shards: 2, QueueDepth: 100}).
-		Build()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ax.Shutdown(context.Background()) })
-
-	nb, err := newNetbridge(ax, store.NewPortMemory(), discovery, testEphemeralPortStart, testEphemeralPortEnd, true)
-	require.NoError(t, err)
-	impl, ok := nb.(*netbridgeService)
-	require.True(t, ok)
-	impl.stratsWait = wait
-
-	return impl
-}
-
-// A router that never answers discovery (a gateway that ignores NAT-PMP made
-// every allocation wait two minutes) must not hold an allocation up: forwarding
-// is best-effort.
-func TestAllocate_SlowDiscovery_DoesNotStallTheAllocation(
-	t *testing.T,
-) {
-	discovery := make(chan []strategies.Strategy, 1)
-	nb := newNetbridgeWithDiscovery(t, discovery, 50*time.Millisecond)
-
-	started := time.Now()
-	port, err := nb.Allocate(context.Background(), "owner", netbridge.ProtocolTCP, 0)
-	require.NoError(t, err)
-	assert.Less(t, time.Since(started), 5*time.Second)
-
-	alloc, err := nb.readModel.FindByPort(context.Background(), port)
-	require.NoError(t, err)
-	require.NotNil(t, alloc)
-	assert.False(t, alloc.Forwarded, "no strategy was known yet, so nothing could forward")
-}
-
-func TestAllocate_DiscoveryFinishingLate_IsUsedByTheNextAllocation(
-	t *testing.T,
-) {
-	discovery := make(chan []strategies.Strategy, 1)
-	nb := newNetbridgeWithDiscovery(t, discovery, 20*time.Millisecond)
-	ctx := context.Background()
-
-	_, err := nb.Allocate(ctx, "owner", netbridge.ProtocolTCP, 0)
-	require.NoError(t, err)
-
-	discovery <- []strategies.Strategy{&mocks.AlwaysAvailableStrategy{}}
-
-	port, err := nb.Allocate(ctx, "owner", netbridge.ProtocolTCP, 0)
-	require.NoError(t, err)
-	alloc, err := nb.readModel.FindByPort(ctx, port)
-	require.NoError(t, err)
-	require.NotNil(t, alloc)
-	assert.True(t, alloc.Forwarded)
-}
-
-func TestAllocate_CancelledContext_DoesNotWaitForDiscovery(
-	t *testing.T,
-) {
-	nb := newNetbridgeWithDiscovery(t, make(chan []strategies.Strategy), time.Hour)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	assert.Empty(t, nb.resolveStrategies(ctx))
-}
-
-func TestShutdown_DrainsAsynx(
-	t *testing.T,
-) {
-	nb := buildNetbridge(t)
-
-	require.NoError(t, nb.Shutdown(context.Background()))
-
-	_, err := nb.Allocate(context.Background(), "owner-a", netbridge.ProtocolTCP, 0)
-	assert.Error(t, err, "a drained aggregate must reject new allocations")
-}
-
-func buildNetbridgeNoForwarding(
-	t *testing.T,
-	strategy strategies.Strategy,
-) *netbridgeService {
-	t.Helper()
-
-	es := asynxstore.New()
-	ss := asynxstore.NewSnapshots()
-
-	nb, err := New().
-		WithEventStore(es).
-		WithSnapshotStore(ss).
-		WithStrategies([]strategies.Strategy{strategy}).
-		WithForwarding(false).
-		Build(context.Background())
-	require.NoError(t, err)
-
-	impl, ok := nb.(*netbridgeService)
-	require.True(t, ok)
-	return impl
-}
-
-func TestBuilder_ResolveForwarding_DefaultsToConfig(
-	t *testing.T,
-) {
-	assert.Equal(t, config.GetNetbridge().Enabled, New().resolveForwarding())
-}
-
-func TestBuilder_ResolveForwarding_OptionOverridesConfig(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name    string
-		enabled bool
-	}{
-		{name: "explicitly enabled", enabled: true},
-		{name: "explicitly disabled", enabled: false},
+		WithStrategies([]strategies.Strategy{f.router}).
+		WithForwarding(true).
+		WithLease(time.Hour).
+		WithRenewalTicks(f.ticks).
+		WithClock(func() time.Time { return now })
+	for _, change := range configure {
+		change(builder)
 	}
+	built, err := builder.Build(context.Background())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = built.Shutdown(context.Background()) })
+	f.Netbridge = built
+	return f
+}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.enabled, New().WithForwarding(tc.enabled).resolveForwarding())
+func over(
+	events models.Store,
+	snapshots models.SnapshotStore,
+) func(b *netbridge.Builder) {
+	return func(b *netbridge.Builder) {
+		b.WithEventStore(events).WithSnapshotStore(snapshots)
+	}
+}
+
+func tcp(
+	name string,
+	preferred int,
+) domainNetbridge.PortRequest {
+	return domainNetbridge.PortRequest{Name: name, Protocol: domainNetbridge.ProtocolTCP, Preferred: preferred}
+}
+
+func reserved(
+	name string,
+	number int,
+) domainNetbridge.ReservedPort {
+	return domainNetbridge.ReservedPort{Name: name, Protocol: domainNetbridge.ProtocolTCP, Number: number}
+}
+
+func open(
+	name string,
+	number int,
+) domainNetbridge.ReservedPort {
+	port := reserved(name, number)
+	port.Open = true
+	return port
+}
+
+func (f fixture) reserve(
+	t *testing.T,
+	owner string,
+	requests ...domainNetbridge.PortRequest,
+) {
+	t.Helper()
+	require.NoError(t, f.Reserve(context.Background(), owner, requests))
+}
+
+func (f fixture) expose(
+	t *testing.T,
+	owner string,
+	names ...string,
+) {
+	t.Helper()
+	require.NoError(t, f.Expose(context.Background(), owner, names))
+}
+
+func (f fixture) ports(
+	t *testing.T,
+	owner string,
+) []domainNetbridge.ReservedPort {
+	t.Helper()
+	ports, err := f.Ports(context.Background(), owner)
+	require.NoError(t, err)
+	return ports
+}
+
+func (f fixture) tick() {
+	f.ticks <- *f.now
+	synctest.Wait()
+}
+
+func inBubble(
+	run func(t *testing.T),
+) func(t *testing.T) {
+	return func(t *testing.T) { synctest.Test(t, run) }
+}
+
+func asksOpen(
+	number int,
+) string {
+	return fmt.Sprintf("open %d tcp for 1h0m0s", number)
+}
+
+func asksClose(
+	number int,
+) string {
+	return fmt.Sprintf("close %d tcp", number)
+}
+
+func TestReserve_OpensNothing(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 1)
+
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+
+	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}, f.ports(t, game))
+	assert.Empty(t, f.router.Asked())
+}
+
+func TestReserve_SameNameKeepsItsNumber(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 2)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+
+	f.reserve(t, game, tcp("GAME_PORT", free[1]))
+	f.reserve(t, game, tcp("GAME_PORT", 0))
+
+	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}, f.ports(t, game))
+}
+
+func TestReserve_NumberOfAnotherOwner_GetsAnotherOne(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 1)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+
+	f.reserve(t, database, tcp("DATABASE_PORT", free[0]))
+
+	got := f.ports(t, database)
+	require.Len(t, got, 1)
+	assert.NotEqual(t, free[0], got[0].Number)
+	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}, f.ports(t, game))
+}
+
+func TestReserve_AnotherProtocol_ReservesItAgain(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 1)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+
+	f.reserve(t, game, domainNetbridge.PortRequest{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP})
+
+	assert.Equal(t, []domainNetbridge.ReservedPort{
+		{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP, Number: free[0]},
+	}, f.ports(t, game))
+}
+
+func TestReserve_OneThatFails_KeepsTheRest(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 1)
+
+	err := f.Reserve(context.Background(), game, []domainNetbridge.PortRequest{
+		tcp("BROKEN", 99999),
+		tcp("GAME_PORT", free[0]),
+	})
+
+	require.ErrorIs(t, err, netbridge.ErrPortOutOfRange)
+	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}, f.ports(t, game))
+}
+
+func TestReserve_Concurrent_NeverHandsOutAPortTwice(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	const owners = 16
+	failed := make([]error, owners)
+	var wg sync.WaitGroup
+	for i := range owners {
+		wg.Go(func() {
+			failed[i] = f.Reserve(context.Background(), strconv.Itoa(i), []domainNetbridge.PortRequest{tcp("GAME_PORT", 0)})
 		})
 	}
-}
+	wg.Wait()
 
-func TestBuilder_WithForwarding_DisabledDropsInjectedStrategies(
-	t *testing.T,
-) {
-	nb := buildNetbridgeNoForwarding(t, &mocks.AlwaysAvailableStrategy{})
-
-	assert.Empty(t, nb.resolveStrategies(context.Background()))
-}
-
-func TestBuilder_WithForwarding_EnabledKeepsInjectedStrategies(
-	t *testing.T,
-) {
-	es := asynxstore.New()
-	ss := asynxstore.NewSnapshots()
-
-	nb, err := New().
-		WithEventStore(es).
-		WithSnapshotStore(ss).
-		WithStrategies([]strategies.Strategy{&mocks.AlwaysAvailableStrategy{}}).
-		WithForwarding(true).
-		Build(context.Background())
-	require.NoError(t, err)
-
-	impl, ok := nb.(*netbridgeService)
-	require.True(t, ok)
-	assert.Len(t, impl.resolveStrategies(context.Background()), 1)
-}
-
-// No preferred port is asked for: which port comes back is the allocator's
-// business and depends on what the machine already has bound, while what this
-// test is about is that nothing was forwarded.
-func TestAllocate_ForwardingDisabled_AllocatesWithoutForwarding(
-	t *testing.T,
-) {
-	nb := buildNetbridgeNoForwarding(t, &mocks.AlwaysAvailableStrategy{})
-	ctx := context.Background()
-
-	port, err := nb.Allocate(ctx, "owner-nofwd", netbridge.ProtocolTCP, 0)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, port, nb.portStart)
-	assert.LessOrEqual(t, port, nb.portEnd)
-
-	nb.waitForProjection()
-
-	alloc, err := nb.readModel.FindByPort(ctx, port)
-	require.NoError(t, err)
-	require.NotNil(t, alloc)
-	assert.False(t, alloc.Forwarded)
-}
-
-func TestDeallocateByOwner_ForwardingDisabled_SkipsReverse(
-	t *testing.T,
-) {
-	strat := &mocks.AlwaysAvailableStrategy{}
-	nb := buildNetbridgeNoForwarding(t, strat)
-	ctx := context.Background()
-
-	port, err := nb.Allocate(ctx, "owner-nofwd-rev", netbridge.ProtocolTCP, 0)
-	require.NoError(t, err)
-
-	nb.waitForProjection()
-
-	err = nb.DeallocateByOwner(ctx, "owner-nofwd-rev")
-	require.NoError(t, err)
-	nb.waitForProjection()
-
-	assert.Empty(t, strat.ReverseCalledWith)
-
-	// The port is free again, so asking for it by name gets it back.
-	realloc, err := nb.Allocate(ctx, "owner-nofwd-rev", netbridge.ProtocolTCP, port)
-	require.NoError(t, err)
-	assert.Equal(t, port, realloc)
-}
-
-// blockingStrategy only answers its availability probe when the probe's context
-// ends, like a router that never replies.
-type blockingStrategy struct{ mocks.AlwaysAvailableStrategy }
-
-func (blockingStrategy) Available(ctx context.Context) bool {
-	<-ctx.Done()
-	return false
-}
-
-func TestProbeStrategy_GivesUpWhenTheContextEnds(
-	t *testing.T,
-) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-
-	started := time.Now()
-	assert.False(t, probeStrategy(ctx, &blockingStrategy{}))
-	assert.Less(t, time.Since(started), 5*time.Second)
-}
-
-func TestProbeStrategy_ReportsAnAvailableStrategy(
-	t *testing.T,
-) {
-	assert.True(t, probeStrategy(context.Background(), &mocks.AlwaysAvailableStrategy{}))
-}
-
-// buildOver builds a Netbridge over existing asynx stores with the given read
-// model: what a daemon restart does when the read model is in memory.
-func buildOver(
-	t *testing.T,
-	es models.Store,
-	ss models.SnapshotStore,
-	rm store.PortStore,
-	start int,
-	end int,
-) *netbridgeService {
-	t.Helper()
-
-	b := New().WithEventStore(es).WithSnapshotStore(ss).WithStrategies([]strategies.Strategy{}).WithEphemeralPortRange(start, end)
-	if rm != nil {
-		b = b.WithStore(rm)
+	require.NoError(t, errors.Join(failed...))
+	numbers := make(map[int]struct{})
+	for i := range owners {
+		numbers[f.ports(t, strconv.Itoa(i))[0].Number] = struct{}{}
 	}
-	nb, err := b.Build(context.Background())
-	require.NoError(t, err)
-	impl, ok := nb.(*netbridgeService)
-	require.True(t, ok)
-	return impl
+	assert.Len(t, numbers, owners)
 }
 
-// The event store outlives the process but an in-memory read model does not.
-// Allocating over that gap picked a port whose aggregate already existed and the
-// command was rejected with ErrValidation, which stopped every arrow's start.
-func TestAllocate_ReadModelBehindTheEventStore_AdoptsTheClaimedPort(
+func TestReserve_ReadModelBehindTheEvents_LeavesWhatIsTaken(
 	t *testing.T,
 ) {
-	es := asynxstore.New()
-	ss := asynxstore.NewSnapshots()
-	ctx := context.Background()
+	events, snapshots := asynxstore.New(), asynxstore.NewSnapshots()
+	free := netbridge.FreePorts(t, 1)
+	newFixture(t, over(events, snapshots)).reserve(t, game, tcp("GAME_PORT", free[0]))
 
-	before := buildOver(t, es, ss, nil, testEphemeralPortStart, testEphemeralPortEnd)
-	preferred := freePort(t)
-	first, err := before.Allocate(ctx, "owner-a", netbridge.ProtocolTCP, preferred)
-	require.NoError(t, err)
-	require.Equal(t, preferred, first)
-	before.waitForProjection()
+	restarted := newFixture(t, over(events, snapshots))
+	restarted.reserve(t, database, tcp("DATABASE_PORT", free[0]))
 
-	after := buildOver(t, es, ss, store.NewPortMemory(), testEphemeralPortStart, testEphemeralPortEnd)
-	got, err := after.Allocate(ctx, "owner-b", netbridge.ProtocolTCP, preferred)
-	require.NoError(t, err)
-	assert.NotEqual(t, preferred, got, "the port owner-a holds must not be handed out again")
-
-	claimed, err := after.readModel.FindByPort(ctx, preferred)
-	require.NoError(t, err)
-	require.NotNil(t, claimed, "the stale allocation is adopted into the read model")
-	assert.Equal(t, "owner-a", claimed.OwnerKey)
-
-	require.NoError(t, after.DeallocateByOwner(ctx, "owner-a"))
-	again, err := after.Allocate(ctx, "owner-c", netbridge.ProtocolTCP, preferred)
-	require.NoError(t, err)
-	assert.Equal(t, preferred, again, "an adopted allocation can be released like any other")
+	assert.NotEqual(t, free[0], restarted.ports(t, database)[0].Number)
+	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}, restarted.ports(t, game))
 }
 
-func TestAllocate_MoreStaleAllocationsThanAttempts_ReportsNoPortAvailable(
+func TestExpose_OpensExactlyWhatIsNamed(
 	t *testing.T,
 ) {
-	es := asynxstore.New()
-	ss := asynxstore.NewSnapshots()
-	ctx := context.Background()
-	start := testEphemeralPortStart
-	end := start + maxAllocateAttempts + 40
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 2)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]), tcp("ADMIN_PORT", free[1]))
 
-	// The aggregates are written straight through the command: all that matters
-	// is that the event store holds them, not that the OS lets this test bind
-	// them (a CI runner has some of this range in use).
-	before := buildOver(t, es, ss, nil, start, end)
-	for port := start; port <= end; port++ {
-		_, err := before.ax.Send(ctx, commands.AllocatePort{Port: port, Protocol: netbridge.ProtocolTCP, OwnerKey: "owner-a"})
-		require.NoError(t, err)
-	}
-	before.waitForProjection()
+	f.expose(t, game, "GAME_PORT")
+	assert.Equal(t, []string{asksOpen(free[0])}, f.router.Asked())
+	assert.ElementsMatch(t, []domainNetbridge.ReservedPort{
+		open("GAME_PORT", free[0]), reserved("ADMIN_PORT", free[1]),
+	}, f.ports(t, game))
 
-	// Hold a few ports of the range so the test cannot depend on them being free.
-	for port := start; port < start+5; port++ {
-		if ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port)); err == nil {
-			t.Cleanup(func() { _ = ln.Close() })
-		}
-	}
+	f.expose(t, game, "ADMIN_PORT")
+	assert.ElementsMatch(t, []string{asksClose(free[0]), asksOpen(free[1])}, f.router.Asked())
+	assert.ElementsMatch(t, []domainNetbridge.ReservedPort{
+		reserved("GAME_PORT", free[0]), open("ADMIN_PORT", free[1]),
+	}, f.ports(t, game))
 
-	after := buildOver(t, es, ss, store.NewPortMemory(), start, end)
-	_, err := after.Allocate(ctx, "owner-b", netbridge.ProtocolTCP, 0)
-	require.ErrorIs(t, err, ErrNoPortAvailable)
+	f.expose(t, game, "ADMIN_PORT")
+	assert.Empty(t, f.router.Asked(), "asking twice changes nothing")
+
+	f.expose(t, game)
+	assert.Equal(t, []string{asksClose(free[1])}, f.router.Asked())
+	assert.ElementsMatch(t, []domainNetbridge.ReservedPort{
+		reserved("GAME_PORT", free[0]), reserved("ADMIN_PORT", free[1]),
+	}, f.ports(t, game))
 }
 
-func TestBuilder_WithDatabasePath_ReadModelSurvivesARestart(
+func TestExpose_LeavesOtherOwnersAlone(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 2)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+	f.reserve(t, database, tcp("GAME_PORT", free[1]))
+	f.expose(t, game, "GAME_PORT")
+	f.router.Asked()
+
+	f.expose(t, database)
+
+	assert.Empty(t, f.router.Asked())
+	assert.Equal(t, []domainNetbridge.ReservedPort{open("GAME_PORT", free[0])}, f.ports(t, game))
+}
+
+func TestExpose_RouterRefuses_IsReservedAndAskedAgain(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 1)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+	f.router.Refuse(errRouter)
+
+	f.expose(t, game, "GAME_PORT")
+	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}, f.ports(t, game))
+
+	f.router.Refuse(nil)
+	f.expose(t, game, "GAME_PORT")
+	assert.Equal(t, []domainNetbridge.ReservedPort{open("GAME_PORT", free[0])}, f.ports(t, game))
+	assert.Equal(t, []string{asksOpen(free[0]), asksOpen(free[0])}, f.router.Asked())
+}
+
+func TestExpose_ForwardingOff_AsksNoRouter(
+	t *testing.T,
+) {
+	events, snapshots := asynxstore.New(), asynxstore.NewSnapshots()
+	readModel := store.NewPortMemory()
+	stores := func(b *netbridge.Builder) {
+		b.WithEventStore(events).WithSnapshotStore(snapshots).WithStore(readModel)
+	}
+	free := netbridge.FreePorts(t, 1)
+	before := newFixture(t, stores)
+	before.reserve(t, game, tcp("GAME_PORT", free[0]))
+	before.expose(t, game, "GAME_PORT")
+
+	off := newFixture(t, stores, func(b *netbridge.Builder) { b.WithForwarding(false) })
+	off.StartRenewal(context.Background())
+	off.expose(t, game, "GAME_PORT")
+
+	assert.True(t, before.Forwards())
+	assert.False(t, off.Forwards())
+	assert.Empty(t, off.router.Asked())
+	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}, off.ports(t, game))
+}
+
+func TestRelease_ClosesAndFreesTheNumbers(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 2)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]), tcp("ADMIN_PORT", free[1]))
+	f.expose(t, game, "GAME_PORT")
+	f.router.Asked()
+
+	require.NoError(t, f.Release(context.Background(), game))
+	require.NoError(t, f.Release(context.Background(), game))
+
+	assert.Equal(t, []string{asksClose(free[0])}, f.router.Asked())
+	assert.Empty(t, f.ports(t, game))
+	f.reserve(t, database, tcp("DATABASE_PORT", free[0]))
+	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("DATABASE_PORT", free[0])}, f.ports(t, database))
+}
+
+func TestReassign_KeepsNumbersAndWhatIsOpen(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 1)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+	f.expose(t, game, "GAME_PORT")
+	f.router.Asked()
+
+	require.NoError(t, f.Reassign(context.Background(), game, nightly))
+	require.NoError(t, f.Reassign(context.Background(), game, nightly))
+
+	assert.Empty(t, f.router.Asked())
+	assert.Empty(t, f.ports(t, game))
+	assert.Equal(t, []domainNetbridge.ReservedPort{open("GAME_PORT", free[0])}, f.ports(t, nightly))
+}
+
+func TestRenewal(
+	t *testing.T,
+) {
+	t.Run("once when it starts and at every tick", inBubble(renewsAtStartAndAtEveryTick))
+	t.Run("a failed one closes the port only when its lease is over", inBubble(failsUntilTheLeaseIsOver))
+	t.Run("a port that was closed meanwhile stays closed", inBubble(leavesClosedPortsClosed))
+}
+
+func renewsAtStartAndAtEveryTick(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 2)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]), tcp("ADMIN_PORT", free[1]))
+	f.expose(t, game, "GAME_PORT")
+	f.router.Asked()
+
+	f.StartRenewal(context.Background())
+	synctest.Wait()
+	assert.Equal(t, []string{asksOpen(free[0])}, f.router.Asked())
+
+	f.tick()
+	assert.Equal(t, []string{asksOpen(free[0])}, f.router.Asked())
+}
+
+func failsUntilTheLeaseIsOver(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 1)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+	f.expose(t, game, "GAME_PORT")
+	f.StartRenewal(context.Background())
+	synctest.Wait()
+	f.router.Refuse(errRouter)
+
+	*f.now = f.now.Add(30 * time.Minute)
+	f.tick()
+	assert.Equal(t, []domainNetbridge.ReservedPort{open("GAME_PORT", free[0])}, f.ports(t, game))
+
+	*f.now = f.now.Add(30 * time.Minute)
+	f.tick()
+	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}, f.ports(t, game))
+
+	f.router.Refuse(nil)
+	f.tick()
+	assert.Equal(t, []domainNetbridge.ReservedPort{open("GAME_PORT", free[0])}, f.ports(t, game))
+}
+
+func leavesClosedPortsClosed(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 1)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+	f.expose(t, game, "GAME_PORT")
+	f.StartRenewal(context.Background())
+	synctest.Wait()
+	f.expose(t, game)
+	f.router.Asked()
+
+	f.tick()
+
+	assert.Empty(t, f.router.Asked())
+}
+
+func TestRestart_OpenPortsAreOpenedAgainAndClosedOnesAreNot(
 	t *testing.T,
 ) {
 	dir := t.TempDir()
-	// build returns the Netbridge and what a stopping process would close: on
-	// Windows an open database file cannot be removed with the temp directory.
-	build := func() (*netbridgeService, func()) {
-		es, err := sqlite.NewEventStore(filepath.Join(dir, "events.db"))
-		require.NoError(t, err)
-		ss, err := sqlite.NewSnapshotStore(filepath.Join(dir, "snapshots.db"))
-		require.NoError(t, err)
-		nb, err := New().WithEventStore(es).WithSnapshotStore(ss).WithStrategies([]strategies.Strategy{}).
-			WithDatabasePath(filepath.Join(dir, "ports.db")).Build(context.Background())
-		require.NoError(t, err)
-		impl, ok := nb.(*netbridgeService)
-		require.True(t, ok)
-		return impl, func() { _ = es.Close(); _ = ss.Close() }
-	}
+	free := netbridge.FreePorts(t, 2)
+	before := newFixture(t, onDisk(t, dir))
+	before.reserve(t, game, tcp("GAME_PORT", free[0]))
+	before.reserve(t, database, tcp("DATABASE_PORT", free[1]))
+	before.expose(t, game, "GAME_PORT")
+	before.expose(t, database, "DATABASE_PORT")
+	require.NoError(t, before.Shutdown(context.Background()))
+	before.router.Asked()
+
+	after := newFixture(t, onDisk(t, dir))
+	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}, after.ports(t, game))
+	after.expose(t, database)
+	assert.Equal(t, []string{asksClose(free[1])}, after.router.Asked())
+	after.StartRenewal(context.Background())
+	after.ticks <- *after.now
+	after.ticks <- *after.now
+	after.StopRenewal()
+
+	assert.Empty(t, before.router.Asked(), "Shutdown leaves the router as it is")
+	assert.Subset(t, []string{asksOpen(free[0])}, after.router.Asked())
+	assert.Equal(t, []domainNetbridge.ReservedPort{open("GAME_PORT", free[0])}, after.ports(t, game))
+}
+
+func TestReserve_PortOfAnEarlierVersion_GetsItsName(
+	t *testing.T,
+) {
+	dir := t.TempDir()
+	free := netbridge.FreePorts(t, 2)
+	allocateAsEarlier(t, dir, free[0], game)
+	f := newFixture(t, onDisk(t, dir))
+
+	f.reserve(t, database, tcp("DATABASE_PORT", free[0]))
+	assert.NotEqual(t, free[0], f.ports(t, database)[0].Number)
+
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}, f.ports(t, game))
+}
+
+func TestStoresThatFail(
+	t *testing.T,
+) {
+	broken := errors.New("disk gone")
+	f := newFixture(t, func(b *netbridge.Builder) { b.WithStore(&mocks.BrokenReadModel{Err: broken}) })
 	ctx := context.Background()
 
-	first, closeFirst := build()
-	port, err := first.Allocate(ctx, "owner-a", netbridge.ProtocolTCP, 0)
-	require.NoError(t, err)
-	require.NoError(t, first.Shutdown(ctx))
-	closeFirst()
-	_, err = first.readModel.FindByPort(ctx, port)
-	require.Error(t, err, "Shutdown closes the read model Build opened")
-
-	second, closeSecond := build()
-	t.Cleanup(func() {
-		_ = second.Shutdown(ctx)
-		closeSecond()
-	})
-	held, err := second.readModel.FindByPort(ctx, port)
-	require.NoError(t, err)
-	require.NotNil(t, held, "the allocation is still in the read model after a restart")
-	assert.Equal(t, "owner-a", held.OwnerKey)
-
-	require.NoError(t, second.DeallocateByOwner(ctx, "owner-a"), "a release after a restart finds what it must free")
-	gone, err := second.readModel.FindByPort(ctx, port)
-	require.NoError(t, err)
-	assert.Nil(t, gone)
+	_, err := f.Ports(ctx, game)
+	require.ErrorIs(t, err, broken)
+	require.ErrorIs(t, f.Reserve(ctx, game, []domainNetbridge.PortRequest{tcp("GAME_PORT", 0)}), broken)
+	require.ErrorIs(t, f.Expose(ctx, game, nil), broken)
+	require.ErrorIs(t, f.Release(ctx, game), broken)
+	require.ErrorIs(t, f.Reassign(ctx, game, nightly), broken)
+	f.StartRenewal(ctx)
+	f.ticks <- *f.now
+	f.StopRenewal()
+	assert.Empty(t, f.router.Asked())
 }
 
-func TestBuilder_WithDatabasePath_UnopenablePath_FailsTheBuild(
+func TestShutdown_TakesNothingMore(
 	t *testing.T,
 ) {
-	notADir := filepath.Join(t.TempDir(), "file")
-	require.NoError(t, os.WriteFile(notADir, []byte("x"), 0o600))
+	f := newFixture(t)
+	free := netbridge.FreePorts(t, 1)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
 
-	_, err := New().WithEventStore(asynxstore.New()).WithSnapshotStore(asynxstore.NewSnapshots()).
-		WithDatabasePath(filepath.Join(notADir, "ports.db")).Build(context.Background())
-	require.ErrorIs(t, err, ErrBuildFailed)
+	require.NoError(t, f.Shutdown(context.Background()))
+
+	ctx := context.Background()
+	require.Error(t, f.Reserve(ctx, database, []domainNetbridge.PortRequest{tcp("DATABASE_PORT", 0)}))
+	require.Error(t, f.Expose(ctx, game, []string{"GAME_PORT"}))
+	require.Error(t, f.Reassign(ctx, game, nightly))
+	require.Error(t, f.Release(ctx, game))
 }
 
-func TestBuilder_WithStore_TakesPrecedenceOverDatabasePath(
+func onDisk(
 	t *testing.T,
-) {
-	custom := store.NewPortMemory()
-	nb, err := New().WithEventStore(asynxstore.New()).WithSnapshotStore(asynxstore.NewSnapshots()).
-		WithStore(custom).WithDatabasePath(filepath.Join(t.TempDir(), "ports.db")).Build(context.Background())
+	dir string,
+) func(b *netbridge.Builder) {
+	t.Helper()
+	events, err := sqlite.NewEventStore(filepath.Join(dir, "events.db"))
 	require.NoError(t, err)
-
-	impl := nb.(*netbridgeService)
-	assert.Equal(t, custom, impl.readModel)
-	assert.False(t, impl.ownsReadModel, "an injected read model is the caller's to close")
+	t.Cleanup(func() { _ = events.Close() })
+	snapshots, err := sqlite.NewSnapshotStore(filepath.Join(dir, "snapshots.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = snapshots.Close() })
+	return func(b *netbridge.Builder) {
+		b.WithEventStore(events).WithSnapshotStore(snapshots).WithDatabasePath(filepath.Join(dir, "ports.db"))
+	}
 }

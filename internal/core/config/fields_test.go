@@ -43,7 +43,9 @@ func changedConfig() ConfigData {
 	}
 }
 
-func TestKeys_CoverEveryDocumentedSetting(t *testing.T) {
+func TestKeys_CoverEveryDocumentedSetting(
+	t *testing.T,
+) {
 	assert.ElementsMatch(t, []string{
 		"netbridge.enabled",
 		"netbridge.ephemeral_port_start",
@@ -200,7 +202,9 @@ func TestSetField_WrongTypeReturnsError(t *testing.T) {
 	assert.Equal(t, Defaults(), data)
 }
 
-func TestValidate_ReportsOffendingKey(t *testing.T) {
+func TestValidate_ReportsOffendingKey(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name    string
 		corrupt func(*ConfigData)

@@ -2,6 +2,8 @@ package strategies
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"time"
 
@@ -10,6 +12,8 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
+
+var ErrOtherPort = errors.New("nat-pmp: the router opened another port")
 
 // natpmpClient defines the interface for NAT-PMP client operations.
 type natpmpClient interface {
@@ -65,23 +69,34 @@ func (s *natpmpStrategy) Forward(
 	ctx context.Context,
 	port int,
 	protocol netbridge.Protocol,
+	lease time.Duration,
 ) error {
 	gw, err := s.gateway()
 	if err != nil {
 		return err
 	}
-
 	client := s.newClient(gw)
-	protos := natpmpProtocols(protocol)
-
-	for _, proto := range protos {
-		_, err := client.AddPortMapping(proto, port, port, 3600)
-		if err != nil {
-			return err
-		}
+	for _, proto := range natpmpProtocols(protocol) {
+		err = errors.Join(err, mapPort(client, proto, port, lease))
 	}
+	return err
+}
 
-	return nil
+func mapPort(
+	client natpmpClient,
+	proto string,
+	port int,
+	lease time.Duration,
+) error {
+	mapped, err := client.AddPortMapping(proto, port, port, int(max(lease, time.Second)/time.Second))
+	if err != nil {
+		return err
+	}
+	if int(mapped.MappedExternalPort) == port {
+		return nil
+	}
+	_, err = client.AddPortMapping(proto, port, 0, 0)
+	return errors.Join(fmt.Errorf("%w: asked for %d, got %d", ErrOtherPort, port, mapped.MappedExternalPort), err)
 }
 
 func (s *natpmpStrategy) Reverse(
@@ -93,18 +108,12 @@ func (s *natpmpStrategy) Reverse(
 	if err != nil {
 		return err
 	}
-
 	client := s.newClient(gw)
-	protos := natpmpProtocols(protocol)
-
-	for _, proto := range protos {
-		_, err := client.AddPortMapping(proto, port, port, 0)
-		if err != nil {
-			return err
-		}
+	for _, proto := range natpmpProtocols(protocol) {
+		_, closeErr := client.AddPortMapping(proto, port, 0, 0)
+		err = errors.Join(err, closeErr)
 	}
-
-	return nil
+	return err
 }
 
 func natpmpProtocols(p netbridge.Protocol) []string {

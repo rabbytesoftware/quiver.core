@@ -28,7 +28,7 @@ func (s syncPortEvent) handle(
 	evt asynxModels.Event[ports.PortAllocation],
 ) error {
 	switch evt.EventName {
-	case "port.Allocated":
+	case "port.Allocated", "port.Reassigned", "port.Opened", "port.Closed":
 		return s.rm.SaveTx(ctx, tx, evt.Aggregate)
 	case "port.Deallocated":
 		return s.rm.DeleteTx(ctx, tx, evt.PreviousAggregate.Port)

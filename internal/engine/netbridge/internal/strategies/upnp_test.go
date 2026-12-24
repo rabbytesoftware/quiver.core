@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
@@ -88,7 +89,7 @@ func TestUPnP_Forward_DiscoverError(
 		},
 	}
 
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP)
+	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
 	assert.Error(t, err)
 }
 
@@ -104,7 +105,7 @@ func TestUPnP_Forward_NoIGDs(
 		},
 	}
 
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP)
+	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
 	assert.Error(t, err)
 	assert.Equal(t, ErrNoIGD, err)
 }
@@ -123,7 +124,7 @@ func TestUPnP_Forward_LocalIPError(
 		},
 	}
 
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP)
+	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
 	assert.Error(t, err)
 }
 
@@ -141,7 +142,7 @@ func TestUPnP_Forward_TCP(
 		},
 	}
 
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP)
+	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
 	assert.NoError(t, err)
 	assert.Len(t, mockIGD.addPortMappingCalls, 1)
 	call := mockIGD.addPortMappingCalls[0]
@@ -167,7 +168,7 @@ func TestUPnP_Forward_UDP(
 		},
 	}
 
-	err := s.Forward(context.Background(), 9090, netbridge.ProtocolUDP)
+	err := s.Forward(context.Background(), 9090, netbridge.ProtocolUDP, time.Hour)
 	assert.NoError(t, err)
 	assert.Len(t, mockIGD.addPortMappingCalls, 1)
 	assert.Equal(t, "UDP", mockIGD.addPortMappingCalls[0].protocol)
@@ -188,7 +189,7 @@ func TestUPnP_Forward_TCPUDP(
 		},
 	}
 
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCPUDP)
+	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCPUDP, time.Hour)
 	assert.NoError(t, err)
 	assert.Len(t, mockIGD.addPortMappingCalls, 2)
 	assert.Equal(t, "TCP", mockIGD.addPortMappingCalls[0].protocol)
@@ -211,8 +212,56 @@ func TestUPnP_Forward_ClientError(
 		},
 	}
 
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP)
+	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
 	assert.Error(t, err)
+}
+
+func upnpThrough(
+	igd *mockUPnPIGD,
+) *upnpStrategy {
+	return &upnpStrategy{
+		discover: func(context.Context) ([]upnpIGD, error) { return []upnpIGD{igd}, nil },
+		localIP:  func() (string, error) { return "192.168.1.100", nil },
+	}
+}
+
+func TestUPnP_Forward_Lease(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		lease time.Duration
+		want  uint32
+	}{
+		{name: "in seconds", lease: 30 * time.Minute, want: 1800},
+		{name: "never the permanent lease that zero means", lease: time.Millisecond, want: 1},
+		{name: "at most the week a router accepts", lease: 1000 * time.Hour, want: 604800},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			igd := &mockUPnPIGD{}
+
+			require.NoError(t, upnpThrough(igd).Forward(context.Background(), 8080, netbridge.ProtocolTCP, tc.lease))
+
+			assert.Equal(t, []addPortMappingCallUPnP{{
+				externalPort: 8080, protocol: "TCP", internalPort: 8080, internalClient: "192.168.1.100",
+				enabled: true, description: "quiver", leaseDuration: tc.want,
+			}}, igd.addPortMappingCalls)
+		})
+	}
+}
+
+func TestUPnP_PortOutOfRange(
+	t *testing.T,
+) {
+	igd := &mockUPnPIGD{}
+	s := upnpThrough(igd)
+
+	require.Error(t, s.Forward(context.Background(), 70000, netbridge.ProtocolTCP, time.Hour))
+	require.Error(t, s.Reverse(context.Background(), 0, netbridge.ProtocolTCP))
+
+	assert.Equal(t, &mockUPnPIGD{}, igd)
 }
 
 func TestUPnP_Reverse_DiscoverError(
@@ -400,7 +449,7 @@ func TestUPnP_Forward_WithLocalIPFunction(
 		},
 	}
 
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP)
+	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
 	assert.NoError(t, err)
 	assert.True(t, called)
 }
@@ -448,7 +497,8 @@ type mockUPnPIGD struct {
 	deletePortMappingCalls []deletePortMappingCall
 }
 
-func (m *mockUPnPIGD) AddPortMapping(
+func (m *mockUPnPIGD) AddPortMappingCtx(
+	_ context.Context,
 	remoteHost string,
 	externalPort uint16,
 	protocol string,
@@ -476,7 +526,8 @@ func (m *mockUPnPIGD) AddPortMapping(
 	return nil
 }
 
-func (m *mockUPnPIGD) DeletePortMapping(
+func (m *mockUPnPIGD) DeletePortMappingCtx(
+	_ context.Context,
 	remoteHost string,
 	externalPort uint16,
 	protocol string,

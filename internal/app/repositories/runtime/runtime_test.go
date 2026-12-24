@@ -931,7 +931,9 @@ func TestForget_MissingRuntime_IsANoop(t *testing.T) {
 	assert.False(t, forgetCalled)
 }
 
-func TestForget_ReleasesThePortsTheArrowHeld(t *testing.T) {
+func TestForget_ReleasesThePortsTheArrowHeld(
+	t *testing.T,
+) {
 	ax := &appMocks.AsynxRuntime{
 		ExistsFn: func(_ context.Context, _ string) (bool, error) { return true, nil },
 		ForgetFn: func(_ context.Context, _ string) error { return nil },
@@ -940,12 +942,12 @@ func TestForget_ReleasesThePortsTheArrowHeld(t *testing.T) {
 	repo := runtime.WithNetbridge(newRepoWithAssembler(t, ax, successAssembler()), nb)
 
 	require.NoError(t, repo.Forget(context.Background(), testNs()))
-	assert.Equal(t, []string{testNs().String()}, nb.DeallocatedOwners)
+	assert.Equal(t, []string{testNs().String()}, nb.Released())
 }
 
-// A BeginInstall that failed after allocating ports leaves no runtime to
-// forget, yet the ports are held: they are released all the same.
-func TestForget_MissingRuntime_StillReleasesPorts(t *testing.T) {
+func TestForget_MissingRuntime_StillReleasesPorts(
+	t *testing.T,
+) {
 	ax := &appMocks.AsynxRuntime{
 		ExistsFn: func(_ context.Context, _ string) (bool, error) { return false, nil },
 	}
@@ -953,10 +955,12 @@ func TestForget_MissingRuntime_StillReleasesPorts(t *testing.T) {
 	repo := runtime.WithNetbridge(newRepoWithAssembler(t, ax, successAssembler()), nb)
 
 	require.NoError(t, repo.Forget(context.Background(), testNs()))
-	assert.Equal(t, []string{testNs().String()}, nb.DeallocatedOwners)
+	assert.Equal(t, []string{testNs().String()}, nb.Released())
 }
 
-func TestForget_ReleasePortsError_StopsBeforeForgetting(t *testing.T) {
+func TestForget_ReleasePortsError_StopsBeforeForgetting(
+	t *testing.T,
+) {
 	releaseErr := errors.New("release failed")
 	forgetCalled := false
 	ax := &appMocks.AsynxRuntime{
@@ -966,7 +970,7 @@ func TestForget_ReleasePortsError_StopsBeforeForgetting(t *testing.T) {
 			return nil
 		},
 	}
-	nb := &mocks.Netbridge{DeallocateErr: releaseErr}
+	nb := &mocks.Netbridge{ReleaseErr: releaseErr}
 	repo := runtime.WithNetbridge(newRepoWithAssembler(t, ax, successAssembler()), nb)
 
 	err := repo.Forget(context.Background(), testNs())

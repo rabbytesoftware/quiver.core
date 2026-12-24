@@ -107,7 +107,7 @@ func TestNATPMP_Forward_NoGateway(
 		},
 	}
 
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP)
+	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
 	assert.Error(t, err)
 }
 
@@ -125,7 +125,7 @@ func TestNATPMP_Forward_TCP(
 		},
 	}
 
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP)
+	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
 	assert.NoError(t, err)
 	assert.Len(t, mockClient.addPortMappingCalls, 1)
 	assert.Equal(t, "tcp", mockClient.addPortMappingCalls[0].protocol)
@@ -147,7 +147,7 @@ func TestNATPMP_Forward_UDP(
 		},
 	}
 
-	err := s.Forward(context.Background(), 9090, netbridge.ProtocolUDP)
+	err := s.Forward(context.Background(), 9090, netbridge.ProtocolUDP, time.Hour)
 	assert.NoError(t, err)
 	assert.Len(t, mockClient.addPortMappingCalls, 1)
 	assert.Equal(t, "udp", mockClient.addPortMappingCalls[0].protocol)
@@ -168,7 +168,7 @@ func TestNATPMP_Forward_TCPUDP(
 		},
 	}
 
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCPUDP)
+	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCPUDP, time.Hour)
 	assert.NoError(t, err)
 	assert.Len(t, mockClient.addPortMappingCalls, 2)
 	assert.Equal(t, "tcp", mockClient.addPortMappingCalls[0].protocol)
@@ -191,7 +191,7 @@ func TestNATPMP_Forward_ClientError(
 		},
 	}
 
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP)
+	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
 	assert.Error(t, err)
 }
 
@@ -218,8 +218,42 @@ func TestNATPMP_Forward_TCPUDP_SecondFails(
 		},
 	}
 
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCPUDP)
+	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCPUDP, time.Hour)
 	assert.Error(t, err)
+}
+
+func TestNATPMP_Forward_RouterOpensAnotherPort_IsClosedAgain(
+	t *testing.T,
+) {
+	mockClient := &mockNATPMPClient{mappedPort: 41000}
+	s := &natpmpStrategy{
+		gateway:   func() (net.IP, error) { return net.ParseIP("192.168.1.1"), nil },
+		newClient: func(net.IP) natpmpClient { return mockClient },
+	}
+
+	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, 30*time.Minute)
+
+	require.ErrorIs(t, err, ErrOtherPort)
+	assert.Equal(t, []addPortMappingCall{
+		{protocol: "tcp", internalPort: 8080, externalPort: 8080, lifetime: 1800},
+		{protocol: "tcp", internalPort: 8080, externalPort: 0, lifetime: 0},
+	}, mockClient.addPortMappingCalls)
+}
+
+func TestNATPMP_Forward_LeaseUnderASecond_IsNeverADeletion(
+	t *testing.T,
+) {
+	mockClient := &mockNATPMPClient{}
+	s := &natpmpStrategy{
+		gateway:   func() (net.IP, error) { return net.ParseIP("192.168.1.1"), nil },
+		newClient: func(net.IP) natpmpClient { return mockClient },
+	}
+
+	require.NoError(t, s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Millisecond))
+
+	assert.Equal(t, []addPortMappingCall{
+		{protocol: "tcp", internalPort: 8080, externalPort: 8080, lifetime: 1},
+	}, mockClient.addPortMappingCalls)
 }
 
 func TestNATPMP_Reverse_NoGateway(
@@ -357,6 +391,7 @@ type mockNATPMPClient struct {
 	getExternalAddressErr error
 	addPortMappingErr     error
 	addPortMappingFn      func() error
+	mappedPort            uint16
 	addPortMappingCalls   []addPortMappingCall
 }
 
@@ -391,7 +426,10 @@ func (m *mockNATPMPClient) AddPortMapping(
 		lifetime:     lifetime,
 	})
 
-	return &natpmp.AddPortMappingResult{}, nil
+	if m.mappedPort != 0 {
+		return &natpmp.AddPortMappingResult{MappedExternalPort: m.mappedPort}, nil
+	}
+	return &natpmp.AddPortMappingResult{MappedExternalPort: uint16(externalPort)}, nil
 }
 
 // A gateway that never answers NAT-PMP must cost seconds, not the two minutes
