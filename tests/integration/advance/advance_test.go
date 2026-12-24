@@ -11,10 +11,12 @@ package advance_test
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -518,6 +520,30 @@ func (s *AdvanceSuite) TestAdvance_RunningArrowIsStoppedBeforeAdvance() {
 	s.Require().NotNil(advanced.LastReturn)
 	s.Equal(domain.MethodUpdate, advanced.LastReturn.Method)
 	s.Equal([]string{"nightly"}, s.updateRuns(env, ns))
+}
+
+func (s *AdvanceSuite) TestAdvance_ANumberInUseLeavesTheRunningArrowAlone() {
+	manifest := []byte(string(s.stableManifest()) + "netbridge:\n  - name: SERVE_PORT\n    protocol: tcp\n")
+	f := s.newFixture("stable-tool", "v1.2.0", manifest)
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	ns := f.ns("stable")
+	s.install(env, tc, ns)
+	v130 := s.publish(f, "v1.3.0", manifest)
+	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodExecute, nil))
+	env.WaitForState(s.T(), ns, domain.ArrowStateRunning, wait)
+	other, err := net.Listen("tcp4", "0.0.0.0:0")
+	s.Require().NoError(err)
+	taken := strconv.Itoa(other.Addr().(*net.TCPAddr).Port)
+
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, map[string]string{"SERVE_PORT": taken}))
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, map[string]string{"SERVE_PORT": "minecraft"}))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+	s.Require().NoError(other.Close())
+	s.Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, map[string]string{"SERVE_PORT": taken}))
+	s.waitAdvanced(tc, ns, v130)
 }
 
 func (s *AdvanceSuite) TestAdvance_GainedDependency_SyncedBeforeUpdateSteps() {

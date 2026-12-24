@@ -204,6 +204,7 @@ type MockRuntime struct {
 	) error
 	AwaitStoppedFn      func(ctx context.Context, ns domain.Namespace) error
 	CheckExecutionFn    func(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error
+	CheckPortsFn        func(ctx context.Context, ns domain.Namespace, vars map[string]string) error
 	BeginServiceFn      func(ctx context.Context, ns domain.Namespace) error
 	ServiceRunsFn       func(ctx context.Context) ([]domain.Namespace, error)
 	MethodsFn           func(arrow domain.Arrow) []domain.MethodEntry
@@ -229,6 +230,17 @@ func (m *MockRuntime) CheckExecution(
 ) error {
 	if m.CheckExecutionFn != nil {
 		return m.CheckExecutionFn(ctx, ns, method, vars)
+	}
+	return nil
+}
+
+func (m *MockRuntime) CheckPorts(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
+	if m.CheckPortsFn != nil {
+		return m.CheckPortsFn(ctx, ns, vars)
 	}
 	return nil
 }

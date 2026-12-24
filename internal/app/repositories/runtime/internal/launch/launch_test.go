@@ -695,6 +695,22 @@ func TestCheckExecution_SaysWhetherItCanBeginAndBeginsNothing(
 	}
 }
 
+func TestCheckPorts_AsksTheAssembler(
+	t *testing.T,
+) {
+	chosen, taken := map[string]string{"GAME_PORT": "25565"}, apperrors.NewPortTaken("GAME_PORT", 25565)
+	var asked []map[string]string
+	asm := &runtimeMocks.MockAssembler{CheckPortsFn: func(_ context.Context, _ domain.Namespace, vars map[string]string) error {
+		asked = append(asked, vars)
+		return taken
+	}}
+
+	err := launch.New(newTestAsynxRuntime(t), asm, absent).CheckPorts(t.Context(), testNs(), chosen)
+
+	require.ErrorIs(t, err, taken)
+	assert.Equal(t, []map[string]string{chosen}, asked)
+}
+
 func TestBegin_OneRunIsAssembledAndBegunBeforeTheNext(
 	t *testing.T,
 ) {
@@ -734,6 +750,7 @@ func TestBegin_GivesUpWithItsCallerBeforeItsTurn(
 		"install":   func() error { return repo.BeginInstall(over, testNs(), nil) },
 		"execution": func() error { return repo.BeginExecution(over, testNs(), domain.MethodExecute, nil) },
 		"check":     func() error { return repo.CheckExecution(over, testNs(), domain.MethodExecute, nil) },
+		"ports":     func() error { return repo.CheckPorts(over, testNs(), nil) },
 		"service":   func() error { return repo.BeginService(over, testNs()) },
 		"stop":      func() error { return repo.BeginStop(over, testNs()) },
 		"uninstall": func() error { return repo.BeginUninstall(over, testNs(), nil) },

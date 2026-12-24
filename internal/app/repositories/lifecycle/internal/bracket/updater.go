@@ -112,15 +112,6 @@ func (u *updater) Reset(
 	return nil
 }
 
-// executeUpdate opens the update bracket: it re-resolves what is ahead of
-// the row, stops it if it runs, stages the target's manifest so the target's
-// own update steps run, installs any dependency the target gained, and
-// begins the update, reporting whether it started one. The update's end
-// closes the bracket. Brackets of one row are serialized up to BeginUpdate,
-// so a second one finds the first running instead of staging its own target
-// under it, and one that arrives while the first is still settling (its
-// commit or restore not landed yet) is refused rather than running the steps
-// again.
 func (u *updater) executeUpdate(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -142,10 +133,8 @@ func (u *updater) executeUpdate(
 	if state != domain.ArrowStateReady &&
 		state != domain.ArrowStateOutdated &&
 		state != domain.ArrowStateRunning {
-		if err := u.runtime.BeginExecution(ctx, ns, domain.MethodUpdate, vars); err != nil {
-			return false, err
-		}
-		return true, nil
+		err = u.runtime.BeginExecution(ctx, ns, domain.MethodUpdate, vars)
+		return err == nil, err
 	}
 
 	current, err := u.arrow.Get(ctx, ns)
@@ -160,10 +149,16 @@ func (u *updater) executeUpdate(
 		return false, nil
 	}
 
-	if err := u.deps.StopIfRunning(ctx, ns); err != nil {
+	err = u.runtime.CheckPorts(ctx, ns, vars)
+	if err != nil {
+		return false, fmt.Errorf("update: %w", err)
+	}
+	err = u.deps.StopIfRunning(ctx, ns)
+	if err != nil {
 		return false, fmt.Errorf("update: stop: %w", err)
 	}
-	if err := u.stageAndBegin(ctx, ns, current, *available, vars); err != nil {
+	err = u.stageAndBegin(ctx, ns, current, *available, vars)
+	if err != nil {
 		return false, err
 	}
 	return true, nil

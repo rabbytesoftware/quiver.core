@@ -40,6 +40,11 @@ type Launch interface {
 		method string,
 		vars map[string]string,
 	) error
+	CheckPorts(
+		ctx context.Context,
+		ns domain.Namespace,
+		vars map[string]string,
+	) error
 	BeginService(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -82,16 +87,33 @@ func New(
 	return &launch{axRuntime: axRuntime, assembler: asm, state: state, turns: turn.New[domain.Namespace]()}
 }
 
+func (l *launch) inTurn(
+	ctx context.Context,
+	ns domain.Namespace,
+	stage string,
+	begin func() error,
+) error {
+	done, err := l.turns.Take(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("%s: %w", stage, err)
+	}
+	defer done()
+	return begin()
+}
+
 func (l *launch) BeginInstall(
 	ctx context.Context,
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	done, err := l.turns.Take(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("begin install: %w", err)
-	}
-	defer done()
+	return l.inTurn(ctx, ns, "begin install", func() error { return l.install(ctx, ns, vars) })
+}
+
+func (l *launch) install(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
 	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodInstall, vars)
 	if err != nil {
 		return fmt.Errorf("begin install: %w", err)
@@ -112,11 +134,15 @@ func (l *launch) BeginExecution(
 	method string,
 	vars map[string]string,
 ) error {
-	done, err := l.turns.Take(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("begin execution: %w", err)
-	}
-	defer done()
+	return l.inTurn(ctx, ns, "begin execution", func() error { return l.execute(ctx, ns, method, vars) })
+}
+
+func (l *launch) execute(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
 	run, err := l.execution(ctx, ns, method, vars)
 	if err != nil {
 		return fmt.Errorf("begin execution: %w", err)
@@ -131,27 +157,41 @@ func (l *launch) CheckExecution(
 	method string,
 	vars map[string]string,
 ) error {
-	done, err := l.turns.Take(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("check execution: %w", err)
-	}
-	defer done()
-	_, err = l.assembler.Assemble(ctx, ns, method, vars)
+	return l.inTurn(ctx, ns, "check execution", func() error { return l.checkExecution(ctx, ns, method, vars) })
+}
+
+func (l *launch) checkExecution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
+	_, err := l.assembler.Assemble(ctx, ns, method, vars)
 	if err != nil {
 		return fmt.Errorf("check execution: %w", err)
 	}
 	return nil
 }
 
+func (l *launch) CheckPorts(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
+	return l.inTurn(ctx, ns, "check ports", func() error { return l.assembler.CheckPorts(ctx, ns, vars) })
+}
+
 func (l *launch) BeginService(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	done, err := l.turns.Take(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("begin service: %w", err)
-	}
-	defer done()
+	return l.inTurn(ctx, ns, "begin service", func() error { return l.serve(ctx, ns) })
+}
+
+func (l *launch) serve(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	run, err := l.execution(ctx, ns, domain.MethodExecute, nil)
 	if err != nil {
 		return fmt.Errorf("begin service: %w", err)
@@ -187,11 +227,13 @@ func (l *launch) BeginStop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	done, err := l.turns.Take(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("begin stop: %w", err)
-	}
-	defer done()
+	return l.inTurn(ctx, ns, "begin stop", func() error { return l.stop(ctx, ns) })
+}
+
+func (l *launch) stop(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodStop, nil)
 	if errors.Is(err, apperrors.ErrMethodNotFound) {
 		resolved, err = assembler.ResolvedExecution{}, nil
@@ -237,11 +279,14 @@ func (l *launch) BeginUninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	done, err := l.turns.Take(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("begin uninstall: %w", err)
-	}
-	defer done()
+	return l.inTurn(ctx, ns, "begin uninstall", func() error { return l.uninstall(ctx, ns, vars) })
+}
+
+func (l *launch) uninstall(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
 	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUninstall, vars)
 	if err != nil {
 		return fmt.Errorf("begin uninstall: %w", err)
@@ -262,11 +307,15 @@ func (l *launch) BeginUpdate(
 	vars map[string]string,
 	targetRef string,
 ) error {
-	done, err := l.turns.Take(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("begin update: %w", err)
-	}
-	defer done()
+	return l.inTurn(ctx, ns, "begin update", func() error { return l.update(ctx, ns, vars, targetRef) })
+}
+
+func (l *launch) update(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+	targetRef string,
+) error {
 	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUpdate, vars, assembler.WithTargetRef(targetRef))
 	if err != nil {
 		return fmt.Errorf("begin update: %w", err)

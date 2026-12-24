@@ -17,6 +17,11 @@ type Runtime interface {
 		method string,
 		vars map[string]string,
 	) error
+	CheckPorts(
+		ctx context.Context,
+		ns domain.Namespace,
+		vars map[string]string,
+	) error
 	BeginUpdate(
 		ctx context.Context,
 		ns domain.Namespace,

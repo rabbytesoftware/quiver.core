@@ -1078,3 +1078,24 @@ func TestUpdater_Reset_StopsTheServicesOfTheRun(
 
 	assert.Equal(t, []string{"forget " + consumer.String(), "stop " + service.String()}, log)
 }
+
+func TestUpdater_Update_ANumberThatCannotBeHad_LeavesTheRunningArrowAlone(
+	t *testing.T,
+) {
+	target := rollingTarget()
+	f := newBracketFixture(domain.ArrowStateRunning, &target)
+	var checked map[string]string
+	f.runtime.CheckPortsFn = func(_ context.Context, _ domain.Namespace, vars map[string]string) error {
+		checked = vars
+		return apperrors.NewPortTaken("GAME_PORT", 25565)
+	}
+	chosen := map[string]string{"GAME_PORT": "25565"}
+
+	started, err := f.usecase().Update(t.Context(), rollingRow, chosen)
+
+	require.ErrorIs(t, err, apperrors.ErrPortTaken)
+	assert.False(t, started)
+	assert.Equal(t, chosen, checked)
+	assert.Equal(t, []string{"check available"}, f.log.all())
+	assert.Equal(t, domain.ArrowStateRunning, f.currentState())
+}

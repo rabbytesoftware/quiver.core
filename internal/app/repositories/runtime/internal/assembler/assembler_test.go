@@ -14,6 +14,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -318,6 +319,36 @@ func TestAssemble_RefVariable(
 			result, err := asm.Assemble(context.Background(), tc.ns, domain.MethodInstall, tc.userVars, tc.opts...)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantRef, result.Variables[domain.VarRef])
+		})
+	}
+}
+
+func failing(
+	err error,
+) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	return func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, err }
+}
+
+func TestCheckPorts(
+	t *testing.T,
+) {
+	unreadable := errors.New("disk gone")
+	server := testArrowWithInstall()
+	server.Netbridge = []netbridge.PortDef{{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP}}
+	testCases := []struct {
+		name     string
+		getArrow assembler.GetArrowFn
+		want     error
+	}{
+		{name: "its number is taken", getArrow: finding(server), want: apperrors.ErrPortTaken},
+		{name: "an arrow that isn't there", getArrow: failing(asynxModels.ErrNotFound), want: apperrors.ErrNotFound},
+		{name: "an arrow that can't be read", getArrow: failing(unreadable), want: unreadable},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			asm := assembler.New(tc.getArrow, tc.getArrow, newTestAsynxRuntime(t), nil, &mocks.Netbridge{Taken: []int{25565}}, nil, testOs())
+
+			require.ErrorIs(t, asm.CheckPorts(t.Context(), testNs(), map[string]string{"GAME_PORT": "25565"}), tc.want)
 		})
 	}
 }

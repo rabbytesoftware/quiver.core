@@ -31,6 +31,12 @@ type Variables interface {
 		steps []domainStep.Step,
 		userVars map[string]string,
 	) (map[string]string, error)
+	CheckPorts(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow *domain.Arrow,
+		userVars map[string]string,
+	) error
 }
 
 type variables struct {

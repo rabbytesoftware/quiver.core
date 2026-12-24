@@ -28,6 +28,14 @@ func (m *MockRuntime) CheckExecution(
 	return nil
 }
 
+func (m *MockRuntime) CheckPorts(
+	_ context.Context,
+	_ domain.Namespace,
+	_ map[string]string,
+) error {
+	return nil
+}
+
 func (m *MockRuntime) BeginService(
 	ctx context.Context,
 	ns domain.Namespace,

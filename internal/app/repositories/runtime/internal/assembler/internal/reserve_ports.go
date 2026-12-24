@@ -33,7 +33,7 @@ func (v *variables) reservePorts(
 		return nil, err
 	}
 	used := v.portsFor(arrow, method, chosen)
-	kept := v.portsInUse(arrow, runtime)
+	kept := v.portsThatStay(arrow, method, runtime)
 	requested := slices.DeleteFunc(slices.Clone(used), func(port netbridge.PortDef) bool {
 		return held[port.Name] != "" && slices.Contains(kept, port)
 	})
@@ -42,7 +42,8 @@ func (v *variables) reservePorts(
 		return nil, err
 	}
 	refused := v.nb.Reserve(ctx, ns.String(), requests)
-	if taken, isTaken := errors.AsType[*netbridge.PortTakenError](refused); isTaken {
+	taken, isTaken := errors.AsType[*netbridge.PortTakenError](refused)
+	if isTaken {
 		return nil, fmt.Errorf("reserve ports: %w", apperrors.NewPortTaken(taken.Name, taken.Number))
 	}
 	numbers, err := v.portNumbers(ctx, ns, arrow)
@@ -82,10 +83,14 @@ func (v *variables) portsFor(
 	})
 }
 
-func (v *variables) portsInUse(
+func (v *variables) portsThatStay(
 	arrow *domain.Arrow,
+	method string,
 	runtime domainRuntime.ArrowRuntime,
 ) []netbridge.PortDef {
+	if method == domain.MethodStop || method == domain.MethodUninstall {
+		return arrow.Netbridge
+	}
 	if isIdle(runtime.State) {
 		return nil
 	}

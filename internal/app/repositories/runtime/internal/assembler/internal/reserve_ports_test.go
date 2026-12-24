@@ -29,9 +29,10 @@ func serverArrow() *domain.Arrow {
 		},
 		Targets: map[domain.OS]domain.Target{domain.OSDarwinARM64: {
 			Lifecycle: domain.TargetLifecycle{
-				Install: domainStep.StepList{domainStep.NewRunStep("write", "echo ${GAME_PORT} > port", false, "", true)},
-				Execute: domainStep.StepList{domainStep.NewRunStep("serve", "./serve", false, "", true)},
-				Stop:    domainStep.StepList{domainStep.NewRunStep("stop", "./stop", false, "", true)},
+				Install:   domainStep.StepList{domainStep.NewRunStep("write", "echo ${GAME_PORT} > port", false, "", true)},
+				Execute:   domainStep.StepList{domainStep.NewRunStep("serve", "./serve", false, "", true)},
+				Stop:      domainStep.StepList{domainStep.NewRunStep("stop", "./stop", false, "", true)},
+				Uninstall: domainStep.StepList{domainStep.NewRunStep("forget", "./forget ${GAME_PORT}", false, "", true)},
 			},
 			Methods: map[string]domain.Method{
 				"backup": {Steps: domainStep.StepList{domainStep.NewRunStep("send", "./send ${BACKUP_PORT}", false, "", true)}},
@@ -187,7 +188,8 @@ func TestVariables_Resolve_TheNumberToldIsTheNumberHeld(
 		{name: "beside the program", state: domain.ArrowStateRunning, run: running(domain.MethodExecute), method: "backup", want: map[string]string{"GAME_PORT": "9000", "BACKUP_PORT": "7100"}},
 		{name: "beside a program that survived Core", state: domain.ArrowStateDetached, method: "backup", want: map[string]string{"GAME_PORT": "9000", "BACKUP_PORT": "7100"}},
 		{name: "again in the run that has them", state: domain.ArrowStateRunning, run: running("backup"), method: "backup", want: map[string]string{"GAME_PORT": "9000", "BACKUP_PORT": "7000"}},
-		{name: "while it stops", state: domain.ArrowStateStopping, run: running(domain.MethodStop), method: domain.MethodStop, want: map[string]string{"GAME_PORT": "9000", "BACKUP_PORT": "7100"}},
+		{name: "while it stops", state: domain.ArrowStateStopping, run: running(domain.MethodStop), method: domain.MethodStop, want: map[string]string{"GAME_PORT": "9000", "BACKUP_PORT": "7000"}},
+		{name: "when it is uninstalled", state: domain.ArrowStateReady, method: domain.MethodUninstall, want: map[string]string{"GAME_PORT": "9000", "BACKUP_PORT": "7000"}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -232,6 +234,32 @@ func TestVariables_Resolve_ANumberThatCannotBeHad(
 			taken, isTaken := errors.AsType[*apperrors.PortTakenError](err)
 			require.True(t, isTaken, "%v", err)
 			assert.Equal(t, apperrors.NewPortTaken(name, 9001), taken)
+		})
+	}
+}
+
+func TestVariables_Resolve_AHeldNumberThatAnotherProgramHasNow(
+	t *testing.T,
+) {
+	testCases := []struct {
+		method string
+		want   map[string]string
+		taken  *apperrors.PortTakenError
+	}{
+		{method: domain.MethodExecute, taken: apperrors.NewPortTaken("GAME_PORT", 9000)},
+		{method: domain.MethodUninstall, want: map[string]string{"GAME_PORT": "9000", "BACKUP_PORT": ""}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.method, func(t *testing.T) {
+			nb := &mocks.Netbridge{}
+			require.NoError(t, nb.Reserve(t.Context(), testNsForVars().String(), []netbridge.PortRequest{{Name: "GAME_PORT", Preferred: 9000}}))
+			nb.Taken = []int{9000}
+
+			told, err := resolvePorts(t, nb, tc.method, readyWith(nil), nil)
+
+			taken, _ := errors.AsType[*apperrors.PortTakenError](err)
+			assert.Equal(t, tc.taken, taken)
+			assert.Equal(t, tc.want, told)
 		})
 	}
 }
