@@ -18,6 +18,7 @@ const (
 	wantServer     = "want github.com/acme/server@stable"
 	linkMapsOlder  = "link github.com/acme/maps@stable to github.com/acme/server@v1.*"
 	wantOlder      = "want github.com/acme/server@v1.*"
+	walkMaps       = "walk the releases of github.com/acme/maps@stable"
 	unlinkMaps     = "unlink github.com/acme/maps@stable"
 	acceptedRun    = "./add map"
 	notAcceptedRun = "./erase"
@@ -106,7 +107,8 @@ func TestJoinParent(
 		{
 			"no version takes it",
 			func(family *family) { family.rows[maps] = extensionRunning(maps, notAcceptedRun) },
-			nil, apperrors.NewExtensionNotAccepted(maps, notAccepted(0)),
+			[]string{walkMaps},
+			apperrors.NewExtensionNotAccepted(maps, notAccepted(0)),
 		},
 		{
 			"no version takes it, and the one that comes closest says why",
@@ -116,7 +118,26 @@ func TestJoinParent(
 				family.rows[olderServer] = older
 				family.rows[maps] = alsoStarting(extensionRunning(maps, acceptedRun))
 			},
-			nil, apperrors.NewExtensionNotAccepted(maps, []extensionfit.Problem{{Rule: extensionfit.RuleMethodNotAllowed, Method: "execute"}}),
+			[]string{walkMaps},
+			apperrors.NewExtensionNotAccepted(maps, []extensionfit.Problem{{Rule: extensionfit.RuleMethodNotAllowed, Method: "execute"}}),
+		},
+		{
+			"no version takes it, but one takes an older release",
+			func(family *family) {
+				family.rows[maps] = extensionRunning(maps, notAcceptedRun)
+				family.releases = []domain.Arrow{family.rows[maps], extensionRunning(maps, acceptedRun)}
+			},
+			[]string{walkMaps, linkMaps, wantServer},
+			nil,
+		},
+		{
+			"its older releases cannot be read",
+			func(family *family) {
+				family.rows[maps] = extensionRunning(maps, notAcceptedRun)
+				family.errors[walkMaps] = assert.AnError
+			},
+			[]string{walkMaps},
+			assert.AnError,
 		},
 		{
 			"no version is installed",
@@ -156,6 +177,38 @@ func TestJoinParent(
 			tc.change(family)
 
 			err := family.extensions().JoinParent(t.Context(), maps)
+
+			assert.Equal(t, tc.want, err)
+			assert.Equal(t, tc.wantCalls, family.recorded())
+		})
+	}
+}
+
+func TestJoinWithOlder(
+	t *testing.T,
+) {
+	refusal := apperrors.NewExtensionNotAccepted(maps, notAccepted(0))
+	older := extensionRunning(maps, acceptedRun)
+	testCases := []struct {
+		name      string
+		change    func(family *family)
+		wantCalls []string
+		want      error
+	}{
+		{"a release fits", func(family *family) { family.releases = []domain.Arrow{older} }, []string{walkMaps, linkMaps, wantServer}, nil},
+		{"none fits", func(*family) {}, []string{walkMaps}, refusal},
+		{
+			"its parent is gone", func(family *family) { family.states[server] = domain.ArrowStateAbsent }, nil,
+			apperrors.NewAffectedArrows(apperrors.ErrExtensionParentMissing, []domain.Namespace{server.BareNamespace()}),
+		},
+		{"it is no extension", func(family *family) { family.rows[maps] = domain.Arrow{Namespace: maps} }, nil, refusal},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			family := newAdmissionFamily()
+			tc.change(family)
+
+			err := family.extensions().JoinWithOlder(t.Context(), maps, refusal)
 
 			assert.Equal(t, tc.want, err)
 			assert.Equal(t, tc.wantCalls, family.recorded())

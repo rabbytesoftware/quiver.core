@@ -26,6 +26,11 @@ type Advancer interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) error
+	AdvanceToAccepted(
+		ctx context.Context,
+		ns domain.Namespace,
+		accepts func(extension domain.Arrow) bool,
+	) (bool, error)
 	Adopt(
 		ctx context.Context,
 		ns domain.Namespace,

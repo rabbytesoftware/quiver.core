@@ -26,6 +26,7 @@ func TestAddArrow_EmitEvent_KeepsTheWholeManifest(
 		Extends:    extends,
 		Extensions: extensions,
 		Readme:     "Read me",
+		Available:  &domain.Available{Ref: "v2", Commit: "c2"},
 	}
 	var current *domain.Arrow
 
@@ -41,5 +42,6 @@ func TestAddArrow_EmitEvent_KeepsTheWholeManifest(
 		Extends:    extends,
 		Extensions: extensions,
 		Readme:     "Read me",
+		Available:  &domain.Available{Ref: "v2", Commit: "c2"},
 	}, got)
 }

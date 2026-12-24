@@ -24,6 +24,7 @@ import (
 
 type Store interface {
 	Extensions
+	Releases
 
 	List(
 		ctx context.Context,

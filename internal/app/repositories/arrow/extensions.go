@@ -15,6 +15,11 @@ type Extensions interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, bool)
+	AdvanceToAccepted(
+		ctx context.Context,
+		ns domain.Namespace,
+		accepts func(extension domain.Arrow) bool,
+	) (bool, error)
 }
 
 func (s *arrowService) ParentVersions(

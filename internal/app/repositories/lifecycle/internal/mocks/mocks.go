@@ -12,6 +12,7 @@ import (
 
 type MockArrow struct {
 	MockParentVersions
+	MockAdvanceToAccepted
 
 	ResolveCataloguedFn func(
 		ctx context.Context,

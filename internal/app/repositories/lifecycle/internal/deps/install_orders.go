@@ -14,6 +14,7 @@ type installOrders struct {
 	arrow   Arrow
 	runtime Runtime
 	graph   Graph
+	joining *joining
 }
 
 func (o *installOrders) Orders(
@@ -75,6 +76,10 @@ func (o *installOrders) orderIf(
 	}
 	holds, err := stateIs(ctx, o.runtime, order.Namespace, wanted)
 	if err != nil || !holds {
+		return nil, err
+	}
+	order, err = o.joining.joined(ctx, declared, order)
+	if err != nil {
 		return nil, err
 	}
 	return []domainRuntime.RunOrder{order}, nil

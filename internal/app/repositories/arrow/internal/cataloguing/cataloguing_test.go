@@ -690,3 +690,26 @@ func sendAll(
 		require.NoError(t, err)
 	}
 }
+
+func TestAdd_ExtensionWhoseNewestReleaseDoesNotFit_TakesAnOlderOne(
+	t *testing.T,
+) {
+	newest, ahead := testArrow(), &domain.Available{Ref: "v2", Commit: "c2"}
+	older := &domain.Arrow{Resolved: domain.Resolved{Ref: "v1", Commit: "c1"}, SelectorKind: domain.SelectorOrderedChannel, Available: ahead}
+	r := &arrowStoreMocks.MockCQRS{ResolveInstallFn: func(context.Context, domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		return testNs(), newest, nil
+	}}
+	r.NewestAcceptedFn = func(context.Context, domain.Namespace, domain.SelectorKind, arrowstore.AcceptFunc) (*domain.Arrow, error) {
+		return older, nil
+	}
+	axArrow, probed := newTestAsynxArrow(t), false
+	refused := answering(apperrors.NewExtensionNotAccepted(testNs(), nil))
+
+	require.NoError(t, cataloguing.New(r, axArrow, markingProbe(&probed), starsNeverLearned, refused).Add(t.Context(), testNs()))
+
+	row, err := axArrow.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.Arrow{
+		Namespace: testNs(), UserInstalled: true, SelectorKind: domain.SelectorOrderedChannel, Resolved: older.Resolved, Available: ahead,
+	}, row)
+}

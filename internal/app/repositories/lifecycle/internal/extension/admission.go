@@ -28,10 +28,77 @@ func (a *admission) JoinParent(
 	if row.Extends == nil {
 		return a.graph.UnlinkExtension(ctx, ns)
 	}
-	parent, err := a.parentFor(ctx, ns, *row)
+	installed, err := a.requireParents(ctx, row.Extends.Arrow)
 	if err != nil {
 		return err
 	}
+	if a.accepting(installed, *row) < 0 {
+		refusal := apperrors.NewExtensionNotAccepted(ns, extensionfit.ClosestFit(installed, *row, a.platform))
+		return a.joinWithOlder(ctx, ns, installed, refusal)
+	}
+	return a.join(ctx, ns, installed, *row)
+}
+
+func (a *admission) JoinWithOlder(
+	ctx context.Context,
+	ns domain.Namespace,
+	refusal error,
+) error {
+	row, err := a.arrow.Get(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", ns, err)
+	}
+	if row.Extends == nil {
+		return refusal
+	}
+	installed, err := a.requireParents(ctx, row.Extends.Arrow)
+	if err != nil {
+		return err
+	}
+	return a.joinWithOlder(ctx, ns, installed, refusal)
+}
+
+func (a *admission) joinWithOlder(
+	ctx context.Context,
+	ns domain.Namespace,
+	installed []domain.Arrow,
+	refusal error,
+) error {
+	found, err := a.arrow.AdvanceToAccepted(ctx, ns, func(extension domain.Arrow) bool {
+		return a.accepting(installed, extension) >= 0
+	})
+	if err != nil {
+		return err
+	}
+	if !found {
+		return refusal
+	}
+	row, err := a.arrow.Get(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", ns, err)
+	}
+	if a.accepting(installed, *row) < 0 {
+		return refusal
+	}
+	return a.join(ctx, ns, installed, *row)
+}
+
+func (a *admission) accepting(
+	installed []domain.Arrow,
+	extension domain.Arrow,
+) int {
+	return slices.IndexFunc(installed, func(parent domain.Arrow) bool {
+		return len(extensionfit.ExtensionFit(parent, extension, a.platform)) == 0
+	})
+}
+
+func (a *admission) join(
+	ctx context.Context,
+	ns domain.Namespace,
+	installed []domain.Arrow,
+	extension domain.Arrow,
+) error {
+	parent := installed[a.accepting(installed, extension)].Namespace
 	if err := a.graph.LinkExtension(ctx, ns, parent); err != nil {
 		return err
 	}
@@ -41,25 +108,18 @@ func (a *admission) JoinParent(
 	return nil
 }
 
-func (a *admission) parentFor(
+func (a *admission) requireParents(
 	ctx context.Context,
-	ns domain.Namespace,
-	extension domain.Arrow,
-) (domain.Namespace, error) {
-	installed, err := a.installedParents(ctx, extension.Extends.Arrow)
+	bare domain.Namespace,
+) ([]domain.Arrow, error) {
+	installed, err := a.installedParents(ctx, bare)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if len(installed) == 0 {
-		return "", apperrors.NewAffectedArrows(apperrors.ErrExtensionParentMissing, []domain.Namespace{extension.Extends.Arrow})
+		return nil, apperrors.NewAffectedArrows(apperrors.ErrExtensionParentMissing, []domain.Namespace{bare})
 	}
-	fitting := slices.IndexFunc(installed, func(parent domain.Arrow) bool {
-		return len(extensionfit.ExtensionFit(parent, extension, a.platform)) == 0
-	})
-	if fitting < 0 {
-		return "", apperrors.NewExtensionNotAccepted(ns, extensionfit.ClosestFit(installed, extension, a.platform))
-	}
-	return installed[fitting].Namespace, nil
+	return installed, nil
 }
 
 func (a *admission) installedParents(

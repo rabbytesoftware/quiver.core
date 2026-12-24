@@ -11,6 +11,11 @@ type Extensions interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	JoinWithOlder(
+		ctx context.Context,
+		ns domain.Namespace,
+		refusal error,
+	) error
 	RemoveWithParent(
 		ctx context.Context,
 		parent domain.Namespace,

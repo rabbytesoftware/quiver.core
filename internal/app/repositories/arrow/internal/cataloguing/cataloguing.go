@@ -63,7 +63,8 @@ func (c *cataloguing) Add(
 	if err != nil {
 		return fmt.Errorf("add: %w", advance.MapResolveErr(err))
 	}
-	if err := c.checkAdded(ctx, identity, arrow); err != nil {
+	arrow, err = c.fitting(ctx, identity, arrow)
+	if err != nil {
 		return fmt.Errorf("add: %w", err)
 	}
 	arrow.UserInstalled = true
@@ -73,19 +74,19 @@ func (c *cataloguing) Add(
 	return c.addArrowCommand(ctx, identity, arrow)
 }
 
-func (c *cataloguing) checkAdded(
+func (c *cataloguing) fitting(
 	ctx context.Context,
 	identity domain.Namespace,
 	arrow *domain.Arrow,
-) error {
+) (*domain.Arrow, error) {
 	exists, err := c.identityExists(ctx, identity)
 	if err != nil {
-		return fmt.Errorf("look for %s: %w", identity, err)
+		return nil, fmt.Errorf("look for %s: %w", identity, err)
 	}
 	if exists {
-		return nil
+		return arrow, nil
 	}
-	return c.checkFit(ctx, identity, nil, arrow)
+	return advance.NewestFitting(ctx, c.store, c.checkFit, identity, arrow)
 }
 
 func (c *cataloguing) identityExists(
@@ -132,6 +133,7 @@ func (c *cataloguing) create(
 		DirectInstall:  arrow.UserInstalled,
 		SelectorKind:   arrow.SelectorKind,
 		Resolved:       arrow.Resolved,
+		Available:      arrow.Available,
 		Stars:          stars,
 		StarsCheckedAt: checkedAt,
 	})

@@ -11,6 +11,11 @@ type Extension interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	JoinWithOlder(
+		ctx context.Context,
+		ns domain.Namespace,
+		refusal error,
+	) error
 	RequireNoneStranded(
 		ctx context.Context,
 		parent domain.Namespace,

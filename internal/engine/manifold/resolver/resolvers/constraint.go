@@ -115,28 +115,34 @@ func (c *constraintResolver) listRefsPeeling(
 	return remote.ListContext(ctx, &gogit.ListOptions{PeelingOption: peeling})
 }
 
-// HighestMatch returns the highest-ranked tag matching the glob pattern, by
-// the same ranking the constraint resolver uses. ok is false when none match.
 func HighestMatch(
 	tags []string,
 	pattern string,
 ) (string, bool, error) {
+	matched, err := Matches(tags, pattern)
+	if err != nil || len(matched) == 0 {
+		return "", false, err
+	}
+	return matched[0], true, nil
+}
+
+func Matches(
+	tags []string,
+	pattern string,
+) ([]string, error) {
 	var matched []string
 	for _, tag := range tags {
-		ok, err := path.Match(pattern, tag)
+		fits, err := path.Match(pattern, tag)
 		if err != nil {
-			return "", false, err
+			return nil, fmt.Errorf("match %q: %w", pattern, err)
 		}
-		if ok {
-			matched = append(matched, tag)
+		if !fits {
+			continue
 		}
+		matched = append(matched, tag)
 	}
-	if len(matched) == 0 {
-		return "", false, nil
-	}
-
 	sortTagsDesc(matched)
-	return matched[0], true, nil
+	return matched, nil
 }
 
 // sortTagsDesc sorts tags in descending order. Stable semver tags are compared

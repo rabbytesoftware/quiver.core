@@ -156,7 +156,8 @@ func (a *advancer) AddDependency(
 	if exists {
 		return identity, nil
 	}
-	if err := a.checkFit(ctx, identity, nil, arrow); err != nil {
+	arrow, err = NewestFitting(ctx, a.store, a.checkFit, identity, arrow)
+	if err != nil {
 		return "", fmt.Errorf("add dependency: %w", err)
 	}
 
@@ -171,6 +172,7 @@ func (a *advancer) AddDependency(
 		Readme:       arrow.Readme,
 		SelectorKind: arrow.SelectorKind,
 		Resolved:     arrow.Resolved,
+		Available:    arrow.Available,
 	})
 	if err != nil && !errors.Is(err, asynxModels.ErrValidation) {
 		return "", mapSendErr("add dependency", identity, err)

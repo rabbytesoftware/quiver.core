@@ -15,6 +15,11 @@ type MockArrowExtensions struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, bool)
+	AdvanceToAcceptedFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		accepts func(extension domain.Arrow) bool,
+	) (bool, error)
 }
 
 func (m *MockArrowExtensions) ParentVersions(
@@ -35,4 +40,15 @@ func (m *MockArrowExtensions) HeldManifest(
 		return nil, false
 	}
 	return m.HeldManifestFn(ctx, ns)
+}
+
+func (m *MockArrowExtensions) AdvanceToAccepted(
+	ctx context.Context,
+	ns domain.Namespace,
+	accepts func(extension domain.Arrow) bool,
+) (bool, error) {
+	if m.AdvanceToAcceptedFn == nil {
+		return false, nil
+	}
+	return m.AdvanceToAcceptedFn(ctx, ns, accepts)
 }

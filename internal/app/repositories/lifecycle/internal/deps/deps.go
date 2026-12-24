@@ -101,9 +101,10 @@ func New(
 	withdraw func(ctx context.Context, ns domain.Namespace) error,
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) Deps {
+	joining := &joining{arrow: arrow, runtime: runtime, brackets: brackets, extensions: extensions}
 	return &deps{
 		installPlanner: &installPlanner{
-			installOrders: &installOrders{arrow: arrow, runtime: runtime, graph: graph},
+			installOrders: &installOrders{arrow: arrow, runtime: runtime, graph: graph, joining: joining},
 			brackets:      brackets,
 			extensions:    extensions,
 		},

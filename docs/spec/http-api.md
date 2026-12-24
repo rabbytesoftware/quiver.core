@@ -127,7 +127,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 
 "In the job" means the code is in a download job's `failure` and not in an answer. They have no HTTP status of their own, so they would be 500.
 
-`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one. `arrow_installed` has the same, with the arrows to uninstall first. `extension_not_accepted` has `{"namespaces": [...], "problems": [{"rule", "method", "step", "text"}]}`: the extension, and every reason the arrow it extends has against it ([manifests/v0/arrow.md §3.5](manifests/v0/arrow.md)). Adding, seeding or adopting such an extension answers it, and so does an update to a version that no longer fits; the row then keeps the manifest it has.
+`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one. `arrow_installed` has the same, with the arrows to uninstall first. `extension_not_accepted` has `{"namespaces": [...], "problems": [{"rule", "method", "step", "text"}]}`: the extension, and every reason the arrow it extends has against it ([manifests/v0/arrow.md §3.5](manifests/v0/arrow.md)). Adding an extension takes the newest of its last 10 releases that fits, when its namespace names a channel or a constraint or nothing. Adding one without such a release, seeding or adopting one that doesn't fit answers it, and so does an update to a version that no longer fits; the row then keeps the manifest it has.
 
 A 5xx is logged with its whole chain, because the answer holds only a constant sentence. `no_surface` is a 503 but its chain isn't logged: an arrow without an open window is an expected state. The request log (§5) still has its line for every request. A 4xx already tells the caller what was wrong and isn't logged.
 
@@ -387,7 +387,7 @@ Returns **202 Accepted** with the mutation envelope as soon as the use case laye
 | `extension_not_accepted` | The same methods, and the arrow it extends doesn't accept it. Also an update of an arrow that would strand an installed extension | `namespaces`: the extensions; `problems` as in §4 |
 | `extension_removal_failed` | Uninstall of an arrow, and an extension of it couldn't be uninstalled. The arrow is still installed | `namespaces`: that extension; `removed`: those that are gone; `message`: why |
 
-Stop and uninstall of an extension are never refused with these. A step whose command names a version, a namespace or a value of a dependency that holds a character a shell reads, or a name that has no value, isn't run then, and its `status` is `completed`.
+Stop and uninstall of an extension are never refused with these. A step whose command names a version, a namespace or a value of a dependency or a folder that holds a character a shell reads, or a name that has no value, isn't run then, and its `status` is `completed`.
 
 #### GET /runtime, GET /runtime/{ns} — WebSocket subscriptions
 

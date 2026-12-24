@@ -48,7 +48,7 @@ func (p *installPlanner) PlanInstall(
 	if !needed {
 		return p.planMissing(ctx, ns)
 	}
-	if err := p.extensions.JoinParent(ctx, ns); err != nil {
+	if err := p.joining.join(ctx, ns); err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
 	if _, err := p.graph.Resolve(ctx, ns); err != nil {
@@ -141,6 +141,9 @@ func (p *installPlanner) advanceToAvailable(
 	err = p.arrow.Advance(ctx, ns, *target)
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, apperrors.ErrExtensionNotAccepted) {
+		return p.extensions.JoinWithOlder(ctx, ns, fmt.Errorf("advance to %s: %w", target.Ref, err))
 	}
 	if !errors.Is(err, apperrors.ErrNotFound) && !errors.Is(err, apperrors.ErrFetchFailed) {
 		return fmt.Errorf("advance to %s: %w", target.Ref, err)

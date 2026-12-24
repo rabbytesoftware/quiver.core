@@ -22,6 +22,7 @@ type AddArrow struct {
 	DirectInstall  bool
 	SelectorKind   domain.SelectorKind
 	Resolved       domain.Resolved
+	Available      *domain.Available
 	Stars          *int
 	StarsCheckedAt time.Time
 }
@@ -62,6 +63,7 @@ func (c AddArrow) EmitEvent(
 		UserInstalled:  c.DirectInstall,
 		SelectorKind:   c.SelectorKind,
 		Resolved:       c.Resolved,
+		Available:      c.Available,
 		Stars:          c.Stars,
 		StarsCheckedAt: c.StarsCheckedAt,
 	}

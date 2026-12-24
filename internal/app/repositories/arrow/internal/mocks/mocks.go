@@ -13,6 +13,7 @@ import (
 
 type MockCQRS struct {
 	MockExtensions
+	MockReleases
 
 	ListFn              func(ctx context.Context, userInstalled *bool) ([]models.ArrowView, error)
 	ListRepositoryFn    func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)

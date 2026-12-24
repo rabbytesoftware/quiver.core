@@ -26,6 +26,7 @@ type family struct {
 	mu       sync.Mutex
 	states   map[domain.Namespace]domain.ArrowState
 	rows     map[domain.Namespace]domain.Arrow
+	releases []domain.Arrow
 	linked   []domain.Namespace
 	needing  map[domain.Namespace][]domain.Namespace
 	reasons  map[domain.Namespace]string
@@ -80,6 +81,24 @@ func (f *family) ParentVersions(
 		versions = append(versions, version)
 	}
 	return versions, f.errors["versions"]
+}
+
+func (f *family) AdvanceToAccepted(
+	_ context.Context,
+	ns domain.Namespace,
+	accepts func(extension domain.Arrow) bool,
+) (bool, error) {
+	if err := f.record("walk the releases of " + ns.String()); err != nil {
+		return false, err
+	}
+	for _, release := range f.releases {
+		if !accepts(release) {
+			continue
+		}
+		f.rows[ns] = release
+		return true, nil
+	}
+	return false, nil
 }
 
 func (f *family) MarkUserInstalled(
