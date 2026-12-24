@@ -30,6 +30,8 @@ The `Manifold` interface is the only surface the app layer imports.
 
 `Parse*` skip the resolver entirely — they translate, validate, and compile bytes already in hand. Used in tests, by the wizard for ad-hoc validation, and anywhere the bytes come from a non-resolver source.
 
+The parsing itself is `internal/parser`: translate, the rules before compiling, compile, the rules after. Every error `ParseArrow` returns wraps `ErrInvalidManifest`, so a caller can tell bad content from a failed fetch without reading the text. `ResolveArrow` and `ResolveCollection` hand it what they fetched.
+
 `ResolveArrowAtCommit` is how every install, adoption and advance reads a manifest: at the commit the selector points at (`namespace.WithRef(commit)`), which raw-file hosts serve as a ref. `ref` is the ref that commit was resolved from (`Resolved.Ref`, the update's target ref, or the admitted ref of an adoption). When the fetch at the commit fails for any reason other than an invalid manifest — the clone path only checks out tags and branches, so a self-hosted git server never serves a SHA — it falls back to `namespace.WithRef(ref)`: the resolved ref, never the namespace's own selector, which for a channel or constraint (`stable`, `v1.*`) names no git ref at all. No fallback runs when `ref` is empty or is the commit itself. The ref may have moved since it was resolved. Only the update bracket verifies the commit afterwards (its snapshot re-check before it stamps anything); an add or an adoption on such a host records the snapshot's commit, so a tag that moved in between is simply offered as an update by the next check.
 
 ### 2.1 Ref snapshots, selectors and drift
@@ -49,7 +51,7 @@ Everything else is a pure function of a snapshot, re-exported from the package r
 
 A snapshot is the only remote view any of them sees, so a decision can never combine two inconsistent reads. There is no latest-release permalink lookup: a refless namespace is decided from the tag snapshot alone, on any git host. See [manifests/v0/versioning.md §2, §5 and §6](./manifests/v0/versioning.md).
 
-Fletcher's ref selection (§4.1) reads the same snapshot: its latest stable release is the `stable` channel's latest tag, its unstable fallback the first other listed channel that is not the default-branch fallback, and its default branch the snapshot's `HEAD`.
+Fletcher's ref selection (§4.1) reads the same snapshot: its latest stable release is the `stable` channel's latest tag, its unstable fallback the first other listed channel that is not the default-branch fallback, and its default branch the snapshot's `HEAD`. `internal/release` answers the first and the last of these; `WithFletcher` hands them over.
 
 **Layout.** Snapshots, selectors, drift and admission are the versioning subengine (`internal/engine/manifold/versioning`), shaped like Fletcher: its root is only the public API — `versioning.go` (`New`, which builds the TTL-bounded `Snapshots` cache over a `RefLister`, and the pure functions above plus `Admit`, `LatestStable` and `DefaultBranch`) and `errors.go` (`ErrUnknownSelector`, `ErrNotAdmitted`). The implementation is in `versioning/internal/`: `snapshot` (the cache), `selector` (channels, classification, ref lookup), `drift` (`Target`, `Drift`) and `admit` (`Admit`). Manifold builds it itself from its constraint resolver, clock and cache TTL; its `Snapshot`/`FreshSnapshot`/`ListChannels` methods and the root functions (`manifold.Drift`, `manifold.ClassifySelector`, …) only delegate to it. Versioning imports neither the manifold root nor Fletcher.
 
@@ -74,7 +76,7 @@ flowchart LR
 
 For arrows the ordering is deliberate — precompile rules need access to the abstract `PrecompiledTarget` map (with bases, glob keys, `Overrideable` values) before flattening. Compiled rules need the OS-specific `Target` map after the selector has resolved bases, globs, and overrideables. Each phase runs all of its rules concurrently and aggregates failures into a single `RuleErrors` value.
 
-For collections the flow is shorter: resolve → translate → `ValidateCollectionEntries` → `deriveArrows` (path entries become namespaces under the collection's bare namespace) → `ValidateCollection`.
+For collections the flow is shorter: resolve → translate → `ValidateCollectionEntries` → `deriveArrows` in `internal/parser` (path entries become namespaces under the collection's bare namespace) → `ValidateCollection`.
 
 ---
 
@@ -517,7 +519,16 @@ For a given OS:
 4. **Tie at the top rank** is `AmbiguousTargetError` — fail compile.
 5. **No match** is `ErrNoTargetForOS` — silently omitted from `Targets` (some OSes simply aren't supported).
 6. **Flatten the base chain** — walk `base:` references depth-first, merging parent into child (requirements field-wise, namespaces child-wins, exports/methods merged maps, step lists child-wins-if-non-nil). Cycles produce a hard error.
-7. **Resolve overrideables** — for each `Overrideable[T]`, run the same specificity algorithm against the OS, falling back to `Default` when nothing matches. Tools/services become `DependencyEdge` carrying their `Constraint` from `namespace@ref`. Steps are resolved via `Step.Resolve(os)`.
+7. **Resolve overrideables** — for each `Overrideable[T]`, run the same specificity algorithm against the OS, falling back to `Default` when nothing matches. Tools/services become `DependencyEdge` carrying their `Constraint` from `namespace@ref`. A step's fields go through the same algorithm and keep only the chosen value, as a `Default` with no OS keys, so nothing later can resolve them for another OS.
+
+| Package | What it does |
+|---------|--------------|
+| `arrow/v0/selector.go` | Steps 1 to 5, and the resolved `domain.Target` |
+| `arrow/v0/internal/basechain` | Step 6 |
+| `arrow/v0/internal/osmatch` | Which keys match an OS, how specific each is, and the value an `Overrideable` gives |
+| `arrow/v0/internal/steplist` | Step 7 for a list of steps |
+
+Steps are not resolved by the domain's `Step.Resolve`: that is an exact lookup of the key. Matching globs can end in a tie, which must be refused as `AmbiguousTargetError` instead of taking whichever key a map hands over first, and `domain` cannot know that error. Only a step with no `Overrideable` field goes through `Step.Resolve`, which returns it as it is.
 
 ### 5.7 Collection v0 mapper specifics
 
@@ -585,7 +596,7 @@ After all compiled rules run, the manifold ruleset adds one more check: `len(man
 | `CheckArrowEntries` | Each `CollectionArrowEntry` has exactly one of `Path` or `Namespace` (XOR). |
 | `ValidateCollection` | `meta.name`, `meta.description`, and a non-empty `Arrows` list are required; and `CheckDuplicateNamespaces` ensures resolved namespaces are unique. |
 
-`Arrows` is populated by `manifold.deriveArrows` from the validated entries: a `Namespace` entry passes through as `IsLocal: false`; a `Path` entry has its last segment appended to the collection's bare namespace and is marked `IsLocal: true`. Empty path segments are an error.
+`Arrows` is populated by `deriveArrows` (`internal/parser`) from the validated entries: a `Namespace` entry passes through as `IsLocal: false`; a `Path` entry has its last segment appended to the collection's bare namespace and is marked `IsLocal: true`. The member lives in the collection's own repository at the collection's own commit, so its ref is always the collection's: a ref written on the path is dropped, not believed. The whole path is kept as `SourcePath`, because the file can be anywhere in the repository. Empty path segments are an error.
 
 ---
 

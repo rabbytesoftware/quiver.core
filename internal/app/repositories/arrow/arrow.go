@@ -2,19 +2,17 @@ package arrow
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log/slog"
-	"slices"
-	"sync"
-	"sync/atomic"
 	"time"
 
+	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/validation"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
+
 	"github.com/char2cs/asynx"
-	asynxModels "github.com/char2cs/asynx/models"
 	gormdb "gorm.io/gorm"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -24,7 +22,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/watch"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
@@ -155,7 +152,7 @@ type Arrow interface {
 		at time.Time,
 	) error
 	// CheckVersionNow launches an immediate version-drift check for ns,
-	// bypassing the TTL GetDetail's passive maybeCheckVersion otherwise
+	// bypassing the TTL GetDetail's passive check otherwise
 	// enforces, detached from the caller.
 	CheckVersionNow(
 		ctx context.Context,
@@ -215,35 +212,17 @@ type Arrow interface {
 }
 
 type arrowService struct {
-	store    arrowstore.Store
-	axArrow  asynx.Asynx[domain.Arrow]
-	vault    vault.Vault
-	manifold manifold.Manifold
-	hub      apphub.WebSocketHub
+	advance.Advancer
+	cataloguing.Cataloguing
+	versioncheck.VersionCheck
+	versioncheck.Badge
+	arrowinternal.Hooks
 
-	// preinstalled is zero unless WithPreinstalledDetection was passed, which
-	// is what makes Add's behaviour for every existing arrow unchanged.
+	store        arrowstore.Store
+	axArrow      asynx.Asynx[domain.Arrow]
+	manifold     manifold.Manifold
+	watch        watch.Watch
 	preinstalled preinstalledOpts
-
-	// versionOutdatedSync is zero unless WithVersionOutdatedSync was passed,
-	// which is what keeps a version check's effect confined to the Arrow
-	// aggregate for a catalog built without a runtime to talk to.
-	versionOutdatedSync SetVersionOutdatedFn
-
-	// badgeHeld is registered once at startup and read by concurrent checks.
-	badgeHeld atomic.Pointer[func(ns domain.Namespace) bool]
-
-	advance advance.Advancer
-	watch   watch.Watch
-
-	// asynx runs one goroutine per subscriber, so a second subscription on an
-	// arrow topic would race the read-model write and the reactions alike.
-	// Callbacks are held here and invoked by the single projection instead, in
-	// the order the invariant needs.
-	callbacksMu sync.RWMutex
-	addedFns    []func(ctx context.Context, ns domain.Namespace, arrow domain.Arrow) error
-	updatedFns  []func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error
-	removedFns  []func(ctx context.Context, ns domain.Namespace) error
 }
 
 func New(
@@ -263,8 +242,8 @@ func New(
 		return nil, fmt.Errorf("catalog: store: %w", err)
 	}
 
-	s := newService(r, axArrow, v, m, hub, resolveOptions(opts))
-	if err := s.registerProjections(); err != nil {
+	s := newService(r, axArrow, v, m, resolveOptions(opts))
+	if err := arrowinternal.RegisterReactions(axArrow, r, v, hub, &s.Hooks); err != nil {
 		return nil, err
 	}
 
@@ -276,19 +255,18 @@ func newService(
 	axArrow asynx.Asynx[domain.Arrow],
 	v vault.Vault,
 	m manifold.Manifold,
-	hub apphub.WebSocketHub,
 	o options,
 ) *arrowService {
 	s := &arrowService{
-		store:               r,
-		axArrow:             axArrow,
-		vault:               v,
-		manifold:            m,
-		hub:                 hub,
-		preinstalled:        o.preinstalled,
-		versionOutdatedSync: o.versionOutdatedSync,
+		store:        r,
+		axArrow:      axArrow,
+		manifold:     m,
+		preinstalled: o.preinstalled,
 	}
-	s.advance = advance.New(r, axArrow, v, m, s.syncBadgeFromRow)
+	s.Badge = versioncheck.NewBadge(axArrow, o.versionOutdatedSync)
+	s.Advancer = advance.New(r, axArrow, v, m, s.Sync)
+	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge)
+	s.Cataloguing = cataloguing.New(r, axArrow, s.markIfPreinstalled)
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s
 }
@@ -299,158 +277,6 @@ func WithVersionCheckInterval(
 	d time.Duration,
 ) Option {
 	return func(o *options) { o.versionCheckInterval = &d }
-}
-
-// registerProjections claims one subscriber per arrow topic. Everything an
-// arrow event has to do — reactions, read model, broadcast — happens inside
-// that subscriber, because asynx gives concurrent subscribers no order and the
-// order is the whole point.
-func (s *arrowService) registerProjections() error {
-	topics := []struct {
-		topic   string
-		project asynxModels.DurableHandler[domain.Arrow]
-	}{
-		{"arrow.added.*", s.projectAdded},
-		{"arrow.advanced.*", s.projectUpdated},
-		{"arrow.manifest_refreshed.*", s.projectUpdated},
-		{"arrow.installed.*", s.projectInstallStamp},
-		{"arrow.uninstalled.*", s.projectInstallStamp},
-		{"arrow.available_checked.*", s.projectVersionCheck},
-		{"arrow.user_installed.*", s.projectUsage},
-		{"arrow.last_used.*", s.projectUsage},
-	}
-
-	for _, t := range topics {
-		if err := bind.OnEvent(s.axArrow, asynx.Topic(t.topic), t.project); err != nil {
-			return fmt.Errorf("catalog projection: subscribe %s: %w", t.topic, err)
-		}
-	}
-
-	if _, err := s.axArrow.OnForget(s.projectForgotten); err != nil {
-		return fmt.Errorf("catalog projection: subscribe arrow forget: %w", err)
-	}
-
-	return nil
-}
-
-// project runs the reactions the arrow's usability depends on, then makes the
-// arrow readable, then announces it.
-//
-// Dependency edges come first because they are what decides whether an arrow
-// may be removed: an arrow readable in the catalog with no edges yet lets
-// something it depends on be deleted out from under it. The broadcast comes
-// last because a client told an arrow exists will go and read it.
-//
-// A read model that could not be written is never announced — announcing state
-// nobody can read is the failure this ordering exists to prevent.
-//
-// A reaction that fails is logged and the arrow is still written. Nothing
-// rebuilds the catalog from the event stream, so refusing the write would hide
-// the arrow permanently, with no way left to even remove it; the next event for
-// the same arrow re-runs the reaction.
-func (s *arrowService) project(
-	ctx context.Context,
-	arrow domain.Arrow,
-	react func(ctx context.Context, arrow domain.Arrow),
-) error {
-	if react != nil {
-		react(ctx, arrow)
-	}
-
-	if err := s.store.Project(ctx, arrow); err != nil {
-		slog.ErrorContext(ctx, "catalog projection: write read model",
-			"ns", arrow.Namespace, "err", err)
-		return fmt.Errorf("catalog projection: write read model %s: %w", arrow.Namespace, err)
-	}
-
-	s.broadcast(apphub.ArrowEvent{Kind: apphub.CatalogUpserted, Arrow: arrow})
-	return nil
-}
-
-func (s *arrowService) projectAdded(
-	ctx context.Context,
-	evt asynxModels.Event[domain.Arrow],
-) error {
-	return s.project(ctx, evt.Aggregate, s.runAdded)
-}
-
-func (s *arrowService) projectUpdated(
-	ctx context.Context,
-	evt asynxModels.Event[domain.Arrow],
-) error {
-	return s.project(ctx, evt.Aggregate, s.runUpdated)
-}
-
-// projectInstallStamp carries the installed-ref stamp into the read model — set
-// by an install, cleared by an uninstall. Nothing derived hangs off it, so there
-// is no reaction to run first.
-func (s *arrowService) projectInstallStamp(
-	ctx context.Context,
-	evt asynxModels.Event[domain.Arrow],
-) error {
-	return s.project(ctx, evt.Aggregate, nil)
-}
-
-// projectVersionCheck carries the available stamp into the read model. Nothing derived hangs off it, so there is no reaction to run
-// first — same shape as projectInstallStamp.
-func (s *arrowService) projectVersionCheck(
-	ctx context.Context,
-	evt asynxModels.Event[domain.Arrow],
-) error {
-	return s.project(ctx, evt.Aggregate, nil)
-}
-
-// projectUsage carries the user-installed flag and the last-used stamp into
-// the read model, which the library's user_installed filter reads.
-func (s *arrowService) projectUsage(
-	ctx context.Context,
-	evt asynxModels.Event[domain.Arrow],
-) error {
-	return s.project(ctx, evt.Aggregate, nil)
-}
-
-// projectForgotten mirrors project. The read-model row goes first: an arrow is
-// readable only while its dependency edges exist, so the edges may only be
-// dropped once nothing can read the arrow any more. The removal is announced
-// last, once every trace of the arrow is gone.
-func (s *arrowService) projectForgotten(
-	ctx context.Context,
-	evt asynxModels.Event[domain.Arrow],
-) {
-	arrow := evt.Aggregate
-
-	if err := s.store.ProjectForget(ctx, arrow); err != nil {
-		slog.ErrorContext(ctx, "catalog projection: delete from read model",
-			"ns", arrow.Namespace, "err", err)
-		return
-	}
-
-	s.runRemoved(ctx, arrow.Namespace)
-	s.deleteWorkDir(ctx, arrow.Namespace)
-
-	s.broadcast(apphub.ArrowEvent{Kind: apphub.CatalogRemoved, Arrow: arrow})
-}
-
-func (s *arrowService) broadcast(
-	evt apphub.ArrowEvent,
-) {
-	if s.hub == nil {
-		return
-	}
-	s.hub.BroadcastArrow(evt)
-}
-
-func (s *arrowService) deleteWorkDir(
-	ctx context.Context,
-	ns domain.Namespace,
-) {
-	if s.vault == nil {
-		return
-	}
-	if err := s.vault.DeleteWorkDir(ctx, ns); err != nil {
-		slog.WarnContext(ctx, "catalog: vault forget: delete work dir failed",
-			"ns", ns, "err", err)
-	}
 }
 
 func (s *arrowService) List(
@@ -474,8 +300,6 @@ func (s *arrowService) Exists(
 	return s.axArrow.Exists(ctx, ns.String())
 }
 
-const versionCheckTimeout = 30 * time.Second
-
 func (s *arrowService) GetDetail(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -485,149 +309,9 @@ func (s *arrowService) GetDetail(
 		return nil, err
 	}
 	if view != nil {
-		s.maybeCheckVersion(ctx, view.Metadata, view.LastVersionCheckAt)
+		s.CheckStale(ctx, view.Metadata, view.LastVersionCheckAt)
 	}
 	return view, nil
-}
-
-// maybeCheckVersion decides staleness in memory first, from the timestamp
-// GetDetail already fetched in the same read — the common case, a call well
-// within the TTL, returns here without touching the database at all. Only
-// when that looks stale does it fall through to NeedsVersionCheck's atomic
-// claim, so concurrent callers for the same namespace still only launch one
-// check. The check itself launches detached from ctx: ctx dies with this
-// request, but the check must outlive it. A namespace with no catalog row
-// (the live-preview path GetDetail falls back to for an uncatalogued
-// namespace) carries a zero LastVersionCheckAt, which always looks stale —
-// NeedsVersionCheck's own claim then finds no row and answers false, so this
-// costs one extra query there, never a check.
-func (s *arrowService) maybeCheckVersion(
-	ctx context.Context,
-	arrow domain.Arrow,
-	lastCheckedAt time.Time,
-) {
-	needs, err := s.store.NeedsVersionCheck(ctx, arrow.Namespace, lastCheckedAt)
-	if err != nil || !needs {
-		return
-	}
-
-	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), versionCheckTimeout)
-	go func() {
-		defer cancel()
-		s.runVersionCheck(checkCtx, arrow)
-	}()
-}
-
-// runVersionCheck re-resolves arrow against the remote and lands the outcome on
-// both aggregates it concerns. A check that cannot produce a trustworthy answer
-// (ok is false) writes nothing at all — a failed resolution is no more a
-// trustworthy "current" than it is a drift.
-//
-// The runtime state is reconciled unconditionally: the catalog record is only
-// written when the answer changed, so a runtime badge that diverged from an
-// unchanged answer would otherwise never heal.
-func (s *arrowService) runVersionCheck(
-	ctx context.Context,
-	arrow domain.Arrow,
-) {
-	_, answered, err := s.advance.RecordAvailable(ctx, arrow.Namespace,
-		func(current domain.Arrow) (*domain.Available, bool, error) {
-			available, ok := s.store.CheckDrift(ctx, current)
-			return available, ok, nil
-		})
-	if !answered {
-		return
-	}
-	if err != nil {
-		slog.WarnContext(ctx, "arrow version check: record", "ns", arrow.Namespace, "err", err)
-	}
-	s.syncBadgeFromRow(ctx, arrow.Namespace)
-}
-
-// syncBadgeFromRow pushes the row's Available, read now, onto the runtime
-// badge. The answer a check judged may already be about a row an update has
-// since advanced — and an unchanged answer is never written, so the atomic
-// write guard never saw it — so the badge follows the row, never the answer.
-// A row that cannot be read syncs nothing.
-func (s *arrowService) syncBadgeFromRow(
-	ctx context.Context,
-	ns domain.Namespace,
-) {
-	if held := s.badgeHeld.Load(); held != nil && (*held)(ns) {
-		return
-	}
-	row, err := s.axArrow.Get(ctx, ns.String())
-	if err != nil {
-		slog.WarnContext(ctx, "arrow version check: re-read row", "ns", ns, "err", err)
-		return
-	}
-	s.syncVersionOutdated(ctx, ns, row.Available != nil)
-}
-
-func (s *arrowService) HoldBadgeWhile(
-	settling func(ns domain.Namespace) bool,
-) {
-	s.badgeHeld.Store(&settling)
-}
-
-// CheckVersionNow launches a version-drift check for ns immediately,
-// bypassing NeedsVersionCheck's TTL claim. The row comes from axArrow, not the
-// read model: a command that just changed the row has reached the aggregate
-// before its projection has reached the read model. A namespace with no row is
-// a no-op.
-func (s *arrowService) CheckVersionNow(
-	ctx context.Context,
-	ns domain.Namespace,
-) {
-	arrow, err := s.axArrow.Get(ctx, ns.String())
-	if err != nil {
-		return
-	}
-
-	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), versionCheckTimeout)
-	go func() {
-		defer cancel()
-		s.runVersionCheck(checkCtx, arrow)
-	}()
-}
-
-func (s *arrowService) CheckInstalledVersions(
-	ctx context.Context,
-) {
-	views, err := s.store.List(ctx, nil)
-	if err != nil {
-		slog.WarnContext(ctx, "arrow version check: list installed rows", "err", err)
-		return
-	}
-	for _, view := range views {
-		for _, version := range view.Versions {
-			if ctx.Err() != nil {
-				return
-			}
-			if !version.Metadata.InstalledAt.IsZero() {
-				s.checkClaimed(ctx, version.Namespace)
-			}
-		}
-	}
-}
-
-// checkClaimed runs ns's version check in line if the TTL claim is won: a
-// row a detail read or an update checked within the TTL is left alone.
-func (s *arrowService) checkClaimed(
-	ctx context.Context,
-	ns domain.Namespace,
-) {
-	needs, err := s.store.NeedsVersionCheck(ctx, ns, time.Time{})
-	if err != nil || !needs {
-		return
-	}
-	arrow, err := s.axArrow.Get(ctx, ns.String())
-	if err != nil {
-		return
-	}
-	checkCtx, cancel := context.WithTimeout(ctx, versionCheckTimeout)
-	defer cancel()
-	s.runVersionCheck(checkCtx, arrow)
 }
 
 func (s *arrowService) WatchVersions(
@@ -638,63 +322,6 @@ func (s *arrowService) WatchVersions(
 
 func (s *arrowService) StopWatchingVersions() {
 	s.watch.Stop()
-}
-
-func (s *arrowService) Advance(
-	ctx context.Context,
-	ns domain.Namespace,
-	target domain.Available,
-) error {
-	return s.advance.Advance(ctx, ns, target)
-}
-
-func (s *arrowService) Adopt(
-	ctx context.Context,
-	ns domain.Namespace,
-	kind domain.SelectorKind,
-	resolved domain.Resolved,
-	manifest []byte,
-	filename string,
-) error {
-	return s.advance.Adopt(ctx, ns, kind, resolved, manifest, filename)
-}
-
-func (s *arrowService) AdoptInstalled(
-	ctx context.Context,
-	ns domain.Namespace,
-	resolvedRef string,
-) error {
-	return s.advance.AdoptInstalled(ctx, ns, resolvedRef)
-}
-
-func (s *arrowService) CheckAvailable(
-	ctx context.Context,
-	ns domain.Namespace,
-) (*domain.Available, error) {
-	return s.advance.CheckAvailable(ctx, ns)
-}
-
-func (s *arrowService) TargetUnmoved(
-	ctx context.Context,
-	ns domain.Namespace,
-	target domain.Available,
-) (bool, error) {
-	return s.advance.TargetUnmoved(ctx, ns, target)
-}
-
-func (s *arrowService) RefreshToTarget(
-	ctx context.Context,
-	ns domain.Namespace,
-	target domain.Available,
-) (*domain.Arrow, error) {
-	return s.advance.RefreshToTarget(ctx, ns, target)
-}
-
-func (s *arrowService) AddDependency(
-	ctx context.Context,
-	ns domain.Namespace,
-) (domain.Namespace, error) {
-	return s.advance.AddDependency(ctx, ns)
 }
 
 func (s *arrowService) GetManifest(
@@ -725,103 +352,11 @@ func (s *arrowService) Search(
 	return s.store.Search(ctx, q)
 }
 
-// Add resolves ns against its remote and writes it into the catalog as
-// user-installed.
-//
-// An arrow whose resolved manifest declares a preinstalled lifecycle for this
-// platform is probed first, and a positive detection lands its runtime at Ready
-// before the catalog row is written at all — see markIfPreinstalled for why
-// that order is the contract and not an optimisation. Every other arrow, which
-// is every arrow that does not opt in, takes exactly the path it always did.
-func (s *arrowService) Add(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	identity, arrow, err := s.store.ResolveInstall(ctx, ns, arrowstore.CacheWhenAbsent(s.identityExists))
-	if err != nil {
-		return fmt.Errorf("add: %w", advance.MapResolveErr(err))
-	}
-	arrow.UserInstalled = true
-	if err := s.markIfPreinstalled(ctx, identity, arrow); err != nil {
-		return err
-	}
-	return s.addArrowCommand(ctx, identity, arrow)
-}
-
-func (s *arrowService) identityExists(
-	ctx context.Context,
-	identity domain.Namespace,
-) (bool, error) {
-	return s.axArrow.Exists(ctx, identity.String())
-}
-
-// addArrowCommand waits for the projections rather than only for the write.
-// The caller's next move is to install the arrow, and installing reads the
-// dependency edges this event produces; returning before they exist is what
-// lets a still-depended-on arrow be removed.
-func (s *arrowService) addArrowCommand(
-	ctx context.Context,
-	ns domain.Namespace,
-	arrow *domain.Arrow,
-) error {
-	existing, getErr := s.axArrow.Get(ctx, ns.String())
-	if getErr == nil {
-		if existing.UserInstalled {
-			return nil
-		}
-		_, sendErr := s.axArrow.SendWait(ctx, arrowcmds.SetUserInstalled{Namespace: ns})
-		return sendErr
-	}
-	if !errors.Is(getErr, asynxModels.ErrNotFound) {
-		return fmt.Errorf("add arrow command: %w", getErr)
-	}
-
-	cmd := arrowcmds.AddArrow{
-		Namespace:     ns,
-		ArrowMeta:     arrow.ArrowMeta,
-		Variables:     arrow.Variables,
-		Netbridge:     arrow.Netbridge,
-		Targets:       arrow.Targets,
-		Readme:        arrow.Readme,
-		DirectInstall: arrow.UserInstalled,
-		SelectorKind:  arrow.SelectorKind,
-		Resolved:      arrow.Resolved,
-	}
-	_, sendErr := s.axArrow.SendWait(ctx, cmd)
-	if sendErr == nil {
-		return nil
-	}
-	if errors.Is(sendErr, asynxModels.ErrValidation) ||
-		errors.Is(sendErr, asynxModels.ErrPipelineFailed) {
-		return fmt.Errorf("add arrow: %w", apperrors.ErrAlreadyExists)
-	}
-	return fmt.Errorf("add arrow: %w", sendErr)
-}
-
-func (s *arrowService) Remove(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	exists, err := s.axArrow.Exists(ctx, ns.String())
-	if err != nil {
-		return fmt.Errorf("remove: %w", err)
-	}
-	if !exists {
-		return fmt.Errorf("remove: %w", apperrors.ErrNotFound)
-	}
-
-	return apperrors.FromForget(s.axArrow.Forget(ctx, ns.String()))
-}
-
 func (s *arrowService) ValidateManifest(
 	ctx context.Context,
 	data []byte,
 ) (*models.ValidationResult, error) {
-	m, err := s.manifold.ParseArrow(data)
-	if err == nil {
-		return validManifestResult(m), nil
-	}
-	return invalidManifestResult(err), nil
+	return validation.Validation(s.manifold.ParseArrow(data)), nil
 }
 
 // MarkInstalled stays on Send. It is called from inside a runtime projection,
@@ -852,28 +387,6 @@ func (s *arrowService) MarkUninstalled(
 	return err
 }
 
-func (s *arrowService) MarkUserInstalled(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	current, err := s.axArrow.Get(ctx, ns.String())
-	if err != nil {
-		return fmt.Errorf("mark user installed %s: %w", ns, advance.MapGetErr(err))
-	}
-	if current.UserInstalled {
-		return nil
-	}
-	_, err = s.axArrow.SendWait(ctx, arrowcmds.SetUserInstalled{Namespace: ns})
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, asynxModels.ErrValidation) ||
-		errors.Is(err, asynxModels.ErrPipelineFailed) {
-		return fmt.Errorf("mark user installed %s: %w", ns, apperrors.ErrStateViolation)
-	}
-	return fmt.Errorf("mark user installed %s: %w", ns, err)
-}
-
 // MarkLastUsed stays on Send for the same reason MarkInstalled does: it is
 // sent from the same runtime projection, so waiting here would close the same
 // circular wait.
@@ -901,106 +414,6 @@ func (s *arrowService) Shutdown(ctx context.Context) error {
 	return s.axArrow.Shutdown(ctx)
 }
 
-// OnArrowAdded registers fn on the projection that owns arrow.added. Callbacks
-// run in registration order, before the arrow becomes readable.
-func (s *arrowService) OnArrowAdded(
-	fn func(ctx context.Context, ns domain.Namespace, arrow domain.Arrow) error,
-) error {
-	s.callbacksMu.Lock()
-	defer s.callbacksMu.Unlock()
-	s.addedFns = append(s.addedFns, fn)
-	return nil
-}
-
-// OnArrowUpdated registers fn on the projection that owns arrow.updated.
-func (s *arrowService) OnArrowUpdated(
-	fn func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
-) error {
-	s.callbacksMu.Lock()
-	defer s.callbacksMu.Unlock()
-	s.updatedFns = append(s.updatedFns, fn)
-	return nil
-}
-
-// OnArrowRemoved registers fn on the forget projection. Callbacks run once the
-// read-model row is gone, so nothing can read an arrow whose edges are being
-// torn down.
-func (s *arrowService) OnArrowRemoved(
-	fn func(ctx context.Context, ns domain.Namespace) error,
-) error {
-	s.callbacksMu.Lock()
-	defer s.callbacksMu.Unlock()
-	s.removedFns = append(s.removedFns, fn)
-	return nil
-}
-
-func (s *arrowService) runAdded(
-	ctx context.Context,
-	arrow domain.Arrow,
-) {
-	for _, fn := range s.addedCallbacks() {
-		if err := fn(ctx, arrow.Namespace, arrow); err != nil {
-			slog.ErrorContext(ctx, "arrow callback OnArrowAdded failed",
-				"ns", arrow.Namespace, "err", err)
-		}
-	}
-}
-
-func (s *arrowService) runUpdated(
-	ctx context.Context,
-	arrow domain.Arrow,
-) {
-	for _, fn := range s.updatedCallbacks() {
-		if err := fn(ctx, arrow.Namespace, &arrow); err != nil {
-			slog.ErrorContext(ctx, "arrow callback OnArrowUpdated failed",
-				"ns", arrow.Namespace, "err", err)
-		}
-	}
-}
-
-func (s *arrowService) runRemoved(
-	ctx context.Context,
-	ns domain.Namespace,
-) {
-	for _, fn := range s.removedCallbacks() {
-		if err := fn(ctx, ns); err != nil {
-			slog.ErrorContext(ctx, "arrow callback OnArrowRemoved failed",
-				"ns", ns, "err", err)
-		}
-	}
-}
-
-// addedCallbacks and its siblings snapshot the registered callbacks so the
-// projection never holds the lock while running them.
-func (s *arrowService) addedCallbacks() []func(
-	ctx context.Context,
-	ns domain.Namespace,
-	arrow domain.Arrow,
-) error {
-	s.callbacksMu.RLock()
-	defer s.callbacksMu.RUnlock()
-	return slices.Clone(s.addedFns)
-}
-
-func (s *arrowService) updatedCallbacks() []func(
-	ctx context.Context,
-	ns domain.Namespace,
-	arrow *domain.Arrow,
-) error {
-	s.callbacksMu.RLock()
-	defer s.callbacksMu.RUnlock()
-	return slices.Clone(s.updatedFns)
-}
-
-func (s *arrowService) removedCallbacks() []func(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	s.callbacksMu.RLock()
-	defer s.callbacksMu.RUnlock()
-	return slices.Clone(s.removedFns)
-}
-
 func (s *arrowService) ListChannels(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -1024,56 +437,4 @@ func (s *arrowService) ListChannels(
 		})
 	}
 	return out, nil
-}
-
-func validManifestResult(
-	m *domain.Arrow,
-) *models.ValidationResult {
-	supported := make([]domain.OS, 0, len(m.Targets))
-	for os := range m.Targets {
-		supported = append(supported, os)
-	}
-	unsupported := make([]domain.OS, 0)
-	for _, os := range domain.AllOS() {
-		if _, ok := m.Targets[os]; !ok {
-			unsupported = append(unsupported, os)
-		}
-	}
-	return &models.ValidationResult{
-		Valid:                true,
-		SupportedPlatforms:   supported,
-		UnsupportedPlatforms: unsupported,
-	}
-}
-
-func invalidManifestResult(
-	err error,
-) *models.ValidationResult {
-	var asmErrs ruleset.RuleErrors
-	if errors.As(err, &asmErrs) {
-		errs := make([]models.ValidationError, len(asmErrs))
-		for i, ae := range asmErrs {
-			errs[i] = models.ValidationError{
-				Field:   ae.Field,
-				Rule:    ae.Rule,
-				Message: ae.Message,
-			}
-		}
-		return &models.ValidationResult{
-			Valid:                false,
-			Errors:               errs,
-			SupportedPlatforms:   []domain.OS{},
-			UnsupportedPlatforms: []domain.OS{},
-		}
-	}
-
-	return &models.ValidationResult{
-		Valid: false,
-		Errors: []models.ValidationError{{
-			Rule:    "parse_error",
-			Message: err.Error(),
-		}},
-		SupportedPlatforms:   []domain.OS{},
-		UnsupportedPlatforms: []domain.OS{},
-	}
 }

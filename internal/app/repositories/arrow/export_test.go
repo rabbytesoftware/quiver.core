@@ -1,7 +1,7 @@
 package arrow
 
 import (
-	"context"
+	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
 
 	"github.com/char2cs/asynx"
 
@@ -22,7 +22,7 @@ func NewTestable(
 	m manifold.Manifold,
 	opts ...Option,
 ) Arrow {
-	return newService(r, axArrow, v, m, nil, resolveOptions(opts))
+	return newService(r, axArrow, v, m, resolveOptions(opts))
 }
 
 // NewTestableProjecting builds an arrowService with its subscribers registered,
@@ -35,22 +35,11 @@ func NewTestableProjecting(
 	hub apphub.WebSocketHub,
 	opts ...Option,
 ) (Arrow, error) {
-	s := newService(r, axArrow, v, m, hub, resolveOptions(opts))
+	s := newService(r, axArrow, v, m, resolveOptions(opts))
 
-	if err := s.registerProjections(); err != nil {
+	if err := arrowinternal.RegisterReactions(axArrow, r, v, hub, &s.Hooks); err != nil {
 		return nil, err
 	}
 
 	return s, nil
-}
-
-// RunVersionCheckForTest calls runVersionCheck synchronously, on the caller's
-// own goroutine, so a test can assert its effect without racing a background
-// goroutine or polling with require.Eventually.
-func RunVersionCheckForTest(
-	a Arrow,
-	ctx context.Context,
-	arrow domain.Arrow,
-) {
-	a.(*arrowService).runVersionCheck(ctx, arrow)
 }

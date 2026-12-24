@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
+
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
@@ -17,7 +19,6 @@ import (
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	appmocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	repositories "github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
@@ -645,11 +646,11 @@ func TestDiscovery_CandidateInTheCatalogIsFlaggedKnown(t *testing.T) {
 	require.NoError(t, adoptPin(c, ns))
 	axArrow.WaitPublish()
 
-	known, err := repositories.CatalogHas(c.Arrow)(context.Background(), ns.BareNamespace())
+	known, err := lookup.Known(c.Arrow)(context.Background(), ns.BareNamespace())
 	require.NoError(t, err)
 	assert.True(t, known)
 
-	missing, err := repositories.CatalogHas(c.Arrow)(
+	missing, err := lookup.Known(c.Arrow)(
 		context.Background(),
 		domain.Namespace("github.com/user/absent"),
 	)
@@ -719,20 +720,6 @@ func (s *stubSearchProvider) ReleaseAssets(
 func (s *stubSearchProvider) DefaultBranches() []string { return nil }
 
 var errNotSearch = errors.New("stub provider: discovery never asks this")
-
-// A catalog that is broken rather than merely empty must surface the failure,
-// not silently answer "not known".
-func TestCatalogHas_LookupFailure_PropagatesTheError(t *testing.T) {
-	locked := errors.New("database is locked")
-	broken := &ucmocks.MockArrow{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-			return nil, locked
-		},
-	}
-
-	_, err := repositories.CatalogHas(broken)(context.Background(), domain.Namespace("github.com/u/r"))
-	require.ErrorIs(t, err, locked)
-}
 
 // ─── Dependency edges are in place before an arrow can be acted on ───────────
 
@@ -1298,64 +1285,6 @@ func TestNew_DeviceFails_ReturnsError(t *testing.T) {
 }
 
 // ─── Adapters handed to the runtime ──────────────────────────────────────────
-
-func TestArrowGetter_ReturnsAggregate(t *testing.T) {
-	ns := domain.Namespace("github.com/user/pkg@v1.0.0")
-	want := domain.Arrow{Namespace: ns, ArrowMeta: domain.ArrowMeta{Name: "pkg"}}
-
-	get := repositories.ArrowGetter(&appmocks.AsynxArrow{
-		GetFn: func(_ context.Context, _ string) (domain.Arrow, error) {
-			return want, nil
-		},
-	})
-
-	got, err := get(context.Background(), ns)
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	assert.Equal(t, want, *got)
-}
-
-func TestArrowGetter_PropagatesError(t *testing.T) {
-	boom := errors.New("not found")
-	get := repositories.ArrowGetter(&appmocks.AsynxArrow{
-		GetFn: func(_ context.Context, _ string) (domain.Arrow, error) {
-			return domain.Arrow{}, boom
-		},
-	})
-
-	_, err := get(context.Background(), domain.Namespace("github.com/user/pkg@v1.0.0"))
-	assert.ErrorIs(t, err, boom)
-}
-
-func TestDependentsChecker_ExcludesNobody(t *testing.T) {
-	var seenExclude domain.Namespace
-	check := repositories.DependentsChecker(&ucmocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, exclude domain.Namespace) (bool, error) {
-			seenExclude = exclude
-			return true, nil
-		},
-	})
-
-	has, err := check(context.Background(), domain.Namespace("github.com/user/pkg@v1.0.0"))
-	require.NoError(t, err)
-	assert.True(t, has)
-	assert.Equal(t, domain.Namespace(""), seenExclude)
-}
-
-func TestCatalogLister_ListsEveryArrow(t *testing.T) {
-	var seenFilter *bool
-	list := repositories.CatalogLister(&ucmocks.MockArrow{
-		ListFn: func(_ context.Context, userInstalled *bool) ([]models.ArrowView, error) {
-			seenFilter = userInstalled
-			return []models.ArrowView{{Namespace: "github.com/user/pkg"}}, nil
-		},
-	})
-
-	got, err := list(context.Background())
-	require.NoError(t, err)
-	assert.Len(t, got, 1)
-	assert.Nil(t, seenFilter, "the runtime wants the whole catalog, not just what a user asked for")
-}
 
 func TestDiscardCollection_LogsShutdownFailure(t *testing.T) {
 	called := false
