@@ -33,4 +33,8 @@ type Printout interface {
 		method string,
 		executionID string,
 	)
+	Remove(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
 }

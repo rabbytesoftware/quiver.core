@@ -10,7 +10,6 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 )
 
@@ -54,20 +53,12 @@ type Printout interface {
 
 type printout struct {
 	transcript transcript.Transcript
-	runtimeOf  func(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (*domainRuntime.ArrowRuntime, error)
 }
 
 func New(
 	transcript transcript.Transcript,
-	runtimeOf func(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (*domainRuntime.ArrowRuntime, error),
 ) Printout {
-	return &printout{transcript: transcript, runtimeOf: runtimeOf}
+	return &printout{transcript: transcript}
 }
 
 func (p *printout) Open(
@@ -108,9 +99,6 @@ func (p *printout) Close(
 	executionID string,
 ) {
 	p.transcript.Close(ctx, transcript.Key{Owner: ns, Method: method, Run: executionID})
-	if method == domain.MethodUninstall && p.isAbsent(ctx, ns) {
-		p.Remove(ctx, ns)
-	}
 }
 
 func (p *printout) Resume(
@@ -144,16 +132,12 @@ func (p *printout) ReadOutput(
 	if err != nil {
 		return models.Output{}, fmt.Errorf("read output: %w", notFound(err))
 	}
-	rt, err := p.runtimeOf(ctx, ns)
-	if err != nil {
-		return models.Output{}, fmt.Errorf("read output: %w", err)
-	}
 	return models.Output{
 		Method:      method,
 		ExecutionID: last.Run,
 		Text:        last.Text,
 		Truncated:   last.Truncated,
-		Running:     isGoing(rt, last.Run),
+		Running:     last.Running,
 	}, nil
 }
 
@@ -181,31 +165,12 @@ func (p *printout) RenameOutput(
 	return nil
 }
 
-func (p *printout) isAbsent(
-	ctx context.Context,
-	ns domain.Namespace,
-) bool {
-	rt, err := p.runtimeOf(ctx, ns)
-	return err == nil && (rt == nil || rt.State == domain.ArrowStateAbsent)
-}
-
-func isGoing(
-	rt *domainRuntime.ArrowRuntime,
-	executionID string,
-) bool {
-	if rt == nil {
-		return false
-	}
-	if rt.SideRun != nil && rt.SideRun.ID == executionID {
-		return true
-	}
-	run := rt.Run(executionID)
-	return run != nil && !run.IsOver
-}
-
 func notFound(
 	err error,
 ) error {
+	if lost, ok := errors.AsType[*transcript.LostError](err); ok {
+		return apperrors.NewOutputLost(lost.Reason())
+	}
 	if errors.Is(err, transcript.ErrNotRecorded) {
 		return fmt.Errorf("%w: %w", apperrors.ErrOutputNotFound, err)
 	}

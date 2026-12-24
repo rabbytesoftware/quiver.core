@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -69,14 +70,6 @@ func (p *printed) Close(
 	executionID string,
 ) {
 	p.closed = append(p.closed, method+" "+executionID)
-}
-
-func (p *printed) Resume(
-	context.Context,
-	domain.Namespace,
-	string,
-	string,
-) {
 }
 
 type finished struct {
@@ -189,7 +182,14 @@ func TestSideRun_Begun_StartsTheMethodAndKeepsItsOutput(
 		return playing(domainRuntime.ExecutionOutcomeSuccess)
 	}}
 	drains := newAnnounced()
-	var beside []bool
+	var beside, over []bool
+	_, err = ax.Subscribe(asynx.Topic("runtime.side_ended.*"), func(
+		context.Context,
+		asynxModels.Event[domainRuntime.ArrowRuntime],
+	) {
+		over = append(over, len(out.closed) == 1)
+	})
+	require.NoError(t, err)
 	followPorts := func(
 		ctx context.Context,
 		followed domain.Namespace,
@@ -209,6 +209,8 @@ func TestSideRun_Begun_StartsTheMethodAndKeepsItsOutput(
 	}, asked)
 	assert.Equal(t, []bool{true, false}, beside, "its ports are looked at when it begins and when it is over")
 	assert.Equal(t, []string{"backup side"}, out.closed)
+	ax.WaitPublish()
+	assert.Equal(t, []bool{true}, over, "its output is closed when the row says that it is over")
 	_, err = file.Stat()
 	assert.ErrorIs(t, err, os.ErrClosed)
 }

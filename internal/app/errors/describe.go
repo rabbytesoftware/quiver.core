@@ -44,7 +44,7 @@ func namedErrors() []namedError {
 		{ErrReleaseMoved, CodeReleaseMoved, nil},
 		{ErrStepFailed, CodeStepFailed, nil},
 		{ErrInterrupted, CodeInterrupted, nil},
-		{ErrOutputNotFound, CodeOutputNotFound, nil},
+		{ErrOutputNotFound, CodeOutputNotFound, outputNotFoundSentence},
 		{ErrSearchWordsRequired, CodeSearchWordsRequired, nil},
 		{ErrNotFound, CodeNotFound, nil},
 		{ErrAlreadyExists, CodeAlreadyExists, nil},
@@ -102,6 +102,15 @@ func portTakenSentence(
 		return taken.Error()
 	}
 	return ErrPortTaken.Error()
+}
+
+func outputNotFoundSentence(
+	err error,
+) string {
+	if lost, ok := errors.AsType[*OutputLostError](err); ok {
+		return lost.Error()
+	}
+	return ErrOutputNotFound.Error()
 }
 
 func detailOf(

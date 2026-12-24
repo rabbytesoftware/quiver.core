@@ -70,7 +70,8 @@ func onBegun(
 	hooks.portsMayChange(ctx, rt.Ref)
 
 	drainRun := func(ctx context.Context) {
-		supervise(ctx, exec, request, run.ID, hooks, w, axRuntime, release)
+		defer hooks.portsMayChange(ctx, request.Namespace)
+		superviseExecution(ctx, exec, request, run.ID, hooks, w, axRuntime, release)
 	}
 	if wizardPkg.EndsWithCore(request) {
 		drainRun = toItsEnd(drainRun)
@@ -90,23 +91,6 @@ func toStop(
 		executionID = rt.Execution.Stops.ID
 	}
 	return process, executionID
-}
-
-func supervise(
-	ctx context.Context,
-	exec wizardPkg.Execution,
-	request wizardPkg.RunRequest,
-	executionID string,
-	hooks CatalogHooks,
-	w wizardPkg.Wizard,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	release func(),
-) {
-	defer hooks.portsMayChange(ctx, request.Namespace)
-	if !superviseExecution(ctx, exec, request, executionID, hooks, w, axRuntime) {
-		return
-	}
-	release()
 }
 
 func isOver(
@@ -143,8 +127,21 @@ func openPrintout(
 	request.Output = wizardPkg.Output(sheet)
 	return func() {
 		_ = sheet.File.Close()
-		hooks.Printout.Close(ctx, request.Namespace, request.Method, executionID)
+		closePrintout(ctx, hooks, request.Namespace, request.Method, executionID)
 	}
+}
+
+func closePrintout(
+	ctx context.Context,
+	hooks CatalogHooks,
+	ns domain.Namespace,
+	method string,
+	executionID string,
+) {
+	if hooks.Printout == nil {
+		return
+	}
+	hooks.Printout.Close(ctx, ns, method, executionID)
 }
 
 func follow(
@@ -168,6 +165,7 @@ func follow(
 		executionID: run.ID,
 		method:      run.Method,
 		attacher:    w,
+		release:     func() { closePrintout(ctx, hooks, rt.Ref, run.Method, run.ID) },
 	}
 	hooks.Drains.Go(ctx, func(context.Context) { d.adopted(ctx, exec) })
 }

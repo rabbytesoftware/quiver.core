@@ -723,16 +723,6 @@ func TestDrainExecution_ExecuteSuccess_MarkLastUsedError_NoopAndLogged(
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-func emitAll(
-	exec *fakeExecution,
-	events []wizard.Event,
-) {
-	for _, evt := range events {
-		exec.emit(evt)
-	}
-	exec.close()
-}
-
 func stoppedAndGoingOn(
 	t *testing.T,
 	ax asynx.Asynx[domainRuntime.ArrowRuntime],
@@ -809,6 +799,7 @@ func TestDrain_TheStopLeavesAProgramNobodyRuns_FollowsIt(
 
 	assert.Equal(t, "resume _execute "+runID, <-out.calls)
 	assert.Equal(t, "close _execute "+runID, <-out.calls)
+	require.NoError(t, drains.Stop(t.Context()))
 	got, err := ax.Get(t.Context(), testNs().String())
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateReady, got.State)

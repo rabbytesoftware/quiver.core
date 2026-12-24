@@ -113,7 +113,8 @@ func (t *transcript) Excerpt(
 	if err != nil {
 		return Excerpt{}, fmt.Errorf("transcript: excerpt: %w", notRecorded(err))
 	}
-	return Excerpt{Run: run.ID, Text: string(kept.Text), Truncated: kept.Truncated}, nil
+	_, isOver := run.End()
+	return Excerpt{Run: run.ID, Text: string(kept.Text), Truncated: kept.Truncated, Running: !isOver}, nil
 }
 
 func (t *transcript) Follow(

@@ -3,12 +3,14 @@ package archive
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/note"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"
 )
 
@@ -44,6 +46,7 @@ type archive struct {
 
 	mu     sync.Mutex
 	latest map[Slot]*held
+	lost   map[Slot]*LostError
 	left   []*held
 }
 
@@ -51,7 +54,7 @@ func New(
 	folder string,
 	half int64,
 ) Archive {
-	a := &archive{folder: folder, half: half, latest: make(map[Slot]*held)}
+	a := &archive{folder: folder, half: half, latest: make(map[Slot]*held), lost: make(map[Slot]*LostError)}
 	a.sweep()
 	return a
 }
@@ -63,27 +66,38 @@ func (a *archive) Begin(
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	next, file, err := a.create(slot, run)
+	if err != nil {
+		return Run{}, nil, errors.Join(err, a.lose(slot, run, err))
+	}
+	before, hadOne := a.latest[slot]
+	a.latest[slot] = next
+	delete(a.lost, slot)
+	if hadOne {
+		a.leave(before)
+	}
+	return next.Run, file, nil
+}
+
+func (a *archive) create(
+	slot Slot,
+	run string,
+) (*held, *os.File, error) {
 	folder := a.pathOf(slot)
 	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return Run{}, nil, fmt.Errorf("archive: folder: %w", err)
+		return nil, nil, fmt.Errorf("archive: folder: %w", err)
 	}
 	rec, file, err := recording.Create(folder, run, a.half)
 	if err != nil {
-		return Run{}, nil, err
+		return nil, nil, err
 	}
 	next := &held{Run: Run{Recording: rec, ID: run}}
 	if err := nameLatest(folder, run); err != nil {
 		_ = file.Close()
 		a.leave(next)
-		return Run{}, nil, err
+		return nil, nil, err
 	}
-
-	before, hadOne := a.latest[slot]
-	a.latest[slot] = next
-	if hadOne {
-		a.leave(before)
-	}
-	return next.Run, file, nil
+	return next, file, nil
 }
 
 func (a *archive) Hold(
@@ -92,6 +106,9 @@ func (a *archive) Hold(
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	if lost, ok := a.lost[slot]; ok {
+		return Run{}, nil, lost
+	}
 	found, ok := a.latest[slot]
 	if !ok {
 		return Run{}, nil, ErrNoRun
@@ -139,6 +156,7 @@ func (a *archive) recover(
 		return err
 	}
 	a.latest[slot] = &held{Run: Run{Recording: rec, ID: run}}
+	delete(a.lost, slot)
 	return nameLatest(a.pathOf(slot), run)
 }
 
@@ -153,7 +171,7 @@ func (a *archive) Finish(
 	if !ok || found.ID != run {
 		return
 	}
-	found.Recording.Finish()
+	found.Finish()
 }
 
 func (a *archive) Tick() (err error) {
@@ -176,4 +194,58 @@ func (a *archive) pathOf(
 	slot Slot,
 ) string {
 	return filepath.Join(a.folder, slot.folder())
+}
+
+func (a *archive) sweep() {
+	for _, owner := range foldersIn(a.folder) {
+		a.sweepOwner(owner)
+	}
+}
+
+func (a *archive) sweepOwner(
+	owner string,
+) {
+	for _, method := range foldersIn(filepath.Join(a.folder, owner)) {
+		a.sweepSlot(Slot{owner: owner, method: method})
+	}
+}
+
+func (a *archive) sweepSlot(
+	slot Slot,
+) {
+	folder := a.pathOf(slot)
+	run, err := loadLatest(folder, a.half)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, recording.ErrNoFile) {
+		warn(os.RemoveAll(folder))
+		tidy(folder)
+		return
+	}
+	if err != nil {
+		warn(errors.Join(err, unnameLatest(folder)))
+		return
+	}
+	run.Finish()
+	a.latest[slot] = run
+	warn(keepOnly(folder, run.ID))
+}
+
+func loadLatest(
+	folder string,
+	half int64,
+) (*held, error) {
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return nil, fmt.Errorf("archive: folder: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	named, err := note.Read[latest](root, latestFile)
+	if err != nil {
+		return nil, fmt.Errorf("archive: latest run: %w", err)
+	}
+	rec, err := recording.Load(folder, named.Run, half)
+	if err != nil {
+		return nil, fmt.Errorf("archive: latest run: %w", err)
+	}
+	return &held{Run: Run{Recording: rec, ID: named.Run}}, nil
 }

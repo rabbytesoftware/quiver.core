@@ -1,6 +1,7 @@
 package archive_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -114,4 +115,46 @@ func TestRename_CannotBeDone_KeepsItUnderTheOldName(
 			assert.ErrorIs(t, err, archive.ErrNoRun)
 		})
 	}
+}
+
+func lose(
+	t *testing.T,
+	folder string,
+	a archive.Archive,
+) {
+	t.Helper()
+	take(t, folder, filepath.Join(owner, "_execute", "one.log"))
+	_, _, err := a.Begin(serve, "one")
+	require.Error(t, err)
+}
+
+func TestRename_ARunWithoutItsOutput_IsStillSaid(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	a := archive.New(folder, half)
+	lose(t, folder, a)
+
+	require.NoError(t, a.Rename(owner, "next"))
+
+	var lost *archive.LostError
+	_, _, err := a.Hold(serve)
+	assert.False(t, errors.As(err, &lost))
+	_, _, err = a.Hold(archive.NewSlot("next", "_execute"))
+	assert.ErrorAs(t, err, &lost)
+}
+
+func TestRemove_ARunWithoutItsOutput_IsForgotten(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	a := archive.New(folder, half)
+	lose(t, folder, a)
+
+	require.NoError(t, a.Remove(owner))
+
+	var lost *archive.LostError
+	_, _, err := a.Hold(serve)
+	require.ErrorIs(t, err, archive.ErrNoRun)
+	assert.False(t, errors.As(err, &lost))
 }

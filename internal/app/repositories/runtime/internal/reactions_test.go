@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -172,6 +173,47 @@ func TestOnBegun_ThePortsAreFollowedAtTheStartAndAtTheEnd(
 			run.close()
 
 			assert.Equal(t, domain.ArrowStateReady, <-states)
+		})
+	}
+}
+
+func TestOnBegun_TheRunEnds_ItsOutputIsClosedFirst(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		method  string
+		outcome domainRuntime.ExecutionOutcome
+		want    []string
+	}{
+		"an install":         {domain.MethodInstall, domainRuntime.ExecutionOutcomeFailed, []string{"open _install run-1", "close _install run-1"}},
+		"an uninstall":       {domain.MethodUninstall, domainRuntime.ExecutionOutcomeSuccess, []string{"open _uninstall run-1", "close _uninstall run-1", "remove"}},
+		"a failed uninstall": {domain.MethodUninstall, domainRuntime.ExecutionOutcomeFailed, []string{"open _uninstall run-1", "close _uninstall run-1"}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			out, ended := &prints{calls: make(chan string, 3)}, make(chan int, 1)
+			run := newFakeExecution(tt.outcome)
+			ax := begun(t, runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup(), Printout: out, MarkUninstalled: noopMarkUninstalled},
+				startsOnly(run), tt.method, plainSteps())
+			_, err := ax.Subscribe(asynx.Topic("runtime.ended.*"), func(
+				context.Context,
+				asynxModels.Event[domainRuntime.ArrowRuntime],
+			) {
+				ended <- len(out.calls)
+			})
+			require.NoError(t, err)
+
+			run.close()
+
+			require.Equal(t, len(tt.want), <-ended)
+			close(out.calls)
+			var calls []string
+			for call := range out.calls {
+				calls = append(calls, call)
+			}
+			assert.Equal(t, tt.want, calls)
 		})
 	}
 }

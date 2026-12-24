@@ -120,7 +120,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrReleaseMoved` | in the job | `release_moved` | `"the version changed while it was downloaded"` |
 | `ErrStepFailed` | in the job | `step_failed` | `"a step of the arrow failed"` |
 | `ErrInterrupted` | in the job | `interrupted` | `"quiver stopped while the steps ran"` |
-| `ErrOutputNotFound` | 404 | `output_not_found` | `"method has no output"` |
+| `ErrOutputNotFound` | 404 | `output_not_found` | `"method has no output"`, or `"the output of the last run could not be kept: <reason>"` |
 | `ErrSearchWordsRequired` | 400 | `search_words_required` | `"searching inside an arrow needs words"` |
 | anything else | 500 | `internal` | `"internal error"` |
 
@@ -377,7 +377,7 @@ A plain `GET` answers the runtime as it is now. With `Upgrade: websocket` the sa
 | `method` | `execute` | The method, as in `POST /runtime/{ns}/{method}`. The answer names it the same way |
 | `tail` | 200 | Lines from the end, 5,000 at most. Anything that isn't a number, and a number below zero, counts as the default |
 
-Answers `{method, execution_id, text, truncated, running}`: the text of the method's newest run, normal and error output together. `truncated` is true when something was printed before the text. `running` says whether that run still goes on. A method that was never run answers 404 `output_not_found`, and an app that was opened outside Quiver has no output of its own, so the last run Quiver started is answered.
+Answers `{method, execution_id, text, truncated, running}`: the text of the method's newest run, normal and error output together. `truncated` is true when something was printed before the text. `running` says whether that run still goes on, and always agrees with the stream: it is true exactly as long as `ended` hasn't come. So it is also true for a program that goes on after a stop that failed. A method that was never run answers 404 `output_not_found`. So does one whose last run couldn't keep its output, because the disk is full for example, and `error` then says why; the run before it isn't shown in its place. An app that was opened outside Quiver has no output of its own, so the last run Quiver started is answered.
 
 With `Upgrade: websocket` the output is followed: see [websocket.md §3.5](websocket.md#35-output-channel--v0runtimenamespaceoutput).
 

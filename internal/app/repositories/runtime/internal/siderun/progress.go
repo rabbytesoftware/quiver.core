@@ -25,7 +25,6 @@ func (p *progress) follow(
 	for evt := range exec.Events() {
 		p.apply(ctx, evt)
 	}
-	p.owner.send(ctx, side.End{Namespace: p.ns, ExecutionID: p.run.ID, Outcome: exec.Outcome()})
 }
 
 func (p *progress) apply(

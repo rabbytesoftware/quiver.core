@@ -11,6 +11,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -20,7 +21,7 @@ import (
 type sideRun struct {
 	axRuntime   asynx.Asynx[domainRuntime.ArrowRuntime]
 	starter     starter
-	printout    runtimeinternal.Printout
+	printout    printout
 	drains      shutdown.Group
 	followPorts func(
 		ctx context.Context,
@@ -31,7 +32,7 @@ type sideRun struct {
 func SideRun(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	starter starter,
-	printout runtimeinternal.Printout,
+	printout printout,
 	drains shutdown.Group,
 	followPorts func(
 		ctx context.Context,
@@ -61,8 +62,6 @@ func (s *sideRun) run(
 	s.followPorts(ctx, rt.Ref)
 	defer s.followPorts(ctx, rt.Ref)
 	sheet := s.printout.Open(ctx, rt.Ref, run.Method, run.ID)
-	defer s.printout.Close(ctx, rt.Ref, run.Method, run.ID)
-	defer func() { _ = sheet.File.Close() }()
 
 	exec := s.starter.Start(ctx, wizardPkg.RunRequest{
 		ID:        run.ID,
@@ -77,6 +76,9 @@ func (s *sideRun) run(
 	})
 	p := &progress{owner: s, ns: rt.Ref, run: run}
 	p.follow(ctx, exec)
+	_ = sheet.File.Close()
+	s.printout.Close(ctx, rt.Ref, run.Method, run.ID)
+	s.send(ctx, side.End{Namespace: rt.Ref, ExecutionID: run.ID, Outcome: exec.Outcome()})
 }
 
 func (s *sideRun) send(

@@ -164,7 +164,7 @@ A stop waits for the program and never ends it by force ([wizard.md § Stopping 
 
 #### Output
 
-`internal/printout` is the only owner of the transcript engine. It opens a file before a run, closes it after the run, takes it up again after a restart, and removes the arrow's files when it is uninstalled or forgotten. A step that failed keeps the last lines of what it printed itself: the wizard notes where the output stood before and after each step, so the lines of an earlier step never stand under a later one. `ReadOutput` and `FollowOutput` are what `OutputUsecase` calls. A file that can't be opened costs a line in Core's log and never the run.
+`internal/printout` is the only owner of the transcript engine. It opens a file before a run, closes it before the row says that the run is over, takes it up again after a restart, and removes the arrow's files when it is uninstalled or forgotten. A step that failed keeps the last lines of what it printed itself: the wizard notes where the output stood before and after each step, so the lines of an earlier step never stand under a later one. `ReadOutput` and `FollowOutput` are what `OutputUsecase` calls. A file that can't be opened costs a line in Core's log and never the run.
 
 #### Shutdown
 

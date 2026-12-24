@@ -3,9 +3,8 @@ package archive
 import (
 	"errors"
 	"fmt"
-	"io/fs"
+	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/filename"
@@ -25,8 +24,21 @@ func (a *archive) remove(
 	for _, slot := range a.slotsOf(owner) {
 		err = errors.Join(err, a.forget(slot))
 	}
+	maps.DeleteFunc(a.lost, func(slot Slot, _ *LostError) bool { return slot.owner == owner })
 	a.discard()
 	return err
+}
+
+func (a *archive) lose(
+	slot Slot,
+	run string,
+	cause error,
+) error {
+	a.lost[slot] = &LostError{run: run, cause: cause}
+	if _, ok := a.latest[slot]; !ok {
+		return nil
+	}
+	return a.forget(slot)
 }
 
 func (a *archive) forget(
@@ -49,8 +61,8 @@ func (a *archive) Rename(
 	defer a.mu.Unlock()
 
 	owner, next := filename.Filename(from), filename.Filename(to)
-	moving := a.slotsOf(owner)
-	if len(moving) == 0 || owner == next {
+	moving, lost := a.slotsOf(owner), a.lostOf(owner)
+	if owner == next || len(moving)+len(lost) == 0 {
 		return nil
 	}
 	if err := a.remove(next); err != nil {
@@ -58,6 +70,10 @@ func (a *archive) Rename(
 	}
 	for _, slot := range moving {
 		err = errors.Join(err, a.move(slot, Slot{owner: next, method: slot.method}))
+	}
+	for slot, run := range lost {
+		delete(a.lost, slot)
+		a.lost[Slot{owner: next, method: slot.method}] = run
 	}
 	return err
 }
@@ -95,6 +111,14 @@ func (a *archive) slotsOf(
 	return found
 }
 
+func (a *archive) lostOf(
+	owner string,
+) map[Slot]*LostError {
+	lost := maps.Clone(a.lost)
+	maps.DeleteFunc(lost, func(slot Slot, _ *LostError) bool { return slot.owner != owner })
+	return lost
+}
+
 func (a *archive) leave(
 	run *held,
 ) {
@@ -119,12 +143,4 @@ func (a *archive) isGone(
 	}
 	tidy(run.Folder())
 	return true
-}
-
-func tidy(
-	folder string,
-) {
-	if err := os.Remove(folder); err == nil || errors.Is(err, fs.ErrNotExist) {
-		_ = os.Remove(filepath.Dir(folder))
-	}
 }

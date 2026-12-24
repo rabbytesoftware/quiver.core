@@ -134,13 +134,14 @@ func TestTail_WhileAndAfterARun_JoinsTheHalves(
 	write(t, file, "one\ntwo\nthree\n")
 	b.tick()
 	write(t, file, "four\n")
-	want := transcript.Excerpt{Run: "run-1", Text: "three\nfour\n", Truncated: true}
+	want := transcript.Excerpt{Run: "run-1", Text: "three\nfour\n", Truncated: true, Running: true}
 
 	got, err := b.Tail(t.Context(), key, 2)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 
 	b.Close(t.Context(), key)
+	want.Running = false
 	got, err = newBench(t, b.folder, 20).Tail(t.Context(), key, 2)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
@@ -159,7 +160,7 @@ func TestTail_ProgramWithoutNewlines_StaysUnderTheLimit(
 	got, err := b.Tail(t.Context(), key, 1)
 
 	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: strings.Repeat("x", 500), Truncated: true}, got)
+	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: strings.Repeat("x", 500), Truncated: true, Running: true}, got)
 }
 
 func TestNotRecorded_EveryRead_SaysSo(
@@ -247,7 +248,7 @@ func TestFollow_MethodRunsAgain_EndsTheOldOne(
 	assert.False(t, open)
 	got, err := b.Tail(t.Context(), transcript.Key{Owner: arrow, Method: "_execute"}, 5)
 	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "run-2"}, got)
+	assert.Equal(t, transcript.Excerpt{Run: "run-2", Running: true}, got)
 	_, err = b.Tail(t.Context(), key, 5)
 	assert.ErrorIs(t, err, transcript.ErrNotRecorded)
 }
@@ -307,7 +308,7 @@ func TestFollow_LagsWhileTheMethodRunsAgain_GetsItsOwnRunToTheEnd(
 	require.NoError(t, feed.Err())
 	got, err := b.Tail(t.Context(), later, 1000)
 	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "run-2", Text: strings.Repeat("another run\n", 40)}, got)
+	assert.Equal(t, transcript.Excerpt{Run: "run-2", Text: strings.Repeat("another run\n", 40), Running: true}, got)
 	assert.NoFileExists(t, filepath.Join(b.folder, folder, "_execute", "run-1.log"))
 }
 
@@ -355,7 +356,7 @@ func TestOpen_SeveralArrowsAtOnce_KeepsThemApart(
 		k := transcript.Key{Owner: domain.Namespace(fmt.Sprintf("github.com/user/repo%d@stable", i)), Method: "_execute"}
 		got, err := b.Tail(t.Context(), k, 5)
 		require.NoError(t, err)
-		assert.Equal(t, transcript.Excerpt{Run: "run", Text: fmt.Sprintf("arrow %d\n", i)}, got)
+		assert.Equal(t, transcript.Excerpt{Run: "run", Text: fmt.Sprintf("arrow %d\n", i), Running: true}, got)
 	}
 }
 
@@ -407,7 +408,7 @@ func TestExcerpt_PartOfARun_IsOnlyThatPart(
 	got, err := b.Excerpt(t.Context(), key, transcript.Part{From: from, To: to, Lines: 9, Bytes: 100})
 
 	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: "one\ntwo\n", Truncated: true}, got)
+	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: "one\ntwo\n", Truncated: true, Running: true}, got)
 }
 
 func TestResume_AfterARestart_KeepsTheLimitAgain(
@@ -426,7 +427,7 @@ func TestResume_AfterARestart_KeepsTheLimitAgain(
 	assert.Zero(t, info.Size())
 	got, err := after.Tail(t.Context(), key, 1)
 	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: "23456789ab", Truncated: true}, got)
+	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: "23456789ab", Truncated: true, Running: true}, got)
 }
 
 func TestResume_AnotherRunWasRecorded_LeavesItAlone(
@@ -476,7 +477,7 @@ func TestRename_Version_TakesItsOutputAlong(
 
 	got, err := b.Tail(t.Context(), transcript.Key{Owner: renamed, Method: "_execute"}, 5)
 	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: "run-1"}, got)
+	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: "run-1", Running: true}, got)
 	for _, k := range []transcript.Key{key, stale} {
 		_, err = b.Tail(t.Context(), k, 5)
 		assert.ErrorIs(t, err, transcript.ErrNotRecorded)
@@ -502,7 +503,7 @@ func TestRemove_Arrow_LeavesOnlyTheOthers(
 	require.ErrorIs(t, err, transcript.ErrNotRecorded)
 	got, err := b.Tail(t.Context(), other, 5)
 	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "other"}, got)
+	assert.Equal(t, transcript.Excerpt{Run: "other", Running: true}, got)
 }
 
 func TestLimit_AnotherProgramWrites_FileIsSmallAfterwards(
@@ -563,7 +564,7 @@ func TestLimit_OlderHalfCannotBeKept_StillHolds(
 
 	got, err := b.Tail(t.Context(), key, 1)
 	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "run-1", Truncated: true}, got)
+	assert.Equal(t, transcript.Excerpt{Run: "run-1", Truncated: true, Running: true}, got)
 }
 
 func TestShutdown_CutsOffWhoFollows(

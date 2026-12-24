@@ -140,6 +140,13 @@ func (p *prints) Close(
 	p.calls <- "close " + method + " " + executionID
 }
 
+func (p *prints) Remove(
+	context.Context,
+	domain.Namespace,
+) {
+	p.calls <- "remove"
+}
+
 func (p *prints) Resume(
 	_ context.Context,
 	_ domain.Namespace,

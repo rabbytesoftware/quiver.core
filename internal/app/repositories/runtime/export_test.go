@@ -51,7 +51,7 @@ func NewTestable(
 	repo.exposure = exposure.New(repo.nb, repo.GetRuntime)
 	repo.stopping = stopping.New(repo.GetState)
 	repo.Launch = launch.New(axRuntime, asm, repo.GetRuntime)
-	repo.printout = printout.New(&mocks.Transcript{}, repo.GetRuntime)
+	repo.printout = printout.New(&mocks.Transcript{})
 	repo.Output = repo.printout
 
 	repo.reactions = runtimeinternal.CatalogHooks{
@@ -87,7 +87,7 @@ func WithTranscript(
 	kept transcript.Transcript,
 ) Runtime {
 	repo := rt.(*runtimeRepository)
-	repo.printout = printout.New(kept, repo.GetRuntime)
+	repo.printout = printout.New(kept)
 	repo.Output = repo.printout
 	return repo
 }

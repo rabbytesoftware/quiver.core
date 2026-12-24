@@ -288,7 +288,7 @@ func New(
 	repo.exposure = exposure.New(nb, repo.GetRuntime)
 	repo.stopping = stopping.New(repo.GetState)
 	repo.Launch = launch.New(axRuntime, planned, repo.GetRuntime)
-	repo.printout = printout.New(transcript, repo.GetRuntime)
+	repo.printout = printout.New(transcript)
 	repo.Output = repo.printout
 	repo.reactions = runtimeinternal.CatalogHooks{
 		MarkInstalled:         markInstalled,

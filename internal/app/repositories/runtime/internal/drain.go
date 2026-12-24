@@ -25,6 +25,7 @@ type drain struct {
 	executionID string
 	method      string
 	attacher    attacher
+	release     func()
 	report      drainReport
 }
 
@@ -42,9 +43,6 @@ func (d *drain) adopted(
 ) {
 	defer d.hooks.portsMayChange(ctx, d.ns)
 	d.execution(ctx, exec)
-	if d.hooks.Printout != nil {
-		d.hooks.Printout.Close(ctx, d.ns, d.method, d.executionID)
-	}
 }
 
 func (d *drain) events(
@@ -201,17 +199,19 @@ func (d *drain) finish(
 	ctx context.Context,
 	exec wizardPkg.Execution,
 ) {
-	if d.report.superseded {
-		return
-	}
 	ctx = context.WithoutCancel(ctx)
 	outcome := exec.Outcome()
 	if d.report.goesOn || outcome == "" {
 		slog.DebugContext(ctx, "runtime: the run goes on without Core", "ns", d.ns)
 		return
 	}
+	d.release()
+	if d.report.superseded {
+		return
+	}
 	if outcome == domainRuntime.ExecutionOutcomeSuccess {
 		d.stampCatalog(ctx)
+		d.removePrintout(ctx)
 	}
 	left := exec.Left()
 	if !d.end(ctx, outcome, left) {
@@ -274,6 +274,15 @@ func (d *drain) stampCatalog(
 	if err := d.stamp(ctx, time.Now().UTC()); err != nil {
 		slog.ErrorContext(ctx, "runtime: stamping the catalog failed", "ns", d.ns, "method", d.method, "err", err)
 	}
+}
+
+func (d *drain) removePrintout(
+	ctx context.Context,
+) {
+	if d.method != domain.MethodUninstall || d.hooks.Printout == nil {
+		return
+	}
+	d.hooks.Printout.Remove(ctx, d.ns)
 }
 
 func (d *drain) stamp(

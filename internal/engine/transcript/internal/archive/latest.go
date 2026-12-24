@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/note"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"
 )
 
 const latestFile = "latest.json"
@@ -37,25 +36,4 @@ func unnameLatest(
 		return fmt.Errorf("archive: forget: %w", err)
 	}
 	return nil
-}
-
-func loadLatest(
-	folder string,
-	half int64,
-) (*held, error) {
-	root, err := os.OpenRoot(folder)
-	if err != nil {
-		return nil, fmt.Errorf("archive: folder: %w", err)
-	}
-	defer func() { _ = root.Close() }()
-
-	named, err := note.Read[latest](root, latestFile)
-	if err != nil {
-		return nil, fmt.Errorf("archive: latest run: %w", err)
-	}
-	rec, err := recording.Load(folder, named.Run, half)
-	if err != nil {
-		return nil, fmt.Errorf("archive: latest run: %w", err)
-	}
-	return &held{Run: Run{Recording: rec, ID: named.Run}}, nil
 }

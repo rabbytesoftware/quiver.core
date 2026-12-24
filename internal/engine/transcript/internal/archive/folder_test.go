@@ -1,4 +1,4 @@
-package archive_test
+package archive
 
 import (
 	"os"
@@ -7,63 +7,53 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/archive"
 )
 
-func TestNew_AfterACrash_KeepsOnlyTheLastRunOfEachMethod(
+func filled(
 	t *testing.T,
-) {
-	folder := t.TempDir()
-	begin(t, archive.New(folder, half), serve, "one", "serving")
-	place := filepath.Join(folder, owner, "_execute")
-	for _, name := range []string{"zero.log", "zero.old", "latest.json.new"} {
-		take(t, place, name)
+	names ...string,
+) string {
+	t.Helper()
+	folder := filepath.Join(t.TempDir(), "arrow", "_execute")
+	require.NoError(t, os.MkdirAll(folder, 0o700))
+	for _, name := range names {
+		require.NoError(t, os.WriteFile(filepath.Join(folder, name), nil, 0o600))
 	}
-	take(t, folder, "a file")
-	take(t, folder, filepath.Join("unnamed", "_execute", "one.log"))
+	return folder
+}
 
-	a := archive.New(folder, half)
+func TestKeepOnly_KeepsTheFilesOfTheRunAndItsName(
+	t *testing.T,
+) {
+	folder := filled(t, "one.log", "one.old", "two.log", latestFile)
 
-	assert.Equal(t, []string{"latest.json", "one.log"}, names(t, place))
-	assert.Equal(t, []string{"a file", owner}, names(t, folder))
-	run, release, err := a.Hold(serve)
+	require.NoError(t, keepOnly(folder, "one"))
+
+	entries, err := os.ReadDir(folder)
 	require.NoError(t, err)
-	defer release()
-	_, isOver := run.End()
-	assert.True(t, isOver)
-	_, text := read(t, a, serve)
-	assert.Equal(t, "serving", text)
+	assert.Len(t, entries, 3)
+	assert.NoFileExists(t, filepath.Join(folder, "two.log"))
+	assert.Error(t, keepOnly(filepath.Join(folder, "gone"), "one"))
 }
 
-func TestNew_NameIsUnreadable_IsNoOutputUntilTheRunIsTakenBack(
+func TestFoldersIn_AreNotItsFiles(
 	t *testing.T,
 ) {
-	folder := t.TempDir()
-	begin(t, archive.New(folder, half), serve, "one", "serving")
-	place := filepath.Join(folder, owner, "_execute")
-	require.NoError(t, os.WriteFile(filepath.Join(place, "latest.json"), []byte("{"), 0o600))
+	folder := filled(t, "one.log")
 
-	a := archive.New(folder, half)
-
-	_, _, err := a.Hold(serve)
-	require.ErrorIs(t, err, archive.ErrNoRun)
-	require.ErrorIs(t, a.Resume(serve, "two"), archive.ErrNoRun)
-	require.NoError(t, a.Resume(serve, "one"))
-	_, text := read(t, a, serve)
-	assert.Equal(t, "serving", text)
-	assert.Equal(t, []string{"latest.json", "one.log"}, names(t, place))
+	assert.Equal(t, []string{"_execute"}, foldersIn(filepath.Dir(folder)))
+	assert.Empty(t, foldersIn(folder))
+	assert.Empty(t, foldersIn(filepath.Join(folder, "gone")))
 }
 
-func TestNew_LastRunHasNoFile_IsNoOutput(
+func TestTidy_RemovesOnlyWhatIsEmpty(
 	t *testing.T,
 ) {
-	folder := t.TempDir()
-	begin(t, archive.New(folder, half), serve, "one", "serving")
-	require.NoError(t, os.Remove(filepath.Join(folder, owner, "_execute", "one.log")))
+	full, empty := filled(t, "one.log"), filled(t)
 
-	_, _, err := archive.New(folder, half).Hold(serve)
+	tidy(full)
+	tidy(empty)
 
-	require.ErrorIs(t, err, archive.ErrNoRun)
-	assert.Empty(t, names(t, folder))
+	assert.DirExists(t, full)
+	assert.NoDirExists(t, filepath.Dir(empty))
 }

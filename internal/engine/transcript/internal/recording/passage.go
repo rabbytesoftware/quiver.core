@@ -101,7 +101,7 @@ func (r *recording) linesIn(
 func lineFromEnd(
 	text []byte,
 	lines int,
-) (start int, missing int) {
+) (start, missing int) {
 	end := len(text)
 	for lines > 0 {
 		end = bytes.LastIndexByte(text[:end], '\n')

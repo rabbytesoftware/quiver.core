@@ -32,7 +32,7 @@ func DrainExecution(
 		hooks.ReconcileVersionBadge = reconcileVersionBadge[0]
 	}
 
-	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method}
+	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method, release: func() {}}
 	d.execution(ctx, exec)
 }
 
@@ -46,7 +46,7 @@ func SuperviseExecution(
 	w wizardPkg.Wizard,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) {
-	superviseExecution(ctx, exec, req, executionID, hooks, w, axRuntime)
+	superviseExecution(ctx, exec, req, executionID, hooks, w, axRuntime, func() {})
 }
 
 func DrainExecutionWithHooks(
@@ -58,7 +58,7 @@ func DrainExecutionWithHooks(
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) {
-	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method}
+	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method, release: func() {}}
 	d.execution(ctx, exec)
 }
 

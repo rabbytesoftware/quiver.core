@@ -17,7 +17,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -30,15 +29,6 @@ const (
 type desk struct {
 	printout.Printout
 	folder string
-	row    *domainRuntime.ArrowRuntime
-	fail   error
-}
-
-func (d *desk) read(
-	context.Context,
-	domain.Namespace,
-) (*domainRuntime.ArrowRuntime, error) {
-	return d.row, d.fail
 }
 
 func newDesk(
@@ -56,7 +46,7 @@ func (d *desk) over(
 	t.Helper()
 	kept := transcript.New(d.folder, 64<<10, make(chan time.Time))
 	t.Cleanup(func() { require.NoError(t, kept.Shutdown(context.Background())) })
-	return printout.New(kept, d.read)
+	return printout.New(kept)
 }
 
 func (d *desk) prints(
@@ -84,34 +74,51 @@ func numbered(
 	return text.String()
 }
 
-func TestReadOutput_SaysWhatTheLastRunPrinted(
+func TestReadOutput_SaysWhatTheLastRunPrintedAndWhetherItGoesOn(
 	t *testing.T,
 ) {
 	d := newDesk(t)
 	d.prints(t, "backup", "run-1", numbered(1, 30))
-	tests := map[string]struct {
-		row  *domainRuntime.ArrowRuntime
-		want bool
+	steps := []struct {
+		name    string
+		do      func()
+		running bool
 	}{
-		"it is the arrow's run":  {&domainRuntime.ArrowRuntime{Execution: &domainRuntime.Execution{ID: "run-1"}}, true},
-		"it is the run beside":   {&domainRuntime.ArrowRuntime{SideRun: &domainRuntime.Execution{ID: "run-1"}}, true},
-		"another run is going":   {&domainRuntime.ArrowRuntime{Execution: &domainRuntime.Execution{ID: "run-2"}}, false},
-		"nothing is known of it": {nil, false},
+		{"it began", func() {}, true},
+		{"it is over", func() { d.Close(t.Context(), ns, "backup", "run-1") }, false},
+		{"its program was taken back", func() { d.Resume(t.Context(), ns, "backup", "run-1") }, true},
+		{"another run ended", func() { d.Close(t.Context(), ns, "backup", "run-2") }, true},
 	}
 
-	for name, tc := range tests {
-		t.Run(name, func(
-			t *testing.T,
-		) {
-			d.row = tc.row
+	for _, step := range steps {
+		step.do()
 
-			got, err := d.ReadOutput(t.Context(), ns, "backup", 2)
+		got, err := d.ReadOutput(t.Context(), ns, "backup", 2)
 
-			require.NoError(t, err)
-			assert.Equal(t, models.Output{
-				Method: "backup", ExecutionID: "run-1", Text: numbered(29, 30), Truncated: true, Running: tc.want,
-			}, got)
-		})
+		require.NoError(t, err)
+		assert.Equal(t, models.Output{
+			Method: "backup", ExecutionID: "run-1", Text: numbered(29, 30), Truncated: true, Running: step.running,
+		}, got, step.name)
+	}
+}
+
+func TestOutput_CouldNotBeKept_SaysWhy(
+	t *testing.T,
+) {
+	d := newDesk(t)
+	d.prints(t, "backup", "run-1", "saved\n")
+	owner, err := os.ReadDir(d.folder)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(d.folder, owner[0].Name(), "backup", "run-2.log"), nil, 0o600))
+
+	assert.Zero(t, d.Open(t.Context(), ns, "backup", "run-2"))
+
+	_, read := d.ReadOutput(t.Context(), ns, "backup", 2)
+	_, follow := d.FollowOutput(t.Context(), ns, "backup", 2)
+	for _, err := range []error{read, follow} {
+		require.ErrorIs(t, err, apperrors.ErrOutputNotFound)
+		_, sentence, _ := apperrors.Describe(err)
+		assert.Contains(t, sentence, "the output of the last run could not be kept: ")
 	}
 }
 
@@ -125,18 +132,6 @@ func TestOutput_NeverRan_IsNotFound(
 
 	require.ErrorIs(t, read, apperrors.ErrOutputNotFound)
 	require.ErrorIs(t, follow, apperrors.ErrOutputNotFound)
-}
-
-func TestReadOutput_RowCannotBeRead_Fails(
-	t *testing.T,
-) {
-	d := newDesk(t)
-	d.prints(t, "backup", "run-1", "done\n")
-	d.fail = assert.AnError
-
-	_, err := d.ReadOutput(t.Context(), ns, "backup", 2)
-
-	require.ErrorIs(t, err, assert.AnError)
 }
 
 func TestFollowOutput_StartsWithTheTailAndEndsWithTheRun(
@@ -240,34 +235,18 @@ func TestOpen_FolderCannotBeMade_DropsTheOutput(
 	assert.Zero(t, d.over(t).Open(t.Context(), ns, "_execute", "run-1"))
 }
 
-func TestClose_ArrowWasUninstalled_RemovesAllItPrinted(
+func TestRemove_TakesEveryMethodOfTheArrow(
 	t *testing.T,
 ) {
-	tests := map[string]struct {
-		row    *domainRuntime.ArrowRuntime
-		method string
-		kept   bool
-	}{
-		"uninstalled":         {&domainRuntime.ArrowRuntime{State: domain.ArrowStateAbsent}, domain.MethodUninstall, false},
-		"forgotten":           {nil, domain.MethodUninstall, false},
-		"uninstall failed":    {&domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}, domain.MethodUninstall, true},
-		"install that failed": {&domainRuntime.ArrowRuntime{State: domain.ArrowStateAbsent}, domain.MethodInstall, true},
-	}
+	d := newDesk(t)
+	d.prints(t, "_execute", "run-1", "hello\n")
+	d.prints(t, "_uninstall", "run-2", "bye\n")
 
-	for name, tc := range tests {
-		t.Run(name, func(
-			t *testing.T,
-		) {
-			d := newDesk(t)
-			d.row = tc.row
-			d.prints(t, "_execute", "run-1", "hello\n")
-			d.prints(t, tc.method, "run-2", "bye\n")
+	d.Remove(t.Context(), ns)
 
-			d.Close(t.Context(), ns, tc.method, "run-2")
-
-			_, err := d.ReadOutput(t.Context(), ns, "_execute", 1)
-			assert.Equal(t, tc.kept, err == nil)
-		})
+	for _, method := range []string{"_execute", "_uninstall"} {
+		_, err := d.ReadOutput(t.Context(), ns, method, 1)
+		assert.ErrorIs(t, err, apperrors.ErrOutputNotFound)
 	}
 }
 
@@ -284,6 +263,7 @@ func TestFollowOutput_OfAnUninstall_GivesItsLastLinesThenEnds(
 	require.NoError(t, err)
 	require.NoError(t, sheet.File.Close())
 	d.Close(t.Context(), ns, domain.MethodUninstall, "run-1")
+	d.Remove(t.Context(), ns)
 
 	assert.Equal(t, "all is gone\n", <-feed.Text)
 	_, more := <-feed.Text
@@ -303,7 +283,7 @@ func TestRenameOutput_TakesItAlong(
 
 	got, err := d.ReadOutput(t.Context(), other, "_execute", 1)
 	require.NoError(t, err)
-	assert.Equal(t, models.Output{Method: "_execute", ExecutionID: "run-1", Text: "hello\n"}, got)
+	assert.Equal(t, models.Output{Method: "_execute", ExecutionID: "run-1", Text: "hello\n", Running: true}, got)
 	_, err = d.ReadOutput(t.Context(), ns, "_execute", 1)
 	assert.ErrorIs(t, err, apperrors.ErrOutputNotFound)
 }
@@ -347,9 +327,10 @@ func TestPrintout_DiskFails_NeverStopsTheArrow(
 			return transcript.Excerpt{}, broken
 		},
 	}
-	p := printout.New(kept, (&desk{}).read)
+	p := printout.New(kept)
 
 	p.Close(t.Context(), ns, domain.MethodUninstall, "run-1")
+	p.Remove(t.Context(), ns)
 	p.Resume(t.Context(), ns, "_execute", "run-1")
 	assert.Empty(t, p.LastLines(t.Context(), ns, "_execute", "run-1", transcript.Part{To: 9}))
 	require.ErrorIs(t, p.RenameOutput(t.Context(), ns, other), broken)
