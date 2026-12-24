@@ -88,6 +88,7 @@ The graph repository has no subscription of its own: its edges are written by th
 | Pattern | Where registered | Purpose |
 |---|---|---|
 | `runtime.begun.*` | `runtime/internal/reactions.go::RegisterReactions()` | Starts a `wizard.Start()` execution and a goroutine that drains its events back into Asynx via `AdvanceStep`, `RecordPID`, and `EndExecution` commands. Once the run has started, and again once it has ended, it settles the arrow's ports ([netbridge.md §9](netbridge.md)) |
+| `runtime.*` | `runtime/internal/reactions.go` | Tells `runtime/internal/stopping` that a runtime has changed, so a start that waits for a stopping service looks at its state again |
 | `runtime.begun.*` | `runtime/internal/hooks.go::OnRuntimeBegun()` (callback API) | Public registration shape — wired to hub |
 | `runtime.ended.*` | `runtime/internal/hooks.go::OnRuntimeEnded()` (callback API) | Public registration shape — wired to hub and to usecases (`onRuntimeEnded`) |
 | `runtime.recovered.*` | `runtime/internal/hooks.go::OnRuntimeRecovered()` (callback API) | Public registration shape — wired to hub |

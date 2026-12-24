@@ -25,16 +25,16 @@ Defined in `netbridge.go`:
 
 | Method | What it does |
 |---|---|
-| `Reserve(ctx, owner, []PortRequest) error` | Gives each named port a number, unless the owner already has one under that name. The router isn't asked. One request that fails doesn't stop the others; the errors are joined. |
-| `Expose(ctx, owner, names) error` | Makes the open ports of the owner exactly the ones named: opens those, closes the rest. Calling it again with the same names changes nothing. An empty list closes everything. |
-| `Release(ctx, owner) error` | Closes and gives up every port of the owner. |
+| `Reserve(ctx, owner, []PortRequest) error` | Gives each named port a number. Without a number from the person a name keeps the one it has. With one the reservation moves to it, or the whole call is refused with a `PortTakenError` before anything has changed. The router isn't asked. Any other request that fails doesn't stop the rest; the errors are joined. |
+| `Expose(ctx, owner, names) error` | Makes the open ports of the owner exactly the ones named: opens those, closes the rest. Calling it again with the same names changes nothing. An empty list closes everything. It returns when the router has answered, or when its context ends. |
+| `Release(ctx, owner) error` | Gives up every port of the owner. The ones that are open are closed afterwards; the caller doesn't wait for the router. |
 | `Ports(ctx, owner) ([]ReservedPort, error)` | What the owner holds, by number. `Open` is true only while the router has said yes and the lease it granted hasn't run out. |
 | `Reassign(ctx, from, to) error` | Moves every port of one owner to another, with its number, its name and whether it is open. The router isn't asked: nothing changes for it. |
 | `Forwards() bool` | Whether this Quiver opens ports at all (`netbridge.enabled`). |
 | `StartRenewal(ctx)` / `StopRenewal(ctx) error` | Start and stop asking the router again for every open port. Starting twice is one renewal, and one that was stopped doesn't start again; stopping interrupts the round in progress and waits until it has ended, for as long as its context lasts. |
-| `Shutdown(ctx) error` | Stops the renewal, drains the aggregates and closes the read model it opened. Ports stay open on the router: an arrow outlives Core. |
+| `Shutdown(ctx) error` | Stops the renewal and every question to a router, drains the aggregates and closes the read model it opened. Ports stay open on the router: an arrow outlives Core. |
 
-A router that refuses is never an error of `Expose` or `Release`: it is logged, and shows as `Open: false` in `Ports`. What they return is a failure to read or record.
+A router that refuses is never an error of `Expose` or `Release`: it is logged, and shows as `Open: false` in `Ports`. What they return is a failure to read or record, or `ErrStopped` after `Shutdown`.
 
 ---
 
@@ -46,7 +46,8 @@ From `internal/domain/netbridge`:
 |---|---|---|
 | `Protocol` | `tcp`, `udp`, `tcp/udp` | `tcp/udp` is two mappings and two binds. |
 | `PortDef` | `Name`, `Protocol`, `Default`, `Required` | What the manifest declares. `Default` 0 means no preference. `Validate()` checks name, range and protocol; unique names are checked by the manifold ruleset (`ruleset/arrow/netbridge.go`). |
-| `PortRequest` | `Name`, `Protocol`, `Preferred` | One port to reserve. |
+| `PortRequest` | `Name`, `Protocol`, `Preferred`, `Chosen` | One port to reserve. `Preferred` is tried first and may be replaced by another number. `Chosen` is the number a person gave: it is this one or none. 0 means not given, for both. |
+| `PortTakenError` | `Name`, `Number` | A chosen number that can't be had. |
 | `ReservedPort` | `Name`, `Protocol`, `Number`, `Open` | One port as it is now. |
 
 `PortAllocation` (`internal/ports/port_allocation.go`) is the aggregate, private to the engine:
@@ -56,8 +57,10 @@ From `internal/domain/netbridge`:
 | `Port` | The number, and the aggregate's ID. |
 | `Protocol` | |
 | `OwnerKey` | |
-| `Name` | The name in the manifest. Empty on a port an earlier Quiver allocated, until its owner reserves that number under a name. |
-| `Open` | Whether the port should be open. It is recorded **before** the router is asked, so a Core that dies in between finds the port at the next start and closes it. |
+| `Name` | The name in the manifest. Empty on a number its owner gave up while the router still had it open, and on a port an earlier Quiver allocated, until its owner reserves that number under a name. `Ports` leaves nameless ones out. |
+| `Open` | Whether the router may have the port open. It is recorded **before** the router is asked, so a Core that dies in between finds the port at the next start and closes it. |
+
+Which numbers a run **needs** is a third fact, and it is only in memory: `Expose` sets it. A port that is recorded as open and that no run of this process needs is closed. So a Core that starts closes what the last one left open, without a list of who left it.
 
 ---
 
@@ -75,29 +78,48 @@ A program can learn its port from a file that install wrote, and then no step of
 
 The same function gives the reservation, the ports a run records and opens, and the ports its consent names. So no run can open a port its consent doesn't name.
 
+A port the method doesn't use is reserved too when the person gave it a number: the run is told that number, but doesn't open it.
+
 ---
 
 ## 5. Reserving
 
+The number a run is told and the number that is opened are always the same, because both are the reservation.
+
 ```mermaid
 flowchart TD
-    A[Reserve owner, requests] --> B{Owner holds this name?}
-    B -- Yes, same protocol or open --> C[Kept as it is]
-    B -- Yes, another protocol --> D[Given up, and asked again with the same number]
-    B -- No --> E{Owner holds the preferred number without a name?}
-    E -- Yes --> F[It gets the name]
-    E -- No --> G{Preferred number free?}
-    G -- Yes --> H[AllocatePort]
-    G -- No --> I[Next free number in the configured range]
-    I --> H
-    D --> G
+    A[Reserve owner, requests] --> B{A person gave numbers?}
+    B -- Yes --> C{Every one of them can be had?}
+    C -- No --> X[PortTakenError, nothing has changed]
+    C -- Yes --> D[The names leave their old numbers and get the given ones]
+    B -- No --> E{Owner holds this name?}
+    D --> E
+    E -- Yes --> F{A run needs it, or it can still be listened on, with the same protocol?}
+    F -- Yes --> K[Kept as it is]
+    F -- No --> G[Given up]
+    E -- No --> H{Preferred number can be had?}
+    G --> H
+    H -- Yes --> I[The name gets it]
+    H -- No --> J[Next number of the range that can be had]
+    J --> I
 ```
 
-A number is free when the read model doesn't know it and the operating system lets Netbridge bind it, with TCP, UDP or both. A bind that fails means "in use" and isn't reported.
+All the numbers a person gave are looked at before anything changes, so two names of one arrow can change numbers with each other, and a refused call leaves every reservation as it was. The person's numbers are given out before any default.
 
-Before a free number is claimed its aggregate is read. If that one is already claimed, the read model has missed it: it is saved there and the search goes on. After 64 of those in one call the answer is `ErrNoPortAvailable`.
+A number can be had when both are true:
 
-One lock covers reserving, and each command's projection is awaited before the next is sent. Without that, the second port of an arrow could be given the number the first has just taken.
+- **Nobody holds it.** The owner itself may: under the same name, under no name, or under a name that leaves it in this call. A number that is still open for another protocol is held until it is closed.
+- **No program listens on it.** `listening.go` tries to listen, with TCP, UDP or both. It tries every address family and the local addresses by themselves, because macOS lets a program listen on all addresses while another one listens on `0.0.0.0` or `127.0.0.1` only. An address on which not even a free port can be had, like IPv6 on a computer without it, says nothing about the number. Neither does one that needs more rights: macOS refuses `127.0.0.1:80` to an ordinary user, but not port 80 on all addresses.
+
+A number nobody asked for must also be one Quiver itself could listen on, on all addresses. So where a port below 1024 needs more rights, a default of 80 becomes another number, but a person who gives 80 gets it: the program may have the rights Quiver doesn't have.
+
+A number that a run needs isn't tried: the program that listens on it is the arrow's own.
+
+Before a number is judged free its aggregate is read. If that one is claimed, the read model has missed it: it is saved there first.
+
+A number that is given up while the router may have it open loses its name and is closed. Only then can anyone else get it. Until then its owner can take it back.
+
+One lock covers reserving, and each command's projection is awaited before the next is sent. Without that, the second port of an arrow could be given the number the first has just taken. The lock is held for reading and recording only, never while a router is asked, so a start never waits for one.
 
 ---
 
@@ -106,20 +128,28 @@ One lock covers reserving, and each command's projection is awaited before the n
 | Moment | Order |
 |---|---|
 | Opening | Record `OpenPort`, then ask the router |
-| Closing | Ask the router, then record `ClosePort` |
+| Closing | Ask the router, then record `ClosePort`, or `DeallocatePort` for a number that was given up |
 
-In both orders a port the router may have open is recorded as open. When Core dies in the middle, the next start finds it and settles it again.
+In both orders a port the router may have open is recorded as open. When Core dies in the middle, the next start finds it and closes it.
+
+`forwarding.go` settles one number at a time: it takes the number's turn (`core/turn`), reads what is recorded and needed at that moment, and then asks the router to open, to close, or nothing. So an older request can't undo a newer one, and one arrow never waits for the router's answer to another. An answer to a close that arrives when the port is needed again isn't recorded.
+
+| The router | What happens |
+|---|---|
+| Refuses to open | The port stays recorded and needed, and is asked for again when it is due |
+| Refuses to close, or doesn't answer | The port stays recorded as open, but is never renewed. It is asked to close again when it is due, and at the next start. When the lease has certainly run out it counts as closed |
+| Never opened it | Nothing is asked when it closes: a mapping of that number is another device's |
+
+Whoever asks stops waiting as soon as its context ends. What a context ended before it was done is never recorded as done: a port whose closing was interrupted stays recorded as open.
 
 `internal/router` talks to the router:
 
-- It looks for one when the first port has to be opened or closed, never at start: a Quiver whose arrows need no ports asks nothing of the network. Each protocol has 5 seconds to answer. When none was found it looks again the next time; one that was found is kept, unless the search was cut short.
+- It looks for one when the first port has to be opened or closed, never at start: a Quiver whose arrows need no ports asks nothing of the network. Each protocol has 5 seconds to answer. One that was found is kept until it refuses: when every known way refuses, it searches again and asks once more. So a router that was replaced, or got another address, is found without a restart.
 - **Open** asks each protocol in order and stops at the first that says yes. It remembers until when the router said the port stays open, counted from the moment before it asked, on the wall clock: a computer that slept has lost its leases too.
-- **Close** asks every protocol, because the one that opened the port may have been another process.
-- One exchange, over all protocols, has 20 seconds.
-- The router is asked one thing at a time, in the order it was told. Whoever asks stops waiting as soon as its context ends. NAT-PMP can't be interrupted, so an exchange that was given up may go on for up to 3 seconds more. The next one waits for it, so a port that is closed can't be opened again by an older request. `Shutdown` waits for it too.
-- What a context ended before it was done is never recorded as done: a port whose closing was interrupted stays recorded as open.
+- **Close** asks every protocol, because the one that opened the port may have been another process, and each of them has to say yes.
+- One try, over all protocols, has 20 seconds.
 
-A lock covers opening, closing, moving and releasing, so a renewal can't open a port again that is just being closed. Reserving has a lock of its own and never waits for a router.
+A refusal can be clear or in doubt. It is in doubt when the router didn't answer, or opened only one of two protocols (`strategies.ErrInDoubt`): the port may be open, so it is closed again later. After a clear one nothing was opened and nothing is closed.
 
 ### Protocols
 
@@ -127,10 +157,14 @@ A lock covers opening, closing, moving and releasing, so a renewal can't open a 
 
 | Strategy | File | Found when | Mapping |
 |---|---|---|---|
-| UPnP | `upnp.go` | A gateway answers with a WAN connection | `AddPortMapping` with the lease, in whole seconds. A router that only takes permanent mappings refuses it. |
-| NAT-PMP | `natpmp.go` | The default gateway answers `GetExternalAddress` | `AddPortMapping` with the lease. A router may hand out another external port than the one asked for: that mapping is given back and counts as refused, because the arrow would be told a number that doesn't reach it. |
+| UPnP | `upnp.go` | A gateway answers with a WAN connection | `AddPortMapping` with the lease, in whole seconds. |
+| NAT-PMP | `natpmp.go` | The default gateway answers `GetExternalAddress` | `AddPortMapping` with the lease. The router says how long it grants, which may be less. It may also hand out another external port than the one asked for: that mapping is given back and counts as refused, because the arrow would be told a number that doesn't reach it. |
 
-`tcp/udp` is two mappings, and both must succeed. A port that somebody opened on the router by hand isn't detected.
+`tcp/udp` is two mappings, and both must succeed.
+
+Quiver deletes only what it made. Before a UPnP mapping is deleted it is read, and it is left alone unless it points at this computer and its description is Quiver's. A mapping that is gone is a success. When a router can't be asked whose a mapping is, it isn't deleted, and the lease ends it. NAT-PMP keeps mappings apart by device itself.
+
+Some UPnP routers only open ports for good (fault 725). Those ports stay closed: Quiver always asks for a limited time, so that nothing stays open after it is gone. The reason is logged once.
 
 NAT-PMP exchanges have 3 seconds each: the library's own retries take about two minutes on a gateway that doesn't speak it.
 
@@ -138,9 +172,18 @@ NAT-PMP exchanges have 3 seconds each: the library's own retries take about two 
 
 ## 7. Renewal
 
-`internal/renewal` asks again for every port recorded as open: once when it starts, and then each half lease. That keeps a lease from running out, gives a port back to a router that restarted and forgot it, and opens the ones a router refused before.
+`internal/renewal` looks at every port recorded as open: once when it starts, and then every 30 seconds, or each half lease when that is shorter. Looking asks nothing of a router. A port is asked for only when it is due:
 
-The app layer starts it after the ports of runs that ended with the last Core have been closed, so the first round can't open them again. It is stopped first thing at shutdown.
+| The port | Due |
+|---|---|
+| Was opened | After half of the time the router granted, which may be less than what was asked |
+| Was refused while an earlier lease still runs | After half of what is left of it |
+| Was refused otherwise, or refused to close | After half of the lease that is asked for |
+| Is unknown to this process | At once |
+
+That keeps a lease from running out, gives a port back to a router that restarted and forgot it, opens the ones a router refused before, and closes the ones it refused to close. A port that no run needs is closed in the same round and never renewed. The first round of a start therefore closes everything the last Core left open.
+
+The app layer starts it once the rows are recovered. It is stopped first thing at shutdown.
 
 ### Shutdown
 
@@ -150,7 +193,7 @@ A phase of the shutdown gets a share of the time, about 1.4 seconds for the whol
 |---|---|---|
 | `app.Container` for the renewal | A quarter | The round is interrupted, and `Shutdown` waits for it again |
 | `exposure.Stop` for the ports of the runs that just ended | Half | They are interrupted, and it waits until they have ended |
-| `Shutdown`, first for the renewal, then its own aggregate, then the router | A quarter for each of the two waits | The aggregate has drained by then |
+| `Shutdown`, for the renewal, then for the questions still open, then its own aggregate | A quarter for each of the first two waits | They are interrupted, and the aggregate drains |
 
 What wasn't closed is still recorded as open, and is closed at the next start.
 
@@ -160,7 +203,7 @@ A Core that dies leaves its ports open for at most one lease. The next start clo
 
 ## 8. Persistence
 
-The aggregate is keyed by the number. Every command snapshots.
+The aggregate is keyed by the number. Every command snapshots. `DeallocatePort` leaves the zero value, which counts as free. It snapshots too: after a snapshot store that failed, the aggregate would otherwise be built from an older one, and a freed number would read as claimed.
 
 | Command | Refused when | Event |
 |---|---|---|
@@ -172,7 +215,7 @@ The aggregate is keyed by the number. Every command snapshots.
 
 `internal/projections` follows `port.*`: `port.Deallocated` deletes the row and every other event saves it. The row lives in the events database itself when that is SQLite (`bind.Host`), so it is readable the moment `Send` returns, and a write that fails drops the event with it. With an injected or in-memory store it is an ordinary subscription.
 
-`store.PortStore` adds `FindByPort`, `FindByOwner` and `FindByName` to the generic store. Production uses `NewPortHosted`, which also copies in the rows an earlier release kept in `store/netbridge_ports.db`. `NewPortSQLite` and `NewPortMemory` are for a builder without a hosted event store, and for tests.
+`store.PortStore` adds `FindByPort`, `FindByOwner` and `FindByName` to the generic store. A projection that fails is logged. Production uses `NewPortHosted`, which also copies in the rows an earlier release kept in `store/netbridge_ports.db`. `NewPortSQLite` and `NewPortMemory` are for a builder without a hosted event store, and for tests.
 
 ---
 
@@ -181,16 +224,17 @@ The aggregate is keyed by the number. Every command snapshots.
 | Moment | What happens |
 |---|---|
 | A manifest is read | The ruleset checks each `PortDef` and that names are unique. |
-| A method is assembled | `Reserve` for the ports this method uses. The manifest's `default` is preferred, or the number the caller gave for that name. Then every reserved port of the arrow is a variable of the steps, with its number. A port that is `required` and has no number stops the start; others are skipped and logged. |
-| A run has begun, or ended | `Expose` with the ports that the runtime row says are open, by `runtime/internal/exposure`. It reads the row at that moment instead of trusting the event, so events that arrive late or twice can't leave a port open. |
+| A method is assembled | `Reserve` for the ports this method uses. The number a person gave for that name is `Chosen`; the one of the last run, or else the manifest's `default`, is `Preferred`. Then every reserved port of the arrow is a variable of the steps, with its number, whatever the caller or an earlier run said. A number that can't be had refuses the run with `port_taken`, before anything of it starts, its services included. A port that is `required` and has no number stops the start; others are skipped and logged. |
+| A method is assembled while the arrow runs | The ports of the program and of the method that runs keep their number, whatever the person gives: a method beside a server gets the number the server listens on. |
+| A run has begun, or ended | `Expose` with the ports that the runtime row says are open, by `runtime/internal/exposure`. It reads the row at that moment instead of trusting the event, so events that arrive late or twice can't leave a port open. One arrow is settled one at a time; two arrows don't wait for each other. A row that can't be read has no open ports. |
 | A method runs beside nothing, or fails, is stopped or killed | The same: its end closes what it opened. |
-| Core starts | After the rows are recovered, `Expose` for every arrow Core knows: a run that ended with Core has none. Then renewal starts. An arrow that still runs (`detached`) keeps its ports. |
-| Core shuts down | Renewal stops, and the runs that end with Core close their ports. An `execute` that outlives Core keeps them. |
+| Core starts | After the rows are recovered renewal starts, and its first round closes every port that no run of this process needs. That includes the ports of an arrow that still runs (`detached`): Core can't tell when it ends, so its ports would stay open for good. |
+| Core shuts down | Renewal stops, and the runs that end with Core close their ports. Those of an `execute` that outlives Core stay open until the next start, or for one lease. |
 | Uninstall | Nothing: the numbers stay with the arrow, so a reinstall gets the same ones. |
 | The runtime is forgotten (Reset, or the arrow is removed) | `Release`. When it fails the runtime isn't forgotten, so it can be tried again. |
-| An arrow becomes another row | `Reassign`. |
+| An arrow becomes another row | `Reassign`, so it keeps its numbers and stays open. It is used from switching to another version on. |
 
-An arrow never waits for a router. Everything in `exposure` happens beside the run, and a router that is slow or gone delays neither a start nor Core's own start.
+An arrow never waits for a router. Assembling and beginning a run take one turn per arrow, so a second start can't move the reservation between the two. Everything in `exposure` happens beside the run, and a router that is slow or gone delays neither a start nor Core's own start.
 
 ---
 
@@ -201,7 +245,7 @@ An arrow never waits for a router. Everything in `exposure` happens beside the r
 | `config.netbridge.enabled` | `true` | Off: numbers are still reserved, nothing is ever opened, no router is looked for, and no method asks for internet access. |
 | `config.netbridge.ephemeral_port_start` | `49152` | First number of the range that is searched. |
 | `config.netbridge.ephemeral_port_end` | `65535` | Last number of that range. |
-| `config.netbridge.lease` | `1h` | How long a router is asked to keep a port open. It is asked again after half of it. |
+| `config.netbridge.lease` | `1h` | How long a router is asked to keep a port open. A router may grant less. It is asked again after half of what it granted. |
 
 They are read when Netbridge is built, so a change needs a restart.
 
@@ -214,10 +258,12 @@ The builder (`builder.go`) needs an event store and a snapshot store. The rest i
 | Error | When |
 |---|---|
 | `ErrNoPortAvailable` | No number in the range is free. |
-| `ErrPortOutOfRange` | The preferred number is outside 1–65535. |
+| `ErrPortOutOfRange` | A number is outside 1–65535. |
+| `*netbridge.PortTakenError` (`internal/domain/netbridge`) | A number a person gave is held by another arrow or name, or a program listens on it. The app layer answers `port_taken`. |
+| `ErrStopped` | A router should be asked after `Shutdown`. |
 | `ErrBuildFailed` | A store is missing, or the aggregate can't be built. |
 
-`router.ErrRefused` and `strategies.ErrOtherPort` stay inside the engine: they are logged.
+`router.ErrRefused` and the errors of `strategies` stay inside the engine: they are logged.
 
 ---
 
@@ -225,17 +271,21 @@ The builder (`builder.go`) needs an event store and a snapshot store. The rest i
 
 ```
 internal/engine/netbridge/
-├── netbridge.go       # The interface and its implementation
-├── builder.go         # Construction and defaults
-├── allocation.go      # Which number is free
+├── netbridge.go          # The interface, what an owner holds, and recording
+├── allocation.go         # Reserve: which name gets which number
+├── forwarding.go         # Expose: opens, closes and renews
+├── listening.go          # Whether a program listens on a number
+├── listening_address.go
+├── listen_fn.go
+├── builder.go            # Construction and defaults
 ├── errors.go
 └── internal/
-    ├── ports/         # PortAllocation, the aggregate
+    ├── ports/         # PortAllocation, the aggregate, and its events
     ├── commands/      # allocate, open, close, reassign, deallocate
     ├── projections/   # port.* → the read model
     ├── store/         # PortStore: hosted, SQLite, memory
     ├── router/        # Finds a router, opens and closes, remembers until when
-    ├── renewal/       # Asks again, each half lease
+    ├── renewal/       # The rounds that look at every open port
     ├── strategies/    # UPnP and NAT-PMP
     └── mocks/
 ```
@@ -246,8 +296,11 @@ Tests never reach a router. The engine's own tests pass `WithStrategies` fakes, 
 
 ## 13. Invariants
 
-- A port is open only while a run that names it goes on, or for one lease after Core died.
+- A port is open only while a run of this Core that names it goes on, or for one lease after Core died or the router refused to close it.
+- The number a run is told is the number that is opened.
 - A port the router may have open is recorded as open.
+- A mapping of another device is never deleted.
+- No lock is held while a router is asked.
 - Opening or closing never fails a run.
 - A number stays with its arrow, under its name, for as long as the arrow's runtime lives.
 - No method opens a port its consent doesn't name.

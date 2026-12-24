@@ -210,7 +210,7 @@ Triggered when the user follows a collection through the API. The use case layer
 | `ReassignPort` | `port.Reassigned` | yes | allocated |
 | `DeallocatePort` | `port.Deallocated` | yes | allocated |
 
-`AllocatePort` gives a number to an owner under a name, closed. `OpenPort` is recorded before the router is asked and `ClosePort` after it, so a port the router may have open is always recorded as open. `ReassignPort` changes the owner, or gives a name to a port that an earlier Quiver allocated without one; whether it is open stays. `DeallocatePort` emits the zero value, which counts as free for the next `AllocatePort`. The rules around them are in [netbridge.md](netbridge.md).
+`AllocatePort` gives a number to an owner under a name, closed. `OpenPort` is recorded before the router is asked and `ClosePort` after it, so a port the router may have open is always recorded as open. `ReassignPort` changes the owner, gives a name to a port that has none, or takes the name off a number that was given up while the router may still have it open; whether it is open stays. `DeallocatePort` emits the zero value, which counts as free for the next `AllocatePort`. The rules around them are in [netbridge.md](netbridge.md).
 
 ---
 

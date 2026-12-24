@@ -327,7 +327,7 @@ manifest carrying it as inferred.
 |-------|---------|
 | `name` | The variable steps and the program read the number from, as `${NAME}` |
 | `protocol` | `tcp`, `udp` or `tcp/udp` |
-| `default` | The number to prefer. Another one is given when it is taken, so a program must read the variable |
+| `default` | The number to prefer. Another one is given when it is taken, so a program must read the variable. A number the person gives when starting is the one that is used, or the run is refused |
 | `required` | Whether a run is refused when there is no number for it |
 
 A port has a number and, while something needs it, an opening to the internet. The number is

@@ -1853,7 +1853,7 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-                        "description": "State violation, e.g. an update while the previous one is still settling, or a service of the arrow could not be started",
+                        "description": "State violation, e.g. an update while the previous one is still settling, a service of the arrow could not be started, or a port number that was asked for is already in use",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }

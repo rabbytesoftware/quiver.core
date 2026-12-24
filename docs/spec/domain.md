@@ -368,7 +368,9 @@ runs: starting it starts them, and they stop when no running arrow needs them.
 ## 10. `netbridge` subpackage
 
 `PortDef` and `Protocol` model what a manifest declares. `PortRequest` (`Name`,
-`Protocol`, `Preferred`) asks the engine for a number, and `ReservedPort` (`Name`,
+`Protocol`, `Preferred`, `Chosen`) asks the engine for a number: `Preferred` may be
+replaced by another one, `Chosen` is the person's and is had or refused with a
+`PortTakenError` (`Name`, `Number`). And `ReservedPort` (`Name`,
 `Protocol`, `Number`, `Open`) is what an arrow holds. See [netbridge.md](netbridge.md).
 
 `PortDef` (`internal/domain/netbridge/port_def.go`):

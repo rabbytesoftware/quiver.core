@@ -306,12 +306,12 @@ Other transient states (`installing`, `uninstalling`, `updating`, `stopping`, `d
 
 ### Ports and services after a restart
 
-Recovering the rows comes first. Then two things follow from the rows as they are now, not from what the last Core was doing:
+Recovering the rows comes first. Then two things follow:
 
-- **Ports.** Every arrow Core knows is settled: the ports of a run that ended with the last Core are closed on the router. Only after that does the renewal of open ports start, so it can't open them again. It happens beside the start of Core, which never waits for a router. A `detached` arrow keeps its ports, because it still runs.
+- **Ports.** The renewal of open ports starts, and its first round closes every port the last Core left open: no run of this process needs one. It doesn't look at the rows, so a port whose arrow is unknown is closed too. It happens beside the start of Core, which never waits for a router.
 - **Services.** One that Quiver started for an arrow that has ended is stopped.
 
-`RecordDetached` clears the execution, and with it the names of the ports and whether the arrow was started as a service. So the ports of a detached arrow stay open until it is stopped, and a detached service is left for the person to stop.
+`RecordDetached` clears the execution, and with it the names of the ports and whether the arrow was started as a service. So the ports of a detached arrow are closed although it still runs: Core can't tell when it ends, and an open port must never outlive the program behind it. A detached service is left for the person to stop.
 
 ### How a recovered detached process is later signalled
 

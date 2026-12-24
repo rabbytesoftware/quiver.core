@@ -235,7 +235,7 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 |--------|------------------------|-----------|--------|
 | `Install(ctx, ns, userVars)` | `arrow.ResolveCatalogued`, `arrow.Exists`, `arrow.CheckAvailable`, `arrow.Advance`, `graph.Resolve`, `arrow.AddDependency`, `runtime.BeginInstall` (per dep, then root), `runtime.ListenEnded` (sync wait). | A row nothing is installed from whose `Available` is set is first judged again against a fresh snapshot and advanced in place to what stands ahead now (an unreachable re-check falls back to the recorded `Available`; a target that cannot be read is logged and the recorded release installs); then resolves the dep plan; catalogues every declared dependency that has no row yet (as a non-user-installed row keyed by its declared selector) before installing any; installs each dep synchronously by sending `BeginInstall` and waiting on `runtime.ended.<dep>`; finally sends `BeginInstall` for the root. Idempotent — skips deps already in non-absent states. | `ErrNotFound`, `ErrFetchFailed`, plus dep-install failures. |
 | `Uninstall(ctx, ns, userVars)` | `graph.HasDependents`, `runtime.BeginUninstall` | Refuses if any other installed arrow depends on `ns`. The `runtime.ended.<ns>` reaction (`onUninstallEnded`) handles cascading orphan cleanup of non-user-installed deps. | `ErrDependentsExist`, `ErrStateViolation`. |
-| `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` (default) or the lifecycle's update bracket (when `method == _update`) | For `_update` on a `ready`, `outdated` or `running` row, runs the update bracket: re-resolve and record `Available` (nothing ahead: no-op; `Update` reports it as not started, which the API answers with 200), stop if running, stage the target manifest (`arrow.RefreshToTarget`), mark and sync dependency changes, then `BeginUpdate`, which runs the target's `update:` steps — or, for a target that declares none (every manifest Fletcher drafts), its `install:` steps again, in place. The settling of its end commits it (see below). A second bracket for a row whose previous one is unsettled is refused. `_execute` starts the arrow's services first (see [Services](#services)). Any other method is a plain `BeginExecution`. | `ErrStateViolation`, `ErrServiceFailed`. |
+| `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` (default) or the lifecycle's update bracket (when `method == _update`) | For `_update` on a `ready`, `outdated` or `running` row, runs the update bracket: re-resolve and record `Available` (nothing ahead: no-op; `Update` reports it as not started, which the API answers with 200), stop if running, stage the target manifest (`arrow.RefreshToTarget`), mark and sync dependency changes, then `BeginUpdate`, which runs the target's `update:` steps — or, for a target that declares none (every manifest Fletcher drafts), its `install:` steps again, in place. The settling of its end commits it (see below). A second bracket for a row whose previous one is unsettled is refused. `_execute` starts the arrow's services first (see [Services](#services)). Any other method is a plain `BeginExecution`. | `ErrStateViolation`, `ErrServiceFailed`, `ErrPortTaken`. |
 | `Stop(ctx, ns)` | `arrow.ResolveCatalogued`, `runtime.BeginStop` | The wizard cancellation happens inside the runtime repository's drain machinery. | `ErrStateViolation`. |
 | `RuntimeExists(ctx, ns)` | `runtime.RuntimeExists` | — | — |
 | `Reset(ctx, ns)` | `runtime.Forget` | Forgets the runtime, which clears one that is stuck, releases its ports, and stops the services only it needed. No run ends here, so nothing else would stop them. The catalog row stays. | — |
@@ -258,9 +258,10 @@ An arrow's services run while it runs. `lifecycle/internal/deps/services.go` sta
 
 | Moment | What happens |
 |---|---|
-| `_execute` | The arrow's state is checked first, so a start that is refused starts nothing. Then every service is started, each after its own, and then the arrow. A tool isn't running, so the services a tool names aren't started. |
+| `_execute` | The arrow's state is checked first, and that its run can be assembled: every variable is given and every port number can be had (`runtime.CheckExecution`). So a start that is refused starts no service. Then every service is started, each after its own, and then the arrow. A tool isn't running, so the services a tool names aren't started. |
 | A service already runs, or is `detached` | Left as it is. |
-| It is still stopping, or runs one of its own methods | The start waits until that has ended, or until the caller gives up. |
+| It is stopping | The start waits until it has left that state, however it does: by ending, by a reset or by recovery. The caller giving up ends the wait too (`runtime.AwaitStopped`). |
+| It runs one of its own methods, or is being installed or updated | `ErrServiceFailed` at once. |
 | It can't be started, or isn't installed | The arrow isn't started. The answer is `ErrServiceFailed` with the service's name, and the services started for this are stopped again. |
 | The arrow can't begin, or ends at once | The same: its services are stopped again. |
 | Any run ends, a runtime is reset, or Core has recovered its rows | Every running service that Quiver started is stopped, unless an arrow that names it is `running`, `stopping`, `draining` or `detached`. An arrow that is stopping counts, so its stop steps can still use the service. |
@@ -272,7 +273,7 @@ What can't be read is kept: a service is stopped only when it is certain that no
 
 #### What an arrow can do
 
-`lifecycle.Methods` gives install, update, execute, stop and uninstall as far as the arrow has them, and then its custom methods in the manifest's order. `_stop` is there when there is something to run. `runtime.Methods` fills each one's consent with the ports a run of it would open, from the same function the run itself uses. Starting an arrow also starts its services, so their ports are added to `_execute`, each with the arrow it belongs to. One that runs already is named too, so the answer doesn't depend on the moment. Before the arrow is installed only its own ports are named, because its services may not have a manifest here yet.
+`lifecycle.Methods` gives install, update, execute, stop and uninstall as far as the arrow has them, and then its custom methods in the manifest's order. `_stop` is there when there is something to run. `runtime.Methods` fills each one's consent with the ports a run of it would open, from the same function the run itself uses. Starting an arrow also starts its services, so their ports are added to `_execute`, each with the arrow it belongs to. One that runs already is named too, so the answer doesn't depend on the moment. Before the arrow is installed only its own ports are named, because its services may not have a manifest here yet. When the services can't be read, only its own ports are named too, and the reason is logged: the arrow's detail never fails because of a service.
 
 ### 3.3 CollectionUsecase — `usecases/collection.go`
 
@@ -318,8 +319,8 @@ The assembler builds the variable map in six priority layers (later layers win):
 | 2 | Dep built-ins + named exports | For each `Tool` and `Service` edge in the OS target: `<dep>.INSTALL_PATH` from `vault.WorkDir(depNs)`, plus every entry in the dep target's `Exports` map (relative paths anchored to the dep's `INSTALL_PATH`). |
 | 3 | Manifest defaults | `arrow.Variables[].Default`. |
 | 4 | Stored vars | `runtime.LastReturn.Variables` from the previous execution, without what is computed for each run and without a variable that has no default. |
-| 5 | Ports | `netbridge.Reserve` for the ports this method uses, then the number of every port the arrow holds, under its name. A required port without a number stops the assembly; an optional one is left out and logged. |
-| 6 | User overrides | `userVars` passed by the API caller, without the built-ins. |
+| 5 | User overrides | `userVars` passed by the API caller, without the built-ins and without the declared ports. |
+| 6 | Ports | `netbridge.Reserve` for the ports this method uses and for those the caller gave a number, then the number of every port the arrow holds, under its name. A required port without a number stops the assembly; an optional one is left out and logged. |
 
 After all layers merge, the assembler refuses an execution that misses a declared variable **its own steps use** (`ErrMissingVariable`). It asks only for those: demanding every variable of the arrow would block an uninstall for a value only the install reads.
 
@@ -329,6 +330,15 @@ Why some values of the previous execution aren't carried on:
 - A variable without a default has to be answered each time. A remembered answer would let a second update install the first one's file without asking.
 
 A port is read from netbridge instead of the previous execution, because the arrow holds it. A method that runs beside a server gets the number that server listens on, and an arrow that was never told a port by a run still knows it.
+
+A number the caller gives under a port's name isn't a variable but a wish to the reservation, which moves to it. So the number the steps are told is always the one that is opened. The run is refused before any step when it can't be had:
+
+| The caller gave | Answer |
+|---|---|
+| Nothing, or an empty text | The port keeps the number it has |
+| A number another arrow or name holds, or on which a program listens | `ErrPortTaken`, with the port's name and number |
+| Something that is no number from 1 to 65535 | `ErrInvalidConfig` |
+| Any number, while a run of the arrow uses that port | The port keeps its number, and the method is told that one |
 
 A workdir the vault can't give is fatal: the steps would run in the daemon's own directory.
 

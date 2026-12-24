@@ -27,7 +27,7 @@ internal/api/        ← HTTP + WebSocket delivery (Gin)
 internal/app/        ← Orchestration: usecases, repositories, hub
 internal/engine/     ← Stateless business engines
 internal/adapter/    ← Storage backends (SQLite via Asynx + GORM)
-internal/core/       ← Process singletons: config, paths, logger, logring, fns, shutdown
+internal/core/       ← Process singletons: config, paths, logger, logring, fns, shutdown, turn
 internal/domain/     ← Pure types and state machines (no I/O, no internal imports)
 ```
 
@@ -313,7 +313,7 @@ repositories/<name>/
 
 `repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync, the services that run with an arrow, and removing dependencies nobody needs. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, `internal/cataloguing/` adding and removing a row and marking it as asked for by the user, `internal/validation/` the answer about a manifest, `internal/versioncheck/` one version check and the outdated badge it leaves, `internal/starcheck/` the stars of a repository and when they are asked for again, `internal/measuring/` the walks that count an arrow's folder, and `internal/watch/` the periodic version check. Its `internal/store/` answers through one folder per question under `store/internal/`: `listing/` the catalog's list, `catalogued/` the row a namespace names, `detail/` the detail view and the preview of what has no row, `uncatalogued/` the manifest of a namespace with no row, resolved once for everyone who asks at the same time, `search/` the catalog's search, and `versionclaim/` who may run the passive version check. `store/` itself keeps the interface, the vault and manifold resolution (`resolver.go`, `held.go`) and the selectors (`selector.go`).
 
-In the runtime repository, `internal/launch/` holds the Begin* commands and the errors they answer with, `internal/draining/` the count of one-shot drains a shutdown waits for, `internal/assembler/` what a run is made of (`planned.go` adds the exposed entries and the ports it opens), `internal/exposure/` keeps an arrow's open ports equal to its run, `internal/openports/` names the ports a run opens, `internal/methodlist/` lists what an arrow can do, and `internal/serviceruns/` finds the services that run for another arrow.
+In the runtime repository, `internal/launch/` holds the Begin* commands, the check that a run could begin and the errors they answer with, `internal/stopping/` the wait for a runtime that is stopping, `internal/draining/` the count of one-shot drains a shutdown waits for, `internal/assembler/` what a run is made of (`planned.go` adds the exposed entries and the ports it opens), `internal/exposure/` keeps an arrow's open ports equal to its run, `internal/openport/` names the ports a run opens, `internal/methodlist/` lists what an arrow can do, and `internal/servicerun/` finds the services that run for another arrow.
 
 `repositories/internal/` holds the container's wiring (§5.4): `lookup/` the catalog questions other repositories ask, `keepusage/` the measuring of an arrow's folder after a run that changed it, `manifestrefresh/` the refresh of a row's manifest before a run, `preinstalled/` the probe of an arrow that is already installed, and `shelfconfig/` the shelf settings as the recommendation repository takes them.
 
@@ -546,9 +546,9 @@ From usecases, always use the app-layer `graph.Graph` (not `engine/deptree` dire
 
 ### 15.10 Port allocation — `engine/netbridge`
 
-Called only by the runtime repository: the variable assembler reserves the ports a method uses (`Reserve`, `Ports`), and `runtime/internal/exposure` opens and closes them as runs begin and end (`Expose`). Which ports a method uses is `methodports.MethodPorts`, the one answer for reserving, opening and consent. New features needing ports should declare them as `netbridge` entries in the manifest.
+Called only by the runtime repository: the variable assembler reserves the ports a method uses (`Reserve`, `Ports`), and `runtime/internal/exposure` opens and closes them as runs begin and end (`Expose`), with the ports `runtime/internal/openport` names for a run. Which ports a method uses is `methodports.MethodPorts`, the one answer for reserving, opening and consent. New features needing ports should declare them as `netbridge` entries in the manifest.
 
-**Do NOT:** open or close a port anywhere else, wait for a router while an arrow starts, decide which ports a method uses a second time, reach a real router from a test (`internal/mocks.Netbridge`, or `WithStrategies` fakes inside the engine).
+**Do NOT:** open or close a port anywhere else, wait for a router while an arrow starts or while a lock is held, tell a run another number than the one it holds, decide which ports a method uses a second time, reach a real router from a test (`internal/mocks.Netbridge`, or `WithStrategies` fakes inside the engine).
 
 ### 15.11 OS exposure + PATH — inside `engine/wizard`
 
@@ -566,7 +566,7 @@ Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `
 
 ### 15.13 Runtime execution state — `app/repositories/runtime`
 
-Injected into usecases. Methods include: `GetState`, `GetRuntime`, `BeginInstall`, `BeginExecution`, `BeginService` (the same start, recorded as made for another arrow), `ServiceRuns`, `Methods`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `MarkOutdated`, `ListenEnded`, `ReconcileVersionBadge`, and event hooks. Read the interface in `internal/app/repositories/runtime/runtime.go`.
+Injected into usecases. Methods include: `GetState`, `GetRuntime`, `BeginInstall`, `BeginExecution`, `CheckExecution` (whether its run could be assembled, without beginning it), `BeginService` (the same start, recorded as made for another arrow), `AwaitStopped`, `ServiceRuns`, `Methods`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `MarkOutdated`, `ListenEnded`, `ReconcileVersionBadge`, and event hooks. Read the interface in `internal/app/repositories/runtime/runtime.go`.
 
 **Do NOT:** check process state via `os.FindProcess`, subscribe to Asynx topics for runtime events from usecases.
 
