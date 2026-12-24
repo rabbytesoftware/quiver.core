@@ -769,15 +769,23 @@ func TestSettler_WhatWasKeptGoesOnceItIsNoLongerNeeded(
 		t.Run(tc.name, func(t *testing.T) {
 			a, rt, _ := commitFixture(true, nil)
 			tc.hurt(a)
-			uc, forgotten := newUC(a, rt, &mocks.MockGraph{}), 0
-			uc.kept.ForgetInstalledFn = func(domain.Namespace) error {
-				forgotten++
-				return assert.AnError
-			}
+			uc := newUC(a, rt, &mocks.MockGraph{})
+			forgotten := countForgotten(uc.kept)
 
 			require.ErrorIs(t, tc.do(uc), tc.fails)
 
-			assert.Equal(t, tc.goes, forgotten)
+			assert.Equal(t, tc.goes, *forgotten)
 		})
 	}
+}
+
+func countForgotten(
+	kept *mocks.Manifests,
+) *int {
+	forgotten := new(int)
+	kept.ForgetInstalledFn = func(domain.Namespace) error {
+		*forgotten++
+		return assert.AnError
+	}
+	return forgotten
 }
