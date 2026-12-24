@@ -2,6 +2,9 @@ package installation
 
 import (
 	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
@@ -46,4 +49,20 @@ func (h *harness) Install(
 		return false, err
 	}
 	return true, nil
+}
+
+func TestNew_EveryPartReadsTheSameRepositories(
+	t *testing.T,
+) {
+	arrow, runtime, graph, brackets := &mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, bracket.NewTargets()
+
+	got := New(arrow, runtime, graph, brackets)
+
+	assert.Equal(t, &installation{
+		planner: &planner{orders: &orders{arrow: arrow, runtime: runtime, graph: graph}, brackets: brackets},
+		awaiter: &awaiter{runtime: runtime},
+		arrow:   arrow,
+		runtime: runtime,
+		graph:   graph,
+	}, got)
 }
