@@ -66,3 +66,7 @@ Output has its state for #287: 6ea4305c (points 73 to 82: the last lines of a fl
 
 ## 23:38Z
 ffc822eb: go on with its checks when the downloads' run allows. Output gets one more small state (83 and 84: recording/anew.go and one test of the wizard); when it is FINISHED merge it, run what it touches and the coverage run of CI once on that, and name that hash.
+
+## 23:42Z
+Switching is built: 0d4b9d51 (S14 to S30). It is under review and gets a small state on top (S31: `Execute` with `_uninstall` goes to `Uninstall`; S32: the end of a run whose state has moved). Join it after the downloads as planned. One thing from S30 for the join by hand: only the runner's loop writes the ledger. `GoOn` had a goroutine of its own beside it, an older entry replaced a newer one and the job was never concluded. After the join nothing else writes it either, the downloads' and the extensions' ways included; say in STATUS how you made sure.
+Output's first ten minutes of the pull request run on ffc822eb already, so leave that commit as it is.
