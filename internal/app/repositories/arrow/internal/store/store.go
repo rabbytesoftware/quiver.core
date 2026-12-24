@@ -47,6 +47,10 @@ type Store interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
+	ResolveFoundManifest(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
 	// ResolveInstall settles the identity a namespace is installed under and
 	// what that identity resolves to right now: a refless namespace follows
 	// its repository's default channel, any other keeps its ref as the
@@ -164,6 +168,7 @@ type storeService struct {
 	stopRechecks context.CancelFunc
 	vault        vault.Vault
 	manifold     manifold.Manifold
+	found        *storeService
 }
 
 func New(
@@ -213,16 +218,35 @@ func newStore(
 	}
 	r.uncatalogued = uncatalogued.New(r.resolveRefless, newResolver(v, m, o.onRefreshed), r.resolveAtTarget)
 	r.detail = detail.New(st, m, r.ResolveManifest)
+	r.found = r.unattended()
 	return r, nil
+}
+
+func (r *storeService) unattended() *storeService {
+	m := r.manifold
+	if m != nil {
+		m = manifold.Found(m)
+	}
+	u := &storeService{
+		db:           r.db,
+		onRefreshed:  r.onRefreshed,
+		recheckStop:  r.recheckStop,
+		stopRechecks: r.stopRechecks,
+		vault:        r.vault,
+		manifold:     m,
+	}
+	u.uncatalogued = uncatalogued.New(u.resolveRefless, newResolver(u.vault, m, u.onRefreshed), u.resolveAtTarget)
+	return u
 }
 
 func (r *storeService) Stop() {
 	r.stopRechecks()
-	r.rechecking.Wait()
+	r.Wait()
 }
 
 func (r *storeService) Wait() {
 	r.rechecking.Wait()
+	r.found.rechecking.Wait()
 }
 
 func (r *storeService) NeedsVersionCheck(
@@ -298,6 +322,13 @@ func (r *storeService) ResolveManifest(
 		return row, nil
 	}
 	return r.uncatalogued.Resolve(ctx, ns)
+}
+
+func (r *storeService) ResolveFoundManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return r.found.ResolveManifest(ctx, ns)
 }
 
 func (r *storeService) ResolveCatalogued(

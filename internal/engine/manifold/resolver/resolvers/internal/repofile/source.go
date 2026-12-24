@@ -27,13 +27,20 @@ func (s *source) snapshot(
 	return s.remote.fetch(ctx, s.room, func(
 		offer *packp.AdvRefs,
 	) (*packp.UploadPackRequest, error) {
-		commit, err := commitOf(offer, ref)
-		if err != nil {
-			return nil, err
-		}
-		s.commit = commit
-		return withoutFiles(offer, commit)
+		return s.choose(offer, ref)
 	})
+}
+
+func (s *source) choose(
+	offer *packp.AdvRefs,
+	ref string,
+) (*packp.UploadPackRequest, error) {
+	commit, err := commitOf(offer, ref)
+	if err != nil {
+		return nil, err
+	}
+	s.commit = commit
+	return withoutFiles(offer, commit)
 }
 
 func (s *source) tree() (*object.Tree, error) {
@@ -48,10 +55,11 @@ func (s *source) file(
 	ctx context.Context,
 	blob plumbing.Hash,
 ) ([]byte, error) {
-	if s.room.HasEncodedObject(blob) != nil {
-		if err := s.bring(ctx, blob); err != nil {
-			return nil, err
-		}
+	if s.room.HasEncodedObject(blob) == nil {
+		return s.stored(blob)
+	}
+	if err := s.bring(ctx, blob); err != nil {
+		return nil, err
 	}
 	return s.stored(blob)
 }

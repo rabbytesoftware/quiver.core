@@ -353,9 +353,22 @@ func (m *manifold) ResolveArrowAtCommit(
 	ref string,
 	commit string,
 ) (*domain.Arrow, []byte, string, error) {
-	arrow, raw, filename, err := m.ResolveArrow(ctx, ns.WithRef(commit))
+	return arrowAtCommit(ctx, ns, ref, commit, m.ResolveArrow)
+}
+
+func arrowAtCommit(
+	ctx context.Context,
+	ns domain.Namespace,
+	ref string,
+	commit string,
+	resolve func(
+		ctx context.Context,
+		namespace domain.Namespace,
+	) (*domain.Arrow, []byte, string, error),
+) (*domain.Arrow, []byte, string, error) {
+	arrow, raw, filename, err := resolve(ctx, ns.WithRef(commit))
 	if err != nil && ref != "" && ref != commit && !isFinal(err) {
-		arrow, raw, filename, err = m.ResolveArrow(ctx, ns.WithRef(ref))
+		arrow, raw, filename, err = resolve(ctx, ns.WithRef(ref))
 	}
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("manifold: resolve arrow %s at %s (commit %s): %w", ns, ref, commit, err)

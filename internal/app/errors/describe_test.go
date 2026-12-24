@@ -226,7 +226,9 @@ func TestDescribe_WrappedErrors(
 		},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			assert.Equal(t, tc.want, describe(tc.err))
 		})
 	}

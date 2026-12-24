@@ -27,18 +27,25 @@ func TestSource_File_WhatIsThereIsNotFetched(
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
-			ctx := context.Background()
-			room, err := scratch.New(t.TempDir(), 1<<20, ctx.Err)
-			require.NoError(t, err)
-			t.Cleanup(func() { assert.NoError(t, room.Remove()) })
+			room := roomOf(t)
 			kept := keep(t, room, "manifest")
 
-			content, err := (&source{room: room, limit: tc.limit}).file(ctx, kept)
+			content, err := (&source{room: room, limit: tc.limit}).file(context.Background(), kept)
 
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.want, string(content))
 		})
 	}
+}
+
+func roomOf(
+	t *testing.T,
+) scratch.Scratch {
+	t.Helper()
+	room, err := scratch.New(t.TempDir(), 1<<20, context.Background().Err)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, room.Remove()) })
+	return room
 }
 
 func keep(

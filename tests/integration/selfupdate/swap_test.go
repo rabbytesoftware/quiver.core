@@ -125,8 +125,14 @@ func startOldDaemon(
 	go func() { _ = cmd.Wait(); close(d.done) }()
 	t.Cleanup(d.stop)
 
-	d.waitFor(60*time.Second, "the old daemon to answer", func(c *client.Client) bool { return c.Health(context.Background()) == nil })
+	d.waitFor(60*time.Second, "the old daemon to answer", isHealthy)
 	return d
+}
+
+func isHealthy(
+	c *client.Client,
+) bool {
+	return c.Health(context.Background()) == nil
 }
 
 func (d *daemon) client() *client.Client {

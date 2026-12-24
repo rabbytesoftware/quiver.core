@@ -325,7 +325,7 @@ The binary is a single Cobra command tree. `quiver daemon` is the only subcomman
 Configuration sources are layered:
 
 1. `internal/core/metadata/metadata.yaml` is embedded at compile time. It declares paths templates (`{{home}}/state/events`, `{{home}}/vault`, etc.), platform raw-URL templates, and product identity. The `home` field has an OS-aware default (`~/.quiver` on Unix, `{{PROFILE}}\Documents\.quiver` on Windows).
-2. `internal/core/config/default.yaml` is also embedded — it provides defaults for `api.host`, `api.port`, `manifold.fetch_timeout`, `vault.sweep_interval`, `vault.ttl`, `netbridge`, `logger`, `arrows.auto_retry`, `arrows.app_watch_interval` (how often Core looks for apps opened outside Quiver; `5s`, and `0s` turns it off) and `output.max_bytes` (the most Core keeps of what one method prints; `10485760`).
+2. `internal/core/config/default.yaml` is also embedded — it provides defaults for `api.host`, `api.port`, `manifold.fetch_timeout`, `vault.sweep_interval`, `vault.ttl`, `netbridge`, `logger`, `arrows.app_watch_interval` (how often Core looks for apps opened outside Quiver; `5s`, and `0s` turns it off) and `output.max_bytes` (the most Core keeps of what one method prints; `10485760`).
 3. At process start, `config.Get()` overlays any present fields from `~/.quiver/config.yaml` (resolved via `metadata.GetConfigPath()`) onto the embedded defaults. Missing fields keep their embedded values.
 
 Path resolution is centralized in `core/paths`. Every component asks `paths.Events()`, `paths.Store()`, `paths.Namespaces()`, etc. — never `os.MkdirAll` or string concatenation. Per-path mutexes serialize concurrent first-time creation across goroutines.

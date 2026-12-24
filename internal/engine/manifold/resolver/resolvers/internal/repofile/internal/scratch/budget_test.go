@@ -24,11 +24,17 @@ func TestBudget_Spend(
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
-			b := &budget{limit: 10, ended: func() error { return tc.ended }}
+			b := &budget{limit: 10, ended: answering(tc.ended)}
 
 			assert.ErrorIs(t, spendAll(b, tc.spend), tc.want)
 		})
 	}
+}
+
+func answering(
+	err error,
+) func() error {
+	return func() error { return err }
 }
 
 func spendAll(

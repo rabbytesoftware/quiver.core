@@ -19,9 +19,10 @@ func Sweep(
 	}
 	var errs []error
 	for _, entry := range entries {
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), prefix) {
-			errs = append(errs, removeLeft(filepath.Join(parent, entry.Name())))
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) {
+			continue
 		}
+		errs = append(errs, removeLeft(filepath.Join(parent, entry.Name())))
 	}
 	return errors.Join(errs...)
 }

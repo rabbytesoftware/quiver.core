@@ -45,7 +45,9 @@ func startOn(
 	t.Cleanup(func() { _ = lender.Close() })
 	ctx, stop := context.WithCancel(t.Context())
 	s := &started{folder: folder, asked: ctx.Done(), ended: make(chan error, 1)}
-	s.dial = func(ctx context.Context) (net.Conn, error) {
+	s.dial = func(
+		ctx context.Context,
+	) (net.Conn, error) {
 		if scheme == remote {
 			return (&net.Dialer{}).DialContext(ctx, "tcp", lender.Addr().String())
 		}
