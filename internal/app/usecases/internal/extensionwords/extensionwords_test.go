@@ -1,4 +1,4 @@
-package usecases
+package extensionwords_test
 
 import (
 	"testing"
@@ -6,10 +6,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extensionwords"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestRequireExtensionWords(
+func TestRequire(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -26,7 +27,7 @@ func TestRequireExtensionWords(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.ErrorIs(t, requireExtensionWords(tc.parent, tc.text), tc.want)
+			require.ErrorIs(t, extensionwords.Require(tc.parent, tc.text), tc.want)
 		})
 	}
 }

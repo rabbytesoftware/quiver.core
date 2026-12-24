@@ -10,9 +10,11 @@ func ClosestFit(
 	fewest = ExtensionFit(domain.Arrow{}, extension, platform)
 	for i, parent := range parents {
 		problems := ExtensionFit(parent, extension, platform)
-		if i == 0 || len(problems) < len(fewest) {
-			fewest = problems
+		isCloser := i == 0 || len(problems) < len(fewest)
+		if !isCloser {
+			continue
 		}
+		fewest = problems
 	}
 	return fewest
 }

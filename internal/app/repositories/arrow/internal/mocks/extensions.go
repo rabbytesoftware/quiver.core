@@ -7,9 +7,18 @@ import (
 )
 
 type MockExtensions struct {
-	VersionsFn       func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
-	ParentVersionsFn func(ctx context.Context, parent domain.Namespace) ([]domain.Arrow, error)
-	HeldManifestFn   func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, bool)
+	VersionsFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Arrow, error)
+	ParentVersionsFn func(
+		ctx context.Context,
+		parent domain.Namespace,
+	) ([]domain.Arrow, error)
+	HeldManifestFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, bool)
 }
 
 func (m *MockExtensions) Versions(

@@ -78,7 +78,10 @@ func known(
 func Parents(
 	cat repoarrow.Arrow,
 ) discovery.ParentsFn {
-	return func(ctx context.Context, parent domain.Namespace) ([]domain.Arrow, error) {
+	return func(
+		ctx context.Context,
+		parent domain.Namespace,
+	) ([]domain.Arrow, error) {
 		return parents(ctx, cat, parent)
 	}
 }

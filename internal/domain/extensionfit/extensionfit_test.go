@@ -46,7 +46,10 @@ func parentAt(
 
 func jira(
 	extensionType string,
-	change func(extension *domain.Arrow, target *domain.Target),
+	change func(
+		extension *domain.Arrow,
+		target *domain.Target,
+	),
 ) domain.Arrow {
 	extension := domain.Arrow{
 		Namespace: "github.com/acme/crowbar-jira@stable",
@@ -90,8 +93,11 @@ func TestExtensionFit(
 		name   string
 		kind   string
 		parent domain.Namespace
-		change func(extension *domain.Arrow, target *domain.Target)
-		want   []extensionfit.Problem
+		change func(
+			extension *domain.Arrow,
+			target *domain.Target,
+		)
+		want []extensionfit.Problem
 	}{
 		{name: "it fits", kind: "extension", parent: crowbar + "@stable", change: func(*domain.Arrow, *domain.Target) {}},
 		{

@@ -11,6 +11,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 )
 
+const extendedArrow = "github.com/char2cs/crowbar"
+
 func TestDiscovery_StartExtensions_RunsThePassForOneArrow(
 	t *testing.T,
 ) {

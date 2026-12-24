@@ -8,9 +8,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 )
 
-// DiscoveryService is a hand-written stand-in for usecases.DiscoveryUsecase.
-// Its counters are guarded because the routes cancel a pass from the goroutine
-// serving the WebSocket, not from the request that started it.
 type DiscoveryService struct {
 	StartResult usecases.Job
 	StartErr    error

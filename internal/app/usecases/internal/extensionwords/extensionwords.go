@@ -1,4 +1,4 @@
-package usecases
+package extensionwords
 
 import (
 	"fmt"
@@ -8,7 +8,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func requireExtensionWords(
+func Require(
 	parent domain.Namespace,
 	text string,
 ) error {

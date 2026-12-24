@@ -58,9 +58,6 @@ type StreamItem struct {
 	Result discovery.Result
 }
 
-// DiscoveryUsecase runs discovery passes as jobs. Start never blocks on the
-// pipeline; results reach clients through OnResult and everything else through
-// Get.
 type DiscoveryUsecase interface {
 	Start(
 		ctx context.Context,
@@ -196,7 +193,10 @@ func (d *discoveryUsecase) Start(
 	if query == "" {
 		return Job{}, fmt.Errorf("discover: query text is empty")
 	}
-	return d.begin(ctx, query, func(ctx context.Context, emit func(discovery.Result)) (discovery.Outcome, error) {
+	return d.begin(ctx, query, func(
+		ctx context.Context,
+		emit func(discovery.Result),
+	) (discovery.Outcome, error) {
 		return d.pipeline.Discover(ctx, query, emit)
 	})
 }
@@ -204,7 +204,10 @@ func (d *discoveryUsecase) Start(
 func (d *discoveryUsecase) begin(
 	ctx context.Context,
 	text string,
-	pass discoveryPass,
+	pass func(
+		ctx context.Context,
+		emit func(discovery.Result),
+	) (discovery.Outcome, error),
 ) (Job, error) {
 	if d.pipeline == nil {
 		return Job{}, fmt.Errorf("discover: discovery is not configured")
@@ -352,7 +355,10 @@ func (d *discoveryUsecase) OnResult(
 func (d *discoveryUsecase) run(
 	ctx context.Context,
 	s *session,
-	pass discoveryPass,
+	pass func(
+		ctx context.Context,
+		emit func(discovery.Result),
+	) (discovery.Outcome, error),
 ) {
 	defer s.cancel()
 

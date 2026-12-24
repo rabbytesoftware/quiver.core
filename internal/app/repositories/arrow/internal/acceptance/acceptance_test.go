@@ -1,7 +1,6 @@
 package acceptance_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -58,21 +57,6 @@ func parsed(
 	arrow, err := manifold.New(time.Second, nil, 0).ParseArrow([]byte(written))
 	require.NoError(t, err)
 	return arrow
-}
-
-type library struct {
-	rows []domain.Arrow
-	err  error
-}
-
-func (l library) Versions(
-	_ context.Context,
-	ns domain.Namespace,
-) ([]domain.Arrow, error) {
-	if ns != crowbar {
-		return nil, l.err
-	}
-	return l.rows, l.err
 }
 
 func parentThatRuns(

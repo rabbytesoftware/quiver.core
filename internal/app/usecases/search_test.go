@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -456,4 +457,27 @@ func TestSearch_SaysTheConfidenceOnThisMachine(
 	require.Len(t, got, 2)
 	assert.Equal(t, "high", got[0].HostConfidence)
 	assert.Equal(t, "high", got[1].HostConfidence)
+}
+
+func TestSearch_Extensions(
+	t *testing.T,
+) {
+	const crowbar = domain.Namespace("github.com/char2cs/crowbar")
+	index := &mocks.Vault{SearchArrowsResult: []vault.IndexRow{vaultRow("github.com/acme/unread", "v1", "jira", 1)}}
+	arrows := &ucmocks.MockArrow{SearchFn: func(_ context.Context, q models.SearchQuery) ([]models.CatalogHit, error) {
+		assert.Equal(t, models.SearchQuery{Text: "jira", Limit: defaultSearchLimit, Extends: crowbar, ExtensionType: "theme"}, q)
+		hit := catalogHit("github.com/acme/jira", "jira", "v1")
+		hit.Metadata.Extends = &domain.Extends{Arrow: crowbar, Type: "theme"}
+		return []models.CatalogHit{hit}, nil
+	}}
+	uc := NewSearchUsecase(arrows, index, &ucmocks.MockCollection{})
+
+	got, err := uc.Search(t.Context(), models.SearchQuery{Text: " jira ", Extends: crowbar, ExtensionType: "theme"})
+
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, models.Extension{Extends: crowbar, ExtensionType: "theme"}, got[0].Extension)
+	assert.Equal(t, vault.IndexQuery{Text: "jira", Limit: extensionsReadAtMost, Extends: crowbar, ExtensionType: "theme"}, index.SearchArrowsQuery)
+	_, err = uc.Search(t.Context(), models.SearchQuery{Text: " ", Extends: crowbar})
+	require.ErrorIs(t, err, apperrors.ErrSearchWordsRequired)
 }

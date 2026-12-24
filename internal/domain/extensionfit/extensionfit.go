@@ -16,7 +16,8 @@ func ExtensionFit(
 ) (problems []Problem) {
 	target := extension.Targets[platform]
 	problems = append(problems, neverInArrow(extension, target)...)
-	if extension.Extends == nil || extension.Extends.Arrow != parent.Namespace.BareNamespace() {
+	extendsParent := extension.Extends != nil && extension.Extends.Arrow == parent.Namespace.BareNamespace()
+	if !extendsParent {
 		problems = append(problems, Problem{Rule: RuleOtherParent})
 	}
 	accepted, isKnown := typeOf(parent, extension)
@@ -81,10 +82,19 @@ func neverInMethods(
 ) (problems []Problem) {
 	ports := portNames(extension)
 	for _, m := range methodsOf(target) {
-		for i, s := range m.steps {
-			found := neverAllowed(s.Resolve(platform.String()), ports)
-			problems = append(problems, located(found, m.name, i)...)
-		}
+		problems = append(problems, neverInMethod(m, platform, ports)...)
+	}
+	return problems
+}
+
+func neverInMethod(
+	m method,
+	platform domain.OS,
+	ports []string,
+) (problems []Problem) {
+	for i, s := range m.steps {
+		found := neverAllowed(s.Resolve(platform.String()), ports)
+		problems = append(problems, located(found, m.name, i)...)
 	}
 	return problems
 }

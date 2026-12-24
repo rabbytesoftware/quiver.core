@@ -11,11 +11,16 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	collectionrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/collection"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extensionrows"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extensionwords"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
-const defaultSearchLimit = 25
+const (
+	defaultSearchLimit   = 25
+	extensionsReadAtMost = 500
+)
 
 // SearchUsecase answers offline: it reads the catalog and the vault index and
 // never touches the network.
@@ -77,7 +82,7 @@ func requireWords(
 	q models.SearchQuery,
 ) error {
 	if q.Extends != "" {
-		return requireExtensionWords(q.Extends, q.Text)
+		return extensionwords.Require(q.Extends, q.Text)
 	}
 	if q.Text == "" {
 		return errors.New("query text is empty")
@@ -98,13 +103,16 @@ func (s *searchUsecase) seenRows(
 		ExtensionType: q.ExtensionType,
 	}
 	if q.Extends != "" {
-		return s.extensionRows(ctx, query)
+		query.Limit = extensionsReadAtMost
 	}
 	rows, err := s.vault.SearchArrows(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("vault: %w", err)
 	}
-	return rows, nil
+	if q.Extends == "" {
+		return rows, nil
+	}
+	return extensionrows.ExtensionRows(ctx, s.arrows, q.Extends, rows)
 }
 
 // followedArrows collects the bare namespace of every arrow in a followed
