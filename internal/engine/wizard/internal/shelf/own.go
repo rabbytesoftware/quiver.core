@@ -6,7 +6,6 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/discover"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/models"
 )
 
 func (s *shelf) Own(
@@ -44,28 +43,10 @@ func (s *shelf) Expected(
 	if err != nil {
 		return programs
 	}
-	req := models.Request{Layout: l, Workdir: filepath.Clean(workdir)}
-	for _, entry := range desktop {
-		programs = appendDeclared(programs, req, entry)
+	for _, target := range discover.Targets(l, workdir, desktop) {
+		if program, err := appExecutable(target); err == nil {
+			programs = append(programs, program)
+		}
 	}
 	return programs
-}
-
-func appendDeclared(
-	programs []string,
-	req models.Request,
-	entry domain.ExposeEntry,
-) []string {
-	if entry.Path == domain.ExposeAuto {
-		return programs
-	}
-	found, reason, err := discover.Declared(req, entry)
-	if err != nil || reason != "" {
-		return programs
-	}
-	program, err := appExecutable(found[0].Target)
-	if err != nil {
-		return programs
-	}
-	return append(programs, program)
 }
