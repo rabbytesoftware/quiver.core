@@ -254,6 +254,13 @@ Composes the `recommendation` repository. Present only when discovery is (`useca
 | `Home(ctx)` | Returns every configured shelf from the snapshot as `models.Home{Shelves, Refreshing}`. Each arrow is a `models.SearchResult` built the way a vault-sourced search result is, with the snapshot's stars and source; an arrow the catalog holds is `Installed` with no provenance. Offline; never reaches a host. |
 | `Refresh(ctx)` | Asks the repository to refresh in the background and returns at once, joining a refresh already running. |
 
+### 3.5 SystemUsecase — `usecases/system.go`
+
+| Method | Behaviour | Errors |
+|--------|-----------|--------|
+| `Shutdown(ctx)` | Asks the daemon to stop and returns the process to wait for. | `ErrStateViolation` when the daemon was built without a way to stop itself. |
+| `Platform(ctx)` | Returns `domain.CurrentOS()`, the machine the daemon runs on. | — |
+
 ---
 
 ## 4. Variable resolution

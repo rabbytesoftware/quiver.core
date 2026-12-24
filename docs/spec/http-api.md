@@ -434,6 +434,7 @@ Registered from `internal/api/v0/endpoints/system/routes.go`.
 | GET | `/system/path` | Report whether `~/.quiver/bin` is on `PATH` | Sync |
 | POST | `/system/path` | Put `~/.quiver/bin` on `PATH` (explicit user action) | Sync |
 | POST | `/system/shutdown` | Ask the daemon to shut down gracefully and return the process to wait for | Sync |
+| GET | `/system/platform` | Name the machine the daemon runs on | Sync |
 
 #### GET /system/path — PATH status
 
@@ -459,6 +460,10 @@ Errors: 500.
 Asks the daemon to leave through the same graceful sequence a SIGTERM takes it through. Returns **200 OK** with a `ShutdownDTO` (`pid`, `exe`, `args`) naming the process that is going away, so the caller can wait for that pid and the socket to disappear and then start the same command again. It is what `quiver self-update` uses to replace the daemon's binary. Over `tcp://` it needs a bearer token like every other route.
 
 Errors: 422 (the daemon was built without a way to stop itself), 500.
+
+#### GET /system/platform: the daemon's machine
+
+Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and architecture the daemon runs on, in the names a manifest's targets, `compatible_os` and `inference.platforms` use. A client on another machine reads it to know which of an arrow's platforms is the one that counts.
 
 ### 6.7 Console
 
@@ -498,6 +503,7 @@ Errors: 422 (the daemon was built without a way to stop itself), 500.
 | `GET /v0/system/path` | Sync | 200 |
 | `POST /v0/system/path` | Sync | 200 |
 | `POST /v0/system/shutdown` | Sync | 200 |
+| `GET /v0/system/platform` | Sync | 200 |
 
 Async endpoints return immediately after the use case layer accepts the command. The client observes execution progress by connecting to the WebSocket feed at `/v0/runtime` or `/v0/runtime/{ns}` ([websocket.md](websocket.md)).
 

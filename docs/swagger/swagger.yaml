@@ -24,6 +24,8 @@ definitions:
         type: integer
       self_update_channel:
         type: string
+      star_ttl:
+        type: string
       version_check_interval:
         type: string
       version_check_ttl:
@@ -1213,6 +1215,11 @@ definitions:
     - ProtocolTCP
     - ProtocolUDP
     - ProtocolTCPUDP
+  platform.DTO:
+    properties:
+      platform:
+        type: string
+    type: object
   platform.InferenceDTO:
     properties:
       confidence:
@@ -2621,6 +2628,29 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Set up PATH
+      tags:
+      - system
+  /system/platform:
+    get:
+      description: Names the machine this daemon runs on as os/architecture, the same
+        names a manifest's targets and compatible_os use.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/platform.DTO'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Read the daemon's platform
       tags:
       - system
   /system/shutdown:
