@@ -7,3 +7,6 @@ Seen at 67ea8e09 (rule counts against ef042e40):
 1. internal/app/repositories/runtime/internal/placement/placement.go, RunEnded: switch > case > `if !isDone` is a third level, and it is not a loop guard. Move the branch on the outcome into a function per method.
 2. internal/app/repositories/runtime/internal/app_record_test.go:122: TestRecoverTransients_TellsWhatAnInterruptedRunLeft reaches depth 4 (tests: 3). Build the RecoverTransients arguments outside the call.
 3. internal/app/repositories/runtime/deps.go: the new type RecordAppFn was added to a file that already holds other types. A new type goes into its own file (record_app_fn.go).
+
+## 17:09Z
+Seen at 5b55fa9b: internal/app/repositories/arrow/record_app_test.go:80, TestRefreshedManifest_IsAnnouncedWithWhatIsRecordedOfTheApp reaches depth 4 (tests: 3). Build the vault mock before the arrowRepo.New call. The three items of the note above still show at this hash.
