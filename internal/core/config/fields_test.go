@@ -44,7 +44,9 @@ func changedConfig() ConfigData {
 	}
 }
 
-func TestKeys_CoverEveryDocumentedSetting(t *testing.T) {
+func TestKeys_CoverEveryDocumentedSetting(
+	t *testing.T,
+) {
 	assert.ElementsMatch(t, []string{
 		"netbridge.enabled",
 		"netbridge.ephemeral_port_start",
@@ -201,38 +203,130 @@ func TestSetField_WrongTypeReturnsError(t *testing.T) {
 	assert.Equal(t, Defaults(), data)
 }
 
-func TestValidate_ReportsOffendingKey(t *testing.T) {
+func TestValidate_ReportsOffendingKey(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name    string
 		corrupt func(*ConfigData)
 		wantKey string
 	}{
-		{"port start", func(c *ConfigData) { c.Netbridge.EphemeralPortStart = 0 }, "netbridge.ephemeral_port_start"},
-		{"port end", func(c *ConfigData) { c.Netbridge.EphemeralPortEnd = 70000 }, "netbridge.ephemeral_port_end"},
-		{"host", func(c *ConfigData) { c.API.Host = "http://nope" }, "api.host"},
-		{"level", func(c *ConfigData) { c.Logger.Level = "waarn" }, "logger.level"},
-		{"fetch timeout", func(c *ConfigData) { c.Manifold.FetchTimeout = "banana" }, "manifold.fetch_timeout"},
-		{"sweep interval", func(c *ConfigData) { c.Vault.SweepInterval = "0s" }, "vault.sweep_interval"},
-		{"ttl", func(c *ConfigData) { c.Vault.TTL = "-1h" }, "vault.ttl"},
-		{"index ttl", func(c *ConfigData) { c.Vault.IndexTTL = "" }, "vault.index_ttl"},
-		{"retries", func(c *ConfigData) { c.Arrows.AutoRetry.Retries = -1 }, "arrows.auto_retry.retries"},
-		{"version check ttl", func(c *ConfigData) { c.Arrows.VersionCheckTTL = "" }, "arrows.version_check_ttl"},
-		{"version check interval", func(c *ConfigData) { c.Arrows.VersionCheckInterval = "-1h" }, "arrows.version_check_interval"},
-		{"version check interval unreadable", func(c *ConfigData) { c.Arrows.VersionCheckInterval = "often" }, "arrows.version_check_interval"},
-		{"extract max bytes", func(c *ConfigData) { c.Arrows.ExtractMaxBytes = 0 }, "arrows.extract_max_bytes"},
-		{"output max bytes", func(c *ConfigData) { c.Output.MaxBytes = 1 }, "output.max_bytes"},
-		{"per provider limit", func(c *ConfigData) { c.Search.PerProviderLimit = 0 }, "search.per_provider_limit"},
-		{"fetch concurrency", func(c *ConfigData) { c.Search.FetchConcurrency = 0 }, "search.fetch_concurrency"},
-		{"provider timeout", func(c *ConfigData) { c.Search.ProviderTimeout = "soon" }, "search.provider_timeout"},
-		{"unmarked min stars", func(c *ConfigData) { c.Search.Unmarked.MinStars = -1 }, "search.unmarked.min_stars"},
-		{"unmarked probe limit", func(c *ConfigData) { c.Search.Unmarked.ProbeLimit = 0 }, "search.unmarked.probe_limit"},
-		{"pairing code ttl", func(c *ConfigData) { c.Auth.PairingCodeTTL = "soon" }, "auth.pairing_code_ttl"},
-		{"redeem rate limit", func(c *ConfigData) { c.Auth.RedeemRateLimit = 0 }, "auth.redeem_rate_limit"},
-		{"redeem rate window", func(c *ConfigData) { c.Auth.RedeemRateWindow = "soon" }, "auth.redeem_rate_window"},
+		{"port start", func(
+			c *ConfigData,
+		) {
+			c.Netbridge.EphemeralPortStart = 0
+		}, "netbridge.ephemeral_port_start"},
+		{"port end", func(
+			c *ConfigData,
+		) {
+			c.Netbridge.EphemeralPortEnd = 70000
+		}, "netbridge.ephemeral_port_end"},
+		{"host", func(
+			c *ConfigData,
+		) {
+			c.API.Host = "http://nope"
+		}, "api.host"},
+		{"level", func(
+			c *ConfigData,
+		) {
+			c.Logger.Level = "waarn"
+		}, "logger.level"},
+		{"fetch timeout", func(
+			c *ConfigData,
+		) {
+			c.Manifold.FetchTimeout = "banana"
+		}, "manifold.fetch_timeout"},
+		{"sweep interval", func(
+			c *ConfigData,
+		) {
+			c.Vault.SweepInterval = "0s"
+		}, "vault.sweep_interval"},
+		{"ttl", func(
+			c *ConfigData,
+		) {
+			c.Vault.TTL = "-1h"
+		}, "vault.ttl"},
+		{"index ttl", func(
+			c *ConfigData,
+		) {
+			c.Vault.IndexTTL = ""
+		}, "vault.index_ttl"},
+		{"retries", func(
+			c *ConfigData,
+		) {
+			c.Arrows.AutoRetry.Retries = -1
+		}, "arrows.auto_retry.retries"},
+		{"version check ttl", func(
+			c *ConfigData,
+		) {
+			c.Arrows.VersionCheckTTL = ""
+		}, "arrows.version_check_ttl"},
+		{"version check interval", func(
+			c *ConfigData,
+		) {
+			c.Arrows.VersionCheckInterval = "-1h"
+		}, "arrows.version_check_interval"},
+		{"version check interval unreadable", func(
+			c *ConfigData,
+		) {
+			c.Arrows.VersionCheckInterval = "often"
+		}, "arrows.version_check_interval"},
+		{"extract max bytes", func(
+			c *ConfigData,
+		) {
+			c.Arrows.ExtractMaxBytes = 0
+		}, "arrows.extract_max_bytes"},
+		{"output max bytes", func(
+			c *ConfigData,
+		) {
+			c.Output.MaxBytes = 1
+		}, "output.max_bytes"},
+		{"per provider limit", func(
+			c *ConfigData,
+		) {
+			c.Search.PerProviderLimit = 0
+		}, "search.per_provider_limit"},
+		{"fetch concurrency", func(
+			c *ConfigData,
+		) {
+			c.Search.FetchConcurrency = 0
+		}, "search.fetch_concurrency"},
+		{"provider timeout", func(
+			c *ConfigData,
+		) {
+			c.Search.ProviderTimeout = "soon"
+		}, "search.provider_timeout"},
+		{"unmarked min stars", func(
+			c *ConfigData,
+		) {
+			c.Search.Unmarked.MinStars = -1
+		}, "search.unmarked.min_stars"},
+		{"unmarked probe limit", func(
+			c *ConfigData,
+		) {
+			c.Search.Unmarked.ProbeLimit = 0
+		}, "search.unmarked.probe_limit"},
+		{"pairing code ttl", func(
+			c *ConfigData,
+		) {
+			c.Auth.PairingCodeTTL = "soon"
+		}, "auth.pairing_code_ttl"},
+		{"redeem rate limit", func(
+			c *ConfigData,
+		) {
+			c.Auth.RedeemRateLimit = 0
+		}, "auth.redeem_rate_limit"},
+		{"redeem rate window", func(
+			c *ConfigData,
+		) {
+			c.Auth.RedeemRateWindow = "soon"
+		}, "auth.redeem_rate_window"},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			data := Defaults()
 			tc.corrupt(&data)
 

@@ -113,10 +113,12 @@ func newRecording(
 func (r *recording) create(
 	root *os.Root,
 ) (*os.File, error) {
-	for _, suffix := range []string{currentSuffix, olderSuffix, labelSuffix} {
-		if err := removeIfPresent(root, r.name+suffix); err != nil {
-			return nil, err
-		}
+	if err := errors.Join(
+		removeIfPresent(root, r.name+currentSuffix),
+		removeIfPresent(root, r.name+olderSuffix),
+		removeIfPresent(root, r.name+labelSuffix),
+	); err != nil {
+		return nil, err
 	}
 
 	if err := r.label.write(root, r.name+labelSuffix); err != nil {

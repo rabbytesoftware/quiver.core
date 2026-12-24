@@ -114,21 +114,19 @@ func (f *follower) send(
 func wholeRunes(
 	text []byte,
 ) int {
-	for back := 1; back <= min(utf8.UTFMax-1, len(text)); back++ {
-		start := len(text) - back
-		if !utf8.RuneStart(text[start]) {
-			continue
-		}
-		return start + completeLen(text[start:])
+	start := lastRuneStart(text)
+	if start < 0 || utf8.FullRune(text[start:]) {
+		return len(text)
 	}
-	return len(text)
+	return start
 }
 
-func completeLen(
-	last []byte,
+func lastRuneStart(
+	text []byte,
 ) int {
-	if utf8.FullRune(last) {
-		return len(last)
+	start := len(text) - 1
+	for start > len(text)-utf8.UTFMax && start >= 0 && !utf8.RuneStart(text[start]) {
+		start--
 	}
-	return 0
+	return start
 }

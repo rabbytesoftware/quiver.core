@@ -192,21 +192,34 @@ func (t *transcript) keepLimit(
 	ctx context.Context,
 	ticks <-chan time.Time,
 ) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticks:
-			t.tick()
-		}
+	for t.awaitTick(ctx, ticks) {
+		t.tick()
+	}
+}
+
+func (t *transcript) awaitTick(
+	ctx context.Context,
+	ticks <-chan time.Time,
+) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-ticks:
+		return true
 	}
 }
 
 func (t *transcript) tick() {
 	for _, rec := range t.all() {
-		if err := rec.Tick(); err != nil {
-			slog.Warn("transcript: keeping the limit failed", slog.Any("error", err))
-		}
+		warn(rec.Tick())
+	}
+}
+
+func warn(
+	err error,
+) {
+	if err != nil {
+		slog.Warn("transcript: keeping the limit failed", "err", err)
 	}
 }
 
@@ -255,12 +268,20 @@ func (t *transcript) forget(
 	owner domain.Namespace,
 ) {
 	for key, rec := range t.recordings {
-		if key.Owner != owner {
-			continue
-		}
-		rec.Finish()
-		delete(t.recordings, key)
+		t.release(key, rec, owner)
 	}
+}
+
+func (t *transcript) release(
+	key Key,
+	rec recording.Recording,
+	owner domain.Namespace,
+) {
+	if key.Owner != owner {
+		return
+	}
+	rec.Finish()
+	delete(t.recordings, key)
 }
 
 func (t *transcript) ownerFolder(

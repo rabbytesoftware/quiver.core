@@ -55,6 +55,15 @@ func collect(
 	return got
 }
 
+func take(
+	parts <-chan string,
+	count int,
+) {
+	for range count {
+		<-parts
+	}
+}
+
 func TestFollow_FinishedSource_GivesWhatIsKeptThenTheRest(
 	t *testing.T,
 ) {
@@ -114,9 +123,7 @@ func TestFollow_ReaderGoesAway_Ends(
 		) {
 			ctx, cancel := context.WithCancel(t.Context())
 			parts := reading.Follow(ctx, &source{changed: make(chan struct{})}, nil, 0)
-			for range tc.take {
-				<-parts
-			}
+			take(parts, tc.take)
 
 			cancel()
 
