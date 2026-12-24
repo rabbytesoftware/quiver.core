@@ -17,7 +17,7 @@ func (e *updateEnd) OnUpdateEnded(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 ) {
-	if e.switching.Owns(rt) {
+	if e.switching.TakeEnd(rt) {
 		return
 	}
 	e.settler.OnUpdateEnded(ctx, rt)

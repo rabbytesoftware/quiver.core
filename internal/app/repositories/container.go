@@ -101,9 +101,9 @@ func New(
 		return nil, fmt.Errorf("repositories: quiver: %w", err)
 	}
 
-	targets := manifestrefresh.NewUpdateTargets()
+	targets, switches := manifestrefresh.NewUpdateTargets(), manifestrefresh.NewSwitches()
 	rt, err := newRuntime(
-		cat, axArrow, axRuntime, w, surfaces, nb, transcript, v, g, os, listRuntimeAggregates, targets.Lookup,
+		cat, axArrow, axRuntime, w, surfaces, nb, transcript, v, g, os, listRuntimeAggregates, targets.Lookup, switches,
 		cfg.appWatchInterval,
 	)
 	if err != nil {
@@ -143,6 +143,7 @@ func New(
 
 	lc := lifecycle.New(cat, rt, g, v, nb, downloads, downloadsRoot)
 	targets.Set(lc.UpdateTarget)
+	switches.Set(lc.RefreshSwitch)
 
 	c := &Container{
 		Arrow:          cat,
@@ -196,7 +197,10 @@ func newRuntime(
 	g graph.Graph,
 	os domain.OS,
 	listRuntimeAggregates runtime.ListRuntimeAggregatesFn,
-	updateTarget func(domain.Namespace) (domain.Available, bool),
+	updateTarget func(
+		ns domain.Namespace,
+	) (domain.Available, bool),
+	switches manifestrefresh.Switches,
 	appWatchInterval *time.Duration,
 ) (runtime.Runtime, error) {
 	return runtime.New(
@@ -213,7 +217,7 @@ func newRuntime(
 		lookup.Catalog(cat),
 		os,
 		listRuntimeAggregates,
-		manifestrefresh.ManifestRefresh(cat, updateTarget),
+		manifestrefresh.ManifestRefresh(cat, updateTarget, switches),
 		transcript,
 		appWatchInterval,
 	)

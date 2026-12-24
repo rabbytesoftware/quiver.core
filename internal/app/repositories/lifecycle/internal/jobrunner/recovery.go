@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"sync"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
@@ -85,7 +87,7 @@ func (r *recovery) concludeOrPostpone(
 ) {
 	switcher, waits := r.performers[job.Verb].(Switcher)
 	if !waits {
-		r.write(ctx, job, r.conclusion.Conclude)
+		r.write(ctx, job, r.conclude)
 		return
 	}
 	if err := switcher.Hold(ctx, job); err != nil {
@@ -94,7 +96,7 @@ func (r *recovery) concludeOrPostpone(
 	if r.postpone(job) {
 		return
 	}
-	r.write(ctx, job, r.conclusion.Conclude)
+	r.write(ctx, job, r.conclude)
 }
 
 func (r *recovery) postpone(
@@ -118,6 +120,13 @@ func (r *recovery) goOn(
 	r.postponed = nil
 	r.mu.Unlock()
 	for _, job := range postponed {
-		r.write(ctx, job, r.conclusion.Conclude)
+		r.write(ctx, job, r.conclude)
 	}
+}
+
+func (r *recovery) conclude(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	return r.conclusion.Conclude(ctx, job, apperrors.ErrInterrupted)
 }

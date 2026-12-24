@@ -67,6 +67,7 @@ type Launch interface {
 		ns domain.Namespace,
 		method string,
 		vars map[string]string,
+		manifest *domain.Arrow,
 	) ([]domainStep.Step, error)
 }
 
@@ -380,8 +381,9 @@ func (l *launch) Reassemble(
 	ns domain.Namespace,
 	method string,
 	vars map[string]string,
+	manifest *domain.Arrow,
 ) ([]domainStep.Step, error) {
-	var opts []assembler.AssembleOption
+	opts := []assembler.AssembleOption{assembler.WithManifest(manifest)}
 	if method == domain.MethodUpdate {
 		opts = append(opts, assembler.WithTargetRef(vars[domain.VarRef]))
 	}

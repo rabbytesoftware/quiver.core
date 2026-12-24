@@ -106,14 +106,18 @@ func (c writtenRow) EmitEvent(
 
 func runtimeThatFails(
 	left domainRuntime.ArrowRuntime,
+	takenBy domainRuntime.ArrowRuntime,
 	readErr error,
 	sendErr error,
 ) *appMocks.AsynxRuntime {
 	return &appMocks.AsynxRuntime{
 		GetFn: func(
-			context.Context,
-			string,
+			_ context.Context,
+			id string,
 		) (domainRuntime.ArrowRuntime, error) {
+			if id == heir.String() {
+				return takenBy, readErr
+			}
 			return left, readErr
 		},
 		SendWaitFn: func(
@@ -130,20 +134,23 @@ func TestInherit_Failures(
 ) {
 	ready := domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateReady}
 	running := domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateRunning}
+	free := domainRuntime.ArrowRuntime{Ref: heir, State: domain.ArrowStateAbsent}
 	tests := []struct {
 		name    string
 		left    domainRuntime.ArrowRuntime
+		takenBy domainRuntime.ArrowRuntime
 		readErr error
 		sendErr error
 		want    error
 	}{
-		{"it runs", running, nil, asynxModels.ErrValidation, apperrors.ErrStateViolation},
-		{"it can't be read", ready, assert.AnError, nil, assert.AnError},
-		{"it can't be written", ready, nil, assert.AnError, assert.AnError},
+		{"it runs", running, free, nil, asynxModels.ErrValidation, apperrors.ErrStateViolation},
+		{"it can't be read", ready, free, assert.AnError, nil, assert.AnError},
+		{"it can't be written", ready, free, nil, assert.AnError, assert.AnError},
+		{"another one is installed there", ready, ready, nil, nil, apperrors.ErrAlreadyExists},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ax := runtimeThatFails(tt.left, tt.readErr, tt.sendErr)
+			ax := runtimeThatFails(tt.left, tt.takenBy, tt.readErr, tt.sendErr)
 
 			assert.ErrorIs(t, newRepoWithAssembler(t, ax, successAssembler()).Inherit(t.Context(), testNs(), heir), tt.want)
 		})

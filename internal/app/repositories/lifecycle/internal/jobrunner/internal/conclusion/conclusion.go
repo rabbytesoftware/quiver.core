@@ -15,6 +15,7 @@ type Conclusion interface {
 	Conclude(
 		ctx context.Context,
 		job downloadjob.Job,
+		reason error,
 	) error
 	EndedWell(
 		ctx context.Context,
@@ -39,13 +40,14 @@ func New(
 func (c *conclusion) Conclude(
 	ctx context.Context,
 	job downloadjob.Job,
+	reason error,
 ) error {
 	isOver, err := c.EndedWell(ctx, job)
 	if err != nil {
 		return err
 	}
 	if !isOver {
-		return c.interrupt(ctx, job)
+		return c.interrupt(ctx, job, reason)
 	}
 	err = c.record(ctx, job)
 	if err != nil && !isLasting(err, job) {
@@ -53,7 +55,7 @@ func (c *conclusion) Conclude(
 	}
 	if err != nil {
 		slog.WarnContext(ctx, "job runner: a finished run could not be recorded", "job", job.ID, "ns", job.Namespace, "err", err)
-		return c.finish(ctx, job, Failure(err))
+		return c.finish(ctx, job, EndingOf(err))
 	}
 	return c.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
 }
@@ -61,6 +63,7 @@ func (c *conclusion) Conclude(
 func (c *conclusion) interrupt(
 	ctx context.Context,
 	job downloadjob.Job,
+	reason error,
 ) error {
 	err := c.restore(ctx, job)
 	if err != nil && !isLasting(err, job) {
@@ -69,7 +72,7 @@ func (c *conclusion) interrupt(
 	if err != nil {
 		slog.WarnContext(ctx, "job runner: what was installed could not be restored", "job", job.ID, "ns", job.Namespace, "err", err)
 	}
-	return c.finish(ctx, job, Failure(apperrors.ErrInterrupted))
+	return c.finish(ctx, job, EndingOf(reason))
 }
 
 func (c *conclusion) restore(
@@ -106,6 +109,9 @@ func isLasting(
 	err error,
 	job downloadjob.Job,
 ) bool {
+	if IsLasting(err) {
+		return true
+	}
 	if job.SwitchTo != "" {
 		return false
 	}
@@ -138,9 +144,22 @@ func isReturnOf(
 	return rt != nil && rt.LastReturn.Succeeded() && rt.LastReturn.JobID == jobID
 }
 
-func Failure(
+func IsLasting(
+	err error,
+) bool {
+	lasting, isTold := errors.AsType[interface {
+		error
+		IsLasting() bool
+	}](err)
+	return isTold && lasting.IsLasting()
+}
+
+func EndingOf(
 	reason error,
 ) downloadjob.Ending {
+	if errors.Is(reason, downloadjob.ErrCancelled) {
+		return downloadjob.Ending{Outcome: downloadjob.StageCancelled}
+	}
 	code, sentence, detail := apperrors.Describe(reason)
 	return downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: code, Message: sentence, Detail: detail}
 }

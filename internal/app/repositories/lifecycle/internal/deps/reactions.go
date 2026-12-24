@@ -92,6 +92,20 @@ func (d *deps) cascadeBesides(
 	}
 }
 
+func (d *deps) HasInstalledDependent(
+	ctx context.Context,
+	ns domain.Namespace,
+) (bool, error) {
+	return d.hasInstalledDependent(ctx, ns, ns)
+}
+
+func (d *deps) TakeUnneeded(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	d.take(ctx, ns, d.cascadeBesides(ns).remove)
+}
+
 func (d *deps) hasInstalledDependent(
 	ctx context.Context,
 	ended domain.Namespace,

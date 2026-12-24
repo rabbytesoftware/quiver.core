@@ -12,6 +12,7 @@ type Job struct {
 	Verb       Verb               `json:"verb" yaml:"verb"`
 	Target     domain.Available   `json:"target" yaml:"target"`
 	SwitchTo   domain.Namespace   `json:"switchTo,omitempty" yaml:"switchTo,omitempty"`
+	Needed     bool               `json:"needed,omitempty" yaml:"needed,omitempty"`
 	Variables  map[string]string  `json:"variables,omitempty" yaml:"variables,omitempty"`
 	Holding    string             `json:"holding" yaml:"holding"`
 	Stage      Stage              `json:"stage" yaml:"stage"`

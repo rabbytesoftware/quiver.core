@@ -53,3 +53,17 @@ func (w *world) InstallAdded(
 	w.installs = append(w.installs, added...)
 	return w.call("install added")
 }
+
+func (w *world) HasInstalledDependent(
+	context.Context,
+	domain.Namespace,
+) (bool, error) {
+	return w.isNeeded, w.failing["needed"]
+}
+
+func (w *world) TakeUnneeded(
+	_ context.Context,
+	ns domain.Namespace,
+) {
+	_ = w.call("take " + ns.Ref())
+}

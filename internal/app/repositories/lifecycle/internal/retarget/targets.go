@@ -28,6 +28,26 @@ func (t *targets) newest(
 	return target, nil
 }
 
+func (t *targets) again(
+	ctx context.Context,
+	job downloadjob.Job,
+) (manifest.Fetched, error) {
+	known, err := t.of(ctx, job)
+	if err != nil {
+		return manifest.Fetched{}, err
+	}
+	target, err := t.arrow.RefetchVersion(ctx, job.SwitchTo, job.Target)
+	if err != nil {
+		return manifest.Fetched{}, err
+	}
+	target.Arrow.SelectorKind = known.Arrow.SelectorKind
+	target.Arrow.Resolved = known.Arrow.Resolved
+	if err := t.manifests.KeepTarget(job.Namespace, target); err != nil {
+		return manifest.Fetched{}, err
+	}
+	return target, nil
+}
+
 func (t *targets) of(
 	ctx context.Context,
 	job downloadjob.Job,

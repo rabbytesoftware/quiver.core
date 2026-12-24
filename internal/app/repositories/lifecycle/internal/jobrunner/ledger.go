@@ -141,6 +141,6 @@ func (l *ledger) fail(
 	job downloadjob.Job,
 	reason error,
 ) {
-	slog.WarnContext(ctx, "job runner: a job failed", "job", job.ID, "ns", job.Namespace, "err", reason)
-	l.finish(ctx, job, conclusion.Failure(reason))
+	slog.WarnContext(ctx, "job runner: a job ended early", "job", job.ID, "ns", job.Namespace, "err", reason)
+	l.finish(ctx, job, conclusion.EndingOf(reason))
 }

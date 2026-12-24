@@ -37,6 +37,14 @@ type Deps interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
+	HasInstalledDependent(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (bool, error)
+	TakeUnneeded(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
 	VersionDependents(
 		ctx context.Context,
 		ns domain.Namespace,

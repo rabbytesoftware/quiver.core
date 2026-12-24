@@ -18,6 +18,7 @@ func TestMockSwitchedRuntime_RemembersWhoInherited(
 
 	require.NoError(t, runtime.RenameOutput(t.Context(), "github.com/u/r@stable", next))
 	require.NoError(t, runtime.Inherit(t.Context(), "github.com/u/r@stable", next))
+	require.NoError(t, runtime.EndRuns(t.Context(), "a"))
 
 	assert.Equal(t, []domain.Namespace{next}, runtime.Inherited)
 }

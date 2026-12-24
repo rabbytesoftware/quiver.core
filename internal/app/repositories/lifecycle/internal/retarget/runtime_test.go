@@ -89,3 +89,10 @@ func (w *world) ReconcileVersionBadge(
 ) error {
 	return w.call("badge " + ns.Ref())
 }
+
+func (w *world) EndRuns(
+	context.Context,
+	string,
+) error {
+	return w.call("end runs")
+}

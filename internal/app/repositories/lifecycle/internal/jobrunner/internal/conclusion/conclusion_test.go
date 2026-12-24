@@ -1,6 +1,7 @@
 package conclusion_test
 
 import (
+	"cmp"
 	"context"
 	"testing"
 
@@ -59,6 +60,16 @@ func (c *core) Restore(
 	return c.workErr
 }
 
+type hopelessError struct{}
+
+func (hopelessError) Error() string {
+	return "hopeless"
+}
+
+func (hopelessError) IsLasting() bool {
+	return true
+}
+
 func endedWell() *domainRuntime.ArrowRuntime {
 	return &domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: "a", Outcome: domainRuntime.ExecutionOutcomeSuccess}}
 }
@@ -80,6 +91,7 @@ func TestConclude(
 	tests := []struct {
 		name    string
 		job     downloadjob.Job
+		reason  error
 		core    core
 		calls   []string
 		ending  *downloadjob.Ending
@@ -107,6 +119,19 @@ func TestConclude(
 			name: "a switch is never given up after its steps", job: switching,
 			core: core{runtimes: on(stable), workErr: apperrors.ErrStateViolation}, calls: []string{"record"}, isAgain: true,
 		},
+		{
+			name: "a switch whose first move can never pass", job: switching,
+			core: core{runtimes: on(stable), workErr: hopelessError{}}, calls: []string{"record"},
+			ending: &downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: "internal", Message: "internal error"},
+		},
+		{
+			name: "a switch the person ended", job: switching, reason: downloadjob.ErrCancelled, calls: []string{"restore"},
+			ending: &downloadjob.Ending{Outcome: downloadjob.StageCancelled},
+		},
+		{
+			name: "a switch whose step failed", job: switching, reason: apperrors.ErrStepFailed, calls: []string{"restore"},
+			ending: &downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: "step_failed", Message: apperrors.ErrStepFailed.Error()},
+		},
 		{name: "the runtime can't be read", job: switching, core: core{readErr: assert.AnError}, isAgain: true},
 	}
 	for _, tt := range tests {
@@ -114,7 +139,7 @@ func TestConclude(
 			c := &tt.core
 			concluders := map[downloadjob.Verb]conclusion.Concluder{downloadjob.VerbUpdate: c, downloadjob.VerbSwitch: c}
 
-			err := conclusion.New(c, c, concluders).Conclude(t.Context(), tt.job)
+			err := conclusion.New(c, c, concluders).Conclude(t.Context(), tt.job, cmp.Or(tt.reason, apperrors.ErrInterrupted))
 
 			require.Equal(t, tt.isAgain, err != nil)
 			assert.NotErrorIs(t, err, apperrors.ErrStateViolation)

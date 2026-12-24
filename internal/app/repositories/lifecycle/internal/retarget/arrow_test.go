@@ -3,6 +3,8 @@ package retarget
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -42,7 +44,7 @@ func (w *world) Exists(
 func (w *world) ListRows(
 	context.Context,
 ) ([]domain.Namespace, error) {
-	return []domain.Namespace{stable}, nil
+	return slices.Collect(maps.Keys(w.rows)), nil
 }
 
 func (w *world) FetchVersion(
@@ -50,6 +52,16 @@ func (w *world) FetchVersion(
 	domain.Namespace,
 ) (manifest.Fetched, error) {
 	return w.newest, w.failing["fetch"]
+}
+
+func (w *world) RefetchVersion(
+	_ context.Context,
+	ns domain.Namespace,
+	release domain.Available,
+) (manifest.Fetched, error) {
+	again := versionOf(ns, release.Commit)
+	again.Raw, again.Release, again.Arrow.SelectorKind = []byte("again"), release, ""
+	return again, w.failing["fetch again"]
 }
 
 func (w *world) Retarget(

@@ -3,14 +3,14 @@ package retarget
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/moving"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Runtime interface {
-	LookForApps(
-		ctx context.Context,
-	)
+	moving.Runtime
+
 	GetRuntime(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -27,20 +27,9 @@ type Runtime interface {
 		ctx context.Context,
 		order domainRuntime.RunOrder,
 	) error
-	RenameOutput(
+	EndRuns(
 		ctx context.Context,
-		from domain.Namespace,
-		to domain.Namespace,
-	) error
-	Inherit(
-		ctx context.Context,
-		from domain.Namespace,
-		to domain.Namespace,
-	) error
-	SettleDepSync(
-		ctx context.Context,
-		ns domain.Namespace,
-		pending domainRuntime.DepSyncInfo,
+		jobID string,
 	) error
 	ReconcileVersionBadge(
 		ctx context.Context,

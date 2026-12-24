@@ -1,11 +1,7 @@
 package retarget
 
-import "context"
+import "github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/moving"
 
 type Ports interface {
-	Reassign(
-		ctx context.Context,
-		from string,
-		to string,
-	) error
+	moving.Ports
 }

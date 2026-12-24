@@ -34,6 +34,7 @@ func TestMockSwitchedRuntime_AnswersWhatItIsGiven(
 	}
 
 	assert.NoError(t, quiet.OnRuntimeInherited(nil))
+	assert.NoError(t, quiet.EndRuns(t.Context(), "a"))
 	assert.NoError(t, quiet.Inherit(t.Context(), "github.com/u/r@stable", "github.com/u/r@nightly"))
 	assert.ErrorIs(t, failing.OnRuntimeInherited(nil), assert.AnError)
 	assert.ErrorIs(t, failing.Inherit(t.Context(), "github.com/u/r@stable", "github.com/u/r@nightly"), assert.AnError)

@@ -8,6 +8,10 @@ import (
 )
 
 type MockLifecycleSwitch struct {
+	CancelJobFn func(
+		ctx context.Context,
+		id string,
+	) error
 	SwitchFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -38,4 +42,21 @@ func (m *MockLifecycleSwitch) EnterName(
 	domain.Namespace,
 ) (leave func(), err error) {
 	return func() {}, nil
+}
+
+func (m *MockLifecycleSwitch) RefreshSwitch(
+	context.Context,
+	domain.Namespace,
+) (version *domain.Arrow, isSwitching bool, err error) {
+	return nil, false, nil
+}
+
+func (m *MockLifecycleSwitch) CancelJob(
+	ctx context.Context,
+	id string,
+) error {
+	if m.CancelJobFn == nil {
+		return nil
+	}
+	return m.CancelJobFn(ctx, id)
 }

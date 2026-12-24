@@ -36,7 +36,7 @@ func (a *admission) admit(
 	if err := a.refuseNeeded(ctx, job.Namespace); err != nil {
 		return plan{}, err
 	}
-	if err := a.refuseListed(ctx, job.SwitchTo); err != nil {
+	if err := a.refuseListed(ctx, job, rt); err != nil {
 		return plan{}, err
 	}
 	return a.plan(ctx, job, rt, target.Arrow)
@@ -98,14 +98,22 @@ func (a *admission) refuseNeeded(
 
 func (a *admission) refuseListed(
 	ctx context.Context,
-	ns domain.Namespace,
+	job downloadjob.Job,
+	rt *domainRuntime.ArrowRuntime,
 ) error {
-	isListed, err := a.arrow.Exists(ctx, ns)
+	isListed, err := a.arrow.Exists(ctx, job.SwitchTo)
 	if err != nil {
-		return fmt.Errorf("look for %s: %w", ns, err)
+		return fmt.Errorf("look for %s: %w", job.SwitchTo, err)
 	}
-	if isListed {
-		return fmt.Errorf("%s: %w", ns, apperrors.ErrAlreadyExists)
+	if !isListed {
+		return nil
+	}
+	row, err := a.arrow.Get(ctx, job.SwitchTo)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", job.SwitchTo, err)
+	}
+	if isInstalled(rt) || row.SwitchedFrom != job.Namespace {
+		return fmt.Errorf("%s: %w", job.SwitchTo, apperrors.ErrAlreadyExists)
 	}
 	return nil
 }

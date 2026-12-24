@@ -33,3 +33,7 @@ func (w *world) Rehome(
 	handOver(w.folders, from, to)
 	return nil
 }
+
+func (w *world) MovedFolders() (map[domain.Namespace]domain.Namespace, error) {
+	return nil, nil
+}

@@ -26,3 +26,10 @@ func (m *MockSwitchedRuntime) Inherit(
 	m.Inherited = append(m.Inherited, to)
 	return nil
 }
+
+func (m *MockSwitchedRuntime) EndRuns(
+	context.Context,
+	string,
+) error {
+	return nil
+}

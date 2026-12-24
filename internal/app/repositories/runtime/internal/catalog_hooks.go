@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/jobrun"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -15,13 +16,19 @@ type CatalogHooks struct {
 	MarkUninstalled       func(ctx context.Context, ns domain.Namespace) error
 	MarkLastUsed          func(ctx context.Context, ns domain.Namespace, at time.Time) error
 	ReconcileVersionBadge func(ctx context.Context, ns domain.Namespace) error
-	RefreshManifest       func(ctx context.Context, ns domain.Namespace, method string) error
-	Reassemble            func(
+	RefreshManifest       func(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+	) (*domain.Arrow, error)
+	Reassemble func(
 		ctx context.Context,
 		ns domain.Namespace,
 		method string,
 		vars map[string]string,
+		manifest *domain.Arrow,
 	) ([]domainStep.Step, error)
+	Runs         jobrun.JobRuns
 	SurfaceReady func(ctx context.Context, ns domain.Namespace, s domainRuntime.Surface) bool
 	CloseSurface func(ns domain.Namespace)
 	Printout     Printout
@@ -45,4 +52,14 @@ func (h CatalogHooks) stateChanged(
 	if h.StateChanged != nil {
 		h.StateChanged(ns)
 	}
+}
+
+func (h CatalogHooks) begin(
+	ctx context.Context,
+	jobID string,
+) (run context.Context, over func()) {
+	if h.Runs == nil {
+		return ctx, func() {}
+	}
+	return h.Runs.Begin(ctx, jobID)
 }

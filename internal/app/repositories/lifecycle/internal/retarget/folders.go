@@ -1,18 +1,7 @@
 package retarget
 
-import (
-	"context"
-
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
-)
+import "github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/moving"
 
 type Folders interface {
-	Rehome(
-		ctx context.Context,
-		from domain.Namespace,
-		to domain.Namespace,
-		catalog func(
-			ctx context.Context,
-		) ([]domain.Namespace, error),
-	) error
+	moving.Folders
 }

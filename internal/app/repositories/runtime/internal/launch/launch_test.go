@@ -565,7 +565,7 @@ func TestReassemble_KeepsTheAnswersAndDropsWhatQuiverComputed(
 		"PORT":        "8080",
 		domain.VarRef: "v1.3.0",
 		"github.com/user/dep@v1" + domain.NamespaceSeparator + "WORKDIR": "/dep",
-	})
+	}, nil)
 
 	require.NoError(t, err)
 	assert.Len(t, steps, 1)
@@ -577,7 +577,7 @@ func TestReassemble_AssemblerError_NamesTheMethod(
 ) {
 	repo := launch.New(newTestAsynxRuntime(t), errorAssembler(apperrors.ErrNotFound), absent)
 
-	_, err := repo.Reassemble(context.Background(), testNs(), domain.MethodInstall, nil)
+	_, err := repo.Reassemble(context.Background(), testNs(), domain.MethodInstall, nil, nil)
 
 	require.ErrorIs(t, err, apperrors.ErrNotFound)
 	assert.ErrorContains(t, err, domain.MethodInstall)

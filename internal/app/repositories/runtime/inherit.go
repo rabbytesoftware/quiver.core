@@ -40,6 +40,9 @@ func (s *runtimeRepository) passOn(
 	if err != nil || hasInherited(heir, left) {
 		return err
 	}
+	if heir != nil && heir.State.IsInstalled() {
+		return fmt.Errorf("%s is %s: %w", to, heir.State, apperrors.ErrAlreadyExists)
+	}
 	_, err = s.axRuntime.SendWait(ctx, runtimecmds.InheritState{Namespace: to, Left: left})
 	if errors.Is(err, asynxModels.ErrValidation) {
 		return fmt.Errorf("%w: %w", apperrors.ErrStateViolation, err)

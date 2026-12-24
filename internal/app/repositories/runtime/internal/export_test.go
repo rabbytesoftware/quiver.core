@@ -45,7 +45,8 @@ func SuperviseExecution(
 	w wizardPkg.Wizard,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) {
-	superviseExecution(ctx, exec, req, executionID, hooks, w, axRuntime, func() {})
+	start := func(request wizardPkg.RunRequest) wizardPkg.Execution { return w.Start(ctx, request) }
+	superviseExecution(ctx, exec, req, executionID, hooks, w, start, axRuntime, func() {})
 }
 
 func DrainExecutionWithHooks(

@@ -310,3 +310,35 @@ func TestOnRuntimeEnded_AStopThatFailedStopsNothingMore(
 		LastReturn: &domainRuntime.Return{Method: domain.MethodStop, Outcome: domainRuntime.ExecutionOutcomeFailed},
 	})
 }
+
+func TestTakeUnneeded(
+	t *testing.T,
+) {
+	const user = domain.Namespace("test/app@v1")
+	for name, tt := range map[string]struct {
+		state      domain.ArrowState
+		dependents []domain.Namespace
+		isNeeded   bool
+		want       []domain.Namespace
+	}{
+		"nothing needs it":           {domain.ArrowStateReady, nil, false, []domain.Namespace{neededNoMore}},
+		"something installed needs":  {domain.ArrowStateReady, []domain.Namespace{user}, true, nil},
+		"what needs it is not there": {domain.ArrowStateAbsent, []domain.Namespace{user}, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := &orphans{
+				catalogued: map[domain.Namespace]domain.Namespace{neededNoMore: neededNoMore},
+				state:      tt.state,
+				dependents: map[domain.Namespace][]domain.Namespace{neededNoMore: tt.dependents},
+			}
+			uc := o.deps(models.Plan{})
+
+			isNeeded, err := uc.deps.HasInstalledDependent(t.Context(), neededNoMore)
+			uc.deps.TakeUnneeded(t.Context(), neededNoMore)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.isNeeded, isNeeded)
+			assert.Equal(t, tt.want, o.uninstalled)
+		})
+	}
+}

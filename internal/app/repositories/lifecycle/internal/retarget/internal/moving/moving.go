@@ -1,0 +1,173 @@
+package moving
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
+
+type Moving interface {
+	GoOn(
+		ctx context.Context,
+		job downloadjob.Job,
+		release models.Release,
+	) error
+	Rename(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+		release models.Release,
+	) error
+	TakeAway(
+		ctx context.Context,
+		owner domain.Namespace,
+		names []domain.Namespace,
+		pending domainRuntime.DepSyncInfo,
+	) error
+	FinishRenames(
+		ctx context.Context,
+		hold func(
+			ctx context.Context,
+			names ...domain.Namespace,
+		) (letGo func(), err error),
+	)
+}
+
+type moving struct {
+	arrow   Arrow
+	runtime Runtime
+	folders Folders
+	ports   Ports
+	deps    Deps
+}
+
+func New(
+	arrow Arrow,
+	runtime Runtime,
+	folders Folders,
+	ports Ports,
+	deps Deps,
+) Moving {
+	return &moving{arrow: arrow, runtime: runtime, folders: folders, ports: ports, deps: deps}
+}
+
+func (m *moving) GoOn(
+	ctx context.Context,
+	job downloadjob.Job,
+	release models.Release,
+) error {
+	m.runtime.LookForApps(ctx)
+	if err := m.moveAll(ctx, job.Namespace, job.SwitchTo, release); err != nil {
+		return fmt.Errorf("move %s to %s: %w", job.Namespace, job.SwitchTo, err)
+	}
+	if err := m.removeOld(ctx, job.Namespace); err != nil {
+		return fmt.Errorf("remove the old row %s: %w", job.Namespace, err)
+	}
+	return m.TakeAway(ctx, job.SwitchTo, job.Retired, domainRuntime.DepSyncInfo{})
+}
+
+func (m *moving) moveAll(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+	release models.Release,
+) error {
+	moves := []move{m.folder, m.reservedPorts, m.runtime.RenameOutput, m.runtime.Inherit}
+	for done, move := range moves {
+		if err := move(ctx, from, to); err != nil {
+			return giveUp(ctx, moves[:done], from, to, err)
+		}
+	}
+	if err := m.arrow.Retarget(ctx, from, to, release); err != nil {
+		return giveUp(ctx, moves, from, to, err)
+	}
+	return nil
+}
+
+func giveUp(
+	ctx context.Context,
+	done []move,
+	from domain.Namespace,
+	to domain.Namespace,
+	reason error,
+) error {
+	if !isLasting(reason) {
+		return reason
+	}
+	for _, move := range done {
+		if err := move(ctx, to, from); err != nil {
+			return &undoneError{reason: reason, cause: err}
+		}
+	}
+	return &AbandonedError{cause: reason}
+}
+
+func (m *moving) folder(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	return m.folders.Rehome(ctx, from, to, m.arrow.ListRows)
+}
+
+func (m *moving) reservedPorts(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	return m.ports.Reassign(ctx, from.String(), to.String())
+}
+
+func (m *moving) removeOld(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	err := m.arrow.Remove(ctx, ns)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+func (m *moving) Rename(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+	release models.Release,
+) error {
+	ctx = context.WithoutCancel(ctx)
+	if err := m.folder(ctx, from, to); err != nil {
+		return fmt.Errorf("move the folder of %s: %w", from, err)
+	}
+	if err := m.arrow.Retarget(ctx, from, to, release); err != nil {
+		return errors.Join(err, m.folder(ctx, to, from))
+	}
+	return m.removeOld(ctx, from)
+}
+
+func (m *moving) TakeAway(
+	ctx context.Context,
+	owner domain.Namespace,
+	names []domain.Namespace,
+	pending domainRuntime.DepSyncInfo,
+) error {
+	left, err := m.deps.Retire(ctx, owner, names, pending.KeptDeps)
+	if err != nil {
+		slog.WarnContext(ctx, "switch: dependencies stay until the next start", "ns", owner, "left", left, "err", err)
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	pending.LeftDeps = append(pending.LeftDeps, left...)
+	if err := m.runtime.SettleDepSync(ctx, owner, pending); err != nil {
+		return fmt.Errorf("remember what %s left: %w", owner, err)
+	}
+	return nil
+}

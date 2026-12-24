@@ -43,3 +43,10 @@ func (m *MockSwitchedRuntime) Inherit(
 	}
 	return m.InheritFn(ctx, from, to)
 }
+
+func (m *MockSwitchedRuntime) EndRuns(
+	context.Context,
+	string,
+) error {
+	return nil
+}

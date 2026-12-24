@@ -67,17 +67,24 @@ func onBegun(
 		request.Process, request.Stops = toStop(rt)
 	}
 	release := openPrintout(ctx, hooks, run.ID, &request)
-	exec := w.Start(ctx, request)
+	doing, over := hooks.begin(ctx, run.JobID)
+	start := func(request wizardPkg.RunRequest) wizardPkg.Execution { return w.Start(doing, request) }
+	exec := start(request)
 	hooks.portsMayChange(ctx, rt.Ref)
 
 	drainRun := func(ctx context.Context) {
+		defer over()
 		defer hooks.portsMayChange(ctx, request.Namespace)
-		superviseExecution(ctx, exec, request, run.ID, hooks, w, axRuntime, release)
+		superviseExecution(ctx, exec, request, run.ID, hooks, w, start, axRuntime, release)
 	}
 	if wizardPkg.EndsWithCore(request) {
 		drainRun = toItsEnd(drainRun)
 	}
-	if !hooks.Drains.Go(ctx, drainRun) && isOver(exec) {
+	if hooks.Drains.Go(ctx, drainRun) {
+		return
+	}
+	over()
+	if isOver(exec) {
 		release()
 	}
 }

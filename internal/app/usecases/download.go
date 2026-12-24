@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
+
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
@@ -35,13 +37,15 @@ type DownloadUsecase interface {
 }
 
 type downloadUsecase struct {
-	queue downloadqueue.DownloadQueue
+	queue     downloadqueue.DownloadQueue
+	lifecycle lifecycle.Lifecycle
 }
 
 func NewDownloadUsecase(
 	queue downloadqueue.DownloadQueue,
+	lc lifecycle.Lifecycle,
 ) DownloadUsecase {
-	return &downloadUsecase{queue: queue}
+	return &downloadUsecase{queue: queue, lifecycle: lc}
 }
 
 func (u *downloadUsecase) Queue(
@@ -89,7 +93,7 @@ func (u *downloadUsecase) Cancel(
 	ctx context.Context,
 	id string,
 ) error {
-	if err := u.queue.Cancel(ctx, id); err != nil {
+	if err := u.lifecycle.CancelJob(ctx, id); err != nil {
 		return fmt.Errorf("cancel download: %w", err)
 	}
 	return nil

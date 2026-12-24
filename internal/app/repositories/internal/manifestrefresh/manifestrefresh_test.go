@@ -78,9 +78,10 @@ func TestManifestRefresh_StagesTheReleaseTheRunBuilds(
 		t.Run(tc.name, func(t *testing.T) {
 			cat := &refreshingArrow{row: &domain.Arrow{Resolved: installed, Available: tc.available}}
 
-			err := manifestrefresh.ManifestRefresh(cat, rememberedTarget(began))(context.Background(), "github.com/u/r@stable", tc.method)
+			version, err := manifestrefresh.ManifestRefresh(cat, rememberedTarget(began), manifestrefresh.NewSwitches())(context.Background(), "github.com/u/r@stable", tc.method)
 
 			require.NoError(t, err)
+			assert.Nil(t, version)
 			assert.Equal(t, []domain.Available{tc.want}, cat.staged)
 		})
 	}
@@ -104,9 +105,30 @@ func TestManifestRefresh_Failures(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := manifestrefresh.ManifestRefresh(tc.cat, rememberedTarget(tc.target))(context.Background(), "github.com/u/r@stable", tc.method)
+			_, err := manifestrefresh.ManifestRefresh(tc.cat, rememberedTarget(tc.target), manifestrefresh.NewSwitches())(context.Background(), "github.com/u/r@stable", tc.method)
 
 			require.ErrorIs(t, err, tc.wantErr)
 		})
+	}
+}
+
+func TestManifestRefresh_ASwitch_ReadsTheVersionItGoesTo(
+	t *testing.T,
+) {
+	version := &domain.Arrow{Namespace: "github.com/u/r@nightly"}
+	for _, wantErr := range []error{nil, errors.New("offline")} {
+		cat, switches := &refreshingArrow{}, manifestrefresh.NewSwitches()
+		switches.Set(func(
+			context.Context,
+			domain.Namespace,
+		) (*domain.Arrow, bool, error) {
+			return version, true, wantErr
+		})
+
+		got, err := manifestrefresh.ManifestRefresh(cat, rememberedTarget(nil), switches)(t.Context(), "github.com/u/r@stable", domain.MethodUpdate)
+
+		require.ErrorIs(t, err, wantErr)
+		assert.Equal(t, wantErr == nil, got == version)
+		assert.Empty(t, cat.staged)
 	}
 }

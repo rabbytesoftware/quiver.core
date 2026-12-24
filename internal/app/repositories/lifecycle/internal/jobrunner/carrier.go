@@ -195,7 +195,7 @@ func (c *carrier) carryOut(
 	if carrying.Err() != nil {
 		err = context.Cause(carrying)
 	}
-	if c.goesOn(ctx, job) {
+	if c.goesOn(ctx, job, err) {
 		c.goOnWith(ctx, job, err)
 		return
 	}
@@ -208,14 +208,15 @@ func (c *carrier) goOnWith(
 	reason error,
 ) {
 	slog.WarnContext(ctx, "job runner: a job isn't finished, going on with it", "job", job.ID, "ns", job.Namespace, "err", reason)
-	c.ledger.write(ctx, job.ID, func(ctx context.Context) error { return c.conclusion.Conclude(ctx, job) })
+	c.ledger.write(ctx, job.ID, func(ctx context.Context) error { return c.conclusion.Conclude(ctx, job, reason) })
 }
 
 func (c *carrier) goesOn(
 	ctx context.Context,
 	job downloadjob.Job,
+	reason error,
 ) bool {
-	if job.SwitchTo == "" {
+	if job.SwitchTo == "" || conclusion.IsLasting(reason) {
 		return false
 	}
 	isOver, err := c.conclusion.EndedWell(ctx, job)

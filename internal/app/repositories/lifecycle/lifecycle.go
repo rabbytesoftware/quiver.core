@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
@@ -35,6 +36,14 @@ type Lifecycle interface {
 		selector string,
 		vars map[string]string,
 	) (job downloadjob.Job, queued bool, err error)
+	RefreshSwitch(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (version *domain.Arrow, isSwitching bool, err error)
+	CancelJob(
+		ctx context.Context,
+		id string,
+	) error
 	Withdraw(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -223,6 +232,23 @@ func (l *lifecycle) Switch(
 	return job, queued, err
 }
 
+func (l *lifecycle) RefreshSwitch(
+	ctx context.Context,
+	ns domain.Namespace,
+) (version *domain.Arrow, isSwitching bool, err error) {
+	return l.retarget.RefreshVersion(ctx, ns)
+}
+
+func (l *lifecycle) CancelJob(
+	ctx context.Context,
+	id string,
+) error {
+	if l.retarget.Cancel(id) {
+		return nil
+	}
+	return l.queue.Cancel(ctx, id)
+}
+
 func (l *lifecycle) Uninstall(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -392,7 +418,19 @@ func (l *lifecycle) StartJobs(
 func (l *lifecycle) GoOnWithJobs(
 	ctx context.Context,
 ) {
+	l.finishRenames(ctx)
 	l.jobs.GoOn(ctx)
+}
+
+func (l *lifecycle) finishRenames(
+	ctx context.Context,
+) {
+	queue, err := l.queue.Queue(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "lifecycle: renames that were cut off wait for the next start", "err", err)
+		return
+	}
+	l.retarget.FinishRenames(ctx, queue.Jobs)
 }
 
 func (l *lifecycle) StopJobs(

@@ -17,7 +17,7 @@ type ownRuns struct {
 	jobID string
 }
 
-func (o *ownRuns) Owns(
+func (o *ownRuns) TakeEnd(
 	run domainRuntime.ArrowRuntime,
 ) bool {
 	return run.LastReturn.JobID == o.jobID

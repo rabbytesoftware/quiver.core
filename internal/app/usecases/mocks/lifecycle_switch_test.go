@@ -30,4 +30,11 @@ func TestMockLifecycleSwitch_AnswersWhatItIsGiven(
 	leave, err := quiet.EnterName("add", "github.com/u/r@stable")
 	require.NoError(t, err)
 	leave()
+
+	_, isSwitching, err := quiet.RefreshSwitch(t.Context(), "github.com/u/r@stable")
+	require.NoError(t, err)
+	assert.False(t, isSwitching)
+	require.NoError(t, quiet.CancelJob(t.Context(), "a"))
+	quiet.CancelJobFn = func(context.Context, string) error { return assert.AnError }
+	assert.ErrorIs(t, quiet.CancelJob(t.Context(), "a"), assert.AnError)
 }

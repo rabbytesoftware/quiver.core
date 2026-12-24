@@ -15,6 +15,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/jobrun"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/methodlist"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
@@ -219,6 +220,10 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	EndRuns(
+		ctx context.Context,
+		jobID string,
+	) error
 	Inherit(
 		ctx context.Context,
 		from domain.Namespace,
@@ -252,6 +257,7 @@ type runtimeRepository struct {
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
 	drains                shutdown.Group
+	runs                  jobrun.JobRuns
 	printout              printout.Printout
 	reactions             runtimeinternal.CatalogHooks
 	nb                    Ports
@@ -305,6 +311,7 @@ func New(
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
 		drains:                shutdown.NewGroup(),
+		runs:                  jobrun.New(),
 		AppWatch: appwatch.New(
 			axRuntime, w, v, listArrows, os, appwatch.Every(appwatch.Interval(appWatchInterval)),
 		),
@@ -326,6 +333,7 @@ func New(
 		CloseSurface:          closeSurface,
 		Printout:              repo.printout,
 		Drains:                repo.drains,
+		Runs:                  repo.runs,
 		FollowPorts:           repo.exposure.Follow,
 		StateChanged:          repo.stopping.Changed,
 	}

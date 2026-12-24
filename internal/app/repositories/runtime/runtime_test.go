@@ -991,7 +991,7 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(
 		_ context.Context,
 		refreshedNs domain.Namespace,
 		_ string,
-	) error {
+	) (*domain.Arrow, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		arrow.Targets = map[domain.OS]domain.Target{
@@ -1000,7 +1000,7 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(
 			}}},
 		}
 		refreshed <- refreshedNs
-		return nil
+		return nil, nil
 	}
 	runs := make(chan wizardPkg.RunRequest, 2)
 	w := &mocks.Wizard{StartFn: func(
@@ -1086,9 +1086,9 @@ func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutR
 		context.Context,
 		domain.Namespace,
 		string,
-	) error {
+	) (*domain.Arrow, error) {
 		refreshed.Store(true)
-		return nil
+		return nil, nil
 	}
 	lc, err := runtime.New(getArrow, getArrow, newTestAsynxRuntime(t), w, nil, &mocks.Netbridge{Closed: true}, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, domain.OSDarwinARM64, func(
 		context.Context,

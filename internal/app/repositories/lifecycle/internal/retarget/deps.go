@@ -9,6 +9,14 @@ import (
 )
 
 type Deps interface {
+	HasInstalledDependent(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (bool, error)
+	TakeUnneeded(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
 	VersionDependents(
 		ctx context.Context,
 		ns domain.Namespace,

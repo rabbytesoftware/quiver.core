@@ -44,3 +44,20 @@ func TestTargets_Of(
 		})
 	}
 }
+
+func TestTargets_Again_Failures(
+	t *testing.T,
+) {
+	for _, failing := range []string{"fetch", "fetch again", "keep"} {
+		w := newWorld()
+		w.kept[stable] = versionOf(nightly, "c9")
+		if failing == "fetch" {
+			delete(w.kept, stable)
+		}
+		w.failing[failing] = assert.AnError
+
+		_, err := (&targets{arrow: w, manifests: w}).again(t.Context(), switchJob())
+
+		assert.ErrorIs(t, err, assert.AnError, failing)
+	}
+}

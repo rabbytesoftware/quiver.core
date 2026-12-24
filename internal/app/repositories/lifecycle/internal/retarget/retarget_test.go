@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
 const (
@@ -40,6 +41,7 @@ type world struct {
 	cannotGo   []domain.Namespace
 	needed     []domain.Namespace
 	isSettling bool
+	isNeeded   bool
 	outcome    domainRuntime.ExecutionOutcome
 	failing    map[string]error
 	calls      []string
@@ -139,6 +141,7 @@ func TestPlan_ANameThatWasSwitchedToBefore_IsTaken(
 	require.NoError(t, err)
 	require.NoError(t, r.Rename(t.Context(), job))
 	w.rows[stable] = &domain.Arrow{Namespace: stable}
+	w.rows[nightly].SwitchedFrom = ""
 
 	_, _, err = r.Plan(t.Context(), switchJob())
 
@@ -434,7 +437,231 @@ func TestOwns_OnlyTheRunsItBegan(
 	r := w.retarget()
 	require.NoError(t, r.CarryOut(t.Context(), switchJob()))
 
-	assert.True(t, r.Owns(domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: jobID}}))
-	assert.False(t, r.Owns(domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: "another"}}))
-	assert.False(t, r.Owns(domainRuntime.ArrowRuntime{}))
+	assert.True(t, r.TakeEnd(domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: jobID}}))
+	assert.False(t, r.TakeEnd(domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: "another"}}))
+	assert.False(t, r.TakeEnd(domainRuntime.ArrowRuntime{}))
+}
+
+func TestCancel_WhileItsStepsRun_EndsThemAndTakesBackWhatItAdded(
+	t *testing.T,
+) {
+	w := droppingRedis()
+	r := w.retarget()
+	assert.False(t, r.Cancel(jobID))
+	w.onCall = func(call string) {
+		if call == "run" {
+			assert.True(t, r.Cancel(jobID))
+		}
+	}
+	w.outcome = domainRuntime.ExecutionOutcomeCancelled
+
+	err := r.CarryOut(t.Context(), switchJob())
+
+	require.ErrorIs(t, err, downloadjob.ErrCancelled)
+	assert.Contains(t, w.calls, "end runs")
+	assert.Equal(t, []domain.Namespace{redis}, w.installs)
+	assert.NotNil(t, w.rows[stable])
+	assert.True(t, w.names.areFree())
+	assert.False(t, r.Cancel(jobID))
+}
+
+func TestCancel_AfterTheStepsEndedWell_ComesTooLate(
+	t *testing.T,
+) {
+	w := droppingRedis()
+	r := w.retarget()
+	job := switchJob()
+	job.Retired = w.retired
+	w.onCall = func(call string) {
+		if call == "folder" {
+			assert.False(t, r.Cancel(jobID))
+		}
+	}
+
+	require.NoError(t, r.CarryOut(t.Context(), job))
+
+	assert.Equal(t, afterTheSwitch(), w.result())
+}
+
+func TestCarryOut_NotNeededAnyMoreAtItsEnd_Goes(
+	t *testing.T,
+) {
+	tests := []struct {
+		name    string
+		outcome domainRuntime.ExecutionOutcome
+		want    string
+		err     error
+	}{
+		{"under its new name", domainRuntime.ExecutionOutcomeSuccess, "take nightly", nil},
+		{"under its old name", domainRuntime.ExecutionOutcomeFailed, "take stable", apperrors.ErrStepFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld()
+			w.isNeeded, w.outcome = true, tt.outcome
+			r := w.retarget()
+			job, _, err := r.Plan(t.Context(), switchJob())
+			require.NoError(t, err)
+			areFree := true
+			w.onCall = w.freeAt(tt.want, &areFree)
+
+			assert.ErrorIs(t, r.CarryOut(t.Context(), job), tt.err)
+
+			assert.True(t, areFree)
+			assert.Contains(t, w.calls, tt.want)
+		})
+	}
+}
+
+func TestRefreshVersion_OnlyWhileItsStepsRun(
+	t *testing.T,
+) {
+	w := newWorld()
+	r := w.retarget()
+	_, isSwitching, err := r.RefreshVersion(t.Context(), stable)
+	require.NoError(t, err)
+	assert.False(t, isSwitching)
+	asked := map[bool]error{}
+	w.onCall = func(call string) {
+		if call != "run" {
+			return
+		}
+		version, _, err := r.RefreshVersion(t.Context(), stable)
+		asked[version != nil] = err
+		w.failing["fetch again"] = assert.AnError
+		version, _, err = r.RefreshVersion(t.Context(), stable)
+		asked[version != nil] = err
+	}
+
+	require.NoError(t, r.CarryOut(t.Context(), switchJob()))
+
+	assert.NoError(t, asked[true])
+	assert.ErrorIs(t, asked[false], assert.AnError)
+}
+
+func TestRefresh_KeepsWhatWasReadAgain(
+	t *testing.T,
+) {
+	w := newWorld()
+	r := w.retarget()
+
+	require.NoError(t, r.Refresh(t.Context(), switchJob()))
+
+	assert.Equal(t, []byte("again"), w.kept[stable].Raw)
+	assert.Equal(t, domain.SelectorPointerChannel, w.kept[stable].Arrow.SelectorKind)
+	w.failing["fetch again"] = assert.AnError
+	assert.ErrorIs(t, r.Refresh(t.Context(), switchJob()), assert.AnError)
+}
+
+func TestRecord_AFolderThatIsTaken_GivesTheNamesBack(
+	t *testing.T,
+) {
+	w := droppingRedis()
+	w.failing["folder"] = vault.ErrWorkDirTaken
+
+	err := w.retarget().CarryOut(t.Context(), switchJob())
+
+	require.ErrorIs(t, err, vault.ErrWorkDirTaken)
+	assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
+	assert.Equal(t, []domain.Namespace{redis}, w.installs)
+	assert.NotNil(t, w.rows[stable])
+	assert.True(t, w.names.areFree())
+}
+
+func TestFinishRenames_NamesOfAJob_AreLeftToIt(
+	t *testing.T,
+) {
+	for stage, want := range map[downloadjob.Stage]bool{downloadjob.StageInstalling: true, downloadjob.StageDone: false} {
+		w := newWorld()
+		w.rows[nightly] = &domain.Arrow{Namespace: nightly, SwitchedFrom: stable}
+		job := switchJob()
+		job.Stage = stage
+
+		w.retarget().FinishRenames(t.Context(), []downloadjob.Job{job})
+
+		assert.Equal(t, want, w.rows[stable] != nil, stage)
+	}
+}
+
+func (w *world) freeAt(
+	at string,
+	areFree *bool,
+) func(
+	call string,
+) {
+	return func(call string) { *areFree = *areFree && (call != at || w.names.areFree()) }
+}
+
+func TestCancel_WhatIsWrittenByThen_Decides(
+	t *testing.T,
+) {
+	tests := []struct {
+		name    string
+		outcome domainRuntime.ExecutionOutcome
+		failing string
+		want    error
+		moved   bool
+	}{
+		{"the steps ended well in the same moment", domainRuntime.ExecutionOutcomeSuccess, "", nil, true},
+		{"the run doesn't end", domainRuntime.ExecutionOutcomeCancelled, "end runs", assert.AnError, false},
+		{"its end can't be read", domainRuntime.ExecutionOutcomeCancelled, "runtime", assert.AnError, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld()
+			r := w.retarget()
+			w.outcome = domainRuntime.ExecutionOutcomeCancelled
+			w.onCall = reacting(map[string]func(){"run": cancelling(r), "end runs": w.ending(tt.outcome, tt.failing, tt.want)})
+
+			err := r.CarryOut(t.Context(), switchJob())
+
+			require.ErrorIs(t, err, tt.want)
+			assert.Equal(t, tt.moved, w.rows[nightly] != nil)
+		})
+	}
+}
+
+func cancelling(
+	r *retarget,
+) func() {
+	return func() { r.Cancel(jobID) }
+}
+
+func (w *world) ending(
+	outcome domainRuntime.ExecutionOutcome,
+	failing string,
+	err error,
+) func() {
+	return func() {
+		w.runtimes[stable].LastReturn.Outcome = outcome
+		w.failing[failing] = err
+	}
+}
+
+func reacting(
+	reactions map[string]func(),
+) func(
+	call string,
+) {
+	return func(call string) {
+		if react := reactions[call]; react != nil {
+			react()
+		}
+	}
+}
+
+func TestPlan_WhoNeedsItCannotBeRead_IsRefused(
+	t *testing.T,
+) {
+	for name, listed := range map[string]*domain.Arrow{"needed": nil, "get": {Namespace: nightly, SwitchedFrom: stable}} {
+		w := newWorld()
+		if listed != nil {
+			w.rows[nightly] = listed
+		}
+		w.failing[name] = assert.AnError
+
+		_, _, err := w.retarget().Plan(t.Context(), switchJob())
+
+		assert.ErrorIs(t, err, assert.AnError, name)
+	}
 }
