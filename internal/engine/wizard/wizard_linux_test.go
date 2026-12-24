@@ -40,21 +40,21 @@ func opener(
 	running string,
 ) string {
 	t.Helper()
-	script, greeting := filepath.Join(t.TempDir(), "open.sh"), filepath.Join(t.TempDir(), "greeting")
-	require.NoError(t, os.WriteFile(greeting, []byte("the browser runs\n"), 0o600))
-	require.NoError(t, os.WriteFile(script, []byte("'"+browser+"' '"+greeting+"' '"+asked.path+"' > '"+running+"' &\n"), 0o600))
+	script := filepath.Join(t.TempDir(), "open.sh")
+	require.NoError(t, os.WriteFile(script, []byte("'"+browser+"' '"+greetingIn(t)+"' '"+asked.path+"' > '"+running+"' &\n"), 0o600))
 	return "sh '" + script + "'"
 }
 
 func TestExecute_OpensThePersonsBrowserAndEnds_IsOver(
 	t *testing.T,
 ) {
-	browser, asked := installBrowser(t), newPipe(t)
+	browser, asked, running := installBrowser(t), newPipe(t), newPipe(t)
 	w := newTestWizard(t)
 
-	rec := runSync(t.Context(), w, methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked, newPipe(t).path))))
+	rec := runSync(t.Context(), w, methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked, running.path))))
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
+	running.hear(t, t.Context().Done())
 	requireRunningFrom(t, w, browser)
 }
 
