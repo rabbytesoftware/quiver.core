@@ -97,6 +97,9 @@ func Load(
 	if _, err := root.Stat(r.name + currentSuffix); err != nil {
 		return nil, noFile(err)
 	}
+	if err := r.settleCopy(root); err != nil {
+		return nil, err
+	}
 	older, err := sizeOf(root, r.name+olderSuffix)
 	if err != nil {
 		return nil, err
@@ -106,7 +109,7 @@ func Load(
 	if err := r.leaveOutRepeated(root, older); err != nil {
 		return nil, err
 	}
-	return r, removeIfPresent(root, r.name+copySuffix)
+	return r, nil
 }
 
 func newRecording(

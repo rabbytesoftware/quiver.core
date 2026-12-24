@@ -80,7 +80,7 @@ Engines that need event sourcing (`netbridge`) hold their own private Asynx aggr
 | `<run>.old` | The older half |
 | `<run>.json` | Whether text before the older half was removed, so a first line that was cut can be left out after a restart too; while a new half begins, how much of `<run>.log` the older half repeats; and who may still print into the run: the processes of its program, by number and birth |
 
-When `<run>.log` holds half of `output.max_bytes` (10 MB by default), its text is copied to the older half and the file is emptied, because the program goes on writing to the same one. Reading joins both. Where the older half ends is known before the file is emptied, so a Core that ends in between, or a file that can't be emptied, gives no text twice: a start compares the two and leaves out what is repeated.
+When `<run>.log` holds half of `output.max_bytes` (10 MB by default), its text is copied to the older half and the file is emptied, because the program goes on writing to the same one. Reading joins both. Where the older half ends is known before the file is emptied, so a Core that ends in between, or a file that can't be emptied, gives no text twice: a start compares the two and leaves out what is repeated. A copy that was finished and is nowhere else, because Core ended before it became the older half, becomes it at that start.
 
 What fails on a tick is tried again on the next, and logged once until it has worked in between.
 
