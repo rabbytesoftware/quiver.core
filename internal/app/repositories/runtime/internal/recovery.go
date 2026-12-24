@@ -38,34 +38,46 @@ func RecoverTransients(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
 	opts ...RecoveryOption,
-) {
+) (known []domain.Namespace) {
 	var o recoveryOptions
 	for _, opt := range opts {
 		opt(&o)
 	}
-	for _, ns := range collectRecoveryNamespaces(ctx, listArrows, listRuntimeAggregates) {
-		if preloadErr := axRuntime.Preload(ctx, ns.String()); preloadErr != nil {
-			continue
-		}
-		rt, getErr := axRuntime.Get(ctx, ns.String())
-		if getErr != nil || rt.Ref == "" {
-			continue
-		}
-		switch rt.State {
-		case domain.ArrowStateRunning:
-			recoverRunning(ctx, ns, rt, axRuntime, w, o.closeSurface)
-		case domain.ArrowStateInstalling,
-			domain.ArrowStateUninstalling,
-			domain.ArrowStateUpdating,
-			domain.ArrowStateStopping,
-			domain.ArrowStateDraining:
-			sendRecoverInterrupted(ctx, ns, rt.State, axRuntime)
-		case domain.ArrowStateAbsent,
-			domain.ArrowStateReady,
-			domain.ArrowStateDetached,
-			domain.ArrowStateRemoved,
-			domain.ArrowStateOutdated:
-		}
+	known = collectRecoveryNamespaces(ctx, listArrows, listRuntimeAggregates)
+	for _, ns := range known {
+		recoverRow(ctx, ns, axRuntime, w, o.closeSurface)
+	}
+	return known
+}
+
+func recoverRow(
+	ctx context.Context,
+	ns domain.Namespace,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	w wizardPkg.Wizard,
+	closeSurface func(ns domain.Namespace),
+) {
+	if err := axRuntime.Preload(ctx, ns.String()); err != nil {
+		return
+	}
+	rt, err := axRuntime.Get(ctx, ns.String())
+	if err != nil || rt.Ref == "" {
+		return
+	}
+	switch rt.State {
+	case domain.ArrowStateRunning:
+		recoverRunning(ctx, ns, rt, axRuntime, w, closeSurface)
+	case domain.ArrowStateInstalling,
+		domain.ArrowStateUninstalling,
+		domain.ArrowStateUpdating,
+		domain.ArrowStateStopping,
+		domain.ArrowStateDraining:
+		sendRecoverInterrupted(ctx, ns, rt.State, axRuntime)
+	case domain.ArrowStateAbsent,
+		domain.ArrowStateReady,
+		domain.ArrowStateDetached,
+		domain.ArrowStateRemoved,
+		domain.ArrowStateOutdated:
 	}
 }
 

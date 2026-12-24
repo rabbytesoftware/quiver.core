@@ -65,7 +65,17 @@ func TestSurfaceHooks_NoEngineLeavesThemUnset(t *testing.T) {
 	assert.Nil(t, closeSurface)
 }
 
-func TestNewPlanned_AddsTheStepsTheWizardPlans(t *testing.T) {
+func opensGamePort(
+	arrow domain.Arrow,
+	_ domain.Target,
+	method string,
+) []string {
+	return []string{arrow.Namespace.String() + " " + method}
+}
+
+func TestNewPlanned_AddsTheStepsTheWizardPlans(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/tool@v1.0.0")
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -81,15 +91,28 @@ func TestNewPlanned_AddsTheStepsTheWizardPlans(t *testing.T) {
 	}
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
 
-	resolved, err := assembler.NewPlanned(inner, getArrow, domain.OSDarwinARM64).Assemble(t.Context(), ns, domain.MethodInstall, nil)
+	resolved, err := assembler.NewPlanned(inner, getArrow, opensGamePort, domain.OSDarwinARM64).Assemble(t.Context(), ns, domain.MethodInstall, nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, "/work", resolved.WorkDir)
+	assert.Equal(t, []string{"github.com/user/tool@v1.0.0 _install"}, resolved.Opens)
 	assert.Equal(t, wizard.Plan(domain.MethodInstall, arrow, domain.OSDarwinARM64, assembled), resolved.Steps)
 	assert.Greater(t, len(resolved.Steps), len(assembled))
 }
 
-func TestNewPlanned_ErrorsPassThrough(t *testing.T) {
+func assemblerThatFails(
+	err error,
+) *runtimeMocks.MockAssembler {
+	return &runtimeMocks.MockAssembler{
+		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
+			return assembler.ResolvedExecution{}, err
+		},
+	}
+}
+
+func TestNewPlanned_ErrorsPassThrough(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name        string
 		assembleErr error
@@ -100,14 +123,10 @@ func TestNewPlanned_ErrorsPassThrough(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			inner := &runtimeMocks.MockAssembler{
-				AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
-					return assembler.ResolvedExecution{}, tc.assembleErr
-				},
-			}
 			getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, tc.arrowErr }
+			planned := assembler.NewPlanned(assemblerThatFails(tc.assembleErr), getArrow, opensGamePort, domain.OSDarwinARM64)
 
-			_, err := assembler.NewPlanned(inner, getArrow, domain.OSDarwinARM64).Assemble(t.Context(), "github.com/user/tool@v1.0.0", domain.MethodInstall, nil)
+			_, err := planned.Assemble(t.Context(), "github.com/user/tool@v1.0.0", domain.MethodInstall, nil)
 
 			require.ErrorIs(t, err, assert.AnError)
 		})

@@ -529,3 +529,60 @@ func TestStateViolation_NamesTheOperationAndTheCurrentState(t *testing.T) {
 		})
 	}
 }
+
+func opensGamePort() *runtimeMocks.MockAssembler {
+	return &runtimeMocks.MockAssembler{
+		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
+			return assembler.ResolvedExecution{Opens: []string{"GAME_PORT"}, WorkDir: "/arrows/game"}, nil
+		},
+	}
+}
+
+func TestBegin_RecordsThePortsItOpensAndWhoStartedIt(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		begin func(ctx context.Context, l launch.Launch) error
+		want  domainRuntime.Execution
+	}{
+		{
+			name: "a person",
+			begin: func(ctx context.Context, l launch.Launch) error {
+				return l.BeginExecution(ctx, testNs(), "backup", nil)
+			},
+			want: domainRuntime.Execution{Method: "backup", Ports: []string{"GAME_PORT"}},
+		},
+		{
+			name:  "Core, for another arrow",
+			begin: func(ctx context.Context, l launch.Launch) error { return l.BeginService(ctx, testNs()) },
+			want:  domainRuntime.Execution{Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}, Service: true},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			runtimes := newTestAsynxRuntime(t)
+			seedReadyRuntime(t, runtimes, testNs())
+
+			require.NoError(t, tc.begin(t.Context(), launch.New(runtimes, opensGamePort(), absent)))
+
+			got, err := runtimes.Get(t.Context(), testNs().String())
+			require.NoError(t, err)
+			tc.want.ID = got.Execution.ID
+			tc.want.WorkDir = "/arrows/game"
+			tc.want.Steps = []domainRuntime.StepProgress{}
+			assert.Equal(t, &tc.want, got.Execution)
+		})
+	}
+}
+
+func TestBeginService_Refused(
+	t *testing.T,
+) {
+	missing := launch.New(newTestAsynxRuntime(t), errorAssembler(apperrors.ErrMissingVariable), absent)
+	require.ErrorIs(t, missing.BeginService(t.Context(), testNs()), apperrors.ErrMissingVariable)
+
+	notInstalled := launch.New(newTestAsynxRuntime(t), opensGamePort(), absent)
+	require.ErrorIs(t, notInstalled.BeginService(t.Context(), testNs()), apperrors.ErrStateViolation)
+}

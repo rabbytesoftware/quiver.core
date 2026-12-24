@@ -7,6 +7,7 @@ import (
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -55,6 +56,7 @@ func onBegun(
 		PID:       rt.Execution.PID,
 	}
 	exec := w.Start(context.WithoutCancel(ctx), request)
+	followPorts(hooks, rt.Ref)
 
 	done, ok := tryAddDrain(rt.Execution.Method)
 	if !ok {
@@ -62,6 +64,7 @@ func onBegun(
 	}
 	go func() {
 		defer done()
+		defer followPorts(hooks, rt.Ref)
 		superviseExecution(
 			context.WithoutCancel(ctx),
 			exec,
@@ -72,6 +75,15 @@ func onBegun(
 			axRuntime,
 		)
 	}()
+}
+
+func followPorts(
+	hooks CatalogHooks,
+	ns domain.Namespace,
+) {
+	if hooks.FollowPorts != nil {
+		hooks.FollowPorts(ns)
+	}
 }
 
 func stepsFromProgress(steps []domainRuntime.StepProgress) []domainStep.Step {

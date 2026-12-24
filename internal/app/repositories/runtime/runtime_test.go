@@ -939,7 +939,7 @@ func TestForget_ReleasesThePortsTheArrowHeld(
 		ForgetFn: func(_ context.Context, _ string) error { return nil },
 	}
 	nb := &mocks.Netbridge{}
-	repo := runtime.WithNetbridge(newRepoWithAssembler(t, ax, successAssembler()), nb)
+	repo := runtime.WithPorts(newRepoWithAssembler(t, ax, successAssembler()), nb)
 
 	require.NoError(t, repo.Forget(context.Background(), testNs()))
 	assert.Equal(t, []string{testNs().String()}, nb.Released())
@@ -952,7 +952,7 @@ func TestForget_MissingRuntime_StillReleasesPorts(
 		ExistsFn: func(_ context.Context, _ string) (bool, error) { return false, nil },
 	}
 	nb := &mocks.Netbridge{}
-	repo := runtime.WithNetbridge(newRepoWithAssembler(t, ax, successAssembler()), nb)
+	repo := runtime.WithPorts(newRepoWithAssembler(t, ax, successAssembler()), nb)
 
 	require.NoError(t, repo.Forget(context.Background(), testNs()))
 	assert.Equal(t, []string{testNs().String()}, nb.Released())
@@ -971,7 +971,7 @@ func TestForget_ReleasePortsError_StopsBeforeForgetting(
 		},
 	}
 	nb := &mocks.Netbridge{ReleaseErr: releaseErr}
-	repo := runtime.WithNetbridge(newRepoWithAssembler(t, ax, successAssembler()), nb)
+	repo := runtime.WithPorts(newRepoWithAssembler(t, ax, successAssembler()), nb)
 
 	err := repo.Forget(context.Background(), testNs())
 	require.Error(t, err)

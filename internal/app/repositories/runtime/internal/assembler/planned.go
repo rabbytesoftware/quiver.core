@@ -13,9 +13,10 @@ import (
 func NewPlanned(
 	inner Assembler,
 	getArrow GetArrowFn,
+	opens OpensFn,
 	os domain.OS,
 ) Assembler {
-	return plannedAssembler{Assembler: inner, getArrow: getArrow, os: os}
+	return plannedAssembler{Assembler: inner, getArrow: getArrow, opens: opens, os: os}
 }
 
 func SurfaceHooks(
@@ -36,6 +37,7 @@ func SurfaceHooks(
 type plannedAssembler struct {
 	Assembler
 	getArrow GetArrowFn
+	opens    OpensFn
 	os       domain.OS
 }
 
@@ -54,6 +56,7 @@ func (a plannedAssembler) Assemble(
 	if err != nil {
 		return ResolvedExecution{}, fmt.Errorf("plan: %w", err)
 	}
+	resolved.Opens = a.opens(*arrow, arrow.Targets[a.os], method)
 	resolved.Steps = wizardPkg.Plan(method, arrow, a.os, resolved.Steps)
 	return resolved, nil
 }

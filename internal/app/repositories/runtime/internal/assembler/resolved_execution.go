@@ -10,4 +10,5 @@ type ResolvedExecution struct {
 	Variables   map[string]string
 	AvailableIn []domain.ArrowState
 	WorkDir     string
+	Opens       []string
 }

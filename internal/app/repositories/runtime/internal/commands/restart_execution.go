@@ -32,7 +32,9 @@ func (c RestartExecution) Validate(current *domainRuntime.ArrowRuntime) error {
 	return requireCurrentExecution("restart execution", current, c.ExecutionID)
 }
 
-func (c RestartExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+func (c RestartExecution) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
 	return domainRuntime.ArrowRuntime{
 		Ref:   current.Ref,
 		State: current.State,
@@ -42,6 +44,8 @@ func (c RestartExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainR
 			Steps:     initialSteps(c.Steps),
 			Variables: current.Execution.Variables,
 			WorkDir:   current.Execution.WorkDir,
+			Ports:     current.Execution.Ports,
+			Service:   current.Execution.Service,
 		},
 		LastReturn:     current.LastReturn,
 		PendingDepSync: current.PendingDepSync,

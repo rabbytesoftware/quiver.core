@@ -33,6 +33,10 @@ type Launch interface {
 		method string,
 		vars map[string]string,
 	) error
+	BeginService(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	BeginStop(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -95,11 +99,38 @@ func (l *launch) BeginExecution(
 	method string,
 	vars map[string]string,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, method, vars)
+	run, err := l.execution(ctx, ns, method, vars)
 	if err != nil {
 		return fmt.Errorf("begin execution: %w", err)
 	}
-	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginExecution{
+	_, err = l.axRuntime.Send(ctx, run)
+	return l.sent(ctx, ns, "begin execution", methodOp(method), err)
+}
+
+func (l *launch) BeginService(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	run, err := l.execution(ctx, ns, domain.MethodExecute, nil)
+	if err != nil {
+		return fmt.Errorf("begin service: %w", err)
+	}
+	run.Service = true
+	_, err = l.axRuntime.Send(ctx, run)
+	return l.sent(ctx, ns, "begin service", methodOp(domain.MethodExecute), err)
+}
+
+func (l *launch) execution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) (runtimecmds.BeginExecution, error) {
+	resolved, err := l.assembler.Assemble(ctx, ns, method, vars)
+	if err != nil {
+		return runtimecmds.BeginExecution{}, err
+	}
+	return runtimecmds.BeginExecution{
 		Namespace:   ns,
 		ExecutionID: uuid.NewString(),
 		Method:      method,
@@ -107,8 +138,8 @@ func (l *launch) BeginExecution(
 		Variables:   resolved.Variables,
 		AvailableIn: resolved.AvailableIn,
 		WorkDir:     resolved.WorkDir,
-	})
-	return l.sent(ctx, ns, "begin execution", methodOp(method), err)
+		Ports:       resolved.Opens,
+	}, nil
 }
 
 func (l *launch) BeginStop(

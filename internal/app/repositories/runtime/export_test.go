@@ -9,10 +9,11 @@ import (
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/draining"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openports"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
@@ -39,7 +40,11 @@ func NewTestable(
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		draining:              draining.New(),
+		ports:                 noPorts{},
+		opens:                 openports.NoPorts,
+		os:                    domain.CurrentOS(),
 	}
+	repo.exposure = exposure.New(repo.ports, repo.GetRuntime)
 	repo.Launch = launch.New(axRuntime, asm, repo.GetState)
 
 	hooks := runtimeinternal.CatalogHooks{
@@ -61,8 +66,10 @@ func NewTestable(
 	return repo, nil
 }
 
-// WithNetbridge hands a test repository the Netbridge New would have been given.
-func WithNetbridge(rt Runtime, nb netbridge.Netbridge) Runtime {
-	rt.(*runtimeRepository).netbridge = nb
+func WithPorts(
+	rt Runtime,
+	ports Ports,
+) Runtime {
+	rt.(*runtimeRepository).ports = ports
 	return rt
 }

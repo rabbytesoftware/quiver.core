@@ -13,11 +13,14 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/draining"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/methodlist"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openports"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/serviceruns"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -34,6 +37,10 @@ type Runtime interface {
 		ns domain.Namespace,
 		method string,
 		vars map[string]string,
+	) error
+	BeginService(
+		ctx context.Context,
+		ns domain.Namespace,
 	) error
 	BeginStop(
 		ctx context.Context,
@@ -155,6 +162,13 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	Methods(
+		arrow domain.Arrow,
+	) []domain.MethodEntry
+	ServiceRuns(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
+	StopRenewal()
 }
 
 type runtimeRepository struct {
@@ -168,7 +182,10 @@ type runtimeRepository struct {
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
 	closeSurface          func(ns domain.Namespace)
-	netbridge             netbridge.Netbridge
+	ports                 Ports
+	exposure              exposure.Exposure
+	opens                 func(arrow domain.Arrow, target domain.Target, method string) []string
+	os                    domain.OS
 	draining              draining.Draining
 }
 
@@ -178,7 +195,7 @@ func New(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
 	surfaces surface.Surface,
-	nb netbridge.Netbridge,
+	nb Ports,
 	v vault.Vault,
 	markInstalled MarkInstalledFn,
 	markUninstalled MarkUninstalledFn,
@@ -189,9 +206,15 @@ func New(
 	listRuntimeAggregates ListRuntimeAggregatesFn,
 	refreshManifest RefreshManifestFn,
 ) (Runtime, error) {
+	ports := orNoPorts(nb)
+	opens := openports.NoPorts
+	if ports.Forwards() {
+		opens = openports.OpenPorts
+	}
 	planned := assembler.NewPlanned(
 		assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os),
 		assembler.GetArrowFn(getArrow),
+		opens,
 		os,
 	)
 	surfaceReady, closeSurface := assembler.SurfaceHooks(surfaces)
@@ -199,7 +222,9 @@ func New(
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
 		axRuntime:             axRuntime,
 		wizard:                w,
-		netbridge:             nb,
+		ports:                 ports,
+		opens:                 opens,
+		os:                    os,
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
@@ -207,6 +232,7 @@ func New(
 		closeSurface:          closeSurface,
 		draining:              draining.New(),
 	}
+	repo.exposure = exposure.New(ports, repo.GetRuntime)
 	repo.Launch = launch.New(axRuntime, planned, repo.GetState)
 
 	hooks := runtimeinternal.CatalogHooks{
@@ -218,6 +244,7 @@ func New(
 		Reassemble:            repo.Reassemble,
 		SurfaceReady:          surfaceReady,
 		CloseSurface:          closeSurface,
+		FollowPorts:           repo.exposure.Follow,
 	}
 
 	if err := runtimeinternal.RegisterReactions(axRuntime, hooks, w, repo.draining.Add); err != nil {
@@ -241,12 +268,15 @@ func (s *runtimeRepository) RuntimeExists(
 	return true, nil
 }
 
-func (s *runtimeRepository) Start(ctx context.Context) {
+func (s *runtimeRepository) Start(
+	ctx context.Context,
+) {
 	var opts []runtimeinternal.RecoveryOption
 	if s.closeSurface != nil {
 		opts = append(opts, runtimeinternal.WithCloseSurface(s.closeSurface))
 	}
-	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, opts...)
+	known := runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, opts...)
+	s.exposure.Recover(known)
 }
 
 func (s *runtimeRepository) Shutdown(
@@ -255,6 +285,7 @@ func (s *runtimeRepository) Shutdown(
 	return shutdown.Split(ctx, "runtime shutdown", []shutdown.Phase{
 		{Name: "wizard", Run: s.shutdownWizard},
 		{Name: "drain", Run: s.draining.Wait},
+		{Name: "ports", Run: s.exposure.Stop},
 		{Name: "aggregate", Run: s.axRuntime.Shutdown},
 	})
 }
@@ -370,7 +401,7 @@ func (s *runtimeRepository) Forget(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	if err := s.releasePorts(ctx, ns); err != nil {
+	if err := s.ports.Release(ctx, ns.String()); err != nil {
 		return fmt.Errorf("forget runtime: release ports: %w", err)
 	}
 	exists, err := s.axRuntime.Exists(ctx, ns.String())
@@ -383,12 +414,18 @@ func (s *runtimeRepository) Forget(
 	return apperrors.FromForget(s.axRuntime.Forget(ctx, ns.String()))
 }
 
-func (s *runtimeRepository) releasePorts(
+func (s *runtimeRepository) Methods(
+	arrow domain.Arrow,
+) []domain.MethodEntry {
+	return methodlist.MethodList(arrow, s.os, s.opens)
+}
+
+func (s *runtimeRepository) ServiceRuns(
 	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	if s.netbridge == nil {
-		return nil
-	}
-	return s.netbridge.Release(ctx, ns.String())
+) ([]domain.Namespace, error) {
+	return serviceruns.ServiceRuns(ctx, s.listRuntimeAggregates, s.GetRuntime)
+}
+
+func (s *runtimeRepository) StopRenewal() {
+	s.exposure.StopRenewal()
 }

@@ -585,6 +585,17 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	BeginServiceFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	MethodsFn func(
+		arrow domain.Arrow,
+	) []domain.MethodEntry
+	ServiceRunsFn func(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
+	StopRenewalFn       func()
 	ForgottenNamespaces []domain.Namespace
 	ForgetErr           error
 }
@@ -824,6 +835,40 @@ func (m *MockRuntime) Forget(ctx context.Context, ns domain.Namespace) error {
 		return m.ForgetErr
 	}
 	return nil
+}
+
+func (m *MockRuntime) BeginService(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.BeginServiceFn != nil {
+		return m.BeginServiceFn(ctx, ns)
+	}
+	return nil
+}
+
+func (m *MockRuntime) Methods(
+	arrow domain.Arrow,
+) []domain.MethodEntry {
+	if m.MethodsFn != nil {
+		return m.MethodsFn(arrow)
+	}
+	return nil
+}
+
+func (m *MockRuntime) ServiceRuns(
+	ctx context.Context,
+) ([]domain.Namespace, error) {
+	if m.ServiceRunsFn != nil {
+		return m.ServiceRunsFn(ctx)
+	}
+	return nil, nil
+}
+
+func (m *MockRuntime) StopRenewal() {
+	if m.StopRenewalFn != nil {
+		m.StopRenewalFn()
+	}
 }
 
 type MockGraph struct {
