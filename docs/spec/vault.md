@@ -295,7 +295,7 @@ Sweep ignores read errors silently. The sweep goroutine has no retry — the nex
 - `assembler/internal/variables.go` — sets the `WORKDIR` and per-dependency workdir variables for execution.
 - `PutArrow` — creates the workdir as a side effect of caching a manifest.
 
-`DeleteWorkDir(ctx, ns)` is wired to the arrow `OnForget` projection (`internal/app/repositories/arrow/arrow.go`) so unfollowing an arrow tears down build artifacts. The cache files in `vaultPath` survive — re-installation does not need to re-fetch the manifest if the TTL has not expired.
+`DeleteWorkDir(ctx, ns)` is wired to the arrow `OnForget` projection (`internal/app/repositories/arrow/internal/reactions.go`) so unfollowing an arrow tears down build artifacts. The cache files in `vaultPath` survive — re-installation does not need to re-fetch the manifest if the TTL has not expired.
 
 `acquireNamespace` (used by collection methods) resolves the workdir path through `filepath.Clean` and rejects results that escape `namespacesPath`, returning `ErrInvalidNamespace`. `WorkDir` itself uses the simpler path validation in `Namespace.Validate()` and trusts the namespace format check; the join is still safe because `filepath.FromSlash` does not collapse `..` segments and the validator rejects empty or wrongly-segmented namespaces.
 
@@ -330,7 +330,7 @@ Every `Put*` writes to a temp file in the destination directory and `os.Rename`s
 | Manifest adopted from raw bytes (seed, collection-local arrow, core self-registration) | `DeleteArrow` → `PutArrow` | `arrow.Adopt` (`replaceCachedManifest`) |
 | Arrow proven by discovery (tagged or unmarked pass), at the search's default branch | `PutArrow` with `Meta` | `discovery.verifyOne` |
 | Discovery candidate that definitively has no manifest (including one Fletcher refuses to build) | `PutArrowNotFound` | `discovery.verifyOne` |
-| Arrow removed (`Forget`) | `DeleteWorkDir` | `OnForget` projection in `arrow.go` |
+| Arrow removed (`Forget`) | `DeleteWorkDir` | `OnForget` projection in `arrow/internal/reactions.go` |
 | Update staged / row advanced | `DeleteArrow(ns)` → `PutArrow(ns, manifest at target commit)` under the same identity | `arrow.RefreshToTarget`, `arrow.Advance` |
 | Collection followed / fetched | `PutCollection` | `collection.Get` (`fetchAndCache`, `resolveStale`) |
 | Collection unfollowed | `DeleteCollection` | `collection.Unfollow` |

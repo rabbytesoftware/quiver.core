@@ -90,7 +90,7 @@ func (l *launch) BeginInstall(
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
 	})
-	return l.sent(ctx, ns, "begin install", "install", err)
+	return l.answerSendError(ctx, ns, "begin install", "install", err)
 }
 
 func (l *launch) BeginExecution(
@@ -115,7 +115,7 @@ func (l *launch) BeginExecution(
 		AvailableIn: resolved.AvailableIn,
 		WorkDir:     resolved.WorkDir,
 	})
-	return l.sent(ctx, ns, "begin execution", methodOp(method), err)
+	return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
 }
 
 func (l *launch) goesBeside(
@@ -144,7 +144,7 @@ func (l *launch) beginSide(
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
 	})
-	return l.sent(ctx, ns, "begin side", methodOp(method), err)
+	return l.answerSendError(ctx, ns, "begin side", methodOp(method), err)
 }
 
 func (l *launch) BeginStop(
@@ -232,7 +232,7 @@ func (l *launch) BeginUninstall(
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
 	})
-	return l.sent(ctx, ns, "begin uninstall", "uninstall", err)
+	return l.answerSendError(ctx, ns, "begin uninstall", "uninstall", err)
 }
 
 func (l *launch) BeginUpdate(
@@ -252,7 +252,7 @@ func (l *launch) BeginUpdate(
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
 	})
-	return l.sent(ctx, ns, "begin update", "update", err)
+	return l.answerSendError(ctx, ns, "begin update", "update", err)
 }
 
 func (l *launch) Reassemble(
@@ -283,7 +283,7 @@ func answersOf(
 	return answers
 }
 
-func (l *launch) sent(
+func (l *launch) answerSendError(
 	ctx context.Context,
 	ns domain.Namespace,
 	stage string,

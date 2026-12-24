@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/compiler"
@@ -26,7 +29,9 @@ type stubTranslator struct {
 	readmeOK      bool
 }
 
-func (s *stubTranslator) Arrow(data []byte) (translator.Module, error) {
+func (s *stubTranslator) Arrow(
+	data []byte,
+) (translator.Module, error) {
 	if s.arrowErr != nil {
 		return translator.Module{}, s.arrowErr
 	}
@@ -37,7 +42,9 @@ func (s *stubTranslator) Arrow(data []byte) (translator.Module, error) {
 	}, nil
 }
 
-func (s *stubTranslator) Collection(data []byte) (translator.CollectionModule, error) {
+func (s *stubTranslator) Collection(
+	data []byte,
+) (translator.CollectionModule, error) {
 	if s.quiverErr != nil {
 		return translator.CollectionModule{}, s.quiverErr
 	}
@@ -48,15 +55,21 @@ func (s *stubTranslator) Collection(data []byte) (translator.CollectionModule, e
 	return translator.CollectionModule{Manifest: manifest, Entries: s.quiverEntries}, nil
 }
 
-func (s *stubTranslator) ReadSchemaInfo(data []byte) (*translator.ManifestInfo, error) {
+func (s *stubTranslator) ReadSchemaInfo(
+	data []byte,
+) (*translator.ManifestInfo, error) {
 	return nil, nil
 }
 
-func (s *stubTranslator) ExtractReadme(data []byte) (string, bool) {
+func (s *stubTranslator) ExtractReadme(
+	data []byte,
+) (string, bool) {
 	return s.readme, s.readmeOK
 }
 
-func TestParser_Arrow_TranslatorError(t *testing.T) {
+func TestParser_Arrow_TranslatorError(
+	t *testing.T,
+) {
 	translateErr := errors.New("bad yaml")
 	m := parser.New(&stubTranslator{arrowErr: translateErr}, compiler.New(), ruleset.New())
 	_, err := m.Arrow([]byte("bad yaml"))
@@ -68,7 +81,9 @@ func TestParser_Arrow_TranslatorError(t *testing.T) {
 	}
 }
 
-func TestParser_Arrow_RuleError_ReturnsStructuredErrors(t *testing.T) {
+func TestParser_Arrow_RuleError_ReturnsStructuredErrors(
+	t *testing.T,
+) {
 	precompiled := map[string]models.PrecompiledTarget{
 		"*": {
 			Lifecycle: domain.TargetLifecycle{
@@ -93,7 +108,9 @@ func TestParser_Arrow_RuleError_ReturnsStructuredErrors(t *testing.T) {
 	}
 }
 
-func TestParser_Arrow_ValidManifest_ReturnsManifest(t *testing.T) {
+func TestParser_Arrow_ValidManifest_ReturnsManifest(
+	t *testing.T,
+) {
 	precompiled := map[string]models.PrecompiledTarget{
 		"*": {
 			Lifecycle: domain.TargetLifecycle{
@@ -121,7 +138,9 @@ func TestParser_Arrow_ValidManifest_ReturnsManifest(t *testing.T) {
 	}
 }
 
-func TestParser_Arrow_ExtractsReadme(t *testing.T) {
+func TestParser_Arrow_ExtractsReadme(
+	t *testing.T,
+) {
 	precompiled := map[string]models.PrecompiledTarget{
 		"*": {
 			Lifecycle: domain.TargetLifecycle{
@@ -143,7 +162,9 @@ func TestParser_Arrow_ExtractsReadme(t *testing.T) {
 	}
 }
 
-func TestParser_Arrow_NoReadme_LeavesFieldEmpty(t *testing.T) {
+func TestParser_Arrow_NoReadme_LeavesFieldEmpty(
+	t *testing.T,
+) {
 	precompiled := map[string]models.PrecompiledTarget{
 		"*": {
 			Lifecycle: domain.TargetLifecycle{
@@ -165,7 +186,9 @@ func TestParser_Arrow_NoReadme_LeavesFieldEmpty(t *testing.T) {
 	}
 }
 
-func TestParser_Arrow_PostCompileValidationError(t *testing.T) {
+func TestParser_Arrow_PostCompileValidationError(
+	t *testing.T,
+) {
 	precompiled := map[string]models.PrecompiledTarget{
 		"*": {
 			Lifecycle: domain.TargetLifecycle{
@@ -200,23 +223,34 @@ type stubRuleset struct {
 	quiverErr      error
 }
 
-func (s *stubRuleset) ValidatePrecompile(m *domain.Arrow, p map[string]models.PrecompiledTarget) error {
+func (s *stubRuleset) ValidatePrecompile(
+	m *domain.Arrow,
+	p map[string]models.PrecompiledTarget,
+) error {
 	return s.precompileErr
 }
 
-func (s *stubRuleset) ValidateCompiled(m *domain.Arrow) error {
+func (s *stubRuleset) ValidateCompiled(
+	m *domain.Arrow,
+) error {
 	return s.postCompileErr
 }
 
-func (s *stubRuleset) ValidateCollection(m *domain.Collection) error {
+func (s *stubRuleset) ValidateCollection(
+	m *domain.Collection,
+) error {
 	return s.quiverErr
 }
 
-func (s *stubRuleset) ValidateCollectionEntries(entries []domain.CollectionArrowEntry) error {
+func (s *stubRuleset) ValidateCollectionEntries(
+	entries []domain.CollectionArrowEntry,
+) error {
 	return nil
 }
 
-func TestParser_Arrow_CompileError(t *testing.T) {
+func TestParser_Arrow_CompileError(
+	t *testing.T,
+) {
 	precompiled := map[string]models.PrecompiledTarget{
 		"*": {
 			Lifecycle: domain.TargetLifecycle{
@@ -249,11 +283,17 @@ type stubCompiler struct {
 	err error
 }
 
-func (s *stubCompiler) Compile(_ *domain.Arrow, _ map[string]models.PrecompiledTarget, _ models.Selector) error {
+func (s *stubCompiler) Compile(
+	_ *domain.Arrow,
+	_ map[string]models.PrecompiledTarget,
+	_ models.Selector,
+) error {
 	return s.err
 }
 
-func TestParser_Collection_DeriveLocalArrowNamespace(t *testing.T) {
+func TestParser_Collection_DeriveLocalArrowNamespace(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Gaming", Description: "desc"},
@@ -276,7 +316,9 @@ func TestParser_Collection_DeriveLocalArrowNamespace(t *testing.T) {
 	}
 }
 
-func TestParser_Collection_ExternalArrowPassthrough(t *testing.T) {
+func TestParser_Collection_ExternalArrowPassthrough(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Gaming", Description: "desc"},
@@ -298,7 +340,9 @@ func TestParser_Collection_ExternalArrowPassthrough(t *testing.T) {
 	}
 }
 
-func TestParser_Collection_MixedLocalAndExternal(t *testing.T) {
+func TestParser_Collection_MixedLocalAndExternal(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Gaming", Description: "desc"},
@@ -323,7 +367,9 @@ func TestParser_Collection_MixedLocalAndExternal(t *testing.T) {
 	}
 }
 
-func TestParser_Collection_ValidateCollectionError_MissingName(t *testing.T) {
+func TestParser_Collection_ValidateCollectionError_MissingName(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Description: "desc"},
@@ -335,7 +381,9 @@ func TestParser_Collection_ValidateCollectionError_MissingName(t *testing.T) {
 	}
 }
 
-func TestParser_Collection_ValidateCollectionError_DuplicateArrows(t *testing.T) {
+func TestParser_Collection_ValidateCollectionError_DuplicateArrows(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Gaming", Description: "desc"},
@@ -351,7 +399,9 @@ func TestParser_Collection_ValidateCollectionError_DuplicateArrows(t *testing.T)
 	}
 }
 
-func TestParser_Collection_BothPathAndNamespaceSet_ReturnsError(t *testing.T) {
+func TestParser_Collection_BothPathAndNamespaceSet_ReturnsError(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Gaming", Description: "desc"},
@@ -366,7 +416,9 @@ func TestParser_Collection_BothPathAndNamespaceSet_ReturnsError(t *testing.T) {
 	}
 }
 
-func TestParser_Collection_TranslatorError(t *testing.T) {
+func TestParser_Collection_TranslatorError(
+	t *testing.T,
+) {
 	translateErr := errors.New("quiver translator failed")
 	m := parser.New(&stubTranslator{quiverErr: translateErr}, compiler.New(), ruleset.New())
 	_, err := m.Collection([]byte("bad"), domain.Namespace("github.com/char2cs/gaming.quiver"))
@@ -375,7 +427,9 @@ func TestParser_Collection_TranslatorError(t *testing.T) {
 	}
 }
 
-func TestParser_Collection_VersionedNamespace_LocalArrowInheritsRef(t *testing.T) {
+func TestParser_Collection_VersionedNamespace_LocalArrowInheritsRef(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Gaming", Description: "desc"},
@@ -395,7 +449,9 @@ func TestParser_Collection_VersionedNamespace_LocalArrowInheritsRef(t *testing.T
 	}
 }
 
-func TestParser_Collection_AuthoredPathRefIsReplacedByTheCollectionRef(t *testing.T) {
+func TestParser_Collection_AuthoredPathRefIsReplacedByTheCollectionRef(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name       string
 		collection string
@@ -424,17 +480,15 @@ func TestParser_Collection_AuthoredPathRefIsReplacedByTheCollectionRef(t *testin
 				},
 			}, compiler.New(), ruleset.New())
 			manifest, err := m.Collection([]byte("any"), domain.Namespace(tc.collection))
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if manifest.Arrows[0].Namespace != tc.want {
-				t.Errorf("Namespace = %q, want %q", manifest.Arrows[0].Namespace, tc.want)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, manifest.Arrows[0].Namespace)
 		})
 	}
 }
 
-func TestParser_Collection_ReflessNamespace_LocalArrowStaysRefless(t *testing.T) {
+func TestParser_Collection_ReflessNamespace_LocalArrowStaysRefless(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Gaming", Description: "desc"},
@@ -453,7 +507,9 @@ func TestParser_Collection_ReflessNamespace_LocalArrowStaysRefless(t *testing.T)
 	}
 }
 
-func TestParser_Collection_PathWithNoSegment_ReturnsError(t *testing.T) {
+func TestParser_Collection_PathWithNoSegment_ReturnsError(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Gaming", Description: "desc"},
@@ -468,7 +524,9 @@ func TestParser_Collection_PathWithNoSegment_ReturnsError(t *testing.T) {
 	}
 }
 
-func TestParser_Collection_NeitherPathNorNamespace_ReturnsError(t *testing.T) {
+func TestParser_Collection_NeitherPathNorNamespace_ReturnsError(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Gaming", Description: "desc"},
@@ -483,7 +541,9 @@ func TestParser_Collection_NeitherPathNorNamespace_ReturnsError(t *testing.T) {
 	}
 }
 
-func TestParser_Collection_IsLocal_SetCorrectly(t *testing.T) {
+func TestParser_Collection_IsLocal_SetCorrectly(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Gaming", Description: "desc"},
@@ -508,7 +568,9 @@ func TestParser_Collection_IsLocal_SetCorrectly(t *testing.T) {
 	}
 }
 
-func emptyCommandArrowYAML(phase string) []byte {
+func emptyCommandArrowYAML(
+	phase string,
+) []byte {
 	install := `      install:
         - type: run
           command: echo installed
@@ -539,7 +601,9 @@ targets:
 `)
 }
 
-func TestParser_Arrow_EmptyCommand_RejectedInPreinstalled(t *testing.T) {
+func TestParser_Arrow_EmptyCommand_RejectedInPreinstalled(
+	t *testing.T,
+) {
 	m := parser.New(translator.NewTranslator(), compiler.New(), ruleset.New())
 
 	_, err := m.Arrow(emptyCommandArrowYAML("preinstalled"))
@@ -571,7 +635,9 @@ func requireRuleOnField(
 	t.Fatalf("expected rule %q on a field ending in %q, got: %+v", rule, fieldSuffix, rules)
 }
 
-func TestParser_Arrow_EmptyCommand_RejectedInInstall(t *testing.T) {
+func TestParser_Arrow_EmptyCommand_RejectedInInstall(
+	t *testing.T,
+) {
 	m := parser.New(translator.NewTranslator(), compiler.New(), ruleset.New())
 
 	_, err := m.Arrow(emptyCommandArrowYAML("install"))
@@ -613,7 +679,9 @@ targets:
 `)
 }
 
-func TestParser_Arrow_StepFieldGlobKey_ResolvesPerOS(t *testing.T) {
+func TestParser_Arrow_StepFieldGlobKey_ResolvesPerOS(
+	t *testing.T,
+) {
 	m := parser.New(translator.NewTranslator(), compiler.New(), ruleset.New())
 	arrow, err := m.Arrow(globKeyArrowYAML())
 	if err != nil {
@@ -644,7 +712,9 @@ func TestParser_Arrow_StepFieldGlobKey_ResolvesPerOS(t *testing.T) {
 	}
 }
 
-func TestParser_Arrow_ExportGlobKey_StillResolvesPerOS(t *testing.T) {
+func TestParser_Arrow_ExportGlobKey_StillResolvesPerOS(
+	t *testing.T,
+) {
 	m := parser.New(translator.NewTranslator(), compiler.New(), ruleset.New())
 	arrow, err := m.Arrow(globKeyArrowYAML())
 	if err != nil {
@@ -665,7 +735,9 @@ func TestParser_Arrow_ExportGlobKey_StillResolvesPerOS(t *testing.T) {
 	}
 }
 
-func TestParser_Arrow_StepFieldExactKey_BeatsGlob(t *testing.T) {
+func TestParser_Arrow_StepFieldExactKey_BeatsGlob(
+	t *testing.T,
+) {
 	y := []byte(`schema: "arrow@v0"
 metadata:
   name: exact-beats-glob
@@ -712,7 +784,9 @@ targets:
 	}
 }
 
-func TestParser_Arrow_StepFieldNoMatchingKey_FallsBackToDefault(t *testing.T) {
+func TestParser_Arrow_StepFieldNoMatchingKey_FallsBackToDefault(
+	t *testing.T,
+) {
 	y := []byte(`schema: "arrow@v0"
 metadata:
   name: glob-default-fallback
@@ -749,7 +823,9 @@ targets:
 	}
 }
 
-func TestParser_Arrow_StepFieldAmbiguousGlobKeys_Rejected(t *testing.T) {
+func TestParser_Arrow_StepFieldAmbiguousGlobKeys_Rejected(
+	t *testing.T,
+) {
 	y := []byte(`schema: "arrow@v0"
 metadata:
   name: ambiguous-step-glob
@@ -789,7 +865,9 @@ targets:
 	}
 }
 
-func TestParser_Arrow_ExportAmbiguousGlobKeys_StillRejected(t *testing.T) {
+func TestParser_Arrow_ExportAmbiguousGlobKeys_StillRejected(
+	t *testing.T,
+) {
 	y := []byte(`schema: "arrow@v0"
 metadata:
   name: ambiguous-export-glob
@@ -824,7 +902,9 @@ targets:
 	}
 }
 
-func TestParser_Arrow_FetchAndSignalGlobKeys_Resolve(t *testing.T) {
+func TestParser_Arrow_FetchAndSignalGlobKeys_Resolve(
+	t *testing.T,
+) {
 	y := []byte(`schema: "arrow@v0"
 metadata:
   name: glob-all-step-types
@@ -902,7 +982,9 @@ targets:
 	}
 }
 
-func TestParser_Arrow_MethodStepGlobKey_Resolves(t *testing.T) {
+func TestParser_Arrow_MethodStepGlobKey_Resolves(
+	t *testing.T,
+) {
 	y := []byte(`schema: "arrow@v0"
 metadata:
   name: glob-method-step
@@ -948,7 +1030,9 @@ targets:
 	}
 }
 
-func TestParser_Collection_ExplicitAUID_OverridesLastSegment(t *testing.T) {
+func TestParser_Collection_ExplicitAUID_OverridesLastSegment(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Essentials", Description: "desc"},
@@ -971,7 +1055,9 @@ func TestParser_Collection_ExplicitAUID_OverridesLastSegment(t *testing.T) {
 	}
 }
 
-func TestParser_Collection_SourcePath_SetForImplicitAUID(t *testing.T) {
+func TestParser_Collection_SourcePath_SetForImplicitAUID(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Gaming", Description: "desc"},
@@ -989,7 +1075,9 @@ func TestParser_Collection_SourcePath_SetForImplicitAUID(t *testing.T) {
 	}
 }
 
-func TestParser_Collection_SourcePath_EmptyForExternalArrow(t *testing.T) {
+func TestParser_Collection_SourcePath_EmptyForExternalArrow(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Gaming", Description: "desc"},
@@ -1007,7 +1095,9 @@ func TestParser_Collection_SourcePath_EmptyForExternalArrow(t *testing.T) {
 	}
 }
 
-func TestParser_Collection_AuthoredPathRef_StrippedFromSourcePath(t *testing.T) {
+func TestParser_Collection_AuthoredPathRef_StrippedFromSourcePath(
+	t *testing.T,
+) {
 	m := parser.New(&stubTranslator{
 		quiver: &domain.Collection{
 			Meta: domain.CollectionMeta{Name: "Gaming", Description: "desc"},

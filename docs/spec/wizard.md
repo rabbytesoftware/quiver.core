@@ -41,7 +41,7 @@ The Wizard holds no per-namespace state. Concretely, the `wizard` struct contain
 | `runner` | Runs the steps of a request. Holds a read-only `StepType → handler` table, filled when it is built |
 | `runtime` | The shared process sub-engine |
 | `shutdownCtx` / `cancel` | A single root context cancelled by `Shutdown` to abort every active run |
-| `wg` | Tracks active `Start` goroutines so `Shutdown` can wait for them |
+| `wg` | Tracks the one-shot runs, the runs that hold a surface and the probes, so `Shutdown` can wait for them |
 | `done` | Closed once `wg` drains, signaling `Shutdown` completion |
 | `mu` / `shutting` / `shutdownOnce` | Guards re-entrant or post-shutdown `Start` calls |
 
@@ -208,11 +208,11 @@ Every handler receives a `step.Request` derived from the `RunRequest` plus per-e
 
 ```mermaid
 flowchart LR
-  A["Start(ctx, req)"] --> B["runSteps loop"]
+  A["Start(ctx, req)"] --> B["runner.Run loop"]
   B --> C{ctx cancelled?}
   C -->|yes| Z[ExecutionOutcomeCancelled]
   C -->|no| D[emit step.started]
-  D --> E[executeStep]
+  D --> E[runner.Execute]
   E --> F{dispatch table}
   F -->|run| RUN[runtime.Start + Wait + ExitCode]
   F -->|fetch| FET[fns.Download]
@@ -332,7 +332,7 @@ sequenceDiagram
   Note over Wiz,Exec: no step.failed emitted when ctx already cancelled
 ```
 
-The `runSteps` loop checks `ctx.Err()` both before each iteration (skipping unstarted steps) and after each handler returns (suppressing a stale `step.failed` event in favor of the cancel outcome). The final `runSteps` return also re-checks `ctx.Err()` to convert a "success" path into `Cancelled` if the cancel landed mid-final-step.
+The `runner.Run` loop checks `ctx.Err()` both before each iteration (skipping unstarted steps) and after each handler returns (suppressing a stale `step.failed` event in favor of the cancel outcome). The final `runner.Run` return also re-checks `ctx.Err()` to convert a "success" path into `Cancelled` if the cancel landed mid-final-step.
 
 ### Graceful stop of a running arrow
 

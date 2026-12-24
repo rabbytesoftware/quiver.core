@@ -225,10 +225,19 @@ func TestWriteFailure_LogsOnlyFaults(
 
 			libs.WriteFailure(c, tc.err, "github.com/u/r")
 
-			for _, text := range tc.want {
-				assert.Contains(t, logged.String(), text)
-			}
-			assert.Equal(t, len(tc.want) == 0, logged.Len() == 0)
+			assertLogged(t, tc.want, logged.String())
 		})
 	}
+}
+
+func assertLogged(
+	t *testing.T,
+	want []string,
+	logged string,
+) {
+	t.Helper()
+	for _, text := range want {
+		assert.Contains(t, logged, text)
+	}
+	assert.Equal(t, len(want) == 0, logged == "")
 }

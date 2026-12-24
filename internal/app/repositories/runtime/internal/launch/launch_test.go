@@ -23,7 +23,9 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-func newTestAsynxRuntime(t *testing.T) asynx.Asynx[domainRuntime.ArrowRuntime] {
+func newTestAsynxRuntime(
+	t *testing.T,
+) asynx.Asynx[domainRuntime.ArrowRuntime] {
 	t.Helper()
 	es, err := sqlite.NewEventStore(":memory:")
 	require.NoError(t, err)
@@ -49,7 +51,9 @@ func successAssembler() *runtimeMocks.MockAssembler {
 	}
 }
 
-func errorAssembler(err error) *runtimeMocks.MockAssembler {
+func errorAssembler(
+	err error,
+) *runtimeMocks.MockAssembler {
 	return &runtimeMocks.MockAssembler{
 		AssembleFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) (assembler.ResolvedExecution, error) {
 			return assembler.ResolvedExecution{}, err
@@ -61,7 +65,11 @@ func testNs() domain.Namespace {
 	return domain.Namespace("github.com/user/repo@v1.0.0")
 }
 
-func seedRunningRuntime(t *testing.T, axRuntime asynx.Asynx[domainRuntime.ArrowRuntime], ns domain.Namespace) {
+func seedRunningRuntime(
+	t *testing.T,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	ns domain.Namespace,
+) {
 	t.Helper()
 	_, err := axRuntime.Send(context.Background(), setRuntimeStateCmd{
 		ns:    ns,
@@ -86,7 +94,9 @@ func (c setRuntimeStateCmd) EventName() string { return "runtime.seeded." + c.ns
 
 func (c setRuntimeStateCmd) ShouldSnapshot() bool { return true }
 
-func (c setRuntimeStateCmd) Validate(_ *domainRuntime.ArrowRuntime) error {
+func (c setRuntimeStateCmd) Validate(
+	_ *domainRuntime.ArrowRuntime,
+) error {
 	return nil
 }
 
@@ -101,13 +111,19 @@ func (c setRuntimeStateCmd) EmitEvent(
 	}
 }
 
-func seedReadyRuntime(t *testing.T, ax asynx.Asynx[domainRuntime.ArrowRuntime], ns domain.Namespace) {
+func seedReadyRuntime(
+	t *testing.T,
+	ax asynx.Asynx[domainRuntime.ArrowRuntime],
+	ns domain.Namespace,
+) {
 	t.Helper()
 	_, err := ax.Send(context.Background(), setRuntimeStateCmd{ns: ns, state: domain.ArrowStateReady})
 	require.NoError(t, err)
 }
 
-func TestBeginInstall_Success(t *testing.T) {
+func TestBeginInstall_Success(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 
@@ -117,7 +133,9 @@ func TestBeginInstall_Success(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestBeginInstall_AssemblerError(t *testing.T) {
+func TestBeginInstall_AssemblerError(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 
 	repo := launch.New(axRuntime, errorAssembler(apperrors.ErrNotFound), absent)
@@ -126,7 +144,9 @@ func TestBeginInstall_AssemblerError(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestBeginInstall_StateViolation(t *testing.T) {
+func TestBeginInstall_StateViolation(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 
@@ -140,7 +160,9 @@ func TestBeginInstall_StateViolation(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestBeginUninstall_Success(t *testing.T) {
+func TestBeginUninstall_Success(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 
@@ -164,7 +186,9 @@ func TestBeginUninstall_Success(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestBeginStop_Success(t *testing.T) {
+func TestBeginStop_Success(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 
@@ -176,7 +200,9 @@ func TestBeginStop_Success(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestBeginStop_NotRunning_StateViolation(t *testing.T) {
+func TestBeginStop_NotRunning_StateViolation(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 
@@ -187,7 +213,9 @@ func TestBeginStop_NotRunning_StateViolation(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestBeginStop_StateViolation_ReturnsErrStateViolation(t *testing.T) {
+func TestBeginStop_StateViolation_ReturnsErrStateViolation(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 
@@ -198,7 +226,9 @@ func TestBeginStop_StateViolation_ReturnsErrStateViolation(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestBeginInstall_SendError_Generic(t *testing.T) {
+func TestBeginInstall_SendError_Generic(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 
 	repo := launch.New(axRuntime, successAssembler(), absent)
@@ -210,7 +240,9 @@ func TestBeginInstall_SendError_Generic(t *testing.T) {
 	assert.NotErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestBeginStop_SendError_Generic(t *testing.T) {
+func TestBeginStop_SendError_Generic(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 
@@ -224,7 +256,9 @@ func TestBeginStop_SendError_Generic(t *testing.T) {
 	assert.NotErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestBeginStop_AssemblerMethodNotFound_FallsBackToEmptySteps(t *testing.T) {
+func TestBeginStop_AssemblerMethodNotFound_FallsBackToEmptySteps(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 
@@ -242,7 +276,9 @@ func TestBeginStop_AssemblerMethodNotFound_FallsBackToEmptySteps(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestBeginStop_AssemblerGenericError_ReturnsError(t *testing.T) {
+func TestBeginStop_AssemblerGenericError_ReturnsError(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 
@@ -261,7 +297,9 @@ func TestBeginStop_AssemblerGenericError_ReturnsError(t *testing.T) {
 	assert.NotErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestBeginExecution_Success(t *testing.T) {
+func TestBeginExecution_Success(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 	repo := launch.New(axRuntime, successAssembler(), absent)
@@ -275,7 +313,9 @@ func TestBeginExecution_Success(t *testing.T) {
 	assert.NotEmpty(t, got.Execution.ID, "every execution must be identifiable")
 }
 
-func TestBeginExecution_AssemblerError(t *testing.T) {
+func TestBeginExecution_AssemblerError(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	repo := launch.New(axRuntime, errorAssembler(apperrors.ErrMethodNotFound), absent)
 
@@ -284,7 +324,9 @@ func TestBeginExecution_AssemblerError(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrMethodNotFound)
 }
 
-func TestBeginExecution_NotReady_StateViolation(t *testing.T) {
+func TestBeginExecution_NotReady_StateViolation(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	repo := launch.New(axRuntime, successAssembler(), absent)
 
@@ -293,7 +335,9 @@ func TestBeginExecution_NotReady_StateViolation(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestBeginExecution_SendError_Generic(t *testing.T) {
+func TestBeginExecution_SendError_Generic(
+	t *testing.T,
+) {
 	sendErr := errors.New("send failed")
 	ax := &appMocks.AsynxRuntime{
 		SendFn: func(_ context.Context, _ asynxModels.Command[domainRuntime.ArrowRuntime]) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
@@ -308,7 +352,9 @@ func TestBeginExecution_SendError_Generic(t *testing.T) {
 	assert.NotErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestBeginUninstall_AssemblerError(t *testing.T) {
+func TestBeginUninstall_AssemblerError(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	repo := launch.New(axRuntime, errorAssembler(apperrors.ErrMethodNotFound), absent)
 
@@ -317,7 +363,9 @@ func TestBeginUninstall_AssemblerError(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrMethodNotFound)
 }
 
-func TestBeginUninstall_NotReady_StateViolation(t *testing.T) {
+func TestBeginUninstall_NotReady_StateViolation(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	repo := launch.New(axRuntime, successAssembler(), absent)
 
@@ -326,7 +374,9 @@ func TestBeginUninstall_NotReady_StateViolation(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestBeginUninstall_SendError_Generic(t *testing.T) {
+func TestBeginUninstall_SendError_Generic(
+	t *testing.T,
+) {
 	sendErr := errors.New("send failed")
 	ax := &appMocks.AsynxRuntime{
 		SendFn: func(_ context.Context, _ asynxModels.Command[domainRuntime.ArrowRuntime]) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
@@ -340,7 +390,9 @@ func TestBeginUninstall_SendError_Generic(t *testing.T) {
 	assert.ErrorIs(t, err, sendErr)
 }
 
-func TestBeginUpdate_Success(t *testing.T) {
+func TestBeginUpdate_Success(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 	repo := launch.New(axRuntime, successAssembler(), absent)
@@ -354,7 +406,9 @@ func TestBeginUpdate_Success(t *testing.T) {
 	assert.NotEmpty(t, got.Execution.ID, "every execution must be identifiable")
 }
 
-func TestBeginUpdate_StoresResolvedVariables(t *testing.T) {
+func TestBeginUpdate_StoresResolvedVariables(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 	asm := &runtimeMocks.MockAssembler{
@@ -382,7 +436,9 @@ func TestBeginUpdate_StoresResolvedVariables(t *testing.T) {
 		"Execution.Variables must be the assembler's resolved map, not the caller's raw input — the wizard run request reads Variables straight off this field")
 }
 
-func TestBeginUpdate_AssemblerError(t *testing.T) {
+func TestBeginUpdate_AssemblerError(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	repo := launch.New(axRuntime, errorAssembler(apperrors.ErrMethodNotFound), absent)
 
@@ -391,7 +447,9 @@ func TestBeginUpdate_AssemblerError(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrMethodNotFound)
 }
 
-func TestBeginUpdate_Absent_StateViolation(t *testing.T) {
+func TestBeginUpdate_Absent_StateViolation(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	repo := launch.New(axRuntime, successAssembler(), absent)
 
@@ -400,7 +458,9 @@ func TestBeginUpdate_Absent_StateViolation(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestBeginUpdate_SendError_Generic(t *testing.T) {
+func TestBeginUpdate_SendError_Generic(
+	t *testing.T,
+) {
 	sendErr := errors.New("send failed")
 	ax := &appMocks.AsynxRuntime{
 		SendFn: func(_ context.Context, _ asynxModels.Command[domainRuntime.ArrowRuntime]) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
@@ -414,7 +474,9 @@ func TestBeginUpdate_SendError_Generic(t *testing.T) {
 	assert.ErrorIs(t, err, sendErr)
 }
 
-func TestBeginStop_PipelineFailedEveryTime_StateViolation(t *testing.T) {
+func TestBeginStop_PipelineFailedEveryTime_StateViolation(
+	t *testing.T,
+) {
 	ax := &appMocks.AsynxRuntime{
 		SendFn: func(_ context.Context, _ asynxModels.Command[domainRuntime.ArrowRuntime]) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
 			return asynxModels.Event[domainRuntime.ArrowRuntime]{}, asynxModels.ErrPipelineFailed
@@ -427,7 +489,10 @@ func TestBeginStop_PipelineFailedEveryTime_StateViolation(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func updatableArrow(ns domain.Namespace, available *domain.Available) *domain.Arrow {
+func updatableArrow(
+	ns domain.Namespace,
+	available *domain.Available,
+) *domain.Arrow {
 	return &domain.Arrow{
 		Namespace: ns,
 		Resolved:  domain.Resolved{Ref: "v1.2.0", Commit: "old"},
@@ -444,7 +509,9 @@ func updatableArrow(ns domain.Namespace, available *domain.Available) *domain.Ar
 	}
 }
 
-func TestBeginUpdate_RefVariable(t *testing.T) {
+func TestBeginUpdate_RefVariable(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name      string
 		available *domain.Available
@@ -459,8 +526,7 @@ func TestBeginUpdate_RefVariable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ax := newTestAsynxRuntime(t)
 			ns := domain.Namespace("github.com/user/crowbar@stable")
-			arrow := updatableArrow(ns, tc.available)
-			getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
+			getArrow := alwaysArrow(updatableArrow(ns, tc.available))
 			repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64), absent)
 			seedReadyRuntime(t, ax, ns)
 
@@ -474,7 +540,15 @@ func TestBeginUpdate_RefVariable(t *testing.T) {
 	}
 }
 
-func TestBeginUpdate_CatalogReadFails_ReturnsError(t *testing.T) {
+func alwaysArrow(
+	arrow *domain.Arrow,
+) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	return func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
+}
+
+func TestBeginUpdate_CatalogReadFails_ReturnsError(
+	t *testing.T,
+) {
 	ax := newTestAsynxRuntime(t)
 	ns := domain.Namespace("github.com/user/crowbar@stable")
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, assert.AnError }
@@ -491,7 +565,9 @@ func absent(
 	return nil, nil
 }
 
-func TestReassemble_KeepsTheAnswersAndDropsWhatQuiverComputed(t *testing.T) {
+func TestReassemble_KeepsTheAnswersAndDropsWhatQuiverComputed(
+	t *testing.T,
+) {
 	var got map[string]string
 	asm := &runtimeMocks.MockAssembler{
 		AssembleFn: func(_ context.Context, _ domain.Namespace, _ string, vars map[string]string) (assembler.ResolvedExecution, error) {
@@ -512,7 +588,9 @@ func TestReassemble_KeepsTheAnswersAndDropsWhatQuiverComputed(t *testing.T) {
 	assert.Equal(t, map[string]string{"PORT": "8080"}, got)
 }
 
-func TestReassemble_AssemblerError_NamesTheMethod(t *testing.T) {
+func TestReassemble_AssemblerError_NamesTheMethod(
+	t *testing.T,
+) {
 	repo := launch.New(newTestAsynxRuntime(t), errorAssembler(apperrors.ErrNotFound), absent)
 
 	_, err := repo.Reassemble(context.Background(), testNs(), domain.MethodInstall, nil)

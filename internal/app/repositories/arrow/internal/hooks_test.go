@@ -31,7 +31,9 @@ func registerHooks(
 	return hooks
 }
 
-func newTestAsynxArrow(t *testing.T) asynx.Asynx[domain.Arrow] {
+func newTestAsynxArrow(
+	t *testing.T,
+) asynx.Asynx[domain.Arrow] {
 	t.Helper()
 	es, err := sqlite.NewEventStore(":memory:")
 	require.NoError(t, err)
@@ -61,16 +63,24 @@ func (c emitArrowCmd) EventName() string { return c.eventName }
 
 func (c emitArrowCmd) ShouldSnapshot() bool { return false }
 
-func (c emitArrowCmd) Validate(_ *domain.Arrow) error { return nil }
+func (c emitArrowCmd) Validate(
+	_ *domain.Arrow,
+) error {
+	return nil
+}
 
-func (c emitArrowCmd) EmitEvent(current *domain.Arrow) domain.Arrow {
+func (c emitArrowCmd) EmitEvent(
+	current *domain.Arrow,
+) domain.Arrow {
 	if current != nil {
 		return *current
 	}
 	return domain.Arrow{Namespace: c.ns}
 }
 
-func TestOnArrowAdded_ErrorCallbackLogged(t *testing.T) {
+func TestOnArrowAdded_ErrorCallbackLogged(
+	t *testing.T,
+) {
 	ns := testNs()
 	cbErr := errors.New("callback error")
 	errored := make(chan struct{}, 1)
@@ -95,7 +105,9 @@ func TestOnArrowAdded_ErrorCallbackLogged(t *testing.T) {
 	}
 }
 
-func TestOnArrowUpdated_CallbackFires(t *testing.T) {
+func TestOnArrowUpdated_CallbackFires(
+	t *testing.T,
+) {
 	ns := testNs()
 	called := make(chan domain.Namespace, 1)
 
@@ -120,7 +132,9 @@ func TestOnArrowUpdated_CallbackFires(t *testing.T) {
 	}
 }
 
-func TestOnArrowUpdated_ErrorCallbackLogged(t *testing.T) {
+func TestOnArrowUpdated_ErrorCallbackLogged(
+	t *testing.T,
+) {
 	ns := testNs()
 	errored := make(chan struct{}, 1)
 
@@ -144,7 +158,9 @@ func TestOnArrowUpdated_ErrorCallbackLogged(t *testing.T) {
 	}
 }
 
-func TestOnArrowRemoved_ErrorCallbackLogged(t *testing.T) {
+func TestOnArrowRemoved_ErrorCallbackLogged(
+	t *testing.T,
+) {
 	ns := testNs()
 	errored := make(chan struct{}, 1)
 
