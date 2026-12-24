@@ -224,7 +224,7 @@ sequenceDiagram
   UC->>Repo: BeginStop(ns)
   Repo->>Repo: assemble _stop steps from manifest
   Repo->>AX: Send(BeginStop)
-  Note over AX: precondition: state ∈ {Running, Detached}<br/>retries on ErrPipelineFailed<br/>(OCC conflict with concurrent AdvanceStep / RecordPID)
+  Note over AX: precondition: state ∈ {Running, Detached}<br/>retries on ErrPipelineFailed<br/>(a conflict with a second process, or any other pipeline failure)
   AX->>AX: emit runtime.begun.<ns> (state=Stopping, method=_stop, PID=carried-over)
   AX-)Reac: dispatch
   Reac->>Wiz: Start(ctx, RunRequest{Method:"_stop", PID:lastPID, Steps:[...]})
@@ -241,9 +241,9 @@ Two concurrent goroutines run during stop:
 1. The original `_execute` drain goroutine continues to drain wizard events for the long-lived `_execute` execution. Its `RunRequest.Method == MethodExecute`. When the OS process exits (because `_stop` killed it), the `_execute` wizard reports outcome `Success`/`Failed`, and the drain emits an `EndExecution` for the execute cycle.
 2. The new `_stop` execution starts in parallel via the `runtime.begun.*` reaction firing for the `BeginStop` event. It runs the manifest's stop steps (typically a `SignalStep` with `SIGTERM`/`SIGKILL`), and on completion emits its own `EndExecution`.
 
-Because both `EndExecution` commands target the same aggregate ID, OCC ordering is enforced by Asynx's per-aggregate sharding. The use-case layer's `onRuntimeEnded` reaction sees both — `MethodExecute`'s end is a no-op (no cascade match), and `MethodStop`'s end triggers `onStopEnded` to cascade dep stops.
+Because both `EndExecution` commands target the same aggregate ID, Asynx runs them one after the other: one process never has two commands for an aggregate in flight. The use-case layer's `onRuntimeEnded` reaction sees both — `MethodExecute`'s end is a no-op (no cascade match), and `MethodStop`'s end triggers `onStopEnded` to cascade dep stops.
 
-The retry loop in `runtime/internal/launch/launch.go::BeginStop` (5 attempts on `ErrPipelineFailed`) handles the race where the drain goroutine concurrently sends an `AdvanceStep` or `RecordPID` between the `Validate` and the actual append, causing OCC to bump the version. `ErrValidation` is never retried — it means the arrow is not in a stoppable state.
+The retry loop in `runtime/internal/launch/launch.go::BeginStop` (5 attempts on `ErrPipelineFailed`) covers a conflict and every other pipeline failure. The only conflict comes from a second process that writes to the same store between the `Validate` and the append; `ErrPipelineFailed` also wraps store, projection and enqueue failures, and those are retried too. Inside one process Asynx runs the commands of an aggregate strictly one at a time, so the drain goroutine's `AdvanceStep` and `RecordPID` wait for the stop, or the stop for them, and never conflict with it. `ErrValidation` is never retried — it means the arrow is not in a stoppable state.
 
 See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizard-side perspective and the per-execution `runCtx` / `shutdownCtx` plumbing.
 

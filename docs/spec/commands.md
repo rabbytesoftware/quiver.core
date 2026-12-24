@@ -130,7 +130,7 @@ Starts a custom or built-in `_execute`-style method from `ready` (or another whi
 
 ### `BeginStop` (`runtime.begun`)
 
-Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, replaces `Execution` with the `_stop` method block, and preserves the prior PID so the reaction can locate the process. If concurrent `AdvanceStep`/`RecordPID` writes from the running execution cause an OCC conflict, the repository retries the send up to five times before surfacing `ErrStateViolation`.
+Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, replaces `Execution` with the `_stop` method block, and preserves the prior PID so the reaction can locate the process. The repository tries the send up to five times on `ErrPipelineFailed`, then surfaces `ErrStateViolation`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. The running execution's own `AdvanceStep`/`RecordPID` never conflict with it, because Asynx runs the commands of an aggregate one at a time.
 
 ### `BeginUpdate` (`runtime.begun`)
 

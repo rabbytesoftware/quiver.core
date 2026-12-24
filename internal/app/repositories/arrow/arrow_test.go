@@ -450,10 +450,9 @@ func TestValidateManifest_Valid(t *testing.T) {
 	assert.True(t, result.Valid)
 }
 
-// Add keys the row by the identity ResolveInstall settled on, not the
-// namespace as requested, and carries the selector state through the explicit
-// AddArrow fields into both the aggregate and the read model.
-func TestAdd_StampsIdentityAndSelectorState(t *testing.T) {
+func TestAdd_StampsIdentityAndSelectorState(
+	t *testing.T,
+) {
 	axArrow := newTestAsynxArrow(t)
 	requested := testNs().BareNamespace()
 	identity := requested.WithRef("stable")
@@ -497,16 +496,14 @@ func TestAdd_StampsIdentityAndSelectorState(t *testing.T) {
 	}
 }
 
-func TestShutdown_DelegatesToAsynxArrow(t *testing.T) {
+func TestShutdown_DelegatesToAsynxArrow(
+	t *testing.T,
+) {
 	axArrow := newTestAsynxArrow(t)
 	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
 	err := cat.Shutdown(context.Background())
 	require.NoError(t, err)
 }
-
-// ─── Internal command helpers ──────────────────────────────────────────────
-
-// These replicate the catalog commands to seed test state directly.
 
 type addArrowCommand struct {
 	ns            domain.Namespace
@@ -516,18 +513,24 @@ type addArrowCommand struct {
 func (c addArrowCommand) AggregateID() string  { return c.ns.String() }
 func (c addArrowCommand) EventName() string    { return "arrow.added." + c.ns.String() }
 func (c addArrowCommand) ShouldSnapshot() bool { return true }
-func (c addArrowCommand) Validate(current *domain.Arrow) error {
+func (c addArrowCommand) Validate(
+	current *domain.Arrow,
+) error {
 	if current != nil {
 		return asynxModels.ErrValidation
 	}
 	return nil
 }
 
-func (c addArrowCommand) EmitEvent(_ *domain.Arrow) domain.Arrow {
+func (c addArrowCommand) EmitEvent(
+	_ *domain.Arrow,
+) domain.Arrow {
 	return domain.Arrow{Namespace: c.ns, UserInstalled: c.userInstalled}
 }
 
-func addArrowCmd(ns domain.Namespace) asynxModels.Command[domain.Arrow] {
+func addArrowCmd(
+	ns domain.Namespace,
+) asynxModels.Command[domain.Arrow] {
 	return addArrowCommand{ns: ns, userInstalled: false}
 }
 
@@ -601,7 +604,9 @@ func TestNew_ForgetProjectionError(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestNew_TopicSubscribeError(t *testing.T) {
+func TestNew_TopicSubscribeError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -619,9 +624,9 @@ func TestNew_TopicSubscribeError(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ─── Callbacks: OnArrowAdded ──────────────────────────────────────────────────
-
-func TestOnArrowAdded_CallbackFiresOnAdd(t *testing.T) {
+func TestOnArrowAdded_CallbackFiresOnAdd(
+	t *testing.T,
+) {
 	ns := testNs()
 	arrow := testArrow()
 	callbackFired := false
@@ -638,7 +643,6 @@ func TestOnArrowAdded_CallbackFiresOnAdd(t *testing.T) {
 		},
 	}, axArrow)
 
-	// Register callback
 	err := cat.OnArrowAdded(func(ctx context.Context, captureNs domain.Namespace, captureArrow domain.Arrow) error {
 		callbackFired = true
 		capturedNs = captureNs
@@ -647,7 +651,6 @@ func TestOnArrowAdded_CallbackFiresOnAdd(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Trigger by adding an arrow
 	err = cat.Add(context.Background(), ns)
 	require.NoError(t, err)
 	axArrow.WaitPublish()
@@ -657,9 +660,9 @@ func TestOnArrowAdded_CallbackFiresOnAdd(t *testing.T) {
 	assert.Equal(t, ns, capturedArrow.Namespace)
 }
 
-// ─── Callbacks: OnArrowRemoved ────────────────────────────────────────────────
-
-func TestOnArrowRemoved_CallbackFiresOnRemove(t *testing.T) {
+func TestOnArrowRemoved_CallbackFiresOnRemove(
+	t *testing.T,
+) {
 	ns := testNs()
 	callbackFired := false
 	var capturedNs domain.Namespace
@@ -671,7 +674,6 @@ func TestOnArrowRemoved_CallbackFiresOnRemove(t *testing.T) {
 		},
 	}, axArrow)
 
-	// Register callback
 	err := cat.OnArrowRemoved(func(ctx context.Context, captureNs domain.Namespace) error {
 		callbackFired = true
 		capturedNs = captureNs
@@ -679,12 +681,10 @@ func TestOnArrowRemoved_CallbackFiresOnRemove(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// First add an arrow so we can remove it
 	err = cat.Add(context.Background(), ns)
 	require.NoError(t, err)
 	axArrow.WaitPublish()
 
-	// Now remove it
 	err = cat.Remove(context.Background(), ns)
 	require.NoError(t, err)
 	axArrow.WaitPublish()
@@ -693,9 +693,9 @@ func TestOnArrowRemoved_CallbackFiresOnRemove(t *testing.T) {
 	assert.Equal(t, ns, capturedNs)
 }
 
-// ─── Search ──────────────────────────────────────────────────────────────────
-
-func TestSearch_DelegatesToCQRS(t *testing.T) {
+func TestSearch_DelegatesToCQRS(
+	t *testing.T,
+) {
 	hit := models.CatalogHit{
 		Namespace:  testNs().BareNamespace(),
 		Metadata:   *testArrow(),
@@ -719,7 +719,9 @@ func TestSearch_DelegatesToCQRS(t *testing.T) {
 	assert.Equal(t, q, seen)
 }
 
-func TestSearch_Error(t *testing.T) {
+func TestSearch_Error(
+	t *testing.T,
+) {
 	r := &arrowStoreMocks.MockCQRS{
 		SearchFn: func(ctx context.Context, q models.SearchQuery) ([]models.CatalogHit, error) {
 			return nil, errors.New("db error")
@@ -730,24 +732,28 @@ func TestSearch_Error(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ─── Helpers: recording hub ───
-
-// recordingHub counts catalog announcements so a test can tell whether an arrow
-// was announced before it was readable.
 type recordingHub struct {
 	mu     sync.Mutex
 	events []apphub.ArrowEvent
 }
 
-func (h *recordingHub) BroadcastArrow(e apphub.ArrowEvent) {
+func (h *recordingHub) BroadcastArrow(
+	e apphub.ArrowEvent,
+) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.events = append(h.events, e)
 }
 
-func (h *recordingHub) BroadcastArrowRuntime(_ domainRuntime.ArrowRuntime) {}
+func (h *recordingHub) BroadcastArrowRuntime(
+	_ domainRuntime.ArrowRuntime,
+) {
+}
 
-func (h *recordingHub) BroadcastCollection(_ apphub.CollectionEvent) {}
+func (h *recordingHub) BroadcastCollection(
+	_ apphub.CollectionEvent,
+) {
+}
 
 func (h *recordingHub) BroadcastDownloads(
 	apphub.DownloadEvent,
@@ -1583,9 +1589,9 @@ func TestNew_RefreshedManifest_IsBroadcastAsNotUserInstalled(t *testing.T) {
 	assert.False(t, hub.events[0].UserInstalled)
 }
 
-// An arrow with an execute and no install has nothing to install, so adding it
-// must leave it Ready: Start would otherwise be refused as "not installed".
-func TestValidateManifest_Invalid_IsAnAnswer(t *testing.T) {
+func TestValidateManifest_Invalid_IsAnAnswer(
+	t *testing.T,
+) {
 	m := &mocks.Manifold{ParseArrowErr: errors.New("bad manifest")}
 	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), nil, m)
 
@@ -1597,7 +1603,9 @@ func TestValidateManifest_Invalid_IsAnAnswer(t *testing.T) {
 	assert.Equal(t, "bad manifest", result.Errors[0].Message)
 }
 
-func TestArrowService_Add_ExecuteWithoutInstall_IsReady(t *testing.T) {
+func TestArrowService_Add_ExecuteWithoutInstall_IsReady(
+	t *testing.T,
+) {
 	ctx := context.Background()
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)

@@ -15,7 +15,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestWithVersionOutdatedSync_RowSettling_LeavesTheBadgeToTheUpdate(t *testing.T) {
+func TestWithVersionOutdatedSync_RowSettling_LeavesTheBadgeToTheUpdate(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name     string
 		settling bool
@@ -35,17 +37,9 @@ func TestWithVersionOutdatedSync_RowSettling_LeavesTheBadgeToTheUpdate(t *testin
 			_, err := axArrow.Send(ctx, addArrowCmd(ns))
 			require.NoError(t, err)
 			require.NoError(t, runtimeRepo.MarkPreinstalled(axRuntime)(ctx, ns))
-			r := &arrowStoreMocks.MockCQRS{
-				ListFn: func(context.Context, *bool) ([]models.ArrowView, error) {
-					installed := domain.Arrow{InstalledAt: time.Unix(1, 0)}
-					return []models.ArrowView{{Versions: []models.VersionView{{Namespace: ns, Metadata: installed}}}}, nil
-				},
-				NeedsVersionCheckFn: func(context.Context, domain.Namespace, time.Time) (bool, error) { return true, nil },
-				CheckDriftFn:        func(context.Context, domain.Arrow) (*domain.Available, bool) { return ahead, true },
-			}
-			cat := arrowRepo.NewTestable(r, axArrow, nil, nil,
+			cat := arrowRepo.NewTestable(installedAndBehind(ns, ahead), axArrow, nil, nil,
 				arrowRepo.WithVersionOutdatedSync(runtimeRepo.SetVersionOutdated(axRuntime)))
-			cat.HoldBadgeWhile(func(got domain.Namespace) bool { return tc.settling && got == ns })
+			cat.HoldBadgeWhile(settles(ns, tc.settling))
 
 			cat.CheckInstalledVersions(ctx)
 
@@ -57,4 +51,24 @@ func TestWithVersionOutdatedSync_RowSettling_LeavesTheBadgeToTheUpdate(t *testin
 			assert.Equal(t, ahead, row.Available, "the finding is recorded either way")
 		})
 	}
+}
+
+func installedAndBehind(
+	ns domain.Namespace,
+	ahead *domain.Available,
+) *arrowStoreMocks.MockCQRS {
+	installed := domain.Arrow{InstalledAt: time.Unix(1, 0)}
+	views := []models.ArrowView{{Versions: []models.VersionView{{Namespace: ns, Metadata: installed}}}}
+	return &arrowStoreMocks.MockCQRS{
+		ListFn:              func(context.Context, *bool) ([]models.ArrowView, error) { return views, nil },
+		NeedsVersionCheckFn: func(context.Context, domain.Namespace, time.Time) (bool, error) { return true, nil },
+		CheckDriftFn:        func(context.Context, domain.Arrow) (*domain.Available, bool) { return ahead, true },
+	}
+}
+
+func settles(
+	ns domain.Namespace,
+	settling bool,
+) func(domain.Namespace) bool {
+	return func(got domain.Namespace) bool { return settling && got == ns }
 }

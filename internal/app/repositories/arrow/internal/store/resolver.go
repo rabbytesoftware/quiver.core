@@ -233,7 +233,10 @@ func parseManifest(
 	return parsed, nil
 }
 
-func wrapManifoldErr(op string, err error) error {
+func wrapManifoldErr(
+	op string,
+	err error,
+) error {
 	switch {
 	case errors.Is(err, manifoldresolver.ErrNotFound):
 		return fmt.Errorf("resolver: %s: %w: %w", op, apperrors.ErrNotFound, err)

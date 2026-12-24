@@ -149,7 +149,7 @@ func (w *wizard) Start(
 		return exec
 	}
 
-	run := w.run
+	run := w.runSupervised
 	if oneShot {
 		run = w.runOneShot
 	}
@@ -185,10 +185,10 @@ func (w *wizard) runOneShot(
 	stop := context.AfterFunc(w.shutdownCtx, cancel)
 	defer stop()
 
-	w.run(runCtx, req, exec)
+	exec.Finish(w.runner.Run(runCtx, req, exec))
 }
 
-func (w *wizard) run(
+func (w *wizard) runSupervised(
 	ctx context.Context,
 	req RunRequest,
 	exec *models.ExecutionImpl,

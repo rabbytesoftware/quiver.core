@@ -11,9 +11,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
-// NewTestable exposes arrowService construction for unit tests. It registers no
-// projections, so a test that only exercises one method is not made to drive
-// the event loop.
 func NewTestable(
 	r arrowstore.Store,
 	axArrow asynx.Asynx[domain.Arrow],
@@ -24,8 +21,6 @@ func NewTestable(
 	return newService(r, axArrow, v, m, resolveOptions(opts))
 }
 
-// NewTestableProjecting builds an arrowService with its subscribers registered,
-// so tests can observe the order the single projection runs things in.
 func NewTestableProjecting(
 	r arrowstore.Store,
 	axArrow asynx.Asynx[domain.Arrow],
