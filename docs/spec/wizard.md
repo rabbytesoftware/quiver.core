@@ -78,6 +78,7 @@ Stopping an arrow isn't a cancellation. It is a `_stop` run of its own. See [Sto
 | `FetchSize(ctx, req) (Size, error)` | Asks the servers how big those files are and downloads nothing |
 | `Shutdown(ctx) error` | Cancels every run that ends with the daemon, waits (bounded by `ctx`) for them, returns `nil` on success or `ctx.Err()` on timeout |
 | `IsSameProcess(ProcessID) bool` | Whether that very process runs, by its number and its birth ([runtime.md](runtime.md#who-a-process-is)). What recovery and the app watcher trust, never a number alone |
+| `Living(Process) *Process` | The program as it is now, held by one of its processes that lives, or nil when none does. The first process may be gone: what recovery and the refusal of orders ask |
 | `Attach(ctx, ProcessID) Execution` | Follows a process this wizard didn't start, on a ticker, and ends the execution as `unknown` when the process is gone. Awaited by `Shutdown`, which releases it without an outcome |
 | `Recognise(ctx, request) (Process, bool)` | Whether the program with a number an older version saved is the arrow's: it started before the given time, and its folder or one of its programs is the arrow's own |
 | `Detect(ctx, requests) ([]Detection, error)` | Which of the given arrows have their desktop app running, from one list of programs. See [Finding an app opened outside Quiver](#finding-an-app-opened-outside-quiver) |
@@ -158,6 +159,7 @@ Eight event kinds, all carried in a single `Event` struct.
 | `step.failed` | `StepIndex`, `Err`, `Printed` | After a step's handler returns a non-nil error and the context is not yet cancelled. `Printed` is the part of the output this step wrote |
 | `pid` | `Process` | Emitted by the run handler immediately after `runtime.Start` returns a process; carries its number and birth |
 | `left` | `Left` | Emitted by the `run` handler, and by the follower of an attached process, when a program is over and some of its processes go on: the ones a step left behind and the ones that never counted. `Event.Writers()` is everybody known to print into the run's file |
+| `unended` | `Process` | Emitted by the `run` handler when a step was killed, by its timeout or a cancel, and a process of its program lives all the same. The row remembers it, and nothing begins on the arrow until it is gone |
 | `surface` | `Surface` | Emitted by the `run` handler before it starts a process whose step has a `ui` node, with the interface it opens (`title`, `mode`, `path`, and `dir` for static) |
 | `surface.closed` | none | Emitted by the same `run` handler when that process ends, whatever the outcome (exit code, signal, failure to start, timeout, cancel). The socket is released then |
 | `ended` | `Outcome` | The last event, before the channel closes |
@@ -404,13 +406,14 @@ A method that runs beside the arrow can have signal steps as well, to have the a
 
 ## Crash Recovery
 
-The wizard contributes two primitives to crash recovery; the app layer drives the actual reconciliation.
+The wizard contributes these primitives to crash recovery; the app layer drives the actual reconciliation.
 
 ### Wizard primitives
 
 | Primitive | Behavior |
 |-----------|----------|
 | `Wizard.IsSameProcess(process)` | Compares number and birth on every system |
+| `Wizard.Living(process)` | Looks at the whole program: a process of it that lives, or nil |
 | `Wizard.Attach(ctx, process)` | Follows the process until it ends |
 | `Wizard.EndProcess(ctx, process)` | Ends what nothing can take back: a process with an interface, a method that ran beside its arrow, or a step of an install, an update or an uninstall |
 

@@ -138,6 +138,7 @@ Every command builds the next row from the current one (`carried`), so the run b
 | `side.Advance` | `runtime.side_advanced.<ns>` | yes | `SideRun` is the run it names |
 | `side.End` | `runtime.side_ended.<ns>` | yes | `SideRun` is the run it names |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | yes | current state is transient (`installing`, `uninstalling`, `updating`, `running`, `stopping`, `draining`) |
+| `TakeNeeds` | `runtime.needs_taken.<ns>` | yes | `NeedsLeft` is set |
 | `MarkOutdated` | `runtime.outdated.<ns>` | yes | aggregate absent OR state is `ready` |
 
 ### `BeginInstall` (`runtime.begun`)

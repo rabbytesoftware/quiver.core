@@ -286,7 +286,7 @@ sequenceDiagram
 
 ### After a restart
 
-`runtimeRepository.Start(ctx)`, called once when Core starts, invokes `RecoverTransients`. It looks at every row that wasn't at rest and at the process on record. **A process counts only if its number and its birth are both the same** (`wizard.IsSameProcess`). Rows are looked at eight at a time. Ending a process that was left behind can take half a minute, so it goes on after Core serves, and the row changes when the process has ended.
+`runtimeRepository.Start(ctx)`, called once when Core starts, invokes `RecoverTransients`. It looks at every row that wasn't at rest and at the process on record. **A process counts only if its number and its birth are both the same**, and a program counts as long as one of its processes lives (`wizard.Living`). Rows are looked at eight at a time. Ending a process that was left behind can take half a minute, so it goes on after Core serves, and the row changes when the process has ended.
 
 ```mermaid
 flowchart TD
@@ -323,7 +323,8 @@ flowchart TD
 | A method beside the arrow | Recorded as cancelled, and its process is ended. |
 | The process is gone, or is another one | Interrupted. Nothing is ended. |
 | An install, an update or an uninstall whose steps had all ended | Core was killed before it wrote the end. It is concluded as the success it was, once every row was looked at: the catalogue is stamped and `EndExecution` sent. |
-| The row can't be read | Logged and left as it is. A download job of that arrow says what to do ([usecases.md § Crash recovery](usecases.md#5-crash-recovery)). |
+| The row can't be read just now, or what recovery found can't be written | Looked at again when the job runner wakes, and before any order for the arrow. |
+| Nobody can decode the row | Logged and left as it is. A download job of that arrow says what to do ([usecases.md § Crash recovery](usecases.md#5-crash-recovery)). |
 | Saved by a version without births, and the number is in use by the arrow's program | It gets its birth and is treated like the others above. It is the arrow's when it started before the row was last written, and it works in the arrow's folder (asked on Linux only) or it, or one it started, is a program from that folder or the app placed elsewhere. |
 | Saved by a version without births, and the number is in use by somebody else, or a stop step may have written it | Marked `detached`, with the number kept. |
 

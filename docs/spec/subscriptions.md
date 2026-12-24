@@ -301,7 +301,7 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 
 ## Crash Recovery
 
-`Runtime.Start(ctx)` calls `runtimeinternal.RecoverTransients` once at startup. This is **not** a subscription. It is one pass over the persisted aggregates, eight at a time, that finishes before anything else starts. Only ending a process that was left behind goes on after it, because that can take half a minute. It sends these commands:
+`Runtime.Start(ctx)` calls `runtimeinternal.RecoverTransients` once at startup. This is **not** a subscription. It is one pass over the persisted aggregates, eight at a time, that finishes before anything else starts. Only ending a process that was left behind goes on after it, because that can take half a minute. A program counts as the same one as long as any process of it lives (`wizard.Living`). A row that can't be read just now, or whose end can't be written, is put off: the job runner settles it at its next wake, and an order for that arrow settles it first. It sends these commands:
 
 | What the row says | Process on record | Command |
 |---|---|---|
