@@ -1,5 +1,5 @@
-WORKING output joined 01d459cd
-2026-12-24T21:42:30Z
+WORKING output joined 7d4b9adb
+2026-12-24T22:10:18Z
 
 Report, code only.
 
@@ -43,6 +43,11 @@ Checks on 68f90425
 - gofmt, build, vet (linux with and without the integration tag, windows, darwin), golangci-lint --new-from-rev=ef042e40 (0 findings), build-docs (no difference): clean.
 - go test ./...: 285 packages passed, 1 failed, engine/netbridge with the two IPv6 tests. go test -race on core/fns/... and methodlist: 5 packages passed.
 - tests/integration with -race: 23 packages passed. The merge changes .gitattributes, one document and one unit test file, so Go answered 22 of them, and the unchanged unit packages, from its cache of the runs above.
+
+On 01d459cd: 7d4b9adb, for the one failure on Windows
+- 385dbcff asks each file by os.Lstat, so a file that disappears isn't counted on Windows either. The test expects 23 bytes in 3 files on every system now; withoutTheRemovedFile and the sentence on Windows in docs/spec/vault.md are gone. The import of `runtime` stays: two other tests of the file skip on Windows by it. That these two answers came together was missed in the first merge of output.
+- To do with the mends of the runaway Core: os.Lstat and this test on top of 9dec152c, so that the disk usage is the same on both branches.
+- Checks on 7d4b9adb: gofmt, build, vet for the three systems and the integration tag, golangci-lint from 62dbe360 (0 findings), build-docs (no difference): clean. go test ./...: 286 packages passed, engine/netbridge failed for want of IPv6; what didn't change came from the cache. core/fns with -race: passed. The coverage job and tests/integration weren't run again; only a test and a document changed.
 
 Join: output at 7c82d6d6, 01d459cd
 On b988305b, whose report follows below.
