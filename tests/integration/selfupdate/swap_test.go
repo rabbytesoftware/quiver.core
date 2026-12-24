@@ -280,12 +280,12 @@ func TestSelfUpdate_E2E_NewDaemonTakesOverTheSocket(t *testing.T) {
 	t.Logf("self-update.log:\n%s", d.selfLog())
 
 	assert.NoError(t, syscall.Kill(fixturePID, 0), "the supervised process survived the daemon replacing itself")
-	d.waitFor(60*time.Second, "the fixture to be found detached", func(c *client.Client) bool {
+	d.waitFor(60*time.Second, "the fixture to be followed again", func(c *client.Client) bool {
 		rt, err := c.GetRuntime(context.Background(), fixtureNS)
 		if err == nil {
 			t.Logf("fixture pid %d alive, runtime state %q", fixturePID, rt.State)
 		}
-		return err == nil && rt.State == "detached"
+		return err == nil && rt.State == "running" && rt.ActiveRun != nil && rt.ActiveRun.PID == fixturePID
 	})
 }
 

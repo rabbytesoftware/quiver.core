@@ -1,0 +1,41 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.printer
+  description: Arrow whose methods print, for reading and following their output
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          command: echo installed
+          title: Install
+      execute:
+        - type: run
+          command: echo serving; sleep 3600
+          title: Serve
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+    methods:
+      backup:
+        available_in:
+          - running
+        steps:
+          - type: run
+            command: echo saved
+            title: Back up
+      flood:
+        available_in:
+          - ready
+        steps:
+          - type: run
+            command: head -c 30000000 /dev/zero | tr '\0' 'a'; echo last
+            title: Flood
+      break:
+        available_in:
+          - ready
+        steps:
+          - type: run
+            command: echo one; echo No space left on device >&2; exit 3
+            title: Break

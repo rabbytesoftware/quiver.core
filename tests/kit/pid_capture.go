@@ -4,6 +4,8 @@ package kit
 
 import (
 	"context"
+	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 type pidRegistry struct {
 	mu   sync.Mutex
 	pids map[string]int
+	all  []int
 }
 
 func newPIDRegistry() *pidRegistry {
@@ -28,6 +31,7 @@ func (r *pidRegistry) record(ns string, pid int) {
 	}
 	r.mu.Lock()
 	r.pids[ns] = pid
+	r.all = append(r.all, pid)
 	r.mu.Unlock()
 }
 
@@ -39,16 +43,12 @@ func (r *pidRegistry) get(ns string) (int, bool) {
 	return pid, ok
 }
 
-// snapshot returns every PID this registry currently holds. A returned PID
+// snapshot returns every PID this registry was given. A returned PID
 // may already have exited — callers must confirm liveness before acting on it.
 func (r *pidRegistry) snapshot() []int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]int, 0, len(r.pids))
-	for _, pid := range r.pids {
-		out = append(out, pid)
-	}
-	return out
+	return slices.Clone(r.all)
 }
 
 // pidCapturingWizard wraps a real wizard.Wizard to observe every spawned
@@ -77,6 +77,15 @@ func (w *pidCapturingWizard) Start(ctx context.Context, req wizard.RunRequest) w
 		ns:        req.Namespace.String(),
 		pids:      w.pids,
 	}
+}
+
+func (w *pidCapturingWizard) Attach(
+	ctx context.Context,
+	pid int,
+	startedAt time.Time,
+) wizard.Execution {
+	w.pids.record(strconv.Itoa(pid), pid)
+	return w.Wizard.Attach(ctx, pid, startedAt)
 }
 
 // pidSniffingExecution proxies Execution.Events() through a forwarding
@@ -124,7 +133,7 @@ func killSurvivingProcesses(states *stateWatcher, pids *pidRegistry, wiz wizard.
 		if !wiz.ProcessAlive(pid) {
 			continue
 		}
-		killProcessGroup(pid)
+		KillGroup(pid)
 	}
 }
 

@@ -4,11 +4,11 @@ package kit
 
 import "os"
 
-// killProcessGroup force-kills pid. Windows has no kill(-pgid) equivalent and
+// KillGroup force-kills pid. Windows has no kill(-pgid) equivalent and
 // windowsProcess never puts a spawned process into a group of its own, so the
 // single process is all there is to reach — the same scope the wizard's own
 // Windows signal path uses.
-func killProcessGroup(pid int) {
+func KillGroup(pid int) {
 	if pid <= 0 {
 		return
 	}

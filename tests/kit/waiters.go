@@ -17,6 +17,7 @@ package kit
 
 import (
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -123,4 +124,31 @@ func WaitForLastReturn(
 			return detail.LastReturn != nil && len(detail.LastReturn.Steps) >= minSteps
 		},
 	)
+}
+
+func WaitForRuntime(
+	t *testing.T,
+	tc *TypedClient,
+	ns string,
+	want string,
+	timeout time.Duration,
+	cond func(rt dto.ArrowRuntimeDTO) bool,
+) dto.ArrowRuntimeDTO {
+	t.Helper()
+
+	ticker := time.NewTicker(pollTick)
+	defer ticker.Stop()
+	expired := time.After(timeout)
+
+	for {
+		rt, status := tc.Runtime(ns)
+		if status == http.StatusOK && cond(rt) {
+			return rt
+		}
+		select {
+		case <-ticker.C:
+		case <-expired:
+			t.Fatalf("WaitForRuntime(%s): timeout after %s waiting for %s (last: status=%d %+v)", ns, timeout, want, status, rt)
+		}
+	}
 }

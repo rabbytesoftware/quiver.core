@@ -183,21 +183,9 @@ func (e *Env) TypedClient(t *testing.T) *TypedClient {
 }
 
 // ProcessAlive reports whether pid is still a live OS process — a raw check,
-// needed because RecordDetached clears Execution the moment an arrow lands
-// Detached, leaving no read-model field left to compare a captured PID against.
+// for a PID the read model no longer has.
 func (e *Env) ProcessAlive(pid int) bool {
 	return e.wizard.ProcessAlive(pid)
-}
-
-// KillDetachedProcess force-kills pid directly at the OS level: a Detached
-// arrow has no PID left in the read model for the normal Stop API to use, so
-// a test that captured the PID before detaching must clean it up this way.
-func (e *Env) KillDetachedProcess(t *testing.T, pid int) {
-	t.Helper()
-	if !e.wizard.ProcessAlive(pid) {
-		return
-	}
-	killProcessGroup(pid)
 }
 
 // WaitForState blocks until ns reaches want state or timeout elapses.

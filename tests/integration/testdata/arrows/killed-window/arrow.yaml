@@ -1,0 +1,35 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.killed-window
+  description: Arrow whose methods have an interface of their own and last until they are ended
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          command: echo installed
+          title: Install
+      uninstall:
+        - type: run
+          command: echo "${ARROW_UI_LISTEN}"; sleep 3600
+          title: Uninstall
+          ui:
+            title: Window
+      execute:
+        - type: run
+          command: echo "${ARROW_UI_LISTEN}"; sleep 3600
+          title: Serve
+          ui:
+            title: Window
+      stop:
+        - type: run
+          command: sleep 3600
+          title: Save
+    methods:
+      backup:
+        available_in:
+          - running
+        steps:
+          - type: run
+            command: echo saving; sleep 3600
+            title: Back up
