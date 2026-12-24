@@ -30,3 +30,16 @@ Merge 9e9e0424 (what a program leaves behind, its output) when these are done; a
 
 ## 17:54Z
 Checked f29ae4b9: the stalled download and the merge of 9e9e0424 are in order. One fault: `internal/app/repositories/downloadqueue/option.go`, `WithClock`: the func type of the parameter `alarm` has its two parameters on one line; one a line, as in `internal/lookout/alarm.go`.
+
+## 18:18Z
+Points on 0c9c32bb.
+1. runtime/internal/recovery_row.go, isPutTogether covers only installing and updating. Count `ArrowStateUninstalling` too under a fitting name, so an uninstall step that outlives Core is ended before the row becomes `ready` or `absent`. Test it beside the others.
+2. The same file, `goesOn`: when such a step can't be ended the row is left alone and only the log knows. It has to come to an end the person can see and act on.
+3. lifecycle/internal/settle/settler.go:279: hand Advance the target.json that was kept, not a newly read one.
+4. jobrunner/recovery.go:120 (`conclude`): when Core dies while a job installs a dependency, the job is concluded while the step of that dependency still lives. End the step first. Add the test that kills Core during the install of a dependency.
+5. lifecycle.go:247: installed.json is also forgotten when a cut-off uninstall of a dependency ends through runtime.recovered.
+6. tests/integration/crash/crash_test.go:123: MidUpdate asserts less than before. Assert the commit it must have, or say why it can't be known.
+7. The stop tests of the wizard failed now and then under load: find the cause.
+8. `unwritten` in jobrunner/ledger.go:25 no longer fits what it holds; docs/spec/usecases.md:414 is only true for the step of the job's own arrow.
+Merge claude/atlantis-output when its STATUS.md names a hash after f1d160b9; one small fix is on its way there.
+Every fault that is found gets fixed, with a test, also a rare one. Nothing goes on a list of things known and left, except what the points here say to leave.
