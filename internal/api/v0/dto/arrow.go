@@ -18,11 +18,9 @@ type ArrowDTO struct {
 	Stars         *int              `json:"stars,omitempty" yaml:"stars,omitempty"`
 }
 
-func ArrowDTOFrom(a domain.Arrow) ArrowDTO {
-	lastUsedAt := ""
-	if !a.LastUsedAt.IsZero() {
-		lastUsedAt = a.LastUsedAt.Format("2006-01-02T15:04:05Z07:00")
-	}
+func ArrowDTOFrom(
+	a domain.Arrow,
+) ArrowDTO {
 	return ArrowDTO{
 		Namespace:     string(a.Namespace),
 		Name:          a.Name,
@@ -30,9 +28,10 @@ func ArrowDTOFrom(a domain.Arrow) ArrowDTO {
 		Tags:          a.Tags,
 		Media:         a.Media,
 		UserInstalled: a.UserInstalled,
-		LastUsedAt:    lastUsedAt,
+		LastUsedAt:    timestampOf(a.LastUsedAt),
 		Origin:        a.Origin(),
 		Inference:     InferenceDTOFrom(a.Generator),
+		Stars:         a.Stars,
 	}
 }
 

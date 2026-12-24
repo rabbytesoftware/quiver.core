@@ -321,3 +321,13 @@ func crowbarAccepts() []extension.AcceptedTypeDTO {
 		{Key: "theme", Label: "Theme", Plural: "Themes"},
 	}
 }
+
+func TestArrowDetailDTOFrom_Stars(
+	t *testing.T,
+) {
+	known := detailWire(t, &models.ArrowDetailDTO{Stars: new(1240)})
+	unknown := detailWire(t, &models.ArrowDetailDTO{})
+
+	assert.InDelta(t, 1240, known["stars"], 0)
+	assert.NotContains(t, unknown, "stars")
+}

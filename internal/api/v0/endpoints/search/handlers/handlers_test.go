@@ -86,7 +86,7 @@ func TestSearchHandler_ReturnsResults(
 		CompatibleOS: []domain.OS{domain.OSLinuxAMD64},
 		Provenance:   models.ProvenanceInstalled,
 		Installed:    true,
-		Stars:        42,
+		Stars:        new(42),
 		Source:       "github",
 	}}}
 

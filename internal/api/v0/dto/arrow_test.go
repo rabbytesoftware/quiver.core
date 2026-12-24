@@ -256,3 +256,21 @@ func TestArrowEventDTO_Removed_MatchesContract(
 		Arrow: domain.Arrow{Namespace: "github.com/char2cs/crowbar@stable"},
 	}))
 }
+
+func TestArrowEventDTOFrom_Stars(
+	t *testing.T,
+) {
+	got := dto.ArrowEventDTOFrom(hub.ArrowEvent{
+		Kind:  hub.CatalogUpserted,
+		Arrow: domain.Arrow{Namespace: "github.com/user/repo@stable", Stars: new(1240)},
+	})
+
+	assert.Equal(t, dto.ArrowEventDTO{
+		Event: "upserted",
+		ArrowDTO: dto.ArrowDTO{
+			Namespace: "github.com/user/repo@stable",
+			Origin:    "declared",
+			Stars:     new(1240),
+		},
+	}, got)
+}

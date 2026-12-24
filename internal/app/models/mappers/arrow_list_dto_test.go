@@ -152,3 +152,23 @@ func TestArrowListDTOsFrom_OriginAndConfidence(t *testing.T) {
 		})
 	}
 }
+
+func TestArrowListDTOsFrom_PlatformsAndStars(
+	t *testing.T,
+) {
+	result := mappers.ArrowListDTOsFrom([]models.ArrowView{{
+		Namespace: "github.com/org/repo",
+		Metadata: domain.Arrow{
+			Targets: map[domain.OS]domain.Target{domain.OSLinuxAMD64: {}, domain.OSDarwinARM64: {}},
+			Stars:   new(1240),
+		},
+	}})
+
+	assert.Equal(t, []models.ArrowListDTO{{
+		Namespace:    "github.com/org/repo",
+		Versions:     []models.InstalledVersionDTO{},
+		Origin:       domain.ArrowOriginDeclared,
+		CompatibleOS: []domain.OS{domain.OSDarwinARM64, domain.OSLinuxAMD64},
+		Stars:        new(1240),
+	}}, result)
+}

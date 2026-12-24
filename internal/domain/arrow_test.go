@@ -298,3 +298,21 @@ func TestArrow_Generator_JSONOmittedWhenDeclared(t *testing.T) {
 	assert.NotContains(t, string(declared), `"generator"`)
 	assert.Contains(t, string(inferred), `"generator":{"name":"fletcher/1","confidence":"high"}`)
 }
+
+func TestArrow_CompatibleOS(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		targets map[OS]Target
+		want    []OS
+	}{
+		{name: "no targets", want: []OS{}},
+		{name: "sorted", targets: map[OS]Target{OSLinuxAMD64: {}, OSDarwinARM64: {}}, want: []OS{OSDarwinARM64, OSLinuxAMD64}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, Arrow{Targets: tc.targets}.CompatibleOS())
+		})
+	}
+}

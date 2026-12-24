@@ -108,7 +108,9 @@ func TestSearch_BlankQueryIsTreatedAsEmpty(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestSearch_CatalogOnlyResult(t *testing.T) {
+func TestSearch_CatalogOnlyResult(
+	t *testing.T,
+) {
 	hits := []models.CatalogHit{catalogHit("github.com/user/pkg", "pkg", "v1.0.0")}
 	uc := newSearch(hits, nil, nil, nil, nil, nil)
 
@@ -124,7 +126,7 @@ func TestSearch_CatalogOnlyResult(t *testing.T) {
 	assert.Equal(t, []domain.OS{domain.OSLinuxAMD64}, got[0].CompatibleOS)
 	assert.Equal(t, models.ProvenanceInstalled, got[0].Provenance)
 	assert.True(t, got[0].Installed)
-	assert.Zero(t, got[0].Stars)
+	assert.Nil(t, got[0].Stars)
 	assert.Equal(t, domain.ArrowOriginDeclared, got[0].Origin)
 	assert.Empty(t, got[0].Confidence)
 }
@@ -141,7 +143,9 @@ func TestSearch_CatalogInferredArrow_CarriesOriginAndConfidence(t *testing.T) {
 	assert.Equal(t, "medium", got[0].Confidence)
 }
 
-func TestSearch_VaultOnlyResultIsMarkedSeenAndNotInstalled(t *testing.T) {
+func TestSearch_VaultOnlyResultIsMarkedSeenAndNotInstalled(
+	t *testing.T,
+) {
 	rows := []vault.IndexRow{vaultRow("github.com/user/seen", "v2.0.0", "seen arrow", 12)}
 	uc := newSearch(nil, nil, rows, nil, nil, nil)
 
@@ -153,12 +157,25 @@ func TestSearch_VaultOnlyResultIsMarkedSeenAndNotInstalled(t *testing.T) {
 	assert.Equal(t, domain.ArrowMedia{Icon: "vicon.png", Banner: "vbanner.png"}, got[0].Media)
 	assert.Equal(t, models.ProvenanceSeen, got[0].Provenance)
 	assert.False(t, got[0].Installed)
-	assert.Equal(t, 12, got[0].Stars)
+	assert.Equal(t, new(12), got[0].Stars)
 	assert.Equal(t, "github", got[0].Source)
 	assert.Equal(t, []domain.OS{domain.OSDarwinARM64}, got[0].CompatibleOS)
 	assert.Equal(t, []string{"v2.0.0"}, got[0].Versions)
 	assert.Equal(t, domain.ArrowOriginDeclared, got[0].Origin)
 	assert.Empty(t, got[0].Confidence)
+}
+
+func TestSearch_StarsNeverLearnedAreLeftOut(
+	t *testing.T,
+) {
+	rows := []vault.IndexRow{vaultRow("github.com/user/seen", "v2.0.0", "seen arrow", 0)}
+	uc := newSearch(nil, nil, rows, nil, nil, nil)
+
+	got, err := uc.Search(context.Background(), models.SearchQuery{Text: "seen"})
+
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Nil(t, got[0].Stars)
 }
 
 func TestSearch_VaultInferredArrow_CarriesOriginAndConfidence(t *testing.T) {
@@ -173,8 +190,12 @@ func TestSearch_VaultInferredArrow_CarriesOriginAndConfidence(t *testing.T) {
 	assert.Equal(t, "low", got[0].Confidence)
 }
 
-func TestSearch_CollisionReturnsCatalogRowOnce(t *testing.T) {
-	hits := []models.CatalogHit{catalogHit("github.com/user/pkg", "pkg", "v1.0.0")}
+func TestSearch_CollisionReturnsCatalogRowOnce(
+	t *testing.T,
+) {
+	hit := catalogHit("github.com/user/pkg", "pkg", "v1.0.0")
+	hit.Metadata.Stars = new(1240)
+	hits := []models.CatalogHit{hit}
 	rows := []vault.IndexRow{vaultRow("github.com/user/pkg", "v9.9.9", "vault pkg", 9999)}
 	uc := newSearch(hits, nil, rows, nil, nil, nil)
 
@@ -184,7 +205,7 @@ func TestSearch_CollisionReturnsCatalogRowOnce(t *testing.T) {
 	assert.Equal(t, "pkg", got[0].Name)
 	assert.True(t, got[0].Installed)
 	assert.Equal(t, []string{"v1.0.0"}, got[0].Versions, "the vault row contributes nothing")
-	assert.Zero(t, got[0].Stars)
+	assert.Equal(t, new(1240), got[0].Stars)
 }
 
 func TestSearch_VaultRefsCollapseToOneResultWithAllVersions(t *testing.T) {

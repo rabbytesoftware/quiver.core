@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
@@ -52,6 +53,15 @@ type ArrowMeta struct {
 	Tags        []string        `yaml:"tags"        json:"tags"        gorm:"-"`
 	Media       ArrowMedia      `yaml:"media"       json:"media"       gorm:"embedded"`
 	Generator   *ArrowGenerator `yaml:"generator,omitempty" json:"generator,omitempty" gorm:"-"`
+}
+
+func (a Arrow) CompatibleOS() []OS {
+	oses := make([]OS, 0, len(a.Targets))
+	for os := range a.Targets {
+		oses = append(oses, os)
+	}
+	slices.Sort(oses)
+	return oses
 }
 
 func (a Arrow) Origin() string {
