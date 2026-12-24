@@ -196,6 +196,7 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 | PID | `pid` | `int` | `omitempty` — set after `runtime.pid_recorded`. |
 | Variables | `variables` | `map[string]string` | `omitempty` — resolved variables for this run. |
 | Steps | `steps` | `StepProgressDTO[]` | `omitempty` — current step progress. |
+| StepsSkipped | `steps_skipped` | `bool` | `omitempty` — a stop whose steps couldn't be run ([vault.md §7](vault.md)). |
 | Surface | `surface` | `SurfaceDTO \| null` | `omitempty`, `{mode, path, ready}` of the interface the run opened; the served directory is never exposed. See [surface.md](surface.md). |
 
 **`ReturnDTO`** (last completed execution):
@@ -207,6 +208,7 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 | Outcome | `outcome` | `string` | `success`, `failed`, `cancelled`. |
 | Variables | `variables` | `map[string]string` | `omitempty`. |
 | Steps | `steps` | `StepProgressDTO[]` | `omitempty` — final step states. |
+| StepsSkipped | `steps_skipped` | `bool` | `omitempty` — as in the run it ended. |
 
 **`StepProgressDTO`**:
 

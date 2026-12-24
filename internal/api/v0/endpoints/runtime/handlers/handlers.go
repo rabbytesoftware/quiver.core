@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/stopping"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -29,7 +31,7 @@ func New(svc usecases.RuntimeUsecase) *Handlers {
 // @Param        method  path  string                          true   "Method name (install | uninstall | execute | stop | update | <custom>)"
 // @Param        body    body  apidto.ExecuteMethodRequestDTO  false  "Optional variables"
 // @Success      200     {object}  libs.MutationResponse             "No-op: already installed, or nothing newer to update to"
-// @Success      202     {object}  libs.MutationResponse             "Method accepted"
+// @Success      202     {object}  libs.MutationResultResponse{data=stopping.Result}  "Method accepted. Only a stop answers with data: whether its stop steps were skipped, because neither the arrow's folder nor what the run recorded of it could be used"
 // @Failure      400     {object}  libs.ErrResponse                  "Invalid request, or a reserved variable was set"
 // @Failure      404     {object}  libs.ErrResponse                  "Arrow not found"
 // @Failure      409     {object}  libs.ErrResponse                  "Arrow already running, a cyclic dependency, or another identity's workdir occupies this identity's path (no step runs)"
@@ -59,7 +61,8 @@ func (h *Handlers) Execute(
 	case "execute":
 		err = h.svc.Execute(c.Request.Context(), ns, domain.MethodExecute, req.Variables)
 	case "stop":
-		err = h.svc.Stop(c.Request.Context(), ns)
+		h.stop(c, ns)
+		return
 	case "_update", "update":
 		started, err = h.svc.Update(c.Request.Context(), ns, req.Variables)
 	default:
@@ -76,6 +79,24 @@ func (h *Handlers) Execute(
 		status = http.StatusOK
 	}
 	libs.WriteMutationOK(c, status, string(ns))
+}
+
+func (h *Handlers) stop(
+	c *gin.Context,
+	ns domain.Namespace,
+) {
+	ctx := c.Request.Context()
+	if err := h.svc.Stop(ctx, ns); err != nil {
+		libs.WriteFailure(c, err, string(ns))
+		return
+	}
+	rt, err := h.svc.GetRuntime(ctx, ns)
+	if err != nil || rt == nil {
+		slog.WarnContext(ctx, "stop: read what became of its steps", "ns", ns, "err", err)
+		libs.WriteMutationOK(c, http.StatusAccepted, string(ns))
+		return
+	}
+	libs.WriteMutationResult(c, http.StatusAccepted, string(ns), stopping.Result{StepsSkipped: rt.HasSkippedSteps()})
 }
 
 // @Summary      Get runtime

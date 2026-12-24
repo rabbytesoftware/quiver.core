@@ -296,3 +296,32 @@ func TestAssemble_RefVariable(t *testing.T) {
 		})
 	}
 }
+
+func TestAssemble_WithRecorded_UsesWhatTheRunRecorded(
+	t *testing.T,
+) {
+	arrow := testArrowWithInstall()
+	arrow.Variables = []domain.Variable{{Name: "TOKEN"}}
+	stop := domainStep.NewRunStep("stop", "./stop ${TOKEN}", false, "", true)
+	arrow.Targets[testOs()] = domain.Target{Lifecycle: domain.TargetLifecycle{Stop: domainStep.StepList{stop}}}
+	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
+	folders := &mocks.Vault{WorkDirErr: vault.ErrFoldersUnreadable}
+	asm := assembler.New(getArrow, getArrow, newTestAsynxRuntime(t), folders, nil, nil, testOs())
+	run := domainRuntime.Execution{WorkDir: "/srv/game", Variables: map[string]string{"TOKEN": "x"}}
+
+	got, err := asm.Assemble(context.Background(), testNs(), domain.MethodStop, nil, assembler.WithRecorded(run))
+	require.NoError(t, err)
+	_, missing := asm.Assemble(
+		context.Background(),
+		testNs(),
+		domain.MethodStop,
+		nil,
+		assembler.WithRecorded(domainRuntime.Execution{WorkDir: "/srv/game"}),
+	)
+
+	assert.Equal(t, []domainStep.Step{stop}, got.Steps)
+	assert.Equal(t, run.Variables, got.Variables)
+	assert.Equal(t, run.WorkDir, got.WorkDir)
+	assert.Empty(t, folders.WorkDirNamespaces)
+	assert.ErrorIs(t, missing, apperrors.ErrMissingVariable)
+}

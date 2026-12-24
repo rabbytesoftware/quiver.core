@@ -1829,9 +1829,21 @@ const docTemplate = `{
                         }
                     },
                     "202": {
-                        "description": "Method accepted",
+                        "description": "Method accepted. Only a stop answers with data: whether its stop steps were skipped, because neither the arrow's folder nor what the run recorded of it could be used",
                         "schema": {
-                            "$ref": "#/definitions/libs.MutationResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.MutationResultResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/stopping.Result"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
@@ -3673,6 +3685,9 @@ const docTemplate = `{
                         "$ref": "#/definitions/dto.StepProgressDTO"
                     }
                 },
+                "steps_skipped": {
+                    "type": "boolean"
+                },
                 "variables": {
                     "type": "object",
                     "additionalProperties": {
@@ -3695,6 +3710,9 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/dto.StepProgressDTO"
                     }
+                },
+                "steps_skipped": {
+                    "type": "boolean"
                 },
                 "surface": {
                     "$ref": "#/definitions/dto.SurfaceDTO"
@@ -4124,6 +4142,14 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "stopping.Result": {
+            "type": "object",
+            "properties": {
+                "steps_skipped": {
+                    "type": "boolean"
                 }
             }
         },

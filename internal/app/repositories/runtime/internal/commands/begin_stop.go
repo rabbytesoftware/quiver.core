@@ -11,11 +11,12 @@ import (
 )
 
 type BeginStop struct {
-	Namespace   domain.Namespace
-	ExecutionID string
-	Steps       []domainStep.Step
-	Variables   map[string]string
-	WorkDir     string
+	Namespace    domain.Namespace
+	ExecutionID  string
+	Steps        []domainStep.Step
+	StepsSkipped bool
+	Variables    map[string]string
+	WorkDir      string
 }
 
 func (c BeginStop) AggregateID() string  { return c.Namespace.String() }
@@ -52,12 +53,13 @@ func (c BeginStop) EmitEvent(
 		Ref:   c.Namespace,
 		State: domain.ArrowStateStopping,
 		Execution: &domainRuntime.Execution{
-			ID:        c.ExecutionID,
-			Method:    domain.MethodStop,
-			Steps:     initialSteps(c.Steps),
-			Variables: variables,
-			PID:       stopped.PID,
-			WorkDir:   c.WorkDir,
+			ID:           c.ExecutionID,
+			Method:       domain.MethodStop,
+			Steps:        initialSteps(c.Steps),
+			StepsSkipped: c.StepsSkipped,
+			Variables:    variables,
+			PID:          stopped.PID,
+			WorkDir:      c.WorkDir,
 		},
 		LastReturn:     preserveLastReturn(current),
 		PendingDepSync: preservePendingDepSync(current),

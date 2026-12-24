@@ -346,7 +346,7 @@ Triggers a lifecycle method. The optional JSON body is `{"variables": {"KEY": "v
 | `install` | `Install(ns, vars)` — full dependency-resolved install |
 | `uninstall` | `Uninstall(ns, vars)` — reverse-deps check + cascade cleanup |
 | `execute` | `Execute(ns, MethodExecute, vars)` — run the manifest's `_execute` |
-| `stop` | `Stop(ns)` — stop a running execution; ignores body variables |
+| `stop` | `Stop(ns)` — stop a running execution; ignores body variables. `data` is `{"steps_skipped": bool}`: true when the arrow has stop steps and they couldn't be run, because its folder can't be used and nothing about it was recorded, so the process is ended without them ([vault.md §7](vault.md)). `data` is `null` when the runtime can't be read back; the stop was accepted all the same |
 | `update` / `_update` | `Update(ns, vars)` — the update bracket: re-resolve the selector, stop if running, stage the target manifest, sync dependency changes, run the target's `update` steps, and advance the row in place only if the target is unmoved when they succeed. A row with nothing ahead begins nothing and the response is **200** (idempotent no-op; no runtime event follows). A row whose previous update has not settled — still updating, or its steps ended and its commit has not landed (`settling: true`) — is refused with **422** (state violation) and runs nothing. The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
 | anything else | `Execute(ns, method, vars)` — custom user-defined method |
 

@@ -47,6 +47,15 @@ type AssembleOption func(*assembleOptions)
 
 type assembleOptions struct {
 	targetRef string
+	recorded  *domainRuntime.Execution
+}
+
+func WithRecorded(
+	run domainRuntime.Execution,
+) AssembleOption {
+	return func(o *assembleOptions) {
+		o.recorded = &run
+	}
 }
 
 // WithTargetRef sets ${REF} to the ref an update is moving to, overriding the installed one.
@@ -122,6 +131,10 @@ func (a *assemblerService) Assemble(
 		return ResolvedExecution{}, err
 	}
 
+	if o.recorded != nil {
+		return resolveRecorded(arrow, steps, availableIn, *o.recorded)
+	}
+
 	vars, err := assemblerinternal.ResolveVariables(
 		ctx,
 		ns,
@@ -134,8 +147,6 @@ func (a *assemblerService) Assemble(
 		a.netbridge,
 		a.surfaces,
 		userVars,
-		// The steps this method is about to run: only the variables THEY
-		// expand are required of the caller.
 		steps,
 	)
 	if err != nil {
@@ -159,4 +170,17 @@ func (a *assemblerService) Assemble(
 		AvailableIn: availableIn,
 		WorkDir:     workDir,
 	}, nil
+}
+
+func resolveRecorded(
+	arrow *domain.Arrow,
+	steps []domainStep.Step,
+	availableIn []domain.ArrowState,
+	run domainRuntime.Execution,
+) (ResolvedExecution, error) {
+	vars, err := assemblerinternal.RecordedVariables(arrow, steps, run.Variables)
+	if err != nil {
+		return ResolvedExecution{}, err
+	}
+	return ResolvedExecution{Steps: steps, Variables: vars, AvailableIn: availableIn, WorkDir: run.WorkDir}, nil
 }

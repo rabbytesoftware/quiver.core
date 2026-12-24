@@ -9,6 +9,32 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
+func TestArrowRuntime_HasSkippedSteps(
+	t *testing.T,
+) {
+	tests := []struct {
+		name string
+		rt   runtime.ArrowRuntime
+		want bool
+	}{
+		{name: "nothing ran"},
+		{name: "a stop that skips them", rt: runtime.ArrowRuntime{Execution: &runtime.Execution{StepsSkipped: true}}, want: true},
+		{name: "a stop that skipped them", rt: runtime.ArrowRuntime{LastReturn: &runtime.Return{StepsSkipped: true}}, want: true},
+		{
+			name: "a run after such a stop",
+			rt: runtime.ArrowRuntime{
+				Execution:  &runtime.Execution{},
+				LastReturn: &runtime.Return{StepsSkipped: true},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.rt.HasSkippedSteps())
+		})
+	}
+}
+
 func TestArrowRuntime_NeedsDependencies(
 	t *testing.T,
 ) {

@@ -3,7 +3,6 @@ package launch_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/char2cs/asynx"
@@ -20,6 +19,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 func newTestAsynxRuntime(
@@ -76,6 +77,20 @@ func seedRunningRuntime(
 		exec: &domainRuntime.Execution{
 			Method: domain.MethodExecute,
 		},
+	})
+	require.NoError(t, err)
+}
+
+func seedRun(
+	t *testing.T,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	run domainRuntime.Execution,
+) {
+	t.Helper()
+	_, err := axRuntime.Send(context.Background(), setRuntimeStateCmd{
+		ns:    testNs(),
+		state: domain.ArrowStateRunning,
+		exec:  &run,
 	})
 	require.NoError(t, err)
 }
@@ -253,33 +268,91 @@ func TestBeginStop_SendError_Generic(
 	assert.NotErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestBeginStop_WithoutStopSteps_EndsTheProcessAllTheSame(
+func arrowWithStop(
+	steps ...domainStep.Step,
+) *domain.Arrow {
+	return &domain.Arrow{
+		Namespace: testNs(),
+		Targets:   map[domain.OS]domain.Target{domain.OSLinuxAMD64: {Lifecycle: domain.TargetLifecycle{Stop: steps}}},
+	}
+}
+
+func assemblerWithoutFolder(
+	t *testing.T,
+	arrow *domain.Arrow,
+) assembler.Assembler {
+	t.Helper()
+	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
+	return assembler.New(
+		getArrow,
+		getArrow,
+		newTestAsynxRuntime(t),
+		&mocks.Vault{WorkDirErr: vault.ErrFoldersUnreadable},
+		nil,
+		nil,
+		domain.OSLinuxAMD64,
+	)
+}
+
+func TestBeginStop_FolderThatCannotBeUsed(
 	t *testing.T,
 ) {
+	step := domainStep.NewRunStep("save the world", "./stop ${PORT}", false, "", true)
+	recorded := map[string]string{"PORT": "25565"}
 	tests := []struct {
-		name string
-		err  error
+		name  string
+		arrow *domain.Arrow
+		run   domainRuntime.Execution
+		want  domainRuntime.Execution
 	}{
-		{name: "the arrow has none", err: apperrors.ErrMethodNotFound},
-		{name: "its folder can't be used", err: fmt.Errorf("workdir: %w", apperrors.ErrWorkDirUnavailable)},
+		{
+			name:  "stops in the folder the run began in",
+			arrow: arrowWithStop(step),
+			run:   domainRuntime.Execution{Method: domain.MethodExecute, WorkDir: "/srv/game", Variables: recorded, PID: 7},
+			want: domainRuntime.Execution{
+				Method:    domain.MethodStop,
+				WorkDir:   "/srv/game",
+				Variables: recorded,
+				PID:       7,
+				Steps:     []domainRuntime.StepProgress{{Status: domainRuntime.StepStatusPending, Step: step}},
+			},
+		},
+		{
+			name:  "nothing recorded, so its steps are skipped",
+			arrow: arrowWithStop(step),
+			run:   domainRuntime.Execution{Method: domain.MethodExecute, Variables: recorded, PID: 7},
+			want: domainRuntime.Execution{
+				Method:       domain.MethodStop,
+				Variables:    recorded,
+				PID:          7,
+				Steps:        []domainRuntime.StepProgress{},
+				StepsSkipped: true,
+			},
+		},
+		{
+			name:  "it has no stop steps to skip",
+			arrow: arrowWithStop(),
+			run:   domainRuntime.Execution{Method: domain.MethodExecute, WorkDir: "/srv/game", Variables: recorded, PID: 7},
+			want: domainRuntime.Execution{
+				Method:    domain.MethodStop,
+				Variables: recorded,
+				PID:       7,
+				Steps:     []domainRuntime.StepProgress{},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			axRuntime := newTestAsynxRuntime(t)
-			ns := testNs()
-			asm := &runtimeMocks.MockAssembler{
-				AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
-					return assembler.ResolvedExecution{}, tt.err
-				},
-			}
-			seedRunningRuntime(t, axRuntime, ns)
+			seedRun(t, axRuntime, tt.run)
 
-			require.NoError(t, launch.New(axRuntime, asm, absent).BeginStop(context.Background(), ns))
+			err := launch.New(axRuntime, assemblerWithoutFolder(t, tt.arrow), absent).BeginStop(context.Background(), testNs())
 
-			got, err := axRuntime.Get(context.Background(), ns.String())
 			require.NoError(t, err)
-			assert.Equal(t, domain.ArrowStateStopping, got.State)
-			assert.Empty(t, got.Execution.Steps)
+			got, err := axRuntime.Get(context.Background(), testNs().String())
+			require.NoError(t, err)
+			tt.want.ID = got.Execution.ID
+			assert.Equal(t, &tt.want, got.Execution)
 		})
 	}
 }

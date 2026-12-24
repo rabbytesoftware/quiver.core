@@ -116,22 +116,24 @@ func (l *launch) BeginStop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodStop, nil)
-	if errors.Is(err, apperrors.ErrWorkDirUnavailable) {
-		slog.WarnContext(ctx, "begin stop: ending the process without stop steps", "ns", ns, "err", err)
+	resolved, err := l.assembleStop(ctx, ns)
+	stepsSkipped := errors.Is(err, apperrors.ErrWorkDirUnavailable)
+	if stepsSkipped {
+		slog.WarnContext(ctx, "begin stop: ending the process without its stop steps", "ns", ns, "err", err)
 	}
-	if stopsWithoutSteps(err) {
+	if stepsSkipped || errors.Is(err, apperrors.ErrMethodNotFound) {
 		resolved, err = assembler.ResolvedExecution{}, nil
 	}
 	if err != nil {
 		return fmt.Errorf("begin stop: %w", err)
 	}
 	err = l.sendStop(ctx, runtimecmds.BeginStop{
-		Namespace:   ns,
-		ExecutionID: uuid.NewString(),
-		Steps:       resolved.Steps,
-		Variables:   resolved.Variables,
-		WorkDir:     resolved.WorkDir,
+		Namespace:    ns,
+		ExecutionID:  uuid.NewString(),
+		Steps:        resolved.Steps,
+		StepsSkipped: stepsSkipped,
+		Variables:    resolved.Variables,
+		WorkDir:      resolved.WorkDir,
 	})
 	if errors.Is(err, asynxModels.ErrValidation) {
 		return l.stateViolation(ctx, "stop", ns)
@@ -142,10 +144,21 @@ func (l *launch) BeginStop(
 	return err
 }
 
-func stopsWithoutSteps(
-	err error,
-) bool {
-	return errors.Is(err, apperrors.ErrMethodNotFound) || errors.Is(err, apperrors.ErrWorkDirUnavailable)
+func (l *launch) assembleStop(
+	ctx context.Context,
+	ns domain.Namespace,
+) (assembler.ResolvedExecution, error) {
+	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodStop, nil)
+	if !errors.Is(err, apperrors.ErrWorkDirUnavailable) {
+		return resolved, err
+	}
+	current, readErr := l.axRuntime.Get(ctx, ns.String())
+	hasRecorded := readErr == nil && current.Execution != nil && current.Execution.WorkDir != ""
+	if !hasRecorded {
+		return resolved, err
+	}
+	slog.WarnContext(ctx, "begin stop: stopping in the folder the run began in", "ns", ns, "err", err)
+	return l.assembler.Assemble(ctx, ns, domain.MethodStop, nil, assembler.WithRecorded(*current.Execution))
 }
 
 func (l *launch) sendStop(

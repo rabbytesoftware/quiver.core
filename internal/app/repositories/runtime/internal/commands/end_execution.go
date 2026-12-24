@@ -33,11 +33,12 @@ func (c EndExecution) EmitEvent(
 	exec := current.Execution
 
 	ret := domainRuntime.Return{
-		ExecutionID: exec.ID,
-		Method:      exec.Method,
-		Outcome:     c.Outcome,
-		Steps:       exec.Steps,
-		Variables:   exec.Variables,
+		ExecutionID:  exec.ID,
+		Method:       exec.Method,
+		Outcome:      c.Outcome,
+		Steps:        exec.Steps,
+		StepsSkipped: exec.StepsSkipped,
+		Variables:    exec.Variables,
 	}
 
 	newState := stateAfterEnd(exec.Method, c.Outcome)
