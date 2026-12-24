@@ -116,7 +116,7 @@ func (r *resolver) fetchManifest(
 		if !errors.Is(err, resolvers.ErrNotFound) {
 			return nil, "", err
 		}
-		unresolved = fmt.Errorf("%w: %s: %v", resolvers.ErrManifestNotFound, namespace, err)
+		unresolved = fmt.Errorf("%w: %s: %w", resolvers.ErrManifestNotFound, namespace, err)
 		if errors.Is(err, resolvers.ErrAbsentAtRef) {
 			return nil, "", unresolved
 		}
