@@ -7,12 +7,15 @@ import (
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 )
 
-func TestContainerNew_ExposesConfigUsecase(t *testing.T) {
+func TestContainerNew_ExposesConfigUsecase(
+	t *testing.T,
+) {
 	repos := &repositories.Container{
 		Arrow:      &ucmocks.MockArrow{},
 		Runtime:    &ucmocks.MockRuntime{},
 		Collection: &ucmocks.MockCollection{},
 		Graph:      &ucmocks.MockGraph{},
+		Lifecycle:  &ucmocks.MockLifecycle{},
 	}
 
 	container, err := New(repos, nil, nil, nil, nil)
