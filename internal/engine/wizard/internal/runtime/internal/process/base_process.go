@@ -192,7 +192,7 @@ func (p *baseProcess) noteKilled(
 ) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	mayGoOn := p.patience > 0 && isToGoOnWithoutUs(ctx)
+	mayGoOn := p.started.PID > 0 && p.patience > 0 && isToGoOnWithoutUs(ctx)
 	isFirstOver := p.isFirstOver || hasEnded(p.started.PID)
 	p.isKilled.Store(!mayGoOn || !isFirstOver)
 	if mayGoOn && !isFirstOver {
@@ -204,7 +204,7 @@ func (p *baseProcess) endFirstAlone(
 	ctx context.Context,
 ) {
 	first := p.started.PID
-	if err := endAlone(first); err != nil && !hasEnded(first) {
+	if err := endAlone(p.cmd.Process); err != nil && !hasEnded(first) {
 		slog.WarnContext(ctx, "wizard: the first process of a program can't be ended alone", "pid", first, "err", err)
 		return
 	}

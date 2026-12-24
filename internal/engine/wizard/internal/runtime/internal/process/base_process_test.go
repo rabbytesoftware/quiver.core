@@ -420,6 +420,7 @@ func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
 	}{
 		"the first one runs":                {running, false, true},
 		"the first one is over":             {running, true, false},
+		"nobody could identify it":          {0, false, true},
 		"nobody has noticed yet that it is": {over, false, false},
 	}
 
@@ -428,6 +429,7 @@ func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
 			t *testing.T,
 		) {
 			process := &baseProcess{patience: time.Minute, grace: testGrace, isFirstOver: tc.isFirstOver}
+			process.cmd = &exec.Cmd{Process: numbered(t, tc.pid)}
 			process.started.PID = tc.pid
 
 			process.noteKilled(endingWith(t, shutdown.ErrEnding))

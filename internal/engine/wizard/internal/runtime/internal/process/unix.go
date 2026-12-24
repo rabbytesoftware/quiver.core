@@ -3,6 +3,7 @@
 package process
 
 import (
+	"os"
 	"strings"
 	"syscall"
 
@@ -25,7 +26,7 @@ func attributesOf(
 }
 
 func endAlone(
-	pid int,
+	first *os.Process,
 ) error {
-	return syscall.Kill(pid, syscall.SIGKILL)
+	return first.Kill()
 }

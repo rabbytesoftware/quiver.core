@@ -5,6 +5,7 @@ package process
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"syscall"
 
@@ -78,9 +79,9 @@ func awaitEndByItself(
 }
 
 func endAlone(
-	pid int,
+	first *os.Process,
 ) error {
-	process, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid))
+	process, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(first.Pid))
 	if err != nil {
 		return err
 	}

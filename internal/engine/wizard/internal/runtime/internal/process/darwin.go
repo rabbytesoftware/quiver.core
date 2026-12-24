@@ -14,13 +14,9 @@ const (
 	zombie     = 5
 	oneProcess = 1
 	byASignal  = 2
+	answerSize = 26
+	howField   = 2
 )
-
-type end struct {
-	_   [8]byte
-	how int32
-	_   [92]byte
-}
 
 func awaitFirst(
 	pid int,
@@ -64,18 +60,18 @@ func hasEnded(
 func awaitEndByItself(
 	pid int,
 ) bool {
-	told, failed := endOf(pid)
+	how, failed := howItEnds(pid)
 	for failed == unix.EINTR {
-		told, failed = endOf(pid)
+		how, failed = howItEnds(pid)
 	}
-	return failed == 0 && told.how != byASignal
+	return failed == 0 && how != byASignal
 }
 
-func endOf(
+func howItEnds(
 	pid int,
-) (end, unix.Errno) {
-	var told end
-	_, _, failed := unix.Syscall6(unix.SYS_WAITID, oneProcess, uintptr(pid), uintptr(unsafe.Pointer(&told)),
+) (int32, unix.Errno) {
+	var told [answerSize]int32
+	_, _, failed := unix.Syscall6(unix.SYS_WAITID, oneProcess, uintptr(pid), uintptr(unsafe.Pointer(&told[0])),
 		unix.WEXITED|unix.WNOWAIT, 0, 0)
-	return told, failed
+	return told[howField], failed
 }

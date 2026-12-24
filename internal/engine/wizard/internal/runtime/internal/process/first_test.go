@@ -11,6 +11,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func numbered(
+	t *testing.T,
+	pid int,
+) *os.Process {
+	t.Helper()
+	process, err := os.FindProcess(pid)
+	if err != nil {
+		return &os.Process{Pid: pid}
+	}
+	return process
+}
+
 func startOver(
 	t *testing.T,
 ) int {
@@ -39,8 +51,8 @@ func TestEndsByItself_NotWhenWeEndedIt(
 	t *testing.T,
 ) {
 	running, over, goesOn := startEcho(t), startOver(t), startEcho(t)
-	require.NoError(t, endAlone(running))
-	if err := endAlone(over); err != nil {
+	require.NoError(t, endAlone(numbered(t, running)))
+	if err := endAlone(numbered(t, over)); err != nil {
 		require.True(t, hasEnded(over), "Windows ends nobody who has ended")
 	}
 	tests := map[string]struct {
@@ -78,7 +90,7 @@ func TestEndFirstAlone_ItEndedByItselfBeforeTheSignal_TheOthersGoOn(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			process := &baseProcess{grace: testGrace}
+			process := &baseProcess{grace: testGrace, cmd: &exec.Cmd{Process: numbered(t, tc.pid)}}
 			process.started.PID = tc.pid
 			process.isKilled.Store(true)
 
