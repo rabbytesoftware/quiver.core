@@ -18,6 +18,7 @@ type lookout struct {
 	mu      sync.Mutex
 	cancel  func() bool
 	stopped bool
+	looks   sync.WaitGroup
 }
 
 func New(
@@ -38,15 +39,32 @@ func (l *lookout) Begin() {
 }
 
 func (l *lookout) ring() {
-	l.mu.Lock()
-	l.cancel = nil
-	l.mu.Unlock()
+	if !l.wakes() {
+		return
+	}
+	defer l.looks.Done()
 	if l.look() {
 		l.Begin()
 	}
 }
 
+func (l *lookout) wakes() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.cancel = nil
+	if l.stopped {
+		return false
+	}
+	l.looks.Add(1)
+	return true
+}
+
 func (l *lookout) Stop() {
+	l.halt()
+	l.looks.Wait()
+}
+
+func (l *lookout) halt() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.stopped = true

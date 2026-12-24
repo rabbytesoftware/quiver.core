@@ -2,6 +2,7 @@ package lookout_test
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -65,4 +66,43 @@ func TestLookout_Stopped_SetsNoAlarm(
 	assert.Len(t, set.lengths, 1)
 	lookout.New(time.Second, set.set, nil).Stop()
 	assert.Equal(t, 1, set.cancelled)
+}
+
+func TestLookout_Stop_WaitsForTheLookThatIsUnderWay(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		set, looking, stopped := &alarms{}, make(chan struct{}), make(chan struct{})
+		watch := lookout.New(time.Second, set.set, func() bool {
+			<-looking
+			return true
+		})
+		watch.Begin()
+		go set.ring()
+		synctest.Wait()
+		go func() {
+			watch.Stop()
+			close(stopped)
+		}()
+		synctest.Wait()
+		assert.False(t, isClosed(stopped))
+
+		close(looking)
+		<-stopped
+
+		assert.Len(t, set.lengths, 1, "it doesn't look again")
+	})
+}
+
+func isClosed(
+	c <-chan struct{},
+) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
 }

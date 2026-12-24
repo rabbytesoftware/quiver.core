@@ -198,10 +198,42 @@ func TestMeter_Stalled_TellsEachJobOnceUntilItMovesAgain(
 	m.Rest("moving")
 	assert.False(t, m.Moves())
 
-	m.Record("stuck", received(300, &total))
-	watch.pass(interval)
-	m.Record("stuck", received(400, &total))
+	m.Record("stuck", received(200, &total))
+	_, due := m.Due("stuck")
+	assert.False(t, due, "no byte came")
+	watch.pass(time.Second)
+	m.Record("stuck", received(600, &total))
 	again, due := m.Due("stuck")
 	assert.True(t, due)
-	assert.Equal(t, int64(400), again.Rate, "the speed before the stall doesn't count")
+	assert.Equal(t, int64(100), again.Rate, "400 bytes in the 4 seconds since the last ones; the speed before doesn't count")
+}
+
+func TestMeter_APieceNowAndThen_HasASpeedAtEachPiece(
+	t *testing.T,
+) {
+	m, watch := newMeter()
+	m.Record("slow", received(0, nil))
+	rates := []int64{}
+	for piece := range int64(3) {
+		watch.pass(3 * time.Second)
+		assert.Len(t, m.Stalled(), 1)
+		watch.pass(time.Second)
+		m.Record("slow", received((piece+1)*400, nil))
+		now, due := m.Due("slow")
+		assert.True(t, due)
+		rates = append(rates, now.Rate)
+	}
+
+	assert.Equal(t, []int64{100, 100, 100}, rates)
+}
+
+func TestMeter_Knows(
+	t *testing.T,
+) {
+	m, _ := newMeter()
+	assert.False(t, m.Knows("a"))
+	m.Record("a", received(1, nil))
+	assert.True(t, m.Knows("a"))
+	m.Forget("a")
+	assert.False(t, m.Knows("a"))
 }

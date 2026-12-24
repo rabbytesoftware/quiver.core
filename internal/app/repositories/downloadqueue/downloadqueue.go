@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/char2cs/asynx"
@@ -95,6 +97,8 @@ type downloadQueue struct {
 	meter   meter.Meter
 	lookout lookout.Lookout
 	history int
+
+	reporting sync.Mutex
 }
 
 func New(
@@ -179,6 +183,8 @@ func (d *downloadQueue) end(
 	if err := d.send(ctx, op, cmd); err != nil {
 		return err
 	}
+	d.reporting.Lock()
+	defer d.reporting.Unlock()
 	d.meter.Forget(id)
 	return nil
 }
@@ -240,13 +246,43 @@ func (d *downloadQueue) Report(
 	id string,
 	progress downloadjob.Progress,
 ) {
-	if d.meter.Record(id, progress) {
+	taken, resized := d.record(ctx, id, progress)
+	if !taken {
+		return
+	}
+	if resized {
 		d.Resized(ctx)
 	}
 	d.lookout.Begin()
 	if reading, due := d.meter.Due(id); due {
 		d.Progressed(ctx, id, reading)
 	}
+}
+
+func (d *downloadQueue) record(
+	ctx context.Context,
+	id string,
+	progress downloadjob.Progress,
+) (taken, resized bool) {
+	d.reporting.Lock()
+	defer d.reporting.Unlock()
+	if !d.meter.Knows(id) && !d.isUnfinished(ctx, id) {
+		return false, false
+	}
+	return true, d.meter.Record(id, progress)
+}
+
+func (d *downloadQueue) isUnfinished(
+	ctx context.Context,
+	id string,
+) bool {
+	queue, err := Stored(ctx, d.ax)
+	if err != nil {
+		slog.WarnContext(ctx, "download queue: a report was dropped", "job", id, "err", err)
+		return false
+	}
+	job, found := queue.Find(id)
+	return found && !job.Stage.Finished()
 }
 
 func (d *downloadQueue) tellStalled() (goesOn bool) {

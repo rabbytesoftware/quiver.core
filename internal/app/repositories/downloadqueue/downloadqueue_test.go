@@ -414,3 +414,37 @@ func TestDownloadQueue_UnreadableQueue(
 	require.ErrorIs(t, queue.Cancel(t.Context(), "a"), assert.AnError)
 	queue.Report(t.Context(), "a", downloadjob.Progress{Files: 1})
 }
+
+func TestDownloadQueue_AReportThatComesAfterTheEnd_IsNotTaken(
+	t *testing.T,
+) {
+	clock := &handClock{at: time.Date(2026, 12, 24, 19, 0, 0, 0, time.UTC)}
+	ax := openAsynx(t, t.TempDir())
+	queue, err := downloadqueue.New(ax, downloadqueue.WithClock(clock.now, clock.alarm))
+	require.NoError(t, err)
+	ax.Ready()
+	told := []string{}
+	require.NoError(t, queue.OnProgress(func(
+		_ context.Context,
+		id string,
+		_ downloadjob.Progress,
+	) {
+		told = append(told, id)
+	}))
+	enqueue(t, queue, "a")
+	require.NoError(t, queue.Advance(t.Context(), "a", downloadjob.StageDownloading))
+	queue.Report(t.Context(), "a", downloadjob.Progress{Files: 1, Received: 100})
+	require.NoError(t, queue.Cancel(t.Context(), "a"))
+
+	for _, id := range []string{"a", "never there"} {
+		queue.Report(t.Context(), id, downloadjob.Progress{Files: 1, Received: 200})
+		clock.at = clock.at.Add(time.Second)
+		queue.Report(t.Context(), id, downloadjob.Progress{Files: 1, Received: 300})
+	}
+	clock.at = clock.at.Add(time.Minute)
+	clock.ring()
+
+	assert.Empty(t, told)
+	require.NoError(t, queue.Shutdown(t.Context()))
+	queue.Report(t.Context(), "a", downloadjob.Progress{Files: 1, Received: 400})
+}

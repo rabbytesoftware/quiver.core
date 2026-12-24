@@ -18,6 +18,7 @@ type reading struct {
 	grown    time.Time
 	base     int64
 	rate     float64
+	stands   bool
 }
 
 func (r reading) with(
@@ -31,6 +32,7 @@ func (r reading) with(
 	}
 	if r.progress.Received != progress.Received {
 		r.grown = now
+		r.stands = false
 	}
 	r.progress = progress
 	return r
@@ -56,13 +58,17 @@ func (r reading) sampled(
 }
 
 func (r reading) moves() bool {
-	return !r.since.IsZero()
+	return !r.since.IsZero() && !r.stands
 }
 
 func (r reading) stalled(
 	now time.Time,
 ) bool {
 	return r.moves() && now.Sub(r.grown) >= stallLength
+}
+
+func (r reading) standing() reading {
+	return reading{progress: r.progress, since: r.grown, grown: r.grown, base: r.progress.Received, stands: true}
 }
 
 func (r reading) atRest() reading {
