@@ -3,6 +3,7 @@ package recommendationinternal_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -261,4 +262,41 @@ func TestScheduler_Start_UsesARealTickerWhenNoneIsInjected(t *testing.T) {
 
 	require.NoError(t, s.Shutdown(context.Background()))
 	assert.Positive(t, runs.Load())
+}
+
+func TestScheduler_HostThatAsksToWait_IsAskedAgainAfterThatTime(
+	t *testing.T,
+) {
+	runs := make(chan struct{}, 2)
+	waits := make(chan time.Duration, 2)
+	over := make(chan time.Time)
+	answers := []error{&recommendationinternal.HostsBusyError{RetryAfter: time.Minute}, nil}
+	s := recommendationinternal.NewScheduler(recommendationinternal.SchedulerConfig{
+		Run: func(
+			context.Context,
+		) error {
+			answer := answers[0]
+			answers = answers[1:]
+			runs <- struct{}{}
+			return fmt.Errorf("refresh: %w", errors.Join(answer))
+		},
+		Due:      func(context.Context) bool { return true },
+		Interval: time.Hour,
+		After: func(
+			wait time.Duration,
+		) <-chan time.Time {
+			waits <- wait
+			return over
+		},
+	})
+	s.Start(context.Background())
+	<-runs
+	require.Equal(t, time.Minute, <-waits)
+	require.Empty(t, runs)
+
+	over <- time.Time{}
+
+	<-runs
+	require.NoError(t, s.Shutdown(context.Background()))
+	assert.Empty(t, waits)
 }

@@ -27,7 +27,7 @@ internal/api/        ← HTTP + WebSocket delivery (Gin)
 internal/app/        ← Orchestration: usecases, repositories, hub
 internal/engine/     ← Stateless business engines
 internal/adapter/    ← Storage backends (SQLite via Asynx + GORM)
-internal/core/       ← Process singletons: config, metadata, selfmanifest, paths, logger, logring, fns, filelock, gateway, shutdown, starter, tick, turn
+internal/core/       ← Process singletons: config, metadata, selfmanifest, paths, logger, logring, fns, filelock, gateway, shutdown, starter, throttle, tick, turn
 internal/domain/     ← Pure types and state machines (no I/O, no internal imports)
 ```
 
@@ -36,7 +36,7 @@ internal/domain/     ← Pure types and state machines (no I/O, no internal impo
 | Layer | Key rule |
 |-------|----------|
 | `domain/` | No I/O. No imports from other internal packages. Pure types + state machines. |
-| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O, `selfmanifest` (Core's own manifest), `filelock` (a lock on a file that one process holds at a time), `gateway` (the listener the API is served on), `shutdown` (background work that is ended with Core), `starter` (who started this Core, out of `QUIVER_STARTED_BY`), `tick` (waiting for the next tick or the end of a context), `turn` (one at a time for each key). |
+| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O, `selfmanifest` (Core's own manifest), `filelock` (a lock on a file that one process holds at a time), `gateway` (the listener the API is served on), `shutdown` (background work that is ended with Core), `starter` (who started this Core, out of `QUIVER_STARTED_BY`), `throttle` (how long a host asks to be left alone), `tick` (waiting for the next tick or the end of a context), `turn` (one at a time for each key). |
 | `adapter/` | Asynx event store (SQLite) + generic `Store[T,K]` (sqlite/memory). |
 | `engine/` | Manifold, Vault, Wizard, DepTree, Netbridge, Surface, Transcript. Each is independent — no engine imports another; manifold (and its Fletcher subengine) reaches `engine/provider` only through the `hosts.Host` interface wired in `engine/container.go`. |
 | `app/` | Owns Asynx aggregates, composes engines + adapters into usecases, owns `WebSocketHub`. |

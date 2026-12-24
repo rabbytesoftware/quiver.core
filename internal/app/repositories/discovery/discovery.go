@@ -5,13 +5,16 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
+	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
@@ -278,6 +281,7 @@ func dedupe(
 type tally struct {
 	verified int
 	skipped  int
+	waits    map[string]time.Duration
 }
 
 type counters struct {
@@ -286,15 +290,33 @@ type counters struct {
 }
 
 func (c *counters) add(
-	verified bool,
+	host string,
+	err error,
 ) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if verified {
+	if err == nil {
 		c.tally.verified++
 		return
 	}
 	c.tally.skipped++
+	var busy *manifoldresolver.HostBusyError
+	if !errors.As(err, &busy) {
+		return
+	}
+	c.tally.waits[host] = max(c.tally.waits[host], busy.RetryAfter)
+}
+
+func (c *counters) skipIfBusy(
+	host string,
+) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, isBusy := c.tally.waits[host]
+	if isBusy {
+		c.tally.skipped++
+	}
+	return isBusy
 }
 
 func (c *counters) reached(
@@ -324,9 +346,6 @@ func (d *discovery) verify(
 	return d.verifyUntil(ctx, candidates, emit, 0)
 }
 
-// verifyUntil is verify that stops dispatching once goal candidates have proven
-// to be arrows; goal zero or less means no target. Candidates already in
-// flight finish, so the count can overshoot the goal by up to concurrency-1.
 func (d *discovery) verifyUntil(
 	ctx context.Context,
 	candidates []provider.Candidate,
@@ -336,23 +355,24 @@ func (d *discovery) verifyUntil(
 	slots := make(chan struct{}, d.concurrency)
 	stream := newStream(emit)
 
-	var counted counters
+	counted := counters{tally: tally{waits: map[string]time.Duration{}}}
 	var wg sync.WaitGroup
 
 	for _, candidate := range candidates {
 		if counted.reached(goal) || !acquire(ctx, slots) {
 			break
 		}
-		if counted.reached(goal) {
+		host := candidate.Namespace.Domain()
+		if counted.reached(goal) || counted.skipIfBusy(host) {
 			<-slots
-			break
+			continue
 		}
 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			counted.add(d.verifyOne(ctx, candidate, stream))
+			counted.add(host, d.verifyOne(ctx, candidate, stream))
 		}()
 	}
 
@@ -383,14 +403,18 @@ func (d *discovery) verifyOne(
 	ctx context.Context,
 	candidate provider.Candidate,
 	stream *stream,
-) bool {
+) error {
 	bare := candidate.Namespace.BareNamespace()
 	resolvedNs := bare.WithRef(candidate.DefaultBranch)
 	snap, snapErr := d.manifold.Snapshot(ctx, bare)
+	var busy *manifoldresolver.HostBusyError
+	if errors.As(snapErr, &busy) {
+		return fmt.Errorf("discovery: verify %s: %w", bare, snapErr)
+	}
 	arrow, raw, filename, err := d.manifold.ResolveFoundArrow(ctx, resolvedNs)
 	if err != nil {
 		d.recordAbsent(ctx, resolvedNs, err)
-		return false
+		return fmt.Errorf("discovery: verify %s: %w", bare, err)
 	}
 	if arrow.Namespace.BareNamespace() == bare {
 		resolvedNs = arrow.Namespace
@@ -404,7 +428,7 @@ func (d *discovery) verifyOne(
 		commit = snap.Tags[resolvedNs.Ref()]
 	}
 	if err := d.index(ctx, arrow, raw, filename, commit, candidate); err != nil {
-		return false
+		return fmt.Errorf("discovery: verify %s: %w", bare, err)
 	}
 
 	stream.send(Result{
@@ -415,7 +439,7 @@ func (d *discovery) verifyOne(
 		InCatalog: inCatalog,
 		InVault:   inVault,
 	})
-	return true
+	return nil
 }
 
 func (d *discovery) index(

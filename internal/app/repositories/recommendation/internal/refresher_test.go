@@ -330,3 +330,49 @@ func TestRefresher_Refresh_OutcomeWithNoProviders_IsNotTreatedAsAnOutage(t *test
 
 	assert.True(t, fixedNow.Equal(snapshotOf(t, f, "popular").RefreshedAt))
 }
+
+func TestRefresher_Refresh_HostThatAsksToWait(
+	t *testing.T,
+) {
+	const github = "github.com"
+	kept := answer([]string{"github.com/a/kept"}, mocks.Result("github.com/a/kept", 1, github))
+	partly := answer([]string{"github.com/a/partly"}, mocks.Result("github.com/a/partly", 1, github))
+	partly.Outcome.Waits = map[string]time.Duration{github: time.Minute}
+	nothing := answer([]string{})
+	nothing.Outcome.Waits = partly.Outcome.Waits
+
+	testCases := []struct {
+		name    string
+		earlier []mocks.BrowseAnswer
+		busy    mocks.BrowseAnswer
+		want    []string
+	}{
+		{name: "keeps what it had", earlier: []mocks.BrowseAnswer{kept, kept}, busy: partly, want: []string{"github.com/a/kept"}},
+		{name: "shows what it has where there was nothing", busy: partly, want: []string{"github.com/a/partly"}},
+		{name: "stays due with nothing at all", busy: nothing, want: []string{}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			f := newFixture(t, append(tc.earlier, tc.busy, kept)...)
+			shelves := append(popular(24), recommendationinternalShelf("second"))
+			shelves[1].Sources = shelves[0].Sources
+			r := f.refresher(shelves, 1)
+			for range len(tc.earlier) / len(shelves) {
+				require.NoError(t, r.Refresh(context.Background()))
+			}
+			asked := len(f.browser.Requests)
+
+			err := r.Refresh(context.Background())
+
+			var busy *recommendationinternal.HostsBusyError
+			require.ErrorAs(t, err, &busy)
+			assert.Equal(t, time.Minute, busy.RetryAfter)
+			assert.Len(t, f.browser.Requests, asked+1, "the second shelf doesn't ask the same host")
+			snapshot := snapshotOf(t, f, "popular")
+			assert.Equal(t, tc.want, namespaces(snapshot.Entries))
+			assert.Equal(t, len(tc.want) == 0, snapshot.RefreshedAt.IsZero())
+		})
+	}
+}
