@@ -1,2 +1,2 @@
-WORKING graph links
-2026-12-24T16:17:15Z
+WORKING plain values
+2026-12-24T16:22:24Z
