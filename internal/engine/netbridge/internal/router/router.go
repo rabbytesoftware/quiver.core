@@ -194,10 +194,14 @@ func (r *router) forget(
 func (r *router) known(
 	ctx context.Context,
 ) []strategies.Strategy {
-	if len(r.found) == 0 {
-		r.found = r.discover(ctx)
+	if len(r.found) > 0 {
+		return r.found
 	}
-	return r.found
+	found := r.discover(ctx)
+	if ctx.Err() == nil {
+		r.found = found
+	}
+	return found
 }
 
 func (r *router) wallClock() time.Time {

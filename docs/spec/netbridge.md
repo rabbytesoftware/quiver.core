@@ -112,7 +112,7 @@ In both orders a port the router may have open is recorded as open. When Core di
 
 `internal/router` talks to the router:
 
-- It looks for one when the first port has to be opened or closed, never at start: a Quiver whose arrows need no ports asks nothing of the network. Each protocol has 5 seconds to answer. When none was found it looks again the next time; one that was found is kept.
+- It looks for one when the first port has to be opened or closed, never at start: a Quiver whose arrows need no ports asks nothing of the network. Each protocol has 5 seconds to answer. When none was found it looks again the next time; one that was found is kept, unless the search was cut short.
 - **Open** asks each protocol in order and stops at the first that says yes. It remembers until when the router said the port stays open, counted from the moment before it asked, on the wall clock: a computer that slept has lost its leases too.
 - **Close** asks every protocol, because the one that opened the port may have been another process.
 - One exchange, over all protocols, has 20 seconds.

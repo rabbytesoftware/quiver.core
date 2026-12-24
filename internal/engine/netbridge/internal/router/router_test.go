@@ -134,6 +134,25 @@ func TestRouter_LooksForARouterUntilThereIsOne(
 	assert.Equal(t, []string{"open 9000 tcp for 1h0m0s", "open 9001 tcp for 1h0m0s"}, gateway.Asked())
 }
 
+func TestRouter_LooksAgainAfterASearchThatWasCutShort(
+	t *testing.T,
+) {
+	partly, wholly := &mocks.Router{}, &mocks.Router{}
+	answers := [][]strategies.Strategy{{partly}, {wholly}}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := router.New(func(context.Context) []strategies.Strategy {
+		cancel()
+		answer := answers[0]
+		answers = answers[1:]
+		return answer
+	}, time.Hour, newClock().now)
+
+	_ = r.Open(ctx, 9000, netbridge.ProtocolTCP)
+	require.NoError(t, r.Open(context.Background(), 9001, netbridge.ProtocolTCP))
+
+	assert.Equal(t, []string{"open 9001 tcp for 1h0m0s"}, wholly.Asked())
+}
+
 type silentGateway struct {
 	mocks.Router
 	asked    chan struct{}
