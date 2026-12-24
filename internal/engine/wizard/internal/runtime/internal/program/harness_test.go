@@ -180,9 +180,10 @@ func (f family) requireAllGone(
 	t.Helper()
 	_, err := io.Copy(io.Discard, f.printed)
 	require.NoError(t, err)
-	require.NoError(t, f.open(f.parent).AwaitEnd(t.Context(), patience))
-	assert.False(t, f.list.IsRunning(f.parent))
-	assert.False(t, f.list.IsRunning(f.child))
+	for _, process := range []domainRuntime.ProcessID{f.parent, f.child} {
+		require.NoError(t, f.open(process).AwaitEnd(t.Context(), patience))
+		assert.False(t, f.list.IsRunning(process))
+	}
 }
 
 func (f family) open(
