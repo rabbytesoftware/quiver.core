@@ -25,12 +25,12 @@ func (s *store) DeleteWorkDir(
 	if err := ns.Validate(); err != nil {
 		return ErrInvalidNamespace
 	}
-	release, err := s.holdFolders(ns)
+	release, err := s.holdFolders(ctx, ns)
 	if err != nil {
 		return err
 	}
 	defer release()
-	ordered, err := s.orderRemoval(ns)
+	ordered, err := s.orderRemoval(ctx, ns)
 	if err != nil || len(ordered) == 0 {
 		return err
 	}
@@ -40,39 +40,40 @@ func (s *store) DeleteWorkDir(
 	}
 	failures := make([]error, 0, len(ordered))
 	for _, removal := range ordered {
-		failures = append(failures, s.finishRemoval(removal, rows))
+		failures = append(failures, s.finishRemoval(ctx, removal, rows))
 	}
 	return errors.Join(failures...)
 }
 
 func (s *store) FinishRemovals(
-	_ context.Context,
+	ctx context.Context,
 	catalog []domain.Namespace,
 ) error {
 	folders, err := s.readFolders()
 	if err != nil || len(folders.Removals) == 0 {
 		return err
 	}
-	if err := s.dropOrders(catalog); err != nil {
+	if err := s.dropOrders(ctx, catalog); err != nil {
 		return err
 	}
 	failures := make([]error, 0, len(folders.Removals))
 	for _, removal := range folders.Removals {
-		failures = append(failures, s.finishHeld(removal, catalog))
+		failures = append(failures, s.finishHeld(ctx, removal, catalog))
 	}
 	return errors.Join(failures...)
 }
 
 func (s *store) finishHeld(
+	ctx context.Context,
 	removal folderrecord.Removal,
 	catalog []domain.Namespace,
 ) error {
-	release, err := s.holdFolders(removal.Row)
+	release, err := s.holdFolders(ctx, removal.Row)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return s.finishRemoval(removal, catalog)
+	return s.finishRemoval(ctx, removal, catalog)
 }
 
 func (s *store) readFolders() (folderrecord.Folders, error) {
@@ -86,6 +87,7 @@ func (s *store) readFolders() (folderrecord.Folders, error) {
 }
 
 func (s *store) finishRemoval(
+	ctx context.Context,
 	removal folderrecord.Removal,
 	catalog []domain.Namespace,
 ) error {
@@ -109,7 +111,7 @@ func (s *store) finishRemoval(
 		slog.Warn("vault: a folder stays, another arrow may own it", "ns", removal.Row, "folders", left)
 		return nil
 	}
-	return s.forgetRemoval(removal)
+	return s.forgetRemoval(ctx, removal)
 }
 
 func (s *store) removeOwn(
@@ -192,11 +194,12 @@ func (s *store) onDisk(
 }
 
 func (s *store) forgetRemoval(
+	ctx context.Context,
 	removal folderrecord.Removal,
 ) error {
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	err := s.folders.Change(func(folders *folderrecord.Folders) (bool, error) {
+	err := s.folders.Change(ctx, func(folders *folderrecord.Folders) (bool, error) {
 		folders.Forget(removal.Folder)
 		return true, nil
 	})

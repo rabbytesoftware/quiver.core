@@ -466,3 +466,10 @@ func TestGetDownloadsPathAt_UsesProvidedHome(
 
 	assert.Equal(t, filepath.Join(home, "downloads"), GetDownloadsPathAt(home))
 }
+
+func TestGetOutputPathAt_UsesProvidedHome(
+	t *testing.T,
+) {
+	home := t.TempDir()
+	assert.Equal(t, filepath.Join(home, "output"), GetOutputPathAt(home))
+}

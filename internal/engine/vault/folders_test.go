@@ -356,10 +356,13 @@ type racedRecord struct {
 }
 
 func (r *racedRecord) Change(
-	change func(folders *folderrecord.Folders) (bool, error),
+	ctx context.Context,
+	change func(
+		folders *folderrecord.Folders,
+	) (bool, error),
 ) error {
 	r.before()
-	return r.FolderRecord.Change(change)
+	return r.FolderRecord.Change(ctx, change)
 }
 
 type callOrder struct {
@@ -408,7 +411,7 @@ func TestFolderLocks_HoldBetweenProcesses(
 		t.Run(tt.name, func(t *testing.T) {
 			nsDir := t.TempDir()
 			v := openVault(t, nsDir)
-			release, err := folderrecord.New(nsDir).Hold(stableRow)
+			release, err := folderrecord.New(nsDir).Hold(t.Context(), stableRow)
 			require.NoError(t, err)
 			order := &callOrder{}
 			waiting := workBeside(t, v, tt.work, order)

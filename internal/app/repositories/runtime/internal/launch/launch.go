@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/char2cs/asynx"
@@ -15,13 +16,15 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-const stopAttempts = 5
+const sendAttempts = 5
 
 type Launch interface {
 	Prepare(
@@ -72,22 +75,22 @@ type Launch interface {
 type launch struct {
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
 	assembler assembler.Assembler
-	state     func(
+	runtimeOf func(
 		ctx context.Context,
 		ns domain.Namespace,
-	) (domain.ArrowState, error)
+	) (*domainRuntime.ArrowRuntime, error)
 	turns turn.Turn[domain.Namespace]
 }
 
 func New(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	asm assembler.Assembler,
-	state func(
+	runtimeOf func(
 		ctx context.Context,
 		ns domain.Namespace,
-	) (domain.ArrowState, error),
+	) (*domainRuntime.ArrowRuntime, error),
 ) Launch {
-	return &launch{axRuntime: axRuntime, assembler: asm, state: state, turns: turn.New[domain.Namespace]()}
+	return &launch{axRuntime: axRuntime, assembler: asm, runtimeOf: runtimeOf, turns: turn.New[domain.Namespace]()}
 }
 
 func (l *launch) inTurn(
@@ -116,15 +119,32 @@ func (l *launch) prepare(
 	order domainRuntime.RunOrder,
 ) error {
 	op := methodOp(order.Method)
-	state, err := l.state(ctx, order.Namespace)
+	rt, err := l.runtimeOf(ctx, order.Namespace)
 	if err != nil {
 		return fmt.Errorf("prepare %s: %w", op, err)
 	}
-	if !state.CanBegin(order.Method) {
-		return apperrors.NewStateViolation(op, string(state))
+	if err := refuseBusy(rt, order.Method); err != nil {
+		return err
 	}
 	if _, err := l.assemble(ctx, order, assembler.ClaimingNothing()); err != nil {
 		return fmt.Errorf("prepare %s: %w", op, err)
+	}
+	return nil
+}
+
+func refuseBusy(
+	rt *domainRuntime.ArrowRuntime,
+	method string,
+) error {
+	state := domain.ArrowStateAbsent
+	if rt != nil {
+		state = rt.State
+	}
+	if !state.CanBegin(method) {
+		return apperrors.NewStateViolation(methodOp(method), string(state))
+	}
+	if rt != nil && rt.SideRun != nil {
+		return apperrors.NewMethodRunning(rt.SideRun.Method)
 	}
 	return nil
 }
@@ -184,8 +204,39 @@ func (l *launch) execute(
 	if err != nil {
 		return fmt.Errorf("begin execution: %w", err)
 	}
+	if l.goesBeside(ctx, ns, run.AvailableIn) {
+		return l.beginSide(ctx, run)
+	}
 	_, err = l.axRuntime.Send(ctx, run)
 	return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
+}
+
+func (l *launch) goesBeside(
+	ctx context.Context,
+	ns domain.Namespace,
+	availableIn []domain.ArrowState,
+) bool {
+	if !slices.Contains(availableIn, domain.ArrowStateRunning) {
+		return false
+	}
+	rt, err := l.runtimeOf(ctx, ns)
+	return err == nil && rt != nil && rt.State == domain.ArrowStateRunning
+}
+
+func (l *launch) beginSide(
+	ctx context.Context,
+	run runtimecmds.BeginExecution,
+) error {
+	err := l.sendAgain(ctx, side.Begin{
+		Namespace:   run.Namespace,
+		ExecutionID: run.ExecutionID,
+		Method:      run.Method,
+		Steps:       run.Steps,
+		Variables:   run.Variables,
+		WorkDir:     run.WorkDir,
+		Ports:       run.Ports,
+	})
+	return l.answerSendError(ctx, run.Namespace, "begin side", methodOp(run.Method), err)
 }
 
 func (l *launch) CheckExecution(
@@ -266,7 +317,7 @@ func (l *launch) stop(
 	resolved, err := l.assembleStop(ctx, ns)
 	stepsSkipped := errors.Is(err, apperrors.ErrWorkDirUnavailable)
 	if stepsSkipped {
-		slog.WarnContext(ctx, "begin stop: the stop steps can't run, so nothing is signalled and the program may go on running", "ns", ns, "err", err)
+		slog.WarnContext(ctx, "begin stop: the stop steps can't run, so the program is asked to quit instead", "ns", ns, "err", err)
 	}
 	if stepsSkipped || errors.Is(err, apperrors.ErrMethodNotFound) {
 		resolved, err = assembler.ResolvedExecution{}, nil
@@ -274,7 +325,7 @@ func (l *launch) stop(
 	if err != nil {
 		return fmt.Errorf("begin stop: %w", err)
 	}
-	err = l.sendStop(ctx, runtimecmds.BeginStop{
+	err = l.sendAgain(ctx, stop.Begin{
 		Namespace:    ns,
 		ExecutionID:  uuid.NewString(),
 		Steps:        resolved.Steps,
@@ -308,14 +359,17 @@ func (l *launch) assembleStop(
 	return l.assembler.Assemble(ctx, ns, domain.MethodStop, nil, assembler.WithRecorded(*current.Execution))
 }
 
-func (l *launch) sendStop(
+func (l *launch) sendAgain(
 	ctx context.Context,
-	cmd runtimecmds.BeginStop,
+	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
 ) error {
-	_, err := l.axRuntime.Send(ctx, cmd)
-	for retry := 1; retry < stopAttempts && isContention(err); retry++ {
-		_, err = l.axRuntime.Send(ctx, cmd)
+	for range sendAttempts - 1 {
+		_, err := l.axRuntime.Send(ctx, cmd)
+		if !isContention(err) {
+			return err
+		}
 	}
+	_, err := l.axRuntime.Send(ctx, cmd)
 	return err
 }
 
@@ -417,6 +471,9 @@ func (l *launch) answerSendError(
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, apperrors.ErrMethodRunning) {
+		return fmt.Errorf("%s: %w", stage, err)
+	}
 	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
 		return l.stateViolation(ctx, op, ns)
 	}
@@ -428,8 +485,11 @@ func (l *launch) stateViolation(
 	op string,
 	ns domain.Namespace,
 ) error {
-	state, _ := l.state(ctx, ns)
-	return apperrors.NewStateViolation(op, string(state))
+	rt, err := l.runtimeOf(ctx, ns)
+	if err != nil || rt == nil {
+		return apperrors.NewStateViolation(op, string(domain.ArrowStateAbsent))
+	}
+	return apperrors.NewStateViolation(op, string(rt.State))
 }
 
 func methodOp(

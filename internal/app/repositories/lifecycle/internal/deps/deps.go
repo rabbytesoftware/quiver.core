@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -164,9 +165,18 @@ func (d *deps) StopIfRunning(
 	}
 
 	select {
-	case <-ch:
-		return nil
+	case ended := <-ch:
+		return requireStopped(ended)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func requireStopped(
+	ended domainRuntime.ArrowRuntime,
+) error {
+	if ended.State == domain.ArrowStateRunning {
+		return apperrors.NewStateViolation("stop", string(ended.State))
+	}
+	return nil
 }

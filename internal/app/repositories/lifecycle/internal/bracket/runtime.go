@@ -16,6 +16,10 @@ type Runtime interface {
 		ctx context.Context,
 		order domainRuntime.RunOrder,
 	) error
+	GetRuntime(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error)
 	BeginExecution(
 		ctx context.Context,
 		ns domain.Namespace,

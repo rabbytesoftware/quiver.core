@@ -287,3 +287,26 @@ func TestOnRuntimeEnded_StopsTheServicesNothingNeeds(
 
 	assert.Equal(t, []domain.Namespace{neededNoMore}, stopped)
 }
+
+func TestOnRuntimeEnded_AStopThatFailedStopsNothingMore(
+	t *testing.T,
+) {
+	rt := &mocks.MockRuntime{
+		ServiceRunsFn: func(context.Context) ([]domain.Namespace, error) {
+			return []domain.Namespace{neededNoMore}, nil
+		},
+		BeginStopFn: func(
+			context.Context,
+			domain.Namespace,
+		) error {
+			assert.Fail(t, "a service was stopped")
+			return nil
+		},
+	}
+
+	newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).onRuntimeEnded(t.Context(), domainRuntime.ArrowRuntime{
+		Ref:        neededNoMore,
+		State:      domain.ArrowStateRunning,
+		LastReturn: &domainRuntime.Return{Method: domain.MethodStop, Outcome: domainRuntime.ExecutionOutcomeFailed},
+	})
+}

@@ -537,6 +537,7 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
+	MockRunning
 	MockRuntimeOrders
 
 	BeginExecutionFn func(
@@ -558,7 +559,7 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (bool, error)
-	StartFn          func(ctx context.Context)
+	StartFn          func(ctx context.Context, endedLate func(ctx context.Context))
 	ShutdownFn       func(ctx context.Context) error
 	OnRuntimeEndedFn func(fn func(
 		ctx context.Context,
@@ -691,9 +692,14 @@ func (m *MockRuntime) RuntimeExists(
 	return false, nil
 }
 
-func (m *MockRuntime) Start(ctx context.Context) {
+func (m *MockRuntime) Start(
+	ctx context.Context,
+	endedLate func(
+		ctx context.Context,
+	),
+) {
 	if m.StartFn != nil {
-		m.StartFn(ctx)
+		m.StartFn(ctx, endedLate)
 	}
 }
 

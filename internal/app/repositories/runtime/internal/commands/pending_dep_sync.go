@@ -5,15 +5,6 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func preservePendingDepSync(
-	current *domainRuntime.ArrowRuntime,
-) *domainRuntime.DepSyncInfo {
-	if current == nil {
-		return nil
-	}
-	return current.PendingDepSync
-}
-
 func pendingOrNone(
 	pending domainRuntime.DepSyncInfo,
 ) *domainRuntime.DepSyncInfo {

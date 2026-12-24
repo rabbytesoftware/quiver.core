@@ -217,22 +217,40 @@ func (s *store) cachedNamespace(
 }
 
 func (s *store) WorkDirPath(
+	ctx context.Context,
 	ns domain.Namespace,
 ) (string, error) {
 	if err := ns.Validate(); err != nil {
 		return "", ErrInvalidNamespace
 	}
-	return s.claimName(ns)
+	return s.claimName(ctx, ns)
 }
 
 func (s *store) WorkDir(
+	ctx context.Context,
+	ns domain.Namespace,
+) (string, error) {
+	if err := ns.Validate(); err != nil {
+		return "", ErrInvalidNamespace
+	}
+	return s.claimFolder(ctx, ns)
+}
+
+func (s *store) FindWorkDir(
 	_ context.Context,
 	ns domain.Namespace,
 ) (string, error) {
 	if err := ns.Validate(); err != nil {
 		return "", ErrInvalidNamespace
 	}
-	return s.claimFolder(ns)
+	found, err := s.find(ns)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(found.path); err != nil {
+		return "", fmt.Errorf("workdir %s: %w", ns, err)
+	}
+	return found.path, nil
 }
 
 func (s *store) Usage(
@@ -304,7 +322,7 @@ func (s *store) PutCollection(
 	if err := ns.Validate(); err != nil {
 		return "", ErrInvalidNamespace
 	}
-	return putCollection(s, ns, quiver)
+	return putCollection(ctx, s, ns, quiver)
 }
 
 func (s *store) ListCachedCollections(

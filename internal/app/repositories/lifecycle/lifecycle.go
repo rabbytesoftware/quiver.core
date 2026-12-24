@@ -148,6 +148,7 @@ func (l *lifecycle) Uninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
+	l.runtime.LookForApps(ctx)
 	return l.deps.Uninstall(ctx, ns, vars)
 }
 
@@ -165,10 +166,20 @@ func (l *lifecycle) Execute(
 	vars map[string]string,
 ) error {
 	if method != domain.MethodUpdate {
+		l.runtime.LookForApps(ctx)
 		return l.updater.Execute(ctx, ns, method, vars)
 	}
 	_, _, err := l.Update(ctx, ns, vars)
 	return err
+}
+
+func (l *lifecycle) Update(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) (job downloadjob.Job, queued bool, err error) {
+	l.runtime.LookForApps(ctx)
+	return l.enqueuer.Update(ctx, ns, vars)
 }
 
 func (l *lifecycle) Stop(

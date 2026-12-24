@@ -26,6 +26,12 @@ type Vault interface {
 	) (string, error)
 
 	WorkDirPath(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (string, error)
+
+	FindWorkDir(
+		ctx context.Context,
 		ns domain.Namespace,
 	) (string, error)
 

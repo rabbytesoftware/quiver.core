@@ -12,6 +12,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type leaving func(
@@ -104,19 +105,26 @@ func TestRemove(
 	t *testing.T,
 ) {
 	broken := errors.New("disk full")
+	rest := &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}
 	tests := []struct {
 		name       string
 		catalogErr error
-		stateErr   error
-		state      domain.ArrowState
+		readErr    error
+		row        *domainRuntime.ArrowRuntime
 		dependents []domain.Namespace
 		wantErr    error
 	}{
-		{name: "installed and at rest", state: domain.ArrowStateReady},
-		{name: "running", state: domain.ArrowStateRunning, wantErr: apperrors.ErrStateViolation},
-		{name: "needed", state: domain.ArrowStateReady, dependents: []domain.Namespace{stableRow}, wantErr: apperrors.ErrDependentsExist},
+		{name: "only in the catalog"},
+		{name: "installed and at rest", row: rest},
+		{name: "running", row: &domainRuntime.ArrowRuntime{State: domain.ArrowStateRunning}, wantErr: apperrors.ErrStateViolation},
+		{
+			name:    "a method still runs beside it",
+			row:     &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady, SideRun: &domainRuntime.Execution{Method: "backup"}},
+			wantErr: apperrors.ErrMethodRunning,
+		},
+		{name: "needed", row: rest, dependents: []domain.Namespace{stableRow}, wantErr: apperrors.ErrDependentsExist},
 		{name: "not in the catalog", catalogErr: apperrors.ErrNotFound, wantErr: apperrors.ErrNotFound},
-		{name: "a state that can't be read", stateErr: broken, wantErr: broken},
+		{name: "a runtime that can't be read", readErr: broken, wantErr: broken},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -131,7 +139,9 @@ func TestRemove(
 				},
 			}
 			runtime := &mocks.MockRuntime{
-				GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) { return tt.state, tt.stateErr },
+				GetRuntimeFn: func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+					return tt.row, tt.readErr
+				},
 			}
 			graph := &mocks.MockGraph{
 				GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) { return tt.dependents, nil },

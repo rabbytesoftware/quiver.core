@@ -12,11 +12,15 @@ type ArrowRuntimeDTO struct {
 	Settling       bool          `json:"settling,omitempty" yaml:"settling,omitempty"`
 }
 
-func ArrowRuntimeDTOFrom(rt domainRuntime.ArrowRuntime) ArrowRuntimeDTO {
+func ArrowRuntimeDTOFrom(
+	rt domainRuntime.ArrowRuntime,
+) ArrowRuntimeDTO {
 	return ArrowRuntimeDTO{
-		Namespace:  string(rt.Ref),
-		State:      string(rt.State),
-		ActiveRun:  RunRecordDTOFrom(rt.Execution),
-		LastReturn: ReturnDTOFrom(rt.LastReturn),
+		Namespace:      string(rt.Ref),
+		State:          string(rt.State),
+		ActiveRun:      RunRecordDTOFrom(rt.Execution),
+		LastReturn:     ReturnDTOFrom(rt.LastReturn),
+		SideRun:        RunRecordDTOFrom(rt.SideRun),
+		LastSideReturn: ReturnDTOFrom(rt.LastSideReturn),
 	}
 }

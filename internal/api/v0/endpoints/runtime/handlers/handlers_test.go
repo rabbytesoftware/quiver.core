@@ -2,7 +2,9 @@ package handlers_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +18,7 @@ import (
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/runtime/handlers"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
@@ -31,11 +34,13 @@ func TestMain(m *testing.M) {
 
 const encodedNS = "/v0/runtime/github.com%2Fuser%2Frepo"
 
-func setup(rt *mocks.RuntimeService) (*handlers.Handlers, *gin.Engine) {
+func setup(
+	rt *mocks.RuntimeService,
+) (*handlers.Handlers, *gin.Engine) {
 	if rt == nil {
 		rt = &mocks.RuntimeService{}
 	}
-	h := handlers.New(rt)
+	h := handlers.New(rt, &mocks.OutputService{})
 	r := gin.New()
 	r.UseRawPath = true
 	r.UnescapePathValues = true
@@ -236,7 +241,7 @@ func setupWithRealUsecase() *gin.Engine {
 	r := gin.New()
 	r.UseRawPath = true
 	r.UnescapePathValues = true
-	r.POST("/v0/runtime/:ns/:method", handlers.New(uc).Execute)
+	r.POST("/v0/runtime/:ns/:method", handlers.New(uc, &mocks.OutputService{}).Execute)
 	return r
 }
 
@@ -282,7 +287,9 @@ func TestExecute_NonReservedVariable_IsAccepted(t *testing.T) {
 
 // ─── settling ────────────────────────────────────────────────────────────────
 
-func TestRuntimeReads_ReportSettlingRows(t *testing.T) {
+func TestRuntimeReads_ReportSettlingRows(
+	t *testing.T,
+) {
 	const settlingNS = domain.Namespace("github.com/user/repo")
 	svc := &mocks.RuntimeService{
 		GetRuntimeResult: &domainRuntime.ArrowRuntime{Ref: settlingNS, State: domain.ArrowStateOutdated},
@@ -292,7 +299,7 @@ func TestRuntimeReads_ReportSettlingRows(t *testing.T) {
 		},
 		SettlingNamespaces: map[domain.Namespace]bool{settlingNS: true},
 	}
-	h := handlers.New(svc)
+	h := handlers.New(svc, &mocks.OutputService{})
 	r := gin.New()
 	r.UseRawPath = true
 	r.UnescapePathValues = true
@@ -312,18 +319,26 @@ func TestRuntimeReads_ReportSettlingRows(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
 			require.Equal(t, http.StatusOK, w.Code)
 
-			got := map[string]bool{}
-			for _, rt := range decodeRuntimes(t, w.Body.Bytes()) {
-				got[rt.Namespace] = rt.Settling
-			}
-			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.want, settlingOf(decodeRuntimes(t, w.Body.Bytes())))
 		})
 	}
+}
+
+func settlingOf(
+	runtimes []apidto.ArrowRuntimeDTO,
+) map[string]bool {
+	settling := map[string]bool{}
+	for _, rt := range runtimes {
+		settling[rt.Namespace] = rt.Settling
+	}
+	return settling
 }
 
 func decodeRuntimes(t *testing.T, body []byte) []apidto.ArrowRuntimeDTO {
@@ -339,4 +354,59 @@ func decodeRuntimes(t *testing.T, body []byte) []apidto.ArrowRuntimeDTO {
 	}
 	require.NoError(t, json.Unmarshal(body, &one))
 	return []apidto.ArrowRuntimeDTO{one.Data}
+}
+
+func getOutput(
+	svc *mocks.OutputService,
+	query string,
+) *httptest.ResponseRecorder {
+	r := gin.New()
+	r.UseRawPath = true
+	r.UnescapePathValues = true
+	r.GET("/v0/runtime/:ns/output", handlers.New(&mocks.RuntimeService{}, svc).Output)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, encodedNS+"/output"+query, nil))
+	return w
+}
+
+func TestOutput_AnswersWithTheLastRunOfTheMethod(
+	t *testing.T,
+) {
+	svc := &mocks.OutputService{ReadFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+		method string,
+		lines int,
+	) (models.Output, error) {
+		return models.Output{
+			Method: method, ExecutionID: "run-1", Text: fmt.Sprintln(ns, lines), Running: true,
+		}, nil
+	}}
+
+	w := getOutput(svc, "?method=install&tail=3")
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"success":true,"error":null,"data":{
+		"method":"install","execution_id":"run-1","text":"github.com/user/repo 3\n","truncated":false,"running":true
+	}}`, w.Body.String())
+}
+
+func TestOutput_MethodNeverRan_IsNotFound(
+	t *testing.T,
+) {
+	svc := &mocks.OutputService{ReadFn: func(
+		context.Context,
+		domain.Namespace,
+		string,
+		int,
+	) (models.Output, error) {
+		return models.Output{}, apperrors.ErrOutputNotFound
+	}}
+
+	w := getOutput(svc, "")
+
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.JSONEq(t, `{
+		"success":false,"error":"method has no output","code":"output_not_found","namespace":"github.com/user/repo"
+	}`, w.Body.String())
 }

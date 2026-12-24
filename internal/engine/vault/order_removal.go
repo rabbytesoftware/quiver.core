@@ -13,27 +13,28 @@ import (
 )
 
 func (s *store) OrderRemoval(
-	_ context.Context,
+	ctx context.Context,
 	ns domain.Namespace,
 ) error {
 	if err := ns.Validate(); err != nil {
 		return ErrInvalidNamespace
 	}
-	release, err := s.holdFolders(ns)
+	release, err := s.holdFolders(ctx, ns)
 	if err != nil {
 		return err
 	}
 	defer release()
-	_, err = s.orderRemoval(ns)
+	_, err = s.orderRemoval(ctx, ns)
 	return err
 }
 
 func (s *store) orderRemoval(
+	ctx context.Context,
 	ns domain.Namespace,
 ) (ordered []folderrecord.Removal, err error) {
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	err = s.folders.Change(func(folders *folderrecord.Folders) (isChanged bool, err error) {
+	err = s.folders.Change(ctx, func(folders *folderrecord.Folders) (isChanged bool, err error) {
 		ordered, isChanged, err = s.orderIn(folders, ns)
 		return isChanged, err
 	})
@@ -117,11 +118,12 @@ func (s *store) isGone(
 }
 
 func (s *store) dropOrders(
+	ctx context.Context,
 	catalog []domain.Namespace,
 ) error {
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	err := s.folders.Change(func(folders *folderrecord.Folders) (bool, error) {
+	err := s.folders.Change(ctx, func(folders *folderrecord.Folders) (bool, error) {
 		isGone := func(removal folderrecord.Removal) bool { return !slices.Contains(catalog, removal.Row) }
 		listed := slices.DeleteFunc(slices.Clone(folders.Removals), isGone)
 		for _, removal := range listed {

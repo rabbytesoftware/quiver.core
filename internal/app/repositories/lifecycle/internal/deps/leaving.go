@@ -43,12 +43,8 @@ func (d *deps) Remove(
 	}
 	d.leaving.Lock()
 	defer d.leaving.Unlock()
-	state, err := d.runtime.GetState(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("remove: get state: %w", err)
-	}
-	if state.IsActive() {
-		return fmt.Errorf("remove: %w", apperrors.ErrStateViolation)
+	if err := d.refuseBusy(ctx, ns); err != nil {
+		return fmt.Errorf("remove: %w", err)
 	}
 	if err := d.refuseNeeded(ctx, ns); err != nil {
 		return fmt.Errorf("remove: %w", err)
@@ -57,6 +53,26 @@ func (d *deps) Remove(
 		return fmt.Errorf("remove: %w", err)
 	}
 	return d.arrow.Remove(ctx, ns)
+}
+
+func (d *deps) refuseBusy(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	rt, err := d.runtime.GetRuntime(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get runtime: %w", err)
+	}
+	if rt == nil {
+		return nil
+	}
+	if rt.State.IsActive() {
+		return apperrors.ErrStateViolation
+	}
+	if rt.SideRun != nil {
+		return apperrors.NewMethodRunning(rt.SideRun.Method)
+	}
+	return nil
 }
 
 func (d *deps) refuseNeeded(

@@ -2,6 +2,7 @@ package vault
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -256,7 +257,7 @@ func TestWorkDirPath_NamesTheFolderWithoutMakingIt(
 ) {
 	v := newTestVault(t)
 
-	path, err := v.WorkDirPath(mocks.Namespace())
+	path, err := v.WorkDirPath(t.Context(), mocks.Namespace())
 	require.NoError(t, err)
 	assert.NoDirExists(t, path)
 
@@ -264,7 +265,7 @@ func TestWorkDirPath_NamesTheFolderWithoutMakingIt(
 	require.NoError(t, err)
 	assert.Equal(t, path, dir)
 
-	_, err = v.WorkDirPath("../../../etc/passwd")
+	_, err = v.WorkDirPath(t.Context(), "../../../etc/passwd")
 	assert.ErrorIs(t, err, ErrInvalidNamespace)
 }
 
@@ -864,4 +865,22 @@ func TestUsage_IsRefused(
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
+}
+
+func TestFindWorkDir_OnlyLooks(
+	t *testing.T,
+) {
+	v := newTestVault(t)
+	ns := domain.Namespace("github.com/user/repo@stable")
+
+	_, missing := v.FindWorkDir(t.Context(), ns)
+	_, invalid := v.FindWorkDir(t.Context(), "")
+	made, err := v.WorkDir(t.Context(), ns)
+	require.NoError(t, err)
+	found, err := v.FindWorkDir(t.Context(), ns)
+
+	require.NoError(t, err)
+	assert.Equal(t, made, found)
+	require.ErrorIs(t, missing, fs.ErrNotExist)
+	assert.ErrorIs(t, invalid, ErrInvalidNamespace)
 }

@@ -14,13 +14,13 @@ import (
 )
 
 func (s *store) KeepFolders(
-	_ context.Context,
+	ctx context.Context,
 	used []domain.Namespace,
 	unknown []domain.Namespace,
 ) error {
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	err := s.folders.Change(func(folders *folderrecord.Folders) (bool, error) {
+	err := s.folders.Change(ctx, func(folders *folderrecord.Folders) (bool, error) {
 		s.unsure = make(map[domain.Namespace]bool)
 		kept := s.keepEach(folders, used, isInsideAnother)
 		kept += s.keepEach(folders, used, holdsAnother)

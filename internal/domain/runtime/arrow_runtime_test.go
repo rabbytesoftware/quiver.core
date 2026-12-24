@@ -77,3 +77,38 @@ func TestArrowRuntime_PendingDeps(
 		})
 	}
 }
+
+func TestRun_IsTheOneThatRunsOrTheOneItStops(
+	t *testing.T,
+) {
+	run := &runtime.Execution{ID: "run"}
+	stop := &runtime.Execution{ID: "stop", Stops: run}
+	stopping := runtime.ArrowRuntime{Execution: stop}
+
+	assert.Same(t, stop, stopping.Run("stop"))
+	assert.Same(t, run, stopping.Run("run"))
+	assert.Nil(t, stopping.Run("another"))
+	assert.Nil(t, runtime.ArrowRuntime{Execution: run}.Run("another"))
+	assert.Nil(t, runtime.ArrowRuntime{}.Run("run"))
+}
+
+func TestRuns_AreTheMainOneTheOneBesideAndTheOneBeingStopped(
+	t *testing.T,
+) {
+	run, beside := runtime.Execution{ID: "run"}, runtime.Execution{ID: "beside"}
+	stop := runtime.Execution{ID: "stop", Stops: &run}
+
+	assert.Empty(t, runtime.ArrowRuntime{}.Runs())
+	assert.Equal(t, []runtime.Execution{beside}, runtime.ArrowRuntime{SideRun: &beside}.Runs())
+	assert.Equal(t, []runtime.Execution{stop, beside, run}, runtime.ArrowRuntime{Execution: &stop, SideRun: &beside}.Runs())
+}
+
+func TestPorts_AreThoseOfEveryRunOnce(
+	t *testing.T,
+) {
+	run, beside := runtime.Execution{Ports: []string{"QUERY", "GAME"}}, runtime.Execution{Ports: []string{"BACKUP", "GAME"}}
+	stop := runtime.Execution{Stops: &run}
+
+	assert.Empty(t, runtime.ArrowRuntime{}.Ports())
+	assert.Equal(t, []string{"BACKUP", "GAME", "QUERY"}, runtime.ArrowRuntime{Execution: &stop, SideRun: &beside}.Ports())
+}

@@ -30,19 +30,14 @@ func newArrowUC(
 
 // --- tests ---
 
-func TestArrowRemove_StateViolationGuard(t *testing.T) {
-	rt := &ucmocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateRunning, nil
-		},
-	}
+func TestArrowRemove_StateViolationGuard(
+	t *testing.T,
+) {
+	rt := &ucmocks.MockRuntime{GetRuntimeFn: answers(&domainRuntime.ArrowRuntime{State: domain.ArrowStateRunning}, nil)}
 
-	uc := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, rt)
-	err := uc.Remove(context.Background(), "test/arrow@v1")
+	err := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, rt).Remove(t.Context(), "test/arrow@v1")
 
-	if !errors.Is(err, apperrors.ErrStateViolation) {
-		t.Fatalf("expected ErrStateViolation, got %v", err)
-	}
+	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
 func TestArrowRemove_SuccessWhenAbsent(t *testing.T) {
@@ -280,19 +275,6 @@ func TestArrowAdd_PropagatesError(t *testing.T) {
 	}
 	uc := newArrowUC(a, &ucmocks.MockGraph{}, &ucmocks.MockRuntime{})
 	if err := uc.Add(context.Background(), "test/arrow@v1"); !errors.Is(err, expected) {
-		t.Fatalf("expected %v, got %v", expected, err)
-	}
-}
-
-func TestArrowRemove_GetStateError(t *testing.T) {
-	expected := errors.New("state error")
-	rt := &ucmocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return "", expected
-		},
-	}
-	uc := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, rt)
-	if err := uc.Remove(context.Background(), "test/arrow@v1"); !errors.Is(err, expected) {
 		t.Fatalf("expected %v, got %v", expected, err)
 	}
 }
@@ -881,6 +863,51 @@ func checkRemoval(
 	assert.Equal(t, []string{"cancel a"}, queue.Calls)
 	assert.Equal(t, tc.wantRemoved, removed)
 }
+
+func TestArrowRemove_MethodRunsBeside_IsRefused(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		row  *domainRuntime.ArrowRuntime
+		fail error
+		want error
+	}{
+		"a method still runs": {
+			row:  &domainRuntime.ArrowRuntime{SideRun: &domainRuntime.Execution{Method: "backup"}},
+			want: apperrors.ErrMethodRunning,
+		},
+		"the runtime can't be read": {fail: errBeside, want: errBeside},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			rt := &ucmocks.MockRuntime{GetRuntimeFn: answers(tc.row, tc.fail)}
+
+			err := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, rt).Remove(t.Context(), "test/arrow@v1")
+
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func answers(
+	row *domainRuntime.ArrowRuntime,
+	err error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return row, err
+	}
+}
+
+var errBeside = errors.New("read failed")
 
 type measuredArrow struct {
 	ucmocks.MockArrow

@@ -12,8 +12,8 @@ type unmadeWorkDirs struct {
 }
 
 func (u unmadeWorkDirs) WorkDir(
-	_ context.Context,
+	ctx context.Context,
 	ns domain.Namespace,
 ) (string, error) {
-	return u.WorkDirPath(ns)
+	return u.WorkDirPath(ctx, ns)
 }

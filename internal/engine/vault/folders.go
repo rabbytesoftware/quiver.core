@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -22,25 +23,29 @@ const (
 )
 
 func (s *store) claimFolder(
+	ctx context.Context,
 	ns domain.Namespace,
 ) (string, error) {
 	isMade := func(found place) bool { return exists(found.path) }
-	return s.claimUnless(ns, isMade, s.makeFolder)
+	return s.claimUnless(ctx, ns, isMade, s.makeFolder)
 }
 
 func (s *store) claimName(
+	ctx context.Context,
 	ns domain.Namespace,
 ) (string, error) {
 	isNamed := func(place) bool { return true }
-	return s.claimUnless(ns, isNamed, s.claimPath)
+	return s.claimUnless(ctx, ns, isNamed, s.claimPath)
 }
 
 func (s *store) claimUnless(
+	ctx context.Context,
 	ns domain.Namespace,
 	isEnough func(
 		found place,
 	) bool,
 	claim func(
+		ctx context.Context,
 		ns domain.Namespace,
 	) (string, error),
 ) (string, error) {
@@ -52,18 +57,19 @@ func (s *store) claimUnless(
 	if err != nil || isClaimed {
 		return found.path, err
 	}
-	release, err := s.folders.Hold(ns)
+	release, err := s.folders.Hold(ctx, ns)
 	if err != nil {
 		return "", fmt.Errorf("vault: %w", err)
 	}
 	defer release()
-	return claim(ns)
+	return claim(ctx, ns)
 }
 
 func (s *store) makeFolder(
+	ctx context.Context,
 	ns domain.Namespace,
 ) (string, error) {
-	dir, err := s.claimPath(ns)
+	dir, err := s.claimPath(ctx, ns)
 	if err != nil {
 		return "", err
 	}
@@ -82,13 +88,14 @@ func mustRecord(
 }
 
 func (s *store) holdFolders(
+	ctx context.Context,
 	rows ...domain.Namespace,
 ) (release func(), err error) {
 	rows = slices.Sorted(slices.Values(rows))
 	for _, ns := range rows {
 		s.folderLock(ns).Lock()
 	}
-	releaseRecord, err := s.folders.Hold(rows...)
+	releaseRecord, err := s.folders.Hold(ctx, rows...)
 	if err != nil {
 		s.unlockFolders(rows)
 		return nil, fmt.Errorf("vault: %w", err)
@@ -133,6 +140,7 @@ func (s *store) find(
 }
 
 func (s *store) claimPath(
+	ctx context.Context,
 	ns domain.Namespace,
 ) (string, error) {
 	found, err := s.find(ns)
@@ -141,7 +149,7 @@ func (s *store) claimPath(
 	}
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	err = s.folders.Change(func(folders *folderrecord.Folders) (bool, error) {
+	err = s.folders.Change(ctx, func(folders *folderrecord.Folders) (bool, error) {
 		found, err = s.lookUp(*folders, ns)
 		if err != nil || !mustRecord(ns, found) {
 			return false, err

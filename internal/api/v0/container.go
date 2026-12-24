@@ -17,6 +17,7 @@ type Container struct {
 	arrowSvc      usecases.ArrowUsecase
 	runtimeSvc    usecases.RuntimeUsecase
 	downloadSvc   usecases.DownloadUsecase
+	outputSvc     usecases.OutputUsecase
 	surfaceSvc    usecases.SurfaceUsecase
 	collectionSvc usecases.CollectionUsecase
 	searchSvc     usecases.SearchUsecase
@@ -34,6 +35,8 @@ type Container struct {
 	ConsoleLogs logring.Ring
 
 	ConsoleVersion string
+
+	StartedBy string
 }
 
 func New(
@@ -43,7 +46,10 @@ func New(
 		return nil, fmt.Errorf("v0: app container is required")
 	}
 
-	wsOpts := []wshandler.Option{wshandler.WithDownloads(appContainer.Download)}
+	wsOpts := []wshandler.Option{
+		wshandler.WithDownloads(appContainer.Download),
+		wshandler.WithOutput(appContainer.Output),
+	}
 	if appContainer.Discovery != nil {
 		wsOpts = append(wsOpts, wshandler.WithDiscoveryJobs(appContainer.Discovery))
 	}
@@ -64,6 +70,7 @@ func New(
 		arrowSvc:      appContainer.Arrow,
 		runtimeSvc:    appContainer.Runtime,
 		downloadSvc:   appContainer.Download,
+		outputSvc:     appContainer.Output,
 		surfaceSvc:    appContainer.Surface,
 		collectionSvc: appContainer.Collection,
 		searchSvc:     appContainer.Search,

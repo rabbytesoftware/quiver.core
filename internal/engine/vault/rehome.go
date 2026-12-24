@@ -23,12 +23,12 @@ func (s *store) Rehome(
 	if from == to {
 		return nil
 	}
-	release, err := s.holdFolders(from, to)
+	release, err := s.holdFolders(ctx, from, to)
 	if err != nil {
 		return err
 	}
 	defer release()
-	replaced, err := s.moveFolder(from, to)
+	replaced, err := s.moveFolder(ctx, from, to)
 	if err != nil {
 		return fmt.Errorf("vault: rehome %s to %s: %w", from, to, err)
 	}
@@ -45,12 +45,13 @@ func namesRow(
 }
 
 func (s *store) moveFolder(
+	ctx context.Context,
 	from domain.Namespace,
 	to domain.Namespace,
 ) (replaced place, err error) {
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	err = s.folders.Change(func(folders *folderrecord.Folders) (changed bool, err error) {
+	err = s.folders.Change(ctx, func(folders *folderrecord.Folders) (changed bool, err error) {
 		replaced, changed, err = s.giveFolder(folders, from, to)
 		return changed, err
 	})

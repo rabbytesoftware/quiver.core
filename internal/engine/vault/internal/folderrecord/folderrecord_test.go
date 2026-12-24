@@ -2,6 +2,7 @@ package folderrecord_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"os"
@@ -65,10 +66,11 @@ func makes(
 }
 
 func replaceWith(
+	ctx context.Context,
 	record folderrecord.FolderRecord,
 	wanted entries,
 ) error {
-	return record.Change(func(current *folderrecord.Folders) (bool, error) {
+	return record.Change(ctx, func(current *folderrecord.Folders) (bool, error) {
 		current.Rows = wanted
 		return true, nil
 	})
@@ -138,8 +140,8 @@ func TestFolderRecord_Change_LostRecordIsGotBackFromTheCopy(
 ) {
 	dir := filepath.Join(t.TempDir(), "not", "made", "yet")
 	record := folderrecord.New(dir)
-	require.NoError(t, replaceWith(record, entries{rowA: {Folder: "h/u/r@a~2"}}))
-	require.NoError(t, replaceWith(record, movedRow()))
+	require.NoError(t, replaceWith(t.Context(), record, entries{rowA: {Folder: "h/u/r@a~2"}}))
+	require.NoError(t, replaceWith(t.Context(), record, movedRow()))
 	got, err := folderrecord.New(dir).Read()
 	require.NoError(t, err)
 	require.Equal(t, movedRow(), got.Rows)
@@ -147,7 +149,7 @@ func TestFolderRecord_Change_LostRecordIsGotBackFromTheCopy(
 
 	_, err = record.Read()
 	require.ErrorIs(t, err, folderrecord.ErrUnreadable)
-	require.ErrorIs(t, replaceWith(record, entries{}), folderrecord.ErrUnreadable)
+	require.ErrorIs(t, replaceWith(t.Context(), record, entries{}), folderrecord.ErrUnreadable)
 	require.NoError(t, os.Rename(filepath.Join(dir, backupName), filepath.Join(dir, recordName)))
 
 	got, err = record.Read()
@@ -163,7 +165,7 @@ func TestFolderRecord_Change_BringsAnOldCopyUpToDate(
 	records(current)(t, dir)
 	writes(backupName, `{"version": 1, "revision": 1, "folders": {}}`)(t, dir)
 
-	require.NoError(t, folderrecord.New(dir).Change(changesNothing))
+	require.NoError(t, folderrecord.New(dir).Change(t.Context(), changesNothing))
 
 	assert.Equal(t, current, readBack(t, dir, backupName))
 	assert.Empty(t, asideIn(t, dir))
@@ -222,7 +224,7 @@ func TestFolderRecord_Change_OlderListPutBack_KeepsTheNewerOneAside(
 			records(older)(t, dir)
 			writes(backupName, tt.newer)(t, dir)
 
-			require.NoError(t, replaceWith(folderrecord.New(dir), movedRow()))
+			require.NoError(t, replaceWith(t.Context(), folderrecord.New(dir), movedRow()))
 
 			aside := asideIn(t, dir)
 			require.Len(t, aside, 1)
@@ -238,14 +240,14 @@ func TestFolderRecord_Change_AfterAWriteThatNeverFinished(
 ) {
 	dir := filepath.Join(t.TempDir(), "home [of] a person")
 	record := folderrecord.New(dir)
-	require.NoError(t, replaceWith(record, movedRow()))
+	require.NoError(t, replaceWith(t.Context(), record, movedRow()))
 	writes("folders.json.123.tmp", `{"version": 1, "fol`)(t, dir)
 	makes("folders.json.held.tmp", "by", "somebody")(t, dir)
 
 	got, err := record.Read()
 	require.NoError(t, err)
 	require.Equal(t, movedRow(), got.Rows)
-	require.NoError(t, replaceWith(record, movedRow()))
+	require.NoError(t, replaceWith(t.Context(), record, movedRow()))
 
 	assert.NoFileExists(t, filepath.Join(dir, "folders.json.123.tmp"))
 }
@@ -255,10 +257,10 @@ func TestFolderRecord_Change_ReplacesAReadOnlyRecord(
 ) {
 	dir := t.TempDir()
 	record := folderrecord.New(dir)
-	require.NoError(t, replaceWith(record, entries{}))
+	require.NoError(t, replaceWith(t.Context(), record, entries{}))
 	require.NoError(t, os.Chmod(filepath.Join(dir, recordName), 0o400))
 
-	require.NoError(t, replaceWith(record, movedRow()))
+	require.NoError(t, replaceWith(t.Context(), record, movedRow()))
 
 	got, err := record.Read()
 	require.NoError(t, err)
@@ -288,7 +290,7 @@ func TestFolderRecord_Change_WritesOnlyWhatChanged(
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 
-			err := folderrecord.New(dir).Change(answers(tt.changed, tt.err))
+			err := folderrecord.New(dir).Change(t.Context(), answers(tt.changed, tt.err))
 
 			require.ErrorIs(t, err, tt.err)
 			assert.NoFileExists(t, filepath.Join(dir, recordName))
@@ -331,7 +333,7 @@ func TestFolderRecord_Change_Failure(
 			tt.arrange(t, dir)
 			record := folderrecord.New(dir)
 
-			err := replaceWith(record, tt.wanted)
+			err := replaceWith(t.Context(), record, tt.wanted)
 
 			require.ErrorContains(t, err, tt.wantErr)
 			got, err := record.Read()
@@ -347,7 +349,7 @@ func TestFolderRecord_Change_FolderThatCannotBeMade(
 	dir := filepath.Join(t.TempDir(), "namespaces")
 	require.NoError(t, os.WriteFile(dir, nil, 0o600))
 
-	assert.Error(t, replaceWith(folderrecord.New(dir), entries{}))
+	assert.Error(t, replaceWith(t.Context(), folderrecord.New(dir), entries{}))
 }
 
 func adds(
@@ -368,7 +370,7 @@ func TestFolderRecord_Change_SeveralOwnersAtOnce_LoseNothing(
 	owners := sync.WaitGroup{}
 	for _, ns := range rows {
 		want[ns] = folderrecord.Entry{Folder: ns.String()}
-		owners.Go(func() { assert.NoError(t, folderrecord.New(dir).Change(adds(ns))) })
+		owners.Go(func() { assert.NoError(t, folderrecord.New(dir).Change(t.Context(), adds(ns))) })
 	}
 
 	owners.Wait()
@@ -387,7 +389,7 @@ func changeLogged(
 	before := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(written, nil)))
 	defer slog.SetDefault(before)
-	err = record.Change(changesNothing)
+	err = record.Change(t.Context(), changesNothing)
 	return written.String(), err
 }
 
@@ -419,7 +421,7 @@ func TestFolderRecord_Change_ListAndCopyGone(
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			record := folderrecord.New(dir)
-			require.NoError(t, replaceWith(record, movedRow()))
+			require.NoError(t, replaceWith(t.Context(), record, movedRow()))
 			removeEach(t, dir, tt.gone)
 
 			logged, err := changeLogged(t, record)

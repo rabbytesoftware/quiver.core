@@ -17,6 +17,9 @@ type Runtime interface {
 	deps.Runtime
 	service.Runtime
 	jobrunner.Runtime
+	LookForApps(
+		ctx context.Context,
+	)
 	OnRuntimeEnded(
 		fn func(
 			ctx context.Context,

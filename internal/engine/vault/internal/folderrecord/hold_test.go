@@ -15,12 +15,12 @@ func TestFolderRecord_Hold_IsHeldByOneOwnerAtATime(
 	t *testing.T,
 ) {
 	dir := t.TempDir()
-	release, err := folderrecord.New(dir).Hold(rowA, rowB, rowA)
+	release, err := folderrecord.New(dir).Hold(t.Context(), rowA, rowB, rowA)
 	require.NoError(t, err)
 	order := make(chan string, 2)
 	second := sync.WaitGroup{}
 	second.Go(func() {
-		releaseSecond, err := folderrecord.New(dir).Hold(rowB)
+		releaseSecond, err := folderrecord.New(dir).Hold(t.Context(), rowB)
 		assert.NoError(t, err)
 		order <- "second"
 		releaseSecond()
@@ -51,7 +51,7 @@ func TestFolderRecord_Hold_Failure(
 			dir := t.TempDir()
 			tt.arrange(t, dir)
 
-			_, err := folderrecord.New(dir).Hold(rowA, rowB)
+			_, err := folderrecord.New(dir).Hold(t.Context(), rowA, rowB)
 
 			require.ErrorContains(t, err, "folder record: hold")
 			assert.NoFileExists(t, filepath.Join(dir, "folders.json"))

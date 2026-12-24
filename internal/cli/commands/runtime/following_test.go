@@ -77,7 +77,7 @@ func TestFollowing_AJobThatIsDoneWithoutARun_Ends(
 ) {
 	earlier := returned("success")
 	run := followingOf(ended("done", nil), earlier)
-	run.previous = earlier.LastReturn
+	run.previous = earlier
 
 	last := lastOf(run.stream(t.Context()))
 
@@ -161,4 +161,31 @@ func TestFollowing_AFailureOfTheJobOrOfTheRun(
 			assert.EqualError(t, last.Err, tc.want)
 		})
 	}
+}
+
+func TestFollowing_AMethodBesideTheArrow_ShowsItsOwnSteps(
+	t *testing.T,
+) {
+	saving := func(status string) []apidto.StepProgressDTO {
+		return []apidto.StepProgressDTO{{Status: status, Title: "Saving the world"}}
+	}
+	arrow := &apidto.RunRecordDTO{Method: "_execute", Steps: []apidto.StepProgressDTO{{Status: "running", Title: "Serving"}}}
+	beside := apidto.ArrowRuntimeDTO{
+		State: "running", ActiveRun: arrow, SideRun: &apidto.RunRecordDTO{Method: "backup", Steps: saving("running")},
+	}
+	over := apidto.ArrowRuntimeDTO{State: "running", ActiveRun: arrow, LastSideReturn: &apidto.ReturnDTO{
+		ExecutionID: "side-1", Method: "backup", Outcome: "failed", Steps: saving("failed"),
+	}}
+	run := followingOf(download.JobDTO{}, apidto.ArrowRuntimeDTO{State: "running", ActiveRun: arrow}, beside, beside, over)
+	run.op, run.job = "backup", followedJob{}
+
+	got := []flow.Event[output.Run]{}
+	for event := range run.stream(t.Context()) {
+		got = append(got, event)
+	}
+
+	require.Len(t, got, 2)
+	assert.Equal(t, flow.Event[output.Run]{Kind: flow.EventStep, Name: "Saving the world", State: component.StepRunning}, got[0])
+	assert.Equal(t, flow.EventFailed, got[1].Kind)
+	assert.EqualError(t, got[1].Err, `backup github.com/user/app: failed at step 1/1 "Saving the world" (state running)`)
 }

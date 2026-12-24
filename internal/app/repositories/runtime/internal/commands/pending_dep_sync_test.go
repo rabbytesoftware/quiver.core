@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -45,7 +46,7 @@ func TestPendingDepSync_IsCarriedThroughEveryCommand(
 			command: runtimecmds.AdvanceStep{Namespace: ns, ExecutionID: "exec-1", ToStatus: domainRuntime.StepStatusCompleted},
 			want:    pending,
 		},
-		{name: "record a process", command: runtimecmds.RecordPID{Namespace: ns, ExecutionID: "exec-1", PID: 4242}, want: pending},
+		{name: "record a process", command: runtimecmds.RecordPID{Namespace: ns, ExecutionID: "exec-1", Process: started(4242)}, want: pending},
 		{
 			name:    "end a run",
 			method:  domain.MethodExecute,
@@ -65,7 +66,7 @@ func TestPendingDepSync_IsCarriedThroughEveryCommand(
 			want:    &domainRuntime.DepSyncInfo{KeptDeps: all},
 		},
 		{name: "begin a run", command: runtimecmds.BeginExecution{Namespace: ns, Method: domain.MethodExecute}, want: pending},
-		{name: "begin a stop", command: runtimecmds.BeginStop{Namespace: ns}, want: pending},
+		{name: "begin a stop", command: stop.Begin{Namespace: ns}, want: pending},
 		{name: "begin an uninstall", command: runtimecmds.BeginUninstall{Namespace: ns}, want: pending},
 		{name: "leave a run alone", command: runtimecmds.RecordDetached{Namespace: ns}, want: pending},
 		{name: "recover after a crash", command: runtimecmds.RecoverInterrupted{Namespace: ns}, want: pending},

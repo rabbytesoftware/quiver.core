@@ -47,7 +47,7 @@ func BenchmarkGetCollection(b *testing.B) {
 	ns := mocks.Namespace()
 	manifest := mocks.Quiver()
 
-	_, err := putCollection(s, ns, manifest)
+	_, err := putCollection(b.Context(), s, ns, manifest)
 	if err != nil {
 		b.Fatalf("Failed to setup: %v", err)
 	}
@@ -77,7 +77,7 @@ func BenchmarkPutCollection(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _ = putCollection(s, ns, manifest)
+		_, _ = putCollection(b.Context(), s, ns, manifest)
 	}
 }
 
@@ -101,7 +101,7 @@ func BenchmarkDeleteCollection(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		ns := mocks.Namespace()
-		_, _ = putCollection(s, ns, manifest)
+		_, _ = putCollection(b.Context(), s, ns, manifest)
 		_ = deleteCollection(s, ns)
 	}
 }

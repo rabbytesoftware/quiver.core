@@ -40,6 +40,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
@@ -72,6 +73,7 @@ func New(
 	w wizardPkg.Wizard,
 	surfaces surface.Surface,
 	nb netbridge.Netbridge,
+	transcript transcript.Transcript,
 	os domain.OS,
 	hub apphub.WebSocketHub,
 	providers []provider.Provider,
@@ -100,7 +102,10 @@ func New(
 	}
 
 	targets := manifestrefresh.NewUpdateTargets()
-	rt, err := newRuntime(cat, axArrow, axRuntime, w, surfaces, nb, v, g, os, listRuntimeAggregates, targets.Lookup)
+	rt, err := newRuntime(
+		cat, axArrow, axRuntime, w, surfaces, nb, transcript, v, g, os, listRuntimeAggregates, targets.Lookup,
+		cfg.appWatchInterval,
+	)
 	if err != nil {
 		discardCollection(coll)
 		return nil, fmt.Errorf("repositories: runtime: %w", err)
@@ -186,11 +191,13 @@ func newRuntime(
 	w wizardPkg.Wizard,
 	surfaces surface.Surface,
 	nb netbridge.Netbridge,
+	transcript transcript.Transcript,
 	v vault.Vault,
 	g graph.Graph,
 	os domain.OS,
 	listRuntimeAggregates runtime.ListRuntimeAggregatesFn,
 	updateTarget func(domain.Namespace) (domain.Available, bool),
+	appWatchInterval *time.Duration,
 ) (runtime.Runtime, error) {
 	return runtime.New(
 		lookup.Arrow(axArrow),
@@ -207,6 +214,8 @@ func newRuntime(
 		os,
 		listRuntimeAggregates,
 		manifestrefresh.ManifestRefresh(cat, updateTarget),
+		transcript,
+		appWatchInterval,
 	)
 }
 
@@ -411,7 +420,10 @@ func (c *Container) shutdownUsage(
 func (c *Container) RegisterHubProjections(
 	hub apphub.WebSocketHub,
 ) error {
-	broadcastRuntime := func(_ context.Context, rt domainRuntime.ArrowRuntime) {
+	broadcastRuntime := func(
+		_ context.Context,
+		rt domainRuntime.ArrowRuntime,
+	) {
 		hub.BroadcastArrowRuntime(rt)
 	}
 
@@ -451,17 +463,27 @@ func (c *Container) RegisterHubProjections(
 		return fmt.Errorf("repositories: hub OnRuntimeStepAdvanced: %w", err)
 	}
 
+	if err := c.Runtime.OnSideChanged(broadcastRuntime); err != nil {
+		return fmt.Errorf("repositories: hub OnSideChanged: %w", err)
+	}
+
 	if err := c.Runtime.OnRuntimePreinstalled(broadcastRuntime); err != nil {
 		return fmt.Errorf("repositories: hub OnRuntimePreinstalled: %w", err)
 	}
 
-	if err := c.Collection.OnCollectionFollowed(func(_ context.Context, q domain.Collection) {
+	if err := c.Collection.OnCollectionFollowed(func(
+		_ context.Context,
+		q domain.Collection,
+	) {
 		hub.BroadcastCollection(apphub.CollectionEvent{Kind: apphub.CatalogUpserted, Collection: q})
 	}); err != nil {
 		return fmt.Errorf("repositories: hub OnCollectionFollowed: %w", err)
 	}
 
-	if err := c.Collection.OnCollectionUnfollowed(func(_ context.Context, ns domain.Namespace) {
+	if err := c.Collection.OnCollectionUnfollowed(func(
+		_ context.Context,
+		ns domain.Namespace,
+	) {
 		hub.BroadcastCollection(apphub.CollectionEvent{Kind: apphub.CatalogRemoved, Collection: domain.Collection{Namespace: ns}})
 	}); err != nil {
 		return fmt.Errorf("repositories: hub OnCollectionUnfollowed: %w", err)

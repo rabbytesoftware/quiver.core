@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"slices"
 
@@ -58,25 +61,38 @@ func shouldManageDaemon(args []string) bool {
 	return true
 }
 
-func stopIdleDaemon(
+func tidyDaemon(
 	ctx context.Context,
-	mgr *daemon.Manager,
+	stderr io.Writer,
 ) {
-	if _, err := mgr.ReadPID(); err != nil {
-		return
-	}
-	if !mgr.IsLive() {
-		return
-	}
-	cli, err := client.New(gateway.LocalURI(mgr.Socket))
+	mgr, err := daemon.NewManager()
 	if err != nil {
 		return
 	}
-	idle, err := isIdle(ctx, cli)
-	if err != nil || !idle {
-		return
+	if err := stopIdleDaemon(ctx, mgr); err != nil {
+		_, _ = fmt.Fprintln(stderr, "quiver:", err)
 	}
-	_ = mgr.Stop()
+}
+
+func stopIdleDaemon(
+	ctx context.Context,
+	mgr *daemon.Manager,
+) error {
+	if !mgr.HasStarted() {
+		return nil
+	}
+	core, err := client.New(gateway.LocalURI(mgr.Socket))
+	if err != nil {
+		return err
+	}
+	idle, err := isIdle(ctx, core)
+	if _, isSilent := errors.AsType[*client.ConnError](err); isSilent {
+		return mgr.ForgetUnlessHeld()
+	}
+	if err != nil || !idle {
+		return nil
+	}
+	return mgr.Stop(ctx)
 }
 
 func isIdle(

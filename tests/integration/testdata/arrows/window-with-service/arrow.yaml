@@ -1,0 +1,37 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.window-with-service
+  description: Arrow with an interface of its own and a service, that ends only when it is let go
+variables:
+  - name: GATES
+    description: Folder with the pipe the program is held by
+    type: string
+    default: "."
+targets:
+  "*":
+    services:
+      - quiver.test/quiver-test/service-b@v1
+    lifecycle:
+      install:
+        - type: run
+          command: echo installed
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+      execute:
+        - type: run
+          command: |
+            trap 'cat "${GATES}/leave"; exit 0' TERM
+            echo "serving on ${ARROW_UI_LISTEN}"
+            sleep 3600 &
+            wait
+          title: Serve
+          ui:
+            title: Window
+      stop:
+        - type: signal
+          signal: graceful
+          timeout: 60s
+          title: Ask

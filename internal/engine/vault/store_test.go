@@ -308,7 +308,7 @@ func TestWorkDirPath_NamesTheFolderTheRunWillHave(
 			workDirWithSave(t, v, stableRow)
 			require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow, rowsOf()))
 
-			named, err := v.WorkDirPath(tt.row)
+			named, err := v.WorkDirPath(t.Context(), tt.row)
 			require.NoError(t, err)
 			assert.NoDirExists(t, named)
 			made, err := openVault(t, nsDir).WorkDir(ctx, tt.row)

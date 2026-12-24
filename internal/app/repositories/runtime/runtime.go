@@ -4,27 +4,31 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/appwatch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/draining"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/methodlist"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/prefetch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/servicerun"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/siderun"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/stopping"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
@@ -43,6 +47,8 @@ type Runtime interface {
 		ctx context.Context,
 		order domainRuntime.RunOrder,
 	) (downloadjob.Size, error)
+	appwatch.AppWatch
+	printout.Output
 	BeginInstall(
 		ctx context.Context,
 		order domainRuntime.RunOrder,
@@ -84,6 +90,9 @@ type Runtime interface {
 
 	Start(
 		ctx context.Context,
+		endedLate func(
+			ctx context.Context,
+		),
 	)
 	Shutdown(
 		ctx context.Context,
@@ -155,6 +164,12 @@ type Runtime interface {
 			rt domainRuntime.ArrowRuntime,
 		),
 	) error
+	OnSideChanged(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
 	GetState(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -217,13 +232,17 @@ type runtimeRepository struct {
 	launch.Launch
 	prefetch.Prefetch
 	runtimeinternal.Hooks
+	appwatch.AppWatch
+	printout.Output
 
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
 	wizard                wizardPkg.Wizard
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
-	closeSurface          func(ns domain.Namespace)
+	drains                shutdown.Group
+	printout              printout.Printout
+	reactions             runtimeinternal.CatalogHooks
 	nb                    Ports
 	exposure              exposure.Exposure
 	opens                 func(
@@ -232,7 +251,6 @@ type runtimeRepository struct {
 		method string,
 	) []string
 	os       domain.OS
-	draining draining.Draining
 	stopping stopping.Stopping
 }
 
@@ -251,6 +269,8 @@ func New(
 	os domain.OS,
 	listRuntimeAggregates ListRuntimeAggregatesFn,
 	refreshManifest RefreshManifestFn,
+	transcript transcript.Transcript,
+	appWatchInterval *time.Duration,
 ) (Runtime, error) {
 	opens := openport.NoPorts
 	if nb.Forwards() {
@@ -273,15 +293,18 @@ func New(
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
-		closeSurface:          closeSurface,
-		draining:              draining.New(),
+		drains:                shutdown.NewGroup(),
+		AppWatch: appwatch.New(
+			axRuntime, w, v, listArrows, os, appwatch.Every(appwatch.Interval(appWatchInterval)),
+		),
 	}
 	repo.exposure = exposure.New(nb, repo.GetRuntime)
-	repo.Launch = launch.New(axRuntime, planned, repo.GetState)
-	repo.Prefetch = prefetch.New(planned, w)
 	repo.stopping = stopping.New(repo.GetState)
-
-	hooks := runtimeinternal.CatalogHooks{
+	repo.Launch = launch.New(axRuntime, planned, repo.GetRuntime)
+	repo.Prefetch = prefetch.New(planned, w)
+	repo.printout = printout.New(transcript)
+	repo.Output = repo.printout
+	repo.reactions = runtimeinternal.CatalogHooks{
 		MarkInstalled:         markInstalled,
 		MarkUninstalled:       markUninstalled,
 		MarkLastUsed:          markLastUsed,
@@ -290,15 +313,24 @@ func New(
 		Reassemble:            repo.Reassemble,
 		SurfaceReady:          surfaceReady,
 		CloseSurface:          closeSurface,
+		Printout:              repo.printout,
+		Drains:                repo.drains,
 		FollowPorts:           repo.exposure.Follow,
 		StateChanged:          repo.stopping.Changed,
 	}
 
-	if err := runtimeinternal.RegisterReactions(axRuntime, hooks, w, repo.draining.Add); err != nil {
+	if err := repo.react(); err != nil {
 		return nil, fmt.Errorf("runtime: register reactions: %w", err)
 	}
 
 	return repo, nil
+}
+
+func (s *runtimeRepository) react() error {
+	return errors.Join(
+		runtimeinternal.RegisterReactions(s.axRuntime, s.reactions, s.wizard),
+		siderun.SideRun(s.axRuntime, s.wizard, s.printout, s.drains, s.exposure.Follow),
+	)
 }
 
 func (s *runtimeRepository) RuntimeExists(
@@ -317,12 +349,12 @@ func (s *runtimeRepository) RuntimeExists(
 
 func (s *runtimeRepository) Start(
 	ctx context.Context,
+	endedLate func(
+		ctx context.Context,
+	),
 ) {
-	var opts []runtimeinternal.RecoveryOption
-	if s.closeSurface != nil {
-		opts = append(opts, runtimeinternal.WithCloseSurface(s.closeSurface))
-	}
-	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, opts...)
+	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard,
+		runtimeinternal.WithHooks(s.reactions), runtimeinternal.WithLateEnds(endedLate))
 	s.exposure.StartRenewal(ctx)
 }
 
@@ -331,7 +363,7 @@ func (s *runtimeRepository) Shutdown(
 ) error {
 	return shutdown.Split(ctx, "runtime shutdown", []shutdown.Phase{
 		{Name: "wizard", Run: s.shutdownWizard},
-		{Name: "drain", Run: s.draining.Wait},
+		{Name: "drain", Run: s.drains.Stop},
 		{Name: "ports", Run: s.exposure.Stop},
 		{Name: "aggregate", Run: s.axRuntime.Shutdown},
 	})
@@ -456,26 +488,6 @@ func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) 
 		return fmt.Errorf("mark ready %s: %w", ns, apperrors.ErrStateViolation)
 	}
 	return fmt.Errorf("mark ready %s: %w", ns, err)
-}
-
-func (s *runtimeRepository) Forget(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	err := s.nb.Release(ctx, ns.String())
-	if err != nil {
-		return fmt.Errorf("forget runtime: release ports: %w", err)
-	}
-	exists, err := s.axRuntime.Exists(ctx, ns.String())
-	if err != nil {
-		return fmt.Errorf("forget runtime: %w", err)
-	}
-	if !exists {
-		return nil
-	}
-	err = apperrors.FromForget(s.axRuntime.Forget(ctx, ns.String()))
-	s.stopping.Changed(ns)
-	return err
 }
 
 func (s *runtimeRepository) Methods(

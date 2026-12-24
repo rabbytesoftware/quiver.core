@@ -8,6 +8,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -141,12 +142,29 @@ func (p *updatePlanner) requireUpdatable(
 	if !p.awaitSettled(ctx, ns) {
 		return fmt.Errorf("update: previous update of %s not settled: %w", ns, apperrors.ErrStateViolation)
 	}
+	if err := p.requireNothingBeside(ctx, ns); err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
 	state, err := p.runtime.GetState(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("update: get state: %w", err)
 	}
 	if !state.CanBegin(domain.MethodUpdate) {
 		return fmt.Errorf("update: %w", apperrors.NewStateViolation("update", string(state)))
+	}
+	return nil
+}
+
+func (p *updatePlanner) requireNothingBeside(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	rt, err := p.runtime.GetRuntime(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get runtime: %w", err)
+	}
+	if rt != nil && rt.SideRun != nil {
+		return apperrors.NewMethodRunning(rt.SideRun.Method)
 	}
 	return nil
 }
@@ -191,24 +209,10 @@ func (p *updatePlanner) awaitSettled(
 	}
 	graceCtx, cancel := context.WithTimeout(ctx, settleGrace)
 	defer cancel()
-	tick := time.NewTicker(settlePoll)
-	defer tick.Stop()
 
 	waiting := true
 	for waiting && p.settler.Settling(ns) {
-		waiting = awaitTick(graceCtx, tick.C)
+		waiting = tick.Pause(graceCtx, settlePoll)
 	}
 	return !p.settler.Settling(ns)
-}
-
-func awaitTick(
-	ctx context.Context,
-	tick <-chan time.Time,
-) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-tick:
-		return true
-	}
 }

@@ -2,6 +2,7 @@ package folderrecord
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -25,9 +27,13 @@ const (
 type FolderRecord interface {
 	Read() (Folders, error)
 	Change(
-		change func(folders *Folders) (bool, error),
+		ctx context.Context,
+		change func(
+			folders *Folders,
+		) (bool, error),
 	) error
 	Hold(
+		ctx context.Context,
 		rows ...domain.Namespace,
 	) (release func(), err error)
 }
@@ -78,17 +84,20 @@ func (r *folderRecord) unreadable(
 }
 
 func (r *folderRecord) Change(
-	change func(folders *Folders) (bool, error),
+	ctx context.Context,
+	change func(
+		folders *Folders,
+	) (bool, error),
 ) error {
 	if err := os.MkdirAll(r.folder, 0o700); err != nil {
 		return fmt.Errorf("folder record: make folder: %w", err)
 	}
 	hadList := exists(r.path + lockExt)
-	unlock, err := lock(r.path + lockExt)
+	held, err := filelock.Hold(ctx, r.path+lockExt)
 	if err != nil {
 		return fmt.Errorf("folder record: lock: %w", err)
 	}
-	defer unlock()
+	defer heldLocks{held}.release()
 
 	folders, err := r.Read()
 	if err != nil {

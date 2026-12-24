@@ -1,18 +1,30 @@
 package folderrecord
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
 
-func TestHeldLocks_Release(
+type closing struct {
+	closed *[]string
+	name   string
+	err    error
+}
+
+func (c closing) Close() error {
+	*c.closed = append(*c.closed, c.name)
+	return c.err
+}
+
+func TestHeldLocks_Release_OneThatFailsKeepsNoOther(
 	t *testing.T,
 ) {
 	released := []string{}
 	held := heldLocks{
-		func() { released = append(released, "first") },
-		func() { released = append(released, "second") },
+		closing{closed: &released, name: "first", err: errors.New("closed before")},
+		closing{closed: &released, name: "second"},
 	}
 
 	held.release()

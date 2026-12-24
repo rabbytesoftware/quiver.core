@@ -118,9 +118,17 @@ func (m *Vault) OrderRemoval(
 }
 
 func (m *Vault) WorkDirPath(
+	_ context.Context,
 	_ domain.Namespace,
 ) (string, error) {
 	return m.WorkDirValue, m.WorkDirErr
+}
+
+func (m *Vault) FindWorkDir(
+	ctx context.Context,
+	ns domain.Namespace,
+) (string, error) {
+	return m.WorkDir(ctx, ns)
 }
 
 func (m *Vault) DeleteWorkDir(

@@ -9,6 +9,7 @@ type LiveExecution struct {
 	events  chan wizard.Event
 	done    chan struct{}
 	outcome domainRuntime.ExecutionOutcome
+	left    *domainRuntime.Process
 }
 
 func NewLiveExecution() *LiveExecution {
@@ -21,6 +22,17 @@ func (e *LiveExecution) End(
 	e.outcome = outcome
 	close(e.events)
 	close(e.done)
+}
+
+func (e *LiveExecution) EndLeaving(
+	program domainRuntime.Process,
+) {
+	e.left = &program
+	e.End(domainRuntime.ExecutionOutcomeFailed)
+}
+
+func (e *LiveExecution) Left() *domainRuntime.Process {
+	return e.left
 }
 
 func (e *LiveExecution) Events() <-chan wizard.Event {

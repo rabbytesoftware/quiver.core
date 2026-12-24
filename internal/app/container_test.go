@@ -128,20 +128,31 @@ func TestContainer_Shutdown_NilRepositories_ReturnsNil(t *testing.T) {
 	require.NoError(t, c.Shutdown(context.Background()))
 }
 
-func TestContainer_StopBackgroundWork(
+func TestContainer_StopsWatchingAndTheRenewalOfPorts(
 	t *testing.T,
 ) {
 	var stopped []string
 	c := &Container{repos: &repositories.Container{
 		Arrow: &ucmocks.MockArrow{StopWatchingVersionsFn: func() { stopped = append(stopped, "version checks") }},
-		Runtime: &ucmocks.MockRuntime{StopRenewalFn: func(context.Context) error {
-			stopped = append(stopped, "renewal of ports")
-			return assert.AnError
-		}},
+		Runtime: &ucmocks.MockRuntime{
+			MockRunning: ucmocks.MockRunning{StopWatchingAppsFn: func(
+				context.Context,
+			) {
+				stopped = append(stopped, "apps")
+			}},
+			StopRenewalFn: func(
+				context.Context,
+			) error {
+				stopped = append(stopped, "renewal of ports")
+				return assert.AnError
+			},
+		},
 	}}
 
-	require.ErrorIs(t, c.stopBackgroundWork(t.Context()), assert.AnError)
-	assert.Equal(t, []string{"version checks", "renewal of ports"}, stopped)
+	c.stopWatching(t.Context())
+	require.ErrorIs(t, c.stopRenewal(t.Context()), assert.AnError)
+
+	assert.Equal(t, []string{"apps", "version checks", "renewal of ports"}, stopped)
 }
 
 func TestContainer_Shutdown_DelegatesToRepositories(t *testing.T) {

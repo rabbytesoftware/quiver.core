@@ -1,6 +1,7 @@
 package folderrecord
 
 import (
+	"context"
 	"fmt"
 	"hash/fnv"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -17,13 +19,14 @@ const (
 )
 
 func (r *folderRecord) Hold(
+	ctx context.Context,
 	rows ...domain.Namespace,
 ) (release func(), err error) {
 	dir := r.path + holdExt
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("folder record: hold: %w", err)
 	}
-	held, err := lockEach(dir, holdNames(rows))
+	held, err := lockEach(ctx, dir, holdNames(rows))
 	if err != nil {
 		held.release()
 		return nil, fmt.Errorf("folder record: hold: %w", err)
@@ -32,15 +35,16 @@ func (r *folderRecord) Hold(
 }
 
 func lockEach(
+	ctx context.Context,
 	dir string,
 	names []string,
 ) (held heldLocks, err error) {
 	for _, name := range names {
-		unlock, err := lock(filepath.Join(dir, name))
+		lock, err := filelock.Hold(ctx, filepath.Join(dir, name))
 		if err != nil {
 			return held, err
 		}
-		held = append(held, unlock)
+		held = append(held, lock)
 	}
 	return held, nil
 }

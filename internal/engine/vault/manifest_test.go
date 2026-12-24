@@ -453,7 +453,7 @@ func TestHelperGetCollection_Fresh(t *testing.T) {
 	ns := mocks.Namespace()
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "test-quiver"}}
 
-	_, err := putCollection(s, ns, manifest)
+	_, err := putCollection(t.Context(), s, ns, manifest)
 	require.NoError(t, err)
 
 	got, path, err := getCollection(s, ns)
@@ -517,7 +517,7 @@ func TestHelperPutCollection_CreatesFile(t *testing.T) {
 	ns := mocks.Namespace()
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "test-quiver"}}
 
-	path, err := putCollection(s, ns, manifest)
+	path, err := putCollection(t.Context(), s, ns, manifest)
 
 	require.NoError(t, err)
 	assert.NotEmpty(t, path)
@@ -529,10 +529,10 @@ func TestHelperPutCollection_OverwritesExisting(t *testing.T) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 
-	_, err := putCollection(s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "first"}})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "first"}})
 	require.NoError(t, err)
 
-	_, err = putCollection(s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "second"}})
+	_, err = putCollection(t.Context(), s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "second"}})
 	require.NoError(t, err)
 
 	got, _, err := getCollection(s, ns)
@@ -545,7 +545,7 @@ func TestHelperPutCollection_SetsMetadata(t *testing.T) {
 	ns := mocks.Namespace()
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "meta-quiver"}}
 
-	path, err := putCollection(s, ns, manifest)
+	path, err := putCollection(t.Context(), s, ns, manifest)
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(path)
@@ -568,7 +568,7 @@ func TestHelperPutCollection_MkdirError(t *testing.T) {
 	firstComponent := strings.SplitN(ns.String(), "/", 2)[0]
 	require.NoError(t, os.WriteFile(filepath.Join(s.namespacesPath, firstComponent), []byte("block"), 0o644))
 
-	_, err := putCollection(s, ns, &domain.Collection{})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{})
 
 	assert.Error(t, err)
 }
@@ -585,7 +585,7 @@ func TestHelperPutCollection_WriteError(t *testing.T) {
 	require.NoError(t, os.Chmod(nsDir, 0o555))
 	defer os.Chmod(nsDir, 0o700)
 
-	_, err := putCollection(s, ns, &domain.Collection{})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{})
 
 	assert.Error(t, err)
 }
@@ -602,7 +602,7 @@ func TestHelperPutCollection_CreateTempError(t *testing.T) {
 	require.NoError(t, os.Chmod(nsDir, 0o555))
 	defer os.Chmod(nsDir, 0o700)
 
-	_, err := putCollection(s, ns, &domain.Collection{})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{})
 
 	assert.Error(t, err)
 }
@@ -614,7 +614,7 @@ func TestHelperPutCollection_RenameError(t *testing.T) {
 
 	require.NoError(t, os.MkdirAll(filepath.Join(nsDir, quiverFilename), 0o700))
 
-	_, err := putCollection(s, ns, &domain.Collection{})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{})
 
 	assert.Error(t, err)
 }
@@ -625,7 +625,7 @@ func TestHelperPutCollection_MultipleOverwrites(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: fmt.Sprintf("version-%d", i)}}
-		_, err := putCollection(s, ns, manifest)
+		_, err := putCollection(t.Context(), s, ns, manifest)
 		require.NoError(t, err)
 	}
 
@@ -640,7 +640,7 @@ func TestHelperDeleteCollection_RemovesFile(t *testing.T) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 
-	_, err := putCollection(s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "to-delete"}})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "to-delete"}})
 	require.NoError(t, err)
 
 	err = deleteCollection(s, ns)
@@ -740,7 +740,7 @@ func TestHelperPutCollection_AcquireNamespaceError(t *testing.T) {
 	s := newTestStore(t)
 
 	ns := domain.Namespace("../../../etc/passwd")
-	_, err := putCollection(s, ns, mocks.Quiver())
+	_, err := putCollection(t.Context(), s, ns, mocks.Quiver())
 	assert.ErrorIs(t, err, ErrInvalidNamespace)
 }
 
@@ -876,7 +876,7 @@ func TestHelperGetCollection_JustBeforeStale(t *testing.T) {
 	base := time.Now()
 	s.clock = func() time.Time { return base }
 
-	_, err := putCollection(s, ns, manifest)
+	_, err := putCollection(t.Context(), s, ns, manifest)
 	require.NoError(t, err)
 
 	s.clock = func() time.Time { return base.Add(50 * time.Millisecond) }
@@ -908,7 +908,7 @@ func TestHelperGetCollection_MetadataTimestampPrecision(t *testing.T) {
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "precise"}}
 
 	beforePut := time.Now()
-	_, err := putCollection(s, ns, manifest)
+	_, err := putCollection(t.Context(), s, ns, manifest)
 	afterPut := time.Now()
 	require.NoError(t, err)
 
@@ -960,7 +960,7 @@ func TestHelperPutCollection_MultipleWritesWithoutCloseErrors(t *testing.T) {
 			Meta: domain.CollectionMeta{Name: fmt.Sprintf("quiver-%d", i)},
 		}
 
-		path, err := putCollection(s, ns, quiver)
+		path, err := putCollection(t.Context(), s, ns, quiver)
 		require.NoError(t, err)
 		assert.NotEmpty(t, path)
 
@@ -975,7 +975,7 @@ func TestHelperGetCollection_MetadataPreservation(t *testing.T) {
 	ns := mocks.Namespace()
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "special"}}
 
-	_, err := putCollection(s, ns, manifest)
+	_, err := putCollection(t.Context(), s, ns, manifest)
 	require.NoError(t, err)
 
 	got, _, err := getCollection(s, ns)
@@ -1096,7 +1096,7 @@ func TestHelperPutCollection_AtomicWriteRenameError(t *testing.T) {
 
 	require.NoError(t, os.MkdirAll(filepath.Join(nsDir, quiverFilename), 0o700))
 
-	_, err := putCollection(s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "x"}})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "x"}})
 	assert.Error(t, err)
 }
 

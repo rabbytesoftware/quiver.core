@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -314,11 +315,12 @@ func getCollection(s *store, ns domain.Namespace) (*CollectionVaultEntry, string
 }
 
 func putCollection(
+	ctx context.Context,
 	s *store,
 	ns domain.Namespace,
 	coll *domain.Collection,
 ) (string, error) {
-	dir, err := s.claimPath(ns)
+	dir, err := s.claimPath(ctx, ns)
 	if err != nil {
 		return "", err
 	}
