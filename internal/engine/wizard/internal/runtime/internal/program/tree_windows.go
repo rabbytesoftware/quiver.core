@@ -24,19 +24,21 @@ const (
 
 type tree struct {
 	list     proclist.Proclist
-	familyOf func(
+	lookFrom func(
 		known []domainRuntime.ProcessID,
-	) []domainRuntime.ProcessID
-	held map[domainRuntime.ProcessID]windows.Handle
+	)
+	family func() []domainRuntime.ProcessID
+	held   map[domainRuntime.ProcessID]windows.Handle
 }
 
 func newTree(
 	list proclist.Proclist,
-	familyOf func(
+	lookFrom func(
 		known []domainRuntime.ProcessID,
-	) []domainRuntime.ProcessID,
+	),
+	family func() []domainRuntime.ProcessID,
 ) *tree {
-	return &tree{list: list, familyOf: familyOf, held: make(map[domainRuntime.ProcessID]windows.Handle)}
+	return &tree{list: list, lookFrom: lookFrom, family: family, held: make(map[domainRuntime.ProcessID]windows.Handle)}
 }
 
 func (t *tree) end(
@@ -49,7 +51,8 @@ func (t *tree) end(
 			return errors.Join(append(failed, errOutOfTime(ctx))...)
 		}
 		failed = append(failed, t.endEach(ctx, processes))
-		processes = t.startedMeanwhile()
+		t.lookFrom(slices.Collect(maps.Keys(t.held)))
+		processes = t.notHeld()
 	}
 	return errors.Join(failed...)
 }
@@ -97,9 +100,8 @@ func patienceIn(
 	return min(max(time.Until(deadline), 0), goneWithin)
 }
 
-func (t *tree) startedMeanwhile() []domainRuntime.ProcessID {
-	family := t.familyOf(slices.Collect(maps.Keys(t.held)))
-	return slices.DeleteFunc(slices.Clone(family), func(
+func (t *tree) notHeld() []domainRuntime.ProcessID {
+	return slices.DeleteFunc(slices.Clone(t.family()), func(
 		process domainRuntime.ProcessID,
 	) bool {
 		_, isHeld := t.held[process]

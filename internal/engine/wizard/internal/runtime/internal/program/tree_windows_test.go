@@ -53,10 +53,15 @@ func TestEnd_OnesThatAreGone_AreEachVisitedOnce(
 ) {
 	parent, child := domainRuntime.ProcessID{PID: 1 << 30, Birth: "1"}, domainRuntime.ProcessID{PID: 1<<30 + 4, Birth: "1"}
 	list := nobodyRuns{family: []domainRuntime.ProcessID{parent, child}}
-	tr := newTree(list, func([]domainRuntime.ProcessID) []domainRuntime.ProcessID { return list.family })
+	var looked [][]domainRuntime.ProcessID
+	look := func(known []domainRuntime.ProcessID) { looked = append(looked, known) }
+	tr := newTree(list, look, func() []domainRuntime.ProcessID { return list.family })
 	defer tr.release()
 
 	require.NoError(t, tr.end(t.Context(), []domainRuntime.ProcessID{parent}))
 
 	assert.Len(t, tr.held, 2)
+	require.Len(t, looked, 2)
+	assert.Equal(t, []domainRuntime.ProcessID{parent}, looked[0])
+	assert.ElementsMatch(t, []domainRuntime.ProcessID{parent, child}, looked[1])
 }
