@@ -215,3 +215,34 @@ func TestWait_PreviousRunsReturn_IsNotThisRunsEnd(t *testing.T) {
 }
 
 // ─── PlainPrinter ────────────────────────────────────────────────────────────
+
+func TestResultOf_OnlyANewReturnOfTheMethodCounts(
+	t *testing.T,
+) {
+	earlier, latest := updateReturn("exec-1", "earlier"), updateReturn("exec-2", "latest")
+	running := &apidto.RunRecordDTO{Method: "_execute"}
+	testCases := []struct {
+		name    string
+		runtime apidto.ArrowRuntimeDTO
+		method  string
+		want    lifecycle.Result
+		ran     bool
+	}{
+		{"never ran", rt("ready", nil, nil), "update", lifecycle.Result{}, false},
+		{"only the one before", rt("ready", nil, earlier), "update", lifecycle.Result{}, false},
+		{"another method", rt("ready", nil, latest), "install", lifecycle.Result{}, false},
+		{
+			"a new one of an app that runs again", rt("running", running, latest), "update",
+			lifecycle.Result{Outcome: latest.Outcome, State: "running", Steps: latest.Steps},
+			true,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ran := lifecycle.ResultOf(tc.runtime, tc.method, earlier)
+
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.ran, ran)
+		})
+	}
+}

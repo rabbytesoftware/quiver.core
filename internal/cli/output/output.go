@@ -17,6 +17,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 )
 
+const OutcomeSuccess = "success"
+
 // Action is a mutation's verb.
 type Action string
 
@@ -160,8 +162,7 @@ type Run struct {
 	At string `json:"at" yaml:"at"`
 }
 
-// OK reports whether the run succeeded.
-func (r Run) OK() bool { return r.Outcome == "success" }
+func (r Run) OK() bool { return r.Outcome == OutcomeSuccess }
 
 // NoOp is the payload of a method the daemon completed as an idempotent
 // no-op — an install of an already-installed arrow, say. It is a distinct

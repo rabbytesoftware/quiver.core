@@ -54,10 +54,10 @@ func (c *commands) streamWatch(
 		return err
 	}
 
-	seen := newWatching(ns)
+	seen := newWatching(ns, events, queues)
 	model := flow.NewStreaming(r.Theme(), flow.StreamOpts[output.Watch]{
 		Label: "watching " + ns,
-		Start: func() (<-chan flow.Event[output.Watch], error) { return seen.stream(ctx, events, queues), nil },
+		Start: func() (<-chan flow.Event[output.Watch], error) { return seen.stream(ctx), nil },
 		View:  viewWatch(ns),
 	})
 

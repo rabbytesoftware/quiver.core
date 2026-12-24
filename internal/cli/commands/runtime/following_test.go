@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,6 +10,7 @@ import (
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
 )
 
@@ -31,13 +33,33 @@ func followingOf(
 	job download.JobDTO,
 	runs ...apidto.ArrowRuntimeDTO,
 ) following {
+	latest := apidto.ArrowRuntimeDTO{State: "ready"}
+	for _, run := range runs {
+		latest = run
+	}
+	return following{
+		ns: "github.com/user/app", op: "install", events: eventsOf(runs...),
+		job:  followedJob{id: "a", subject: subject, queues: queuesOf(job)},
+		read: func(context.Context, string) (apidto.ArrowRuntimeDTO, error) { return latest, nil },
+	}
+}
+
+func eventsOf(
+	runs ...apidto.ArrowRuntimeDTO,
+) <-chan apidto.ArrowRuntimeDTO {
 	events := make(chan apidto.ArrowRuntimeDTO, len(runs))
 	for _, run := range runs {
 		events <- run
 	}
-	return following{
-		ns: "github.com/user/app", op: "install", events: events,
-		job: followedJob{id: "a", subject: subject, queues: queuesOf(job)},
+	return events
+}
+
+func successOf(
+	last flow.Event[output.Run],
+) output.Run {
+	return output.Run{
+		Subject: "github.com/user/app", Method: "install", Outcome: "success", State: "ready",
+		Steps: []apidto.StepProgressDTO{}, At: last.Final.At,
 	}
 }
 
@@ -47,10 +69,64 @@ func TestFollowing_AJobThatIsDone_EndsWithItsRun(
 	last := lastOf(followingOf(ended("done", nil), returned("success")).stream(t.Context()))
 
 	require.NoError(t, last.Err)
-	assert.Equal(t, output.Run{
-		Subject: "github.com/user/app", Method: "install", Outcome: "success", State: "ready",
-		Steps: []apidto.StepProgressDTO{}, At: last.Final.At,
-	}, *last.Final)
+	assert.Equal(t, successOf(last), *last.Final)
+}
+
+func TestFollowing_AJobThatIsDoneWithoutARun_Ends(
+	t *testing.T,
+) {
+	earlier := returned("success")
+	run := followingOf(ended("done", nil), earlier)
+	run.previous = earlier.LastReturn
+
+	last := lastOf(run.stream(t.Context()))
+
+	require.NoError(t, last.Err)
+	assert.Equal(t, successOf(last), *last.Final)
+}
+
+func TestFollowing_ACoreWithoutAQueue_EndsWithTheRunOfTheStream(
+	t *testing.T,
+) {
+	run := followingOf(download.JobDTO{}, apidto.ArrowRuntimeDTO{State: "installing"}, returned("success"))
+	run.job = followedJob{}
+
+	last := lastOf(run.stream(t.Context()))
+
+	require.NoError(t, last.Err)
+	assert.Equal(t, successOf(last), *last.Final)
+}
+
+func TestFollowing_ARunShowsEachOfItsSteps(
+	t *testing.T,
+) {
+	unpack := func(status string) []apidto.StepProgressDTO {
+		return []apidto.StepProgressDTO{{Title: "Unpack", Status: status}}
+	}
+	ending := returned("success")
+	ending.LastReturn.Steps = unpack("success")
+	active := apidto.ArrowRuntimeDTO{ActiveRun: &apidto.RunRecordDTO{Method: "_install", Steps: unpack("running")}}
+	run := followingOf(ended("done", nil), active, ending)
+	shown := []component.Step(nil)
+
+	res, err := run.result(t.Context(), recording(&shown))
+
+	require.NoError(t, err)
+	assert.Equal(t, "success", res.Outcome)
+	assert.Equal(t, component.Step{Name: "Unpack", State: component.StepDone}, shown[len(shown)-1])
+}
+
+func TestFollowing_ARuntimeThatCannotBeRead_IsTheError(
+	t *testing.T,
+) {
+	run := followingOf(ended("done", nil))
+	run.read = func(context.Context, string) (apidto.ArrowRuntimeDTO, error) {
+		return apidto.ArrowRuntimeDTO{}, assert.AnError
+	}
+
+	last := lastOf(run.stream(t.Context()))
+
+	assert.Equal(t, flow.Event[output.Run]{Kind: flow.EventFailed, Err: assert.AnError}, last)
 }
 
 func TestFollowing_AFailureOfTheJobOrOfTheRun(
@@ -58,7 +134,7 @@ func TestFollowing_AFailureOfTheJobOrOfTheRun(
 ) {
 	downloadFailed := &download.FailureDTO{Code: "download_failed", Message: "no answer"}
 	releaseMoved := &download.FailureDTO{Code: "release_moved", Message: "the release changed"}
-	stepFailed := &download.FailureDTO{Code: "step_failed"}
+	stepFailed := &download.FailureDTO{Code: "step_failed", Message: "a step failed"}
 	testCases := []struct {
 		name string
 		run  following
@@ -75,6 +151,7 @@ func TestFollowing_AFailureOfTheJobOrOfTheRun(
 			followingOf(ended("failed", stepFailed), returned("failed")),
 			"install github.com/user/app: failed (state ready)",
 		},
+		{"the step of another arrow failed", followingOf(ended("failed", stepFailed)), "install github.com/user/app: a step failed"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

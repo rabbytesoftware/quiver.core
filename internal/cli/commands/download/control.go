@@ -12,11 +12,6 @@ import (
 
 const frontPosition = 0
 
-type order func(
-	ctx context.Context,
-	id string,
-) error
-
 func (c *commands) control(
 	action output.Action,
 	short string,

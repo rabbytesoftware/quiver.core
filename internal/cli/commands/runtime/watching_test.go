@@ -31,10 +31,10 @@ func TestWatching_EveryStateAndStepIsShownOnce(
 	t *testing.T,
 ) {
 	var shown []component.Step
-	w := newWatching(watchedNS)
+	w := newWatching(watchedNS, nil, nil)
 
-	for _, evt := range watchedEvents() {
-		w.onRuntime(evt, recording(&shown))
+	for _, event := range watchedEvents() {
+		w.onRuntime(event, recording(&shown))
 	}
 
 	assert.Equal(t, []component.Step{
@@ -88,7 +88,7 @@ func TestWatching_FollowsTheJobsOfItsArrow(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			var shown []component.Step
-			w := newWatching(watchedNS)
+			w := newWatching(watchedNS, nil, nil)
 
 			oneByOne(w, tc.jobs, recording(&shown))
 
@@ -112,7 +112,7 @@ func TestWatching_EndsWithTheRuntimeStreamOnly(
 	t *testing.T,
 ) {
 	events, queues := make(chan apidto.ArrowRuntimeDTO), make(chan download.QueueEventDTO)
-	stream := newWatching(watchedNS).stream(t.Context(), events, queues)
+	stream := newWatching(watchedNS, events, queues).stream(t.Context())
 
 	close(queues)
 	events <- apidto.ArrowRuntimeDTO{State: "ready"}

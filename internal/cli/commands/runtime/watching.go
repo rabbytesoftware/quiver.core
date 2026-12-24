@@ -5,10 +5,10 @@ import (
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
-	apiws "github.com/rabbytesoftware/quiver.core/internal/api/ws"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -23,20 +23,21 @@ type watching struct {
 
 func newWatching(
 	ns string,
+	events <-chan apidto.ArrowRuntimeDTO,
+	queues <-chan download.QueueEventDTO,
 ) *watching {
 	return &watching{
 		seen:   output.Watch{Subject: ns, Events: []apidto.ArrowRuntimeDTO{}, Jobs: []download.JobDTO{}},
 		steps:  stepChanges{},
 		stages: map[string]string{},
+		events: events,
+		queues: queues,
 	}
 }
 
 func (w *watching) stream(
 	ctx context.Context,
-	events <-chan apidto.ArrowRuntimeDTO,
-	queues <-chan download.QueueEventDTO,
 ) <-chan flow.Event[output.Watch] {
-	w.events, w.queues = events, queues
 	out := make(chan flow.Event[output.Watch])
 
 	go func() {
@@ -59,8 +60,8 @@ func (w *watching) next(
 	show show,
 ) bool {
 	select {
-	case evt, open := <-w.events:
-		w.onRuntime(evt, show)
+	case event, open := <-w.events:
+		w.onRuntime(event, show)
 		return open
 	case event := <-w.queues:
 		w.onEvent(event, show)
@@ -69,18 +70,18 @@ func (w *watching) next(
 }
 
 func (w *watching) onRuntime(
-	evt apidto.ArrowRuntimeDTO,
+	event apidto.ArrowRuntimeDTO,
 	show show,
 ) {
-	if evt.State == "" {
+	if event.State == "" {
 		return
 	}
-	w.seen.Events = append(w.seen.Events, evt)
-	if evt.State != w.state {
-		w.state = evt.State
-		show(evt.State, component.StepDone)
+	w.seen.Events = append(w.seen.Events, event)
+	if event.State != w.state {
+		w.state = event.State
+		show(event.State, component.StepDone)
 	}
-	w.steps.report(evt.ActiveRun, show)
+	w.steps.reportRun(event.ActiveRun, show)
 }
 
 func (w *watching) onEvent(
@@ -111,7 +112,7 @@ func (w *watching) onQueue(
 func (w *watching) isNews(
 	job download.JobDTO,
 ) bool {
-	if !apiws.NamespaceMatch(w.seen.Subject, job.Namespace) {
+	if !domain.Namespace(job.Namespace).IsSelectedBy(w.seen.Subject) {
 		return false
 	}
 	before, followed := w.stages[job.ID]

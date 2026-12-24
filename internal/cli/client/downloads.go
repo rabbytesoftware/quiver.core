@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -14,9 +15,12 @@ const downloadsPath = "/v0/download"
 func (c *Client) Downloads(
 	ctx context.Context,
 ) (download.QueueDTO, error) {
-	var out download.QueueDTO
-	err := c.do(ctx, http.MethodGet, downloadsPath, nil, &out)
-	return out, err
+	queue := download.QueueDTO{}
+	err := c.do(ctx, http.MethodGet, downloadsPath, nil, &queue)
+	if isMissing(err) {
+		return download.QueueDTO{Jobs: []download.JobDTO{}}, nil
+	}
+	return queue, err
 }
 
 func (c *Client) PauseDownload(
@@ -55,7 +59,24 @@ func (c *Client) CancelDownload(
 func (c *Client) SubscribeDownloads(
 	ctx context.Context,
 ) (<-chan download.QueueEventDTO, error) {
-	return subscribe[download.QueueEventDTO](ctx, c, downloadsPath)
+	events, err := subscribe[download.QueueEventDTO](ctx, c, downloadsPath)
+	if isMissing(err) {
+		return noDownloads(), nil
+	}
+	return events, err
+}
+
+func noDownloads() <-chan download.QueueEventDTO {
+	events := make(chan download.QueueEventDTO)
+	close(events)
+	return events
+}
+
+func isMissing(
+	err error,
+) bool {
+	refused, ok := errors.AsType[*APIError](err)
+	return ok && refused.Status == http.StatusNotFound
 }
 
 func downloadPath(

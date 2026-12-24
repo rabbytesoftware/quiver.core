@@ -232,7 +232,7 @@ func (c *Client) doMutation(
 	if status != http.StatusAccepted {
 		return nil, false, nil
 	}
-	var env envelope
+	env := envelope{}
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil, false, fmt.Errorf("client: decode response: %w", err)
 	}

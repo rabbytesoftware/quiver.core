@@ -60,7 +60,7 @@ func (c *Client) dialStream(
 		return conn, nil
 	}
 	if resp == nil || resp.StatusCode != http.StatusUnauthorized || c.onUnauthorized == nil {
-		return nil, &ConnError{Server: c.baseURL, Err: err}
+		return nil, c.handshakeError(resp, err)
 	}
 
 	token, pairErr := c.onUnauthorized(ctx, c)
@@ -74,9 +74,19 @@ func (c *Client) dialStream(
 		_ = resp.Body.Close()
 	}
 	if err != nil {
-		return nil, &ConnError{Server: c.baseURL, Err: err}
+		return nil, c.handshakeError(resp, err)
 	}
 	return conn, nil
+}
+
+func (c *Client) handshakeError(
+	resp *http.Response,
+	err error,
+) error {
+	if resp == nil {
+		return &ConnError{Server: c.baseURL, Err: err}
+	}
+	return &ConnError{Server: c.baseURL, Err: &APIError{Status: resp.StatusCode, Message: err.Error()}}
 }
 
 // authHeader builds the WebSocket handshake header carrying token, or nil
@@ -115,12 +125,12 @@ func deliver[T any](
 	frame []byte,
 	events chan<- T,
 ) bool {
-	var event T
-	if json.Unmarshal(frame, &event) != nil {
+	event := new(T)
+	if json.Unmarshal(frame, event) != nil {
 		return true
 	}
 	select {
-	case events <- event:
+	case events <- *event:
 		return true
 	case <-ctx.Done():
 		return false

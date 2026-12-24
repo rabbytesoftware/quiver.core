@@ -205,7 +205,7 @@ func (c *Client) ExecuteMethod(
 	if err != nil || len(raw) == 0 {
 		return "", started, err
 	}
-	var accepted download.AcceptedJobDTO
+	accepted := download.AcceptedJobDTO{}
 	if err := json.Unmarshal(raw, &accepted); err != nil {
 		return "", started, fmt.Errorf("client: decode accepted job: %w", err)
 	}

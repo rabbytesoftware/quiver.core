@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -13,8 +14,6 @@ import (
 const (
 	waitStep     = "wait for the downloads before it"
 	downloadStep = "download the files"
-
-	ownStepFailed = "step_failed"
 )
 
 type followedJob struct {
@@ -39,24 +38,20 @@ func followJob(
 	return followedJob{id: id, subject: subject, queues: queues}, nil
 }
 
-func (f followedJob) follow(
+func (f followedJob) untilItEnds(
 	ctx context.Context,
 	show show,
-) error {
-	if f.id == "" {
-		return nil
-	}
+) (download.JobDTO, error) {
 	current := ""
-	for {
-		job, err := f.next(ctx)
-		if err != nil {
-			return err
-		}
-		if job.FinishedAt != nil {
-			return f.ending(job)
-		}
+	job, err := f.next(ctx)
+	for err == nil && job.FinishedAt == nil {
 		current = changeStep(current, stepOf(job), show)
+		job, err = f.next(ctx)
 	}
+	if err != nil {
+		return download.JobDTO{}, err
+	}
+	return job, f.refusalOf(job)
 }
 
 func (f followedJob) next(
@@ -68,7 +63,7 @@ func (f followedJob) next(
 			return download.JobDTO{}, f.lost(ctx)
 		}
 		if event.Event == download.QueueEvent {
-			return f.in(event.Jobs)
+			return f.find(event.Jobs)
 		}
 	}
 }
@@ -82,7 +77,7 @@ func (f followedJob) lost(
 	return jobError{subject: f.subject, message: "the download list closed"}
 }
 
-func (f followedJob) in(
+func (f followedJob) find(
 	jobs []download.JobDTO,
 ) (download.JobDTO, error) {
 	at := slices.IndexFunc(jobs, func(job download.JobDTO) bool { return job.ID == f.id })
@@ -92,13 +87,13 @@ func (f followedJob) in(
 	return jobs[at], nil
 }
 
-func (f followedJob) ending(
+func (f followedJob) refusalOf(
 	job download.JobDTO,
 ) error {
 	if job.Stage == string(downloadjob.StageCancelled) {
 		return jobError{subject: f.subject, message: job.Stage}
 	}
-	if job.Failure == nil || job.Failure.Code == ownStepFailed {
+	if job.Failure == nil || job.Failure.Code == apperrors.CodeStepFailed {
 		return nil
 	}
 	return jobError{subject: f.subject, message: job.Failure.Message}

@@ -2,10 +2,10 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	"sync"
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
@@ -17,6 +17,7 @@ type following struct {
 	events   <-chan apidto.ArrowRuntimeDTO
 	previous *apidto.ReturnDTO
 	job      followedJob
+	read     readRuntime
 }
 
 func (f following) stream(
@@ -26,7 +27,7 @@ func (f following) stream(
 
 	go func() {
 		defer close(out)
-		send(ctx, out, f.outcome(ctx, out))
+		send(ctx, out, f.outcome(ctx, showOn(ctx, out)))
 	}()
 
 	return out
@@ -34,55 +35,88 @@ func (f following) stream(
 
 func (f following) outcome(
 	ctx context.Context,
-	out chan<- flow.Event[output.Run],
+	show show,
 ) flow.Event[output.Run] {
-	waiting, giveUp := context.WithCancelCause(ctx)
-	var follower sync.WaitGroup
-	defer follower.Wait()
-	defer giveUp(nil)
-
-	show := showOn(waiting, out)
-	ended := make(chan error, 1)
-	follower.Go(func() { ended <- f.followJob(waiting, show, giveUp) })
-
-	steps := stepChanges{}
-	res, err := lifecycle.Wait(waiting, f.events, f.op, f.previous, func(evt apidto.ArrowRuntimeDTO) {
-		steps.report(evt.ActiveRun, show)
-	})
+	res, err := f.result(ctx, show)
 	if err != nil {
-		return flow.Event[output.Run]{Kind: flow.EventFailed, Err: jobFailure(waiting, err)}
+		return flow.Event[output.Run]{Kind: flow.EventFailed, Err: err}
 	}
 	run := runFrom(res, f.ns, f.op)
 	if !run.OK() {
 		return flow.Event[output.Run]{Kind: flow.EventFailed, Err: runError{run: run}}
 	}
-	if err := <-ended; err != nil {
-		return flow.Event[output.Run]{Kind: flow.EventFailed, Err: err}
-	}
 	return flow.Event[output.Run]{Kind: flow.EventDone, Final: &run}
+}
+
+func (f following) result(
+	ctx context.Context,
+	show show,
+) (lifecycle.Result, error) {
+	steps := stepChanges{}
+	if f.job.id == "" {
+		return f.runResult(ctx, steps, show)
+	}
+	ended, err := f.followJob(ctx, steps, show)
+	if err != nil {
+		return lifecycle.Result{}, err
+	}
+	res, err := f.jobResult(ctx, ended)
+	steps.report(res.Steps, show)
+	return res, err
+}
+
+func (f following) runResult(
+	ctx context.Context,
+	steps stepChanges,
+	show show,
+) (lifecycle.Result, error) {
+	return lifecycle.Wait(ctx, f.events, f.op, f.previous, func(event apidto.ArrowRuntimeDTO) {
+		steps.reportRun(event.ActiveRun, show)
+	})
 }
 
 func (f following) followJob(
 	ctx context.Context,
+	steps stepChanges,
 	show show,
-	giveUp context.CancelCauseFunc,
-) error {
-	err := f.job.follow(ctx, show)
-	if err != nil {
-		giveUp(err)
-	}
-	return err
+) (download.JobDTO, error) {
+	showing, stop := context.WithCancel(ctx)
+	shown := sync.WaitGroup{}
+	defer shown.Wait()
+	defer stop()
+
+	shown.Go(func() { f.showSteps(showing, steps, show) })
+	return f.job.untilItEnds(ctx, show)
 }
 
-func jobFailure(
+func (f following) showSteps(
 	ctx context.Context,
-	err error,
-) error {
-	ended, ok := errors.AsType[jobError](context.Cause(ctx))
-	if !ok {
-		return err
+	steps stepChanges,
+	show show,
+) {
+	event, open := receive(ctx, f.events)
+	for open {
+		steps.reportRun(event.ActiveRun, show)
+		event, open = receive(ctx, f.events)
 	}
-	return ended
+}
+
+func (f following) jobResult(
+	ctx context.Context,
+	job download.JobDTO,
+) (lifecycle.Result, error) {
+	runtime, err := f.read(ctx, f.ns)
+	if err != nil {
+		return lifecycle.Result{}, err
+	}
+	res, ran := lifecycle.ResultOf(runtime, f.op, f.previous)
+	if ran {
+		return res, nil
+	}
+	if job.Failure != nil {
+		return lifecycle.Result{}, jobError{subject: f.job.subject, message: job.Failure.Message}
+	}
+	return lifecycle.Result{Outcome: output.OutcomeSuccess, State: runtime.State}, nil
 }
 
 func send[T any](

@@ -46,7 +46,7 @@ type followCase struct {
 	want  error
 }
 
-func TestFollow_UntilTheJobEnds(
+func TestUntilItEnds_ShowsEveryStage(
 	t *testing.T,
 ) {
 	testCases := []followCase{
@@ -89,19 +89,19 @@ func checkFollow(
 	var shown []component.Step
 	job := followedJob{id: "a", subject: subject, queues: queuesOf(tc.jobs...)}
 
-	err := job.follow(t.Context(), recording(&shown))
+	_, err := job.untilItEnds(t.Context(), recording(&shown))
 
 	assert.Equal(t, tc.want, err)
 	assert.Equal(t, tc.shown, shown)
 }
 
-func TestFollow_StopsWithItsContext(
+func TestUntilItEnds_StopsWithItsContext(
 	t *testing.T,
 ) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	err := followedJob{id: "a", queues: make(chan download.QueueEventDTO)}.follow(ctx, nil)
+	_, err := followedJob{id: "a", queues: make(chan download.QueueEventDTO)}.untilItEnds(ctx, nil)
 
 	assert.ErrorIs(t, err, context.Canceled)
 }

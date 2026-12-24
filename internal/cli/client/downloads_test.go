@@ -2,6 +2,7 @@ package client_test
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -59,4 +60,34 @@ func TestSubscribeDownloads_DeliversTheQueue(
 		Event: "queue", QueueDTO: download.QueueDTO{Paused: true, Jobs: []download.JobDTO{}},
 	}, <-events)
 	assert.Equal(t, "/v0/download", rec.path)
+}
+
+func TestDownloads_ACoreWithoutAQueue_HasNoDownloads(
+	t *testing.T,
+) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	c := newClient(t, srv)
+
+	queue, err := c.Downloads(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, download.QueueDTO{Jobs: []download.JobDTO{}}, queue)
+
+	events, err := c.SubscribeDownloads(t.Context())
+	require.NoError(t, err)
+	_, open := <-events
+	assert.False(t, open)
+}
+
+func TestDownloads_AFailureThatIsNotAMissingQueue_StaysAFailure(
+	t *testing.T,
+) {
+	srv, _ := fakeDaemon(t, http.StatusInternalServerError, `{"success":false,"error":"boom"}`)
+	c := newClient(t, srv)
+
+	_, err := c.Downloads(t.Context())
+	require.EqualError(t, err, "boom")
+
+	_, err = c.SubscribeDownloads(t.Context())
+	assert.Equal(t, client.ExitConnection, client.ExitCode(err))
 }
