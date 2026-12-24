@@ -12,6 +12,7 @@ import (
 	assemblerinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
@@ -23,7 +24,7 @@ type Assembler interface {
 		userVars map[string]string,
 		opts ...AssembleOption,
 	) (ResolvedExecution, error)
-	CheckPorts(
+	CheckUpdate(
 		ctx context.Context,
 		arrow *domain.Arrow,
 		userVars map[string]string,
@@ -68,11 +69,7 @@ func (a *assemblerService) Assemble(
 	if err != nil {
 		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
-	target, err := assemblerinternal.ResolveTarget(arrow, a.os)
-	if err != nil {
-		return ResolvedExecution{}, err
-	}
-	steps, availableIn, err := assemblerinternal.StepsForMethod(target, method)
+	steps, availableIn, err := a.stepsOf(arrow, method)
 	if err != nil {
 		return ResolvedExecution{}, err
 	}
@@ -95,10 +92,25 @@ func (a *assemblerService) Assemble(
 	}, nil
 }
 
-func (a *assemblerService) CheckPorts(
+func (a *assemblerService) stepsOf(
+	arrow *domain.Arrow,
+	method string,
+) ([]domainStep.Step, []domain.ArrowState, error) {
+	target, err := assemblerinternal.ResolveTarget(arrow, a.os)
+	if err != nil {
+		return nil, nil, err
+	}
+	return assemblerinternal.StepsForMethod(target, method)
+}
+
+func (a *assemblerService) CheckUpdate(
 	ctx context.Context,
 	arrow *domain.Arrow,
 	userVars map[string]string,
 ) error {
-	return a.variables.CheckPorts(ctx, arrow, userVars)
+	steps, _, err := a.stepsOf(arrow, domain.MethodUpdate)
+	if err != nil {
+		return err
+	}
+	return a.variables.Check(ctx, arrow, steps, userVars)
 }

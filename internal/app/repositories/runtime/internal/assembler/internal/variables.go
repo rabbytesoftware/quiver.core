@@ -31,9 +31,10 @@ type Variables interface {
 		steps []domainStep.Step,
 		userVars map[string]string,
 	) (map[string]string, error)
-	CheckPorts(
+	Check(
 		ctx context.Context,
 		arrow *domain.Arrow,
+		steps []domainStep.Step,
 		userVars map[string]string,
 	) error
 }
@@ -100,7 +101,7 @@ func (v *variables) Resolve(
 		withoutPorts(arrow, chosen),
 		ports,
 	)
-	err = requireReferenced(arrow, steps, vars)
+	err = requireReferenced(arrow.Variables, steps, vars)
 	if err != nil {
 		return nil, err
 	}
@@ -287,19 +288,19 @@ func withoutReserved(
 }
 
 func requireReferenced(
-	arrow *domain.Arrow,
+	declared []domain.Variable,
 	steps []domainStep.Step,
 	vars map[string]string,
 ) error {
 	referenced := stepreferences.StepReferences(steps)
-	missing := slices.IndexFunc(arrow.Variables, func(declared domain.Variable) bool {
-		_, used := referenced[declared.Name]
-		return used && declared.Default == "" && vars[declared.Name] == ""
+	missing := slices.IndexFunc(declared, func(variable domain.Variable) bool {
+		_, used := referenced[variable.Name]
+		return used && variable.Default == "" && vars[variable.Name] == ""
 	})
 	if missing < 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: %q", apperrors.ErrMissingVariable, arrow.Variables[missing].Name)
+	return fmt.Errorf("%w: %q", apperrors.ErrMissingVariable, declared[missing].Name)
 }
 
 func WorkDirError(

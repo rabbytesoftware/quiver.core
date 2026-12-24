@@ -43,9 +43,14 @@ type bracketFixture struct {
 	state     domain.ArrowState
 	available *domain.Available
 	stateMu   sync.Mutex
+	begunWith map[string]string
+	restored  []bool
 }
 
-func newBracketFixture(state domain.ArrowState, available *domain.Available) *bracketFixture {
+func newBracketFixture(
+	state domain.ArrowState,
+	available *domain.Available,
+) *bracketFixture {
 	f := &bracketFixture{log: &callLog{}, state: state, available: available}
 	f.arrow = &mocks.MockArrow{
 		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -55,8 +60,9 @@ func newBracketFixture(state domain.ArrowState, available *domain.Available) *br
 			f.log.add("check available")
 			return f.available, nil
 		},
-		RefreshToTargetFn: func(_ context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error) {
+		RefreshToTargetFn: func(ctx context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error) {
 			f.log.add("restore " + target.Commit)
+			f.restored = append(f.restored, ctx.Err() == nil)
 			return &domain.Arrow{Namespace: ns}, nil
 		},
 		StageTargetFn: func(_ context.Context, _ domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
@@ -81,8 +87,9 @@ func newBracketFixture(state domain.ArrowState, available *domain.Available) *br
 			f.setState(domain.ArrowStateReady)
 			return nil
 		},
-		BeginUpdateFn: func(context.Context, domain.Namespace, map[string]string, string) error {
+		BeginUpdateFn: func(_ context.Context, _ domain.Namespace, vars map[string]string, _ string) error {
 			f.log.add("begin update")
+			f.begunWith = vars
 			return nil
 		},
 	}
@@ -152,4 +159,11 @@ func endedWith(
 		ch <- domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Outcome: outcome}}
 		return ch, func() {}, nil
 	}
+}
+
+func installedAtC1(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: "c1"}}, nil
 }

@@ -574,7 +574,7 @@ sequenceDiagram
     A-->>U: Available (nil -> nothing to do, HTTP 200 no-op)
     U->>A: FetchTarget(ns, target)
     A->>M: manifest at target commit
-    U->>R: CheckPorts(target manifest)
+    U->>R: CheckUpdate(target manifest, given values)
     Note over U,R: refused up to here: nothing was stopped
     U->>R: stop and wait, if running
     U->>A: StageTarget(ns, target manifest)
@@ -603,12 +603,14 @@ sequenceDiagram
    instead of 202.
    A runtime not in `ready`, `outdated` or `running` skips the bracket and goes to the
    runtime's ordinary method path, which applies its own state rules.
-3. **Read the target, check its ports, then stop.** `FetchTarget` reads the manifest at the
-   target commit and changes nothing. One that can't be read refuses the update, and the row
-   is judged again, so a target without a manifest stops being offered. A port number in the
-   request that can't be had for a port of the target refuses the update too (`port_taken`,
-   422). In both cases the arrow runs on. Then a running arrow is stopped, and the bracket
-   waits for the stop to finish.
+3. **Read the target, check it, then stop.** `FetchTarget` reads the manifest at the target
+   commit and changes nothing. One that can't be read refuses the update, and the row is
+   judged again, so a target without a manifest stops being offered. `runtime.CheckUpdate`
+   then refuses what the target's manifest shows already: no target for this platform
+   (`platform_not_supported`), a value its update steps need and the request doesn't give
+   (`missing_variable`), or a port number in the request that can't be had (`port_taken`).
+   Each is answered with 422, and the arrow runs on. Then a running arrow is stopped, and
+   the bracket waits for the stop to finish.
 4. **Stage the target manifest.** `StageTarget` takes the manifest step 3 read, so nothing is
    fetched while the arrow is down. It replaces the vault cache and sends `RefreshManifest`
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the

@@ -215,20 +215,20 @@ type MockAssembler struct {
 		method string,
 		userVars map[string]string,
 	) (assembler.ResolvedExecution, error)
-	CheckPortsFn func(
+	CheckUpdateFn func(
 		ctx context.Context,
 		arrow *domain.Arrow,
 		userVars map[string]string,
 	) error
 }
 
-func (m *MockAssembler) CheckPorts(
+func (m *MockAssembler) CheckUpdate(
 	ctx context.Context,
 	arrow *domain.Arrow,
 	userVars map[string]string,
 ) error {
-	if m.CheckPortsFn != nil {
-		return m.CheckPortsFn(ctx, arrow, userVars)
+	if m.CheckUpdateFn != nil {
+		return m.CheckUpdateFn(ctx, arrow, userVars)
 	}
 	return nil
 }

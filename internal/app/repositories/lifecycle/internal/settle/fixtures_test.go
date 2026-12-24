@@ -45,7 +45,10 @@ type bracketFixture struct {
 	stateMu   sync.Mutex
 }
 
-func newBracketFixture(state domain.ArrowState, available *domain.Available) *bracketFixture {
+func newBracketFixture(
+	state domain.ArrowState,
+	available *domain.Available,
+) *bracketFixture {
 	f := &bracketFixture{log: &callLog{}, state: state, available: available}
 	f.arrow = &mocks.MockArrow{
 		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {

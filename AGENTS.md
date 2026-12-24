@@ -566,7 +566,7 @@ Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `
 
 ### 15.13 Runtime execution state — `app/repositories/runtime`
 
-Injected into usecases. Methods include: `GetState`, `GetRuntime`, `BeginInstall`, `BeginExecution`, `CheckExecution` (whether its run could be assembled, without beginning it), `CheckPorts` (whether the port numbers a person gave can be had, read only), `BeginService` (the same start, recorded as made for another arrow), `AwaitStopped`, `ServiceRuns`, `Methods`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `MarkOutdated`, `ListenEnded`, `ReconcileVersionBadge`, and event hooks. Read the interface in `internal/app/repositories/runtime/runtime.go`.
+Injected into usecases. Methods include: `GetState`, `GetRuntime`, `BeginInstall`, `BeginExecution`, `CheckExecution` (whether its run could be assembled, without beginning it), `CheckUpdate` (whether an update to a manifest could be assembled from it: its platform, the values and the port numbers a person gave, read only), `BeginService` (the same start, recorded as made for another arrow), `AwaitStopped`, `ServiceRuns`, `Methods`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `MarkOutdated`, `ListenEnded`, `ReconcileVersionBadge`, and event hooks. Read the interface in `internal/app/repositories/runtime/runtime.go`.
 
 **Do NOT:** check process state via `os.FindProcess`, subscribe to Asynx topics for runtime events from usecases.
 

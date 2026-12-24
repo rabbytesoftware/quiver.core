@@ -155,7 +155,7 @@ func (u *updater) executeUpdate(
 		u.rejudge(ctx, ns)
 		return false, fmt.Errorf("update: %w", err)
 	}
-	err = u.runtime.CheckPorts(ctx, target.Arrow, vars)
+	err = u.runtime.CheckUpdate(ctx, target.Arrow, vars)
 	if err != nil {
 		return false, fmt.Errorf("update: %w", err)
 	}

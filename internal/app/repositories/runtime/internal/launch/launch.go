@@ -40,7 +40,7 @@ type Launch interface {
 		method string,
 		vars map[string]string,
 	) error
-	CheckPorts(
+	CheckUpdate(
 		ctx context.Context,
 		arrow *domain.Arrow,
 		vars map[string]string,
@@ -173,12 +173,12 @@ func (l *launch) checkExecution(
 	return nil
 }
 
-func (l *launch) CheckPorts(
+func (l *launch) CheckUpdate(
 	ctx context.Context,
 	arrow *domain.Arrow,
 	vars map[string]string,
 ) error {
-	return l.inTurn(ctx, arrow.Namespace, "check ports", func() error { return l.assembler.CheckPorts(ctx, arrow, vars) })
+	return l.inTurn(ctx, arrow.Namespace, "check update", func() error { return l.assembler.CheckUpdate(ctx, arrow, vars) })
 }
 
 func (l *launch) BeginService(

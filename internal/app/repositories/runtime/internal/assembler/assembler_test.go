@@ -306,14 +306,41 @@ func TestAssemble_RefVariable(
 	}
 }
 
-func TestCheckPorts_OfTheArrowItIsGiven(
+func TestCheckUpdate_OfTheArrowItIsGiven(
 	t *testing.T,
 ) {
-	next := testArrowWithInstall()
-	next.Netbridge = []netbridge.PortDef{{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP}}
 	unread := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, errors.New("read the row") }
-	asm := assembler.New(unread, unread, newTestAsynxRuntime(t), nil, &mocks.Netbridge{Taken: []int{25565}}, nil, testOs())
+	elsewhere := testArrowWithInstall()
+	elsewhere.Targets = map[domain.OS]domain.Target{domain.OSWindowsAMD64: {}}
+	testCases := []struct {
+		name string
+		next *domain.Arrow
+		user map[string]string
+		want error
+	}{
+		{name: "everything can be had", next: nextRelease(), user: map[string]string{"GAME_PORT": "25566", "TOKEN": "x"}},
+		{name: "a number that can't be had", next: nextRelease(), user: map[string]string{"GAME_PORT": "25565", "TOKEN": "x"}, want: apperrors.ErrPortTaken},
+		{name: "a value its install steps need", next: nextRelease(), want: apperrors.ErrMissingVariable},
+		{name: "another platform", next: elsewhere, want: apperrors.ErrPlatformNotSupported},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			nb := &mocks.Netbridge{Taken: []int{25565}}
+			asm := assembler.New(unread, unread, newTestAsynxRuntime(t), nil, nb, nil, testOs())
 
-	require.NoError(t, asm.CheckPorts(t.Context(), next, map[string]string{"GAME_PORT": "25566"}))
-	require.ErrorIs(t, asm.CheckPorts(t.Context(), next, map[string]string{"GAME_PORT": "25565"}), apperrors.ErrPortTaken)
+			require.ErrorIs(t, asm.CheckUpdate(t.Context(), tc.next, tc.user), tc.want)
+
+			assert.Empty(t, nb.Requests(), "nothing is reserved")
+		})
+	}
+}
+
+func nextRelease() *domain.Arrow {
+	next := testArrowWithInstall()
+	next.Variables = []domain.Variable{{Name: "TOKEN"}}
+	next.Netbridge = []netbridge.PortDef{{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP}}
+	next.Targets[testOs()] = domain.Target{Lifecycle: domain.TargetLifecycle{
+		Install: domainStep.StepList{domainStep.NewRunStep("install", "./install ${TOKEN}", false, "", true)},
+	}}
+	return next
 }

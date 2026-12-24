@@ -28,7 +28,7 @@ func (m *MockRuntime) CheckExecution(
 	return nil
 }
 
-func (m *MockRuntime) CheckPorts(
+func (m *MockRuntime) CheckUpdate(
 	_ context.Context,
 	_ *domain.Arrow,
 	_ map[string]string,

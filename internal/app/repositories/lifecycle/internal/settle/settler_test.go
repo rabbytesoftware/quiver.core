@@ -85,10 +85,9 @@ func TestRuntimeOnUpdateEnded_StampsNothing(t *testing.T) {
 	}
 }
 
-// Every end releases the row's remembered target, whatever its outcome, so
-// the guard against an unhandled end can never wedge the row: a failed
-// update is followed by an admitted one.
-func TestRuntimeOnUpdateEnded_FailedUpdateReleasesTheRow(t *testing.T) {
+func TestRuntimeOnUpdateEnded_FailedUpdateReleasesTheRow(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	uc := f.usecase()
@@ -564,9 +563,9 @@ func TestRuntimeDrain_Abort_CancelsARestoreAfterACommitTimeout(t *testing.T) {
 	waitClosed(t, settled, "the drain's abort never reached the restore")
 }
 
-// Once a drain began, a bracket that fails after staging writes nothing
-// more: the stores are about to close.
-func TestRuntimeDrain_Begun_BracketRestoreIsRefused(t *testing.T) {
+func TestRuntimeDrain_Begun_BracketRestoreIsRefused(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {

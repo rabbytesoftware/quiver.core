@@ -562,6 +562,33 @@ func (s *AdvanceSuite) TestAdvance_AReleaseWithoutAManifestLeavesTheRunningArrow
 	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
 }
 
+func (s *AdvanceSuite) TestAdvance_AMissingValueOfTheTargetLeavesTheRunningArrowAlone() {
+	env, tc, f := s.runningStable(s.stableManifest())
+	ns := f.ns("stable")
+	asking := strings.ReplaceAll(string(s.stableManifest()), "command: echo update-ran", `command: echo "${TOKEN}" >> "${WORKDIR}/tokens"; echo update-ran`)
+	v130 := s.publish(f, "v1.3.0", []byte(asking+"variables:\n  - name: TOKEN\n    type: string\n"))
+
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, nil))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+	s.Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, map[string]string{"TOKEN": "x"}))
+	s.waitAdvanced(tc, ns, v130)
+	tokens, _ := s.workFile(env, ns, "tokens")
+	s.Equal("x\n", tokens)
+}
+
+func (s *AdvanceSuite) TestAdvance_ATargetForAnotherPlatformLeavesTheRunningArrowAlone() {
+	env, tc, f := s.runningStable(s.stableManifest())
+	ns := f.ns("stable")
+	s.publish(f, "v1.3.0", []byte(strings.ReplaceAll(string(s.stableManifest()), `"*":`, "windows/arm64:")))
+
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, nil))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+}
+
 func (s *AdvanceSuite) TestAdvance_ANumberInUseLeavesTheRunningArrowAlone() {
 	manifest := []byte(string(s.stableManifest()) + "netbridge:\n  - name: SERVE_PORT\n    protocol: tcp\n")
 	env, tc, f := s.runningStable(manifest)

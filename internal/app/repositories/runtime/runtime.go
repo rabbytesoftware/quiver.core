@@ -45,7 +45,7 @@ type Runtime interface {
 		method string,
 		vars map[string]string,
 	) error
-	CheckPorts(
+	CheckUpdate(
 		ctx context.Context,
 		arrow *domain.Arrow,
 		vars map[string]string,

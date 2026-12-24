@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -22,7 +23,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
-func TestRuntimeExecute_Update_OutdatedRow_RunsTheBracketInOrder(t *testing.T) {
+func TestRuntimeExecute_Update_OutdatedRow_RunsTheBracketInOrder(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name  string
 		state domain.ArrowState
@@ -37,19 +40,13 @@ func TestRuntimeExecute_Update_OutdatedRow_RunsTheBracketInOrder(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			target := rollingTarget()
 			f := newBracketFixture(tc.state, &target)
-			var vars map[string]string
-			f.runtime.BeginUpdateFn = func(_ context.Context, _ domain.Namespace, got map[string]string, _ string) error {
-				f.log.add("begin update")
-				vars = got
-				return nil
-			}
 			uc := f.usecase()
 
 			err := uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, map[string]string{"TOKEN": "x"})
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, f.log.all())
-			assert.Equal(t, map[string]string{"TOKEN": "x"}, vars)
+			assert.Equal(t, map[string]string{"TOKEN": "x"}, f.begunWith)
 			recorded, ok := uc.targets.Take(rollingRow)
 			require.True(t, ok, "the update remembers the target it began toward")
 			assert.Equal(t, target, recorded)
@@ -57,10 +54,9 @@ func TestRuntimeExecute_Update_OutdatedRow_RunsTheBracketInOrder(t *testing.T) {
 	}
 }
 
-// A check that records a newer Available while the target is being staged
-// does not change what the update runs toward: ${REF} names the target the
-// bracket staged and remembered.
-func TestRuntimeExecute_Update_NewerAvailableDuringStaging_KeepsTheStagedTarget(t *testing.T) {
+func TestRuntimeExecute_Update_NewerAvailableDuringStaging_KeepsTheStagedTarget(
+	t *testing.T,
+) {
 	staged := rollingTarget()
 	newer := domain.Available{Ref: "nightly-latest", Commit: "c3"}
 	f := newBracketFixture(domain.ArrowStateReady, &staged)
@@ -180,10 +176,9 @@ func TestRuntimeUpdate_Failures_StartNothing(t *testing.T) {
 	}
 }
 
-// A target that gains a dependency lands the row outdated with the new
-// dependency pending, and the dependency is installed before the target's
-// update steps run.
-func TestRuntimeExecute_Update_TargetGainsADependency_InstallsItFirst(t *testing.T) {
+func TestRuntimeExecute_Update_TargetGainsADependency_InstallsItFirst(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	dep := domain.Namespace("github.com/user/tool@v1.*")
 	f := newBracketFixture(domain.ArrowStateReady, &target)
@@ -226,9 +221,9 @@ func TestRuntimeExecute_Update_TargetGainsADependency_InstallsItFirst(t *testing
 	assert.Equal(t, []domain.Namespace{dep}, pending.AddedDeps)
 }
 
-// A retried update finds the target manifest already staged, so the diff is
-// empty; what the first attempt left pending is still synced.
-func TestRuntimeExecute_Update_Retry_SyncsWhatIsStillPending(t *testing.T) {
+func TestRuntimeExecute_Update_Retry_SyncsWhatIsStillPending(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	dep := domain.Namespace("github.com/user/tool@stable")
 	f := newBracketFixture(domain.ArrowStateOutdated, &target)
@@ -399,18 +394,16 @@ func TestRuntimeExecute_Update_Failures(
 	}
 }
 
-// Once the target manifest is staged, a bracket that fails before its update
-// begins must put the installed release's manifest back: nothing will end
-// to restore it, and the next install would run the target's recipe for the
-// installed ${REF}.
-func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(t *testing.T) {
-	boom := errors.New("boom")
+func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
+	t *testing.T,
+) {
+	boom, underALiveContext := errors.New("boom"), []bool{true}
 
 	testCases := []struct {
-		name        string
-		arrange     func(f *bracketFixture, cancel context.CancelFunc)
-		wantErr     error
-		wantRestore bool
+		name     string
+		arrange  func(f *bracketFixture, cancel context.CancelFunc)
+		wantErr  error
+		restored []bool
 	}{
 		{
 			name: "stop fails before anything is staged",
@@ -427,8 +420,8 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 					return nil, boom
 				}
 			},
-			wantErr:     boom,
-			wantRestore: true,
+			wantErr:  boom,
+			restored: underALiveContext,
 		},
 		{
 			name: "a dependency change cannot be recorded",
@@ -440,8 +433,8 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 					return boom
 				}
 			},
-			wantErr:     boom,
-			wantRestore: true,
+			wantErr:  boom,
+			restored: underALiveContext,
 		},
 		{
 			name: "a gained dependency fails to sync",
@@ -451,8 +444,8 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 					return nil, boom
 				}
 			},
-			wantErr:     boom,
-			wantRestore: true,
+			wantErr:  boom,
+			restored: underALiveContext,
 		},
 		{
 			name: "the update cannot begin",
@@ -461,8 +454,8 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 					return boom
 				}
 			},
-			wantErr:     boom,
-			wantRestore: true,
+			wantErr:  boom,
+			restored: underALiveContext,
 		},
 		{
 			name: "the caller gives up after staging",
@@ -472,8 +465,8 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 					return ctx.Err()
 				}
 			},
-			wantErr:     context.Canceled,
-			wantRestore: true,
+			wantErr:  context.Canceled,
+			restored: underALiveContext,
 		},
 	}
 
@@ -481,15 +474,7 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 		t.Run(tc.name, func(t *testing.T) {
 			target := rollingTarget()
 			f := newBracketFixture(domain.ArrowStateReady, &target)
-			f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-				return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: "c1"}}, nil
-			}
-			var restoredWithLiveCtx []bool
-			f.arrow.RefreshToTargetFn = func(ctx context.Context, ns domain.Namespace, installed domain.Available) (*domain.Arrow, error) {
-				assert.Equal(t, "c1", installed.Commit)
-				restoredWithLiveCtx = append(restoredWithLiveCtx, ctx.Err() == nil)
-				return &domain.Arrow{Namespace: ns}, nil
-			}
+			f.arrow.GetFn = installedAtC1
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			tc.arrange(f, cancel)
@@ -497,19 +482,15 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 			err := f.usecase().Execute(ctx, rollingRow, domain.MethodUpdate, nil)
 
 			require.ErrorIs(t, err, tc.wantErr)
-			if tc.wantRestore {
-				assert.Equal(t, []bool{true}, restoredWithLiveCtx, "the installed manifest is restored once, under a context that still runs")
-			} else {
-				assert.Empty(t, restoredWithLiveCtx)
-			}
+			assert.Equal(t, tc.restored, f.restored)
+			assert.Equal(t, len(tc.restored) > 0, slices.Contains(f.log.all(), "restore c1"))
 		})
 	}
 }
 
-// The caller gave up while BeginUpdate was being accepted, but the run began:
-// restoring the installed manifest now would run the old recipe for the
-// target ${REF}. The run owns the outcome; its end settles the row.
-func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunBegan_RestoresNothing(t *testing.T) {
+func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunBegan_RestoresNothing(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -533,9 +514,9 @@ func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunBegan_RestoresNothing(t *
 	assert.Equal(t, target, remembered)
 }
 
-// The run began and already ended (its end took the target) before the
-// caller's BeginUpdate returned: the end settled the row, nothing is undone.
-func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunEnded_RestoresNothing(t *testing.T) {
+func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunEnded_RestoresNothing(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -556,9 +537,9 @@ func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunEnded_RestoresNothing(t *
 	assert.NotContains(t, f.log.all(), "restore c1")
 }
 
-// A self update the caller abandoned before it was accepted restores the
-// installed manifest like any other row's.
-func TestRuntimeExecute_Update_SelfRowAbandonedBeforeAcceptance_Restores(t *testing.T) {
+func TestRuntimeExecute_Update_SelfRowAbandonedBeforeAcceptance_Restores(
+	t *testing.T,
+) {
 	self, _ := metadata.GetSelfNamespaces()
 	selfRow := self.WithRef("stable")
 	target := rollingTarget()
@@ -631,9 +612,11 @@ func TestRuntimeUpdate_SelfNamespace_CurrentRowRunsNoSteps(t *testing.T) {
 	assert.Equal(t, []string{"check available"}, f.log.all())
 }
 
-// holdFirstBracket starts an update that stays inside its bracket until the
-// returned release is called, and reports a second bracket waiting on it.
-func holdFirstBracket(t *testing.T, f *bracketFixture, uc *harness) (waiting <-chan struct{}, release func(), firstErr func() error) {
+func holdFirstBracket(
+	t *testing.T,
+	f *bracketFixture,
+	uc *harness,
+) (waiting <-chan struct{}, release func(), firstErr func() error) {
 	t.Helper()
 	entered := make(chan struct{})
 	unblock := make(chan struct{})
@@ -658,10 +641,9 @@ func holdFirstBracket(t *testing.T, f *bracketFixture, uc *harness) (waiting <-c
 	return waitingCh, func() { close(unblock) }, func() error { return <-done }
 }
 
-// A second update of the same identity waits on the first bracket, and by
-// the time it gets in, the first update is running: it is rejected without
-// re-resolving, staging a manifest or beginning anything.
-func TestRuntimeExecute_Update_SecondBracketWaitsForTheFirst(t *testing.T) {
+func TestRuntimeExecute_Update_SecondBracketWaitsForTheFirst(
+	t *testing.T,
+) {
 	first := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 	f := newBracketFixture(domain.ArrowStateReady, &first)
 	f.runtime.BeginUpdateFn = func(context.Context, domain.Namespace, map[string]string, string) error {
@@ -685,9 +667,9 @@ func TestRuntimeExecute_Update_SecondBracketWaitsForTheFirst(t *testing.T) {
 	assert.Equal(t, first, remembered)
 }
 
-// A caller that gives up while waiting for the row's bracket is not held for
-// the whole of the first update.
-func TestRuntimeExecute_Update_WaitingCallerCanGiveUp(t *testing.T) {
+func TestRuntimeExecute_Update_WaitingCallerCanGiveUp(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	uc := f.usecase()
@@ -705,11 +687,9 @@ func TestRuntimeExecute_Update_WaitingCallerCanGiveUp(t *testing.T) {
 	assert.Equal(t, []string{"check available", "stage c2", "begin update"}, f.log.all())
 }
 
-// An update has ended (the row is Ready again) but its end handler has not
-// run yet. A new update must not start: it would replace the remembered
-// target the pending handler is about to commit. Once the handler runs, it
-// commits its own target.
-func TestRuntimeExecute_Update_PendingEndHandlerRejectsTheNextBracket(t *testing.T) {
+func TestRuntimeExecute_Update_PendingEndHandlerRejectsTheNextBracket(
+	t *testing.T,
+) {
 	first := domain.Available{Ref: "nightly-latest", Commit: "c1"}
 	moved := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 	f := newBracketFixture(domain.ArrowStateReady, &first)
@@ -872,9 +852,10 @@ func (d *depRows) runtime() *mocks.MockRuntime {
 	}
 }
 
-// depArrows answers the catalog side of an update whose target adds the
-// dependency adds names for the row.
-func depArrows(adds map[domain.Namespace]domain.Namespace, staged func(domain.Namespace)) (*mocks.MockArrow, *mocks.MockGraph) {
+func depArrows(
+	adds map[domain.Namespace]domain.Namespace,
+	staged func(domain.Namespace),
+) (*mocks.MockArrow, *mocks.MockGraph) {
 	target := rollingTarget()
 	a := &mocks.MockArrow{
 		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -1101,7 +1082,7 @@ func TestUpdater_Update_ANumberThatCannotBeHad_LeavesTheRunningArrowAlone(
 	}
 	var checked *domain.Arrow
 	var numbers map[string]string
-	f.runtime.CheckPortsFn = func(_ context.Context, arrow *domain.Arrow, vars map[string]string) error {
+	f.runtime.CheckUpdateFn = func(_ context.Context, arrow *domain.Arrow, vars map[string]string) error {
 		checked, numbers = arrow, vars
 		return apperrors.NewPortTaken("GAME_PORT", 25565)
 	}

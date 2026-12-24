@@ -9,9 +9,23 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
+	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-func (v *variables) CheckPorts(
+func (v *variables) Check(
+	ctx context.Context,
+	arrow *domain.Arrow,
+	steps []domainStep.Step,
+	userVars map[string]string,
+) error {
+	err := v.checkNumbers(ctx, arrow, userVars)
+	if err != nil {
+		return err
+	}
+	return requireReferenced(asked(arrow), steps, userVars)
+}
+
+func (v *variables) checkNumbers(
 	ctx context.Context,
 	arrow *domain.Arrow,
 	userVars map[string]string,
@@ -32,4 +46,12 @@ func (v *variables) CheckPorts(
 		return fmt.Errorf("check ports: %w", err)
 	}
 	return nil
+}
+
+func asked(
+	arrow *domain.Arrow,
+) []domain.Variable {
+	return slices.DeleteFunc(slices.Clone(arrow.Variables), func(declared domain.Variable) bool {
+		return isComputed(declared.Name) || declaresPort(arrow, declared.Name)
+	})
 }
