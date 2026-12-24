@@ -188,14 +188,16 @@ func TestFetchAhead_TheStepTakesWhatWasFetched_ForEveryFetchForm(
 	}
 }
 
-func TestFetchAhead_TwoStepsOfTheSameFile_ShareIt(
+func TestFetchAhead_StepsOfTheSameFile_FetchItOnce(
 	t *testing.T,
 ) {
 	server, url := newMirror(t, map[string][]byte{"/tool": []byte("tool")})
 	req := aheadRequest(t, nil)
-	steps := []domainstep.FetchStep{fetchStep(url+"/tool", "one", ""), fetchStep(url+"/tool", "two", "")}
+	steps := []domainstep.FetchStep{
+		fetchStep(url+"/tool", "one", ""), fetchStep(url+"/tool", "two", ""), fetchStep(url+"/tool", "one", ""),
+	}
 
-	reported := fetchAll(t, req, steps[0], steps[1])
+	reported := fetchAll(t, req, steps[0], steps[1], steps[2])
 	for _, s := range steps {
 		require.NoError(t, newTestHandler().Execute(t.Context(), req, s))
 		got, err := os.ReadFile(filepath.Join(req.WorkDir, s.To.Default))

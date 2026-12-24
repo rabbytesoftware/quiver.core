@@ -99,6 +99,23 @@ func TestHeldFile_TakeTo_MovesItForTheLastUse(
 	assert.Equal(t, "tool", contentAt(t, filepath.Join(folder, "two")))
 }
 
+func TestHeldFile_TakeTo_APlacePromisedTwice_IsServedTwice(
+	t *testing.T,
+) {
+	held := keptFile(t, "tool", firstPlace)
+	require.NoError(t, held.promise([]string{firstPlace, firstPlace}))
+	require.NoError(t, held.promise([]string{firstPlace}))
+	folder := t.TempDir()
+
+	require.NoError(t, held.takeTo(t.Context(), filepath.Join(folder, "one"), firstPlace))
+	assert.True(t, held.isThere())
+	require.NoError(t, held.takeTo(t.Context(), filepath.Join(folder, "two"), firstPlace))
+
+	assert.False(t, held.isThere())
+	assert.Equal(t, "tool", contentAt(t, filepath.Join(folder, "one")))
+	assert.Equal(t, "tool", contentAt(t, filepath.Join(folder, "two")))
+}
+
 func TestHeldFile_TakeTo_APlaceNobodyPromised_LeavesTheFile(
 	t *testing.T,
 ) {

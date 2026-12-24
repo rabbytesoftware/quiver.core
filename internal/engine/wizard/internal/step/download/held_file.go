@@ -61,6 +61,45 @@ func (f heldFile) isThere() bool {
 	return err == nil
 }
 
+func (f heldFile) check(
+	ctx context.Context,
+) (size int64, isHeld bool, err error) {
+	if size, whole := f.whole(); whole {
+		return size, true, nil
+	}
+	if !f.isThere() {
+		return 0, false, nil
+	}
+	if !hasLiteralDigest(f.checksum) {
+		return 0, false, f.forget()
+	}
+	err = verifyChecksum(ctx, f.path(), f.checksum, f.url)
+	if errors.Is(err, ErrChecksumMismatch) {
+		return 0, false, f.forget()
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if err := f.sealAs(f.path(), nil); err != nil {
+		return 0, false, err
+	}
+	size, isHeld = f.whole()
+	return size, isHeld, nil
+}
+
+func (f heldFile) verifyPartial(
+	ctx context.Context,
+) error {
+	if f.checksum == "" {
+		return nil
+	}
+	err := verifyChecksum(ctx, f.partial(), f.checksum, f.url)
+	if errors.Is(err, ErrChecksumMismatch) {
+		return errors.Join(err, fns.DiscardPartial(f.partial()))
+	}
+	return err
+}
+
 func (f heldFile) keep(
 	destinations []string,
 ) error {
@@ -83,17 +122,14 @@ func (f heldFile) promise(
 	if err != nil {
 		return fmt.Errorf("download: promise a held file: %w", err)
 	}
-	promised := slices.Clone(kept.Destinations)
-	for _, destination := range destinations {
-		if slices.Contains(promised, destination) {
-			continue
-		}
-		promised = append(promised, destination)
+	missing := destinations
+	for _, promised := range kept.Destinations {
+		missing = withoutOne(missing, promised)
 	}
-	if len(promised) == len(kept.Destinations) {
+	if len(missing) == 0 {
 		return nil
 	}
-	kept.Destinations = promised
+	kept.Destinations = append(kept.Destinations, missing...)
 	return kept.writeFor(f.path())
 }
 
@@ -121,7 +157,7 @@ func (f heldFile) takeTo(
 	if err != nil {
 		return fmt.Errorf("download: take the held file: %w", err)
 	}
-	rest := slices.DeleteFunc(slices.Clone(kept.Destinations), func(other string) bool { return other == destination })
+	rest := withoutOne(kept.Destinations, destination)
 	isLast := len(rest) == 0 && len(kept.Destinations) > 0
 	if isLast && os.Rename(f.path(), staged) == nil {
 		return f.forget()
@@ -134,6 +170,17 @@ func (f heldFile) takeTo(
 	}
 	kept.Destinations = rest
 	return kept.writeFor(f.path())
+}
+
+func withoutOne(
+	destinations []string,
+	taken string,
+) []string {
+	at := slices.Index(destinations, taken)
+	if at < 0 {
+		return destinations
+	}
+	return slices.Concat(destinations[:at], destinations[at+1:])
 }
 
 func removed(

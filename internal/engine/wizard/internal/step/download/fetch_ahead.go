@@ -2,7 +2,6 @@ package download
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -28,89 +27,52 @@ func FetchAhead(
 	}
 	counted := newTally(files)
 	for i, file := range files {
-		if err := file.fetch(ctx, counted.reporting(i, report)); err != nil {
+		if err := fetchFile(ctx, file, counted.reporting(i, report)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (f aheadFile) fetch(
+func fetchFile(
 	ctx context.Context,
+	file aheadFile,
 	report func(received int64, total *int64),
 ) error {
-	err := f.hold(ctx, report)
+	err := holdFile(ctx, file, report)
 	if err == nil {
 		return nil
 	}
-	if f.required || ctx.Err() != nil {
-		return &FetchError{URL: f.held.url, Err: err}
+	if file.required || ctx.Err() != nil {
+		return &FetchError{URL: file.held.url, Err: err}
 	}
-	slog.WarnContext(ctx, "wizard: a file its step can do without was not fetched ahead", "url", f.held.url, "err", err)
+	slog.WarnContext(ctx, "wizard: a file its step can do without was not fetched ahead", "url", file.held.url, "err", err)
 	return nil
 }
 
-func (f aheadFile) hold(
+func holdFile(
 	ctx context.Context,
+	file aheadFile,
 	report func(received int64, total *int64),
 ) error {
-	size, held, err := f.alreadyHeld(ctx)
+	size, isHeld, err := file.held.check(ctx)
 	if err != nil {
 		return err
 	}
-	if held {
+	if isHeld {
 		report(size, &size)
-		return f.held.promise(f.destinations)
+		return file.held.promise(file.destinations)
 	}
-	if f.timeout > 0 {
-		limited, cancel := context.WithTimeout(ctx, f.timeout)
+	if file.timeout > 0 {
+		limited, cancel := context.WithTimeout(ctx, file.timeout)
 		defer cancel()
 		ctx = limited
 	}
-	if err := fns.Resume(ctx, f.held.url, f.held.partial(), report); err != nil {
+	if err := fns.Resume(ctx, file.held.url, file.held.partial(), report); err != nil {
 		return err
 	}
-	if err := f.verify(ctx); err != nil {
+	if err := file.held.verifyPartial(ctx); err != nil {
 		return err
 	}
-	return f.held.keep(f.destinations)
-}
-
-func (f aheadFile) alreadyHeld(
-	ctx context.Context,
-) (size int64, held bool, err error) {
-	if size, whole := f.held.whole(); whole {
-		return size, true, nil
-	}
-	if !f.held.isThere() {
-		return 0, false, nil
-	}
-	if !hasLiteralDigest(f.held.checksum) {
-		return 0, false, f.held.forget()
-	}
-	err = verifyChecksum(ctx, f.held.path(), f.held.checksum, f.held.url)
-	if errors.Is(err, ErrChecksumMismatch) {
-		return 0, false, f.held.forget()
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	if err := f.held.sealAs(f.held.path(), nil); err != nil {
-		return 0, false, err
-	}
-	size, held = f.held.whole()
-	return size, held, nil
-}
-
-func (f aheadFile) verify(
-	ctx context.Context,
-) error {
-	if f.held.checksum == "" {
-		return nil
-	}
-	err := verifyChecksum(ctx, f.held.partial(), f.held.checksum, f.held.url)
-	if errors.Is(err, ErrChecksumMismatch) {
-		return errors.Join(err, fns.DiscardPartial(f.held.partial()))
-	}
-	return err
+	return file.held.keep(file.destinations)
 }
