@@ -14,6 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/appwatch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/ended"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/methodlist"
@@ -403,7 +404,7 @@ func (s *runtimeRepository) ListenEnded(
 	_ context.Context,
 	ns domain.Namespace,
 ) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-	return runtimeinternal.ListenEnded(s.axRuntime, ns)
+	return ended.Listen(s.axRuntime, ns)
 }
 
 func (s *runtimeRepository) AwaitStopped(
