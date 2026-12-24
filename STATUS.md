@@ -1,5 +1,5 @@
-WORKING on the last checks; 73 to 82 are in
-2026-12-24T23:07:48Z
+FINISHED 6ea4305ceaffb786e5b32a2d5133c58c6579cf54
+2026-12-24T23:33:15Z
 
 No open question.
 
@@ -36,19 +36,34 @@ Found on the way and mended, each with a test
 - A step's timeout also counted the time in which Core saves the number of its program. Under load installs failed for it: TestStress_50ConcurrentInstalls failed 2 of 2 with 24 busy loops beside it, and passed 3 of 3 after. The timeout begins now when the program may run (Config.Within). os/exec no longer watches the context; the process does it itself.
 - TestPrintsALotWithoutALine_KeepsTheEnd expected one connection to see the end of a flood. With 60 it follows once more when the flood is over.
 
-Checks on 566e28a3, Linux, Go 1.26.2
+73 to 82
+73. It was neither a run that counted as over too early nor a wrong "ended": a trim dropped the end. The second copy took half of output.max_bytes, or what was there when it began if that was more. When half or more came during the first copy, the rest was emptied with the file. Measured with six busy loops beside it: 3 of 24 floods lost their last line at 7c82d6d6 and 3 of 24 at 566e28a3, and what I looked at then was exactly two halves long. So 33 to 60 did not mend it. Now what came is copied pass by pass, right before the emptying, until nothing new is there, at most 16 passes of half the limit each. A test writes at that point by a signal. The integration test asks after every "ended" that what was heard and the saved output both end with the last line, and connects again only after a cut without "ended": 200 of 200 under the same load, on b91eae17; recording has not changed since.
+   What is printed between the last look at the size and the emptying is still lost. A program that prints faster than it is copied for all 16 passes loses more, but that is known: who follows is cut without "ended". The older half can be up to 17 halves long in that one case until the next trim.
+74. The copies are named .old-<count>-<place>, the highest count is the newest, no time of a file is asked. Nothing gets the name .old while an earlier copy can't be removed. Tests: removing fails, Core starts again twice, the newest text is read; and a clock set back.
+75. A failure counts only while the file stays over its half.
+76. When process 1 can't be read nobody is taken up, and the log says so. On a machine with hidepid that also holds for a program that really is the arrow's.
+77, 78. Done. The trimming itself is in recording/anew.go now, with its tests in anew_test.go.
+79. 566e28a3 still could: when the first process couldn't be ended, waiting was through while the kill still ran and could write a warning. Now it is through only when the kill is.
+80. A phase gets the time that is left divided by the phases that are left, when it begins. Cancelled on the way, the others still get their share, as before.
+81, 82. Done. The test that opens a browser had the same fault as 82, and both hear from the program now.
+
+Found on the way with 73 to 82
+- When Core stopped while the ports of the start were still being asked for, their renewal could begin all the same (runtime/internal/exposure). 994 of 24000 runs of its test failed under load, on 8550272e; 0 of 24000 since. Two tests that stopped right after the start wait for the beginning of the renewal now.
+
+Checks on 6ea4305c, Linux, Go 1.26.2
 - gofmt -l, go build ./..., go vet ./... (linux, windows, darwin): clean.
 - go test ./...: 285 packages pass, one fails: engine/netbridge, TestIsListenedOn and TestIsAnswered, because this machine has no IPv6.
-- go test -race on 87 packages (wizard, transcript, repositories/runtime, repositories/lifecycle, domain, cli/daemon, cmd/quiver, mocks): pass.
+- go test -race on 90 packages (wizard, transcript, repositories/runtime, repositories/lifecycle, repositories, app, core/shutdown, domain, cli/daemon, cmd/quiver, mocks): pass.
 - Integration tests (-race): 22 packages pass, three packages at a time instead of one.
 - golangci-lint run --new-from-rev=bf2388d8 ./...: 0 findings. make build-docs: no difference.
 - The command of test-coverage in golang:1.26.2-alpine as root, with -p 4 instead of -p 1: 285 packages pass, the same one fails for IPv6, 97.0% of statements.
-- Windows tests under wine: process, job and program on e29c7a75, proclist, recording, archive and reading on 26e3cbd2. What fails there also fails on 9e9e0424, but for TestPlacesOf and TestArgumentsOf, because wine doesn't have the question for a command line.
+- Windows tests under wine: recording, archive, reading and process on 8550272e; job and program on e29c7a75, proclist on 26e3cbd2. What fails there also fails on 9e9e0424, but for TestPlacesOf and TestArgumentsOf, because wine doesn't have the question for a command line.
 - make security: not run, today's gosec needs Go 1.26.7. The gosec in golangci-lint finds nothing.
-- One reader for 09067a4b..7c82d6d6 and another for 7c82d6d6..26e3cbd2, neither of whom wrote anything; what was right is mended. The commits after 26e3cbd2 are those answers and the test in internal/. Nobody else has read them.
+- Readers who wrote nothing: one for 09067a4b..7c82d6d6, another for 7c82d6d6..5880b122. What was right is mended. The two commits after that touch only tests and a mock, and nobody else has read them.
+- The test for a first process that can't be waited for (79) proves that nobody is held up by it, not that it is collected in the end: nothing tells a test so without asking again and again.
 
 Not certain
-1. Nothing ran on macOS or a real Windows. The macOS calls for the folder, the arguments, the end of a process and the start of the machine only compile here, and so does the Windows question for a command line.
+1. I ran nothing on macOS or a real Windows; 79 to 82 are not tried there. The macOS calls for the folder, the arguments, the end of a process and the start of the machine only compile here, and so does the Windows question for a command line.
 2. What a program empties before anybody looked at its output isn't noticed.
 3. Linux, 39: the start of process 1 follows the clock. When the clock is set forward by more than the time between that start and the saving, a number of this boot looks older. Only rows without a birth.
 4. Test files over 500 lines, as before: api/v0/acceptance_test.go, lifecycle/internal/deps/deps_test.go, wizard/internal/step/run/handler_test.go (20 lines more now), wizard/internal/step/download/handler_test.go.
