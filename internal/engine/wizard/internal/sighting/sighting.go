@@ -111,11 +111,23 @@ func isAnyInside(
 func straight(
 	place string,
 ) string {
-	goesUp := slices.Contains(strings.Split(filepath.ToSlash(place), "/"), "..")
-	if goesUp {
-		place = resolved(place)
+	before, rest, goesUp := cutAtUp(filepath.ToSlash(place))
+	if !goesUp {
+		return filepath.Clean(place)
 	}
-	return filepath.Clean(place)
+	parent := filepath.Dir(resolved(straight(before)))
+	return straight(parent + "/" + rest)
+}
+
+func cutAtUp(
+	place string,
+) (before, rest string, goesUp bool) {
+	elements := strings.Split(place, "/")
+	at := slices.Index(elements, "..")
+	if at < 1 {
+		return place, "", false
+	}
+	return strings.Join(elements[:at], "/") + "/", strings.Join(elements[at+1:], "/"), true
 }
 
 func isInside(

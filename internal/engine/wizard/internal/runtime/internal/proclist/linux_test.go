@@ -241,3 +241,38 @@ func TestLinux_Successors_AreInItsGroupAndBeganAfterIt(
 	_, err := linux{table: os.DirFS(t.TempDir())}.Successors(domainRuntime.Process{Family: domainRuntime.Family{Group: 5}})
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
+
+func TestLinux_Successors_CountFromTheFirstOfTheRunAndFromProcessOne(
+	t *testing.T,
+) {
+	const earlier, later = thisBoot + "/200", thisBoot + "/300"
+	tests := map[string]struct {
+		began   string
+		process domainRuntime.Family
+		want    []domainRuntime.ProcessID
+	}{
+		"older than the recorded one, younger than the first": {
+			"100",
+			domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 9, Birth: later}, First: domainRuntime.ProcessID{PID: 5, Birth: earlier}, Group: 5},
+			[]domainRuntime.ProcessID{seven},
+		},
+		"the container was started again since": {
+			"220", domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 5, Birth: earlier}, Group: 5}, nil,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			folder := t.TempDir()
+			fill(t, folder, thisBoot, runningStat)
+			require.NoError(t, os.Mkdir(filepath.Join(folder, "1"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(folder, "1", statFile), []byte(strings.Replace(runningStat, "250", tc.began, 1)), 0o600))
+
+			got, err := linux{table: os.DirFS(folder)}.Successors(domainRuntime.Process{Family: tc.process})
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}

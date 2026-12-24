@@ -74,17 +74,29 @@ func TestBeganAt_OneWeMayNotWaitFor_IsKnownToo(
 	assert.False(t, began.IsZero())
 }
 
-func TestBeganAt_EndedButStillHeld_IsNotRunning(
+func askedAfterItsEnd(
 	t *testing.T,
-) {
-	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
+	code string,
+) error {
+	t.Helper()
+	child := exec.CommandContext(t.Context(), "cmd.exe", "/C", "exit "+code)
 	require.NoError(t, child.Start())
 	held, err := open(child.Process.Pid)
 	require.NoError(t, err)
 	defer func() { _ = windows.CloseHandle(held) }()
-	require.NoError(t, child.Wait())
-
+	_ = child.Wait()
 	_, err = newSystem().BeganAt(child.Process.Pid)
+	return err
+}
 
-	assert.ErrorIs(t, err, ErrNotRunning)
+func TestBeganAt_EndedButStillHeld_IsNotRunning(
+	t *testing.T,
+) {
+	for _, code := range []string{"0", "3", "259"} {
+		t.Run(code, func(
+			t *testing.T,
+		) {
+			assert.ErrorIs(t, askedAfterItsEnd(t, code), ErrNotRunning)
+		})
+	}
 }

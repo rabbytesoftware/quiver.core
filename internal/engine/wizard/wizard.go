@@ -351,7 +351,7 @@ func (w *wizard) Successor(
 		slog.WarnContext(ctx, "wizard: who goes on for a process can't be read", "pid", process.PID, "err", err)
 		return domainRuntime.Process{}, false
 	}
-	isAnothers := w.runtime.IsTaken(process.PID)
+	isAnothers := w.runtime.IsTaken(process.Group)
 	if isAnothers || !sighting.Belongs(later, w.runtime.PlacesOf, process.Own) {
 		return domainRuntime.Process{}, false
 	}

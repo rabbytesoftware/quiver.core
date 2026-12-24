@@ -93,7 +93,7 @@ func (darwin) Successors(
 	if err != nil {
 		return nil, fmt.Errorf("proclist: when the machine started: %w", err)
 	}
-	isOfAnotherStart := !beganAfter(process.ProcessID, domainRuntime.ProcessID{Birth: strconv.FormatInt(time.Unix(booted.Unix()).UnixMicro(), 10)})
+	isOfAnotherStart := !beganAfter(process.FirstOne(), domainRuntime.ProcessID{Birth: strconv.FormatInt(time.Unix(booted.Unix()).UnixMicro(), 10)})
 	if isOfAnotherStart {
 		return nil, nil
 	}
@@ -101,7 +101,7 @@ func (darwin) Successors(
 	if err != nil {
 		return nil, err
 	}
-	return successorsOf(members, process.ProcessID), nil
+	return successorsOf(members, process.FirstOne()), nil
 }
 
 func membersOf(

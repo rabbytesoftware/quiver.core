@@ -175,6 +175,10 @@ func TestBelongs_ThroughLinks_WhatIsNamedInsideOrIsInside(
 		"a link to a folder that isn't the arrow's": {map[string]string{"link": "elsewhere"}, "link/python", false},
 		"up from a folder linked into it":           {map[string]string{"link": "arrow/bin"}, "link/../server.py", true},
 		"up from a folder linked out":               {map[string]string{"arrow/data": "elsewhere"}, "arrow/data/../elsewhere", false},
+		"up and into a folder linked out":           {map[string]string{"arrow/venv": "elsewhere"}, "arrow/bin/../venv/python", true},
+		"up from a folder linked out to nothing":    {map[string]string{"arrow/data": "elsewhere"}, "arrow/data/../gone", false},
+		"up twice":                                  {nil, "arrow/bin/../bin/../server.py", true},
+		"above everything":                          {nil, "../../../../../../../../../../../../../../nowhere", false},
 		"up and out again":                          {nil, "arrow/../elsewhere/python", false},
 	}
 	for name, tc := range tests {

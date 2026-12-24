@@ -73,10 +73,21 @@ func (system) BeganAt(
 	if err := windows.GetExitCodeProcess(process, &code); err != nil {
 		return time.Time{}, fmt.Errorf("proclist: whether %d has ended: %w", pid, err)
 	}
-	if code != stillActive {
+	if code != stillActive || isOver(pid) {
 		return time.Time{}, fmt.Errorf("%w: %d", ErrNotRunning, pid)
 	}
 	return startOf(process)
+}
+
+func isOver(
+	pid int,
+) bool {
+	process, err := open(pid)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = windows.CloseHandle(process) }()
+	return hasEnded(process)
 }
 
 func (s system) TakenSince(

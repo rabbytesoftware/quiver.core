@@ -274,6 +274,56 @@ func TestWizard_Successor_WhoTheLauncherLeftIsFoundInItsGroup(
 	}
 }
 
+func TestWizard_Successor_ItIsTheNumberOfTheGroupThatCounts(
+	t *testing.T,
+) {
+	asked := newPipe(t)
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	rt, err := wizrt.New(wizrt.NewTicker)
+	require.NoError(t, err)
+	itself, err := rt.Identify(os.Getpid())
+	require.NoError(t, err)
+	launcher, left := launchedFrom(t, folder, "cat '"+asked.path+"' > /dev/null & echo $!")
+	stranger := livingIn(t, folder)
+	gone := domainRuntime.ProcessID{PID: 1 << 30, Birth: itself.Birth}
+	tests := map[string]struct {
+		family domainRuntime.Family
+		want   int
+	}{
+		"a stranger leads a group with that number": {domainRuntime.Family{ProcessID: gone, First: gone, Group: stranger}, 0},
+		"only a member's number was given anew": {
+			domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: itself.PID, Birth: "another"}, First: launcher.ProcessID, Group: launcher.Group}, left,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			tc.family.Own = []string{folder}
+
+			next, isThere := newTestWizard(t).Successor(t.Context(), domainRuntime.Process{Family: tc.family})
+
+			assert.Equal(t, tc.want > 0, isThere)
+			assert.Equal(t, tc.want, next.PID)
+		})
+	}
+}
+
+func livingIn(
+	t *testing.T,
+	folder string,
+) (pid int) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "read go")
+	cmd.Dir, cmd.SysProcAttr = folder, &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = errors.Join(stdin.Close(), cmd.Wait()) })
+	return cmd.Process.Pid
+}
+
 func resolvedAll(
 	folders []string,
 ) ([]string, error) {
