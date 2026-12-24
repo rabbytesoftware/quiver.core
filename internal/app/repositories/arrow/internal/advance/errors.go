@@ -3,6 +3,7 @@ package advance
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
@@ -27,7 +28,9 @@ var appSentinels = []error{
 	apperrors.ErrInvalidConfig,
 }
 
-func MapResolveErr(err error) error {
+func MapResolveErr(
+	err error,
+) error {
 	if err == nil {
 		return nil
 	}
@@ -41,11 +44,16 @@ func MapResolveErr(err error) error {
 		return fmt.Errorf("%w: %w", apperrors.ErrNotFound, err)
 	}
 
-	for _, sentinel := range appSentinels {
-		if errors.Is(err, sentinel) {
-			return err
-		}
+	if isClassified(err) {
+		return err
 	}
-
 	return fmt.Errorf("%w: %w", apperrors.ErrFetchFailed, err)
+}
+
+func isClassified(
+	err error,
+) bool {
+	return slices.ContainsFunc(appSentinels, func(sentinel error) bool {
+		return errors.Is(err, sentinel)
+	})
 }
