@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1505,21 +1504,49 @@ func TestWireUsage_PropagatesRegistrationErrors(
 func TestWireLifecycle_ARemovedArrowIsForgottenWithItsKeptManifest(
 	t *testing.T,
 ) {
-	for name, refused := range map[string]error{"wired": nil, "refused": assert.AnError} {
-		t.Run(name, func(t *testing.T) {
-			const ns = domain.Namespace("github.com/user/pkg@v1.0.0")
-			removed := func(context.Context, domain.Namespace) error { return assert.AnError }
-			forgotten := []domain.Namespace{}
+	const ns = domain.Namespace("github.com/user/pkg@v1.0.0")
+	testCases := []struct {
+		name      string
+		refused   error
+		forgotten []domain.Namespace
+	}{
+		{"wired", nil, []domain.Namespace{ns}},
+		{"refused", assert.AnError, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			removed, forgotten := removedNothing, []domain.Namespace(nil)
 			lc := &ucmocks.MockLifecycle{}
-			lc.ForgetInstalledFn = func(_ context.Context, ns domain.Namespace) { forgotten = append(forgotten, ns) }
-			arrow := &ucmocks.MockArrow{OnArrowRemovedFn: registering(&removed, refused)}
+			lc.ForgetInstalledFn = noting(&forgotten)
+			arrow := &ucmocks.MockArrow{OnArrowRemovedFn: registering(&removed, tc.refused)}
 
 			err := (&repositories.Container{Arrow: arrow, Lifecycle: lc}).WireLifecycle()
 
-			require.ErrorIs(t, err, refused)
-			require.ErrorIs(t, removed(t.Context(), ns), refused)
-			assert.Equal(t, refused == nil, slices.Contains(forgotten, ns))
+			require.ErrorIs(t, err, tc.refused)
+			require.NoError(t, removed(t.Context(), ns))
+			assert.Equal(t, tc.forgotten, forgotten)
 		})
+	}
+}
+
+func removedNothing(
+	context.Context,
+	domain.Namespace,
+) error {
+	return nil
+}
+
+func noting(
+	noted *[]domain.Namespace,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) {
+		*noted = append(*noted, ns)
 	}
 }
 

@@ -39,11 +39,13 @@ func (s *CrashSuite) manifestFolder(
 	return folder
 }
 
-func (s *CrashSuite) lasting(
+func (s *CrashSuite) heldIn(
 	fixture string,
-) string {
-	manifest := string(kit.ReadFixture(s.T(), filepath.Join(fixture, "arrow.yaml")))
-	return strings.ReplaceAll(manifest, "sleep 1 ", "sleep 5 ")
+) (manifest string, release func()) {
+	url, release := kit.NewFileServer(s.T()).ServeHalf("held", []byte("held until the test lets it go"))
+	manifest = string(kit.ReadFixture(s.T(), filepath.Join(fixture, "arrow.yaml")))
+	held := strings.NewReplacer("sleep 1 ", `curl -sf -o held "`+url+`" `, "timeout: 10s", "timeout: 120s")
+	return held.Replace(manifest), release
 }
 
 func (s *CrashSuite) requireInterrupted(
@@ -61,7 +63,9 @@ func (s *CrashSuite) requireInterrupted(
 }
 
 func (s *CrashSuite) TestCrash_MidInstall_Recovery() {
-	home, arrows := s.T().TempDir(), s.manifestFolder("slow", s.lasting("tool-a-slow"))
+	manifest, release := s.heldIn("tool-a-slow")
+	defer release()
+	home, arrows := s.T().TempDir(), s.manifestFolder("slow", manifest)
 	ns := kit.NSFor("quiver-test/slow", "v1")
 	daemon := kit.StartDaemon(s.T(), home, arrows)
 	s.Require().NoError(daemon.AddArrow(s.T().Context(), ns))
@@ -93,7 +97,8 @@ func (s *CrashSuite) TestCrash_MidUninstall_Recovery() {
 }
 
 func (s *CrashSuite) TestCrash_MidUpdate_Recovery() {
-	manifest := s.lasting("tool-with-update")
+	manifest, release := s.heldIn("tool-with-update")
+	defer release()
 	before, after := s.manifestFolder("updating", manifest), s.manifestFolder("updating", manifest+"\n")
 	home, ns := s.T().TempDir(), kit.NSFor("quiver-test/updating", "v1")
 	daemon := kit.StartDaemon(s.T(), home, before)
@@ -110,6 +115,7 @@ func (s *CrashSuite) TestCrash_MidUpdate_Recovery() {
 	daemon = kit.StartDaemon(s.T(), home, after)
 
 	s.requireInterrupted(daemon, ns, jobID, domain.ArrowStateOutdated)
+	release()
 	again := kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, ns, "update"), kit.Finished)
 	s.Equal("done", again.Stage, "%+v", again.Failure)
 	updated, err := daemon.GetArrow(s.T().Context(), ns)
