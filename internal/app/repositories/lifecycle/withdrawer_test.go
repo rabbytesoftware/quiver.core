@@ -113,6 +113,14 @@ func TestWithdraw_AQueueThatCannotBeRead(
 	assert.ErrorIs(t, lc.Withdraw(t.Context(), row), assert.AnError)
 }
 
+func unreadableFor(
+	reason error,
+) *mocks.MockRuntime {
+	return &mocks.MockRuntime{GetRuntimeFn: func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+		return nil, reason
+	}}
+}
+
 func TestCancel_AJobWhoseRowCannotBeRead_EndsEvenWhileItInstalls(
 	t *testing.T,
 ) {
@@ -129,10 +137,7 @@ func TestCancel_AJobWhoseRowCannotBeRead_EndsEvenWhileItInstalls(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			rt := &mocks.MockRuntime{GetRuntimeFn: func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-				return nil, tc.readErr
-			}}
-			h := newLifecycle(t, &mocks.MockArrow{}, rt, &mocks.MockGraph{})
+			h := newLifecycle(t, &mocks.MockArrow{}, unreadableFor(tc.readErr), &mocks.MockGraph{})
 			require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: row}))
 			h.advance(t, []downloadjob.Stage{downloadjob.StageInstalling})
 

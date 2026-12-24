@@ -1004,16 +1004,22 @@ func TestArrowRemove_WhatIsStillToBeWritten_IsSettledFirst(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			rt, state := &ucmocks.MockRuntime{}, domain.ArrowStateInstalling
-			rt.SettleFn = func(context.Context, domain.Namespace) error {
-				state = map[bool]domain.ArrowState{true: domain.ArrowStateReady, false: state}[tc.unsettled == nil]
-				return tc.unsettled
-			}
-			rt.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return state, tc.readErr }
-
-			err := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, rt).Remove(t.Context(), "test/arrow@v1")
+			err := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, installingUntilSettled(tc.unsettled, tc.readErr)).Remove(t.Context(), "test/arrow@v1")
 
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
+}
+
+func installingUntilSettled(
+	unsettled error,
+	readErr error,
+) *ucmocks.MockRuntime {
+	rt, state := &ucmocks.MockRuntime{}, domain.ArrowStateInstalling
+	rt.SettleFn = func(context.Context, domain.Namespace) error {
+		state = map[bool]domain.ArrowState{true: domain.ArrowStateReady, false: state}[unsettled == nil]
+		return unsettled
+	}
+	rt.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return state, readErr }
+	return rt
 }
