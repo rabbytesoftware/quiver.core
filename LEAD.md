@@ -41,3 +41,6 @@ Both questions are answered.
 3. G1 is withdrawn: folders keep the names develop gives them. Take out what was changed for it (the new spelling of names, the renaming of a folder when it is opened, the mark of a cut name, the handling of %XX on the Path, and their tests and documents), so that the vault names and finds folders exactly as develop does. G2, G5 and G8 stay: in the run step of an extension a value that isn't plain is refused, and the folder of an arrow is such a value too.
 54b909ca is the final hash of the other half, so nothing more is to be merged from there.
 Every fault that is found gets fixed, with a test, also a rare one. Nothing goes on a list of things known and left, except what the points here say to leave.
+
+## 18:20Z
+A correction: the other half gets a few more fixes after 54b909ca (a step that fits no text becomes `step_not_allowed`, and the library's versions are all checked in a search). When claude/atlantis-ext-rules-status says FINISHED with a newer hash, merge it. Go on with your points meanwhile.
