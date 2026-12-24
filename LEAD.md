@@ -171,3 +171,11 @@ Then the checks as described at 38 to 40, one reader who wrote nothing, and FINI
 
 ## 20:58Z
 dc077cf5: internal/app/repositories/runtime/internal/launch/guarded_test.go:117, TestGuarded_AProgramThatIsRecordedAfterTheCheck_IsKept nests 4 levels deep (table loop, t.Run func, the check func passed to Guarded). Tests go 3 at most: build that check func in a helper outside the test (taking ax) and pass its result to launch.Guarded.
+
+## 21:36Z
+38 to 42 hold. The review of 988b0d43 begins now. Meanwhile, in this order:
+43. (41) A start isn't refused while a job of the row isn't concluded (lifecycle/internal/bracket/updater.go:93), and the end of any run overwrites `LastReturn` with its own `job_id`, empty for a start (runtime/internal/commands/end_execution.go:56). An update that ran through, its job not yet recorded, then a start that ends: the job is called interrupted and the old manifest goes over the new files. What a job's run ended with must not be lost to a later run: conclude the job of a row before its next run begins, or keep the job's own ending until the job is concluded. Take the one with less code. Test with Core ended in between, and with a start between the end of the update and its conclusion.
+44. "A cancel could miss a dependency step begun between its look and its end": mend it, the look and the end belong under one turn. Test with a signal between the two.
+45. Merge claude/atlantis-output at 7c82d6d6: its last small mends follow in a later hash, but it has the tests that fail in Alpine and the two of `killed` put right. Where both mended the same thing the output part's version stays. Then the job `test-coverage` once more as ci.yml has it: only the IPv6 tests may be red.
+46. One parameter a line in runtime/internal/recoverer_test.go:99, 291, 399, 413, 424.
+Then FINISHED with the hash.
