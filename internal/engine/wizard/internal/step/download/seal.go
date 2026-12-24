@@ -30,13 +30,13 @@ func newSeal(
 
 func sealAt(
 	path string,
-) (seal, error) {
+) (kept seal, err error) {
 	written, err := os.ReadFile(filepath.Clean(path + sealSuffix))
 	if err != nil {
 		return seal{}, err
 	}
-	var kept seal
-	return kept, json.Unmarshal(written, &kept)
+	err = json.Unmarshal(written, &kept)
+	return kept, err
 }
 
 func (s seal) fits(

@@ -1,6 +1,7 @@
 package download_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	stepdownload "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/download"
 )
 
@@ -76,6 +78,41 @@ func TestClaimHolding_ALiteralDigest_CountsAgainAfterACheck(
 			require.NoError(t, err)
 			assert.Equal(t, string(content), string(got))
 			assert.Equal(t, tc.wantAsks, server.asksOf("/tool"))
+		})
+	}
+}
+
+func TestClaimHolding_TheCheckOfAKeptFile_CanBeStoppedOrFail(
+	t *testing.T,
+) {
+	content := []byte("the release")
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	testCases := []struct {
+		name string
+		ctx  context.Context
+		hurt func(held string)
+		want string
+	}{
+		{"stopped", stopped, func(string) {}, "context canceled"},
+		{"its seal cannot be written", t.Context(), func(held string) {
+			require.NoError(t, os.Remove(held+".seal"))
+			require.NoError(t, os.Mkdir(held+".seal", 0o750))
+		}, "seal a held file"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, url := newMirror(t, map[string][]byte{"/tool": content})
+			s := fetchStep(url+"/tool", "tool", "sha256:"+digestOf(content))
+			req := aheadRequest(t, nil)
+			require.NoError(t, stepdownload.ClaimHolding(req.Holding, "job-1 c1"))
+			fetchAll(t, req, s)
+			tc.hurt(heldPath(t, req.Holding))
+			require.NoError(t, stepdownload.ClaimHolding(req.Holding, "job-2 c1"))
+
+			err := stepdownload.FetchAhead(tc.ctx, req, []domainstep.Step{s}, ignoreProgress)
+
+			assert.ErrorContains(t, err, tc.want)
 		})
 	}
 }

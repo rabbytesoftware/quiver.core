@@ -387,18 +387,22 @@ func TestResume_ServerStopsSending_Stalls(
 		{"in the middle", contentOf('a')[:halfway]},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				cfg := config.Default()
-				cfg.HTTPClient = silentTransport(tc.sent)
-				started := time.Now()
+		t.Run(tc.name, func(t *testing.T) { synctest.Test(t, stalling(tc.sent)) })
+	}
+}
 
-				err := strategies.Resume(t.Context(), cfg, "http://silent", filepath.Join(t.TempDir(), "f"), ignoreReport)
+func stalling(
+	sent []byte,
+) func(t *testing.T) {
+	return func(t *testing.T) {
+		cfg := config.Default()
+		cfg.HTTPClient = silentTransport(sent)
+		started := time.Now()
 
-				require.ErrorIs(t, err, strategies.ErrStalled)
-				assert.Equal(t, config.DefaultIdleTimeout, time.Since(started))
-			})
-		})
+		err := strategies.Resume(t.Context(), cfg, "http://silent", filepath.Join(t.TempDir(), "f"), ignoreReport)
+
+		require.ErrorIs(t, err, strategies.ErrStalled)
+		assert.Equal(t, config.DefaultIdleTimeout, time.Since(started))
 	}
 }
 

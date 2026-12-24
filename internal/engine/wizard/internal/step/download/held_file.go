@@ -85,9 +85,10 @@ func (f heldFile) promise(
 	}
 	promised := slices.Clone(kept.Destinations)
 	for _, destination := range destinations {
-		if !slices.Contains(promised, destination) {
-			promised = append(promised, destination)
+		if slices.Contains(promised, destination) {
+			continue
 		}
+		promised = append(promised, destination)
 	}
 	if len(promised) == len(kept.Destinations) {
 		return nil

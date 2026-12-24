@@ -31,7 +31,8 @@ func TestSourceOf(
 		{"an address with an unknown value", "https://x/${NOPE}", "", source{url: "https://x/${NOPE}"}, false},
 		{
 			"a checksum with an unknown value", "https://x/tool", "${NOPE}",
-			source{url: "https://x/tool", checksum: "${NOPE}", declaredChecksum: "${NOPE}"}, false,
+			source{url: "https://x/tool", checksum: "${NOPE}", declaredChecksum: "${NOPE}"},
+			false,
 		},
 		{"a checksum that came out empty", "https://x/tool", "${EMPTY}", source{url: "https://x/tool", declaredChecksum: "${EMPTY}"}, false},
 	}

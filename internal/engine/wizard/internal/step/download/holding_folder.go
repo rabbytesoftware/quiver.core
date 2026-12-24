@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 )
@@ -69,19 +70,16 @@ func clearEntries(
 	folder string,
 	entries []fs.DirEntry,
 ) error {
-	foreign := 0
-	var failures []error
+	isForeign := func(entry fs.DirEntry) bool { return entry.Name() != ownerFile && !heldName.MatchString(entry.Name()) }
+	failures := []error{}
 	for _, entry := range entries {
 		name := heldName.FindStringSubmatch(entry.Name())
-		if name == nil && entry.Name() != ownerFile {
-			foreign++
+		if name == nil {
 			continue
 		}
-		if name != nil {
-			failures = append(failures, clearHeld(filepath.Join(folder, name[1])))
-		}
+		failures = append(failures, clearHeld(filepath.Join(folder, name[1])))
 	}
-	if foreign > 0 {
+	if slices.ContainsFunc(entries, isForeign) {
 		return errors.Join(failures...)
 	}
 	return errors.Join(append(failures, removed(filepath.Join(folder, ownerFile)), removed(folder))...)

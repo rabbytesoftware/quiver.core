@@ -57,6 +57,17 @@ func TestPartial_Open_StartsOverWithoutTheOldMark(
 	assert.NoFileExists(t, path+markSuffix)
 }
 
+func TestPartial_Open_AMarkThatCannotBeForgotten_IsAnError(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "file.part")
+	require.NoError(t, os.MkdirAll(filepath.Join(path+markSuffix, "inside"), 0o750))
+
+	_, err := partialAt(path).open(0, `"1"`)
+
+	assert.ErrorContains(t, err, "forget the mark:")
+}
+
 func TestDiscardPartial(
 	t *testing.T,
 ) {

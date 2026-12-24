@@ -15,7 +15,7 @@ func TestDuplicate_IsAFileOfItsOwn(
 ) {
 	testCases := []struct {
 		name string
-		make func(ctx context.Context, from string, to string) error
+		make func(ctx context.Context, from, to string) error
 	}{
 		{"the way this machine prefers", duplicate},
 		{"copied", copyFile},

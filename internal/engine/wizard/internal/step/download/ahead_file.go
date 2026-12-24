@@ -21,8 +21,7 @@ type aheadFile struct {
 func filesAhead(
 	req wizstep.Request,
 	steps []domainstep.Step,
-) []aheadFile {
-	var files []aheadFile
+) (files []aheadFile) {
 	for _, s := range steps {
 		files = withFileOf(files, req, s)
 	}

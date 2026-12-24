@@ -152,7 +152,7 @@ func verifyChecksum(
 	if err != nil {
 		return fmt.Errorf("download: checksum: open %s: %w", file, err)
 	}
-	defer rc.Close() //nolint:errcheck
+	defer func() { _ = rc.Close() }()
 
 	digest := sha256.New()
 	if err := copyUntilCancelled(ctx, digest, rc); err != nil {
