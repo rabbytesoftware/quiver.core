@@ -1,5 +1,5 @@
-WORKING output at 566e28a3 merged, checks running
-2026-12-24T22:26:38Z
+FINISHED 2b022e23
+2026-12-24T22:37:43Z
 
 Report, code only.
 
@@ -43,6 +43,27 @@ Checks on 68f90425
 - gofmt, build, vet (linux with and without the integration tag, windows, darwin), golangci-lint --new-from-rev=ef042e40 (0 findings), build-docs (no difference): clean.
 - go test ./...: 285 packages passed, 1 failed, engine/netbridge with the two IPv6 tests. go test -race on core/fns/... and methodlist: 5 packages passed.
 - tests/integration with -race: 23 packages passed. The merge changes .gitattributes, one document and one unit test file, so Go answered 22 of them, and the unchanged unit packages, from its cache of the runs above.
+
+Join: output at 566e28a3, 2b022e23
+On 7d4b9adb, with its mend of the Footprint test on top.
+
+Decided
+- Git found no conflict; seven files were changed by both and read for sense.
+- recovery_row_test.go had 545 lines after the merge. What an interrupted run left of an app is tested in recovery_test.go now, beside RecoverTransients: 488 and 487 lines. Nothing else was changed by hand.
+- A launcher that ended while Core was away: the row is taken up with who goes on. The record of the app isn't touched by it, because only rows that install, update or uninstall change it.
+
+Checks on 2b022e23
+- gofmt, build, vet (linux with and without the integration tag, windows, darwin), golangci-lint --new-from-rev=62dbe360 (0 findings), build-docs (no difference): clean.
+- go test ./...: 286 packages passed, 1 failed, engine/netbridge with TestIsListenedOn and TestIsAnswered: no IPv6 here.
+- go test -race on the packages the merge changed: 13 passed.
+- test-coverage in golang:1.26-alpine itself, as root, with the flags of ci.yml, the packages split over two containers: 286 packages passed, the same one failed; 97.0 % in all.
+- tests/integration with -race: 23 packages passed, none from the cache.
+- TestPrintsALotWithoutALine_KeepsTheEnd didn't fail in these runs. That says little: it ran a few times only.
+- Not run on macOS or Windows; no long repeated runs.
+
+Not done or not certain
+- internal/engine/wizard/internal/step/run/handler_test.go has 550 lines, from the output part itself. Not touched, because commits on that part still follow.
+- The commits for 73 to 78 aren't in it.
 
 On 01d459cd: 7d4b9adb, for the one failure on Windows
 - 385dbcff asks each file by os.Lstat, so a file that disappears isn't counted on Windows either. The test expects 23 bytes in 3 files on every system now; withoutTheRemovedFile and the sentence on Windows in docs/spec/vault.md are gone. The import of `runtime` stays: two other tests of the file skip on Windows by it. That these two answers came together was missed in the first merge of output.
