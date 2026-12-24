@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
@@ -37,5 +39,32 @@ func TryHold(
 	if err := try(file); err != nil {
 		return nil, errors.Join(fmt.Errorf("filelock: %s: %w", path, err), file.Close())
 	}
+	sign(file)
 	return file, nil
+}
+
+func Holder(
+	path string,
+) (int, error) {
+	raw, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return 0, fmt.Errorf("filelock: %w", err)
+	}
+	holder, err := strconv.Atoi(string(raw))
+	if err != nil {
+		return 0, fmt.Errorf("filelock: %s: %w", path, err)
+	}
+	return holder, nil
+}
+
+func sign(
+	file *os.File,
+) {
+	err := file.Truncate(0)
+	if err == nil {
+		_, err = file.WriteAt([]byte(strconv.Itoa(os.Getpid())), 0)
+	}
+	if err != nil {
+		slog.Warn("filelock: write who holds the lock", "path", file.Name(), "err", err)
+	}
 }

@@ -2,6 +2,7 @@ package filelock_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -58,4 +59,39 @@ func TestHold_NoFolder_Fails(
 
 	require.ErrorContains(t, err, "filelock: ")
 	assert.Nil(t, held)
+}
+
+func TestHolder_IsWhoeverHoldsItLast(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "core.lock")
+	require.NoError(t, os.WriteFile(path, []byte("99999999999"), 0o600))
+	held, err := filelock.TryHold(path)
+	require.NoError(t, err)
+
+	holder, err := filelock.Holder(path)
+
+	require.NoError(t, err)
+	assert.Equal(t, os.Getpid(), holder)
+	require.NoError(t, held.Close())
+}
+
+func TestHolder_NobodyIsNamed_Fails(
+	t *testing.T,
+) {
+	empty := filepath.Join(t.TempDir(), "core.lock")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	for name, path := range map[string]string{
+		"no number": empty,
+		"no file":   empty + ".missing",
+	} {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			holder, err := filelock.Holder(path)
+
+			require.ErrorContains(t, err, "filelock: ")
+			assert.Zero(t, holder)
+		})
+	}
 }

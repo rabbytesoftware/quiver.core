@@ -263,7 +263,7 @@ For the full type catalog see [domain.md](domain.md). For namespaces and `namesp
 | `core/logger` | `slog` initialization. Stderr-only when disabled; rotating file under `logs/Quiver.log` plus stdout when enabled. |
 | `core/shutdown` | Bounded release of what a process holds: `Sequence` and `Split` run ordered phases, `Share` is a part of the time a context has left, and `Group` owns background work, so a stop refuses more of it, cancels what runs and waits for it. Work started with `Linger` gets half of the time a stop has before it is cancelled. `Wait` refuses more too, but lets what runs finish. |
 | `core/tick` | Waiting for the next tick or for a length of time, until a context ends. |
-| `core/filelock` | An exclusive lock on a file that the system lets go of when its process ends. |
+| `core/filelock` | An exclusive lock on a file that the system lets go of when its process ends. The file names who held it last. |
 | `core/turn` | `Turn[K]` lets work on one key wait for the work before it on the same key, for as long as its context allows. Work on two keys never waits for each other. |
 | `core/fns` | FetchNShare — strategy-dispatched filesystem and HTTP I/O (`Read`, `Write`, `Download`, `Fetch`, `Copy`, etc.). Local strategy for paths, remote strategy for `http://` and `https://` URLs. |
 
