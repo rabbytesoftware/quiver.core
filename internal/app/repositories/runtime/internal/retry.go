@@ -22,7 +22,7 @@ func superviseExecution(
 	hooks CatalogHooks,
 	w wizardPkg.Wizard,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-) {
+) bool {
 	d := drain{axRuntime: axRuntime, hooks: hooks, ns: req.Namespace, executionID: executionID, method: req.Method, processes: w}
 	d.events(ctx, exec)
 	if retried, ok := retryOnChecksumMismatch(ctx, exec, d.report, req, executionID, hooks, w, axRuntime); ok {
@@ -30,6 +30,7 @@ func superviseExecution(
 		d.events(ctx, exec)
 	}
 	d.finish(ctx, exec)
+	return !d.report.goesOn
 }
 
 func retryOnChecksumMismatch(

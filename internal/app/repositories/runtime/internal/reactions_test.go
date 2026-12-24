@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -30,11 +31,11 @@ func begun(
 	w wizard.Wizard,
 	method string,
 	steps []domainRuntime.StepProgress,
-) {
+) asynx.Asynx[domainRuntime.ArrowRuntime] {
 	t.Helper()
 	row := rowOf(domain.ArrowStateRunning, method, 0, steps)
 	row.Execution.StartedAt = time.Time{}
-	begunWith(t, hooks, w, row)
+	return begunWith(t, hooks, w, row)
 }
 
 func begunWith(
@@ -42,13 +43,14 @@ func begunWith(
 	hooks runtimeinternal.CatalogHooks,
 	w wizard.Wizard,
 	row domainRuntime.ArrowRuntime,
-) {
+) asynx.Asynx[domainRuntime.ArrowRuntime] {
 	t.Helper()
 	ax := newTestAsynxRuntime(t)
 	require.NoError(t, runtimeinternal.RegisterReactions(ax, hooks, w))
 	_, err := ax.SendWait(t.Context(), begunRow{seededRow{row: row}})
 	require.NoError(t, err)
 	ax.WaitPublish()
+	return ax
 }
 
 func startsOnly(
@@ -132,9 +134,10 @@ func TestOnBegun_CoreIsAlreadyStopping_ClosesThePrintoutOnly(
 	drains := shutdown.NewGroup()
 	require.NoError(t, drains.Stop(t.Context()))
 	out := &prints{calls: make(chan string, 2)}
+	run := newFakeExecution("")
+	run.close()
 
-	begun(t, runtimeinternal.CatalogHooks{Drains: drains, Printout: out},
-		startsOnly(newFakeExecution("")), domain.MethodInstall, plainSteps())
+	begun(t, runtimeinternal.CatalogHooks{Drains: drains, Printout: out}, startsOnly(run), domain.MethodInstall, plainSteps())
 
 	close(out.calls)
 	var calls []string
@@ -169,12 +172,59 @@ func TestOnBegun_CoreStops_WaitsForARunThatEndsWithIt(
 	}
 }
 
+func TestOnBegun_RunGoesOnWithoutCore_KeepsItsOutputOpen(
+	t *testing.T,
+) {
+	stopped := shutdown.NewGroup()
+	require.NoError(t, stopped.Stop(t.Context()))
+	tests := map[string]shutdown.Group{
+		"started while Core was stopping": stopped,
+		"already followed":                shutdown.NewGroup(),
+	}
+	for name, drains := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			out := &prints{calls: make(chan string, 2)}
+			begun(t, runtimeinternal.CatalogHooks{Drains: drains, Printout: out},
+				startsOnly(newFakeExecution("")), domain.MethodExecute, plainSteps())
+
+			require.NoError(t, drains.Stop(t.Context()))
+
+			assert.Equal(t, "open _execute run-1", <-out.calls)
+			assert.Empty(t, out.calls)
+		})
+	}
+}
+
+func TestOnBegun_CoreStops_RecordsWhatHasAlreadyHappened(
+	t *testing.T,
+) {
+	drains, run := shutdown.NewGroup(), newFakeExecution("")
+	run.emit(wizard.Event{Kind: wizard.EventKindPID, PID: 4821, StartedAt: startedAt})
+	ax := begun(t, runtimeinternal.CatalogHooks{Drains: drains}, startsOnly(run), domain.MethodExecute, plainSteps())
+
+	require.NoError(t, drains.Stop(t.Context()))
+
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, &domainRuntime.Process{PID: 4821, StartedAt: startedAt}, got.Process)
+}
+
 func TestOnBegun_CoreStops_LeavesARunThatOutlivesIt(
 	t *testing.T,
 ) {
 	drains, run := shutdown.NewGroup(), newFakeExecution("")
-	defer run.close()
-	begun(t, runtimeinternal.CatalogHooks{Drains: drains}, startsOnly(run), domain.MethodExecute, plainSteps())
+	ax := begun(t, runtimeinternal.CatalogHooks{Drains: drains}, startsOnly(run), domain.MethodExecute, plainSteps())
+	before, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
 
-	assert.NoError(t, drains.Stop(t.Context()))
+	require.NoError(t, drains.Stop(t.Context()))
+	run.emit(wizard.Event{Kind: wizard.EventKindPID, PID: 4821})
+	run.close()
+
+	ax.WaitPublish()
+	after, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
 }

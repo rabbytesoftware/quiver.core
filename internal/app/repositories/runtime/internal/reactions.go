@@ -57,22 +57,34 @@ func onBegun(
 	release := openPrintout(ctx, hooks, run.ID, &request)
 	exec := w.Start(ctx, request)
 
-	supervise := func() {
-		defer release()
-		superviseExecution(ctx, exec, request, run.ID, hooks, w, axRuntime)
+	supervise := func(ctx context.Context) {
+		if superviseExecution(ctx, exec, request, run.ID, hooks, w, axRuntime) {
+			release()
+		}
 	}
-	if !wizardPkg.EndsWithCore(request) {
-		supervise = letGo(supervise)
+	if wizardPkg.EndsWithCore(request) {
+		supervise = toItsEnd(supervise)
 	}
-	if !hooks.Drains.Go(ctx, func(context.Context) { supervise() }) {
+	if !hooks.Drains.Go(ctx, supervise) && isOver(exec) {
 		release()
 	}
 }
 
-func letGo(
-	run func(),
-) func() {
-	return func() { go run() }
+func isOver(
+	exec wizardPkg.Execution,
+) bool {
+	select {
+	case <-exec.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+func toItsEnd(
+	run func(ctx context.Context),
+) func(ctx context.Context) {
+	return func(ctx context.Context) { run(context.WithoutCancel(ctx)) }
 }
 
 func openPrintout(

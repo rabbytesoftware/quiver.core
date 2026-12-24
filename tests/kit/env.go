@@ -141,10 +141,6 @@ func (e *Env) Close() {
 	e.closeOnce.Do(e.closeFn)
 }
 
-// CloseWithoutKilling shuts down the HTTP server and DB but does NOT cancel the
-// execution context. OS processes (e.g. sleep 3600) spawned by running arrows
-// remain alive after this call — useful for testing alive-PID crash recovery.
-// It is safe to call multiple times (shares the same once guard as Close).
 func (e *Env) CloseWithoutKilling() {
 	e.closeOnce.Do(e.closeWithoutKillingFn)
 }
@@ -350,6 +346,15 @@ func BuildEnv(
 		catalog.close()
 		collections.close()
 	}
+	stopCore := func() {
+		closeHTTP()
+		cancel()
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer shutdownCancel()
+		_ = appContainer.Shutdown(shutdownCtx)
+		_ = engines.Shutdown(shutdownCtx)
+		_ = adapters.Close()
+	}
 	e := &Env{
 		URL:         baseURL,
 		Home:        home,
@@ -363,17 +368,9 @@ func BuildEnv(
 		collections: collections,
 		closeFn: func() {
 			killSurvivingProcesses(states, pids, engines.Wizard)
-			closeHTTP()
-			cancel()
-			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer shutdownCancel()
-			_ = appContainer.Shutdown(shutdownCtx)
-			_ = engines.Shutdown(shutdownCtx)
-			_ = adapters.Close()
+			stopCore()
 		},
-		closeWithoutKillingFn: func() {
-			closeHTTP()
-		},
+		closeWithoutKillingFn: stopCore,
 		closeCrashingFn: func() {
 			closeHTTP()
 			cancel()

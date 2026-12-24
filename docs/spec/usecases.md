@@ -131,7 +131,7 @@ Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, 
 Registered in `internal/reactions.go`:
 
 1. On every `runtime.begun.*` event, the runtime repository opens the file for the run's output and calls `wizard.Start(ctx, RunRequest{...})`, or `wizard.Attach` for a process that was adopted. Both return an `Execution` value with an event channel.
-2. The repository's `shutdown.Group` (`drains`) admits the goroutine and, at a shutdown, waits for it when the run ends with Core (`wizard.EndsWithCore`: a one-shot method, a run that holds a surface), when it runs beside the arrow, or when it follows a process Core didn't start. If shutdown has already started the goroutine never runs.
+2. The repository's `shutdown.Group` (`drains`) admits the goroutine and, at a shutdown, waits for it when the run ends with Core (`wizard.EndsWithCore`: a one-shot method, a run that holds a surface), when it runs beside the arrow, or when it follows a process Core didn't start. The drain of a run that outlives Core stops listening at that moment and records nothing more. If shutdown has already started the goroutine never runs.
 3. The goroutine in `internal/hooks.go::drainExecution` ranges over `exec.Events()` and translates each wizard event:
    - `EventKindStepStarted/Completed/Failed` → `AdvanceStep`, with the last lines of its output for a `run` step that failed
    - `EventKindPID` → `RecordPID`

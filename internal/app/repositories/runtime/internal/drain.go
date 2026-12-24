@@ -49,8 +49,32 @@ func (d *drain) events(
 	exec wizardPkg.Execution,
 ) {
 	d.report = drainReport{}
-	for evt := range exec.Events() {
-		d.apply(ctx, evt)
+	for evt, ok := d.next(ctx, exec); ok; evt, ok = d.next(ctx, exec) {
+		d.apply(context.WithoutCancel(ctx), evt)
+	}
+}
+
+func (d *drain) next(
+	ctx context.Context,
+	exec wizardPkg.Execution,
+) (wizardPkg.Event, bool) {
+	select {
+	case evt, ok := <-exec.Events():
+		return evt, ok
+	case <-ctx.Done():
+		return d.pending(exec)
+	}
+}
+
+func (d *drain) pending(
+	exec wizardPkg.Execution,
+) (wizardPkg.Event, bool) {
+	select {
+	case evt, ok := <-exec.Events():
+		return evt, ok
+	default:
+		d.report.goesOn = true
+		return wizardPkg.Event{}, false
 	}
 }
 
@@ -177,8 +201,9 @@ func (d *drain) finish(
 	if d.report.superseded {
 		return
 	}
+	ctx = context.WithoutCancel(ctx)
 	outcome := exec.Outcome()
-	if outcome == "" {
+	if d.report.goesOn || outcome == "" {
 		slog.DebugContext(ctx, "runtime: the run goes on without Core", "ns", d.ns)
 		return
 	}
