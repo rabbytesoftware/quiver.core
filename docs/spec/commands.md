@@ -50,7 +50,7 @@ flowchart LR
 
 ## Arrow Commands
 
-`Arrow` is the catalog aggregate. It carries the parsed manifest fields (meta, variables, netbridge ports, target binaries, readme), installation flags (`UserInstalled`, `InstalledAt`, `LastUsedAt`), and version state: the stored `SelectorKind`, what is installed (`Resolved{Ref, Commit, Fingerprint}`) and what is ahead (`Available`, nil when current). Arrows have no execution state — that lives on `ArrowRuntime`. The aggregate identity is the namespace string `host.tld/org/repo@selector`; the selector never changes for the life of the aggregate, so an update is an in-place `AdvanceArrow`, never a new aggregate. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
+`Arrow` is the catalog aggregate. It carries the parsed manifest fields (meta, variables, netbridge ports, target binaries, readme), installation flags (`UserInstalled`, `InstalledAt`, `LastUsedAt`), and version state: the stored `SelectorKind`, what is installed (`Resolved{Ref, Commit, Fingerprint}`) what is ahead (`Available`, nil when current) and whether an app was placed (`AppPlaced`, nil when not known). Arrows have no execution state — that lives on `ArrowRuntime`. The aggregate identity is the namespace string `host.tld/org/repo@selector`; the selector never changes for the life of the aggregate, so an update is an in-place `AdvanceArrow`, never a new aggregate. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
 
 Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. The repository checks `Exists` first and returns `ErrNotFound` if the aggregate is unknown. Forget triggers `OnArrowRemoved` reactions: graph dependency cleanup, runtime forget, and vault work-dir deletion.
 
@@ -64,6 +64,7 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 | `RecordAvailable` | `arrow.available_checked.<ns>` | yes | `current != nil` and `current.Resolved` equals the `Resolved` the answer was judged against | namespace |
 | `RecordStars` | `arrow.stars_checked.<ns>` | yes | `current != nil` and its last star check is not later than this one | namespace |
 | `RecordUsage` | `arrow.measured.<ns>` | yes | `current != nil`, installed, with another number of bytes or files than this one, not measured later than this | namespace |
+| `RecordApp` | `arrow.app_recorded.<ns>` | yes | `current != nil` | namespace |
 | `RefreshManifest` | `arrow.manifest_refreshed.<ns>` | yes | `current != nil` | namespace |
 | `AdvanceArrow` | `arrow.advanced.<ns>` | yes | `current != nil` | namespace |
 
@@ -77,7 +78,7 @@ Promotes an existing arrow to user-installed status without mutating any other f
 
 ### `MarkInstalled` / `MarkUninstalled` (`arrow.installed` / `arrow.uninstalled`)
 
-Stamp and clear `InstalledAt`. Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. An uninstall also forgets `Usage`, since there is nothing left to measure. It leaves everything else: `UserInstalled` records the wish to keep the arrow in the catalog, which an uninstall doesn't take back.
+Stamp and clear `InstalledAt`. Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. An uninstall also forgets `Usage`, since there is nothing left to measure, and `AppPlaced`, since nothing is placed any more. It leaves everything else: `UserInstalled` records the wish to keep the arrow in the catalog, which an uninstall doesn't take back.
 
 ### `MarkLastUsed` (`arrow.last_used`)
 
@@ -100,6 +101,17 @@ Records how much space the arrow's own folder takes (`Usage`: bytes, files, and 
 - A number for a row that isn't installed: the arrow may have been uninstalled while its folder was being counted.
 
 Every other command keeps the number, except `MarkUninstalled`.
+
+### `RecordApp` (`arrow.app_recorded`)
+
+Records whether the arrow has an app that can be started (`AppPlaced`), or that it isn't known (nil). Sent while a run ends, before the run's own end, and only when the answer changed. The wizard is asked (`HasApp`), and it looks for the app the way a start does:
+
+| The run | The app is there | It isn't |
+|---|---|---|
+| An install or update that succeeded | true | false |
+| An update that failed or was cancelled | as it was; true if it was false | false |
+| An install that failed, or a run that was interrupted because Core ended | true | not known, nothing is installed |
+| A start that failed because it found no app | | false |
 
 ### `RefreshManifest` (`arrow.manifest_refreshed`)
 

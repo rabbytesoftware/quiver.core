@@ -111,6 +111,7 @@ manifold contexts) — in those uses the installation fields stay zero.
 | `Available`            | `*Available{Ref, Commit}`           | What the last version check found ahead of `Resolved`; `nil` when current. "Outdated" is derived from it. |
 | `Stars`                | `*int`                              | The repository's stars; `nil` when they were never learned, which is not 0. |
 | `StarsCheckedAt`       | `time.Time`                         | When the host was last asked for them, also when it didn't answer; zero if never. |
+| `AppPlaced`            | `*bool`                             | Whether the install or update placed an app that can be started; `nil` when that isn't known (a row from before it was recorded, nothing installed). An uninstall clears it. |
 
 `ArrowMeta` carries: `Name`, `Description`, `License`, `URL`,
 `Maintainers []Credit`, `Credits []Credit`, `Tags []string`, `Media`, and `Generator *ArrowGenerator`
@@ -256,8 +257,16 @@ domain time).
 methods. `Update` is an authored override of the default install→uninstall→
 install dance.
 
-`Target.Startable()` is true when `Execute` has steps, and `Arrow.Startable(os)` asks
-the target of one platform (false without one). It is the only place that decides it:
+`Arrow.StartBlock(os)` says what keeps an arrow from being started on one platform:
+
+| `StartBlock` | When |
+|---|---|
+| `no_target` | The arrow isn't made for the platform. |
+| `no_steps` | `Execute` has no steps. |
+| `no_app` | A step the start can't go on without runs `${ARROW_APP}`, and `AppPlaced` is false. `nil` doesn't block: an old row is still offered. |
+| empty | Nothing: it can be started. |
+
+`Arrow.Startable(os)` is true when nothing blocks it. It is the only place that decides it:
 the runtime refuses an `_execute` by it, and the arrow list and stream report it.
 
 ---

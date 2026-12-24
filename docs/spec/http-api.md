@@ -101,6 +101,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrInvalidPairingCode` | 400 | `invalid_pairing_code` | `"invalid or expired pairing code"` |
 | `ErrUnauthorized` | 401 | `unauthorized` | `"unauthorized"` |
 | `ErrNoSurface` | 503 | `no_surface` | `"arrow has no open surface"` |
+| `ErrNoApp` | 422 | `no_app` | `"the arrow installed no app that could be started"` |
 | `ErrExecutionSuperseded` | 500 | `execution_superseded` | `"internal error"` |
 | `ErrServiceFailed` | 422 | `service_failed` | `"a service of the arrow could not be started"` |
 | `ErrExtensionRemovalFailed` | 422 | `extension_removal_failed` | `"an extension could not be removed"` |
@@ -228,7 +229,7 @@ Response shape (query envelope, `data` is a list):
 
 `ref` is the selector the row is filed under and is always set. `resolved_ref` is the ref the row resolved to — the version, since an arrow manifest declares none of its own — and is empty only for a row that never resolved one. Whether anything is on disk is `installed_at`'s to say: it is omitted until a successful `_install` stamps it, and again after an `_uninstall`. `last_used_at` is stamped when a successful `_execute` run completes, and is omitted while the row has never been run. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
 
-`startable` is always present: `true` when the arrow has an `execute` with steps for the machine the daemon runs on, `false` when it has none or isn't made for that machine. It is the rule `POST /runtime/{ns}/execute` itself refuses by (`method_not_found`, `platform_not_supported`), and it says nothing about `state`: an arrow that isn't installed yet can be `startable`. Each entry of `versions` carries its own. The one beside `name` speaks for the first entry, as `name`, `media` and `compatible_os` do. The `upserted` messages of the stream carry it too, for the row they name.
+`startable` is always present: `true` when the arrow has an `execute` with steps for the machine the daemon runs on, `false` when it has none, isn't made for that machine, or can only be started through a desktop app that its install didn't place. While it isn't known whether an app was placed it is `true`. It is the rule `POST /runtime/{ns}/execute` itself refuses by (`method_not_found`, `platform_not_supported`, `no_app`), before anything runs, and it says nothing about `state`: an arrow that isn't installed yet can be `startable`. Each entry of `versions` carries its own. The one beside `name` speaks for the first entry, as `name`, `media` and `compatible_os` do. The `upserted` messages of the stream carry it too, for the row they name.
 
 #### GET /arrow/{ns}/usage — Disk usage
 

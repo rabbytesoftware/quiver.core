@@ -1853,7 +1853,7 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-                        "description": "State violation, e.g. an update while the previous one is still settling",
+                        "description": "State violation, e.g. an update while the previous one is still settling, or a start of an arrow that installed no app (no_app)",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }

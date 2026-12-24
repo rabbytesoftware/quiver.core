@@ -53,7 +53,7 @@ Each repository owns exactly one Asynx aggregate (or in `Graph`'s case, a derive
 
 ### 2.1 Arrow repository
 
-Public methods (selected): `Add`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `MeasureUsage`, `RecordUsage`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
+Public methods (selected): `Add`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `RecordApp`, `MeasureUsage`, `RecordUsage`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
 
 Commands sent (one file each in `internal/commands/`; see [commands.md](commands.md)):
 
@@ -66,6 +66,7 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 | `RecordAvailable` | `arrow.available_checked.<ns>` | Records what a version check found ahead (`Available`), guarded by the `Resolved` it was judged against. |
 | `RecordStars` | `arrow.stars_checked.<ns>` | Records what a star check learned, for every row of the repository. |
 | `RecordUsage` | `arrow.measured.<ns>` | Records what the arrow's folder takes, when the number changed. |
+| `RecordApp` | `arrow.app_recorded.<ns>` | Records whether the arrow has an app that can be started, when the answer changed. |
 | `RefreshManifest` | `arrow.manifest_refreshed.<ns>` | Replaces the manifest fields, leaving `Resolved` / `Available` alone. Stages the target manifest for an update. |
 | `AdvanceArrow` | `arrow.advanced.<ns>` | Moves `Resolved` to the target, replaces the manifest with the target's, clears `Available`. The only way a row changes version. |
 
@@ -149,6 +150,8 @@ Invoked from `Start(ctx)` (called by the container's `Start` hook). Walks every 
 | `installing`, `uninstalling`, `updating` | n/a | `RecoverInterrupted{ns}` (reset to `absent` — partial work is unsafe). |
 | `stopping`, `draining` | n/a | `RecoverInterrupted{ns}` (reset to `ready`). |
 | `absent`, `ready`, `detached`, `removed`, `outdated` | n/a | No-op (already stable). |
+
+Before an `installing`, `uninstalling` or `updating` row is reset, `RecordApp` records whether the run had already placed an app; without one it isn't known any more.
 
 #### Shutdown
 

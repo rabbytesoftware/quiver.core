@@ -73,6 +73,7 @@ To stop a running `_execute`, the app layer cancels the per-execution context (o
 | `Start(ctx, req) Execution` | Launches a goroutine to execute `req.Steps` sequentially; returns the `Execution` handle immediately |
 | `Shutdown(ctx) error` | Cancels every active execution's root context, waits (bounded by `ctx`) for goroutines to drain, returns `nil` on success or `ctx.Err()` on timeout |
 | `ProcessAlive(pid) bool` | Reports whether the OS process with the given PID is currently running; delegated to the runtime sub-engine. Used by app-layer crash recovery to decide between "detach to running process" and "recover interrupted state" |
+| `HasApp(ctx, workdir) (bool, error)` | Reports whether the workdir's arrow has an app that a start would find: the one its last install or update exposed, still there and executable. An error means that it can't be told |
 | `PathStatus(ctx) (PathStatus, error)` | Reports whether `~/.quiver/bin` is on `PATH` and which shell files configure it; backs `GET /v0/system/path` |
 | `SetupPath(ctx) (PathStatus, error)` | Appends `~/.quiver/bin` to the user's `PATH` (shell rc files, or the user `Path` on Windows, then broadcasts `WM_SETTINGCHANGE` so Explorer and new terminals see it); runs only on explicit user action (`POST /v0/system/path`), never on its own |
 
@@ -173,7 +174,7 @@ Placing an arrow's `expose` entries on the host is a side effect of running its 
 
 - **Expose.** When the loop reaches the run's contiguous `expose` steps it applies them in one shelf pass — a macOS `.app` bundle moved out of the workdir relocates CLI entries pointing into it, and the pass prunes the entries of the same bare namespace it did not place — then reports every step on its own: `step.completed` when the entry was placed, or when an `auto` entry resolved to nothing (the event then carries a `Note` such as `nothing exposed: no executable found`, and the skip is logged at info), `step.failed` with an error wrapping `ErrRefused` when the shelf declined it (a name owned by another namespace or by the user, a target outside the workdir, …). A refusal fails its step, never the run. Every non-fatal step failure, an `expose` refusal included, is also logged as a warning (`slog`) with the namespace and step index, so it is visible outside the step progress. Because the steps come last, a fatal failure earlier in the run leaves nothing exposed.
 - **Unexpose.** Removes only the entries that point into this run's workdir, plus entries of the same bare namespace whose workdir no longer exists. Ownership lives on each entry — the symlink target, the `X-Quiver-Namespace`/`X-Quiver-Workdir` lines of a `.desktop` file, a Windows user `Path` entry lying inside the namespaces dir, the `quiver:<bare>|<workdir>` description of a Start Menu shortcut, the `net.quiver.namespace` xattr on a macOS bundle — so uninstalling `bat@v1` never removes an entry that `bat@v2` took over. Taking over is by bare namespace: applying `bat@v2` replaces `bat@v1`'s entry of the same name.
-- **`${ARROW_APP}`.** A `run` step whose command names it gets the executable of the app the arrow exposed. When there is none the step fails and says why, instead of starting a command with an empty path.
+- **`${ARROW_APP}`.** A `run` step whose command names it gets the executable of the app the arrow exposed. When there is none the step fails and says why, instead of starting a command with an empty path; its event wraps `ErrNoApp`.
 
 `unexpose` is non-fatal like `expose`: a failure in it is logged and the uninstall carries on.
 
@@ -185,7 +186,7 @@ Placing an arrow's `expose` entries on the host is a side effect of running its 
 
 Per OS, an entry is placed as follows. **macOS:** a CLI entry is a symlink in `~/.quiver/bin` (an unsigned Mach-O outside a bundle is ad-hoc signed on Apple silicon); a desktop entry moves the `.app` bundle into `/Applications`, else `~/Applications`, and tags it. **Linux:** a CLI entry is a symlink in `~/.quiver/bin`; a desktop entry is a `.desktop` file in `~/.local/share/applications`. **Windows:** a CLI entry appends the folder holding its `.exe` to the user `Path` (`HKCU\Environment\Path`, keeping its `REG_EXPAND_SZ` type and every existing entry, never prepending) and broadcasts `WM_SETTINGCHANGE`, the way winget does — the command is the executable's own name, whatever the entry's `name`, and two entries in one folder share one `Path` entry; `unexpose` drops only the claimed `Path` entries inside the namespaces dir. A desktop entry is a `.lnk` in the `Quiver` Start Menu folder, written and read in pure Go ([MS-SHLLINK]); an entry name Windows cannot hold (a reserved device name such as `CON`, or a trailing dot or space) is refused.
 
-The results travel only as the run's step progress; nothing outside the wizard knows the shelf exists. `PathStatus`/`SetupPath` are the one other door into it.
+The results travel only as the run's step progress; nothing outside the wizard knows the shelf exists. `PathStatus`/`SetupPath` and `HasApp` are the other doors into it.
 
 ### Step Request
 

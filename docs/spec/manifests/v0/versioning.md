@@ -196,6 +196,7 @@ Everything that changes as versions move lives inside the row:
 | `Available` | `*Available{Ref, Commit}` | What the last check found ahead of `Resolved`; `nil` when current |
 | `UserInstalled` | `bool` | Whether a user asked for this row directly (`true`) or it was pulled in as a dependency (`false`) |
 | `InstalledAt` | `time.Time` | When `_install` last succeeded; zero until then and again after `_uninstall` |
+| `AppPlaced` | `*bool` | Whether the install or update placed an app that can be started; `nil` when not known |
 
 - `Resolved` is set when the row is created (from the target the selector pointed at) and
   moved only by an advance (§8) or an adoption (§10). `Fingerprint` is the commit today:
@@ -254,6 +255,7 @@ classDiagram
         +Available *Available
         +UserInstalled bool
         +InstalledAt time.Time
+        +AppPlaced *bool
     }
 
     class Resolved {

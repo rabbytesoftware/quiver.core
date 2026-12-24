@@ -57,6 +57,7 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 | `arrow.available_checked.*` | `projectVersionCheck` | — | Read-model write (`Available`) + broadcast |
 | `arrow.stars_checked.*` | `projectStars` | — | Read-model write (`Stars`, `StarsCheckedAt`) + broadcast |
 | `arrow.measured.*` | `projectMeasured` | — | Read-model write (`Usage`) + broadcast |
+| `arrow.app_recorded.*` | `projectApp` | — | Read-model write (`AppPlaced`) + broadcast |
 | `arrow.user_installed.*` | `projectUsage` | — | Read-model write (`UserInstalled`) + broadcast |
 | `arrow.last_used.*` | `projectUsage` | — | Read-model write (`LastUsedAt`) + broadcast |
 | `OnForget` | `projectForgotten` | — | Read-model delete, then `OnArrowRemoved` callbacks, vault `DeleteWorkDir`, broadcast (removed) |
@@ -64,7 +65,7 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 - **A callback that fails** is logged and the arrow is still written. Nothing rebuilds the catalog from the event stream, so refusing the write would hide the arrow for good, with no way left to remove it. The next event of the same arrow runs the callback again.
 - **A forgotten arrow** goes the other way round. Its row goes first, because an arrow may be readable only while its dependency edges exist, and the edges go once nothing can read it. If the row can't be deleted, nothing after it runs. The removal is announced last.
 - **`Add` and `Remove`** return after these steps and not only after the write. The caller's next move is to install the arrow, and that reads the edges the event produced: returning earlier would let an arrow be removed while another still needs it.
-- **`MarkInstalled`, `MarkUninstalled` and `MarkLastUsed`** don't wait. They are sent while a run ends, and waiting there could close a circle between the two aggregates' workers.
+- **`MarkInstalled`, `MarkUninstalled`, `MarkLastUsed` and `RecordApp`** don't wait. They are sent while a run ends, and waiting there could close a circle between the two aggregates' workers.
 
 **Measuring** (`arrow/internal/measuring`) counts what an arrow's own folder takes. `MeasureUsage` only reads, and `RecordUsage` is what sends `arrow.measured`:
 
@@ -167,7 +168,7 @@ The hub fans out to all registered API-version `Subscriber`s. The current v0 sub
 |---|---|---|
 | `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | `arrow.installed.*`, `arrow.uninstalled.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
-| `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
+| `arrow.available_checked.*`, `arrow.app_recorded.*`, `arrow.user_installed.*`, `arrow.last_used.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | Asynx forget on arrow | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | `runtime.begun.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.step_advanced.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
