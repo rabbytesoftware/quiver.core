@@ -385,9 +385,9 @@ Returns **202 Accepted** with the mutation envelope as soon as the use case laye
 |---|---|---|
 | `extension_parent_missing` | Install, update, start or a custom method of an extension, and the arrow it extends isn't installed | `namespaces`: that arrow, without a version |
 | `extension_not_accepted` | The same methods, and the arrow it extends doesn't accept it. Also an update of an arrow that would strand an installed extension | `namespaces`: the extensions; `problems` as in §4 |
-| `extension_removal_failed` | Uninstall of an arrow, and an extension of it couldn't be uninstalled. The arrow is still installed | `namespaces`: that extension; `removed`: those that are gone; `message`: why |
+| `extension_removal_failed` | Uninstall of an arrow, and an extension of it couldn't be stopped or uninstalled. The arrow is still installed | `namespaces`: that extension; `removed`: those that are gone; `message`: why |
 
-Stop and uninstall of an extension are never refused with these. A step whose command names a version, a namespace or a value of a dependency or a folder that holds a character a shell reads, or a name that has no value, isn't run then, and its `status` is `completed`.
+Stop and uninstall of an extension are never refused with these, and every step runs. When a command names a version, a namespace, a value of a dependency or a folder that holds a character a shell reads, or a name that has no value, the program gets the name as it is written there, such as `${REF}`.
 
 #### GET /runtime, GET /runtime/{ns} — WebSocket subscriptions
 
