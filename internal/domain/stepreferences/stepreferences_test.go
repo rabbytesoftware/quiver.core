@@ -29,6 +29,11 @@ func TestStepReferences(
 			want:  map[string]struct{}{"TARGET_PATH": {}},
 		},
 		{
+			name:  "a name in the default of the shell",
+			steps: []step.Step{step.NewRunStep("clear", `echo "${CACHE:-${A:-${WORKDIR}}}/x" ${REF:-x}`, false, "1m", true)},
+			want:  map[string]struct{}{"WORKDIR": {}, "REF:-x": {}},
+		},
+		{
 			name:  "fetch names its url, destination and checksum",
 			steps: []step.Step{step.NewFetchStep("get", "${ASSET_URL}", "${WORKDIR}/x", "${ASSET_SUM}", "5m", true)},
 			want:  map[string]struct{}{"ASSET_URL": {}, "WORKDIR": {}, "ASSET_SUM": {}},

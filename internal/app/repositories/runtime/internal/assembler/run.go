@@ -9,8 +9,6 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-const shellOperators = ":=?#%+"
-
 type run struct {
 	ns     domain.Namespace
 	arrow  *domain.Arrow
@@ -39,14 +37,13 @@ func (r run) knows(
 	name string,
 ) bool {
 	isPort := slices.ContainsFunc(r.arrow.Netbridge, func(port netbridge.PortDef) bool { return port.Name == name })
-	isVariable := slices.ContainsFunc(r.arrow.Variables, func(declared domain.Variable) bool { return declared.Name == name })
-	return domain.IsReservedVariable(name) || isPort || isVariable || isOfAnotherArrow(name)
+	return isPort || domain.IsReservedVariable(name) || r.isOfDependency(name)
 }
 
-func isOfAnotherArrow(
+func (r run) isOfDependency(
 	name string,
 ) bool {
-	ns := domain.Namespace(name[:max(strings.LastIndex(name, "."), 0)])
-	host := ns.Domain()
-	return ns.Validate() == nil && strings.Contains(host, ".") && !strings.ContainsAny(host, shellOperators)
+	return slices.ContainsFunc(slices.Concat(r.target.Tools, r.target.Services), func(edge domain.DependencyEdge) bool {
+		return strings.HasPrefix(name, edge.Namespace.BareNamespace().String()+".")
+	})
 }

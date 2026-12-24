@@ -36,6 +36,11 @@ func (r Request) Expand(
 			return out.String()
 		}
 
+		if inner := strings.LastIndex(body[:end], varOpen); inner >= 0 {
+			out.WriteString(varOpen + body[:inner])
+			rest = body[inner:]
+			continue
+		}
 		if value, ok := r.Vars[body[:end]]; ok {
 			out.WriteString(value)
 		} else {

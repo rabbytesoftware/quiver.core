@@ -257,4 +257,5 @@ func TestRequest_Expand_ShellExpansionWrappingKnownName(t *testing.T) {
 	req := wizstep.Request{Vars: map[string]string{"VAR": "quiver-value"}}
 
 	assert.Equal(t, "${VAR:-fallback}", req.Expand("${VAR:-fallback}"))
+	assert.Equal(t, "${X:-${Y:-quiver-value}}/x", req.Expand("${X:-${Y:-${VAR}}}/x"))
 }

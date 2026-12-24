@@ -41,22 +41,26 @@ func TestRun_WrittenLeavesOutWhatCoreAdds(
 func TestRun_Knows(
 	t *testing.T,
 ) {
-	requested := run{arrow: &domain.Arrow{
-		Netbridge: []netbridge.PortDef{{Name: "GAME_PORT"}},
-		Variables: []domain.Variable{{Name: "WORLD"}},
-	}}
+	requested := run{
+		arrow: &domain.Arrow{Netbridge: []netbridge.PortDef{{Name: "GAME_PORT"}}},
+		target: domain.Target{
+			Tools:    []domain.DependencyEdge{{Namespace: libraryRow}},
+			Services: []domain.DependencyEdge{{Namespace: "my-host.com:8443/acme/base@stable"}},
+		},
+	}
 	testCases := map[string]bool{
 		"REF":                            true,
 		"ARROW_APP":                      true,
 		"GAME_PORT":                      true,
-		"WORLD":                          true,
 		libraryTool:                      true,
-		"my-host.com/acme/suite/one.BIN": true,
+		"my-host.com:8443/acme/base.BIN": true,
 		"HOME":                           false,
 		"REF:-x":                         false,
 		"DIR:-/usr/share/x.y":            false,
 		"DIR-/usr/share/x.y":             false,
-		"DIR:-a.b/c/d.e":                 false,
+		"DIR-./etc/app.conf":             false,
+		"CONF-a.b/c/d.e":                 false,
+		"github.com/acme/other.BIN":      false,
 		"FILE%.*":                        false,
 		"":                               false,
 	}
