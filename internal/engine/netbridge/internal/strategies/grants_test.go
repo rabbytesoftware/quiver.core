@@ -36,3 +36,38 @@ func TestGrants_Runs(
 		})
 	}
 }
+
+func keeping(
+	made []mapping,
+	granted grant,
+) *grants {
+	kept := newGrants()
+	for _, added := range made {
+		kept.keep(added, granted)
+	}
+	return kept
+}
+
+func TestGrants_MadeAt(
+	t *testing.T,
+) {
+	now := time.Date(2026, time.December, 24, 12, 0, 0, 0, time.UTC)
+	running := grant{network: home, until: now.Add(time.Second)}
+	tcp, udp := mapping{number: 8080, protocol: "TCP"}, mapping{number: 8080, protocol: "UDP"}
+	testCases := []struct {
+		name string
+		kept grant
+		made []mapping
+		want network
+	}{
+		{name: "nothing is kept"},
+		{name: "one that is over at this moment", made: []mapping{tcp}, kept: grant{network: home, until: now}},
+		{name: "one that runs", made: []mapping{tcp}, kept: running, want: home},
+		{name: "only the second protocol", made: []mapping{udp}, kept: running, want: home},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, keeping(tc.made, tc.kept).madeAt([]mapping{tcp, udp}, now))
+		})
+	}
+}
