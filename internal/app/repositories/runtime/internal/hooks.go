@@ -78,6 +78,12 @@ type Hooks interface {
 			rt domainRuntime.ArrowRuntime,
 		),
 	) error
+	OnRuntimeInherited(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
 	OnSideChanged(
 		fn func(
 			ctx context.Context,
@@ -199,6 +205,15 @@ func (h *hooks) OnRuntimePreinstalled(
 	),
 ) error {
 	return h.onDurable("runtime.preinstalled.*", fn)
+}
+
+func (h *hooks) OnRuntimeInherited(
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
+) error {
+	return h.onDurable("runtime.inherited.*", fn)
 }
 
 func (h *hooks) OnSideChanged(

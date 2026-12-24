@@ -43,6 +43,7 @@ func TestSettleDepSync(
 		want    *domainRuntime.DepSyncInfo
 	}{
 		{name: "nothing was touched"},
+		{name: "nothing was touched, and one stays", pending: left, want: &left},
 		{name: "all are gone", removed: java},
 		{name: "one stays", removed: java, pending: left, want: &left},
 	}
@@ -65,7 +66,7 @@ func failingRuntime(
 ) *appMocks.AsynxRuntime {
 	return &appMocks.AsynxRuntime{
 		GetFn: func(context.Context, string) (domainRuntime.ArrowRuntime, error) {
-			return domainRuntime.ArrowRuntime{PendingDepSync: &domainRuntime.DepSyncInfo{}}, readErr
+			return domainRuntime.ArrowRuntime{Ref: testNs(), PendingDepSync: &domainRuntime.DepSyncInfo{}}, readErr
 		},
 		SendWaitFn: func(
 			context.Context,

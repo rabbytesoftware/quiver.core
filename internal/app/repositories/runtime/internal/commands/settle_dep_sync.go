@@ -29,7 +29,7 @@ func (c SettleDepSync) ShouldSnapshot() bool {
 func (c SettleDepSync) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
-	if current == nil || current.PendingDepSync == nil {
+	if current == nil || current.Ref == "" {
 		return fmt.Errorf("settle dep sync: %w", asynxModels.ErrValidation)
 	}
 	return nil

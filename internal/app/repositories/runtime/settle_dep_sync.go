@@ -22,7 +22,7 @@ func (s *runtimeRepository) SettleDepSync(
 	if err != nil {
 		return fmt.Errorf("settle dep sync %s: %w", ns, err)
 	}
-	if current == nil || current.PendingDepSync == nil {
+	if current == nil || (current.PendingDepSync == nil && len(pending.All()) == 0) {
 		return nil
 	}
 

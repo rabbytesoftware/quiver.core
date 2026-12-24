@@ -19,8 +19,8 @@ func TestSettleDepSync_Validate(
 		wantErr bool
 	}{
 		{name: "no runtime", wantErr: true},
-		{name: "nothing to settle", current: &domainRuntime.ArrowRuntime{}, wantErr: true},
-		{name: "something to settle", current: &domainRuntime.ArrowRuntime{PendingDepSync: &domainRuntime.DepSyncInfo{}}},
+		{name: "a runtime that was never written", current: &domainRuntime.ArrowRuntime{}, wantErr: true},
+		{name: "something to settle", current: &domainRuntime.ArrowRuntime{Ref: testNs()}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

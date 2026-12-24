@@ -164,6 +164,12 @@ type Runtime interface {
 			rt domainRuntime.ArrowRuntime,
 		),
 	) error
+	OnRuntimeInherited(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
 	OnSideChanged(
 		fn func(
 			ctx context.Context,
@@ -212,6 +218,11 @@ type Runtime interface {
 	MarkReady(
 		ctx context.Context,
 		ns domain.Namespace,
+	) error
+	Inherit(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
 	) error
 	Forget(
 		ctx context.Context,

@@ -107,6 +107,7 @@ func TestHooks_CallBackWithTheRuntimeOfTheirEvent(
 		{name: "OnRuntimeOutdated", topic: "runtime.outdated.", register: runtimeinternal.Hooks.OnRuntimeOutdated},
 		{name: "OnRuntimeOutdatedCleared", topic: "runtime.outdated_cleared.", register: runtimeinternal.Hooks.OnRuntimeOutdatedCleared},
 		{name: "OnRuntimeStepAdvanced", topic: "runtime.step_advanced.", register: runtimeinternal.Hooks.OnRuntimeStepAdvanced},
+		{name: "OnRuntimeInherited", topic: "runtime.inherited.", register: runtimeinternal.Hooks.OnRuntimeInherited},
 		{name: "OnRuntimePreinstalled", topic: "runtime.preinstalled.", register: runtimeinternal.Hooks.OnRuntimePreinstalled},
 	}
 	for _, tc := range testCases {
