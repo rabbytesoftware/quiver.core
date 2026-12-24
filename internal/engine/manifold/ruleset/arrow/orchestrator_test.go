@@ -57,7 +57,9 @@ func TestPrecompileRuleNames(
 	}
 }
 
-func TestCompiledRuleNames(t *testing.T) {
+func TestCompiledRuleNames(
+	t *testing.T,
+) {
 	cases := []struct {
 		rule CompiledRule
 		want string
@@ -70,6 +72,7 @@ func TestCompiledRuleNames(t *testing.T) {
 		{TimeoutFormatRule{}, "timeout_format"},
 		{MethodStatesRule{}, "method_states"},
 		{ExposeEntriesRule{}, "expose_entries"},
+		{extensionrule.ForbiddenRule{}, "extension_forbidden"},
 	}
 	for _, tc := range cases {
 		if got := tc.rule.Name(); got != tc.want {

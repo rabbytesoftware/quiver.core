@@ -23,7 +23,6 @@ func AllPrecompile() []PrecompileRule {
 	}
 }
 
-// AllCompiled returns all rules that run after OS-specific compilation.
 func AllCompiled() []CompiledRule {
 	return []CompiledRule{
 		ToolsServicesRule{},
@@ -38,6 +37,7 @@ func AllCompiled() []CompiledRule {
 		RunUIRule{},
 		ExposeEntriesRule{},
 		PortableNameRule{},
+		extensionrule.ForbiddenRule{},
 	}
 }
 

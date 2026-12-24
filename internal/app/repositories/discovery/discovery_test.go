@@ -261,7 +261,7 @@ func newDiscovery(
 		mutate(&cfg)
 	}
 
-	d, err := discovery.New(providers, m, v, known, cfg)
+	d, err := discovery.New(providers, m, v, known, nil, cfg)
 	require.NoError(t, err)
 	return d
 }
@@ -296,13 +296,13 @@ func (c *collector) all() []discovery.Result {
 // ─── construction ────────────────────────────────────────────────────────────
 
 func TestNew_NilManifold_ReturnsError(t *testing.T) {
-	d, err := discovery.New(nil, nil, newVault(t), neverKnown, discovery.Config{})
+	d, err := discovery.New(nil, nil, newVault(t), neverKnown, nil, discovery.Config{})
 	require.Error(t, err)
 	assert.Nil(t, d)
 }
 
 func TestNew_NilVault_ReturnsError(t *testing.T) {
-	d, err := discovery.New(nil, &stubManifold{}, nil, neverKnown, discovery.Config{})
+	d, err := discovery.New(nil, &stubManifold{}, nil, neverKnown, nil, discovery.Config{})
 	require.Error(t, err)
 	assert.Nil(t, d)
 }

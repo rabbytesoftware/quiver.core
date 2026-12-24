@@ -150,6 +150,8 @@ Streams the verified results of one discovery pass (`POST /v0/search/discover` r
 
 **Filters.** `os` (e.g. `?os=linux/amd64`) keeps only results whose compiled targets include that platform. This is the same rule `GET /v0/search?os=` applies to the vault lane, and it applies to replayed frames too. Pass the same value to both so the stream and the re-query cover the same set. An unknown platform value selects nothing here (the REST endpoint answers 400).
 
+**Extensions.** A pass started with `extends` streams only extensions of that arrow that it accepts; nothing on the socket chooses them. Their frames carry `extends` and `extension_type`, and a frame of an arrow that takes extensions carries `accepts`, as in `GET /v0/search`.
+
 **Backpressure.** Each subscriber has a 64-frame send buffer. Results are delivered once and cannot be recovered from the wire, so a subscriber that lets the buffer fill is disconnected with close code `1013` (`slow consumer`) instead of silently losing frames; reconnecting replays what it missed. (Replay itself waits for buffer space, so a backlog longer than the buffer is delivered whole.)
 
 **Lifetime.** The pass keeps running while at least one subscriber is attached. After the last subscriber disconnects it is cancelled following a 5-second grace, which lets a dropped client reconnect and resume. A pass that never had a subscriber runs to completion.

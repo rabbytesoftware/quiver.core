@@ -1195,20 +1195,18 @@ func TestArrowService_Add_Extension_RunsNothingAndIsNotReady(
 	startable := &domain.Arrow{Namespace: testNs(), Targets: map[domain.OS]domain.Target{domain.CurrentOS(): {
 		Lifecycle: domain.TargetLifecycle{Execute: domainStep.StepList{domainStep.NewRunStep("", "serve", false, "", true)}},
 	}}}
+	touched := func(context.Context, domain.Namespace) error {
+		t.Error("the runtime of an extension was touched")
+		return nil
+	}
+	probe := func(ctx context.Context, ns domain.Namespace, _ domainStep.StepList, _ map[string]string) error {
+		return touched(ctx, ns)
+	}
+	detection := arrowRepo.WithPreinstalledDetection(domain.CurrentOS(), probe, touched, touched)
 	for name, arrow := range map[string]*domain.Arrow{"with a probe": probed, "without an install": startable} {
 		t.Run(name, func(t *testing.T) {
 			arrow.Extends = &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"}
-			touched := func(context.Context, domain.Namespace) error {
-				t.Error("the runtime of an extension was touched")
-				return nil
-			}
-			probe := func(ctx context.Context, ns domain.Namespace, _ domainStep.StepList, _ map[string]string) error {
-				return touched(ctx, ns)
-			}
-			cat := arrowRepo.NewTestable(
-				resolvesTo(testNs(), arrow), newTestAsynxArrow(t), nil, nil,
-				arrowRepo.WithPreinstalledDetection(domain.CurrentOS(), probe, touched, touched),
-			)
+			cat := arrowRepo.NewTestable(resolvesTo(testNs(), arrow), newTestAsynxArrow(t), nil, nil, detection)
 
 			require.NoError(t, cat.Add(t.Context(), testNs()))
 		})

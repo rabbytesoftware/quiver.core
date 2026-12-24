@@ -11,6 +11,7 @@ func ArrowDetailDTOFrom(
 		return nil
 	}
 	return &models.ArrowDetailDTO{
+		Extension:     models.ExtensionOf(view.Metadata),
 		Namespace:     view.Metadata.Namespace,
 		Name:          view.Metadata.Name,
 		Description:   view.Metadata.Description,

@@ -58,13 +58,15 @@ type StreamItem struct {
 	Result discovery.Result
 }
 
-// DiscoveryUsecase runs discovery passes as jobs. Start never blocks on the
-// pipeline; results reach clients through OnResult and everything else through
-// Get.
 type DiscoveryUsecase interface {
 	Start(
 		ctx context.Context,
 		text string,
+	) (Job, error)
+
+	StartExtensions(
+		ctx context.Context,
+		q discovery.ExtensionQuery,
 	) (Job, error)
 
 	Get(
@@ -187,24 +189,35 @@ func (d *discoveryUsecase) Start(
 	ctx context.Context,
 	text string,
 ) (Job, error) {
-	if d.pipeline == nil {
-		return Job{}, fmt.Errorf("discover: discovery is not configured")
-	}
-
 	query := strings.TrimSpace(text)
 	if query == "" {
 		return Job{}, fmt.Errorf("discover: query text is empty")
 	}
+	return d.begin(ctx, query, func(
+		ctx context.Context,
+		emit func(discovery.Result),
+	) (discovery.Outcome, error) {
+		return d.pipeline.Discover(ctx, query, emit)
+	})
+}
 
-	// The pass outlives the request that started it: Gin cancels the request
-	// context the moment the 202 is written, which would abort the pipeline
-	// before it fetched anything.
+func (d *discoveryUsecase) begin(
+	ctx context.Context,
+	text string,
+	pass func(
+		ctx context.Context,
+		emit func(discovery.Result),
+	) (discovery.Outcome, error),
+) (Job, error) {
+	if d.pipeline == nil {
+		return Job{}, fmt.Errorf("discover: discovery is not configured")
+	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 
 	now := d.now()
 	s := &session{
 		id:        uuid.NewString(),
-		query:     query,
+		query:     strings.TrimSpace(text),
 		cancel:    cancel,
 		status:    JobRunning,
 		expiresAt: now.Add(jobGrace),
@@ -217,7 +230,7 @@ func (d *discoveryUsecase) Start(
 	job := jobOfLocked(s)
 	d.mu.Unlock()
 
-	go d.run(runCtx, s)
+	go d.run(runCtx, s, pass)
 
 	return job, nil
 }
@@ -339,15 +352,17 @@ func (d *discoveryUsecase) OnResult(
 	d.listeners = append(d.listeners, emit)
 }
 
-// run owns the pass. A failed pass still completes the job: a client waiting on
-// the summary must never be left reading "running" forever.
 func (d *discoveryUsecase) run(
 	ctx context.Context,
 	s *session,
+	pass func(
+		ctx context.Context,
+		emit func(discovery.Result),
+	) (discovery.Outcome, error),
 ) {
 	defer s.cancel()
 
-	outcome, err := d.pipeline.Discover(ctx, s.query, d.emitter(s))
+	outcome, err := pass(ctx, d.emitter(s))
 	if err != nil {
 		slog.WarnContext(ctx, "discovery: pass failed", "job", s.id, "err", err)
 	}

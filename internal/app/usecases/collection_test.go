@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
@@ -700,4 +701,29 @@ func TestGet_Enrichment_ResolvesMembersConcurrentlyInOrder(t *testing.T) {
 	}
 	assert.Greater(t, peak.Load(), int32(1), "members are not resolved one after another")
 	assert.LessOrEqual(t, peak.Load(), int32(memberResolveConcurrency))
+}
+
+func TestGet_Members_SayWhatTheyExtendAndAccept(
+	t *testing.T,
+) {
+	types := []domain.ExtensionType{{Key: "theme"}}
+	arrows := &ucmocks.MockArrow{ResolveManifestFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+		if ns == "github.com/char2cs/crowbar@stable" {
+			return &domain.Arrow{Extensions: types}, nil
+		}
+		return &domain.Arrow{Extends: &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"}}, nil
+	}}
+	repo := &ucmocks.MockCollection{GetFn: func(context.Context, domain.Namespace) (*domain.Collection, error) {
+		return &domain.Collection{Arrows: []domain.CollectionArrow{
+			{Namespace: "github.com/char2cs/crowbar@stable"}, {Namespace: "github.com/acme/dark@stable"},
+		}}, nil
+	}}
+
+	detail, err := NewCollectionUsecase(repo, arrows, nil, nil).Get(t.Context(), "github.com/acme/all@v1")
+
+	require.NoError(t, err)
+	assert.Equal(t, []models.CollectionArrowDTO{
+		{Namespace: "github.com/char2cs/crowbar@stable", Resolved: true, Extension: models.Extension{Accepts: types}},
+		{Namespace: "github.com/acme/dark@stable", Resolved: true, Extension: models.Extension{Extends: "github.com/char2cs/crowbar", ExtensionType: "theme"}},
+	}, detail.Arrows)
 }

@@ -31,6 +31,8 @@ type CatalogHit struct {
 }
 
 type SearchResult struct {
+	Extension
+
 	Namespace      domain.Namespace
 	Name           string
 	Description    string

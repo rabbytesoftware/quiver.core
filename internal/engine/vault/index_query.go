@@ -4,15 +4,13 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 const trigramLength = 3
 
 func searchSQL(
 	tokens []string,
-	os domain.OS,
+	q IndexQuery,
 	now time.Time,
 ) (string, []any) {
 	var args []any
@@ -33,7 +31,8 @@ func searchSQL(
 
 	sql += `SELECT a.namespace, a.ref, a.name, a.description, a.license, a.url,
 		       a.icon, a.banner, a.stars, a.source, a.branch, a.seen_at,
-		       a.generator, a.confidence, a.host_confidence
+		       a.generator, a.confidence, a.host_confidence,
+		       a.extends, a.extension_type, a.accepts
 		FROM vault_arrows a` + join
 
 	sql += ` WHERE a.row_expire_at > ?`
@@ -45,12 +44,21 @@ func searchSQL(
 		args = append(args, pattern, pattern, pattern, pattern)
 	}
 
-	if os != "" {
+	if q.Extends != "" {
+		sql += ` AND a.extends = ?`
+		args = append(args, q.Extends.String())
+	}
+	if q.ExtensionType != "" {
+		sql += ` AND a.extension_type = ?`
+		args = append(args, q.ExtensionType)
+	}
+
+	if q.OS != "" {
 		sql += ` AND EXISTS (
 			SELECT 1 FROM vault_arrow_os o
 			WHERE o.namespace = a.namespace AND o.ref = a.ref AND o.os = ?
 		)`
-		args = append(args, string(os))
+		args = append(args, string(q.OS))
 	}
 
 	return sql + order, args

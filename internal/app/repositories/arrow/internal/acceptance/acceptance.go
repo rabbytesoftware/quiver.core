@@ -40,11 +40,14 @@ func (a *acceptance) Check(
 	if extends == nil {
 		return nil
 	}
-	rows, err := a.rows.ListRepository(ctx, extends.Arrow)
+	parents, err := a.rows.Versions(ctx, extends.Arrow)
 	if err != nil {
 		return fmt.Errorf("read the arrow %s extends: %w", ns, err)
 	}
-	problems := a.problemsWithAll(versionsOf(extends.Arrow, rows), *brought)
+	if len(parents) == 0 {
+		return nil
+	}
+	problems := extensionfit.ClosestFit(parents, *brought, a.platform)
 	if len(problems) == 0 {
 		return nil
 	}
@@ -59,30 +62,4 @@ func extendedBy(
 		return current.Extends
 	}
 	return brought.Extends
-}
-
-func versionsOf(
-	parent domain.Namespace,
-	rows []domain.Arrow,
-) (versions []domain.Arrow) {
-	for _, row := range rows {
-		if row.Namespace.BareNamespace() != parent {
-			continue
-		}
-		versions = append(versions, row)
-	}
-	return versions
-}
-
-func (a *acceptance) problemsWithAll(
-	parents []domain.Arrow,
-	extension domain.Arrow,
-) (fewest []extensionfit.Problem) {
-	for i, parent := range parents {
-		problems := extensionfit.ExtensionFit(parent, extension, a.platform)
-		if i == 0 || len(problems) < len(fewest) {
-			fewest = problems
-		}
-	}
-	return fewest
 }

@@ -198,3 +198,31 @@ func TestArrowListDTOsFrom_HostConfidence(
 	assert.Equal(t, "high", onLinux[0].HostConfidence)
 	assert.Empty(t, onWindows[0].HostConfidence)
 }
+
+func TestArrowDTOs_SayWhatAnArrowExtendsAndAccepts(
+	t *testing.T,
+) {
+	types := []domain.ExtensionType{{Key: "theme", Label: "Theme", Plural: "Themes"}}
+	testCases := []struct {
+		name  string
+		arrow domain.Arrow
+		want  models.Extension
+	}{
+		{name: "a whole arrow"},
+		{name: "a parent", arrow: domain.Arrow{Extensions: types}, want: models.Extension{Accepts: types}},
+		{
+			name:  "an extension",
+			arrow: domain.Arrow{Extends: &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"}},
+			want:  models.Extension{Extends: "github.com/char2cs/crowbar", ExtensionType: "theme"},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			listed := mappers.ArrowListDTOsFrom([]models.ArrowView{{Metadata: tc.arrow}}, domain.OSLinuxAMD64)
+			detail := mappers.ArrowDetailDTOFrom(&models.ArrowDetailView{Metadata: tc.arrow})
+
+			assert.Equal(t, tc.want, listed[0].Extension)
+			assert.Equal(t, tc.want, detail.Extension)
+		})
+	}
+}

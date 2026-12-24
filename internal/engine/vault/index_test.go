@@ -82,7 +82,7 @@ func TestOpenIndex_ColumnsAreStable(
 				"namespace", "ref", "name", "description", "license", "url",
 				"icon", "banner", "stars", "source", "filename", "branch",
 				"seen_at", "row_expire_at", "generator", "confidence",
-				"host_confidence",
+				"host_confidence", "extends", "extension_type", "accepts",
 			},
 		},
 		{

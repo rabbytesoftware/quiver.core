@@ -23,6 +23,8 @@ import (
 )
 
 type Store interface {
+	Extensions
+
 	List(
 		ctx context.Context,
 		userInstalled *bool,

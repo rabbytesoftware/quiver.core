@@ -1,6 +1,10 @@
 package v0
 
-import "gopkg.in/yaml.v3"
+import (
+	"fmt"
+
+	"gopkg.in/yaml.v3"
+)
 
 type extensionsV0 struct {
 	ByKey map[string]extensionTypeV0
@@ -12,7 +16,7 @@ func (e *extensionsV0) UnmarshalYAML(
 ) error {
 	err := value.Decode(&e.ByKey)
 	if err != nil {
-		return err
+		return fmt.Errorf("extensions: %w", err)
 	}
 	e.Order = orderOf(value)
 	return nil

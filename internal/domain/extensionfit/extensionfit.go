@@ -5,6 +5,9 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/allowance"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit/internal/ownfolder"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit/internal/plainname"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit/internal/wildcard"
 )
 
 const methodPreinstalled = "preinstalled"
@@ -14,19 +17,26 @@ func ExtensionFit(
 	extension domain.Arrow,
 	platform domain.OS,
 ) (problems []Problem) {
-	target := extension.Targets[platform]
-	problems = append(problems, neverInArrow(extension, target)...)
-	if extension.Extends == nil || extension.Extends.Arrow != parent.Namespace.BareNamespace() {
+	problems = NeverAllowed(extension, platform)
+	extendsParent := extension.Extends != nil && extension.Extends.Arrow == parent.Namespace.BareNamespace()
+	if !extendsParent {
 		problems = append(problems, Problem{Rule: RuleOtherParent})
 	}
 	accepted, isKnown := typeOf(parent, extension)
 	if !isKnown {
-		problems = append(problems, Problem{Rule: RuleUnknownType})
-		return append(problems, neverInMethods(extension, target, platform)...)
+		return append(problems, Problem{Rule: RuleUnknownType})
 	}
+	target := extension.Targets[platform]
 	problems = append(problems, notAllowedByType(extension, target, accepted)...)
-	problems = append(problems, neverInMethods(extension, target, platform)...)
 	return append(problems, unlistedInMethods(extension, target, platform, accepted)...)
+}
+
+func NeverAllowed(
+	extension domain.Arrow,
+	platform domain.OS,
+) []Problem {
+	target := extension.Targets[platform]
+	return append(neverInArrow(extension, target), neverInMethods(extension, target, platform)...)
 }
 
 func typeOf(
@@ -50,6 +60,9 @@ func neverInArrow(
 	if len(extension.Extensions) > 0 {
 		problems = append(problems, Problem{Rule: RuleExtensionsNotAllowed})
 	}
+	if !hasPlainPorts(extension) {
+		problems = append(problems, Problem{Rule: RulePortsNotAllowed})
+	}
 	if !target.Expose.IsEmpty() {
 		problems = append(problems, Problem{Rule: RuleExposeNotAllowed})
 	}
@@ -65,7 +78,8 @@ func notAllowedByType(
 	accepted domain.ExtensionType,
 ) (problems []Problem) {
 	hasDependencies := len(target.Tools)+len(target.Services) > 0
-	if len(extension.Netbridge) > 0 && !accepted.Allows(allowance.Ports) {
+	hasPorts := len(extension.Netbridge) > 0 && hasPlainPorts(extension)
+	if hasPorts && !accepted.Allows(allowance.Ports) {
 		problems = append(problems, Problem{Rule: RulePortsNotAllowed})
 	}
 	if hasDependencies && !accepted.Allows(allowance.Dependencies) {
@@ -79,12 +93,21 @@ func neverInMethods(
 	target domain.Target,
 	platform domain.OS,
 ) (problems []Problem) {
-	ports := portNames(extension)
+	ports := plainPorts(extension)
 	for _, m := range methodsOf(target) {
-		for i, s := range m.steps {
-			found := neverAllowed(s.Resolve(platform.String()), ports)
-			problems = append(problems, located(found, m.name, i)...)
-		}
+		problems = append(problems, neverInMethod(m, platform, ports)...)
+	}
+	return problems
+}
+
+func neverInMethod(
+	m method,
+	platform domain.OS,
+	ports []string,
+) (problems []Problem) {
+	for i, s := range m.steps {
+		found := neverAllowed(s.Resolve(platform.String()), isInsideFolder(ports))
+		problems = append(problems, located(found, m.name, i)...)
 	}
 	return problems
 }
@@ -95,7 +118,7 @@ func unlistedInMethods(
 	platform domain.OS,
 	accepted domain.ExtensionType,
 ) (problems []Problem) {
-	ports := portNames(extension)
+	ports := plainPorts(extension)
 	for _, m := range methodsOf(target) {
 		problems = append(problems, unlistedInMethod(m, accepted, platform, ports)...)
 	}
@@ -113,10 +136,34 @@ func unlistedInMethod(
 		return []Problem{{Rule: RuleMethodNotAllowed, Method: m.name}}
 	}
 	for i, s := range m.steps {
-		found := withoutText(s.Resolve(platform.String()), rule, ports)
+		found := withoutText(s.Resolve(platform.String()), rule, fitsWith(ports))
 		problems = append(problems, located(found, m.name, i)...)
 	}
 	return problems
+}
+
+func isInsideFolder(
+	ports []string,
+) func(path string) bool {
+	names := append([]string{domain.VarRef, domain.VarPlatform, domain.VarArrowNamespace}, ports...)
+	return func(path string) bool {
+		return ownfolder.IsInside(path, names)
+	}
+}
+
+func fitsWith(
+	ports []string,
+) func(
+	text string,
+	written string,
+) bool {
+	names := append(domain.ReservedVariableNames(), ports...)
+	return func(
+		text string,
+		written string,
+	) bool {
+		return wildcard.Wildcard(text, written, names)
+	}
 }
 
 func located(
@@ -132,12 +179,20 @@ func located(
 	return found
 }
 
-func portNames(
+func hasPlainPorts(
 	extension domain.Arrow,
-) []string {
-	names := make([]string, len(extension.Netbridge))
-	for i, port := range extension.Netbridge {
-		names[i] = port.Name
+) bool {
+	return len(plainPorts(extension)) == len(extension.Netbridge)
+}
+
+func plainPorts(
+	extension domain.Arrow,
+) (names []string) {
+	for _, port := range extension.Netbridge {
+		if !plainname.PlainName(port.Name) {
+			continue
+		}
+		names = append(names, port.Name)
 	}
 	return names
 }

@@ -46,7 +46,10 @@ func parentAt(
 
 func jira(
 	extensionType string,
-	change func(extension *domain.Arrow, target *domain.Target),
+	change func(
+		extension *domain.Arrow,
+		target *domain.Target,
+	),
 ) domain.Arrow {
 	extension := domain.Arrow{
 		Namespace: "github.com/acme/crowbar-jira@stable",
@@ -90,8 +93,11 @@ func TestExtensionFit(
 		name   string
 		kind   string
 		parent domain.Namespace
-		change func(extension *domain.Arrow, target *domain.Target)
-		want   []extensionfit.Problem
+		change func(
+			extension *domain.Arrow,
+			target *domain.Target,
+		)
+		want []extensionfit.Problem
 	}{
 		{name: "it fits", kind: "extension", parent: crowbar + "@stable", change: func(*domain.Arrow, *domain.Target) {}},
 		{
@@ -116,8 +122,8 @@ func TestExtensionFit(
 				target.Lifecycle.Install = step.StepList{fetchOf(jiraDownload, "/etc/jira")}
 			},
 			want: []extensionfit.Problem{
-				{Rule: extensionfit.RuleUnknownType},
 				about(extensionfit.RuleOutsideFolder, "install", 0, "/etc/jira"),
+				{Rule: extensionfit.RuleUnknownType},
 			},
 		},
 		{
@@ -158,10 +164,36 @@ func TestExtensionFit(
 				extension.Netbridge = []netbridge.PortDef{{Name: "PORT"}}
 				target.Tools = []domain.DependencyEdge{{Namespace: "github.com/acme/tool"}}
 				target.Services = []domain.DependencyEdge{{Namespace: "github.com/acme/database"}}
-				target.Lifecycle.Update = step.StepList{runOf("${PARENT_PATH}/crowbar ext update jira")}
+				target.Lifecycle.Update = step.StepList{step.NewExtractStep("", "./a-${PORT}", "./b", "", true), runOf("${PARENT_PATH}/crowbar ext update jira")}
 				target.Lifecycle.Execute = step.StepList{runOf("${PARENT_PATH}/crowbar serve ${PORT}")}
 				target.Lifecycle.Stop = step.StepList{step.NewSignalStep("", step.SignalKindGraceful, "", true)}
 				target.Methods = map[string]domain.Method{"sync": {Steps: step.StepList{runOf("${PARENT_PATH}/crowbar ext sync jira")}}}
+			},
+		},
+		{
+			name:   "a port whose name holds a command",
+			kind:   "server",
+			parent: crowbar,
+			change: func(extension *domain.Arrow, target *domain.Target) {
+				extension.Netbridge = []netbridge.PortDef{{Name: "x"}, {Name: "y"}, {Name: "x}; id; ${y"}}
+				target.Lifecycle.Execute = step.StepList{runOf("${PARENT_PATH}/crowbar serve ${x}; id; ${y}")}
+			},
+			want: []extensionfit.Problem{
+				{Rule: extensionfit.RulePortsNotAllowed},
+				about(extensionfit.RuleRunNotAllowed, "execute", 0, "${PARENT_PATH}/crowbar serve ${x}; id; ${y}"),
+			},
+		},
+		{
+			name:   "a port named like the folder of the parent",
+			kind:   "server",
+			parent: crowbar,
+			change: func(extension *domain.Arrow, target *domain.Target) {
+				extension.Netbridge = []netbridge.PortDef{{Name: "PARENT_PATH", Default: 27015}}
+				target.Lifecycle.Install = step.StepList{fetchOf(jiraDownload, "${PARENT_PATH}/crowbar"), runOf(addJira)}
+			},
+			want: []extensionfit.Problem{
+				{Rule: extensionfit.RulePortsNotAllowed},
+				about(extensionfit.RuleOutsideFolder, "install", 0, "${PARENT_PATH}/crowbar"),
 			},
 		},
 		{

@@ -220,12 +220,11 @@ func checkSingleValueTokens(
 ) aerrors.RuleErrors {
 	var errs aerrors.RuleErrors
 	for _, token := range extractVarTokens(v) {
-		if strings.Contains(token, ".") || strings.Contains(token, ":") {
+		isOfAnotherArrow := strings.Contains(token, ".") || strings.Contains(token, ":")
+		if isOfAnotherArrow || known[token] {
 			continue
 		}
-		if !known[token] {
-			errs = append(errs, unresolvedVariable(prefix, field, token))
-		}
+		errs = append(errs, unresolvedVariable(prefix, field, token))
 	}
 	return errs
 }

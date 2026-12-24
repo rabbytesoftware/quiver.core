@@ -18,6 +18,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
+type rowWrite func(
+	ctx context.Context,
+	cat advance.Advancer,
+) error
+
 func refuseAll(
 	_ context.Context,
 	ns domain.Namespace,
@@ -66,9 +71,9 @@ func rowOf(
 
 func writesOf(
 	name string,
-) map[string]func(ctx context.Context, cat advance.Advancer) error {
+) map[string]rowWrite {
 	ahead := domain.Available{Ref: "nightly-latest", Commit: "c2"}
-	return map[string]func(ctx context.Context, cat advance.Advancer) error{
+	return map[string]rowWrite{
 		"an advance": func(ctx context.Context, cat advance.Advancer) error {
 			return cat.Advance(ctx, rollingNs(), ahead)
 		},
@@ -179,7 +184,7 @@ func TestStageTarget_NoRow_IsNotFound(
 func TestNewExtensionRow(
 	t *testing.T,
 ) {
-	add := map[string]func(ctx context.Context, cat advance.Advancer) error{
+	add := map[string]rowWrite{
 		"a dependency": func(ctx context.Context, cat advance.Advancer) error {
 			_, err := cat.AddDependency(ctx, rollingNs())
 			return err

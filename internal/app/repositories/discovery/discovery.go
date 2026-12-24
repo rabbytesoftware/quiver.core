@@ -10,15 +10,18 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery/internal/counting"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
-const defaultFetchConcurrency = 8
+const (
+	defaultFetchConcurrency = 8
+	noGoal                  = 0
+)
 
-// Discovery searches git hosts for arrows and verifies what it finds.
 type Discovery interface {
 	// Discover streams every verified arrow to emit as it verifies, rather
 	// than collecting and returning them. The Outcome summarises the pass,
@@ -41,6 +44,12 @@ type Discovery interface {
 	Browse(
 		ctx context.Context,
 		req BrowseRequest,
+		emit func(Result),
+	) (Outcome, error)
+
+	DiscoverExtensions(
+		ctx context.Context,
+		q ExtensionQuery,
 		emit func(Result),
 	) (Outcome, error)
 }
@@ -73,19 +82,19 @@ type discovery struct {
 	manifold    manifold.Manifold
 	vault       vault.Vault
 	known       KnownFn
+	parents     ParentsFn
 	topics      []string
 	limit       int
 	concurrency int
 	unmarked    UnmarkedConfig
 }
 
-// New builds the pipeline. known may be nil, in which case nothing is ever
-// flagged as already in the catalog.
 func New(
 	providers []provider.Provider,
 	m manifold.Manifold,
 	v vault.Vault,
 	known KnownFn,
+	parents ParentsFn,
 	cfg Config,
 ) (Discovery, error) {
 	if m == nil {
@@ -105,6 +114,7 @@ func New(
 		manifold:    m,
 		vault:       v,
 		known:       known,
+		parents:     parents,
 		topics:      cfg.Topics,
 		limit:       cfg.PerProviderLimit,
 		concurrency: concurrency,
@@ -149,13 +159,13 @@ func (d *discovery) Discover(
 	unmarked, unmarkedOutcomes, unmarkedTally := d.discoverUnmarked(ctx, query, unique, emit)
 	found += len(unmarked)
 	outcomes = append(outcomes, unmarkedOutcomes...)
-	counted.verified += unmarkedTally.verified
-	counted.skipped += unmarkedTally.skipped
+	counted.Verified += unmarkedTally.Verified
+	counted.Skipped += unmarkedTally.Skipped
 
 	return Outcome{
 		Found:     found,
-		Verified:  counted.verified,
-		Skipped:   counted.skipped,
+		Verified:  counted.Verified,
+		Skipped:   counted.Skipped,
 		Providers: outcomes,
 	}, nil
 }
@@ -165,7 +175,7 @@ func (d *discovery) discoverUnmarked(
 	query string,
 	tagged []provider.Candidate,
 	emit func(Result),
-) ([]provider.Candidate, []ProviderOutcome, tally) {
+) ([]provider.Candidate, []ProviderOutcome, counting.Tally) {
 	candidates, outcomes := d.searchUnmarked(ctx, query)
 	capped := capUnmarked(candidates, tagged, d.unmarked.ProbeLimit)
 
@@ -275,89 +285,58 @@ func dedupe(
 	return unique
 }
 
-type tally struct {
-	verified int
-	skipped  int
-}
-
-type counters struct {
-	mu    sync.Mutex
-	tally tally
-}
-
-func (c *counters) add(
-	verified bool,
-) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if verified {
-		c.tally.verified++
-		return
-	}
-	c.tally.skipped++
-}
-
-func (c *counters) reached(
-	goal int,
-) bool {
-	if goal <= 0 {
-		return false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.tally.verified >= goal
-}
-
-func (c *counters) read() tally {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.tally
-}
-
-// verify proves candidates with at most concurrency fetches in flight, emitting
-// each one the moment it is proven so the caller never waits for the slowest.
 func (d *discovery) verify(
 	ctx context.Context,
 	candidates []provider.Candidate,
 	emit func(Result),
-) tally {
-	return d.verifyUntil(ctx, candidates, emit, 0)
+) counting.Tally {
+	return d.verifyUntil(ctx, candidates, emit, noGoal)
 }
 
-// verifyUntil is verify that stops dispatching once goal candidates have proven
-// to be arrows; goal zero or less means no target. Candidates already in
-// flight finish, so the count can overshoot the goal by up to concurrency-1.
 func (d *discovery) verifyUntil(
 	ctx context.Context,
 	candidates []provider.Candidate,
 	emit func(Result),
 	goal int,
-) tally {
-	slots := make(chan struct{}, d.concurrency)
-	stream := newStream(emit)
+) counting.Tally {
+	return d.verifyInto(ctx, candidates, newStream(emit, everyArrow), goal)
+}
 
-	var counted counters
+func (d *discovery) verifyInto(
+	ctx context.Context,
+	candidates []provider.Candidate,
+	stream *stream,
+	goal int,
+) counting.Tally {
+	slots := make(chan struct{}, d.concurrency)
+
+	var counted counting.Counters
 	var wg sync.WaitGroup
 
 	for _, candidate := range candidates {
-		if counted.reached(goal) || !acquire(ctx, slots) {
+		if counted.Reached(goal) || !acquire(ctx, slots) {
 			break
 		}
-		if counted.reached(goal) {
+		if counted.Reached(goal) {
 			<-slots
 			break
 		}
 
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-slots }()
-			counted.add(d.verifyOne(ctx, candidate, stream))
-		}()
+		wg.Go(func() { counted.Add(d.verifyInSlot(ctx, candidate, stream, slots)) })
 	}
 
 	wg.Wait()
-	return counted.read()
+	return counted.Read()
+}
+
+func (d *discovery) verifyInSlot(
+	ctx context.Context,
+	candidate provider.Candidate,
+	stream *stream,
+	slots <-chan struct{},
+) bool {
+	defer func() { <-slots }()
+	return d.verifyOne(ctx, candidate, stream)
 }
 
 // acquire takes a fetch slot, reporting false once the context is done. The
@@ -379,9 +358,6 @@ func acquire(
 	}
 }
 
-// verifyOne fetches the candidate's manifest from the branch the search response
-// named, indexes it, and streams it. It reports whether the candidate proved to
-// be an arrow.
 func (d *discovery) verifyOne(
 	ctx context.Context,
 	candidate provider.Candidate,
@@ -390,8 +366,6 @@ func (d *discovery) verifyOne(
 	bare := candidate.Namespace.BareNamespace()
 	resolvedNs := bare.WithRef(candidate.DefaultBranch)
 
-	// Read before the manifest, so the commit it names is never newer than
-	// what was built: a tag's commit is what lets an add reuse this build.
 	snap, snapErr := d.manifold.Snapshot(ctx, bare)
 	arrow, raw, filename, err := d.manifold.ResolveArrow(ctx, resolvedNs)
 	if err != nil {
@@ -399,21 +373,14 @@ func (d *discovery) verifyOne(
 		return false
 	}
 
-	// The branch the manifest was fetched from is the revision a discovered
-	// arrow has: discovery runs on the metered path and never spends a request
-	// asking a host for its latest release. The namespace carries it, and nothing
-	// stores a second copy. The one exception is a manifest manifold drafted
-	// from a release tag while the branch was only where the search pointed: it
-	// names that tag itself, and the arrow lives there, where details, add and
-	// install will look for it.
 	if arrow.Namespace.BareNamespace() == bare {
 		resolvedNs = arrow.Namespace
 	}
 	arrow.Namespace = resolvedNs
+	if !stream.wanted(*arrow) {
+		return false
+	}
 
-	// Both stores are asked before index runs. Indexing writes this very arrow
-	// to the vault, so reading the vault afterwards would have every candidate
-	// report itself as one the machine already had.
 	inCatalog := d.inCatalog(ctx, arrow.Namespace)
 	inVault := d.inVault(ctx, arrow.Namespace)
 
@@ -444,18 +411,16 @@ func (d *discovery) index(
 	commit string,
 	candidate provider.Candidate,
 ) error {
+	meta := vault.IndexMetaOf(*arrow)
+	meta.Stars = candidate.Stars
+	meta.Source = candidate.Source
+	meta.Branch = candidate.DefaultBranch
 	return d.vault.PutArrow(ctx, arrow.Namespace, vault.ManifestFile{
 		Content:  raw,
 		Filename: filename,
 		Ref:      arrow.Namespace.Ref(),
 		Commit:   commit,
-		Meta: &vault.IndexMeta{
-			Arrow:  arrow.ArrowMeta,
-			OS:     supportedOS(arrow.Targets),
-			Stars:  candidate.Stars,
-			Source: candidate.Source,
-			Branch: candidate.DefaultBranch,
-		},
+		Meta:     &meta,
 	})
 }
 
@@ -483,15 +448,4 @@ func (d *discovery) inVault(
 ) bool {
 	_, err := d.vault.GetArrow(ctx, ns)
 	return err == nil
-}
-
-func supportedOS(
-	targets map[domain.OS]domain.Target,
-) []domain.OS {
-	oses := make([]domain.OS, 0, len(targets))
-	for os := range targets {
-		oses = append(oses, os)
-	}
-	slices.Sort(oses)
-	return oses
 }
