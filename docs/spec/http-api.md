@@ -127,7 +127,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 
 `detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one.
 
-A 5xx is logged with its whole chain, because the answer holds only a constant sentence. `no_surface` is a 503 but isn't logged: an arrow without an open window is an expected state. A 4xx already tells the caller what was wrong and isn't logged.
+A 5xx is logged with its whole chain, because the answer holds only a constant sentence. `no_surface` is a 503 but its chain isn't logged: an arrow without an open window is an expected state. The request log (§5) still has its line for every request. A 4xx already tells the caller what was wrong and isn't logged.
 
 A request the handler refuses by itself, such as a malformed body, is answered with `libs.WriteErr` and has no `code`. Neither has the 404 of a route that doesn't exist, which is how a client tells an older Core from a missing arrow. A missing or malformed bearer token does have one: `unauthorized`, like a token Core doesn't know, with a sentence of its own.
 
