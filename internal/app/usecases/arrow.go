@@ -148,7 +148,7 @@ func (u *arrowUsecase) Remove(
 		return fmt.Errorf("remove: %w", apperrors.ErrStateViolation)
 	}
 
-	dependents, err := u.graph.GetDependents(ctx, ns)
+	dependents, err := u.lifecycle.Dependents(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("remove: read dependents: %w", err)
 	}

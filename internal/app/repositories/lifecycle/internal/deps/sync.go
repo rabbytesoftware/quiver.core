@@ -23,7 +23,7 @@ func (d *deps) SyncTargetDeps(
 	if err != nil {
 		return fmt.Errorf("sync deps: %w", err)
 	}
-	change := d.changeOf(pendingOf(rt), current, target)
+	change := d.changeOf(rt.PendingDeps(), current, target)
 	if len(change.Added) == 0 && len(change.Retired) == 0 {
 		return nil
 	}
@@ -31,15 +31,6 @@ func (d *deps) SyncTargetDeps(
 		return fmt.Errorf("mark outdated: %w", err)
 	}
 	return d.installAdded(ctx, ns, change.Added)
-}
-
-func pendingOf(
-	rt *domainRuntime.ArrowRuntime,
-) domainRuntime.DepSyncInfo {
-	if rt == nil || rt.PendingDepSync == nil {
-		return domainRuntime.DepSyncInfo{}
-	}
-	return *rt.PendingDepSync
 }
 
 func (d *deps) changeOf(

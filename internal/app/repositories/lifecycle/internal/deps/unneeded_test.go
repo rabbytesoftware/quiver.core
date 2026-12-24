@@ -85,12 +85,13 @@ func (r *retiring) graph() *mocks.MockGraph {
 	}
 }
 
-func (r *retiring) unusedBesides(
+func (r *retiring) cascadeBesides(
 	owner domain.Namespace,
-) *unused {
-	return &unused{
+) *unneeded {
+	return &unneeded{
 		arrow:   r.arrow(),
 		runtime: r.runtime(),
+		keepers: &keepers{arrow: r.arrow(), runtime: r.runtime()},
 		besides: owner,
 		isNeeded: func(_ context.Context, row domain.Namespace) (bool, error) {
 			return len(r.needed[row]) > 0, r.neededErr
@@ -105,7 +106,7 @@ func keeperOf(
 	return &domainRuntime.ArrowRuntime{State: state, PendingDepSync: &domainRuntime.DepSyncInfo{KeptDeps: kept}}
 }
 
-func TestUnused_Stop(
+func TestUnneeded_Stop(
 	t *testing.T,
 ) {
 	broken := errors.New("disk full")
@@ -137,7 +138,7 @@ func TestUnused_Stop(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.given.unusedBesides(stableRow).stop(context.Background(), redis)
+			err := tt.given.cascadeBesides(stableRow).stop(context.Background(), redis)
 
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.stopped, tt.given.stopped)
@@ -145,7 +146,7 @@ func TestUnused_Stop(
 	}
 }
 
-func TestUnused_Uninstall(
+func TestUnneeded_Uninstall(
 	t *testing.T,
 ) {
 	broken := errors.New("disk full")
@@ -196,7 +197,7 @@ func TestUnused_Uninstall(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.given.unusedBesides(tt.besides).uninstall(context.Background(), redis)
+			err := tt.given.cascadeBesides(tt.besides).uninstall(context.Background(), redis)
 
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.uninstalled, tt.given.uninstalled)

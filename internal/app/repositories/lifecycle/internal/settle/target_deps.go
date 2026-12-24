@@ -11,5 +11,6 @@ type TargetDeps interface {
 		ctx context.Context,
 		owner domain.Namespace,
 		names []domain.Namespace,
+		kept []domain.Namespace,
 	) ([]domain.Namespace, error)
 }

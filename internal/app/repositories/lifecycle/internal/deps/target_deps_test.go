@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -86,6 +87,7 @@ func TestTargetDeps_Retire(
 		name        string
 		given       retiring
 		declared    domain.Namespace
+		kept        []domain.Namespace
 		uninstalled []domain.Namespace
 		stopped     []domain.Namespace
 		wantErr     error
@@ -154,6 +156,30 @@ func TestTargetDeps_Retire(
 			declared: javaOld,
 		},
 		{
+			name:     "kept by the arrow that dropped it",
+			given:    retiring{row: dependency, state: domain.ArrowStateReady},
+			declared: javaOld,
+			kept:     []domain.Namespace{javaOld},
+		},
+		{
+			name:     "dropped without a version and kept with one",
+			given:    retiring{row: dependency, versions: []domain.Namespace{javaOld}, state: domain.ArrowStateReady},
+			declared: java,
+			kept:     []domain.Namespace{javaOld},
+		},
+		{
+			name:     "dropped with a version and kept without one",
+			given:    retiring{row: dependency, state: domain.ArrowStateReady},
+			declared: javaOld,
+			kept:     []domain.Namespace{java},
+		},
+		{
+			name:     "kept in another case",
+			given:    retiring{row: dependency, state: domain.ArrowStateReady},
+			declared: javaOld,
+			kept:     []domain.Namespace{java.WithRef(strings.ToUpper(javaOld.Ref()))},
+		},
+		{
 			name:     "still installing",
 			given:    retiring{row: dependency, state: domain.ArrowStateInstalling},
 			declared: javaOld,
@@ -184,7 +210,7 @@ func TestTargetDeps_Retire(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			left, err := tt.given.targetDeps().Retire(context.Background(), stableRow, []domain.Namespace{tt.declared})
+			left, err := tt.given.targetDeps().Retire(context.Background(), stableRow, []domain.Namespace{tt.declared}, tt.kept)
 
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.wantErr != nil, slices.Contains(left, tt.declared))
@@ -214,7 +240,7 @@ func TestTargetDeps_Retire_OwnerWithoutARow(
 			arrow.GetFn = missingRow(stableRow, tt.ownerErr)
 
 			left, err := NewTargetDeps(arrow, given.runtime(), given.graph()).Retire(
-				context.Background(), stableRow, []domain.Namespace{javaOld},
+				context.Background(), stableRow, []domain.Namespace{javaOld}, nil,
 			)
 
 			assert.Equal(t, len(tt.left) > 0, errors.Is(err, broken))
@@ -254,7 +280,7 @@ func TestTargetDeps_Retire_OneFailureHoldsNoOtherUp(
 	}
 
 	left, err := NewTargetDeps(arrow, given.runtime(), given.graph()).Retire(
-		context.Background(), stableRow, []domain.Namespace{javaOld, redis},
+		context.Background(), stableRow, []domain.Namespace{javaOld, redis}, nil,
 	)
 
 	require.ErrorIs(t, err, broken)

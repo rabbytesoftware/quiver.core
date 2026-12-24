@@ -31,11 +31,9 @@ func (s *settler) pendingOf(
 	rt, err := s.runtime.GetRuntime(ctx, ns)
 	if err != nil {
 		slog.WarnContext(ctx, "update: read the dependencies it touched", "ns", ns, "err", err)
-	}
-	if err != nil || rt == nil || rt.PendingDepSync == nil {
 		return domainRuntime.DepSyncInfo{}
 	}
-	return *rt.PendingDepSync
+	return rt.PendingDeps()
 }
 
 func (s *settler) retire(
@@ -47,7 +45,7 @@ func (s *settler) retire(
 	if len(names) == 0 {
 		return
 	}
-	left, err := s.deps.Retire(ctx, ns, names)
+	left, err := s.deps.Retire(ctx, ns, names, pending.KeptDeps)
 	if err != nil {
 		slog.WarnContext(ctx, "update: dependencies stay until the next start or update", "ns", ns, "left", left, "err", err)
 	}

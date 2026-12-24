@@ -674,8 +674,42 @@ func TestArrowRemove_NamesTheDependents(
 	var affected *apperrors.AffectedArrowsError
 	require.ErrorAs(t, err, &affected)
 	assert.Equal(t, map[string]any{
-		"namespaces": []string{"github.com/acme/site@stable", "github.com/acme/shop@stable"},
+		"namespaces": []string{"github.com/acme/shop@stable", "github.com/acme/site@stable"},
 	}, affected.Detail())
+}
+
+func TestArrowRemove_KeptForTheFilesOfAnotherArrow_IsRefused(
+	t *testing.T,
+) {
+	java := domain.Namespace("github.com/acme/java@v17")
+	shop := domain.Namespace("github.com/acme/shop@stable")
+	removed := false
+	a := &ucmocks.MockArrow{
+		ListFn: func(context.Context, *bool) ([]models.ArrowView, error) {
+			return []models.ArrowView{{Versions: []models.VersionView{{Namespace: java}, {Namespace: shop}}}}, nil
+		},
+		RemoveFn: func(context.Context, domain.Namespace) error {
+			removed = true
+			return nil
+		},
+	}
+	rt := &ucmocks.MockRuntime{
+		GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+			if ns != shop {
+				return nil, nil
+			}
+			kept := &domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{java}}
+			return &domainRuntime.ArrowRuntime{State: domain.ArrowStateOutdated, PendingDepSync: kept}, nil
+		},
+	}
+
+	err := newArrowUC(a, &ucmocks.MockGraph{}, rt).Remove(t.Context(), java)
+
+	require.ErrorIs(t, err, apperrors.ErrDependentsExist)
+	var affected *apperrors.AffectedArrowsError
+	require.ErrorAs(t, err, &affected)
+	assert.Equal(t, map[string]any{"namespaces": []string{shop.String()}}, affected.Detail())
+	assert.False(t, removed)
 }
 
 func TestArrowRemove_DependentsUnreadable(

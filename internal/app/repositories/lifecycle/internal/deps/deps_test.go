@@ -1478,7 +1478,7 @@ func TestUninstall_NamesTheDependents(
 	var affected *apperrors.AffectedArrowsError
 	require.ErrorAs(t, err, &affected)
 	assert.Equal(t, map[string]any{
-		"namespaces": []string{"github.com/acme/site@stable", "github.com/acme/shop@stable"},
+		"namespaces": []string{"github.com/acme/shop@stable", "github.com/acme/site@stable"},
 	}, affected.Detail())
 }
 

@@ -46,12 +46,26 @@ type Lifecycle interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.UpdateResult, error)
-	Settling(ns domain.Namespace) bool
-	HoldBadge(ns domain.Namespace) bool
-	UpdateTarget(ns domain.Namespace) (domain.Available, bool)
-	Drain(ctx context.Context) error
+	Dependents(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+	Settling(
+		ns domain.Namespace,
+	) bool
+	HoldBadge(
+		ns domain.Namespace,
+	) bool
+	UpdateTarget(
+		ns domain.Namespace,
+	) (domain.Available, bool)
+	Drain(
+		ctx context.Context,
+	) error
 	Start() error
-	RetireLeft(ctx context.Context)
+	RetireLeft(
+		ctx context.Context,
+	)
 }
 
 type lifecycle struct {
@@ -139,19 +153,34 @@ func (l *lifecycle) Recheck(
 	return l.advancer.Recheck(ctx, ns)
 }
 
-func (l *lifecycle) Settling(ns domain.Namespace) bool {
+func (l *lifecycle) Dependents(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	return l.deps.Dependents(ctx, ns)
+}
+
+func (l *lifecycle) Settling(
+	ns domain.Namespace,
+) bool {
 	return l.settler.Settling(ns)
 }
 
-func (l *lifecycle) HoldBadge(ns domain.Namespace) bool {
+func (l *lifecycle) HoldBadge(
+	ns domain.Namespace,
+) bool {
 	return l.settler.HoldBadge(ns)
 }
 
-func (l *lifecycle) UpdateTarget(ns domain.Namespace) (domain.Available, bool) {
+func (l *lifecycle) UpdateTarget(
+	ns domain.Namespace,
+) (domain.Available, bool) {
 	return l.targets.Peek(ns)
 }
 
-func (l *lifecycle) Drain(ctx context.Context) error {
+func (l *lifecycle) Drain(
+	ctx context.Context,
+) error {
 	return l.commits.Drain(ctx)
 }
 

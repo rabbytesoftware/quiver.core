@@ -38,11 +38,11 @@ func (d *deps) onStopEnded(
 	if err != nil {
 		return
 	}
-	unused := d.unusedBesides(rt.Ref)
+	cascade := d.cascadeBesides(rt.Ref)
 	for _, service := range servicesOf(plan) {
-		d.cascade(ctx, service, unused.stop)
+		d.take(ctx, service, cascade.stop)
 	}
-	d.cascade(ctx, rt.Ref, unused.uninstall)
+	d.take(ctx, rt.Ref, cascade.uninstall)
 }
 
 func servicesOf(
@@ -66,20 +66,23 @@ func (d *deps) onUninstallEnded(
 	if err != nil {
 		return
 	}
-	dependencies := pendingOf(&rt).All()
+	dependencies := rt.PendingDeps().All()
 	for _, entry := range plan {
 		dependencies = append(dependencies, entry.Namespace)
 	}
-	unused := d.unusedBesides(rt.Ref)
+	cascade := d.cascadeBesides(rt.Ref)
 	for _, name := range joined(dependencies) {
-		d.cascade(ctx, name, unused.remove)
+		d.take(ctx, name, cascade.remove)
 	}
 }
 
-func (d *deps) cascade(
+func (d *deps) take(
 	ctx context.Context,
 	declared domain.Namespace,
-	step func(ctx context.Context, row domain.Namespace) error,
+	step func(
+		ctx context.Context,
+		row domain.Namespace,
+	) error,
 ) {
 	row, err := d.arrow.ResolveCatalogued(ctx, declared)
 	if errors.Is(err, apperrors.ErrNotFound) {
@@ -93,12 +96,13 @@ func (d *deps) cascade(
 	}
 }
 
-func (d *deps) unusedBesides(
+func (d *deps) cascadeBesides(
 	ended domain.Namespace,
-) *unused {
-	return &unused{
+) *unneeded {
+	return &unneeded{
 		arrow:   d.arrow,
 		runtime: d.runtime,
+		keepers: &keepers{arrow: d.arrow, runtime: d.runtime},
 		besides: ended,
 		isNeeded: func(ctx context.Context, row domain.Namespace) (bool, error) {
 			return d.hasInstalledDependent(ctx, ended, row)

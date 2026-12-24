@@ -28,6 +28,10 @@ type Deps interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	Dependents(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
 	SyncTargetDeps(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -122,7 +126,7 @@ func (d *deps) Uninstall(
 		return fmt.Errorf("uninstall: %w", err)
 	}
 
-	dependents, err := d.graph.GetDependents(ctx, ns)
+	dependents, err := d.Dependents(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("uninstall: read dependents: %w", err)
 	}

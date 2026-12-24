@@ -14,16 +14,6 @@ func preservePendingDepSync(
 	return current.PendingDepSync
 }
 
-func pendingOf(
-	current *domainRuntime.ArrowRuntime,
-) domainRuntime.DepSyncInfo {
-	pending := preservePendingDepSync(current)
-	if pending == nil {
-		return domainRuntime.DepSyncInfo{}
-	}
-	return *pending
-}
-
 func pendingOrNone(
 	pending domainRuntime.DepSyncInfo,
 ) *domainRuntime.DepSyncInfo {
@@ -36,14 +26,14 @@ func pendingOrNone(
 func touchedByUpdate(
 	current *domainRuntime.ArrowRuntime,
 ) *domainRuntime.DepSyncInfo {
-	pending := pendingOf(current)
+	pending := current.PendingDeps()
 	return pendingOrNone(domainRuntime.DepSyncInfo{RemovedDeps: pending.Unkept(), KeptDeps: pending.KeptDeps})
 }
 
 func touchedByInstall(
 	current *domainRuntime.ArrowRuntime,
 ) *domainRuntime.DepSyncInfo {
-	return pendingOrNone(domainRuntime.DepSyncInfo{RemovedDeps: pendingOf(current).All()})
+	return pendingOrNone(domainRuntime.DepSyncInfo{RemovedDeps: current.PendingDeps().All()})
 }
 
 func pendingAfterRun(
@@ -53,5 +43,5 @@ func pendingAfterRun(
 	if current.Execution.Method != domain.MethodUpdate || outcome != domainRuntime.ExecutionOutcomeSuccess {
 		return current.PendingDepSync
 	}
-	return pendingOrNone(domainRuntime.DepSyncInfo{KeptDeps: pendingOf(current).All()})
+	return pendingOrNone(domainRuntime.DepSyncInfo{KeptDeps: current.PendingDeps().All()})
 }

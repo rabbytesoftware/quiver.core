@@ -20,6 +20,7 @@ type TargetDeps interface {
 		ctx context.Context,
 		owner domain.Namespace,
 		names []domain.Namespace,
+		kept []domain.Namespace,
 	) ([]domain.Namespace, error)
 }
 
@@ -62,16 +63,17 @@ func (t *targetDeps) Retire(
 	ctx context.Context,
 	owner domain.Namespace,
 	names []domain.Namespace,
+	kept []domain.Namespace,
 ) (left []domain.Namespace, err error) {
 	declared, err := t.declaredBy(ctx, owner)
 	if err != nil {
 		return names, fmt.Errorf("retire what %s dropped: %w", owner, err)
 	}
-	unused := t.unusedBy(owner, declared)
+	cascade := t.cascadeOf(owner, slices.Concat(declared, kept))
 	failures := make([]error, 0, len(names))
 	left = make([]domain.Namespace, 0, len(names))
 	for _, name := range names {
-		err := t.retire(ctx, name, unused)
+		err := t.retire(ctx, name, cascade)
 		if err == nil {
 			continue
 		}
@@ -95,16 +97,17 @@ func (t *targetDeps) declaredBy(
 	return t.graph.Declared(arrow), nil
 }
 
-func (t *targetDeps) unusedBy(
+func (t *targetDeps) cascadeOf(
 	owner domain.Namespace,
-	declared []domain.Namespace,
-) *unused {
-	return &unused{
+	staying []domain.Namespace,
+) *unneeded {
+	return &unneeded{
 		arrow:   t.arrow,
 		runtime: t.runtime,
+		keepers: &keepers{arrow: t.arrow, runtime: t.runtime},
 		besides: owner,
 		isNeeded: func(ctx context.Context, row domain.Namespace) (bool, error) {
-			if anyNamesRow(declared, row) {
+			if anyNamesRow(staying, row) {
 				return true, nil
 			}
 			dependents, err := t.graph.GetDependents(ctx, row)
@@ -125,7 +128,7 @@ func anyNamesRow(
 func (t *targetDeps) retire(
 	ctx context.Context,
 	name domain.Namespace,
-	unused *unused,
+	cascade *unneeded,
 ) error {
 	rows, err := t.rowsOf(ctx, name)
 	if err != nil {
@@ -133,7 +136,7 @@ func (t *targetDeps) retire(
 	}
 	failures := make([]error, 0, len(rows))
 	for _, row := range rows {
-		failures = append(failures, unused.remove(ctx, row))
+		failures = append(failures, cascade.remove(ctx, row))
 	}
 	return errors.Join(failures...)
 }

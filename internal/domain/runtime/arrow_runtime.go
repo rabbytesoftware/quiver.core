@@ -10,13 +10,20 @@ type ArrowRuntime struct {
 	PendingDepSync *DepSyncInfo
 }
 
-func (r ArrowRuntime) HasSkippedSteps() bool {
+func (r *ArrowRuntime) HasSkippedSteps() bool {
 	if r.Execution != nil {
 		return r.Execution.StepsSkipped
 	}
 	return r.LastReturn != nil && r.LastReturn.StepsSkipped
 }
 
-func (r ArrowRuntime) NeedsDependencies() bool {
-	return r.PendingDepSync != nil && len(r.PendingDepSync.AddedDeps) > 0
+func (r *ArrowRuntime) NeedsDependencies() bool {
+	return len(r.PendingDeps().AddedDeps) > 0
+}
+
+func (r *ArrowRuntime) PendingDeps() DepSyncInfo {
+	if r == nil || r.PendingDepSync == nil {
+		return DepSyncInfo{}
+	}
+	return *r.PendingDepSync
 }

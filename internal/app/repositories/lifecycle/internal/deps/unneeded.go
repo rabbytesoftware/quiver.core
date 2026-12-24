@@ -4,20 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type unused struct {
+type unneeded struct {
 	arrow    Arrow
 	runtime  Runtime
+	keepers  *keepers
 	besides  domain.Namespace
-	isNeeded func(ctx context.Context, row domain.Namespace) (bool, error)
+	isNeeded func(
+		ctx context.Context,
+		row domain.Namespace,
+	) (bool, error)
 }
 
-func (u *unused) stop(
+func (u *unneeded) stop(
 	ctx context.Context,
 	row domain.Namespace,
 ) error {
@@ -35,7 +39,7 @@ func (u *unused) stop(
 	return u.runtime.BeginStop(ctx, row)
 }
 
-func (u *unused) uninstall(
+func (u *unneeded) uninstall(
 	ctx context.Context,
 	row domain.Namespace,
 ) error {
@@ -46,7 +50,7 @@ func (u *unused) uninstall(
 	return u.runtime.BeginUninstall(ctx, row, nil)
 }
 
-func (u *unused) remove(
+func (u *unneeded) remove(
 	ctx context.Context,
 	row domain.Namespace,
 ) error {
@@ -76,7 +80,7 @@ func (u *unused) remove(
 	return nil
 }
 
-func (u *unused) isFree(
+func (u *unneeded) isFree(
 	ctx context.Context,
 	row domain.Namespace,
 ) (bool, error) {
@@ -94,7 +98,7 @@ func (u *unused) isFree(
 	return !used, err
 }
 
-func (u *unused) isUsed(
+func (u *unneeded) isUsed(
 	ctx context.Context,
 	row domain.Namespace,
 ) (bool, error) {
@@ -105,51 +109,10 @@ func (u *unused) isUsed(
 	return u.isKept(ctx, row)
 }
 
-func (u *unused) isKept(
+func (u *unneeded) isKept(
 	ctx context.Context,
 	row domain.Namespace,
 ) (bool, error) {
-	arrows, err := u.arrow.List(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("list rows: %w", err)
-	}
-	for _, arrow := range arrows {
-		kept, err := u.isKeptByAny(ctx, arrow.Versions, row)
-		if err != nil || kept {
-			return kept, err
-		}
-	}
-	return false, nil
-}
-
-func (u *unused) isKeptByAny(
-	ctx context.Context,
-	owners []models.VersionView,
-	row domain.Namespace,
-) (bool, error) {
-	for _, owner := range owners {
-		kept, err := u.isKeptBy(ctx, owner.Namespace, row)
-		if err != nil || kept {
-			return kept, err
-		}
-	}
-	return false, nil
-}
-
-func (u *unused) isKeptBy(
-	ctx context.Context,
-	owner domain.Namespace,
-	row domain.Namespace,
-) (bool, error) {
-	if owner == u.besides {
-		return false, nil
-	}
-	rt, err := u.runtime.GetRuntime(ctx, owner)
-	if err != nil {
-		return false, fmt.Errorf("get runtime of %s: %w", owner, err)
-	}
-	if rt == nil || !isPresent(rt.State) {
-		return false, nil
-	}
-	return anyNamesRow(pendingOf(rt).KeptDeps, row), nil
+	keepers, err := u.keepers.of(ctx, func(name domain.Namespace) bool { return namesRow(name, row) })
+	return slices.ContainsFunc(keepers, func(keeper domain.Namespace) bool { return keeper != u.besides }), err
 }

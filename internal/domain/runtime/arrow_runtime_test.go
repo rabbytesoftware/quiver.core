@@ -51,7 +51,29 @@ func TestArrowRuntime_NeedsDependencies(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, runtime.ArrowRuntime{PendingDepSync: tt.pending}.NeedsDependencies())
+			rt := runtime.ArrowRuntime{PendingDepSync: tt.pending}
+
+			assert.Equal(t, tt.want, rt.NeedsDependencies())
+		})
+	}
+}
+
+func TestArrowRuntime_PendingDeps(
+	t *testing.T,
+) {
+	pending := runtime.DepSyncInfo{KeptDeps: []domain.Namespace{"github.com/u/java@v21"}}
+	tests := []struct {
+		name string
+		rt   *runtime.ArrowRuntime
+		want runtime.DepSyncInfo
+	}{
+		{name: "it never ran"},
+		{name: "nothing changed", rt: &runtime.ArrowRuntime{}},
+		{name: "something changed", rt: &runtime.ArrowRuntime{PendingDepSync: &pending}, want: pending},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.rt.PendingDeps())
 		})
 	}
 }

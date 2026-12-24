@@ -257,6 +257,7 @@ a higher-level API to the use cases. Forward queries flow through DepTree:
 |-------------|------|-----------------------|
 | `Resolve(ctx, ns) (Plan, error)` | Builds the install plan: DFS via DepTree, then types each entry (`tool` or `service`) using the side index populated during resolution | Yes |
 | `GetDependents(ctx, ns) ([]Namespace, error)` | Who needs this version: their edge names it, or names no version and so stands for all of them. A commit matches in any case, a bare `ns` stands for every version | No — DB query |
+| `GetVersionDependents(ctx, ns) ([]Namespace, error)` | Who names this very version, in any case | No — DB query |
 | `SyncDependencies(ctx, ns, arrow)` | Persists the per-arrow direct-dep edges to the `graph_dep_edges` SQLite table when manifests are added/updated | No — DB write |
 | `RemoveDependencies(ctx, ns)` | Deletes both outgoing and incoming edges for a namespace | No — DB write |
 | `DiffDeps(old, new)` | Pure in-memory diff of what two manifests declare, by full name | No |
@@ -297,7 +298,7 @@ topological order (dependencies before dependents); each dep gets its own
 
 ### 6.3 Uninstall Flow
 
-Before `_uninstall` begins, the use case rejects with 422 if `GetDependents` lists anyone
+Before `_uninstall` begins, the use case rejects with 422 if `lifecycle.Dependents` ([usecases.md §2.4](usecases.md)) lists anyone
 (another arrow still needs this version of the target). When it ended, `reactions.go` in
 `repositories/lifecycle/internal/deps` goes over what `Resolve` lists for the target and over
 what an update of it left (§6.4). A dependency that nobody asked for, and that no installed
@@ -306,7 +307,7 @@ when its stop ends.
 
 ```mermaid
 flowchart TD
-    UStart([POST /v0/runtime/ns/_uninstall]) --> Check{GetDependents lists anyone?}
+    UStart([POST /v0/runtime/ns/_uninstall]) --> Check{Dependents lists anyone?}
     Check -->|yes| Reject[422 Reject]
     Check -->|no| BeginU[runtime.Begin _uninstall]
     BeginU --> RunSteps[Wizard runs uninstall steps]

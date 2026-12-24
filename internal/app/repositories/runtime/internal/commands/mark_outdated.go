@@ -39,7 +39,7 @@ func (c MarkOutdated) EmitEvent(
 		PendingDepSync: &domainRuntime.DepSyncInfo{
 			AddedDeps:   c.AddedDeps,
 			RemovedDeps: c.RemovedDeps,
-			KeptDeps:    pendingOf(current).KeptDeps,
+			KeptDeps:    current.PendingDeps().KeptDeps,
 		},
 	}
 	if current != nil {
