@@ -2,6 +2,7 @@ package logger_test
 
 import (
 	"bufio"
+	"bytes"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -99,14 +100,20 @@ func TestBuildHandler_PathsLogsError_FallsBackToStderr(t *testing.T) {
 	assert.NotNil(t, handler)
 }
 
-func TestBuildHandler_At_UsesProvidedHome(t *testing.T) {
+func TestBuildHandler_At_UsesProvidedHome(
+	t *testing.T,
+) {
 	home := t.TempDir()
 	cfg := config.Logger{Enabled: true, Level: "info"}
-	roller, handler := logger.BuildHandler(home, cfg)
-	require.NotNil(t, roller)
-	assert.NotNil(t, handler)
-	assert.Contains(t, roller.Filename, home)
-	_ = roller.Close()
+	outputs, handler := logger.BuildHandler(home, cfg)
+	require.Len(t, outputs, 2)
+
+	slog.New(handler).Info("where am I")
+
+	for _, output := range outputs {
+		require.NoError(t, output.Close())
+	}
+	assert.FileExists(t, filepath.Join(metadata.GetLogsPathAt(home), "Quiver.log"))
 }
 
 func TestInit_Wrap_DecoratesTheDefaultHandler(
@@ -144,6 +151,23 @@ func TestInitAt_LogsGoOnWhereSomebodyTakesThem(
 		written, err := os.ReadFile(filepath.Join(metadata.GetLogsPathAt(home), "Quiver.log"))
 		require.NoError(t, err)
 		assert.Contains(t, string(written), "still here")
+	})
+	t.Run("in the file when nobody takes anything from stdout", func(
+		t *testing.T,
+	) {
+		const lines = 5000
+		home := t.TempDir()
+		stdoutPipe(t)
+		shutdown := logger.InitAt(home, config.Logger{Enabled: true, Level: "info"})
+
+		for range lines {
+			slog.Info("still here")
+		}
+
+		require.NoError(t, shutdown())
+		written, err := os.ReadFile(filepath.Join(metadata.GetLogsPathAt(home), "Quiver.log"))
+		require.NoError(t, err)
+		assert.Equal(t, lines, bytes.Count(written, []byte("still here")))
 	})
 	t.Run("on stdout when the file can't be written", func(
 		t *testing.T,
