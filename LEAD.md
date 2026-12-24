@@ -63,3 +63,6 @@ Extensions: 1bd18357 is built, but don't join it yet. Its behaviour review found
 Output has its state for #287: 6ea4305c (points 73 to 82: the last lines of a flood, `core/shutdown.Split`, two tests that were wrong on macOS, a port renewal race). Two readers look at it at the same time, and what they find comes as a small state on top.
 - Merge it into claude/atlantis-corejoin (2b022e23) as soon as the running checks of the downloads allow; it goes before the rest, because #287 waits for it. Then the full checks, coverage as in CI among them, and FINISHED with that hash. Put it on STATUS line 1 by itself, so it can be pushed while you go on.
 - After that merge it into claude/atlantis-corejoin-downloads. Two places meet there: the runner's `stopShare` (`shutdown.Share`) and the output's `Split` have one owner afterwards, core/shutdown; and the tests of killed programs keep the output's version.
+
+## 23:38Z
+ffc822eb: go on with its checks when the downloads' run allows. Output gets one more small state (83 and 84: recording/anew.go and one test of the wizard); when it is FINISHED merge it, run what it touches and the coverage run of CI once on that, and name that hash.
