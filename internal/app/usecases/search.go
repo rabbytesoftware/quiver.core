@@ -57,17 +57,32 @@ func (s *searchUsecase) Search(
 		q.Limit = defaultSearchLimit
 	}
 
-	hits, rows, err := s.find(ctx, q)
+	found, err := s.find(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("search: %w", err)
 	}
 
 	followed := s.followedArrows(ctx)
-	catalog := catalogResults(hits, followed)
-	seen := seenResults(rows, namespaceSet(catalog), followed)
+	catalog := catalogResults(found.Hits, followed)
+	seen := withInstalled(seenResults(found.Rows, namespaceSet(catalog), followed), found.Installed)
 
 	merged := merge(q.Text, catalog, seen, followed)
 	return merged[:min(len(merged), q.Limit)], nil
+}
+
+func withInstalled(
+	seen []models.SearchResult,
+	installed []domain.Namespace,
+) []models.SearchResult {
+	results := slices.Clone(seen)
+	for i, result := range results {
+		if !slices.Contains(installed, result.Namespace) {
+			continue
+		}
+		results[i].Installed = true
+		results[i].Provenance = ""
+	}
+	return results
 }
 
 func requireWords(
@@ -85,19 +100,19 @@ func requireWords(
 func (s *searchUsecase) find(
 	ctx context.Context,
 	q models.SearchQuery,
-) ([]models.CatalogHit, []vault.IndexRow, error) {
+) (extension.Found, error) {
 	if q.Extends != "" {
-		return extension.Find(ctx, s.arrows, s.vault, q)
+		return extension.Find(ctx, s.arrows, s.arrows, s.vault, q)
 	}
 	hits, err := s.arrows.Search(ctx, q)
 	if err != nil {
-		return nil, nil, fmt.Errorf("catalog: %w", err)
+		return extension.Found{}, fmt.Errorf("catalog: %w", err)
 	}
 	rows, err := s.vault.SearchArrows(ctx, vault.IndexQuery{Text: q.Text, OS: q.OS, Limit: q.Limit + len(hits)})
 	if err != nil {
-		return nil, nil, fmt.Errorf("vault: %w", err)
+		return extension.Found{}, fmt.Errorf("vault: %w", err)
 	}
-	return hits, rows, nil
+	return extension.Found{Hits: hits, Rows: rows}, nil
 }
 
 // followedArrows collects the bare namespace of every arrow in a followed

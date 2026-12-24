@@ -1,6 +1,7 @@
 package extension_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -56,10 +57,14 @@ func TestFind_InTheLibrary(
 ) {
 	fits, refused := versionThatRuns("v1", crowbar, "theme", "add x"), versionThatRuns("v2", crowbar, "theme", "id")
 	otherType, whole := versionThatRuns("v3", crowbar, "extension", "add x"), domain.Arrow{Namespace: jira + "@v4"}
+	elsewhere := slices.DeleteFunc(domain.AllOS(), func(os domain.OS) bool { return os == domain.CurrentOS() })[0]
+	refusedElsewhere := versionThatRuns("v5", crowbar, "skin", "id")
+	refusedElsewhere.Targets = map[domain.OS]domain.Target{elsewhere: {}}
 	testCases := []struct {
 		name          string
 		parents       []domain.Arrow
 		extensionType string
+		os            domain.OS
 		versions      []domain.Arrow
 		want          []models.CatalogHit
 	}{
@@ -75,18 +80,30 @@ func TestFind_InTheLibrary(
 			versions:      []domain.Arrow{whole, otherType, fits},
 			want:          []models.CatalogHit{hitOf(fits)},
 		},
+		{
+			name:     "a refused version for the system asked about doesn't answer for the others",
+			parents:  acceptingCrowbar(),
+			os:       elsewhere,
+			versions: []domain.Arrow{refusedElsewhere, fits},
+		},
+		{
+			name:     "a version for the system asked about",
+			parents:  acceptingCrowbar(),
+			os:       domain.CurrentOS(),
+			versions: []domain.Arrow{refusedElsewhere, fits},
+			want:     []models.CatalogHit{hitOf(fits)},
+		},
 		{name: "a parent this machine does not know accepts nothing", versions: []domain.Arrow{fits}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			inLibrary := &library{parents: tc.parents, hits: []models.CatalogHit{hitOf(tc.versions...)}}
+			inLibrary := &library{hits: []models.CatalogHit{hitOf(tc.versions...)}}
 
-			hits, rows, err := extension.Find(t.Context(), inLibrary, &index{},
-				models.SearchQuery{Text: "x", Extends: crowbar, ExtensionType: tc.extensionType})
+			found, err := extension.Find(t.Context(), inLibrary, manifests{parents: tc.parents}, &index{},
+				models.SearchQuery{Text: "x", OS: tc.os, Extends: crowbar, ExtensionType: tc.extensionType})
 
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, hits)
-			assert.Empty(t, rows)
+			assert.Equal(t, extension.Found{Hits: tc.want}, found)
 		})
 	}
 }
@@ -95,52 +112,53 @@ func TestFind_Seen(
 	t *testing.T,
 ) {
 	fits, refused := versionThatRuns("v1", crowbar, "theme", "add x"), versionThatRuns("v2", crowbar, "theme", "id")
-	forked, whole := versionThatRuns("v1", "github.com/fork/crowbar", "theme", "add x"), domain.Arrow{Namespace: jira + "@v4"}
+	forked := versionThatRuns("v1", "github.com/fork/crowbar", "theme", "add x")
 	row := vault.IndexRow{Namespace: jira, Ref: "v1", Meta: vault.IndexMeta{Extends: crowbar, ExtensionType: "theme"}}
+	installed := extension.Found{Rows: []vault.IndexRow{row}, Installed: []domain.Namespace{jira}}
 	testCases := []struct {
 		name      string
 		parents   []domain.Arrow
 		held      map[domain.Namespace]*domain.Arrow
 		inLibrary []domain.Arrow
-		want      []vault.IndexRow
+		want      extension.Found
 	}{
-		{name: "it fits", parents: acceptingCrowbar(), held: map[domain.Namespace]*domain.Arrow{jira + "@v1": &fits}, want: []vault.IndexRow{row}},
+		{name: "it fits", parents: acceptingCrowbar(), held: map[domain.Namespace]*domain.Arrow{jira + "@v1": &fits}, want: extension.Found{Rows: []vault.IndexRow{row}}},
 		{name: "it does not fit", parents: acceptingCrowbar(), held: map[domain.Namespace]*domain.Arrow{jira + "@v1": &refused}},
 		{name: "it extends a fork", parents: acceptingCrowbar(), held: map[domain.Namespace]*domain.Arrow{jira + "@v1": &forked}},
 		{name: "its manifest is gone", parents: acceptingCrowbar()},
 		{name: "a parent this machine does not know accepts nothing", held: map[domain.Namespace]*domain.Arrow{jira + "@v1": &fits}},
 		{
-			name:      "the library has it and it is refused",
+			name:      "the library has a version that is refused",
 			parents:   acceptingCrowbar(),
 			held:      map[domain.Namespace]*domain.Arrow{jira + "@v1": &fits},
 			inLibrary: []domain.Arrow{refused},
+			want:      installed,
 		},
 		{
-			name:      "the library has a version that fits beside a refused one",
+			name:      "the library has a version of another type",
 			parents:   acceptingCrowbar(),
 			held:      map[domain.Namespace]*domain.Arrow{jira + "@v1": &fits},
-			inLibrary: []domain.Arrow{refused, fits},
-			want:      []vault.IndexRow{row},
+			inLibrary: []domain.Arrow{versionThatRuns("v3", crowbar, "extension", "add x")},
+			want:      installed,
 		},
 		{
 			name:      "the library has it from before it was an extension",
 			parents:   acceptingCrowbar(),
 			held:      map[domain.Namespace]*domain.Arrow{jira + "@v1": &fits},
-			inLibrary: []domain.Arrow{whole},
-			want:      []vault.IndexRow{row},
+			inLibrary: []domain.Arrow{{Namespace: jira + "@v4"}},
+			want:      installed,
 		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			inLibrary := &library{parents: tc.parents, held: tc.held, versions: map[domain.Namespace][]domain.Arrow{jira: tc.inLibrary}}
+			inLibrary := &library{versions: map[domain.Namespace][]domain.Arrow{jira: tc.inLibrary}}
 			inVault := &index{rows: []vault.IndexRow{row}}
 
-			hits, rows, err := extension.Find(t.Context(), inLibrary, inVault,
+			found, err := extension.Find(t.Context(), inLibrary, manifests{parents: tc.parents, held: tc.held}, inVault,
 				models.SearchQuery{Text: "x", Limit: 1, Extends: crowbar, ExtensionType: "theme"})
 
 			require.NoError(t, err)
-			assert.Empty(t, hits)
-			assert.Equal(t, tc.want, rows)
+			assert.Equal(t, tc.want, found)
 			assert.Equal(t, vault.IndexQuery{Text: "x", Limit: 500, Extends: crowbar, ExtensionType: "theme"}, inVault.asked)
 			assert.Equal(t, 500, inLibrary.limit)
 		})
@@ -151,29 +169,29 @@ func TestFind_NotRead(
 	t *testing.T,
 ) {
 	fits := versionThatRuns("v1", crowbar, "theme", "add x")
-	seen := &index{rows: []vault.IndexRow{{Namespace: jira, Ref: "v1"}}}
+	readable := manifests{parents: acceptingCrowbar(), held: map[domain.Namespace]*domain.Arrow{jira + "@v1": &fits}}
 	testCases := []struct {
-		name    string
-		library *library
-		index   *index
+		name      string
+		library   *library
+		manifests manifests
+		index     *index
 	}{
-		{name: "the parent", library: &library{parentsErr: assert.AnError}, index: &index{}},
-		{name: "the library", library: &library{hitsErr: assert.AnError}, index: &index{}},
-		{name: "the index", library: &library{}, index: &index{err: assert.AnError}},
+		{name: "the parent", library: &library{}, manifests: manifests{parentsErr: assert.AnError}, index: &index{}},
+		{name: "the library", library: &library{hitsErr: assert.AnError}, manifests: readable, index: &index{}},
+		{name: "the index", library: &library{}, manifests: readable, index: &index{err: assert.AnError}},
 		{
-			name: "the versions of a seen one",
-			library: &library{
-				parents: acceptingCrowbar(), versionsErr: assert.AnError,
-				held: map[domain.Namespace]*domain.Arrow{jira + "@v1": &fits},
-			},
-			index: seen,
+			name:      "the versions of a seen one",
+			library:   &library{versionsErr: assert.AnError},
+			manifests: readable,
+			index:     &index{rows: []vault.IndexRow{{Namespace: jira, Ref: "v1"}}},
 		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := extension.Find(t.Context(), tc.library, tc.index, models.SearchQuery{Text: "x", Extends: crowbar})
+			found, err := extension.Find(t.Context(), tc.library, tc.manifests, tc.index, models.SearchQuery{Text: "x", Extends: crowbar})
 
 			require.ErrorIs(t, err, assert.AnError)
+			assert.Equal(t, extension.Found{}, found)
 		})
 	}
 }
