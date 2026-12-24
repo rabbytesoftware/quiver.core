@@ -163,6 +163,52 @@ func TestFollowing_AFailureOfTheJobOrOfTheRun(
 	}
 }
 
+func TestFollowing_CoreLeftBeforeTheJobWasConcluded_TheRunSaysHowItWent(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		runs []apidto.ArrowRuntimeDTO
+		want string
+	}{
+		"the run had succeeded": {[]apidto.ArrowRuntimeDTO{{State: "installing"}, returned("success")}, ""},
+		"the run had failed":    {[]apidto.ArrowRuntimeDTO{returned("failed")}, "install github.com/user/app: the download list closed"},
+		"the run hadn't ended":  {[]apidto.ArrowRuntimeDTO{{State: "installing"}}, "install github.com/user/app: the download list closed"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			run := followingOf(download.JobDTO{ID: "a", Stage: "installing"})
+			run.events = closedAfter(tc.runs...)
+
+			last := lastOf(run.stream(t.Context()))
+
+			assert.Equal(t, tc.want == "", last.Kind == flow.EventDone)
+			assert.Equal(t, tc.want, textOf(last.Err))
+		})
+	}
+}
+
+func closedAfter(
+	runs ...apidto.ArrowRuntimeDTO,
+) <-chan apidto.ArrowRuntimeDTO {
+	events := make(chan apidto.ArrowRuntimeDTO, len(runs))
+	defer close(events)
+	for _, run := range runs {
+		events <- run
+	}
+	return events
+}
+
+func textOf(
+	err error,
+) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
 func TestFollowing_AMethodBesideTheArrow_ShowsItsOwnSteps(
 	t *testing.T,
 ) {

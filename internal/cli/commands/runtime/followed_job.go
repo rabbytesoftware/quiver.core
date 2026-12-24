@@ -14,6 +14,7 @@ import (
 const (
 	waitStep     = "wait for the downloads before it"
 	downloadStep = "download the files"
+	listClosed   = "the download list closed"
 )
 
 type followedJob struct {
@@ -74,7 +75,7 @@ func (f followedJob) lost(
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return jobError{subject: f.subject, message: "the download list closed"}
+	return jobError{subject: f.subject, message: listClosed}
 }
 
 func (f followedJob) find(
