@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"time"
@@ -30,6 +31,7 @@ const (
 	appDrainTimeout           = 10 * time.Second
 	engineDrainTimeout        = 5 * time.Second
 	adapterCloseTimeout       = 5 * time.Second
+	homeReleaseTimeout        = 2 * time.Second
 	loggerCloseTimeout        = 2 * time.Second
 )
 
@@ -64,6 +66,8 @@ type Container struct {
 	// after every other phase, so logging from their own shutdown still
 	// reaches the file.
 	loggerShutdown func() error
+
+	home io.Closer
 }
 
 // Shutdown stops accepting requests, drains every aggregate, then releases the
@@ -72,19 +76,6 @@ func (c *Container) Shutdown() error {
 	return shutdown.Sequence("internal", c.shutdownPhases())
 }
 
-// shutdownPhases lists the sequence in order. Requests stop first, the update
-// commits still in flight land next, every aggregate drains after them, and
-// the stores close last, so writes still in flight reach an open database.
-//
-// That ordering is the intent, not a guarantee. A phase that overruns its budget
-// is abandoned rather than waited on, so a drain that timed out is still running
-// when "adapters close" starts and its remaining writes hit a closed handle.
-// The trade is deliberate: a daemon that never exits is worse than a write that
-// loses its database, and the aggregate it belonged to replays from the event
-// store on the next boot.
-//
-// Adapters.Close is synchronous and takes no context; it is listed as a phase
-// anyway so the whole sequence lives in one place.
 func (c *Container) shutdownPhases() []shutdown.Phase {
 	return []shutdown.Phase{
 		{Name: "api shutdown", Timeout: apiDrainTimeout, Run: c.API.Shutdown},
@@ -92,8 +83,15 @@ func (c *Container) shutdownPhases() []shutdown.Phase {
 		{Name: "app shutdown", Timeout: appDrainTimeout, Run: c.App.Shutdown},
 		{Name: "engine shutdown", Timeout: engineDrainTimeout, Run: c.Engines.Shutdown},
 		{Name: "adapters close", Timeout: adapterCloseTimeout, Run: c.closeAdapters},
+		{Name: "home release", Timeout: homeReleaseTimeout, Run: c.releaseHome},
 		{Name: "logger close", Timeout: loggerCloseTimeout, Run: c.closeLogger},
 	}
+}
+
+func (c *Container) releaseHome(
+	_ context.Context,
+) error {
+	return c.home.Close()
 }
 
 func (c *Container) closeAdapters(_ context.Context) error {
@@ -291,7 +289,6 @@ func WithRecommendations() Option {
 	return func(o *internalOpts) { o.recommendations = true }
 }
 
-// New wires all internal modules together: engine + adapter → app → api.
 func New(
 	ctx context.Context,
 	version string,
@@ -302,9 +299,6 @@ func New(
 	for _, o := range opts {
 		o(&cfg)
 	}
-
-	// core.New configures the process-lifetime logger and metadata/config
-	// singletons before anything downstream can log or read a config value.
 	var processCore *core.Core
 	var loggerShutdown func() error
 	if cfg.homeDir != "" {
@@ -313,15 +307,25 @@ func New(
 		processCore, loggerShutdown = core.New()
 	}
 
-	engines, err := engine.New(ctx, engine.WithHomeDir(cfg.homeDir))
+	home, err := holdHome(ctx, cfg.homeDir)
 	if err != nil {
 		_ = loggerShutdown()
+		return nil, err
+	}
+	release := func() {
+		shutdown.CloseAll(home)
+		_ = loggerShutdown()
+	}
+
+	engines, err := engine.New(ctx, engine.WithHomeDir(cfg.homeDir))
+	if err != nil {
+		release()
 		return nil, fmt.Errorf("internal: engine: %w", err)
 	}
 
 	adapters, err := adapter.New(adapter.WithHomeDir(cfg.homeDir))
 	if err != nil {
-		_ = loggerShutdown()
+		release()
 		return nil, fmt.Errorf("internal: adapter: %w", err)
 	}
 
@@ -335,13 +339,13 @@ func New(
 		app.WithStop(cfg.stop),
 	)
 	if err != nil {
-		_ = loggerShutdown()
+		release()
 		return nil, fmt.Errorf("internal: app: %w", err)
 	}
 
 	v0Container, err := apiv0.New(appContainer)
 	if err != nil {
-		_ = loggerShutdown()
+		release()
 		return nil, fmt.Errorf("internal: api/v0: %w", err)
 	}
 	v0Container.ConsoleLogs = processCore.Logs()
@@ -356,14 +360,9 @@ func New(
 		Features: []string{"console.v1"},
 	}, v0Container)
 	if err != nil {
-		_ = loggerShutdown()
+		release()
 		return nil, fmt.Errorf("internal: api: %w", err)
 	}
-
-	// Start only flips authGate itself when it resolves its own listener; a
-	// listener supplied here via WithGateway means Start skips that
-	// resolution entirely, so the flip has to happen here instead, using the
-	// scheme PrepareGateway already resolved it from.
 	if cfg.listener != nil {
 		v0Container.AuthGate.SetRequired(cfg.scheme == "tcp")
 	}
@@ -377,5 +376,6 @@ func New(
 		listener:        cfg.listener,
 		recommendations: cfg.recommendations,
 		loggerShutdown:  loggerShutdown,
+		home:            home,
 	}, nil
 }

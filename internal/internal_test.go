@@ -70,7 +70,7 @@ func TestNew_WithHomeDir_ScopesConfigAndLoggingToo(t *testing.T) {
 	assert.NoError(t, statErr, "expected Quiver.log under the container's own home, not ~/.quiver")
 }
 
-func TestNew_UnusableHome_ReturnsEngineError(t *testing.T) {
+func TestNew_UnusableHome_SaysSo(t *testing.T) {
 	prev := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
@@ -83,7 +83,7 @@ func TestNew_UnusableHome_ReturnsEngineError(t *testing.T) {
 
 	_, err := New(context.Background(), "v0.0.0-test", "test-build", WithHomeDir(home))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "internal: engine")
+	assert.Contains(t, err.Error(), "internal: home")
 }
 
 func TestContainer_ShutdownPhases_ClosesStoresAfterEveryDrain(t *testing.T) {
@@ -96,7 +96,7 @@ func TestContainer_ShutdownPhases_ClosesStoresAfterEveryDrain(t *testing.T) {
 	}
 
 	assert.Equal(t,
-		[]string{"api shutdown", "update commits drain", "app shutdown", "engine shutdown", "adapters close", "logger close"},
+		[]string{"api shutdown", "update commits drain", "app shutdown", "engine shutdown", "adapters close", "home release", "logger close"},
 		names,
 		"update commits drain under their own budget before the aggregates they write to, "+
 			"stores close only after every aggregate has drained, logger last of all")
