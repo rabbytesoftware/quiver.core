@@ -27,3 +27,6 @@ At 0092cb86:
 At 6b86510b, files split out without a _test.go beside them:
 - internal/app/repositories/lifecycle/internal/deps/internal/installation/installation.go
 - internal/engine/vault/internal/index/arrow_row.go, os_row.go, tag_row.go
+
+## 18:12Z
+At cd15a986: internal/engine/transcript/internal/archive/leaving.go, Rename does not survive being repeated. After some methods moved and one failed (or Core ended), the next call still finds slots under `from`, so a.remove(next) deletes everything under `to`, including the outputs already moved there. A move of a switch must do nothing for what is already done: clear under `to` only the slot of a method that is about to move there, and test a repeat after a half-done rename.
