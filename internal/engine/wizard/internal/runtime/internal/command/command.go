@@ -8,7 +8,7 @@ import (
 
 func First(
 	line string,
-) (word string, rest string) {
+) (word, rest string) {
 	line = strings.TrimSpace(line)
 	if quoted, isQuoted := strings.CutPrefix(line, `"`); isQuoted {
 		word, rest, _ = strings.Cut(quoted, `"`)
