@@ -26,7 +26,7 @@ func (r *recording) moveTo(
 	folder string,
 ) error {
 	suffixes := []string{currentSuffix, olderSuffix, labelSuffix}
-	linked, err := r.each(suffixes, r.link, r.folder, folder)
+	linked, err := r.each(suffixes, r.linkOnce, r.folder, folder)
 	if err == nil {
 		r.leaveNames(suffixes)
 		return nil
