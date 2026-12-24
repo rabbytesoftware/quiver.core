@@ -21,8 +21,6 @@ type SearchQuery struct {
 	ExtensionType string
 }
 
-// CatalogHit is one catalog search match: the preferred manifest for a bare
-// namespace, every ref known for it, and why it is in the catalog.
 type CatalogHit struct {
 	Namespace  domain.Namespace
 	Metadata   domain.Arrow

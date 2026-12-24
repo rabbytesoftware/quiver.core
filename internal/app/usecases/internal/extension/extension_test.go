@@ -195,3 +195,43 @@ func TestFind_NotRead(
 		})
 	}
 }
+
+func TestFind_Nothing(
+	t *testing.T,
+) {
+	found, err := extension.Find(t.Context(), &library{}, manifests{parents: acceptingCrowbar()}, &index{}, models.SearchQuery{Text: "x", Extends: crowbar})
+
+	require.NoError(t, err)
+	assert.Equal(t, extension.Found{}, found)
+}
+
+func TestFind_AnotherSystem_IsJudgedByItsStepsThere(
+	t *testing.T,
+) {
+	here := domain.CurrentOS()
+	elsewhere := slices.DeleteFunc(domain.AllOS(), func(os domain.OS) bool { return os == here })[0]
+	fits, refusedElsewhere := versionThatRuns("v1", crowbar, "theme", "add x"), versionThatRuns("v2", crowbar, "theme", "add x")
+	fits.Targets[elsewhere] = fits.Targets[here]
+	refusedElsewhere.Targets[elsewhere] = versionThatRuns("", crowbar, "theme", "id").Targets[here]
+	rows := []vault.IndexRow{{Namespace: jira, Ref: "v1"}, {Namespace: jira, Ref: "v2"}}
+	judged := manifests{parents: acceptingCrowbar(), held: map[domain.Namespace]*domain.Arrow{jira + "@v1": &fits, jira + "@v2": &refusedElsewhere}}
+	testCases := []struct {
+		name string
+		os   domain.OS
+		want extension.Found
+	}{
+		{name: "none asked for", want: extension.Found{Hits: []models.CatalogHit{hitOf(fits, refusedElsewhere)}, Rows: rows}},
+		{name: "this one", os: here, want: extension.Found{Hits: []models.CatalogHit{hitOf(fits, refusedElsewhere)}, Rows: rows}},
+		{name: "another one", os: elsewhere, want: extension.Found{Hits: []models.CatalogHit{hitOf(fits)}, Rows: rows[:1]}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			inLibrary := &library{hits: []models.CatalogHit{hitOf(fits, refusedElsewhere)}}
+
+			found, err := extension.Find(t.Context(), inLibrary, judged, &index{rows: rows}, models.SearchQuery{Text: "x", OS: tc.os, Extends: crowbar})
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, found)
+		})
+	}
+}

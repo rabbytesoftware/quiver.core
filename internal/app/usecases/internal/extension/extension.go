@@ -1,6 +1,7 @@
 package extension
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -33,21 +34,23 @@ func Find(
 	if err != nil {
 		return Found{}, fmt.Errorf("vault: %w", err)
 	}
-	seen := acceptedRows(ctx, manifests, parents, rows)
+	platform := cmp.Or(q.OS, domain.CurrentOS())
+	seen := acceptedRows(ctx, manifests, parents, platform, rows)
 	installed, err := installedOf(ctx, library, seen)
 	if err != nil {
 		return Found{}, err
 	}
-	return Found{Hits: acceptedHits(parents, q, hits), Rows: seen, Installed: installed}, nil
+	return Found{Hits: acceptedHits(parents, platform, q, hits), Rows: seen, Installed: installed}, nil
 }
 
 func acceptedHits(
 	parents []domain.Arrow,
+	platform domain.OS,
 	q models.SearchQuery,
 	hits []models.CatalogHit,
 ) (accepted []models.CatalogHit) {
 	for _, hit := range hits {
-		fitting := fittingVersions(parents, q, hit.Versions)
+		fitting := fittingVersions(parents, platform, q, hit.Versions)
 		if len(fitting) == 0 {
 			continue
 		}
@@ -59,11 +62,12 @@ func acceptedHits(
 
 func fittingVersions(
 	parents []domain.Arrow,
+	platform domain.OS,
 	q models.SearchQuery,
 	versions []domain.Arrow,
 ) (fitting []domain.Arrow) {
 	for _, version := range versions {
-		if !isAskedFor(q, version) || !fits(parents, version) {
+		if !isAskedFor(q, version) || !fits(parents, version, platform) {
 			continue
 		}
 		fitting = append(fitting, version)
@@ -93,11 +97,12 @@ func acceptedRows(
 	ctx context.Context,
 	manifests Manifests,
 	parents []domain.Arrow,
+	platform domain.OS,
 	rows []vault.IndexRow,
 ) (accepted []vault.IndexRow) {
 	for _, row := range rows {
 		held, isHeld := manifests.HeldManifest(ctx, row.Namespace.WithRef(row.Ref))
-		if !isHeld || !fits(parents, *held) {
+		if !isHeld || !fits(parents, *held, platform) {
 			continue
 		}
 		accepted = append(accepted, row)
@@ -126,6 +131,7 @@ func installedOf(
 func fits(
 	parents []domain.Arrow,
 	extension domain.Arrow,
+	platform domain.OS,
 ) bool {
-	return len(extensionfit.ClosestFit(parents, extension, domain.CurrentOS())) == 0
+	return len(extensionfit.ClosestFit(parents, extension, platform)) == 0
 }
