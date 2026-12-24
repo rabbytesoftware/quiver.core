@@ -687,8 +687,6 @@ func TestNewWithResolvers_UsesInjectedResolver(t *testing.T) {
 
 // ─── ParseCollection ─────────────────────────────────────────────────────────
 
-// ─── empty-command coverage across every lifecycle key ───────────────────────
-
 func TestResolveArrow_QuiverHosted_ResolvesViaOwningCollection(
 	t *testing.T,
 ) {

@@ -287,9 +287,6 @@ func TestShutdown_SlowWizard_StillDrainsAggregate(t *testing.T) {
 		"the aggregate must be drained even though the wizard never stopped")
 }
 
-// stalledExecution never closes its events channel, so the drainExecution
-// goroutine that ranges over it stays counted — the state a wizard
-// that cannot stop leaves behind.
 type stalledExecution struct {
 	events chan wizardPkg.Event
 	done   chan struct{}
@@ -780,11 +777,9 @@ func TestBeginInstall_ArrowUnreadableWhilePlanning_Fails(t *testing.T) {
 	require.ErrorIs(t, lc.BeginInstall(context.Background(), ns, nil), boom)
 }
 
-// ─── Subscription callback body tests ────────────────────────────────────────
-
-// TestOnRuntimePreinstalled_FiresOnMarkReady proves the hook also fires for
-// MarkReady's caller, quiver.core's own self-registration.
-func TestOnRuntimePreinstalled_FiresOnMarkReady(t *testing.T) {
+func TestOnRuntimePreinstalled_FiresOnMarkReady(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
@@ -806,37 +801,6 @@ func TestOnRuntimePreinstalled_FiresOnMarkReady(t *testing.T) {
 		t.Fatal("OnRuntimePreinstalled callback was not called for MarkReady")
 	}
 }
-
-// ─── GetState / GetRuntime generic error paths ───────────────────────────────
-
-func TestGetState_GenericError_ReturnsError(t *testing.T) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
-
-	_ = axRuntime.Shutdown(context.Background())
-
-	_, err = lc.GetState(context.Background(), testNs())
-	// Shutdown may return ErrNotFound (absent) or a non-nil error; either is acceptable.
-	_ = err
-}
-
-func TestGetRuntime_GenericError_ReturnsError(t *testing.T) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
-
-	_ = axRuntime.Shutdown(context.Background())
-
-	_, err = lc.GetRuntime(context.Background(), testNs())
-	_ = err
-}
-
-// ─── MarkOutdated / ClearOutdated generic error paths ────────────────────────
 
 func TestMarkOutdated_GenericError_ReturnsError(t *testing.T) {
 	axRuntime := newTestAsynxRuntime(t)
