@@ -13,32 +13,22 @@ func (l *lifecycle) Withdraw(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	return withdrawFrom(l.queue)(ctx, ns)
-}
-
-func withdrawFrom(
-	queue Queue,
-) func(ctx context.Context, ns domain.Namespace) error {
-	return func(ctx context.Context, ns domain.Namespace) error {
-		job, waiting, err := queue.Find(ctx, ns)
-		if err != nil {
-			return fmt.Errorf("withdraw: %w", err)
-		}
-		if !waiting {
-			return nil
-		}
-		err = queue.Cancel(ctx, job.ID)
-		if err == nil || nothingToWithdraw(err) {
-			return nil
-		}
+	job, found, err := l.unfinished(ctx, ns)
+	if err != nil {
 		return fmt.Errorf("withdraw: %w", err)
 	}
+	if !found {
+		return nil
+	}
+	err = l.queue.Cancel(ctx, job.ID)
+	if err == nil || endedMeanwhile(err) {
+		return nil
+	}
+	return fmt.Errorf("withdraw: %w", err)
 }
 
-func nothingToWithdraw(
+func endedMeanwhile(
 	err error,
 ) bool {
-	return errors.Is(err, apperrors.ErrDownloadNotFound) ||
-		errors.Is(err, apperrors.ErrDownloadFinished) ||
-		errors.Is(err, apperrors.ErrDownloadAlreadyInstalling)
+	return errors.Is(err, apperrors.ErrDownloadNotFound) || errors.Is(err, apperrors.ErrDownloadFinished)
 }

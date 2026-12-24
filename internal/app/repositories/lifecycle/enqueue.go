@@ -78,25 +78,3 @@ func (l *lifecycle) enqueue(
 	}
 	return job, true, nil
 }
-
-func (l *lifecycle) unfinished(
-	ctx context.Context,
-	ns domain.Namespace,
-) (downloadjob.Job, bool, error) {
-	job, found, err := l.queue.Find(ctx, ns)
-	if err != nil || !found || job.Stage != downloadjob.StageInstalling {
-		return job, found, err
-	}
-	rt, err := l.runtime.GetRuntime(ctx, ns)
-	if err != nil {
-		return downloadjob.Job{}, false, fmt.Errorf("get runtime of %s: %w", ns, err)
-	}
-	ranAlready := rt != nil && rt.LastReturn != nil && rt.LastReturn.JobID == job.ID
-	if !ranAlready {
-		return job, true, nil
-	}
-	if err := l.jobs.Concluded(ctx, job.ID); err != nil {
-		return downloadjob.Job{}, false, fmt.Errorf("wait for the end of job %s: %w", job.ID, err)
-	}
-	return l.queue.Find(ctx, ns)
-}

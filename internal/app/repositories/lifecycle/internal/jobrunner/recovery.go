@@ -39,7 +39,7 @@ func (r *jobRunner) recoverJob(
 		return err
 	}
 	if endedWell(rt, job.ID) {
-		return r.queue.Finish(ctx, job.ID, downloadjob.Ending{Outcome: downloadjob.StageDone})
+		return r.queue.Finish(context.WithoutCancel(ctx), job.ID, downloadjob.Ending{Outcome: downloadjob.StageDone})
 	}
 	r.fail(ctx, job, fmt.Errorf("install the files of %s: %w", job.Namespace, apperrors.ErrInterrupted))
 	return nil

@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
@@ -17,10 +18,15 @@ func TestWithdraw_CancelsOnlyWhatHasNotStarted(
 		name  string
 		moves []downloadjob.Stage
 		want  downloadjob.Stage
+		err   error
 	}{
-		{"queued", nil, downloadjob.StageCancelled},
-		{"downloading", []downloadjob.Stage{downloadjob.StageDownloading}, downloadjob.StageCancelled},
-		{"installing", []downloadjob.Stage{downloadjob.StageInstalling}, downloadjob.StageInstalling},
+		{"queued", nil, downloadjob.StageCancelled, nil},
+		{"downloading", []downloadjob.Stage{downloadjob.StageDownloading}, downloadjob.StageCancelled, nil},
+		{
+			"installing",
+			[]downloadjob.Stage{downloadjob.StageInstalling},
+			downloadjob.StageInstalling, apperrors.ErrDownloadAlreadyInstalling,
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -30,7 +36,7 @@ func TestWithdraw_CancelsOnlyWhatHasNotStarted(
 				require.NoError(t, h.queue.Advance(t.Context(), "a", stage))
 			}
 
-			require.NoError(t, h.lc.Withdraw(t.Context(), row))
+			require.ErrorIs(t, h.lc.Withdraw(t.Context(), row), tc.err)
 
 			queue, err := h.queue.Queue(t.Context())
 			require.NoError(t, err)

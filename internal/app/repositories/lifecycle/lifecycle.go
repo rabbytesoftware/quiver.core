@@ -140,26 +140,24 @@ func New(
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
 	settler := settle.New(arrow, runtime, targets, inFlight)
-	depsRunner := deps.New(arrow, runtime, graph, targets, withdrawFrom(queue), settler.OnUpdateEnded)
-	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, depsRunner)
 	held := holding.New(downloadsRoot)
-
-	return &lifecycle{
+	l := &lifecycle{
 		arrow:    arrow,
 		runtime:  runtime,
 		queue:    queue,
 		targets:  targets,
 		commits:  inFlight,
 		settler:  settler,
-		deps:     depsRunner,
-		updater:  updater,
 		advancer: bracket.NewAdvancer(arrow, runtime, graph, targets),
 		holding:  held,
-		jobs: jobrunner.New(queue, runtime, map[downloadjob.Verb]jobrunner.Performer{
-			downloadjob.VerbInstall: depsRunner,
-			downloadjob.VerbUpdate:  updater,
-		}, held),
 	}
+	l.deps = deps.New(arrow, runtime, graph, targets, l.Withdraw, settler.OnUpdateEnded)
+	l.updater = bracket.NewUpdater(arrow, runtime, graph, targets, settler, l.deps)
+	l.jobs = jobrunner.New(queue, runtime, map[downloadjob.Verb]jobrunner.Performer{
+		downloadjob.VerbInstall: l.deps,
+		downloadjob.VerbUpdate:  l.updater,
+	}, held)
+	return l
 }
 
 func (l *lifecycle) Uninstall(
