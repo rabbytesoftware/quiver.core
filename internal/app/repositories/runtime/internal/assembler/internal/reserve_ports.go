@@ -41,7 +41,7 @@ func (v *variables) reservePorts(
 	if err != nil {
 		return nil, err
 	}
-	refused := v.nb.Reserve(ctx, ns.String(), requests)
+	refused := v.nb.Reserve(ctx, ns.String(), thatMayMove(requests, runtime.State, held))
 	taken, isTaken := errors.AsType[*netbridge.PortTakenError](refused)
 	if isTaken {
 		return nil, fmt.Errorf("reserve ports: %w", apperrors.NewPortTaken(taken.Name, taken.Number))
@@ -51,6 +51,25 @@ func (v *variables) reservePorts(
 		return nil, err
 	}
 	return numbers, requireReserved(ctx, ns, used, numbers, refused)
+}
+
+func thatMayMove(
+	requests []netbridge.PortRequest,
+	state domain.ArrowState,
+	held map[string]string,
+) []netbridge.PortRequest {
+	if isIdle(state) {
+		return requests
+	}
+	return slices.DeleteFunc(requests, func(request netbridge.PortRequest) bool { return keepsNumber(request, held) })
+}
+
+func keepsNumber(
+	request netbridge.PortRequest,
+	held map[string]string,
+) bool {
+	number := held[request.Name]
+	return number != "" && (request.Chosen == 0 || strconv.Itoa(request.Chosen) == number)
 }
 
 func requireReserved(

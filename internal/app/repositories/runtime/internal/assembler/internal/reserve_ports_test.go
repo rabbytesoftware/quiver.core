@@ -264,6 +264,37 @@ func TestVariables_Resolve_AHeldNumberThatAnotherProgramHasNow(
 	}
 }
 
+func TestVariables_Resolve_BesideARunningArrowItsOwnNumberIsNeverRefused(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		state  domain.ArrowState
+		chosen string
+		want   string
+		taken  *apperrors.PortTakenError
+	}{
+		{name: "nothing given", state: domain.ArrowStateRunning, want: "7000"},
+		{name: "the same number given", state: domain.ArrowStateRunning, chosen: "7000", want: "7000"},
+		{name: "another number given", state: domain.ArrowStateRunning, chosen: "7100", want: "7100"},
+		{name: "beside a program that survived Core", state: domain.ArrowStateDetached, want: "7000"},
+		{name: "not running", state: domain.ArrowStateReady, taken: apperrors.NewPortTaken("BACKUP_PORT", 7000)},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			nb := &mocks.Netbridge{}
+			require.NoError(t, nb.Reserve(t.Context(), testNsForVars().String(), []netbridge.PortRequest{{Name: "BACKUP_PORT", Preferred: 7000}}))
+			nb.Taken = []int{7000}
+
+			told, err := resolvePorts(t, nb, "backup", domainRuntime.ArrowRuntime{State: tc.state}, map[string]string{"BACKUP_PORT": tc.chosen})
+
+			taken, _ := errors.AsType[*apperrors.PortTakenError](err)
+			assert.Equal(t, tc.taken, taken)
+			assert.Equal(t, tc.want, told["BACKUP_PORT"])
+		})
+	}
+}
+
 func TestVariables_Resolve_ANumberThatIsNone(
 	t *testing.T,
 ) {
