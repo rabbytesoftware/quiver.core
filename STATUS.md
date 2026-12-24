@@ -1,5 +1,5 @@
 WORKING output joined b988305b
-2026-12-24T20:17:18Z
+2026-12-24T20:46:07Z
 
 Report, code only.
 
@@ -76,3 +76,4 @@ For the session on claude/atlantis-runaway; nothing of it is changed here
 Not done or not certain
 - engine/wizard/internal/runtime/internal/process has four test files without a source beside them, from output at f7df2052. Not touched, because work on that part goes on.
 - The newer commits of claude/atlantis-output aren't in it.
+- The coverage job fails on b988305b with three tests of output that ask for GNU programs; they are mended in that part. From the next join on the checks include that job. Docker works on this machine, so it runs in golang:1.26-alpine itself, as root.
