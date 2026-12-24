@@ -1,5 +1,5 @@
-WORKING output merged as 080fbbba, checks still running
-2026-12-24T19:49:16Z
+WORKING output joined b988305b
+2026-12-24T20:17:18Z
 
 Report, code only.
 
@@ -44,5 +44,35 @@ Checks on 68f90425
 - go test ./...: 285 packages passed, 1 failed, engine/netbridge with the two IPv6 tests. go test -race on core/fns/... and methodlist: 5 packages passed.
 - tests/integration with -race: 23 packages passed. The merge changes .gitattributes, one document and one unit test file, so Go answered 22 of them, and the unchanged unit packages, from its cache of the runs above.
 
-Join
-- No part merged yet; none is named yet.
+Join: output, b988305b
+f7df2052 merged as 080fbbba; b988305b mends a test on top.
+
+What it holds, on top of 62dbe360 (#286): 666 files
+- What a run prints is kept, read and followed: engine/transcript, GET /v0/runtime/{ns}/output.
+- Programs are followed to their end, taken back after a restart, and don't run before Core has saved their number. A detached arrow's program is never signalled. A starting Core says so.
+- Startable: `startable` in the list and the stream, no_app for a start without an app, `methods` by the same rule.
+- No commit of the downloads, the switching or the extensions. The download DTOs in it were in #286 already.
+
+Decided
+- Git found no conflict; 13 files were changed by both and read against both parents.
+- seedRow and seededRow were the same test command: output's seededRow stays.
+- runtime/internal had 17 source files and wizard_test.go 545 lines after the merge. app_record.go went into drain_stamp.go and recovery_row.go, ender.go into processes.go, HasApp into has_app.go. 15 files now, and 487 lines.
+- Two tests of startable started a program without answering that its number is saved, which output asks for, and failed after 10 seconds. They answer now. A second reader found this; it found no fault in the code itself.
+- commands.md: the rows on an interrupted run are about what Core finds when it starts, not about its orderly end.
+- From output itself: tests/integration/killed ended Core between the saving of a number and the release of the program, which then rightly never runs. Under load the two tests failed in 15 of 34 runs at f7df2052, 0 of 30 at ef042e40. They wait for what the program prints now: 0 of 42.
+
+Checks on b988305b
+- gofmt, build, vet (linux with and without the integration tag, windows, darwin), golangci-lint --new-from-rev=62dbe360 (0 findings), build-docs (no difference): clean.
+- go test ./...: 285 packages passed, 1 failed, engine/netbridge with the two IPv6 tests. Unchanged packages came from Go's cache of the runs on 080fbbba.
+- go test -race on the changed packages: 98 passed. engine/wizard/internal/runtime/internal/job has only Windows files: vetted, not run.
+- tests/integration with -race: 23 packages passed, none from the cache.
+- Not run on macOS or Windows.
+
+For the session on claude/atlantis-runaway; nothing of it is changed here
+- TestDaemonRace_FirstBoot under load: 4 of 2423 runs failed at ef042e40, 4 of 1152 at f7df2052, 5 of 2449 on the merge. The base of the pull requests wasn't measured.
+- Reason, by reading core/gateway/transports/socket.go: between bind and listen the socket exists and refuses. handleStale of the second Core takes that for a stale one, removes it and binds its own. Then the second waits for the folder's lock, and the first can't be reached any more. The check and the bind need one lock.
+- Memory: the 10 GB Core itself left no dump. One started by hand whose folder was removed after 1 second, with network, went from 0.3 to 1.4 GB in 40 seconds. Its dump shows discovery.verifyOne > gitFetcher.Fetch > cloneRepo > go-git CloneContext: the home refresh clones a repository. Once in one try; the same start with its folder kept stayed at 0.33 GB, and so did, without network, the ones that lost folder, socket or output. Whether the lost folder matters or only which repository is cloned isn't known.
+
+Not done or not certain
+- engine/wizard/internal/runtime/internal/process has four test files without a source beside them, from output at f7df2052. Not touched, because work on that part goes on.
+- The newer commits of claude/atlantis-output aren't in it.
