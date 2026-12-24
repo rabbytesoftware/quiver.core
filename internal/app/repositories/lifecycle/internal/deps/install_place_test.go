@@ -223,10 +223,7 @@ func TestCarryOut_AParentThatChangedMeanwhileIsChosenAgain(
 			l, record := newLibrary(), &kinRecord{release: *extending(rollingRow), refusal: tc.refusal}
 			l.extending(record)
 			l.graph.ResolveFn = nil
-			refusals := make(chan error, len(tc.refused))
-			for _, refused := range tc.refused {
-				refusals <- refused
-			}
+			refusals := queued(tc.refused)
 			l.runtime.BeginInstallFn = refusingInTurn(refusals)
 
 			err := l.depsWith(record).CarryOut(t.Context(), installJob())
@@ -235,6 +232,16 @@ func TestCarryOut_AParentThatChangedMeanwhileIsChosenAgain(
 			assert.Empty(t, refusals)
 		})
 	}
+}
+
+func queued(
+	refused []error,
+) <-chan error {
+	refusals := make(chan error, len(refused))
+	for _, err := range refused {
+		refusals <- err
+	}
+	return refusals
 }
 
 func refusingInTurn(
