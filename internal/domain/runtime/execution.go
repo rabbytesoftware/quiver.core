@@ -26,8 +26,8 @@ type Execution struct {
 	Service   bool              `json:"service,omitempty"`
 	Stops     *Execution        `json:"stops,omitempty"`
 	IsOver    bool              `json:"isOver,omitempty"`
-	Group     int               `json:"group,omitempty"`
 	ProcessID
+	Family
 }
 
 func (e Execution) PlannedSteps() []step.Step {

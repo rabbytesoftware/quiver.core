@@ -22,7 +22,7 @@ func program(
 func started(
 	pid int,
 ) domainRuntime.Process {
-	return domainRuntime.Process{ProcessID: program(pid), Group: pid}
+	return domainRuntime.Process{ProcessID: program(pid), Family: domainRuntime.Family{Group: pid}}
 }
 
 func busyRow(

@@ -40,7 +40,7 @@ func TestSignal_NumberBelongsToAnotherProgram_NothingIsSignalled(
 	f := startFamily(t)
 	earlier := f.parent
 	earlier.Birth = "an earlier program with this number"
-	left := program.New(f.list, patiently, domainRuntime.Process{ProcessID: earlier, Group: f.parent.PID})
+	left := program.New(f.list, nobodys{}, patiently, domainRuntime.Process{ProcessID: earlier, Family: domainRuntime.Family{Group: f.parent.PID}})
 
 	for _, kind := range everyKind {
 		require.ErrorIs(t, left.Signal(kind), program.ErrNotRunning)

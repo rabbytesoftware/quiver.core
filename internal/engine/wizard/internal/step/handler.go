@@ -3,6 +3,7 @@ package step
 import (
 	"context"
 	"os"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
@@ -15,7 +16,12 @@ type Request struct {
 	OSArch  domain.OS
 	Target  models.Target
 	Output  *os.File
-	Emit    func(
+	Own     []string
+	Placed  func(
+		ctx context.Context,
+	) []string
+	Patience time.Duration
+	Emit     func(
 		models.Event,
 	)
 }

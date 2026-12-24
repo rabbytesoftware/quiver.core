@@ -64,9 +64,10 @@ func (darwin) IsRunning(
 }
 
 func (d darwin) Family(
-	group int,
+	process domainRuntime.Process,
 	known []domainRuntime.ProcessID,
 ) ([]domainRuntime.ProcessID, error) {
+	group := process.Group
 	if group <= 0 {
 		return runningOf(d, known), nil
 	}
@@ -83,6 +84,20 @@ func (d darwin) Family(
 		return family, nil
 	}
 	return runningOf(d, known), nil
+}
+
+func (darwin) Describe(
+	processes []domainRuntime.ProcessID,
+) []Entry {
+	entries := make([]Entry, 0, len(processes))
+	for _, process := range processes {
+		proc, err := find(process.PID)
+		if err != nil || proc.Proc.P_stat == zombie || identityOf(proc) != process {
+			continue
+		}
+		entries = append(entries, entryOf(proc))
+	}
+	return entries
 }
 
 func find(
@@ -103,11 +118,27 @@ func appendRunning(
 		return entries
 	}
 
-	path, err := pathOf(int(proc.Proc.P_pid))
-	if err != nil || !filepath.IsAbs(path) {
+	entry := entryOf(proc)
+	if !filepath.IsAbs(entry.Path) {
 		return entries
 	}
-	return append(entries, Entry{ProcessID: identityOf(proc), StartedAt: startOf(proc), Path: path})
+	return append(entries, entry)
+}
+
+func entryOf(
+	proc *unix.KinfoProc,
+) Entry {
+	path, err := pathOf(int(proc.Proc.P_pid))
+	if err != nil {
+		path = ""
+	}
+	return Entry{
+		ProcessID: identityOf(proc),
+		Parent:    int(proc.Eproc.Ppid),
+		Name:      unix.ByteSliceToString(proc.Proc.P_comm[:]),
+		StartedAt: startOf(proc),
+		Path:      path,
+	}
 }
 
 func identityOf(

@@ -55,6 +55,15 @@ type Shelf interface {
 		workdir string,
 		desktop []domain.ExposeEntry,
 	) []string
+	Expected(
+		ctx context.Context,
+		workdir string,
+		desktop []domain.ExposeEntry,
+	) []string
+	Own(
+		ctx context.Context,
+		workdir string,
+	) []string
 }
 
 type shelf struct {

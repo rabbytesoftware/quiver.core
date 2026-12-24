@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
@@ -54,4 +55,18 @@ func (s *StoppingSuite) TestInstallStep_WhatItLeftGoesOn_IsStillInstalling() {
 
 	env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
 	s.False(env.ProcessAlive(left))
+}
+
+func (s *StoppingSuite) TestInstaller_OpensTheAppAndEnds_TheAppIsFoundAndStopped() {
+	sc := s.installed(kit.NSFor("quiver-test/installer-opens-app", "v1"), kit.WithAppWatch(time.Hour))
+
+	s.Require().Equal(http.StatusUnprocessableEntity, sc.client.Execute(sc.ns, "execute", nil))
+	app := sc.pid()
+	program, err := os.FindProcess(app)
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = program.Kill() })
+	s.Require().Equal(http.StatusAccepted, sc.client.Stop(sc.ns))
+
+	sc.env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
+	s.False(sc.env.ProcessAlive(app))
 }

@@ -12,7 +12,7 @@ import (
 type AdoptProcess struct {
 	Namespace   domain.Namespace
 	ExecutionID string
-	Process     domainRuntime.ProcessID
+	Process     domainRuntime.Process
 }
 
 func (c AdoptProcess) AggregateID() string {
@@ -48,8 +48,9 @@ func (c AdoptProcess) EmitEvent(
 	next.Execution = &domainRuntime.Execution{
 		ID:        c.ExecutionID,
 		Method:    domain.MethodExecute,
-		ProcessID: c.Process,
+		ProcessID: c.Process.ProcessID,
+		Family:    c.Process.Family,
 	}
-	next.Process = &domainRuntime.Process{ProcessID: c.Process}
+	next.Process = &c.Process
 	return next
 }

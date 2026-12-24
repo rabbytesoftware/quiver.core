@@ -111,12 +111,12 @@ func (p *pass) free(
 	found []wizardPkg.Detection,
 ) []wizardPkg.Detection {
 	for _, detection := range found {
-		p.taken[detection.Process] = p.taken[detection.Process] || !p.resting[detection.Namespace]
+		p.taken[detection.Process.ProcessID] = p.taken[detection.Process.ProcessID] || !p.resting[detection.Namespace]
 	}
 	return slices.DeleteFunc(found, func(
 		detection wizardPkg.Detection,
 	) bool {
-		return p.taken[detection.Process]
+		return p.taken[detection.Process.ProcessID]
 	})
 }
 
@@ -124,10 +124,10 @@ func (p *pass) one(
 	ctx context.Context,
 	found wizardPkg.Detection,
 ) {
-	if p.taken[found.Process] {
+	if p.taken[found.Process.ProcessID] {
 		return
 	}
-	p.taken[found.Process] = true
+	p.taken[found.Process.ProcessID] = true
 	_, err := p.watch.axRuntime.SendWait(ctx, runtimecmds.AdoptProcess{
 		Namespace:   found.Namespace,
 		ExecutionID: uuid.NewString(),

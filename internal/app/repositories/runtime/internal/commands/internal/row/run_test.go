@@ -28,7 +28,7 @@ func TestWithoutProgram_ForgetsOnlyWhatItsRunStarted(
 	t *testing.T,
 ) {
 	program := domainRuntime.ProcessID{PID: 4, Birth: "1"}
-	run := domainRuntime.Execution{ID: "run", ProcessID: program, Group: 4}
+	run := domainRuntime.Execution{ID: "run", ProcessID: program, Family: domainRuntime.Family{Group: 4}}
 	own := domainRuntime.ArrowRuntime{Execution: &run, Process: &domainRuntime.Process{ProcessID: program}}
 	other := domainRuntime.ArrowRuntime{Execution: &run, Process: &domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 5}}}
 

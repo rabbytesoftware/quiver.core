@@ -7,5 +7,5 @@ import (
 
 type Detection struct {
 	Namespace domain.Namespace
-	Process   domainRuntime.ProcessID
+	Process   domainRuntime.Process
 }

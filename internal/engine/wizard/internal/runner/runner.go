@@ -81,7 +81,7 @@ func (r *runner) Execute(
 	s domainstep.Step,
 	emit func(models.Event),
 ) error {
-	return r.execute(ctx, stepRequest(req, nil, emit), s)
+	return r.execute(ctx, r.stepRequest(req, nil, emit), s)
 }
 
 func (r *runner) execute(
@@ -93,6 +93,7 @@ func (r *runner) execute(
 	if !ok {
 		return models.ErrUnknownStepType
 	}
+	sr.Own = r.shelf.Own(ctx, sr.WorkDir)
 	if err := r.provisionApp(ctx, &sr, s); err != nil {
 		return err
 	}
@@ -119,24 +120,6 @@ func (r *runner) provisionApp(
 	vars[domain.VarArrowApp] = app
 	sr.Vars = vars
 	return nil
-}
-
-func stepRequest(
-	req models.RunRequest,
-	target models.Target,
-	emit func(
-		models.Event,
-	),
-) wizstep.Request {
-	return wizstep.Request{
-		NSKey:   req.Namespace.String(),
-		WorkDir: req.WorkDir,
-		Vars:    req.Variables,
-		OSArch:  domain.CurrentOS(),
-		Target:  target,
-		Output:  req.Output.File,
-		Emit:    emit,
-	}
 }
 
 func adapt[S domainstep.Step](

@@ -153,7 +153,7 @@ func (s *shop) row(
 func opened(
 	ns domain.Namespace,
 ) wizardPkg.Detection {
-	return wizardPkg.Detection{Namespace: ns, Process: app}
+	return wizardPkg.Detection{Namespace: ns, Process: domainRuntime.Process{ProcessID: app}}
 }
 
 func TestLookForApps_AppIsOpen_TheArrowRunsWithIt(

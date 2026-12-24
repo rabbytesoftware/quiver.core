@@ -5,10 +5,13 @@ import (
 	"errors"
 	stdruntime "runtime"
 	"slices"
+	"strings"
 	"time"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/browser"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/command"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
@@ -55,8 +58,9 @@ func NewConfig(
 }
 
 type runtime struct {
-	list   proclist.Proclist
-	ticker Ticker
+	list    proclist.Proclist
+	browser browser.Browser
+	ticker  Ticker
 }
 
 func New(
@@ -72,20 +76,30 @@ func newForOS(
 	if !slices.Contains([]string{"darwin", "linux", "windows"}, os) {
 		return nil, ErrUnsupportedOS
 	}
-	return &runtime{list: proclist.New(), ticker: ticker}, nil
+	return &runtime{list: proclist.New(), browser: browser.New(), ticker: ticker}, nil
 }
 
 func (r *runtime) Start(
 	ctx context.Context,
 	config *Config,
 ) (Process, error) {
-	return process.New(ctx, config, r.list.Identify, r.Program)
+	return process.New(ctx, config, r.familyOf(config), r.list.Identify, r.Program)
+}
+
+func (r *runtime) familyOf(
+	config *Config,
+) domainRuntime.Family {
+	family := domainRuntime.Family{Own: config.Own}
+	word, _ := command.First(strings.Join(config.Command, " "))
+	program, isFound := command.Program(word)
+	family.IsBrowser = isFound && r.browser.Is(Entry{Path: program}, config.Own)
+	return family
 }
 
 func (r *runtime) Program(
 	process domainRuntime.Process,
 ) Program {
-	return program.New(r.list, r.ticker, process)
+	return program.New(r.list, r.browser, r.ticker, process)
 }
 
 func (r *runtime) End(

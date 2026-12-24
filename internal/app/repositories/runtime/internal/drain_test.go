@@ -750,7 +750,7 @@ func TestDrain_TheStopLeavesTheProgram_ItsRunGoesOn(
 	runID, stopID := seedStoppedOverRun(t, ax, testNs())
 	closed := 0
 	hooks := runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup(), CloseSurface: func(domain.Namespace) { closed++ }}
-	left := &domainRuntime.Process{ProcessID: program(4822), Group: 4821}
+	left := &domainRuntime.Process{ProcessID: program(4822), Family: domainRuntime.Family{Group: 4821}}
 
 	got := stoppedAndGoingOn(t, ax, stopID, left, hooks, &mocks.Wizard{})
 
@@ -784,7 +784,7 @@ func TestDrain_TheStopLeavesAProgramNobodyRuns_FollowsIt(
 	hooks := runtimeinternal.CatalogHooks{Drains: drains, Printout: out}
 	runtimeinternal.DrainExecutionWithHooks(t.Context(), over, testNs().String(), runID, domain.MethodExecute, hooks, ax)
 	followed := newFakeExecution(domainRuntime.ExecutionOutcomeUnknown)
-	left := &domainRuntime.Process{ProcessID: program(4822), Group: 4821}
+	left := &domainRuntime.Process{ProcessID: program(4822), Family: domainRuntime.Family{Group: 4821}}
 	w := &mocks.Wizard{AttachFn: func(
 		_ context.Context,
 		process domainRuntime.Process,

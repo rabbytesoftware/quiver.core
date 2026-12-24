@@ -20,10 +20,17 @@ func (p *program) send(
 ) error {
 	switch kind {
 	case domainstep.SignalKindGraceful, domainstep.SignalKindKill, domainstep.SignalKindInterrupt:
-		t := newTree(p.list)
+		t := newTree(p.list, p.familyOf)
 		defer t.release()
 		return t.end(p.noted)
 	default:
 		return fmt.Errorf("%w: %s", ErrInvalidSignal, kind)
 	}
+}
+
+func (p *program) familyOf(
+	known []domainRuntime.ProcessID,
+) []domainRuntime.ProcessID {
+	p.lookFrom(append(known, p.first))
+	return p.noted
 }

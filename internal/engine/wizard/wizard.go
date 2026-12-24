@@ -385,7 +385,10 @@ func (w *wizard) appendDetection(
 	if !ok {
 		return found
 	}
-	return append(found, Detection{Namespace: request.Namespace, Process: program.ProcessID})
+	return append(found, Detection{Namespace: request.Namespace, Process: domainRuntime.Process{
+		ProcessID: program.ProcessID,
+		Family:    domainRuntime.Family{Own: w.shelf.Own(ctx, request.WorkDir)},
+	}})
 }
 
 func (w *wizard) PathStatus(

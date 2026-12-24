@@ -89,8 +89,8 @@ func halting(
 func TestHalt_WaitsUntilTheRunKnowsItsProgramOrIsOver(
 	t *testing.T,
 ) {
-	started := domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 42, Birth: "1"}, Group: 42}
-	left := domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "2"}, Group: 42}
+	started := domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 42, Birth: "1"}, Family: domainRuntime.Family{Group: 42}}
+	left := domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "2"}, Family: domainRuntime.Family{Group: 42}}
 	tests := map[string]struct {
 		before func(*ExecutionImpl)
 		during func(*ExecutionImpl)

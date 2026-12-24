@@ -24,9 +24,9 @@ func TestAwaitEnd_FirstProcessIsGone_TheRestIsStillTheProgram(
 	f.leave()
 
 	require.ErrorIs(t, going.AwaitEnd(t.Context(), patience), program.ErrStillRunning)
-	assert.Equal(t, &domainRuntime.Process{ProcessID: f.child, Group: f.parent.PID}, going.Left())
+	assert.Equal(t, &domainRuntime.Process{ProcessID: f.child, Family: domainRuntime.Family{Group: f.parent.PID, First: f.parent}}, going.Left())
 
-	again := program.New(f.list, patiently, *going.Left())
+	again := program.New(f.list, nobodys{}, patiently, *going.Left())
 	require.NoError(t, again.Signal(domainstep.SignalKindGraceful))
 	require.NoError(t, again.AwaitEnd(t.Context(), patience))
 	f.requireAllGone(t)
@@ -47,7 +47,7 @@ func TestSignal_IsNotInTheGroupItWasRecordedWith_ReachesOnlyThatProcess(
 	t *testing.T,
 ) {
 	f, stranger := startFamily(t), startFamily(t)
-	moved := program.New(f.list, patiently, domainRuntime.Process{ProcessID: f.child, Group: stranger.parent.PID})
+	moved := program.New(f.list, nobodys{}, patiently, domainRuntime.Process{ProcessID: f.child, Family: domainRuntime.Family{Group: stranger.parent.PID}})
 
 	require.NoError(t, moved.Signal(domainstep.SignalKindKill))
 	require.NoError(t, moved.AwaitEnd(t.Context(), patience))
@@ -63,7 +63,7 @@ func TestFollow_AnotherOneCarriesTheProgramOn_SaysWhoItIsNow(
 	f := startFamily(t)
 	ticks := make(chan time.Time)
 	handed := func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }
-	going := program.New(f.list, handed, domainRuntime.Process{ProcessID: f.parent, Group: f.parent.PID, HasInterface: true})
+	going := program.New(f.list, nobodys{}, handed, domainRuntime.Process{ProcessID: f.parent, Family: domainRuntime.Family{Group: f.parent.PID}, HasInterface: true})
 	moved := make(chan domainRuntime.Process, 1)
 	ended := make(chan bool)
 	go func() {
@@ -73,7 +73,8 @@ func TestFollow_AnotherOneCarriesTheProgramOn_SaysWhoItIsNow(
 
 	f.leave()
 	ticks <- time.Time{}
-	assert.Equal(t, domainRuntime.Process{ProcessID: f.child, Group: f.parent.PID, HasInterface: true}, <-moved)
+	want := domainRuntime.Process{ProcessID: f.child, Family: domainRuntime.Family{Group: f.parent.PID, First: f.parent}, HasInterface: true}
+	assert.Equal(t, want, <-moved)
 
 	require.NoError(t, f.open(f.child).Signal(domainstep.SignalKindKill))
 	f.requireAllGone(t)

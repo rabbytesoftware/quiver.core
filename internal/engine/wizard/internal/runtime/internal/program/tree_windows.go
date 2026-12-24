@@ -21,14 +21,20 @@ const (
 )
 
 type tree struct {
-	list proclist.Proclist
+	list     proclist.Proclist
+	familyOf func(
+		known []domainRuntime.ProcessID,
+	) []domainRuntime.ProcessID
 	held map[domainRuntime.ProcessID]windows.Handle
 }
 
 func newTree(
 	list proclist.Proclist,
+	familyOf func(
+		known []domainRuntime.ProcessID,
+	) []domainRuntime.ProcessID,
 ) *tree {
-	return &tree{list: list, held: make(map[domainRuntime.ProcessID]windows.Handle)}
+	return &tree{list: list, familyOf: familyOf, held: make(map[domainRuntime.ProcessID]windows.Handle)}
 }
 
 func (t *tree) end(
@@ -74,11 +80,8 @@ func (t *tree) endOne(
 }
 
 func (t *tree) startedMeanwhile() []domainRuntime.ProcessID {
-	family, err := t.list.Family(0, slices.Collect(maps.Keys(t.held)))
-	if err != nil {
-		return nil
-	}
-	return slices.DeleteFunc(family, func(
+	family := t.familyOf(slices.Collect(maps.Keys(t.held)))
+	return slices.DeleteFunc(slices.Clone(family), func(
 		process domainRuntime.ProcessID,
 	) bool {
 		_, isHeld := t.held[process]

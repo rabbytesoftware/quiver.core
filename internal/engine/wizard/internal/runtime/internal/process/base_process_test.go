@@ -15,6 +15,7 @@ import (
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/browser"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
@@ -24,13 +25,13 @@ func start(
 	ctx context.Context,
 	config *models.Config,
 ) (Process, error) {
-	return New(ctx, config, proclist.New().Identify, open)
+	return New(ctx, config, domainRuntime.Family{}, proclist.New().Identify, open)
 }
 
 func open(
 	process domainRuntime.Process,
 ) program.Program {
-	return program.New(proclist.New(), ticked, process)
+	return program.New(proclist.New(), browser.New(), ticked, process)
 }
 
 func ticked(
@@ -98,7 +99,7 @@ func TestOutput_ParentClosesItsHandle_ProgramKeepsWriting(
 	config := models.NewConfig([]string{os.Args[0], "-test.run=^TestEcho$"})
 	config.Output = file
 	config.Env[echoEnv] = "1"
-	proc := newBaseProcess(commandOf(t.Context(), config), open)
+	proc := newBaseProcess(t.Context(), config, open)
 	proc.cmd.Stdin = said
 	require.NoError(t, proc.start(t.Context(), proclist.New().Identify))
 
@@ -194,7 +195,7 @@ func TestNew_CannotBeRecognised_DoesNotStayRunning(
 		return domainRuntime.ProcessID{}, os.ErrPermission
 	}
 
-	_, err := New(t.Context(), longRunning(), blind, open)
+	_, err := New(t.Context(), longRunning(), domainRuntime.Family{}, blind, open)
 
 	require.ErrorIs(t, err, os.ErrPermission)
 	require.True(t, started.IsIdentified())
@@ -212,7 +213,7 @@ func TestKill_CannotBeSignalled_SaysSo(
 		return refused{}
 	}}
 
-	assert.ErrorIs(t, refusing.kill(), os.ErrPermission)
+	assert.ErrorIs(t, refusing.kill(t.Context()), os.ErrPermission)
 }
 
 type refused struct {

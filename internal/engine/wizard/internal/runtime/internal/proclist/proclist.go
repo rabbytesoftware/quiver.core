@@ -16,8 +16,11 @@ type Proclist interface {
 	IsRunning(
 		process domainRuntime.ProcessID,
 	) bool
+	Describe(
+		processes []domainRuntime.ProcessID,
+	) []Entry
 	Family(
-		group int,
+		process domainRuntime.Process,
 		known []domainRuntime.ProcessID,
 	) ([]domainRuntime.ProcessID, error)
 }

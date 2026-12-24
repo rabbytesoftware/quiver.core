@@ -54,7 +54,7 @@ func TestEveryMethod_InEveryState(
 		"custom":            commands.BeginExecution{Method: "check"},
 		"custom, running":   commands.BeginExecution{Method: "backup", AvailableIn: running},
 		"beside, running":   side.Begin{Method: "backup"},
-		"opened outside it": commands.AdoptProcess{Process: program(7710)},
+		"opened outside it": commands.AdoptProcess{Process: domainRuntime.Process{ProcessID: program(7710)}},
 	}
 	atRest := []string{"update", "uninstall", "execute", "custom", "opened outside it"}
 	tests := map[string]struct {

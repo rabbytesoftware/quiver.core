@@ -144,7 +144,7 @@ func runningArrow(
 
 	_, err = ax.SendWait(t.Context(), commands.RecordPreinstalled{Namespace: ns})
 	require.NoError(t, err)
-	_, err = ax.SendWait(t.Context(), commands.AdoptProcess{Namespace: ns, ExecutionID: "main", Process: program(4821)})
+	_, err = ax.SendWait(t.Context(), commands.AdoptProcess{Namespace: ns, ExecutionID: "main", Process: domainRuntime.Process{ProcessID: program(4821)}})
 	require.NoError(t, err)
 	return ax
 }

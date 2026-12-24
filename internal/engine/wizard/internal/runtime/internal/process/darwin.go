@@ -12,6 +12,9 @@ import (
 func awaitFirst(
 	pid int,
 ) error {
+	if pid <= 0 {
+		return fmt.Errorf("process: wait for %d: %w", pid, unix.ESRCH)
+	}
 	queue, err := unix.Kqueue()
 	if err != nil {
 		return fmt.Errorf("process: wait for %d: %w", pid, err)

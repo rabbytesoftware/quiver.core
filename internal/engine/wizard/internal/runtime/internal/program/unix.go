@@ -42,15 +42,54 @@ func (p *program) send(
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(p.noted, p.isMember) {
+	if len(p.spared) == 0 && slices.ContainsFunc(p.noted, p.isMember) {
 		return deliver(-p.process.Group, sig)
 	}
+	return p.sendEach(sig)
+}
 
+func (p *program) sendEach(
+	sig syscall.Signal,
+) error {
 	var failed []error
-	for _, process := range slices.DeleteFunc(slices.Clone(p.noted), p.isGone) {
-		failed = append(failed, deliver(process.PID, sig))
+	var told []domainRuntime.ProcessID
+	for next := p.noted; len(next) > 0; next = p.startedMeanwhile(told) {
+		told = append(told, next...)
+		failed = append(failed, p.sendAll(next, sig))
 	}
 	return errors.Join(failed...)
+}
+
+func (p *program) sendAll(
+	processes []domainRuntime.ProcessID,
+	sig syscall.Signal,
+) error {
+	failed := make([]error, 0, len(processes))
+	for _, process := range processes {
+		failed = append(failed, p.sendOne(process, sig))
+	}
+	return errors.Join(failed...)
+}
+
+func (p *program) sendOne(
+	process domainRuntime.ProcessID,
+	sig syscall.Signal,
+) error {
+	if p.isGone(process) {
+		return nil
+	}
+	return deliver(process.PID, sig)
+}
+
+func (p *program) startedMeanwhile(
+	told []domainRuntime.ProcessID,
+) []domainRuntime.ProcessID {
+	p.look()
+	return slices.DeleteFunc(slices.Clone(p.noted), func(
+		process domainRuntime.ProcessID,
+	) bool {
+		return slices.Contains(told, process)
+	})
 }
 
 func signalOf(

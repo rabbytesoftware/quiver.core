@@ -11,10 +11,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const askPatience = time.Minute
+
+func outOfPatience(
+	every time.Duration,
+) (<-chan time.Time, func()) {
+	if every == askPatience {
+		return everyTickAtOnce(0)
+	}
+	return everyTickAtOnce(every)
+}
+
 func TestEnd_IgnoresTheRequest_IsKilledAfterThePatience(
 	t *testing.T,
 ) {
-	rt := newRuntime(t)
+	rt, err := New(outOfPatience)
+	require.NoError(t, err)
 	reader, writer, err := os.Pipe()
 	require.NoError(t, err)
 	defer func() { _ = reader.Close() }()
@@ -27,7 +39,7 @@ func TestEnd_IgnoresTheRequest_IsKilledAfterThePatience(
 	_, err = bufio.NewReader(reader).ReadString('\n')
 	require.NoError(t, err)
 
-	require.NoError(t, rt.End(t.Context(), proc.Started(), time.Millisecond))
+	require.NoError(t, rt.End(t.Context(), proc.Started(), askPatience))
 
 	<-proc.Done()
 }

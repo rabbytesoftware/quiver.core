@@ -1,0 +1,191 @@
+//go:build darwin || linux
+
+package process
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/browser"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
+)
+
+const stepPatience = time.Minute
+
+func neverOutOfPatience(
+	process domainRuntime.Process,
+) program.Program {
+	return program.New(proclist.New(), browser.New(), func(
+		every time.Duration,
+	) (<-chan time.Time, func()) {
+		if every == stepPatience {
+			return nil, func() {}
+		}
+		return ticked(every)
+	}, process)
+}
+
+type step struct {
+	context.Context
+	once sync.Once
+	over chan struct{}
+}
+
+func newStep(
+	t *testing.T,
+) *step {
+	t.Helper()
+	return &step{Context: t.Context(), over: make(chan struct{})}
+}
+
+func (s *step) runOut() {
+	s.once.Do(func() { close(s.over) })
+}
+
+func (s *step) Done() <-chan struct{} {
+	return s.over
+}
+
+func (s *step) Err() error {
+	select {
+	case <-s.over:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func leavesOneThatAnswers(
+	t *testing.T,
+) (config *models.Config, answers func()) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "answer")
+	require.NoError(t, syscall.Mkfifo(path, 0o600))
+	door, err := os.OpenFile(path, os.O_RDWR, 0o600)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = door.Close() })
+	question := path + ".question"
+	require.NoError(t, syscall.Mkfifo(question, 0o600))
+	asked, err := os.OpenFile(question, os.O_RDWR, 0o600)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = asked.Close() })
+
+	config = shell("(read line < '" + question + "'; echo here > '" + path + "') & exit 7")
+	return config, func() {
+		_, err := io.WriteString(asked, "still there?\n")
+		require.NoError(t, err)
+		line, err := bufio.NewReader(door).ReadString('\n')
+		require.NoError(t, err)
+		assert.Equal(t, "here\n", line)
+	}
+}
+
+func startStep(
+	t *testing.T,
+	ctx context.Context,
+	config *models.Config,
+	open Open,
+) Process {
+	t.Helper()
+	config.Patience = stepPatience
+	proc, err := New(ctx, config, domainRuntime.Family{}, proclist.New().Identify, open)
+	require.NoError(t, err)
+	return proc
+}
+
+func nobodyIsLeft(
+	t *testing.T,
+	proc Process,
+) {
+	t.Helper()
+	assert.NoError(t, open(proc.Started()).AwaitEnd(t.Context(), 0))
+}
+
+func TestWait_AStepsPatienceRunsOut_GoesOnAndLeavesTheOther(
+	t *testing.T,
+) {
+	config, answers := leavesOneThatAnswers(t)
+	proc := startStep(t, t.Context(), config, open)
+
+	require.NoError(t, proc.Wait(t.Context(), func(domainRuntime.Process) {}))
+
+	assert.Equal(t, 7, proc.ExitCode())
+	answers()
+}
+
+func TestWait_TheOtherEndsWithinTheStepsPatience_IsWaitedFor(
+	t *testing.T,
+) {
+	config, door := leavesOneThatWaits(t)
+	proc := startStep(t, t.Context(), config, neverOutOfPatience)
+
+	require.NoError(t, proc.Wait(t.Context(), func(domainRuntime.Process) {
+		_, err := io.WriteString(door, "go\n")
+		require.NoError(t, err)
+	}))
+
+	assert.Equal(t, 7, proc.ExitCode())
+	nobodyIsLeft(t, proc)
+}
+
+func TestWait_TheStepsTimeRunsOutWhileOnlyTheOtherRuns_IsNoFailure(
+	t *testing.T,
+) {
+	config, answers := leavesOneThatAnswers(t)
+	ctx := newStep(t)
+	proc := startStep(t, ctx, config, neverOutOfPatience)
+
+	require.NoError(t, proc.Wait(ctx, func(domainRuntime.Process) { ctx.runOut() }))
+
+	assert.Equal(t, 7, proc.ExitCode())
+	answers()
+}
+
+func TestWait_TheStepsTimeRunsOutBeforeTheFirstHasEnded_EndsAll(
+	t *testing.T,
+) {
+	ctx := newStep(t)
+	proc := startStep(t, ctx, longRunning(), neverOutOfPatience)
+
+	ctx.runOut()
+
+	require.ErrorIs(t, proc.Wait(ctx, unmoved(t)), context.DeadlineExceeded)
+	nobodyIsLeft(t, proc)
+}
+
+func TestWait_CancelledWithinTheStepsPatience_EndsTheOther(
+	t *testing.T,
+) {
+	config, _ := leavesOneThatWaits(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	proc := startStep(t, ctx, config, neverOutOfPatience)
+
+	require.ErrorIs(t, proc.Wait(ctx, func(domainRuntime.Process) { cancel() }), context.Canceled)
+
+	nobodyIsLeft(t, proc)
+}
+
+func TestWait_TheOtherIsApart_HoldsNothing(
+	t *testing.T,
+) {
+	config, answers := leavesOneThatAnswers(t)
+	config.IsApart = func(proclist.Entry) bool { return true }
+	proc := startStep(t, t.Context(), config, neverOutOfPatience)
+
+	require.NoError(t, proc.Wait(t.Context(), unmoved(t)))
+
+	answers()
+}

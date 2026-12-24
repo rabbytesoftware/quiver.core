@@ -22,6 +22,7 @@ const (
 	roleEnv    = "QUIVER_PROGRAM_ROLE"
 	roleParent = "parent"
 	roleChild  = "child"
+	countEnv   = "QUIVER_PROGRAM_CHILDREN"
 	patience   = time.Minute
 )
 
@@ -39,13 +40,26 @@ func TestMain(
 }
 
 func playParent() {
+	children, err := strconv.Atoi(os.Getenv(countEnv))
+	if err != nil {
+		os.Exit(1)
+	}
+	if _, err := os.Stdin.Read(make([]byte, 1)); err != nil {
+		os.Exit(1)
+	}
+	for range children {
+		startChild()
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+func startChild() {
 	child := exec.Command(os.Args[0])
 	child.Env = append(os.Environ(), roleEnv+"="+roleChild)
 	child.Stdout = os.Stdout
 	if err := child.Start(); err != nil {
 		os.Exit(1)
 	}
-	_, _ = io.Copy(io.Discard, os.Stdin)
 }
 
 func playChild() {
@@ -59,14 +73,31 @@ type family struct {
 	child   domainRuntime.ProcessID
 	leave   func()
 	printed *bufio.Reader
+
+	siblings []domainRuntime.ProcessID
 }
 
 func startFamily(
 	t *testing.T,
 ) family {
 	t.Helper()
+	return startWith(t, 1)
+}
+
+func startSiblings(
+	t *testing.T,
+) family {
+	t.Helper()
+	return startWith(t, 2)
+}
+
+func startWith(
+	t *testing.T,
+	children int,
+) family {
+	t.Helper()
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), roleEnv+"="+roleParent)
+	cmd.Env = append(os.Environ(), roleEnv+"="+roleParent, countEnv+"="+strconv.Itoa(children))
 	cmd.SysProcAttr = ofItsOwn()
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
@@ -77,16 +108,16 @@ func startFamily(
 	require.NoError(t, writer.Close())
 
 	printed := bufio.NewReader(reader)
-	line, err := printed.ReadString('\n')
-	require.NoError(t, err)
-	child, err := strconv.Atoi(strings.TrimSpace(line))
-	require.NoError(t, err)
-
 	f := family{list: proclist.New(), printed: printed}
 	f.parent, err = f.list.Identify(cmd.Process.Pid)
 	require.NoError(t, err)
-	f.child, err = f.list.Identify(child)
+	hold(t, f.parent)
+	_, err = io.WriteString(stdin, "start")
 	require.NoError(t, err)
+	for range children {
+		f.siblings = append(f.siblings, f.nextPrinted(t))
+	}
+	f.child = f.siblings[0]
 	gone := make(chan struct{})
 	go func() {
 		_ = cmd.Wait()
@@ -104,12 +135,25 @@ func startFamily(
 	return f
 }
 
+func (f family) nextPrinted(
+	t *testing.T,
+) domainRuntime.ProcessID {
+	t.Helper()
+	line, err := f.printed.ReadString('\n')
+	require.NoError(t, err)
+	pid, err := strconv.Atoi(strings.TrimSpace(line))
+	require.NoError(t, err)
+	process, err := f.list.Identify(pid)
+	require.NoError(t, err)
+	return process
+}
+
 func endLeft(
 	t *testing.T,
 	f family,
 ) {
 	t.Helper()
-	for _, process := range []domainRuntime.ProcessID{f.parent, f.child} {
+	for _, process := range append(f.siblings, f.parent) {
 		found, err := os.FindProcess(process.PID)
 		if err != nil || !f.list.IsRunning(process) {
 			continue
@@ -132,13 +176,13 @@ func (f family) requireAllGone(
 func (f family) open(
 	process domainRuntime.ProcessID,
 ) program.Program {
-	return program.New(f.list, patiently, domainRuntime.Process{ProcessID: process})
+	return program.New(f.list, nobodys{}, patiently, domainRuntime.Process{ProcessID: process})
 }
 
 func (f family) openImpatient(
 	process domainRuntime.ProcessID,
 ) program.Program {
-	return program.New(f.list, impatiently, domainRuntime.Process{ProcessID: process})
+	return program.New(f.list, nobodys{}, impatiently, domainRuntime.Process{ProcessID: process})
 }
 
 func patiently(

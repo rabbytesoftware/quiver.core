@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -501,4 +502,29 @@ func TestHandler_Execute_NoWorkDir_IsRefused(t *testing.T) {
 
 	require.ErrorIs(t, err, steprun.ErrNoWorkDir)
 	assert.NoFileExists(t, marker)
+}
+
+func TestHandler_Execute_HandsOnWhatIsTheArrowsOwn(
+	t *testing.T,
+) {
+	self, err := os.Executable()
+	require.NoError(t, err)
+	rt := &capturingRuntime{}
+	asked := 0
+	req := wizstep.Request{WorkDir: t.TempDir(), Own: []string{"/opt/app"}, Patience: time.Minute, Placed: func(
+		context.Context,
+	) []string {
+		asked++
+		return []string{self}
+	}}
+
+	_ = steprun.NewHandler(rt).Execute(t.Context(), req, domainstep.NewRunStep("captured", "echo hi", false, "5s", true))
+
+	require.NotNil(t, rt.got)
+	assert.Equal(t, req.Own, rt.got.Own)
+	assert.Equal(t, time.Minute, rt.got.Patience)
+	assert.Zero(t, asked, "nobody has to look before something is left behind")
+	assert.True(t, rt.got.IsApart(runtime.Entry{Path: self}))
+	assert.False(t, rt.got.IsApart(runtime.Entry{Path: filepath.Join(t.TempDir(), filepath.Base(self))}))
+	assert.Equal(t, 1, asked)
 }

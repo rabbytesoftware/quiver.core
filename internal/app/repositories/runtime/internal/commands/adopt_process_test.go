@@ -15,7 +15,8 @@ import (
 func TestAdoptProcess_RestingArrow_RunsWithIt(
 	t *testing.T,
 ) {
-	cmd := commands.AdoptProcess{Namespace: testNs(), ExecutionID: "adopted", Process: program(7710)}
+	opened := domainRuntime.Process{ProcessID: program(7710), Family: domainRuntime.Family{Own: []string{"/opt/app"}}}
+	cmd := commands.AdoptProcess{Namespace: testNs(), ExecutionID: "adopted", Process: opened}
 
 	for _, state := range []domain.ArrowState{domain.ArrowStateReady, domain.ArrowStateOutdated, domain.ArrowStateDetached} {
 		row := busyRow(state, "")
@@ -25,8 +26,8 @@ func TestAdoptProcess_RestingArrow_RunsWithIt(
 
 		want := row
 		want.State = domain.ArrowStateRunning
-		want.Execution = &domainRuntime.Execution{ID: "adopted", Method: domain.MethodExecute, ProcessID: program(7710)}
-		want.Process = &domainRuntime.Process{ProcessID: program(7710)}
+		want.Execution = &domainRuntime.Execution{ID: "adopted", Method: domain.MethodExecute, ProcessID: opened.ProcessID, Family: opened.Family}
+		want.Process = &opened
 		assert.Equal(t, want, got, state)
 	}
 	assert.Equal(t, "runtime.begun."+testNs().String(), cmd.EventName())
@@ -58,7 +59,7 @@ func TestAdoptProcess_Refused(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			err := commands.AdoptProcess{Process: tc.process}.Validate(tc.row)
+			err := commands.AdoptProcess{Process: domainRuntime.Process{ProcessID: tc.process}}.Validate(tc.row)
 
 			require.ErrorIs(t, err, asynxModels.ErrValidation)
 		})

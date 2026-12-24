@@ -588,7 +588,10 @@ func TestWizard_Detect_FindsTheAppQuiverPlaced(
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, []Detection{{Namespace: opened, Process: child.process}}, found)
+	assert.Equal(t, []Detection{{Namespace: opened, Process: domainRuntime.Process{
+		ProcessID: child.process,
+		Family:    domainRuntime.Family{Own: w.(*wizard).shelf.Own(t.Context(), openedDir)},
+	}}}, found)
 
 	child.quit()
 	found, err = w.Detect(t.Context(), []DetectRequest{{Namespace: opened, WorkDir: openedDir, Desktop: desktop}})

@@ -34,7 +34,7 @@ func (c RecordPID) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
 	run := *current.Run(c.ExecutionID)
-	run.ProcessID, run.Group = c.Process.ProcessID, c.Process.Group
+	run.ProcessID, run.Family = c.Process.ProcessID, c.Process.Family
 
 	next := row.WithRun(current, run)
 	isStopped := current.Execution.ID != run.ID

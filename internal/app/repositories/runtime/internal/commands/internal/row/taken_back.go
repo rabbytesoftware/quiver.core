@@ -13,7 +13,7 @@ func TakenBack(
 ) domainRuntime.ArrowRuntime {
 	stop := current.Execution
 	run := *cmp.Or(stop.Stops, &domainRuntime.Execution{ID: stop.ID, Method: domain.MethodExecute, IsOver: true})
-	run.ProcessID, run.Group = process.ProcessID, process.Group
+	run.ProcessID, run.Family = process.ProcessID, process.Family
 	process.HasInterface = process.HasInterface || run.HasInterface() || (current.Process != nil && current.Process.HasInterface)
 
 	next := *current

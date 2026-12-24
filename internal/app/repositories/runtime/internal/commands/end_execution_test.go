@@ -22,7 +22,7 @@ func TestEndExecution_TheProgramGoesOn_IsRunningAgain(
 ) {
 	running := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
 	detached := busyRow(domain.ArrowStateDetached, "")
-	left := domainRuntime.Process{ProcessID: program(4822), Group: 4821}
+	left := domainRuntime.Process{ProcessID: program(4822), Family: domainRuntime.Family{Group: 4821}}
 	known := *running.Execution
 	known.ProcessID, known.Group = left.ProcessID, left.Group
 	tests := map[string]struct {
@@ -30,7 +30,7 @@ func TestEndExecution_TheProgramGoesOn_IsRunningAgain(
 		want *domainRuntime.Execution
 	}{
 		"its run goes on":     {running, &known},
-		"nobody ran it since": {detached, &domainRuntime.Execution{ID: "stop", Method: domain.MethodExecute, IsOver: true, ProcessID: left.ProcessID, Group: left.Group}},
+		"nobody ran it since": {detached, &domainRuntime.Execution{ID: "stop", Method: domain.MethodExecute, IsOver: true, ProcessID: left.ProcessID, Family: domainRuntime.Family{Group: left.Group}}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(

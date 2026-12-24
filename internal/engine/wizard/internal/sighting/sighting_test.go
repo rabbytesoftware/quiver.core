@@ -79,3 +79,13 @@ func TestSighting_ThroughALink_IsTheSameProgram(
 	assert.True(t, ok)
 	assert.Equal(t, running, got)
 }
+
+func TestIsFrom_OnlyAProgramThatWasPlaced(
+	t *testing.T,
+) {
+	placed, sameName := program(t, "blender"), program(t, "blender")
+
+	assert.True(t, sighting.IsFrom(runtime.Entry{Path: placed}, []string{sameName, placed}))
+	assert.False(t, sighting.IsFrom(runtime.Entry{Path: placed}, []string{sameName}))
+	assert.False(t, sighting.IsFrom(runtime.Entry{Path: placed}, nil))
+}

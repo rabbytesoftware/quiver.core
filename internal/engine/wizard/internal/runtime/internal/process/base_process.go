@@ -7,11 +7,13 @@ import (
 	"log/slog"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
 
@@ -22,12 +24,19 @@ const (
 )
 
 type baseProcess struct {
-	cmd     *exec.Cmd
-	open    Open
+	cmd      *exec.Cmd
+	open     Open
+	patience time.Duration
+	isApart  func(
+		entry proclist.Entry,
+	) bool
 	started domainRuntime.Process
 	known   chan struct{}
 	moved   chan domainRuntime.Process
 	done    chan struct{}
+
+	isFirstOver atomic.Bool
+	isKilled    atomic.Bool
 
 	mu       sync.RWMutex
 	exitCode int
@@ -36,6 +45,7 @@ type baseProcess struct {
 func New(
 	ctx context.Context,
 	config *models.Config,
+	family domainRuntime.Family,
 	identify Identify,
 	open Open,
 ) (Process, error) {
@@ -43,26 +53,30 @@ func New(
 		return nil, err
 	}
 
-	p := newBaseProcess(commandOf(ctx, config), open)
-	if err := p.start(context.WithoutCancel(ctx), identify); err != nil {
+	p := newBaseProcess(ctx, config, open)
+	p.started.Family = family
+	if err := p.start(ctx, identify); err != nil {
 		return nil, err
 	}
 	return p, nil
 }
 
 func newBaseProcess(
-	cmd *exec.Cmd,
+	ctx context.Context,
+	config *models.Config,
 	open Open,
 ) *baseProcess {
 	p := &baseProcess{
-		cmd:      cmd,
+		cmd:      commandOf(ctx, config),
 		open:     open,
+		patience: config.Patience,
+		isApart:  config.IsApart,
 		known:    make(chan struct{}),
 		moved:    make(chan domainRuntime.Process, 1),
 		done:     make(chan struct{}),
 		exitCode: stillGoing,
 	}
-	p.cmd.Cancel = p.kill
+	p.cmd.Cancel = func() error { return p.kill(ctx) }
 	return p
 }
 
@@ -99,7 +113,7 @@ func (p *baseProcess) start(
 		_ = p.cmd.Wait()
 		return err
 	}
-	p.started = domainRuntime.Process{ProcessID: identity, Group: identity.PID}
+	p.started.ProcessID, p.started.Group = identity, identity.PID
 	release, err := hold(p.started)
 	if err != nil {
 		slog.WarnContext(ctx, "wizard: what a program starts can be told only by who started it", "pid", identity.PID, "err", err)
@@ -108,8 +122,14 @@ func (p *baseProcess) start(
 	return nil
 }
 
-func (p *baseProcess) kill() error {
+func (p *baseProcess) kill(
+	ctx context.Context,
+) error {
 	<-p.known
+	if p.patience > 0 && p.isFirstOver.Load() && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil
+	}
+	p.isKilled.Store(true)
 	err := p.open(p.started).Signal(domainstep.SignalKindKill)
 	if errors.Is(err, program.ErrNotRunning) {
 		return nil
@@ -158,17 +178,27 @@ func (p *baseProcess) next(
 		moved(process)
 		return false, nil
 	case <-ctx.Done():
-		p.awaitKilled()
-		return true, ctx.Err()
+		return true, p.afterItsTime(ctx)
 	}
 }
 
-func (p *baseProcess) awaitKilled() {
+func (p *baseProcess) afterItsTime(
+	ctx context.Context,
+) error {
+	if p.isOverWithoutUs() && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil
+	}
+	return ctx.Err()
+}
+
+func (p *baseProcess) isOverWithoutUs() bool {
 	timer := time.NewTimer(cancelGrace)
 	defer timer.Stop()
 	select {
 	case <-p.done:
+		return !p.isKilled.Load()
 	case <-timer.C:
+		return false
 	}
 }
 
@@ -180,13 +210,36 @@ func (p *baseProcess) watchExit(
 	if err := awaitFirst(p.started.PID); err != nil {
 		slog.WarnContext(ctx, "wizard: the end of a program is looked for instead of waited for", "pid", p.started.PID, "err", err)
 	}
-	p.open(p.started).Follow(ctx, followPoll, p.move)
+	p.isFirstOver.Store(true)
+	p.awaitRest(ctx)
 	_ = p.cmd.Wait()
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.exitCode = p.cmd.ProcessState.ExitCode()
 	close(p.done)
+}
+
+func (p *baseProcess) awaitRest(
+	ctx context.Context,
+) {
+	all := p.open(p.started)
+	if p.patience <= 0 {
+		all.Follow(context.WithoutCancel(ctx), followPoll, p.move)
+		return
+	}
+
+	rest := all.Without(p.isApart)
+	if rest.Linger(ctx, followPoll, p.patience, p.move) {
+		return
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		all.Follow(context.WithoutCancel(ctx), followPoll, p.move)
+		return
+	}
+	for _, entry := range rest.Rest() {
+		slog.InfoContext(ctx, "wizard: a step goes on without a program it started", "pid", entry.PID, "name", entry.Name)
+	}
 }
 
 func (p *baseProcess) move(

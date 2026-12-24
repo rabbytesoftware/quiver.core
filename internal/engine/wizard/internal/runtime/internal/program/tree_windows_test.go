@@ -35,8 +35,14 @@ func (nobodyRuns) IsRunning(
 	return false
 }
 
+func (nobodyRuns) Describe(
+	[]domainRuntime.ProcessID,
+) []proclist.Entry {
+	return nil
+}
+
 func (n nobodyRuns) Family(
-	int,
+	domainRuntime.Process,
 	[]domainRuntime.ProcessID,
 ) ([]domainRuntime.ProcessID, error) {
 	return n.family, nil
@@ -46,7 +52,8 @@ func TestEnd_OnesThatAreGone_AreEachVisitedOnce(
 	t *testing.T,
 ) {
 	parent, child := domainRuntime.ProcessID{PID: 1 << 30, Birth: "1"}, domainRuntime.ProcessID{PID: 1<<30 + 4, Birth: "1"}
-	tr := newTree(nobodyRuns{family: []domainRuntime.ProcessID{parent, child}})
+	list := nobodyRuns{family: []domainRuntime.ProcessID{parent, child}}
+	tr := newTree(list, func([]domainRuntime.ProcessID) []domainRuntime.ProcessID { return list.family })
 	defer tr.release()
 
 	require.NoError(t, tr.end([]domainRuntime.ProcessID{parent}))

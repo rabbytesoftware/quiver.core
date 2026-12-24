@@ -28,7 +28,7 @@ func TestProgress_StepsOfTheMethod_AreRecordedToItsEnd(
 			wizard.Event{Kind: wizard.EventKindStepStarted},
 			wizard.Event{Kind: wizard.EventKindStepCompleted, Note: "nothing to do"},
 			wizard.Event{Kind: wizard.EventKindStepStarted, StepIndex: 1},
-			wizard.Event{Kind: wizard.EventKindPID, Process: domainRuntime.Process{ProcessID: program(91), Group: 91}},
+			wizard.Event{Kind: wizard.EventKindPID, Process: domainRuntime.Process{ProcessID: program(91), Family: domainRuntime.Family{Group: 91}}},
 			wizard.Event{Kind: wizard.EventKindStepFailed, StepIndex: 1, Err: os.ErrPermission, Printed: wizard.Passage{From: 5, To: 9}},
 			wizard.Event{Kind: wizard.EventKindEnded},
 		)

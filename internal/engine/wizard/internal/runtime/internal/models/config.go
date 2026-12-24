@@ -3,6 +3,8 @@ package models
 import (
 	"os"
 	"time"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 )
 
 type Config struct {
@@ -12,6 +14,11 @@ type Config struct {
 	Timeout   time.Duration
 	Output    *os.File
 	ShellWrap bool
+	Own       []string
+	Patience  time.Duration
+	IsApart   func(
+		entry proclist.Entry,
+	) bool
 }
 
 func NewConfig(

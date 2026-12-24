@@ -34,7 +34,7 @@ func TestArrowRuntime_RoundTrip_KeepsTheProcessAndTheRunBesideIt(
 		},
 		SideRun:        &Execution{ID: "two", Method: "backup", ProcessID: ProcessID{PID: 72, Birth: "9f/300"}},
 		LastSideReturn: &Return{ExecutionID: "zero", Method: "backup", Outcome: ExecutionOutcomeCancelled},
-		Process:        &Process{ProcessID: process, Group: 71, HasInterface: true},
+		Process:        &Process{ProcessID: process, Family: Family{Group: 71}, HasInterface: true},
 	}
 
 	raw, err := json.Marshal(want)

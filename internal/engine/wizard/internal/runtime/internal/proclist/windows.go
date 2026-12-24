@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 	"unsafe"
@@ -34,7 +35,7 @@ func (system) List(
 	entries := make([]Entry, 0, len(rows))
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	for _, row := range rows {
-		entries = appendRunning(entries, int(row.ProcessID), buf)
+		entries = appendRunning(entries, row, buf)
 	}
 	return entries, nil
 }
@@ -69,7 +70,7 @@ func (system) IsRunning(
 }
 
 func (system) Family(
-	_ int,
+	process domainRuntime.Process,
 	known []domainRuntime.ProcessID,
 ) ([]domainRuntime.ProcessID, error) {
 	rows, err := table()
@@ -78,15 +79,33 @@ func (system) Family(
 	}
 
 	f := newFamily(rows)
-	for _, process := range known {
-		f.add(process.PID, isProcess(process))
+	for _, one := range known {
+		f.add(one.PID, isProcess(one))
 	}
-	for _, process := range known {
-		if err := f.addJobOf(process); err != nil {
-			return nil, err
-		}
+	if err := f.addJobOf(process.FirstOne()); err != nil {
+		return nil, err
 	}
 	return f.members, nil
+}
+
+func (system) Describe(
+	processes []domainRuntime.ProcessID,
+) []Entry {
+	rows, err := table()
+	if err != nil {
+		return nil
+	}
+
+	entries := make([]Entry, 0, len(processes))
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	for _, row := range rows {
+		entry, err := entryOf(row, buf)
+		if err != nil || !slices.Contains(processes, entry.ProcessID) {
+			continue
+		}
+		entries = append(entries, entry)
+	}
+	return entries
 }
 
 func table() ([]windows.ProcessEntry32, error) {
@@ -106,24 +125,45 @@ func table() ([]windows.ProcessEntry32, error) {
 
 func appendRunning(
 	entries []Entry,
-	pid int,
+	row windows.ProcessEntry32,
 	buf []uint16,
 ) []Entry {
+	entry, err := entryOf(row, buf)
+	if err != nil || entry.Path == "" {
+		return entries
+	}
+	return append(entries, entry)
+}
+
+func entryOf(
+	row windows.ProcessEntry32,
+	buf []uint16,
+) (Entry, error) {
+	pid := int(row.ProcessID)
 	process, err := open(pid)
 	if err != nil {
-		return entries
+		return Entry{}, err
 	}
 	defer func() { _ = windows.CloseHandle(process) }()
 
-	path, err := pathOf(process, buf)
-	if err != nil || hasEnded(process) {
-		return entries
-	}
 	started, err := startOf(process)
 	if err != nil {
-		return entries
+		return Entry{}, err
 	}
-	return append(entries, Entry{ProcessID: identityOf(pid, started), StartedAt: started, Path: path})
+	if hasEnded(process) {
+		return Entry{}, fmt.Errorf("%w: %d", ErrNotRunning, pid)
+	}
+	path, err := pathOf(process, buf)
+	if err != nil {
+		path = ""
+	}
+	return Entry{
+		ProcessID: identityOf(pid, started),
+		Parent:    int(row.ParentProcessID),
+		Name:      windows.UTF16ToString(row.ExeFile[:]),
+		StartedAt: started,
+		Path:      path,
+	}, nil
 }
 
 func identityOf(

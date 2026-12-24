@@ -67,20 +67,38 @@ func (l linux) IsRunning(
 }
 
 func (l linux) Family(
-	group int,
+	process domainRuntime.Process,
 	known []domainRuntime.ProcessID,
 ) ([]domainRuntime.ProcessID, error) {
-	if group <= 0 {
+	if process.Group <= 0 {
 		return runningOf(l, known), nil
 	}
-	members, err := l.membersOf(group)
+	members, err := l.membersOf(process.Group)
 	if err != nil {
-		return nil, fmt.Errorf("proclist: group %d: %w", group, err)
+		return nil, fmt.Errorf("proclist: group %d: %w", process.Group, err)
 	}
 	if family, isOurs := familyOf(members, known); isOurs {
 		return family, nil
 	}
 	return runningOf(l, known), nil
+}
+
+func (l linux) Describe(
+	processes []domainRuntime.ProcessID,
+) []Entry {
+	boot, err := l.boot()
+	if err != nil {
+		return nil
+	}
+	entries := make([]Entry, 0, len(processes))
+	for _, process := range processes {
+		entry, err := l.entryOf(strconv.Itoa(process.PID), boot)
+		if err != nil || entry.ProcessID != process {
+			continue
+		}
+		entries = append(entries, entry)
+	}
+	return entries
 }
 
 func (l linux) membersOf(
@@ -127,15 +145,35 @@ func (l linux) appendRunning(
 	name string,
 	boot string,
 ) []Entry {
+	entry, err := l.entryOf(name, boot)
+	if err != nil || entry.Path == "" {
+		return entries
+	}
+	return append(entries, entry)
+}
+
+func (l linux) entryOf(
+	name string,
+	boot string,
+) (Entry, error) {
 	program, err := fs.ReadLink(l.table, path.Join(name, "exe"))
 	if err != nil {
-		return entries
+		program = ""
 	}
 	found, err := l.statOf(name)
-	if err != nil || found.hasEnded {
-		return entries
+	if err != nil {
+		return Entry{}, err
 	}
-	return append(entries, Entry{ProcessID: found.identity(boot), StartedAt: found.startedAt(), Path: program})
+	if found.hasEnded {
+		return Entry{}, fmt.Errorf("%w: %s", ErrNotRunning, name)
+	}
+	return Entry{
+		ProcessID: found.identity(boot),
+		Parent:    found.parent,
+		Name:      found.name,
+		StartedAt: found.startedAt(),
+		Path:      program,
+	}, nil
 }
 
 func (l linux) boot() (string, error) {
@@ -154,9 +192,12 @@ func (l linux) statOf(
 		return stat{}, fmt.Errorf("%w: %s", ErrNotRunning, name)
 	}
 
-	fields := strings.Fields(string(raw[bytes.LastIndexByte(raw, ')')+1:]))
-	if len(fields) <= startField {
+	opened, closed := bytes.IndexByte(raw, '('), bytes.LastIndexByte(raw, ')')
+	fields := strings.Fields(string(raw[closed+1:]))
+	if opened < 0 || closed < opened || len(fields) <= startField {
 		return stat{}, fmt.Errorf("%w: %s", ErrNotRunning, name)
 	}
-	return newStat(name, fields)
+	found, err := newStat(name, fields)
+	found.name = string(raw[opened+1 : closed])
+	return found, err
 }

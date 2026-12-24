@@ -17,7 +17,7 @@ func TestNewStat_ReadsTheNumbers(
 
 	got, err := newStat("7", fields)
 	require.NoError(t, err)
-	assert.Equal(t, stat{pid: 7, group: 5, ticks: 250}, got)
+	assert.Equal(t, stat{pid: 7, parent: 1, group: 5, ticks: 250}, got)
 
 	_, err = newStat("self", fields)
 	assert.ErrorContains(t, err, "process self")

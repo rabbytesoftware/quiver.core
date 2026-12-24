@@ -48,6 +48,17 @@ func runningFrom(
 	})
 }
 
+func IsFrom(
+	program runtime.Entry,
+	placed []string,
+) bool {
+	return slices.ContainsFunc(placed, func(
+		path string,
+	) bool {
+		return len(runningFrom([]runtime.Entry{program}, path)) > 0
+	})
+}
+
 func isFile(
 	path string,
 	name string,

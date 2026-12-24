@@ -8,6 +8,8 @@ import (
 
 type Entry struct {
 	domainRuntime.ProcessID
+	Parent    int
+	Name      string
 	StartedAt time.Time
 	Path      string
 }

@@ -30,6 +30,17 @@ func table(
 ) linux {
 	t.Helper()
 	folder := t.TempDir()
+	fill(t, folder, boot, stat)
+	return linux{table: os.DirFS(folder)}
+}
+
+func fill(
+	t *testing.T,
+	folder string,
+	boot string,
+	stat string,
+) {
+	t.Helper()
 	bootFolder := filepath.Join(folder, filepath.Dir(bootFile))
 	require.NoError(t, os.MkdirAll(bootFolder, 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(folder, "7"), 0o700))
@@ -37,13 +48,12 @@ func table(
 	require.NoError(t, os.Symlink("/opt/app/app", filepath.Join(folder, "7", "exe")))
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "7", "stat"), []byte(stat), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(folder, bootFile), []byte(boot+"\n"), 0o600))
-	return linux{table: os.DirFS(folder)}
 }
 
 func TestLinux_List_ReadsTheTable(
 	t *testing.T,
 ) {
-	entry := Entry{ProcessID: seven, StartedAt: time.Unix(2, 500_000_000), Path: "/opt/app/app"}
+	entry := Entry{ProcessID: seven, Parent: 1, Name: "a (odd) name", StartedAt: time.Unix(2, 500_000_000), Path: "/opt/app/app"}
 	tests := map[string]struct {
 		stat string
 		want []Entry
@@ -95,7 +105,7 @@ func TestLinux_Family_IsTheGroup(
 		"no group was recorded":          {0, seven, []domainRuntime.ProcessID{seven}},
 		"another program has the number": {5, stranger, []domainRuntime.ProcessID{}},
 	} {
-		members, err := list.Family(tc.group, []domainRuntime.ProcessID{tc.known})
+		members, err := list.Family(domainRuntime.Process{Family: domainRuntime.Family{Group: tc.group}}, []domainRuntime.ProcessID{tc.known})
 
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, members, name)
@@ -111,7 +121,24 @@ func TestLinux_NoTable_SaysSo(
 	require.ErrorIs(t, err, os.ErrNotExist)
 	_, err = list.Identify(7)
 	require.ErrorIs(t, err, os.ErrNotExist)
-	_, err = list.Family(5, nil)
+	_, err = list.Family(domainRuntime.Process{Family: domainRuntime.Family{Group: 5}}, nil)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.False(t, list.IsRunning(seven))
+	assert.Empty(t, list.Describe([]domainRuntime.ProcessID{seven}))
+}
+
+func TestLinux_Describe_AlsoWhoseProgramCannotBeRead(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	fill(t, folder, thisBoot, runningStat)
+	list := linux{table: os.DirFS(folder)}
+	stranger := domainRuntime.ProcessID{PID: 7, Birth: "another"}
+	want := Entry{ProcessID: seven, Parent: 1, Name: "a (odd) name", StartedAt: time.Unix(2, 500_000_000), Path: "/opt/app/app"}
+
+	assert.Equal(t, []Entry{want}, list.Describe([]domainRuntime.ProcessID{seven, stranger, {PID: 8}}))
+
+	require.NoError(t, os.Remove(filepath.Join(folder, "7", "exe")))
+	want.Path = ""
+	assert.Equal(t, []Entry{want}, list.Describe([]domainRuntime.ProcessID{seven}))
 }
