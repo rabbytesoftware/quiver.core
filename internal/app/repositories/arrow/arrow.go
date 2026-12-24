@@ -32,6 +32,7 @@ import (
 
 type Arrow interface {
 	Extensions
+	Releases
 
 	List(
 		ctx context.Context,

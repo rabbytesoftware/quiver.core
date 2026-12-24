@@ -12,7 +12,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/acceptance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
-	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -44,7 +43,7 @@ func releasing(
 	listed ...*domain.Arrow,
 ) *releases {
 	r := &releases{}
-	r.NewestAcceptedFn = func(ctx context.Context, _ domain.Namespace, _ domain.SelectorKind, check arrowstore.AcceptFunc) (*domain.Arrow, error) {
+	r.NewestAcceptedFn = func(ctx context.Context, _ domain.Namespace, _ domain.SelectorKind, check func(context.Context, *domain.Arrow) (bool, error)) (*domain.Arrow, error) {
 		return firstAccepted(ctx, listed, check)
 	}
 	return r
@@ -53,7 +52,7 @@ func releasing(
 func firstAccepted(
 	ctx context.Context,
 	listed []*domain.Arrow,
-	check arrowstore.AcceptFunc,
+	check func(context.Context, *domain.Arrow) (bool, error),
 ) (*domain.Arrow, error) {
 	for _, arrow := range listed {
 		accepted, err := check(ctx, arrow)
@@ -116,7 +115,7 @@ func TestNewestFitting_ReleasesThatCannotBeReadAreAnError(
 	t *testing.T,
 ) {
 	down := &releases{}
-	down.NewestAcceptedFn = func(context.Context, domain.Namespace, domain.SelectorKind, arrowstore.AcceptFunc) (*domain.Arrow, error) {
+	down.NewestAcceptedFn = func(context.Context, domain.Namespace, domain.SelectorKind, func(context.Context, *domain.Arrow) (bool, error)) (*domain.Arrow, error) {
 		return nil, assert.AnError
 	}
 
@@ -177,7 +176,7 @@ func TestNewestAccepted(
 	before := seedExtension(t, axArrow)
 	r := &arrowStoreMocks.MockCQRS{MockReleases: releasing(jiraAt("New", "c3"), old).MockReleases}
 	down := &arrowStoreMocks.MockCQRS{}
-	down.NewestAcceptedFn = func(context.Context, domain.Namespace, domain.SelectorKind, arrowstore.AcceptFunc) (*domain.Arrow, error) {
+	down.NewestAcceptedFn = func(context.Context, domain.Namespace, domain.SelectorKind, func(context.Context, *domain.Arrow) (bool, error)) (*domain.Arrow, error) {
 		return nil, assert.AnError
 	}
 
@@ -197,8 +196,8 @@ func findingNewer(
 	ahead domain.Available,
 	found *domain.Arrow,
 	err error,
-) func(context.Context, domain.Arrow, domain.Available, arrowstore.AcceptFunc) (*domain.Arrow, error) {
-	return func(_ context.Context, current domain.Arrow, asked domain.Available, _ arrowstore.AcceptFunc) (*domain.Arrow, error) {
+) func(context.Context, domain.Arrow, domain.Available, func(context.Context, *domain.Arrow) (bool, error)) (*domain.Arrow, error) {
+	return func(_ context.Context, current domain.Arrow, asked domain.Available, _ func(context.Context, *domain.Arrow) (bool, error)) (*domain.Arrow, error) {
 		assert.Equal(t, rollingNs(), current.Namespace)
 		assert.Equal(t, ahead, asked)
 		return found, err

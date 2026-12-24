@@ -8,42 +8,23 @@ import (
 	"gorm.io/gorm"
 )
 
-type ExtensionLinks interface {
-	Save(
-		ctx context.Context,
-		link ExtensionLinkRow,
-	) error
-	Delete(
-		ctx context.Context,
-		extension string,
-	) error
-	To(
-		ctx context.Context,
-		parent string,
-	) ([]ExtensionLinkRow, error)
-	Of(
-		ctx context.Context,
-		extension string,
-	) (link ExtensionLinkRow, found bool, err error)
-}
-
-type extensionLinks struct {
+type ExtensionLinks struct {
 	db *gorm.DB
 }
 
 func NewExtensionLinks(
 	db *gorm.DB,
-) (ExtensionLinks, error) {
+) (*ExtensionLinks, error) {
 	if db == nil {
 		return nil, errors.New("graph extension links: db must not be nil")
 	}
 	if err := db.AutoMigrate(&ExtensionLinkRow{}); err != nil {
 		return nil, fmt.Errorf("graph extension links: migrate: %w", err)
 	}
-	return &extensionLinks{db: db}, nil
+	return &ExtensionLinks{db: db}, nil
 }
 
-func (l *extensionLinks) Save(
+func (l *ExtensionLinks) Save(
 	ctx context.Context,
 	link ExtensionLinkRow,
 ) error {
@@ -53,7 +34,7 @@ func (l *extensionLinks) Save(
 	return nil
 }
 
-func (l *extensionLinks) Delete(
+func (l *ExtensionLinks) Delete(
 	ctx context.Context,
 	extension string,
 ) error {
@@ -64,7 +45,7 @@ func (l *extensionLinks) Delete(
 	return nil
 }
 
-func (l *extensionLinks) To(
+func (l *ExtensionLinks) To(
 	ctx context.Context,
 	parent string,
 ) (links []ExtensionLinkRow, err error) {
@@ -75,7 +56,7 @@ func (l *extensionLinks) To(
 	return links, nil
 }
 
-func (l *extensionLinks) Of(
+func (l *ExtensionLinks) Of(
 	ctx context.Context,
 	extension string,
 ) (link ExtensionLinkRow, found bool, err error) {

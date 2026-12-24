@@ -6,6 +6,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/kin"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -14,14 +15,14 @@ import (
 type installOrders struct {
 	arrow   Arrow
 	runtime Runtime
-	graph   Graph
+	plans   kin.Plans
 }
 
 func (o *installOrders) Orders(
 	ctx context.Context,
 	job downloadjob.Job,
 ) ([]domainRuntime.RunOrder, error) {
-	plan, err := o.graph.Resolve(ctx, job.Namespace)
+	plan, err := o.plans.Resolve(ctx, job.Namespace)
 	if err != nil {
 		return nil, fmt.Errorf("install: resolve deps: %w", err)
 	}

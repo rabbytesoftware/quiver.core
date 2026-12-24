@@ -13,7 +13,6 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
-	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
@@ -90,7 +89,7 @@ type Advancer interface {
 }
 
 type advancer struct {
-	store    arrowstore.Store
+	store    Store
 	axArrow  asynx.Asynx[domain.Arrow]
 	vault    vault.Vault
 	manifold manifold.Manifold
@@ -101,7 +100,7 @@ type advancer struct {
 }
 
 func New(
-	store arrowstore.Store,
+	store Store,
 	axArrow asynx.Asynx[domain.Arrow],
 	v vault.Vault,
 	m manifold.Manifold,
@@ -313,7 +312,7 @@ func (a *advancer) replaceCachedManifest(
 		return nil
 	}
 	if err := a.vault.PutArrow(ctx, ns, file); err != nil {
-		return arrowstore.CacheError(err)
+		return apperrors.FromCache(err)
 	}
 	return nil
 }
@@ -403,7 +402,7 @@ func cacheableAt(
 	filename string,
 	release domain.Available,
 ) vault.ManifestFile {
-	file := arrowstore.Cacheable(m, raw, filename)
+	file := manifest.Cacheable(m, raw, filename)
 	file.Ref = release.Ref
 	file.Commit = release.Commit
 	return file

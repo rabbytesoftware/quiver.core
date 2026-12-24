@@ -9,6 +9,7 @@ import (
 	gormdb "gorm.io/gorm"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store/internal/catalogued"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store/internal/detail"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store/internal/listing"
@@ -50,6 +51,14 @@ type Store interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
+	ResolveNew(
+		ctx context.Context,
+		ns domain.Namespace,
+		exists func(
+			ctx context.Context,
+			ns domain.Namespace,
+		) (bool, error),
+	) (identity domain.Namespace, arrow *domain.Arrow, err error)
 	ResolveInstall(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -59,7 +68,7 @@ type Store interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		resolvedRef string,
-	) (Adoption, error)
+	) (manifest.Adoption, error)
 	CachedAtCommit(
 		ctx context.Context,
 		identity domain.Namespace,

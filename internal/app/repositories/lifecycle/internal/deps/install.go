@@ -17,7 +17,7 @@ func (d *deps) CarryOut(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	plan, err := d.graph.Resolve(ctx, job.Namespace)
+	plan, err := d.plans.Resolve(ctx, job.Namespace)
 	if err != nil {
 		return fmt.Errorf("install: resolve deps: %w", err)
 	}

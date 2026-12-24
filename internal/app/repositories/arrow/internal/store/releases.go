@@ -19,13 +19,19 @@ type Releases interface {
 		ctx context.Context,
 		identity domain.Namespace,
 		kind domain.SelectorKind,
-		check AcceptFunc,
+		check func(
+			ctx context.Context,
+			arrow *domain.Arrow,
+		) (bool, error),
 	) (*domain.Arrow, error)
 	NewerAccepted(
 		ctx context.Context,
 		current domain.Arrow,
 		ahead domain.Available,
-		check AcceptFunc,
+		check func(
+			ctx context.Context,
+			arrow *domain.Arrow,
+		) (bool, error),
 	) (*domain.Arrow, error)
 	CacheRelease(
 		ctx context.Context,
@@ -38,7 +44,10 @@ func (r *storeService) NewestAccepted(
 	ctx context.Context,
 	identity domain.Namespace,
 	kind domain.SelectorKind,
-	check AcceptFunc,
+	check func(
+		ctx context.Context,
+		arrow *domain.Arrow,
+	) (bool, error),
 ) (*domain.Arrow, error) {
 	snap, err := r.manifold.Snapshot(ctx, identity)
 	if err != nil {
@@ -51,7 +60,10 @@ func (r *storeService) NewerAccepted(
 	ctx context.Context,
 	current domain.Arrow,
 	ahead domain.Available,
-	check AcceptFunc,
+	check func(
+		ctx context.Context,
+		arrow *domain.Arrow,
+	) (bool, error),
 ) (*domain.Arrow, error) {
 	snap, err := r.manifold.Snapshot(ctx, current.Namespace)
 	if err != nil {
@@ -83,7 +95,10 @@ func (r *storeService) firstAccepted(
 	identity domain.Namespace,
 	kind domain.SelectorKind,
 	releases []domain.Available,
-	check AcceptFunc,
+	check func(
+		ctx context.Context,
+		arrow *domain.Arrow,
+	) (bool, error),
 ) (*domain.Arrow, error) {
 	for _, release := range releases[:min(len(releases), releasesReadAtMost)] {
 		arrow, err := r.acceptedAt(ctx, identity, release, check)
@@ -103,7 +118,10 @@ func (r *storeService) acceptedAt(
 	ctx context.Context,
 	identity domain.Namespace,
 	release domain.Available,
-	check AcceptFunc,
+	check func(
+		ctx context.Context,
+		arrow *domain.Arrow,
+	) (bool, error),
 ) (*domain.Arrow, error) {
 	arrow, _, _, err := r.manifestAt(ctx, identity, release)
 	if isUnusable(err) {

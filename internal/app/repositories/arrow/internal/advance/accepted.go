@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -35,7 +34,7 @@ func (a *advancer) NewestFitting(
 func (a *advancer) fitting(
 	identity domain.Namespace,
 	current *domain.Arrow,
-) arrowstore.AcceptFunc {
+) func(context.Context, *domain.Arrow) (bool, error) {
 	return func(
 		ctx context.Context,
 		arrow *domain.Arrow,
@@ -102,7 +101,7 @@ func (a *advancer) NewestAccepted(
 
 func asking(
 	accepts func(extension domain.Arrow) bool,
-) arrowstore.AcceptFunc {
+) func(context.Context, *domain.Arrow) (bool, error) {
 	return func(
 		_ context.Context,
 		arrow *domain.Arrow,

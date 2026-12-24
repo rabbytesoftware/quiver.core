@@ -28,7 +28,7 @@ func linkOf(
 func newExtensionLinks(
 	t *testing.T,
 	links ...store.ExtensionLinkRow,
-) store.ExtensionLinks {
+) *store.ExtensionLinks {
 	t.Helper()
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)

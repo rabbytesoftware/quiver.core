@@ -17,7 +17,7 @@ func (d *deps) SyncTargetDeps(
 	current *domain.Arrow,
 	target *domain.Arrow,
 ) error {
-	diff := d.graph.DiffDeps(current, target)
+	diff := d.plans.DiffDeps(current, target)
 	if len(diff.Added) > 0 || len(diff.Removed) > 0 {
 		if err := d.runtime.MarkOutdated(ctx, job.Namespace, edgesToNs(diff.Added), edgesToNs(diff.Removed)); err != nil {
 			return fmt.Errorf("mark outdated: %w", err)
@@ -54,7 +54,7 @@ func (d *deps) syncDeps(
 	if err != nil {
 		return err
 	}
-	_, err = d.graph.Resolve(ctx, job.Namespace)
+	_, err = d.plans.Resolve(ctx, job.Namespace)
 	if errors.Is(err, deptree.ErrCyclicDependency) {
 		return fmt.Errorf("sync deps: %w: %w", apperrors.ErrInvalidManifest, err)
 	}
@@ -102,7 +102,7 @@ func (d *deps) retireRemovedDep(
 	if getErr != nil || arrow == nil || d.isWanted(ctx, depNs, *arrow) {
 		return
 	}
-	hasDeps, depsErr := d.graph.HasDependents(ctx, depNs, "")
+	hasDeps, depsErr := d.needs.HasDependents(ctx, depNs, "")
 	if depsErr != nil || hasDeps {
 		return
 	}

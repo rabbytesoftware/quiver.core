@@ -19,11 +19,6 @@ type Extensions interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, bool)
-	NewestAccepted(
-		ctx context.Context,
-		ns domain.Namespace,
-		accepts func(extension domain.Arrow) bool,
-	) (*domain.Arrow, error)
 }
 
 func (s *arrowService) Versions(

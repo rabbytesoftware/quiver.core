@@ -121,7 +121,7 @@ func New(
 	}
 
 	return &graphService{
-		extensions:      &extensions{links: links},
+		extensions:      &extensions{reader: links, writer: links},
 		os:              os,
 		edgeStore:       edgeStore,
 		resolveManifest: resolveManifest,

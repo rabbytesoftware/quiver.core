@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
@@ -28,7 +29,7 @@ type MockCQRS struct {
 	HeldChannelsFn      func(ctx context.Context, ns domain.Namespace) ([]manifold.ChannelInfo, bool)
 	NeedsVersionCheckFn func(ctx context.Context, ns domain.Namespace, lastCheckedAt time.Time) (bool, error)
 	ResolveInstallFn    func(ctx context.Context, ns domain.Namespace) (domain.Namespace, *domain.Arrow, error)
-	ResolveAdoptionFn   func(ctx context.Context, ns domain.Namespace, resolvedRef string) (arrowstore.Adoption, error)
+	ResolveAdoptionFn   func(ctx context.Context, ns domain.Namespace, resolvedRef string) (manifest.Adoption, error)
 	CheckDriftFn        func(ctx context.Context, arrow domain.Arrow) (*domain.Available, bool)
 	CachedAtCommitFn    func(ctx context.Context, identity domain.Namespace, target domain.Available) (*domain.Arrow, vault.ManifestFile, bool)
 	RecordAbsentCalls   []domain.Available
@@ -175,11 +176,11 @@ func (m *MockCQRS) ResolveAdoption(
 	ctx context.Context,
 	ns domain.Namespace,
 	resolvedRef string,
-) (arrowstore.Adoption, error) {
+) (manifest.Adoption, error) {
 	if m.ResolveAdoptionFn != nil {
 		return m.ResolveAdoptionFn(ctx, ns, resolvedRef)
 	}
-	return arrowstore.Adoption{}, nil
+	return manifest.Adoption{}, nil
 }
 
 func (m *MockCQRS) CheckDrift(

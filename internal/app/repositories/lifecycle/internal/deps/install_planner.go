@@ -75,7 +75,7 @@ func (p *installPlanner) settle(
 	if err := p.settleParent(ctx, ns, vars); err != nil {
 		return err
 	}
-	if _, err := p.graph.Resolve(ctx, ns); err != nil {
+	if _, err := p.plans.Resolve(ctx, ns); err != nil {
 		return fmt.Errorf("resolve deps: %w", err)
 	}
 	return p.runtime.Prepare(ctx, orderFor(downloadjob.Job{}, ns, vars))
@@ -118,7 +118,7 @@ func (p *installPlanner) planMissing(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (target domain.Available, needed bool, err error) {
-	plan, err := p.graph.Resolve(ctx, ns)
+	plan, err := p.plans.Resolve(ctx, ns)
 	if err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: resolve deps: %w", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
@@ -105,7 +106,7 @@ func refreshArrow(
 		slog.WarnContext(ctx, "resolver: refresh cached manifest", "ns", ns, "err", err)
 		return
 	}
-	if err := v.PutArrow(ctx, ns, Cacheable(fresh, rawBytes, filename)); err != nil {
+	if err := v.PutArrow(ctx, ns, manifest.Cacheable(fresh, rawBytes, filename)); err != nil {
 		slog.WarnContext(ctx, "resolver: store refreshed manifest", "ns", ns, "err", err)
 		return
 	}
@@ -131,8 +132,8 @@ func fetchAndCache(
 		return nil, wrapManifoldErr("fetch from manifold", err)
 	}
 
-	if putErr := v.PutArrow(ctx, ns, Cacheable(fresh, rawBytes, filename)); putErr != nil {
-		return nil, fmt.Errorf("resolver: store manifest: %w", CacheError(putErr))
+	if putErr := v.PutArrow(ctx, ns, manifest.Cacheable(fresh, rawBytes, filename)); putErr != nil {
+		return nil, fmt.Errorf("resolver: store manifest: %w", apperrors.FromCache(putErr))
 	}
 	return fresh, nil
 }
@@ -160,18 +161,6 @@ func cacheConfirmedAbsent(
 	}
 	if err := v.PutArrowNotFound(ctx, ns, ""); err != nil {
 		slog.WarnContext(ctx, "resolver: cache confirmed-absent result", "ns", ns, "err", err)
-	}
-}
-
-func Cacheable(
-	arrow *domain.Arrow,
-	rawBytes []byte,
-	filename string,
-) vault.ManifestFile {
-	return vault.ManifestFile{
-		Content:  rawBytes,
-		Filename: filename,
-		Meta:     new(vault.IndexMetaOf(*arrow)),
 	}
 }
 

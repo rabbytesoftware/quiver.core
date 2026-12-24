@@ -3,7 +3,6 @@ package mocks
 import (
 	"context"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -12,13 +11,19 @@ type MockReleases struct {
 		ctx context.Context,
 		identity domain.Namespace,
 		kind domain.SelectorKind,
-		check store.AcceptFunc,
+		check func(
+			ctx context.Context,
+			arrow *domain.Arrow,
+		) (bool, error),
 	) (*domain.Arrow, error)
 	NewerAcceptedFn func(
 		ctx context.Context,
 		current domain.Arrow,
 		ahead domain.Available,
-		check store.AcceptFunc,
+		check func(
+			ctx context.Context,
+			arrow *domain.Arrow,
+		) (bool, error),
 	) (*domain.Arrow, error)
 	CacheReleaseFn func(
 		ctx context.Context,
@@ -31,7 +36,10 @@ func (m *MockReleases) NewestAccepted(
 	ctx context.Context,
 	identity domain.Namespace,
 	kind domain.SelectorKind,
-	check store.AcceptFunc,
+	check func(
+		ctx context.Context,
+		arrow *domain.Arrow,
+	) (bool, error),
 ) (*domain.Arrow, error) {
 	if m.NewestAcceptedFn == nil {
 		return nil, nil
@@ -43,7 +51,10 @@ func (m *MockReleases) NewerAccepted(
 	ctx context.Context,
 	current domain.Arrow,
 	ahead domain.Available,
-	check store.AcceptFunc,
+	check func(
+		ctx context.Context,
+		arrow *domain.Arrow,
+	) (bool, error),
 ) (*domain.Arrow, error) {
 	if m.NewerAcceptedFn == nil {
 		return nil, nil

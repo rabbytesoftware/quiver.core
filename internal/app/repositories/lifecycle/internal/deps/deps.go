@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/kin"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -90,7 +91,8 @@ type deps struct {
 
 	arrow       Arrow
 	runtime     Runtime
-	graph       Graph
+	plans       kin.Plans
+	needs       kin.Needs
 	family      Family
 	withdraw    func(ctx context.Context, ns domain.Namespace) error
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
@@ -107,14 +109,15 @@ func New(
 ) Deps {
 	return &deps{
 		installPlanner: &installPlanner{
-			installOrders: &installOrders{arrow: arrow, runtime: runtime, graph: graph},
+			installOrders: &installOrders{arrow: arrow, runtime: runtime, plans: graph},
 			family:        family,
 		},
 		installAwaiter: &installAwaiter{runtime: runtime},
 		Services:       services,
 		arrow:          arrow,
 		runtime:        runtime,
-		graph:          graph,
+		plans:          graph,
+		needs:          graph,
 		family:         family,
 		withdraw:       withdraw,
 		updateEnded:    updateEnded,
@@ -165,15 +168,15 @@ func (d *deps) dependentsBeside(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (others []domain.Namespace, needed bool, err error) {
-	needed, err = d.graph.HasDependents(ctx, ns, "")
+	needed, err = d.needs.HasDependents(ctx, ns, "")
 	if err != nil || !needed {
 		return nil, false, err
 	}
-	dependents, err := d.graph.GetDependents(ctx, ns)
+	dependents, err := d.needs.GetDependents(ctx, ns)
 	if err != nil {
 		return nil, false, fmt.Errorf("name dependents: %w", err)
 	}
-	extensions, err := d.graph.ExtensionsOf(ctx, ns)
+	extensions, err := d.needs.ExtensionsOf(ctx, ns)
 	if err != nil {
 		return nil, false, fmt.Errorf("name extensions: %w", err)
 	}

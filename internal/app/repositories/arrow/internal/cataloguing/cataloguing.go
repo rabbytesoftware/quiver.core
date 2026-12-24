@@ -11,7 +11,6 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
-	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -31,7 +30,7 @@ type Cataloguing interface {
 }
 
 type cataloguing struct {
-	store              arrowstore.Store
+	store              Store
 	axArrow            asynx.Asynx[domain.Arrow]
 	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error
 	knownStars         func(ctx context.Context, ns domain.Namespace) (*int, time.Time)
@@ -39,7 +38,7 @@ type cataloguing struct {
 }
 
 func New(
-	store arrowstore.Store,
+	store Store,
 	axArrow asynx.Asynx[domain.Arrow],
 	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
 	knownStars func(ctx context.Context, ns domain.Namespace) (*int, time.Time),
@@ -58,7 +57,7 @@ func (c *cataloguing) Add(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	identity, newest, err := c.store.ResolveInstall(ctx, ns, arrowstore.CacheWhenAbsent(c.identityExists))
+	identity, newest, err := c.store.ResolveNew(ctx, ns, c.identityExists)
 	if err != nil {
 		return fmt.Errorf("add: %w", apperrors.FromResolve(err))
 	}

@@ -13,8 +13,8 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
-	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
@@ -146,9 +146,10 @@ func TestAdvance_AsynxFailures_AreMapped(
 			err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "c1"})
 
 			require.Error(t, err)
-			if tc.wantErrIs != nil {
-				assert.ErrorIs(t, err, tc.wantErrIs)
+			if tc.wantErrIs == nil {
+				return
 			}
+			assert.ErrorIs(t, err, tc.wantErrIs)
 		})
 	}
 }
@@ -539,8 +540,8 @@ func TestAdopt_AdvanceFailure_SkipsTheRepair(t *testing.T) {
 // A remote that cannot be read is a gateway failure, the same as for Add.
 func TestAdoptInstalled_UnclassifiedResolveFailure_IsAFetchFailure(t *testing.T) {
 	r := &arrowStoreMocks.MockCQRS{
-		ResolveAdoptionFn: func(context.Context, domain.Namespace, string) (arrowstore.Adoption, error) {
-			return arrowstore.Adoption{}, errors.New("connection reset")
+		ResolveAdoptionFn: func(context.Context, domain.Namespace, string) (manifest.Adoption, error) {
+			return manifest.Adoption{}, errors.New("connection reset")
 		},
 	}
 	cat := newTestable(r, newTestAsynxArrow(t), &mocks.Vault{}, &mocks.Manifold{})
@@ -552,8 +553,8 @@ func TestAdoptInstalled_UnclassifiedResolveFailure_IsAFetchFailure(t *testing.T)
 
 func TestAdoptInstalled_ManifestThatDoesNotParse_IsAnInvalidManifest(t *testing.T) {
 	r := &arrowStoreMocks.MockCQRS{
-		ResolveAdoptionFn: func(_ context.Context, ns domain.Namespace, ref string) (arrowstore.Adoption, error) {
-			return arrowstore.Adoption{
+		ResolveAdoptionFn: func(_ context.Context, ns domain.Namespace, ref string) (manifest.Adoption, error) {
+			return manifest.Adoption{
 				Identity: ns,
 				Kind:     domain.SelectorChannel,
 				Resolved: domain.Resolved{Ref: ref, Commit: "c120"},

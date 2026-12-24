@@ -10,7 +10,6 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
-	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 )
@@ -141,7 +140,7 @@ func (a *advancer) AddDependency(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (domain.Namespace, error) {
-	identity, arrow, err := a.store.ResolveInstall(ctx, ns, arrowstore.CacheWhenAbsent(a.identityExists))
+	identity, arrow, err := a.store.ResolveNew(ctx, ns, a.identityExists)
 	if err != nil {
 		return "", fmt.Errorf("add dependency %s: %w", ns, apperrors.FromResolve(err))
 	}

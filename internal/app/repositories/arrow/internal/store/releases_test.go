@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
@@ -57,7 +56,7 @@ func (h *releaseHost) serve(
 
 func accepting(
 	names ...string,
-) store.AcceptFunc {
+) func(context.Context, *domain.Arrow) (bool, error) {
 	accepted := map[string]bool{}
 	for _, name := range names {
 		accepted[name] = true
@@ -84,7 +83,7 @@ func TestNewestAccepted(
 	testCases := []struct {
 		name     string
 		minor    int
-		check    store.AcceptFunc
+		check    func(context.Context, *domain.Arrow) (bool, error)
 		errs     map[string]error
 		want     *domain.Arrow
 		wantRead []string
@@ -121,7 +120,7 @@ func TestNewerAccepted(
 		name      string
 		kind      domain.SelectorKind
 		installed domain.Resolved
-		check     store.AcceptFunc
+		check     func(context.Context, *domain.Arrow) (bool, error)
 		want      *domain.Arrow
 		wantRead  []string
 	}{
@@ -168,7 +167,7 @@ func TestNewestAccepted_WhatCannotBeAskedIsAnError(
 	testCases := []struct {
 		name   string
 		change func(host *releaseHost)
-		check  store.AcceptFunc
+		check  func(context.Context, *domain.Arrow) (bool, error)
 	}{
 		{"the releases", func(host *releaseHost) { host.SnapshotErr = down }, accepting()},
 		{"a manifest", func(host *releaseHost) { host.errs["v1.1.0"] = down }, accepting()},

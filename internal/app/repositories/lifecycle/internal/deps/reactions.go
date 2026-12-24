@@ -41,7 +41,7 @@ func (d *deps) onUninstallEnded(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 ) {
-	plan, err := d.graph.Resolve(ctx, rt.Ref)
+	plan, err := d.plans.Resolve(ctx, rt.Ref)
 	if err != nil {
 		return
 	}
@@ -122,7 +122,7 @@ func (d *deps) isUnneeded(
 	ns domain.Namespace,
 	gone domain.Namespace,
 ) bool {
-	parents, err := d.graph.GetDependents(ctx, ns)
+	parents, err := d.needs.GetDependents(ctx, ns)
 	if err != nil {
 		slog.ErrorContext(ctx, "retire a dependency: who needs it", "ns", ns, "err", err)
 		return false
