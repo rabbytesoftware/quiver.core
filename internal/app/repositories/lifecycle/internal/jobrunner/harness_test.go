@@ -44,6 +44,7 @@ type fakeCore struct {
 	listened chan domain.Namespace
 	ended    chan domainRuntime.ArrowRuntime
 	readErr  error
+	onRead   func()
 	verdicts []verdict
 	refresh  []string
 	works    chan work
@@ -214,8 +215,12 @@ func (f *fakeCore) GetRuntime(
 	ns domain.Namespace,
 ) (*domainRuntime.ArrowRuntime, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.runtimes[ns], f.readErr
+	rt, err := f.runtimes[ns], f.readErr
+	f.mu.Unlock()
+	if f.onRead != nil {
+		f.onRead()
+	}
+	return rt, err
 }
 
 func (f *fakeCore) heal() {

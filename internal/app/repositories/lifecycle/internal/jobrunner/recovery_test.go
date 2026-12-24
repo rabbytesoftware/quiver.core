@@ -2,6 +2,7 @@ package jobrunner_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -232,4 +233,37 @@ func TestRecovery_AVerbWithNothingToRecord_IsDoneWithItsRun(
 
 	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, h.reach("a", downloadjob.StageDone).Ending)
 	assert.Empty(t, h.core.recorded)
+}
+
+func (h *harness) holdRead(
+	number int64,
+) *slowRead {
+	held, reads := &slowRead{taken: make(chan struct{}), letOn: make(chan struct{})}, atomic.Int64{}
+	h.core.onRead = func() {
+		if reads.Add(1) == number {
+			held.wait()
+		}
+	}
+	return held
+}
+
+func TestGoOn_WhileTheRunnerStillWritesTheSameJob_ForgetsNothing(
+	t *testing.T,
+) {
+	h := interruptedSwitch(t)
+	h.runSince(succeeded("a"))
+	h.core.readErr = assert.AnError
+	triedAgain := h.holdRead(2)
+	h.start()
+	<-triedAgain.taken
+
+	h.runner.GoOn()
+	h.enqueue("b", "c", "d")
+	h.reach("d", downloadjob.StageQueued)
+	h.core.heal()
+	close(triedAgain.letOn)
+	h.runner.Wake()
+
+	h.reach("a", downloadjob.StageDone)
+	assert.Equal(t, []string{"a"}, h.core.recorded)
 }
