@@ -308,11 +308,15 @@ func TestTick_ItGoesOnFailing_IsSaidOnceUntilItWorkedAgain(
 	}
 
 	tooMuch()
-	require.Error(t, a.Tick())
+	require.ErrorContains(t, a.Tick(), "recording: older half")
+	require.NoError(t, a.Tick())
 	tooMuch()
 	require.NoError(t, a.Tick())
-	require.NoError(t, a.Tick())
 
+	require.NoError(t, os.RemoveAll(filepath.Dir(inTheWay)))
+	tooMuch()
+	require.NoError(t, a.Tick())
+	require.NoError(t, os.MkdirAll(inTheWay, 0o700))
 	tooMuch()
 	assert.ErrorContains(t, a.Tick(), "recording: older half")
 }

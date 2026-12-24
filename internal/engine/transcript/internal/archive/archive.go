@@ -221,7 +221,9 @@ func (a *archive) Tick() (err error) {
 	defer a.mu.Unlock()
 	a.discard()
 	for at, run := range runs {
-		err = errors.Join(err, run.news(errors.Join(failed[at], name(run))))
+		failure := errors.Join(failed[at], name(run))
+		err = errors.Join(err, run.unsaid(failure))
+		run.isFailing = failure != nil
 	}
 	return err
 }

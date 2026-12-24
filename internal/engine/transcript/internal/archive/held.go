@@ -47,12 +47,10 @@ func (h *held) report(
 	slog.Warn("archive: a run that is over can't be removed yet", "run", h.ID, "err", err)
 }
 
-func (h *held) news(
+func (h *held) unsaid(
 	err error,
 ) error {
-	isTold := h.isFailing
-	h.isFailing = err != nil
-	if isTold {
+	if h.isFailing {
 		return nil
 	}
 	return err
