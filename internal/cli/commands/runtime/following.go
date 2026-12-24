@@ -2,7 +2,8 @@ package runtime
 
 import (
 	"context"
-	"sync"
+	"errors"
+	"time"
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
@@ -10,6 +11,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
 )
+
+const coreLeavesWithin = 5 * time.Second
 
 type following struct {
 	ns       string
@@ -56,13 +59,31 @@ func (f following) result(
 	if f.job.id == "" {
 		return f.runResult(ctx, steps, show)
 	}
-	ended, err := f.followJob(ctx, steps, show)
+	ended, run, err := f.followJob(ctx, steps, show)
+	if f.wasHandedOver(run, err) {
+		steps.report(run.Steps, show)
+		return run, nil
+	}
 	if err != nil {
 		return lifecycle.Result{}, err
 	}
 	res, err := f.jobResult(ctx, ended)
 	steps.report(res.Steps, show)
 	return res, err
+}
+
+func (f following) wasHandedOver(
+	run lifecycle.Result,
+	err error,
+) bool {
+	return f.hasListClosed(err) && run.Outcome == output.OutcomeSuccess
+}
+
+func (f following) hasListClosed(
+	err error,
+) bool {
+	lost, isLost := errors.AsType[jobError](err)
+	return isLost && lost.message == listClosed
 }
 
 func (f following) runResult(
@@ -81,26 +102,49 @@ func (f following) followJob(
 	ctx context.Context,
 	steps stepChanges,
 	show show,
-) (download.JobDTO, error) {
+) (job download.JobDTO, run lifecycle.Result, err error) {
 	showing, stop := context.WithCancel(ctx)
-	shown := sync.WaitGroup{}
-	defer shown.Wait()
 	defer stop()
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		run = f.showSteps(showing, steps, show)
+	}()
 
-	shown.Go(func() { f.showSteps(showing, steps, show) })
-	return f.job.untilItEnds(ctx, show)
+	job, err = f.job.untilItEnds(ctx, show)
+	if f.hasListClosed(err) {
+		awaitWithin(over, coreLeavesWithin)
+	}
+	stop()
+	<-over
+	return job, run, err
+}
+
+func awaitWithin(
+	over <-chan struct{},
+	limit time.Duration,
+) {
+	select {
+	case <-over:
+	case <-time.After(limit):
+	}
 }
 
 func (f following) showSteps(
 	ctx context.Context,
 	steps stepChanges,
 	show show,
-) {
+) (run lifecycle.Result) {
 	event, open := receive(ctx, f.events)
 	for open {
 		steps.reportRun(lifecycle.RunOf(event, f.op), show)
+		run, _ = lifecycle.ResultOf(event, f.op, f.previous)
 		event, open = receive(ctx, f.events)
 	}
+	if ctx.Err() != nil {
+		return lifecycle.Result{}
+	}
+	return run
 }
 
 func (f following) jobResult(

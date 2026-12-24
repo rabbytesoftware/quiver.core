@@ -137,7 +137,7 @@ func TestJobRunner_StopLeavesTimeForWhatStopsAfterIt(
 			context.Context,
 		) error {
 			return nil
-		})
+		}, nil)
 		runner.Start(t.Context())
 		synctest.Wait()
 		began := time.Now()
@@ -164,7 +164,7 @@ func TestJobRunner_AQueueThatCannotBeRead_IsReadAgain(
 	h.start()
 	require.Equal(t, []string{"read", "read"}, []string{<-h.queue.refused, <-h.queue.refused})
 	h.queue.heal()
-	h.runner.Wake()
+	h.endPauses()
 
 	assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
 	h.next("fetch v1", "b")

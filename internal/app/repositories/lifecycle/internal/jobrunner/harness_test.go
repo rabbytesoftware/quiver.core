@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -306,6 +307,7 @@ type harness struct {
 	runner  jobrunner.JobRunner
 	held    holding.Holding
 	changes chan downloadjob.Queue
+	pauses  chan func()
 }
 
 func newHarness(
@@ -320,6 +322,7 @@ func newHarness(
 		queue:   queue,
 		held:    holding.New(filepath.Join(folder, "downloads")),
 		changes: make(chan downloadjob.Queue, 1000),
+		pauses:  make(chan func(), 1000),
 		core: &fakeCore{
 			runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{},
 			sizes:    map[domain.Namespace]downloadjob.Size{},
@@ -331,7 +334,7 @@ func newHarness(
 		},
 	}
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core}
-	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.core.Lives, h.core.SettleRows)
+	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.core.Lives, h.core.SettleRows, h.after)
 	require.NoError(t, queue.OnChanged(h.changed))
 	stored.Ready()
 	t.Cleanup(func() { require.NoError(t, h.runner.Stop(context.Background())) })
@@ -344,6 +347,39 @@ func (h *harness) changed(
 ) {
 	h.runner.Wake()
 	h.changes <- queue
+}
+
+func (h *harness) after(
+	_ time.Duration,
+	then func(),
+) {
+	h.pauses <- then
+}
+
+func (h *harness) refusal() string {
+	for {
+		select {
+		case refused := <-h.queue.refused:
+			return refused
+		case then := <-h.pauses:
+			then()
+		}
+	}
+}
+
+func (h *harness) endPauses() {
+	go h.endEachPause()
+}
+
+func (h *harness) endEachPause() {
+	for {
+		select {
+		case then := <-h.pauses:
+			then()
+		case <-h.t.Context().Done():
+			return
+		}
+	}
 }
 
 func (h *harness) start() {

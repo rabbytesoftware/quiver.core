@@ -184,12 +184,11 @@ func TestFetcher_AnEndThatCannotBeWritten_IsNotFetchedAgain(
 	h.queue.unwritable.Store(true)
 
 	fetched.end <- apperrors.ErrDownloadFailed
-	for range 2 {
-		require.Equal(t, "finish a", <-h.queue.refused)
-		h.runner.Wake()
+	for range 5 {
+		require.Equal(t, "finish a", h.refusal())
 	}
 	h.queue.heal()
-	h.runner.Wake()
+	h.endPauses()
 
 	assert.Equal(t, "download_failed", h.reach("a", downloadjob.StageFailed).Ending.Code)
 	assert.Empty(t, h.core.works)

@@ -2,7 +2,6 @@ package jobrunner
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -29,6 +28,13 @@ func (w *writes) entry(
 	return nil
 }
 
+func afterwards(
+	pause time.Duration,
+	then func(),
+) {
+	time.AfterFunc(pause, then)
+}
+
 func keepTrying(
 	ctx context.Context,
 	book *ledger,
@@ -46,7 +52,7 @@ func TestLedger_WaitsLongerAfterEachWriteThatFailed(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		wakes := make(chan struct{}, 1)
-		book := newLedger(nil, func() { wakes <- struct{}{} })
+		book := newLedger(nil, func() { wakes <- struct{}{} }, afterwards)
 		defer book.close()
 		full := &writes{began: time.Now(), fails: 9, reason: assert.AnError}
 
@@ -65,7 +71,7 @@ func TestLedger_StartsOverWhenNothingIsLeft(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		wakes := make(chan struct{}, 1)
-		book := newLedger(nil, func() { wakes <- struct{}{} })
+		book := newLedger(nil, func() { wakes <- struct{}{} }, afterwards)
 		defer book.close()
 		first := &writes{began: time.Now(), fails: 3, reason: assert.AnError}
 		book.write(t.Context(), "a", first.entry)
@@ -85,7 +91,7 @@ func TestLedger_AnUnrelatedWake_LeavesAnEntryItsOwnTime(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		wakes := make(chan struct{}, 1)
-		book := newLedger(nil, func() { wakes <- struct{}{} })
+		book := newLedger(nil, func() { wakes <- struct{}{} }, afterwards)
 		defer book.close()
 		first := &writes{began: time.Now(), fails: 2, reason: assert.AnError}
 		second := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
@@ -105,20 +111,39 @@ func TestLedger_AnUnrelatedWake_LeavesAnEntryItsOwnTime(
 	})
 }
 
-func TestLedger_WritesOfOneJobAtOnce_LeaveNoTimeWithoutAnEntry(
+func TestLedger_APauseThatLostItsEntry_EndsOnceAndBeginsNoOther(
 	t *testing.T,
 ) {
-	book := newLedger(nil, func() {})
-	defer book.close()
-	var writers sync.WaitGroup
-	for i := range 64 {
-		entry := &writes{fails: i % 2, reason: assert.AnError}
-		writers.Go(func() { book.write(t.Context(), "a", entry.entry) })
+	succeed := func(context.Context) error { return nil }
+	tests := map[string]struct {
+		meanwhile func(book *ledger)
+		wakes     int
+	}{
+		"another write went through": {func(book *ledger) { book.write(t.Context(), "a", succeed) }, 0},
+		"its entry was taken away":   {func(book *ledger) { delete(book.open, "a") }, 1},
 	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) { checkLostPause(t, tc.meanwhile, tc.wakes) })
+	}
+}
 
-	writers.Wait()
+func checkLostPause(
+	t *testing.T,
+	meanwhile func(book *ledger),
+	want int,
+) {
+	t.Helper()
+	wakes, pauses := 0, []func(){}
+	book := newLedger(nil, func() { wakes++ }, func(_ time.Duration, then func()) { pauses = append(pauses, then) })
+	book.write(t.Context(), "a", func(context.Context) error { return assert.AnError })
+	meanwhile(book)
 
-	assert.Equal(t, len(book.open), len(book.due))
+	pauses[0]()
+	book.retry(t.Context())
+
+	assert.Equal(t, want, wakes)
+	assert.Len(t, pauses, 1)
+	assert.Empty(t, book.paused)
 }
 
 func TestLedger_AFailedQueue_IsTriedOnceForEachPause(
@@ -126,7 +151,7 @@ func TestLedger_AFailedQueue_IsTriedOnceForEachPause(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		began, wakes := time.Now(), make(chan struct{}, 1)
-		book := newLedger(nil, func() { wakes <- struct{}{} })
+		book := newLedger(nil, func() { wakes <- struct{}{} }, afterwards)
 		defer book.close()
 		woken := []time.Duration{}
 
@@ -149,7 +174,7 @@ func TestLedger_AWriteThatFailsWhileAnotherIsTriedAgain_IsKept(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		wakes := make(chan struct{}, 1)
-		book := newLedger(nil, func() { wakes <- struct{}{} })
+		book := newLedger(nil, func() { wakes <- struct{}{} }, afterwards)
 		defer book.close()
 		ending := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
 		stage := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
@@ -195,7 +220,7 @@ func checkRefusal(
 	t *testing.T,
 	reason error,
 ) {
-	book := newLedger(nil, func() { t.Error("woken for a write that was refused") })
+	book := newLedger(nil, func() { t.Error("woken for a write that was refused") }, afterwards)
 	refused := &writes{began: time.Now(), fails: 1, reason: reason}
 
 	book.write(t.Context(), "a", refused.entry)

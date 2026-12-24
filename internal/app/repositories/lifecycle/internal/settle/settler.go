@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -47,6 +48,7 @@ type Settler interface {
 	Adopted(
 		arrow domain.Namespace,
 	)
+	Leave()
 }
 
 type settler struct {
@@ -58,7 +60,8 @@ type settler struct {
 	results *outcomes
 
 	manifests Manifests
-	adopted   domain.Namespace
+	adopted   atomic.Pointer[domain.Namespace]
+	isLeaving atomic.Bool
 }
 
 func New(
@@ -151,6 +154,9 @@ func (s *settler) settle(
 	defer cancel()
 	outcome := s.settleUpdate(settleCtx, rt, target, recorded)
 	s.releaseSettled(settleCtx, rt.Ref)
+	if errors.Is(outcome, apperrors.ErrInterrupted) {
+		return
+	}
 	s.results.publish(rt.Ref, outcome)
 }
 
@@ -198,6 +204,9 @@ func (s *settler) settleUpdate(
 		s.forgetInstalled(ctx, rt.Ref)
 		return nil
 	}
+	if errors.Is(failure, apperrors.ErrInterrupted) {
+		return failure
+	}
 	restoreCtx, cancel, ok := s.afterSettle(ctx)
 	if !ok {
 		return failure
@@ -242,6 +251,10 @@ func (s *settler) commitUpdate(
 	moved := s.targetMoved(ctx, ns, target)
 	if ctx.Err() != nil {
 		return fmt.Errorf("update: record the target of %s: %w", ns, ctx.Err())
+	}
+	if s.isLeaving.Load() && s.isAdopted(ns) {
+		slog.InfoContext(ctx, "update: the build that runs next says whether it took", "ns", ns, "ref", target.Ref)
+		return fmt.Errorf("update of %s to %s: %w", ns, target.Ref, apperrors.ErrInterrupted)
 	}
 	if moved {
 		slog.WarnContext(ctx, "update: target moved during update",
@@ -299,13 +312,19 @@ func (s *settler) Record(
 func (s *settler) Adopted(
 	arrow domain.Namespace,
 ) {
-	s.adopted = arrow.BareNamespace()
+	bare := arrow.BareNamespace()
+	s.adopted.Store(&bare)
+}
+
+func (s *settler) Leave() {
+	s.isLeaving.Store(true)
 }
 
 func (s *settler) isAdopted(
 	ns domain.Namespace,
 ) bool {
-	return ns.BareNamespace() == s.adopted
+	adopted := s.adopted.Load()
+	return adopted != nil && ns.BareNamespace() == *adopted
 }
 
 func (s *settler) reconciled(

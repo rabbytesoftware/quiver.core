@@ -23,7 +23,9 @@ type withdrawer struct {
 		ctx context.Context,
 		job downloadjob.Job,
 	) ([]domain.Namespace, error)
-	whileNothingBegins func(
+	inTurn func(
+		ctx context.Context,
+		jobID string,
 		work func() error,
 	) error
 	restore func(
@@ -78,7 +80,7 @@ func (w *withdrawer) cancel(
 	if _, err := w.runtime.GetRuntime(ctx, job.Namespace); !errors.Is(err, apperrors.ErrStateUnreadable) {
 		return w.refuse(ctx, job, refused)
 	}
-	if err := w.whileNothingBegins(func() error { return w.endLost(ctx, job) }); err != nil {
+	if err := w.inTurn(ctx, job.ID, func() error { return w.endLost(ctx, job) }); err != nil {
 		return err
 	}
 	w.putBack(ctx, job)

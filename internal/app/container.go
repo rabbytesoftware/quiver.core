@@ -23,7 +23,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/selfarrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
-	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -69,8 +68,7 @@ func (c *Container) Start(
 	if err := selfarrow.EnsureRegistered(ctx, c.repos.Arrow, c.repos.Runtime, c.version, c.commit, channel); err != nil {
 		slog.WarnContext(ctx, "app: self-registration failed", "err", err)
 	}
-	self, _ := metadata.GetSelfNamespaces()
-	c.repos.Lifecycle.StartJobs(ctx, self)
+	c.repos.Lifecycle.StartJobs(ctx, selfarrow.Adopted(c.version))
 	c.repos.Arrow.WatchVersions(ctx)
 	c.repos.Runtime.WatchApps(ctx)
 }

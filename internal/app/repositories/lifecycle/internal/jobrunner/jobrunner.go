@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -53,9 +54,13 @@ func New(
 	settleRows func(
 		ctx context.Context,
 	) error,
+	after func(
+		pause time.Duration,
+		then func(),
+	),
 ) JobRunner {
 	crew := newCrew()
-	ledger := newLedger(queue, crew.wake)
+	ledger := newLedger(queue, crew.wake, after)
 	carrier := newCarrier(crew, ledger, queue, runtime, performers)
 	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier)
 	return &jobRunner{

@@ -478,7 +478,15 @@ func TestRuntimeReset_ReleasesTheRememberedTarget(t *testing.T) {
 		"the next update is admitted")
 }
 
-func TestRuntimeReset_ForgetFails_KeepsTheRememberedTarget(t *testing.T) {
+func TestRuntimeReset_ForgetFails_KeepsTheRememberedTarget(
+	t *testing.T,
+) {
+	synctest.Test(t, checkForgetFailsKeepsTheTarget)
+}
+
+func checkForgetFailsKeepsTheTarget(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	f.runtime.ForgetFn = func(context.Context, domain.Namespace) error { return errors.New("store down") }
@@ -490,6 +498,7 @@ func TestRuntimeReset_ForgetFails_KeepsTheRememberedTarget(t *testing.T) {
 	assert.True(t, uc.Settling(rollingRow))
 	err := uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, nil)
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
+	uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeFailed))
 }
 
 func TestRuntimeDrain_Abort_CancelsARestoreAfterACommitTimeout(
@@ -793,20 +802,70 @@ func TestRecord_ARowThatWasAdopted_SaysWhatRuns(
 	}
 }
 
+func TestOnUpdateEnded_CoreLeavesWhileItSettles_AnAdoptedRowIsLeftToTheNextStart(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		adopted domain.Namespace
+		moment  func(s Settler)
+		want    []string
+		settled int
+	}{
+		"Core leaves":               {rollingRow, Settler.Leave, []string{"re-resolve c2", "reconcile badge"}, 0},
+		"Core stays":                {rollingRow, func(Settler) {}, []string{"re-resolve c2", "advance c2", "reconcile badge"}, 1},
+		"another arrow's row stays": {"quiver/core", Settler.Leave, []string{"re-resolve c2", "advance c2", "reconcile badge"}, 1},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			a, rt, log := commitFixture(true, nil)
+			uc := newUC(a, rt, &mocks.MockGraph{})
+			uc.settler.Adopted(tc.adopted)
+			tc.moment(uc.settler)
+			uc.targets.Put(rollingRow, rollingTarget())
+			outcome, stop := uc.settler.Outcome(rollingRow)
+			defer stop()
+
+			uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
+
+			assert.Equal(t, tc.want, log.all())
+			assert.Len(t, outcome, tc.settled)
+			assert.False(t, uc.settler.Settling(rollingRow))
+		})
+	}
+}
+
 func installedAt(
 	commit string,
-) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
-	return func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error) {
 		return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "v1", Commit: commit}}, nil
 	}
 }
 
 func adding(
-	log interface{ add(string) },
+	log interface {
+		add(
+			entry string,
+		)
+	},
 	entry string,
 	err error,
-) func(context.Context, domain.Namespace) error {
-	return func(context.Context, domain.Namespace) error {
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) error {
 		log.add(entry)
 		return err
 	}

@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
@@ -122,12 +123,12 @@ func New(
 	queue Queue,
 	downloadsRoot string,
 ) Lifecycle {
-	turned := &turnedRuntime{Runtime: runtime}
+	turned := newTurnedRuntime(runtime)
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
 	held := holding.New(downloadsRoot)
 	settler := settle.New(arrow, runtime, targets, inFlight, held)
-	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, restore: settler.RestoreInterrupted, whileNothingBegins: turned.whileNothingBegins}
+	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, restore: settler.RestoreInterrupted, inTurn: turned.inTurn}
 	services := service.New(arrow, runtime, graph)
 	dependencies := deps.New(arrow, turned, graph, targets, services, withdrawing.Withdraw, settler.OnUpdateEnded)
 	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, held)
@@ -136,7 +137,7 @@ func New(
 		downloadjob.VerbUpdate:  updater,
 	}
 	left := leftover.New(runtime, dependencies)
-	jobs := jobrunner.New(queue, runtime, performers, held, left.Lives, runtime.ResumeRecovery)
+	jobs := jobrunner.New(queue, runtime, performers, held, left.Lives, runtime.ResumeRecovery, afterwards)
 	withdrawing.abandon, withdrawing.running = jobs.Abandon, left.Running
 	return &lifecycle{
 		enqueuer: &enqueuer{
@@ -293,5 +294,13 @@ func (l *lifecycle) StartJobs(
 func (l *lifecycle) StopJobs(
 	ctx context.Context,
 ) error {
+	l.settler.Leave()
 	return l.jobs.Stop(ctx)
+}
+
+func afterwards(
+	pause time.Duration,
+	then func(),
+) {
+	time.AfterFunc(pause, then)
 }

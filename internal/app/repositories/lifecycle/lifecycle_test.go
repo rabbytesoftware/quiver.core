@@ -459,6 +459,53 @@ func TestLifecycle_Update_WaitsUntilTheRouterClosedThePorts(
 	})
 }
 
+func TestLifecycle_CoreLeavesWhileItsOwnUpdateSettles_TheNextStartDecides(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		router := newSlowRouter()
+		close(router.answers)
+		s := servingBehind(t, router)
+		advanced := atomic.Bool{}
+		asked, answered := s.holdSettling()
+		s.catalog.AdvanceFn = func(context.Context, domain.Namespace, domain.Available, *manifest.Fetched) error {
+			advanced.Store(true)
+			return nil
+		}
+		require.NoError(t, s.lc.Start())
+		s.follow(t)
+		s.lc.StartJobs(context.Background(), row.BareNamespace())
+		job, _, err := s.lc.Update(t.Context(), row, nil)
+		require.NoError(t, err)
+		<-asked
+
+		require.NoError(t, s.lc.StopJobs(t.Context()))
+		close(answered)
+		require.NoError(t, s.lc.Drain(t.Context()))
+
+		assert.False(t, advanced.Load())
+		queue, err := s.queue.Queue(t.Context())
+		require.NoError(t, err)
+		left, _ := queue.Find(job.ID)
+		assert.Equal(t, downloadjob.StageInstalling, left.Stage)
+	})
+}
+
+func (s *server) holdSettling() (asked <-chan struct{}, answered chan<- struct{}) {
+	asks, answers := make(chan struct{}), make(chan struct{})
+	s.catalog.TargetUnmovedFn = func(context.Context, domain.Namespace, domain.Available) (bool, error) {
+		if !s.isStaged() {
+			return true, nil
+		}
+		close(asks)
+		<-answers
+		return true, nil
+	}
+	return asks, answers
+}
+
 func (s *server) lastMethod(
 	t *testing.T,
 ) string {

@@ -704,12 +704,10 @@ gives up aborts it, and one that would begin after the drain started is refused.
 nothing is stamped: the row stays outdated at what it had installed, the next start puts its
 manifest back (step 8), and the next update runs the update steps again. That is the same worst case as a target that moved.
 
-quiver.core's own row is not special: its update run ends before the daemon is replaced
-(§10.3), so step 7 commits the target as for any row. If the swap then rolls back, the old
-build's boot adopts its own state (§10.2), which moves the row back onto what is running.
-When Core ended before the commit, the job is still `installing` at the next start. The row the start adopted is the
-fact then: nothing is recorded over it. The job is done when the row has the target's commit, and `interrupted` when it
-hasn't. The container says which row that is (`Lifecycle.StartJobs`); the lifecycle knows only that it was adopted.
+The row that a start adopts (§10.2), quiver.core's own, is the one exception to step 7. Its update run ends before the
+daemon is replaced (§10.3), so a settling that hasn't recorded its target when Core ends its jobs can't know whether the update took:
+it records nothing, re-derives the badge and leaves the job `installing`. The build that runs next adopts its own state,
+and that row is the fact: nothing is recorded over it. The job is done when the row has the target's commit, and `interrupted` when it hasn't. The container says which row that is (`Lifecycle.StartJobs`); the lifecycle knows only that it was adopted.
 
 ---
 

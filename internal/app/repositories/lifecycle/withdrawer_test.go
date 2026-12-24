@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -229,10 +231,16 @@ func aStepBesideAnUnreadRow(
 	own error,
 ) *mocks.MockRuntime {
 	reads := map[domain.Namespace]error{row: own, "b/other@v1": assert.AnError}
-	rt := &mocks.MockRuntime{GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+	rt := &mocks.MockRuntime{GetRuntimeFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
 		return nil, reads[ns]
 	}}
-	rt.JobRunsFn = func(context.Context, string) (living, unread []domain.Namespace, err error) {
+	rt.JobRunsFn = func(
+		context.Context,
+		string,
+	) (living, unread []domain.Namespace, err error) {
 		return []domain.Namespace{"a/library@v1"}, []domain.Namespace{"b/other@v1"}, nil
 	}
 	return rt
@@ -254,4 +262,104 @@ func TestCancel_AStepRunsAndAnotherRowCannotBeRead_NamesTheStep(
 			assert.Equal(t, map[string]any{"namespaces": []string{"a/library@v1"}}, detail)
 		})
 	}
+}
+
+type cancelMeetsBegin struct {
+	reached chan struct{}
+	goOn    chan struct{}
+	isLost  atomic.Bool
+	begun   atomic.Bool
+}
+
+func (c *cancelMeetsBegin) pass() {
+	select {
+	case c.reached <- struct{}{}:
+		<-c.goOn
+	default:
+	}
+}
+
+func (c *cancelMeetsBegin) runtime(
+	verb downloadjob.Verb,
+) *mocks.MockRuntime {
+	state := map[downloadjob.Verb]domain.ArrowState{
+		downloadjob.VerbInstall: domain.ArrowStateAbsent, downloadjob.VerbUpdate: domain.ArrowStateReady,
+	}[verb]
+	rt := runtimeIn(&arrowState{state: state})
+	rt.ListenEndedFn = func(
+		context.Context,
+		domain.Namespace,
+	) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+		c.pass()
+		return make(chan domainRuntime.ArrowRuntime), func() {}, nil
+	}
+	rt.SettlePortsFn = func(
+		context.Context,
+		domain.Namespace,
+	) error {
+		c.pass()
+		return nil
+	}
+	rt.GetRuntimeFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		if c.isLost.Load() {
+			return nil, apperrors.ErrStateUnreadable
+		}
+		return &domainRuntime.ArrowRuntime{Ref: ns, State: state}, nil
+	}
+	rt.JobRunsFn = func(
+		context.Context,
+		string,
+	) (living, unread []domain.Namespace, err error) {
+		c.isLost.Store(false)
+		close(c.goOn)
+		synctest.Wait()
+		return nil, nil, nil
+	}
+	begin := func(
+		context.Context,
+		domainRuntime.RunOrder,
+	) error {
+		c.begun.Store(true)
+		return nil
+	}
+	rt.BeginInstallFn, rt.BeginUpdateFn = begin, begin
+	return rt
+}
+
+func TestCancel_ABeginComesBetweenTheLookAndTheEnd_NothingStarts(
+	t *testing.T,
+) {
+	for _, verb := range []downloadjob.Verb{downloadjob.VerbInstall, downloadjob.VerbUpdate} {
+		t.Run(string(verb), cancelMeetingBegin(verb))
+	}
+}
+
+func cancelMeetingBegin(
+	verb downloadjob.Verb,
+) func(t *testing.T) {
+	return func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) { checkCancelMeetsBegin(t, verb) })
+	}
+}
+
+func checkCancelMeetsBegin(
+	t *testing.T,
+	verb downloadjob.Verb,
+) {
+	c := &cancelMeetsBegin{reached: make(chan struct{}, 1), goOn: make(chan struct{})}
+	h := newLifecycle(t, cataloguedArrow(), c.runtime(verb), &mocks.MockGraph{})
+	h.start(t)
+	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{
+		ID: "a", Namespace: row, Verb: verb, Target: newerTarget, Holding: t.TempDir(),
+	}))
+	<-c.reached
+	c.isLost.Store(true)
+
+	require.NoError(t, h.lc.CancelJob(t.Context(), "a"))
+
+	assert.Equal(t, downloadjob.StageCancelled, h.ending("a").Outcome)
+	assert.False(t, c.begun.Load())
 }
