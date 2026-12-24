@@ -33,3 +33,11 @@ Layout only, checked on eacd394e: `internal/app/repositories/runtime/internal/la
 
 ## 17:52Z
 Layout only, checked on a2f6b482: `internal/engine/vault/opened_folder_test.go:175` (`TestVault_LegacyWorkDir_StillUsed`) goes four levels deep with the closure given to `t.Cleanup`. The nesting notes before this one are done.
+
+## 18:18Z
+Both questions are answered.
+1. Yes, build what you'd choose, for the add and for the install, with a limit of 10. The row keeps its selector; a pin, a commit and a moving tag stay as they are; when none fits the refusal has the problems of the newest.
+2. Leave `match.extension` out; `extends` and `extension_type` are enough. The name was a leftover in the point.
+3. G1 is withdrawn: folders keep the names develop gives them. Take out what was changed for it (the new spelling of names, the renaming of a folder when it is opened, the mark of a cut name, the handling of %XX on the Path, and their tests and documents), so that the vault names and finds folders exactly as develop does. G2, G5 and G8 stay: in the run step of an extension a value that isn't plain is refused, and the folder of an arrow is such a value too.
+54b909ca is the final hash of the other half, so nothing more is to be merged from there.
+Every fault that is found gets fixed, with a test, also a rare one. Nothing goes on a list of things known and left, except what the points here say to leave.
