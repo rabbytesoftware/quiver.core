@@ -104,11 +104,20 @@ func (f following) showSteps(
 	}
 }
 
+func (f following) nameAfter(
+	job download.JobDTO,
+) string {
+	if job.Failure != nil {
+		return f.ns
+	}
+	return cmp.Or(job.SwitchTo, f.ns)
+}
+
 func (f following) jobResult(
 	ctx context.Context,
 	job download.JobDTO,
 ) (lifecycle.Result, error) {
-	runtime, err := f.read(ctx, cmp.Or(job.SwitchTo, f.ns))
+	runtime, err := f.read(ctx, f.nameAfter(job))
 	if err != nil {
 		return lifecycle.Result{}, err
 	}
