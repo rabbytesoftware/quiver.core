@@ -668,8 +668,12 @@ sequenceDiagram
    `interrupted`: the arrow is `ready`, or `outdated` by its badge, on the version it had,
    and Start, Stop and Uninstall run that version's steps. A kept manifest counts only for
    the version the row says is installed, so a row that moved on meanwhile (§10.2) is left
-   alone. It goes when the job is over. The badge is then re-derived from the row, as in
-   step 7. A bracket that fails from step 4 on but before its update began (staging replaced
+   alone. The kept manifest goes only when the update is recorded, when the installed manifest
+   is back on the row, or when the arrow is gone. A restore that fails leaves it in the
+   job's folder, whatever becomes of the job, and the next start tries once more. It isn't
+   tried again in the same run, because a later try could overwrite the target a new update
+   has staged by then; only a job that is still `installing` is. The badge is then re-derived
+   from the row, as in step 7. A bracket that fails from step 4 on but before its update began (staging replaced
    the cache and then failed, a dependency the target gained fails to sync, `BeginUpdate` is
    refused, the caller gives up) restores the installed manifest the same way before it
    answers, inside the bracket and under a context of its own: no run began, so nothing
