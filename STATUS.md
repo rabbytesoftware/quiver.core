@@ -1,5 +1,5 @@
-FINISHED bb9776fc
-2026-12-24T17:42:07Z
+WORKING a download that stalls
+2026-12-24T17:46:21Z
 
 Report. Branch claude/atlantis-downloads at bb9776fc.
 
