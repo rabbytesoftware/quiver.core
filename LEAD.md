@@ -44,3 +44,6 @@ Every fault that is found gets fixed, with a test, also a rare one. Nothing goes
 
 ## 18:20Z
 A correction: the other half gets a few more fixes after 54b909ca (a step that fits no text becomes `step_not_allowed`, and the library's versions are all checked in a search). When claude/atlantis-ext-rules-status says FINISHED with a newer hash, merge it. Go on with your points meanwhile.
+
+## 18:25Z
+For the merge of the newer claude/atlantis-ext-rules: RuleRunNotAllowed and RuleFetchNotAllowed are gone there, both are RuleStepNotAllowed (`step_not_allowed`). Change what still names the old ones: lifecycle/internal/extension/admission_test.go:65, arrow/internal/acceptance/acceptance_test.go:88 and :170, docs/spec/manifests/v0/arrow.md:465.
