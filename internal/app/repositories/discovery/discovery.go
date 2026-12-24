@@ -322,7 +322,7 @@ func (d *discovery) verifyInto(
 			break
 		}
 
-		wg.Go(func() { counted.Add(d.verifyInSlot(ctx, candidate, stream, slots)) })
+		wg.Go(func() { d.verifyInSlot(ctx, candidate, stream, &counted, slots) })
 	}
 
 	wg.Wait()
@@ -333,10 +333,11 @@ func (d *discovery) verifyInSlot(
 	ctx context.Context,
 	candidate provider.Candidate,
 	stream *stream,
+	counted *counting.Counters,
 	slots <-chan struct{},
-) bool {
+) {
 	defer func() { <-slots }()
-	return d.verifyOne(ctx, candidate, stream)
+	counted.Add(d.verifyOne(ctx, candidate, stream))
 }
 
 // acquire takes a fetch slot, reporting false once the context is done. The
