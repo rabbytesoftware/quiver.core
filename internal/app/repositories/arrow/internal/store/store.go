@@ -23,13 +23,12 @@ import (
 )
 
 type Store interface {
+	Rows
+
 	List(
 		ctx context.Context,
 		userInstalled *bool,
 	) ([]models.ArrowView, error)
-	ListRows(
-		ctx context.Context,
-	) ([]domain.Namespace, error)
 	ListRepository(
 		ctx context.Context,
 		ns domain.Namespace,

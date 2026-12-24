@@ -18,6 +18,8 @@ type (
 )
 
 type Config interface {
+	Editing
+
 	Running() Data
 
 	Configured() (Data, []FieldError, error)
@@ -27,12 +29,6 @@ type Config interface {
 	Validate(
 		data Data,
 	) []FieldError
-
-	Edit(
-		change func(
-			configured Data,
-		) (next Data, isChanged bool),
-	) error
 }
 
 // Differing lists the dotted keys on which two configurations disagree.

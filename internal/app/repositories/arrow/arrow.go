@@ -34,6 +34,7 @@ type Arrow interface {
 	advance.Versions
 	cataloguing.Renaming
 	door.Guarded
+	arrowstore.Rows
 
 	List(
 		ctx context.Context,
@@ -59,9 +60,6 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
-	ListRows(
-		ctx context.Context,
-	) ([]domain.Namespace, error)
 	ListRepository(
 		ctx context.Context,
 		ns domain.Namespace,

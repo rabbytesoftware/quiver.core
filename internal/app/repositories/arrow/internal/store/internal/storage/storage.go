@@ -12,6 +12,8 @@ import (
 )
 
 type Store interface {
+	Listing
+
 	Save(
 		ctx context.Context,
 		vm ViewModel,
@@ -38,9 +40,6 @@ type Store interface {
 	FindAll(
 		ctx context.Context,
 	) ([]ViewModel, error)
-	FindRows(
-		ctx context.Context,
-	) ([]domain.Namespace, error)
 	FindRepository(
 		ctx context.Context,
 		repository string,
