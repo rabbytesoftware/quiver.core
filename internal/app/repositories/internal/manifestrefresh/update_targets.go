@@ -6,17 +6,30 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type UpdateTargets struct {
+type UpdateTargets interface {
+	Set(
+		of func(domain.Namespace) (domain.Available, bool),
+	)
+	Lookup(
+		ns domain.Namespace,
+	) (domain.Available, bool)
+}
+
+type updateTargets struct {
 	of atomic.Pointer[func(domain.Namespace) (domain.Available, bool)]
 }
 
-func (u *UpdateTargets) Set(
+func NewUpdateTargets() UpdateTargets {
+	return &updateTargets{}
+}
+
+func (u *updateTargets) Set(
 	of func(domain.Namespace) (domain.Available, bool),
 ) {
 	u.of.Store(&of)
 }
 
-func (u *UpdateTargets) Lookup(
+func (u *updateTargets) Lookup(
 	ns domain.Namespace,
 ) (domain.Available, bool) {
 	of := u.of.Load()

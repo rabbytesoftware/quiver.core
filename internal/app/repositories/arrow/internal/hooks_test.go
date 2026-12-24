@@ -24,10 +24,10 @@ func registerHooks(
 	axArrow asynx.Asynx[domain.Arrow],
 	v vault.Vault,
 	hub apphub.WebSocketHub,
-) *arrowinternal.Hooks {
+) arrowinternal.Hooks {
 	t.Helper()
-	hooks := &arrowinternal.Hooks{}
-	require.NoError(t, arrowinternal.RegisterReactions(axArrow, r, v, hub, hooks))
+	hooks, err := arrowinternal.RegisterReactions(axArrow, r, v, hub)
+	require.NoError(t, err)
 	return hooks
 }
 

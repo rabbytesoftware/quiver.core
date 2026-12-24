@@ -1,19 +1,6 @@
 package app
 
-import (
-	"time"
-
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories"
-)
-
-type appOpts struct {
-	homeDir              string
-	version              string
-	commit               string
-	channel              string
-	stop                 func()
-	versionCheckInterval *time.Duration
-}
+import "time"
 
 type Option func(*appOpts)
 
@@ -51,14 +38,4 @@ func WithVersionCheckInterval(
 	d time.Duration,
 ) Option {
 	return func(o *appOpts) { o.versionCheckInterval = &d }
-}
-
-func repoOptions(
-	cfg appOpts,
-) []repositories.Option {
-	var opts []repositories.Option
-	if cfg.versionCheckInterval != nil {
-		opts = append(opts, repositories.WithVersionCheckInterval(*cfg.versionCheckInterval))
-	}
-	return opts
 }

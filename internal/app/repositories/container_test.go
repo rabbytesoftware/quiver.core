@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
-
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
@@ -21,6 +19,7 @@ import (
 	appmocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	repositories "github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"

@@ -95,13 +95,13 @@ func deriveArrows(
 ) ([]domain.CollectionArrow, error) {
 	bare := collNS.BareNamespace()
 	ref := collNS.Ref()
-	arrows := make([]domain.CollectionArrow, 0, len(entries))
-	for _, e := range entries {
-		arrow, err := deriveArrow(e, bare, ref)
-		if err != nil {
-			return nil, err
-		}
-		arrows = append(arrows, arrow)
+	arrows := make([]domain.CollectionArrow, len(entries))
+	var err error
+	for i := 0; i < len(entries) && err == nil; i++ {
+		arrows[i], err = deriveArrow(entries[i], bare, ref)
+	}
+	if err != nil {
+		return nil, err
 	}
 	return arrows, nil
 }

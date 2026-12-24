@@ -10,7 +10,7 @@ import (
 )
 
 func TestUpdateTargets_AnswerOnlyOnceTheLifecycleIsSet(t *testing.T) {
-	targets := &manifestrefresh.UpdateTargets{}
+	targets := manifestrefresh.NewUpdateTargets()
 	target := domain.Available{Ref: "v1.1.0", Commit: "c2"}
 
 	_, ok := targets.Lookup("github.com/u/r@stable")

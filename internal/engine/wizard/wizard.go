@@ -100,7 +100,7 @@ type wizard struct {
 	shelf        shelf.Shelf
 	shutdownCtx  context.Context
 	cancel       context.CancelFunc
-	wg           sync.WaitGroup // tracks one-shot executions and probes; see IsOneShotMethod
+	wg           sync.WaitGroup
 	shutdownOnce sync.Once
 	done         chan struct{}
 	mu           sync.Mutex
@@ -154,36 +154,60 @@ func (w *wizard) Start(
 	req RunRequest,
 ) Execution {
 	exec := models.NewExecution()
-
-	w.mu.Lock()
-	if w.shutting {
-		w.mu.Unlock()
+	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps)
+	if !w.enter(oneShot) {
 		exec.Finish(domainRuntime.ExecutionOutcomeCancelled)
 		return exec
 	}
-	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps)
+
+	run := w.run
 	if oneShot {
-		w.wg.Add(1)
+		run = w.runOneShot
 	}
-	go func() {
-		if oneShot {
-			defer w.wg.Done()
-		}
-
-		runCtx, runCancel := context.WithCancel(ctx)
-		defer runCancel()
-
-		if oneShot {
-			stop := context.AfterFunc(w.shutdownCtx, runCancel)
-			defer stop()
-		}
-
-		outcome := w.runner.Run(runCtx, req, exec)
-		exec.Finish(outcome)
-	}()
-	w.mu.Unlock()
+	go run(ctx, req, exec)
 
 	return exec
+}
+
+func (w *wizard) enter(
+	awaited bool,
+) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.shutting {
+		return false
+	}
+	if awaited {
+		w.wg.Add(1)
+	}
+	return true
+}
+
+func (w *wizard) runOneShot(
+	ctx context.Context,
+	req RunRequest,
+	exec *models.ExecutionImpl,
+) {
+	defer w.wg.Done()
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(w.shutdownCtx, cancel)
+	defer stop()
+
+	w.run(runCtx, req, exec)
+}
+
+func (w *wizard) run(
+	ctx context.Context,
+	req RunRequest,
+	exec *models.ExecutionImpl,
+) {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	exec.Finish(w.runner.Run(runCtx, req, exec))
 }
 
 func (w *wizard) Probe(
@@ -194,8 +218,8 @@ func (w *wizard) Probe(
 		return err
 	}
 
-	if err := w.enterProbe(); err != nil {
-		return err
+	if !w.enter(true) {
+		return ErrShuttingDown
 	}
 	defer w.wg.Done()
 
@@ -205,20 +229,6 @@ func (w *wizard) Probe(
 	defer stop()
 
 	return probe.Probe(runCtx, req, w.runner.Execute)
-}
-
-// enterProbe claims a slot in the shutdown wait group, or refuses when the
-// wizard is already shutting down. The caller owns w.wg.Done on success.
-func (w *wizard) enterProbe() error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	if w.shutting {
-		return ErrShuttingDown
-	}
-	w.wg.Add(1)
-
-	return nil
 }
 
 // opensSurface reports whether any of steps gives its run an interface.
