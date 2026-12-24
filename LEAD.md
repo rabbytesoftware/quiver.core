@@ -72,3 +72,9 @@ On bf309385, to be done:
 - internal/engine/wizard/internal/stopping/stopping.go, `whoeverHas`: every error of Identify is read as "nobody has the number". For a process that lives but can't be opened (Windows, access denied) the program is then empty and the stop says stopped while the pid lives. Only "not running" means gone; any other error keeps the number and fails the stop, with a test. `runtime.IsTaken` (runtime.go:147) reads the same error as free, so recovery does the same to such a row.
 - internal/engine/wizard/internal/stopping/stopping_test.go:254: one level too deep for a test.
 - internal/domain/arrow_test.go:41: the function you changed needs its parameter on a line of its own.
+
+## 19:10Z
+On 37aad7a6, to be done:
+- internal/engine/wizard/internal/runtime/internal/process/leash_unix.go and leash_windows.go have no leash_unix_test.go and leash_windows_test.go beside them.
+- process/base_process.go:161, `giveUp`: one level too deep.
+- internal/engine/wizard/internal/models/execution_impl_test.go:176: one level too deep for a test.
