@@ -178,7 +178,7 @@ func staysUntilKilled(
 		t *testing.T,
 	) {
 		killed := make(chan struct{})
-		p := &baseProcess{cmd: exec.CommandContext(t.Context(), "app"), open: openUndying, ended: killed, done: killed, unwatch: isUnderWay}
+		p := &baseProcess{await: exec.CommandContext(t.Context(), "app").Wait, open: openUndying, ended: killed, done: killed, unwatch: isUnderWay}
 		through := make(chan struct{}, 1)
 		go func() {
 			wait(t, p)
@@ -193,26 +193,36 @@ func staysUntilKilled(
 	}
 }
 
-func TestCollectFirst_ItIsStillThere_HoldsNobodyUp(
+func TestCollectFirst_ItIsStillThere_IsCollectedLaterAndHoldsNobodyUp(
 	t *testing.T,
 ) {
 	first := domainRuntime.ProcessID{PID: 7, Birth: "born"}
 	reader, writer := io.Pipe()
-	unwatched := 0
-	p := &baseProcess{cmd: exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$"), exitCode: stillGoing, left: []domainRuntime.ProcessID{first}}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
+	cmd.Stdin = reader
+	collected := make(chan error, 1)
+	p := &baseProcess{cmd: cmd, exitCode: stillGoing, left: []domainRuntime.ProcessID{first}}
 	p.started.ProcessID = first
-	p.cmd.Stdin = reader
+	p.await = func() error {
+		err := cmd.Wait()
+		collected <- err
+		return err
+	}
+	unwatched := 0
 	p.unwatch = func() bool {
 		unwatched++
 		return unwatched == 1
 	}
-	require.NoError(t, p.cmd.Start())
+	require.NoError(t, cmd.Start())
 
 	p.collectFirst()
 
+	assert.Empty(t, collected)
 	assert.Equal(t, stillGoing, p.ExitCode())
 	assert.Equal(t, 1, unwatched)
 	require.NoError(t, writer.Close())
+	require.NoError(t, <-collected)
+	assert.True(t, cmd.ProcessState.Exited())
 }
 
 func isUnderWay() bool {
