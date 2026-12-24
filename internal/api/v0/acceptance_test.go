@@ -88,6 +88,13 @@ func (m *countingManifold) ResolveArrow(
 	return acceptanceArrow(), []byte(acceptanceManifest), "ARROW.md", nil
 }
 
+func (m *countingManifold) ResolveFoundArrow(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, []byte, string, error) {
+	return m.ResolveArrow(ctx, ns)
+}
+
 func (m *countingManifold) ResolveArrowAt(
 	context.Context,
 	domain.Namespace,

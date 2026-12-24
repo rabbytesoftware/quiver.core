@@ -112,7 +112,7 @@ type stubManifold struct {
 	snap      *domain.RefSnapshot
 }
 
-func (s *stubManifold) ResolveArrow(
+func (s *stubManifold) ResolveFoundArrow(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (*domain.Arrow, []byte, string, error) {
@@ -120,6 +120,13 @@ func (s *stubManifold) ResolveArrow(
 	s.requested = append(s.requested, ns)
 	s.mu.Unlock()
 	return s.resolve(ctx, ns)
+}
+
+func (s *stubManifold) ResolveArrow(
+	_ context.Context,
+	_ domain.Namespace,
+) (*domain.Arrow, []byte, string, error) {
+	return nil, nil, "", errors.New("a search reads nothing as if a person had named it")
 }
 
 func (s *stubManifold) requests() []domain.Namespace {

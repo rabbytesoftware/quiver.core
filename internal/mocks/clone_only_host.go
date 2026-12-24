@@ -77,6 +77,13 @@ func (h *CloneOnlyHost) ResolveArrow(
 	return data, "ARROW.md", nil
 }
 
+func (h *CloneOnlyHost) ResolveFoundArrow(
+	_ context.Context,
+	_ domain.Namespace,
+) ([]byte, string, error) {
+	return nil, "", resolver.ErrFetchFailed
+}
+
 func (h *CloneOnlyHost) ResolveArrowAt(
 	_ context.Context,
 	_ domain.Namespace,

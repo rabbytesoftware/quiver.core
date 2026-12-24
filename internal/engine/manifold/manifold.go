@@ -25,6 +25,11 @@ type Manifold interface {
 		namespace domain.Namespace,
 	) (*domain.Arrow, []byte, string, error)
 
+	ResolveFoundArrow(
+		ctx context.Context,
+		namespace domain.Namespace,
+	) (*domain.Arrow, []byte, string, error)
+
 	ResolveArrowAt(
 		ctx context.Context,
 		namespace domain.Namespace,
@@ -200,6 +205,24 @@ func (m *manifold) ResolveArrow(
 	namespace domain.Namespace,
 ) (*domain.Arrow, []byte, string, error) {
 	raw, filename, err := m.resolveArrowBytes(ctx, namespace)
+	return m.arrowFrom(ctx, namespace, raw, filename, err)
+}
+
+func (m *manifold) ResolveFoundArrow(
+	ctx context.Context,
+	namespace domain.Namespace,
+) (*domain.Arrow, []byte, string, error) {
+	raw, filename, err := m.rsv.ResolveFoundArrow(ctx, namespace)
+	return m.arrowFrom(ctx, namespace, raw, filename, err)
+}
+
+func (m *manifold) arrowFrom(
+	ctx context.Context,
+	namespace domain.Namespace,
+	raw []byte,
+	filename string,
+	err error,
+) (*domain.Arrow, []byte, string, error) {
 	draftedFrom := ""
 	if err != nil && m.fl != nil {
 		raw, filename, draftedFrom, err = m.fl.Recover(ctx, namespace, err)

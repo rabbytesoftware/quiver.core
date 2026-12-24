@@ -470,6 +470,13 @@ func (r *testResolver) ResolveArrow(ctx context.Context, ns domain.Namespace) ([
 	return nil, "", err
 }
 
+func (r *testResolver) ResolveFoundArrow(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]byte, string, error) {
+	return r.ResolveArrow(ctx, ns)
+}
+
 func (r *testResolver) ResolveArrowAt(_ context.Context, ns domain.Namespace, path string) ([]byte, string, error) {
 	key := fixtureKey(ns)
 	storer, ok := r.repos.Get(key)
