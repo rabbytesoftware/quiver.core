@@ -21,3 +21,9 @@ Checked 5a864ea2. Two things left:
 
 1. `internal/app/repositories/container_test.go:1511` (`TestWireLifecycle_ARemovedArrowIsForgottenWithItsKeptManifest`) is at depth 4; tests stop at 3.
 2. `tests/integration/crash/crash_test.go:46` (`lasting`) turns `sleep 1` into `sleep 5` so that the kill lands inside the step: the mid-install and mid-update tests now depend on how long that takes. The step should be held by something the test controls (a download the test's file server holds, as in `tests/integration/downloads/killed_test.go`), with no timed wait.
+
+## 17:45Z
+Read at 5a864ea2 by others now; two things already.
+D1 internal/app/repositories/container_test.go:1511 is four levels deep.
+D2 A download that stalls: the meter samples only when bytes come, so the last speed and time left stay on the job for as long as nothing arrives. After a while without bytes the speed is 0 and there is no time left, and the job's readers are told; the clock is handed in, so the test needs no wait.
+Merge 9e9e0424 (what a program leaves behind, its output) when these are done; a newer hash of it comes soon, I name it here.
