@@ -594,7 +594,7 @@ sequenceDiagram
 ```
 
 1. **One job.** A row has one unfinished job in the download queue. Asking again while it is
-   queued, downloading or running its steps answers 202 with the same job, so the update steps
+   queued, downloading, running its steps or recording answers 202 with the same job, so the update steps
    never run twice toward one target. Brackets of one row are also serialized up to
    `BeginUpdate`, and with the installs and catalog advances of that row (§8.1).
 2. **Re-resolve.** The last check may be an hour old, so the target is resolved again
@@ -626,6 +626,11 @@ sequenceDiagram
    the installed bits may not be the target's, so nothing is stamped and the row stays
    outdated, and the job fails with `release_moved`. The worst case is an extra update, never a
    wrong stamp or a missed one.
+   The question has a limit of 10 seconds. A host that can't be reached, or that doesn't
+   answer in time, doesn't undo an update that ran: the row is recorded at the target of the
+   job. The same after a crash of Core between the end of the steps and the record: the next
+   start records the target without asking. A tag that moved meanwhile is found by the next
+   ordinary check, since the row holds the commit that ran.
    Either way the runtime's version badge is then re-derived from the row as it stands
    (`ReconcileVersionBadge`): `ready` when nothing is available, `outdated` otherwise.
    The badge is re-derived here, once, and not when `_update` ends: until the commit lands

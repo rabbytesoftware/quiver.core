@@ -206,6 +206,12 @@
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
                     },
+                    "422": {
+                        "description": "State violation, other arrows depend on it, or download_already_installing: a download job still installs or records it",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal error",
                         "schema": {
@@ -2112,7 +2118,7 @@
                         }
                     },
                     "422": {
-                        "description": "State violation, e.g. an update while the previous one is still settling",
+                        "description": "State violation, or download_already_installing: an uninstall while a download job still installs or records the arrow",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }

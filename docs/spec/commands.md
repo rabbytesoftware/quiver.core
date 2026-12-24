@@ -215,6 +215,7 @@ Triggered when the user follows a collection through the API. The use case layer
 
 - **Pause belongs to the queue.** It stays when the paused job is cancelled or another one is moved ahead of it, and ends when no job is waiting. Moving a job to position 0 is "Download now", and ends it too.
 - **Finished jobs** are kept up to `downloads.history` (50).
+- **What is stored.** The queue is stored as `paused`, `line` (the ids of the jobs that haven't ended, in their order) and `jobs` by id. An event holds only the difference between two states, so a job that ends stores itself and its place, and nothing of the others. The finished ones are ordered by when they ended. asynx never folds old events, so this is what keeps the file small.
 - **Bytes** aren't facts. The repository keeps them in memory (`internal/meter`) and lays them over the queue it answers.
 
 ---

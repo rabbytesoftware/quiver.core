@@ -80,7 +80,7 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 
 Callers that ask for the same uncatalogued namespace at once share one resolution: a page opens its detail, manifest, readme and dependencies together. It keeps running when the caller that started it leaves, a caller that leaves doesn't wait for it, and each caller gets its own copy. `GetDetail` previews an uncatalogued namespace the same way and names the selector kind an add would record; when the remote's refs cannot be listed, the preview keeps the kind it was resolved with.
 
-**The catalog's read model** (`internal/store/internal/storage`). Each row of a repository is one version row, and the repository's own row (name, tags, provenance, search entry) is derived from its preferred version: user-installed first, then the most recently installed, then the highest ref, so a tie is stable. What a caller sets in those derived fields before a save is ignored. Writing one version rebuilds that row from SQL in the same transaction, so writers of two refs cannot lose each other's update. Its provenance is `installed` or `dependency`; `collection` needs the collection read model and is not written here. `last_version_check_at` is the throttle of the passive version check. Writing one version (`SaveVersion`, what every projected add, advance and stamp goes through) leaves it alone, since resetting it there would defeat it. Removing one of several versions does not: the projection saves the remaining ones again through `Save`, which clears the version rows and writes them without that column, so their check time starts over and each may be checked again at its next read. The TTL is checked against the row the caller just read before the database is asked, and the claim itself is one conditional update, so of two readers only one checks. The catalog's search takes the text as one literal phrase, whatever FTS5 would read into its punctuation.
+**The catalog's read model** (`internal/store/internal/storage`). Each row of a repository is one version row, and the repository's own row (name, tags, provenance, search entry) is derived from its preferred version: user-installed first, then the most recently installed, then the highest ref, so a tie is stable. What a caller sets in those derived fields before a save is ignored. Writing one version rebuilds that row from SQL in the same transaction, so writers of two refs cannot lose each other's update. Its provenance is `installed` or `dependency`; `collection` needs the collection read model and is not written here. `last_version_check_at` is the throttle of the passive version check. Writing one version (`SaveVersion`, what every projected add, advance and stamp goes through) leaves it alone, since resetting it there would defeat it. Removing one of several versions does not: the projection saves the remaining ones again through `Save`, which clears the version rows and writes them without that column, so their check time starts over and each may be checked again at its next read. The TTL is checked against the row the caller just read before the database is asked, and the claim itself is one conditional update, so of two readers only one checks; a row that is gone or was checked too recently is not claimed, which is no failure. The catalog's search takes the text as one literal phrase, whatever FTS5 would read into its punctuation.
 
 Four methods watch the versions of installed rows:
 
@@ -332,7 +332,12 @@ The download queue recovers after it (`lifecycle.StartJobs`, `jobrunner/recovery
 |---|---|
 | `queued` | still queued, in the same place |
 | `downloading` | queued at the front, and continues from its partial file |
-| `installing` | `done` if the arrow's `LastReturn` has the job's id and succeeded, otherwise `failed` with `interrupted` |
+| `installing` | If the arrow's `LastReturn` has the job's id and succeeded, an update first records the job's target on the row, without asking the git host, and the job is `done`. Otherwise it is `failed` with `interrupted` |
+| of a verb or a stage this version doesn't know | `failed` |
+
+The runner always starts. What can't be written here is logged for that job, and the others go on.
+
+A damaged `downloads.db` doesn't stop Core. `adapter.New` checks the file, and a file that isn't sound, or facts that can't be read, are renamed to `downloads.db.damaged` with a line in the log. The queue starts empty. The arrows and what is installed aren't in that file.
 
 Recovery emits regular events on `Asynx[ArrowRuntime]` (`runtime.recovered.*` or `runtime.detached.*`), so any subscriber — including the WebSocket hub — sees the post-recovery state.
 
@@ -469,10 +474,13 @@ sequenceDiagram
     JR->>Q: Finish(done or failed)
 ```
 
-- **Nothing to download** goes straight to `installing`. It takes no turn, and a pause doesn't hold it.
+- **Nothing to download:** the version is checked and the job goes straight to `installing`. It takes no turn, a pause doesn't hold it, and it doesn't wait while the sizes of other jobs are asked.
+- **When a job is done.** An update is done only when the arrow's row is recorded. Until then asking again answers with the same job, and uninstalling or removing the arrow is refused with `download_already_installing`.
+- **An uninstall withdraws the job.** Only once the uninstall can begin, so a refused one leaves the job where it is. The automatic uninstall of a dependency nobody needs does the same.
+- **The queue can't be written** (a full disk, for example): the runner keeps the change in memory and tries only the write again, after 1 second and then twice as long each time up to a minute, and whenever the queue changes. It never downloads or installs the job again meanwhile.
 - **One download at a time.** The next one starts while the previous job installs.
 - **The version moved while downloading:** the job is planned once more for the new one (`Replan`). If it moves again it fails with `release_moved`.
-- **A wrong checksum:** the manifest is read again and the job is planned once more. A second failure is `checksum_mismatch`.
+- **A wrong checksum:** first the version is checked. If it moved, the job is planned for the new one. If not, the manifest is read again and the job is planned once more. A second failure is `checksum_mismatch`.
 - **A dependency that fails** ends the job with `dependency_failed`. The ones before it stay installed, and become orphans when the arrow is uninstalled.
 - **The network or the disk fails:** `download_failed`. The files stay, so asking again continues from there.
 
@@ -489,6 +497,7 @@ sequenceDiagram
     participant API as HTTP API
     participant UC as RuntimeUsecase
     participant Graph as Graph repo
+    participant Q as downloadqueue
     participant Run as Runtime repo
     participant AxR as Asynx[ArrowRuntime]
 
@@ -497,6 +506,8 @@ sequenceDiagram
     alt dependents exist
         UC-->>API: ErrDependentsExist
     else no dependents
+        UC->>Run: Prepare(_uninstall)
+        UC->>Q: Cancel(the arrow's job)
         UC->>Run: BeginUninstall(ns, userVars)
         Run->>AxR: send BeginUninstall
         AxR-->>Run: drain → EndExecution(_uninstall)

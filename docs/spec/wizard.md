@@ -99,11 +99,14 @@ The first argument is the dependency-step executor function. Passing `nil` makes
 
 `Fetch` and `FetchSize` read the same `RunRequest` a run would get, so the address and checksum they use are the ones the step asks for later.
 
-- **Name.** A held file is named by the SHA-256 of its address and checksum. Two steps that fetch the same thing share it.
+- **Name.** A held file is named by the SHA-256 of its address and checksum. Two steps that fetch the same thing share one download.
 - **Partial files.** They end in `.part`, with the server's mark for that version of the file (`ETag` or `Last-Modified`) beside them. A download continues from there with `Range` and `If-Range`. A server without ranges, or a file that changed, starts that file again.
-- **Checksum.** It is checked once, when the file is complete. A file that doesn't match is deleted.
+- **Whose file it is.** A held file carries a seal: the job and the target commit that fetched it, and the size. For that job and commit a whole file counts as it is. For any other, a rebuilt release at the same address could be behind it, so it counts only when the manifest gives a literal digest, which is checked again. A `sha256sums:<url>` list doesn't count here: it may have been rebuilt too.
+- **Checksum.** It is checked when the file is complete, and a cancel ends the check. A file that doesn't match is deleted.
+- **A slow server.** Besides the time a server may send nothing, there is a lowest speed: under 1 KB/s for 60 seconds counts as a lost connection.
+- **A compressed answer.** The request asks for the file as it is. A server that compresses it anyway has its answer decoded, and such a file has no total and no ranges.
 - **What stays with the step.** An address that needs a value only the run knows isn't fetched ahead: the step downloads it. A file whose step doesn't stop the run on failure doesn't fail the job either.
-- **Taking a file.** The step looks in `req.Holding` first and moves the file into place with the same replace it uses for its own downloads.
+- **Taking a file.** The step looks in `req.Holding` first and puts the file in place with the same replace it uses for its own downloads. Every destination is a file of its own: the last step that uses a held file gets it moved, the ones before it get a clone where the disk can make one, or a copy.
 
 ### RunRequest
 

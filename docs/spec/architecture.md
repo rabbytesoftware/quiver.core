@@ -202,7 +202,7 @@ flowchart LR
     AppHub --> WSV0
 ```
 
-REST and WebSocket on the same path are dispatched at route-time: `dispatch(rest, ws)` checks the `Upgrade` header. Plain `GET /v0/arrow` returns JSON; `Upgrade: websocket` upgrades to a stream filtered by query parameters.
+REST and WebSocket on the same path are dispatched at route-time: `ws.Dispatch(rest, live)` in `internal/api/ws` checks the `Upgrade` header. Plain `GET /v0/arrow` returns JSON; `Upgrade: websocket` upgrades to a stream filtered by query parameters.
 
 The `api/ws` package contains a generic `Broadcaster[T]` plus client and filter primitives reused across arrow, runtime, and collection streams. Each api version's WS handler holds one broadcaster per aggregate type and receives broadcasts via the `Subscriber` interface.
 

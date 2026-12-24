@@ -111,7 +111,7 @@ The engine accepts `engine.WithHomeDir(dir)` for tests and isolated environments
       9f02….part                                             ← a partial one
 ```
 
-`downloads/` is beside Vault's two trees and belongs to `lifecycle/internal/holding`. Vault only gives it the folder's name: `vault.FolderName(ns)`, the same encoding as a cache file. `paths.Downloads()` is its root. A folder is deleted when its job is done or cancelled, or when a failed one is cleared from the list. Folders no job owns are deleted too.
+`downloads/` is beside Vault's two trees and belongs to `lifecycle/internal/holding`. Vault only gives it the folder's name: `vault.FolderName(ns)`, the same encoding as a cache file. `paths.Downloads()` is its root. A folder is deleted when its job is done or cancelled, when a failed one is cleared from the list, and when the arrow is uninstalled or removed. At a start, folders no job owns are deleted too: only names `vault.FolderName` can have made, and never through a link.
 
 Two distinct keying strategies coexist:
 
