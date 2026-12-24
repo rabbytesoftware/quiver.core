@@ -50,7 +50,7 @@ func (r *testRecord) add(
 		r.Surfaces = append(r.Surfaces, e.Surface)
 	case models.EventKindSurfaceClosed:
 		r.SurfacesClosed++
-	case models.EventKindLeft, models.EventKindEnded:
+	case models.EventKindLeft, models.EventKindUnended, models.EventKindEnded:
 	}
 }
 

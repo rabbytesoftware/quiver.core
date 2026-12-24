@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -108,15 +109,23 @@ func TestRecoverTransients_RecordsTheAppBeforeTheRowIsAtRest(
 			var states []domain.ArrowState
 			hooks := (&stamps{}).hooks()
 			hooks.Drains = shutdown.NewGroup()
-			hooks.Placement = toldApps(func() {
-				row, err := ax.Get(t.Context(), testNs().String())
-				require.NoError(t, err)
-				states = append(states, row.State)
-			})
+			hooks.Placement = notingTheState(t, ax, &states)
 
 			recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, ax, (&machine{}).wizard(), withHooks(hooks))
 
 			assert.Equal(t, []domain.ArrowState{domain.ArrowStateInstalling}, states)
 		})
+	}
+}
+
+func notingTheState(
+	t *testing.T,
+	ax asynx.Asynx[domainRuntime.ArrowRuntime],
+	states *[]domain.ArrowState,
+) toldApps {
+	return func() {
+		row, err := ax.Get(t.Context(), testNs().String())
+		require.NoError(t, err)
+		*states = append(*states, row.State)
 	}
 }
