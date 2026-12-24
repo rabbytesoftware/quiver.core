@@ -97,3 +97,6 @@ From the last stretch that was read, which holds; four small faults. Fix each, w
 15. downloadqueue/internal/meter/meter.go:57: a report that comes after a cancel brings the reading back, and it stays in memory. A job that was forgotten takes no report.
 16. runtime/internal/drain.go:223-227: the catalogue is stamped and the output removed before `EndExecution`. When Core ends in between, after an uninstall that succeeded, a person's own arrow is `ready` with its files gone, Start fails and a new uninstall runs on an empty folder. Recovery must be able to tell that the run had succeeded, or the row is written first and a missing stamp is mended at the next start.
 All reviews are now in: points 9 to 16. The newer process output is named here when it is reviewed.
+
+## 19:04Z
+17. lifecycle/internal/deps/install_awaiter.go: when nothing runs any more, `awaitNextEnd`, and the wait for another job's install, judge whatever `LastReturn` is there, also one of another job or of another method (an update or a custom method that failed later). A failed run may say that this install failed only when it is an install's run, of this job or of the job waited for; otherwise the state decides. Tests for a failed custom method and for a failed run of an older job.
