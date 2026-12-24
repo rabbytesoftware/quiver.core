@@ -268,6 +268,7 @@ For the full type catalog see [domain.md](domain.md). For namespaces and `namesp
 | `core/tick` | Waiting for the next tick or for a length of time, until a context ends. |
 | `core/filelock` | An exclusive lock on a file that the system lets go of when its process ends. The file names who held it last. |
 | `core/turn` | `Turn[K]` lets work on one key wait for the work before it on the same key, for as long as its context allows. Work on two keys never waits for each other. |
+| `core/throttle` | How long a host asks to be left alone, read out of a 429 or a 403. |
 | `core/fns` | FetchNShare — strategy-dispatched filesystem and HTTP I/O (`Read`, `Write`, `Download`, `Fetch`, `Copy`, etc.). Local strategy for paths, remote strategy for `http://` and `https://` URLs. |
 
 `core.Core` (in `core.go`) is a thin façade combining metadata and config; it is not the DI container — `internal.Container` is.
