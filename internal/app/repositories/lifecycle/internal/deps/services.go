@@ -197,14 +197,10 @@ func (d *deps) runsAlready(
 func mustEndFirst(
 	rt domainRuntime.ArrowRuntime,
 ) bool {
-	switch rt.State {
-	case domain.ArrowStateStopping, domain.ArrowStateDraining:
-		return true
-	case domain.ArrowStateRunning:
+	if rt.State == domain.ArrowStateRunning {
 		return rt.Execution != nil && rt.Execution.Method != domain.MethodExecute
-	default:
-		return false
 	}
+	return rt.State == domain.ArrowStateStopping || rt.State == domain.ArrowStateDraining
 }
 
 func (d *deps) StopUnneeded(

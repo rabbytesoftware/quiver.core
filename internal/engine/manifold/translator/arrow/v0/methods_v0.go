@@ -39,6 +39,8 @@ func writtenNames(
 		return sequenceNames(node)
 	case yaml.MappingNode:
 		return mappingNames(node)
+	case yaml.DocumentNode, yaml.ScalarNode:
+		return nil
 	default:
 		return nil
 	}
