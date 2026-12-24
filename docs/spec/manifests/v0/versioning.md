@@ -370,6 +370,20 @@ update committed in between). A refused or conflicting write is re-read and re-j
 three attempts, so an answer about a version the row has already left is never recorded.
 The runtime badge is then reconciled from the row (§3).
 
+`arrow/internal/versioncheck` holds these rules:
+
+- **The badge follows the row, not the answer.** The answer may be about a row an update has
+  advanced since. So after each check the row is read again, and a row that can't be read
+  changes nothing.
+- **It is reconciled every time,** also when the answer didn't change and nothing was written.
+  A badge that had come to differ would otherwise stay wrong. For the same reason, a badge that
+  couldn't be written is only logged: the next check repairs it.
+- **An update that settles keeps its badge** (`HoldBadgeWhile`). Its row still names the target
+  it is about to stamp, and the update sets the badge itself once its commit has landed.
+- **No answer writes nothing.** A host that can't be reached says neither "current" nor "behind".
+- **A check outlives the request that started it,** for 30 seconds at most. It reads its row from
+  the aggregate, because a command that just changed the row may not have reached the read model.
+
 A check reads refs only: whether a target's manifest can be fetched is learned when someone acts
 on it (an update stages it, an install of an absent row or a catalog advance reads it). A fetch
 that definitively finds no manifest at the target records so in the vault — a not-found marker at
