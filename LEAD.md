@@ -72,3 +72,6 @@ G10. Uninstalling a parent: an extension that runs is stopped first and then uni
 G11. This replaces the end of G8 and what I said on stop and uninstall: these two are never refused and no step of theirs is left out. A name whose value isn't plain, or that has no value, stays as it was written, and the shell must not put anything in its place either: neither a variable of its own (`${REF}` empty in `rm -rf dir/${REF}` would remove dir) nor a part of the value. The program sees the text `${REF}`. Test it through a real shell, with the name bare, in double and in single quotes, on Linux; and the text that is built for Windows. Install, update, start and custom methods stay refused.
 G12. A job of an extension that is cancelled leaves its parent marked as wanted, and the row of a dependency that this job added. The link may stay. Take back the mark if this job set it, and a row that this job added and nothing else needs. An app that the person asked for, or that another extension needs, keeps its mark.
 The rules half gets one more hash after 586b4c22: merge it when claude/atlantis-ext-rules-status says FINISHED with it. Then FINISHED with the new hash.
+
+## 19:03Z
+The rules half is final: merge claude/atlantis-ext-rules at ae1f0f68, one commit after 586b4c22. Nothing more comes from there. Then G9 to G12, and FINISHED with the new hash.
