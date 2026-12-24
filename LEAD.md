@@ -41,3 +41,11 @@ The next state of the output and the runaway mends are named here when they are 
 
 ## 22:25Z
 The output is reviewed at 566e28a3: join it now, with the mend of the Footprint test on top. One or two small commits follow on it (73 to 78: the end of a flood that is lost while the file is trimmed, and small ones), so `TestPrintsALotWithoutALine_KeepsTheEnd` may still fail now and then until they are in. FINISHED with the hash and the numbers.
+
+## 22:39Z
+2b022e23 is taken. claude/atlantis-corejoin stays the state with the output and nothing after it: its last commits (73 to 78) and the mends from the misc part come there.
+Next, on a second branch claude/atlantis-corejoin-downloads made from 2b022e23: join claude/atlantis-downloads at 432e2fdb (reviewed; it has the output at 7c82d6d6, so most of what differs there is older than yours: the newer output wins, and the downloads' changes in lifecycle/internal/jobrunner/recoverer*.go carry the output's recovery with the retries kept). Things to hold:
+- `lifecycle.New` gives `turned`, not the plain runtime, to the dependencies and the updater; `LastJobReturn` is read where a job's own run is meant.
+- What the output did after 7c82d6d6 for programs that are followed again, the saved number, the stop of a detached arrow and the timeout that begins when the program may run is in the renamed files too.
+- tests/integration: no test of either goes.
+A small last state of the downloads (51 to 57) follows. All checks as before, with the race detector over lifecycle, runtime and wizard; push, and STATUS says `FINISHED <hash> downloads`. Go on fetching this file while you wait.
