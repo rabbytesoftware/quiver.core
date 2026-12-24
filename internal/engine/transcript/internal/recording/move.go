@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 )
@@ -14,31 +15,86 @@ func (r *recording) Move(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	moved, err := r.rename([]string{currentSuffix, olderSuffix, labelSuffix}, r.folder, folder)
-	if err != nil {
-		_, backErr := r.rename(moved, folder, r.folder)
-		return fmt.Errorf("recording: move: %w", errors.Join(err, backErr))
+	if err := r.moveTo(folder); err != nil {
+		return fmt.Errorf("recording: move: %w", err)
 	}
 	r.folder = folder
 	return nil
 }
 
+func (r *recording) moveTo(
+	folder string,
+) error {
+	suffixes := []string{currentSuffix, olderSuffix, labelSuffix}
+	linked, err := r.each(suffixes, os.Link, r.folder, folder)
+	if err == nil {
+		r.leaveNames(suffixes)
+		return nil
+	}
+	err = errors.Join(err, r.unlink(linked, folder))
+	if !cannotLink(err) {
+		return err
+	}
+	return r.rename(suffixes, folder)
+}
+
+func (r *recording) leaveNames(
+	suffixes []string,
+) {
+	if err := r.unlink(suffixes, r.folder); err != nil {
+		slog.Warn("recording: moved, but its files are still under the old name too", "run", r.name, "err", err)
+	}
+}
+
 func (r *recording) rename(
 	suffixes []string,
+	folder string,
+) error {
+	moved, err := r.each(suffixes, os.Rename, r.folder, folder)
+	if err == nil {
+		return nil
+	}
+	_, backErr := r.each(moved, os.Rename, folder, r.folder)
+	return errors.Join(err, backErr)
+}
+
+func cannotLink(
+	err error,
+) bool {
+	_, isRefused := errors.AsType[*os.LinkError](err)
+	return isRefused && !errors.Is(err, fs.ErrExist)
+}
+
+func (r *recording) each(
+	suffixes []string,
+	do func(
+		from string,
+		to string,
+	) error,
 	from string,
 	to string,
-) (moved []string, err error) {
+) (done []string, err error) {
 	for _, suffix := range suffixes {
-		err := os.Rename(filepath.Join(from, r.name+suffix), filepath.Join(to, r.name+suffix))
+		err := do(filepath.Join(from, r.name+suffix), filepath.Join(to, r.name+suffix))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return moved, err
+			return done, err
 		}
-		moved = append(moved, suffix)
+		done = append(done, suffix)
 	}
-	return moved, nil
+	return done, nil
+}
+
+func (r *recording) unlink(
+	suffixes []string,
+	folder string,
+) (err error) {
+	for _, suffix := range suffixes {
+		err = errors.Join(err, ignoreMissing(os.Remove(filepath.Join(folder, r.name+suffix))))
+	}
+	return err
 }
 
 func (r *recording) Remove() error {

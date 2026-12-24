@@ -49,6 +49,23 @@ func TestMove_CannotBeDone_StaysWhereItWas(
 	assert.DirExists(t, filepath.Join(to, "one.old", "inside"), "what was there before stays there")
 }
 
+func TestMove_AFileThatCannotBeLinked_IsRenamed(
+	t *testing.T,
+) {
+	from, to := t.TempDir(), t.TempDir()
+	rec, file := create(t, from, "one")
+	write(t, file, "0123")
+	require.NoError(t, file.Close())
+	require.NoError(t, os.MkdirAll(filepath.Join(from, "one.json", "inside"), 0o700))
+
+	require.NoError(t, rec.Move(to))
+
+	assert.Equal(t, to, rec.Folder())
+	assert.FileExists(t, filepath.Join(to, "one.log"))
+	assert.DirExists(t, filepath.Join(to, "one.json", "inside"))
+	assert.NoFileExists(t, filepath.Join(from, "one.log"))
+}
+
 func TestRemove_TakesEveryFile(
 	t *testing.T,
 ) {

@@ -128,6 +128,59 @@ func TestRename_AgainAfterAHalfDoneOne_LosesNothing(
 	}
 }
 
+func TestRename_CoreEndedBetweenTheFilesOfOneMethod_LosesNothing(
+	t *testing.T,
+) {
+	const latest = `{"run":"one"}`
+	tests := map[string]struct {
+		before map[string]string
+		after  map[string]string
+	}{
+		"only named in the new place": {
+			before: map[string]string{"one.log": "new", "one.old": "older ", "latest.json": latest},
+			after:  map[string]string{"latest.json": latest},
+		},
+		"one file is there too": {
+			before: map[string]string{"one.log": "new", "one.old": "older ", "latest.json": latest},
+			after:  map[string]string{"one.log": "new", "latest.json": latest},
+		},
+		"every file is there and the old names go": {
+			before: map[string]string{"one.old": "older ", "latest.json": latest},
+			after:  map[string]string{"one.log": "new", "one.old": "older ", "latest.json": latest},
+		},
+		"only the old place is still named": {
+			before: map[string]string{"latest.json": latest},
+			after:  map[string]string{"one.log": "new", "one.old": "older ", "latest.json": latest},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			folder := t.TempDir()
+			writeAll(t, filepath.Join(folder, owner, "_execute"), tt.before)
+			writeAll(t, filepath.Join(folder, "next", "_execute"), tt.after)
+
+			a := opened(folder)
+			require.NoError(t, a.Rename(owner, "next"))
+
+			id, text := read(t, a, archive.NewSlot("next", "_execute"))
+			assert.Equal(t, []string{"one", "older new"}, []string{id, text})
+			assert.Equal(t, []string{"next"}, names(t, folder))
+		})
+	}
+}
+
+func writeAll(
+	t *testing.T,
+	folder string,
+	files map[string]string,
+) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(folder, 0o700))
+	for name, text := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(folder, name), []byte(text), 0o600))
+	}
+}
+
 func TestRename_CannotBeDone_KeepsItUnderTheOldName(
 	t *testing.T,
 ) {
