@@ -287,9 +287,6 @@ func TestShutdown_SlowWizard_StillDrainsAggregate(t *testing.T) {
 		"the aggregate must be drained even though the wizard never stopped")
 }
 
-// stalledExecution never closes its events channel, so the drainExecution
-// goroutine that ranges over it stays counted — the state a wizard
-// that cannot stop leaves behind.
 type stalledExecution struct {
 	events chan wizardPkg.Event
 	done   chan struct{}
@@ -302,7 +299,9 @@ func (e *stalledExecution) Outcome() domainRuntime.ExecutionOutcome {
 	return domainRuntime.ExecutionOutcomeSuccess
 }
 
-func TestShutdown_StuckDrain_ReturnsWhenContextExpires(t *testing.T) {
+func TestShutdown_StuckDrain_ReturnsWhenContextExpires(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
@@ -326,8 +325,6 @@ func TestShutdown_StuckDrain_ReturnsWhenContextExpires(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, lc.BeginInstall(context.Background(), testNs(), nil))
-	// onBegun registers the drain synchronously inside the projection handler,
-	// so once publishing settles the goroutine is counted.
 	axRuntime.WaitPublish()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -341,15 +338,9 @@ func TestShutdown_StuckDrain_ReturnsWhenContextExpires(t *testing.T) {
 		"with the wizard and the aggregate stopping cleanly, the stuck drain is the one phase that reports the expiry")
 }
 
-// TestShutdown_SurvivingExecution_DoesNotWaitForDrain mirrors
-// TestShutdown_StuckDrain_ReturnsWhenContextExpires but with a MethodExecute
-// execution — a supervised process the wizard layer no longer cancels or
-// waits for on shutdown (Task 1.6). Its drainExecution goroutine ranges over
-// Events() forever, exactly like the stalled install case above; the
-// difference under test is that the runtime-layer drain phase must not wait
-// for it either, so Shutdown must return promptly instead of burning its
-// whole phase budget and reporting a deadline exceeded.
-func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(t *testing.T) {
+func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
@@ -372,9 +363,6 @@ func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(t *testing.T) {
 
 	seedReadyRuntime(t, axRuntime, ns)
 	require.NoError(t, lc.BeginExecution(context.Background(), ns, domain.MethodExecute, nil))
-	// onBegun registers the drain synchronously inside the projection handler,
-	// so once publishing settles the goroutine is counted (or, after the fix,
-	// deliberately not counted).
 	axRuntime.WaitPublish()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -789,11 +777,9 @@ func TestBeginInstall_ArrowUnreadableWhilePlanning_Fails(t *testing.T) {
 	require.ErrorIs(t, lc.BeginInstall(context.Background(), ns, nil), boom)
 }
 
-// ─── Subscription callback body tests ────────────────────────────────────────
-
-// TestOnRuntimePreinstalled_FiresOnMarkReady proves the hook also fires for
-// MarkReady's caller, quiver.core's own self-registration.
-func TestOnRuntimePreinstalled_FiresOnMarkReady(t *testing.T) {
+func TestOnRuntimePreinstalled_FiresOnMarkReady(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
@@ -816,67 +802,34 @@ func TestOnRuntimePreinstalled_FiresOnMarkReady(t *testing.T) {
 	}
 }
 
-// ─── GetState / GetRuntime generic error paths ───────────────────────────────
+func TestMarkOutdated_GenericError_ReturnsError(
+	t *testing.T,
+) {
+	sendErr := errors.New("event store down")
+	ax := &appMocks.AsynxRuntime{
+		SendFn: func(context.Context, asynxModels.Command[domainRuntime.ArrowRuntime]) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
+			return asynxModels.Event[domainRuntime.ArrowRuntime]{}, sendErr
+		},
+	}
+	repo := newRepoWithAssembler(t, ax, successAssembler())
 
-func TestGetState_GenericError_ReturnsError(t *testing.T) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
-
-	_ = axRuntime.Shutdown(context.Background())
-
-	_, err = lc.GetState(context.Background(), testNs())
-	// Shutdown may return ErrNotFound (absent) or a non-nil error; either is acceptable.
-	_ = err
+	require.ErrorIs(t, repo.MarkOutdated(context.Background(), testNs(), nil, nil), sendErr)
 }
 
-func TestGetRuntime_GenericError_ReturnsError(t *testing.T) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
+func TestListenEnded_Error_ReturnsError(
+	t *testing.T,
+) {
+	listenErr := errors.New("bus closed")
+	ax := &appMocks.AsynxRuntime{
+		ListenFn: func(string, int) (<-chan asynxModels.Event[domainRuntime.ArrowRuntime], func(), error) {
+			return nil, nil, listenErr
+		},
+	}
+	repo := newRepoWithAssembler(t, ax, successAssembler())
 
-	_ = axRuntime.Shutdown(context.Background())
+	_, _, err := repo.ListenEnded(context.Background(), testNs())
 
-	_, err = lc.GetRuntime(context.Background(), testNs())
-	_ = err
-}
-
-// ─── MarkOutdated / ClearOutdated generic error paths ────────────────────────
-
-func TestMarkOutdated_GenericError_ReturnsError(t *testing.T) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-	ns := testNs()
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
-
-	// Seed ready so validation passes, then shut down to trigger generic error.
-	_, seedErr := axRuntime.Send(context.Background(), setRuntimeStateCmd{ns: ns, state: domain.ArrowStateReady})
-	require.NoError(t, seedErr)
-	_ = axRuntime.Shutdown(context.Background())
-
-	err = lc.MarkOutdated(context.Background(), ns, nil, nil)
-	_ = err // either error or no-op after shutdown; just don't panic
-}
-
-// ─── ListenEnded error path ───────────────────────────────────────────────────
-
-func TestListenEnded_Error_ReturnsError(t *testing.T) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
-
-	_ = axRuntime.Shutdown(context.Background())
-
-	_, _, err = lc.ListenEnded(context.Background(), testNs())
-	_ = err
+	require.ErrorIs(t, err, listenErr)
 }
 
 // ─── BeginExecution ───────────────────────────────────────────────────────────

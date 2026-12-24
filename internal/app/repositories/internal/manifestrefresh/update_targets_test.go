@@ -9,7 +9,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestUpdateTargets_AnswerOnlyOnceTheLifecycleIsSet(t *testing.T) {
+func TestUpdateTargets_AnswerOnlyOnceTheLifecycleIsSet(
+	t *testing.T,
+) {
 	targets := manifestrefresh.NewUpdateTargets()
 	target := domain.Available{Ref: "v1.1.0", Commit: "c2"}
 

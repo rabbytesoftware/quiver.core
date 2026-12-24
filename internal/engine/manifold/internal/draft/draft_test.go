@@ -4,19 +4,25 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/internal/draft"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 )
 
-func drafted(ns domain.Namespace) *domain.Arrow {
+func drafted(
+	ns domain.Namespace,
+) *domain.Arrow {
 	arrow := &domain.Arrow{Namespace: ns}
 	arrow.Generator = &domain.ArrowGenerator{Name: "fletcher/1"}
 	return arrow
 }
 
-func TestElsewhere(t *testing.T) {
+func TestElsewhere(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name  string
 		arrow *domain.Arrow
@@ -33,14 +39,14 @@ func TestElsewhere(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := draft.Elsewhere(tc.arrow, tc.ref); got != tc.want {
-				t.Fatalf("Elsewhere = %v, want %v", got, tc.want)
-			}
+			assert.Equal(t, tc.want, draft.Elsewhere(tc.arrow, tc.ref))
 		})
 	}
 }
 
-func TestNotARelease_IsAMissingManifest(t *testing.T) {
+func TestNotARelease_IsAMissingManifest(
+	t *testing.T,
+) {
 	err := draft.NotARelease(drafted("github.com/acme/tool@v1.2.0"))
 
 	if !errors.Is(err, resolver.ErrManifestNotFound) {

@@ -45,12 +45,10 @@ func RegisterReactions(
 		{"arrow.last_used.*", r.projectUsage},
 	}
 
-	var err error
-	for i := 0; i < len(topics) && err == nil; i++ {
-		err = subscribe(axArrow, topics[i].topic, topics[i].project)
-	}
-	if err != nil {
-		return nil, err
+	for _, t := range topics {
+		if err := subscribe(axArrow, t.topic, t.project); err != nil {
+			return nil, err
+		}
 	}
 
 	if _, err := axArrow.OnForget(r.projectForgotten); err != nil {

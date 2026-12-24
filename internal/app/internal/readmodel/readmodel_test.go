@@ -13,15 +13,21 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/internal/readmodel"
 )
 
-func TestDiscard_UnusableHandle_DoesNotPanic(t *testing.T) {
+func TestDiscard_UnusableHandle_DoesNotPanic(
+	t *testing.T,
+) {
 	assert.NotPanics(t, func() { readmodel.Discard(&gormdb.DB{Config: &gormdb.Config{}}) })
 }
 
-func TestDiscard_Nil_IsANoOp(t *testing.T) {
+func TestDiscard_Nil_IsANoOp(
+	t *testing.T,
+) {
 	assert.NotPanics(t, func() { readmodel.Discard(nil) })
 }
 
-func TestClose(t *testing.T) {
+func TestClose(
+	t *testing.T,
+) {
 	db, err := adapterSqlite.OpenDB(filepath.Join(t.TempDir(), "arrows.db"))
 	require.NoError(t, err)
 	sqlDB, err := db.DB()

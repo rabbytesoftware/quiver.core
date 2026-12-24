@@ -654,16 +654,24 @@ func (c emitNamedCmd) EventName() string { return c.eventName }
 
 func (c emitNamedCmd) ShouldSnapshot() bool { return false }
 
-func (c emitNamedCmd) Validate(_ *domainRuntime.ArrowRuntime) error { return nil }
+func (c emitNamedCmd) Validate(
+	_ *domainRuntime.ArrowRuntime,
+) error {
+	return nil
+}
 
-func (c emitNamedCmd) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+func (c emitNamedCmd) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
 	if current != nil {
 		return *current
 	}
 	return domainRuntime.ArrowRuntime{Ref: c.ns}
 }
 
-func TestHooks_CallBackWithTheRuntimeOfTheirEvent(t *testing.T) {
+func TestHooks_CallBackWithTheRuntimeOfTheirEvent(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name     string
 		topic    string
@@ -686,9 +694,7 @@ func TestHooks_CallBackWithTheRuntimeOfTheirEvent(t *testing.T) {
 			axRuntime := newTestAsynxRuntimeForHooks(t)
 			ns := domain.Namespace("github.com/user/repo@v1.0.0")
 			called := make(chan domainRuntime.ArrowRuntime, 1)
-			require.NoError(t, tc.register(runtimeinternal.NewHooks(axRuntime), func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-				called <- rt
-			}))
+			require.NoError(t, tc.register(runtimeinternal.NewHooks(axRuntime), sendTo(called)))
 
 			_, err := axRuntime.Send(context.Background(), emitNamedCmd{ns: ns, eventName: tc.topic + ns.String()})
 			require.NoError(t, err)
@@ -696,4 +702,10 @@ func TestHooks_CallBackWithTheRuntimeOfTheirEvent(t *testing.T) {
 			assert.Equal(t, ns, (<-called).Ref)
 		})
 	}
+}
+
+func sendTo(
+	called chan<- domainRuntime.ArrowRuntime,
+) func(context.Context, domainRuntime.ArrowRuntime) {
+	return func(_ context.Context, rt domainRuntime.ArrowRuntime) { called <- rt }
 }

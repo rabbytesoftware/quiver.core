@@ -33,7 +33,9 @@ func (s *stubSnapshots) FreshSnapshot(
 	return s.snap, s.err
 }
 
-func TestPublished(t *testing.T) {
+func TestPublished(
+	t *testing.T,
+) {
 	snap := domain.RefSnapshot{
 		Tags:     map[string]string{"v1.0.0": "c100", "v2.0.0": "c200", "v3.0.0-rc1": "c3rc"},
 		Branches: map[string]string{"main": "cmain"},
@@ -74,21 +76,26 @@ func TestPublished(t *testing.T) {
 			ns := domain.Namespace("github.com/acme/tool")
 
 			stable, err := answers.LatestStable(context.Background(), ns)
-			if tc.stableErr != nil {
-				require.ErrorIs(t, err, tc.stableErr)
-			} else {
-				require.NoError(t, err)
-				assert.Equal(t, tc.wantStable, stable)
-			}
+			requireAnswer(t, []string{tc.wantStable}, tc.stableErr, []string{stable}, err)
 
 			branch, hash, err := answers.DefaultBranch(context.Background(), ns)
-			if tc.branchErr != nil {
-				require.ErrorIs(t, err, tc.branchErr)
-			} else {
-				require.NoError(t, err)
-				assert.Equal(t, tc.wantBranch, branch)
-				assert.Equal(t, tc.wantHash, hash)
-			}
+			requireAnswer(t, []string{tc.wantBranch, tc.wantHash}, tc.branchErr, []string{branch, hash}, err)
 		})
 	}
+}
+
+func requireAnswer(
+	t *testing.T,
+	want []string,
+	wantErr error,
+	got []string,
+	err error,
+) {
+	t.Helper()
+	if wantErr != nil {
+		require.ErrorIs(t, err, wantErr)
+		return
+	}
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
 }

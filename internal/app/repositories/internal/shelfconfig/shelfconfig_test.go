@@ -10,7 +10,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 )
 
-func TestShelfConfig_HandsOverEverySetting(t *testing.T) {
+func TestShelfConfig_HandsOverEverySetting(
+	t *testing.T,
+) {
 	got := shelfconfig.ShelfConfig(config.Recommendation{
 		Enabled:         true,
 		RefreshInterval: "6h",
