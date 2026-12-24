@@ -1,2 +1,2 @@
-WORKING checks
-2026-12-24T16:45:16Z
+WORKING flattening nested code
+2026-12-24T17:06:02Z
