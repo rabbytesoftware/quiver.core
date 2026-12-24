@@ -25,3 +25,10 @@ Very good work on both causes. Your three questions:
 
 ## 21:08Z
 At 39331ded, internal/engine/manifold/resolver/resolver_test.go, TestFetchManifest_ClassifiesAbsence, which b3ab2e23 changed: the signatures (line 501, and the function literal in t.Run) need one parameter a line, and line 541 is 4 levels deep where tests allow 3. Lay the function out by the rules.
+
+## 21:43Z
+Where this goes: into pull request #284 (`enhancement/misc-changes`, 1414726d), not into the later ones. So, when the ten points and the three answers are done on claude/atlantis-runaway:
+A. A branch claude/atlantis-pr-misc-runaway on top of 1414726d with the same mends, each a commit of its own. internal/core/filelock isn't there yet (it comes with #287): bring the package with its tests as it is at 7c82d6d6, not a line different, so that the later merges find the same files. The lock of the folder itself stays with #287. The docs say only what is true at 1414726d.
+B. It passes alone: build, vet for the three systems, the linter from origin/develop, go test ./..., integration with -race, and the job `test-coverage` as ci.yml has it.
+C. The long runs (3,000 pairs, the home refresh with 429 and with a limit on memory) are done on this branch, and the pairs once more, 500, on claude/atlantis-runaway.
+D. Merge claude/atlantis-pr-misc-runaway back into claude/atlantis-runaway, so that it is seen that both fit; name both hashes in STATUS.md, then FINISHED. Don't push to the branch of the pull request.
