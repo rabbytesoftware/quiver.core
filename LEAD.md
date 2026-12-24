@@ -1,3 +1,9 @@
 ## 16:12Z
 One point more, from golangci-lint on ef042e40: internal/api/v0/starting/starting.go:113, the switch over http.ConnState misses http.StateActive and http.StateIdle (exhaustive). Name them, or replace the switch by a question with a name.
 The downloads part merges your result next: push as soon as it is green, and say FINISHED.
+
+## 16:23Z
+ef042e40 ran on a real Windows 11: 281 of 286 packages pass, no process was left behind. Two failed only because my copy lacked docs/. The other three:
+W1 internal/engine/wizard/stop_test.go:67 TestStop_RunHasMoreSteps_NoneOfThemBegins: after the stop, rest.PIDs has one number (7952) where none is expected; rest.Started is empty as it should be. Find out what that number is: the first program announced twice, a child of it, or the second step's program begun without its start being told. If the product is wrong there on Windows, mend it; if a second announcement is right, the test says so. The rule holds everywhere: after a stop no step begins.
+W2 lc runtime/internal/siderun/siderun_test.go:226: Stat on a closed file gives "The handle is invalid" on Windows, not os.ErrClosed. The test's fault: ask in a way that is the same on every system.
+W3 internal/engine/manifold/resolver/resolvers: eight tests need the git program (constraint_test.go:290, 311, git_test.go:152 to 303) and fail where it isn't installed; adversarial_test.go:62 skips then. The eight do the same, through one function.
