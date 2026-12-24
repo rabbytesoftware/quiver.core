@@ -102,7 +102,10 @@ func New(
 	withdraw func(ctx context.Context, ns domain.Namespace) error,
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) Deps {
-	waits := func(ctx context.Context, ns domain.Namespace) (bool, error) {
+	waits := func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (bool, error) {
 		return stateIs(ctx, runtime, ns, needsFiles)
 	}
 	return &deps{

@@ -12,6 +12,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
@@ -79,6 +80,8 @@ func TestNewestAccepted(
 	t *testing.T,
 ) {
 	broken := map[string]error{"v1.3.0": resolver.ErrManifestNotFound, "v1.2.0": ruleset.ErrInvalidManifest}
+	unread := fmt.Errorf("%w: a schema nobody knows", manifold.ErrInvalidManifest)
+	unwritten := map[string]error{"v1.3.0": unread, "v1.2.0": ruleset.ErrNoSupportedPlatform}
 	newest := &domain.Available{Ref: "v1.3.0", Commit: "c3"}
 	testCases := []struct {
 		name     string
@@ -92,6 +95,7 @@ func TestNewestAccepted(
 		{"the first older one", 3, accepting("v1.1.0", "v1.0.0"), nil, releaseAt("v1.1.0", "c1", newest), []string{"v1.3.0", "v1.2.0", "v1.1.0"}},
 		{"none", 1, accepting(), nil, nil, []string{"v1.1.0", "v1.0.0"}},
 		{"one behind two that cannot be used", 3, accepting("v1.1.0"), broken, releaseAt("v1.1.0", "c1", newest), []string{"v1.3.0", "v1.2.0", "v1.1.0"}},
+		{"one behind two that cannot be read here", 3, accepting("v1.1.0"), unwritten, releaseAt("v1.1.0", "c1", newest), []string{"v1.3.0", "v1.2.0", "v1.1.0"}},
 		{
 			"the eleventh isn't read", 10, accepting("v1.0.0"), nil, nil,
 			[]string{"v1.10.0", "v1.9.0", "v1.8.0", "v1.7.0", "v1.6.0", "v1.5.0", "v1.4.0", "v1.3.0", "v1.2.0", "v1.1.0"},

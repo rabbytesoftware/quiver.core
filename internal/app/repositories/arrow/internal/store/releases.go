@@ -76,7 +76,10 @@ func (r *storeService) acceptedAt(
 func isUnusable(
 	err error,
 ) bool {
-	return errors.Is(err, apperrors.ErrNotFound) || errors.Is(err, ruleset.ErrInvalidManifest) || errors.Is(err, ruleset.ErrNoSupportedPlatform)
+	return errors.Is(err, apperrors.ErrNotFound) ||
+		errors.Is(err, apperrors.ErrInvalidManifest) ||
+		errors.Is(err, ruleset.ErrInvalidManifest) ||
+		errors.Is(err, ruleset.ErrNoSupportedPlatform)
 }
 
 func newerThan(

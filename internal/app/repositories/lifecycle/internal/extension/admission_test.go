@@ -1,6 +1,7 @@
 package extension
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -131,13 +132,22 @@ func TestJoinParent(
 			nil,
 		},
 		{
+			"no release fits, and the newest says why",
+			func(family *family) {
+				family.rows[maps] = alsoStarting(extensionRunning(maps, acceptedRun))
+				family.releases = []domain.Arrow{extensionRunning(maps, notAcceptedRun), family.rows[maps]}
+			},
+			[]string{walkMaps},
+			apperrors.NewExtensionNotAccepted(maps, notAccepted(0)),
+		},
+		{
 			"its older releases cannot be read",
 			func(family *family) {
 				family.rows[maps] = extensionRunning(maps, notAcceptedRun)
 				family.errors[walkMaps] = assert.AnError
 			},
 			[]string{walkMaps},
-			assert.AnError,
+			fmt.Errorf("look for an older release of %s: %w", maps, assert.AnError),
 		},
 		{
 			"no version is installed",

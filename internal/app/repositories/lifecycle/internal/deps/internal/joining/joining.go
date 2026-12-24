@@ -42,7 +42,7 @@ func (j *joining) Join(
 ) error {
 	closeBracket, err := j.brackets.Open(ctx, ns)
 	if err != nil {
-		return err
+		return fmt.Errorf("join the parent of %s: %w", ns, err)
 	}
 	defer closeBracket()
 	waits, err := j.waits(ctx, ns)

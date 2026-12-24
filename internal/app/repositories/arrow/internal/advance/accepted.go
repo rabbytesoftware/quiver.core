@@ -69,9 +69,7 @@ func (a *advancer) AdvanceToAccepted(
 	if err != nil {
 		return false, fmt.Errorf("advance %s to a release that fits: %w", ns, MapGetErr(err))
 	}
-	newest, err := a.store.NewestAccepted(ctx, ns, row.SelectorKind, func(_ context.Context, arrow *domain.Arrow) (bool, error) {
-		return accepts(*arrow), nil
-	})
+	newest, err := a.store.NewestAccepted(ctx, ns, row.SelectorKind, asking(accepts))
 	if err != nil {
 		return false, fmt.Errorf("advance to a release that fits: %w", MapResolveErr(err))
 	}
@@ -85,6 +83,17 @@ func (a *advancer) AdvanceToAccepted(
 		return false, err
 	}
 	return true, a.recordNewer(ctx, ns, newest)
+}
+
+func asking(
+	accepts func(extension domain.Arrow) bool,
+) arrowstore.AcceptFunc {
+	return func(
+		_ context.Context,
+		arrow *domain.Arrow,
+	) (bool, error) {
+		return accepts(*arrow), nil
+	}
 }
 
 func (a *advancer) recordNewer(

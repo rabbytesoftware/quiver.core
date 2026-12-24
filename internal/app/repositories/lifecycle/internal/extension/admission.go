@@ -33,8 +33,7 @@ func (a *admission) JoinParent(
 		return err
 	}
 	if a.accepting(installed, *row) < 0 {
-		refusal := apperrors.NewExtensionNotAccepted(ns, extensionfit.ClosestFit(installed, *row, a.platform))
-		return a.joinWithOlder(ctx, ns, installed, refusal)
+		return a.joinWithOlder(ctx, ns, installed, a.refusal(ns, installed, *row))
 	}
 	return a.join(ctx, ns, installed, *row)
 }
@@ -64,11 +63,16 @@ func (a *admission) joinWithOlder(
 	installed []domain.Arrow,
 	refusal error,
 ) error {
+	read := []domain.Arrow{}
 	found, err := a.arrow.AdvanceToAccepted(ctx, ns, func(extension domain.Arrow) bool {
+		read = append(read, extension)
 		return a.accepting(installed, extension) >= 0
 	})
 	if err != nil {
-		return err
+		return fmt.Errorf("look for an older release of %s: %w", ns, err)
+	}
+	if !found && len(read) > 0 {
+		return a.refusal(ns, installed, read[0])
 	}
 	if !found {
 		return refusal
@@ -81,6 +85,14 @@ func (a *admission) joinWithOlder(
 		return refusal
 	}
 	return a.join(ctx, ns, installed, *row)
+}
+
+func (a *admission) refusal(
+	ns domain.Namespace,
+	installed []domain.Arrow,
+	extension domain.Arrow,
+) error {
+	return apperrors.NewExtensionNotAccepted(ns, extensionfit.ClosestFit(installed, extension, a.platform))
 }
 
 func (a *admission) accepting(
