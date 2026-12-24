@@ -195,6 +195,77 @@ func TestFinish_OnlyTheRunThatIsMeant(
 	assert.ErrorIs(t, a.Resume(serve, "another"), archive.ErrNoRun)
 }
 
+func unnameable(
+	t *testing.T,
+) (folder string, mend func()) {
+	t.Helper()
+	folder = t.TempDir()
+	begin(t, archive.New(folder, half, nobodyRuns), serve, "one", "0123456789ab")
+	place := filepath.Join(folder, owner, "_execute")
+	inTheWay := filepath.Join(place, "latest.json.new")
+	require.NoError(t, os.WriteFile(filepath.Join(place, "latest.json"), []byte("{"), 0o600))
+	require.NoError(t, os.Mkdir(inTheWay, 0o700))
+	return folder, func() { require.NoError(t, os.Remove(inTheWay)) }
+}
+
+func resumeOne(
+	a archive.Archive,
+) error {
+	return a.Resume(serve, "one")
+}
+
+func assertHeld(
+	t *testing.T,
+	a archive.Archive,
+	want string,
+) {
+	t.Helper()
+	id, text := read(t, a, serve)
+	assert.Equal(t, []string{"one", want}, []string{id, text})
+}
+
+func TestResume_CannotBeNamed_IsHeldAndNamedLater(
+	t *testing.T,
+) {
+	tests := map[string]func(
+		a archive.Archive,
+	) error{
+		"on the next tick":     archive.Archive.Tick,
+		"on the next resuming": resumeOne,
+	}
+
+	for name, again := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			folder, mend := unnameable(t)
+			a := archive.New(folder, half, nobodyRuns)
+
+			require.ErrorContains(t, a.Resume(serve, "one"), "note: write")
+			require.ErrorContains(t, a.Tick(), "note: write")
+			assertHeld(t, a, "23456789ab")
+			require.NoError(t, a.NoteWriters(serve, "one", nil))
+			mend()
+			require.NoError(t, again(a))
+
+			assertHeld(t, archive.New(folder, half, nobodyRuns), "23456789ab")
+		})
+	}
+}
+
+func TestResume_CoreEndsBeforeItCouldBeNamed_TheRunIsNotLost(
+	t *testing.T,
+) {
+	folder, mend := unnameable(t)
+	require.Error(t, archive.New(folder, half, nobodyRuns).Resume(serve, "one"))
+
+	after := archive.New(folder, half, nobodyRuns)
+	mend()
+	require.NoError(t, after.Resume(serve, "one"))
+
+	assertHeld(t, after, "0123456789ab")
+}
+
 func TestTick_LimitCannotBeKept_SaysSo(
 	t *testing.T,
 ) {
@@ -204,4 +275,19 @@ func TestTick_LimitCannotBeKept_SaysSo(
 	take(t, folder, filepath.Join(owner, "_execute", "one.tmp", "inside"))
 
 	assert.ErrorContains(t, a.Tick(), "recording: older half")
+}
+
+func TestResume_ItsProgramStillPrints_ItsFilesStayWhenThatEnds(
+	t *testing.T,
+) {
+	folder, _ := unnameable(t)
+	left := programs{writer(1): true}
+	require.NoError(t, os.WriteFile(filepath.Join(folder, owner, "_execute", "one.json"), []byte(`{"run":"one","writers":[{"pid":1,"birth":"`+writer(1).Birth+`"}]}`), 0o600))
+	a := archive.New(folder, half, left.isRunning)
+
+	require.Error(t, a.Resume(serve, "one"))
+	clear(left)
+	require.Error(t, a.Tick())
+
+	assertHeld(t, a, "23456789ab")
 }

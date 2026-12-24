@@ -12,7 +12,7 @@ func (r *recording) Tick() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer r.announce()
-	return r.trim()
+	return errors.Join(r.trim(), r.noteDropped())
 }
 
 func (r *recording) trim() error {
@@ -34,7 +34,7 @@ func (r *recording) trim() error {
 
 	r.base += size
 	r.oldest = r.base - copied
-	return errors.Join(copyErr, r.noteDropped(root))
+	return copyErr
 }
 
 func (r *recording) replaceOlder(
@@ -59,12 +59,26 @@ func (r *recording) replaceOlder(
 	return length, nil
 }
 
-func (r *recording) noteDropped(
-	root *os.Root,
-) error {
-	if r.label.Dropped {
+func (r *recording) noteDropped() error {
+	if r.label.Dropped || !r.hasDropped() {
 		return nil
 	}
-	r.label.Dropped = true
-	return note.Write(root, r.name+labelSuffix, r.label)
+
+	root, err := os.OpenRoot(r.folder)
+	if err != nil {
+		return fmt.Errorf("recording: folder: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	noted := r.label
+	noted.Dropped = true
+	if err := note.Write(root, r.name+labelSuffix, noted); err != nil {
+		return fmt.Errorf("recording: dropped: %w", err)
+	}
+	r.label = noted
+	return nil
+}
+
+func (r *recording) hasDropped() bool {
+	return r.label.Dropped || r.oldest > 0
 }

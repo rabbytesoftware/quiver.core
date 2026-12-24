@@ -37,7 +37,7 @@ func (p *program) lookFrom(
 ) {
 	family := p.familyOf(known)
 	p.forget(family)
-	p.judge(p.describe(family))
+	p.meet(family)
 	p.noted = slices.DeleteFunc(family, p.isLeftAlone)
 	p.carryOn()
 }
@@ -80,18 +80,24 @@ func (p *program) forget(
 	})
 }
 
-func (p *program) describe(
+func (p *program) meet(
 	family []domainRuntime.ProcessID,
-) []proclist.Entry {
+) {
 	unsettled := slices.DeleteFunc(slices.Clone(family), p.isSettled)
 	if len(unsettled) == 0 {
-		return nil
+		return
 	}
 	entries := p.list.Describe(unsettled)
+	p.see(entries)
+	p.judge(entries)
+}
+
+func (p *program) see(
+	entries []proclist.Entry,
+) {
 	for _, entry := range entries {
 		p.seen[entry.ProcessID] = sight{entry: entry, looks: p.seen[entry.ProcessID].looks + 1}
 	}
-	return entries
 }
 
 func (p *program) isSettled(

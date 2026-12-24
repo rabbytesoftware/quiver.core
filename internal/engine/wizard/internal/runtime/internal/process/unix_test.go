@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -95,4 +97,16 @@ func TestAttributesOf_EveryProgramLeadsAGroupOfItsOwn(
 	t *testing.T,
 ) {
 	assert.Equal(t, &syscall.SysProcAttr{Setpgid: true}, attributesOf(models.NewConfig(nil)))
+}
+
+func TestNew_WhatTheProgramSees_IsAsIfNothingHadHeldIt(
+	t *testing.T,
+) {
+	printed, exit := printedBy(t, shell("(true <&3) 2>/dev/null && echo open; echo $0 $PPID $(ps -o pgid= -p $$) $$"))
+	fields := strings.Fields(printed)
+
+	assert.Equal(t, 0, exit)
+	require.Len(t, fields, 4)
+	assert.Equal(t, []string{"sh", strconv.Itoa(os.Getpid())}, fields[:2])
+	assert.Equal(t, fields[2], fields[3])
 }

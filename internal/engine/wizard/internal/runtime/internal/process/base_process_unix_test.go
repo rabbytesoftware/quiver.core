@@ -102,7 +102,7 @@ func startStep(
 ) Process {
 	t.Helper()
 	config.Patience = stepPatience
-	proc, err := New(ctx, config, domainRuntime.Family{}, proclist.New().Identify, open)
+	proc, err := New(ctx, config, domainRuntime.Family{}, proclist.New().Identify, open, testGrace)
 	require.NoError(t, err)
 	return proc
 }
@@ -181,15 +181,20 @@ func TestWait_CancelledWithinTheStepsPatience_EndsTheOther(
 	nobodyIsLeft(t, proc)
 }
 
-func TestWait_CoreEndsWithinTheStepsPatience_LeavesTheOther(
+func TestWait_CoreEndsWithinTheStepsPatience_IsNoFailureAndLeavesTheOther(
 	t *testing.T,
 ) {
 	config, answers := leavesOneThatAnswers(t)
 	ctx, cancel := context.WithCancelCause(t.Context())
 	proc := startStep(t, ctx, config, neverOutOfPatience)
 
-	require.ErrorIs(t, proc.Wait(ctx, func(domainRuntime.Process) { cancel(shutdown.ErrEnding) }), context.Canceled)
+	require.NoError(t, proc.Wait(ctx, func(
+		domainRuntime.Process,
+	) {
+		cancel(shutdown.ErrEnding)
+	}))
 
+	assert.Equal(t, 7, proc.ExitCode())
 	assert.Len(t, proc.Left(), 1)
 	answers()
 }
@@ -199,6 +204,19 @@ func TestWait_CoreEndsBeforeTheFirstHasEnded_EndsAll(
 ) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	proc := startStep(t, ctx, longRunning(), neverOutOfPatience)
+
+	cancel(shutdown.ErrEnding)
+
+	require.ErrorIs(t, proc.Wait(ctx, unmoved(t)), context.Canceled)
+	assert.Empty(t, proc.Left())
+	nobodyIsLeft(t, proc)
+}
+
+func TestWait_KilledButStillDying_IsNotLeft(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	proc := startStep(t, ctx, longRunning(), openSlowToDie)
 
 	cancel(shutdown.ErrEnding)
 

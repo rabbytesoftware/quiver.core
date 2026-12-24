@@ -9,6 +9,7 @@ import (
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/placement"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -73,8 +74,8 @@ func (r *recovery) running(
 	if process == nil {
 		process = processOf(rt.Execution)
 	}
-	if !process.IsIdentified() && process.PID > 0 && r.processes.IsTaken(process.PID) {
-		r.record(ctx, rt, runtimecmds.RecordDetached{Namespace: ns})
+	if r.isUnidentified(process) {
+		r.recognise(ctx, ns, rt, process.PID)
 		return
 	}
 	if rt.Execution == nil || !r.processes.IsSameProcess(process.ProcessID) {
@@ -98,6 +99,14 @@ func (r *recovery) stopping(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	process := rt.Process
+	if process != nil && r.isUnidentified(process) {
+		r.record(ctx, rt, runtimecmds.RecordDetached{Namespace: ns})
+		return
+	}
+	if process == nil && r.isUnidentified(processOf(rt.Execution)) {
+		r.recognise(ctx, ns, rt, rt.Execution.PID)
+		return
+	}
 	if process == nil || !r.processes.IsSameProcess(process.ProcessID) {
 		r.interrupt(ctx, ns, rt)
 		return
@@ -256,4 +265,30 @@ func processOf(
 		return &domainRuntime.Process{}
 	}
 	return &domainRuntime.Process{Family: run.Family, HasInterface: run.HasInterface()}
+}
+
+func recordInterruptedApp(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+	apps placement.Placement,
+) {
+	if apps == nil || rt.Execution == nil || !changesWhatIsPlaced(rt.State) {
+		return
+	}
+	err := apps.RunInterrupted(ctx, placement.Run{
+		Namespace: rt.Ref,
+		Method:    rt.Execution.Method,
+		WorkDir:   rt.Execution.WorkDir,
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "crash recovery: whether an app was placed isn't recorded", "ns", rt.Ref, "err", err)
+	}
+}
+
+func changesWhatIsPlaced(
+	state domain.ArrowState,
+) bool {
+	return state == domain.ArrowStateInstalling ||
+		state == domain.ArrowStateUpdating ||
+		state == domain.ArrowStateUninstalling
 }

@@ -35,12 +35,12 @@ func (a *archive) sweepSlot(
 		a.latest[slot] = last
 		kept = append(kept, last)
 	}
-	if err != nil {
-		warn(unnameLatest(folder))
-	}
 	if err != nil && !isGone {
 		warn(err)
 		return
+	}
+	if isGone {
+		warn(unnameLatest(folder))
 	}
 	warn(keepOnly(folder, kept))
 }
@@ -49,7 +49,9 @@ func (a *archive) stillWritten(
 	folder string,
 	last *held,
 ) (left []*held) {
-	for _, id := range recording.Written(folder) {
+	written, err := recording.Written(folder)
+	warn(err)
+	for _, id := range written {
 		run, err := load(folder, id, a.half)
 		warn(err)
 		isLast := last != nil && last.ID == id

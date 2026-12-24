@@ -76,3 +76,14 @@ func TestLook_OneThatIsSpared_IsDescribedOnce(
 	assert.Equal(t, 1, list.times[f.child])
 	assert.LessOrEqual(t, list.times[f.parent], 60)
 }
+
+func TestLeft_TheBrowserIsTheArrowItself_AllCount(
+	t *testing.T,
+) {
+	f := startFamily(t)
+	itself := program.New(f.list, standIn{process: f.parent}, patiently, f.started())
+
+	require.NotNil(t, left(itself))
+	assert.True(t, left(itself).IsBrowser)
+	assert.Len(t, itself.Rest(), 2)
+}

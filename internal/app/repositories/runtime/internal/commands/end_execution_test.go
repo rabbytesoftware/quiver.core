@@ -66,3 +66,38 @@ func TestEndExecution_TheProgramGoesOn_KeepsItsInterface(
 
 	assert.True(t, got.Process.HasInterface)
 }
+
+func TestEndExecution_OfAStop_WithARunBeside_CarriesItAndForgetsTheProcess(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateStopping, domain.MethodStop)
+
+	assertCarriesTheRunBeside(t, row, commands.EndExecution{Namespace: testNs(), ExecutionID: "main"}, nil)
+}
+
+func TestEndExecution_TheProgramsEndIsUnknown_ForgetsIt(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
+
+	ended := commands.EndExecution{ExecutionID: "main", Outcome: domainRuntime.ExecutionOutcomeUnknown}.EmitEvent(&row)
+
+	assert.Nil(t, ended.Process)
+	assert.Equal(t, row.SideRun, ended.SideRun)
+	assert.Equal(t, domain.ArrowStateReady, ended.State)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, ended.LastReturn.Outcome)
+}
+
+func TestEndExecution_NobodyKnowsWhoGoesOn_IsDetachedWithItsNumber(
+	t *testing.T,
+) {
+	left := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 4822}}}
+	row := stoppingRow(domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateDetached, Process: &left})
+
+	got := commands.EndExecution{ExecutionID: "stop", Outcome: domainRuntime.ExecutionOutcomeFailed, Left: &left}.EmitEvent(&row)
+
+	assert.Equal(t, domain.ArrowStateDetached, got.State)
+	assert.Equal(t, &left, got.Process)
+	assert.Nil(t, got.Execution)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, got.LastReturn.Outcome)
+}

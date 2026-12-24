@@ -167,7 +167,7 @@ func TestIs_AnArrowsOwnProgramIsTheBrowserOnlyIfItReallyIs(
 	assert.NotNil(t, New())
 }
 
-func TestIsNamedIn_AnyWordOfTheCommand(
+func TestIsNamedIn_OnlyWhenTheCommandLaunchesIt(
 	t *testing.T,
 ) {
 	self, err := os.Executable()
@@ -175,12 +175,41 @@ func TestIsNamedIn_AnyWordOfTheCommand(
 	self, err = filepath.EvalSymlinks(self)
 	require.NoError(t, err)
 	theirs := with(byPath{program: self})
-
-	for _, line := range []string{"the-browser", `"` + self + `" --new`, `cd x && "` + self + `"`, `A=1 start "" the-browser`} {
-		assert.True(t, theirs.IsNamedIn(line, nil), line)
-		assert.False(t, with(nil).IsNamedIn(line, nil), line)
+	tests := map[string]bool{
+		"the-browser":                             true,
+		"the-browser --new-window x":              true,
+		`"` + self + `" --new`:                    true,
+		`cd x && "` + self + `"`:                  true,
+		`A=1 start "" the-browser`:                true,
+		`sh -c "cd x && the-browser"`:             true,
+		"flatpak run --branch=stable the-browser": true,
+		"env -- the-browser":                      true,
+		"cd the-browser && the-browser":           true,
+		"pkill the-browser; the-browser":          true,
+		"cd the-browser && ./start.sh":            false,
+		`cd "` + self + `" && ./start.sh`:         false,
+		"pkill the-browser; ./app":                false,
+		"killall -q the-browser; ./app":           false,
+		"taskkill /IM the-browser & app":          false,
+		"./app --browser the-browser":             false,
+		"./app --browser=the-browser":             false,
+		`sh -c "./app --browser the-browser"`:     false,
+		"echo the-browser":                        false,
+		"which the-browser":                       false,
+		"rm -rf the-browser":                      false,
+		"command -v the-browser || exit 1; ./app": false,
+		"setsid --wait the-browser":               true,
+		"":                                        false,
+		"xdg-open https://the-browser.example":    false,
+		"start https://example.com":               false,
+		"./app":                                   false,
 	}
-	for _, line := range []string{"", "xdg-open https://the-browser.example", "start https://example.com", "./app"} {
-		assert.False(t, theirs.IsNamedIn(line, nil), line)
+	for line, want := range tests {
+		t.Run(line, func(
+			t *testing.T,
+		) {
+			assert.Equal(t, want, theirs.IsNamedIn(line, nil))
+			assert.False(t, with(nil).IsNamedIn(line, nil))
+		})
 	}
 }

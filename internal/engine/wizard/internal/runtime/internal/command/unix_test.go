@@ -10,12 +10,12 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/command"
 )
 
-func TestWords_TheWayAUnixShellWritesThem(
+func TestLaunched_TheWayAUnixShellWritesThem(
 	t *testing.T,
 ) {
 	t.Setenv("QUIVER_WORDS_BROWSER", "/opt/browser/browser")
 
-	assert.Equal(t, []string{"/opt/browser/browser", "x"}, command.Words("$QUIVER_WORDS_BROWSER 'x'"))
-	assert.Equal(t, []string{"/opt/browser/browser"}, command.Words(`"${QUIVER_WORDS_BROWSER}"`))
-	assert.Equal(t, []string{"/opt/a browser", "/opt/a", "browser"}, command.Words(`/opt/a\ browser`))
+	assert.Equal(t, []string{"/opt/browser/browser"}, command.Launched("$QUIVER_WORDS_BROWSER 'x'"))
+	assert.Equal(t, []string{"/opt/browser/browser"}, command.Launched(`"${QUIVER_WORDS_BROWSER}"`))
+	assert.Equal(t, []string{"/opt/a browser"}, command.Launched(`/opt/a\ browser`))
 }

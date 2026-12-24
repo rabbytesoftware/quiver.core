@@ -82,3 +82,17 @@ func TestBegin_OfAProgramThatSurvivedCore(
 		Execution: &domainRuntime.Execution{ID: "stop", Method: domain.MethodStop, Steps: []domainRuntime.StepProgress{}},
 	}, got)
 }
+
+func TestBegin_WithARunBeside_IsAllowedAndCarriesIt(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
+
+	got := stop.Begin{Namespace: testNs()}.EmitEvent(&row)
+
+	assert.NoError(t, stop.Begin{}.Validate(&row))
+	assert.Equal(t, row.SideRun, got.SideRun)
+	assert.Equal(t, row.LastSideReturn, got.LastSideReturn)
+	assert.Equal(t, row.Process, got.Process)
+	assert.Equal(t, testNs(), got.Ref)
+}

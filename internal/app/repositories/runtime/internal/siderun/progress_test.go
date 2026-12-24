@@ -19,7 +19,7 @@ import (
 func TestProgress_StepsOfTheMethod_AreRecordedToItsEnd(
 	t *testing.T,
 ) {
-	ax := runningArrow(t)
+	ax, saved := runningArrow(t), make(chan error, 1)
 	w := &mocks.Wizard{StartFn: func(
 		context.Context,
 		wizard.RunRequest,
@@ -28,7 +28,7 @@ func TestProgress_StepsOfTheMethod_AreRecordedToItsEnd(
 			wizard.Event{Kind: wizard.EventKindStepStarted},
 			wizard.Event{Kind: wizard.EventKindStepCompleted, Note: "nothing to do"},
 			wizard.Event{Kind: wizard.EventKindStepStarted, StepIndex: 1},
-			wizard.Event{Kind: wizard.EventKindPID, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(91), Group: 91}}},
+			wizard.Event{Kind: wizard.EventKindPID, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(91), Group: 91}}, Saved: saved},
 			wizard.Event{Kind: wizard.EventKindStepFailed, StepIndex: 1, Err: os.ErrPermission, Printed: wizard.Passage{From: 5, To: 9}},
 			wizard.Event{Kind: wizard.EventKindLeft, StepIndex: 1, Left: []domainRuntime.ProcessID{program(92)}},
 			wizard.Event{Kind: wizard.EventKindEnded},
@@ -42,6 +42,7 @@ func TestProgress_StepsOfTheMethod_AreRecordedToItsEnd(
 	beginBackup(t, ax, first, second)
 	<-drains.ended
 
+	require.NoError(t, <-saved)
 	got, err := ax.Get(t.Context(), ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, []domainRuntime.ProcessID{program(91), program(92)}, out.writers)

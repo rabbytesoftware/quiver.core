@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"net/http"
@@ -256,4 +257,37 @@ func TestRootCommand_HasCLICommands(t *testing.T) {
 		require.NoError(t, err, "command %q", name)
 		assert.Equal(t, name, cmd.Name())
 	}
+}
+
+func TestSayTo_WritesALineOfItsOwn(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		lineStart string
+		want      string
+	}{
+		"into a file":            {want: "quiver: Core is still starting: wait\n"},
+		"over the spinner's one": {lineStart: clearLine, want: "\r\033[Kquiver: Core is still starting: wait\n"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			printed := &bytes.Buffer{}
+
+			sayTo(printed, tc.lineStart)("Core is still starting: wait")
+
+			assert.Equal(t, tc.want, printed.String())
+		})
+	}
+}
+
+func TestLineStartOf_NoTerminal_ClearsNothing(
+	t *testing.T,
+) {
+	file, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+
+	assert.Empty(t, lineStartOf(file))
 }

@@ -222,8 +222,7 @@ func TestSideRun_Begun_StartsTheMethodAndKeepsItsOutput(
 	assert.Equal(t, []string{"backup side"}, out.closed)
 	ax.WaitPublish()
 	assert.Equal(t, []bool{true}, over, "its output is closed when the row says that it is over")
-	_, err = file.Stat()
-	assert.ErrorIs(t, err, os.ErrClosed)
+	assert.ErrorIs(t, file.Close(), os.ErrClosed)
 }
 
 func TestSideRun_CoreIsStopping_StartsNothing(

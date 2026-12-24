@@ -67,7 +67,9 @@ func (r *run) step(
 
 	r.exec.Emit(models.Event{Kind: models.EventKindStepStarted, StepIndex: i})
 	begin := r.req.Output.End()
-	err := r.runner.execute(ctx, r.runner.stepRequest(r.req, r.target, r.exec.Emit), s)
+	request := r.runner.stepRequest(r.req, r.target, r.exec.Emit)
+	request.Record = r.exec.Record
+	err := r.runner.execute(ctx, request, s)
 	if err == nil {
 		r.exec.Emit(models.Event{Kind: models.EventKindStepCompleted, StepIndex: i})
 		return domainRuntime.ExecutionOutcomeSuccess

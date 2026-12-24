@@ -110,8 +110,8 @@ Records whether the arrow has an app that can be started (`AppPlaced`), or that 
 |---|---|---|
 | An install or update that succeeded | true | false |
 | An update or uninstall that failed or was cancelled | as it was; true if it was false | false |
-| An install that failed, or an install or update that Core's end interrupted | true | not known, nothing is installed |
-| An uninstall that Core's end interrupted | not known | not known |
+| An install that failed, or an install or update that Core finds cut off when it starts | true | not known, nothing is installed |
+| An uninstall that Core finds cut off when it starts | not known | not known |
 | A start that failed because it found no app | | false |
 
 ### `RefreshManifest` (`arrow.manifest_refreshed`)
@@ -209,7 +209,7 @@ The run of a method beside a running arrow, one at a time. They change `SideRun`
 
 ### `RecordDetached` (`runtime.detached`)
 
-Marks a row that an earlier version saved without births as `detached` when its number is in use. No row saved by this version becomes detached: its process is followed again. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate clears `Execution` (Quiver no longer monitors the process) but keeps `LastReturn` for diagnostics. The user must explicitly stop and restart the arrow to bring it back under Quiver's supervision.
+Marks a row that an earlier version saved without births as `detached` when its number is in use by a program that isn't recognised as the arrow's. No row saved by this version becomes detached: its process is followed again. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate clears `Execution` (Quiver no longer monitors the process) but keeps the number in `Process`, so that a stop never says stopped while it is in use, and `LastReturn` for diagnostics. The user must explicitly stop and restart the arrow to bring it back under Quiver's supervision.
 
 ### `RecoverInterrupted` (`runtime.recovered`)
 

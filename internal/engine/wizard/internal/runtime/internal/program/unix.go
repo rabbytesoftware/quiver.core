@@ -58,12 +58,13 @@ func (p *program) sendEach(
 ) error {
 	var failed []error
 	var told []domainRuntime.ProcessID
-	for next := p.noted; len(next) > 0; next = p.startedMeanwhile(told) {
+	for next := p.noted; len(next) > 0; next = p.notedWithout(told) {
 		if len(told) > 0 && ctx.Err() != nil {
 			return errors.Join(append(failed, errOutOfTime(ctx))...)
 		}
 		told = append(told, next...)
 		failed = append(failed, p.sendAll(next, sig))
+		p.Look()
 	}
 	return errors.Join(failed...)
 }
@@ -89,10 +90,9 @@ func (p *program) sendOne(
 	return deliver(process.PID, sig)
 }
 
-func (p *program) startedMeanwhile(
+func (p *program) notedWithout(
 	told []domainRuntime.ProcessID,
 ) []domainRuntime.ProcessID {
-	p.Look()
 	return slices.DeleteFunc(slices.Clone(p.noted), func(
 		process domainRuntime.ProcessID,
 	) bool {

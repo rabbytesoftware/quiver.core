@@ -177,3 +177,11 @@ func TestClearSurface_NamesItsEvent(t *testing.T) {
 	assert.Equal(t, "runtime.surface_cleared."+ns.String(), cmd.EventName())
 	assert.Equal(t, ns.String(), cmd.AggregateID())
 }
+
+func TestSetSurface_WithARunBeside_CarriesItAndTheProcess(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
+
+	assertCarriesTheRunBeside(t, row, commands.SetSurface{Namespace: testNs(), ExecutionID: "main"}, heldProcess())
+}

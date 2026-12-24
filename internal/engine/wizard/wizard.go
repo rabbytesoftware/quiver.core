@@ -2,8 +2,8 @@ package wizard
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -34,8 +34,9 @@ type (
 	Passage    = models.Passage
 	PathStatus = shelf.PathStatus
 
-	DetectRequest = models.DetectRequest
-	Detection     = models.Detection
+	DetectRequest    = models.DetectRequest
+	Detection        = models.Detection
+	RecogniseRequest = models.RecogniseRequest
 )
 
 const (
@@ -53,6 +54,7 @@ var (
 	ErrUnknownStepType = models.ErrUnknownStepType
 	ErrShuttingDown    = models.ErrShuttingDown
 	ErrVacuousProbe    = models.ErrVacuousProbe
+	ErrNotRecognised   = stopping.ErrNotRecognised
 
 	// ErrChecksumMismatch is what a failed fetch step's event carries when the
 	// downloaded content did not match the checksum its manifest declares.
@@ -62,9 +64,9 @@ var (
 )
 
 const (
-	attachPoll   = time.Second
 	endPatience  = 30 * time.Second
 	stepPatience = 30 * time.Second
+	attachPoll   = time.Second
 )
 
 type Wizard interface {
@@ -89,6 +91,11 @@ type Wizard interface {
 	IsSameProcess(
 		process domainRuntime.ProcessID,
 	) bool
+
+	Recognise(
+		ctx context.Context,
+		request RecogniseRequest,
+	) (domainRuntime.Process, bool)
 
 	Attach(
 		ctx context.Context,
@@ -184,20 +191,6 @@ func (w *wizard) Start(
 	return exec
 }
 
-func (w *wizard) starterOf(
-	req RunRequest,
-) func(
-	ctx context.Context,
-	run func(
-		ctx context.Context,
-	),
-) bool {
-	if req.Method == domain.MethodStop {
-		return w.work.Linger
-	}
-	return w.work.Go
-}
-
 func (w *wizard) perform(
 	ctx context.Context,
 	req RunRequest,
@@ -248,49 +241,6 @@ func (w *wizard) stop(
 	return w.stopping.Stop(ctx, req, stopped, exec)
 }
 
-func admitted(
-	caller context.Context,
-	req RunRequest,
-	run func(
-		ctx context.Context,
-	),
-) func(
-	ctx context.Context,
-) {
-	if EndsWithCore(req) {
-		return run
-	}
-	return func(context.Context) { go outlive(caller, run) }
-}
-
-func EndsWithCore(
-	req RunRequest,
-) bool {
-	return req.Beside || isOneShotMethod(req.Method) || slices.ContainsFunc(req.Steps, domainstep.OpensSurface)
-}
-
-func isOneShotMethod(
-	method string,
-) bool {
-	switch method {
-	case domain.MethodInstall, domain.MethodUninstall, domain.MethodUpdate, domain.MethodStop:
-		return true
-	default:
-		return false
-	}
-}
-
-func outlive(
-	ctx context.Context,
-	run func(
-		ctx context.Context,
-	),
-) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	run(ctx)
-}
-
 func (w *wizard) Probe(
 	ctx context.Context,
 	req RunRequest,
@@ -333,11 +283,33 @@ func (w *wizard) IsSameProcess(
 	return w.runtime.IsRunning(process)
 }
 
-func (w *wizard) EndProcess(
+func (w *wizard) Recognise(
 	ctx context.Context,
-	process domainRuntime.Process,
-) error {
-	return w.runtime.End(ctx, process, endPatience)
+	request RecogniseRequest,
+) (domainRuntime.Process, bool) {
+	running, err := w.runtime.Running(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "wizard: running programs can't be listed", "err", err)
+		return domainRuntime.Process{}, false
+	}
+	at := slices.IndexFunc(running, func(
+		program wizrt.Entry,
+	) bool {
+		return program.PID == request.PID
+	})
+	if at < 0 || request.WorkDir == "" || !running[at].StartedAt.Before(request.Before) {
+		return domainRuntime.Process{}, false
+	}
+
+	own := w.shelf.Own(ctx, request.WorkDir)
+	process := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: running[at].ProcessID, Own: own}}
+	program := w.runtime.Program(process)
+	program.Look()
+	left := program.Left()
+	if left == nil || !sighting.Belongs(program.Rest(), w.runtime.FolderOf(request.PID), own) {
+		return domainRuntime.Process{}, false
+	}
+	return *left, true
 }
 
 func (w *wizard) Attach(
@@ -346,7 +318,11 @@ func (w *wizard) Attach(
 ) Execution {
 	exec := models.NewExecution(1)
 	program := w.runtime.Program(process)
-	if !w.work.Go(ctx, func(ctx context.Context) { follow(ctx, program, exec) }) {
+	if !w.work.Go(ctx, func(
+		ctx context.Context,
+	) {
+		follow(ctx, program, exec)
+	}) {
 		exec.Release()
 	}
 	return exec
@@ -357,7 +333,9 @@ func follow(
 	program wizrt.Program,
 	exec *models.ExecutionImpl,
 ) {
-	moved := func(process domainRuntime.Process) {
+	moved := func(
+		process domainRuntime.Process,
+	) {
 		exec.Emit(Event{Kind: EventKindPID, Process: process})
 	}
 	if !program.Follow(ctx, attachPoll, moved) {
@@ -368,6 +346,13 @@ func follow(
 		exec.Emit(Event{Kind: EventKindLeft, Left: left})
 	}
 	exec.Finish(domainRuntime.ExecutionOutcomeUnknown)
+}
+
+func (w *wizard) EndProcess(
+	ctx context.Context,
+	process domainRuntime.Process,
+) error {
+	return w.runtime.End(ctx, process, endPatience)
 }
 
 func (w *wizard) Detect(
@@ -414,20 +399,6 @@ func (w *wizard) SetupPath(
 	ctx context.Context,
 ) (PathStatus, error) {
 	return w.shelf.SetupPath(ctx)
-}
-
-func (w *wizard) HasApp(
-	ctx context.Context,
-	workdir string,
-) (bool, error) {
-	_, err := w.shelf.AppEntry(ctx, workdir)
-	if errors.Is(err, shelf.ErrNoApp) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("has app %s: %w", workdir, err)
-	}
-	return true, nil
 }
 
 func (w *wizard) Shutdown(

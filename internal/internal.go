@@ -43,22 +43,12 @@ type Container struct {
 	App      *app.Container
 	API      *api.Container
 
-	// authGate is the same instance the v0 router already built its
-	// device-pairing middleware around. Start flips it once the listener
-	// scheme is known — see middleware.AuthGate's doc comment for why that
-	// reaches routes built before the flip.
 	authGate *middleware.AuthGate
 
 	listener *gateway.Lender
 
-	// recommendations is set only via WithRecommendations: Start then launches
-	// the home refresh loop, which searches real git hosts. It is opt-in so a
-	// container built for a test or a command never reaches one on its own.
 	recommendations bool
 
-	// loggerShutdown closes core.New/NewAt's log file handle. Closed last,
-	// after every other phase, so logging from their own shutdown still
-	// reaches the file.
 	loggerShutdown func() error
 
 	home io.Closer

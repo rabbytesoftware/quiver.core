@@ -103,3 +103,11 @@ func TestRestartExecution_KeepsThePortsAndWhoStartedIt(
 	run.Steps = []domainRuntime.StepProgress{}
 	assert.Equal(t, domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateRunning, Execution: &run}, got)
 }
+
+func TestRestartExecution_WithARunBeside_CarriesItAndTheProcess(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateInstalling, domain.MethodInstall)
+
+	assertCarriesTheRunBeside(t, row, commands.RestartExecution{Namespace: testNs(), ExecutionID: "main"}, heldProcess())
+}

@@ -9,8 +9,6 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/job"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
@@ -33,16 +31,6 @@ func attributesOf(
 	return attributes
 }
 
-func hold(
-	process domainRuntime.Process,
-) (func(), error) {
-	held, err := job.Open(process.ProcessID)
-	if err != nil {
-		return func() {}, err
-	}
-	return held.Close, held.Take(process.PID)
-}
-
 func awaitFirst(
 	pid int,
 ) error {
@@ -56,4 +44,17 @@ func awaitFirst(
 		return fmt.Errorf("process: wait for %d: %w", pid, err)
 	}
 	return nil
+}
+
+func hasEnded(
+	pid int,
+) bool {
+	process, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = windows.CloseHandle(process) }()
+
+	state, err := windows.WaitForSingleObject(process, 0)
+	return err == nil && state == windows.WAIT_OBJECT_0
 }

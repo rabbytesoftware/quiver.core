@@ -27,7 +27,7 @@ internal/api/        ← HTTP + WebSocket delivery (Gin)
 internal/app/        ← Orchestration: usecases, repositories, hub
 internal/engine/     ← Stateless business engines
 internal/adapter/    ← Storage backends (SQLite via Asynx + GORM)
-internal/core/       ← Process singletons: config, paths, logger, logring, fns, shutdown, turn
+internal/core/       ← Process singletons: config, metadata, selfmanifest, paths, logger, logring, fns, filelock, gateway, shutdown, starter, tick, turn
 internal/domain/     ← Pure types and state machines (no I/O, no internal imports)
 ```
 
@@ -36,9 +36,9 @@ internal/domain/     ← Pure types and state machines (no I/O, no internal impo
 | Layer | Key rule |
 |-------|----------|
 | `domain/` | No I/O. No imports from other internal packages. Pure types + state machines. |
-| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O. |
+| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O, `selfmanifest` (Core's own manifest), `filelock` (a lock on a file that one process holds at a time), `gateway` (the listener the API is served on), `shutdown` (background work that is ended with Core), `starter` (who started this Core, out of `QUIVER_STARTED_BY`), `tick` (waiting for the next tick or the end of a context), `turn` (one at a time for each key). |
 | `adapter/` | Asynx event store (SQLite) + generic `Store[T,K]` (sqlite/memory). |
-| `engine/` | Manifold, Vault, Wizard, DepTree, Netbridge, Surface. Each is independent — no engine imports another; manifold (and its Fletcher subengine) reaches `engine/provider` only through the `hosts.Host` interface wired in `engine/container.go`. |
+| `engine/` | Manifold, Vault, Wizard, DepTree, Netbridge, Surface, Transcript. Each is independent — no engine imports another; manifold (and its Fletcher subengine) reaches `engine/provider` only through the `hosts.Host` interface wired in `engine/container.go`. |
 | `app/` | Owns Asynx aggregates, composes engines + adapters into usecases, owns `WebSocketHub`. |
 | `api/` | Gin routes, Gorilla WebSocket. Maps HTTP ↔ usecase calls ↔ DTOs. Knows nothing about Asynx/commands/projections. |
 
@@ -57,7 +57,8 @@ a `run` of **the new binary** with the hidden `quiver self-update` command
 (`cmd/quiver/selfupdate.go`, logic in `internal/cli/selfupdate`). It detaches itself and exits,
 then the detached copy calls `POST /v0/system/shutdown`, waits for the old daemon to die, swaps
 the binary at the self path (the old one aside as `quiver.old-<n>`), starts the new daemon
-with the recorded arguments, health-checks it and rolls back on failure. The updater removes its own
+with the recorded arguments and the `QUIVER_STARTED_BY` id the old one had, health-checks it (one that
+answers `starting` is waited for as long as it says so) and rolls back on failure. The updater removes its own
 aside once the new daemon is healthy (never earlier: it is the rollback), and stale ones at the
 start of the next swap. Nothing else in the codebase is
 specific to core's update; do not add runtime-aggregate fields or lifecycle special cases
@@ -73,7 +74,7 @@ apiv0.New(appContainer)
 api.New(appContainer.Hub, buildInfo, v0Container)
 ```
 
-Read `internal/internal.go` for the current wiring.
+Read `internal/internal.go` for the current wiring. Before `engine.New` and until the API serves, `internal/notice.go` lends the listener to `api/v0/starting`, which answers `GET /v0/health` with `starting` and a reason and takes a local shutdown (`docs/spec/subscriptions.md` § What a starting Core says).
 
 ---
 
@@ -98,7 +99,7 @@ The canonical catalog aggregate, keyed by `namespace@selector`. Holds the compil
 | `absent` | `ready` |
 | `ready` | `running`, `installing`, `uninstalling`, `updating`, `outdated` |
 | `running` | `stopping`, `detached` |
-| `stopping` | `ready`, `draining` |
+| `stopping` | `ready`, `draining`, `detached` |
 | `draining` | `ready` |
 | `detached` | `ready`, `stopping`, `running` |
 | `installing` | `ready`, `absent` |
@@ -313,11 +314,11 @@ repositories/<name>/
 
 `repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface and the constructor, `arrow.go`, `runtime.go` and `graph.go` the consumer-side interfaces it is handed; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync, the services that run with an arrow, and removing dependencies nobody needs. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, `internal/cataloguing/` adding and removing a row and marking it as asked for by the user, `internal/validation/` the answer about a manifest, `internal/versioncheck/` one version check and the outdated badge it leaves, `internal/starcheck/` the stars of a repository and when they are asked for again, `internal/measuring/` the walks that count an arrow's folder, and `internal/watch/` the periodic version check. Its `internal/store/` answers through one folder per question under `store/internal/`: `listing/` the catalog's list, `catalogued/` the row a namespace names, `detail/` the detail view and the preview of what has no row, `uncatalogued/` the manifest of a namespace with no row, resolved once for everyone who asks at the same time, `search/` the catalog's search, and `versionclaim/` who may run the passive version check. `store/` itself keeps the interface, the vault and manifold resolution (`resolver.go`, `held.go`) and the selectors (`selector.go`).
 
-In the runtime repository, `internal/launch/` holds the Begin* commands, the check that a run could begin and the errors they answer with, `internal/stopping/` the wait for a runtime that is stopping, `internal/draining/` the count of one-shot drains a shutdown waits for, `internal/assembler/` what a run is made of (`planned.go` adds the exposed entries and the ports it opens), `internal/exposure/` keeps an arrow's open ports equal to its run, `internal/openport/` names the ports a run opens, `internal/methodlist/` lists what an arrow can do, and `internal/servicerun/` finds the services that run for another arrow.
+In the runtime repository, `internal/launch/` holds the Begin* commands, the check that a run could begin and the errors they answer with, `internal/stopping/` the wait for a runtime that is stopping, `internal/appwatch/` finds installed apps that were opened outside Quiver and has them followed, `internal/assembler/` what a run is made of (`planned.go` adds the exposed entries and the ports it opens), `internal/exposure/` keeps an arrow's open ports equal to its run, `internal/openport/` names the ports a run opens, `internal/methodlist/` lists what an arrow can do, `internal/servicerun/` finds the services that run for another arrow, `internal/siderun/` runs a method beside the arrow, `internal/printout/` keeps what a run prints through the transcript engine, and `drain.go` and `drain_stamp.go` turn a run's events into commands, stamp the catalog when it succeeded and tell `internal/placement/`, which decides what to record of the arrow's app, that it ended.
 
 `repositories/internal/` holds the container's wiring (§5.4): `lookup/` the catalog questions other repositories ask, `keepusage/` the measuring of an arrow's folder after a run that changed it, `manifestrefresh/` the refresh of a row's manifest before a run, `preinstalled/` the probe of an arrow that is already installed, and `shelfconfig/` the shelf settings as the recommendation repository takes them.
 
-Outside the repositories: `app/internal/legacydevice/` opens the device database of an earlier release and sets it aside once it is copied, and `app/internal/readmodel/` closes the read-model databases. In `engine/manifold`, `internal/parser/` turns manifest bytes into arrows and collections, `internal/draft/` tells whether a draft was built from another release than the ref asked, and gives the error for it, and `internal/published/` answers what a repository has released; `translator/arrow/v0/internal/` splits target selection into `basechain/`, `osmatch/` and `steplist/`. In `engine/wizard`, `internal/runner/` runs the steps of an execution and `internal/probe/` those of a probe.
+Outside the repositories: `app/internal/legacydevice/` opens the device database of an earlier release and sets it aside once it is copied, and `app/internal/readmodel/` closes the read-model databases. In `engine/manifold`, `internal/parser/` turns manifest bytes into arrows and collections, `internal/draft/` tells whether a draft was built from another release than the ref asked, and gives the error for it, and `internal/published/` answers what a repository has released; `translator/arrow/v0/internal/` splits target selection into `basechain/`, `osmatch/` and `steplist/`. In `engine/wizard`, `internal/runner/` runs the steps of an execution, `internal/probe/` those of a probe and `internal/stopping/` those of a stop; `admission.go` says which runs end with Core, and `Attach` in `wizard.go` follows a program this wizard didn't start. In `internal/runtime/internal/`, `process/` is what a step started, `program/` everybody who belongs to it (`Look` reads anew, `Left`, `Rest` and `Present` answer from the last look), `browser/` the person's default browser, `command/` the words of a command that launch something, `proclist/` and `job/` what the system says about processes. In `engine/transcript`, `internal/archive/` says which run is the newest and when a run's files go, `internal/recording/` holds the two halves of one run and who may still print into it, `internal/reading/` follows it, `internal/note/` writes the small files beside them, and `internal/filename/` turns a name into one every system can hold.
 
 ---
 
@@ -409,6 +410,7 @@ Each engine is an interface received through DI. Read the interface definitions 
 | `Wizard` | `engine/wizard` | Spawn and supervise processes for lifecycle steps; expose an arrow's `expose` entries on the OS (CLI commands, desktop entries) as part of its `_install`/`_update`/`_uninstall` runs; report and set up `PATH` |
 | `DepTree` | `engine/deptree` | Topological sort of dependency graphs |
 | `Netbridge` | `engine/netbridge` | Reserve port numbers for arrows, and open them on the router while a run needs them (see `docs/spec/netbridge.md`) |
+| `Transcript` | `engine/transcript` | Keep what a run prints, up to `output.max_bytes`, read and follow it; the files of a run stay while a program noted with `NoteWriters` still prints into them |
 | `Surface` | `engine/surface` | Provision the unix socket an arrow serves its interface on, probe readiness, and build the handlers behind `/v0/ui/:ns/*path` (see `docs/spec/surface.md`) |
 
 ---
@@ -441,7 +443,7 @@ RuntimeUsecase.Install → lifecycle.Install: dependency graph resolves topologi
 
 ### Runtime reaction flow
 
-The runtime repository subscribes to `runtime.begun.*`. On receipt: starts wizard, drains WizardEvent channel in a goroutine, translates events to Asynx commands (StepAdvanced, RecordPID, EndExecution). On successful install: calls arrow.MarkInstalled. An `_install` or `_update` run that fails on a checksum mismatch (`wizard.ErrChecksumMismatch` on its `step.failed` event) gets exactly one retry from the same drain goroutine: the manifest of the release the run builds (the row's `Resolved` for an install, the target the update began toward, `Lifecycle.UpdateTarget`, remembered for every row including quiver.core's own, for an update) is fetched again at its commit and staged on the row (`manifestrefresh.ManifestRefresh` in `repositories/internal/manifestrefresh` → `arrow.RefreshToTarget`), the steps are re-assembled with the answers the run was given, and `RestartExecution` swaps them into the running execution before `wizard.Start` runs them again. An identical re-assembled run, a failed refresh or any other failure is not retried.
+The runtime repository subscribes to `runtime.begun.*`. On receipt: starts wizard, drains WizardEvent channel in a goroutine, translates events to Asynx commands (StepAdvanced, RecordPID, EndExecution) and notes with the transcript who prints into the run (`pid` and `left` events). On successful install: calls arrow.MarkInstalled. An `_install` or `_update` run that fails on a checksum mismatch (`wizard.ErrChecksumMismatch` on its `step.failed` event) gets exactly one retry from the same drain goroutine: the manifest of the release the run builds (the row's `Resolved` for an install, the target the update began toward, `Lifecycle.UpdateTarget`, remembered for every row including quiver.core's own, for an update) is fetched again at its commit and staged on the row (`manifestrefresh.ManifestRefresh` in `repositories/internal/manifestrefresh` → `arrow.RefreshToTarget`), the steps are re-assembled with the answers the run was given, and `RestartExecution` swaps them into the running execution before `wizard.Start` runs them again. An identical re-assembled run, a failed refresh or any other failure is not retried.
 
 ### WebSocket broadcast
 
@@ -534,7 +536,7 @@ Injected via DI. Use vault to: store resolved manifests, retrieve cached manifes
 
 ### 15.8 Running steps — `engine/wizard`
 
-Injected via DI. Call `Start` from inside the `runtime` repository's reaction goroutine ONLY — never from usecases or handlers; the one usecase that holds the wizard is `PathUsecase`, and only for `PathStatus`/`SetupPath`. `wizard.Start(ctx, RunRequest)` returns a channel of WizardEvents. Drain the channel: step progress → AdvanceStep command, PID → RecordPID command, outcome → EndExecution command. Read `internal/engine/wizard/` for current types.
+Injected via DI. Call `Start` from inside the `runtime` repository's reaction goroutine ONLY — never from usecases or handlers; the one usecase that holds the wizard is `PathUsecase`, and only for `PathStatus`/`SetupPath`. `wizard.Start(ctx, RunRequest)` returns a channel of WizardEvents. Drain the channel: step progress → AdvanceStep command, PID → RecordPID command, `left` (who goes on when a program is over) → the transcript's note, outcome → EndExecution command. Read `internal/engine/wizard/` for current types.
 
 **Do NOT:** call wizard lifecycle methods from usecases, check process state via `os.FindProcess`.
 

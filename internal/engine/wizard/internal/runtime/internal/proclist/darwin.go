@@ -5,6 +5,7 @@ package proclist
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -104,8 +105,11 @@ func find(
 	pid int,
 ) (*unix.KinfoProc, error) {
 	proc, err := unix.SysctlKinfoProc(oneProcess, pid)
-	if err != nil || pid <= 0 {
+	if pid <= 0 || errors.Is(err, unix.EIO) || errors.Is(err, unix.ESRCH) {
 		return nil, fmt.Errorf("%w: %d", ErrNotRunning, pid)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("proclist: read %d: %w", pid, err)
 	}
 	return proc, nil
 }

@@ -257,7 +257,9 @@ func installing(
 			domainStep.NewExposeStep(string(domain.ExposeKindDesktop), "Tool", "${INSTALL_PATH}/tool"),
 		},
 	})
-	<-install.Done()
+	for event := range install.Events() {
+		event.Answer(nil)
+	}
 	require.Equal(t, domainRuntime.ExecutionOutcomeSuccess, install.Outcome())
 	return w, workdir
 }

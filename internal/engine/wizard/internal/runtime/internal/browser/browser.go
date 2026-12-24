@@ -39,7 +39,7 @@ func (b *browser) IsNamedIn(
 	own []string,
 ) bool {
 	theirs := b.chosen.ask()
-	return slices.ContainsFunc(command.Words(line), func(
+	return slices.ContainsFunc(command.Launched(line), func(
 		word string,
 	) bool {
 		program, isFound := command.Program(word)

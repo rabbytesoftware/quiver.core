@@ -56,3 +56,11 @@ func TestAdvanceStep_AStepOfTheStopEnds_KeepsTheProgramToStop(
 	assert.Equal(t, row.Process, got.Process)
 	assert.Equal(t, row.Execution, got.Execution.Stops)
 }
+
+func TestAdvanceStep_WithARunBeside_CarriesItAndTheProcess(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
+
+	assertCarriesTheRunBeside(t, row, commands.AdvanceStep{Namespace: testNs(), ExecutionID: "main"}, heldProcess())
+}

@@ -11,8 +11,9 @@ import (
 
 type held struct {
 	Run
-	readers  int
-	reported bool
+	readers   int
+	reported  bool
+	isUnnamed bool
 }
 
 func load(

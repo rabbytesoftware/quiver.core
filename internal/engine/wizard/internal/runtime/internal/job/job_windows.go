@@ -46,16 +46,8 @@ func Open(
 func (j *Job) Take(
 	pid int,
 ) error {
-	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
-	set, _, err := procSet.Call(
-		uintptr(j.handle),
-		windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&limits)),
-		unsafe.Sizeof(limits),
-	)
-	if set == 0 {
-		return fmt.Errorf("job: limits: %w", err)
+	if err := j.limit(windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK | windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE); err != nil {
+		return err
 	}
 
 	process, err := windows.OpenProcess(takeable, false, uint32(pid))
@@ -65,6 +57,27 @@ func (j *Job) Take(
 	defer func() { _ = windows.CloseHandle(process) }()
 	if err := windows.AssignProcessToJobObject(j.handle, process); err != nil {
 		return fmt.Errorf("job: take %d: %w", pid, err)
+	}
+	return nil
+}
+
+func (j *Job) LetOutlive() error {
+	return j.limit(windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK)
+}
+
+func (j *Job) limit(
+	flags uint32,
+) error {
+	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	limits.BasicLimitInformation.LimitFlags = flags
+	set, _, err := procSet.Call(
+		uintptr(j.handle),
+		windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)),
+		unsafe.Sizeof(limits),
+	)
+	if set == 0 {
+		return fmt.Errorf("job: limits: %w", err)
 	}
 	return nil
 }

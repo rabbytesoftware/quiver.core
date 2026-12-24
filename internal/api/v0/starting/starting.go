@@ -115,5 +115,6 @@ func (n *Notice) count(
 		n.open.Add(1)
 	case http.StateClosed, http.StateHijacked:
 		n.open.Done()
+	case http.StateActive, http.StateIdle:
 	}
 }

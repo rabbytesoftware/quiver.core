@@ -13,29 +13,32 @@ func takeAll(
 	for _, r := range line {
 		s.take(r)
 	}
-	s.end()
+	s.endCommand()
 }
 
-func TestSplitter_Take_JoinsWhatIsQuotedAndLeavesOutWhatIsEmpty(
+func TestSplitter_Take_JoinsWhatIsQuoted(
 	t *testing.T,
 ) {
-	tests := map[string][]string{
-		"":                {},
-		" ; ":             {},
-		`one "two three"`: {"one", "two three"},
-		`o"n"e`:           {"one"},
-		"one&&two|three":  {"one", "two", "three"},
-		`a "" b`:          {"a", "b"},
+	tests := map[string][][]word{
+		"":                               nil,
+		" ; ":                            nil,
+		`one "two three"`:                {{{text: "one"}, {text: "two three", isQuoted: true}}},
+		`o"n"e`:                          {{{text: "one", isQuoted: true}}},
+		"one&&two > three":               {{{text: "one"}}, {{text: "two"}, {text: "three"}}},
+		`A="1 2" b`:                      {{{text: "A=1 2", isQuoted: true, isNameRaw: true}, {text: "b"}}},
+		"a " + string(escape) + "\n b":   {{{text: "a"}, {text: "b"}}},
+		"a " + string(escape) + "\r\n b": {{{text: "a"}, {text: "b"}}},
+		`a "" b`:                         {{{text: "a"}, {isQuoted: true}, {text: "b"}}},
 	}
 	for line, want := range tests {
 		t.Run(line, func(
 			t *testing.T,
 		) {
-			s := &splitter{words: []string{}}
+			s := &splitter{}
 
 			takeAll(s, line)
 
-			assert.Equal(t, want, s.words)
+			assert.Equal(t, want, s.commands)
 		})
 	}
 }

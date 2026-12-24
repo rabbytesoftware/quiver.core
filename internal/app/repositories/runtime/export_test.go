@@ -21,7 +21,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-// Re-export for tests.
 type ResolvedExecution = assembler.ResolvedExecution
 
 func NewTestable(

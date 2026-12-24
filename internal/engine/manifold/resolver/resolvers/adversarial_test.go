@@ -52,15 +52,10 @@ func lsRemotePeeled(t *testing.T, dir string) map[string]string {
 	return tags
 }
 
-// TestAdversarial_Refs_AnnotatedRollingTagRecordsTheCommit builds a repo with
-// the real git CLI: an annotated rolling tag force-moved to a new commit, a
-// lightweight rolling tag, a tag of a tag, and a branch. The snapshot must
-// record the commit each tag names (never a tag object) and agree with
-// git ls-remote.
-func TestAdversarial_Refs_AnnotatedRollingTagRecordsTheCommit(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git CLI not installed")
-	}
+func TestAdversarial_Refs_AnnotatedRollingTagRecordsTheCommit(
+	t *testing.T,
+) {
+	requireGit(t)
 	dir := t.TempDir()
 	gitCLI(t, dir, "init", "-q", "-b", "main")
 	gitCLI(t, dir, "commit", "-q", "--allow-empty", "-m", "one")

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"time"
 
 	"github.com/char2cs/asynx"
 
@@ -90,6 +89,7 @@ func (d *drain) apply(
 ) {
 	d.noteWriters(ctx, evt.Writers())
 	if d.report.superseded {
+		evt.Answer(apperrors.ErrExecutionSuperseded)
 		return
 	}
 	d.report.observe(evt)
@@ -161,11 +161,13 @@ func (d *drain) pid(
 	ctx context.Context,
 	evt wizardPkg.Event,
 ) {
-	d.dropped(ctx, "pid", SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordPID{
+	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordPID{
 		Namespace:   d.ns,
 		ExecutionID: d.executionID,
 		Process:     evt.Process,
-	}))
+	})
+	evt.Answer(err)
+	d.dropped(ctx, "pid", err)
 }
 
 func (d *drain) openedSurface(
@@ -279,39 +281,6 @@ func (d *drain) followLeft(
 		return
 	}
 	follow(ctx, rt, *rt.Process, d.hooks, d.axRuntime, d.attacher)
-}
-
-func (d *drain) stampCatalog(
-	ctx context.Context,
-) {
-	if err := d.stamp(ctx, time.Now().UTC()); err != nil {
-		slog.ErrorContext(ctx, "runtime: stamping the catalog failed", "ns", d.ns, "method", d.method, "err", err)
-	}
-}
-
-func (d *drain) removePrintout(
-	ctx context.Context,
-) {
-	if d.method != domain.MethodUninstall || d.hooks.Printout == nil {
-		return
-	}
-	d.hooks.Printout.Remove(ctx, d.ns)
-}
-
-func (d *drain) stamp(
-	ctx context.Context,
-	at time.Time,
-) error {
-	switch d.method {
-	case domain.MethodInstall:
-		return d.hooks.MarkInstalled(ctx, d.ns, at)
-	case domain.MethodUninstall:
-		return d.hooks.MarkUninstalled(ctx, d.ns)
-	case domain.MethodExecute:
-		return d.hooks.MarkLastUsed(ctx, d.ns, at)
-	default:
-		return nil
-	}
 }
 
 func (d *drain) reconcileVersionBadge(
