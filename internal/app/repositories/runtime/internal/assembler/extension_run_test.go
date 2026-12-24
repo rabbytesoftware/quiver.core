@@ -135,9 +135,9 @@ func TestExtensionRun_AFolder(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, command := range []string{"./add ${PARENT_PATH}", addTool, "./add ${INSTALL_PATH}"} {
-				assertFolder(t, tc.folder, command, tc.isPlain)
-			}
+			assertFolder(t, tc.folder, "./add ${PARENT_PATH}", tc.isPlain)
+			assertFolder(t, tc.folder, "./add ${INSTALL_PATH}", tc.isPlain)
+			assertFolder(t, tc.folder, addTool, tc.isPlain)
 		})
 	}
 }

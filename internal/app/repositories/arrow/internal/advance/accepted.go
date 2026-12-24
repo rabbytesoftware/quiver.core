@@ -46,12 +46,17 @@ func fitting(
 		ctx context.Context,
 		arrow *domain.Arrow,
 	) (bool, error) {
-		err := check(ctx, identity, newest, arrow)
-		if errors.Is(err, apperrors.ErrExtensionNotAccepted) {
-			return false, nil
-		}
-		return err == nil, err
+		return isAccepted(check(ctx, identity, newest, arrow))
 	}
+}
+
+func isAccepted(
+	err error,
+) (bool, error) {
+	if errors.Is(err, apperrors.ErrExtensionNotAccepted) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func releaseOf(
