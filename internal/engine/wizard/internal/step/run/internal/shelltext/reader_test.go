@@ -10,7 +10,9 @@ func readAll(
 	r *reader,
 ) (read string) {
 	for !r.isAtEnd() {
-		read += r.take()
+		next := r.next()
+		read += next.text
+		r.follow(next)
 	}
 	return read
 }
@@ -46,7 +48,7 @@ func TestReader_KnowsWhereEachPartStands(
 			r := newReader(tc.text)
 
 			assert.Equal(t, tc.text, readAll(r))
-			assert.Equal(t, tc.want, r.kind())
+			assert.Equal(t, tc.want, r.top().kind)
 		})
 	}
 }

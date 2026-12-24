@@ -7,9 +7,9 @@ import (
 )
 
 const (
-	nameOpen  = "${"
-	nameClose = "}"
-	carrier   = "QUIVER_TEXT_"
+	carrier = "QUIVER_TEXT_"
+	escape  = `\`
+	dollar  = "$"
 )
 
 type writer struct {
@@ -21,16 +21,24 @@ type writer struct {
 }
 
 func (w *writer) next() {
-	if name, isName := w.reader.escapedName(); isName && w.keeps(name) {
-		w.reader.skip(len(`\`))
+	if name, isName := w.reader.nameBehind(escape); isName && w.keeps(name) {
+		w.reader.skip(len(escape))
+	}
+	if name, isName := w.reader.nameBehind(dollar); isName && w.keeps(name) {
+		w.out.WriteString(escape + dollar)
+		w.reader.skip(len(dollar))
 	}
 	name, isName := w.reader.name()
 	if !isName {
-		w.out.WriteString(w.reader.take())
+		next := w.reader.next()
+		w.out.WriteString(next.text)
+		w.reader.follow(next)
 		return
 	}
-	w.out.WriteString(w.textOf(name))
-	w.reader.skip(len(nameOpen + name + nameClose))
+	carrying := carrier + strconv.Itoa(len(w.env))
+	w.out.WriteString(w.textOf(name, carrying))
+	w.carry(name, carrying)
+	w.reader.skip(len(asWritten(name)))
 }
 
 func (w *writer) keeps(
@@ -42,25 +50,34 @@ func (w *writer) keeps(
 
 func (w *writer) textOf(
 	name string,
+	carrying string,
 ) string {
-	if !w.keeps(name) {
+	at := w.reader.top().kind
+	switch {
+	case !w.keeps(name):
 		return w.vars[name]
+	case at.readsNothing():
+		return asWritten(name)
+	case at.runsCommands():
+		return `"` + asWritten(carrying) + `"`
+	default:
+		return asWritten(carrying)
 	}
-	written, at := nameOpen+name+nameClose, w.reader.kind()
-	if at.readsNothing() {
-		return written
-	}
-	carried := nameOpen + w.carry(written) + nameClose
-	if at.runsCommands() {
-		return `"` + carried + `"`
-	}
-	return carried
 }
 
 func (w *writer) carry(
-	written string,
-) string {
-	carrying := carrier + strconv.Itoa(len(w.env))
-	w.env[carrying] = written
-	return carrying
+	name string,
+	carrying string,
+) {
+	if !w.keeps(name) {
+		return
+	}
+	if !w.reader.top().kind.readsNothing() {
+		w.env[carrying] = asWritten(name)
+	}
+	variable := variableOf(name)
+	if _, isThere := w.env[variable]; variable == "" || isThere && variable != name {
+		return
+	}
+	w.env[variable] = asWritten(name)
 }

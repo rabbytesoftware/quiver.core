@@ -1,12 +1,15 @@
 package shelltext
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 const (
-	beforeWord     = " \t\n;&|()<>"
-	continuedLine  = "\\\n"
-	arithmeticOpen = "(("
-	arithmeticEnd  = "))"
+	beforeWord    = " \t\n;&|()<>"
+	continuedLine = "\\\n"
+	escapedQuote  = `\"`
+	processNumber = "$$"
 )
 
 type reader struct {
@@ -33,8 +36,22 @@ func (r *reader) rest() string {
 	return r.text[r.at:]
 }
 
-func (r *reader) kind() kind {
-	return r.top().kind
+func (r *reader) top() frame {
+	return r.frames[len(r.frames)-1]
+}
+
+func (r *reader) name() (string, bool) {
+	return nameAtStart(r.rest())
+}
+
+func (r *reader) nameBehind(
+	mark string,
+) (string, bool) {
+	behind, isMarked := strings.CutPrefix(r.rest(), mark)
+	if !isMarked || r.top().kind.readsNothing() {
+		return "", false
+	}
+	return nameAtStart(behind)
 }
 
 func (r *reader) skip(
@@ -44,82 +61,52 @@ func (r *reader) skip(
 	r.last, r.isAtWord = "", false
 }
 
-func (r *reader) name() (string, bool) {
-	return nameAtStart(r.rest())
-}
-
-func (r *reader) escapedName() (string, bool) {
-	escaped, isEscaped := strings.CutPrefix(r.rest(), `\`)
-	if !isEscaped || r.kind().readsNothing() {
-		return "", false
-	}
-	return nameAtStart(escaped)
-}
-
-func nameAtStart(
-	text string,
-) (string, bool) {
-	body, isOpen := strings.CutPrefix(text, nameOpen)
-	name, _, isClosed := strings.Cut(body, nameClose)
-	return name, isOpen && isClosed
-}
-
-func (r *reader) take() string {
-	left, wasAtWord := r.top(), r.isAtWord
-	taken := r.taken()
-	r.skip(len(taken))
-	r.last = taken
-	r.isAtWord = r.startsWord(left, wasAtWord)
-	return taken
+func (r *reader) follow(
+	next move,
+) {
+	r.isAtWord = r.startsWord(next)
+	r.at += len(next.text)
+	r.last, r.frames, r.waiting = next.text, next.frames, next.waiting
 }
 
 func (r *reader) startsWord(
-	left frame,
-	wasAtWord bool,
+	next move,
 ) bool {
-	switch r.last {
+	switch next.text {
 	case continuedLine:
-		return wasAtWord
+		return r.isAtWord
 	case "`":
-		return r.kind() == backtick
-	case left.until:
-		return left.isCommand
+		return len(next.frames) > len(r.frames)
+	case r.top().until:
+		return r.top().isCommand
 	default:
-		return r.last[0] != '\\' && strings.IndexByte(beforeWord, r.last[len(r.last)-1]) >= 0
+		return next.text[0] != '\\' && strings.IndexByte(beforeWord, next.text[len(next.text)-1]) >= 0
 	}
 }
 
-func (r *reader) top() frame {
-	return r.frames[len(r.frames)-1]
-}
-
-func (r *reader) taken() string {
-	top := r.top()
-	rest := r.rest()
+func (r *reader) next() move {
+	top, rest := r.top(), r.rest()
 	if top.kind == document || top.kind == quotedDocument {
-		return r.takenInDocument(rest, top)
+		return r.inDocument(rest)
 	}
 	if opened := r.openBacktick(); rest[0] == '`' && opened > 0 {
-		r.frames = r.frames[:opened]
-		return rest[:1]
+		return r.closing(opened, "`")
 	}
 	if top.kind == comment && rest[0] == '\n' {
-		r.pop()
-		return r.takenInCommand(rest)
+		return r.afterComment()
 	}
 	if top.until != "" && strings.HasPrefix(rest, top.until) {
-		r.pop()
-		return top.until
+		return r.closing(len(r.frames)-1, top.until)
 	}
 	switch {
 	case top.kind.readsNothing():
-		return rest[:1]
+		return r.staying(rest[:1])
 	case top.kind == double:
-		return r.takenInDouble(rest)
+		return r.inDouble(rest)
 	case top.kind == arithmetic:
-		return r.takenInArithmetic(rest)
+		return r.inArithmetic(rest)
 	default:
-		return r.takenInCommand(rest)
+		return r.inCommand(rest)
 	}
 }
 
@@ -132,122 +119,109 @@ func (r *reader) openBacktick() int {
 	return 0
 }
 
-func (r *reader) takenInDocument(
+func (r *reader) readsEscapedQuotes() bool {
+	opened := r.openBacktick()
+	return opened > 0 && r.frames[opened-1].kind == double
+}
+
+func (r *reader) inDocument(
 	rest string,
-	top frame,
-) string {
+) move {
+	top := r.top()
 	line, _, _ := strings.Cut(rest, "\n")
 	word := line
 	if top.isIndented {
 		word = strings.TrimLeft(line, "\t")
 	}
 	if r.last == "\n" && word == top.until {
-		r.pop()
-		return line
+		return r.closing(len(r.frames)-1, line)
 	}
 	if top.kind == quotedDocument {
-		return rest[:1]
+		return r.staying(rest[:1])
 	}
-	return r.takenInDouble(rest)
+	return r.inDouble(rest)
 }
 
-func (r *reader) takenInDouble(
+func (r *reader) inDouble(
 	rest string,
-) string {
-	_, isEscapedName := r.escapedName()
+) move {
+	_, isBehindEscape := r.nameBehind(escape)
 	switch {
-	case isEscapedName:
-		return rest[:1]
+	case isBehindEscape:
+		return r.staying(escape)
 	case rest[0] == '\\':
-		return rest[:min(len(rest), len(`\\`))]
-	case strings.HasPrefix(rest, "$") && isArithmetic(rest[1:]):
-		return r.push(frame{kind: arithmetic, until: arithmeticEnd}, "$"+arithmeticOpen)
+		return r.staying(rest[:min(len(rest), len(`\\`))])
+	case strings.HasPrefix(rest, processNumber):
+		return r.staying(processNumber)
+	case rest[0] == '$' && isArithmetic(rest[1:]):
+		return r.opening(frame{kind: arithmetic, until: arithmeticEnd}, "$"+arithmeticOpen)
 	case strings.HasPrefix(rest, "$("):
-		return r.push(frame{kind: command, until: ")"}, "$(")
+		return r.opening(frame{kind: command, until: ")"}, "$(")
 	case rest[0] == '`':
-		return r.push(frame{kind: backtick}, "`")
+		return r.opening(frame{kind: backtick}, "`")
 	default:
-		return rest[:1]
+		return r.staying(rest[:1])
 	}
 }
 
-func (r *reader) takenInArithmetic(
+func (r *reader) inArithmetic(
 	rest string,
-) string {
+) move {
 	if rest[0] == '(' {
-		return r.push(frame{kind: arithmetic, until: ")"}, "(")
+		return r.opening(frame{kind: arithmetic, until: ")"}, "(")
 	}
-	return r.takenInDouble(rest)
+	return r.inDouble(rest)
 }
 
-func isArithmetic(
-	text string,
-) bool {
-	if !strings.HasPrefix(text, arithmeticOpen) {
-		return false
-	}
-	depth := 0
-	for i, letter := range text {
-		depth += depthOf(letter)
-		if depth == 1 && letter == ')' {
-			return strings.HasPrefix(text[i:], arithmeticEnd)
-		}
-	}
-	return false
-}
-
-func depthOf(
-	letter rune,
-) int {
-	switch letter {
-	case '(':
-		return 1
-	case ')':
-		return -1
-	default:
-		return 0
-	}
-}
-
-func (r *reader) takenInCommand(
+func (r *reader) inCommand(
 	rest string,
-) string {
+) move {
 	switch {
+	case strings.HasPrefix(rest, escapedQuote) && r.readsEscapedQuotes():
+		return r.opening(frame{kind: double, until: escapedQuote}, escapedQuote)
 	case rest[0] == '\'':
-		return r.push(frame{kind: single, until: "'"}, "'")
+		return r.opening(frame{kind: single, until: "'"}, "'")
 	case rest[0] == '"':
-		return r.push(frame{kind: double, until: `"`}, `"`)
+		return r.opening(frame{kind: double, until: `"`}, `"`)
 	case isArithmetic(rest):
-		return r.push(frame{kind: arithmetic, until: arithmeticEnd, isCommand: true}, arithmeticOpen)
+		return r.opening(frame{kind: arithmetic, until: arithmeticEnd, isCommand: true}, arithmeticOpen)
 	case rest[0] == '(':
-		return r.push(frame{kind: command, until: ")", isCommand: true}, "(")
+		return r.opening(frame{kind: command, until: ")", isCommand: true}, "(")
 	case rest[0] == '#' && r.isAtWord:
-		return r.push(frame{kind: comment}, "#")
-	case strings.HasPrefix(rest, hereString):
-		return hereString
-	case strings.HasPrefix(rest, documentOpen):
-		return r.waitFor(readHereDocument(rest))
-	case rest[0] == '\n' && len(r.waiting) > 0:
-		return r.openDocuments()
+		return r.opening(frame{kind: comment}, "#")
 	default:
-		return r.takenInDouble(rest)
+		return r.inRedirection(rest)
 	}
 }
 
-func (r *reader) waitFor(
-	next hereDocument,
-	written string,
-) string {
-	r.waiting = append(r.waiting, next)
-	return written
+func (r *reader) inRedirection(
+	rest string,
+) move {
+	switch {
+	case strings.HasPrefix(rest, hereString):
+		return r.staying(hereString)
+	case strings.HasPrefix(rest, documentOpen):
+		next, written := readHereDocument(rest)
+		return move{text: written, frames: r.frames, waiting: append(slices.Clone(r.waiting), next)}
+	case rest[0] == '\n':
+		return r.endingLine(r.frames)
+	default:
+		return r.inDouble(rest)
+	}
 }
 
-func (r *reader) openDocuments() string {
-	for i := len(r.waiting) - 1; i >= 0; i-- {
-		r.frames = append(r.frames, documentFrame(r.waiting[i]))
+func (r *reader) afterComment() move {
+	return r.endingLine(r.frames[:len(r.frames)-1])
+}
+
+func (r *reader) endingLine(
+	frames []frame,
+) move {
+	opened := slices.Clone(frames)
+	for _, next := range slices.Backward(r.waiting) {
+		opened = append(opened, documentFrame(next))
 	}
-	r.waiting = nil
-	return "\n"
+	return move{text: "\n", frames: opened}
 }
 
 func documentFrame(
@@ -260,14 +234,22 @@ func documentFrame(
 	return opened
 }
 
-func (r *reader) push(
-	next frame,
-	opening string,
-) string {
-	r.frames = append(r.frames, next)
-	return opening
+func (r *reader) staying(
+	text string,
+) move {
+	return move{text: text, frames: r.frames, waiting: r.waiting}
 }
 
-func (r *reader) pop() {
-	r.frames = r.frames[:len(r.frames)-1]
+func (r *reader) opening(
+	next frame,
+	text string,
+) move {
+	return move{text: text, frames: append(slices.Clone(r.frames), next), waiting: r.waiting}
+}
+
+func (r *reader) closing(
+	left int,
+	text string,
+) move {
+	return move{text: text, frames: r.frames[:left], waiting: r.waiting}
 }

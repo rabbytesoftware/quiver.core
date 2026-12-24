@@ -7,21 +7,6 @@ import (
 
 const underscore = '_'
 
-func variablesOf(
-	kept []string,
-) map[string]string {
-	env := make(map[string]string, len(kept))
-	for _, name := range kept {
-		variable := variableOf(name)
-		_, isThere := env[variable]
-		if variable == "" || isThere && variable != name {
-			continue
-		}
-		env[variable] = nameOpen + name + nameClose
-	}
-	return env
-}
-
 func variableOf(
 	name string,
 ) string {

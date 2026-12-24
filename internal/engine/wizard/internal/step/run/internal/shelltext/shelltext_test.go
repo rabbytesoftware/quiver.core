@@ -81,6 +81,12 @@ func TestFill_TheProgramSeesTheNameAsItWasWritten(
 		{"another name for a second shell", "sh -c \"" + `printf '[%s]' dir/${DATA_DIR}` + "\"", "[dir/${DATA_DIR}]"},
 		{"another name in single quotes for a second shell", `sh -c 'printf "[%s]" "dir/${DATA_DIR}"'`, "[dir/${DATA_DIR}]"},
 		{"a default for a second shell", `sh -c 'printf "[%s]" "${EMPTY:-/}"'`, "[${EMPTY:-/}]"},
+		{"a default with a command and quotes", show + `"${DIR:-$(dirname "${0}")}"`, `[${DIR:-$(dirname "${0}")}]`},
+		{"a default with a name", show + `"${DATA:-"${HOME}/x y"}/app"`, `[${DATA:-"${HOME}/x y"}/app]`},
+		{"a default with a name for a second shell", `sh -c 'printf "[%s]" "${DATA:-${HOME}/share}/app"'`, "[${DATA:-${HOME}/share}/app]"},
+		{"in escaped quotes in backticks in quotes", show + "\"`printf %s \\\"${REF:-a  b}\\\"`\"", "[${REF:-a  b}]"},
+		{"after a document whose end has a space", "cat <<'END OF'\n${REF}\nEND OF\n" + show + "'${REF}'", "${REF}\n[${REF}]"},
+		{"behind a dollar", show + `"$${REF}" $${REF}`, "[$${REF}][$${REF}]"},
 		{"in a second shell", "sh -c \"" + `printf '[%s]' dir/${REF}` + "\"", "[dir/${REF}]"},
 	}
 	kept := []string{"REF", "OTHER", "DATA_DIR", "EMPTY:-/", "REF:-$(echo x y)", "github.com/acme/library.MARK"}
@@ -98,23 +104,25 @@ func TestFill_WhatIsBuilt(
 	t *testing.T,
 ) {
 	vars := map[string]string{"FOLDER": "/quiver", "REF": "v1;reboot"}
-	reserved := map[string]string{"REF": "${REF}"}
 	testCases := []struct {
 		name    string
 		command string
 		want    shelltext.Text
 	}{
-		{"nothing to keep", "rm ${FOLDER}/x", shelltext.Text{Command: "rm /quiver/x", Env: reserved}},
-		{"a value behind a backslash", `rm \${FOLDER}`, shelltext.Text{Command: `rm \/quiver`, Env: reserved}},
-		{"a name that is not closed", "rm ${REF", shelltext.Text{Command: "rm ${REF", Env: reserved}},
-		{"a quote that is not closed", "rm 'x ${REF}", shelltext.Text{Command: "rm 'x ${REF}", Env: reserved}},
-		{"a backslash at the end", `rm x\`, shelltext.Text{Command: `rm x\`, Env: reserved}},
-		{"a document that is not named", "cat <<", shelltext.Text{Command: "cat <<", Env: reserved}},
+		{"nothing to keep", "rm ${FOLDER}/x", shelltext.Text{Command: "rm /quiver/x", Env: map[string]string{}}},
+		{"a value behind a backslash", `rm \${FOLDER}`, shelltext.Text{Command: `rm \/quiver`, Env: map[string]string{}}},
+		{"a name that is not closed", "rm ${REF", shelltext.Text{Command: "rm ${REF", Env: map[string]string{}}},
+		{"a quote that is not closed", "rm 'x ${REF}", shelltext.Text{Command: "rm 'x ${REF}", Env: map[string]string{"REF": "${REF}"}}},
+		{"a backslash at the end", `rm x\`, shelltext.Text{Command: `rm x\`, Env: map[string]string{}}},
+		{"a document that is not named", "cat <<", shelltext.Text{Command: "cat <<", Env: map[string]string{}}},
 		{"a text for a program", "cat <<<${REF}", shelltext.Text{
-			Command: `cat <<<"${QUIVER_TEXT_1}"`, Env: map[string]string{"REF": "${REF}", "QUIVER_TEXT_1": "${REF}"},
+			Command: `cat <<<"${QUIVER_TEXT_0}"`, Env: map[string]string{"REF": "${REF}", "QUIVER_TEXT_0": "${REF}"},
+		}},
+		{"behind the number of the process", "echo $$${OTHER}", shelltext.Text{
+			Command: `echo $$"${QUIVER_TEXT_0}"`, Env: map[string]string{"OTHER": "${OTHER}", "QUIVER_TEXT_0": "${OTHER}"},
 		}},
 		{"a name without a value", "rm ${OTHER}", shelltext.Text{
-			Command: `rm "${QUIVER_TEXT_1}"`, Env: map[string]string{"REF": "${REF}", "QUIVER_TEXT_1": "${OTHER}"},
+			Command: `rm "${QUIVER_TEXT_0}"`, Env: map[string]string{"OTHER": "${OTHER}", "QUIVER_TEXT_0": "${OTHER}"},
 		}},
 	}
 	for _, tc := range testCases {
