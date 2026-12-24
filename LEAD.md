@@ -208,3 +208,9 @@ The review of the code agrees with 9afe2cad too. Five rare ones, and with 61 to 
 72. transcript/internal/recording/older.go:44: when `.old-<n>` can be neither emptied nor removed, `settle` fails at every tick, `trim` never copies and the file has no limit any more. Go on without it. Test.
 wizard's base_process.go has 494 lines: whatever is added there goes elsewhere.
 Then the full checks, the job `test-coverage`, and FINISHED with the hash.
+
+## 22:22Z
+73. CI (ubuntu, -race) with the output at 7c82d6d6: `TestOutputIntegration/TestPrintsALotWithoutALine_KeepsTheEnd` failed once, at output_test.go:154 and 155: the follower was told "ended", but neither what it had heard nor the saved output read after that ended with `alast\n` (2.94 s; the run before passed with the same code). So "ended" was said, or the run counted as over, before the last of it was kept, or a trim dropped the end. Your later test connects again and waits for the end of the run, which wouldn't notice that.
+- Find which of the two it was at 7c82d6d6 (a loaded machine, many runs), and say whether 33 to 60 mended it and by what.
+- Keep it noticed: whenever a follower is told "ended", what it heard ends with `alast\n`, or it was marked as cut and the saved output, read right then, does. Only a connection that was cut without "ended" may connect again.
+- 200 runs of it with busy loops beside, 0 failures, then FINISHED together with 61 to 72.
