@@ -27,6 +27,7 @@ func TestSocketListener_Close_RemovesFile(
 	_, err = os.Stat(path)
 	assert.True(t, os.IsNotExist(err), "socket file should be removed after Close")
 }
+
 func TestSocketListener_Close_LeavesAnotherListenersSocketAlone(
 	t *testing.T,
 ) {
