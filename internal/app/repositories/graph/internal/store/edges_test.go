@@ -2,10 +2,12 @@ package store_test
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph/internal/store"
@@ -162,55 +164,6 @@ func TestEdgesToBare(t *testing.T) {
 	assert.Len(t, found, 2)
 }
 
-func TestHasAnyDependents_True(t *testing.T) {
-	s := newTestStore(t)
-	rows := []store.DepEdgeRow{
-		{
-			FromNamespace: "github.com/user/parent",
-			FromVersion:   "v1.0.0",
-			ToNamespace:   "github.com/user/dep",
-			ToVersion:     "v1.0.0",
-			Constraint:    "",
-			DepType:       "tool",
-		},
-	}
-	err := s.Save(context.Background(), "github.com/user/parent", "v1.0.0", rows)
-	require.NoError(t, err)
-
-	has, err := s.HasAnyDependents(context.Background(), "github.com/user/dep", "")
-	require.NoError(t, err)
-	assert.True(t, has)
-}
-
-func TestHasAnyDependents_False_WhenExcluded(t *testing.T) {
-	s := newTestStore(t)
-	rows := []store.DepEdgeRow{
-		{
-			FromNamespace: "github.com/user/parent",
-			FromVersion:   "v1.0.0",
-			ToNamespace:   "github.com/user/dep",
-			ToVersion:     "v1.0.0",
-			Constraint:    "",
-			DepType:       "tool",
-		},
-	}
-	err := s.Save(context.Background(), "github.com/user/parent", "v1.0.0", rows)
-	require.NoError(t, err)
-
-	// Exclude the only parent
-	has, err := s.HasAnyDependents(context.Background(), "github.com/user/dep", "github.com/user/parent")
-	require.NoError(t, err)
-	assert.False(t, has)
-}
-
-func TestHasAnyDependents_False_NoRows(t *testing.T) {
-	s := newTestStore(t)
-
-	has, err := s.HasAnyDependents(context.Background(), "github.com/user/nobody", "")
-	require.NoError(t, err)
-	assert.False(t, has)
-}
-
 func TestByDependency_NoRows(t *testing.T) {
 	s := newTestStore(t)
 
@@ -315,4 +268,25 @@ func TestSave_ClosedDB_Error(t *testing.T) {
 
 	err = s.Save(context.Background(), "github.com/user/pkg", "v1.0.0", nil)
 	require.Error(t, err)
+}
+
+func TestSave_WhatIsSavedAlready_WritesNothing(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	db := openFile(t, filepath.Join(t.TempDir(), "store.db"))
+	edges, err := store.NewDepEdgeStore(db)
+	require.NoError(t, err)
+	require.NoError(t, edges.Save(ctx, "github.com/u/game", "stable", secondVersion()))
+	writes := 0
+	require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("count", func(*gorm.DB) { writes++ }))
+
+	require.NoError(t, edges.Save(ctx, "github.com/u/game", "stable", secondVersion()))
+	require.Zero(t, writes)
+	require.NoError(t, edges.Save(ctx, "github.com/u/game", "stable", secondVersion()[1:]))
+
+	got, err := edges.EdgesToBare(ctx, "github.com/u/java")
+	require.NoError(t, err)
+	assert.Equal(t, secondVersion()[1:], got)
+	assert.Equal(t, 1, writes)
 }

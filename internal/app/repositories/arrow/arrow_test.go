@@ -97,6 +97,20 @@ func TestList_DelegatesToCQRS(t *testing.T) {
 	assert.Equal(t, testNs().BareNamespace(), result[0].Namespace)
 }
 
+func TestListRepository_IsTheStores(
+	t *testing.T,
+) {
+	want := []domain.Arrow{*testArrow()}
+	r := &arrowStoreMocks.MockCQRS{
+		ListRepositoryFn: func(context.Context, domain.Namespace) ([]domain.Arrow, error) { return want, nil },
+	}
+
+	got, err := arrowRepo.NewTestable(r, newTestAsynxArrow(t), nil, nil).ListRepository(context.Background(), testNs())
+
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+}
+
 func TestList_Error(t *testing.T) {
 	r := &arrowStoreMocks.MockCQRS{
 		ListFn: func(ctx context.Context, userInstalled *bool) ([]models.ArrowView, error) {

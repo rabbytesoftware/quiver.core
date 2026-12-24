@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -19,7 +18,7 @@ type TargetDeps interface {
 	Retire(
 		ctx context.Context,
 		names []domain.Namespace,
-	) error
+	) ([]domain.Namespace, error)
 }
 
 type targetDeps struct {
@@ -40,14 +39,13 @@ func (t *targetDeps) Compare(
 	current *domain.Arrow,
 	target *domain.Arrow,
 ) (TargetChange, error) {
-	before := t.graph.Declared(current)
-	after := t.graph.Declared(target)
-	for _, dep := range after {
+	for _, dep := range t.graph.Declared(target) {
 		if namesRow(dep, current.Namespace) || namesRow(dep, target.Namespace) {
 			return TargetChange{}, fmt.Errorf("%s depends on itself: %w", target.Namespace, apperrors.ErrInvalidManifest)
 		}
 	}
-	return TargetChange{Added: without(after, before), Retired: without(before, after)}, nil
+	diff := t.graph.DiffDeps(current, target)
+	return TargetChange{Added: diff.Added, Retired: diff.Removed}, nil
 }
 
 func namesRow(
@@ -58,53 +56,77 @@ func namesRow(
 		(dep.Ref() == "" || strings.EqualFold(dep.Ref(), row.Ref()))
 }
 
-func without(
-	names []domain.Namespace,
-	others []domain.Namespace,
-) []domain.Namespace {
-	rest := make([]domain.Namespace, 0, len(names))
-	for _, name := range names {
-		if slices.Contains(others, name) {
-			continue
-		}
-		rest = append(rest, name)
-	}
-	return rest
-}
-
 func (t *targetDeps) Retire(
 	ctx context.Context,
 	names []domain.Namespace,
-) error {
+) (left []domain.Namespace, err error) {
 	failures := make([]error, 0, len(names))
+	left = make([]domain.Namespace, 0, len(names))
 	for _, name := range names {
-		failures = append(failures, t.retire(ctx, name))
+		if err := t.retire(ctx, name); err != nil {
+			failures = append(failures, fmt.Errorf("retire %s: %w", name, err))
+			left = append(left, name)
+		}
 	}
-	return errors.Join(failures...)
+	return left, errors.Join(failures...)
 }
 
 func (t *targetDeps) retire(
 	ctx context.Context,
 	declared domain.Namespace,
 ) error {
-	ns, err := t.arrow.ResolveCatalogued(ctx, declared)
+	rows, err := t.rowsOf(ctx, declared)
+	if err != nil {
+		return err
+	}
+	failures := make([]error, 0, len(rows))
+	for _, row := range rows {
+		failures = append(failures, t.retireRow(ctx, row))
+	}
+	return errors.Join(failures...)
+}
+
+func (t *targetDeps) rowsOf(
+	ctx context.Context,
+	declared domain.Namespace,
+) ([]domain.Namespace, error) {
+	if declared.Ref() == "" {
+		return t.versionsOf(ctx, declared)
+	}
+	row, err := t.arrow.ResolveCatalogued(ctx, declared)
 	if errors.Is(err, apperrors.ErrNotFound) {
-		return nil
+		return []domain.Namespace{}, nil
 	}
+	return []domain.Namespace{row}, err
+}
+
+func (t *targetDeps) versionsOf(
+	ctx context.Context,
+	bare domain.Namespace,
+) ([]domain.Namespace, error) {
+	arrows, err := t.arrow.ListRepository(ctx, bare)
 	if err != nil {
-		return fmt.Errorf("retire %s: %w", declared, err)
+		return nil, err
 	}
+	rows := make([]domain.Namespace, 0, len(arrows))
+	for _, arrow := range arrows {
+		if arrow.Namespace.BareNamespace() != bare {
+			continue
+		}
+		rows = append(rows, arrow.Namespace)
+	}
+	return rows, nil
+}
+
+func (t *targetDeps) retireRow(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	unneeded, err := t.isUnneeded(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("retire %s: %w", ns, err)
+	if err != nil || !unneeded {
+		return err
 	}
-	if !unneeded {
-		return nil
-	}
-	if err := t.takeAway(ctx, ns); err != nil {
-		return fmt.Errorf("retire %s: %w", ns, err)
-	}
-	return nil
+	return t.takeAway(ctx, ns)
 }
 
 func (t *targetDeps) isUnneeded(
@@ -121,7 +143,7 @@ func (t *targetDeps) isUnneeded(
 	if row == nil || row.UserInstalled {
 		return false, nil
 	}
-	dependents, err := t.graph.VersionDependents(ctx, ns)
+	dependents, err := t.graph.GetDependents(ctx, ns)
 	return len(dependents) == 0, err
 }
 
@@ -136,13 +158,15 @@ func (t *targetDeps) takeAway(
 	switch state {
 	case domain.ArrowStateReady, domain.ArrowStateOutdated:
 		return t.runtime.BeginUninstall(ctx, ns, nil)
-	case domain.ArrowStateRunning, domain.ArrowStateStopping:
+	case domain.ArrowStateRunning:
 		return t.runtime.BeginStop(ctx, ns)
-	case domain.ArrowStateAbsent,
-		domain.ArrowStateInstalling,
+	case domain.ArrowStateInstalling,
 		domain.ArrowStateUpdating,
 		domain.ArrowStateDraining,
-		domain.ArrowStateDetached,
+		domain.ArrowStateDetached:
+		return apperrors.NewStateViolation("retire", string(state))
+	case domain.ArrowStateAbsent,
+		domain.ArrowStateStopping,
 		domain.ArrowStateUninstalling,
 		domain.ArrowStateRemoved:
 	}

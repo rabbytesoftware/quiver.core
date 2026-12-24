@@ -1,0 +1,50 @@
+package graph
+
+import (
+	"slices"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+)
+
+func (g *graphService) DiffDeps(
+	current *domain.Arrow,
+	next *domain.Arrow,
+) DepDiff {
+	before := g.Declared(current)
+	after := g.Declared(next)
+	added := without(after, before)
+	removed := without(before, after)
+	return DepDiff{Added: added, Removed: removed, Constrained: changedSelectors(removed, added)}
+}
+
+func without(
+	names []domain.Namespace,
+	others []domain.Namespace,
+) []domain.Namespace {
+	return slices.DeleteFunc(slices.Clone(names), func(name domain.Namespace) bool {
+		return slices.Contains(others, name)
+	})
+}
+
+func changedSelectors(
+	removed []domain.Namespace,
+	added []domain.Namespace,
+) []ConstrainedDep {
+	unpaired := slices.Clone(added)
+	changed := make([]ConstrainedDep, 0, len(removed))
+	for _, old := range removed {
+		i := slices.IndexFunc(unpaired, func(next domain.Namespace) bool {
+			return next.BareNamespace() == old.BareNamespace()
+		})
+		if i < 0 {
+			continue
+		}
+		changed = append(changed, ConstrainedDep{
+			Namespace:     old.BareNamespace(),
+			OldConstraint: old.Ref(),
+			NewConstraint: unpaired[i].Ref(),
+		})
+		unpaired = slices.Delete(unpaired, i, i+1)
+	}
+	return changed
+}

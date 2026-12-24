@@ -45,14 +45,13 @@ type Settler interface {
 }
 
 type settler struct {
-	arrow   Arrow
-	runtime Runtime
-	targets Targets
-	commits Commits
-	holds   *badgeHolds
-	detach  func(fn func())
-	// commitTimeout bounds a detached update commit, which has no caller
-	// whose context would end it.
+	arrow         Arrow
+	runtime       Runtime
+	targets       Targets
+	commits       Commits
+	deps          TargetDeps
+	holds         *badgeHolds
+	detach        func(fn func())
 	commitTimeout time.Duration
 }
 
@@ -78,6 +77,7 @@ func New(
 	runtime Runtime,
 	targets Targets,
 	commits Commits,
+	deps TargetDeps,
 	opts ...Option,
 ) Settler {
 	s := &settler{
@@ -85,6 +85,7 @@ func New(
 		runtime:       runtime,
 		targets:       targets,
 		commits:       commits,
+		deps:          deps,
 		holds:         &badgeHolds{dirty: map[domain.Namespace]bool{}},
 		detach:        func(fn func()) { go fn() },
 		commitTimeout: commitTimeout,
@@ -122,7 +123,7 @@ func (s *settler) RestoreAbandoned(
 	restoreCtx, cancel := s.commits.Bound(context.WithoutCancel(ctx), restoreTimeout)
 	defer cancel()
 	defer s.releaseSettled(restoreCtx, ns)
-	s.restoreInstalled(restoreCtx, ns)
+	s.restoreAndRetire(restoreCtx, ns)
 }
 
 // OnUpdateEnded closes the update bracket: it always releases the row's
@@ -177,10 +178,6 @@ func (s *settler) releaseSettled(
 	}
 }
 
-// settleUpdate commits a succeeded update, or restores the installed
-// release's manifest when nothing is stamped: a failed update, or one whose
-// target moved, leaves the row reporting what it had installed, so the next
-// install or execution runs that release's own steps for its own ${REF}.
 func (s *settler) settleUpdate(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
@@ -194,15 +191,27 @@ func (s *settler) settleUpdate(
 		}
 		return
 	}
-	if succeeded && s.commitUpdate(ctx, rt.Ref, target) {
-		return
-	}
-	restoreCtx, cancel, ok := s.afterSettle(ctx)
+	committed := succeeded && s.commitUpdate(ctx, rt.Ref, target)
+	closingCtx, cancel, ok := s.afterSettle(ctx)
 	if !ok {
 		return
 	}
 	defer cancel()
-	s.restoreInstalled(restoreCtx, rt.Ref)
+	if committed {
+		s.retireDropped(closingCtx, rt.Ref)
+		return
+	}
+	s.restoreAndRetire(closingCtx, rt.Ref)
+}
+
+func (s *settler) restoreAndRetire(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if !s.restoreInstalled(ctx, ns) {
+		return
+	}
+	s.retireDropped(ctx, ns)
 }
 
 // afterSettle gives the writes that close a settling their own context once
@@ -269,24 +278,22 @@ func (s *settler) reconcileBadge(
 	}
 }
 
-// restoreInstalled stages the manifest of the release the row has installed
-// again, replacing the target manifest the bracket staged. A row that
-// recorded no commit (one written before commits were recorded) has nothing
-// to fetch it at and keeps the staged manifest until its next update.
 func (s *settler) restoreInstalled(
 	ctx context.Context,
 	ns domain.Namespace,
-) {
+) bool {
 	row, err := s.arrow.Get(ctx, ns)
 	if err != nil {
 		slog.WarnContext(ctx, "update: read row to restore its installed manifest", "ns", ns, "err", err)
-		return
+		return false
 	}
 	if row == nil || row.Resolved.Commit == "" {
-		return
+		return false
 	}
 	installed := domain.Available{Ref: row.Resolved.Ref, Commit: row.Resolved.Commit}
 	if _, err := s.arrow.RefreshToTarget(ctx, ns, installed); err != nil {
 		slog.WarnContext(ctx, "update: restore the installed manifest", "ns", ns, "err", err)
+		return false
 	}
+	return true
 }

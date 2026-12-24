@@ -3,6 +3,7 @@ package deps
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -23,46 +24,64 @@ func (d *deps) OnRuntimeEnded(ctx context.Context, rt domainRuntime.ArrowRuntime
 	}
 }
 
-func (d *deps) onStopEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+func (d *deps) onStopEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
 	plan, err := d.graph.Resolve(ctx, rt.Ref)
 	if err != nil {
 		return
 	}
-
 	for _, entry := range plan {
-		if entry.Type != domain.ServiceDep {
-			continue
-		}
-		depNs := entry.Namespace
-		state, stateErr := d.runtime.GetState(ctx, depNs)
-		if stateErr != nil {
-			continue
-		}
-		if state != domain.ArrowStateRunning && state != domain.ArrowStateStopping {
-			continue
-		}
-
-		parents, parentsErr := d.graph.GetDependents(ctx, depNs)
-		if parentsErr != nil {
-			slog.ErrorContext(ctx, "onStopEnded: GetDependents failed", "ns", depNs, "err", parentsErr)
-			continue
-		}
-
-		filteredParents := make([]domain.Namespace, 0, len(parents))
-		for _, p := range parents {
-			if p != rt.Ref {
-				filteredParents = append(filteredParents, p)
-			}
-		}
-
-		if countRunning(ctx, filteredParents, d.runtime.GetState) == 0 {
-			_ = d.runtime.BeginStop(ctx, depNs)
+		if entry.Type == domain.ServiceDep {
+			d.stopUnusedService(ctx, rt.Ref, entry.Namespace)
 		}
 	}
-
-	// After cascading stops, check if the arrow that just stopped is itself
-	// an orphaned non-user-installed dep that should be auto-uninstalled.
 	d.maybeAutoUninstallStopped(ctx, rt.Ref)
+}
+
+func (d *deps) stopUnusedService(
+	ctx context.Context,
+	stopped domain.Namespace,
+	declared domain.Namespace,
+) {
+	row, state, err := d.dependencyRow(ctx, declared)
+	if err != nil {
+		return
+	}
+	if state != domain.ArrowStateRunning && state != domain.ArrowStateStopping {
+		return
+	}
+	if d.isUsedBesides(ctx, stopped, row) {
+		return
+	}
+	_ = d.runtime.BeginStop(ctx, row)
+}
+
+func (d *deps) dependencyRow(
+	ctx context.Context,
+	declared domain.Namespace,
+) (row domain.Namespace, state domain.ArrowState, err error) {
+	row, err = d.arrow.ResolveCatalogued(ctx, declared)
+	if err != nil {
+		return "", "", err
+	}
+	state, err = d.runtime.GetState(ctx, row)
+	return row, state, err
+}
+
+func (d *deps) isUsedBesides(
+	ctx context.Context,
+	ended domain.Namespace,
+	dependency domain.Namespace,
+) bool {
+	parents, err := d.graph.GetDependents(ctx, dependency)
+	if err != nil {
+		slog.ErrorContext(ctx, "cascade: read dependents", "ns", dependency, "err", err)
+		return true
+	}
+	others := slices.DeleteFunc(slices.Clone(parents), func(parent domain.Namespace) bool { return parent == ended })
+	return countRunning(ctx, others, d.runtime.GetState) > 0
 }
 
 func (d *deps) maybeAutoUninstallStopped(
@@ -70,79 +89,61 @@ func (d *deps) maybeAutoUninstallStopped(
 	ns domain.Namespace,
 ) {
 	arrow, err := d.arrow.Get(ctx, ns)
-	if err != nil || arrow == nil {
+	if err != nil || arrow == nil || arrow.UserInstalled {
 		return
 	}
-	if arrow.UserInstalled {
+	if d.isUsedBesides(ctx, ns, ns) {
 		return
 	}
-
-	parents, err := d.graph.VersionDependents(ctx, ns)
-	if err != nil {
-		return
-	}
-
-	if countRunning(ctx, parents, d.runtime.GetState) > 0 {
-		return
-	}
-
 	_ = d.runtime.BeginUninstall(ctx, ns, nil)
 }
 
-func (d *deps) onUninstallEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) { //nolint:gocyclo
+func (d *deps) onUninstallEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
 	plan, err := d.graph.Resolve(ctx, rt.Ref)
 	if err != nil {
 		return
 	}
-
+	pending := pendingOf(&rt)
+	names := slices.Concat(pending.AddedDeps, pending.RemovedDeps)
 	for _, entry := range plan {
-		depNs, catErr := d.arrow.ResolveCatalogued(ctx, entry.Namespace)
-		if catErr != nil {
-			continue
-		}
-		state, stateErr := d.runtime.GetState(ctx, depNs)
-		if stateErr != nil {
-			continue
-		}
-		if state == domain.ArrowStateAbsent || state == domain.ArrowStateRemoved || state == "" {
-			continue
-		}
+		names = append(names, entry.Namespace)
+	}
+	for _, name := range joined(names) {
+		d.removeUnused(ctx, rt.Ref, name)
+	}
+}
 
-		parents, parentsErr := d.graph.GetDependents(ctx, depNs)
-		if parentsErr != nil {
-			slog.ErrorContext(ctx, "onUninstallEnded: GetDependents failed", "ns", depNs, "err", parentsErr)
-			continue
-		}
-
-		filteredParents := make([]domain.Namespace, 0, len(parents))
-		for _, p := range parents {
-			if p != rt.Ref {
-				filteredParents = append(filteredParents, p)
-			}
-		}
-
-		if countRunning(ctx, filteredParents, d.runtime.GetState) > 0 {
-			continue
-		}
-
-		arrow, getErr := d.arrow.Get(ctx, depNs)
-		if getErr != nil || arrow == nil || arrow.UserInstalled {
-			continue
-		}
-
-		switch state {
-		case domain.ArrowStateRunning, domain.ArrowStateStopping:
-			_ = d.runtime.BeginStop(ctx, depNs)
-		case domain.ArrowStateReady, domain.ArrowStateOutdated:
-			_ = d.runtime.BeginUninstall(ctx, depNs, nil)
-		case domain.ArrowStateAbsent,
-			domain.ArrowStateInstalling,
-			domain.ArrowStateUpdating,
-			domain.ArrowStateDraining,
-			domain.ArrowStateDetached,
-			domain.ArrowStateUninstalling,
-			domain.ArrowStateRemoved:
-		}
+func (d *deps) removeUnused(
+	ctx context.Context,
+	uninstalled domain.Namespace,
+	declared domain.Namespace,
+) {
+	row, state, err := d.dependencyRow(ctx, declared)
+	if err != nil {
+		return
+	}
+	if d.isUsedBesides(ctx, uninstalled, row) {
+		return
+	}
+	arrow, err := d.arrow.Get(ctx, row)
+	if err != nil || arrow == nil || arrow.UserInstalled {
+		return
+	}
+	switch state {
+	case domain.ArrowStateRunning, domain.ArrowStateStopping:
+		_ = d.runtime.BeginStop(ctx, row)
+	case domain.ArrowStateReady, domain.ArrowStateOutdated:
+		_ = d.runtime.BeginUninstall(ctx, row, nil)
+	case domain.ArrowStateAbsent,
+		domain.ArrowStateInstalling,
+		domain.ArrowStateUpdating,
+		domain.ArrowStateDraining,
+		domain.ArrowStateDetached,
+		domain.ArrowStateUninstalling,
+		domain.ArrowStateRemoved:
 	}
 }
 

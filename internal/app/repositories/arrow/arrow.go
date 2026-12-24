@@ -53,6 +53,10 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
+	ListRepository(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Arrow, error)
 	ResolveCatalogued(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -334,6 +338,13 @@ func (s *arrowService) ResolveManifest(
 	ns domain.Namespace,
 ) (*domain.Arrow, error) {
 	return s.store.ResolveManifest(ctx, ns)
+}
+
+func (s *arrowService) ListRepository(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	return s.store.ListRepository(ctx, ns)
 }
 
 func (s *arrowService) ResolveCatalogued(

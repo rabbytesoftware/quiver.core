@@ -58,18 +58,11 @@ type Container struct {
 	homeDir  string
 }
 
-// Start recovers any in-flight forget cascade, starts the runtime usecase,
-// promotes the running binary to the stable self-install path, and only then
-// registers this build into its own arrow catalog. Promotion must precede
-// registration: after a self-update the process may be exec'd out of a
-// self-arrow row's vault workdir, and EnsureRegistered removes the rows
-// earlier builds filed under other identities along with their workdirs, so
-// registering first can leave promotion nothing to copy and revert the next
-// cold start to the previous version. Failures beyond the first two
-// steps are logged, not fatal — they must never block a self-update that
-// already succeeded.
-func (c *Container) Start(ctx context.Context) {
+func (c *Container) Start(
+	ctx context.Context,
+) {
 	c.repos.RecoverForgetCascade(ctx)
+	c.repos.KeepEdges(ctx)
 	c.Runtime.Start(ctx)
 	c.promoteRunningBinary(ctx)
 	channel := selfarrow.Channel(config.GetArrows().SelfUpdateChannel, c.channel)

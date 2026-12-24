@@ -17,6 +17,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/device"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepedge"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepusage"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/manifestrefresh"
@@ -82,7 +83,7 @@ func New(
 		return nil, fmt.Errorf("repositories: arrow: %w", err)
 	}
 
-	g, err := graph.New(db, os, cat.ResolveManifest)
+	g, err := graph.New(db, os, cat.ResolveManifest, cat.ResolveCatalogued)
 	if err != nil {
 		return nil, fmt.Errorf("repositories: graph: %w", err)
 	}
@@ -286,6 +287,14 @@ func (c *Container) StartRecommendation(
 		return
 	}
 	c.Recommendation.Start(ctx)
+}
+
+func (c *Container) KeepEdges(
+	ctx context.Context,
+) {
+	if err := keepedge.KeepEdges(ctx, c.Arrow, c.Graph); err != nil {
+		slog.ErrorContext(ctx, "repositories: dependency edges from the catalog", "err", err)
+	}
 }
 
 // RecoverForgetCascade finishes any forget cascade a prior crash left pending.

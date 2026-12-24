@@ -576,7 +576,7 @@ sequenceDiagram
     U->>A: RefreshToTarget(ns, target)
     A->>M: manifest at target commit
     A-->>U: target manifest staged (arrow.manifest_refreshed)
-    U->>R: MarkOutdated + dep sync, if the target's deps differ
+    U->>R: MarkOutdated + install added deps, if the target's deps differ
     U->>R: BeginUpdate (target's update: steps, ${REF} = target ref)
     R-->>U: runtime.ended (_update)
     U->>A: TargetUnmoved(ns, target)
@@ -586,6 +586,7 @@ sequenceDiagram
     else target moved during the update
         U->>A: RefreshToTarget(ns, Resolved) (restore the installed manifest)
     end
+    U->>R: take away the deps nothing needs, SettleDepSync
     U->>R: ReconcileVersionBadge (from the row as it stands)
 ```
 
@@ -605,9 +606,11 @@ sequenceDiagram
    commit, replaces the vault cache and sends `RefreshManifest`
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the
    row still says what is installed while the target's own `update:` steps are assembled.
-5. **Dependencies.** Dependencies the target gained or lost are marked on the runtime
-   (`MarkOutdated`) and synced before the update begins. A target that gains a dependency
-   on the row itself, or whose dependencies form a cycle the graph sees, is refused as an
+5. **Dependencies.** Dependencies the target gained or lost, by full name, are recorded on
+   the runtime (`MarkOutdated`) with what an earlier update left. The gained ones are
+   installed before the update begins, each after what it needs itself; services are started
+   once all are there. The lost ones stay for now: the installed release needs them until the
+   target is in place. A target that gains a dependency on the row itself, or whose dependencies form a cycle the graph sees, is refused as an
    invalid manifest (422) before anything is installed.
 6. **Begin.** The target is remembered in memory for this row and `BeginUpdate` runs the
    target manifest's `update:` steps with `${REF}` set to that remembered target's ref
@@ -625,14 +628,17 @@ sequenceDiagram
    The badge is re-derived here, once, and not when `_update` ends: until the commit lands
    the row still names the target as available, and reading it then made the runtime go
    `ready → outdated → ready` right after every update.
+   Just before the badge, the dependencies the update touched are taken away if nothing needs
+   them in that version ([deptree.md §6.4](../../deptree.md)). One that can't be taken away
+   yet is remembered on the runtime, and the next update or uninstall of the row tries again.
 8. **Failure** stamps nothing: `Resolved` and `Available` stay as they were, and the
    manifest of the installed release is staged on the row again (fetched at
    `Resolved.Commit`, replacing the target manifest step 4 staged), so an install or
    execution that follows runs the installed release's own steps for its own `${REF}`. The
    same restore follows a commit that stamps nothing because the target moved (step 7). A
    row with no recorded commit, or a restore whose fetch fails, keeps the staged manifest
-   until the next update restages it. The badge is then re-derived from the row, as in
-   step 7. A bracket that fails after step 4 but before its update began (a dependency the
+   until the next update restages it, and so keeps its dependencies too. Otherwise what the
+   target had added is taken away as in step 7. The badge is then re-derived from the row. A bracket that fails after step 4 but before its update began (a dependency the
    target gained fails to sync, `BeginUpdate` is refused, the caller gives up) restores the
    installed manifest the same way before it answers, inside the bracket and under a
    context of its own: no run began, so nothing would end to restore it. A caller that gives
@@ -676,8 +682,8 @@ Removing `pkg@v1.*` does not touch `pkg@v2.*`.
 The use-case-layer `ArrowUsecase.Remove` adds two guards on top:
 
 - The runtime must not be in an active state.
-- `graph.HasDependents(ns, "")` must be false — no other catalogued arrow depends on this
-  identity.
+- `graph.HasDependents(ns, "")` must be false — no other catalogued arrow needs this
+  version ([usecases.md §2.4](../../usecases.md)).
 
 `UserInstalled` is informational here; a dependency-only row with no dependents can be
 removed.

@@ -12,11 +12,14 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	appmocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	repositories "github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
@@ -148,9 +151,6 @@ func newTestContainer(t *testing.T) *repositories.Container {
 	return c
 }
 
-// newTestContainerWithVaultAndManifold builds a container with a real vault
-// and an injected manifold, so tests can assert on the manifold call count a
-// resolution path actually produces.
 func newTestContainerWithVaultAndManifold(
 	t *testing.T,
 	v vault.Vault,
@@ -160,6 +160,16 @@ func newTestContainerWithVaultAndManifold(
 
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
+	return newTestContainerOn(t, db, v, m)
+}
+
+func newTestContainerOn(
+	t *testing.T,
+	db *gorm.DB,
+	v vault.Vault,
+	m manifold.Manifold,
+) *repositories.Container {
+	t.Helper()
 
 	axArrow := newTestAsynxArrow(t)
 	axRuntime := newTestAsynxRuntime(t)
@@ -1183,6 +1193,90 @@ func TestNew_GraphFails_ReturnsError(t *testing.T) {
 }
 
 var errSubscribeBoom = errors.New("subscribe boom")
+
+func TestKeepEdges_DatabaseOfAnEarlierBuild_IsCompletedFromTheCatalog(
+	t *testing.T,
+) {
+	const (
+		game    = domain.Namespace("github.com/user/game@v1")
+		javaOld = domain.Namespace("github.com/user/java@v17")
+		javaNew = domain.Namespace("github.com/user/java@v21")
+	)
+	ctx := context.Background()
+	db, err := adapterSQLite.OpenDB(filepath.Join(t.TempDir(), "store.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = adapterSQLite.CloseDB(db) })
+	arrow := depArrow(game, javaOld)
+	target := arrow.Targets[domain.OSDarwinARM64]
+	target.Tools = append(target.Tools, domain.DependencyEdge{Namespace: javaNew, Constraint: "v21", Type: domain.ToolDep})
+	arrow.Targets[domain.OSDarwinARM64] = target
+	require.NoError(t, adoptPin(newTestContainerOn(t, db, &mocks.Vault{}, &mocks.Manifold{ParseArrowResult: arrow}), game))
+	for _, statement := range []string{
+		"DROP TABLE `graph_dep_edges`",
+		"CREATE TABLE `graph_dep_edges` (`from_namespace` text,`from_version` text,`to_namespace` text," +
+			"`to_version` text NOT NULL,`constraint` text NOT NULL,`dep_type` text NOT NULL," +
+			"PRIMARY KEY (`from_namespace`,`from_version`,`to_namespace`))",
+		"INSERT INTO `graph_dep_edges` VALUES ('github.com/user/game','v1','github.com/user/java','v21','v21','tool')",
+	} {
+		require.NoError(t, db.Exec(statement).Error)
+	}
+
+	c := newTestContainerOn(t, db, &mocks.Vault{}, &mocks.Manifold{})
+	before, err := c.Graph.GetDependents(ctx, javaNew)
+	require.NoError(t, err)
+	c.KeepEdges(ctx)
+
+	assert.Equal(t, []domain.Namespace{game}, before)
+	for _, java := range []domain.Namespace{javaOld, javaNew} {
+		dependents, err := c.Graph.GetDependents(ctx, java)
+		require.NoError(t, err)
+		assert.Equal(t, []domain.Namespace{game}, dependents, "needs %s", java)
+	}
+}
+
+func TestKeepEdges_CatalogThatCannotBeRead_HoldsNoStartUp(
+	t *testing.T,
+) {
+	c := newTestContainer(t)
+	c.Arrow = &ucmocks.MockArrow{
+		ListFn: func(context.Context, *bool) ([]models.ArrowView, error) { return nil, errors.New("disk full") },
+	}
+
+	assert.NotPanics(t, func() { c.KeepEdges(context.Background()) })
+}
+
+func TestUninstall_IsRefusedOnlyForTheVersionThatIsNeeded(
+	t *testing.T,
+) {
+	const (
+		game    = domain.Namespace("github.com/user/game@v1")
+		java    = domain.Namespace("github.com/user/java")
+		javaOld = java + "@v17"
+		javaNew = java + "@v21"
+	)
+	tests := []struct {
+		name     string
+		declared domain.Namespace
+		asked    domain.Namespace
+		refused  bool
+	}{
+		{name: "the version it names", declared: javaOld, asked: javaOld, refused: true},
+		{name: "another version", declared: javaOld, asked: javaNew},
+		{name: "no version named, and this is the one in use", declared: java, asked: javaOld, refused: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, m := newAdoptingContainer(t, depArrow(game, tt.declared))
+			require.NoError(t, adoptPin(c, game))
+			m.ParseArrowResult = &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "java"}}
+			require.NoError(t, adoptPin(c, tt.asked))
+
+			err := c.Lifecycle.Uninstall(context.Background(), tt.asked, nil)
+
+			assert.Equal(t, tt.refused, errors.Is(err, apperrors.ErrDependentsExist), "error: %v", err)
+		})
+	}
+}
 
 func TestNew_ArrowFails_ReturnsError(t *testing.T) {
 	db, err := adapterSQLite.OpenDB(":memory:")

@@ -2,34 +2,44 @@ package graph
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func (g *graphService) VersionDependents(
+func (g *graphService) versionDependents(
 	ctx context.Context,
 	ns domain.Namespace,
-) ([]domain.Namespace, error) {
-	rows, err := g.edgeStore.EdgesToBare(ctx, ns.BareNamespace().String())
+) ([]store.DepEdgeRow, error) {
+	bare := ns.BareNamespace()
+	rows, err := g.edgeStore.EdgesToBare(ctx, bare.String())
 	if err != nil {
-		return nil, fmt.Errorf("version dependents of %s: %w", ns, err)
+		return nil, fmt.Errorf("dependents of %s: %w", ns, err)
 	}
-	dependents := make([]domain.Namespace, 0, len(rows))
-	for _, row := range rows {
-		if !namesVersion(row, ns.Ref()) {
-			continue
-		}
-		dependents = append(dependents, domain.Namespace(row.FromNamespace).WithRef(row.FromVersion))
+	if ns.Ref() == "" || len(rows) == 0 {
+		return rows, nil
 	}
-	return dependents, nil
+	used, err := g.catalogued(ctx, bare)
+	if err != nil && !errors.Is(err, apperrors.ErrNotFound) {
+		return nil, fmt.Errorf("dependents of %s: the version in use: %w", ns, err)
+	}
+	return slices.DeleteFunc(rows, func(row store.DepEdgeRow) bool {
+		return !namesVersion(row, ns.Ref(), used.Ref())
+	}), nil
 }
 
 func namesVersion(
 	row store.DepEdgeRow,
 	ref string,
+	used string,
 ) bool {
-	return row.ToVersion == "" || strings.EqualFold(row.ToVersion, ref)
+	if row.ToVersion != "" {
+		return strings.EqualFold(row.ToVersion, ref)
+	}
+	return used == "" || strings.EqualFold(used, ref)
 }

@@ -9,6 +9,10 @@ import (
 )
 
 type MockArrow struct {
+	ListRepositoryFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Arrow, error)
 	ResolveCataloguedFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -70,6 +74,16 @@ func (m *MockArrow) Get(
 		return m.GetFn(ctx, ns)
 	}
 	return nil, nil
+}
+
+func (m *MockArrow) ListRepository(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	if m.ListRepositoryFn != nil {
+		return m.ListRepositoryFn(ctx, ns)
+	}
+	return []domain.Arrow{}, nil
 }
 
 func (m *MockArrow) Exists(
@@ -194,6 +208,11 @@ type MockRuntime struct {
 		addedDeps []domain.Namespace,
 		removedDeps []domain.Namespace,
 	) error
+	SettleDepSyncFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		left []domain.Namespace,
+	) error
 	ReconcileVersionBadgeFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -298,6 +317,17 @@ func (m *MockRuntime) MarkOutdated(
 	return nil
 }
 
+func (m *MockRuntime) SettleDepSync(
+	ctx context.Context,
+	ns domain.Namespace,
+	left []domain.Namespace,
+) error {
+	if m.SettleDepSyncFn != nil {
+		return m.SettleDepSyncFn(ctx, ns, left)
+	}
+	return nil
+}
+
 func (m *MockRuntime) ReconcileVersionBadge(ctx context.Context, ns domain.Namespace) error {
 	if m.ReconcileVersionBadgeFn != nil {
 		return m.ReconcileVersionBadgeFn(ctx, ns)
@@ -330,12 +360,8 @@ type MockGraph struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
-	DiffDepsFn          func(old, new *domain.Arrow) models.DepDiff
-	DeclaredFn          func(arrow *domain.Arrow) []domain.Namespace
-	VersionDependentsFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-	) ([]domain.Namespace, error)
+	DiffDepsFn func(old, new *domain.Arrow) models.DepDiff
+	DeclaredFn func(arrow *domain.Arrow) []domain.Namespace
 }
 
 func (m *MockGraph) Resolve(
@@ -385,14 +411,4 @@ func (m *MockGraph) Declared(
 		return m.DeclaredFn(arrow)
 	}
 	return nil
-}
-
-func (m *MockGraph) VersionDependents(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]domain.Namespace, error) {
-	if m.VersionDependentsFn != nil {
-		return m.VersionDependentsFn(ctx, ns)
-	}
-	return nil, nil
 }

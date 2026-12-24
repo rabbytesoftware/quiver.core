@@ -21,13 +21,18 @@ type harness struct {
 	detach  func(fn func())
 }
 
-func newHarness(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph, detach func(fn func())) *harness {
+func newHarness(
+	a *mocks.MockArrow,
+	rt *mocks.MockRuntime,
+	g *mocks.MockGraph,
+	detach func(fn func()),
+) *harness {
 	h := &harness{
 		targets: bracket.NewTargets(),
 		commits: commits.New(),
 		detach:  detach,
 	}
-	h.settler = New(a, rt, h.targets, h.commits, WithDetach(func(fn func()) { h.detach(fn) })).(*settler)
+	h.settler = New(a, rt, h.targets, h.commits, deps.NewTargetDeps(a, rt, g), WithDetach(func(fn func()) { h.detach(fn) })).(*settler)
 	h.deps = deps.New(a, rt, g, h.targets, h.settler.OnUpdateEnded)
 	h.updater = bracket.NewUpdater(a, rt, h.targets, h.settler, h.deps)
 	return h

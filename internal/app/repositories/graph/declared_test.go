@@ -47,6 +47,7 @@ func TestDeclared(
 			targets: map[domain.OS]domain.Target{domain.OSWindowsAMD64: {
 				Tools: []domain.DependencyEdge{{Namespace: "github.com/u/java@v17"}},
 			}},
+			want: []domain.Namespace{},
 		},
 	}
 	for _, tt := range tests {

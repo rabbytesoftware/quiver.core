@@ -315,7 +315,7 @@ repositories/<name>/
 
 In the runtime repository, `internal/launch/` holds the Begin* commands and the errors they answer with, `internal/draining/` the count of one-shot drains a shutdown waits for, and `internal/assembler/` what a run is made of (`planned.go` adds the exposed entries to it).
 
-`repositories/internal/` holds the container's wiring (§5.4): `lookup/` the catalog questions other repositories ask, `keepusage/` the measuring of an arrow's folder after a run that changed it, `manifestrefresh/` the refresh of a row's manifest before a run, `preinstalled/` the probe of an arrow that is already installed, and `shelfconfig/` the shelf settings as the recommendation repository takes them.
+`repositories/internal/` holds the container's wiring (§5.4): `lookup/` the catalog questions other repositories ask, `keepedge/` the dependency edges of every row, written from the catalog at each start, `keepusage/` the measuring of an arrow's folder after a run that changed it, `manifestrefresh/` the refresh of a row's manifest before a run, `preinstalled/` the probe of an arrow that is already installed, and `shelfconfig/` the shelf settings as the recommendation repository takes them.
 
 Outside the repositories: `app/internal/legacydevice/` opens the device database of an earlier release and sets it aside once it is copied, and `app/internal/readmodel/` closes the read-model databases. In `engine/manifold`, `internal/parser/` turns manifest bytes into arrows and collections, `internal/draft/` tells whether a draft was built from another release than the ref asked, and gives the error for it, and `internal/published/` answers what a repository has released; `translator/arrow/v0/internal/` splits target selection into `basechain/`, `osmatch/` and `steplist/`. In `engine/wizard`, `internal/runner/` runs the steps of an execution and `internal/probe/` those of a probe.
 
@@ -540,7 +540,7 @@ Injected via DI. Call `Start` from inside the `runtime` repository's reaction go
 
 ### 15.9 Dependency graph — `app/repositories/graph`
 
-From usecases, always use the app-layer `graph.Graph` (not `engine/deptree` directly). Methods: `Resolve(ctx, ns)` for topological order, `HasDependents(ctx, ns, exclude)`, `GetDependents(ctx, ns)`, `DiffDeps(current, next)`, `Declared(arrow)` for the rows a manifest names on this platform, `VersionDependents(ctx, ns)` for who needs this very version. Read the interface in `internal/app/repositories/graph/`.
+From usecases, always use the app-layer `graph.Graph` (not `engine/deptree` directly). Methods: `Resolve(ctx, ns)` for topological order, `GetDependents(ctx, ns)` for who needs this version, `HasDependents(ctx, ns, exclude)`, `DiffDeps(current, next)` by full name, `Declared(arrow)` for the rows a manifest names on this platform. Always ask with the row's version: a bare name answers for every version (`docs/spec/usecases.md` §2.4). Read the interface in `internal/app/repositories/graph/`.
 
 **Do NOT:** call `deptree.DepTree` directly from usecases, implement your own topological sort.
 
@@ -564,7 +564,7 @@ Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `
 
 ### 15.13 Runtime execution state — `app/repositories/runtime`
 
-Injected into usecases. Methods include: `GetState`, `GetRuntime`, `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `MarkOutdated`, `ListenEnded`, `ReconcileVersionBadge`, and event hooks. Read the interface in `internal/app/repositories/runtime/runtime.go`.
+Injected into usecases. Methods include: `GetState`, `GetRuntime`, `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `MarkOutdated`, `SettleDepSync`, `ListenEnded`, `ReconcileVersionBadge`, and event hooks. Read the interface in `internal/app/repositories/runtime/runtime.go`.
 
 **Do NOT:** check process state via `os.FindProcess`, subscribe to Asynx topics for runtime events from usecases.
 

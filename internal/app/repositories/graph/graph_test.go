@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -17,12 +18,10 @@ import (
 // ─── errStore: mock DepEdgeStore that returns errors ─────────────────────────
 
 type errStore struct {
-	saveErr             error
-	deleteFromErr       error
-	deleteToErr         error
-	hasDependentsErr    error
-	edgesToBareErr      error
-	hasDependentsResult bool
+	saveErr        error
+	deleteFromErr  error
+	deleteToErr    error
+	edgesToBareErr error
 }
 
 func (e *errStore) Save(_ context.Context, _, _ string, _ []store.DepEdgeRow) error {
@@ -36,10 +35,6 @@ func (e *errStore) ByDependency(_ context.Context, _, _ string) ([]store.DepEdge
 
 func (e *errStore) EdgesToBare(_ context.Context, _ string) ([]store.DepEdgeRow, error) {
 	return nil, e.edgesToBareErr
-}
-
-func (e *errStore) HasAnyDependents(_ context.Context, _, _ string) (bool, error) {
-	return e.hasDependentsResult, e.hasDependentsErr
 }
 
 var testOS = domain.OSDarwinARM64
@@ -59,7 +54,14 @@ func newGraph(
 	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error),
 ) graph.Graph {
 	t.Helper()
-	return graph.NewTestable(testOS, edgeStore, resolveManifest)
+	return graph.NewTestable(testOS, edgeStore, resolveManifest, noneCatalogued)
+}
+
+func noneCatalogued(
+	context.Context,
+	domain.Namespace,
+) (domain.Namespace, error) {
+	return "", apperrors.ErrNotFound
 }
 
 func arrowWithTools(ns domain.Namespace, deps ...domain.Namespace) *domain.Arrow {
@@ -348,40 +350,11 @@ func TestUnplan_ReversesOrder(t *testing.T) {
 	}
 }
 
-func TestHasDependents_True(t *testing.T) {
-	es := newTestStore(t)
-	// Seed a row manually: parent → dep
-	err := es.Save(context.Background(), "github.com/user/parent", "v1", []store.DepEdgeRow{
-		{
-			FromNamespace: "github.com/user/parent",
-			FromVersion:   "v1",
-			ToNamespace:   "github.com/user/dep",
-			ToVersion:     "v1",
-			Constraint:    "",
-			DepType:       "tool",
-		},
-	})
-	require.NoError(t, err)
-
-	g := newGraph(t, es, nil)
-	has, err := g.HasDependents(context.Background(), domain.Namespace("github.com/user/dep@v1"), domain.Namespace(""))
-	require.NoError(t, err)
-	assert.True(t, has)
-}
-
-func TestHasDependents_False(t *testing.T) {
-	g := newGraph(t, newTestStore(t), nil)
-	has, err := g.HasDependents(context.Background(), domain.Namespace("github.com/user/nobody@v1"), domain.Namespace(""))
-	require.NoError(t, err)
-	assert.False(t, has)
-}
-
 func TestOrphans_NoOrphans(t *testing.T) {
 	ns := domain.Namespace("github.com/user/pkg@v1")
 	depNs := domain.Namespace("github.com/user/dep@v1")
 
 	es := newTestStore(t)
-	// dep has another parent (not pkg) → not an orphan
 	err := es.Save(context.Background(), "github.com/user/other", "v1", []store.DepEdgeRow{
 		{
 			FromNamespace: "github.com/user/other",
@@ -424,34 +397,6 @@ func TestOrphans_WithOrphans(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, orphans, 1)
 	assert.Equal(t, depNs.BareNamespace(), orphans[0].BareNamespace())
-}
-
-func TestGetDependents_ReturnsCorrectCallers(t *testing.T) {
-	es := newTestStore(t)
-	err := es.Save(context.Background(), "github.com/user/a", "v1", []store.DepEdgeRow{
-		{
-			FromNamespace: "github.com/user/a",
-			FromVersion:   "v1",
-			ToNamespace:   "github.com/user/b",
-			ToVersion:     "v1",
-			Constraint:    "",
-			DepType:       "tool",
-		},
-	})
-	require.NoError(t, err)
-
-	g := newGraph(t, es, nil)
-	dependents, err := g.GetDependents(context.Background(), domain.Namespace("github.com/user/b@v1"))
-	require.NoError(t, err)
-	require.Len(t, dependents, 1)
-	assert.Equal(t, domain.Namespace("github.com/user/a").BareNamespace(), dependents[0].BareNamespace())
-}
-
-func TestGetDependents_Empty(t *testing.T) {
-	g := newGraph(t, newTestStore(t), nil)
-	dependents, err := g.GetDependents(context.Background(), domain.Namespace("github.com/user/nobody@v1"))
-	require.NoError(t, err)
-	assert.Empty(t, dependents)
 }
 
 func TestSyncDependencies_SetsEdges(t *testing.T) {
@@ -572,73 +517,29 @@ func TestRemoveDependencies_OtherRefsOfTheSameParentSurvive(t *testing.T) {
 	assert.Equal(t, "v2", kept[0].FromVersion)
 }
 
-func TestDiffDeps_AddedRemoved(t *testing.T) {
-	g := newGraph(t, newTestStore(t), nil)
-	depA := domain.Namespace("github.com/user/depA@v1")
-	depB := domain.Namespace("github.com/user/depB@v1")
-
-	oldArrow := arrowWithTools(domain.Namespace("github.com/user/pkg@v1"), depA)
-	newArrow := arrowWithTools(domain.Namespace("github.com/user/pkg@v1"), depB)
-
-	diff := g.DiffDeps(oldArrow, newArrow)
-	require.Len(t, diff.Added, 1)
-	require.Len(t, diff.Removed, 1)
-	assert.Equal(t, depB.BareNamespace(), diff.Added[0].Namespace.BareNamespace())
-	assert.Equal(t, depA.BareNamespace(), diff.Removed[0].Namespace.BareNamespace())
-}
-
-func TestDiffDeps_ConstraintChanged(t *testing.T) {
-	g := newGraph(t, newTestStore(t), nil)
-	depNs := domain.Namespace("github.com/user/dep")
-
-	oldArrow := &domain.Arrow{
-		Namespace: domain.Namespace("github.com/user/pkg@v1"),
-		Targets: map[domain.OS]domain.Target{
-			testOS: {Tools: []domain.DependencyEdge{{Namespace: depNs, Constraint: "^v1"}}},
-		},
-	}
-	newArrow := &domain.Arrow{
-		Namespace: domain.Namespace("github.com/user/pkg@v1"),
-		Targets: map[domain.OS]domain.Target{
-			testOS: {Tools: []domain.DependencyEdge{{Namespace: depNs, Constraint: "^v2"}}},
-		},
-	}
-
-	diff := g.DiffDeps(oldArrow, newArrow)
-	assert.Empty(t, diff.Added)
-	assert.Empty(t, diff.Removed)
-	require.Len(t, diff.Constrained, 1)
-	assert.Equal(t, "^v1", diff.Constrained[0].OldConstraint)
-	assert.Equal(t, "^v2", diff.Constrained[0].NewConstraint)
-}
-
-func TestDiffDeps_NilArrows(t *testing.T) {
-	g := newGraph(t, newTestStore(t), nil)
-	diff := g.DiffDeps(nil, nil)
-	assert.Empty(t, diff.Added)
-	assert.Empty(t, diff.Removed)
-	assert.Empty(t, diff.Constrained)
-}
-
 // ─── New ─────────────────────────────────────────────────────────────────────
 
-func TestNew_Success(t *testing.T) {
+func TestNew_Success(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
-	g, err := graph.New(db, testOS, nil)
+	g, err := graph.New(db, testOS, nil, noneCatalogued)
 	require.NoError(t, err)
 	require.NotNil(t, g)
 }
 
-func TestNew_StoreError(t *testing.T) {
+func TestNew_StoreError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	require.NoError(t, sqlDB.Close())
 
-	_, err = graph.New(db, testOS, nil)
+	_, err = graph.New(db, testOS, nil, noneCatalogued)
 	require.Error(t, err)
 }
 
@@ -655,7 +556,9 @@ func TestUnplan_ResolveError(t *testing.T) {
 
 // ─── Orphans: HasDependents error ────────────────────────────────────────────
 
-func TestOrphans_HasDependentsError(t *testing.T) {
+func TestOrphans_HasDependentsError(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/pkg@v1")
 	depNs := domain.Namespace("github.com/user/dep@v1")
 
@@ -666,21 +569,9 @@ func TestOrphans_HasDependentsError(t *testing.T) {
 		return &domain.Arrow{Namespace: n}, nil
 	}
 
-	es := &errStore{hasDependentsErr: errors.New("db error")}
-	g := graph.NewTestable(testOS, es, resolveManifest)
-	_, err := g.Orphans(context.Background(), ns)
-	require.Error(t, err)
-}
-
-// ─── GetDependents: EdgesToBare error ────────────────────────────────────────
-
-func TestGetDependents_EdgesToBareError(t *testing.T) {
 	es := &errStore{edgesToBareErr: errors.New("db error")}
-	g := graph.NewTestable(testOS, es, nil)
-	_, err := g.GetDependents(
-		context.Background(),
-		domain.Namespace("github.com/user/dep@v1"),
-	)
+	g := graph.NewTestable(testOS, es, resolveManifest, noneCatalogued)
+	_, err := g.Orphans(context.Background(), ns)
 	require.Error(t, err)
 }
 

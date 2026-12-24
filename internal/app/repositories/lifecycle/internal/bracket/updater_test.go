@@ -178,17 +178,17 @@ func TestRuntimeUpdate_Failures_StartNothing(t *testing.T) {
 	}
 }
 
-// A target that gains a dependency lands the row outdated with the new
-// dependency pending, and the dependency is installed before the target's
-// update steps run.
-func TestRuntimeExecute_Update_TargetGainsADependency_InstallsItFirst(t *testing.T) {
+func TestRuntimeExecute_Update_TargetGainsADependency_InstallsItFirst(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	dep := domain.Namespace("github.com/user/tool@v1.*")
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	var pending *domainRuntime.DepSyncInfo
 	f.graph.DiffDepsFn = func(_, _ *domain.Arrow) models.DepDiff {
-		return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: dep, Constraint: "v1.*"}}}
+		return models.DepDiff{Added: []domain.Namespace{dep}}
 	}
+	f.graph.DeclaredFn = func(*domain.Arrow) []domain.Namespace { return []domain.Namespace{dep} }
 	f.runtime.MarkOutdatedFn = func(_ context.Context, _ domain.Namespace, added, removed []domain.Namespace) error {
 		f.log.add("mark outdated")
 		pending = &domainRuntime.DepSyncInfo{AddedDeps: added, RemovedDeps: removed}
@@ -224,9 +224,9 @@ func TestRuntimeExecute_Update_TargetGainsADependency_InstallsItFirst(t *testing
 	assert.Equal(t, []domain.Namespace{dep}, pending.AddedDeps)
 }
 
-// A retried update finds the target manifest already staged, so the diff is
-// empty; what the first attempt left pending is still synced.
-func TestRuntimeExecute_Update_Retry_SyncsWhatIsStillPending(t *testing.T) {
+func TestRuntimeExecute_Update_Retry_SyncsWhatIsStillPending(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	dep := domain.Namespace("github.com/user/tool@stable")
 	f := newBracketFixture(domain.ArrowStateOutdated, &target)
@@ -243,6 +243,7 @@ func TestRuntimeExecute_Update_Retry_SyncsWhatIsStillPending(t *testing.T) {
 			PendingDepSync: &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{dep}},
 		}, nil
 	}
+	f.graph.DeclaredFn = func(*domain.Arrow) []domain.Namespace { return []domain.Namespace{dep} }
 	var ensured []domain.Namespace
 	f.arrow.ExistsFn = func(_ context.Context, ns domain.Namespace) (bool, error) {
 		ensured = append(ensured, ns)
@@ -256,7 +257,9 @@ func TestRuntimeExecute_Update_Retry_SyncsWhatIsStillPending(t *testing.T) {
 	assert.Equal(t, []string{"check available", "refresh to c2", "begin update"}, f.log.all())
 }
 
-func TestRuntimeExecute_Update_Failures(t *testing.T) {
+func TestRuntimeExecute_Update_Failures(
+	t *testing.T,
+) {
 	boom := errors.New("boom")
 
 	testCases := []struct {
@@ -295,8 +298,6 @@ func TestRuntimeExecute_Update_Failures(t *testing.T) {
 					return nil, boom
 				}
 			},
-			// The target is judged again: one no fetch can stage stops being
-			// offered once the fetch recorded it empty.
 			wantLog: []string{"check available", "refresh", "check available"},
 		},
 		{
@@ -322,7 +323,7 @@ func TestRuntimeExecute_Update_Failures(t *testing.T) {
 			name: "dependency change cannot be recorded",
 			arrange: func(f *bracketFixture) {
 				f.graph.DiffDepsFn = func(_, _ *domain.Arrow) models.DepDiff {
-					return models.DepDiff{Removed: []domain.DependencyEdge{{Namespace: "github.com/user/old@v1"}}}
+					return models.DepDiff{Removed: []domain.Namespace{"github.com/user/old@v1"}}
 				}
 				f.runtime.MarkOutdatedFn = func(context.Context, domain.Namespace, []domain.Namespace, []domain.Namespace) error {
 					return boom
@@ -331,15 +332,10 @@ func TestRuntimeExecute_Update_Failures(t *testing.T) {
 			wantLog: []string{"check available", "refresh to c2"},
 		},
 		{
-			name: "state after staging cannot be read",
+			name: "what an earlier update left cannot be read",
 			arrange: func(f *bracketFixture) {
-				calls := 0
-				f.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) {
-					calls++
-					if calls > 2 {
-						return "", boom
-					}
-					return domain.ArrowStateReady, nil
+				f.runtime.GetRuntimeFn = func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+					return nil, boom
 				}
 			},
 			wantLog: []string{"check available", "refresh to c2"},
@@ -387,11 +383,9 @@ func TestRuntimeExecute_Update_Failures(t *testing.T) {
 	}
 }
 
-// Once the target manifest is staged, a bracket that fails before its update
-// begins must put the installed release's manifest back: nothing will end
-// to restore it, and the next install would run the target's recipe for the
-// installed ${REF}.
-func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(t *testing.T) {
+func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
+	t *testing.T,
+) {
 	boom := errors.New("boom")
 
 	testCases := []struct {
@@ -421,7 +415,10 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 			name: "a dependency change cannot be recorded",
 			arrange: func(f *bracketFixture, _ context.CancelFunc) {
 				f.graph.DiffDepsFn = func(_, _ *domain.Arrow) models.DepDiff {
-					return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: "github.com/user/new@v1"}}}
+					return models.DepDiff{Added: []domain.Namespace{"github.com/user/new@v1"}}
+				}
+				f.graph.DeclaredFn = func(*domain.Arrow) []domain.Namespace {
+					return []domain.Namespace{"github.com/user/new@v1"}
 				}
 				f.runtime.MarkOutdatedFn = func(context.Context, domain.Namespace, []domain.Namespace, []domain.Namespace) error {
 					return boom
@@ -471,14 +468,7 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 			f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 				return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: "c1"}}, nil
 			}
-			var restoredWithLiveCtx []bool
-			refresh := f.arrow.RefreshToTargetFn
-			f.arrow.RefreshToTargetFn = func(ctx context.Context, ns domain.Namespace, a domain.Available) (*domain.Arrow, error) {
-				if a.Commit == "c1" {
-					restoredWithLiveCtx = append(restoredWithLiveCtx, ctx.Err() == nil)
-				}
-				return refresh(ctx, ns, a)
-			}
+			restores := recordRestores(f, "c1")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			tc.arrange(f, cancel)
@@ -486,11 +476,11 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 			err := f.usecase().Execute(ctx, rollingRow, domain.MethodUpdate, nil)
 
 			require.ErrorIs(t, err, tc.wantErr)
+			want := []bool{}
 			if tc.wantRestore {
-				assert.Equal(t, []bool{true}, restoredWithLiveCtx, "the installed manifest is restored once, under a context that still runs")
-			} else {
-				assert.Empty(t, restoredWithLiveCtx)
+				want = []bool{true}
 			}
+			assert.Equal(t, want, *restores, "the installed manifest is restored once, under a context that still runs")
 		})
 	}
 }
@@ -861,9 +851,10 @@ func (d *depRows) runtime() *mocks.MockRuntime {
 	}
 }
 
-// depArrows answers the catalog side of an update whose target adds the
-// dependency adds names for the row.
-func depArrows(adds map[domain.Namespace]domain.Namespace, staged func(domain.Namespace)) (*mocks.MockArrow, *mocks.MockGraph) {
+func depArrows(
+	adds map[domain.Namespace]domain.Namespace,
+	staged func(domain.Namespace),
+) (*mocks.MockArrow, *mocks.MockGraph) {
 	target := rollingTarget()
 	a := &mocks.MockArrow{
 		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -883,7 +874,10 @@ func depArrows(adds map[domain.Namespace]domain.Namespace, staged func(domain.Na
 	}
 	g := &mocks.MockGraph{
 		DiffDepsFn: func(_, next *domain.Arrow) models.DepDiff {
-			return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: adds[next.Namespace]}}}
+			return models.DepDiff{Added: []domain.Namespace{adds[next.Namespace]}}
+		},
+		DeclaredFn: func(arrow *domain.Arrow) []domain.Namespace {
+			return []domain.Namespace{adds[arrow.Namespace]}
 		},
 	}
 	return a, g
@@ -1016,4 +1010,23 @@ func TestUpdater_AwaitSettled(t *testing.T) {
 			assert.Equal(t, tc.want, uc.updater.(*updater).awaitSettled(ctx, rollingRow))
 		})
 	}
+}
+
+func recordRestores(
+	f *bracketFixture,
+	commit string,
+) *[]bool {
+	hadLiveContext := []bool{}
+	refresh := f.arrow.RefreshToTargetFn
+	f.arrow.RefreshToTargetFn = func(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+	) (*domain.Arrow, error) {
+		if target.Commit == commit {
+			hadLiveContext = append(hadLiveContext, ctx.Err() == nil)
+		}
+		return refresh(ctx, ns, target)
+	}
+	return &hadLiveContext
 }

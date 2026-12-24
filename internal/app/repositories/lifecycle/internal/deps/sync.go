@@ -4,57 +4,76 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
-// SyncTargetDeps syncs whatever is pending, so a retried update that finds
-// its manifest already staged syncs what the first attempt left pending
-// rather than a diff that is now empty.
 func (d *deps) SyncTargetDeps(
 	ctx context.Context,
 	ns domain.Namespace,
 	current *domain.Arrow,
 	target *domain.Arrow,
 ) error {
-	diff := d.graph.DiffDeps(current, target)
-	if len(diff.Added) > 0 || len(diff.Removed) > 0 {
-		if err := d.runtime.MarkOutdated(ctx, ns, edgesToNs(diff.Added), edgesToNs(diff.Removed)); err != nil {
-			return fmt.Errorf("mark outdated: %w", err)
-		}
-	}
-
-	state, err := d.runtime.GetState(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("get state: %w", err)
-	}
-	if state != domain.ArrowStateOutdated {
-		return nil
-	}
-	return d.syncDeps(ctx, ns)
-}
-
-func (d *deps) syncDeps(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
 	rt, err := d.runtime.GetRuntime(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("sync deps: %w", err)
 	}
-	if rt == nil || rt.State != domain.ArrowStateOutdated {
-		return fmt.Errorf("sync deps: %w", apperrors.ErrStateViolation)
-	}
-
-	syncInfo := rt.PendingDepSync
-	if syncInfo == nil {
+	change := d.changeOf(pendingOf(rt), current, target)
+	if len(change.Added) == 0 && len(change.Retired) == 0 {
 		return nil
 	}
+	if err := d.runtime.MarkOutdated(ctx, ns, change.Added, change.Retired); err != nil {
+		return fmt.Errorf("mark outdated: %w", err)
+	}
+	return d.installAdded(ctx, ns, change.Added)
+}
 
-	identities, err := d.ensureAddedDeps(ctx, ns, syncInfo.AddedDeps)
+func pendingOf(
+	rt *domainRuntime.ArrowRuntime,
+) domainRuntime.DepSyncInfo {
+	if rt == nil || rt.PendingDepSync == nil {
+		return domainRuntime.DepSyncInfo{}
+	}
+	return *rt.PendingDepSync
+}
+
+func (d *deps) changeOf(
+	pending domainRuntime.DepSyncInfo,
+	current *domain.Arrow,
+	target *domain.Arrow,
+) TargetChange {
+	diff := d.graph.DiffDeps(current, target)
+	declared := d.graph.Declared(target)
+	isDropped := func(name domain.Namespace) bool { return !slices.Contains(declared, name) }
+	isDeclared := func(name domain.Namespace) bool { return slices.Contains(declared, name) }
+	return TargetChange{
+		Added:   slices.DeleteFunc(joined(pending.AddedDeps, diff.Added), isDropped),
+		Retired: slices.DeleteFunc(joined(pending.AddedDeps, pending.RemovedDeps, diff.Removed), isDeclared),
+	}
+}
+
+func joined(
+	lists ...[]domain.Namespace,
+) []domain.Namespace {
+	names := slices.Concat(lists...)
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+func (d *deps) installAdded(
+	ctx context.Context,
+	ns domain.Namespace,
+	added []domain.Namespace,
+) error {
+	if len(added) == 0 {
+		return nil
+	}
+	identities, err := d.ensureAddedDeps(ctx, ns, added)
 	if err != nil {
 		return err
 	}
@@ -62,68 +81,66 @@ func (d *deps) syncDeps(
 	if errors.Is(err, deptree.ErrCyclicDependency) {
 		return fmt.Errorf("sync deps: %w: %w", apperrors.ErrInvalidManifest, err)
 	}
-
-	for _, depNs := range syncInfo.AddedDeps {
-		if err := d.installOneDep(ctx, identities[depNs]); err != nil {
-			return err
+	if err != nil {
+		return fmt.Errorf("sync deps: %w", err)
+	}
+	for _, name := range added {
+		if err := d.installWithOwnDeps(ctx, identities[name]); err != nil {
+			return fmt.Errorf("sync deps: %w", err)
 		}
 	}
+	return d.startAdded(ctx, plan, identities)
+}
 
-	if err == nil { //nolint:nestif
-		planMap := make(map[domain.Namespace]domain.DepType, len(plan))
-		for _, entry := range plan {
-			planMap[entry.Namespace] = entry.Type
+func (d *deps) installWithOwnDeps(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	state, err := d.runtime.GetState(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get state of %s: %w", ns, err)
+	}
+	if !needsInstall(state) {
+		return nil
+	}
+	if err := d.installDeps(ctx, ns); err != nil {
+		return err
+	}
+	return d.installOneDep(ctx, ns)
+}
+
+func (d *deps) startAdded(
+	ctx context.Context,
+	plan models.Plan,
+	identities map[domain.Namespace]domain.Namespace,
+) error {
+	for _, entry := range plan {
+		identity, isAdded := identities[entry.Namespace]
+		if !isAdded || entry.Type != domain.ServiceDep {
+			continue
 		}
-		for _, depNs := range syncInfo.AddedDeps {
-			if planMap[depNs] == domain.ServiceDep {
-				if startErr := d.startServiceDep(ctx, identities[depNs]); startErr != nil {
-					return fmt.Errorf("sync deps: start service dep %s: %w", depNs, startErr)
-				}
-			}
+		if err := d.startServiceDep(ctx, identity); err != nil {
+			return fmt.Errorf("sync deps: %w", err)
 		}
 	}
-
-	for _, declared := range syncInfo.RemovedDeps {
-		d.retireRemovedDep(ctx, declared)
-	}
-
 	return nil
 }
 
-// ensureAddedDeps catalogues the dependencies a row gained and returns the
-// identity each declaration installs. A row that gained itself is refused.
 func (d *deps) ensureAddedDeps(
 	ctx context.Context,
 	ns domain.Namespace,
 	added []domain.Namespace,
 ) (map[domain.Namespace]domain.Namespace, error) {
 	identities := make(map[domain.Namespace]domain.Namespace, len(added))
-	for _, depNs := range added {
-		identity, err := d.ensureDependency(ctx, depNs)
+	for _, name := range added {
+		identity, err := d.ensureDependency(ctx, name)
 		if err != nil {
 			return nil, fmt.Errorf("sync deps: %w", err)
 		}
 		if identity == ns {
 			return nil, fmt.Errorf("sync deps: %s depends on itself: %w", ns, apperrors.ErrInvalidManifest)
 		}
-		identities[depNs] = identity
+		identities[name] = identity
 	}
 	return identities, nil
-}
-
-func (d *deps) retireRemovedDep(
-	ctx context.Context,
-	declared domain.Namespace,
-) {
-	if err := d.targetDeps.Retire(ctx, []domain.Namespace{declared}); err != nil {
-		slog.WarnContext(ctx, "sync deps: dependency stays", "ns", declared, "err", err)
-	}
-}
-
-func edgesToNs(edges []domain.DependencyEdge) []domain.Namespace {
-	ns := make([]domain.Namespace, 0, len(edges))
-	for _, e := range edges {
-		ns = append(ns, e.Namespace)
-	}
-	return ns
 }
