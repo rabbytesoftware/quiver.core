@@ -1,5 +1,5 @@
 FINISHED 9e9e0424
-2026-12-24T16:57:41Z
+2026-12-24T16:57:52Z
 
 Open question, not blocking: internal/engine/wizard/internal/runtime/internal/process/base_process.go, awaitRest. TestWait_CoreEndsBeforeTheFirstHasEnded_EndsAll failed once in the last full run. Under load ef042e40 fails it as often (3 in 4800 runs, 4 now, one of those in its neighbour TestWait_TheStepsTimeRunsOutBeforeTheFirstHasEnded_EndsAll). It is a small fault of the product: when Core ends or a time runs out and the whole program has been killed, awaitRest still takes the way for a program that may go on, so one that is just dying is named as left. I'd ask isKilled there first and follow the program to its end. I left it, because the base has it too.
 
@@ -14,4 +14,4 @@ Not changed
 - cmd/quiver/daemon.go: QUIVER_STARTED_BY was already taken only when the daemon runs.
 - recording/trim.go, noteDropped sets Dropped before the note is written, as NoteWriters did.
 - setsid --wait firefox and the like: a flag without a value hides the browser behind it. docs/spec/runtime.md says so.
-- 14 older test files are still over 500 lines, and some have no source of their name (commands_test.go, adversarial_test.go, selfupdate/real_test.go).
+- 12 older test files this part changed are still over 500 lines, and some have no source of their name (commands_test.go, adversarial_test.go, selfupdate/real_test.go).
