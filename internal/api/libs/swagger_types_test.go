@@ -3,11 +3,13 @@ package libs_test
 import (
 	"testing"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
+	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
 )
 
-func TestErrResponse_MatchesContract(t *testing.T) {
+func TestErrResponse_MatchesContract(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name    string
 		example string

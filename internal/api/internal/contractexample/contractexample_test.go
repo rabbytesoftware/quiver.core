@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
+	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 )
 
 type body struct {
@@ -50,7 +50,9 @@ func fails(
 	return recorder.failed
 }
 
-func TestContractExample_Compares(t *testing.T) {
+func TestContractExample_Compares(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name     string
 		example  string
@@ -73,13 +75,17 @@ func TestContractExample_Compares(t *testing.T) {
 	}
 }
 
-func TestContractExample_MissingExampleFails(t *testing.T) {
+func TestContractExample_MissingExampleFails(
+	t *testing.T,
+) {
 	t.Setenv(contractexample.RewriteVariable, "")
 
 	assert.True(t, fails(t, filepath.Join(t.TempDir(), "absent.json"), body{Name: "crowbar"}))
 }
 
-func TestContractExample_RewritesTheExampleWhenAsked(t *testing.T) {
+func TestContractExample_RewritesTheExampleWhenAsked(
+	t *testing.T,
+) {
 	t.Setenv(contractexample.RewriteVariable, "1")
 	path := filepath.Join(t.TempDir(), "example.json")
 

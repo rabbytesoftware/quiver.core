@@ -3,8 +3,6 @@ package dto
 import domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 
 type ReturnDTO struct {
-	// ExecutionID names the run this return ended; two returns of the same
-	// method are the same run exactly when their IDs match.
 	ExecutionID string            `json:"execution_id,omitempty" yaml:"execution_id,omitempty"`
 	Method      string            `json:"method" yaml:"method"`
 	Outcome     string            `json:"outcome" yaml:"outcome" enums:"success,failed,cancelled,unknown"`

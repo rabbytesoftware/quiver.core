@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
+	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -184,7 +184,9 @@ func TestArrowListItemDTOFrom_OriginAndConfidence(t *testing.T) {
 	}
 }
 
-func TestArrowListItemDTO_Library_MatchesContract(t *testing.T) {
+func TestArrowListItemDTO_Library_MatchesContract(
+	t *testing.T,
+) {
 	contractexample.ContractExample(t, "testdata/contract/arrow_list.json", []dto.ArrowListItemDTO{
 		{
 			Namespace: "github.com/char2cs/crowbar", Name: "Crowbar", Description: "Many coding agents, one window",

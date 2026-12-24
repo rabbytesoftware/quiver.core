@@ -1,4 +1,4 @@
-package dto
+package extension
 
 type AcceptedTypeDTO struct {
 	Key    string `json:"key" yaml:"key"`

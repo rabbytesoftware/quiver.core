@@ -42,7 +42,9 @@ type ArrowEventDTO struct {
 	Replaces string `json:"replaces,omitempty" yaml:"replaces,omitempty"`
 }
 
-func ArrowEventDTOFrom(evt hub.ArrowEvent) ArrowEventDTO {
+func ArrowEventDTOFrom(
+	evt hub.ArrowEvent,
+) ArrowEventDTO {
 	if evt.Kind == hub.CatalogRemoved {
 		return ArrowEventDTO{
 			Event:    "removed",

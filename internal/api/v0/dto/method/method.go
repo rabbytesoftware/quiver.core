@@ -1,6 +1,6 @@
 package method
 
-type MethodDTO struct {
+type DTO struct {
 	Name        string     `json:"name" yaml:"name"`
 	Kind        string     `json:"kind" yaml:"kind" enums:"lifecycle,custom"`
 	AvailableIn []string   `json:"available_in,omitempty" yaml:"available_in,omitempty"`

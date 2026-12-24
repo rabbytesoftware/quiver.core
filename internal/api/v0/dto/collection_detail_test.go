@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
+	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -152,7 +152,9 @@ func TestCollectionListItemDTOFrom(t *testing.T) {
 	assert.True(t, d.Followed)
 }
 
-func TestCollectionDetailDTO_Members_MatchesContract(t *testing.T) {
+func TestCollectionDetailDTO_Members_MatchesContract(
+	t *testing.T,
+) {
 	contractexample.ContractExample(t, "testdata/contract/collection_detail.json", dto.CollectionDetailDTO{
 		Namespace: "github.com/acme/collection", Name: "Acme", Description: "Everything Acme makes",
 		URL: "https://acme.example", Maintainers: []string{"acme"}, Tags: []string{"acme"},

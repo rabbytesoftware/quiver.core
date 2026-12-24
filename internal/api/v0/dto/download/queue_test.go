@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
+	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 )
 
@@ -28,6 +28,8 @@ func activeQueue() download.QueueDTO {
 	}
 }
 
-func TestQueueDTO_Read_MatchesContract(t *testing.T) {
+func TestQueueDTO_Read_MatchesContract(
+	t *testing.T,
+) {
 	contractexample.ContractExample(t, "../testdata/contract/download_list.json", activeQueue())
 }

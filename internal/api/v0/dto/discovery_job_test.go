@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
+	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
@@ -102,7 +102,9 @@ func TestDiscoveryJobDTOFrom_SubSecondRetryRoundsDown(t *testing.T) {
 	assert.Equal(t, "error", d.Providers[0].Reason)
 }
 
-func TestDiscoverRequestDTO_InsideOneApp_MatchesContract(t *testing.T) {
+func TestDiscoverRequestDTO_InsideOneApp_MatchesContract(
+	t *testing.T,
+) {
 	contractexample.ContractExample(t, "testdata/contract/discover_request.json", dto.DiscoverRequestDTO{
 		Q: "jira", Extends: "github.com/char2cs/crowbar", Type: "extension",
 	})

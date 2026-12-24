@@ -1,5 +1,5 @@
-package dto
+package platform
 
-type PlatformDTO struct {
+type DTO struct {
 	Platform string `json:"platform" yaml:"platform"`
 }

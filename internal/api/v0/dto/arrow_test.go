@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
+	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -234,7 +234,9 @@ func TestArrowEventDTOFrom_WireShape_PinRowCarriesNoSelector(t *testing.T) {
 	}
 }
 
-func TestArrowEventDTO_Upserted_MatchesContract(t *testing.T) {
+func TestArrowEventDTO_Upserted_MatchesContract(
+	t *testing.T,
+) {
 	contractexample.ContractExample(t, "testdata/contract/arrow_upserted.json", dto.ArrowEventDTO{
 		Event: "upserted",
 		ArrowDTO: dto.ArrowDTO{
@@ -246,7 +248,9 @@ func TestArrowEventDTO_Upserted_MatchesContract(t *testing.T) {
 	})
 }
 
-func TestArrowEventDTO_Removed_MatchesContract(t *testing.T) {
+func TestArrowEventDTO_Removed_MatchesContract(
+	t *testing.T,
+) {
 	contractexample.ContractExample(t, "testdata/contract/arrow_removed.json", dto.ArrowEventDTOFrom(hub.ArrowEvent{
 		Kind:  hub.CatalogRemoved,
 		Arrow: domain.Arrow{Namespace: "github.com/char2cs/crowbar@stable"},

@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
+	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -38,7 +38,9 @@ func TestArrowRuntimeDTOFrom_WithActiveRun(t *testing.T) {
 	assert.Equal(t, "run", d.ActiveRun.Method)
 }
 
-func TestArrowRuntimeDTO_SideRun_MatchesContract(t *testing.T) {
+func TestArrowRuntimeDTO_SideRun_MatchesContract(
+	t *testing.T,
+) {
 	contractexample.ContractExample(t, "testdata/contract/runtime_side_run.json", dto.ArrowRuntimeDTO{
 		Namespace: "github.com/acme/game@stable", State: "running",
 		ActiveRun: &dto.RunRecordDTO{
@@ -52,7 +54,9 @@ func TestArrowRuntimeDTO_SideRun_MatchesContract(t *testing.T) {
 	})
 }
 
-func TestArrowRuntimeDTO_LastSideReturn_MatchesContract(t *testing.T) {
+func TestArrowRuntimeDTO_LastSideReturn_MatchesContract(
+	t *testing.T,
+) {
 	contractexample.ContractExample(t, "testdata/contract/runtime_last_side_return.json", dto.ArrowRuntimeDTO{
 		Namespace: "github.com/acme/game@stable", State: "running",
 		ActiveRun: &dto.RunRecordDTO{

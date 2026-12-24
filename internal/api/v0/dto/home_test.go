@@ -8,13 +8,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
+	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestHomeDTOFrom_MapsShelvesArrowsAndTheFlag(t *testing.T) {
+func TestHomeDTOFrom_MapsShelvesArrowsAndTheFlag(
+	t *testing.T,
+) {
 	at := time.Date(2026, 9, 30, 12, 0, 0, 0, time.FixedZone("ART", -3*3600))
 
 	d := dto.HomeDTOFrom(models.Home{
@@ -66,7 +68,9 @@ func TestHomeDTOFrom_NoShelves_RendersAnEmptyListNotNull(t *testing.T) {
 	assert.JSONEq(t, `{"shelves": [], "refreshing": false}`, string(raw))
 }
 
-func TestHomeDTO_Shelves_MatchesContract(t *testing.T) {
+func TestHomeDTO_Shelves_MatchesContract(
+	t *testing.T,
+) {
 	contractexample.ContractExample(t, "testdata/contract/home.json", dto.HomeDTO{
 		Shelves: []dto.HomeShelfDTO{{
 			ID: "popular", Title: "Popular", RefreshedAt: new(time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)), Arrows: searchResults(),

@@ -7,14 +7,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
+	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestSearchResultDTOFrom(t *testing.T) {
+func TestSearchResultDTOFrom(
+	t *testing.T,
+) {
 	r := models.SearchResult{
 		Namespace:    domain.Namespace("github.com/user/repo"),
 		Name:         "My Arrow",
@@ -92,7 +94,9 @@ func TestSearchResultDTOFrom_DiscoveredArrowKeepsListsEmptyNotNull(t *testing.T)
 	assert.NotContains(t, string(encoded), `"source"`)
 }
 
-func TestSearchResultDTOFromDiscovery(t *testing.T) {
+func TestSearchResultDTOFromDiscovery(
+	t *testing.T,
+) {
 	d := dto.SearchResultDTOFromDiscovery(discovery.Result{
 		Arrow: domain.Arrow{
 			Namespace: domain.Namespace("github.com/user/repo@v1.2.3"),
@@ -298,6 +302,8 @@ func searchResults() []dto.SearchResultDTO {
 	}
 }
 
-func TestSearchResultDTO_Results_MatchesContract(t *testing.T) {
+func TestSearchResultDTO_Results_MatchesContract(
+	t *testing.T,
+) {
 	contractexample.ContractExample(t, "testdata/contract/search_results.json", searchResults())
 }

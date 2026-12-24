@@ -4,11 +4,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/contractexample"
+	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 )
 
-func TestJobDTO_FinishedJobs_MatchesContract(t *testing.T) {
+func TestJobDTO_FinishedJobs_MatchesContract(
+	t *testing.T,
+) {
 	contractexample.ContractExample(t, "../testdata/contract/download_jobs_finished.json", []download.JobDTO{
 		{
 			ID: "5f0c1d6e-7a3b-4c58-9d21-0e4b8f6a2c71", Namespace: "github.com/acme/site@stable",
