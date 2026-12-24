@@ -117,9 +117,9 @@ Commands (one file each in `internal/commands/`; what stops a run is in `command
 | `stop.EndRun` | `runtime.stopped.<ns>` | unchanged | The run that a stop ends is over. |
 | `EndExecution` | `runtime.ended.<ns>` | per-method state machine (`stateAfterEnd`), or `running` again after a stop that failed | Sent after the wizard execution finishes. |
 | `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery for a row that was saved without a birth and whose number is in use. |
-| `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (per `stableStateFor`) | Resets transient states after a crash. |
+| `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (see [commands.md](commands.md)) | Resets transient states after a crash. |
 
-Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, method, vars)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. They live in `internal/launch`. The assembler they use is wrapped by `internal/assembler/planned.go`, which adds the steps the wizard plans. Validation errors are mapped to `apperrors.ErrStateViolation`, naming the operation and the state the arrow is in.
+Every Begin* method follows the same pattern: call `Assemble(ctx, order)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. They live in `internal/launch`. The assembler they use is wrapped by `internal/assembler/planned.go`, which adds the steps the wizard plans. Validation errors are mapped to `apperrors.ErrStateViolation`, naming the operation and the state the arrow is in.
 
 #### Before a run: `Prepare`, `Fetch`, `FetchSize`
 

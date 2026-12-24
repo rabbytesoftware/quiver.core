@@ -66,10 +66,10 @@ func TestInstallAwaited_AnotherJobInstallsIt(
 		{"its run ends well", []*domainRuntime.ArrowRuntime{installingFor("job-2")}, []domainRuntime.ArrowRuntime{ready}, nil},
 		{"its run fails", []*domainRuntime.ArrowRuntime{installingFor("job-2")}, []domainRuntime.ArrowRuntime{failed}, apperrors.ErrStepFailed},
 		{
-			"what the last Core left of it has ended",
-			[]*domainRuntime.ArrowRuntime{installingFor("job-0")},
+			"what the last Core left of it has ended, and it is installed meanwhile",
+			[]*domainRuntime.ArrowRuntime{installingFor("job-0"), &ready},
 			[]domainRuntime.ArrowRuntime{{Ref: knownDep, State: domain.ArrowStateAbsent}},
-			apperrors.ErrInterrupted,
+			nil,
 		},
 		{"it was installed meanwhile", []*domainRuntime.ArrowRuntime{&ready}, nil, nil},
 		{"nothing installs it", []*domainRuntime.ArrowRuntime{nil}, nil, apperrors.ErrStateViolation},
@@ -87,9 +87,9 @@ func TestInstallAwaited_AnotherJobInstallsIt(
 		},
 		{
 			"it was removed while an older end was read",
-			[]*domainRuntime.ArrowRuntime{installingFor("job-2"), nil},
+			[]*domainRuntime.ArrowRuntime{installingFor("job-2"), nil, nil},
 			[]domainRuntime.ArrowRuntime{installEnded("job-0", domainRuntime.ExecutionOutcomeSuccess)},
-			apperrors.ErrInterrupted,
+			apperrors.ErrStateViolation,
 		},
 	}
 	for _, tc := range testCases {
@@ -137,4 +137,28 @@ func TestAwaitNextEnd_Unreadable(
 		return nil, nil, assert.AnError
 	}
 	require.ErrorIs(t, l.deps().awaitNextEnd(t.Context(), knownDep, "job-1"), assert.AnError)
+}
+
+func TestInstallAwaited_WhatTheLastCoreLeftHasEnded_InstallsItAnew(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.reading(installingFor("job-0"))
+	l.ending(
+		domainRuntime.ArrowRuntime{Ref: knownDep, State: domain.ArrowStateAbsent},
+		installEnded(installJob().ID, domainRuntime.ExecutionOutcomeSuccess),
+	)
+	refusals, begun := []error{apperrors.ErrStateViolation, nil}, []domain.Namespace{}
+	l.runtime.BeginInstallFn = func(
+		_ context.Context,
+		order domainRuntime.RunOrder,
+	) error {
+		refused := refusals[0]
+		refusals, begun = refusals[1:], append(begun, order.Namespace)
+		return refused
+	}
+
+	require.NoError(t, l.deps().installAwaited(t.Context(), orderFor(installJob(), knownDep, nil)))
+
+	assert.Equal(t, []domain.Namespace{knownDep, knownDep}, begun)
 }

@@ -352,7 +352,7 @@ func TestRecover_EveryRowOfTheTable(
 		},
 		"install": {
 			row:   rowOf(domain.ArrowStateInstalling, domain.MethodInstall, stepPID, plainSteps()),
-			state: domain.ArrowStateAbsent,
+			state: domain.ArrowStateAbsent, ended: []int{stepPID},
 		},
 		"install, its step had an interface": {
 			row:   rowOf(domain.ArrowStateInstalling, domain.MethodInstall, stepPID, windowSteps()),
@@ -360,6 +360,14 @@ func TestRecover_EveryRowOfTheTable(
 		},
 		"update": {
 			row:   rowOf(domain.ArrowStateUpdating, domain.MethodUpdate, stepPID, plainSteps()),
+			state: domain.ArrowStateReady, ended: []int{stepPID},
+		},
+		"update, its step can't be ended": {
+			row:   rowOf(domain.ArrowStateUpdating, domain.MethodUpdate, stepPID, plainSteps()),
+			stuck: true, state: domain.ArrowStateReady,
+		},
+		"uninstall": {
+			row:   rowOf(domain.ArrowStateUninstalling, domain.MethodUninstall, stepPID, plainSteps()),
 			state: domain.ArrowStateReady,
 		},
 		"uninstall, its step had an interface that can't be ended": {
@@ -653,4 +661,20 @@ func catalogueOf(
 	arrow domain.Arrow,
 ) []models.ArrowView {
 	return []models.ArrowView{{Versions: []models.VersionView{{Namespace: testNs(), Metadata: arrow}}}}
+}
+
+func TestRecover_AStepThatStillLives_KeepsItsRowUntilItHasEnded(
+	t *testing.T,
+) {
+	row := rowOf(domain.ArrowStateUpdating, domain.MethodUpdate, stepPID, plainSteps())
+	m := &machine{alive: map[int]bool{stepPID: true}, asked: make(chan struct{})}
+
+	ax, during := recoverRow(t, m, row)
+	assert.Equal(t, row, during)
+
+	close(m.asked)
+	m.drains.left.Wait()
+	after, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateReady, after.State)
 }

@@ -141,12 +141,18 @@ func (r *recovery) lifecycle(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	process := processOf(rt.Execution)
-	if !process.HasInterface {
+	if !process.HasInterface && !isPutTogether(rt.State) {
 		r.interrupt(ctx, ns, rt)
 		return
 	}
 	interrupt := r.interruption(ns, rt)
 	r.end(ctx, ns, process, interrupt, interrupt)
+}
+
+func isPutTogether(
+	state domain.ArrowState,
+) bool {
+	return state == domain.ArrowStateInstalling || state == domain.ArrowStateUpdating
 }
 
 func (r *recovery) interruption(
