@@ -3,7 +3,6 @@ package runtime_test
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1436,13 +1435,15 @@ func TestStop_TheProgramOfTheRunCannotBeEnded_NothingBeginsUntilItIsGone(
 			require.NoError(t, h.begin(t, domain.MethodExecute))
 			run := <-h.runs
 			require.NoError(t, h.begin(t, domain.MethodStop))
-			endings := []func(){func() { endWithoutItsProgram(run) }, stopped(<-h.runs)}
-			if events[0] == "runtime.ended." {
-				slices.Reverse(endings)
+			stop := <-h.runs
+			ends := map[string]func(){
+				"runtime.stopped.":          func() { endWithoutItsProgram(run) },
+				"runtime.unended_recorded.": func() { endWithoutItsProgram(run) },
+				"runtime.ended.":            func() { stop.End(domainRuntime.ExecutionOutcomeSuccess) },
 			}
 
-			for i, end := range endings {
-				h.awaiting(t, events[i], end)
+			for _, event := range events {
+				h.awaiting(t, event, ends[event])
 			}
 
 			require.ErrorIs(t, h.begin(t, domain.MethodUpdate), apperrors.ErrProgramLeft)
@@ -1462,12 +1463,6 @@ func endWithoutItsProgram(
 		Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "1"}}},
 	})
 	run.End(domainRuntime.ExecutionOutcomeFailed)
-}
-
-func stopped(
-	stop *mocks.LiveExecution,
-) func() {
-	return func() { stop.End(domainRuntime.ExecutionOutcomeSuccess) }
 }
 
 func (h *serverHost) awaiting(
