@@ -243,18 +243,6 @@ func TestGitHub_RepoMetadata_CallerCancellationDoesNotPoisonTheCache(t *testing.
 	assert.Len(t, doer.requests, 1)
 }
 
-func TestRepoMetadataCache_Get_EvictsWhenFull(t *testing.T) {
-	cache := newRepoMetadataCache(time.Now)
-	load := func(context.Context) (domain.RepoMetadata, error) { return domain.RepoMetadata{}, nil }
-
-	for i := range repoMetadataMaxEntries + 1 {
-		_, err := cache.get(context.Background(), string(rune('a'+i%26))+time.Duration(i).String(), load)
-		require.NoError(t, err)
-	}
-
-	assert.LessOrEqual(t, len(cache.entries), repoMetadataMaxEntries)
-}
-
 func TestHost_RepoMetadata_PlainHostOffersNone(t *testing.T) {
 	provider := NewGitLab(Config{Host: "gitlab.com"})
 

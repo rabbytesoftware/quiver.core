@@ -47,9 +47,7 @@ func (c *repoMetadataCache) get(
 ) (domain.RepoMetadata, error) {
 	entry, owner := c.claim(key)
 	if owner {
-		entry.meta, entry.err = load(context.WithoutCancel(ctx))
-		entry.answeredAt = c.now()
-		close(entry.ready)
+		go c.fill(context.WithoutCancel(ctx), entry, load)
 	}
 
 	select {
@@ -58,6 +56,17 @@ func (c *repoMetadataCache) get(
 	case <-ctx.Done():
 		return domain.RepoMetadata{}, ctx.Err()
 	}
+}
+
+func (c *repoMetadataCache) fill(
+	ctx context.Context,
+	entry *repoMetadataEntry,
+	load repoMetadataLoad,
+) {
+	defer close(entry.ready)
+
+	entry.meta, entry.err = load(ctx)
+	entry.answeredAt = c.now()
 }
 
 func (c *repoMetadataCache) claim(
