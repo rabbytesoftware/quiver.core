@@ -3,6 +3,7 @@ package recording_test
 import (
 	"math"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -45,4 +46,50 @@ func last(
 	got, err := rec.Last(part)
 	require.NoError(t, err)
 	return got
+}
+
+func tick(
+	t *testing.T,
+	rec recording.Recording,
+) {
+	t.Helper()
+	_, err := rec.Tick()
+	require.NoError(t, err)
+}
+
+func put(
+	t *testing.T,
+	folder string,
+	name string,
+	text string,
+) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(folder, name), []byte(text), 0o600))
+}
+
+func inTheWay(
+	t *testing.T,
+	folder string,
+	name string,
+) (mend func()) {
+	t.Helper()
+	path := filepath.Join(folder, name)
+	require.NoError(t, os.MkdirAll(filepath.Join(path, "inside"), 0o700))
+	return func() { require.NoError(t, os.RemoveAll(path)) }
+}
+
+func filesIn(
+	t *testing.T,
+	folder string,
+) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(folder)
+	require.NoError(t, err)
+	found := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		text, err := os.ReadFile(filepath.Join(folder, entry.Name()))
+		require.NoError(t, err)
+		found[entry.Name()] = string(text)
+	}
+	return found
 }

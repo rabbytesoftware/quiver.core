@@ -18,7 +18,7 @@ func TestTick_UnderHalfTheLimit_TouchesNothing(
 	rec, file := create(t, folder, "one")
 	write(t, file, "0123456789")
 
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 
 	assert.Equal(t, recording.Kept{Text: []byte("0123456789"), Next: 10}, last(t, rec, everything))
 	assert.NoFileExists(t, filepath.Join(folder, "one.old"))
@@ -30,15 +30,15 @@ func TestTick_OverHalfTheLimit_StartsANewHalf(
 	rec, file := create(t, t.TempDir(), "one")
 
 	write(t, file, "0123456789ab")
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 	assert.Equal(t, recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true}, last(t, rec, everything))
 
 	write(t, file, "cdef")
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 	assert.Equal(t, recording.Kept{Text: []byte("23456789abcdef"), Next: 16, Truncated: true}, last(t, rec, everything))
 
 	write(t, file, "ghijklm")
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 	assert.Equal(t, recording.Kept{Text: []byte("defghijklm"), Next: 23, Truncated: true}, last(t, rec, everything))
 }
 
@@ -62,7 +62,7 @@ func TestTick_WhatIsKept_BeginsWhereItCanBeRead(
 			rec, file := create(t, t.TempDir(), "one")
 			write(t, file, tc.printed)
 
-			require.NoError(t, rec.Tick())
+			tick(t, rec)
 
 			assert.Equal(t, tc.want, string(last(t, rec, everything).Text))
 		})
@@ -77,7 +77,7 @@ func TestTick_FileIsGone_IsNotAnError(
 	require.NoError(t, file.Close())
 	require.NoError(t, os.Remove(filepath.Join(folder, "one.log")))
 
-	assert.NoError(t, rec.Tick())
+	tick(t, rec)
 }
 
 func TestTick_Always_WakesWhoWaits(
@@ -86,57 +86,80 @@ func TestTick_Always_WakesWhoWaits(
 	rec, _ := create(t, t.TempDir(), "one")
 	changed := rec.Changed()
 
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 
 	<-changed
 }
 
-func TestTick_OlderHalfCannotBeWritten_StillEmptiesTheFile(
+func TestTick_AStepCannotBeDone_LosesNothingWithoutSayingSo(
 	t *testing.T,
 ) {
-	folder := t.TempDir()
-	rec, file := create(t, folder, "one")
-	require.NoError(t, os.MkdirAll(filepath.Join(folder, "one.tmp", "inside"), 0o700))
-	write(t, file, "0123456789ab")
+	whole := recording.Kept{Text: []byte("0123456789ab"), Next: 12}
+	tests := map[string]struct {
+		obstacle string
+		trims    bool
+		failure  string
+		want     recording.Kept
+		files    map[string]string
+	}{
+		"the end can't be copied": {
+			"one.tmp", true, "recording: older half", recording.Kept{Next: 12, Truncated: true},
+			map[string]string{"one.log": "", "one.old": ""},
+		},
+		"the copy can't be named": {
+			"one.old-2", true, "recording: older half", recording.Kept{Next: 12, Truncated: true},
+			map[string]string{"one.log": "", "one.old": ""},
+		},
+		"the older half can't be replaced": {
+			"one.old", true, "recording: older half", recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true},
+			map[string]string{"one.log": "", "one.old-2": "23456789ab"},
+		},
+	}
 
-	require.ErrorContains(t, rec.Tick(), "recording: older half")
-	write(t, file, "after")
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			folder := t.TempDir()
+			rec, file := create(t, folder, "one")
+			write(t, file, "0123456789ab")
+			require.Equal(t, whole, last(t, rec, everything))
+			mend := inTheWay(t, folder, tc.obstacle)
 
-	assert.Equal(t, recording.Kept{Text: []byte("after"), Next: 17, Truncated: true}, last(t, rec, everything))
+			hasTrimmed, err := rec.Tick()
+
+			mend()
+			require.ErrorContains(t, err, tc.failure)
+			assert.Equal(t, tc.trims, hasTrimmed)
+			assert.Equal(t, tc.want, last(t, rec, everything))
+			assert.Equal(t, tc.files, filesIn(t, folder))
+		})
+	}
 }
 
-func TestTick_LabelCannotBeWritten_StillKeepsTheLimit(
+func TestTick_NothingCanBeWritten_KeepsTheTextAndSaysSo(
 	t *testing.T,
 ) {
+	if os.Geteuid() == 0 {
+		t.Skip("nothing is forbidden to root")
+	}
 	folder := t.TempDir()
 	rec, file := create(t, folder, "one")
-	require.NoError(t, os.Mkdir(filepath.Join(folder, "one.json.new"), 0o700))
 	write(t, file, "0123456789ab")
+	require.NoError(t, os.Chmod(folder, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
 
-	require.ErrorContains(t, rec.Tick(), "note: write")
+	hasTrimmed, err := rec.Tick()
+	require.ErrorContains(t, err, "recording: create")
+	assert.False(t, hasTrimmed)
+	assert.Equal(t, recording.Kept{Text: []byte("0123456789ab"), Next: 12}, last(t, rec, everything))
 
+	require.NoError(t, os.Chmod(folder, 0o700))
+	tick(t, rec)
 	assert.Equal(t, recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true}, last(t, rec, everything))
 }
 
-func TestTick_LabelCouldNotBeWritten_TriesAgainThoughNothingMoreIsPrinted(
-	t *testing.T,
-) {
-	folder := t.TempDir()
-	inTheWay := filepath.Join(folder, "one.json.new")
-	rec, file := create(t, folder, "one")
-	require.NoError(t, os.Mkdir(inTheWay, 0o700))
-	write(t, file, "0123456789ab")
-	require.ErrorContains(t, rec.Tick(), "recording: label")
-	require.NoError(t, os.Remove(inTheWay))
-	require.NoError(t, rec.Tick())
-
-	again, err := recording.Load(folder, "one", half)
-
-	require.NoError(t, err)
-	assert.Equal(t, recording.Kept{Text: []byte("23456789ab"), Next: 10, Truncated: true}, last(t, again, everything))
-}
-
-func TestTick_FileCannotBeEmptied_GivesEachTextOnce(
+func TestTick_FileCannotBeEmptied_KeepsAllOfIt(
 	t *testing.T,
 ) {
 	if os.Geteuid() == 0 {
@@ -148,60 +171,35 @@ func TestTick_FileCannotBeEmptied_GivesEachTextOnce(
 	write(t, file, "0123456789ab")
 	require.NoError(t, os.Chmod(current, 0o400))
 
-	require.ErrorContains(t, rec.Tick(), "recording: empty")
-	assert.Equal(t, recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true}, last(t, rec, everything))
+	hasTrimmed, err := rec.Tick()
+	require.ErrorContains(t, err, "recording: empty")
+	assert.False(t, hasTrimmed)
 	write(t, file, "cd")
-	assert.Equal(t, recording.Kept{Text: []byte("23456789abcd"), Next: 14, Truncated: true}, last(t, rec, everything))
+	assert.Equal(t, recording.Kept{Text: []byte("0123456789abcd"), Next: 14}, last(t, rec, everything))
+	assert.Equal(t, map[string]string{"one.log": "0123456789abcd"}, filesIn(t, folder))
 
 	require.NoError(t, os.Chmod(current, 0o600))
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 	assert.Equal(t, recording.Kept{Text: []byte("456789abcd"), Next: 14, Truncated: true}, last(t, rec, everything))
 }
 
-func TestTick_FileCannotBeEmptiedAndCoreEndsInTheNext_GivesEachTextOnce(
+func TestTick_TheOlderHalfWaitsForItsName_GetsItBeforeTheNextTrim(
 	t *testing.T,
 ) {
-	if os.Geteuid() == 0 {
-		t.Skip("nothing is forbidden to root")
-	}
 	folder := t.TempDir()
 	rec, file := create(t, folder, "one")
-	current, older := filepath.Join(folder, "one.log"), filepath.Join(folder, "one.old")
 	write(t, file, "0123456789ab")
-	require.NoError(t, os.Chmod(current, 0o400))
-	require.Error(t, rec.Tick())
-	before, err := os.ReadFile(older)
-	require.NoError(t, err)
-	require.Equal(t, "23456789ab", string(before))
-	require.NoError(t, os.MkdirAll(filepath.Join(folder, "one.tmp", "inside"), 0o700))
-	write(t, file, "cd")
+	mend := inTheWay(t, folder, "one.old")
+	_, err := rec.Tick()
+	require.Error(t, err)
+	write(t, file, "cdefghijklmn")
 
-	require.Error(t, rec.Tick())
+	hasTrimmed, err := rec.Tick()
+	require.ErrorContains(t, err, "recording: older half")
+	assert.False(t, hasTrimmed)
+	assert.Equal(t, recording.Kept{Text: []byte("456789abcdefghijklmn"), Next: 24, Truncated: true}, last(t, rec, everything))
 
-	assert.NoFileExists(t, older)
-	require.NoError(t, os.RemoveAll(filepath.Join(folder, "one.tmp")))
-	again, err := recording.Load(folder, "one", half)
-	require.NoError(t, err)
-	assert.Equal(t, recording.Kept{Text: []byte("0123456789abcd"), Next: 14}, last(t, again, everything))
-}
-
-func TestTick_NeitherTheLabelNorTheEmptyingWorks_KeepsNoSecondCopy(
-	t *testing.T,
-) {
-	if os.Geteuid() == 0 {
-		t.Skip("nothing is forbidden to root")
-	}
-	folder := t.TempDir()
-	rec, file := create(t, folder, "one")
-	require.NoError(t, os.Mkdir(filepath.Join(folder, "one.json.new"), 0o700))
-	write(t, file, "0123456789ab")
-	require.NoError(t, os.Chmod(filepath.Join(folder, "one.log"), 0o400))
-
-	require.Error(t, rec.Tick())
-
-	want := recording.Kept{Text: []byte("0123456789ab"), Next: 12}
-	assert.Equal(t, want, last(t, rec, everything))
-	again, err := recording.Load(folder, "one", half)
-	require.NoError(t, err)
-	assert.Equal(t, want, last(t, again, everything))
+	mend()
+	tick(t, rec)
+	assert.Equal(t, map[string]string{"one.log": "", "one.old": "efghijklmn"}, filesIn(t, folder))
 }

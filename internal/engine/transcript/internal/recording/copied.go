@@ -3,40 +3,92 @@ package recording
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
+	"strconv"
+	"strings"
 )
 
-func (r *recording) settleCopy(
-	root *os.Root,
-) error {
-	copied, err := textOf(root, r.name+copySuffix)
-	if err != nil {
-		return err
-	}
-	if len(copied) == 0 {
-		return removeIfPresent(root, r.name+copySuffix)
-	}
-	current, err := textOf(root, r.name+currentSuffix)
-	if err != nil {
-		return err
-	}
-	if bytes.Contains(current, copied) {
-		return removeIfPresent(root, r.name+copySuffix)
-	}
-	if err := root.Rename(r.name+copySuffix, r.name+olderSuffix); err != nil {
-		return fmt.Errorf("recording: older half: %w", err)
-	}
-	r.isCut = true
-	return nil
+const copiedSuffix = olderSuffix + "-"
+
+type copied struct {
+	suffix string
+	from   int64
+	to     int64
 }
 
-func textOf(
+func copiedFrom(
+	from int64,
+) copied {
+	return copied{suffix: copiedSuffix + strconv.FormatInt(from, 10), from: from, to: from}
+}
+
+func copiedIn(
 	root *os.Root,
-	name string,
-) ([]byte, error) {
-	size, err := sizeOf(root, name)
-	if err != nil || size == 0 {
-		return nil, err
+	run string,
+) (found copied, isThere bool, err error) {
+	entries, err := os.ReadDir(root.Name())
+	if err != nil {
+		return copied{}, false, fmt.Errorf("recording: folder: %w", err)
 	}
-	return sectionOf(root, name, 0, size)
+	for _, entry := range entries {
+		at, isCopy := strings.CutPrefix(entry.Name(), run+copiedSuffix)
+		from, err := strconv.ParseInt(at, 10, 64)
+		if !isCopy || err != nil {
+			continue
+		}
+		found, isThere = copiedFrom(from), true
+	}
+	if !isThere {
+		return copied{}, false, nil
+	}
+	size, err := sizeOf(root, run+found.suffix)
+	found.to += size
+	return found, true, err
+}
+
+func (c copied) isStillIn(
+	root *os.Root,
+	run string,
+) (bool, error) {
+	size, err := sizeOf(root, run+currentSuffix)
+	if err != nil || size < c.to {
+		return false, err
+	}
+	current, err := root.Open(run + currentSuffix)
+	if err != nil {
+		return false, fmt.Errorf("recording: open: %w", err)
+	}
+	defer func() { _ = current.Close() }()
+	kept, err := root.Open(run + c.suffix)
+	if err != nil {
+		return false, fmt.Errorf("recording: open: %w", err)
+	}
+	defer func() { _ = kept.Close() }()
+
+	same, err := isSame(io.NewSectionReader(current, c.from, c.to-c.from), kept)
+	if err != nil {
+		return false, fmt.Errorf("recording: compare: %w", err)
+	}
+	return same, nil
+}
+
+func isSame(
+	one io.Reader,
+	other io.Reader,
+) (bool, error) {
+	mine, theirs := make([]byte, block), make([]byte, block)
+	for {
+		size, err := io.ReadFull(one, mine)
+		isOver := err == io.EOF || err == io.ErrUnexpectedEOF
+		if err != nil && !isOver {
+			return false, err
+		}
+		if _, err := io.ReadFull(other, theirs[:size]); err != nil {
+			return false, err
+		}
+		if isOver || !bytes.Equal(mine[:size], theirs[:size]) {
+			return bytes.Equal(mine[:size], theirs[:size]), nil
+		}
+	}
 }

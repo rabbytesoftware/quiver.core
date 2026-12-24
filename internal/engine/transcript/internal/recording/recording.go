@@ -1,6 +1,7 @@
 package recording
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -30,7 +31,7 @@ type Recording interface {
 	Folder() string
 	Changed() <-chan struct{}
 	End() (int64, bool)
-	Tick() error
+	Tick() (hasTrimmed bool, err error)
 	Finish()
 	Resume()
 	Writers() []domainRuntime.ProcessID
@@ -48,19 +49,18 @@ type recording struct {
 	name string
 	half int64
 
+	work sync.Mutex
+
 	mu       sync.RWMutex
 	folder   string
 	label    label
+	older    string
+	stray    string
 	oldest   int64
-	olderEnd int64
 	base     int64
-	isCut    bool
-	trouble  error
-
-	isRemoved bool
-	changed   chan struct{}
-	finished  bool
-	end       int64
+	changed  chan struct{}
+	finished bool
+	end      int64
 }
 
 func Create(
@@ -97,17 +97,12 @@ func Load(
 	if _, err := root.Stat(r.name + currentSuffix); err != nil {
 		return nil, noFile(err)
 	}
-	if err := r.settleCopy(root); err != nil {
+	if err := r.findOlder(root); err != nil {
 		return nil, err
 	}
-	older, err := sizeOf(root, r.name+olderSuffix)
-	if err != nil {
-		return nil, err
-	}
-	r.base, r.olderEnd = older, older
 	r.label = labelOf(root, r.name+labelSuffix)
-	if err := r.leaveOutRepeated(root, older); err != nil {
-		return nil, err
+	if err := errors.Join(r.settle(root), removeIfPresent(root, r.name+copySuffix)); err != nil {
+		slog.Warn("recording: what a trim left can't be put in order yet", "run", run, "err", err)
 	}
 	return r, nil
 }
@@ -173,6 +168,12 @@ func (r *recording) Resume() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.finished = false
+}
+
+func (r *recording) wake() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.announce()
 }
 
 func (r *recording) announce() {

@@ -61,25 +61,34 @@ func empty(
 	return file.Close()
 }
 
-func copyEnd(
+func create(
 	root *os.Root,
-	from string,
+	name string,
+) error {
+	file, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("recording: create: %w", err)
+	}
+	return file.Close()
+}
+
+func appendTo(
+	root *os.Root,
 	to string,
-	size int64,
+	from string,
+	offset int64,
 	length int64,
-) (err error) {
+) (end int64, err error) {
 	src, err := root.Open(from)
 	if err != nil {
-		return err
+		return offset, err
 	}
 	defer func() { _ = src.Close() }()
 
-	dst, err := root.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	dst, err := root.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return err
+		return offset, err
 	}
-	defer func() { err = errors.Join(err, dst.Close()) }()
-
-	_, err = io.Copy(dst, io.NewSectionReader(src, size-length, length))
-	return err
+	written, err := io.Copy(dst, io.NewSectionReader(src, offset, length))
+	return offset + written, errors.Join(err, dst.Close())
 }

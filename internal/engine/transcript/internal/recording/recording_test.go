@@ -56,7 +56,7 @@ func TestLoad_AfterARestart_ReadsBothHalves(
 	folder := t.TempDir()
 	before, file := create(t, folder, "one")
 	write(t, file, "0123456789a")
-	require.NoError(t, before.Tick())
+	tick(t, before)
 	write(t, file, "bcd")
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "one.tmp"), nil, 0o600))
 
@@ -66,7 +66,7 @@ func TestLoad_AfterARestart_ReadsBothHalves(
 	assert.Equal(t, recording.Kept{Text: []byte("123456789abcd"), Next: 13, Truncated: true}, last(t, rec, everything))
 
 	write(t, file, "efghijklmn")
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 	assert.Equal(t, recording.Kept{Text: []byte("efghijklmn"), Next: 23, Truncated: true}, last(t, rec, everything))
 }
 
@@ -90,20 +90,6 @@ func TestLoad_NothingRecorded_IsNoFile(
 	}
 }
 
-func TestLoad_OlderHalfLeadsOutside_Fails(
-	t *testing.T,
-) {
-	folder := t.TempDir()
-	create(t, folder, "one")
-	if err := os.Symlink(os.TempDir(), filepath.Join(folder, "one.old")); err != nil {
-		t.Skipf("this system makes no links: %v", err)
-	}
-
-	_, err := recording.Load(folder, "one", half)
-
-	assert.ErrorContains(t, err, "recording: size")
-}
-
 func TestPosition_GoesOnAfterATrim(
 	t *testing.T,
 ) {
@@ -111,7 +97,7 @@ func TestPosition_GoesOnAfterATrim(
 	write(t, file, "0123456789ab")
 	assert.Equal(t, int64(12), rec.Position())
 
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 	write(t, file, "c")
 
 	assert.Equal(t, int64(13), rec.Position())

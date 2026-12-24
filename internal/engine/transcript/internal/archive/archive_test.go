@@ -309,9 +309,9 @@ func TestTick_ItGoesOnFailing_IsSaidOnceUntilItWorkedAgain(
 
 	tooMuch()
 	require.ErrorContains(t, a.Tick(), "recording: older half")
-	require.NoError(t, a.Tick())
+	require.NoError(t, a.Tick(), "there is nothing to trim")
 	tooMuch()
-	require.NoError(t, a.Tick())
+	require.NoError(t, a.Tick(), "it fails again")
 
 	require.NoError(t, os.RemoveAll(filepath.Dir(inTheWay)))
 	tooMuch()

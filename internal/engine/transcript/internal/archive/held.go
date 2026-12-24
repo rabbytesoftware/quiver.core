@@ -48,10 +48,16 @@ func (h *held) report(
 }
 
 func (h *held) unsaid(
-	err error,
+	last outcome,
 ) error {
-	if h.isFailing {
+	isRepeated := h.isFailing
+	if last.err == nil {
+		h.isFailing = isRepeated && !last.hasWorked
 		return nil
 	}
-	return err
+	h.isFailing = true
+	if isRepeated {
+		return nil
+	}
+	return last.err
 }

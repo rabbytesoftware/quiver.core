@@ -212,18 +212,17 @@ func (a *archive) Finish(
 
 func (a *archive) Tick() (err error) {
 	runs := a.kept()
-	failed := make([]error, 0, len(runs))
+	done := make([]outcome, 0, len(runs))
 	for _, run := range runs {
-		failed = append(failed, run.Tick())
+		hasTrimmed, err := run.Tick()
+		done = append(done, outcome{hasWorked: hasTrimmed, err: err})
 	}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.discard()
 	for at, run := range runs {
-		failure := errors.Join(failed[at], name(run))
-		err = errors.Join(err, run.unsaid(failure))
-		run.isFailing = failure != nil
+		err = errors.Join(err, run.unsaid(done[at].and(nameAgain(run))))
 	}
 	return err
 }

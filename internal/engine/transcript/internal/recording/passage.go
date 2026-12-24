@@ -33,7 +33,7 @@ func (r *recording) Last(
 	if err != nil {
 		return Kept{}, err
 	}
-	return Kept{Text: text, Next: start + int64(len(text)), Truncated: r.hasDropped() || start > r.oldest}, nil
+	return Kept{Text: text, Next: start + int64(len(text)), Truncated: r.older != "" || start > r.oldest}, nil
 }
 
 func (r *recording) startOf(
@@ -129,11 +129,11 @@ func (r *recording) read(
 	from int64,
 	limit int64,
 ) ([]byte, error) {
-	older, err := r.readHalf(olderSuffix, from-r.oldest, min(limit, r.olderEnd-from))
+	older, err := r.readHalf(r.older, from-r.oldest, min(limit, r.base-from))
 	if err != nil {
 		return nil, err
 	}
-	current, err := r.readHalf(currentSuffix, max(from, r.olderEnd)-r.base, limit-int64(len(older)))
+	current, err := r.readHalf(currentSuffix, max(from, r.base)-r.base, limit-int64(len(older)))
 	if err != nil {
 		return nil, err
 	}

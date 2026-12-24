@@ -14,14 +14,14 @@ import (
 
 var writers = []domainRuntime.ProcessID{{PID: 1, Birth: "born"}, {PID: 2, Birth: "born"}}
 
-func TestNoteWriters_AreKnownAfterwardsWithWhetherTextWasDropped(
+func TestNoteWriters_AreKnownAfterwardsAndATrimLeavesThem(
 	t *testing.T,
 ) {
 	folder := t.TempDir()
 	rec, file := create(t, folder, "one")
 	require.NoError(t, rec.NoteWriters(writers))
 	write(t, file, "0123456789ab")
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 
 	again, err := recording.Load(folder, "one", half)
 
@@ -63,35 +63,17 @@ func TestNoteWriters_CannotBeWritten_TriesAgainWithTheSameList(
 	t *testing.T,
 ) {
 	folder := t.TempDir()
-	inTheWay := filepath.Join(folder, "one.json.new")
+	obstacle := filepath.Join(folder, "one.json.new")
 	rec, _ := create(t, folder, "one")
-	require.NoError(t, os.Mkdir(inTheWay, 0o700))
+	require.NoError(t, os.Mkdir(obstacle, 0o700))
 
 	require.ErrorContains(t, rec.NoteWriters(writers), "recording: writers")
 	assert.Empty(t, rec.Writers())
-	require.NoError(t, os.Remove(inTheWay))
+	require.NoError(t, os.Remove(obstacle))
 	require.NoError(t, rec.NoteWriters(writers))
 
 	assert.Equal(t, writers, rec.Writers())
 	assertWritten(t, []string{"one"}, folder)
-}
-
-func TestNoteWriters_LabelCouldNotBeWrittenBefore_SaysThatTextWasDropped(
-	t *testing.T,
-) {
-	folder := t.TempDir()
-	inTheWay := filepath.Join(folder, "one.json.new")
-	rec, file := create(t, folder, "one")
-	require.NoError(t, os.Mkdir(inTheWay, 0o700))
-	write(t, file, "0123456789ab")
-	require.ErrorContains(t, rec.Tick(), "recording: label")
-	require.NoError(t, os.Remove(inTheWay))
-
-	require.NoError(t, rec.NoteWriters(writers))
-
-	again, err := recording.Load(folder, "one", half)
-	require.NoError(t, err)
-	assert.Equal(t, recording.Kept{Text: []byte("23456789ab"), Next: 10, Truncated: true}, last(t, again, everything))
 }
 
 func assertWritten(
@@ -111,7 +93,7 @@ func TestWritten_OthersAreNotNamed(
 	folder := t.TempDir()
 	for name, text := range map[string]string{
 		"latest.json": `{"run":"one"}`,
-		"one.json":    `{"dropped":true}`,
+		"one.json":    `{"run":"one"}`,
 		"two.json":    `{`,
 	} {
 		require.NoError(t, os.WriteFile(filepath.Join(folder, name), []byte(text), 0o600))

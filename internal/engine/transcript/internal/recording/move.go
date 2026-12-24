@@ -11,10 +11,12 @@ import (
 func (r *recording) Move(
 	folder string,
 ) error {
+	r.work.Lock()
+	defer r.work.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	moved, err := r.rename([]string{currentSuffix, olderSuffix, labelSuffix}, r.folder, folder)
+	moved, err := r.rename(r.suffixes(), r.folder, folder)
 	if err != nil {
 		_, backErr := r.rename(moved, folder, r.folder)
 		return fmt.Errorf("recording: move: %w", errors.Join(err, backErr))
@@ -42,6 +44,8 @@ func (r *recording) rename(
 }
 
 func (r *recording) Remove() error {
+	r.work.Lock()
+	defer r.work.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -51,11 +55,11 @@ func (r *recording) Remove() error {
 	}
 	defer func() { _ = root.Close() }()
 
-	r.isRemoved = true
-	return errors.Join(
-		removeIfPresent(root, r.name+copySuffix),
-		removeIfPresent(root, r.name+olderSuffix),
-		removeIfPresent(root, r.name+labelSuffix),
-		removeIfPresent(root, r.name+currentSuffix),
-	)
+	if err := removeIfPresent(root, r.name+currentSuffix); err != nil {
+		return err
+	}
+	for _, suffix := range append(r.suffixes(), copySuffix) {
+		err = errors.Join(err, removeIfPresent(root, r.name+suffix))
+	}
+	return err
 }

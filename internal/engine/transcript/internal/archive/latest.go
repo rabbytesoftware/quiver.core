@@ -67,3 +67,11 @@ func name(
 	run.isUnnamed = false
 	return nil
 }
+
+func nameAgain(
+	run *held,
+) outcome {
+	isToBeNamed := run.isUnnamed
+	err := name(run)
+	return outcome{hasWorked: isToBeNamed && err == nil, err: err}
+}

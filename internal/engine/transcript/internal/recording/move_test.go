@@ -17,7 +17,7 @@ func TestMove_GoesOnInTheNewFolder(
 	from, to := t.TempDir(), t.TempDir()
 	rec, file := create(t, from, "one")
 	write(t, file, "0123456789a")
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 	require.NoError(t, file.Close())
 
 	require.NoError(t, rec.Move(to))
@@ -35,7 +35,7 @@ func TestMove_CannotBeDone_StaysWhereItWas(
 	from, to := t.TempDir(), t.TempDir()
 	rec, file := create(t, from, "one")
 	write(t, file, "0123456789a")
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 	write(t, file, "b")
 	require.NoError(t, file.Close())
 	require.NoError(t, os.MkdirAll(filepath.Join(to, "one.old", "inside"), 0o700))
@@ -55,7 +55,7 @@ func TestRemove_TakesEveryFile(
 	folder := t.TempDir()
 	rec, file := create(t, folder, "one")
 	write(t, file, "0123456789a")
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 	require.NoError(t, file.Close())
 
 	require.NoError(t, rec.Remove())
@@ -68,20 +68,42 @@ func TestRemove_TakesEveryFile(
 	assert.NoError(t, rec.Remove())
 }
 
-func TestRemove_ATickThatWasUnderWay_WritesNothingAgain(
+func TestRemove_TheFileCannotGoYet_IsStillTrimmed(
 	t *testing.T,
 ) {
+	if os.Geteuid() == 0 {
+		t.Skip("nothing is forbidden to root")
+	}
 	folder := t.TempDir()
-	inTheWay := filepath.Join(folder, "one.json.new")
 	rec, file := create(t, folder, "one")
-	require.NoError(t, os.Mkdir(inTheWay, 0o700))
 	write(t, file, "0123456789ab")
-	require.Error(t, rec.Tick())
-	require.NoError(t, os.Remove(inTheWay))
-	require.NoError(t, file.Close())
+	require.NoError(t, os.Chmod(folder, 0o500))
+	require.ErrorIs(t, rec.Remove(), os.ErrPermission)
+	require.NoError(t, os.Chmod(folder, 0o700))
+
+	tick(t, rec)
+
+	assert.Equal(t, map[string]string{"one.log": "", "one.old": "23456789ab"}, filesIn(t, folder))
 	require.NoError(t, rec.Remove())
+	tick(t, rec)
+	assert.Empty(t, filesIn(t, folder))
+}
 
-	require.NoError(t, rec.Tick())
+func TestMoveAndRemove_AnOlderHalfThatWaitsForItsName_GoesAlong(
+	t *testing.T,
+) {
+	from, to := t.TempDir(), t.TempDir()
+	rec, file := create(t, from, "one")
+	write(t, file, "0123456789ab")
+	mend := inTheWay(t, from, "one.old")
+	_, err := rec.Tick()
+	require.Error(t, err)
+	mend()
 
-	assert.NoFileExists(t, filepath.Join(folder, "one.json"))
+	require.NoError(t, rec.Move(to))
+	assert.Equal(t, map[string]string{"one.log": "", "one.old-2": "23456789ab"}, filesIn(t, to))
+	assert.Equal(t, recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true}, last(t, rec, everything))
+
+	require.NoError(t, rec.Remove())
+	assert.Empty(t, filesIn(t, to))
 }
