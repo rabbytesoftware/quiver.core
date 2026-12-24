@@ -3,6 +3,7 @@
 package process
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -15,45 +16,85 @@ import (
 )
 
 type leash struct {
-	job *job.Job
+	ours    *job.Job
+	named   *job.Job
+	thread  windows.Handle
+	over    chan struct{}
+	watched chan struct{}
 }
 
 func newLeash(
-	cmd *exec.Cmd,
+	_ *exec.Cmd,
 	_ *models.Config,
 ) (*leash, error) {
-	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
-	return &leash{}, nil
+	ours, err := job.EndingWithUs()
+	if err != nil {
+		return nil, err
+	}
+	return &leash{ours: ours, over: make(chan struct{}), watched: make(chan struct{})}, nil
+}
+
+func (l *leash) start(
+	ctx context.Context,
+	cmd *exec.Cmd,
+) error {
+	begun, err := spawn(cmd, l.ours.Handle())
+	if err != nil {
+		return err
+	}
+	cmd.Process, l.thread = begun.process, begun.thread
+	go l.watch(ctx, cmd)
+	return nil
+}
+
+func (l *leash) watch(
+	ctx context.Context,
+	cmd *exec.Cmd,
+) {
+	defer close(l.watched)
+	select {
+	case <-ctx.Done():
+		_ = cmd.Cancel()
+	case <-l.over:
+	}
 }
 
 func (l *leash) hold(
 	process domainRuntime.Process,
 ) error {
-	held, err := job.Open(process.ProcessID)
+	named, err := job.Open(process.ProcessID)
 	if err != nil {
 		return err
 	}
-	l.job = held
-	return held.Take(process.PID)
+	l.named = named
+	return named.Take(process.PID)
 }
 
 func (l *leash) letRun(
 	pid int,
 ) error {
-	err := resumeAll(pid)
-	if l.job != nil {
-		err = errors.Join(err, l.job.LetOutlive())
-	}
+	_, resumeErr := windows.ResumeThread(l.thread)
+	err := errors.Join(resumeErr, l.ours.LetOutlive())
 	if err != nil && !hasEnded(pid) {
 		return fmt.Errorf("process: let %d run: %w", pid, err)
 	}
 	return nil
 }
 
-func (l *leash) listened() {}
+func (l *leash) collect(
+	cmd *exec.Cmd,
+) {
+	_ = cmd.Wait()
+	close(l.over)
+	<-l.watched
+}
 
 func (l *leash) release() {
-	if l.job != nil {
-		l.job.Close()
+	l.ours.Close()
+	if l.named != nil {
+		l.named.Close()
+	}
+	if l.thread != 0 {
+		_ = windows.CloseHandle(l.thread)
 	}
 }

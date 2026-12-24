@@ -3,6 +3,7 @@
 package process
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -59,8 +60,21 @@ func (l *leash) letRun(
 	return nil
 }
 
-func (l *leash) listened() {
+func (l *leash) start(
+	_ context.Context,
+	cmd *exec.Cmd,
+) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
 	_ = l.hears.Close()
+	return nil
+}
+
+func (l *leash) collect(
+	cmd *exec.Cmd,
+) {
+	_ = cmd.Wait()
 }
 
 func (l *leash) release() {

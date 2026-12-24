@@ -3,6 +3,7 @@
 package process
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"syscall"
@@ -24,7 +25,7 @@ func leashed(
 	cmd.SysProcAttr = &syscall.SysProcAttr{}
 	held, err := newLeash(cmd, &models.Config{})
 	require.NoError(t, err)
-	require.NoError(t, cmd.Start())
+	require.NoError(t, held.start(t.Context(), cmd))
 	found, err := proclist.New().Identify(cmd.Process.Pid)
 	require.NoError(t, err)
 	require.NoError(t, held.hold(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: found}}))
@@ -35,15 +36,17 @@ func TestLeash_LetRun_RunsAndOutlivesIt(
 	t *testing.T,
 ) {
 	cmd := exec.CommandContext(t.Context(), "cmd.exe", "/C", "set /p held= & exit 3")
-	stdin, err := cmd.StdinPipe()
+	stdin, tell, err := os.Pipe()
 	require.NoError(t, err)
+	cmd.Stdin = stdin
 	held := leashed(t, cmd)
+	require.NoError(t, stdin.Close())
 
 	require.NoError(t, held.letRun(cmd.Process.Pid))
 	held.release()
-	require.NoError(t, stdin.Close())
+	require.NoError(t, tell.Close())
 
-	require.Error(t, cmd.Wait())
+	held.collect(cmd)
 	assert.Equal(t, 3, cmd.ProcessState.ExitCode())
 }
 
@@ -55,7 +58,7 @@ func TestLeash_Released_EndsWithoutRunning(
 
 	leashed(t, cmd).release()
 
-	_ = cmd.Wait()
+	require.NoError(t, awaitFirst(cmd.Process.Pid))
 	assert.NoFileExists(t, mark)
 }
 
@@ -69,5 +72,5 @@ func TestLeash_ItIsGoneAlready_IsNoFailure(
 	require.NoError(t, awaitFirst(cmd.Process.Pid))
 
 	assert.NoError(t, held.letRun(cmd.Process.Pid))
-	require.Error(t, cmd.Wait())
+	held.collect(cmd)
 }

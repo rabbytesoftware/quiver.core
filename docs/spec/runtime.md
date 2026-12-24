@@ -101,7 +101,7 @@ One goroutine waits for all of it, sets the exit code and closes `Done`. It wait
 **A program does nothing before Core knows it.** `Start` identifies it, holds it and hands its number to `Config.Record`, and only when that has answered without an error the program may run. The run handler sends the number as an event and waits for `Event.Answer`, which the runtime repository gives once the row has it (`drain.go`, and `siderun` for a method beside the arrow). When the number can't be saved, or Core is gone before, the program ends without having run.
 
 - On macOS and Linux the shell of the step waits for a line on a descriptor that Core holds, closes it and then runs the command. Number, parent, group, descriptors and environment are the ones the command would have had; only the arguments of the shell itself show the wait, and a line number in a message of the shell is one higher. When Core is gone the descriptor ends, and the shell with it. A program that is started without a shell isn't held: only tests start one.
-- On Windows it is started suspended, and its job ends it when Core's handle is gone. Once it is recorded it is resumed, and the job lets it outlive Core. Between its creation and its place in the job there is a moment in which a killed Core leaves it suspended: it never ran, and never will.
+- On Windows it is created suspended and inside a job without a name, which ends it when Core's handle is gone, so a Core that is killed at any moment leaves nothing behind. It is then put in its named job as well, which nests in the first. Once it is recorded it is resumed, and the job without a name lets it outlive Core. Everything else about its creation is what `os/exec` does: the command line, the environment sorted by name, only its own three handles, the work folder and no window.
 
 When the context of a process ends, `os/exec` calls the process's own `kill`, which ends the whole program through the same `Program` that a stop uses. A signal step says how a program is asked to quit; a context that ends is not a question. A program that was killed is followed to its end for 5 seconds more (`killPatience`). A kill that fails is logged, and whoever is still there then is what is left. A program that can't be identified after its start is ended too; it never ran.
 
@@ -232,7 +232,7 @@ A process gets one file for both kinds of output, opened for appending. It is th
 
 | Package | macOS and Linux | Windows |
 |---------|-----------------|---------|
-| `process/` | `unix.go`; `darwin.go` and `linux.go` for `awaitFirst` and `hasEnded`; `leash_unix.go` holds a program back and lets it run | `windows.go`; `leash_windows.go` and `threads_windows.go` hold a program back and let it run |
+| `process/` | `unix.go`; `darwin.go` and `linux.go` for `awaitFirst` and `hasEnded`; `leash_unix.go` holds a program back and lets it run | `windows.go`; `leash_windows.go` holds a program back and lets it run, `spawned_windows.go` creates it inside a job, with `environment_windows.go` and `streams_windows.go` for what it is given |
 | `job/` | — | `job_windows.go` |
 | `browser/` | `darwin.go`; `linux.go`, `defaults_linux.go`, `key_file_linux.go`, `launcher_linux.go` | `windows.go` |
 | `command/` | `unix.go` | `windows.go` |

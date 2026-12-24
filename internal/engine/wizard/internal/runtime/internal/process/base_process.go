@@ -27,6 +27,7 @@ const (
 type baseProcess struct {
 	cmd      *exec.Cmd
 	config   *models.Config
+	held     *leash
 	open     Open
 	patience time.Duration
 	grace    time.Duration
@@ -119,12 +120,12 @@ func (p *baseProcess) start(
 	if err != nil {
 		return fmt.Errorf("process: start: %w", err)
 	}
-	if err := p.cmd.Start(); err != nil {
+	if err := held.start(ctx, p.cmd); err != nil {
 		held.release()
 		return fmt.Errorf("process: start: %w", err)
 	}
-	held.listened()
 
+	p.held = held
 	if err := p.meet(identify, held); err != nil {
 		defer held.release()
 		return p.giveUp(err)
@@ -167,7 +168,7 @@ func (p *baseProcess) giveUp(
 }
 
 func (p *baseProcess) collect() {
-	_ = p.cmd.Wait()
+	p.held.collect(p.cmd)
 }
 
 func (p *baseProcess) kill(

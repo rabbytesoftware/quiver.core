@@ -92,20 +92,14 @@ func TestTake_NobodyHasTheNumber_Fails(
 	assert.ErrorContains(t, opened(t, domainRuntime.ProcessID{Birth: t.Name()}).Take(0), "job: open 0")
 }
 
-func TestClose_OnlyWhoMayOutliveItGoesOn(
+func TestEndingWithUs_OnlyWhoMayOutliveItGoesOn(
 	t *testing.T,
 ) {
-	kept, endKept := waiting(t)
-	ended, _ := waiting(t)
-	keeping, ending := opened(t, kept), opened(t, ended)
-	require.NoError(t, keeping.Take(kept.PID))
-	require.NoError(t, ending.Take(ended.PID))
-	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(kept.PID))
+	ending, err := EndingWithUs()
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = windows.CloseHandle(handle) })
-	gone, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(ended.PID))
+	keeping, err := EndingWithUs()
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = windows.CloseHandle(gone) })
+	gone, kept := memberOf(t, ending), memberOf(t, keeping)
 
 	require.NoError(t, keeping.LetOutlive())
 	keeping.Close()
@@ -113,8 +107,20 @@ func TestClose_OnlyWhoMayOutliveItGoesOn(
 
 	_, err = windows.WaitForSingleObject(gone, windows.INFINITE)
 	require.NoError(t, err)
-	state, err := windows.WaitForSingleObject(handle, 0)
+	state, err := windows.WaitForSingleObject(kept, 0)
 	require.NoError(t, err)
 	assert.Equal(t, uint32(windows.WAIT_TIMEOUT), state)
-	endKept()
+}
+
+func memberOf(
+	t *testing.T,
+	j *Job,
+) windows.Handle {
+	t.Helper()
+	process, _ := waiting(t)
+	handle, err := windows.OpenProcess(takeable|windows.SYNCHRONIZE, false, uint32(process.PID))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = windows.CloseHandle(handle) })
+	require.NoError(t, windows.AssignProcessToJobObject(j.Handle(), handle))
+	return handle
 }

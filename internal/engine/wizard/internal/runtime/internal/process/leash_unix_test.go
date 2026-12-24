@@ -32,8 +32,7 @@ func begin(
 	held *leash,
 ) {
 	t.Helper()
-	require.NoError(t, cmd.Start())
-	held.listened()
+	require.NoError(t, held.start(t.Context(), cmd))
 }
 
 func TestLeash_LetRun_GivesTheProgramWhatItHadWithoutIt(
