@@ -371,10 +371,6 @@ func (r *storeService) KnownAbsent(
 	return errors.Is(err, vault.ErrConfirmedAbsent) && file.Commit != "" && strings.EqualFold(file.Commit, target.Commit)
 }
 
-// fetchAtCommit caches the manifest under the identity, not under the
-// resolved ref, because the identity is what every later lookup of the row
-// asks the vault for. An installed identity keeps its cache: it belongs to
-// the commit the row records, which only an update moves.
 func (r *storeService) fetchAtCommit(
 	ctx context.Context,
 	identity domain.Namespace,
@@ -404,7 +400,7 @@ func (r *storeService) fetchAtCommit(
 	file.Ref = target.Ref
 	file.Commit = target.Commit
 	if err := r.vault.PutArrow(ctx, identity, file); err != nil {
-		return nil, CacheError(err)
+		return nil, fmt.Errorf("cache manifest: %w", err)
 	}
 	return arrow, nil
 }

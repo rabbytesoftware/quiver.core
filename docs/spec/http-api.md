@@ -121,11 +121,13 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrInterrupted` | in the job | `interrupted` | `"quiver stopped while the steps ran"` |
 | `ErrOutputNotFound` | 404 | `output_not_found` | `"method has no output"` |
 | `ErrSearchWordsRequired` | 400 | `search_words_required` | `"searching inside an arrow needs words"` |
+| `vault.ErrFoldersUnreadable` | 500 | `folders_unreadable` | `"the list of arrow folders can't be read"` |
+| `ErrWorkDirUnavailable` | 500 | `work_dir_unavailable` | `"the folder of the arrow can't be used"` |
 | anything else | 500 | `internal` | `"internal error"` |
 
 "In the job" means the code is in a download job's `failure` and not in an answer. They have no HTTP status of their own, so they would be 500.
 
-`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one.
+`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one. `folders_unreadable` has `{"path": …, "backup": …}`, the list that can't be read and its copy: one of them has to be put back, and neither may be deleted ([vault.md](vault.md) §7.2). Stop is the one action that still works then.
 
 A 5xx is logged with its whole chain, because the answer holds only a constant sentence. `no_surface` is a 503 but its chain isn't logged: an arrow without an open window is an expected state. The request log (§5) still has its line for every request. A 4xx already tells the caller what was wrong and isn't logged.
 
@@ -182,7 +184,7 @@ The Arrow resource manages catalog entries: registration, version checks, manife
 
 #### POST /arrow/{ns} — Register
 
-Registers the arrow identified by `{ns}`. The ref after `@` is the selector the row follows, classified once against the repository's refs and stored; a refless `{ns}` is registered under the repository's default channel (`stable` when it has stable releases). The manifest is fetched at the commit the selector points at. No request body. Returns **201 Created** with the mutation envelope on success. Re-registering is idempotent and returns 201: an existing row is left as it is, and one that exists only as a dependency is promoted to user-installed. Errors: 400 (invalid namespace, or a selector that names no channel, ref, glob or commit), 404 (manifest or default channel not found), 409 (a concurrent registration of the same identity won the race, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first), 502 (fetch failed), 500. When Fletcher could not synthesize a manifest for a repository without an `ARROW.md`, the 404 is the same as for any missing manifest; the not-fletchable reason (`host_unsupported`, `no_release_assets`, `no_usable_asset`, `no_digest`, `low_confidence`) stays in the wrapped error chain and never reaches the response.
+Registers the arrow identified by `{ns}`. The ref after `@` is the selector the row follows, classified once against the repository's refs and stored; a refless `{ns}` is registered under the repository's default channel (`stable` when it has stable releases). The manifest is fetched at the commit the selector points at. No request body. Returns **201 Created** with the mutation envelope on success. Re-registering is idempotent and returns 201: an existing row is left as it is, and one that exists only as a dependency is promoted to user-installed. Errors: 400 (invalid namespace, or a selector that names no channel, ref, glob or commit), 404 (manifest or default channel not found), 409 (a concurrent registration of the same identity won the race), 502 (fetch failed), 500. When Fletcher could not synthesize a manifest for a repository without an `ARROW.md`, the 404 is the same as for any missing manifest; the not-fletchable reason (`host_unsupported`, `no_release_assets`, `no_usable_asset`, `no_digest`, `low_confidence`) stays in the wrapped error chain and never reaches the response.
 
 #### PATCH /arrow/{ns} — Update
 
@@ -194,7 +196,7 @@ Re-checks the row's selector against a live ref snapshot and records what is ahe
 | Installed | Stays where it is — only `POST /runtime/{ns}/update` runs update steps | `available: {ref, commit}` |
 | Not installed | Advanced in place to `available` at once | `added_deps`, `removed_from_manifest`, `constrained_deps` |
 
-Returns **200 OK** with the mutation-result envelope (`UpdateResultDTO` under `data`: `added_deps`, `removed_from_manifest`, `safe_to_uninstall`, `constrained_deps`, and `available` when set). Errors: 400 (invalid namespace), 404 (not found, or the selector no longer resolves), 409 (advancing an uninstalled row, when another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first), 422 (state violation), 502 (fetch failed), 500.
+Returns **200 OK** with the mutation-result envelope (`UpdateResultDTO` under `data`: `added_deps`, `removed_from_manifest`, `safe_to_uninstall`, `constrained_deps`, and `available` when set). Errors: 400 (invalid namespace), 404 (not found, or the selector no longer resolves), 422 (state violation), 502 (fetch failed), 500.
 
 #### DELETE /arrow/{ns} — Remove
 

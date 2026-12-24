@@ -22,14 +22,20 @@ func replaceFile(
 	}
 	syncErr := folder.Sync()
 	closeErr := folder.Close()
-	if foldersCannotSync(syncErr) {
+	if isUnsupported(syncErr) {
 		return closeErr
 	}
 	return errors.Join(syncErr, closeErr)
 }
 
-func foldersCannotSync(
+func isUnsupported(
 	err error,
 ) bool {
 	return errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP)
+}
+
+func isInUse(
+	_ error,
+) bool {
+	return false
 }

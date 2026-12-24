@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
 )
 
 // windowsReserved holds the characters Windows refuses in a path component,
@@ -187,13 +188,12 @@ func decodeNSDir(rel string) domain.Namespace {
 	return domain.Namespace(bare + "@" + strings.Join(components, "/"))
 }
 
-// legacyIdentityDirs lists the directories earlier layouts gave ns that
-// differ from its current one: escaped and nested on '/', then raw.
-func legacyIdentityDirs(ns domain.Namespace) []string {
+func legacyIdentityDirs(
+	ns domain.Namespace,
+) (dirs []string) {
 	current := identityDir(ns)
-	var dirs []string
 	for _, rel := range []string{legacyIdentityDir(ns), string(ns)} {
-		if rel != current && !slices.Contains(dirs, rel) {
+		if rel != current && folderrecord.IsArrowFolder(rel) && !slices.Contains(dirs, rel) {
 			dirs = append(dirs, rel)
 		}
 	}

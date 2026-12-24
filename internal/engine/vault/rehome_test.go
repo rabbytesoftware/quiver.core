@@ -70,10 +70,7 @@ func TestRehome_FolderThatIsALinkToAnotherDrive(
 	drive := t.TempDir()
 	v := openVault(t, nsDir)
 	dir := filepath.Join(nsDir, "github.com", "u", "r@stable")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dir), 0o700))
-	if err := os.Symlink(drive, dir); err != nil {
-		t.Skipf("this machine makes no links: %v", err)
-	}
+	linkFolder(t, drive, dir)
 	workDirWithSave(t, v, stableRow)
 
 	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
@@ -118,7 +115,7 @@ func TestRehome_OldVersionAddedAgain_HasAFolderOfItsOwn(
 
 	require.NoError(t, v.DeleteWorkDir(ctx, nightlyRow))
 	assert.NoDirExists(t, moved)
-	assert.JSONEq(t, `{}`, readFolderRecord(t, nsDir))
+	assert.JSONEq(t, `{"version": 1, "folders": {}}`, readFolderRecord(t, nsDir))
 }
 
 func TestRehome_Undone(
@@ -158,7 +155,8 @@ func TestRehome_SeveralSwitchesInARow(
 	assert.Equal(t, dir, last)
 	requireSaveOf(t, dir, stableRow)
 	assert.JSONEq(t,
-		`{"github.com/u/r@nightly": {"folder": "github.com/u/r@stable", "moved_from": "github.com/u/r@stable"}}`,
+		`{"version": 1, "folders": {"github.com/u/r@nightly":
+			{"folder": "github.com/u/r@stable", "moved_from": "github.com/u/r@stable"}}}`,
 		readFolderRecord(t, nsDir),
 	)
 }
@@ -178,7 +176,7 @@ func TestRehome_CoreStopped(
 			name: "halfway through the new record",
 			stop: func(t *testing.T, _ Vault, nsDir string) {
 				half := []byte(`{"github.com/u/r@nightly": {"fold`)
-				require.NoError(t, os.WriteFile(filepath.Join(nsDir, "folders.json.tmp"), half, 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(nsDir, "folders.json.7.tmp"), half, 0o600))
 			},
 		},
 		{
@@ -300,13 +298,12 @@ func TestRehome_RecordThatCannotBeReplaced_ChangesNothing(
 	dir := workDirWithSave(t, v, stableRow)
 	empty, err := v.WorkDir(ctx, nightlyRow)
 	require.NoError(t, err)
-	inTheWay := filepath.Join(nsDir, "folders.json.tmp")
-	require.NoError(t, os.MkdirAll(inTheWay, 0o700))
+	release := blockRecord(t, nsDir)
 
 	require.Error(t, v.Rehome(ctx, stableRow, nightlyRow))
 
 	assert.Equal(t, []string{dir, empty}, dirsOf(t, v, stableRow, nightlyRow))
-	require.NoError(t, os.Remove(inTheWay))
+	release()
 	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
 	requireSaveOf(t, dir, stableRow)
 }
@@ -406,4 +403,69 @@ func TestRehome_BothWaysAtOnce_LosesNoFiles(
 
 	requireSaveOf(t, dir, stableRow)
 	assert.Contains(t, dirsOf(t, v, stableRow, nightlyRow), dir)
+}
+
+func linkFolder(
+	t *testing.T,
+	folder string,
+	link string,
+) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o700))
+	if err := os.Symlink(folder, link); err != nil {
+		t.Skipf("this machine makes no links: %v", err)
+	}
+}
+
+func TestRehome_NewNameWhoseRemovalFailed_IsFree(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	v := openVault(t, t.TempDir())
+	left := workDirWithSave(t, v, stableRow)
+	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
+	t.Cleanup(holdFile(t, left))
+	require.Error(t, v.DeleteWorkDir(ctx, nightlyRow))
+	dir := workDirWithSave(t, v, betaRow)
+
+	require.NoError(t, v.Rehome(ctx, betaRow, nightlyRow))
+
+	assert.Equal(t, []string{dir}, dirsOf(t, v, nightlyRow))
+	requireSaveOf(t, dir, betaRow)
+}
+
+func TestRehome_NewNameUsedAgainAfterAFailedRemoval_IsTaken(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	v := openVault(t, t.TempDir())
+	left := workDirWithSave(t, v, stableRow)
+	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
+	release := holdFile(t, left)
+	require.Error(t, v.DeleteWorkDir(ctx, nightlyRow))
+	release()
+	require.Equal(t, []string{left}, dirsOf(t, v, nightlyRow))
+	workDirWithSave(t, v, betaRow)
+
+	err := v.Rehome(ctx, betaRow, nightlyRow)
+
+	assert.ErrorIs(t, err, ErrWorkDirTaken)
+}
+
+func TestRehome_LinkUnderTheNewName_IsLeftAlone(
+	t *testing.T,
+) {
+	nsDir := t.TempDir()
+	drive := t.TempDir()
+	v := openVault(t, nsDir)
+	workDirWithSave(t, v, stableRow)
+	link := filepath.Join(nsDir, "github.com", "u", "r@nightly")
+	linkFolder(t, drive, link)
+	writeFile(t, filepath.Join(drive, ".DS_Store"), "")
+
+	require.NoError(t, v.Rehome(context.Background(), stableRow, nightlyRow))
+
+	assert.FileExists(t, filepath.Join(drive, ".DS_Store"))
+	_, err := os.Lstat(link)
+	assert.NoError(t, err)
 }

@@ -3,6 +3,7 @@ package launch_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/char2cs/asynx"
@@ -252,24 +253,35 @@ func TestBeginStop_SendError_Generic(
 	assert.NotErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestBeginStop_AssemblerMethodNotFound_FallsBackToEmptySteps(
+func TestBeginStop_WithoutStopSteps_EndsTheProcessAllTheSame(
 	t *testing.T,
 ) {
-	axRuntime := newTestAsynxRuntime(t)
-	ns := testNs()
-
-	notFoundAsm := &runtimeMocks.MockAssembler{
-		AssembleFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) (assembler.ResolvedExecution, error) {
-			return assembler.ResolvedExecution{}, apperrors.ErrMethodNotFound
-		},
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "the arrow has none", err: apperrors.ErrMethodNotFound},
+		{name: "its folder can't be used", err: fmt.Errorf("workdir: %w", apperrors.ErrWorkDirUnavailable)},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			axRuntime := newTestAsynxRuntime(t)
+			ns := testNs()
+			asm := &runtimeMocks.MockAssembler{
+				AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
+					return assembler.ResolvedExecution{}, tt.err
+				},
+			}
+			seedRunningRuntime(t, axRuntime, ns)
 
-	repo := launch.New(axRuntime, notFoundAsm, absent)
+			require.NoError(t, launch.New(axRuntime, asm, absent).BeginStop(context.Background(), ns))
 
-	seedRunningRuntime(t, axRuntime, ns)
-
-	err := repo.BeginStop(context.Background(), ns)
-	require.NoError(t, err)
+			got, err := axRuntime.Get(context.Background(), ns.String())
+			require.NoError(t, err)
+			assert.Equal(t, domain.ArrowStateStopping, got.State)
+			assert.Empty(t, got.Execution.Steps)
+		})
+	}
 }
 
 func TestBeginStop_AssemblerGenericError_ReturnsError(

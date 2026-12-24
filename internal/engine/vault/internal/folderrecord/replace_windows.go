@@ -3,6 +3,7 @@
 package folderrecord
 
 import (
+	"errors"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -20,9 +21,22 @@ func replaceFile(
 	if err != nil {
 		return err
 	}
-	err = windows.MoveFileEx(source, target, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+	if err := os.Chmod(to, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	err = whileInUse(isInUse, pause, func() error {
+		return windows.MoveFileEx(source, target, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+	})
 	if err != nil {
 		return &os.LinkError{Op: "replace", Old: from, New: to, Err: err}
 	}
 	return nil
+}
+
+func isInUse(
+	err error,
+) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
+		errors.Is(err, windows.ERROR_LOCK_VIOLATION) ||
+		errors.Is(err, windows.ERROR_ACCESS_DENIED)
 }

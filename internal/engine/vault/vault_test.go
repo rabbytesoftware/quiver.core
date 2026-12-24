@@ -238,23 +238,6 @@ func TestPutArrow_InvalidNamespace(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidNamespace)
 }
 
-func TestPutArrow_CreatesWorkdir(t *testing.T) {
-	vaultDir := t.TempDir()
-	nsDir := t.TempDir()
-	v, err := New(vaultDir, nsDir, time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = v.Close() })
-	ns := mocks.Namespace()
-
-	require.NoError(t, v.PutArrow(context.Background(), ns, testManifest))
-
-	s := v.(*store)
-	workdir, err := s.namespacePath(ns)
-	require.NoError(t, err)
-	_, err = os.Stat(workdir)
-	require.NoError(t, err, "workdir should exist on disk")
-}
-
 // WorkDir
 
 func TestWorkDir_CreatesAndReturnsPath(t *testing.T) {

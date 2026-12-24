@@ -322,7 +322,7 @@ func (s *store) DeleteWorkDir(
 	lock := s.folderLock(ns)
 	lock.Lock()
 	defer lock.Unlock()
-	found, err := s.find(ns)
+	found, err := s.markRemoving(ns)
 	hasNoFolder := found.spare || errors.Is(err, ErrWorkDirCollision)
 	if hasNoFolder {
 		return nil
@@ -334,6 +334,9 @@ func (s *store) DeleteWorkDir(
 		return fmt.Errorf("workdir delete %s: %w", ns, err)
 	}
 	s.removeEmptyParents(found.path)
+	if !found.recorded {
+		return nil
+	}
 	return s.forgetFolder(ns)
 }
 
@@ -349,6 +352,14 @@ func (s *store) removeEmptyParents(
 func removeIfEmpty(
 	dir string,
 ) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	hasFiles, err := holdsFiles(dir)
+	if err != nil || hasFiles {
+		return false
+	}
 	removeMacOSMetadata(dir)
 	return os.Remove(dir) == nil
 }

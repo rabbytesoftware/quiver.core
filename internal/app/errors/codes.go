@@ -20,6 +20,8 @@ const (
 	CodeInterrupted               = "interrupted"
 	CodeOutputNotFound            = "output_not_found"
 	CodeSearchWordsRequired       = "search_words_required"
+	CodeFoldersUnreadable         = "folders_unreadable"
+	CodeWorkDirUnavailable        = "work_dir_unavailable"
 	CodeNotFound                  = "not_found"
 	CodeAlreadyExists             = "already_exists"
 	CodeStateViolation            = "state_violation"

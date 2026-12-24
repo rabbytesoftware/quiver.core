@@ -58,10 +58,19 @@ func requireSaveOf(
 func writeFolderRecord(
 	t *testing.T,
 	namespacesPath string,
+	folders string,
+) {
+	t.Helper()
+	writeFile(t, filepath.Join(namespacesPath, "folders.json"), `{"version": 1, "folders": `+folders+`}`)
+}
+
+func writeFile(
+	t *testing.T,
+	path string,
 	content string,
 ) {
 	t.Helper()
-	require.NoError(t, os.WriteFile(filepath.Join(namespacesPath, "folders.json"), []byte(content), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 }
 
 func readFolderRecord(
@@ -72,6 +81,17 @@ func readFolderRecord(
 	got, err := os.ReadFile(filepath.Join(namespacesPath, "folders.json"))
 	require.NoError(t, err)
 	return string(got)
+}
+
+func blockRecord(
+	t *testing.T,
+	namespacesPath string,
+) func() {
+	t.Helper()
+	lock := filepath.Join(namespacesPath, "folders.json.lock")
+	require.NoError(t, os.RemoveAll(lock))
+	require.NoError(t, os.Mkdir(lock, 0o700))
+	return func() { require.NoError(t, os.Remove(lock)) }
 }
 
 func makeFolders(
@@ -154,10 +174,16 @@ func TestVault_UnreadableFolderRecord_HandsOutAndDeletesNothing(
 		name   string
 		record string
 	}{
-		{name: "cut short", record: `{"github.com/u/r@nightly": {"fol`},
+		{name: "cut short", record: `{"version": 1, "folders": {"github.com/u/r@nightly": {"fol`},
 		{name: "empty", record: ``},
-		{name: "a folder outside", record: `{"github.com/u/r@stable": {"folder": "../../elsewhere"}}`},
-		{name: "a folder of another row outside", record: `{"github.com/u/r@beta": {"folder": "../../elsewhere"}}`},
+		{
+			name:   "a folder outside",
+			record: `{"version": 1, "folders": {"github.com/u/r@stable": {"folder": "../../elsewhere"}}}`,
+		},
+		{
+			name:   "the folder of a whole user",
+			record: `{"version": 1, "folders": {"github.com/u/r@stable": {"folder": "github.com/u"}}}`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -165,17 +191,19 @@ func TestVault_UnreadableFolderRecord_HandsOutAndDeletesNothing(
 			nsDir := t.TempDir()
 			v := openVault(t, nsDir)
 			dir := workDirWithSave(t, v, stableRow)
-			writeFolderRecord(t, nsDir, tt.record)
+			other := workDirWithSave(t, v, "github.com/u/other@stable")
+			writeFile(t, filepath.Join(nsDir, "folders.json"), tt.record)
 
 			_, workDirErr := v.WorkDir(ctx, stableRow)
-			require.Error(t, workDirErr)
-			require.Error(t, v.PutArrow(ctx, stableRow, testManifest))
-			require.Error(t, v.Rehome(ctx, stableRow, nightlyRow))
-			require.Error(t, v.DeleteWorkDir(ctx, stableRow))
+			require.ErrorIs(t, workDirErr, ErrFoldersUnreadable)
+			require.NoError(t, v.PutArrow(ctx, stableRow, testManifest))
+			require.ErrorIs(t, v.Rehome(ctx, stableRow, nightlyRow), ErrFoldersUnreadable)
+			require.ErrorIs(t, v.DeleteWorkDir(ctx, stableRow), ErrFoldersUnreadable)
 			_, collectionErr := v.PutCollection(ctx, stableRow, &domain.Collection{Namespace: stableRow})
-			require.Error(t, collectionErr)
+			require.ErrorIs(t, collectionErr, ErrFoldersUnreadable)
 
 			requireSaveOf(t, dir, stableRow)
+			requireSaveOf(t, other, "github.com/u/other@stable")
 			assert.Equal(t, tt.record, readFolderRecord(t, nsDir))
 		})
 	}
@@ -188,7 +216,7 @@ func TestWorkDir_FreeNameThatCannotBeRecorded_IsNotHandedOut(
 	v := openVault(t, nsDir)
 	workDirWithSave(t, v, stableRow)
 	require.NoError(t, v.Rehome(context.Background(), stableRow, nightlyRow))
-	require.NoError(t, os.MkdirAll(filepath.Join(nsDir, "folders.json.tmp"), 0o700))
+	blockRecord(t, nsDir)
 
 	_, err := v.WorkDir(context.Background(), stableRow)
 
@@ -247,4 +275,76 @@ func TestWorkDir_LegacyFolderOfAnother_IsNotTakenOver(
 	assert.Equal(t, legacy, moved)
 	assert.NotEqual(t, legacy, added)
 	requireSaveOf(t, legacy, row)
+}
+
+func TestDeleteWorkDir_RecordLostAfterASwitch_KeepsTheFilesOfTheOther(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	nsDir := t.TempDir()
+	v := openVault(t, nsDir)
+	dir := workDirWithSave(t, v, stableRow)
+	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
+	record := filepath.Join(nsDir, "folders.json")
+	require.NoError(t, os.Remove(record))
+	restarted := openVault(t, nsDir)
+
+	_, err := restarted.WorkDir(ctx, stableRow)
+	require.ErrorIs(t, err, ErrFoldersUnreadable)
+	require.ErrorIs(t, restarted.DeleteWorkDir(ctx, stableRow), ErrFoldersUnreadable)
+	require.NoError(t, os.Rename(record+".bak", record))
+
+	assert.Equal(t, []string{dir, dir + "~2"}, dirsOf(t, restarted, nightlyRow, stableRow))
+	requireSaveOf(t, dir, stableRow)
+}
+
+func TestWorkDir_LegacyFolderBesideAUsualNameThatIsTaken_IsLeftAlone(
+	t *testing.T,
+) {
+	nsDir := t.TempDir()
+	v := openVault(t, nsDir)
+	row := domain.Namespace("github.com/u/r@release/1.0")
+	usual := workDirWithSave(t, v, row)
+	require.NoError(t, v.Rehome(context.Background(), row, nightlyRow))
+	legacy := filepath.Join(nsDir, "github.com", "u", "r@release", "1.0")
+	require.NoError(t, os.MkdirAll(legacy, 0o700))
+	writeFile(t, filepath.Join(legacy, saveFile), "somebody else's")
+
+	added, err := v.WorkDir(context.Background(), row)
+
+	require.NoError(t, err)
+	assert.Equal(t, usual+"~2", added)
+}
+
+func TestDeleteWorkDir_NameThatIsNoFolderOfOneArrow_DeletesNothing(
+	t *testing.T,
+) {
+	for _, ns := range []domain.Namespace{"github.com/u/..", "folders.json/u/r@stable"} {
+		t.Run(ns.String(), func(t *testing.T) {
+			v := openVault(t, t.TempDir())
+			dir := workDirWithSave(t, v, stableRow)
+
+			require.ErrorIs(t, v.DeleteWorkDir(context.Background(), ns), ErrInvalidNamespace)
+			_, err := v.WorkDir(context.Background(), ns)
+			require.ErrorIs(t, err, ErrInvalidNamespace)
+
+			requireSaveOf(t, dir, stableRow)
+		})
+	}
+}
+
+func TestPutArrow_MakesAndRecordsNoFolder(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	nsDir := t.TempDir()
+	v := openVault(t, nsDir)
+	dir := workDirWithSave(t, v, stableRow)
+	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
+	before := readFolderRecord(t, nsDir)
+
+	require.NoError(t, v.PutArrow(ctx, stableRow, testManifest))
+
+	assert.NoDirExists(t, dir+"~2")
+	assert.Equal(t, before, readFolderRecord(t, nsDir))
 }

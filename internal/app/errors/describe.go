@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
 func Describe(
@@ -48,6 +49,8 @@ func namedErrors() []namedError {
 		{ErrSearchWordsRequired, CodeSearchWordsRequired, nil},
 		{ErrNotFound, CodeNotFound, nil},
 		{ErrAlreadyExists, CodeAlreadyExists, nil},
+		{vault.ErrFoldersUnreadable, CodeFoldersUnreadable, nil},
+		{ErrWorkDirUnavailable, CodeWorkDirUnavailable, nil},
 		{ErrStateViolation, CodeStateViolation, stateViolationSentence},
 		{ErrMethodNotFound, CodeMethodNotFound, nil},
 		{ErrFetchFailed, CodeFetchFailed, nil},

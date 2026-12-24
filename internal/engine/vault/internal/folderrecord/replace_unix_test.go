@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestFoldersCannotSync(
+func TestIsUnsupported(
 	t *testing.T,
 ) {
 	tests := []struct {
@@ -25,7 +25,7 @@ func TestFoldersCannotSync(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, foldersCannotSync(tt.err))
+			assert.Equal(t, tt.want, isUnsupported(tt.err))
 		})
 	}
 }

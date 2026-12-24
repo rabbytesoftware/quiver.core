@@ -19,6 +19,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
 type description struct {
@@ -72,6 +73,7 @@ func TestDescribe_NamedErrors(
 		"ErrMissingVariable":           {apperrors.ErrMissingVariable, "missing_variable", "required variable not provided"},
 		"ErrReservedVariable":          {apperrors.ErrReservedVariable, "reserved_variable", "variable is reserved by quiver and cannot be set"},
 		"ErrInvalidConfig":             {apperrors.ErrInvalidConfig, "invalid_config", "invalid config"},
+		"ErrWorkDirUnavailable":        {apperrors.ErrWorkDirUnavailable, "work_dir_unavailable", "the folder of the arrow can't be used"},
 		"ErrInvalidManifest":           {apperrors.ErrInvalidManifest, "invalid_manifest", "invalid manifest"},
 		"ErrChannelNotFound":           {apperrors.ErrChannelNotFound, "channel_not_found", "channel not found"},
 		"ErrInvalidPairingCode":        {apperrors.ErrInvalidPairingCode, "invalid_pairing_code", "invalid or expired pairing code"},
@@ -160,6 +162,11 @@ func TestDescribe_WrappedErrors(
 			"a cyclic dependency",
 			fmt.Errorf("sync: %w", deptree.ErrCyclicDependency),
 			description{code: "cyclic_dependency", sentence: "cyclic dependency"},
+		},
+		{
+			"an unusable folder says when the list of folders is why",
+			fmt.Errorf("workdir: %w: %w", apperrors.ErrWorkDirUnavailable, vault.ErrFoldersUnreadable),
+			description{code: "folders_unreadable", sentence: "the list of arrow folders can't be read"},
 		},
 		{
 			"context stays out of the sentence",

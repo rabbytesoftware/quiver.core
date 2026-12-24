@@ -12,6 +12,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
 func TestFailureOf_Statuses(
@@ -59,6 +60,8 @@ func TestFailureOf_Statuses(
 		{apperrors.ErrNoSurface, http.StatusServiceUnavailable, "no_surface"},
 		{apperrors.ErrExecutionSuperseded, http.StatusInternalServerError, "execution_superseded"},
 		{deptree.ErrCyclicDependency, http.StatusConflict, "cyclic_dependency"},
+		{vault.ErrFoldersUnreadable, http.StatusInternalServerError, "folders_unreadable"},
+		{apperrors.ErrWorkDirUnavailable, http.StatusInternalServerError, "work_dir_unavailable"},
 		{errors.New("unexpected"), http.StatusInternalServerError, "internal"},
 	}
 	for _, tc := range testCases {

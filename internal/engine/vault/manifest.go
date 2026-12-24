@@ -103,16 +103,14 @@ func putArrow(
 	ns domain.Namespace,
 	file ManifestFile,
 ) error {
+	if _, err := s.placeAt(identityDir(ns)); err != nil {
+		return err
+	}
 	mu := s.namespaceLock(string(ns))
 	mu.Lock()
 	defer mu.Unlock()
 
 	if err := os.MkdirAll(s.vaultPath, 0o700); err != nil {
-		return err
-	}
-
-	workdir, err := s.claimPath(ns)
-	if err != nil {
 		return err
 	}
 
@@ -140,15 +138,12 @@ func putArrow(
 		return err
 	}
 
-	if file.Meta != nil {
-		if err := s.withIndex(func(i *index) error {
-			return i.upsert(ns, file, *file.Meta, s.clock(), s.indexTTL)
-		}); err != nil {
-			return err
-		}
+	if file.Meta == nil {
+		return nil
 	}
-
-	return os.MkdirAll(workdir, 0o700)
+	return s.withIndex(func(i *index) error {
+		return i.upsert(ns, file, *file.Meta, s.clock(), s.indexTTL)
+	})
 }
 
 // keepPrevious carries over what a write that does not set it must not drop

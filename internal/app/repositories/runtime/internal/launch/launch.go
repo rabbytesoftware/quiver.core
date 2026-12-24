@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"strings"
 
@@ -116,7 +117,10 @@ func (l *launch) BeginStop(
 	ns domain.Namespace,
 ) error {
 	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodStop, nil)
-	if errors.Is(err, apperrors.ErrMethodNotFound) {
+	if errors.Is(err, apperrors.ErrWorkDirUnavailable) {
+		slog.WarnContext(ctx, "begin stop: ending the process without stop steps", "ns", ns, "err", err)
+	}
+	if stopsWithoutSteps(err) {
 		resolved, err = assembler.ResolvedExecution{}, nil
 	}
 	if err != nil {
@@ -136,6 +140,12 @@ func (l *launch) BeginStop(
 		return apperrors.ErrStateViolation
 	}
 	return err
+}
+
+func stopsWithoutSteps(
+	err error,
+) bool {
+	return errors.Is(err, apperrors.ErrMethodNotFound) || errors.Is(err, apperrors.ErrWorkDirUnavailable)
 }
 
 func (l *launch) sendStop(

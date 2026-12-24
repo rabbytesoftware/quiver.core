@@ -47,35 +47,54 @@ func (s *store) moveFolder(
 ) error {
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	entries, err := s.folders.Read()
-	if err != nil {
-		return err
+	replaced := place{}
+	err := s.folders.Change(func(entries map[domain.Namespace]folderrecord.Entry) (changed bool, err error) {
+		replaced, changed, err = s.giveFolder(entries, from, to)
+		return changed, err
+	})
+	if err == nil && replaced.path != "" {
+		removeIfEmpty(replaced.path)
 	}
+	return err
+}
+
+func (s *store) giveFolder(
+	entries map[domain.Namespace]folderrecord.Entry,
+	from domain.Namespace,
+	to domain.Namespace,
+) (replaced place, given bool, err error) {
 	leaving, fromHasFiles, err := s.lookInto(entries, from)
 	if err != nil {
-		return err
+		return place{}, false, err
 	}
-	replaced, toHasFiles, err := s.lookInto(entries, to)
-	if err != nil && !errors.Is(err, ErrWorkDirCollision) {
-		return err
-	}
-
-	entry, recorded := entries[to]
-	movedBefore := entry.MovedFrom == from
+	movedBefore := entries[to].MovedFrom == from
 	if movedBefore && !fromHasFiles {
-		return nil
+		return place{}, false, nil
 	}
-	if movedBefore || (recorded && toHasFiles) {
-		return ErrWorkDirTaken
+	replaced, toKeepsFiles, err := s.lookIntoNew(entries, to)
+	if err != nil {
+		return place{}, false, err
 	}
-
+	if movedBefore || toKeepsFiles {
+		return place{}, false, ErrWorkDirTaken
+	}
 	delete(entries, from)
 	entries[to] = folderrecord.Entry{Folder: leaving.rel, MovedFrom: from}
-	if err := s.folders.Replace(entries); err != nil {
-		return err
+	return replaced, true, nil
+}
+
+func (s *store) lookIntoNew(
+	entries map[domain.Namespace]folderrecord.Entry,
+	to domain.Namespace,
+) (replaced place, keepsFiles bool, err error) {
+	if entries[to].Removing {
+		return place{}, false, nil
 	}
-	removeIfEmpty(replaced.path)
-	return nil
+	replaced, hasFiles, err := s.lookInto(entries, to)
+	if errors.Is(err, ErrWorkDirCollision) {
+		return place{}, false, nil
+	}
+	return replaced, hasFiles && replaced.recorded, err
 }
 
 func (s *store) lookInto(

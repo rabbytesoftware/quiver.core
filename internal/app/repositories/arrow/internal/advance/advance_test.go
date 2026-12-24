@@ -16,7 +16,6 @@ import (
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
@@ -50,11 +49,6 @@ func TestAdvance_FetchOrCacheFailure_LeavesTheRowUnchanged(t *testing.T) {
 		{
 			name:  "the vault cache write fails",
 			vault: &mocks.Vault{PutArrowErr: errors.New("disk full")},
-		},
-		{
-			name:      "another identity owns the workdir",
-			vault:     &mocks.Vault{PutArrowErr: vault.ErrWorkDirCollision},
-			wantErrIs: apperrors.ErrAlreadyExists,
 		},
 	}
 

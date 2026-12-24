@@ -45,21 +45,43 @@ func (s *store) find(
 func (s *store) claimPath(
 	ns domain.Namespace,
 ) (string, error) {
+	found, err := s.find(ns)
+	if err != nil || (!found.spare && !found.removing) {
+		return found.path, err
+	}
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	entries, err := s.folders.Read()
+	err = s.folders.Change(func(entries map[domain.Namespace]folderrecord.Entry) (bool, error) {
+		found, err = s.placeOf(entries, ns)
+		if err != nil || (!found.spare && !found.removing) {
+			return false, err
+		}
+		entries[ns] = folderrecord.Entry{Folder: found.rel}
+		return true, nil
+	})
 	if err != nil {
 		return "", fmt.Errorf("vault: %w", err)
 	}
-	found, err := s.placeOf(entries, ns)
-	if err != nil || !found.spare {
-		return found.path, err
-	}
-	entries[ns] = folderrecord.Entry{Folder: found.rel}
-	if err := s.folders.Replace(entries); err != nil {
-		return "", fmt.Errorf("vault: %w", err)
-	}
 	return found.path, nil
+}
+
+func (s *store) markRemoving(
+	ns domain.Namespace,
+) (found place, err error) {
+	found, err = s.find(ns)
+	if err != nil || !found.recorded {
+		return found, err
+	}
+	s.foldersMu.Lock()
+	defer s.foldersMu.Unlock()
+	err = s.folders.Change(func(entries map[domain.Namespace]folderrecord.Entry) (bool, error) {
+		entries[ns] = folderrecord.Entry{Folder: found.rel, Removing: true}
+		return true, nil
+	})
+	if err != nil {
+		return place{}, fmt.Errorf("vault: %w", err)
+	}
+	return found, nil
 }
 
 func (s *store) forgetFolder(
@@ -67,15 +89,11 @@ func (s *store) forgetFolder(
 ) error {
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	entries, err := s.folders.Read()
+	err := s.folders.Change(func(entries map[domain.Namespace]folderrecord.Entry) (bool, error) {
+		delete(entries, ns)
+		return true, nil
+	})
 	if err != nil {
-		return fmt.Errorf("vault: %w", err)
-	}
-	if _, recorded := entries[ns]; !recorded {
-		return nil
-	}
-	delete(entries, ns)
-	if err := s.folders.Replace(entries); err != nil {
 		return fmt.Errorf("vault: %w", err)
 	}
 	return nil
@@ -86,7 +104,7 @@ func (s *store) placeOf(
 	ns domain.Namespace,
 ) (place, error) {
 	if entry, recorded := entries[ns]; recorded {
-		return s.placeAt(entry.Folder)
+		return s.recordedPlace(entry)
 	}
 	usual, err := s.placeAt(identityDir(ns))
 	if err != nil {
@@ -96,15 +114,15 @@ func (s *store) placeOf(
 	if err != nil {
 		return place{}, err
 	}
-	if !claimed && hasExactEntry(usual.path) {
+	if claimed {
+		return s.sparePlace(entries, usual.rel)
+	}
+	if hasExactEntry(usual.path) {
 		return usual, nil
 	}
 	earlier, found, err := s.earlierPlace(entries, ns)
 	if err != nil || found {
 		return earlier, err
-	}
-	if claimed {
-		return s.sparePlace(entries, usual.rel)
 	}
 	if exists(usual.path) {
 		return place{}, ErrWorkDirCollision
@@ -112,9 +130,21 @@ func (s *store) placeOf(
 	return usual, nil
 }
 
+func (s *store) recordedPlace(
+	entry folderrecord.Entry,
+) (place, error) {
+	recorded, err := s.placeAt(entry.Folder)
+	recorded.recorded = err == nil
+	recorded.removing = entry.Removing
+	return recorded, err
+}
+
 func (s *store) placeAt(
 	rel string,
 ) (place, error) {
+	if !folderrecord.IsArrowFolder(rel) {
+		return place{}, ErrInvalidNamespace
+	}
 	path, err := s.underNamespaces(rel)
 	if err != nil {
 		return place{}, err
@@ -172,7 +202,10 @@ func (s *store) unclaimedPlace(
 	rel string,
 ) (earlier place, found bool, err error) {
 	earlier, err = s.placeAt(rel)
-	if err != nil || !s.existsExactly(rel) {
+	if err != nil {
+		return place{}, false, err
+	}
+	if !s.existsExactly(rel) {
 		return place{}, false, nil
 	}
 	claimed, err := s.isClaimed(entries, earlier.path)

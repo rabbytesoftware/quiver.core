@@ -276,9 +276,6 @@ func manifestOf(
 	}
 }
 
-// replaceCachedManifest deletes before writing because PutArrow only
-// overwrites a file of the same name: a manifest cached as ARROW.md would
-// otherwise survive next to a replacement named arrow.yaml.
 func (a *advancer) replaceCachedManifest(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -288,7 +285,7 @@ func (a *advancer) replaceCachedManifest(
 		return fmt.Errorf("purge cached manifest: %w", err)
 	}
 	if err := a.vault.PutArrow(ctx, ns, file); err != nil {
-		return arrowstore.CacheError(err)
+		return fmt.Errorf("cache manifest: %w", err)
 	}
 	return nil
 }

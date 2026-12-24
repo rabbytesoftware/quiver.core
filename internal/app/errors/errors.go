@@ -43,6 +43,7 @@ var (
 	ErrServiceFailed             = errors.New("a service of the arrow could not be started")
 	ErrOutputNotFound            = errors.New("method has no output")
 	ErrSearchWordsRequired       = errors.New("searching inside an arrow needs words")
+	ErrWorkDirUnavailable        = errors.New("the folder of the arrow can't be used")
 )
 
 // StateViolationError describes an operation rejected because the arrow was in

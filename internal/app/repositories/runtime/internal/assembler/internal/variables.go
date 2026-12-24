@@ -282,9 +282,6 @@ func requireReferenced(
 	return nil
 }
 
-// applyUserVars copies the caller's variables over the resolved ones, skipping
-// the built-ins. Requests carrying a built-in are already rejected upstream;
-// this keeps the computed value authoritative for every other caller too.
 func applyUserVars(
 	vars map[string]string,
 	userVars map[string]string,
@@ -295,18 +292,4 @@ func applyUserVars(
 		}
 		vars[name] = value
 	}
-}
-
-// WorkDirError reports a workdir the vault could not give ns. It is fatal:
-// steps would otherwise run in the daemon's own working directory. A workdir
-// another identity owns (a case-folded directory from an earlier layout) is a
-// conflict the user resolves by removing that identity.
-func WorkDirError(
-	ns domain.Namespace,
-	err error,
-) error {
-	if errors.Is(err, vault.ErrWorkDirCollision) {
-		return fmt.Errorf("workdir %s: another identity's workdir occupies its path, remove that identity first: %w: %w", ns, apperrors.ErrAlreadyExists, err)
-	}
-	return fmt.Errorf("workdir %s: %w", ns, err)
 }
