@@ -8,7 +8,10 @@ type Option func(
 
 func WithClock(
 	now func() time.Time,
-	alarm func(length time.Duration, ring func()) (cancel func() bool),
+	alarm func(
+		length time.Duration,
+		ring func(),
+	) (cancel func() bool),
 ) Option {
 	return func(o *options) {
 		o.now = now
