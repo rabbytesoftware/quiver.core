@@ -124,6 +124,7 @@ func (a *archive) leave(
 	run *held,
 ) {
 	run.Finish()
+	run.isUnnamed = false
 	a.left = append(a.left, run)
 	a.discard()
 }

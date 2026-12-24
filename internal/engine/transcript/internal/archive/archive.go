@@ -157,7 +157,7 @@ func (a *archive) Resume(
 		return ErrNoRun
 	}
 	found.Resume()
-	return a.name(slot, found)
+	return name(found)
 }
 
 func (a *archive) recover(
@@ -174,7 +174,7 @@ func (a *archive) recover(
 	found.isUnnamed = true
 	a.latest[slot] = found
 	delete(a.lost, slot)
-	return a.name(slot, found)
+	return name(found)
 }
 
 func (a *archive) takeBack(
@@ -211,13 +211,19 @@ func (a *archive) Finish(
 }
 
 func (a *archive) Tick() (err error) {
-	for _, run := range a.kept() {
-		err = errors.Join(err, run.Tick())
+	runs := a.kept()
+	failed := make([]error, 0, len(runs))
+	for _, run := range runs {
+		failed = append(failed, run.Tick())
 	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.discard()
-	return errors.Join(err, a.nameAll())
+	for at, run := range runs {
+		err = errors.Join(err, run.news(errors.Join(failed[at], name(run))))
+	}
+	return err
 }
 
 func (a *archive) kept() []*held {

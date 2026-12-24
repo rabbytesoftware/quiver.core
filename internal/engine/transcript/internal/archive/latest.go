@@ -55,21 +55,13 @@ func unnameLatest(
 	return nil
 }
 
-func (a *archive) nameAll() (err error) {
-	for slot, run := range a.latest {
-		err = errors.Join(err, a.name(slot, run))
-	}
-	return err
-}
-
-func (a *archive) name(
-	slot Slot,
+func name(
 	run *held,
 ) error {
 	if !run.isUnnamed {
 		return nil
 	}
-	if err := nameLatest(a.pathOf(slot), run.ID); err != nil {
+	if err := nameLatest(run.Folder(), run.ID); err != nil {
 		return fmt.Errorf("archive: name run %s: %w", run.ID, err)
 	}
 	run.isUnnamed = false
