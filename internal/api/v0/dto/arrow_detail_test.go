@@ -278,7 +278,7 @@ func TestArrowDetailDTO_Parent_MatchesContract(t *testing.T) {
 	contractexample.ContractExample(t, "testdata/contract/arrow_detail_parent.json", dto.ArrowDetailDTO{
 		Namespace: "github.com/char2cs/crowbar@stable", Name: "Crowbar", Description: "Many coding agents, one window", License: "MIT",
 		State: "absent", Tags: []string{"developer-tools"}, UserInstalled: false, SelectorKind: "channel", Origin: "declared",
-		Accepts: []dto.AcceptedTypeDTO{{Key: "theme", Label: "Theme", Plural: "Themes"}},
+		Accepts: crowbarAccepts(),
 		Methods: []method.MethodDTO{},
 	})
 }

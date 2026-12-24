@@ -22,6 +22,11 @@
       },
       "accepts": [
         {
+          "key": "extension",
+          "label": "Extension",
+          "plural": "Extensions"
+        },
+        {
           "key": "theme",
           "label": "Theme",
           "plural": "Themes"

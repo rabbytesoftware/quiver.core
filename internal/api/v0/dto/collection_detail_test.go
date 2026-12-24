@@ -159,7 +159,7 @@ func TestCollectionDetailDTO_Members_MatchesContract(t *testing.T) {
 		Arrows: []dto.CollectionArrowDTO{
 			{
 				Namespace: "github.com/char2cs/crowbar@stable", Resolved: true, Name: "Crowbar", Description: "Many coding agents, one window",
-				Accepts: []dto.AcceptedTypeDTO{{Key: "theme", Label: "Theme", Plural: "Themes"}},
+				Accepts: crowbarAccepts(),
 			},
 			{
 				Namespace: "github.com/acme/crowbar-jira@stable", Resolved: true, Name: "Jira", Description: "Jira issues beside every chat",

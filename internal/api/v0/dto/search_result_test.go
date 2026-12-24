@@ -280,7 +280,7 @@ func searchResults() []dto.SearchResultDTO {
 			Tags: []string{"developer-tools"}, Media: domain.ArrowMedia{Icon: "https://example.com/crowbar.png", Banner: ""},
 			Versions: []string{"stable"}, CompatibleOS: []string{"darwin/arm64", "linux/amd64"},
 			Provenance: "installed", Installed: true, Known: true, Stars: new(1240), Origin: "declared",
-			Accepts: []dto.AcceptedTypeDTO{{Key: "theme", Label: "Theme", Plural: "Themes"}},
+			Accepts: crowbarAccepts(),
 		},
 		{
 			Namespace: "github.com/acme/crowbar-jira", Name: "Jira", Description: "Jira issues beside every chat",
