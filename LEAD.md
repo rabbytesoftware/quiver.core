@@ -62,3 +62,10 @@ A rules review is still being read; its points may follow. Then FINISHED with th
 From the rules review of e03ba8b8.
 11. internal/app/usecases/internal/extension/library.go:10: `Library` now has four methods; an interface has one to three. Two interfaces, one a file: `Library` (Search, Versions) and `Manifests` (ParentVersions, HeldManifest), passed to `Find` separately.
 Both reviews are now in: points 8 to 11. Then FINISHED with the new hash.
+
+## 18:54Z
+From the last rules review of 586b4c22; the behaviour review agrees.
+12. extension/found_test.go:13 tests `Find`, which lives in extension.go: move the case to extension_test.go, and give found_test.go something of `Found` itself, or fold `Found` in where a test file fits it.
+13. internal/app/models/search_result.go:24-25: the old comment on `CatalogHit` is no longer true and comments aren't kept: delete it.
+14. extension.go, `fits` judges against domain.CurrentOS() while `isAskedFor` filters by the asked system: with `os` of another system, a version whose steps there the parent refuses is still listed. Judge the version on the system that was asked for, and on this computer's when none was. Test it with a refused step.
+Then FINISHED with the new hash.
