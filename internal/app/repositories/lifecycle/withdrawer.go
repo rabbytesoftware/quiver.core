@@ -19,6 +19,10 @@ type withdrawer struct {
 	abandon func(
 		ns domain.Namespace,
 	)
+	running func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) ([]domain.Namespace, error)
 	restore func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -68,28 +72,17 @@ func (w *withdrawer) cancel(
 	if !errors.Is(refused, apperrors.ErrDownloadAlreadyInstalling) {
 		return refused
 	}
-	isLost, err := w.isLost(ctx, job)
-	if err != nil {
-		return err
+	running, unsure := w.running(ctx, job)
+	if len(running) > 0 {
+		return apperrors.NewAffectedArrows(apperrors.ErrDownloadAlreadyInstalling, running)
 	}
-	if !isLost {
+	if _, err := w.runtime.GetRuntime(ctx, job.Namespace); !errors.Is(err, apperrors.ErrStateUnreadable) {
 		return refused
 	}
+	if unsure != nil {
+		return unsure
+	}
 	return w.giveUp(ctx, job)
-}
-
-func (w *withdrawer) isLost(
-	ctx context.Context,
-	job downloadjob.Job,
-) (bool, error) {
-	if _, err := w.runtime.GetRuntime(ctx, job.Namespace); !errors.Is(err, apperrors.ErrStateUnreadable) {
-		return false, nil
-	}
-	living, _, err := w.runtime.JobRuns(ctx, job.ID)
-	if err != nil {
-		return false, fmt.Errorf("what still runs for %s: %w", job.ID, err)
-	}
-	return len(living) == 0, nil
 }
 
 func (w *withdrawer) giveUp(

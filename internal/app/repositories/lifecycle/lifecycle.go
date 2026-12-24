@@ -133,8 +133,9 @@ func New(
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,
 	}
-	jobs := jobrunner.New(queue, runtime, performers, held, leftover.New(runtime, dependencies).Lives, runtime.ResumeRecovery)
-	withdrawing.abandon = jobs.Abandon
+	left := leftover.New(runtime, dependencies)
+	jobs := jobrunner.New(queue, runtime, performers, held, left.Lives, runtime.ResumeRecovery)
+	withdrawing.abandon, withdrawing.running = jobs.Abandon, left.Running
 	return &lifecycle{
 		enqueuer: &enqueuer{
 			arrow: arrow, runtime: runtime, queue: queue, holding: held, deps: dependencies, updater: updater,

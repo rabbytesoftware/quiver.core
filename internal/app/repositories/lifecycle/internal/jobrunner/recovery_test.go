@@ -401,3 +401,43 @@ func TestRecovery_RowsThatAreNotSettledYet_AreLookedAtAtEachWakeAndHoldNoOther(
 	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
 	assert.Positive(t, h.core.settledTimes())
 }
+
+func TestRecovery_ARunThatWentThrough_IsDoneWhateverElseCannotBeRead(
+	t *testing.T,
+) {
+	unreadable := func(ns string) error {
+		return apperrors.NewAffectedArrows(apperrors.ErrStateUnreadable, []domain.Namespace{nsOf(ns)})
+	}
+	stillRunning := succeeded("a")
+	stillRunning.Execution = &domainRuntime.Execution{ID: "next"}
+	tests := map[string]struct {
+		verb     downloadjob.Verb
+		row      *domainRuntime.ArrowRuntime
+		beside   error
+		want     downloadjob.Stage
+		restored int
+	}{
+		"an install, a need can't be read":     {downloadjob.VerbInstall, succeeded("a"), unreadable("library"), downloadjob.StageDone, 0},
+		"an install, a stranger can't be read": {downloadjob.VerbInstall, succeeded("a"), unreadable("stranger"), downloadjob.StageDone, 0},
+		"an update, a need can't be read":      {downloadjob.VerbUpdate, succeeded("a"), unreadable("library"), downloadjob.StageDone, 0},
+		"an update, a stranger can't be read":  {downloadjob.VerbUpdate, succeeded("a"), unreadable("stranger"), downloadjob.StageDone, 0},
+		"an update that was another job's":     {downloadjob.VerbUpdate, succeeded("z"), unreadable("library"), downloadjob.StageFailed, 1},
+		"an update while a run is on its row":  {downloadjob.VerbUpdate, stillRunning, unreadable("library"), downloadjob.StageFailed, 1},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			h := newHarness(t)
+			h.core.runtimes[nsOf("a")] = tc.row
+			h.core.listErr = tc.beside
+			require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: nsOf("a"), Verb: tc.verb}))
+			require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+			h.start()
+
+			assert.Equal(t, tc.want, h.reach("a", tc.want).Stage)
+			assert.Len(t, h.core.restoredOnes(), tc.restored)
+		})
+	}
+}

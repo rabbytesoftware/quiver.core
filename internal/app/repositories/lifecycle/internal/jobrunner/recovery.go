@@ -133,6 +133,10 @@ func (r *recovery) conclude(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
+	if err == nil && ranThrough(rt, job.ID) {
+		return r.recordDone(ctx, job)
+	}
 	lives, err := r.lives(ctx, job)
 	if errors.Is(err, apperrors.ErrStateUnreadable) {
 		return r.giveUp(ctx, job, err)
@@ -144,14 +148,21 @@ func (r *recovery) conclude(
 		r.ledger.await(job.ID, r.concluding(job))
 		return nil
 	}
-	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
+	rt, err = r.runtime.GetRuntime(ctx, job.Namespace)
 	if err != nil {
 		return fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
 	}
-	if !endedWell(rt, job.ID) {
-		return r.interrupt(ctx, job)
+	if ranThrough(rt, job.ID) {
+		return r.recordDone(ctx, job)
 	}
-	err = r.record(ctx, job)
+	return r.interrupt(ctx, job)
+}
+
+func (r *recovery) recordDone(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	err := r.record(ctx, job)
 	if err != nil && !isLasting(err) {
 		return err
 	}
@@ -240,9 +251,9 @@ func isBeingChanged(
 	return rt != nil && (rt.State == domain.ArrowStateUpdating || rt.State == domain.ArrowStateUninstalling)
 }
 
-func endedWell(
+func ranThrough(
 	rt *domainRuntime.ArrowRuntime,
 	jobID string,
 ) bool {
-	return rt != nil && rt.LastReturn.Succeeded() && rt.LastReturn.JobID == jobID
+	return rt != nil && rt.Execution == nil && rt.LastReturn.Succeeded() && rt.LastReturn.JobID == jobID
 }

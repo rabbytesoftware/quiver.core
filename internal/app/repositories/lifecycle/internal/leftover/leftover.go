@@ -2,10 +2,12 @@ package leftover
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
@@ -15,6 +17,10 @@ type Leftover interface {
 		ctx context.Context,
 		job downloadjob.Job,
 	) (bool, error)
+	Running(
+		ctx context.Context,
+		job downloadjob.Job,
+	) ([]domain.Namespace, error)
 }
 
 type leftover struct {
@@ -40,16 +46,37 @@ func (l *leftover) Lives(
 	if len(living) > 0 {
 		return true, nil
 	}
-	return false, l.requireNone(ctx, job, unread)
+	return l.isAmong(ctx, job, unread)
 }
 
-func (l *leftover) requireNone(
+func (l *leftover) Running(
+	ctx context.Context,
+	job downloadjob.Job,
+) ([]domain.Namespace, error) {
+	living, unread, err := l.runtime.JobRuns(ctx, job.ID)
+	if err != nil {
+		return nil, fmt.Errorf("find what lives of %s: %w", job.ID, err)
+	}
+	for _, ns := range unread {
+		runs, err := l.runs(ctx, ns, job)
+		if err != nil && !errors.Is(err, apperrors.ErrStateUnreadable) {
+			return nil, err
+		}
+		if !runs {
+			continue
+		}
+		living = append(living, ns)
+	}
+	return living, nil
+}
+
+func (l *leftover) isAmong(
 	ctx context.Context,
 	job downloadjob.Job,
 	unread []domain.Namespace,
-) error {
+) (bool, error) {
 	if len(unread) == 0 {
-		return nil
+		return false, nil
 	}
 	needs, err := l.deps.Needs(ctx, job.Namespace)
 	if err != nil {
@@ -57,22 +84,25 @@ func (l *leftover) requireNone(
 			"job", job.ID, "ns", job.Namespace, "err", err)
 		needs = unread
 	}
-	return l.requireRead(ctx, job, append([]domain.Namespace{job.Namespace}, needs...), unread)
-}
-
-func (l *leftover) requireRead(
-	ctx context.Context,
-	job downloadjob.Job,
-	wanted []domain.Namespace,
-	unread []domain.Namespace,
-) error {
-	for _, ns := range wanted {
+	for _, ns := range append([]domain.Namespace{job.Namespace}, needs...) {
 		if !slices.Contains(unread, ns) {
 			continue
 		}
-		if _, err := l.runtime.GetRuntime(ctx, ns); err != nil {
-			return fmt.Errorf("does %s still live: %w", job.ID, err)
+		if runs, err := l.runs(ctx, ns, job); err != nil || runs {
+			return runs, err
 		}
 	}
-	return nil
+	return false, nil
+}
+
+func (l *leftover) runs(
+	ctx context.Context,
+	ns domain.Namespace,
+	job downloadjob.Job,
+) (bool, error) {
+	rt, err := l.runtime.GetRuntime(ctx, ns)
+	if err != nil {
+		return false, fmt.Errorf("does %s still live: %w", job.ID, err)
+	}
+	return rt != nil && rt.Execution != nil && rt.Execution.JobID == job.ID, nil
 }

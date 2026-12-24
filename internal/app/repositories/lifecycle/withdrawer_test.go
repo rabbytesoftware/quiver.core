@@ -157,6 +157,48 @@ func TestCancel_AJobWhoseRowCannotBeRead_EndsEvenWhileItInstalls(
 	}
 }
 
+func TestWithdraw_AStepOfADependencyRuns_IsNamed(
+	t *testing.T,
+) {
+	h := newLifecycle(t, &mocks.MockArrow{}, unreadableFor(nil, []domain.Namespace{"a/library@v1"}), &mocks.MockGraph{})
+	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: row}))
+	h.advance(t, []downloadjob.Stage{downloadjob.StageInstalling})
+
+	for _, err := range []error{h.lc.CancelJob(t.Context(), "a"), h.lc.Withdraw(t.Context(), row)} {
+		code, _, detail := apperrors.Describe(err)
+		assert.Equal(t, apperrors.CodeDownloadAlreadyInstalling, code)
+		assert.Equal(t, map[string]any{"namespaces": []string{"a/library@v1"}}, detail)
+		assert.ErrorContains(t, err, "a/library@v1")
+	}
+}
+
+func TestCancel_ADependencyThatCannotBeReadYet_KeepsTheJob(
+	t *testing.T,
+) {
+	reads := map[domain.Namespace]error{row: apperrors.ErrStateUnreadable, "a/library@v1": assert.AnError}
+	rt := unreadableFor(nil, nil)
+	rt.JobRunsFn = func(context.Context, string) (living, unread []domain.Namespace, err error) {
+		return nil, []domain.Namespace{row, "a/library@v1"}, nil
+	}
+	rt.GetRuntimeFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return nil, reads[ns]
+	}
+	h := newLifecycle(t, &mocks.MockArrow{}, rt, &mocks.MockGraph{})
+	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: row}))
+	h.advance(t, []downloadjob.Stage{downloadjob.StageInstalling})
+	require.ErrorIs(t, h.lc.CancelJob(t.Context(), "a"), assert.AnError)
+	reads["a/library@v1"] = nil
+
+	require.NoError(t, h.lc.CancelJob(t.Context(), "a"))
+
+	queue, err := h.queue.Queue(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, downloadjob.StageCancelled, queue.Jobs[0].Stage)
+}
+
 func TestCancel_AnUpdateWhoseRowCannotBeRead_PutsTheInstalledManifestBack(
 	t *testing.T,
 ) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -218,15 +219,15 @@ func TestLifecycle_StopUnneededServices(
 func TestLifecycle_AProcessThatEndedLate_StopsUnneededServicesAndWakesTheJobs(
 	t *testing.T,
 ) {
-	stopped, reads := []domain.Namespace{}, make(chan *domainRuntime.ArrowRuntime, 3)
-	stillCarrying := &domainRuntime.ArrowRuntime{Ref: row, Execution: &domainRuntime.Execution{JobID: "a"}}
-	reads <- stillCarrying
+	var stopped []domain.Namespace
+	var current atomic.Pointer[domainRuntime.ArrowRuntime]
+	current.Store(&domainRuntime.ArrowRuntime{Ref: row, Execution: &domainRuntime.Execution{JobID: "a"}})
 	rt := runningService(&stopped)
 	rt.GetRuntimeFn = func(
 		context.Context,
 		domain.Namespace,
 	) (*domainRuntime.ArrowRuntime, error) {
-		return <-reads, nil
+		return current.Load(), nil
 	}
 	h := newLifecycle(t, &mocks.MockArrow{}, rt, &mocks.MockGraph{})
 	h.follow(t)
@@ -235,8 +236,7 @@ func TestLifecycle_AProcessThatEndedLate_StopsUnneededServicesAndWakesTheJobs(
 	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
 	h.lc.StartJobs(context.Background())
 	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
-	reads <- stillCarrying
-	reads <- &domainRuntime.ArrowRuntime{Ref: row}
+	current.Store(&domainRuntime.ArrowRuntime{Ref: row})
 
 	h.lc.OnEndedLate(t.Context())
 

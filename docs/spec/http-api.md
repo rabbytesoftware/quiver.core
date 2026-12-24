@@ -112,7 +112,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrArrowRunning` | 422 | `arrow_running` | `"arrow is running"` |
 | `ErrMethodRunning` | 422 | `method_running` | `"another method is already running beside the arrow"` |
 | `ErrDownloadNotFound` | 404 | `download_not_found` | `"download not found"` |
-| `ErrDownloadAlreadyInstalling` | 422 | `download_already_installing` | `"download is already installing"` |
+| `ErrDownloadAlreadyInstalling` | 422 | `download_already_installing` | `"download is already installing"`; when a cancel or a removal is refused because a step of the job still runs, `detail.namespaces` names the arrows whose steps run |
 | `ErrDownloadFinished` | 422 | `download_finished` | `"download has already ended"` |
 | `ErrDownloadNotFront` | 422 | `download_not_front` | `"download is not at the front of the queue"` |
 | `ErrDownloadFailed` | in the job | `download_failed` | `"a file could not be downloaded"` |
@@ -546,7 +546,7 @@ A job is `installing` from the moment its files are here until the arrow's row i
 | Code | When |
 |---|---|
 | `state_violation` | The arrow is busy itself: it runs, or the steps of an install, an update or an uninstall run. For an uninstall also when nothing is installed |
-| `download_already_installing` | The arrow is at rest, but its job isn't finished: it installs a dependency, stages the new version, or records the row |
+| `download_already_installing` | The arrow is at rest, but its job isn't finished: it installs a dependency, stages the new version, or records the row. `detail.namespaces` names the arrows whose steps run for the job, when some do |
 
 A job that is still `queued` or `downloading` refuses neither. It is cancelled.
 
