@@ -20,12 +20,15 @@ func TestSplitter_Take_JoinsWhatIsQuoted(
 	t *testing.T,
 ) {
 	tests := map[string][][]word{
-		"":                 nil,
-		" ; ":              nil,
-		`one "two three"`:  {{{text: "one"}, {text: "two three", isQuoted: true}}},
-		`o"n"e`:            {{{text: "one", isQuoted: true}}},
-		"one&&two > three": {{{text: "one"}}, {{text: "two"}, {text: "three"}}},
-		`a "" b`:           {{{text: "a"}, {isQuoted: true}, {text: "b"}}},
+		"":                               nil,
+		" ; ":                            nil,
+		`one "two three"`:                {{{text: "one"}, {text: "two three", isQuoted: true}}},
+		`o"n"e`:                          {{{text: "one", isQuoted: true}}},
+		"one&&two > three":               {{{text: "one"}}, {{text: "two"}, {text: "three"}}},
+		`A="1 2" b`:                      {{{text: "A=1 2", isQuoted: true, isNameRaw: true}, {text: "b"}}},
+		"a " + string(escape) + "\n b":   {{{text: "a"}, {text: "b"}}},
+		"a " + string(escape) + "\r\n b": {{{text: "a"}, {text: "b"}}},
+		`a "" b`:                         {{{text: "a"}, {isQuoted: true}, {text: "b"}}},
 	}
 	for line, want := range tests {
 		t.Run(line, func(

@@ -25,7 +25,11 @@ func Launched(
 func launchedBy(
 	words []word,
 ) []string {
-	at := slices.IndexFunc(words, func(w word) bool { return !w.isAssignment() })
+	at := slices.IndexFunc(words, func(
+		w word,
+	) bool {
+		return !w.isAssignment()
+	})
 	if at < 0 {
 		return nil
 	}

@@ -8,13 +8,14 @@ import (
 const (
 	evaluated    = "eval"
 	windowsShell = "cmd"
+	powerShell   = "powershell"
 	namedOption  = "-o"
 )
 
 func isShell(
 	name string,
 ) bool {
-	return slices.Contains([]string{"sh", "bash", "dash", "zsh", "ksh", "fish", windowsShell, evaluated}, name)
+	return slices.Contains([]string{"sh", "bash", "dash", "zsh", "ksh", "fish", windowsShell, evaluated, powerShell, "pwsh"}, name)
 }
 
 func lineFor(
@@ -26,6 +27,9 @@ func lineFor(
 		return joined(rest)
 	case windowsShell:
 		return joined(afterOption(rest, "/", isForCmd))
+	case powerShell, "pwsh":
+		own := wrapper{sign: "-", valued: []string{"-ExecutionPolicy", "-WindowStyle", "-Version"}}
+		return joined(own.launched(rest))
 	default:
 		after := afterOption(rest, "-", isForShell)
 		return joined(after[:min(1, len(after))])

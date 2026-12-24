@@ -3,8 +3,9 @@ package command
 import "strings"
 
 type word struct {
-	text     string
-	isQuoted bool
+	text      string
+	isQuoted  bool
+	isNameRaw bool
 }
 
 func (w word) asWritten() string {
@@ -16,5 +17,5 @@ func (w word) asWritten() string {
 
 func (w word) isAssignment() bool {
 	name, _, isAssigned := strings.Cut(w.text, "=")
-	return isAssigned && name != "" && !w.isQuoted && !strings.ContainsAny(name, `/\-`)
+	return isAssigned && name != "" && (!w.isQuoted || w.isNameRaw) && !strings.ContainsAny(name, `/\-`)
 }

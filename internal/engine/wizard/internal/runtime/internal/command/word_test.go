@@ -19,7 +19,8 @@ func TestWord_AsWrittenAndWhetherItAssigns(
 		{text: "=1"}:                  {"=1", false},
 		{text: "--a=1"}:               {"--a=1", false},
 		{text: "/opt/a=1/app"}:        {"/opt/a=1/app", false},
-		{text: "A=1", isQuoted: true}: {`"A=1"`, false},
+		{text: "A=1 2", isQuoted: true, isNameRaw: true}: {`"A=1 2"`, true},
+		{text: "A=1", isQuoted: true}:                    {`"A=1"`, false},
 	}
 	for w, want := range tests {
 		t.Run(want.written, func(
