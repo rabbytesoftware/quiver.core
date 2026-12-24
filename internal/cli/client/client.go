@@ -19,17 +19,12 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 )
 
-// Client talks to one quiver.core instance.
 type Client struct {
 	http    *http.Client
 	baseURL string
 	wsURL   string
 	socket  string
 
-	// tokenMu guards token: send (and dialStream, in ws.go) read it to
-	// build every outbound request's Authorization header, while roundtrip
-	// (and dialStream) write it after a 401 recovery — both can run
-	// concurrently when a caller fires off parallel requests.
 	tokenMu        sync.RWMutex
 	token          string
 	onUnauthorized UnauthorizedHandler
@@ -184,9 +179,6 @@ func (c *Client) send(
 	return resp.StatusCode, raw, nil
 }
 
-// roundtrip performs a request and returns the raw status and body,
-// transparently retrying once through onUnauthorized on a 401 — see
-// UnauthorizedHandler's doc comment.
 func (c *Client) roundtrip(
 	ctx context.Context,
 	method, path string,
@@ -202,11 +194,6 @@ func (c *Client) roundtrip(
 
 	token, pairErr := c.onUnauthorized(ctx, c)
 	if pairErr != nil {
-		// The original 401 is no longer the useful signal here: the caller
-		// asked to auto-recover and recovery itself failed, so this is a
-		// connectivity/auth-repair failure, not "the daemon rejected this
-		// specific request" — matching dialStream's WS-side contract for
-		// the same failure shape.
 		return 0, nil, &ConnError{Server: c.baseURL, Err: pairErr}
 	}
 	c.setToken(token)

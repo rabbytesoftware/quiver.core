@@ -17,6 +17,8 @@ type watching struct {
 	state  string
 	steps  stepChanges
 	stages map[string]string
+	events <-chan apidto.ArrowRuntimeDTO
+	queues <-chan download.QueueEventDTO
 }
 
 func newWatching(
@@ -34,13 +36,12 @@ func (w *watching) stream(
 	events <-chan apidto.ArrowRuntimeDTO,
 	queues <-chan download.QueueEventDTO,
 ) <-chan flow.Event[output.Watch] {
+	w.events, w.queues = events, queues
 	out := make(chan flow.Event[output.Watch])
 
 	go func() {
 		defer close(out)
-		w.watch(events, queues, func(name string, state component.StepState) {
-			send(ctx, out, flow.Event[output.Watch]{Kind: flow.EventStep, Name: name, State: state})
-		})
+		w.watch(showOn(ctx, out))
 		send(ctx, out, flow.Event[output.Watch]{Kind: flow.EventDone, Final: &w.seen})
 	}()
 
@@ -48,23 +49,22 @@ func (w *watching) stream(
 }
 
 func (w *watching) watch(
-	events <-chan apidto.ArrowRuntimeDTO,
-	queues <-chan download.QueueEventDTO,
 	show show,
 ) {
-	for {
-		select {
-		case evt, open := <-events:
-			if !open {
-				return
-			}
-			w.onRuntime(evt, show)
-		case queue, open := <-queues:
-			if !open {
-				queues = nil
-			}
-			w.onQueue(queue.Jobs, show)
-		}
+	for w.next(show) {
+	}
+}
+
+func (w *watching) next(
+	show show,
+) bool {
+	select {
+	case evt, open := <-w.events:
+		w.onRuntime(evt, show)
+		return open
+	case event := <-w.queues:
+		w.onEvent(event, show)
+		return true
 	}
 }
 
@@ -72,12 +72,26 @@ func (w *watching) onRuntime(
 	evt apidto.ArrowRuntimeDTO,
 	show show,
 ) {
+	if evt.State == "" {
+		return
+	}
 	w.seen.Events = append(w.seen.Events, evt)
 	if evt.State != w.state {
 		w.state = evt.State
 		show(evt.State, component.StepDone)
 	}
 	w.steps.report(evt.ActiveRun, show)
+}
+
+func (w *watching) onEvent(
+	event download.QueueEventDTO,
+	show show,
+) {
+	if event.Event == "" {
+		w.queues = nil
+		return
+	}
+	w.onQueue(event.Jobs, show)
 }
 
 func (w *watching) onQueue(

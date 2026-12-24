@@ -52,7 +52,9 @@ type commandTree struct {
 	download   download.Commands
 }
 
-func New(deps Deps) Commands {
+func New(
+	deps Deps,
+) Commands {
 	flags := &globalFlags{}
 	sess := deps.Session
 	if sess == nil {
@@ -89,7 +91,9 @@ type globalFlags struct {
 	runner  runner.Flags
 }
 
-func (t *commandTree) Attach(root *cobra.Command) {
+func (t *commandTree) Attach(
+	root *cobra.Command,
+) {
 	root.Long = strings.TrimSpace(`
 Quiver installs and manages software through Git repositories ("arrows").
 
@@ -106,10 +110,6 @@ arrow — its lifecycle actions and any custom methods from its manifest.`)
   quiver github.com/user/repo <method>     run a custom manifest method`, "\n")
 
 	pf := root.PersistentFlags()
-	// The globalFlags struct embedded in commandTree is what session.Flags
-	// and runner.Flags point at — binding here after New has already
-	// constructed every resource package is safe because cobra reads flag
-	// values lazily, at RunE time, not at bind time.
 	pf.StringVar(&t.flags.session.Server, "server", "", "server URI (overrides context)")
 	pf.StringVar(&t.flags.session.Context, "context", "", "named context to target")
 	pf.StringVar(&t.flags.session.Config, "config", "", "path to the CLI config file")

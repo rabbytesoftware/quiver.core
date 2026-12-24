@@ -290,7 +290,9 @@ func TestGetCollection_DecodesDetail(t *testing.T) {
 
 // ─── runtime ─────────────────────────────────────────────────────────────────
 
-func TestExecuteMethod_PostsVariables(t *testing.T) {
+func TestExecuteMethod_PostsVariables(
+	t *testing.T,
+) {
 	srv, rec := fakeDaemon(t, http.StatusAccepted, `{"success":true}`)
 	c := newClient(t, srv)
 
@@ -300,7 +302,9 @@ func TestExecuteMethod_PostsVariables(t *testing.T) {
 	assert.Contains(t, rec.body, `"PORT":"8080"`)
 }
 
-func TestExecuteMethod_NoVariablesSendsNoBody(t *testing.T) {
+func TestExecuteMethod_NoVariablesSendsNoBody(
+	t *testing.T,
+) {
 	srv, rec := fakeDaemon(t, http.StatusAccepted, `{"success":true}`)
 	c := newClient(t, srv)
 
@@ -520,7 +524,9 @@ func TestConnError_ErrorAndUnwrap(t *testing.T) {
 	assert.True(t, errors.Is(e, inner))
 }
 
-func TestExecuteMethod_DaemonDownIsConnError(t *testing.T) {
+func TestExecuteMethod_DaemonDownIsConnError(
+	t *testing.T,
+) {
 	c, err := client.New("tcp://127.0.0.1:1")
 	require.NoError(t, err)
 

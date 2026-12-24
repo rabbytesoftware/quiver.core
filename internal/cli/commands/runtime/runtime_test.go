@@ -2,6 +2,7 @@ package runtime_test
 
 import (
 	"bytes"
+	"cmp"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -44,31 +45,18 @@ func newSession(t *testing.T, server string, tty bool) session.Session {
 	)
 }
 
-// fakeDaemon serves the runtime-only endpoints the runtime package's
-// commands call: the mutation methods (install/execute/stop/uninstall/
-// update/custom), the runtime listing/detail reads, and the runtime
-// WebSocket channel install/run/watch subscribe to.
 type fakeDaemon struct {
-	t *testing.T
-	// wsScript frames are pushed to any runtime WS subscriber.
-	wsScript []apidto.ArrowRuntimeDTO
-	// mutationStatus overrides the status returned for POST/PATCH/DELETE
-	// mutations; zero means the default 202 Accepted.
+	t              *testing.T
+	wsScript       []apidto.ArrowRuntimeDTO
 	mutationStatus int
-	// runtimeDetail overrides the GET /v0/runtime/{ns} payload; empty means
-	// the default running runtime.
-	runtimeDetail string
-	// fail makes every request return 500, for daemon-error-propagation
-	// tests.
-	fail bool
-	// wsHold, when set, keeps every runtime WS subscription open and silent
-	// until it is closed: a command that waits on the stream never returns.
-	wsHold chan struct{}
-	jobID  string
-	queues chan download.QueueDTO
+	runtimeDetail  string
+	fail           bool
+	wsHold         chan struct{}
+	jobID          string
+	queues         chan download.QueueDTO
 
 	mu    sync.Mutex
-	posts []string // recorded "METHOD path" of mutations
+	posts []string
 }
 
 func (f *fakeDaemon) record(r *http.Request) {
@@ -121,43 +109,34 @@ func (f *fakeDaemon) sendQueues(
 }
 
 func (f *fakeDaemon) handler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if f.fail {
-			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = w.Write([]byte(`{"success":false,"error":"boom"}`))
-			return
-		}
+	return http.HandlerFunc(f.serve)
+}
 
-		path := r.URL.EscapedPath()
-
-		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-			f.serveSocket(w, r)
-			return
-		}
-
-		switch {
-		case path == "/v0/runtime" && r.Method == http.MethodGet:
-			ok(w, `[{"namespace":"`+testNS+`","state":"running","active_run":{"method":"_execute","pid":42}},`+
-				`{"namespace":"github.com/user/idle","state":"ready"}]`)
-		case path == "/v0/runtime/github.com%2Fuser%2Fapp" && r.Method == http.MethodGet:
-			if f.runtimeDetail != "" {
-				ok(w, f.runtimeDetail)
-				return
-			}
-			ok(w, `{"namespace":"`+testNS+`","state":"running","active_run":{"method":"_execute","pid":42}}`)
-		case r.Method == http.MethodPost || r.Method == http.MethodDelete || r.Method == http.MethodPatch:
-			f.record(r)
-			status := http.StatusAccepted
-			if f.mutationStatus != 0 {
-				status = f.mutationStatus
-			}
-			w.WriteHeader(status)
-			_, _ = w.Write([]byte(`{"success":true,"data":{"job_id":"` + f.jobID + `"}}`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"success":false,"error":"not found"}`))
-		}
-	})
+func (f *fakeDaemon) serve(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	path := r.URL.EscapedPath()
+	switch {
+	case f.fail:
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"success":false,"error":"boom"}`))
+	case strings.EqualFold(r.Header.Get("Upgrade"), "websocket"):
+		f.serveSocket(w, r)
+	case path == "/v0/runtime" && r.Method == http.MethodGet:
+		ok(w, `[{"namespace":"`+testNS+`","state":"running","active_run":{"method":"_execute","pid":42}},`+
+			`{"namespace":"github.com/user/idle","state":"ready"}]`)
+	case path == "/v0/runtime/github.com%2Fuser%2Fapp" && r.Method == http.MethodGet:
+		running := `{"namespace":"` + testNS + `","state":"running","active_run":{"method":"_execute","pid":42}}`
+		ok(w, cmp.Or(f.runtimeDetail, running))
+	case r.Method == http.MethodPost || r.Method == http.MethodDelete || r.Method == http.MethodPatch:
+		f.record(r)
+		w.WriteHeader(cmp.Or(f.mutationStatus, http.StatusAccepted))
+		_, _ = w.Write([]byte(`{"success":true,"data":{"job_id":"` + f.jobID + `"}}`))
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"success":false,"error":"not found"}`))
+	}
 }
 
 func installScript() []apidto.ArrowRuntimeDTO {

@@ -19,14 +19,19 @@ func (c *commands) listCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List the queued and the finished downloads",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return invoke.RunInstant(
-				c.sess, c.rb, cmd, "loading downloads",
-				func(cli *client.Client) (dto.QueueDTO, error) { return cli.Downloads(cmd.Context()) },
-				table,
-			)
-		},
+		RunE:  c.list,
 	}
+}
+
+func (c *commands) list(
+	cmd *cobra.Command,
+	_ []string,
+) error {
+	return invoke.RunInstant(
+		c.sess, c.rb, cmd, "loading downloads",
+		func(cli *client.Client) (dto.QueueDTO, error) { return cli.Downloads(cmd.Context()) },
+		table,
+	)
 }
 
 func table(

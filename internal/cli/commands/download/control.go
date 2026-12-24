@@ -27,11 +27,20 @@ func (c *commands) control(
 		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return invoke.RunMutation(c.sess, c.rb, cmd, action, args[0], func(cli *client.Client) error {
-				return orderOf(cli)(cmd.Context(), args[0])
-			})
+			return c.run(cmd, action, args[0], orderOf)
 		},
 	}
+}
+
+func (c *commands) run(
+	cmd *cobra.Command,
+	action output.Action,
+	id string,
+	orderOf func(cli *client.Client) order,
+) error {
+	return invoke.RunMutation(c.sess, c.rb, cmd, action, id, func(cli *client.Client) error {
+		return orderOf(cli)(cmd.Context(), id)
+	})
 }
 
 func (c *commands) pauseCmd() *cobra.Command {
@@ -47,11 +56,15 @@ func (c *commands) resumeCmd() *cobra.Command {
 }
 
 func (c *commands) nowCmd() *cobra.Command {
-	return c.control(output.ActionNow, "Download a job before the others", func(cli *client.Client) order {
-		return func(ctx context.Context, id string) error {
-			return cli.MoveDownload(ctx, id, frontPosition)
-		}
-	})
+	return c.control(output.ActionNow, "Download a job before the others", moveToFront)
+}
+
+func moveToFront(
+	cli *client.Client,
+) order {
+	return func(ctx context.Context, id string) error {
+		return cli.MoveDownload(ctx, id, frontPosition)
+	}
 }
 
 func (c *commands) cancelCmd() *cobra.Command {

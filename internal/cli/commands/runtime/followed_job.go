@@ -17,11 +17,6 @@ const (
 	ownStepFailed = "step_failed"
 )
 
-type show func(
-	name string,
-	state component.StepState,
-)
-
 type followedJob struct {
 	id      string
 	subject string
@@ -68,18 +63,23 @@ func (f followedJob) next(
 	ctx context.Context,
 ) (download.JobDTO, error) {
 	for {
-		select {
-		case <-ctx.Done():
-			return download.JobDTO{}, ctx.Err()
-		case event, open := <-f.queues:
-			if !open {
-				return download.JobDTO{}, jobError{subject: f.subject, message: "the download list closed"}
-			}
-			if event.Event == download.QueueEvent {
-				return f.in(event.Jobs)
-			}
+		event, open := receive(ctx, f.queues)
+		if !open {
+			return download.JobDTO{}, f.lost(ctx)
+		}
+		if event.Event == download.QueueEvent {
+			return f.in(event.Jobs)
 		}
 	}
+}
+
+func (f followedJob) lost(
+	ctx context.Context,
+) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return jobError{subject: f.subject, message: "the download list closed"}
 }
 
 func (f followedJob) in(

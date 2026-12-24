@@ -101,7 +101,9 @@ func TestPayload_IsEncodable(t *testing.T) {
 	}
 }
 
-func TestAction_Past(t *testing.T) {
+func TestAction_Past(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name   string
 		action output.Action

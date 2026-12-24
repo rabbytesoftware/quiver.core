@@ -34,9 +34,7 @@ func TestWatching_EveryStateAndStepIsShownOnce(
 	w := newWatching(watchedNS)
 
 	for _, evt := range watchedEvents() {
-		w.onRuntime(evt, func(name string, state component.StepState) {
-			shown = append(shown, component.Step{Name: name, State: state})
-		})
+		w.onRuntime(evt, recording(&shown))
 	}
 
 	assert.Equal(t, []component.Step{
@@ -92,15 +90,21 @@ func TestWatching_FollowsTheJobsOfItsArrow(
 			var shown []component.Step
 			w := newWatching(watchedNS)
 
-			for _, job := range tc.jobs {
-				w.onQueue([]download.JobDTO{job}, func(name string, state component.StepState) {
-					shown = append(shown, component.Step{Name: name, State: state})
-				})
-			}
+			oneByOne(w, tc.jobs, recording(&shown))
 
 			assert.Equal(t, tc.shown, shown)
 			assert.Equal(t, tc.seen, w.seen.Jobs)
 		})
+	}
+}
+
+func oneByOne(
+	w *watching,
+	jobs []download.JobDTO,
+	show show,
+) {
+	for _, job := range jobs {
+		w.onQueue([]download.JobDTO{job}, show)
 	}
 }
 

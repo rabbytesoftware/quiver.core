@@ -27,54 +27,61 @@ func lastOf(
 	return last
 }
 
-func TestFollowing_TheJobAndTheRunDecideTogether(
+func followingOf(
+	job download.JobDTO,
+	runs ...apidto.ArrowRuntimeDTO,
+) following {
+	events := make(chan apidto.ArrowRuntimeDTO, len(runs))
+	for _, run := range runs {
+		events <- run
+	}
+	return following{
+		ns: "github.com/user/app", op: "install", events: events,
+		job: followedJob{id: "a", subject: subject, queues: queuesOf(job)},
+	}
+}
+
+func TestFollowing_AJobThatIsDone_EndsWithItsRun(
+	t *testing.T,
+) {
+	last := lastOf(followingOf(ended("done", nil), returned("success")).stream(t.Context()))
+
+	require.NoError(t, last.Err)
+	assert.Equal(t, output.Run{
+		Subject: "github.com/user/app", Method: "install", Outcome: "success", State: "ready",
+		Steps: []apidto.StepProgressDTO{}, At: last.Final.At,
+	}, *last.Final)
+}
+
+func TestFollowing_AFailureOfTheJobOrOfTheRun(
 	t *testing.T,
 ) {
 	downloadFailed := &download.FailureDTO{Code: "download_failed", Message: "no answer"}
 	releaseMoved := &download.FailureDTO{Code: "release_moved", Message: "the release changed"}
+	stepFailed := &download.FailureDTO{Code: "step_failed"}
 	testCases := []struct {
-		name   string
-		events []apidto.ArrowRuntimeDTO
-		job    download.JobDTO
-		want   string
+		name string
+		run  following
+		want string
 	}{
-		{"done", []apidto.ArrowRuntimeDTO{returned("success")}, ended("done", nil), ""},
-		{"no run came", nil, ended("failed", downloadFailed), "install github.com/user/app: no answer"},
+		{"no run came", followingOf(ended("failed", downloadFailed)), "install github.com/user/app: no answer"},
 		{
 			"the run was not kept",
-			[]apidto.ArrowRuntimeDTO{returned("success")},
-			ended("failed", releaseMoved),
+			followingOf(ended("failed", releaseMoved), returned("success")),
 			"install github.com/user/app: the release changed",
 		},
 		{
 			"the run failed",
-			[]apidto.ArrowRuntimeDTO{returned("failed")},
-			ended("failed", &download.FailureDTO{Code: "step_failed"}), "install github.com/user/app: failed (state ready)",
+			followingOf(ended("failed", stepFailed), returned("failed")),
+			"install github.com/user/app: failed (state ready)",
 		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			events := make(chan apidto.ArrowRuntimeDTO, len(tc.events))
-			for _, evt := range tc.events {
-				events <- evt
-			}
-			run := following{
-				ns: "github.com/user/app", op: "install", events: events,
-				job: followedJob{id: "a", subject: subject, queues: queuesOf(tc.job)},
-			}
+			last := lastOf(tc.run.stream(t.Context()))
 
-			last := lastOf(run.stream(t.Context()))
-
-			if tc.want != "" {
-				require.Equal(t, flow.EventFailed, last.Kind)
-				assert.EqualError(t, last.Err, tc.want)
-				return
-			}
-			require.NoError(t, last.Err)
-			assert.Equal(t, output.Run{
-				Subject: "github.com/user/app", Method: "install", Outcome: "success", State: "ready",
-				Steps: []apidto.StepProgressDTO{}, At: last.Final.At,
-			}, *last.Final)
+			require.Equal(t, flow.EventFailed, last.Kind)
+			assert.EqualError(t, last.Err, tc.want)
 		})
 	}
 }

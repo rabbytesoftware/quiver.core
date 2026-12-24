@@ -39,15 +39,17 @@ func queuesOf(
 	return queues
 }
 
+type followCase struct {
+	name  string
+	jobs  []download.JobDTO
+	shown []component.Step
+	want  error
+}
+
 func TestFollow_UntilTheJobEnds(
 	t *testing.T,
 ) {
-	testCases := []struct {
-		name  string
-		jobs  []download.JobDTO
-		shown []component.Step
-		want  error
-	}{
+	testCases := []followCase{
 		{
 			"done after its turn",
 			[]download.JobDTO{
@@ -76,18 +78,21 @@ func TestFollow_UntilTheJobEnds(
 		{"the stream closed", nil, nil, jobError{subject: subject, message: "the download list closed"}},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			var shown []component.Step
-			job := followedJob{id: "a", subject: subject, queues: queuesOf(tc.jobs...)}
-
-			err := job.follow(t.Context(), func(name string, state component.StepState) {
-				shown = append(shown, component.Step{Name: name, State: state})
-			})
-
-			assert.Equal(t, tc.want, err)
-			assert.Equal(t, tc.shown, shown)
-		})
+		t.Run(tc.name, func(t *testing.T) { checkFollow(t, tc) })
 	}
+}
+
+func checkFollow(
+	t *testing.T,
+	tc followCase,
+) {
+	var shown []component.Step
+	job := followedJob{id: "a", subject: subject, queues: queuesOf(tc.jobs...)}
+
+	err := job.follow(t.Context(), recording(&shown))
+
+	assert.Equal(t, tc.want, err)
+	assert.Equal(t, tc.shown, shown)
 }
 
 func TestFollow_StopsWithItsContext(

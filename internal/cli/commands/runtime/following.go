@@ -8,7 +8,6 @@ import (
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
-	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
 )
 
@@ -42,17 +41,9 @@ func (f following) outcome(
 	defer follower.Wait()
 	defer giveUp(nil)
 
-	show := func(name string, state component.StepState) {
-		send(waiting, out, flow.Event[output.Run]{Kind: flow.EventStep, Name: name, State: state})
-	}
+	show := showOn(waiting, out)
 	ended := make(chan error, 1)
-	follower.Go(func() {
-		err := f.job.follow(waiting, show)
-		if err != nil {
-			giveUp(err)
-		}
-		ended <- err
-	})
+	follower.Go(func() { ended <- f.followJob(waiting, show, giveUp) })
 
 	steps := stepChanges{}
 	res, err := lifecycle.Wait(waiting, f.events, f.op, f.previous, func(evt apidto.ArrowRuntimeDTO) {
@@ -69,6 +60,18 @@ func (f following) outcome(
 		return flow.Event[output.Run]{Kind: flow.EventFailed, Err: err}
 	}
 	return flow.Event[output.Run]{Kind: flow.EventDone, Final: &run}
+}
+
+func (f following) followJob(
+	ctx context.Context,
+	show show,
+	giveUp context.CancelCauseFunc,
+) error {
+	err := f.job.follow(ctx, show)
+	if err != nil {
+		giveUp(err)
+	}
+	return err
 }
 
 func jobFailure(
