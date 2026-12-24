@@ -32,3 +32,9 @@ A. A branch claude/atlantis-pr-misc-runaway on top of 1414726d with the same men
 B. It passes alone: build, vet for the three systems, the linter from origin/develop, go test ./..., integration with -race, and the job `test-coverage` as ci.yml has it.
 C. The long runs (3,000 pairs, the home refresh with 429 and with a limit on memory) are done on this branch, and the pairs once more, 500, on claude/atlantis-runaway.
 D. Merge claude/atlantis-pr-misc-runaway back into claude/atlantis-runaway, so that it is seen that both fit; name both hashes in STATUS.md, then FINISHED. Don't push to the branch of the pull request.
+
+## 21:56Z
+At b504a7fb, layout breaches in code these commits wrote or changed. Mend them on both branches.
+- Deeper than allowed: discovery/browse.go:56 waitsOf; recommendation/internal/refresher.go:64 Refresh; resolver/resolvers/http.go:65 Fetch; resolvers/internal/repofile/repofile.go:114 readInto; engine/container.go:266 removeLeftClones. Tests at 4 levels: discovery/browse_test.go:478, discovery/counters_test.go:48, recommendation/internal/refresher_test.go:363, core/throttle/throttle_test.go:44, resolver/resolvers/host_busy_error_test.go:66, repofile/remote_test.go:50, repofile/internal/scratch/budget_test.go:27, and still resolver/resolver_test.go:541.
+- Signatures not one parameter a line, on functions these commits changed: resolver/resolver_test.go lines 21, 28, 35, 43, 51, 59, 290, 414, 426.
+- Comments: //nolint:errcheck in the changed fetchHTTP (resolvers/http.go:130); the old comment on the type Outcome, which got a field (discovery/outcome.go:25); the comment in the changed interface Resolver (resolver/resolver.go:31).
