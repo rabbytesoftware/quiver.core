@@ -72,9 +72,25 @@ type daemon struct {
 	done   chan struct{}
 }
 
-func startOldDaemon(t *testing.T, bins binaries) *daemon {
+func hostOfTheTest(
+	t *testing.T,
+) string {
 	t.Helper()
-	// A short path: a unix socket's path is limited to about 100 bytes.
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		_ *http.Request,
+	) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func startOldDaemon(
+	t *testing.T,
+	bins binaries,
+) *daemon {
+	t.Helper()
 	home, err := os.MkdirTemp("", "qe")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
@@ -88,7 +104,7 @@ func startOldDaemon(t *testing.T, bins binaries) *daemon {
 	t.Cleanup(func() { _ = logFile.Close() })
 
 	cmd := exec.Command(self, "daemon")
-	cmd.Env = append(os.Environ(), "QUIVER_HOME="+home, "HOME="+home)
+	cmd.Env = append(os.Environ(), "QUIVER_HOME="+home, "HOME="+home, "HTTPS_PROXY="+hostOfTheTest(t))
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	require.NoError(t, cmd.Start())
 
