@@ -379,7 +379,7 @@ An update runs the new binary as `quiver self-update`, which detaches itself, be
 
 ### Who ends an idle Core
 
-The CLI starts a Core when none answers, and ends it after a command once nothing runs. `quiver.pid` says: the CLI started the Core with this number, and may end it when it is idle. A Core the desktop app or a service manager started has no such file, and lives on.
+The CLI starts a Core when none answers, and ends it after a command once nothing runs. A Core that says `starting` is waited for as long as it says so, and once that takes longer than 2 seconds the CLI says so too, one line on stderr. `quiver.pid` says: the CLI started the Core with this number, and may end it when it is idle. A Core the desktop app or a service manager started has no such file, and lives on.
 
 The CLI never signals a process. It compares the number in `quiver.pid` with the one in `core.lock`, and only when the lock is really held and the two are the same it asks for `POST /system/shutdown` over the local socket.
 

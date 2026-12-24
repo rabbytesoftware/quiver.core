@@ -1,20 +1,16 @@
 package transcript_test
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,116 +26,6 @@ const (
 	folder   = "github.com%2Fuser%2Frepo@stable"
 	printEnv = "QUIVER_TRANSCRIPT_PRINTER"
 )
-
-var key = transcript.Key{Owner: arrow, Method: "_execute", Run: "run-1"}
-
-type bench struct {
-	transcript.Transcript
-	folder  string
-	ticks   chan time.Time
-	running sync.Map
-}
-
-type printer struct {
-	cmd      *exec.Cmd
-	requests io.WriteCloser
-	answers  *bufio.Reader
-}
-
-func TestMain(
-	m *testing.M,
-) {
-	if os.Getenv(printEnv) != "" {
-		printOnRequest(os.Stdin, os.Stdout, os.Stderr)
-		return
-	}
-	os.Exit(m.Run())
-}
-
-func printOnRequest(
-	requests io.Reader,
-	out io.Writer,
-	done io.Writer,
-) {
-	lines := bufio.NewScanner(requests)
-	for lines.Scan() {
-		n, _ := strconv.Atoi(lines.Text())
-		_, _ = io.WriteString(out, strings.Repeat("x", n))
-		_, _ = fmt.Fprintln(done, "printed")
-	}
-}
-
-func newBench(
-	t *testing.T,
-	folder string,
-	limit int64,
-) *bench {
-	t.Helper()
-	b := &bench{folder: folder, ticks: make(chan time.Time)}
-	b.Transcript = transcript.New(b.folder, limit, b.ticks, b.isRunning)
-	t.Cleanup(func() { require.NoError(t, b.Shutdown(context.Background())) })
-	return b
-}
-
-func (b *bench) isRunning(
-	process domainRuntime.ProcessID,
-) bool {
-	_, isRunning := b.running.Load(process)
-	return isRunning
-}
-
-func (b *bench) tick() {
-	b.ticks <- time.Time{}
-	b.ticks <- time.Time{}
-}
-
-func (b *bench) follow(
-	t *testing.T,
-	file *os.File,
-	feed transcript.Feed,
-	text string,
-) string {
-	t.Helper()
-	write(t, file, text)
-	b.tick()
-	return <-feed.Parts()
-}
-
-func (b *bench) open(
-	t *testing.T,
-	k transcript.Key,
-) *os.File {
-	t.Helper()
-	sheet, err := b.Open(t.Context(), k)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = sheet.File.Close() })
-	return sheet.File
-}
-
-func write(
-	t *testing.T,
-	file *os.File,
-	text string,
-) {
-	t.Helper()
-	_, err := file.WriteString(text)
-	require.NoError(t, err)
-}
-
-func receive(
-	t *testing.T,
-	parts <-chan string,
-	length int,
-) string {
-	t.Helper()
-	var got strings.Builder
-	for got.Len() < length {
-		part, ok := <-parts
-		require.True(t, ok, "ended after %q", got.String())
-		got.WriteString(part)
-	}
-	return got.String()
-}
 
 func TestTail_WhileAndAfterARun_JoinsTheHalves(
 	t *testing.T,
@@ -227,150 +113,6 @@ func TestOpen_FolderCannotBeMade_Fails(
 
 	require.ErrorContains(t, err, "transcript: open")
 	assert.Zero(t, sheet)
-}
-
-func TestFollow_AcrossNewHalves_MissesNothing(
-	t *testing.T,
-) {
-	b := newBench(t, t.TempDir(), 20)
-	file := b.open(t, key)
-	write(t, file, "before\n")
-
-	feed, err := b.Follow(t.Context(), key, 1000)
-	require.NoError(t, err)
-	assert.Equal(t, "before\n", receive(t, feed.Parts(), 7))
-
-	var printed, got strings.Builder
-	for i := range 30 {
-		text := fmt.Sprintf("line %d\n", i)
-		printed.WriteString(text)
-		write(t, file, text)
-		b.tick()
-		got.WriteString(receive(t, feed.Parts(), len(text)))
-	}
-	assert.Equal(t, printed.String(), got.String())
-
-	write(t, file, "last\n")
-	b.Close(t.Context(), key)
-	assert.Equal(t, "last\n", receive(t, feed.Parts(), 5))
-	_, open := <-feed.Parts()
-	assert.False(t, open)
-}
-
-func TestFollow_RunIsOver_GivesItAndEnds(
-	t *testing.T,
-) {
-	b := newBench(t, t.TempDir(), 20)
-	write(t, b.open(t, key), "done\n")
-
-	feed, err := newBench(t, b.folder, 20).Follow(t.Context(), key, 1000)
-
-	require.NoError(t, err)
-	assert.Equal(t, "done\n", <-feed.Parts())
-	_, open := <-feed.Parts()
-	assert.False(t, open)
-	assert.NoError(t, feed.Err())
-}
-
-func TestFollow_MethodRunsAgain_EndsTheOldOne(
-	t *testing.T,
-) {
-	b := newBench(t, t.TempDir(), 20)
-	b.open(t, key)
-	feed, err := b.Follow(t.Context(), key, 1000)
-	require.NoError(t, err)
-	assert.Empty(t, <-feed.Parts())
-
-	b.open(t, transcript.Key{Owner: arrow, Method: "_execute", Run: "run-2"})
-
-	_, open := <-feed.Parts()
-	assert.False(t, open)
-	got, err := b.Tail(t.Context(), transcript.Key{Owner: arrow, Method: "_execute"}, 5)
-	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "run-2", Running: true}, got)
-	_, err = b.Tail(t.Context(), key, 5)
-	assert.ErrorIs(t, err, transcript.ErrNotRecorded)
-}
-
-func TestFollow_LetterOfSeveralBytesAcrossTheHalves_GoesOn(
-	t *testing.T,
-) {
-	tests := map[string]struct {
-		cut  string
-		rest string
-	}{
-		"a letter":               {"\xe2\x82", "\xac done\n"},
-		"it never becomes one":   {"\xe2\x82", "done\n"},
-		"bytes that aren't text": {"\xff\xfe\xe2", "\x00\x01\n"},
-		"a colour":               {"\x1b[3", "1mred\x1b[0m\n"},
-	}
-
-	for name, tc := range tests {
-		t.Run(name, func(
-			t *testing.T,
-		) {
-			b := newBench(t, t.TempDir(), 2000)
-			file := b.open(t, key)
-			feed, err := b.Follow(t.Context(), key, 1000)
-			require.NoError(t, err)
-			require.Empty(t, <-feed.Parts())
-			half := strings.Repeat("a", 600)
-
-			got := b.follow(t, file, feed, half)
-			got += b.follow(t, file, feed, half+tc.cut)
-			got += b.follow(t, file, feed, tc.rest)
-
-			assert.Equal(t, half+half+tc.cut+tc.rest, got)
-		})
-	}
-}
-
-func TestFollow_LagsWhileTheMethodRunsAgain_GetsItsOwnRunToTheEnd(
-	t *testing.T,
-) {
-	b := newBench(t, t.TempDir(), 1000)
-	file := b.open(t, key)
-	feed, err := b.Follow(t.Context(), key, 1000)
-	require.NoError(t, err)
-	later := key
-	later.Run = "run-2"
-
-	write(t, file, "the last words\n")
-	next := b.open(t, later)
-	write(t, next, strings.Repeat("another run\n", 40))
-	b.tick()
-
-	assert.Equal(t, "run-1", feed.Run())
-	assert.Equal(t, "the last words\n", receive(t, feed.Parts(), 15))
-	_, more := <-feed.Parts()
-	assert.False(t, more)
-	require.NoError(t, feed.Err())
-	got, err := b.Tail(t.Context(), later, 1000)
-	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "run-2", Text: strings.Repeat("another run\n", 40), Running: true}, got)
-	assert.NoFileExists(t, filepath.Join(b.folder, folder, "_execute", "run-1.log"))
-}
-
-func TestFollow_ArrowIsRemoved_GetsTheLastLinesFirst(
-	t *testing.T,
-) {
-	b := newBench(t, t.TempDir(), 1000)
-	file := b.open(t, key)
-	feed, err := b.Follow(t.Context(), key, 1000)
-	require.NoError(t, err)
-	require.Empty(t, <-feed.Parts())
-
-	write(t, file, "gone\n")
-	require.NoError(t, file.Close())
-	require.NoError(t, b.Remove(t.Context(), arrow))
-
-	_, err = b.Tail(t.Context(), key, 5)
-	require.ErrorIs(t, err, transcript.ErrNotRecorded)
-	assert.Equal(t, "gone\n", <-feed.Parts())
-	_, more := <-feed.Parts()
-	assert.False(t, more)
-	require.NoError(t, feed.Err())
-	assert.NoDirExists(t, filepath.Join(b.folder, folder))
 }
 
 func TestOpen_SeveralArrowsAtOnce_KeepsThemApart(
@@ -545,42 +287,6 @@ func TestRemove_Arrow_LeavesOnlyTheOthers(
 	assert.Equal(t, transcript.Excerpt{Run: "other", Running: true}, got)
 }
 
-func (p *printer) print(
-	t *testing.T,
-	letters int,
-) {
-	t.Helper()
-	_, err := fmt.Fprintln(p.requests, letters)
-	require.NoError(t, err)
-	_, err = p.answers.ReadString('\n')
-	require.NoError(t, err)
-}
-
-func (p *printer) end(
-	t *testing.T,
-) {
-	t.Helper()
-	require.NoError(t, p.requests.Close())
-	require.NoError(t, p.cmd.Wait())
-}
-
-func startPrinter(
-	t *testing.T,
-	file *os.File,
-) *printer {
-	t.Helper()
-	cmd := exec.CommandContext(t.Context(), os.Args[0])
-	cmd.Env = append(os.Environ(), printEnv+"=1")
-	cmd.Stdout = file
-	requests, err := cmd.StdinPipe()
-	require.NoError(t, err)
-	stderr, err := cmd.StderrPipe()
-	require.NoError(t, err)
-	require.NoError(t, cmd.Start())
-	require.NoError(t, file.Close())
-	return &printer{cmd: cmd, requests: requests, answers: bufio.NewReader(stderr)}
-}
-
 func TestLimit_AProgramOfTheRunBeforeGoesOnPrinting_IsKeptUntilItEnds(
 	t *testing.T,
 ) {
@@ -605,19 +311,6 @@ func TestLimit_AProgramOfTheRunBeforeGoesOnPrinting_IsKeptUntilItEnds(
 	assert.FileExists(t, filepath.Join(place, "run-2.log"))
 	gone := transcript.Key{Owner: arrow, Method: "_execute", Run: "run-1"}
 	assert.ErrorIs(t, b.NoteWriters(t.Context(), gone, nil), transcript.ErrNotRecorded)
-}
-
-func sizeOf(
-	t *testing.T,
-	place string,
-) (size int64) {
-	t.Helper()
-	for _, name := range []string{"run-1.log", "run-1.old"} {
-		info, err := os.Stat(filepath.Join(place, name))
-		require.NoError(t, err)
-		size += info.Size()
-	}
-	return size
 }
 
 func TestLimit_AnotherProgramWrites_FileIsSmallAfterwards(

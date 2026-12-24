@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -15,6 +16,15 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
+
+func requireGit(
+	t *testing.T,
+) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git CLI not installed")
+	}
+}
 
 func makeTaggedRepo(
 	t *testing.T,
@@ -136,7 +146,10 @@ func countingClone(calls *int) cloneFn {
 	}
 }
 
-func TestFetchFile_HappyPath(t *testing.T) {
+func TestFetchFile_HappyPath(
+	t *testing.T,
+) {
+	requireGit(t)
 	content := []byte("schema: arrow@v0\n")
 	dir := makeLocalRepo(t, "arrow.yaml", content)
 
@@ -159,7 +172,10 @@ func TestFetchFile_HappyPath(t *testing.T) {
 	}
 }
 
-func TestFetchFile_FileNotFound(t *testing.T) {
+func TestFetchFile_FileNotFound(
+	t *testing.T,
+) {
+	requireGit(t)
 	dir := makeLocalRepo(t, "arrow.yaml", []byte("content"))
 
 	_, _, err := fetchFile(
@@ -175,11 +191,10 @@ func TestFetchFile_FileNotFound(t *testing.T) {
 	}
 }
 
-// TestFetchFile_MultipleCandidates_OnlyOneClone is the regression guard for
-// the double-clone bug: a repository carrying neither candidate filename
-// must still be cloned exactly once before fetchFile reports not-found —
-// not once per candidate.
-func TestFetchFile_MultipleCandidates_OnlyOneClone(t *testing.T) {
+func TestFetchFile_MultipleCandidates_OnlyOneClone(
+	t *testing.T,
+) {
+	requireGit(t)
 	dir := makeLocalRepo(t, "README.md", []byte("neither candidate lives here"))
 
 	var clones int
@@ -199,10 +214,10 @@ func TestFetchFile_MultipleCandidates_OnlyOneClone(t *testing.T) {
 	}
 }
 
-// TestFetchFile_MultipleCandidates_SecondMatches proves the second
-// candidate is still found from the same clone the first candidate's
-// (failed) lookup already produced.
-func TestFetchFile_MultipleCandidates_SecondMatches(t *testing.T) {
+func TestFetchFile_MultipleCandidates_SecondMatches(
+	t *testing.T,
+) {
+	requireGit(t)
 	content := []byte("schema: arrow@v0\n")
 	dir := makeLocalRepo(t, "arrow.yaml", content)
 
@@ -263,7 +278,10 @@ func TestFetchFile_ContextTimeout(t *testing.T) {
 	}
 }
 
-func TestFetchFile_WithTagRef_Success(t *testing.T) {
+func TestFetchFile_WithTagRef_Success(
+	t *testing.T,
+) {
+	requireGit(t)
 	content := []byte("schema: arrow@v0\n")
 	dir := makeTaggedRepo(t, "arrow.yaml", content, "v1.0.0")
 
@@ -283,14 +301,13 @@ func TestFetchFile_WithTagRef_Success(t *testing.T) {
 	}
 }
 
-// TestFetchFile_BranchRetry verifies that when a ref exists as a branch (not a
-// tag), fetchFile retries after the tag clone fails and succeeds via the branch
-// reference. go-git PlainInit creates the commit on "master" by default.
-func TestFetchFile_BranchRetry(t *testing.T) {
+func TestFetchFile_BranchRetry(
+	t *testing.T,
+) {
+	requireGit(t)
 	content := []byte("schema: arrow@v0\n")
 	dir := makeLocalRepo(t, "arrow.yaml", content)
 
-	// "master" is a branch, not a tag — tag clone fails, branch retry succeeds.
 	data, _, err := fetchFile(
 		context.Background(),
 		dir,

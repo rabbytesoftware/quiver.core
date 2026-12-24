@@ -7,14 +7,14 @@ import (
 	"time"
 
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 )
 
 type target struct {
-	program runtime.Program
-	verdict error
-	waited  bool
+	program  runtime.Program
+	patience time.Duration
+	verdict  error
+	waited   bool
 }
 
 func (t *target) Signal(
@@ -22,7 +22,7 @@ func (t *target) Signal(
 	kind domainstep.SignalKind,
 	patience time.Duration,
 ) error {
-	patience = cmp.Or(patience, models.SignalPatience)
+	patience = cmp.Or(patience, t.patience)
 	bound, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
 
@@ -43,7 +43,7 @@ func (t *target) settle(
 	ctx context.Context,
 ) error {
 	if !t.waited {
-		return t.await(ctx, models.SignalPatience)
+		return t.await(ctx, t.patience)
 	}
 	t.program.Look()
 	if t.program.Left() == nil {

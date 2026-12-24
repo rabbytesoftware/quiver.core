@@ -48,3 +48,14 @@ func TestRecoverInterrupted_LeavesTheRowAtRest(
 		})
 	}
 }
+
+func TestRecoverInterrupted_WithARunBeside_ForgetsOnlyTheProcess(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
+
+	lost := commands.RecoverInterrupted{Namespace: testNs()}.EmitEvent(&row)
+
+	assert.Nil(t, lost.Process)
+	assert.Equal(t, row.SideRun, lost.SideRun)
+}

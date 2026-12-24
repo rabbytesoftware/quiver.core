@@ -44,7 +44,7 @@ func (s *stopping) Stop(
 	}
 
 	program := s.runtime.Program(process)
-	target := &target{program: program}
+	target := &target{program: program, patience: models.SignalPatience}
 	outcome := s.runner.Run(ctx, req, target, exec)
 	err := target.settle(ctx)
 	if ctx.Err() != nil && isAnother(process, req.Process) {

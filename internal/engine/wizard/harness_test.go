@@ -3,6 +3,7 @@ package wizard
 import (
 	"context"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 )
 
@@ -138,4 +140,167 @@ func installApp(
 		program = filepath.Join(placed.Entries[0].Location, "Contents", "MacOS", name)
 	}
 	return dir, program
+}
+
+const awaitsEnv = "QUIVER_WIZARD_AWAITS"
+
+type awaiting struct {
+	step     domainstep.RunStep
+	listener net.Listener
+}
+
+func newAwaiting(
+	t *testing.T,
+) awaiting {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	t.Setenv(awaitsEnv, listener.Addr().String())
+	program, err := os.Executable()
+	require.NoError(t, err)
+	return awaiting{step: domainstep.NewRunStep("wait", program, false, "", true), listener: listener}
+}
+
+func (a awaiting) started(
+	t *testing.T,
+) net.Conn {
+	t.Helper()
+	conn, err := a.listener.Accept()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+func (a awaiting) release(
+	t *testing.T,
+) {
+	t.Helper()
+	require.NoError(t, a.started(t).Close())
+}
+
+func awaitRelease(
+	address string,
+) {
+	conn, err := net.Dial("tcp", address)
+	if err != nil {
+		os.Exit(1)
+	}
+	_, _ = io.Copy(io.Discard, conn)
+}
+
+type testRecord struct {
+	Started        []int
+	Completed      []int
+	Failed         []int
+	PIDs           []int
+	Left           []domainRuntime.ProcessID
+	Surfaces       []*domainRuntime.Surface
+	SurfacesClosed int
+	Notes          map[int]string
+	Outcome        domainRuntime.ExecutionOutcome
+}
+
+func (r *testRecord) note(
+	e Event,
+) {
+	if e.Note == "" {
+		return
+	}
+	if r.Notes == nil {
+		r.Notes = map[int]string{}
+	}
+	r.Notes[e.StepIndex] = e.Note
+}
+
+func collectEvents(
+	exec Execution,
+) testRecord {
+	var rec testRecord
+	for e := range exec.Events() {
+		switch e.Kind {
+		case EventKindStepStarted:
+			rec.Started = append(rec.Started, e.StepIndex)
+		case EventKindStepCompleted:
+			rec.Completed = append(rec.Completed, e.StepIndex)
+			rec.note(e)
+		case EventKindStepFailed:
+			rec.Failed = append(rec.Failed, e.StepIndex)
+		case EventKindPID:
+			rec.PIDs = append(rec.PIDs, e.Process.PID)
+		case EventKindLeft:
+			rec.Left = append(rec.Left, e.Left...)
+		case EventKindSurface:
+			rec.Surfaces = append(rec.Surfaces, e.Surface)
+		case EventKindSurfaceClosed:
+			rec.SurfacesClosed++
+		case EventKindEnded:
+		}
+	}
+	rec.Outcome = exec.Outcome()
+	return rec
+}
+
+func runSync(
+	ctx context.Context,
+	w Wizard,
+	req RunRequest,
+) testRecord {
+	return collectEvents(w.Start(ctx, req))
+}
+
+const testExtractMaxBytes = int64(1 << 20)
+
+func newTestWizard(
+	t *testing.T,
+) Wizard {
+	t.Helper()
+	w, err := New(nil, testExtractMaxBytes)
+	require.NoError(t, err)
+	return w
+}
+
+func newTestReq(
+	steps ...domainstep.Step,
+) RunRequest {
+	return RunRequest{
+		Namespace: "test/user/repo/arrow",
+		Method:    "_install",
+		Variables: map[string]string{},
+		Steps:     steps,
+		WorkDir:   os.TempDir(),
+	}
+}
+
+func stopRequest(
+	stops RunRequest,
+) RunRequest {
+	req := newTestReq(domainstep.NewSignalStep("stop", domainstep.SignalKindGraceful, "", true))
+	req.ID, req.Method, req.Stops = "the-stop", domain.MethodStop, stops.ID
+	return req
+}
+
+func waitingRequest() RunRequest {
+	command := "sleep 300"
+	if goruntime.GOOS == "windows" {
+		command = "ping -n 300 127.0.0.1"
+	}
+	req := newTestReq(domainstep.NewRunStep("wait", command, false, "", true))
+	req.ID, req.Method = "the-run", domain.MethodExecute
+	return req
+}
+
+func awaitProgram(
+	run Execution,
+	told int,
+) domainRuntime.Process {
+	for ev := range run.Events() {
+		if ev.Kind != EventKindPID {
+			continue
+		}
+		if told--; told == 0 {
+			return ev.Process
+		}
+	}
+	return domainRuntime.Process{}
 }

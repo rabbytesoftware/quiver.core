@@ -181,15 +181,20 @@ func TestWait_CancelledWithinTheStepsPatience_EndsTheOther(
 	nobodyIsLeft(t, proc)
 }
 
-func TestWait_CoreEndsWithinTheStepsPatience_LeavesTheOther(
+func TestWait_CoreEndsWithinTheStepsPatience_IsNoFailureAndLeavesTheOther(
 	t *testing.T,
 ) {
 	config, answers := leavesOneThatAnswers(t)
 	ctx, cancel := context.WithCancelCause(t.Context())
 	proc := startStep(t, ctx, config, neverOutOfPatience)
 
-	require.ErrorIs(t, proc.Wait(ctx, func(domainRuntime.Process) { cancel(shutdown.ErrEnding) }), context.Canceled)
+	require.NoError(t, proc.Wait(ctx, func(
+		domainRuntime.Process,
+	) {
+		cancel(shutdown.ErrEnding)
+	}))
 
+	assert.Equal(t, 7, proc.ExitCode())
 	assert.Len(t, proc.Left(), 1)
 	answers()
 }

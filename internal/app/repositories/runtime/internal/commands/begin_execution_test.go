@@ -82,3 +82,20 @@ func TestEveryMethod_InEveryState(
 		})
 	}
 }
+
+func TestBeginExecution_WithARunBeside_CarriesItAndForgetsTheProcess(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateReady, "")
+
+	assertCarriesTheRunBeside(t, row, commands.BeginExecution{Namespace: testNs(), Method: domain.MethodExecute}, nil)
+}
+
+func TestBeginExecution_WithARunBeside_RefusesOnlyACustomMethod(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateReady, "")
+
+	assertRefusedAsMethodRunning(t, commands.BeginExecution{Method: "backup"})
+	assert.NoError(t, commands.BeginExecution{Method: domain.MethodExecute}.Validate(&row))
+}

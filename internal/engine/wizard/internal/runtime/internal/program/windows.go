@@ -24,7 +24,7 @@ func (p *program) send(
 ) error {
 	switch kind {
 	case domainstep.SignalKindGraceful, domainstep.SignalKindKill, domainstep.SignalKindInterrupt:
-		t := newTree(p.list, p.runningBelow)
+		t := newTree(p.list, p.lookFrom, p.all)
 		defer t.release()
 		return t.end(ctx, p.noted)
 	default:
@@ -32,9 +32,6 @@ func (p *program) send(
 	}
 }
 
-func (p *program) runningBelow(
-	known []domainRuntime.ProcessID,
-) []domainRuntime.ProcessID {
-	p.lookFrom(known)
+func (p *program) all() []domainRuntime.ProcessID {
 	return p.noted
 }

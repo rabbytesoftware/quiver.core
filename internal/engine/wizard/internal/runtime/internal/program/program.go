@@ -125,7 +125,8 @@ func (p *program) AwaitEnd(
 	expired, stop := p.ticker(max(patience, poll))
 	defer stop()
 
-	if p.await(ctx, poll, expired, func(domainRuntime.Process) {}) {
+	p.await(ctx, poll, expired, tellNobody)
+	if p.isOver() {
 		return nil
 	}
 	if ctx.Err() != nil {
@@ -141,7 +142,8 @@ func (p *program) Follow(
 		process domainRuntime.Process,
 	),
 ) bool {
-	return p.await(ctx, every, nil, moved)
+	p.await(ctx, every, nil, moved)
+	return p.isOver()
 }
 
 func (p *program) Linger(
@@ -154,7 +156,8 @@ func (p *program) Linger(
 ) bool {
 	expired, stop := p.ticker(patience)
 	defer stop()
-	return p.await(ctx, every, expired, moved)
+	p.await(ctx, every, expired, moved)
+	return p.isOver()
 }
 
 func (p *program) await(
@@ -164,7 +167,7 @@ func (p *program) await(
 	moved func(
 		process domainRuntime.Process,
 	),
-) bool {
+) {
 	ticks, stop := p.ticker(every)
 	defer stop()
 
@@ -172,18 +175,14 @@ func (p *program) await(
 	for round := 0; ; round++ {
 		p.keepUp(round%rounds == 0)
 		if p.isOver() {
-			return true
+			return
 		}
 		p.tell(moved)
 		if !isNext(ctx, ticks, expired) {
-			return p.isOverNow()
+			break
 		}
 	}
-}
-
-func (p *program) isOverNow() bool {
 	p.Look()
-	return p.isOver()
 }
 
 func (p *program) keepUp(
@@ -204,6 +203,11 @@ func (p *program) tell(
 	}
 	p.isNews = false
 	moved(p.process)
+}
+
+func tellNobody(
+	domainRuntime.Process,
+) {
 }
 
 func isNext(

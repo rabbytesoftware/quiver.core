@@ -19,19 +19,45 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
-// newCLIDeps wires the command tree to the real process environment.
+const clearLine = "\r\033[K"
+
 func newCLIDeps() commands.Deps {
 	return commands.Deps{
 		Version: version,
 		IsTTY:   stdoutIsTTY,
-		EnsureDaemon: func(ctx context.Context) error {
+		EnsureDaemon: func(
+			ctx context.Context,
+		) error {
 			mgr, err := daemon.NewManager()
 			if err != nil {
 				return err
 			}
+			mgr.Say = sayTo(os.Stderr, lineStartOf(os.Stderr))
 			return mgr.Ensure(ctx)
 		},
 	}
+}
+
+func sayTo(
+	stderr io.Writer,
+	lineStart string,
+) func(
+	line string,
+) {
+	return func(
+		line string,
+	) {
+		_, _ = fmt.Fprintln(stderr, lineStart+"quiver:", line)
+	}
+}
+
+func lineStartOf(
+	stderr *os.File,
+) string {
+	if !fileIsTTY(stderr) {
+		return ""
+	}
+	return clearLine
 }
 
 func stdoutIsTTY() bool {

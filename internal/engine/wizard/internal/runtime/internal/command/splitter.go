@@ -3,6 +3,7 @@ package command
 import "strings"
 
 type splitter struct {
+	commands  [][]string
 	words     []string
 	word      strings.Builder
 	quote     rune
@@ -20,8 +21,10 @@ func (s *splitter) take(
 		s.isLiteral = true
 	case s.quote == unquoted && strings.ContainsRune(quotes, r):
 		s.quote = r
-	case s.quote == unquoted && strings.ContainsRune(separators, r):
-		s.end()
+	case s.quote == unquoted && strings.ContainsRune(betweenWords, r):
+		s.endWord()
+	case s.quote == unquoted && strings.ContainsRune(betweenCommands, r):
+		s.endCommand()
 	case s.quote == r:
 		s.quote = unquoted
 	default:
@@ -29,9 +32,17 @@ func (s *splitter) take(
 	}
 }
 
-func (s *splitter) end() {
+func (s *splitter) endWord() {
 	if s.word.Len() > 0 {
 		s.words = append(s.words, s.word.String())
 	}
 	s.word.Reset()
+}
+
+func (s *splitter) endCommand() {
+	s.endWord()
+	if len(s.words) > 0 {
+		s.commands = append(s.commands, s.words)
+	}
+	s.words = nil
 }

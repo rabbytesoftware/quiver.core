@@ -19,12 +19,14 @@ func (m *Manager) waitLive(
 ) error {
 	var reason error
 	deadline := time.Now().Add(m.BootTimeout)
+	still := &stillStarting{say: m.Say, from: time.Now().Add(m.Quiet)}
 	for {
 		starting := m.whyStarting(ctx)
 		if starting == nil && ctx.Err() == nil && m.IsLive() {
 			return nil
 		}
 		reason, deadline = cmp.Or(starting, reason), m.extended(deadline, starting)
+		still.hear(starting)
 		if time.Now().After(deadline) {
 			return fmt.Errorf("daemon: %s", m.bootFailure())
 		}

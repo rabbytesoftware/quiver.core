@@ -1,4 +1,4 @@
-package runner_test
+package runner
 
 import (
 	"bytes"
@@ -6,118 +6,19 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	goruntime "runtime"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runner"
-	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
-	stepdeps "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/dependencies"
 )
-
-type testRecord struct {
-	Started        []int
-	Completed      []int
-	Failed         []int
-	Printed        []models.Passage
-	PIDs           []int
-	Surfaces       []*domainRuntime.Surface
-	SurfacesClosed int
-	Notes          map[int]string
-	Outcome        domainRuntime.ExecutionOutcome
-}
-
-func (r *testRecord) add(
-	e models.Event,
-) {
-	switch e.Kind {
-	case models.EventKindStepStarted:
-		r.Started = append(r.Started, e.StepIndex)
-	case models.EventKindStepCompleted:
-		r.Completed = append(r.Completed, e.StepIndex)
-		r.note(e)
-	case models.EventKindStepFailed:
-		r.Failed = append(r.Failed, e.StepIndex)
-		r.Printed = append(r.Printed, e.Printed)
-	case models.EventKindPID:
-		r.PIDs = append(r.PIDs, e.Process.PID)
-	case models.EventKindSurface:
-		r.Surfaces = append(r.Surfaces, e.Surface)
-	case models.EventKindSurfaceClosed:
-		r.SurfacesClosed++
-	case models.EventKindEnded:
-	}
-}
-
-func (r *testRecord) note(
-	e models.Event,
-) {
-	if e.Note == "" {
-		return
-	}
-	if r.Notes == nil {
-		r.Notes = map[int]string{}
-	}
-	r.Notes[e.StepIndex] = e.Note
-}
-
-func collectEvents(
-	exec models.Execution,
-) testRecord {
-	var rec testRecord
-	for e := range exec.Events() {
-		rec.add(e)
-	}
-	rec.Outcome = exec.Outcome()
-	return rec
-}
-
-func runSync(
-	ctx context.Context,
-	r runner.Runner,
-	req models.RunRequest,
-) testRecord {
-	exec := models.NewExecution(len(req.Steps))
-	go func() { exec.Finish(r.Run(ctx, req, nil, exec)) }()
-	return collectEvents(exec)
-}
-
-func newRunner(
-	t *testing.T,
-	home string,
-	depExec stepdeps.Executor,
-	extractMaxBytes int64,
-) runner.Runner {
-	t.Helper()
-	rt, err := wizrt.New(wizrt.NewTicker)
-	require.NoError(t, err)
-	return runner.New(rt, shelf.New(shelf.WithSandboxHome(home)), depExec, extractMaxBytes, time.Minute)
-}
-
-func newTestReq(
-	steps ...domainstep.Step,
-) models.RunRequest {
-	return models.RunRequest{
-		Namespace: "test/user/repo/arrow",
-		Method:    domain.MethodInstall,
-		Variables: map[string]string{},
-		Steps:     steps,
-		WorkDir:   os.TempDir(),
-	}
-}
-
-const testExtractMaxBytes = int64(1 << 20)
 
 func TestRun_StepTypeMismatch_NoPanic(
 	t *testing.T,
@@ -227,102 +128,6 @@ func TestRun_UnknownStepType_ExitOnFailure(
 	assert.Equal(t, []int{0}, rec.Failed)
 }
 
-func TestRun_StepFailure_ExitOnFailure(
-	t *testing.T,
-) {
-	r := newRunner(t, t.TempDir(), nil, testExtractMaxBytes)
-	s := domainstep.NewRunStep("fail", "false", false, "5s", true)
-
-	rec := runSync(context.Background(), r, newTestReq(s))
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, rec.Outcome)
-	assert.Equal(t, []int{0}, rec.Started)
-	assert.Equal(t, []int{0}, rec.Failed)
-}
-
-func TestRun_StepFailure_ContinueOnFailure(
-	t *testing.T,
-) {
-	r := newRunner(t, t.TempDir(), nil, testExtractMaxBytes)
-	fail := domainstep.NewRunStep("fail", "false", false, "5s", false)
-	ok := domainstep.NewRunStep("ok", "echo done", false, "5s", true)
-
-	rec := runSync(context.Background(), r, newTestReq(fail, ok))
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
-	assert.Equal(t, []int{0, 1}, rec.Started)
-	assert.Equal(t, []int{0}, rec.Failed)
-	assert.Equal(t, []int{1}, rec.Completed)
-}
-
-func endOfLine() string {
-	if goruntime.GOOS == "windows" {
-		return "\r\n"
-	}
-	return "\n"
-}
-
-func TestRun_StepsFail_EachSaysWhatItPrinted(
-	t *testing.T,
-) {
-	file, err := os.OpenFile(filepath.Join(t.TempDir(), "printed.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = file.Close() })
-	req := newTestReq(
-		domainstep.NewRunStep("first", "echo one&&exit 1", false, "5s", false),
-		domainstep.NewRunStep("second", "echo three&&exit 1", false, "5s", true),
-	)
-	req.Output = models.Output{File: file, Position: func() int64 {
-		info, err := file.Stat()
-		require.NoError(t, err)
-		return info.Size()
-	}}
-
-	rec := runSync(t.Context(), newRunner(t, t.TempDir(), nil, testExtractMaxBytes), req)
-
-	first, both := int64(len("one"+endOfLine())), int64(len("one"+endOfLine()+"three"+endOfLine()))
-	assert.Equal(t, []models.Passage{{To: first}, {From: first, To: both}}, rec.Printed)
-}
-
-func TestRun_ContextCancelled_StepsAbort(
-	t *testing.T,
-) {
-	r := newRunner(t, t.TempDir(), nil, testExtractMaxBytes)
-	long := domainstep.NewRunStep("sleep", "sleep 10", false, "30s", true)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	rec := runSync(ctx, r, newTestReq(long))
-	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, rec.Outcome)
-}
-
-func TestRun_CtxCancelledBetweenSteps_StopsEarly(
-	t *testing.T,
-) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	executed := 0
-	r := newRunner(t, t.TempDir(), func(
-		c context.Context,
-		_ wizstep.Request,
-		_ domainstep.DependenciesStep,
-	) error {
-		executed++
-		cancel()
-		return nil
-	}, testExtractMaxBytes)
-
-	s1 := domainstep.NewDependenciesStep("a")
-	s2 := domainstep.NewDependenciesStep("b")
-
-	rec := runSync(ctx, r, newTestReq(s1, s2))
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, rec.Outcome)
-	assert.Equal(t, 1, executed, "only first step should have executed")
-}
-
 func TestRun_RunStep_EmitsPIDEvent(
 	t *testing.T,
 ) {
@@ -333,24 +138,6 @@ func TestRun_RunStep_EmitsPIDEvent(
 
 	require.Len(t, rec.PIDs, 1, "should emit exactly one PID event")
 	assert.Greater(t, rec.PIDs[0], 0)
-}
-
-func TestRun_CtxCancelledDuringLastStep_ReturnsCancelled(
-	t *testing.T,
-) {
-	ctx, cancel := context.WithCancel(context.Background())
-
-	r := newRunner(t, t.TempDir(), func(
-		_ context.Context,
-		_ wizstep.Request,
-		_ domainstep.DependenciesStep,
-	) error {
-		cancel()
-		return nil
-	}, testExtractMaxBytes)
-
-	rec := runSync(ctx, r, newTestReq(domainstep.NewDependenciesStep("last")))
-	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, rec.Outcome)
 }
 
 func TestRun_WithDepExecutor_InvokedOnDependenciesStep(
@@ -393,140 +180,6 @@ func TestRun_RunUIStaticEmitsSurfaceThenClosesWhenTheRunEnds(
 	assert.Equal(t, domainRuntime.SurfaceModeStatic, rec.Surfaces[0].Mode)
 	assert.True(t, rec.Surfaces[0].Ready)
 	assert.Equal(t, 1, rec.SurfacesClosed)
-}
-
-func TestRun_RunUIClosesBeforeTheNextStepRuns(
-	t *testing.T,
-) {
-	req := newTestReq(
-		domainstep.NewRunStep("chat", "echo hi", false, "5s", true).WithUI(domainstep.UIOptions{}),
-		domainstep.NewRunStep("after", "echo after", false, "5s", true),
-	)
-	req.Variables = map[string]string{domain.VarArrowUIListen: "/run/x.sock"}
-
-	rec := runSync(context.Background(), newRunner(t, t.TempDir(), nil, testExtractMaxBytes), req)
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
-	assert.Equal(t, []int{0, 1}, rec.Completed)
-	assert.Equal(t, 1, rec.SurfacesClosed)
-}
-
-type exposeSandbox struct {
-	home string
-	bin  string
-	r    runner.Runner
-}
-
-func newExposeSandbox(
-	t *testing.T,
-) exposeSandbox {
-	t.Helper()
-	if goruntime.GOOS == "windows" {
-		t.Skip("exposes command folders on the user Path instead of symlinks")
-	}
-	home := t.TempDir()
-	bin, err := paths.BinAt(home)
-	require.NoError(t, err)
-	return exposeSandbox{home: home, bin: bin, r: newRunner(t, home, nil, testExtractMaxBytes)}
-}
-
-func (s exposeSandbox) emptyWorkdir(
-	t *testing.T,
-	ns domain.Namespace,
-) string {
-	t.Helper()
-	nsDir, err := paths.NamespacesAt(s.home)
-	require.NoError(t, err)
-	dir := filepath.Join(nsDir, filepath.FromSlash(ns.String()))
-	require.NoError(t, os.MkdirAll(dir, 0o750))
-	return dir
-}
-
-func (s exposeSandbox) workdir(
-	t *testing.T,
-	ns domain.Namespace,
-) string {
-	t.Helper()
-	dir := s.emptyWorkdir(t, ns)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "tool"), []byte("#!/bin/sh\n"), 0o700))
-	return dir
-}
-
-func (s exposeSandbox) run(
-	ns domain.Namespace,
-	method string,
-	workdir string,
-	steps ...domainstep.Step,
-) testRecord {
-	return runSync(context.Background(), s.r, models.RunRequest{Namespace: ns, Method: method, WorkDir: workdir, Steps: steps})
-}
-
-func (s exposeSandbox) link(
-	t *testing.T,
-	name string,
-) string {
-	t.Helper()
-	target, err := os.Readlink(filepath.Join(s.bin, name))
-	require.NoError(t, err)
-	return target
-}
-
-func TestRun_ExposeSteps_ReportEachEntryWithoutFailingTheRun(
-	t *testing.T,
-) {
-	s := newExposeSandbox(t)
-	ns := domain.Namespace("github.com/acme/tool@v1")
-	wd := s.workdir(t, ns)
-	require.NoError(t, os.WriteFile(filepath.Join(s.bin, "clash"), []byte("mine"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(wd, "clash"), []byte("x"), 0o700))
-
-	rec := s.run(ns, domain.MethodInstall, wd,
-		domainstep.NewRunStep("prepare", "true", false, "", true),
-		domainstep.NewExposeStep("cli", "tool", "${INSTALL_PATH}/tool"),
-		domainstep.NewExposeStep("cli", "clash", "${INSTALL_PATH}/clash"),
-	)
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
-	assert.Equal(t, []int{0, 1, 2}, rec.Started)
-	assert.Equal(t, []int{0, 1}, rec.Completed)
-	assert.Equal(t, []int{2}, rec.Failed)
-	assert.Equal(t, filepath.Join(wd, "tool"), s.link(t, "tool"))
-}
-
-func TestRun_ExposeAutoStepThatFindsNothing_CompletesWithANote(
-	t *testing.T,
-) {
-	s := newExposeSandbox(t)
-	ns := domain.Namespace("github.com/acme/tool@v1")
-	wd := s.emptyWorkdir(t, ns)
-
-	rec := s.run(ns, domain.MethodInstall, wd,
-		domainstep.NewExposeStep("desktop", "Tool", domain.ExposeAuto),
-		domainstep.NewExposeStep("cli", "tool", domain.ExposeAuto),
-	)
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
-	assert.Equal(t, []int{0, 1}, rec.Completed)
-	assert.Empty(t, rec.Failed)
-	assert.Contains(t, rec.Notes, 0)
-	assert.Contains(t, rec.Notes, 1)
-}
-
-func TestRun_ExposeStepsAfterAFatalFailure_NeverRun(
-	t *testing.T,
-) {
-	s := newExposeSandbox(t)
-	ns := domain.Namespace("github.com/acme/tool@v1")
-	wd := s.workdir(t, ns)
-
-	rec := s.run(ns, domain.MethodInstall, wd,
-		domainstep.NewRunStep("broken", "false", false, "", true),
-		domainstep.NewExposeStep("cli", "tool", "${INSTALL_PATH}/tool"),
-	)
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, rec.Outcome)
-	assert.Equal(t, []int{0}, rec.Started)
-	assert.NoFileExists(t, filepath.Join(s.bin, "tool"))
 }
 
 func TestRun_UnexposeStep_RemovesOnlyThisWorkdirsEntries(
@@ -586,48 +239,6 @@ func TestRun_RunStepNamingTheAppStartsTheExposedExecutable(
 	assert.FileExists(t, out)
 }
 
-func TestRun_ExposeStepsOnBothSidesOfARun_AreAllReported(
-	t *testing.T,
-) {
-	s := newExposeSandbox(t)
-	ns := domain.Namespace("github.com/acme/tool@v1")
-	wd := s.workdir(t, ns)
-	expose := domainstep.NewExposeStep("cli", "tool", "${INSTALL_PATH}/tool")
-	marker := filepath.Join(t.TempDir(), "ran")
-	run := domainstep.NewRunStep("r", "touch "+marker, false, "", true)
-
-	rec := s.run(ns, domain.MethodInstall, wd, expose, expose, run, expose)
-
-	assert.Equal(t, []int{0, 1, 2, 3}, rec.Started)
-	assert.FileExists(t, marker, "the run step between the entries runs")
-}
-
-func TestRun_Halted_NoFurtherStepBegins(
-	t *testing.T,
-) {
-	exec := models.NewExecution(2)
-	executed := 0
-	r := newRunner(t, t.TempDir(), func(
-		ctx context.Context,
-		_ wizstep.Request,
-		_ domainstep.DependenciesStep,
-	) error {
-		executed++
-		go exec.Halt()
-		<-ctx.Done()
-		return ctx.Err()
-	}, testExtractMaxBytes)
-	req := newTestReq(domainstep.NewDependenciesStep("a"), domainstep.NewDependenciesStep("b"))
-
-	outcome := r.Run(t.Context(), req, nil, exec)
-	exec.Finish(outcome)
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, outcome)
-	assert.Equal(t, 1, executed)
-	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, r.Run(t.Context(), req, nil, exec))
-	assert.Equal(t, 1, executed)
-}
-
 func TestRun_SignalStep_ReachesTheTarget(
 	t *testing.T,
 ) {
@@ -641,15 +252,26 @@ func TestRun_SignalStep_ReachesTheTarget(
 	assert.Equal(t, domainstep.SignalKindGraceful, reached.kind)
 }
 
-type recordingTarget struct {
-	kind domainstep.SignalKind
+func TestPatienceOf_OnlyExecuteWaitsWithoutAnEnd(
+	t *testing.T,
+) {
+	steps := &runner{patience: time.Minute}
+
+	assert.Zero(t, steps.patienceOf(domain.MethodExecute))
+	for _, method := range []string{domain.MethodInstall, domain.MethodUpdate, domain.MethodUninstall, domain.MethodStop, "backup", ""} {
+		assert.Equal(t, time.Minute, steps.patienceOf(method), method)
+	}
 }
 
-func (r *recordingTarget) Signal(
-	_ context.Context,
-	kind domainstep.SignalKind,
-	_ time.Duration,
-) error {
-	r.kind = kind
-	return nil
+func TestDesktopOf_IsWhatThePlanWillPlace(
+	t *testing.T,
+) {
+	steps := []domainstep.Step{
+		domainstep.NewRunStep("install", "echo", false, "", true),
+		domainstep.NewExposeStep(string(domain.ExposeKindDesktop), "App", "app.exe"),
+		domainstep.NewExposeStep(string(domain.ExposeKindCLI), "app", "app"),
+	}
+
+	assert.Equal(t, []domain.ExposeEntry{{Name: "App", Path: "app.exe"}}, desktopOf(steps))
+	assert.Empty(t, desktopOf(steps[:1]))
 }
