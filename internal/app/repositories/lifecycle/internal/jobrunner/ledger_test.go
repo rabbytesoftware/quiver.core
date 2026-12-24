@@ -229,3 +229,22 @@ func checkRefusal(
 	assert.False(t, book.holds("a"))
 	assert.Len(t, refused.at, 1)
 }
+
+func TestLedger_APauseThatEndsAfterItClosed_WakesNobody(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		woken := 0
+		book := newLedger(nil, func() { woken++ }, afterwards)
+		full := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
+		book.write(t.Context(), "a", full.entry)
+
+		book.close()
+		time.Sleep(longestPause)
+		synctest.Wait()
+
+		assert.Zero(t, woken)
+	})
+}

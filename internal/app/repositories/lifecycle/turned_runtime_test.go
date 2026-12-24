@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"testing/synctest"
 
@@ -53,7 +54,10 @@ func checkBeginDuringTheTurn(
 	turned := newTurnedRuntime(&mocks.MockRuntime{
 		BeginInstallFn: beginning(&begun, "install"), BeginUpdateFn: beginning(&begun, "update"),
 	})
-	begin := map[string]func(ctx context.Context, order domainRuntime.RunOrder) error{
+	begin := map[string]func(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error{
 		"install": turned.BeginInstall, "update": turned.BeginUpdate,
 	}[verb]
 	carrying, abandon := context.WithCancelCause(t.Context())
@@ -70,6 +74,7 @@ func checkBeginDuringTheTurn(
 
 	require.ErrorIs(t, <-answered, apperrors.ErrInterrupted)
 	assert.Equal(t, []string{verb}, begun)
+	assert.Empty(t, turned.turns)
 }
 
 func TestTurnedRuntime_WhoeverGivesUp_WaitsNoLonger(
@@ -95,4 +100,18 @@ func checkGivingUp(
 		assert.ErrorIs(t, <-answered, context.Canceled)
 		return nil
 	}))
+	assert.Empty(t, turned.turns, "a waiter that gave up leaves nothing")
+}
+
+func TestTurnedRuntime_AfterManyJobs_NoTurnIsLeft(
+	t *testing.T,
+) {
+	turned := newTurnedRuntime(&mocks.MockRuntime{})
+	for job := range 100 {
+		order := domainRuntime.RunOrder{JobID: strconv.Itoa(job)}
+		require.NoError(t, turned.BeginInstall(t.Context(), order))
+		require.NoError(t, turned.BeginUpdate(t.Context(), order))
+	}
+
+	assert.Empty(t, turned.turns)
 }
