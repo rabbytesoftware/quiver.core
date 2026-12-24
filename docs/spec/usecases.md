@@ -465,7 +465,7 @@ flowchart TB
 
 `Container.Shutdown(ctx)` goes in one order, and before the event and snapshot stores close, since a write in flight would land on a closed database. Update commits drain first: they write to both aggregates, off either one's queue. Then the repositories shut down. `arrows.db` closes last, here and not in a repository, because the arrow and the graph read models share it and the arrow aggregate's projections feed both. A `New` that fails half way releases what it had opened: the repositories, with the collections database, and the arrows and device handles.
 
-`repositories.Container.Shutdown(ctx)` runs its phases in this order, each with an equal share of the time left, and every one runs even when an earlier one fails:
+`repositories.Container.Shutdown(ctx)` runs its phases in this order, each with its share of the time that is left when it begins ([architecture.md](architecture.md)), and every one runs even when an earlier one fails:
 
 - **Recommendation**, then **cascade**. The cascade's background work calls `Runtime.Forget`, so it ends before the runtime does.
 - **Runtime** before **arrow**. When an install ends, `MarkInstalled` is written first and `EndExecution` after it. With the arrow store closed first, the runtime would become `ready` for an arrow that carries no installed ref, and nothing repairs that. This way it is `EndExecution` that can fail, and the runtime stays in `installing`, which the next start recovers.
