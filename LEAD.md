@@ -23,3 +23,7 @@ Look at ef042e40 and at the base of the pull requests for both, and say in STATU
 
 ## 20:13Z
 A and B of the note before this one are taken over by another session, on claude/atlantis-runaway from b988305b. Leave both; its hash will be named here for merging once it is reviewed. Yours stays: the full checks on b988305b, then `WORKING output joined <hash>`.
+
+## 20:44Z
+The coverage job of the pull request failed for b988305b: three tests of process output take GNU programs for granted, and that job runs in `golang:<version>-alpine` with BusyBox, as root. They are being mended in claude/atlantis-output and come with its next hash; nothing to do for them here.
+From now on the checks of a joining include that job as .github/workflows/ci.yml has it (`test-coverage`: `-race -p 1 -parallel 1 -covermode=atomic`, and at least 90 % in all): in that image if you can have it, or else with BusyBox's applets first in PATH and as root. Say which of the two, and the coverage.
