@@ -348,7 +348,7 @@ func TestStop_RunHasMoreSteps_NoneOfThemBegins(
 		domainstep.NewRunStep("never", "exit 0", false, "", true),
 	}
 	run := w.Start(t.Context(), req)
-	first := awaitProgram(run)
+	first := awaitProgram(run, 1)
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, runSync(t.Context(), w, stopRequest(req)).Outcome)
 

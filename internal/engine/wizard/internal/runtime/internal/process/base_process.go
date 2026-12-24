@@ -212,7 +212,7 @@ func (p *baseProcess) next(
 func (p *baseProcess) afterItsTime(
 	ctx context.Context,
 ) error {
-	if p.isOverWithoutUs() && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if p.isOverWithoutUs() && isToGoOnWithoutUs(ctx) {
 		return nil
 	}
 	return ctx.Err()

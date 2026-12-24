@@ -193,3 +193,23 @@ func requireRunningFrom(
 	}
 	t.Fatalf("nothing runs from %s", program)
 }
+
+func TestShutdown_WhileAStepWaitsForWhatItLeft_TheStepIsCompletedAndNoneFollows(
+	t *testing.T,
+) {
+	w, err := New(nil, testExtractMaxBytes, patienceIs(false))
+	require.NoError(t, err)
+	asked, answered := newPipe(t), newPipe(t)
+	run := w.Start(t.Context(), methodRequest(t, domain.MethodInstall,
+		runStep("(read line < '"+asked.path+"'; echo here > '"+answered.path+"') & exit 0"), runStep("exit 0")))
+	awaitProgram(run, 2)
+
+	require.NoError(t, w.Shutdown(t.Context()))
+
+	rest := collectEvents(run)
+	assert.Equal(t, []int{0}, rest.Completed)
+	assert.Empty(t, rest.Started)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, rest.Outcome)
+	asked.say(t)
+	answered.hear(t)
+}

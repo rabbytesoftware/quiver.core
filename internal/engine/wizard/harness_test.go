@@ -292,9 +292,13 @@ func waitingRequest() RunRequest {
 
 func awaitProgram(
 	run Execution,
+	told int,
 ) domainRuntime.Process {
 	for ev := range run.Events() {
-		if ev.Kind == EventKindPID {
+		if ev.Kind != EventKindPID {
+			continue
+		}
+		if told--; told == 0 {
 			return ev.Process
 		}
 	}
