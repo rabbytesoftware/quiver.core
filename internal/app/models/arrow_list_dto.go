@@ -3,6 +3,8 @@ package models
 import "github.com/rabbytesoftware/quiver.core/internal/domain"
 
 type ArrowListDTO struct {
+	Extension
+
 	Namespace      domain.Namespace      `json:"namespace"`
 	Name           string                `json:"name"`
 	Description    string                `json:"description"`

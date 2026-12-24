@@ -9,6 +9,8 @@ import (
 )
 
 type ArrowDetailDTO struct {
+	Extension
+
 	Namespace     domain.Namespace            `json:"namespace"`
 	Name          string                      `json:"name"`
 	Description   string                      `json:"description"`

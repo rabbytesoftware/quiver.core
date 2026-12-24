@@ -12,6 +12,7 @@ func ArrowListDTOsFrom(
 	result := make([]models.ArrowListDTO, 0, len(views))
 	for _, view := range views {
 		result = append(result, models.ArrowListDTO{
+			Extension:      models.ExtensionOf(view.Metadata),
 			Namespace:      view.Namespace,
 			Name:           view.Metadata.Name,
 			Description:    view.Metadata.Description,

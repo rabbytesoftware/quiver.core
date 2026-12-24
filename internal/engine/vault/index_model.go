@@ -23,11 +23,13 @@ type IndexMeta struct {
 func IndexMetaOf(
 	arrow domain.Arrow,
 ) IndexMeta {
-	meta := IndexMeta{Arrow: arrow.ArrowMeta, OS: arrow.CompatibleOS(), Accepts: arrow.Extensions}
-	if arrow.Extends != nil {
-		meta.Extends = arrow.Extends.Arrow
-		meta.ExtensionType = arrow.Extends.Type
+	meta := IndexMeta{Arrow: arrow.ArrowMeta, OS: arrow.CompatibleOS()}
+	if arrow.Extends == nil {
+		meta.Accepts = arrow.Extensions
+		return meta
 	}
+	meta.Extends = arrow.Extends.Arrow
+	meta.ExtensionType = arrow.Extends.Type
 	return meta
 }
 

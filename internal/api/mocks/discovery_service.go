@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 )
 
@@ -19,6 +20,7 @@ type DiscoveryService struct {
 	mu         sync.Mutex
 	startCalls int
 	startQuery string
+	extensions discovery.ExtensionQuery
 	getID      string
 	cancelled  []string
 	attached   []string
@@ -37,6 +39,22 @@ func (m *DiscoveryService) Start(
 	m.startCalls++
 	m.startQuery = text
 	return m.StartResult, m.StartErr
+}
+
+func (m *DiscoveryService) StartExtensions(
+	_ context.Context,
+	q discovery.ExtensionQuery,
+) (usecases.Job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.extensions = q
+	return m.StartResult, m.StartErr
+}
+
+func (m *DiscoveryService) ExtensionQuery() discovery.ExtensionQuery {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.extensions
 }
 
 func (m *DiscoveryService) Get(

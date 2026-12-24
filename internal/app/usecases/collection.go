@@ -214,6 +214,7 @@ func (u *quiverUsecase) describeMember(
 		return
 	}
 	dto.Resolved = true
+	dto.Extension = models.ExtensionOf(*manifest)
 	dto.Name = manifest.Name
 	dto.Description = manifest.Description
 	dto.Media = manifest.Media

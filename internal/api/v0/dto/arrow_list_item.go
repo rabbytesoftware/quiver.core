@@ -50,6 +50,9 @@ func ArrowListItemDTOFrom(
 		HostConfidence: a.HostConfidence,
 		CompatibleOS:   platformNames(a.CompatibleOS),
 		Stars:          a.Stars,
+		Extends:        a.Extends.String(),
+		ExtensionType:  a.ExtensionType,
+		Accepts:        extension.AcceptedTypeDTOsFrom(a.Accepts),
 	}
 }
 

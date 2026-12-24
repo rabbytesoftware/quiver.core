@@ -26,7 +26,10 @@ func TestIndexMetaOf(
 		{name: "a whole arrow", in: domain.Arrow{ArrowMeta: meta, Targets: targets}, want: IndexMeta{Arrow: meta, OS: platforms}},
 		{
 			name: "an extension",
-			in:   domain.Arrow{ArrowMeta: meta, Targets: targets, Extends: &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"}},
+			in: domain.Arrow{
+				ArrowMeta: meta, Targets: targets, Extensions: types,
+				Extends: &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"},
+			},
 			want: IndexMeta{Arrow: meta, OS: platforms, Extends: "github.com/char2cs/crowbar", ExtensionType: "theme"},
 		},
 		{
