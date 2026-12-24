@@ -66,3 +66,9 @@ All three reviews are now in: points 4 to 14. Then FINISHED with the new hash.
 ## 18:51Z
 One more, found while the download manager was tested.
 15. When Core ends between the start of a program and the writing of its number, a program is left that nobody knows: it is never followed, stopped or shown. Close that window: a program does nothing before its number and birth are written. On Linux and macOS it can wait on a pipe that Core holds and end by itself when Core is gone before the word to go; on Windows it can be started suspended in a job that ends it when Core goes, and be let out of that rule once it is written. Choose the simplest way that works for `run`, services and background commands alike, and keep what a program sees (its descriptors, its parent, its group) as it is today. Test it by ending Core at that very point, on a signal and not on time.
+
+## 18:56Z
+On bf309385, to be done:
+- internal/engine/wizard/internal/stopping/stopping.go, `whoeverHas`: every error of Identify is read as "nobody has the number". For a process that lives but can't be opened (Windows, access denied) the program is then empty and the stop says stopped while the pid lives. Only "not running" means gone; any other error keeps the number and fails the stop, with a test. `runtime.IsTaken` (runtime.go:147) reads the same error as free, so recovery does the same to such a row.
+- internal/engine/wizard/internal/stopping/stopping_test.go:254: one level too deep for a test.
+- internal/domain/arrow_test.go:41: the function you changed needs its parameter on a line of its own.
