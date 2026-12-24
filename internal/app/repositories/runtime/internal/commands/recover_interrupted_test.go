@@ -22,3 +22,29 @@ func TestRecoverInterrupted_OnlyTheRunItRead(
 	require.ErrorIs(t, commands.RecoverInterrupted{ExecutionID: "earlier"}.Validate(&running), apperrors.ErrExecutionSuperseded)
 	assert.ErrorIs(t, commands.RecoverInterrupted{ExecutionID: "earlier"}.Validate(&unnamed), apperrors.ErrExecutionSuperseded)
 }
+
+func TestRecoverInterrupted_LeavesTheRowAtRest(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		state      domain.ArrowState
+		method     string
+		wanted     domain.ArrowState
+		dependency domain.ArrowState
+	}{
+		"install":   {domain.ArrowStateInstalling, domain.MethodInstall, domain.ArrowStateAbsent, domain.ArrowStateAbsent},
+		"update":    {domain.ArrowStateUpdating, domain.MethodUpdate, domain.ArrowStateReady, domain.ArrowStateReady},
+		"uninstall": {domain.ArrowStateUninstalling, domain.MethodUninstall, domain.ArrowStateReady, domain.ArrowStateAbsent},
+		"stop":      {domain.ArrowStateStopping, domain.MethodStop, domain.ArrowStateReady, domain.ArrowStateReady},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			row := busyRow(tc.state, tc.method)
+
+			assert.Equal(t, tc.wanted, commands.RecoverInterrupted{Namespace: testNs()}.EmitEvent(&row).State)
+			assert.Equal(t, tc.dependency, commands.RecoverInterrupted{Namespace: testNs(), IsDependency: true}.EmitEvent(&row).State)
+		})
+	}
+}

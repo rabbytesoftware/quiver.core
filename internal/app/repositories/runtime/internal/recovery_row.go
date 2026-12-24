@@ -165,7 +165,11 @@ func (r *recovery) interrupt(
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
 ) {
-	interrupted := runtimecmds.RecoverInterrupted{Namespace: ns, ExecutionID: idOf(rt.Execution)}
+	interrupted := runtimecmds.RecoverInterrupted{
+		Namespace:    ns,
+		ExecutionID:  idOf(rt.Execution),
+		IsDependency: r.dependencies[ns],
+	}
 	if r.record(ctx, rt, interrupted) && hadInterface(rt) && r.hooks.CloseSurface != nil {
 		r.hooks.CloseSurface(ns)
 	}

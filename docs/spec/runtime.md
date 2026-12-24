@@ -306,7 +306,7 @@ flowchart TD
 | Running, with an interface | The process is ended and the run recorded as interrupted. Nothing can show that interface again. |
 | Stopping, no interface | If the arrow's process is still there, the arrow is running again with it, and Stop can be pressed again. What its stop steps started is left alone: it may be saving something. |
 | Stopping, with an interface | The process is ended. The arrow is stopped. |
-| Install, update or uninstall | Interrupted. After an install the arrow is `absent`. After an update or an uninstall it is `ready`: its files and the person's data are still there. If the step that ran had an interface, its process is ended too. |
+| Install, update or uninstall | Interrupted. After an install the arrow is `absent`. After an update or an uninstall it is `ready`: its files and the person's data are still there. The exception is the uninstall of an arrow the person did not install (`UserInstalled` is false on its row), which is a dependency being taken away: it is `absent`, so the next arrow that needs it installs it anew. If the step that ran had an interface, its process is ended too. |
 | A method beside the arrow | Recorded as cancelled, and its process is ended. |
 | The process is gone, or is another one | Interrupted. Nothing is ended. |
 | Saved by a version without births, and the number is in use | Marked `detached`, as that version did. Nothing new becomes detached. |

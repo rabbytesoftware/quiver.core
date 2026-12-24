@@ -617,3 +617,40 @@ func TestRecover_AnotherRunBeganMeanwhile_IsLeftAlone(
 	assert.Equal(t, newer, after)
 	assert.Empty(t, m.closed)
 }
+
+func TestRecover_ACutOffUninstall_GoesByWhoWantedTheArrow(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		catalogued []models.ArrowView
+		want       domain.ArrowState
+	}{
+		"a dependency being taken away": {catalogueOf(domain.Arrow{}), domain.ArrowStateAbsent},
+		"the person installed it":       {catalogueOf(domain.Arrow{UserInstalled: true}), domain.ArrowStateReady},
+		"nobody knows":                  {nil, domain.ArrowStateReady},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			ax := newTestAsynxRuntime(t)
+			row := rowOf(domain.ArrowStateUninstalling, domain.MethodUninstall, 0, plainSteps())
+			_, err := ax.SendWait(t.Context(), seededRow{row: row})
+			require.NoError(t, err)
+			catalog := &mockCatalog{listResult: tc.catalogued}
+			stored := func(context.Context) ([]domain.Namespace, error) { return []domain.Namespace{testNs()}, nil }
+
+			runtimeinternal.RecoverTransients(t.Context(), catalog.listFn(), stored, ax, (&machine{}).wizard())
+
+			got, err := ax.Get(t.Context(), testNs().String())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.State)
+		})
+	}
+}
+
+func catalogueOf(
+	arrow domain.Arrow,
+) []models.ArrowView {
+	return []models.ArrowView{{Versions: []models.VersionView{{Namespace: testNs(), Metadata: arrow}}}}
+}

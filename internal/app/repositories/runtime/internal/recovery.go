@@ -29,6 +29,7 @@ type recovery struct {
 	endedLate func(
 		ctx context.Context,
 	)
+	dependencies map[domain.Namespace]bool
 }
 
 func WithHooks(
@@ -61,12 +62,15 @@ func RecoverTransients(
 	w wizardPkg.Wizard,
 	opts ...RecoveryOption,
 ) {
+	catalogued := cataloguedVersions(ctx, listArrows)
 	r := &recovery{
 		axRuntime: axRuntime,
 		processes: w,
 		attacher:  w,
 		recovered: make(chan struct{}),
 		endedLate: func(context.Context) {},
+
+		dependencies: dependenciesIn(catalogued),
 	}
 	defer close(r.recovered)
 	for _, opt := range opts {
@@ -75,7 +79,7 @@ func RecoverTransients(
 
 	var rows errgroup.Group
 	rows.SetLimit(recoveriesAtOnce)
-	for _, ns := range collectRecoveryNamespaces(ctx, listArrows, listRuntimeAggregates) {
+	for _, ns := range collectRecoveryNamespaces(ctx, catalogued, listRuntimeAggregates) {
 		rows.Go(r.recovering(ctx, ns))
 	}
 	_ = rows.Wait()
@@ -93,10 +97,10 @@ func (r *recovery) recovering(
 
 func collectRecoveryNamespaces(
 	ctx context.Context,
-	listArrows func(ctx context.Context) ([]models.ArrowView, error),
+	catalogued []models.VersionView,
 	listRuntimeAggregates func(ctx context.Context) ([]domain.Namespace, error),
 ) []domain.Namespace {
-	found := cataloguedNamespaces(ctx, listArrows)
+	found := namespacesOf(catalogued)
 	stored, err := listRuntimeAggregates(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "crash recovery: list runtime store", "err", err)
@@ -106,27 +110,37 @@ func collectRecoveryNamespaces(
 	return slices.Compact(found)
 }
 
-func cataloguedNamespaces(
+func cataloguedVersions(
 	ctx context.Context,
 	listArrows func(
 		ctx context.Context,
 	) ([]models.ArrowView, error),
-) (found []domain.Namespace) {
+) (found []models.VersionView) {
 	views, err := listArrows(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "crash recovery: list catalog", "err", err)
 	}
 	for _, view := range views {
-		found = append(found, namespacesOf(view)...)
+		found = append(found, view.Versions...)
 	}
 	return found
 }
 
+func dependenciesIn(
+	catalogued []models.VersionView,
+) map[domain.Namespace]bool {
+	dependencies := make(map[domain.Namespace]bool, len(catalogued))
+	for _, version := range catalogued {
+		dependencies[version.Namespace] = !version.Metadata.UserInstalled
+	}
+	return dependencies
+}
+
 func namespacesOf(
-	view models.ArrowView,
+	catalogued []models.VersionView,
 ) []domain.Namespace {
-	found := make([]domain.Namespace, len(view.Versions))
-	for i, version := range view.Versions {
+	found := make([]domain.Namespace, len(catalogued))
+	for i, version := range catalogued {
 		found[i] = version.Namespace
 	}
 	return found
