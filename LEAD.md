@@ -126,3 +126,8 @@ From both reviews of 4f33dd78; 9, 10 and 12 to 17 are mended. With 18 this is al
 26. repositories/runtime/shutdown_test.go:93, 117, 167, 212 and about 220 wait on milliseconds and compare a time that passed. Moved here from another file, but they go now: wait on signals.
 27. docs/spec/usecases.md says that an order for an arrow that needs the affected one is refused with `program_left`; an update of the parent is accepted and fails only at the dependency. Say what the code does.
 28. `Unended` is written only by the recovery. What happens when a cancel or a stop of a running step, without a restart, can't end its program? The same must hold: it is remembered and named, and the next order is refused while it lives.
+
+## 19:52Z
+63c9d8b1, paths under internal/app/repositories/runtime:
+1. Point 28 is open for a stop. When a stop supersedes the running step and its program can't be ended, the old run's drain gets EventKindUnended but nothing writes it: internal/drain.go end() sends EndExecution, which is superseded, isLeftToTheStop then sends stop.EndRun and returns, and EndRun has no Unended (and clears the row's Process); apply() also skips observe once the run is superseded. So the arrow comes to rest without the memory and an update or uninstall goes over the living program. Record it on that path too. Test: stop a running step whose program can't be ended, then order an update.
+2. resumed.go is a new file without a resumed_test.go beside it.
