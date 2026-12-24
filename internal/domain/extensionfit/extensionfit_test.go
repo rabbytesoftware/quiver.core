@@ -164,7 +164,7 @@ func TestExtensionFit(
 				extension.Netbridge = []netbridge.PortDef{{Name: "PORT"}}
 				target.Tools = []domain.DependencyEdge{{Namespace: "github.com/acme/tool"}}
 				target.Services = []domain.DependencyEdge{{Namespace: "github.com/acme/database"}}
-				target.Lifecycle.Update = step.StepList{runOf("${PARENT_PATH}/crowbar ext update jira")}
+				target.Lifecycle.Update = step.StepList{step.NewExtractStep("", "./a-${PORT}", "./b", "", true), runOf("${PARENT_PATH}/crowbar ext update jira")}
 				target.Lifecycle.Execute = step.StepList{runOf("${PARENT_PATH}/crowbar serve ${PORT}")}
 				target.Lifecycle.Stop = step.StepList{step.NewSignalStep("", step.SignalKindGraceful, "", true)}
 				target.Methods = map[string]domain.Method{"sync": {Steps: step.StepList{runOf("${PARENT_PATH}/crowbar ext sync jira")}}}

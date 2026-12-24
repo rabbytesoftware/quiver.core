@@ -92,8 +92,11 @@ func parents(
 	parent domain.Namespace,
 ) ([]domain.Arrow, error) {
 	versions, err := cat.ParentVersions(ctx, parent)
-	if err != nil || len(versions) > 0 {
-		return versions, err
+	if err != nil {
+		return nil, fmt.Errorf("versions of %s: %w", parent, err)
+	}
+	if len(versions) > 0 {
+		return versions, nil
 	}
 	resolved, err := cat.ResolveManifest(ctx, parent)
 	if err != nil {

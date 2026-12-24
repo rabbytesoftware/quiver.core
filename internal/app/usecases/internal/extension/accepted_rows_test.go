@@ -1,4 +1,4 @@
-package extensionrows_test
+package extension_test
 
 import (
 	"testing"
@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extensionrows"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extension"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -26,7 +26,7 @@ func themeThatRuns(
 	}
 }
 
-func TestExtensionRows(
+func TestAcceptedRows(
 	t *testing.T,
 ) {
 	accepting := domain.Arrow{Namespace: crowbar + "@stable", Extensions: []domain.ExtensionType{{
@@ -56,7 +56,7 @@ func TestExtensionRows(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := extensionrows.ExtensionRows(t.Context(), kept{parents: tc.parents, held: held}, crowbar, rows)
+			got, err := extension.AcceptedRows(t.Context(), kept{parents: tc.parents, held: held}, crowbar, rows)
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
@@ -64,10 +64,10 @@ func TestExtensionRows(
 	}
 }
 
-func TestExtensionRows_ParentNotRead(
+func TestAcceptedRows_ParentNotRead(
 	t *testing.T,
 ) {
-	_, err := extensionrows.ExtensionRows(t.Context(), kept{err: assert.AnError}, crowbar, nil)
+	_, err := extension.AcceptedRows(t.Context(), kept{err: assert.AnError}, crowbar, nil)
 
 	require.ErrorIs(t, err, assert.AnError)
 }

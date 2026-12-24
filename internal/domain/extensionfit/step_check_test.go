@@ -1,6 +1,7 @@
 package extensionfit
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,6 +9,19 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
+
+func startsHere(
+	path string,
+) bool {
+	return strings.HasPrefix(path, "./")
+}
+
+func startsAlike(
+	text string,
+	written string,
+) bool {
+	return strings.HasPrefix(written, strings.TrimSuffix(text, "*"))
+}
 
 func TestNeverAllowed(
 	t *testing.T,
@@ -39,7 +53,6 @@ func TestNeverAllowed(
 			in:   step.NewPortableStep("", "./a", "${PARENT_PATH}/b", "", true),
 			want: []Problem{{Rule: RuleOutsideFolder, Text: "${PARENT_PATH}/b"}},
 		},
-		{name: "a port in a path", in: step.NewExtractStep("", "./a-${PORT}", "", "", true)},
 		{name: "a signal", in: step.NewSignalStep("", step.SignalKindGraceful, "", true)},
 		{
 			name: "a step Core adds itself",
@@ -49,7 +62,7 @@ func TestNeverAllowed(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, neverAllowed(tc.in, []string{"PORT"}))
+			assert.Equal(t, tc.want, neverAllowed(tc.in, startsHere))
 		})
 	}
 }
@@ -65,7 +78,6 @@ func TestWithoutText(
 		want []Problem
 	}{
 		{name: "a command that fits", in: step.NewRunStep("", "add x", false, "", true), rule: rule},
-		{name: "a command with a port", in: step.NewRunStep("", "add ${PORT}", false, "", true), rule: rule},
 		{
 			name: "a command that does not fit",
 			in:   step.NewRunStep("", "drop x", false, "", true),
@@ -91,7 +103,7 @@ func TestWithoutText(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, withoutText(tc.in, tc.rule, []string{"PORT"}))
+			assert.Equal(t, tc.want, withoutText(tc.in, tc.rule, startsAlike))
 		})
 	}
 }

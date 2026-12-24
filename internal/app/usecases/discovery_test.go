@@ -16,8 +16,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-// discoverFn is the shape of discovery.Discovery's only method, so a test can
-// supply one as a closure.
 type discoverFn func(
 	ctx context.Context,
 	text string,

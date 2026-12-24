@@ -1,4 +1,4 @@
-package extensionrows
+package extension
 
 import (
 	"context"

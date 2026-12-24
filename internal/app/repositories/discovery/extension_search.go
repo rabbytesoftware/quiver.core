@@ -12,11 +12,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 )
 
-type ParentsFn func(
-	ctx context.Context,
-	parent domain.Namespace,
-) ([]domain.Arrow, error)
-
 func (d *discovery) DiscoverExtensions(
 	ctx context.Context,
 	q ExtensionQuery,

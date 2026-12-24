@@ -10,6 +10,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/aerrors"
 )
 
+const invalidWildcard = "invalid_wildcard"
+
 type WildcardRule struct{}
 
 func (WildcardRule) Name() string {
@@ -47,7 +49,7 @@ func checkTexts(
 		}
 		errs = append(errs, aerrors.RuleError{
 			Field:   field,
-			Rule:    "invalid_wildcard",
+			Rule:    invalidWildcard,
 			Message: "a text must not be empty or hold two * in a row",
 		})
 	}

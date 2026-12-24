@@ -11,8 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	collectionrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/collection"
-	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extensionrows"
-	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extensionwords"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extension"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
@@ -82,7 +81,7 @@ func requireWords(
 	q models.SearchQuery,
 ) error {
 	if q.Extends != "" {
-		return extensionwords.Require(q.Extends, q.Text)
+		return extension.RequireWords(q.Extends, q.Text)
 	}
 	if q.Text == "" {
 		return errors.New("query text is empty")
@@ -112,7 +111,7 @@ func (s *searchUsecase) seenRows(
 	if q.Extends == "" {
 		return rows, nil
 	}
-	return extensionrows.ExtensionRows(ctx, s.arrows, q.Extends, rows)
+	return extension.AcceptedRows(ctx, s.arrows, q.Extends, rows)
 }
 
 // followedArrows collects the bare namespace of every arrow in a followed

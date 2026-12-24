@@ -1,4 +1,4 @@
-package extensionrows_test
+package extension_test
 
 import (
 	"context"

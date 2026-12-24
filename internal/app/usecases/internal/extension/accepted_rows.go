@@ -1,4 +1,4 @@
-package extensionrows
+package extension
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
-func ExtensionRows(
+func AcceptedRows(
 	ctx context.Context,
 	manifests Manifests,
 	parent domain.Namespace,

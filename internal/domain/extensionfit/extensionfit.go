@@ -5,7 +5,9 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/allowance"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit/internal/ownfolder"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit/internal/plainname"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit/internal/wildcard"
 )
 
 const methodPreinstalled = "preinstalled"
@@ -97,7 +99,7 @@ func neverInMethod(
 	ports []string,
 ) (problems []Problem) {
 	for i, s := range m.steps {
-		found := neverAllowed(s.Resolve(platform.String()), ports)
+		found := neverAllowed(s.Resolve(platform.String()), isInsideFolder(ports))
 		problems = append(problems, located(found, m.name, i)...)
 	}
 	return problems
@@ -127,10 +129,34 @@ func unlistedInMethod(
 		return []Problem{{Rule: RuleMethodNotAllowed, Method: m.name}}
 	}
 	for i, s := range m.steps {
-		found := withoutText(s.Resolve(platform.String()), rule, ports)
+		found := withoutText(s.Resolve(platform.String()), rule, fitsWith(ports))
 		problems = append(problems, located(found, m.name, i)...)
 	}
 	return problems
+}
+
+func isInsideFolder(
+	ports []string,
+) func(path string) bool {
+	names := append([]string{domain.VarRef, domain.VarPlatform, domain.VarArrowNamespace}, ports...)
+	return func(path string) bool {
+		return ownfolder.IsInside(path, names)
+	}
+}
+
+func fitsWith(
+	ports []string,
+) func(
+	text string,
+	written string,
+) bool {
+	names := append(domain.ReservedVariableNames(), ports...)
+	return func(
+		text string,
+		written string,
+	) bool {
+		return wildcard.Wildcard(text, written, names)
+	}
 }
 
 func located(

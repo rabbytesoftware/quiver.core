@@ -4,24 +4,22 @@ import (
 	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit/internal/ownfolder"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit/internal/wildcard"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
 func neverAllowed(
 	s step.Step,
-	ports []string,
+	isInside func(path string) bool,
 ) []Problem {
 	switch written := s.(type) {
 	case step.RunStep:
 		return neverInRun(written)
 	case step.FetchStep:
-		return outside(ports, written.To.Default)
+		return outside(isInside, written.To.Default)
 	case step.ExtractStep:
-		return outside(ports, written.From.Default, written.To.Default)
+		return outside(isInside, written.From.Default, written.To.Default)
 	case step.PortableStep:
-		return outside(ports, written.From.Default, written.To.Default)
+		return outside(isInside, written.From.Default, written.To.Default)
 	case step.SignalStep:
 		return nil
 	default:
@@ -42,12 +40,11 @@ func neverInRun(
 }
 
 func outside(
-	ports []string,
+	isInside func(path string) bool,
 	paths ...string,
 ) (problems []Problem) {
-	names := append([]string{domain.VarRef, domain.VarPlatform, domain.VarArrowNamespace}, ports...)
 	for _, path := range paths {
-		if ownfolder.IsInside(path, names) {
+		if isInside(path) {
 			continue
 		}
 		problems = append(problems, Problem{Rule: RuleOutsideFolder, Text: path})
@@ -58,13 +55,16 @@ func outside(
 func withoutText(
 	s step.Step,
 	rule domain.StepRule,
-	ports []string,
+	fits func(
+		text string,
+		written string,
+	) bool,
 ) []Problem {
 	switch written := s.(type) {
 	case step.RunStep:
-		return unlisted(RuleRunNotAllowed, rule.Run, written.Command.Default, ports)
+		return unlisted(RuleRunNotAllowed, rule.Run, written.Command.Default, fits)
 	case step.FetchStep:
-		return unlisted(RuleFetchNotAllowed, rule.Fetch, written.URL.Default, ports)
+		return unlisted(RuleFetchNotAllowed, rule.Fetch, written.URL.Default, fits)
 	default:
 		return nil
 	}
@@ -74,11 +74,12 @@ func unlisted(
 	refusal string,
 	texts []string,
 	written string,
-	ports []string,
+	fits func(
+		text string,
+		written string,
+	) bool,
 ) []Problem {
-	names := append(domain.ReservedVariableNames(), ports...)
-	fits := func(text string) bool { return wildcard.Wildcard(text, written, names) }
-	if slices.ContainsFunc(texts, fits) {
+	if slices.ContainsFunc(texts, func(text string) bool { return fits(text, written) }) {
 		return nil
 	}
 	return []Problem{{Rule: refusal, Text: written}}
