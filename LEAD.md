@@ -19,3 +19,6 @@ On 42e2580e, to be done:
 - internal/engine/wizard/internal/runtime/internal/program/program.go:182-183: the guard inside the loop now has a body of two statements at the third level. Leave the loop with break, then Look and answer after it.
 - commands/{clear_version_outdated,mark_version_outdated,record_preinstalled}_test.go (under internal/app/repositories/runtime/internal): the change of the import name touched these functions, so each now needs its parameter on a line of its own, and the comments above the changed ones go.
 - internal/cli/daemon: `Say func(line string)` (daemon.go), `say func(line string)` (still_starting.go) and the function literals in their tests: one parameter a line. still_starting_test.go:32 is also one level too deep.
+
+## 16:46Z
+Your question on wizard_linux_test.go:59: mend it now, as you describe. The stand-in for the browser says that it runs, and the test waits for that. Look whether another test of this part waits for the parent to speak for its child in the same way.
