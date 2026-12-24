@@ -305,17 +305,24 @@ func (s *DownloadsSuite) TestRestart_AnotherRowNobodyCanRead_AndNoManifestToFetc
 	files := kit.NewFileServer(s.T())
 	url, release := files.ServeHalf("held", contentOf("held"))
 	defer release()
-	strangerNS, appNS := kit.NSFor("quiver-test/stranger", "v1"), kit.NSFor("quiver-test/app", "v1")
-	arrows := s.manifestFolder(map[string]string{
+	strangerNS, libraryNS, appNS := kit.NSFor("quiver-test/stranger", "v1"), kit.NSFor("quiver-test/library", "v1"), kit.NSFor("quiver-test/app", "v1")
+	manifests := map[string]string{
 		"stranger": installing(runStep("echo installed")),
-		"app":      installing(runStep(`curl -sf -o held "` + url + `"`)),
-	})
+		"library":  installing(runStep("echo installed")),
+		"app":      dependingOn(libraryNS, runStep("echo installed")),
+	}
 	home := s.T().TempDir()
-	daemon := kit.StartDaemon(s.T(), home, arrows)
-	s.Require().NoError(daemon.AddArrow(s.T().Context(), strangerNS))
-	kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, strangerNS, "install"), kit.Finished)
-	s.Require().NoError(daemon.AddArrow(s.T().Context(), appNS))
-	jobID := kit.Begin(s.T(), daemon.Client, appNS, "install")
+	daemon := kit.StartDaemon(s.T(), home, s.manifestFolder(manifests))
+	for _, ns := range []string{strangerNS, appNS} {
+		s.Require().NoError(daemon.AddArrow(s.T().Context(), ns))
+		kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, ns, "install"), kit.Finished)
+	}
+	daemon.Kill()
+	kit.SpoilRuntime(s.T(), home, libraryNS)
+	manifests["app"] += "      update:\n" + runStep(`curl -sf -o held "`+url+`"`)
+	daemon = kit.StartDaemon(s.T(), home, s.manifestFolder(manifests))
+	s.Require().NoError(daemon.RemoveArrow(s.T().Context(), libraryNS))
+	jobID := kit.Begin(s.T(), daemon.Client, appNS, "update")
 	kit.WaitForStep(s.T(), daemon.Client, appNS)
 	daemon.Kill()
 	kit.SpoilRuntime(s.T(), home, strangerNS)
@@ -325,8 +332,8 @@ func (s *DownloadsSuite) TestRestart_AnotherRowNobodyCanRead_AndNoManifestToFetc
 
 	job := kit.WaitForJob(s.T(), daemon.Client, jobID, kit.Finished)
 	s.Require().NotNil(job.Failure)
-	s.Equal("interrupted", job.Failure.Code)
-	kit.WaitForArrowState(s.T(), daemon.Client, appNS, domain.ArrowStateAbsent)
+	s.Equal("state_unreadable", job.Failure.Code)
+	s.Equal(map[string]any{"namespaces": []any{strangerNS}}, job.Failure.Detail)
+	kit.WaitForArrowState(s.T(), daemon.Client, appNS, domain.ArrowStateOutdated)
 	s.Require().NoError(daemon.RemoveArrow(s.T().Context(), strangerNS))
-	s.Require().NoError(daemon.RemoveArrow(s.T().Context(), appNS))
 }

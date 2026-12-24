@@ -184,11 +184,11 @@ Records the identity of a process the wizard launched, on the run it names. When
 
 ### `stop.EndRun` (`runtime.stopped`)
 
-The run that a stop ends is over. It is marked so inside the `_stop` (`Stops.IsOver`), and its process is taken off the row. The state doesn't change: the stop decides how it ends. A program of that run that couldn't be ended is noted as `Unended`.
+The run that a stop ends is over. It is marked so inside the `_stop` (`Stops.IsOver`), and its process is taken off the row. The state doesn't change: the stop decides how it ends.
 
 ### `RecordUnended` (`runtime.unended_recorded`)
 
-Notes as `Unended` a program that couldn't be ended when its run had already left the row, and changes nothing else.
+Adds a program that couldn't be ended to `Unended` and changes nothing else. It is written the moment the wizard tells of it, whatever the row's run is by then, so a Core that dies before the run ends still knows it.
 
 ### `stop.TakeBack` (`runtime.recovered`)
 

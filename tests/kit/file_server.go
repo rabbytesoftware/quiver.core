@@ -11,12 +11,6 @@ import (
 	"testing"
 )
 
-type servedFile struct {
-	content []byte
-	mark    string
-	open    chan struct{}
-}
-
 type FileServer struct {
 	mu      sync.Mutex
 	url     string
