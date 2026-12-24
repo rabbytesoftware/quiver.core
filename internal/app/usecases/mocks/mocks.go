@@ -595,7 +595,7 @@ type MockRuntime struct {
 	ServiceRunsFn func(
 		ctx context.Context,
 	) ([]domain.Namespace, error)
-	StopRenewalFn       func()
+	StopRenewalFn       func(ctx context.Context) error
 	ForgottenNamespaces []domain.Namespace
 	ForgetErr           error
 }
@@ -837,40 +837,6 @@ func (m *MockRuntime) Forget(ctx context.Context, ns domain.Namespace) error {
 	return nil
 }
 
-func (m *MockRuntime) BeginService(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	if m.BeginServiceFn != nil {
-		return m.BeginServiceFn(ctx, ns)
-	}
-	return nil
-}
-
-func (m *MockRuntime) Methods(
-	arrow domain.Arrow,
-) []domain.MethodEntry {
-	if m.MethodsFn != nil {
-		return m.MethodsFn(arrow)
-	}
-	return nil
-}
-
-func (m *MockRuntime) ServiceRuns(
-	ctx context.Context,
-) ([]domain.Namespace, error) {
-	if m.ServiceRunsFn != nil {
-		return m.ServiceRunsFn(ctx)
-	}
-	return nil, nil
-}
-
-func (m *MockRuntime) StopRenewal() {
-	if m.StopRenewalFn != nil {
-		m.StopRenewalFn()
-	}
-}
-
 type MockGraph struct {
 	ResolveFn func(
 		ctx context.Context,
@@ -905,26 +871,6 @@ type MockGraph struct {
 	DiffDepsFn          func(old, new *domain.Arrow) graph.DepDiff
 	ServicesFn          func(ctx context.Context, ns domain.Namespace) ([]domain.Namespace, error)
 	ServiceDependentsFn func(ctx context.Context, ns domain.Namespace) ([]domain.Namespace, error)
-}
-
-func (m *MockGraph) Services(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]domain.Namespace, error) {
-	if m.ServicesFn != nil {
-		return m.ServicesFn(ctx, ns)
-	}
-	return nil, nil
-}
-
-func (m *MockGraph) ServiceDependents(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]domain.Namespace, error) {
-	if m.ServiceDependentsFn != nil {
-		return m.ServiceDependentsFn(ctx, ns)
-	}
-	return nil, nil
 }
 
 func (m *MockGraph) Resolve(
@@ -1384,24 +1330,6 @@ type MockLifecycle struct {
 	StartFn        func() error
 	MethodsFn      func(ctx context.Context, arrow domain.Arrow) ([]domain.MethodEntry, error)
 	StopUnneededFn func(ctx context.Context)
-}
-
-func (m *MockLifecycle) Methods(
-	ctx context.Context,
-	arrow domain.Arrow,
-) ([]domain.MethodEntry, error) {
-	if m.MethodsFn != nil {
-		return m.MethodsFn(ctx, arrow)
-	}
-	return nil, nil
-}
-
-func (m *MockLifecycle) StopUnneededServices(
-	ctx context.Context,
-) {
-	if m.StopUnneededFn != nil {
-		m.StopUnneededFn(ctx)
-	}
 }
 
 func (m *MockLifecycle) Install(ctx context.Context, ns domain.Namespace, vars map[string]string) (bool, error) {

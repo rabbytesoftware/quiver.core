@@ -279,7 +279,7 @@ There is no SIGTERM/SIGINT signal handler in `cmd/quiver/daemon.go` today. `daem
 1. Calls `wizard.Shutdown(ctx)` — cancels the wizard's `shutdownCtx` so all in-flight wizard goroutines exit, then waits for the wizard's own waitgroup.
 2. Closes the drain gate (`draining.Wait`) so no further drain goroutines spawn from late-arriving `runtime.begun.*` events.
 3. Waits for the in-flight drain goroutines of one-shot methods (`_install`, `_uninstall`, `_update`, `_stop`), for no longer than this phase's share of the context. The wizard can time out on one of them, and its drain would then never end. The drain of `_execute` or of a custom method is not counted: that process is meant to outlive the daemon, so its events never close here.
-4. Waits for the ports of the runs that just ended to be closed on the router. What is left when this phase's share is over is interrupted, and closed at the next start.
+4. Waits for the ports of the runs that just ended to be closed on the router. After half of this phase's share what is left is interrupted, and closed at the next start ([netbridge.md § Shutdown](netbridge.md#shutdown)).
 5. Calls `axRuntime.Shutdown(ctx)` to stop the Asynx instance.
 
 Before all of this `app.Container.Shutdown` stops the version check and the renewal of open ports, so neither starts something new meanwhile.

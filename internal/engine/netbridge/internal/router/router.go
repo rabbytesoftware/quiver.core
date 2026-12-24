@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/strategies"
 )
@@ -29,15 +30,20 @@ type Router interface {
 	IsOpen(
 		port int,
 	) bool
+	Stop(
+		ctx context.Context,
+	) error
 }
 
 type router struct {
 	discover  func(ctx context.Context) []strategies.Strategy
 	lease     time.Duration
 	now       func() time.Time
-	asking    sync.Mutex
+	turn      sync.Mutex
 	found     []strategies.Strategy
+	asking    sync.WaitGroup
 	mu        sync.Mutex
+	stopped   bool
 	openUntil map[int]time.Time
 }
 
@@ -59,17 +65,10 @@ func (r *router) Open(
 	port int,
 	protocol netbridge.Protocol,
 ) error {
-	ctx, cancel := context.WithTimeout(ctx, exchangeTimeout)
-	defer cancel()
 	asked := r.wallClock()
-	refused := ErrRefused
-	opened := slices.ContainsFunc(r.known(ctx), func(s strategies.Strategy) bool {
-		err := s.Forward(ctx, port, protocol, r.lease)
-		refused = errors.Join(refused, err)
-		return err == nil
-	})
-	if !opened {
-		return refused
+	err := r.ask(ctx, func(ctx context.Context) error { return r.forward(ctx, port, protocol) })
+	if err != nil {
+		return err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -83,8 +82,73 @@ func (r *router) Close(
 	protocol netbridge.Protocol,
 ) error {
 	r.forget(port)
+	return r.ask(ctx, func(ctx context.Context) error { return r.reverse(ctx, port, protocol) })
+}
+
+func (r *router) ask(
+	ctx context.Context,
+	exchange func(ctx context.Context) error,
+) error {
 	ctx, cancel := context.WithTimeout(ctx, exchangeTimeout)
 	defer cancel()
+	answer := make(chan error, 1)
+	if !r.begin(func() { answer <- r.inTurn(ctx, exchange) }) {
+		return ErrRefused
+	}
+	select {
+	case err := <-answer:
+		return err
+	case <-ctx.Done():
+		return errors.Join(ErrRefused, ctx.Err())
+	}
+}
+
+func (r *router) begin(
+	exchange func(),
+) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped {
+		return false
+	}
+	r.asking.Go(exchange)
+	return true
+}
+
+func (r *router) inTurn(
+	ctx context.Context,
+	exchange func(ctx context.Context) error,
+) error {
+	r.turn.Lock()
+	defer r.turn.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return exchange(ctx)
+}
+
+func (r *router) forward(
+	ctx context.Context,
+	port int,
+	protocol netbridge.Protocol,
+) error {
+	refused := ErrRefused
+	opened := slices.ContainsFunc(r.known(ctx), func(s strategies.Strategy) bool {
+		err := s.Forward(ctx, port, protocol, r.lease)
+		refused = errors.Join(refused, err)
+		return err == nil
+	})
+	if !opened {
+		return refused
+	}
+	return nil
+}
+
+func (r *router) reverse(
+	ctx context.Context,
+	port int,
+	protocol netbridge.Protocol,
+) error {
 	refused := ErrRefused
 	closed := false
 	for _, s := range r.known(ctx) {
@@ -106,6 +170,19 @@ func (r *router) IsOpen(
 	return r.wallClock().Before(r.openUntil[port])
 }
 
+func (r *router) Stop(
+	ctx context.Context,
+) error {
+	r.refuse()
+	return shutdown.WaitFor(ctx, r.asking.Wait)
+}
+
+func (r *router) refuse() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stopped = true
+}
+
 func (r *router) forget(
 	port int,
 ) {
@@ -117,8 +194,6 @@ func (r *router) forget(
 func (r *router) known(
 	ctx context.Context,
 ) []strategies.Strategy {
-	r.asking.Lock()
-	defer r.asking.Unlock()
 	if len(r.found) == 0 {
 		r.found = r.discover(ctx)
 	}

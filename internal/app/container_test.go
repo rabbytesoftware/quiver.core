@@ -133,12 +133,14 @@ func TestContainer_StopBackgroundWork(
 ) {
 	var stopped []string
 	c := &Container{repos: &repositories.Container{
-		Arrow:   &ucmocks.MockArrow{StopWatchingVersionsFn: func() { stopped = append(stopped, "version checks") }},
-		Runtime: &ucmocks.MockRuntime{StopRenewalFn: func() { stopped = append(stopped, "renewal of ports") }},
+		Arrow: &ucmocks.MockArrow{StopWatchingVersionsFn: func() { stopped = append(stopped, "version checks") }},
+		Runtime: &ucmocks.MockRuntime{StopRenewalFn: func(context.Context) error {
+			stopped = append(stopped, "renewal of ports")
+			return assert.AnError
+		}},
 	}}
 
-	c.stopBackgroundWork()
-
+	require.ErrorIs(t, c.stopBackgroundWork(t.Context()), assert.AnError)
 	assert.Equal(t, []string{"version checks", "renewal of ports"}, stopped)
 }
 

@@ -10,7 +10,9 @@ type Renewal interface {
 	Start(
 		ctx context.Context,
 	)
-	Stop()
+	Stop(
+		ctx context.Context,
+	) error
 }
 
 type renewal struct {
@@ -41,15 +43,22 @@ func (r *renewal) Start(
 	go r.run(ctx, r.done)
 }
 
-func (r *renewal) Stop() {
+func (r *renewal) Stop(
+	ctx context.Context,
+) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cancel == nil {
-		return
+		return nil
 	}
 	r.cancel()
-	<-r.done
-	r.cancel = nil
+	select {
+	case <-r.done:
+		r.cancel = nil
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (r *renewal) run(

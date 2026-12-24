@@ -11,5 +11,7 @@ type Ports interface {
 	StartRenewal(
 		ctx context.Context,
 	)
-	StopRenewal()
+	StopRenewal(
+		ctx context.Context,
+	) error
 }

@@ -31,7 +31,7 @@ Defined in `netbridge.go`:
 | `Ports(ctx, owner) ([]ReservedPort, error)` | What the owner holds, by number. `Open` is true only while the router has said yes and the lease it granted hasn't run out. |
 | `Reassign(ctx, from, to) error` | Moves every port of one owner to another, with its number, its name and whether it is open. The router isn't asked: nothing changes for it. |
 | `Forwards() bool` | Whether this Quiver opens ports at all (`netbridge.enabled`). |
-| `StartRenewal(ctx)` / `StopRenewal()` | Start and stop asking the router again for every open port. Starting twice is one renewal; stopping waits for the round in progress, which is interrupted. |
+| `StartRenewal(ctx)` / `StopRenewal(ctx) error` | Start and stop asking the router again for every open port. Starting twice is one renewal; stopping interrupts the round in progress and waits until it has ended, for as long as its context lasts. |
 | `Shutdown(ctx) error` | Stops the renewal, drains the aggregates and closes the read model it opened. Ports stay open on the router: an arrow outlives Core. |
 
 A router that refuses is never an error of `Expose` or `Release`: it is logged, and shows as `Open: false` in `Ports`. What they return is a failure to read or record.
@@ -116,6 +116,8 @@ In both orders a port the router may have open is recorded as open. When Core di
 - **Open** asks each protocol in order and stops at the first that says yes. It remembers until when the router said the port stays open, counted from the moment before it asked, on the wall clock: a computer that slept has lost its leases too.
 - **Close** asks every protocol, because the one that opened the port may have been another process.
 - One exchange, over all protocols, has 20 seconds.
+- The router is asked one thing at a time, in the order it was told. Whoever asks stops waiting as soon as its context ends. NAT-PMP can't be interrupted, so an exchange that was given up may go on for up to 3 seconds more. The next one waits for it, so a port that is closed can't be opened again by an older request. `Shutdown` waits for it too.
+- What a context ended before it was done is never recorded as done: a port whose closing was interrupted stays recorded as open.
 
 A lock covers opening, closing, moving and releasing, so a renewal can't open a port again that is just being closed. Reserving has a lock of its own and never waits for a router.
 
@@ -139,6 +141,18 @@ NAT-PMP exchanges have 3 seconds each: the library's own retries take about two 
 `internal/renewal` asks again for every port recorded as open: once when it starts, and then each half lease. That keeps a lease from running out, gives a port back to a router that restarted and forgot it, and opens the ones a router refused before.
 
 The app layer starts it after the ports of runs that ended with the last Core have been closed, so the first round can't open them again. It is stopped first thing at shutdown.
+
+### Shutdown
+
+A phase of the shutdown gets a share of the time, about 1.4 seconds for the whole runtime repository. No wait here takes all of what its phase has left (`shutdown.Share`), so the event stores after it can still drain:
+
+| Wait | Has | If the router doesn't answer |
+|---|---|---|
+| `app.Container` for the renewal | A quarter | The round is interrupted, and `Shutdown` waits for it again |
+| `exposure.Stop` for the ports of the runs that just ended | Half | They are interrupted, and it waits until they have ended |
+| `Shutdown`, first for the renewal, then its own aggregate, then the router | A quarter for each of the two waits | The aggregate has drained by then |
+
+What wasn't closed is still recorded as open, and is closed at the next start.
 
 A Core that dies leaves its ports open for at most one lease. The next start closes them earlier.
 

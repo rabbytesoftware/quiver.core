@@ -27,7 +27,7 @@ func TestNoPorts_HoldNothingAndOpenNothing(
 	require.NoError(t, none.Expose(t.Context(), "owner", []string{"GAME_PORT"}))
 	require.NoError(t, none.Release(t.Context(), "owner"))
 	none.StartRenewal(t.Context())
-	none.StopRenewal()
+	require.NoError(t, none.StopRenewal(t.Context()))
 	reserved, err := none.Ports(t.Context(), "owner")
 
 	require.NoError(t, err)

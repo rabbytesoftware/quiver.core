@@ -31,6 +31,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 )
 
+const stoppingParts = 4
+
 type Container struct {
 	Arrow      usecases.ArrowUsecase
 	Runtime    usecases.RuntimeUsecase
@@ -104,7 +106,9 @@ func (c *Container) Shutdown(
 ) error {
 	var errs []error
 
-	c.stopBackgroundWork()
+	if err := c.stopBackgroundWork(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("app container: renewal of ports: %w", err))
+	}
 
 	if err := c.DrainUpdates(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("app container: %w", err))
@@ -125,12 +129,16 @@ func (c *Container) Shutdown(
 	return errors.Join(errs...)
 }
 
-func (c *Container) stopBackgroundWork() {
+func (c *Container) stopBackgroundWork(
+	ctx context.Context,
+) error {
 	if c.repos == nil {
-		return
+		return nil
 	}
 	c.repos.Arrow.StopWatchingVersions()
-	c.repos.Runtime.StopRenewal()
+	part, release := shutdown.Share(ctx, stoppingParts)
+	defer release()
+	return c.repos.Runtime.StopRenewal(part)
 }
 
 // DrainUpdates waits for the update commits still in flight; see

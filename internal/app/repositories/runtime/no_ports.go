@@ -56,5 +56,8 @@ func (noPorts) StartRenewal(
 ) {
 }
 
-func (noPorts) StopRenewal() {
+func (noPorts) StopRenewal(
+	context.Context,
+) error {
+	return nil
 }

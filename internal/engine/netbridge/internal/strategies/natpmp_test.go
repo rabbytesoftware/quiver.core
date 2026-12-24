@@ -256,6 +256,22 @@ func TestNATPMP_Forward_LeaseUnderASecond_IsNeverADeletion(
 	}, mockClient.addPortMappingCalls)
 }
 
+func TestNATPMP_ContextThatIsOver_AsksNothing(
+	t *testing.T,
+) {
+	mockClient := &mockNATPMPClient{}
+	s := &natpmpStrategy{
+		gateway:   func() (net.IP, error) { return net.ParseIP("192.168.1.1"), nil },
+		newClient: func(net.IP) natpmpClient { return mockClient },
+	}
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.ErrorIs(t, s.Forward(over, 8080, netbridge.ProtocolTCPUDP, time.Hour), context.Canceled)
+	require.ErrorIs(t, s.Reverse(over, 8080, netbridge.ProtocolTCPUDP), context.Canceled)
+	assert.Empty(t, mockClient.addPortMappingCalls)
+}
+
 func TestNATPMP_Reverse_NoGateway(
 	t *testing.T,
 ) {

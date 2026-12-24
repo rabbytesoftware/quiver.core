@@ -168,7 +168,9 @@ type Runtime interface {
 	ServiceRuns(
 		ctx context.Context,
 	) ([]domain.Namespace, error)
-	StopRenewal()
+	StopRenewal(
+		ctx context.Context,
+	) error
 }
 
 type runtimeRepository struct {
@@ -426,6 +428,8 @@ func (s *runtimeRepository) ServiceRuns(
 	return serviceruns.ServiceRuns(ctx, s.listRuntimeAggregates, s.GetRuntime)
 }
 
-func (s *runtimeRepository) StopRenewal() {
-	s.exposure.StopRenewal()
+func (s *runtimeRepository) StopRenewal(
+	ctx context.Context,
+) error {
+	return s.exposure.StopRenewal(ctx)
 }

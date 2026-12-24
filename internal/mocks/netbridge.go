@@ -9,15 +9,16 @@ import (
 )
 
 type Netbridge struct {
-	ReserveErr  error
-	ExposeErr   error
-	ReleaseErr  error
-	PortsErr    error
-	ReassignErr error
-	ShutdownErr error
-	Closed      bool
-	HandOut     map[string]int
-	OnExpose    func(owner string, names []string)
+	ReserveErr     error
+	ExposeErr      error
+	ReleaseErr     error
+	PortsErr       error
+	ReassignErr    error
+	StopRenewalErr error
+	ShutdownErr    error
+	Closed         bool
+	HandOut        map[string]int
+	OnExpose       func(owner string, names []string)
 
 	mu       sync.Mutex
 	requests []netbridge.PortRequest
@@ -136,8 +137,11 @@ func (m *Netbridge) StartRenewal(
 	m.record("start renewal")
 }
 
-func (m *Netbridge) StopRenewal() {
+func (m *Netbridge) StopRenewal(
+	_ context.Context,
+) error {
 	m.record("stop renewal")
+	return m.StopRenewalErr
 }
 
 func (m *Netbridge) Shutdown(

@@ -133,3 +133,98 @@ func TestRouter_LooksForARouterUntilThereIsOne(
 
 	assert.Equal(t, []string{"open 9000 tcp for 1h0m0s", "open 9001 tcp for 1h0m0s"}, gateway.Asked())
 }
+
+type silentGateway struct {
+	mocks.Router
+	asked    chan struct{}
+	answered chan struct{}
+}
+
+func newSilentGateway() *silentGateway {
+	return &silentGateway{asked: make(chan struct{}, 1), answered: make(chan struct{})}
+}
+
+func (s *silentGateway) Forward(
+	ctx context.Context,
+	port int,
+	protocol netbridge.Protocol,
+	lease time.Duration,
+) error {
+	s.asked <- struct{}{}
+	<-s.answered
+	return s.Router.Forward(ctx, port, protocol, lease)
+}
+
+func askedInVain(
+	t *testing.T,
+	r router.Router,
+	gateway *silentGateway,
+) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	opened := make(chan error, 1)
+	go func() { opened <- r.Open(ctx, 9000, netbridge.ProtocolTCP) }()
+	<-gateway.asked
+	cancel()
+
+	err := <-opened
+	require.ErrorIs(t, err, router.ErrRefused)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, r.IsOpen(9000))
+}
+
+func TestRouter_ThatDoesNotAnswer_IsNotWaitedForAfterACancel(
+	t *testing.T,
+) {
+	gateway := newSilentGateway()
+	r := router.New(found(gateway), time.Hour, newClock().now)
+	askedInVain(t, r, gateway)
+
+	closed := make(chan error, 1)
+	go func() { closed <- r.Close(context.Background(), 9000, netbridge.ProtocolTCP) }()
+	close(gateway.answered)
+
+	require.NoError(t, <-closed)
+	assert.Equal(t, []string{"open 9000 tcp for 1h0m0s", "close 9000 tcp"}, gateway.Asked(), "a close is asked after the open that was given up")
+}
+
+func TestRouter_Stop_WaitsForWhatWasGivenUp(
+	t *testing.T,
+) {
+	gateway := newSilentGateway()
+	r := router.New(found(gateway), time.Hour, newClock().now)
+	askedInVain(t, r, gateway)
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.ErrorIs(t, r.Stop(over), context.Canceled)
+	close(gateway.answered)
+
+	require.NoError(t, r.Stop(context.Background()))
+	assert.Equal(t, []string{"open 9000 tcp for 1h0m0s"}, gateway.Asked())
+}
+
+func TestRouter_Stop_AsksNothingMore(
+	t *testing.T,
+) {
+	gateway := &mocks.Router{}
+	r := router.New(found(gateway), time.Hour, newClock().now)
+	require.NoError(t, r.Stop(context.Background()))
+
+	require.ErrorIs(t, r.Open(context.Background(), 9000, netbridge.ProtocolTCP), router.ErrRefused)
+	require.ErrorIs(t, r.Close(context.Background(), 9000, netbridge.ProtocolTCP), router.ErrRefused)
+	assert.Empty(t, gateway.Asked())
+}
+
+func TestRouter_NothingIsAskedForAContextThatIsOver(
+	t *testing.T,
+) {
+	gateway := &mocks.Router{}
+	r := router.New(found(gateway), time.Hour, newClock().now)
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.ErrorIs(t, r.Open(over, 9000, netbridge.ProtocolTCP), context.Canceled)
+	require.NoError(t, r.Stop(context.Background()))
+	assert.Empty(t, gateway.Asked())
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
@@ -21,7 +22,10 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/store"
 )
 
-const maxAllocateAttempts = 64
+const (
+	maxAllocateAttempts = 64
+	stoppingParts       = 4
+)
 
 type Netbridge interface {
 	Reserve(
@@ -51,7 +55,9 @@ type Netbridge interface {
 	StartRenewal(
 		ctx context.Context,
 	)
-	StopRenewal()
+	StopRenewal(
+		ctx context.Context,
+	) error
 	Shutdown(
 		ctx context.Context,
 	) error
@@ -345,8 +351,10 @@ func (n *netbridgeService) StartRenewal(
 	n.renewal.Start(ctx)
 }
 
-func (n *netbridgeService) StopRenewal() {
-	n.renewal.Stop()
+func (n *netbridgeService) StopRenewal(
+	ctx context.Context,
+) error {
+	return n.renewal.Stop(ctx)
 }
 
 func (n *netbridgeService) renewAll(
@@ -361,6 +369,9 @@ func (n *netbridgeService) renewAll(
 		return
 	}
 	for _, port := range all {
+		if ctx.Err() != nil {
+			return
+		}
 		n.renew(ctx, port.Port)
 	}
 }
@@ -381,18 +392,36 @@ func (n *netbridgeService) renew(
 func (n *netbridgeService) Shutdown(
 	ctx context.Context,
 ) error {
-	n.StopRenewal()
-	err := n.ax.Shutdown(ctx)
+	err := errors.Join(n.stopRenewalInPart(ctx), n.ax.Shutdown(ctx), n.stopAskingInPart(ctx))
 	if !n.ownsReadModel {
 		return err
 	}
 	return errors.Join(err, n.readModel.Close())
 }
 
+func (n *netbridgeService) stopRenewalInPart(
+	ctx context.Context,
+) error {
+	part, release := shutdown.Share(ctx, stoppingParts)
+	defer release()
+	return n.renewal.Stop(part)
+}
+
+func (n *netbridgeService) stopAskingInPart(
+	ctx context.Context,
+) error {
+	part, release := shutdown.Share(ctx, stoppingParts)
+	defer release()
+	return n.router.Stop(part)
+}
+
 func (n *netbridgeService) record(
 	ctx context.Context,
 	command asynxModels.Command[ports.PortAllocation],
 ) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	_, err := n.ax.Send(ctx, command)
 	if err != nil {
 		return err

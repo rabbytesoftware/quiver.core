@@ -77,17 +77,21 @@ func (s *natpmpStrategy) Forward(
 	}
 	client := s.newClient(gw)
 	for _, proto := range natpmpProtocols(protocol) {
-		err = errors.Join(err, mapPort(client, proto, port, lease))
+		err = errors.Join(err, mapPort(ctx, client, proto, port, lease))
 	}
 	return err
 }
 
 func mapPort(
+	ctx context.Context,
 	client natpmpClient,
 	proto string,
 	port int,
 	lease time.Duration,
 ) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	mapped, err := client.AddPortMapping(proto, port, port, int(max(lease, time.Second)/time.Second))
 	if err != nil {
 		return err
@@ -110,9 +114,21 @@ func (s *natpmpStrategy) Reverse(
 	}
 	client := s.newClient(gw)
 	for _, proto := range natpmpProtocols(protocol) {
-		_, closeErr := client.AddPortMapping(proto, port, 0, 0)
-		err = errors.Join(err, closeErr)
+		err = errors.Join(err, unmapPort(ctx, client, proto, port))
 	}
+	return err
+}
+
+func unmapPort(
+	ctx context.Context,
+	client natpmpClient,
+	proto string,
+	port int,
+) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	_, err := client.AddPortMapping(proto, port, 0, 0)
 	return err
 }
 

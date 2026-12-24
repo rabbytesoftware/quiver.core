@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -64,26 +66,76 @@ func TestFollow(
 	}
 }
 
-func TestFollow_DoesNotWaitForTheRouter(
+type silentRouter struct {
+	mocks.Netbridge
+	asked chan struct{}
+	ended error
+}
+
+func (s *silentRouter) Expose(
+	ctx context.Context,
+	_ string,
+	_ []string,
+) error {
+	close(s.asked)
+	<-ctx.Done()
+	s.ended = ctx.Err()
+	return s.ended
+}
+
+func TestStop_EndsWhatARouterKeepsWaiting(
 	t *testing.T,
 ) {
-	asked, answer := make(chan struct{}), make(chan struct{})
-	ports := &mocks.Netbridge{OnExpose: func(string, []string) {
-		close(asked)
-		<-answer
-	}}
-	e := exposure.New(ports, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+	synctest.Test(t, func(t *testing.T) {
+		silent := &silentRouter{asked: make(chan struct{})}
+		e := exposure.New(silent, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+			return &domainRuntime.ArrowRuntime{}, nil
+		})
+		e.Follow(game)
+		<-silent.asked
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		began := time.Now()
+
+		require.ErrorIs(t, e.Stop(ctx), context.DeadlineExceeded)
+
+		assert.Equal(t, 30*time.Second, time.Since(began), "half of the time is left")
+		assert.Equal(t, context.Canceled, silent.ended, "nothing goes on after Stop")
+		assert.Empty(t, silent.Calls())
+	})
+}
+
+func TestStop_BeginsNothingThatStillWaitedForItsTurn(
+	t *testing.T,
+) {
+	silent := &silentRouter{asked: make(chan struct{})}
+	e := exposure.New(silent, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
 		return &domainRuntime.ArrowRuntime{}, nil
 	})
-
 	e.Follow(game)
-	<-asked
-	expired, cancel := context.WithCancel(t.Context())
+	<-silent.asked
+	e.Follow("github.com/acme/other@stable")
+	e.Recover([]domain.Namespace{game, "github.com/acme/other@stable"})
+	over, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	require.ErrorIs(t, e.Stop(expired), context.Canceled)
-	close(answer)
+	require.ErrorIs(t, e.Stop(over), context.Canceled)
 	require.NoError(t, e.Stop(t.Context()))
+
+	assert.Empty(t, silent.Calls())
+}
+
+func TestStopRenewal_SaysWhenItHasNotEnded(
+	t *testing.T,
+) {
+	ports := &mocks.Netbridge{StopRenewalErr: context.DeadlineExceeded}
+	e := exposure.New(ports, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) { return nil, nil })
+
+	require.ErrorIs(t, e.StopRenewal(t.Context()), context.DeadlineExceeded)
+	e.Recover(nil)
+
+	require.NoError(t, e.Stop(t.Context()))
+	assert.Equal(t, []string{"stop renewal"}, ports.Calls())
 }
 
 func TestFollow_AfterStopTellsNothing(

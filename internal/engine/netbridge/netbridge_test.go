@@ -458,7 +458,7 @@ func TestRestart_OpenPortsAreOpenedAgainAndClosedOnesAreNot(
 	after.StartRenewal(context.Background())
 	after.ticks <- *after.now
 	after.ticks <- *after.now
-	after.StopRenewal()
+	require.NoError(t, after.StopRenewal(context.Background()))
 
 	assert.Empty(t, before.router.Asked(), "Shutdown leaves the router as it is")
 	assert.Subset(t, []string{asksOpen(free[0])}, after.router.Asked())
@@ -495,7 +495,7 @@ func TestStoresThatFail(
 	require.ErrorIs(t, f.Reassign(ctx, game, nightly), broken)
 	f.StartRenewal(ctx)
 	f.ticks <- *f.now
-	f.StopRenewal()
+	require.NoError(t, f.StopRenewal(ctx))
 	assert.Empty(t, f.router.Asked())
 }
 
@@ -513,6 +513,71 @@ func TestShutdown_TakesNothingMore(
 	require.Error(t, f.Expose(ctx, game, []string{"GAME_PORT"}))
 	require.Error(t, f.Reassign(ctx, game, nightly))
 	require.Error(t, f.Release(ctx, game))
+}
+
+type silentRouter struct {
+	mocks.Router
+	asked    chan struct{}
+	answered chan struct{}
+}
+
+func (s *silentRouter) Forward(
+	context.Context,
+	int,
+	domainNetbridge.Protocol,
+	time.Duration,
+) error {
+	s.asked <- struct{}{}
+	<-s.answered
+	return nil
+}
+
+func TestShutdown_WithARouterThatDoesNotAnswer(
+	t *testing.T,
+) {
+	t.Run("leaves time for the ports to be written", inBubble(endsInParts))
+}
+
+func endsInParts(
+	t *testing.T,
+) {
+	silent := &silentRouter{asked: make(chan struct{}, 1), answered: make(chan struct{})}
+	f := newFixture(t, func(b *netbridge.Builder) { b.WithStrategies([]strategies.Strategy{silent}) })
+	free := netbridge.FreePorts(t, 1)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+	exposing, giveUp := context.WithCancel(context.Background())
+	exposed := make(chan error, 1)
+	go func() { exposed <- f.Expose(exposing, game, []string{"GAME_PORT"}) }()
+	<-silent.asked
+	giveUp()
+	require.NoError(t, <-exposed)
+	ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
+	defer cancel()
+	began := time.Now()
+
+	require.ErrorIs(t, f.Shutdown(ctx), context.DeadlineExceeded)
+
+	assert.Equal(t, 4*time.Second, time.Since(began), "a quarter of the time, for the answer that never came")
+	close(silent.answered)
+}
+
+func TestExpose_InterruptedWhileClosing_StaysRecordedAsOpen(
+	t *testing.T,
+) {
+	dir := t.TempDir()
+	free := netbridge.FreePorts(t, 1)
+	before := newFixture(t, onDisk(t, dir))
+	before.reserve(t, game, tcp("GAME_PORT", free[0]))
+	before.expose(t, game, "GAME_PORT")
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.ErrorIs(t, before.Expose(over, game, nil), context.Canceled)
+	require.NoError(t, before.Shutdown(context.Background()))
+
+	after := newFixture(t, onDisk(t, dir))
+	after.expose(t, game)
+
+	assert.Equal(t, []string{asksClose(free[0])}, after.router.Asked())
 }
 
 func onDisk(

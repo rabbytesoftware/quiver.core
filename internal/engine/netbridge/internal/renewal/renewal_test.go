@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/renewal"
 )
@@ -27,8 +28,8 @@ func TestRenewal_RenewsOnceWhenItStartsAndOncePerTick(
 	<-renewed
 	ticks <- time.Time{}
 	<-renewed
-	r.Stop()
-	r.Stop()
+	require.NoError(t, r.Stop(context.Background()))
+	require.NoError(t, r.Stop(context.Background()))
 
 	_, more := <-renewed
 	assert.False(t, more, "the ticker is let go, and nothing is renewed after Stop")
@@ -48,7 +49,7 @@ func TestRenewal_StopsWithItsContext(
 	cancel()
 
 	<-stopped
-	r.Stop()
+	require.NoError(t, r.Stop(context.Background()))
 }
 
 func TestRenewal_StartsAgainAfterStop(
@@ -62,8 +63,30 @@ func TestRenewal_StartsAgainAfterStop(
 
 	r.Start(context.Background())
 	<-renewed
-	r.Stop()
+	require.NoError(t, r.Stop(context.Background()))
 	r.Start(context.Background())
 	<-renewed
-	r.Stop()
+	require.NoError(t, r.Stop(context.Background()))
+}
+
+func TestRenewal_StopWaitsNoLongerThanItsContext(
+	t *testing.T,
+) {
+	renewing, answered := make(chan struct{}), make(chan struct{})
+	r := renewal.New(
+		func(context.Context) {
+			close(renewing)
+			<-answered
+		},
+		func() (<-chan time.Time, func()) { return nil, func() {} },
+	)
+	r.Start(context.Background())
+	<-renewing
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.ErrorIs(t, r.Stop(over), context.Canceled)
+	close(answered)
+
+	require.NoError(t, r.Stop(context.Background()))
 }

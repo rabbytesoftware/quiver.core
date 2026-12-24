@@ -2,12 +2,16 @@ package exposure
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
+
+const stopParts = 2
 
 type Exposure interface {
 	Follow(
@@ -16,7 +20,9 @@ type Exposure interface {
 	Recover(
 		known []domain.Namespace,
 	)
-	StopRenewal()
+	StopRenewal(
+		ctx context.Context,
+	) error
 	Stop(
 		ctx context.Context,
 	) error
@@ -80,17 +86,23 @@ func (e *exposure) startRenewal(
 ) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.renewalStopped {
+	if e.renewalStopped || ctx.Err() != nil {
 		return
 	}
 	e.ports.StartRenewal(ctx)
 }
 
-func (e *exposure) StopRenewal() {
+func (e *exposure) StopRenewal(
+	ctx context.Context,
+) error {
+	e.refuseRenewal()
+	return e.ports.StopRenewal(ctx)
+}
+
+func (e *exposure) refuseRenewal() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.renewalStopped = true
-	e.ports.StopRenewal()
 }
 
 func (e *exposure) settle(
@@ -99,6 +111,9 @@ func (e *exposure) settle(
 ) {
 	e.settling.Lock()
 	defer e.settling.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	rt, err := e.current(ctx, ns)
 	if err != nil {
 		slog.WarnContext(ctx, "runtime: ports not settled, the arrow's state is unreadable", "ns", ns, "err", err)
@@ -126,18 +141,11 @@ func (e *exposure) Stop(
 	ctx context.Context,
 ) error {
 	e.refuse()
-	settled := make(chan struct{})
-	go func() {
-		e.following.Wait()
-		close(settled)
-	}()
-	defer e.interrupt()
-	select {
-	case <-settled:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	closing, release := shutdown.Share(ctx, stopParts)
+	defer release()
+	err := shutdown.WaitFor(closing, e.following.Wait)
+	e.interrupt()
+	return errors.Join(err, shutdown.WaitFor(ctx, e.following.Wait))
 }
 
 func (e *exposure) refuse() {
