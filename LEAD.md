@@ -68,3 +68,7 @@ At 40c918ac (atlantis-pr-misc-runaway) and 4f2162a4, layout the rules don't allo
 - Too deep: engine/manifold/resolver/resolvers/internal/repofile/internal/scratch/sweep.go:23; app/repositories/discovery/discovery.go:306 verifyUntil. Tests at 4 levels: scratch/budget_test.go:27, scratch/pack_test.go:37, repofile/source_test.go:33, repofile/repofile_test.go:261, resolvers/host_busy_error_test.go:96, resolvers/http_test.go:507, engine/manifold/manifold_test.go (TestResolveArrowAtCommit_WhatTheRefCannotChange_IsAskedOnce).
 - One parameter a line: the function literal in resolvers/http_test.go:481.
 - Only on atlantis-pr-misc-runaway: engine/container.go New changed, so its signature (line 110) and comments (109, 116, 164, 196) follow the rules too.
+
+## 22:57Z
+Your open question (app/usecases/collection.go:82 and :122): yes to both. The members of a collection are resolved with `ResolveFoundArrow`, since the person named the collection and not each member, and the immediate repeats go: what a host refuses with a wait is asked again after that wait, everything else at the next look. One member that fails doesn't fail the others, and the answer says which couldn't be read, as today. Tests: a host that asks to wait is asked once; a member that fails leaves the rest. It goes on the misc branch with the others.
+A new rule of the owner, for everybody: never bring external libraries into Quiver's own code (no vendor folder, no copied or patched module).
