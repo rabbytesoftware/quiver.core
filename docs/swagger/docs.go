@@ -1722,6 +1722,71 @@ const docTemplate = `{
                 }
             }
         },
+        "/runtime/{ns}/output": {
+            "get": {
+                "description": "Returns what the last run of a method printed, normal and error output together, in the order it was written. Without method, the last run of execute. Use the WebSocket upgrade on the same route to follow a run while it prints.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "runtime"
+                ],
+                "summary": "Read output",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Method name (default execute)",
+                        "name": "method",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "How many of the last lines (default 200, at most 5000)",
+                        "name": "tail",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.QueryResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/output.DTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "404": {
+                        "description": "Arrow not found, or the method never ran (output_not_found)",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/runtime/{ns}/{method}": {
             "post": {
                 "description": "Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.",
@@ -2186,6 +2251,9 @@ const docTemplate = `{
         "config.Arrows": {
             "type": "object",
             "properties": {
+                "app_watch_interval": {
+                    "type": "string"
+                },
                 "auto_retry": {
                     "$ref": "#/definitions/config.ArrowAutoRetry"
                 },
@@ -2264,6 +2332,15 @@ const docTemplate = `{
                     "type": "integer",
                     "maximum": 65535,
                     "minimum": 1
+                }
+            }
+        },
+        "config.Output": {
+            "type": "object",
+            "properties": {
+                "max_bytes": {
+                    "type": "integer",
+                    "minimum": 2
                 }
             }
         },
@@ -2562,6 +2639,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "path": {
+                    "type": "string"
+                },
+                "process": {
                     "type": "string"
                 }
             }
@@ -3807,6 +3887,9 @@ const docTemplate = `{
                 "netbridge": {
                     "$ref": "#/definitions/config.Netbridge"
                 },
+                "output": {
+                    "$ref": "#/definitions/config.Output"
+                },
                 "recommendation": {
                     "$ref": "#/definitions/config.Recommendation"
                 },
@@ -3973,6 +4056,26 @@ const docTemplate = `{
                 "ProtocolTCPUDP"
             ]
         },
+        "output.DTO": {
+            "type": "object",
+            "properties": {
+                "execution_id": {
+                    "type": "string"
+                },
+                "method": {
+                    "type": "string"
+                },
+                "running": {
+                    "type": "boolean"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
         "platform.InferenceDTO": {
             "type": "object",
             "properties": {
@@ -4007,6 +4110,9 @@ const docTemplate = `{
                 },
                 "netbridge": {
                     "$ref": "#/definitions/config.Netbridge"
+                },
+                "output": {
+                    "$ref": "#/definitions/config.Output"
                 },
                 "recommendation": {
                     "$ref": "#/definitions/config.Recommendation"
