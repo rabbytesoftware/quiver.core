@@ -91,23 +91,33 @@ func TestCommands_EveryStage(
 		want    []error
 	}{
 		{
-			"enqueue the same arrow", Enqueue{Job: again}, "download.enqueued.local",
+			"enqueue the same arrow",
+			Enqueue{Job: again},
+			"download.enqueued.local",
 			[]error{apperrors.ErrAlreadyExists, apperrors.ErrAlreadyExists, apperrors.ErrAlreadyExists, nil, nil, nil},
 		},
 		{
-			"advance to queued", AdvanceStage{ID: id, Stage: downloadjob.StageQueued}, "download.advanced.local",
+			"advance to queued",
+			AdvanceStage{ID: id, Stage: downloadjob.StageQueued},
+			"download.advanced.local",
 			[]error{violation, nil, violation, violation, violation, violation},
 		},
 		{
-			"advance to downloading", AdvanceStage{ID: id, Stage: downloadjob.StageDownloading}, "download.advanced.local",
+			"advance to downloading",
+			AdvanceStage{ID: id, Stage: downloadjob.StageDownloading},
+			"download.advanced.local",
 			[]error{nil, violation, violation, violation, violation, violation},
 		},
 		{
-			"advance to installing", AdvanceStage{ID: id, Stage: downloadjob.StageInstalling}, "download.advanced.local",
+			"advance to installing",
+			AdvanceStage{ID: id, Stage: downloadjob.StageInstalling},
+			"download.advanced.local",
 			[]error{nil, nil, violation, violation, violation, violation},
 		},
 		{
-			"advance to an end", AdvanceStage{ID: id, Stage: downloadjob.StageDone}, "download.advanced.local",
+			"advance to an end",
+			AdvanceStage{ID: id, Stage: downloadjob.StageDone},
+			"download.advanced.local",
 			[]error{violation, violation, violation, violation, violation, violation},
 		},
 		{"replan", Replan{ID: id}, "download.replanned.local", stepsStarted},
@@ -116,7 +126,9 @@ func TestCommands_EveryStage(
 		{"move", Move{ID: id}, "download.moved.local", stepsStarted},
 		{"cancel", Cancel{ID: id, History: historyKept}, "download.cancelled.local", stepsStarted},
 		{
-			"finish", Finish{ID: id, Ending: failed, History: historyKept}, "download.finished.local",
+			"finish",
+			Finish{ID: id, Ending: failed, History: historyKept},
+			"download.finished.local",
 			[]error{nil, nil, nil, apperrors.ErrDownloadFinished, apperrors.ErrDownloadFinished, apperrors.ErrDownloadFinished},
 		},
 		{"clear finished", ClearFinished{}, "download.cleared.local", []error{nil, nil, nil, nil, nil, nil}},
@@ -160,6 +172,8 @@ func TestCommands_RefusedByTheRestOfTheQueue(
 	downloading, queued := jobAt("a", downloadjob.StageDownloading), jobAt("b", downloadjob.StageQueued)
 	paused := queueOfJobs(queued)
 	paused.Paused = true
+	pausedDownload := queueOfJobs(downloading)
+	pausedDownload.Paused = true
 	testCases := []struct {
 		name    string
 		command asynxModels.Command[downloadjob.Queue]
@@ -168,6 +182,7 @@ func TestCommands_RefusedByTheRestOfTheQueue(
 	}{
 		{"a second download", AdvanceStage{ID: "b", Stage: downloadjob.StageDownloading}, queueOfJobs(downloading, queued), apperrors.ErrStateViolation},
 		{"a download while paused", AdvanceStage{ID: "b", Stage: downloadjob.StageDownloading}, paused, apperrors.ErrStateViolation},
+		{"the steps of a paused download", AdvanceStage{ID: "a", Stage: downloadjob.StageInstalling}, pausedDownload, apperrors.ErrStateViolation},
 		{"pausing another than the front", Pause{ID: "b"}, queueOfJobs(downloading, queued), apperrors.ErrDownloadNotFront},
 		{"resuming another than the front", Resume{ID: "b"}, queueOfJobs(downloading, queued), apperrors.ErrDownloadNotFront},
 	}
@@ -202,15 +217,20 @@ func TestCommands_WhatTheyLeave(
 	}{
 		{"the first job", Enqueue{Job: jobAt("a", "")}, nil, *queueOfJobs(jobAt("a", downloadjob.StageQueued))},
 		{
-			"a new job waits behind the others", Enqueue{Job: jobAt("n", "")}, full(true),
+			"a new job waits behind the others",
+			Enqueue{Job: jobAt("n", "")},
+			full(true),
 			downloadjob.Queue{Paused: true, Jobs: []downloadjob.Job{installing, front, back, last, jobAt("n", downloadjob.StageQueued), done}},
 		},
 		{
-			"a job that starts its steps leaves the line", AdvanceStage{ID: "a", Stage: downloadjob.StageInstalling, Progress: progressOf(40)}, full(false),
+			"a job that starts its steps leaves the line",
+			AdvanceStage{ID: "a", Stage: downloadjob.StageInstalling, Progress: progressOf(40)},
+			full(false),
 			*queueOfJobs(installing, measuredFront, back, last, done),
 		},
 		{
-			"a pause ends with the last job that waits", AdvanceStage{ID: "b", Stage: downloadjob.StageInstalling},
+			"a pause ends with the last job that waits",
+			AdvanceStage{ID: "b", Stage: downloadjob.StageInstalling},
 			&downloadjob.Queue{Paused: true, Jobs: []downloadjob.Job{back}}, *queueOfJobs(jobAt("b", downloadjob.StageInstalling)),
 		},
 		{"another version", Replan{ID: "b", Target: replanned.Target, Retired: replanned.Retired}, full(false), *queueOfJobs(installing, front, replanned, last, done)},
@@ -219,18 +239,24 @@ func TestCommands_WhatTheyLeave(
 		{"moved to the front ends a pause", Move{ID: "c"}, full(true), *queueOfJobs(installing, last, front, back, done)},
 		{"the front moved to the front", Move{ID: "a"}, full(true), *full(false)},
 		{
-			"moved behind keeps a pause", Move{ID: "c", Position: 1}, full(true),
+			"moved behind keeps a pause",
+			Move{ID: "c", Position: 1},
+			full(true),
 			downloadjob.Queue{Paused: true, Jobs: []downloadjob.Job{installing, front, last, back, done}},
 		},
 		{"moved past the end", Move{ID: "a", Position: 99}, full(false), *queueOfJobs(installing, back, last, front, done)},
 		{"moved before the start", Move{ID: "b", Position: -1}, full(false), *queueOfJobs(installing, back, front, last, done)},
 		{"moved beside installing jobs only", Move{ID: "a", Position: 3}, queueOfJobs(installing, front), *queueOfJobs(installing, front)},
 		{
-			"cancelled", Cancel{ID: "b", Progress: progressOf(10), At: finishedAt(), History: historyKept}, full(false),
+			"cancelled",
+			Cancel{ID: "b", Progress: progressOf(10), At: finishedAt(), History: historyKept},
+			full(false),
 			*queueOfJobs(installing, front, last, endedJob("b", downloadjob.Ending{Outcome: downloadjob.StageCancelled}, progressOf(10)), done),
 		},
 		{
-			"failed, and only so many are kept", Finish{ID: "i", Ending: failed, Progress: progressOf(100), At: finishedAt(), History: 1}, full(false),
+			"failed, and only so many are kept",
+			Finish{ID: "i", Ending: failed, Progress: progressOf(100), At: finishedAt(), History: 1},
+			full(false),
 			*queueOfJobs(front, back, last, endedJob("i", failed, progressOf(100))),
 		},
 		{"cleared", ClearFinished{}, full(true), downloadjob.Queue{Paused: true, Jobs: []downloadjob.Job{installing, front, back, last}}},

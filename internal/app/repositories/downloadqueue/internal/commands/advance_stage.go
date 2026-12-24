@@ -39,6 +39,10 @@ func (c AdvanceStage) Validate(
 	if c.Stage == downloadjob.StageDownloading && !freeToDownload(queue) {
 		return refused(apperrors.ErrStateViolation)
 	}
+	pausedDownload := queue.Paused && job.Stage == downloadjob.StageDownloading
+	if c.Stage == downloadjob.StageInstalling && pausedDownload {
+		return refused(apperrors.ErrStateViolation)
+	}
 	return nil
 }
 
