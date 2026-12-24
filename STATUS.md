@@ -1,5 +1,5 @@
-WORKING 21:43Z, A: the mends on top of 1414726d. All ten points and the three answers are done on claude/atlantis-runaway at b504a7fb; the report below is of 39331ded and is rewritten at the end
-2026-12-24T21:55:29Z
+WORKING 22:01Z: points 11 to 26 and the layout, on claude/atlantis-pr-misc-runaway first; the long runs come after them. The report below is of 39331ded and is rewritten at the end
+2026-12-24T22:11:16Z
 
 ## Open questions
 
