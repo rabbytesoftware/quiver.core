@@ -131,3 +131,17 @@ func TestFollow_ABuildWithoutAVersion_IsRefused(
 	require.ErrorIs(t, err, apperrors.ErrStateViolation)
 	assert.Zero(t, settings.saves)
 }
+
+func TestFollow_ACallerThatLeaves_StopsNothingHalfWay(
+	t *testing.T,
+) {
+	cat, _ := newLibrary(t)
+	build := stableBuild()
+	require.NoError(t, selfarrow.EnsureRegistered(t.Context(), cat, &mocks.MockRuntime{}, build.Version, build.Commit, build.Channel))
+	ctx, leave := context.WithCancel(t.Context())
+	leave()
+
+	require.NoError(t, selfarrow.NewFollower(cat, &mocks.MockRuntime{}, &storedSettings{data: config.Defaults()}, build).Follow(ctx, "beta"))
+
+	assert.Equal(t, []domain.Namespace{selfNs().WithRef("beta")}, library(t, cat))
+}

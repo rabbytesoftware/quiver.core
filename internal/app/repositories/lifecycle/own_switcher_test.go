@@ -171,3 +171,22 @@ func TestSwitch_CoresOwnRowAndAQueueThatCannotBeRead_IsRefused(
 	require.ErrorIs(t, err, assert.AnError)
 	assert.Empty(t, own.Followed)
 }
+
+func TestSwitch_AnUpdateOfCoreIsQueuedWhileItWaitsForTheName_IsRefused(
+	t *testing.T,
+) {
+	s := ownRow(t, domain.ArrowStateReady, domain.SelectorOrderedChannel)
+	leave, err := s.lc.EnterName("update", row)
+	require.NoError(t, err)
+	refused := make(chan error, 1)
+	go func() {
+		_, _, err := s.lc.Switch(t.Context(), row, "nightly", nil)
+		refused <- err
+	}()
+
+	require.NoError(t, s.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbUpdate}))
+	leave()
+
+	require.ErrorIs(t, <-refused, apperrors.ErrStateViolation)
+	assert.Empty(t, s.own.Followed)
+}

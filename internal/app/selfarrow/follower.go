@@ -52,6 +52,7 @@ func (f *follower) Follow(
 	if !f.build.isStamped() {
 		return apperrors.NewStateViolation("switch", "run by a build without a version")
 	}
+	ctx = context.WithoutCancel(ctx)
 	previous, err := f.configure(channel)
 	if err != nil {
 		return fmt.Errorf("follow %s: %w", channel, err)

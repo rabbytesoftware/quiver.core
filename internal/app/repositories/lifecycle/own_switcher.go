@@ -31,6 +31,11 @@ func (s *ownSwitcher) Switch(
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("switch: %w", err)
 	}
+	letGo, err := s.names.Take(ctx, asked.Namespace)
+	if err != nil {
+		return downloadjob.Job{}, false, fmt.Errorf("switch: %w", err)
+	}
+	defer letGo()
 	current, isWaiting, err := s.queue.Find(ctx, asked.Namespace)
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("switch: %w", err)
@@ -70,11 +75,6 @@ func (s *ownSwitcher) follow(
 	if version.Arrow.SelectorKind.Family() != domain.SelectorChannel {
 		return "", fmt.Errorf("%s: %w", row.Ref(), apperrors.ErrChannelNotFound)
 	}
-	letGo, err := s.names.Take(ctx, asked.Namespace)
-	if err != nil {
-		return "", err
-	}
-	defer letGo()
 	if err := s.refuseBusy(ctx, asked.Namespace); err != nil {
 		return "", err
 	}
