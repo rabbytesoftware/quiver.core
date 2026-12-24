@@ -582,8 +582,6 @@ func (s *stubConstraintResolver) Refs(_ context.Context, _ domain.Namespace) (do
 	return snap, nil
 }
 
-// stubHost is a git host as manifold sees one. The resolver is injected
-// whole, so nothing in these tests reaches a raw file URL.
 type stubHost struct {
 	metadata    domain.RepoMetadata
 	metadataErr error
@@ -672,12 +670,8 @@ func TestRepoMetadata(
 
 			got, err := m.RepoMetadata(context.Background(), "github.com/user/repo")
 
-			if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("error = %v, want %v", err, tc.wantErr)
-			}
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("metadata = %+v, want %+v", got, tc.want)
-			}
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.want, got)
 		})
 	}
 }

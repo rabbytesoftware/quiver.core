@@ -36,7 +36,7 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 | Method | Purpose |
 |--------|---------|
 | `GetArrow(ctx, ns) (ManifestFile, error)` | Read cached raw manifest. Returns `ErrNotCached` if absent. Returns `ErrStale` *with* the file content when TTL expired. Returns `ErrConfirmedAbsent` for a fresh not-found marker, with only the marker's `Commit` set. |
-| `PutArrowNotFound(ctx, ns, commit) error` | Record that `ns` definitively has no manifest (at `commit`, when known), for one TTL. |
+| `PutArrowNotFound(ctx, ns, commit) error` | Record that `ns` definitively has no manifest (at `commit`, when known), for one TTL. Only for a fetch that reached the repository and found none: recording a network failure would turn it into a false "not found" for a whole TTL. |
 | `PutArrow(ctx, ns, file) error` | Write raw manifest verbatim, write meta sidecar, ensure namespace workdir exists. |
 | `DeleteArrow(ctx, ns) error` | Idempotent delete of the manifest + meta files. Staging a manifest (`arrow.RefreshToTarget`: an update's target, a restore, or the one-shot retry after a fetch checksum mismatch) deletes before it writes, so the next read never serves the replaced copy. |
 | `ListVersions(ctx, ns) ([]string, error)` | List all `@ref` suffixes (catalog selectors) cached under the same bare namespace. |
@@ -47,7 +47,10 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 | `WorkDir(ctx, ns) (string, error)` | Return the namespace workdir path, creating it on first call. Single source of truth — callers must not compute paths themselves. |
 | `DeleteWorkDir(ctx, ns) error` | Remove the workdir tree. The cache (manifest + meta) is preserved. Prunes empty parent directories up to (but not including) `namespacesPath`, clearing macOS Finder metadata as needed. |
 | `FindStars(ctx, ns) (*int, error)` | The stars the newest indexed find of `ns`'s repository carries, whatever ref or path `ns` names. Nil when no search learned them: the index keeps 0 for "never learned", so 0 is never an answer. |
+| `SearchArrows(ctx, query) ([]IndexRow, error)` | Search the index built from every manifest that was cached. A row outlives the manifest it was built from, so a hit doesn't mean `GetArrow` succeeds. |
+| `ForgetArrow(ctx, ns) error` | Drop every indexed ref of the namespace. The cached manifests stay. |
 | `Start(ctx)` | Launch the sweep goroutine. Sweeps every `vault.sweep_interval` (default 5 min); exits when `ctx` is cancelled. |
+| `Close() error` | Release the index database that `New` opened. Idempotent; every method that uses the index answers `ErrClosed` afterwards. |
 
 All method signatures take `context.Context` for cancellation propagation, even for operations that perform purely synchronous filesystem work — this is consistent with the engine's envelope-typed interfaces introduced alongside the manifold port.
 

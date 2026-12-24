@@ -63,6 +63,16 @@ func TestNew_ARefreshedManifestIsAnnouncedWithItsStars(
 	}, <-hub)
 }
 
+func holdingDetail(
+	arrow domain.Arrow,
+) *arrowStoreMocks.MockCQRS {
+	return &arrowStoreMocks.MockCQRS{
+		GetDetailFn: func(context.Context, domain.Namespace) (*models.ArrowDetailView, error) {
+			return &models.ArrowDetailView{Metadata: arrow}, nil
+		},
+	}
+}
+
 func TestGetDetail_ShowsStars(
 	t *testing.T,
 ) {
@@ -76,12 +86,8 @@ func TestGetDetail_ShowsStars(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := &arrowStoreMocks.MockCQRS{
-				GetDetailFn: func(context.Context, domain.Namespace) (*models.ArrowDetailView, error) {
-					return &models.ArrowDetailView{Metadata: domain.Arrow{Namespace: testNs(), Stars: tc.row}}, nil
-				},
-			}
-			cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), &mocks.Vault{FindStarsResult: new(42)}, nil)
+			row := domain.Arrow{Namespace: testNs(), Stars: tc.row}
+			cat := arrowRepo.NewTestable(holdingDetail(row), newTestAsynxArrow(t), &mocks.Vault{FindStarsResult: new(42)}, nil)
 
 			view, err := cat.GetDetail(context.Background(), testNs())
 
@@ -99,20 +105,16 @@ func TestGetDetail_ChecksTheStarsOfACataloguedArrow(
 	_, err := axArrow.SendWait(context.Background(), arrowcmds.AddArrow{Namespace: ns})
 	require.NoError(t, err)
 	projected := make(chan domain.Arrow, 1)
-	r := &arrowStoreMocks.MockCQRS{
-		GetDetailFn: func(context.Context, domain.Namespace) (*models.ArrowDetailView, error) {
-			return &models.ArrowDetailView{Metadata: domain.Arrow{Namespace: ns}}, nil
-		},
-		ListFn: func(context.Context, *bool) ([]models.ArrowView, error) {
-			return []models.ArrowView{{
-				Namespace: ns.BareNamespace(),
-				Versions:  []models.VersionView{{Namespace: ns, Metadata: domain.Arrow{Namespace: ns}}},
-			}}, nil
-		},
-		ProjectFn: func(_ context.Context, arrow domain.Arrow) error {
-			projected <- arrow
-			return nil
-		},
+	r := holdingDetail(domain.Arrow{Namespace: ns})
+	r.ListFn = func(context.Context, *bool) ([]models.ArrowView, error) {
+		return []models.ArrowView{{
+			Namespace: ns.BareNamespace(),
+			Versions:  []models.VersionView{{Namespace: ns, Metadata: domain.Arrow{Namespace: ns}}},
+		}}, nil
+	}
+	r.ProjectFn = func(_ context.Context, arrow domain.Arrow) error {
+		projected <- arrow
+		return nil
 	}
 	hub := &recordingHub{}
 	m := &mocks.Manifold{RepoMetadataResult: domain.RepoMetadata{Stars: new(120)}}

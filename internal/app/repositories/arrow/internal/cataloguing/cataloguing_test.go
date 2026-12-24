@@ -487,7 +487,9 @@ func TestMarkUserInstalled(t *testing.T) {
 	}
 }
 
-func TestAdd_DetectionFails_AddsNothing(t *testing.T) {
+func TestAdd_DetectionFails_AddsNothing(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)
 	broken := errors.New("runtime store down")

@@ -19,88 +19,47 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/versioning"
 )
 
-// Manifold resolves arrow and quiver manifests from remote git repositories.
-// Given a namespace it fetches the YAML manifest, validates and parses it,
-// then validates the result with business rules.
 type Manifold interface {
-	// ResolveArrow fetches and validates an ArrowManifest for the given namespace.
-	// The returned aggregate includes compiled OS-specific targets in manifest.Targets.
-	// Also returns the raw manifest bytes and the filename it was resolved from.
-	// The returned arrow carries no Namespace, except when Fletcher drafted it
-	// from a ref other than the one namespace named (a branch whose release
-	// assets live under a tag): then Namespace is the bare namespace at the
-	// ref actually drafted, which is the revision the arrow really is.
 	ResolveArrow(
 		ctx context.Context,
 		namespace domain.Namespace,
 	) (*domain.Arrow, []byte, string, error)
 
-	// ResolveArrowAt fetches and validates an ArrowManifest at an explicit path
-	// within its repository, skipping the owning-collection lookup ResolveArrow
-	// performs for a quiver-hosted namespace. Use this when the caller already
-	// knows the arrow's location — e.g. Follow, which just derived it from the
-	// collection's own arrow list — to avoid re-resolving that same collection
-	// once per local arrow.
 	ResolveArrowAt(
 		ctx context.Context,
 		namespace domain.Namespace,
 		path string,
 	) (*domain.Arrow, []byte, string, error)
 
-	// ResolveCollection fetches and validates a Quiver for the given namespace.
 	ResolveCollection(
 		ctx context.Context,
 		namespace domain.Namespace,
 	) (*domain.Collection, error)
 
-	// ParseCollection translates and validates a raw quiver manifest (YAML or QUIVER.md bytes)
-	// without fetching from a remote source. Derives local arrow namespaces from ns.
 	ParseCollection(
 		data []byte,
 		ns domain.Namespace,
 	) (*domain.Collection, error)
 
-	// ParseArrow translates and validates a raw YAML arrow manifest without
-	// fetching from a remote source. Returns RuleErrors if validation fails.
 	ParseArrow(
 		data []byte,
 	) (*domain.Arrow, error)
 
-	// ListChannels buckets every tag a namespace's repository publishes
-	// into its channel. The repository's default branch is included as one
-	// more pointer channel only when the repository has no tags at all —
-	// not merely no ordered channels, genuinely zero tags of any kind,
-	// ordered or pointer: a repository that has cut even a single
-	// non-version tag already has a real channel to offer, so the moving
-	// default branch is never listed alongside it. It never fails just
-	// because the repository has no default branch — that only shrinks the
-	// result.
 	ListChannels(
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]ChannelInfo, error)
 
-	// Snapshot reads every tag, branch and the HEAD branch of ns's
-	// repository in one round trip, cached for the manifold's cache TTL.
 	Snapshot(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.RefSnapshot, error)
 
-	// FreshSnapshot is Snapshot read live from the remote, refreshing the
-	// cache: for a decision that must not act on a view up to a TTL old.
 	FreshSnapshot(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.RefSnapshot, error)
 
-	// ResolveArrowAtCommit fetches ns's manifest at commit, the commit ref
-	// resolved to, and returns it stamped with ns itself. Raw-file hosts serve
-	// a commit SHA as a ref; the clone path only checks out tags and branches,
-	// so when the fetch at the commit fails it falls back to ref — never to
-	// ns's own selector, which need not name a git ref at all — and the caller
-	// verifies the commit afterwards. A manifest that fetched but is invalid
-	// never falls back.
 	ResolveArrowAtCommit(
 		ctx context.Context,
 		ns domain.Namespace,

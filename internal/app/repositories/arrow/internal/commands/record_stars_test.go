@@ -15,49 +15,57 @@ import (
 
 var checkedAt = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 
-func TestRecordStars(
+func TestRecordStars_ReplacesTheNumberAndItsTime(
+	t *testing.T,
+) {
+	ns := testNs()
+	testCases := []struct {
+		name    string
+		current domain.Arrow
+		stars   *int
+		want    domain.Arrow
+	}{
+		{
+			name:    "learned again",
+			current: domain.Arrow{Namespace: ns, UserInstalled: true, Stars: new(100), StarsCheckedAt: checkedAt.Add(-time.Hour)},
+			stars:   new(120),
+			want:    domain.Arrow{Namespace: ns, UserInstalled: true, Stars: new(120), StarsCheckedAt: checkedAt},
+		},
+		{
+			name:    "learned nothing",
+			current: domain.Arrow{Namespace: ns},
+			want:    domain.Arrow{Namespace: ns, StarsCheckedAt: checkedAt},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			command := commands.RecordStars{Namespace: ns, Stars: tc.stars, CheckedAt: checkedAt}
+
+			require.NoError(t, command.Validate(&tc.current))
+			assert.Equal(t, tc.want, command.EmitEvent(&tc.current))
+		})
+	}
+}
+
+func TestRecordStars_IsRefused(
 	t *testing.T,
 ) {
 	ns := testNs()
 	testCases := []struct {
 		name    string
 		current *domain.Arrow
-		command commands.RecordStars
-		want    domain.Arrow
-		wantErr error
 	}{
-		{
-			name:    "the number and its time replace the row's",
-			current: &domain.Arrow{Namespace: ns, UserInstalled: true, Stars: new(100), StarsCheckedAt: checkedAt.Add(-time.Hour)},
-			command: commands.RecordStars{Namespace: ns, Stars: new(120), CheckedAt: checkedAt},
-			want:    domain.Arrow{Namespace: ns, UserInstalled: true, Stars: new(120), StarsCheckedAt: checkedAt},
-		},
-		{
-			name:    "a check that learned nothing records its time",
-			current: &domain.Arrow{Namespace: ns},
-			command: commands.RecordStars{Namespace: ns, CheckedAt: checkedAt},
-			want:    domain.Arrow{Namespace: ns, StarsCheckedAt: checkedAt},
-		},
-		{
-			name:    "the row is gone",
-			command: commands.RecordStars{Namespace: ns, Stars: new(120), CheckedAt: checkedAt},
-			wantErr: asynxModels.ErrValidation,
-		},
+		{name: "the row is gone"},
 		{
 			name:    "the row was checked later than this",
 			current: &domain.Arrow{Namespace: ns, Stars: new(130), StarsCheckedAt: checkedAt.Add(time.Second)},
-			command: commands.RecordStars{Namespace: ns, Stars: new(120), CheckedAt: checkedAt},
-			wantErr: asynxModels.ErrValidation,
 		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := tc.command.Validate(tc.current)
+			command := commands.RecordStars{Namespace: ns, Stars: new(120), CheckedAt: checkedAt}
 
-			require.ErrorIs(t, err, tc.wantErr)
-			if tc.wantErr == nil {
-				assert.Equal(t, tc.want, tc.command.EmitEvent(tc.current))
-			}
+			require.ErrorIs(t, command.Validate(tc.current), asynxModels.ErrValidation)
 		})
 	}
 }

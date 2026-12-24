@@ -16,11 +16,11 @@ The `Manifold` interface is the only surface the app layer imports.
 
 | Method | Inputs | Outputs |
 |---|---|---|
-| `ResolveArrow` | `ctx`, `namespace` | `*domain.Arrow`, raw `[]byte`, resolved filename, `error` |
+| `ResolveArrow` | `ctx`, `namespace` | `*domain.Arrow`, raw `[]byte`, resolved filename, `error`. The arrow has no `Namespace`, except when Fletcher drafted it from another ref than the one asked for (a branch whose release assets are under a tag): then it is the bare namespace at that ref. |
 | `ResolveCollection` | `ctx`, `namespace` | `*domain.Collection`, `error` |
 | `ParseArrow` | raw `[]byte` | `*domain.Arrow`, `error` |
 | `ParseCollection` | raw `[]byte`, `domain.Namespace` (collection ns) | `*domain.Collection`, `error` |
-| `ResolveArrowAt` | `ctx`, `namespace`, `path` | as `ResolveArrow`, at an explicit path inside the repository |
+| `ResolveArrowAt` | `ctx`, `namespace`, `path` | as `ResolveArrow`, at an explicit path inside the repository. For a caller that already knows where the file is, such as following a collection, so the collection isn't resolved again for each of its arrows. |
 | `ResolveArrowAtCommit` | `ctx`, `namespace`, `ref`, `commit` | as `ResolveArrow`, fetched at `commit` (falling back to `ref`) and stamped with `namespace` |
 | `ListChannels` | `ctx`, `namespace` | `[]ChannelInfo`, `error` |
 | `Snapshot` | `ctx`, `namespace` | `domain.RefSnapshot` (cached), `error` |

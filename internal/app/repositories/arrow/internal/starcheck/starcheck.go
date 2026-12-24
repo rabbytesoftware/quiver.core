@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/char2cs/asynx"
@@ -156,15 +157,11 @@ func (c *starCheck) known(
 	ns domain.Namespace,
 	rows []domain.Arrow,
 ) (stars *int, checkedAt time.Time) {
-	for _, row := range rows {
-		if row.StarsCheckedAt.After(checkedAt) {
-			stars, checkedAt = row.Stars, row.StarsCheckedAt
-		}
+	latest := latestChecked(rows)
+	if latest.Stars != nil {
+		return latest.Stars, latest.StarsCheckedAt
 	}
-	if stars != nil {
-		return stars, checkedAt
-	}
-	return c.found(ctx, ns), checkedAt
+	return c.found(ctx, ns), latest.StarsCheckedAt
 }
 
 func (c *starCheck) found(
@@ -182,18 +179,13 @@ func (c *starCheck) found(
 func (c *starCheck) rowsOf(
 	ctx context.Context,
 	repository string,
-) (rows []domain.Arrow) {
+) []domain.Arrow {
 	views, err := c.store.List(ctx, nil)
 	if err != nil {
 		slog.WarnContext(ctx, "arrow star check: list the rows", "repository", repository, "err", err)
 		return nil
 	}
-	for _, view := range views {
-		if view.Namespace.GetQUID() == repository {
-			rows = append(rows, metadataOf(view.Versions)...)
-		}
-	}
-	return rows
+	return rowsAmong(views, repository)
 }
 
 func (c *starCheck) isCatalogued(
@@ -208,6 +200,29 @@ func (c *starCheck) isDue(
 	checkedAt time.Time,
 ) bool {
 	return c.clock().Sub(checkedAt) >= starTTL()
+}
+
+func latestChecked(
+	rows []domain.Arrow,
+) domain.Arrow {
+	if len(rows) == 0 {
+		return domain.Arrow{}
+	}
+	return slices.MaxFunc(rows, func(a, b domain.Arrow) int {
+		return a.StarsCheckedAt.Compare(b.StarsCheckedAt)
+	})
+}
+
+func rowsAmong(
+	views []models.ArrowView,
+	repository string,
+) (rows []domain.Arrow) {
+	for _, view := range views {
+		rows = append(rows, metadataOf(view.Versions)...)
+	}
+	return slices.DeleteFunc(rows, func(row domain.Arrow) bool {
+		return row.Namespace.GetQUID() != repository
+	})
 }
 
 func metadataOf(

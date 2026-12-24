@@ -9,11 +9,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-// NewTestable exposes arrowService construction for unit tests. It registers no
-// projections, so a test that only exercises one method is not made to drive
-// the event loop.
 func NewTestable(
 	r arrowstore.Store,
 	axArrow asynx.Asynx[domain.Arrow],
@@ -21,11 +19,9 @@ func NewTestable(
 	m manifold.Manifold,
 	opts ...Option,
 ) Arrow {
-	return newService(r, axArrow, v, m, resolveOptions(opts))
+	return newService(r, axArrow, orEmpty(v), m, resolveOptions(opts))
 }
 
-// NewTestableProjecting builds an arrowService with its subscribers registered,
-// so tests can observe the order the single projection runs things in.
 func NewTestableProjecting(
 	r arrowstore.Store,
 	axArrow asynx.Asynx[domain.Arrow],
@@ -34,7 +30,7 @@ func NewTestableProjecting(
 	hub apphub.WebSocketHub,
 	opts ...Option,
 ) (Arrow, error) {
-	s := newService(r, axArrow, v, m, resolveOptions(opts))
+	s := newService(r, axArrow, orEmpty(v), m, resolveOptions(opts))
 
 	hooks, err := arrowinternal.RegisterReactions(axArrow, r, v, hub)
 	if err != nil {
@@ -43,4 +39,13 @@ func NewTestableProjecting(
 	s.Hooks = hooks
 
 	return s, nil
+}
+
+func orEmpty(
+	v vault.Vault,
+) vault.Vault {
+	if v == nil {
+		return &mocks.Vault{}
+	}
+	return v
 }
