@@ -201,3 +201,10 @@ G59. `Identity()` at bracket/advancer.go, deps/sync.go (`edgesToNs`) and bracket
 G60. docs/spec/http-api.md: "Moving a job that has to wait to 0 puts it at 1" isn't always so (L/mover.go:31-33 and 42-43); say it as usecases.md does.
 G61. `MoveJob` and `Move` stand in small interfaces of their own, `Lifecycle` and `Queue` don't grow. `noParentOf` in the arrow package's parent_of_fn.go gets a file and a test. One parameter a line at L/mover_test.go:18, L/enqueuer_test.go:317 and 324, L/internal/deps/install_place_test.go:204 and 221.
 G55 to G57 first if the merge isn't far yet, else right after it.
+
+## 23:27Z
+1bd18357 is taken for its last review. From your own list, as a small state on top of it (what the reviewers find comes to it):
+G62. A dependency that an update dropped stays installed when Core stops while its uninstall waits for its family. Every fault that is found gets mended: the next start sees what is still to be let go, from what is stored already and without a new list if there is a way, and does it once the family is free, unless something needs it again meanwhile. Test over a restart, with and without a new need.
+G63. Nesting: lifecycle/internal/bracket/advancer_test.go:76 (four levels), graph/graph.go:164, engine/manifold/ruleset/arrow/variable_refs.go:68, and the four functions of the downloads part you named (say which; the downloads may have changed them since, so only what is yours). The comments on interface methods in repositories/discovery/discovery.go and usecases/discovery.go go where the change touched them.
+G64. The downloads go on from 432e2fdb: 030ee638 is reviewed (one turn for each job, waits ended by the tests themselves, a settling at shutdown). You don't join it; the joining session brings both together. Say in STATUS what of yours stands on the ledger, `turned` or the turn of a family in a way that a turn for each job changes, so nothing is lost there.
+A new rule of the owner, for everybody: never bring external libraries into Quiver's own code (no vendor folder, no copied or patched module).
