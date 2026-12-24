@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit"
 )
@@ -58,7 +57,7 @@ func (a *admission) parentFor(
 		return len(extensionfit.ExtensionFit(parent, extension, a.platform)) == 0
 	})
 	if fitting < 0 {
-		return "", apperrors.NewExtensionNotAccepted(ns, extensionfit.ExtensionFit(installed[0], extension, a.platform))
+		return "", apperrors.NewExtensionNotAccepted(ns, extensionfit.ClosestFit(installed, extension, a.platform))
 	}
 	return installed[fitting].Namespace, nil
 }
@@ -67,24 +66,34 @@ func (a *admission) installedParents(
 	ctx context.Context,
 	bare domain.Namespace,
 ) ([]domain.Arrow, error) {
-	views, err := a.arrow.List(ctx, nil)
+	versions, err := a.arrow.ParentVersions(ctx, bare)
 	if err != nil {
-		return nil, fmt.Errorf("list the versions of %s: %w", bare, err)
-	}
-	position := slices.IndexFunc(views, func(view models.ArrowView) bool { return view.Namespace == bare })
-	if position < 0 {
-		return nil, nil
+		return nil, fmt.Errorf("read the versions of %s: %w", bare, err)
 	}
 	parents := []domain.Arrow{}
-	for _, version := range views[position].Versions {
-		found, err := a.installedRow(ctx, version.Namespace)
+	for _, version := range versions {
+		state, err := a.stateOf(ctx, version.Namespace)
 		if err != nil {
 			return nil, err
 		}
-		parents = append(parents, found...)
+		if !isUsable(state) {
+			continue
+		}
+		parents = append(parents, version)
 	}
 	slices.SortStableFunc(parents, lastUsedFirst)
 	return parents, nil
+}
+
+func (a *admission) stateOf(
+	ctx context.Context,
+	ns domain.Namespace,
+) (domain.ArrowState, error) {
+	state, err := a.runtime.GetState(ctx, ns)
+	if err != nil {
+		return "", fmt.Errorf("get state of %s: %w", ns, err)
+	}
+	return state, nil
 }
 
 func lastUsedFirst(
@@ -92,13 +101,6 @@ func lastUsedFirst(
 	other domain.Arrow,
 ) int {
 	return other.LastUsedAt.Compare(one.LastUsedAt)
-}
-
-func (a *admission) installedRow(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]domain.Arrow, error) {
-	return a.rowIf(ctx, ns, isUsable)
 }
 
 func isUsable(
@@ -111,27 +113,6 @@ func isUsableSoon(
 	state domain.ArrowState,
 ) bool {
 	return isUsable(state) || state == domain.ArrowStateInstalling
-}
-
-func (a *admission) rowIf(
-	ctx context.Context,
-	ns domain.Namespace,
-	wanted func(state domain.ArrowState) bool,
-) ([]domain.Arrow, error) {
-	state, err := a.runtime.GetState(ctx, ns)
-	if err != nil {
-		return nil, fmt.Errorf("get state of %s: %w", ns, err)
-	}
-	if !wanted(state) {
-		return nil, nil
-	}
-	row, err := a.arrow.Get(ctx, ns)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", ns, err)
-	}
-	installed := *row
-	installed.Namespace = ns
-	return []domain.Arrow{installed}, nil
 }
 
 func (a *admission) RequireNoneStranded(
@@ -164,9 +145,16 @@ func (a *admission) problemsWith(
 	parent domain.Arrow,
 	extension domain.Namespace,
 ) ([]extensionfit.Problem, error) {
-	installed, err := a.rowIf(ctx, extension, isUsableSoon)
-	if err != nil || len(installed) == 0 {
+	state, err := a.stateOf(ctx, extension)
+	if err != nil {
 		return nil, err
 	}
-	return extensionfit.ExtensionFit(parent, installed[0], a.platform), nil
+	if !isUsableSoon(state) {
+		return nil, nil
+	}
+	row, err := a.arrow.Get(ctx, extension)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", extension, err)
+	}
+	return extensionfit.ExtensionFit(parent, *row, a.platform), nil
 }

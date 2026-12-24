@@ -49,6 +49,15 @@ func extensionRunning(
 	}
 }
 
+func alsoStarting(
+	extension domain.Arrow,
+) domain.Arrow {
+	target := extension.Targets[domain.OSLinuxAMD64]
+	target.Lifecycle.Execute = target.Lifecycle.Install
+	extension.Targets[domain.OSLinuxAMD64] = target
+	return extension
+}
+
 func notAccepted(
 	step int,
 ) []extensionfit.Problem {
@@ -98,6 +107,16 @@ func TestJoinParent(
 			"no version takes it",
 			func(family *family) { family.rows[maps] = extensionRunning(maps, notAcceptedRun) },
 			nil, apperrors.NewExtensionNotAccepted(maps, notAccepted(0)),
+		},
+		{
+			"no version takes it, and the one that comes closest says why",
+			func(family *family) {
+				family.states[olderServer] = domain.ArrowStateReady
+				older := domain.Arrow{Extensions: []domain.ExtensionType{{Key: "map"}}, LastUsedAt: family.rows[olderServer].LastUsedAt}
+				family.rows[olderServer] = older
+				family.rows[maps] = alsoStarting(extensionRunning(maps, acceptedRun))
+			},
+			nil, apperrors.NewExtensionNotAccepted(maps, []extensionfit.Problem{{Rule: extensionfit.RuleMethodNotAllowed, Method: "execute"}}),
 		},
 		{
 			"no version is installed",
@@ -153,9 +172,8 @@ func TestJoinParent_WhatCannotBeReadLinksNothing(
 		want   error
 	}{
 		{"its own row", func(family *family) { delete(family.rows, maps) }, apperrors.ErrNotFound},
-		{"the library", func(family *family) { family.errors["list"] = assert.AnError }, assert.AnError},
+		{"the versions of the parent", func(family *family) { family.errors["versions"] = assert.AnError }, assert.AnError},
 		{"the state of the parent", func(family *family) { family.errors["state"] = assert.AnError }, assert.AnError},
-		{"the row of the parent", func(family *family) { delete(family.rows, server) }, apperrors.ErrNotFound},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

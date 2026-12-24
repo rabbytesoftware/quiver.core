@@ -394,7 +394,8 @@ arrow, and one built-in name more, `${PARENT_PATH}`, the folder of the arrow it 
 the `command` of a `run` step of an extension may use it.
 
 The arrow it extends decides what those steps may be (§3.5). Core refuses an extension that
-doesn't fit when it is added to a library that has the arrow it extends, and keeps the manifest
+doesn't fit when it is added to a library that has the arrow it extends, installs one only into an
+installed version of that arrow that accepts it ([usecases.md](../../usecases.md)), and keeps the manifest
 a row has when an update or a new read of it brings one that doesn't fit. With several versions
 of the extended arrow in the library, one that accepts it is enough. The manifest of the
 installed version is put back after a failed update without being asked about.
@@ -465,6 +466,7 @@ once, with a fixed rule:
 | `outside_folder` | A path outside the extension's own folder |
 | `elevated_not_allowed`, `ui_not_allowed` | A key no step of an extension may have |
 | `step_not_allowed` | A type of step no manifest writes |
+| `value_not_plain` | A value Quiver fills in holds a character a shell reads. Only a run is refused with it, not the manifest ([usecases.md §4](../../usecases.md#an-extensions-run)) |
 
 A problem about a step also has `method`, `step` (its place in the method, from 0) and `text`
 (what was written). One about a method has only `method`.

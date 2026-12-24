@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -68,16 +67,19 @@ func (f *family) Get(
 	return &row, nil
 }
 
-func (f *family) List(
-	context.Context,
-	*bool,
-) ([]models.ArrowView, error) {
-	view := models.ArrowView{Namespace: server.BareNamespace()}
+func (f *family) ParentVersions(
+	_ context.Context,
+	parent domain.Namespace,
+) (versions []domain.Arrow, err error) {
 	for _, ns := range []domain.Namespace{server, olderServer} {
-		view.Versions = append(view.Versions, models.VersionView{Namespace: ns})
+		if ns.BareNamespace() != parent {
+			continue
+		}
+		version := f.rows[ns]
+		version.Namespace = ns
+		versions = append(versions, version)
 	}
-	other := models.ArrowView{Namespace: "github.com/acme/other"}
-	return []models.ArrowView{other, view}, f.errors["list"]
+	return versions, f.errors["versions"]
 }
 
 func (f *family) MarkUserInstalled(

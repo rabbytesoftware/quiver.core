@@ -11,7 +11,7 @@ import (
 )
 
 type MockArrow struct {
-	MockArrowList
+	MockParentVersions
 
 	ResolveCataloguedFn func(
 		ctx context.Context,

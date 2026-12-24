@@ -384,7 +384,7 @@ Returns **202 Accepted** with the mutation envelope as soon as the use case laye
 | `code` | When | `detail` |
 |---|---|---|
 | `extension_parent_missing` | Install, update, start or a custom method of an extension, and the arrow it extends isn't installed | `namespaces`: that arrow, without a version |
-| `extension_not_accepted` | The same methods, and the arrow it extends doesn't accept it. Also an update of an arrow that would strand an installed extension | `namespaces`: the extensions; `problems`: a list of `{rule, method, step, text}` |
+| `extension_not_accepted` | The same methods, and the arrow it extends doesn't accept it. Also an update of an arrow that would strand an installed extension | `namespaces`: the extensions; `problems` as in §4 |
 | `extension_removal_failed` | Uninstall of an arrow, and an extension of it couldn't be uninstalled. The arrow is still installed | `namespaces`: that extension; `removed`: those that are gone; `message`: why |
 
 Stop and uninstall of an extension are never refused with these. A step whose command names a version, a namespace or a value of a dependency that holds a character a shell reads isn't run then, and its `status` is `completed`.

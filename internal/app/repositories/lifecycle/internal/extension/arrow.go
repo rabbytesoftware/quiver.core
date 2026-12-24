@@ -3,7 +3,6 @@ package extension
 import (
 	"context"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -12,10 +11,10 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
-	List(
+	ParentVersions(
 		ctx context.Context,
-		userInstalled *bool,
-	) ([]models.ArrowView, error)
+		parent domain.Namespace,
+	) ([]domain.Arrow, error)
 	MarkUserInstalled(
 		ctx context.Context,
 		ns domain.Namespace,
