@@ -217,7 +217,9 @@ Read `internal/app/` for current code.
 
 ### 5.1 Sentinel errors
 
-All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`.
+All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrReservedVariable`, `ErrExecutionSuperseded`, `ErrInvalidConfig`, `ErrInvalidPairingCode`, `ErrUnauthorized`, `ErrChannelNotFound`, `ErrNoSurface`; for downloads `ErrDownloadNotFound`, `ErrDownloadAlreadyInstalling`, `ErrDownloadFinished`, `ErrDownloadNotFront`, `ErrDownloadFailed`, `ErrChecksumMismatch`, `ErrReleaseMoved`, `ErrStepFailed`, `ErrDependencyFailed`, `ErrInterrupted`; for extensions `ErrExtensionParentMissing`, `ErrExtensionNotAccepted`, `ErrExtensionRemovalFailed`; for running arrows `ErrVersionNeeded`, `ErrArrowRunning`, `ErrMethodRunning`, `ErrServiceFailed`, `ErrOutputNotFound`; and `ErrSearchWordsRequired`.
+
+Every sentinel has exactly one row, with a code of its own, in the table in `api/libs/apierr/mapper.go`; a test reads this package and fails for one without a row. An error about particular arrows is `apperrors.NewAffectedArrows(sentinel, namespaces)`. Any error with a `Detail() map[string]any` method puts that map in the answer's `detail`.
 
 Always wrap with context: `fmt.Errorf("operation name: %w", apperrors.ErrXxx)`. Never create new sentinel errors in usecases or handlers — add to `errors.go` if a new one is truly needed.
 
@@ -262,10 +264,11 @@ Each endpoint group has a `Handlers` struct that holds the usecase interface and
 ### 6.2 Response helpers
 
 All response writing goes through `internal/api/libs/`:
-- `libs.WriteErr(c, status, msg, subject)` — error response
+- `libs.WriteFailure(c, err, subject)` — an error, answered with its status, code, sentence and detail; a 5xx is logged with its whole chain
+- `libs.WriteErr(c, status, msg, subject)` — a request refused by the handler itself, without a code
 - `libs.WriteMutationOK(c, status, subject)` — write success (201/204)
 - `libs.WriteQueryOK(c, data)` — read success (200)
-- `apierr.StatusAndMessage(err)` — maps sentinel errors to HTTP codes
+- `apierr.FailureOf(err)` — the table behind `WriteFailure`
 
 ### 6.3 HTTP/WebSocket dispatch
 
@@ -444,7 +447,8 @@ Any Asynx projection fires a hub broadcast → Hub fans out to all Subscribers (
 - One Asynx command per file in `commands/` (e.g., `add.go`, `begin_install.go`)
 - Subdirectory `internal/` inside each repository hides implementation details
 - Mock interfaces in `mocks/mocks.go` (single file, multiple stubs)
-- API DTOs in `api/v0/dto/<name>.go`
+- API DTOs in `api/v0/dto/<name>.go`; several about one subject in a package of their own, `api/v0/dto/<subject>/<name>.go`
+- An example of each body and live message of the Atlantis contract in `api/v0/dto/testdata/contract/`; each DTO's test compares with its example through `api/contractexample`, and `UPDATE_CONTRACT_EXAMPLES=1 go test ./internal/api/...` writes them again
 - Handler files: `endpoints/<resource>/handlers/handlers.go`
 - Routes file: `endpoints/<resource>/routes.go`
 
@@ -569,9 +573,9 @@ Injected into repositories. Fire-and-forget. Three broadcast methods, each accep
 
 **Do NOT:** write to WS connections directly from repositories or usecases, call broadcasts from usecases.
 
-### 15.16 Error type → HTTP status — `api/libs/apierr`
+### 15.16 Error type → HTTP status and code — `api/libs/apierr`
 
-`apierr.StatusAndMessage(err)` maps app-layer sentinel errors to HTTP status codes. Always use this — don't hard-code status codes in handlers. Read `internal/api/libs/apierr/` for the current mapping.
+`apierr.FailureOf(err)` gives an app-layer error its HTTP status, stable code, sentence and detail. Handlers reach it through `libs.WriteFailure` — don't hard-code status codes for an error that came from a usecase. Clients read the code, so a code never changes once released; the sentence may. Read `internal/api/libs/apierr/mapper.go` for the table.
 
 ### 15.17 Summary table
 
@@ -593,7 +597,7 @@ Injected into repositories. Fire-and-forget. Three broadcast methods, each accep
 | Read/write runtime state | `internal/app/repositories/runtime` |
 | Install/update/stop orchestration, update bracket | `internal/app/repositories/lifecycle` |
 | Broadcast to WS clients | `internal/app/hub` |
-| Error type → HTTP status | `internal/api/libs/apierr` |
+| Error type → HTTP status and code | `internal/api/libs/apierr` |
 
 ---
 
@@ -622,7 +626,7 @@ Two formatters run via `make fmt`:
 | `unused` | No unexported unused symbols |
 | `whitespace` | No unnecessary blank lines |
 
-Test files are exempt from `funlen`, `gocyclo`, `errcheck`, `gosec`. Suppression: `//nolint:lintername` on the specific line with a comment explaining why.
+Test files are exempt from `funlen`, `gocyclo`, `errcheck`, `gosec`. A finding that is wrong for one file is excluded for that file and that check in `.golangci.yml`, never with `//nolint` or `#nosec`. `make security` runs gosec by itself, which doesn't read `.golangci.yml`, so a gosec exclusion is also a line in `GOSEC_EXCLUSIONS` in the Makefile, and only there when golangci-lint doesn't report it.
 
 ### 16.3 No `init()` functions
 
@@ -638,18 +642,19 @@ Used to make constructors testable without coupling to the process environment. 
 
 ### 16.6 Comment style
 
-- Doc comments on exported symbols: single sentence starting with the symbol name, period at end.
-- Inline comments: only when WHY is non-obvious. Never explain what the code does.
-- No TODO/FIXME in new code. No commented-out code. No "added for X"/"used by Y" annotations.
+- No comments in new or moved code: no doc comments, no inline comments, no TODO/FIXME, no commented-out code. This holds for Go, YAML and SQL. If something needs an explanation, it gets a better name or a function of its own.
+- Reasons and contracts are written in `docs/spec`.
+- Lines a machine reads stay: `//go:build`, `//go:embed`, `//go:generate`, `// Output:` in an example test, the C lines above `import "C"`, and every `// @…` line the API docs are generated from. The sentence above those `// @…` lines isn't written. Generated files stay as the tool writes them.
+- Code that moves, and a function that changes, loses its comments. What one of them explains and the code can't say goes to the document about it in the same pull request. Comments on code a change doesn't touch stay.
 - English only. No Spanish in source files.
 
 ### 16.7 Function length
 
-Hard limits: 100 lines / 50 statements. When over the limit, extract a private helper — do not just add `//nolint:funlen`.
+Hard limits: 100 lines / 50 statements. When over the limit, extract a private helper.
 
 ### 16.8 Switch exhaustiveness
 
-`default-signifies-exhaustive: false` — a `default` case does NOT satisfy the `exhaustive` linter. Either cover all cases explicitly, or add `//nolint:exhaustive` with justification.
+`default-signifies-exhaustive: false` — a `default` case does NOT satisfy the `exhaustive` linter. Cover all cases explicitly.
 
 ### 16.9 Error message format
 
@@ -688,7 +693,7 @@ Run from `quiver.core/` root.
 | `make fmt` | Run gofumpt then goimports. Run before every commit. |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` |
-| `make security` | Install + run gosec |
+| `make security` | Install + run gosec with the exclusions in `GOSEC_EXCLUSIONS`; CI runs it too |
 
 ### Testing
 
@@ -774,4 +779,5 @@ This only affects the current Go version's packages directory. Re-run when switc
 12. No mutable package-level variables.
 13. Map Asynx errors to app sentinels before returning.
 14. Run `make fmt` before every commit. Run `make build-docs` before pushing if any handler or swagger annotation changed.
-15. Don't suppress linter warnings without a justification comment.
+15. Never suppress a linter with `//nolint` or `#nosec`. Exclude the file and the check in `.golangci.yml`, and for gosec also in the Makefile (§16.2).
+16. Don't write comments, doc comments included (§16.6).
