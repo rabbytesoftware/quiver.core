@@ -123,3 +123,9 @@ G25. Rules:
 - A third level of nesting: lifecycle/internal/jobrunner/carrier.go:170, lifecycle/internal/admission/admission.go:115, lifecycle/internal/removal/removal.go:100, :235, :264 (closures inside a block), engine/wizard/internal/step/expand.go:26.
 - A fourth level in tests: lifecycle/internal/bracket/turns_test.go:30, arrow/internal/advance/accepted_test.go:214, lifecycle/internal/deps/install_place_test.go:54 and :102, lifecycle/internal/jobrunner/conclusion_test.go:65.
 - A parameter not on its own line: lifecycle/internal/settle/harness_test.go:129, app/usecases/arrow_test.go:787, expand_test.go:256.
+
+## 20:26Z
+229e6b35 is being reviewed. Meanwhile:
+G26. TestCrash_MidStop_Recovery ran into its 120 s once in five full runs. Find the reason: run it under load with its log kept, and when it hangs take a dump of the goroutines of Core and say who waits for whom. If it is in Core, mend it there; if it is the test's, what it doesn't wait for. No longer limit, no retry. claude/atlantis-output has a mend for two tests of tests/integration/killed that ended Core before the program had printed (1aadf292); look whether it is the same.
+G27. (G25) New interfaces have at most three methods: graph/internal/store/extension_links.go (4), lifecycle/internal/deps/graph.go (5, was 4) and repositories/arrow/extensions.go (4, was 3) under internal/app. Split them by who asks. advance and cataloguing don't import their sibling arrow/internal/store.
+G28. repositories/arrow/internal/advance/advance_test.go:150 is on the fourth level.
