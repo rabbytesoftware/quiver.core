@@ -127,10 +127,6 @@ func (a *advancer) StageTarget(
 	return m, nil
 }
 
-// AddDependency catalogues the row a dependency declaration installs and
-// returns its identity. A declaration resolves the same way an install does,
-// so a bare one lands on its repository's default channel. A row that
-// already exists is left exactly as it is.
 func (a *advancer) AddDependency(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -139,6 +135,11 @@ func (a *advancer) AddDependency(
 	if err != nil {
 		return "", fmt.Errorf("add dependency %s: %w", ns, MapResolveErr(err))
 	}
+	leave, err := a.enter("add", identity)
+	if err != nil {
+		return "", fmt.Errorf("add dependency %s: %w", identity, err)
+	}
+	defer leave()
 
 	exists, err := a.axArrow.Exists(ctx, identity.String())
 	if err != nil {

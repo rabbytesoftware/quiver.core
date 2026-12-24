@@ -44,16 +44,38 @@ type cataloguing struct {
 	store              arrowstore.Store
 	axArrow            asynx.Asynx[domain.Arrow]
 	folders            Folders
-	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error
-	knownStars         func(ctx context.Context, ns domain.Namespace) (*int, time.Time)
+	markIfPreinstalled func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow *domain.Arrow,
+	) error
+	knownStars func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*int, time.Time)
+	enter func(
+		op string,
+		ns domain.Namespace,
+	) (leave func(), err error)
 }
 
 func New(
 	store arrowstore.Store,
 	axArrow asynx.Asynx[domain.Arrow],
 	folders Folders,
-	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
-	knownStars func(ctx context.Context, ns domain.Namespace) (*int, time.Time),
+	markIfPreinstalled func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow *domain.Arrow,
+	) error,
+	knownStars func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*int, time.Time),
+	enter func(
+		op string,
+		ns domain.Namespace,
+	) (leave func(), err error),
 ) Cataloguing {
 	return &cataloguing{
 		store:              store,
@@ -61,6 +83,7 @@ func New(
 		folders:            folders,
 		markIfPreinstalled: markIfPreinstalled,
 		knownStars:         knownStars,
+		enter:              enter,
 	}
 }
 
@@ -72,6 +95,11 @@ func (c *cataloguing) Add(
 	if err != nil {
 		return fmt.Errorf("add: %w", advance.MapResolveErr(err))
 	}
+	leave, err := c.enter("add", identity)
+	if err != nil {
+		return fmt.Errorf("add: %w", err)
+	}
+	defer leave()
 	arrow.UserInstalled = true
 	if err := c.markIfPreinstalled(ctx, identity, arrow); err != nil {
 		return err

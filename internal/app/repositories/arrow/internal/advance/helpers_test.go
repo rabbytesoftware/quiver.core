@@ -145,10 +145,17 @@ func rowSequence(rows ...domain.Arrow) func(context.Context, string) (domain.Arr
 }
 
 type testOpts struct {
+	enterErr error
 	outdated func(ctx context.Context, ns domain.Namespace, outdated bool) error
 }
 
 type testOption func(*testOpts)
+
+func withNamesHeld(
+	err error,
+) testOption {
+	return func(o *testOpts) { o.enterErr = err }
+}
 
 // withVersionOutdatedSync stands in for the arrow repository's own sync of
 // the runtime badge, which reads the row and pushes whether it is outdated.
@@ -178,5 +185,7 @@ func newTestable(
 			return
 		}
 		_ = o.outdated(ctx, ns, row.Available != nil)
+	}, func(string, domain.Namespace) (func(), error) {
+		return func() {}, o.enterErr
 	})
 }

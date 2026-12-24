@@ -37,7 +37,7 @@ func TestRemove_OrdersTheRemovalOfTheFolderFirst(
 			axArrow := newTestAsynxArrow(t)
 			_, err := axArrow.Send(context.Background(), addArrowCmd(testNs()))
 			require.NoError(t, err)
-			cat := cataloguing.New(&arrowStoreMocks.MockCQRS{}, axArrow, &mocks.Vault{OrderRemovalErr: tt.orderErr}, nil, nil)
+			cat := cataloguing.New(&arrowStoreMocks.MockCQRS{}, axArrow, &mocks.Vault{OrderRemovalErr: tt.orderErr}, nil, nil, enterFreely)
 
 			err = cat.Remove(context.Background(), testNs())
 

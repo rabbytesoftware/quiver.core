@@ -59,6 +59,10 @@ type Advancer interface {
 		target domain.Available,
 		known *manifest.Fetched,
 	) (manifest.Fetched, error)
+	FetchVersion(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (manifest.Fetched, error)
 	InstalledManifest(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -85,7 +89,14 @@ type advancer struct {
 	vault    vault.Vault
 	manifold manifold.Manifold
 
-	syncBadge func(ctx context.Context, ns domain.Namespace)
+	syncBadge func(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
+	enter func(
+		op string,
+		ns domain.Namespace,
+	) (leave func(), err error)
 }
 
 func New(
@@ -93,7 +104,14 @@ func New(
 	axArrow asynx.Asynx[domain.Arrow],
 	v vault.Vault,
 	m manifold.Manifold,
-	syncBadge func(ctx context.Context, ns domain.Namespace),
+	syncBadge func(
+		ctx context.Context,
+		ns domain.Namespace,
+	),
+	enter func(
+		op string,
+		ns domain.Namespace,
+	) (leave func(), err error),
 ) Advancer {
 	return &advancer{
 		store:     store,
@@ -101,6 +119,7 @@ func New(
 		vault:     v,
 		manifold:  m,
 		syncBadge: syncBadge,
+		enter:     enter,
 	}
 }
 
@@ -163,6 +182,11 @@ func (a *advancer) Adopt(
 	if err != nil {
 		return fmt.Errorf("adopt %s: %w: %w", ns, apperrors.ErrInvalidManifest, err)
 	}
+	leave, err := a.enter("adopt", ns)
+	if err != nil {
+		return fmt.Errorf("adopt %s: %w", ns, err)
+	}
+	defer leave()
 	cache := cacheableAt(m, raw, filename, domain.Available{Ref: resolved.Ref, Commit: resolved.Commit})
 
 	exists, err := a.axArrow.Exists(ctx, ns.String())

@@ -16,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/door"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/measuring"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/starcheck"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
@@ -109,6 +110,10 @@ type Arrow interface {
 		target domain.Available,
 		known *manifest.Fetched,
 	) (manifest.Fetched, error)
+	FetchVersion(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (manifest.Fetched, error)
 	InstalledManifest(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -172,6 +177,9 @@ type Arrow interface {
 	HoldBadgeWhile(
 		settling func(ns domain.Namespace) bool,
 	)
+	GuardNames(
+		enter door.EnterFn,
+	)
 	CheckInstalledVersions(
 		ctx context.Context,
 	)
@@ -219,6 +227,7 @@ type arrowService struct {
 	versioncheck.Badge
 	starcheck.StarCheck
 	measuring.Measuring
+	door.Door
 	arrowinternal.Hooks
 
 	store        arrowstore.Store
@@ -265,13 +274,14 @@ func newService(
 		axArrow:      axArrow,
 		manifold:     m,
 		preinstalled: o.preinstalled,
+		Door:         door.New(),
 	}
 	s.Badge = versioncheck.NewBadge(axArrow, o.versionOutdatedSync)
-	s.Advancer = advance.New(r, axArrow, v, m, s.Sync)
+	s.Advancer = advance.New(r, axArrow, v, m, s.Sync, s.Enter)
 	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge)
 	s.StarCheck = starcheck.New(r, axArrow, v, m, time.Now)
 	s.Measuring = measuring.New(r, axArrow, v)
-	s.Cataloguing = cataloguing.New(r, axArrow, v, s.markIfPreinstalled, s.KnownStars)
+	s.Cataloguing = cataloguing.New(r, axArrow, v, s.markIfPreinstalled, s.KnownStars, s.Enter)
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s
 }

@@ -26,6 +26,13 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
+func enterFreely(
+	string,
+	domain.Namespace,
+) (leave func(), err error) {
+	return func() {}, nil
+}
+
 func newCataloguing(
 	r arrowstore.Store,
 	axArrow asynx.Asynx[domain.Arrow],
@@ -36,6 +43,7 @@ func newCataloguing(
 		&mocks.Vault{},
 		func(context.Context, domain.Namespace, *domain.Arrow) error { return nil },
 		func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
+		enterFreely,
 	)
 }
 
@@ -161,6 +169,7 @@ func TestAdd_ANewRowStartsWithTheStarsKnown(
 			asked <- ns
 			return new(120), checkedAt
 		},
+		enterFreely,
 	)
 
 	require.NoError(t, cat.Add(context.Background(), ns))
@@ -556,6 +565,7 @@ func TestAdd_DetectionFails_AddsNothing(
 		&mocks.Vault{},
 		func(context.Context, domain.Namespace, *domain.Arrow) error { return broken },
 		func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
+		enterFreely,
 	)
 
 	require.ErrorIs(t, cat.Add(context.Background(), ns), broken)
@@ -597,4 +607,25 @@ func writesFailing(
 			return asynxModels.Event[domain.Arrow]{}, err
 		},
 	}
+}
+
+func TestAdd_ANameThatIsHeld_IsNotAdded(
+	t *testing.T,
+) {
+	ns := testNs()
+	axArrow := newTestAsynxArrow(t)
+	r := &arrowStoreMocks.MockCQRS{ResolveInstallFn: func(context.Context, domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		return ns, testArrow(), nil
+	}}
+	held := func(op string, asked domain.Namespace) (func(), error) {
+		assert.Equal(t, "add "+ns.String(), op+" "+asked.String())
+		return nil, apperrors.ErrStateViolation
+	}
+	cat := cataloguing.New(r, axArrow, &mocks.Vault{}, nil, nil, held)
+
+	require.ErrorIs(t, cat.Add(t.Context(), ns.BareNamespace()), apperrors.ErrStateViolation)
+
+	exists, err := axArrow.Exists(t.Context(), ns.String())
+	require.NoError(t, err)
+	assert.False(t, exists)
 }

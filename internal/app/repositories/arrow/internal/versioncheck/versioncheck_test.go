@@ -26,13 +26,20 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
+func enterFreely(
+	string,
+	domain.Namespace,
+) (leave func(), err error) {
+	return func() {}, nil
+}
+
 func newCheck(
 	r arrowstore.Store,
 	axArrow asynx.Asynx[domain.Arrow],
 	setOutdated func(ctx context.Context, ns domain.Namespace, outdated bool) error,
 ) versioncheck.VersionCheck {
 	badge := versioncheck.NewBadge(axArrow, setOutdated)
-	advancer := advance.New(r, axArrow, nil, nil, badge.Sync)
+	advancer := advance.New(r, axArrow, nil, nil, badge.Sync, enterFreely)
 	return versioncheck.New(r, axArrow, advancer, badge)
 }
 
