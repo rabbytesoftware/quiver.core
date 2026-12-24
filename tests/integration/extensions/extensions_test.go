@@ -9,12 +9,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/suite"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/extension"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
@@ -47,8 +50,10 @@ type refusal struct {
 	Detail map[string]any `json:"detail"`
 }
 
-func (s *ExtensionsSuite) boot() {
-	s.env = s.NewEnv()
+func (s *ExtensionsSuite) boot(
+	opts ...kit.EnvOption,
+) {
+	s.env = s.NewEnv(opts...)
 	s.typed, s.quiver = s.env.TypedClient(s.T()), s.env.CLIClient(s.T())
 }
 
@@ -109,14 +114,72 @@ func (s *ExtensionsSuite) isThere(
 	return err == nil
 }
 
-func (s *ExtensionsSuite) TestExtensions_FromInstallToTheUninstallOfTheParent() {
+func (s *ExtensionsSuite) searchedOnTheHosts(
+	body string,
+	expected int,
+) (found []string) {
+	response := s.env.Client(s.T()).Discover(body)
+	defer func() { s.NoError(response.Body.Close()) }()
+	s.Require().Equal(http.StatusAccepted, response.StatusCode)
+	var started struct {
+		Data dto.DiscoveryJobStartedDTO `json:"data"`
+	}
+	s.Require().NoError(json.NewDecoder(response.Body).Decode(&started))
+	stream, err := s.env.Client(s.T()).DialDiscovery(started.Data.JobID)
+	s.Require().NoError(err)
+	defer func() { s.NoError(stream.Close()) }()
+	for range expected {
+		var result dto.SearchResultDTO
+		s.Require().NoError(stream.ReadJSON(&result))
+		found = append(found, describe(result))
+	}
+	slices.Sort(found)
+	return found
+}
+
+func (s *ExtensionsSuite) searchedHere(
+	parent string,
+) (found []string) {
+	results, status := s.typed.Search("add", kit.SearchParams{Extends: parent})
+	s.Require().Equal(http.StatusOK, status)
+	for _, result := range results {
+		found = append(found, describe(result))
+	}
+	slices.Sort(found)
+	return found
+}
+
+func describe(
+	result dto.SearchResultDTO,
+) string {
+	name, _, _ := strings.Cut(result.Namespace, "@")
+	return name + " is an " + result.ExtensionType + " of " + result.Extends
+}
+
+func (s *ExtensionsSuite) TestExtensions_FromTheSearchToTheUninstallOfTheParent() {
 	server := s.publish("ext-server", parent("v1.0.0", takingAddOns))
 	maps := s.publish("ext-maps", addOn("v1.0.0", "maps"))
 	skins := s.publish("ext-skins", addOn("v1.0.0", "skins"))
-	s.boot()
-	for _, ns := range []string{server, maps, skins} {
+	s.publish("ext-odd", addOn("v1.0.0", "a b"))
+	s.boot(kit.WithProviders(&searchedHost{
+		FakeHost: kit.NewFakeHost(s.T(), nil), topic: "quiver-ext-ext-server", names: []string{"ext-odd", "ext-skins", "ext-maps"},
+	}))
+	s.add(server)
+
+	found := []string{
+		repository("ext-maps") + " is an add-on of " + repository("ext-server"),
+		repository("ext-skins") + " is an add-on of " + repository("ext-server"),
+	}
+	s.Empty(s.searchedHere(repository("ext-server")))
+	s.Equal(found, s.searchedOnTheHosts(`{"q":"add","extends":"`+repository("ext-server")+`","type":"add-on"}`, len(found)))
+	s.Equal(found, s.searchedHere(repository("ext-server")))
+	s.Equal([]extension.AcceptedTypeDTO{{Key: "add-on", Label: "Add-on", Plural: "Add-ons"}}, s.detail(server).Accepts)
+	for _, ns := range []string{maps, skins} {
 		s.add(ns)
 	}
+	s.Equal(repository("ext-server"), s.detail(maps).Extends)
+	s.Equal("add-on", s.detail(maps).ExtensionType)
+	s.Empty(s.detail(maps).Parent)
 
 	alone := s.refusalOf(s.env.Client(s.T()).Install(maps, nil))
 	s.Equal("extension_parent_missing", alone.Code)
@@ -166,6 +229,42 @@ func (s *ExtensionsSuite) TestExtensions_FromInstallToTheUninstallOfTheParent() 
 	left, status := s.typed.List()
 	s.Require().Equal(http.StatusOK, status)
 	s.Empty(left)
+}
+
+func (s *ExtensionsSuite) TestExtensions_OneGoesWithoutTheStepWhoseValueTheShellReads() {
+	server := s.publish("ext-server", parent("v1.0.0", takingMarkedAddOns))
+	library := s.publish("ext-library", libraryOffering("v1.0.0", "mark"))
+	maps := s.publish("ext-marked", markedAddOn(library))
+	s.boot()
+	for _, ns := range []string{server, maps} {
+		s.add(ns)
+		s.finish(ns, "install")
+	}
+	folder := s.detail(maps).LastReturn.Variables[domain.VarParentPath]
+	s.release("ext-library", "v1.1.0", libraryOffering("v1.1.0", "mark;touch more"))
+	s.finish(library, "update")
+
+	s.Require().Equal(http.StatusAccepted, s.typed.Uninstall(maps, nil))
+	s.env.WaitForState(s.T(), maps, domain.ArrowStateAbsent, stateDeadline)
+	s.Equal([]string{"remove the mark: completed", "remove: completed"}, s.stepsOf(maps))
+	s.True(s.isThere(filepath.Join(folder, "mark")))
+	s.False(s.isThere(filepath.Join(folder, "maps")))
+
+	s.finish(maps, "install")
+	s.Require().Equal(http.StatusAccepted, s.typed.Uninstall(server, nil))
+	s.Equal(string(domain.ArrowStateAbsent), s.detail(maps).State)
+	s.env.WaitForState(s.T(), server, domain.ArrowStateAbsent, stateDeadline)
+}
+
+func (s *ExtensionsSuite) stepsOf(
+	ns string,
+) (steps []string) {
+	last := s.detail(ns).LastReturn
+	s.Require().NotNil(last)
+	for _, step := range last.Steps {
+		steps = append(steps, step.Title+": "+step.Status)
+	}
+	return steps
 }
 
 func (s *ExtensionsSuite) TestExtensions_OneNamedAsAToolNeedsItsParentToo() {

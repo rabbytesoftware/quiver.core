@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -315,27 +316,26 @@ func (c *Client) CollectionValidateManifest(ns string, body []byte) *http.Respon
 	return resp
 }
 
-// SearchParams are the optional query-string knobs of GET /v0/search. A zero
-// value sends nothing, which is how the default limit and the absent OS filter
-// are exercised.
 type SearchParams struct {
-	OS    string
-	Limit string
+	OS      string
+	Limit   string
+	Extends string
 }
 
-// Search issues GET /v0/search. The query is sent verbatim, so a blank or
-// whitespace-only q reaches the handler unchanged.
-func (c *Client) Search(query string, params SearchParams) *http.Response {
+func (p SearchParams) with(
+	query string,
+) url.Values {
+	values := url.Values{"q": {query}, "os": {p.OS}, "limit": {p.Limit}, "extends": {p.Extends}}
+	maps.DeleteFunc(values, func(name string, value []string) bool { return name != "q" && value[0] == "" })
+	return values
+}
+
+func (c *Client) Search(
+	query string,
+	params SearchParams,
+) *http.Response {
 	c.t.Helper()
-	values := url.Values{}
-	values.Set("q", query)
-	if params.OS != "" {
-		values.Set("os", params.OS)
-	}
-	if params.Limit != "" {
-		values.Set("limit", params.Limit)
-	}
-	resp, err := c.http.Get(c.url("/v0/search?" + values.Encode()))
+	resp, err := c.http.Get(c.url("/v0/search?" + params.with(query).Encode()))
 	if err != nil {
 		c.t.Fatalf("Client.Search: do request: %v", err)
 	}

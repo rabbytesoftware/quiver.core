@@ -27,6 +27,17 @@ const takingOtherAddOns = `extensions:
     uninstall: {run: "rm ${PARENT_PATH}/*"}
 `
 
+const takingMarkedAddOns = `extensions:
+  add-on:
+    label: Add-on
+    plural: Add-ons
+    install:
+      run: ["touch ${PARENT_PATH}/* ${PARENT_PATH}/*"]
+    uninstall:
+      run: ["rm ${PARENT_PATH}/*", "rm ${PARENT_PATH}/${quiver.test/quiver-test/ext-library.MARK}"]
+    allow: [dependencies]
+`
+
 func parent(
 	version string,
 	extensions string,
@@ -77,5 +88,49 @@ targets:
         - {type: run, title: install, command: "echo installed"}
       uninstall:
         - {type: run, title: uninstall, command: "echo gone"}
+`)
+}
+
+func libraryOffering(
+	version string,
+	mark string,
+) []byte {
+	return []byte(`schema: arrow@v0
+metadata:
+  name: Library
+  description: Offers the name of a mark, ` + version + `
+  license: MIT
+targets:
+  "*":
+    exports:
+      MARK: "` + mark + `"
+    lifecycle:
+      install:
+        - {type: run, title: install, command: "echo installed"}
+      uninstall:
+        - {type: run, title: uninstall, command: "echo gone"}
+`)
+}
+
+func markedAddOn(
+	library string,
+) []byte {
+	return []byte(`schema: arrow@v0
+metadata:
+  name: Marked add-on
+  description: Puts a mark of its library into the server
+  license: MIT
+extends:
+  arrow: quiver.test/quiver-test/ext-server
+  type: add-on
+targets:
+  "*":
+    tools: ["` + library + `"]
+    lifecycle:
+      install:
+        - {type: run, title: add, command: "touch ${PARENT_PATH}/maps ${PARENT_PATH}/mark"}
+      uninstall:
+        - {type: run, title: remove the mark, command: "rm ${PARENT_PATH}/${quiver.test/quiver-test/ext-library.MARK}"}
+        - {type: run, title: remove, command: "rm ${PARENT_PATH}/maps"}
 `)
 }
