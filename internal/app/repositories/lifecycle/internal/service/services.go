@@ -1,4 +1,4 @@
-package deps
+package service
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -13,47 +14,78 @@ import (
 
 var errStopping = errors.New("the service is stopping")
 
-func (d *deps) RunWithServices(
+type Services interface {
+	RunWithServices(
+		ctx context.Context,
+		ns domain.Namespace,
+		vars map[string]string,
+	) error
+	StopUnneeded(
+		ctx context.Context,
+	)
+	ServicesOf(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+}
+
+type services struct {
+	arrow    Arrow
+	runtime  Runtime
+	graph    Graph
+	deciding sync.Mutex
+	held     map[domain.Namespace]int
+}
+
+func New(
+	arrow Arrow,
+	runtime Runtime,
+	graph Graph,
+) Services {
+	return &services{arrow: arrow, runtime: runtime, graph: graph, held: map[domain.Namespace]int{}}
+}
+
+func (s *services) RunWithServices(
 	ctx context.Context,
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	named, err := d.graph.Services(ctx, ns)
+	named, err := s.graph.Services(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("run: %w", err)
 	}
 	if len(named) == 0 {
-		return d.runtime.BeginExecution(ctx, ns, domain.MethodExecute, vars)
+		return s.runtime.BeginExecution(ctx, ns, domain.MethodExecute, vars)
 	}
-	err = d.refuseUnlessStartable(ctx, ns)
+	err = s.refuseUnlessStartable(ctx, ns)
 	if err != nil {
 		return err
 	}
-	err = d.runtime.CheckExecution(ctx, ns, domain.MethodExecute, vars)
+	err = s.runtime.CheckExecution(ctx, ns, domain.MethodExecute, vars)
 	if err != nil {
 		return err
 	}
-	services, err := d.servicesOf(ctx, ns)
+	needed, err := s.ServicesOf(ctx, ns)
 	if err != nil {
 		return err
 	}
-	defer d.StopUnneeded(context.WithoutCancel(ctx))
-	d.hold(services)
-	defer d.letGo(services)
-	for _, service := range services {
-		err = d.startService(ctx, service)
+	defer s.StopUnneeded(context.WithoutCancel(ctx))
+	s.hold(needed)
+	defer s.letGo(needed)
+	for _, service := range needed {
+		err = s.startService(ctx, service)
 		if err != nil {
 			return err
 		}
 	}
-	return d.runtime.BeginExecution(ctx, ns, domain.MethodExecute, vars)
+	return s.runtime.BeginExecution(ctx, ns, domain.MethodExecute, vars)
 }
 
-func (d *deps) refuseUnlessStartable(
+func (s *services) refuseUnlessStartable(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	rt, err := d.runtime.GetRuntime(ctx, ns)
+	rt, err := s.runtime.GetRuntime(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("run: get runtime: %w", err)
 	}
@@ -66,25 +98,25 @@ func (d *deps) refuseUnlessStartable(
 	return apperrors.NewStateViolation("run", string(rt.State))
 }
 
-func (d *deps) servicesOf(
+func (s *services) ServicesOf(
 	ctx context.Context,
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
 	visited := map[domain.Namespace]struct{}{ns: {}}
-	return d.collectServices(ctx, ns, visited)
+	return s.collectServices(ctx, ns, visited)
 }
 
-func (d *deps) collectServices(
+func (s *services) collectServices(
 	ctx context.Context,
 	ns domain.Namespace,
 	visited map[domain.Namespace]struct{},
 ) (ordered []domain.Namespace, err error) {
-	named, err := d.graph.Services(ctx, ns)
+	named, err := s.graph.Services(ctx, ns)
 	if err != nil {
 		return nil, fmt.Errorf("services: %w", err)
 	}
 	for _, name := range named {
-		found, err := d.collectService(ctx, name, visited)
+		found, err := s.collectService(ctx, name, visited)
 		if err != nil {
 			return nil, err
 		}
@@ -93,12 +125,12 @@ func (d *deps) collectServices(
 	return ordered, nil
 }
 
-func (d *deps) collectService(
+func (s *services) collectService(
 	ctx context.Context,
 	name domain.Namespace,
 	visited map[domain.Namespace]struct{},
 ) ([]domain.Namespace, error) {
-	service, err := d.arrow.ResolveCatalogued(ctx, name)
+	service, err := s.arrow.ResolveCatalogued(ctx, name)
 	if err != nil {
 		return nil, serviceFailed(name, err)
 	}
@@ -106,7 +138,7 @@ func (d *deps) collectService(
 		return nil, nil
 	}
 	visited[service] = struct{}{}
-	own, err := d.collectServices(ctx, service, visited)
+	own, err := s.collectServices(ctx, service, visited)
 	if err != nil {
 		return nil, err
 	}
@@ -121,36 +153,36 @@ func serviceFailed(
 		apperrors.NewAffectedArrows(apperrors.ErrServiceFailed, []domain.Namespace{service}), cause)
 }
 
-func (d *deps) hold(
+func (s *services) hold(
 	services []domain.Namespace,
 ) {
-	d.deciding.Lock()
-	defer d.deciding.Unlock()
+	s.deciding.Lock()
+	defer s.deciding.Unlock()
 	for _, service := range services {
-		d.held[service]++
+		s.held[service]++
 	}
 }
 
-func (d *deps) letGo(
+func (s *services) letGo(
 	services []domain.Namespace,
 ) {
-	d.deciding.Lock()
-	defer d.deciding.Unlock()
+	s.deciding.Lock()
+	defer s.deciding.Unlock()
 	for _, service := range services {
-		d.held[service]--
+		s.held[service]--
 	}
 }
 
-func (d *deps) startService(
+func (s *services) startService(
 	ctx context.Context,
 	service domain.Namespace,
 ) error {
-	err := d.runtime.AwaitStopped(ctx, service)
+	err := s.runtime.AwaitStopped(ctx, service)
 	if err == nil {
-		err = d.beginService(ctx, service)
+		err = s.beginService(ctx, service)
 	}
 	if errors.Is(err, errStopping) {
-		return d.startService(ctx, service)
+		return s.startService(ctx, service)
 	}
 	if err != nil {
 		return serviceFailed(service, err)
@@ -158,36 +190,36 @@ func (d *deps) startService(
 	return nil
 }
 
-func (d *deps) beginService(
+func (s *services) beginService(
 	ctx context.Context,
 	service domain.Namespace,
 ) error {
-	d.deciding.Lock()
-	defer d.deciding.Unlock()
-	started, err := d.isStarted(ctx, service)
+	s.deciding.Lock()
+	defer s.deciding.Unlock()
+	started, err := s.isStarted(ctx, service)
 	if err != nil || started {
 		return err
 	}
-	err = d.refuseUnlessStartable(ctx, service)
+	err = s.refuseUnlessStartable(ctx, service)
 	if err == nil {
-		err = d.runtime.BeginService(ctx, service)
+		err = s.runtime.BeginService(ctx, service)
 	}
 	if !errors.Is(err, apperrors.ErrStateViolation) {
 		return err
 	}
-	return d.unlessChanged(ctx, service, err)
+	return s.unlessChanged(ctx, service, err)
 }
 
-func (d *deps) unlessChanged(
+func (s *services) unlessChanged(
 	ctx context.Context,
 	service domain.Namespace,
 	refused error,
 ) error {
-	started, err := d.isStarted(ctx, service)
+	started, err := s.isStarted(ctx, service)
 	if err != nil || started {
 		return err
 	}
-	state, err := d.runtime.GetState(ctx, service)
+	state, err := s.runtime.GetState(ctx, service)
 	if err != nil {
 		return fmt.Errorf("get state: %w", err)
 	}
@@ -197,11 +229,11 @@ func (d *deps) unlessChanged(
 	return refused
 }
 
-func (d *deps) isStarted(
+func (s *services) isStarted(
 	ctx context.Context,
 	service domain.Namespace,
 ) (bool, error) {
-	rt, err := d.runtime.GetRuntime(ctx, service)
+	rt, err := s.runtime.GetRuntime(ctx, service)
 	if err != nil {
 		return false, fmt.Errorf("get runtime: %w", err)
 	}
@@ -212,53 +244,53 @@ func (d *deps) isStarted(
 	return rt.State == domain.ArrowStateDetached || rt.State == domain.ArrowStateRunning && runsItself, nil
 }
 
-func (d *deps) StopUnneeded(
+func (s *services) StopUnneeded(
 	ctx context.Context,
 ) {
-	d.deciding.Lock()
-	defer d.deciding.Unlock()
-	running, err := d.runtime.ServiceRuns(ctx)
+	s.deciding.Lock()
+	defer s.deciding.Unlock()
+	running, err := s.runtime.ServiceRuns(ctx)
 	if err != nil {
 		slog.ErrorContext(ctx, "services: running ones not listed, none is stopped", "err", err)
 		return
 	}
 	for _, service := range running {
-		d.stopIfUnneeded(ctx, service)
+		s.stopIfUnneeded(ctx, service)
 	}
 }
 
-func (d *deps) stopIfUnneeded(
+func (s *services) stopIfUnneeded(
 	ctx context.Context,
 	service domain.Namespace,
 ) {
-	if d.held[service] > 0 || d.isNeeded(ctx, service) {
+	if s.held[service] > 0 || s.isNeeded(ctx, service) {
 		return
 	}
-	err := d.runtime.BeginStop(ctx, service)
+	err := s.runtime.BeginStop(ctx, service)
 	if err != nil {
 		slog.WarnContext(ctx, "services: one that nothing needs was not stopped", "service", service, "err", err)
 	}
 }
 
-func (d *deps) isNeeded(
+func (s *services) isNeeded(
 	ctx context.Context,
 	service domain.Namespace,
 ) bool {
-	dependents, err := d.graph.ServiceDependents(ctx, service)
+	dependents, err := s.graph.ServiceDependents(ctx, service)
 	if err != nil {
 		slog.WarnContext(ctx, "services: dependents unreadable, the service is left running", "service", service, "err", err)
 		return true
 	}
 	return slices.ContainsFunc(dependents, func(dependent domain.Namespace) bool {
-		return d.needsServices(ctx, dependent)
+		return s.needsServices(ctx, dependent)
 	})
 }
 
-func (d *deps) needsServices(
+func (s *services) needsServices(
 	ctx context.Context,
 	dependent domain.Namespace,
 ) bool {
-	state, err := d.runtime.GetState(ctx, dependent)
+	state, err := s.runtime.GetState(ctx, dependent)
 	if err != nil {
 		slog.WarnContext(ctx, "services: a dependent's state is unreadable, its services are left running", "ns", dependent, "err", err)
 		return true

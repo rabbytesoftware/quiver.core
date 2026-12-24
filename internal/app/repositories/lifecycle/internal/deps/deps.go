@@ -3,9 +3,9 @@ package deps
 import (
 	"context"
 	"fmt"
-	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -82,14 +82,13 @@ type Deps interface {
 type deps struct {
 	*installPlanner
 	*installAwaiter
+	service.Services
 
 	arrow       Arrow
 	runtime     Runtime
 	graph       Graph
 	withdraw    func(ctx context.Context, ns domain.Namespace) error
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
-	deciding    sync.Mutex
-	held        map[domain.Namespace]int
 }
 
 func New(
@@ -106,10 +105,10 @@ func New(
 			brackets:      brackets,
 		},
 		installAwaiter: &installAwaiter{runtime: runtime},
+		Services:       service.New(arrow, runtime, graph),
 		arrow:          arrow,
 		runtime:        runtime,
 		graph:          graph,
-		held:           make(map[domain.Namespace]int),
 		withdraw:       withdraw,
 		updateEnded:    updateEnded,
 	}

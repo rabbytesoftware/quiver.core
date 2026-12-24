@@ -1,4 +1,4 @@
-package deps
+package service
 
 import (
 	"context"
@@ -448,7 +448,7 @@ func together(
 	return failures
 }
 
-func TestOnRuntimeEnded_StopsWhatNothingNeeds(
+func TestStopUnneeded_StopsWhatNothingNeeds(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -473,7 +473,7 @@ func TestOnRuntimeEnded_StopsWhatNothingNeeds(
 	}
 }
 
-func TestOnRuntimeEnded_KeepsWhatAnotherArrowNeeds(
+func TestStopUnneeded_KeepsWhatAnotherArrowNeeds(
 	t *testing.T,
 ) {
 	needing := []domain.ArrowState{

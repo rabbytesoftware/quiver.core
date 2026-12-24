@@ -3,23 +3,16 @@ package deps
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Runtime interface {
-	ServiceRuntime
+	service.Runtime
 	Methods(
 		arrow domain.Arrow,
 	) []domain.MethodEntry
-	GetState(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (domain.ArrowState, error)
-	GetRuntime(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (*domainRuntime.ArrowRuntime, error)
 	Prepare(
 		ctx context.Context,
 		order domainRuntime.RunOrder,
@@ -27,10 +20,6 @@ type Runtime interface {
 	BeginInstall(
 		ctx context.Context,
 		order domainRuntime.RunOrder,
-	) error
-	BeginStop(
-		ctx context.Context,
-		ns domain.Namespace,
 	) error
 	BeginUninstall(
 		ctx context.Context,

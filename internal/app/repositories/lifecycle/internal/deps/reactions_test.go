@@ -116,3 +116,20 @@ func checkUninstall(
 	assert.Equal(t, tc.withdrawn, uc.withdrawn)
 	assert.Equal(t, tc.begun, begun)
 }
+
+func TestOnRuntimeEnded_StopsTheServicesNothingNeeds(
+	t *testing.T,
+) {
+	var stopped []domain.Namespace
+	rt := &mocks.MockRuntime{
+		ServiceRunsFn: func(context.Context) ([]domain.Namespace, error) { return []domain.Namespace{neededNoMore}, nil },
+		BeginStopFn: func(_ context.Context, ns domain.Namespace) error {
+			stopped = append(stopped, ns)
+			return nil
+		},
+	}
+
+	newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).onRuntimeEnded(t.Context(), domainRuntime.ArrowRuntime{Ref: rollingRow})
+
+	assert.Equal(t, []domain.Namespace{neededNoMore}, stopped)
+}

@@ -266,7 +266,7 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 
 #### Services
 
-An arrow's services run while it runs. `lifecycle/internal/deps/services.go` starts and stops them, and nothing else does: installing, updating and switching only install them.
+An arrow's services run while it runs. `lifecycle/internal/service/services.go` starts and stops them, and nothing else does: installing, updating and switching only install them.
 
 | Moment | What happens |
 |---|---|

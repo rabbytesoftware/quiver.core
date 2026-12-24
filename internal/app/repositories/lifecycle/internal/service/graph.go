@@ -1,4 +1,4 @@
-package deps
+package service
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type ServiceGraph interface {
+type Graph interface {
 	Services(
 		ctx context.Context,
 		ns domain.Namespace,

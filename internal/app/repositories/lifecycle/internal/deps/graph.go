@@ -4,11 +4,12 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 type Graph interface {
-	ServiceGraph
+	service.Graph
 	Resolve(
 		ctx context.Context,
 		ns domain.Namespace,
