@@ -24,6 +24,10 @@ type view struct {
 	end    int64
 }
 
+func (v view) size() int64 {
+	return v.end - v.base
+}
+
 func (v view) startOf(
 	part Part,
 	end int64,

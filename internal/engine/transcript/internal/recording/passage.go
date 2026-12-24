@@ -3,8 +3,8 @@ package recording
 func (r *recording) Last(
 	part Part,
 ) (Kept, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 
 	v, err := r.look()
 	if err != nil {
@@ -27,35 +27,36 @@ func (r *recording) Read(
 	from int64,
 	limit int64,
 ) ([]byte, int64, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 
 	v, err := r.look()
 	if err != nil {
 		return nil, 0, err
 	}
 	from = max(from, v.oldest, v.passed)
-	text, err := v.read(from, limit)
-	r.seen.note(from + int64(len(text)) - v.base)
+	text, err := v.read(from, min(limit, v.end-from))
 	return text, from, err
 }
 
 func (r *recording) look() (view, error) {
-	before := r.seen.size()
 	size, err := r.currentSize()
-	return r.viewOf(size, before), err
-}
-
-func (r *recording) viewOf(
-	size int64,
-	before int64,
-) view {
-	v := view{folder: r.folder, name: r.name, older: r.older, oldest: r.oldest, passed: r.passed, base: r.base}
-	isShorter := size < before
-	if isShorter {
-		v.oldest, v.base = v.oldest+before, v.base+before
-		v.passed = v.base
+	if err != nil {
+		return view{}, err
 	}
-	v.end = v.base + size
-	return v
+	isShorter := size < r.seen
+	if isShorter {
+		r.oldest, r.base = r.oldest+r.seen, r.base+r.seen
+		r.passed = r.base
+	}
+	r.seen = size
+	return view{
+		folder: r.folder,
+		name:   r.name,
+		older:  r.older,
+		oldest: r.oldest,
+		passed: r.passed,
+		base:   r.base,
+		end:    r.base + size,
+	}, nil
 }

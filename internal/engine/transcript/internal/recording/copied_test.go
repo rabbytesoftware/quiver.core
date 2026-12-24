@@ -51,11 +51,13 @@ func TestBeginAfter_WhatWasPrintedMeanwhile_IsKeptToo(
 	t *testing.T,
 ) {
 	r, root := printed(t, "0123456789ab")
-	half, err := r.copyEnd(root, 12)
+	v, err := r.look()
+	require.NoError(t, err)
+	half, err := r.copyEnd(root, v)
 	require.NoError(t, err)
 	require.NoError(t, root.WriteFile("one.log", []byte("0123456789abcd"), 0o600))
 
-	hasTrimmed, err := r.beginAfter(root, half)
+	hasTrimmed, err := r.beginAfter(root, v, half)
 
 	require.NoError(t, err)
 	assert.True(t, hasTrimmed)
@@ -71,12 +73,33 @@ func TestBeginAfter_WhatWasPrintedMeanwhileCannotBeKept_NothingIsDropped(
 	r, root := printed(t, "0123456789ab")
 	require.NoError(t, root.Mkdir("one.old-2", 0o700))
 
-	hasTrimmed, err := r.beginAfter(root, copied{suffix: ".old-2", from: 2, to: 12})
+	hasTrimmed, err := r.beginAfter(root, view{}, copied{suffix: ".old-2", from: 2, to: 12})
 
 	require.ErrorContains(t, err, "recording: older half")
 	assert.False(t, hasTrimmed)
 	left, err := root.ReadFile("one.log")
 	require.NoError(t, err)
 	assert.Equal(t, "0123456789ab", string(left))
+	assert.Equal(t, []string{"", ""}, []string{r.older, r.stray})
+}
+
+func TestBeginAfter_TheProgramEmptiedItsOutputMeanwhile_TheCopyIsLeftOut(
+	t *testing.T,
+) {
+	r, root := printed(t, "0123456789ab")
+	v, err := r.look()
+	require.NoError(t, err)
+	half, err := r.copyEnd(root, v)
+	require.NoError(t, err)
+	require.NoError(t, root.WriteFile("one.log", []byte("new"), 0o600))
+
+	hasTrimmed, err := r.beginAfter(root, v, half)
+
+	require.NoError(t, err)
+	assert.False(t, hasTrimmed)
+	left, err := root.ReadFile("one.log")
+	require.NoError(t, err)
+	assert.Equal(t, "new", string(left))
+	assert.Equal(t, []int64{12, 12, 3}, []int64{r.base, r.passed, r.seen})
 	assert.Equal(t, []string{"", ""}, []string{r.older, r.stray})
 }

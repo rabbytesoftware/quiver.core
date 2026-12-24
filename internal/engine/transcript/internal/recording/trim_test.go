@@ -104,23 +104,28 @@ func TestTick_AStepCannotBeDone_LosesNothingWithoutSayingSo(
 		files    map[string]string
 	}{
 		"the end can't be copied": {
-			below, "one.tmp", false, recording.Kept{Text: []byte(below), Next: 12},
+			below, "one.tmp", false,
+			recording.Kept{Text: []byte(below), Next: 12},
 			map[string]string{"one.log": below},
 		},
 		"the copy can't be named": {
-			below, "one.old-2", false, recording.Kept{Text: []byte(below), Next: 12},
+			below, "one.old-2", false,
+			recording.Kept{Text: []byte(below), Next: 12},
 			map[string]string{"one.log": below},
 		},
 		"the end can't be copied and the limit is reached": {
-			atTheLimit, "one.tmp", true, recording.Kept{Next: 20, Truncated: true},
+			atTheLimit, "one.tmp", true,
+			recording.Kept{Next: 20, Truncated: true},
 			map[string]string{"one.log": "", "one.old": ""},
 		},
 		"the copy can't be named and the limit is reached": {
-			atTheLimit, "one.old-10", true, recording.Kept{Next: 20, Truncated: true},
+			atTheLimit, "one.old-10", true,
+			recording.Kept{Next: 20, Truncated: true},
 			map[string]string{"one.log": "", "one.old": ""},
 		},
 		"the older half can't be replaced": {
-			below, "one.old", true, recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true},
+			below, "one.old", true,
+			recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true},
 			map[string]string{"one.log": "", "one.old-2": "23456789ab"},
 		},
 	}
@@ -196,6 +201,32 @@ func tickTimes(
 	for range count {
 		tick(t, rec)
 	}
+}
+
+func TestReads_TheProgramEmptiedItsOutputAndPrintsOn_ItIsNotForgottenBeforeTheNextLook(
+	t *testing.T,
+) {
+	rec, file := create(t, t.TempDir(), "one")
+	write(t, file, "012345")
+	require.Equal(t, int64(6), rec.Position())
+	require.NoError(t, file.Truncate(0))
+	write(t, file, "new")
+	require.Equal(t, int64(9), rec.Position())
+
+	write(t, file, "abcde")
+
+	want := recording.Kept{Text: []byte("newabcde"), Next: 14, Truncated: true}
+	assert.Equal(t, want, last(t, rec, everything))
+	text, from, err := rec.Read(9, 100)
+	require.NoError(t, err)
+	assert.Equal(t, "abcde", string(text))
+	assert.Equal(t, int64(9), from)
+	text, from, err = rec.Read(20, 100)
+	require.NoError(t, err)
+	assert.Empty(t, text)
+	assert.Equal(t, int64(20), from)
+	tick(t, rec)
+	assert.Equal(t, want, last(t, rec, everything))
 }
 
 func TestTick_TheProgramEmptiedItsOutputAfterATrim_KeepsTheOlderHalf(

@@ -58,7 +58,7 @@ type recording struct {
 
 	work sync.Mutex
 
-	mu       sync.RWMutex
+	mu       sync.Mutex
 	folder   string
 	label    label
 	older    string
@@ -66,7 +66,7 @@ type recording struct {
 	oldest   int64
 	passed   int64
 	base     int64
-	seen     seen
+	seen     int64
 	changed  chan struct{}
 	finished bool
 	end      int64
@@ -131,8 +131,8 @@ func newRecording(
 }
 
 func (r *recording) Position() int64 {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.position()
 }
 
@@ -141,24 +141,27 @@ func (r *recording) position() int64 {
 	if ignoreMissing(err) != nil {
 		slog.Warn("recording: how much was printed is not known", "run", r.name, "err", err)
 	}
+	if err != nil {
+		return r.base
+	}
 	return v.end
 }
 
 func (r *recording) Folder() string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.folder
 }
 
 func (r *recording) Changed() <-chan struct{} {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.changed
 }
 
 func (r *recording) End() (int64, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.end, r.finished
 }
 
