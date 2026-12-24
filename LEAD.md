@@ -12,3 +12,12 @@ Layout and nesting, checked on 0b9d4174 (all under internal/app). Please tidy be
 - Source without a test file beside it: `repositories/runtime/uninstalls.go`, `repositories/lifecycle/internal/extension/extension.go`.
 - Test file without a source file: `repositories/lifecycle/internal/extension/family_test.go`.
 - Tests you edited still carry comments (`repositories/container_test.go:990` and `:1048`), and there and at `usecases/arrow_test.go:653` a signature is not one parameter per line.
+
+## 17:31Z
+For the session that started at 17:25Z; these join your points.
+G3 The other half is finished: merge fd2a55d9 (not 7e2c910d; bc26ee21 in it keeps port names plain). A trial merge conflicts in AGENTS.md, docs/spec/http-api.md and dto/arrow_list_item.go.
+G5 internal/app/repositories/runtime/internal/assembler/extension_run.go, problemsWith: an extension whose version or namespace isn't plain is refused even when no run step uses that value, so a row that follows `v1.*` can never be installed, updated or started. Refuse only when a run step of the method that is asked for names the value (${REF}, ${ARROW_NAMESPACE}, a dependency's value). Table test: named and plain, named and not plain, not named and not plain.
+G6 A newer release of an extension that doesn't fit its parent (install_planner.go): an install that names no version takes the newest release that fits; when none fits it is refused with the problems of the newest. If the code picks the release earlier than the parent is known, say where before you change it.
+G7 Two tests go four levels deep: deps_test.go:1670 and install_test.go:263.
+G8 A name in an extension's run step that has no value (a port that wasn't reserved, a name of a shell such as IFS or HOME) is left as written by Expand, and the shell then reads its own. In an extension it is treated as a value that isn't plain: install, update, start and custom methods are refused, and on stop and uninstall the step isn't run.
+G3 again: the other half gets a few more points (V1 to V8) after fd2a55d9. Merge fd2a55d9 now, and its final hash once its status says FINISHED with a new one.
