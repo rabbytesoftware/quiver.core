@@ -70,10 +70,11 @@ func NewUpdater(
 	services Services,
 	manifests Manifests,
 	failures Failures,
+	entrance Entrance,
 ) Updater {
 	return &updater{
 		updatePlanner: &updatePlanner{
-			arrow: arrow, runtime: runtime, graph: graph, settler: settler, deps: deps, manifests: manifests,
+			arrow: arrow, runtime: runtime, graph: graph, settler: settler, deps: deps, manifests: manifests, entrance: entrance,
 		},
 		targets:  targets,
 		services: services,
@@ -118,9 +119,11 @@ func (u *updater) CarryOut(
 ) error {
 	settled, stop := u.settler.Outcome(job.Namespace)
 	defer stop()
-	if err := u.begin(ctx, job); err != nil {
+	leave, err := u.begin(ctx, job)
+	if err != nil {
 		return err
 	}
+	defer leave()
 	select {
 	case outcome := <-settled:
 		return outcome
@@ -146,23 +149,40 @@ func (u *updater) Restore(
 func (u *updater) begin(
 	ctx context.Context,
 	job downloadjob.Job,
-) error {
+) (leave func(), err error) {
 	closeBracket, err := u.targets.Open(ctx, job.Namespace)
 	if err != nil {
-		return fmt.Errorf("update: %w", err)
+		return nil, fmt.Errorf("update: %w", err)
 	}
 	defer closeBracket()
 	if err := u.requireUpdatable(ctx, job.Namespace); err != nil {
-		return err
+		return nil, err
 	}
 	current, err := u.arrow.Get(ctx, job.Namespace)
 	if err != nil {
-		return fmt.Errorf("update: get current: %w", err)
+		return nil, fmt.Errorf("update: get current: %w", err)
 	}
 	target, err := u.prepared(ctx, job)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	leave, err = u.entrance.EnterNeeds("update", current, target.Arrow)
+	if err != nil {
+		return nil, fmt.Errorf("update: %w", err)
+	}
+	if err := u.change(ctx, job, current, target); err != nil {
+		leave()
+		return nil, err
+	}
+	return leave, nil
+}
+
+func (u *updater) change(
+	ctx context.Context,
+	job downloadjob.Job,
+	current *domain.Arrow,
+	target manifest.Fetched,
+) error {
 	if err := u.keepInstalled(ctx, job.Namespace); err != nil {
 		return err
 	}

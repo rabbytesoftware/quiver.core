@@ -20,6 +20,7 @@ type planner struct {
 	runtime  Runtime
 	graph    Graph
 	brackets Brackets
+	entrance Entrance
 }
 
 func (p *planner) MarkWanted(
@@ -51,8 +52,8 @@ func (p *planner) PlanInstall(
 	if !needed {
 		return p.planMissing(ctx, ns)
 	}
-	if _, err := p.graph.Resolve(ctx, ns); err != nil {
-		return domain.Available{}, false, fmt.Errorf("install: resolve deps: %w", err)
+	if err := p.entrance.RefuseHeld(ctx, "install", []domain.Namespace{ns}); err != nil {
+		return domain.Available{}, false, err
 	}
 	if err := p.runtime.Prepare(ctx, order.For(downloadjob.Job{}, ns, vars)); err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
@@ -86,8 +87,21 @@ func (p *planner) planMissing(
 	if len(missing) == 0 {
 		return domain.Available{}, false, nil
 	}
+	if err := p.entrance.RefuseHeld(ctx, "install", namesOf(missing)); err != nil {
+		return domain.Available{}, false, err
+	}
 	target, err = p.recordedTarget(ctx, ns)
 	return target, err == nil, err
+}
+
+func namesOf(
+	orders []domainRuntime.RunOrder,
+) []domain.Namespace {
+	names := make([]domain.Namespace, 0, len(orders))
+	for _, wanted := range orders {
+		names = append(names, wanted.Namespace)
+	}
+	return names
 }
 
 func (p *planner) recordedTarget(

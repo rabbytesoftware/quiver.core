@@ -210,3 +210,53 @@ func TestSwitch_TheAppRanSinceItsStepsEnded_StillGoesForward(
 	h.reach("a", downloadjob.StageDone)
 	assert.Empty(t, h.core.restored)
 }
+
+func (h *harness) runSince(
+	runtime *domainRuntime.ArrowRuntime,
+) {
+	h.core.mu.Lock()
+	defer h.core.mu.Unlock()
+	h.core.runtimes = map[domain.Namespace]*domainRuntime.ArrowRuntime{nsOf("a"): runtime}
+}
+
+func TestSwitch_ThatItsStepsEndedIsWrittenLate_TheAppRanMeanwhile(
+	t *testing.T,
+) {
+	tests := map[string]func(
+		t *testing.T,
+	) *harness{
+		"an error came after the steps": func(t *testing.T) *harness {
+			h := newHarness(t)
+			h.enqueueSwitch("a")
+			h.start()
+			h.next("fetch v2", "a").end <- nil
+			steps := h.next("install", "a")
+			h.runSince(succeeded("a"))
+			h.queue.unwritable.Store(true)
+			steps.end <- assert.AnError
+			return h
+		},
+		"at a start": func(t *testing.T) *harness {
+			h := interruptedSwitch(t)
+			h.runSince(succeeded("a"))
+			h.queue.unwritable.Store(true)
+			h.start()
+			return h
+		},
+	}
+	for name, begin := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := begin(t)
+			require.Equal(t, "steps a", <-h.queue.refused)
+			h.runSince(succeeded("the app"))
+			h.queue.heal()
+
+			h.runner.GoOn(t.Context())
+			h.runner.Wake()
+
+			assert.True(t, h.reach("a", downloadjob.StageDone).Stepped)
+			assert.Equal(t, []string{"a"}, h.core.recorded)
+			assert.Empty(t, h.core.restored)
+		})
+	}
+}

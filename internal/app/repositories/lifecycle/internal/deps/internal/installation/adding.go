@@ -9,11 +9,11 @@ import (
 )
 
 type Adding interface {
-	OrdersOf(
+	InstallSynced(
 		ctx context.Context,
 		job downloadjob.Job,
-		declared []domain.Namespace,
-	) ([]domainRuntime.RunOrder, error)
+		added []domain.Namespace,
+	) error
 	InstallAdded(
 		ctx context.Context,
 		job downloadjob.Job,

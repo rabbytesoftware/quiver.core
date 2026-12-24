@@ -17,15 +17,15 @@ const (
 )
 
 type Settler interface {
+	Concluding
+	Retiring
+
 	Settling(
 		ns domain.Namespace,
 	) bool
 	HoldBadge(
 		ns domain.Namespace,
 	) bool
-	Outcome(
-		ns domain.Namespace,
-	) (<-chan error, func())
 	OnUpdateEnded(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -33,18 +33,6 @@ type Settler interface {
 	RestoreAbandoned(
 		ctx context.Context,
 		ns domain.Namespace,
-	)
-	RestoreInterrupted(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
-	Record(
-		ctx context.Context,
-		ns domain.Namespace,
-		target domain.Available,
-	) error
-	RetireLeft(
-		ctx context.Context,
 	)
 }
 

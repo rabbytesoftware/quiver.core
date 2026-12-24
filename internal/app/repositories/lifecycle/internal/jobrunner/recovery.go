@@ -99,7 +99,7 @@ func (r *recovery) concludeOrPostpone(
 	if r.postpone(job) {
 		return
 	}
-	r.write(ctx, job, r.concludeApart)
+	r.write(ctx, job, r.recordAndConclude)
 }
 
 func (r *recovery) postpone(
@@ -123,8 +123,18 @@ func (r *recovery) goOn(
 	r.postponed = nil
 	r.mu.Unlock()
 	for _, job := range postponed {
-		r.write(ctx, job, r.concludeApart)
+		r.write(ctx, job, r.recordAndConclude)
 	}
+}
+
+func (r *recovery) recordAndConclude(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	if err := r.recordSteps(ctx, job); err != nil {
+		return err
+	}
+	return r.concludeApart(ctx, job)
 }
 
 func (r *recovery) recordSteps(

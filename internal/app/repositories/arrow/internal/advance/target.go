@@ -109,7 +109,12 @@ func (a *advancer) StageTarget(
 	target manifest.Fetched,
 ) (*domain.Arrow, error) {
 	m := target.Arrow
-	err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, target.Raw, target.Filename, target.Release))
+	leave, err := a.door.EnterNeeds("update", m)
+	if err != nil {
+		return nil, fmt.Errorf("stage target %s: %w", ns, err)
+	}
+	defer leave()
+	err = a.replaceCachedManifest(ctx, ns, cacheableAt(m, target.Raw, target.Filename, target.Release))
 	if err != nil {
 		return nil, fmt.Errorf("stage target %s: %w", ns, err)
 	}
@@ -135,21 +140,20 @@ func (a *advancer) AddDependency(
 	if err != nil {
 		return "", fmt.Errorf("add dependency %s: %w", ns, MapResolveErr(err))
 	}
-	leave, err := a.enter("add", identity)
-	if err != nil {
-		return "", fmt.Errorf("add dependency %s: %w", identity, err)
-	}
-	defer leave()
-
-	if err := ReleaseName(ctx, a.store.ListRepository, a.axArrow, identity); err != nil {
-		return "", fmt.Errorf("add dependency %s: %w", identity, err)
-	}
 	exists, err := a.axArrow.Exists(ctx, identity.String())
 	if err != nil {
 		return "", fmt.Errorf("add dependency %s: %w", identity, err)
 	}
 	if exists {
-		return identity, nil
+		return identity, a.useAsDependency(ctx, identity)
+	}
+	leave, err := a.door.EnterRow("add", identity, arrow)
+	if err != nil {
+		return "", fmt.Errorf("add dependency %s: %w", identity, err)
+	}
+	defer leave()
+	if err := ReleaseName(ctx, a.store.ListRepository, a.axArrow, identity); err != nil {
+		return "", fmt.Errorf("add dependency %s: %w", identity, err)
 	}
 
 	_, err = a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
@@ -166,4 +170,19 @@ func (a *advancer) AddDependency(
 		return "", mapSendErr("add dependency", identity, err)
 	}
 	return identity, nil
+}
+
+func (a *advancer) useAsDependency(
+	ctx context.Context,
+	row domain.Namespace,
+) error {
+	leave, err := a.door.UseName("add", row)
+	if err != nil {
+		return fmt.Errorf("add dependency %s: %w", row, err)
+	}
+	defer leave()
+	if err := ReleaseName(ctx, a.store.ListRepository, a.axArrow, row); err != nil {
+		return fmt.Errorf("add dependency %s: %w", row, err)
+	}
+	return nil
 }

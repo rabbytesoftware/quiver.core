@@ -10,6 +10,10 @@ type Queue interface {
 	Queue(
 		ctx context.Context,
 	) (downloadjob.Queue, error)
+	RecordSteps(
+		ctx context.Context,
+		id string,
+	) error
 	Finish(
 		ctx context.Context,
 		id string,

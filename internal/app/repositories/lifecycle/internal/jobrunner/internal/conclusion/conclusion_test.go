@@ -25,6 +25,7 @@ type core struct {
 	readErr  error
 	queue    downloadjob.Queue
 	queueErr error
+	stepsErr error
 	workErr  error
 	calls    []string
 	ending   *downloadjob.Ending
@@ -41,6 +42,18 @@ func (c *core) Queue(
 	context.Context,
 ) (downloadjob.Queue, error) {
 	return c.queue, c.queueErr
+}
+
+func (c *core) RecordSteps(
+	_ context.Context,
+	id string,
+) error {
+	if c.stepsErr != nil {
+		return c.stepsErr
+	}
+	c.calls = append(c.calls, "steps")
+	c.queue.Jobs = []downloadjob.Job{{ID: id, Stepped: true}}
+	return nil
 }
 
 func (c *core) Finish(
@@ -123,14 +136,14 @@ func TestConclude(
 			core: core{runtimes: on(stable), workErr: assert.AnError}, calls: []string{"record"}, isAgain: true,
 		},
 		{name: "an update that can't be put back yet", job: update, core: core{workErr: assert.AnError}, calls: []string{"restore"}, isAgain: true},
-		{name: "a switch under its new name", job: switching, core: core{runtimes: on(nightly)}, calls: []string{"record"}, ending: done},
+		{name: "a switch under its new name", job: switching, core: core{runtimes: on(nightly)}, calls: []string{"steps", "record"}, ending: done},
 		{
 			name: "a switch is never given up after its steps", job: switching,
-			core: core{runtimes: on(stable), workErr: apperrors.ErrStateViolation}, calls: []string{"record"}, isAgain: true,
+			core: core{runtimes: on(stable), workErr: apperrors.ErrStateViolation}, calls: []string{"steps", "record"}, isAgain: true,
 		},
 		{
 			name: "a switch whose first move can never pass", job: switching,
-			core: core{runtimes: on(stable), workErr: hopelessError{}}, calls: []string{"record"},
+			core: core{runtimes: on(stable), workErr: hopelessError{}}, calls: []string{"steps", "record"},
 			ending: &downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: "internal", Message: "internal error"},
 		},
 		{
@@ -165,4 +178,22 @@ func TestConclude(
 			assert.Equal(t, tt.ending, c.ending)
 		})
 	}
+}
+
+func TestConclude_TheStepsCannotBeWrittenYet_AreNotForgotten(
+	t *testing.T,
+) {
+	job := downloadjob.Job{ID: "a", Namespace: stable, SwitchTo: nightly, Verb: downloadjob.VerbSwitch}
+	c := &core{runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{stable: endedWell()}, stepsErr: assert.AnError}
+	concluded := conclusion.New(c, c, map[downloadjob.Verb]conclusion.Concluder{downloadjob.VerbSwitch: c})
+
+	require.ErrorIs(t, concluded.Conclude(t.Context(), job, apperrors.ErrInterrupted), assert.AnError)
+	assert.Empty(t, c.calls)
+
+	c.runtimes[stable].LastReturn = &domainRuntime.Return{Outcome: domainRuntime.ExecutionOutcomeCancelled}
+	c.stepsErr = nil
+	require.NoError(t, concluded.Conclude(t.Context(), job, apperrors.ErrInterrupted))
+
+	assert.Equal(t, []string{"steps", "record"}, c.calls)
+	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, c.ending)
 }

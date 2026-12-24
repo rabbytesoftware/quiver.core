@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync"
 
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -14,7 +13,7 @@ type Grip interface {
 		job downloadjob.Job,
 	) error
 	Lend(
-		jobID string,
+		job downloadjob.Job,
 	)
 	Release(
 		jobID string,
@@ -38,64 +37,70 @@ func (g *grip) Take(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	names := g.of(job.ID)
-	taken, err := g.taken(ctx, names.to, job.SwitchTo)
+	current, isHeld := g.of(job.ID)
+	if isHeld && !current.isLent {
+		return nil
+	}
+	if isHeld {
+		return g.reclaim(ctx, job, current)
+	}
+	letGo, err := g.names.Take(ctx, job.Names()...)
 	if err != nil {
 		return err
 	}
-	names.to = taken
-	names.from, err = g.taken(ctx, names.from, job.Namespace)
-	g.keep(job.ID, names)
-	if err != nil {
-		g.Release(job.ID)
-	}
-	return err
+	g.keep(job.ID, held{letGo: letGo})
+	return nil
 }
 
-func (g *grip) taken(
+func (g *grip) reclaim(
 	ctx context.Context,
-	letGo func(),
-	ns domain.Namespace,
-) (func(), error) {
-	if letGo != nil {
-		return letGo, nil
+	job downloadjob.Job,
+	current held,
+) error {
+	if err := g.names.Reclaim(ctx, job.Namespace); err != nil {
+		return err
 	}
-	return g.names.Take(ctx, ns)
+	g.keep(job.ID, held{letGo: current.letGo})
+	return nil
 }
 
 func (g *grip) of(
 	jobID string,
-) held {
+) (current held, isHeld bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.held[jobID]
+	current, isHeld = g.held[jobID]
+	return current, isHeld
 }
 
 func (g *grip) keep(
 	jobID string,
-	names held,
+	current held,
 ) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.held[jobID] = names
+	g.held[jobID] = current
 }
 
 func (g *grip) Lend(
-	jobID string,
+	job downloadjob.Job,
 ) {
-	names := g.of(jobID)
-	if names.from == nil {
+	current, isHeld := g.of(job.ID)
+	if !isHeld {
 		return
 	}
-	names.from()
-	names.from = nil
-	g.keep(jobID, names)
+	g.names.Lend(job.Namespace)
+	g.keep(job.ID, held{letGo: current.letGo, isLent: true})
 }
 
 func (g *grip) Release(
 	jobID string,
 ) {
-	g.of(jobID).release()
+	current, isHeld := g.of(jobID)
+	if !isHeld {
+		return
+	}
+	current.letGo()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.held, jobID)

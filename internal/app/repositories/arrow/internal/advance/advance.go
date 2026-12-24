@@ -98,10 +98,7 @@ type advancer struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	)
-	enter func(
-		op string,
-		ns domain.Namespace,
-	) (leave func(), err error)
+	door Door
 }
 
 func New(
@@ -113,10 +110,7 @@ func New(
 		ctx context.Context,
 		ns domain.Namespace,
 	),
-	enter func(
-		op string,
-		ns domain.Namespace,
-	) (leave func(), err error),
+	door Door,
 ) Advancer {
 	return &advancer{
 		store:     store,
@@ -124,7 +118,7 @@ func New(
 		vault:     v,
 		manifold:  m,
 		syncBadge: syncBadge,
-		enter:     enter,
+		door:      door,
 	}
 }
 
@@ -156,6 +150,11 @@ func (a *advancer) Advance(
 	if err != nil {
 		return fmt.Errorf("advance %s: %w", ns, MapResolveErr(err))
 	}
+	leave, err := a.door.EnterNeeds("advance", m)
+	if err != nil {
+		return fmt.Errorf("advance %s: %w", ns, err)
+	}
+	defer leave()
 
 	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, raw, filename, target)); err != nil {
 		return fmt.Errorf("advance %s: %w", ns, err)
@@ -187,7 +186,7 @@ func (a *advancer) Adopt(
 	if err != nil {
 		return fmt.Errorf("adopt %s: %w: %w", ns, apperrors.ErrInvalidManifest, err)
 	}
-	leave, err := a.enter("adopt", ns)
+	leave, err := a.door.EnterRow("adopt", ns, m)
 	if err != nil {
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}

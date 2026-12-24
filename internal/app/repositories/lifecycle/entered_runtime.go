@@ -11,14 +11,14 @@ import (
 type enteredRuntime struct {
 	Runtime
 
-	names hold.Hold
+	names hold.Entering
 }
 
 func (r *enteredRuntime) BeginService(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	leave, err := r.names.Enter("run", ns)
+	leave, err := r.names.Use("run", ns)
 	if err != nil {
 		return err
 	}
@@ -42,7 +42,7 @@ func (r *enteredRuntime) BeginStop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	leave, err := r.names.Enter("stop", ns)
+	leave, err := r.names.Use("stop", ns)
 	if err != nil {
 		return err
 	}

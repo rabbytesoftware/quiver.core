@@ -97,3 +97,98 @@ func TestTake_NobodyWaitsAnyMore_LetsGo(
 	assert.False(t, names.IsTaken(stable))
 	assert.False(t, names.IsTaken(nightly))
 }
+
+func TestLend_OnlyUsingItIsFree(
+	t *testing.T,
+) {
+	names := hold.New()
+	letGo, err := names.Take(t.Context(), stable, nightly)
+	require.NoError(t, err)
+	_, err = names.Use("stop", stable)
+	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+
+	names.Lend(stable)
+
+	leave, err := names.Use("stop", stable)
+	require.NoError(t, err)
+	leave()
+	assert.False(t, names.IsTaken(stable))
+	_, err = names.Enter("add", other, stable)
+	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+	_, err = names.Take(t.Context(), stable)
+	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+	_, err = names.Use("stop", nightly)
+	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+
+	letGo()
+
+	leave, err = names.Enter("add", other, stable)
+	require.NoError(t, err)
+	leave()
+}
+
+func TestLend_ANameNobodyTook_StaysFree(
+	t *testing.T,
+) {
+	names := hold.New()
+
+	names.Lend(stable)
+
+	leave, err := names.Enter("add", stable)
+	require.NoError(t, err)
+	leave()
+}
+
+func TestReclaim_WaitsForWhoUsesIt(
+	t *testing.T,
+) {
+	names := hold.New()
+	_, err := names.Take(t.Context(), stable)
+	require.NoError(t, err)
+	names.Lend(stable)
+	leave, err := names.Use("stop", stable)
+	require.NoError(t, err)
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.ErrorIs(t, names.Reclaim(over, stable), context.Canceled)
+	assert.False(t, names.IsTaken(stable), "it is lent as before")
+
+	reclaimed := make(chan error, 1)
+	go func() { reclaimed <- names.Reclaim(t.Context(), stable) }()
+	leave()
+	require.NoError(t, <-reclaimed)
+	assert.True(t, names.IsTaken(stable))
+}
+
+func TestEnter_SeveralNames_AreInsideTogether(
+	t *testing.T,
+) {
+	names := hold.New()
+	leave, err := names.Enter("update", stable, other, stable)
+	require.NoError(t, err)
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, ns := range []domain.Namespace{stable, other} {
+		_, err := names.Take(over, ns)
+		require.ErrorIs(t, err, context.Canceled)
+	}
+
+	leave()
+
+	_, err = names.Take(over, stable, other)
+	assert.NoError(t, err)
+}
+
+func TestTake_ANameWrittenInCapitals_IsTheSame(
+	t *testing.T,
+) {
+	names := hold.New()
+	_, err := names.Take(t.Context(), stable)
+	require.NoError(t, err)
+
+	_, err = names.Enter("reset", "github.com/user/app@STABLE")
+
+	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+	assert.True(t, names.IsTaken("github.com/user/app@STABLE"))
+}

@@ -85,7 +85,7 @@ func (v *twoVersions) deps() Deps {
 			return []domain.Namespace{stableRow}, nil
 		},
 	}
-	return New(arrow, runtime, graph, nil, nil, withdrawNothing, nil)
+	return New(arrow, runtime, graph, nil, nil, nil, withdrawNothing, nil)
 }
 
 func TestLeaving_TheLastTwoVersionsAtOnce_OneStays(
@@ -137,7 +137,7 @@ func (r *removal) deps() Deps {
 	graph := &mocks.MockGraph{
 		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) { return r.dependents, nil },
 	}
-	return New(arrow, runtime, graph, nil, nil, withdrawNothing, nil)
+	return New(arrow, runtime, graph, nil, nil, nil, withdrawNothing, nil)
 }
 
 func TestRemove(

@@ -19,8 +19,10 @@ const (
 )
 
 type names struct {
-	taken   []domain.Namespace
-	refused domain.Namespace
+	taken      []domain.Namespace
+	lent       []domain.Namespace
+	refused    domain.Namespace
+	reclaimErr error
 }
 
 func (n *names) Take(
@@ -31,9 +33,23 @@ func (n *names) Take(
 		return nil, assert.AnError
 	}
 	n.taken = append(n.taken, asked...)
-	return func() {
-		n.taken = slices.DeleteFunc(n.taken, func(ns domain.Namespace) bool { return slices.Contains(asked, ns) })
-	}, nil
+	return func() { n.taken, n.lent = nil, nil }, nil
+}
+
+func (n *names) Lend(
+	ns domain.Namespace,
+) {
+	n.lent = append(n.lent, ns)
+}
+
+func (n *names) Reclaim(
+	context.Context,
+	domain.Namespace,
+) error {
+	if n.reclaimErr == nil {
+		n.lent = nil
+	}
+	return n.reclaimErr
 }
 
 func job() downloadjob.Job {
@@ -55,21 +71,26 @@ func TestGrip_TakesTheNamesOfAJobOnce(
 	assert.Empty(t, taken.taken)
 }
 
-func TestLend_GivesTheOldNameBackUntilItIsTakenAgain(
+func TestLend_TheOldNameUntilItIsTakenAgain(
 	t *testing.T,
 ) {
 	taken := &names{}
 	held := grip.New(taken)
-	held.Lend("a")
+	held.Lend(job())
+	assert.Empty(t, taken.lent)
 	require.NoError(t, held.Take(t.Context(), job()))
 
-	held.Lend("a")
-	held.Lend("a")
-	assert.Equal(t, []domain.Namespace{nightly}, taken.taken)
+	held.Lend(job())
+	assert.Equal(t, []domain.Namespace{stable}, taken.lent)
 
+	taken.reclaimErr = assert.AnError
+	require.ErrorIs(t, held.Take(t.Context(), job()), assert.AnError)
+	taken.reclaimErr = nil
 	require.NoError(t, held.Take(t.Context(), job()))
-	assert.ElementsMatch(t, []domain.Namespace{stable, nightly}, taken.taken)
-	held.Lend("a")
+	assert.Empty(t, taken.lent)
+	assert.Equal(t, []domain.Namespace{stable, nightly}, taken.taken)
+
+	held.Lend(job())
 	held.Release("a")
 	assert.Empty(t, taken.taken)
 }

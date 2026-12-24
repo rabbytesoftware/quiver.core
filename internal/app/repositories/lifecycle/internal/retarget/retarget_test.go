@@ -48,6 +48,8 @@ type world struct {
 	failing    map[string]error
 	calls      []string
 	reasons    []error
+	held       []domain.Namespace
+	entered    int
 	onCall     func(
 		name string,
 	)
@@ -69,7 +71,7 @@ func newWorld() *world {
 }
 
 func (w *world) retarget() *retarget {
-	return New(w, w, w, w, w, w, w, w, w.names, w, func(domain.Namespace) bool { return w.isSettling }).(*retarget)
+	return New(w, w, w, w, w, w, w, w, w.names, w, w, func(domain.Namespace) bool { return w.isSettling }).(*retarget)
 }
 
 func switchOver(

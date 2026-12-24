@@ -9,17 +9,25 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/entrance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/verb"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
 type Lifecycle interface {
+	verb.Switching
+	verb.Cancelling
+	verb.Leaving
+	verb.Working
+	entrance.Naming
+
 	Install(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -30,32 +38,10 @@ type Lifecycle interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) (job downloadjob.Job, queued bool, err error)
-	Switch(
-		ctx context.Context,
-		ns domain.Namespace,
-		selector string,
-		vars map[string]string,
-	) (job downloadjob.Job, queued bool, err error)
-	RefreshSwitch(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (version *domain.Arrow, isSwitching bool, err error)
-	CancelJob(
-		ctx context.Context,
-		id string,
-	) error
-	Withdraw(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
 	Uninstall(
 		ctx context.Context,
 		ns domain.Namespace,
 		vars map[string]string,
-	) error
-	Remove(
-		ctx context.Context,
-		ns domain.Namespace,
 	) error
 	Execute(
 		ctx context.Context,
@@ -75,13 +61,6 @@ type Lifecycle interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.UpdateResult, error)
-	Dependents(
-		ctx context.Context,
-		ns domain.Namespace,
-	) ([]domain.Namespace, error)
-	RetireLeft(
-		ctx context.Context,
-	)
 	Settling(
 		ns domain.Namespace,
 	) bool
@@ -95,19 +74,6 @@ type Lifecycle interface {
 		ctx context.Context,
 	) error
 	Start() error
-	StartJobs(
-		ctx context.Context,
-	)
-	GoOnWithJobs(
-		ctx context.Context,
-	)
-	StopJobs(
-		ctx context.Context,
-	) error
-	EnterName(
-		op string,
-		ns domain.Namespace,
-	) (leave func(), err error)
 	Methods(
 		ctx context.Context,
 		arrow domain.Arrow,
@@ -120,6 +86,7 @@ type Lifecycle interface {
 type lifecycle struct {
 	*ownSwitcher
 	*withdrawer
+	entrance.Entrance
 
 	arrow    Arrow
 	runtime  Runtime
@@ -148,16 +115,17 @@ func New(
 	inFlight := commits.New()
 	held := holding.New(downloadsRoot)
 	names, needs := hold.New(), hold.NewNeeds()
-	entered := &enteredRuntime{Runtime: runtime, names: names}
+	entered := entrance.New(names, graph)
+	guarded := &enteredRuntime{Runtime: runtime, names: names}
 	withdrawing := &withdrawer{queue: queue, holding: held, needs: needs}
-	targetDeps := deps.NewTargetDeps(arrow, entered, graph, withdrawing.Withdraw)
+	targetDeps := deps.NewTargetDeps(arrow, guarded, graph, withdrawing.Withdraw)
 	settler := settle.New(arrow, runtime, targets, inFlight, targetDeps, held)
-	services := service.New(arrow, entered, graph)
+	services := service.New(arrow, guarded, graph)
 	ends := &updateEnd{settler: settler}
-	dependencies := deps.New(arrow, entered, graph, targets, services, withdrawing.Withdraw, ends.OnUpdateEnded)
-	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, held, queue)
+	dependencies := deps.New(arrow, guarded, graph, targets, entered, services, withdrawing.Withdraw, ends.OnUpdateEnded)
+	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, held, queue, entered)
 	switching := retarget.New(
-		arrow, runtime, folders, ports, dependencies, targetDeps, held, queue, names, needs, settler.Settling,
+		arrow, runtime, folders, ports, dependencies, targetDeps, held, queue, names, needs, entered, settler.Settling,
 	)
 	ends.switching = switching
 	performers := map[downloadjob.Verb]jobrunner.Performer{
@@ -170,6 +138,7 @@ func New(
 	return &lifecycle{
 		ownSwitcher: &ownSwitcher{switcher: ordinary, own: own, runtime: runtime, names: names},
 		withdrawer:  withdrawing,
+		Entrance:    entered,
 		arrow:       arrow,
 		runtime:     runtime,
 		queue:       queue,
@@ -189,22 +158,35 @@ func (l *lifecycle) enter(
 	op string,
 	ns domain.Namespace,
 ) (row domain.Namespace, leave func(), err error) {
+	return l.pass(ctx, op, ns, l.EnterName)
+}
+
+func (l *lifecycle) use(
+	ctx context.Context,
+	op string,
+	ns domain.Namespace,
+) (row domain.Namespace, leave func(), err error) {
+	return l.pass(ctx, op, ns, l.UseName)
+}
+
+func (l *lifecycle) pass(
+	ctx context.Context,
+	op string,
+	ns domain.Namespace,
+	enter func(
+		op string,
+		ns domain.Namespace,
+	) (leave func(), err error),
+) (row domain.Namespace, leave func(), err error) {
 	row, err = l.arrow.ResolveCatalogued(ctx, ns)
 	if err != nil {
 		return "", nil, fmt.Errorf("%s: %w", op, err)
 	}
-	leave, err = l.names.Enter(op, row)
+	leave, err = enter(op, row)
 	if err != nil {
 		return "", nil, fmt.Errorf("%s: %w", op, err)
 	}
 	return row, leave, nil
-}
-
-func (l *lifecycle) EnterName(
-	op string,
-	ns domain.Namespace,
-) (leave func(), err error) {
-	return l.names.Enter(op, ns)
 }
 
 func (l *lifecycle) Install(
@@ -287,7 +269,7 @@ func (l *lifecycle) Execute(
 		_, _, err := l.Update(ctx, ns, vars)
 		return err
 	}
-	row, leave, err := l.enter(ctx, "execute", ns)
+	row, leave, err := l.use(ctx, "execute", ns)
 	if err != nil {
 		return err
 	}
@@ -314,7 +296,7 @@ func (l *lifecycle) Stop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	row, leave, err := l.enter(ctx, "stop", ns)
+	row, leave, err := l.use(ctx, "stop", ns)
 	if err != nil {
 		return err
 	}
@@ -326,7 +308,7 @@ func (l *lifecycle) Reset(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	leave, err := l.names.Enter("reset", ns)
+	leave, err := l.EnterName("reset", ns)
 	if err != nil {
 		return err
 	}

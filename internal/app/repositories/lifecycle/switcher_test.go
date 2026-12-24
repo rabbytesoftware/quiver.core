@@ -3,6 +3,7 @@ package lifecycle_test
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -206,52 +207,35 @@ func TestSwitch_TheOldRowIsGone_ItsJobIsStillFound(
 	assert.Equal(t, "a", got.ID)
 }
 
-func (s *switching) verbs(
-	ctx context.Context,
-	ns domain.Namespace,
-) map[string]error {
-	_, _, install := s.lc.Install(ctx, ns, nil)
-	_, _, update := s.lc.Update(ctx, ns, nil)
-	_, recheck := s.lc.Recheck(ctx, ns)
-	_, add := s.lc.EnterName("add", ns)
-	return map[string]error{
-		"install":   install,
-		"update":    update,
-		"recheck":   recheck,
-		"add":       add,
-		"uninstall": s.lc.Uninstall(ctx, ns, nil),
-		"execute":   s.lc.Execute(ctx, ns, domain.MethodExecute, nil),
-		"remove":    s.lc.Remove(ctx, ns),
-		"stop":      s.lc.Stop(ctx, ns),
-		"reset":     s.lc.Reset(ctx, ns),
-	}
-}
-
-func TestSwitch_WhileItRuns_BothNamesAreHeld(
+func TestSwitch_TheSameCommitWrittenShorter_AsksNobody(
 	t *testing.T,
 ) {
-	s := switchingFrom(t, domain.ArrowStateReady)
-	s.start(t)
-	job, _, err := s.lc.Switch(t.Context(), row, "nightly", nil)
-	require.NoError(t, err)
-	order := <-s.began
-	s.arrow.ResolveCataloguedFn = nil
-
-	for _, ns := range job.Names() {
-		for verb, err := range s.verbs(t.Context(), ns) {
-			assert.ErrorIs(t, err, apperrors.ErrStateViolation, "%s %s", verb, ns)
-		}
+	full := "c9f1e2d3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9"
+	waiting := waitingSwitch()
+	waiting.SwitchTo, waiting.Target.Commit = row.WithRef(full), full
+	tests := []struct {
+		selector string
+		want     error
+	}{
+		{full[:7], nil},
+		{strings.ToUpper(full[:12]), nil},
+		{full, nil},
+		{full[:6], apperrors.ErrFetchFailed},
+		{"beta", apperrors.ErrFetchFailed},
 	}
+	for _, tt := range tests {
+		t.Run(tt.selector, func(t *testing.T) {
+			s := switchingFrom(t, domain.ArrowStateReady)
+			silentHost(s)
+			require.NoError(t, s.queue.Enqueue(t.Context(), waiting))
 
-	assert.Equal(t, job.ID, order.JobID)
-	assert.True(t, s.lc.Settling(row))
-	assert.True(t, s.lc.HoldBadge(switchedRow))
-	s.end(job.ID, domainRuntime.ExecutionOutcomeSuccess)
-	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, s.ending(job.ID))
-	assert.False(t, s.lc.Settling(row))
-	assert.False(t, s.lc.HoldBadge(switchedRow))
-	assert.Equal(t, []domain.Namespace{switchedRow}, s.runtime.Inherited)
-	assert.Equal(t, []domain.Namespace{switchedRow}, s.arrow.Retargeted)
+			job, isQueued, err := s.lc.Switch(t.Context(), row, tt.selector, nil)
+
+			require.ErrorIs(t, err, tt.want)
+			assert.Equal(t, tt.want == nil, isQueued)
+			assert.Equal(t, tt.want == nil, job.ID == waiting.ID)
+		})
+	}
 }
 
 func TestWithdraw_WhatARunningSwitchNeeds_Stays(

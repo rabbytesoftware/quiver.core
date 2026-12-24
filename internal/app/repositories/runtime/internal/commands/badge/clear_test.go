@@ -43,9 +43,6 @@ func TestClearVersionOutdated_FromOutdated_SetsReady(
 	assert.Nil(t, next.PendingDepSync)
 }
 
-// The guard rail that makes the reverse transition safe at all: an Outdated a
-// dependency sync put there is not a version check's to clear. The deleted
-// ClearOutdated discarded PendingDepSync; this refuses instead.
 func TestClearVersionOutdated_Validate_RejectsPendingDepSync(
 	t *testing.T,
 ) {
@@ -155,8 +152,6 @@ func TestClearVersionOutdated_ThroughAsynx_OutdatedBecomesReady(
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-// Proven end to end through the aggregate rather than by inspecting Validate:
-// a dependency-sync Outdated survives a version check deciding drift is over.
 func TestClearVersionOutdated_ThroughAsynx_DepSyncOutdated_Refused(
 	t *testing.T,
 ) {

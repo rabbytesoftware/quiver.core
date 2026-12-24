@@ -3,12 +3,15 @@ package lifecycle_test
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	queuemocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
@@ -342,49 +345,120 @@ func (s *server) lastMethod(
 	return run.LastReturn.Method
 }
 
-func (s *switching) leaveHalfARename() (removed *[]domain.Namespace) {
-	removed = &[]domain.Namespace{}
-	s.arrow.ListRowsFn = func(
-		context.Context,
-	) ([]domain.Namespace, error) {
-		return []domain.Namespace{row, switchedRow}, nil
+func (s *switching) verbs(
+	ctx context.Context,
+	ns domain.Namespace,
+) map[string]error {
+	_, _, install := s.lc.Install(ctx, ns, nil)
+	_, _, update := s.lc.Update(ctx, ns, nil)
+	_, recheck := s.lc.Recheck(ctx, ns)
+	_, add := s.lc.EnterName("add", ns)
+	return map[string]error{
+		"install":   install,
+		"update":    update,
+		"recheck":   recheck,
+		"add":       add,
+		"uninstall": s.lc.Uninstall(ctx, ns, nil),
+		"execute":   s.lc.Execute(ctx, ns, domain.MethodExecute, nil),
+		"remove":    s.lc.Remove(ctx, ns),
+		"stop":      s.lc.Stop(ctx, ns),
+		"reset":     s.lc.Reset(ctx, ns),
 	}
-	s.arrow.GetFn = func(
-		_ context.Context,
-		ns domain.Namespace,
-	) (*domain.Arrow, error) {
-		return &domain.Arrow{Namespace: ns, SwitchedFrom: map[domain.Namespace]domain.Namespace{switchedRow: row}[ns]}, nil
+}
+
+func TestSwitch_WhileItRuns_BothNamesAreHeld(
+	t *testing.T,
+) {
+	s := switchingFrom(t, domain.ArrowStateReady)
+	s.start(t)
+	job, _, err := s.lc.Switch(t.Context(), row, "nightly", nil)
+	require.NoError(t, err)
+	order := <-s.began
+	s.arrow.ResolveCataloguedFn = nil
+
+	for _, ns := range job.Names() {
+		for verb, err := range s.verbs(t.Context(), ns) {
+			assert.ErrorIs(t, err, apperrors.ErrStateViolation, "%s %s", verb, ns)
+		}
 	}
-	s.arrow.RemoveFn = func(
-		_ context.Context,
-		ns domain.Namespace,
-	) error {
-		*removed = append(*removed, ns)
+
+	assert.Equal(t, job.ID, order.JobID)
+	assert.True(t, s.lc.Settling(row))
+	assert.True(t, s.lc.HoldBadge(switchedRow))
+	s.end(job.ID, domainRuntime.ExecutionOutcomeSuccess)
+	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, s.ending(job.ID))
+	assert.False(t, s.lc.Settling(row))
+	assert.False(t, s.lc.HoldBadge(switchedRow))
+	assert.Equal(t, []domain.Namespace{switchedRow}, s.runtime.Inherited)
+	assert.Equal(t, []domain.Namespace{switchedRow}, s.arrow.Retargeted)
+}
+
+func TestSwitch_WhileADependencyInstalls_AResetIsRefused(
+	t *testing.T,
+) {
+	s := switchingFrom(t, domain.ArrowStateReady)
+	added := domain.Namespace("github.com/user/tool@v1")
+	s.graph.DiffDepsFn = func(*domain.Arrow, *domain.Arrow) models.DepDiff {
+		return models.DepDiff{Added: []domain.Namespace{added}}
+	}
+	s.graph.DeclaredFn = func(*domain.Arrow) []domain.Namespace { return []domain.Namespace{added} }
+	s.runtime.GetStateFn = func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
+		if ns == added {
+			return domain.ArrowStateAbsent, nil
+		}
+		return domain.ArrowStateReady, nil
+	}
+	installs := make(chan domainRuntime.RunOrder, 1)
+	s.runtime.BeginInstallFn = func(_ context.Context, order domainRuntime.RunOrder) error {
+		installs <- order
 		return nil
 	}
-	return removed
+	s.start(t)
+	job, _, err := s.lc.Switch(t.Context(), row, "nightly", nil)
+	require.NoError(t, err)
+	require.Equal(t, added, (<-installs).Namespace)
+
+	for _, ns := range []domain.Namespace{row, bareRow.WithRef("STABLE"), switchedRow} {
+		assert.ErrorIs(t, s.lc.Reset(t.Context(), ns), apperrors.ErrStateViolation, ns)
+	}
+
+	s.end(job.ID, domainRuntime.ExecutionOutcomeFailed)
+	assert.Equal(t, "dependency_failed", s.ending(job.ID).Code)
 }
 
-func TestGoOnWithJobs_ARenameThatWasCutOff_IsFinished(
+func TestSwitch_WhileItsAppIsOpen_OnlyUsingItIsFree(
 	t *testing.T,
 ) {
-	s := switchingFrom(t, domain.ArrowStateAbsent)
-	removed := s.leaveHalfARename()
+	s := switchingFrom(t, domain.ArrowStateReady)
+	waits, closed := make(chan struct{}), make(chan struct{})
+	isClosed := atomic.Bool{}
+	s.runtime.IsAtRestFn = func(context.Context, domain.Namespace) (bool, error) { return isClosed.Load(), nil }
+	s.runtime.AwaitRestFn = func(context.Context, domain.Namespace) error {
+		close(waits)
+		<-closed
+		return nil
+	}
+	s.start(t)
+	job, _, err := s.lc.Switch(t.Context(), row, "nightly", nil)
+	require.NoError(t, err)
+	<-s.began
+	s.end(job.ID, domainRuntime.ExecutionOutcomeSuccess)
+	<-waits
+	free := map[string]bool{"execute": true, "stop": true}
 
-	s.lc.GoOnWithJobs(t.Context())
+	verbs := s.verbs(t.Context(), row)
+	for verb, err := range verbs {
+		assert.Equal(t, !free[verb], errors.Is(err, apperrors.ErrStateViolation), "%s: %v", verb, err)
+	}
+	_, err = s.lc.EnterNeeds("add", &domain.Arrow{})
+	require.NoError(t, err)
+	s.graph.DeclaredFn = func(*domain.Arrow) []domain.Namespace { return []domain.Namespace{row} }
+	_, err = s.lc.EnterNeeds("add", &domain.Arrow{})
+	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+	s.graph.DeclaredFn = nil
 
-	assert.Equal(t, []domain.Namespace{row}, *removed)
-}
+	isClosed.Store(true)
+	close(closed)
 
-func TestGoOnWithJobs_AQueueThatCannotBeRead_LeavesTheRenameToTheNextStart(
-	t *testing.T,
-) {
-	s := switchingFrom(t, domain.ArrowStateAbsent)
-	removed := s.leaveHalfARename()
-	ctx, stop := context.WithCancel(t.Context())
-	stop()
-
-	s.lc.GoOnWithJobs(ctx)
-
-	assert.Empty(t, *removed)
+	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, s.ending(job.ID))
 }

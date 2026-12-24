@@ -9,6 +9,21 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
+type Needing interface {
+	Dependents(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+	HasInstalledDependent(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (bool, error)
+	VersionDependents(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+}
+
 func (d *deps) Dependents(
 	ctx context.Context,
 	ns domain.Namespace,

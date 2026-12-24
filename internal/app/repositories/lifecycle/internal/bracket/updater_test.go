@@ -1252,7 +1252,9 @@ func TestUpdater_CarryOut_WhatIsInstalledIsKeptBeforeTheAppIsStopped(
 		return nil
 	}
 
-	require.NoError(t, uc.updater.(*updater).begin(t.Context(), updateJob(rollingRow, rollingTarget(), nil)))
+	leave, err := uc.updater.(*updater).begin(t.Context(), updateJob(rollingRow, rollingTarget(), nil))
+	require.NoError(t, err)
+	leave()
 
 	assert.Equal(t, []string{"keep installed", "stop", "settle ports", "stage c2", "begin update"}, f.log.all())
 }

@@ -1,4 +1,4 @@
-package installation
+package order
 
 import (
 	"context"
@@ -8,17 +8,14 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type Performing interface {
+type Ordering interface {
 	Orders(
 		ctx context.Context,
 		job downloadjob.Job,
 	) ([]domainRuntime.RunOrder, error)
-	Judge(
+	OrdersOf(
 		ctx context.Context,
 		job downloadjob.Job,
-	) (target domain.Available, moved bool, err error)
-	CarryOut(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
+		declared []domain.Namespace,
+	) ([]domainRuntime.RunOrder, error)
 }

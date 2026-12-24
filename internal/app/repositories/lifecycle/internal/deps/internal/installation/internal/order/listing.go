@@ -11,15 +11,8 @@ import (
 )
 
 type Listing interface {
-	Orders(
-		ctx context.Context,
-		job downloadjob.Job,
-	) ([]domainRuntime.RunOrder, error)
-	OrdersOf(
-		ctx context.Context,
-		job downloadjob.Job,
-		declared []domain.Namespace,
-	) ([]domainRuntime.RunOrder, error)
+	Ordering
+
 	Missing(
 		ctx context.Context,
 		ns domain.Namespace,

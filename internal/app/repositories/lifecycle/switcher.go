@@ -12,6 +12,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
+const shortestCommit = 7
+
 type switcher struct {
 	*enqueuer
 
@@ -61,12 +63,26 @@ func (s *switcher) settled(
 	if !isWaiting || current.Verb != downloadjob.VerbSwitch || strings.EqualFold(current.SwitchTo.String(), job.SwitchTo.String()) {
 		return job, nil
 	}
+	if goesToCommit(current, job.SwitchTo) {
+		job.SwitchTo = current.SwitchTo
+		return job, nil
+	}
 	version, err := s.arrow.FetchVersion(ctx, job.SwitchTo)
 	if err != nil {
 		return downloadjob.Job{}, err
 	}
 	job.SwitchTo = version.Arrow.Namespace
 	return job, nil
+}
+
+func goesToCommit(
+	current downloadjob.Job,
+	asked domain.Namespace,
+) bool {
+	isTheirs := func(ref string) bool {
+		return len(ref) >= shortestCommit && strings.HasPrefix(current.Target.Commit, strings.ToLower(ref))
+	}
+	return current.SwitchTo.BareNamespace() == asked.BareNamespace() && isTheirs(current.SwitchTo.Ref()) && isTheirs(asked.Ref())
 }
 
 func (s *switcher) asked(

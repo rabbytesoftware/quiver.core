@@ -1,7 +1,6 @@
 package retarget
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -262,7 +261,7 @@ func TestRecord_CoreEndedAtAnyMove_TheNextStartGoesOn(
 			job.Retired = w.retired
 			w.failing[move] = assert.AnError
 			first := switchOver(t, w.retarget(), job)
-			assert.True(t, w.names.IsTaken(stable) == (first != nil))
+			assert.True(t, w.names.holds(stable) == (first != nil))
 			w.failing = map[string]error{}
 
 			w.names = &takenNames{}
@@ -411,16 +410,15 @@ func TestRecord_TheAppIsOpen_WaitsAndLetsThePersonStopIt(
 	require.NoError(t, r.CarryOut(t.Context(), job))
 	w.runtimes[stable].State = domain.ArrowStateRunning
 	w.calls = nil
-	var names []domain.Namespace
 	w.onCall = reacting(map[string]func(){"await rest": func() {
-		names = slices.Clone(w.names.taken)
+		assert.Equal(t, []domain.Namespace{stable}, w.names.lent)
+		assert.True(t, w.names.holds(nightly))
 		assert.Empty(t, w.left, "the app is followed while it runs")
 		assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
 	}, "folder": func() { assert.Equal(t, job.Names(), w.left) }})
 
 	require.NoError(t, r.Record(t.Context(), job))
 
-	assert.Equal(t, []domain.Namespace{nightly}, names, "the old name is free, the new one isn't")
 	assert.Equal(t, []string{"look for apps", "await rest", "look for apps", "folder"}, w.calls[:4])
 	assert.Equal(t, afterTheSwitch(), w.result())
 	assert.Empty(t, w.left)
@@ -456,7 +454,7 @@ func TestRecord_TheStateIsRefused_TheMovesAreTakenBackAndTriedAgain(
 	assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
 	assert.Equal(t, map[domain.Namespace]string{stable: "7777"}, w.ports)
 	assert.Equal(t, map[domain.Namespace]string{stable: "it ran"}, w.outputs)
-	assert.True(t, w.names.IsTaken(stable))
+	assert.True(t, w.names.holds(stable))
 
 	delete(w.failing, "inherit")
 	require.NoError(t, r.Record(t.Context(), job))

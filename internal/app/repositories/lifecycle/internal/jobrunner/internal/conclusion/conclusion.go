@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -27,6 +28,9 @@ type conclusion struct {
 	queue      Queue
 	runtime    Runtime
 	concluders map[downloadjob.Verb]Concluder
+
+	mu    sync.Mutex
+	ended map[string]bool
 }
 
 func New(
@@ -34,7 +38,7 @@ func New(
 	runtime Runtime,
 	concluders map[downloadjob.Verb]Concluder,
 ) Conclusion {
-	return &conclusion{queue: queue, runtime: runtime, concluders: concluders}
+	return &conclusion{queue: queue, runtime: runtime, concluders: concluders, ended: map[string]bool{}}
 }
 
 func (c *conclusion) Conclude(
@@ -49,6 +53,9 @@ func (c *conclusion) Conclude(
 	if !isOver {
 		return c.interrupt(ctx, job, reason)
 	}
+	if err := c.recordSteps(ctx, job); err != nil {
+		return err
+	}
 	err = c.record(ctx, job)
 	if err != nil && !isLasting(err, job) {
 		return &unfinishedError{cause: err}
@@ -58,6 +65,20 @@ func (c *conclusion) Conclude(
 		return c.finish(ctx, job, EndingOf(err))
 	}
 	return c.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
+}
+
+func (c *conclusion) recordSteps(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	if job.SwitchTo == "" {
+		return nil
+	}
+	stored, err := c.stored(ctx, job.ID)
+	if err != nil || stored.Stepped {
+		return err
+	}
+	return c.queue.RecordSteps(context.WithoutCancel(ctx), job.ID)
 }
 
 func (c *conclusion) interrupt(
@@ -136,7 +157,13 @@ func (c *conclusion) finish(
 	job downloadjob.Job,
 	ending downloadjob.Ending,
 ) error {
-	return c.queue.Finish(context.WithoutCancel(ctx), job.ID, ending)
+	if err := c.queue.Finish(context.WithoutCancel(ctx), job.ID, ending); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.ended, job.ID)
+	return nil
 }
 
 func isLasting(
@@ -159,13 +186,38 @@ func (c *conclusion) EndedWell(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (bool, error) {
+	if c.isKnownToHaveEnded(job.ID) {
+		return true, nil
+	}
 	stored, err := c.stored(ctx, job.ID)
 	if err != nil {
 		return false, err
 	}
-	if stored.Stepped {
-		return true, nil
+	isOver := stored.Stepped
+	if !isOver {
+		isOver, err = c.returnedWell(ctx, job)
 	}
+	if err != nil || !isOver {
+		return false, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ended[job.ID] = true
+	return true, nil
+}
+
+func (c *conclusion) isKnownToHaveEnded(
+	jobID string,
+) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ended[jobID]
+}
+
+func (c *conclusion) returnedWell(
+	ctx context.Context,
+	job downloadjob.Job,
+) (bool, error) {
 	for _, ns := range job.Names() {
 		rt, err := c.runtime.GetRuntime(ctx, ns)
 		if err != nil {

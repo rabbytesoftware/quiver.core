@@ -187,7 +187,7 @@ type Arrow interface {
 		settling func(ns domain.Namespace) bool,
 	)
 	GuardNames(
-		enter door.EnterFn,
+		guard door.Guard,
 	)
 	CheckInstalledVersions(
 		ctx context.Context,
@@ -286,11 +286,11 @@ func newService(
 		Door:         door.New(),
 	}
 	s.Badge = versioncheck.NewBadge(axArrow, o.versionOutdatedSync)
-	s.Advancer = advance.New(r, axArrow, v, m, s.Sync, s.Enter)
+	s.Advancer = advance.New(r, axArrow, v, m, s.Sync, s.Door)
 	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge)
 	s.StarCheck = starcheck.New(r, axArrow, v, m, time.Now)
 	s.Measuring = measuring.New(r, axArrow, v)
-	s.Cataloguing = cataloguing.New(r, axArrow, v, s.markIfPreinstalled, s.KnownStars, s.Enter)
+	s.Cataloguing = cataloguing.New(r, axArrow, v, s.markIfPreinstalled, s.KnownStars, s.Door)
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s
 }

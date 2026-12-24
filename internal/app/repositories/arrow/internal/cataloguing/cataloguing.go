@@ -48,10 +48,7 @@ type cataloguing struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*int, time.Time)
-	enter func(
-		op string,
-		ns domain.Namespace,
-	) (leave func(), err error)
+	door Door
 }
 
 func New(
@@ -67,10 +64,7 @@ func New(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*int, time.Time),
-	enter func(
-		op string,
-		ns domain.Namespace,
-	) (leave func(), err error),
+	door Door,
 ) Cataloguing {
 	return &cataloguing{
 		store:              store,
@@ -78,7 +72,7 @@ func New(
 		folders:            folders,
 		markIfPreinstalled: markIfPreinstalled,
 		knownStars:         knownStars,
-		enter:              enter,
+		door:               door,
 	}
 }
 
@@ -90,7 +84,7 @@ func (c *cataloguing) Add(
 	if err != nil {
 		return fmt.Errorf("add: %w", advance.MapResolveErr(err))
 	}
-	leave, err := c.enter("add", identity)
+	leave, err := c.door.EnterRow("add", identity, arrow)
 	if err != nil {
 		return fmt.Errorf("add: %w", err)
 	}

@@ -18,10 +18,20 @@ func (m *MockArrow) FetchVersion(
 }
 
 func (m *MockArrow) GuardNames(
-	func(
-		op string,
-		ns domain.Namespace,
-	) (func(), error),
+	interface {
+		EnterName(
+			op string,
+			ns domain.Namespace,
+		) (leave func(), err error)
+		UseName(
+			op string,
+			ns domain.Namespace,
+		) (leave func(), err error)
+		EnterNeeds(
+			op string,
+			arrows ...*domain.Arrow,
+		) (leave func(), err error)
+	},
 ) {
 }
 

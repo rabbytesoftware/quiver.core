@@ -2,6 +2,7 @@ package bracket
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
 const (
@@ -27,6 +29,7 @@ type updatePlanner struct {
 	deps    Deps
 
 	manifests Manifests
+	entrance  Entrance
 }
 
 func (p *updatePlanner) PlanUpdate(
@@ -45,10 +48,29 @@ func (p *updatePlanner) PlanUpdate(
 		return domain.Available{}, false, nil
 	}
 	job := downloadjob.Job{Namespace: ns, Target: *available, Variables: vars}
-	if _, err := p.prepared(ctx, job); err != nil {
+	if err := p.refuseHeld(ctx, job); err != nil {
 		return domain.Available{}, false, err
 	}
 	return *available, true, nil
+}
+
+func (p *updatePlanner) refuseHeld(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	target, err := p.prepared(ctx, job)
+	if err != nil {
+		return err
+	}
+	current, err := p.arrow.Get(ctx, job.Namespace)
+	if err != nil {
+		return fmt.Errorf("update: get current: %w", err)
+	}
+	err = p.entrance.RefuseHeld(ctx, "update", p.graph.DiffDeps(current, target.Arrow).Added)
+	if errors.Is(err, deptree.ErrCyclicDependency) {
+		return fmt.Errorf("%w: %w", apperrors.ErrInvalidManifest, err)
+	}
+	return err
 }
 
 func (p *updatePlanner) prepared(

@@ -9,6 +9,17 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
+type Leaving interface {
+	Remove(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	TakeUnneeded(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
+}
+
 func (d *deps) Uninstall(
 	ctx context.Context,
 	ns domain.Namespace,

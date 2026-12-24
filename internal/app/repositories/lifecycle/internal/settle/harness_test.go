@@ -5,6 +5,8 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/entrance"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -49,8 +51,8 @@ func newDetachedUC(
 		runtime: &beginning{MockRuntime: rt, begun: make(chan struct{}, 1)},
 	}
 	h.settler = New(a, rt, h.targets, h.commits, deps.NewTargetDeps(a, rt, g, withdrawNothing), &mocks.Manifests{}).(*settler)
-	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
-	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, &mocks.Manifests{}, &mocks.Failures{})
+	h.deps = deps.New(a, rt, g, h.targets, entrance.New(hold.New(), g), service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
+	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, &mocks.Manifests{}, &mocks.Failures{}, entrance.New(hold.New(), g))
 	return h
 }
 

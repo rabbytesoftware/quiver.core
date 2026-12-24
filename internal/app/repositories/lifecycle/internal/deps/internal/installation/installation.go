@@ -11,13 +11,16 @@ import (
 
 type Installation interface {
 	Planning
-	Performing
+	order.Ordering
 	Adding
 
-	InstallSynced(
+	Judge(
 		ctx context.Context,
 		job downloadjob.Job,
-		added []domain.Namespace,
+	) (target domain.Available, moved bool, err error)
+	CarryOut(
+		ctx context.Context,
+		job downloadjob.Job,
 	) error
 	Refresh(
 		ctx context.Context,
@@ -39,6 +42,7 @@ func New(
 	runtime Runtime,
 	graph Graph,
 	brackets Brackets,
+	entrance Entrance,
 ) Installation {
 	return &installation{
 		planner: &planner{
@@ -47,6 +51,7 @@ func New(
 			runtime:  runtime,
 			graph:    graph,
 			brackets: brackets,
+			entrance: entrance,
 		},
 		Awaiter: awaiting.NewAwaiter(runtime),
 		arrow:   arrow,

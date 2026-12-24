@@ -583,7 +583,7 @@ A job is `installing` from the moment its files are here until the arrow's row i
 
 A job that is still `queued` or `downloading` refuses neither. It is cancelled.
 
-Cancelling a switch whose steps run answers 200 at once. Its steps are ended, what was installed only for it is taken away again, and the job is `cancelled`; the arrow is the version it was. When the steps ended well in the same moment, the switch is done instead and the job is `done`. Once the arrow is being moved, cancelling answers 422 like for any other job.
+Cancelling a switch whose steps run answers 200 at once. Its steps are ended, what was installed only for it is taken away again, and the job is `cancelled`; the arrow is the version it was. When the steps ended well in the same moment, the switch is done instead and the job is `done`. Once the steps have ended well, cancelling answers 422 like for any other job. If the app is open then, the job stays `installing` until it is closed, and the switch goes on by itself. Meanwhile the app can be used, started and stopped; anything that would change the arrow, add the new version or make another arrow need the old one answers 422 `state_violation`.
 
 Errors: 400 (no position, or a negative one), 404 (no such job), 422 (it isn't at the front, its steps started, or it is finished), 500.
 

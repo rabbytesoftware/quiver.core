@@ -284,6 +284,17 @@ func (q *brittleQueue) Advance(
 	return q.DownloadQueue.Advance(ctx, id, stage)
 }
 
+func (q *brittleQueue) RecordSteps(
+	ctx context.Context,
+	id string,
+) error {
+	if q.unwritable.Load() {
+		q.refused <- "steps " + id
+		return assert.AnError
+	}
+	return q.DownloadQueue.RecordSteps(ctx, id)
+}
+
 func (q *brittleQueue) heal() {
 	q.unwritable.Store(false)
 	q.unreadable.Store(false)

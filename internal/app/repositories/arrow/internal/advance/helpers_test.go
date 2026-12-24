@@ -165,6 +165,32 @@ func withVersionOutdatedSync(
 	return func(o *testOpts) { o.outdated = fn }
 }
 
+type shutDoor struct {
+	err error
+}
+
+func (d shutDoor) EnterRow(
+	string,
+	domain.Namespace,
+	*domain.Arrow,
+) (leave func(), err error) {
+	return func() {}, d.err
+}
+
+func (d shutDoor) UseName(
+	string,
+	domain.Namespace,
+) (leave func(), err error) {
+	return func() {}, d.err
+}
+
+func (d shutDoor) EnterNeeds(
+	string,
+	...*domain.Arrow,
+) (leave func(), err error) {
+	return func() {}, d.err
+}
+
 func newTestable(
 	r arrowstore.Store,
 	axArrow asynx.Asynx[domain.Arrow],
@@ -185,7 +211,5 @@ func newTestable(
 			return
 		}
 		_ = o.outdated(ctx, ns, row.Available != nil)
-	}, func(string, domain.Namespace) (func(), error) {
-		return func() {}, o.enterErr
-	})
+	}, shutDoor{err: o.enterErr})
 }

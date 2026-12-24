@@ -1768,7 +1768,7 @@ const docTemplate = `{
         },
         "/download/{job}": {
             "delete": {
-                "description": "Takes a waiting job out of the queue and deletes its files. A job whose steps have started can no longer be cancelled, except a switch: its steps are ended and the arrow stays the version it was.",
+                "description": "Takes a waiting job out of the queue and deletes its files. A job whose steps have started can no longer be cancelled, except a switch: its steps are ended and the arrow stays the version it was. Once those steps have run a switch can't be cancelled any more. If the app is open then, the switch waits and goes on when it is closed.",
                 "tags": [
                     "downloads"
                 ],

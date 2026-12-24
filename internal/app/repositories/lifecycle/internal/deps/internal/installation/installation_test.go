@@ -10,6 +10,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/awaiting"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/entrance"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -109,7 +111,7 @@ func newUC(
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) *harness {
-	return &harness{installation: New(a, rt, g, bracket.NewTargets()).(*installation)}
+	return &harness{installation: New(a, rt, g, bracket.NewTargets(), entrance.New(hold.New(), g)).(*installation)}
 }
 
 func (h *harness) Install(
@@ -136,11 +138,13 @@ func TestNew_EveryPartReadsTheSameRepositories(
 ) {
 	arrow, runtime, graph, brackets := &mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, bracket.NewTargets()
 
-	got := New(arrow, runtime, graph, brackets)
+	entered := entrance.New(hold.New(), graph)
+
+	got := New(arrow, runtime, graph, brackets, entered)
 
 	assert.Equal(t, &installation{
 		planner: &planner{
-			Listing: order.NewListing(arrow, runtime, graph), arrow: arrow, runtime: runtime, graph: graph, brackets: brackets,
+			Listing: order.NewListing(arrow, runtime, graph), arrow: arrow, runtime: runtime, graph: graph, brackets: brackets, entrance: entered,
 		},
 		Awaiter: awaiting.NewAwaiter(runtime),
 		arrow:   arrow,

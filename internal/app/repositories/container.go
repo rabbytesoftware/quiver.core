@@ -386,7 +386,7 @@ func (c *Container) wireCallbacks() error {
 
 func (c *Container) wireLifecycle() error {
 	c.Arrow.HoldBadgeWhile(c.Lifecycle.HoldBadge)
-	c.Arrow.GuardNames(c.Lifecycle.EnterName)
+	c.Arrow.GuardNames(c.Lifecycle)
 
 	if err := c.Lifecycle.Start(); err != nil {
 		return fmt.Errorf("repositories: wire lifecycle: %w", err)

@@ -44,6 +44,20 @@ func (m *MockLifecycleSwitch) EnterName(
 	return func() {}, nil
 }
 
+func (m *MockLifecycleSwitch) UseName(
+	string,
+	domain.Namespace,
+) (leave func(), err error) {
+	return func() {}, nil
+}
+
+func (m *MockLifecycleSwitch) EnterNeeds(
+	string,
+	...*domain.Arrow,
+) (leave func(), err error) {
+	return func() {}, nil
+}
+
 func (m *MockLifecycleSwitch) RefreshSwitch(
 	context.Context,
 	domain.Namespace,

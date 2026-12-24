@@ -15,15 +15,13 @@ import (
 
 type Deps interface {
 	installation.Installation
+	Needing
+	Leaving
 
 	Uninstall(
 		ctx context.Context,
 		ns domain.Namespace,
 		vars map[string]string,
-	) error
-	Remove(
-		ctx context.Context,
-		ns domain.Namespace,
 	) error
 	Stop(
 		ctx context.Context,
@@ -33,22 +31,6 @@ type Deps interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	Dependents(
-		ctx context.Context,
-		ns domain.Namespace,
-	) ([]domain.Namespace, error)
-	HasInstalledDependent(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (bool, error)
-	TakeUnneeded(
-		ctx context.Context,
-		ns domain.Namespace,
-	)
-	VersionDependents(
-		ctx context.Context,
-		ns domain.Namespace,
-	) ([]domain.Namespace, error)
 	SyncTargetDeps(
 		ctx context.Context,
 		job downloadjob.Job,
@@ -93,6 +75,7 @@ func New(
 	runtime Runtime,
 	graph Graph,
 	brackets installation.Brackets,
+	entrance installation.Entrance,
 	services Services,
 	withdraw WithdrawFn,
 	updateEnded func(
@@ -101,7 +84,7 @@ func New(
 	),
 ) Deps {
 	return &deps{
-		Installation: installation.New(arrow, runtime, graph, brackets),
+		Installation: installation.New(arrow, runtime, graph, brackets, entrance),
 		Services:     services,
 		arrow:        arrow,
 		runtime:      runtime,

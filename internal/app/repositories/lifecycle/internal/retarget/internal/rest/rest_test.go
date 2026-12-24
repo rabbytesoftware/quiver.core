@@ -33,7 +33,7 @@ func (a *app) Take(
 }
 
 func (a *app) Lend(
-	string,
+	downloadjob.Job,
 ) {
 	a.calls = append(a.calls, "lend")
 }

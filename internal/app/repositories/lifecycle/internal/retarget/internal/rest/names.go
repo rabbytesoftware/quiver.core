@@ -12,6 +12,6 @@ type Names interface {
 		job downloadjob.Job,
 	) error
 	Lend(
-		jobID string,
+		job downloadjob.Job,
 	)
 }

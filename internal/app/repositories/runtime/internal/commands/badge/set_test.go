@@ -39,9 +39,6 @@ func TestMarkVersionOutdated_FromReady_SetsOutdated(
 	assert.Equal(t, domain.ArrowStateOutdated, next.State)
 }
 
-// The whole reason this command exists rather than MarkOutdated: a newer
-// release existing is not a dependency-graph change, so it must never invent a
-// PendingDepSync.
 func TestMarkVersionOutdated_NeverInventsPendingDepSync(
 	t *testing.T,
 ) {
@@ -54,8 +51,6 @@ func TestMarkVersionOutdated_NeverInventsPendingDepSync(
 		"version drift must not read downstream as a dependency sync that changed nothing")
 }
 
-// The other half of keeping the two concepts apart: a dep sync that really is
-// pending survives a version check firing on the same arrow.
 func TestMarkVersionOutdated_CarriesPendingDepSyncThrough(
 	t *testing.T,
 ) {
@@ -75,8 +70,6 @@ func TestMarkVersionOutdated_CarriesPendingDepSyncThrough(
 	assert.Equal(t, ret, next.LastReturn, "an existing return history survives")
 }
 
-// Re-marking must converge, not trip: a later check that finds a different
-// recommended ref sends this again while the runtime already sits at Outdated.
 func TestMarkVersionOutdated_FromOutdated_IsIdempotent(
 	t *testing.T,
 ) {
@@ -88,9 +81,6 @@ func TestMarkVersionOutdated_FromOutdated_IsIdempotent(
 	assert.Equal(t, domain.ArrowStateOutdated, cmd.EmitEvent(current).State)
 }
 
-// Unlike MarkOutdated, this must refuse to conjure a runtime aggregate out of
-// nothing: a version check runs for any namespace GetDetail is asked about,
-// including ones nobody ever installed.
 func TestMarkVersionOutdated_Validate_RejectsNoAggregate(
 	t *testing.T,
 ) {
@@ -104,8 +94,6 @@ func TestMarkVersionOutdated_Validate_RejectsNoAggregate(
 	assert.True(t, isValidationErr(err))
 }
 
-// Validate rejects nil, so asynx never reaches EmitEvent with one. It still
-// must not panic if anything ever calls it directly.
 func TestMarkVersionOutdated_EmitEvent_NilCurrent_NoPanic(
 	t *testing.T,
 ) {

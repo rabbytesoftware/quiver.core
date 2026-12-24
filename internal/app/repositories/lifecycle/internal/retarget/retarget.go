@@ -9,6 +9,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/admission"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/claim"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/grip"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/moving"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/stepping"
@@ -33,7 +34,7 @@ type retarget struct {
 	arrow     Arrow
 	runtime   Runtime
 	deps      Deps
-	needs     Needs
+	claim     claim.Claim
 	admission admission.Admission
 	moving    moving.Moving
 	versions  version.Reader
@@ -56,7 +57,8 @@ func New(
 	manifests version.Manifests,
 	jobs Jobs,
 	names grip.Names,
-	needs Needs,
+	needs claim.Needs,
+	entrance claim.Entrance,
 	settling func(
 		ns domain.Namespace,
 	) bool,
@@ -65,7 +67,7 @@ func New(
 		arrow:     arrow,
 		runtime:   runtime,
 		deps:      deps,
-		needs:     needs,
+		claim:     claim.New(entrance, needs),
 		admission: admission.New(arrow, runtime, deps, targetDeps, settling),
 		moving:    moving.New(arrow, runtime, folders, ports, targetDeps),
 		versions:  version.NewReader(arrow, manifests),
@@ -89,6 +91,9 @@ func (r *retarget) Plan(
 	job.Target = target.Release
 	plan, err := r.admission.Admit(ctx, job, target)
 	if err != nil {
+		return downloadjob.Job{}, false, fmt.Errorf("switch: %w", err)
+	}
+	if err := r.claim.RefuseHeld(ctx, job.SwitchTo, plan.Added); err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("switch: %w", err)
 	}
 	job.Retired = plan.Retired
@@ -125,6 +130,11 @@ func (r *retarget) Rename(
 	if plan.IsInstalled {
 		return fmt.Errorf("switch: %w", apperrors.NewStateViolation("switch", "installed"))
 	}
+	leave, err := r.claim.EnterRow(target.Arrow)
+	if err != nil {
+		return fmt.Errorf("switch: %w", err)
+	}
+	defer leave()
 	if err := r.moving.Rename(ctx, job.Namespace, job.SwitchTo, releaseOf(target)); err != nil {
 		return fmt.Errorf("switch: %w", err)
 	}
@@ -302,8 +312,11 @@ func (r *retarget) runWith(
 	target manifest.Fetched,
 	added []domain.Namespace,
 ) error {
-	drop := r.needs.Add(added)
-	defer drop()
+	leave, err := r.claim.EnterSteps(target.Arrow, added)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	if err := r.noteAdded(ctx, job.Namespace, added); err != nil {
 		return err
 	}

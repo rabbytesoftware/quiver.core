@@ -1,4 +1,4 @@
-package retarget
+package claim
 
 import "github.com/rabbytesoftware/quiver.core/internal/domain"
 
