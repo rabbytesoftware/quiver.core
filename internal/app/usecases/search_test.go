@@ -462,23 +462,28 @@ func TestSearch_SaysTheConfidenceOnThisMachine(
 func TestSearch_Extensions(
 	t *testing.T,
 ) {
-	const crowbar = domain.Namespace("github.com/char2cs/crowbar")
-	jira := catalogHit("github.com/acme/jira", "jira", "v1")
-	jira.Metadata.Extends = &domain.Extends{Arrow: crowbar, Type: "theme"}
-	jira.Versions = []domain.Arrow{jira.Metadata}
+	const crowbar, dark = domain.Namespace("github.com/char2cs/crowbar"), domain.Namespace("github.com/acme/dark")
+	theme := domain.Arrow{Extends: &domain.Extends{Arrow: crowbar, Type: "theme"}}
+	jira, row := catalogHit("github.com/acme/jira", "jira", "v1"), vaultRow(dark.String(), "v2", "dark", 1)
+	jira.Metadata.Extends, jira.Versions = theme.Extends, []domain.Arrow{theme}
+	row.Meta.Extends, row.Meta.ExtensionType = crowbar, "theme"
+	parent := []domain.Arrow{{Namespace: crowbar + "@stable", Extensions: []domain.ExtensionType{{Key: "theme"}}}}
 	arrows := &ucmocks.MockArrow{SearchFn: func(context.Context, models.SearchQuery) ([]models.CatalogHit, error) {
 		return []models.CatalogHit{jira}, nil
 	}}
-	arrows.ParentVersionsFn = func(context.Context, domain.Namespace) ([]domain.Arrow, error) {
-		return []domain.Arrow{{Namespace: crowbar + "@stable", Extensions: []domain.ExtensionType{{Key: "theme"}}}}, nil
-	}
-	uc := NewSearchUsecase(arrows, &mocks.Vault{}, &ucmocks.MockCollection{})
+	arrows.ParentVersionsFn = func(context.Context, domain.Namespace) ([]domain.Arrow, error) { return parent, nil }
+	arrows.HeldManifestFn = func(context.Context, domain.Namespace) (*domain.Arrow, bool) { return &theme, true }
+	arrows.VersionsFn = func(context.Context, domain.Namespace) ([]domain.Arrow, error) { return []domain.Arrow{{}}, nil }
+	uc := NewSearchUsecase(arrows, &mocks.Vault{SearchArrowsResult: []vault.IndexRow{row}}, &ucmocks.MockCollection{})
 
-	got, err := uc.Search(t.Context(), models.SearchQuery{Text: " jira ", Extends: crowbar, ExtensionType: "theme"})
+	got, err := uc.Search(t.Context(), models.SearchQuery{Text: " x ", Extends: crowbar, ExtensionType: "theme"})
 
 	require.NoError(t, err)
-	require.Len(t, got, 1)
+	require.Len(t, got, 2)
 	assert.Equal(t, models.Extension{Extends: crowbar, ExtensionType: "theme"}, got[0].Extension)
+	seen := byNamespace(got)[dark]
+	assert.True(t, seen.Installed, "the library holds another version of it")
+	assert.Empty(t, seen.Provenance)
 	_, err = uc.Search(t.Context(), models.SearchQuery{Text: " ", Extends: crowbar})
 	require.ErrorIs(t, err, apperrors.ErrSearchWordsRequired)
 }

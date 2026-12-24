@@ -16,12 +16,4 @@ type Library interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Arrow, error)
-	ParentVersions(
-		ctx context.Context,
-		parent domain.Namespace,
-	) ([]domain.Arrow, error)
-	HeldManifest(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (*domain.Arrow, bool)
 }
