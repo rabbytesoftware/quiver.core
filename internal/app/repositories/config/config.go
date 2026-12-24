@@ -17,21 +17,16 @@ type (
 	FieldError = coreconfig.FieldError
 )
 
-// Config is the daemon configuration as the app layer sees it.
 type Config interface {
-	// Running returns the configuration this process booted with.
 	Running() Data
 
-	// Configured returns what the next start will use, read fresh from disk,
-	// together with the fields it had to replace with their defaults because
-	// the file held a value the daemon cannot use.
 	Configured() (Data, []FieldError, error)
 
-	// Defaults returns the configuration compiled into the binary.
 	Defaults() Data
 
-	// Validate reports every field the daemon cannot use.
-	Validate(data Data) []FieldError
+	Validate(
+		data Data,
+	) []FieldError
 
 	Edit(
 		change func(
