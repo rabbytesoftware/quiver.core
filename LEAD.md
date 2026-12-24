@@ -77,3 +77,9 @@ Checked 3789edd6. Functions changed in these two commits still carry the old for
 - arrow/internal/advance/write_retry_test.go:17 COMMENT in changed TestWrites_VersionConflict_AreSentAgain
 
 Paths are under `internal/app/repositories/`.
+
+## 18:53Z
+From a review of 0ae80d51; the earlier points are fixed. Fix each, with a test. Paths under internal/app/repositories.
+9. runtime/internal/runlist/run_list.go:72-73, used by lifecycle/internal/jobrunner/recovery.go:124: one runtime row that can't be read, of any arrow, fails the whole call. Recovery skips such a row and nothing ever mends it, so every interrupted job stays open at every start: the arrows stay `installing`, can't be cancelled, and refuse a new install. An update that was cut off is never restored either (recovery.go:54) and stays `ready` with the new manifest on the old files, so Start and Uninstall run the wrong steps. Only a row that can belong to this job (its own arrow and what it needs) may hold it; others are logged and not counted. The restore doesn't wait for an arrow it has nothing to do with. And a row that can't be read must not hold its own arrow for ever either: say what the person can still do with it, and make that work. Test: an unreadable row of another arrow beside an update that was cut off, and one of the arrow itself.
+10. runtime/internal/recovery_row.go:242 and lifecycle/internal/deps/reactions.go:48: a dependency whose uninstall was cut off ends as `absent` with `runtime.recovered`, and `onUninstallEnded` hears only `runtime.ended`, so what it needed stays installed with nothing that needs it. In onRuntimeRecovered do the same clean-up for a row that was an uninstall and ended absent.
+A second review is still being read; its points may follow.
