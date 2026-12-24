@@ -153,6 +153,9 @@ func (u *arrowUsecase) Remove(
 	if state.IsActive() {
 		return fmt.Errorf("remove: %w", apperrors.ErrStateViolation)
 	}
+	if err := u.refuseBeside(ctx, ns); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
 
 	hasDeps, err := u.graph.HasDependents(ctx, ns, "")
 	if err != nil {
@@ -166,6 +169,20 @@ func (u *arrowUsecase) Remove(
 	}
 
 	return u.arrow.Remove(ctx, ns)
+}
+
+func (u *arrowUsecase) refuseBeside(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	rt, err := u.runtime.GetRuntime(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get runtime: %w", err)
+	}
+	if rt != nil && rt.SideRun != nil {
+		return apperrors.NewMethodRunning(rt.SideRun.Method)
+	}
+	return nil
 }
 
 func (u *arrowUsecase) refuseRemoval(

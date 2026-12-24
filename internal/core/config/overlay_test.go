@@ -152,6 +152,7 @@ func TestSaveAt_EveryFieldRoundTrips(
 			AutoRetry:            ArrowAutoRetry{Enabled: false, Retries: 7},
 			VersionCheckTTL:      "2h",
 			VersionCheckInterval: "3h",
+			AppWatchInterval:     "10s",
 			StarTTL:              "12h",
 			ExtractMaxBytes:      1073741824,
 		},
@@ -163,6 +164,7 @@ func TestSaveAt_EveryFieldRoundTrips(
 		},
 		Auth:      Auth{PairingCodeTTL: "5m", RedeemRateLimit: 5, RedeemRateWindow: "1m"},
 		Downloads: Downloads{History: 20, ProgressInterval: "1s"},
+		Output:    Output{MaxBytes: 2097152},
 		Recommendation: Recommendation{
 			Enabled:         false,
 			RefreshInterval: "12h",

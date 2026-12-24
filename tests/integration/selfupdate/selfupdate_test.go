@@ -53,19 +53,7 @@ func (s *SelfUpdateSuite) getDetail(tc *kit.TypedClient, ns string) dto.ArrowDet
 	return detail
 }
 
-// TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart is the concrete,
-// automatable proof behind this feature's core promise: a process the daemon
-// is actively supervising is never killed by the daemon's own self-update.
-// It does not start a real replacement daemon (that is the end-to-end proof in
-// tests/integration/selfupdate/swap_test.go); it exercises the restart the swap
-// leaves the new binary with, using the same env1->env2 pairing this
-// codebase's crash-recovery tests already use (tests/integration/crash/crash_test.go)
-// to simulate "a process restarted with no in-memory state".
 func (s *SelfUpdateSuite) TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart() {
-	// The self-arrow follows a selector (here the constraint v*, standing in
-	// for the release channel the fixture's v1/v2 tags do not classify into);
-	// an update only runs when that selector has moved ahead of what is
-	// installed, so v2 is published after the self-arrow is installed at v1.
 	selfNS := selfNamespace + "@v*"
 
 	v1Content := kit.ReadFixture(s.T(), "self-update/v1/arrow.yaml")
@@ -77,7 +65,6 @@ func (s *SelfUpdateSuite) TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart
 	env1 := s.NewEnv()
 	tc1 := env1.TypedClient(s.T())
 
-	// --- the supervised process that must survive Core's own self-update ---
 	fixtureNS := kit.NSFor("quiver-test/self-update-fixture", "v1")
 	require.Equal(s.T(), http.StatusCreated, tc1.Add(fixtureNS))
 	env1.WaitForState(s.T(), fixtureNS, domain.ArrowStateReady, 120*time.Second)
@@ -89,28 +76,9 @@ func (s *SelfUpdateSuite) TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart
 	require.NotNil(s.T(), detail.ActiveRun)
 	originalPID := detail.ActiveRun.PID
 	require.Greater(s.T(), originalPID, 0)
-	// Registered as a safety net right away, not deferred until the explicit
-	// cleanup near the end of this test: every assertion between here and
-	// there sits on the same window a failure earlier in this plan's history
-	// has actually hit — env1's own CloseWithoutKilling deliberately never
-	// tears down its wizard (see its doc comment), so env1 stays valid to
-	// kill through for the rest of the process's life, regardless of where
-	// or whether the test itself gets that far. The explicit
-	// env2.KillDetachedProcess call further down still runs first in the
-	// normal, non-failing path — t.Cleanup only takes over when something
-	// upstream of it fails or panics.
-	s.T().Cleanup(func() { env1.KillDetachedProcess(s.T(), originalPID) })
+	s.T().Cleanup(func() { kit.KillGroup(originalPID) })
 
-	// --- self-arrow: registered, then bootstrapped to Ready. Its manifest
-	// (mirroring Task 1.1's real one) defines only an update lifecycle — no
-	// install — so BeginInstall's own dependency-resolution step is the only
-	// thing that runs; "already installed by definition" made concrete. ---
 	require.Equal(s.T(), http.StatusCreated, tc1.Add(selfNS))
-	// ResolveVariables (internal/app/repositories/runtime/internal/assembler/internal/variables.go)
-	// requires every arrow-level declared variable with no default to be
-	// supplied on ANY execution of the arrow, not just the lifecycle method
-	// that references it — so QUIVER_RELEASE_ASSET_URL/CHECKSUM must be
-	// supplied here too, even though Install never reads them.
 	bootstrapVars := map[string]string{
 		"QUIVER_RELEASE_ASSET_URL": "unused-for-install",
 		"QUIVER_RELEASE_CHECKSUM":  "unused-for-install",
@@ -120,8 +88,6 @@ func (s *SelfUpdateSuite) TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart
 
 	v2Commit := kit.AddV2ToRepo(s.T(), storer, v2Content)
 
-	// --- fixture HTTP server standing in for the resolved release asset,
-	// exercising Task 1.5's checksum verification rather than bypassing it ---
 	payload := []byte("fake quiver.core release binary contents")
 	sum := sha256.Sum256(payload)
 	checksum := hex.EncodeToString(sum[:])
@@ -140,11 +106,8 @@ func (s *SelfUpdateSuite) TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart
 
 	env1.WaitForState(s.T(), selfNS, domain.ArrowStateReady, 60*time.Second)
 
-	env1.CloseWithoutKilling() // the fixture's OS process survives — mirrors what a real swap leaves behind
+	env1.CloseWithoutKilling()
 
-	// The relaunched binary is the v2 build: it adopts its own new state on
-	// the self-arrow's identity, which is what settles that row. Its version
-	// checks can never answer, so only that adoption can clear the badge.
 	env2 := kit.BuildEnv(s.T(), s.Repos, s.CollectionRepos, env1.Home,
 		kit.WithBuild("v2", v2Commit, "v*"),
 		kit.WithManifoldWrapper(func(inner manifold.Manifold) manifold.Manifold {
@@ -153,33 +116,14 @@ func (s *SelfUpdateSuite) TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart
 	tc2 := env2.TypedClient(s.T())
 
 	finalFixture := s.getDetail(tc2, fixtureNS)
-	require.Equal(s.T(), string(domain.ArrowStateDetached), finalFixture.State,
-		"per the accepted design: other arrows land Detached (one-click reattach), not killed and not silently Running")
-	// RecordDetached deliberately clears Execution (see
-	// internal/app/repositories/runtime/internal/commands/record_detached.go),
-	// so ActiveRun is nil once detached — there is no read-model field left to
-	// compare the PID against. The OS process itself is the only thing left
-	// to check, which is also the only thing this test actually claims to
-	// prove: the PID captured before the restart is still alive after it.
-	require.True(s.T(), env2.ProcessAlive(originalPID), "unchanged PID — the process was never killed")
+	require.Equal(s.T(), string(domain.ArrowStateRunning), finalFixture.State)
+	require.NotNil(s.T(), finalFixture.ActiveRun)
+	require.Equal(s.T(), originalPID, finalFixture.ActiveRun.PID)
+	require.True(s.T(), env2.ProcessAlive(originalPID))
 
 	finalSelf := s.getDetail(tc2, selfNS)
 	require.Equal(s.T(), string(domain.ArrowStateReady), finalSelf.State,
 		"the self-arrow's own record settles back to Ready — it never reaches Running, see this task's header note")
-
-	// Cleanup: the fixture is Detached, not tracked by either env's own
-	// Close() (env1's Close was bypassed via CloseWithoutKilling, and env2
-	// never spawned the process itself). Going through the API's Stop here
-	// would not help: BeginStop reads its target PID from
-	// current.Execution.PID, and RecordDetached already cleared Execution to
-	// nil (see KillDetachedProcess's own doc comment) — this was confirmed
-	// empirically while writing this test: tc2.Stop reports 202 and the arrow
-	// reaches Ready, but the sleep 300 process is left running because
-	// nothing ever signals it. Kill it directly by the PID captured before
-	// the restart, so the test doesn't leak a sleep 300 past completion.
-	env2.KillDetachedProcess(s.T(), originalPID)
-	require.Eventually(s.T(), func() bool { return !env2.ProcessAlive(originalPID) }, 5*time.Second, 50*time.Millisecond,
-		"the fixture process must be gone after cleanup")
 }
 
 // libraryRefs returns the refs GET /v0/arrow?user_installed=true lists for

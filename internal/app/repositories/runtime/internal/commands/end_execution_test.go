@@ -7,9 +7,66 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
+
+func stoppingRow(
+	from domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	return stop.Begin{Namespace: testNs(), ExecutionID: "stop"}.EmitEvent(&from)
+}
+
+func TestEndExecution_TheProgramGoesOn_IsRunningAgain(
+	t *testing.T,
+) {
+	running := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
+	detached := busyRow(domain.ArrowStateDetached, "")
+	left := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(4822), Group: 4821}}
+	known := *running.Execution
+	known.ProcessID, known.Group = left.ProcessID, left.Group
+	tests := map[string]struct {
+		row  domainRuntime.ArrowRuntime
+		want *domainRuntime.Execution
+	}{
+		"its run goes on":     {running, &known},
+		"nobody ran it since": {detached, &domainRuntime.Execution{ID: "stop", Method: domain.MethodExecute, IsOver: true, Family: domainRuntime.Family{ProcessID: left.ProcessID, Group: left.Group}}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			row := stoppingRow(tc.row)
+
+			got := commands.EndExecution{
+				ExecutionID: "stop",
+				Outcome:     domainRuntime.ExecutionOutcomeFailed,
+				Left:        &left,
+			}.EmitEvent(&row)
+
+			assert.Equal(t, domain.ArrowStateRunning, got.State)
+			assert.Equal(t, tc.want, got.Execution)
+			assert.Equal(t, &left, got.Process)
+			assert.Equal(t, row.SideRun, got.SideRun)
+			assert.Equal(t, "stop", got.LastReturn.ExecutionID)
+			assert.Equal(t, domain.MethodStop, got.LastReturn.Method)
+			assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, got.LastReturn.Outcome)
+		})
+	}
+}
+
+func TestEndExecution_TheProgramGoesOn_KeepsItsInterface(
+	t *testing.T,
+) {
+	running := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
+	running.Process.HasInterface = true
+	row := stoppingRow(running)
+
+	got := commands.EndExecution{ExecutionID: "stop", Left: &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(4821)}}}.EmitEvent(&row)
+
+	assert.True(t, got.Process.HasInterface)
+}
 
 func TestEndExecution_TheReturnRemembersItsJob(
 	t *testing.T,

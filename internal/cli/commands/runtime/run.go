@@ -42,7 +42,7 @@ func (c *commands) streamRun(
 		return err
 	}
 
-	run := following{ns: ns, op: op, events: events, previous: lastReturn(ctx, cli, ns), read: cli.GetRuntime}
+	run := following{ns: ns, op: op, events: events, previous: before(ctx, cli, ns), read: cli.GetRuntime}
 
 	jobID, started, err := cli.ExecuteMethod(ctx, ns, apiMethod(op), vars)
 	if err != nil {
@@ -68,15 +68,16 @@ func (c *commands) streamRun(
 	return r.Run(ctx, model)
 }
 
-// lastReturn reads ns's last return, nil when it has none. A read that fails
-// is nil too: the run then waits for any return of its method, as it would
-// on a first run.
-func lastReturn(ctx context.Context, cli *client.Client, ns string) *apidto.ReturnDTO {
+func before(
+	ctx context.Context,
+	cli *client.Client,
+	ns string,
+) apidto.ArrowRuntimeDTO {
 	rt, err := cli.GetRuntime(ctx, ns)
 	if err != nil {
-		return nil
+		return apidto.ArrowRuntimeDTO{}
 	}
-	return rt.LastReturn
+	return rt
 }
 
 func runFrom(res lifecycle.Result, ns, op string) output.Run {

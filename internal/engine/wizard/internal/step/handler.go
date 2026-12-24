@@ -2,6 +2,8 @@ package step
 
 import (
 	"context"
+	"os"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
@@ -12,9 +14,17 @@ type Request struct {
 	WorkDir string
 	Vars    map[string]string
 	OSArch  domain.OS
-	PID     int
-	Emit    func(models.Event)
+	Target  models.Target
+	Output  *os.File
 	Holding string
+	Own     []string
+	Placed  func(
+		ctx context.Context,
+	) []string
+	Patience time.Duration
+	Emit     func(
+		models.Event,
+	)
 }
 
 type Handler[S any] interface {

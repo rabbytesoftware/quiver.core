@@ -13,6 +13,9 @@ func (d *deps) OnRuntimeEnded(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 ) {
+	if rt.State == domain.ArrowStateRunning {
+		return
+	}
 	d.StopUnneeded(ctx)
 	if rt.LastReturn == nil {
 		return

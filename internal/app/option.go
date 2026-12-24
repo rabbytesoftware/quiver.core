@@ -34,8 +34,28 @@ func WithStop(
 	return func(o *appOpts) { o.stop = stop }
 }
 
+func WithStartedBy(
+	id string,
+) Option {
+	return func(
+		o *appOpts,
+	) {
+		o.startedBy = id
+	}
+}
+
 func WithVersionCheckInterval(
 	d time.Duration,
 ) Option {
 	return func(o *appOpts) { o.versionCheckInterval = &d }
+}
+
+func WithAppWatchInterval(
+	d time.Duration,
+) Option {
+	return func(
+		o *appOpts,
+	) {
+		o.appWatchInterval = &d
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/char2cs/asynx"
@@ -14,13 +15,15 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-const stopAttempts = 5
+const sendAttempts = 5
 
 type Launch interface {
 	Prepare(
@@ -71,16 +74,22 @@ type Launch interface {
 type launch struct {
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
 	assembler assembler.Assembler
-	state     func(ctx context.Context, ns domain.Namespace) (domain.ArrowState, error)
-	turns     turn.Turn[domain.Namespace]
+	runtimeOf func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error)
+	turns turn.Turn[domain.Namespace]
 }
 
 func New(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	asm assembler.Assembler,
-	state func(ctx context.Context, ns domain.Namespace) (domain.ArrowState, error),
+	runtimeOf func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error),
 ) Launch {
-	return &launch{axRuntime: axRuntime, assembler: asm, state: state, turns: turn.New[domain.Namespace]()}
+	return &launch{axRuntime: axRuntime, assembler: asm, runtimeOf: runtimeOf, turns: turn.New[domain.Namespace]()}
 }
 
 func (l *launch) inTurn(
@@ -120,6 +129,17 @@ func (l *launch) prepare(
 		return fmt.Errorf("prepare %s: %w", op, err)
 	}
 	return nil
+}
+
+func (l *launch) state(
+	ctx context.Context,
+	ns domain.Namespace,
+) (domain.ArrowState, error) {
+	rt, err := l.runtimeOf(ctx, ns)
+	if err != nil || rt == nil {
+		return domain.ArrowStateAbsent, err
+	}
+	return rt.State, nil
 }
 
 func (l *launch) assemble(
@@ -177,8 +197,39 @@ func (l *launch) execute(
 	if err != nil {
 		return fmt.Errorf("begin execution: %w", err)
 	}
+	if l.goesBeside(ctx, ns, run.AvailableIn) {
+		return l.beginSide(ctx, run)
+	}
 	_, err = l.axRuntime.Send(ctx, run)
 	return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
+}
+
+func (l *launch) goesBeside(
+	ctx context.Context,
+	ns domain.Namespace,
+	availableIn []domain.ArrowState,
+) bool {
+	if !slices.Contains(availableIn, domain.ArrowStateRunning) {
+		return false
+	}
+	rt, err := l.runtimeOf(ctx, ns)
+	return err == nil && rt != nil && rt.State == domain.ArrowStateRunning
+}
+
+func (l *launch) beginSide(
+	ctx context.Context,
+	run runtimecmds.BeginExecution,
+) error {
+	err := l.sendAgain(ctx, side.Begin{
+		Namespace:   run.Namespace,
+		ExecutionID: run.ExecutionID,
+		Method:      run.Method,
+		Steps:       run.Steps,
+		Variables:   run.Variables,
+		WorkDir:     run.WorkDir,
+		Ports:       run.Ports,
+	})
+	return l.answerSendError(ctx, run.Namespace, "begin side", methodOp(run.Method), err)
 }
 
 func (l *launch) CheckExecution(
@@ -263,7 +314,7 @@ func (l *launch) stop(
 	if err != nil {
 		return fmt.Errorf("begin stop: %w", err)
 	}
-	err = l.sendStop(ctx, runtimecmds.BeginStop{
+	err = l.sendAgain(ctx, stop.Begin{
 		Namespace:   ns,
 		ExecutionID: uuid.NewString(),
 		Steps:       resolved.Steps,
@@ -279,14 +330,17 @@ func (l *launch) stop(
 	return err
 }
 
-func (l *launch) sendStop(
+func (l *launch) sendAgain(
 	ctx context.Context,
-	cmd runtimecmds.BeginStop,
+	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
 ) error {
-	_, err := l.axRuntime.Send(ctx, cmd)
-	for retry := 1; retry < stopAttempts && isContention(err); retry++ {
-		_, err = l.axRuntime.Send(ctx, cmd)
+	for range sendAttempts - 1 {
+		_, err := l.axRuntime.Send(ctx, cmd)
+		if !isContention(err) {
+			return err
+		}
 	}
+	_, err := l.axRuntime.Send(ctx, cmd)
 	return err
 }
 
@@ -387,6 +441,9 @@ func (l *launch) answerSendError(
 ) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, apperrors.ErrMethodRunning) {
+		return fmt.Errorf("%s: %w", stage, err)
 	}
 	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
 		return l.stateViolation(ctx, op, ns)

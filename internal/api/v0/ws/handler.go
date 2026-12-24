@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	apiws "github.com/rabbytesoftware/quiver.core/internal/api/ws"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
@@ -20,6 +22,7 @@ type Handler struct {
 	Collection *apiws.Broadcaster[apphub.CollectionEvent]
 	Discovery  *apiws.Broadcaster[usecases.StreamItem]
 	Downloads  *apiws.Broadcaster[apphub.DownloadEvent]
+	Output     gin.HandlerFunc
 }
 
 type Option func(*options)
@@ -27,6 +30,7 @@ type Option func(*options)
 type options struct {
 	jobs      usecases.DiscoveryUsecase
 	downloads usecases.DownloadUsecase
+	output    usecases.OutputUsecase
 }
 
 func WithDiscoveryJobs(
@@ -45,6 +49,16 @@ func WithDownloads(
 	}
 }
 
+func WithOutput(
+	svc usecases.OutputUsecase,
+) Option {
+	return func(
+		o *options,
+	) {
+		o.output = svc
+	}
+}
+
 func NewHandler(
 	opts ...Option,
 ) *Handler {
@@ -55,16 +69,22 @@ func NewHandler(
 
 	return &Handler{
 		Arrow: apiws.NewBroadcaster(apiws.StreamDef[apphub.ArrowEvent]{
-			Namespace: func(e apphub.ArrowEvent) string {
+			Namespace: func(
+				e apphub.ArrowEvent,
+			) string {
 				return string(e.Namespace)
 			},
-			Serialize: func(e apphub.ArrowEvent) ([]byte, error) {
+			Serialize: func(
+				e apphub.ArrowEvent,
+			) ([]byte, error) {
 				return json.Marshal(dto.ArrowEventDTOFrom(e))
 			},
 			Filters: []apiws.FilterDef[apphub.ArrowEvent]{
 				{
 					Param: "user_installed",
-					Extract: func(e apphub.ArrowEvent) string {
+					Extract: func(
+						e apphub.ArrowEvent,
+					) string {
 						return strconv.FormatBool(e.UserInstalled)
 					},
 					Match:   apiws.ExactMatch,
@@ -74,23 +94,32 @@ func NewHandler(
 		}),
 		Runtime: apiws.NewBroadcaster(apiws.StreamDef[domainRuntime.ArrowRuntime]{
 			KeyMatch: selectsNamespace,
-			Namespace: func(rt domainRuntime.ArrowRuntime) string {
+			Namespace: func(
+				rt domainRuntime.ArrowRuntime,
+			) string {
 				return rt.Ref.String()
 			},
-			Serialize: func(rt domainRuntime.ArrowRuntime) ([]byte, error) {
+			Serialize: func(
+				rt domainRuntime.ArrowRuntime,
+			) ([]byte, error) {
 				return json.Marshal(dto.ArrowRuntimeDTOFrom(rt))
 			},
 		}),
 		Collection: apiws.NewBroadcaster(apiws.StreamDef[apphub.CollectionEvent]{
-			Namespace: func(e apphub.CollectionEvent) string {
+			Namespace: func(
+				e apphub.CollectionEvent,
+			) string {
 				return string(e.Namespace)
 			},
-			Serialize: func(e apphub.CollectionEvent) ([]byte, error) {
+			Serialize: func(
+				e apphub.CollectionEvent,
+			) ([]byte, error) {
 				return json.Marshal(dto.CollectionEventDTOFrom(e))
 			},
 		}),
 		Discovery: apiws.NewBroadcaster(discoveryDef(cfg.jobs)),
 		Downloads: apiws.NewBroadcaster(downloadsDef(cfg.downloads)),
+		Output:    output(cfg.output),
 	}
 }
 

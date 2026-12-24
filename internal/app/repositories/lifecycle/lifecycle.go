@@ -117,7 +117,9 @@ func New(
 		downloadjob.VerbUpdate:  updater,
 	}
 	return &lifecycle{
-		enqueuer:   &enqueuer{arrow: arrow, queue: queue, holding: held, deps: dependencies, updater: updater},
+		enqueuer: &enqueuer{
+			arrow: arrow, runtime: runtime, queue: queue, holding: held, deps: dependencies, updater: updater,
+		},
 		withdrawer: withdrawing,
 		runtime:    runtime,
 		queue:      queue,
@@ -136,6 +138,7 @@ func (l *lifecycle) Uninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
+	l.runtime.LookForApps(ctx)
 	return l.deps.Uninstall(ctx, ns, vars)
 }
 
@@ -145,11 +148,12 @@ func (l *lifecycle) Execute(
 	method string,
 	vars map[string]string,
 ) error {
-	if method != domain.MethodUpdate {
-		return l.updater.Execute(ctx, ns, method, vars)
+	if method == domain.MethodUpdate {
+		_, _, err := l.Update(ctx, ns, vars)
+		return err
 	}
-	_, _, err := l.Update(ctx, ns, vars)
-	return err
+	l.runtime.LookForApps(ctx)
+	return l.updater.Execute(ctx, ns, method, vars)
 }
 
 func (l *lifecycle) Stop(

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -362,9 +363,7 @@ func TestRuntimeExecute_Update_Failures(
 			name: "pending dependencies cannot be synced",
 			arrange: func(f *bracketFixture) {
 				f.setState(domain.ArrowStateOutdated)
-				f.runtime.GetRuntimeFn = func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-					return nil, boom
-				}
+				f.runtime.GetRuntimeFn = failsAfterTheChecks(boom)
 			},
 			wantLog: []string{"check available", "settle ports", "stage c2"},
 		},
@@ -447,9 +446,7 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 			name: "a gained dependency fails to sync",
 			arrange: func(f *bracketFixture, _ context.CancelFunc) {
 				f.setState(domain.ArrowStateOutdated)
-				f.runtime.GetRuntimeFn = func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-					return nil, boom
-				}
+				f.runtime.GetRuntimeFn = failsAfterTheChecks(boom)
 			},
 			wantErr:  boom,
 			restored: underALiveContext,
@@ -1297,4 +1294,82 @@ func TestRestore_PutsBackWhatTheJobReplaced(
 	require.NoError(t, f.usecase().updater.Restore(t.Context(), updateJob(rollingRow, rollingTarget(), nil)))
 
 	assert.Equal(t, []string{"restore c1"}, f.log.all())
+}
+
+const checksOfAnUpdate = 2
+
+func failsAfterTheChecks(
+	err error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	var reads atomic.Int32
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		if reads.Add(1) > checksOfAnUpdate {
+			return nil, err
+		}
+		return &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateOutdated}, nil
+	}
+}
+
+func TestRuntimeUpdate_MethodRunsBeside_IsRefusedBeforeTheArrowIsStopped(
+	t *testing.T,
+) {
+	target := rollingTarget()
+	f := newBracketFixture(domain.ArrowStateRunning, &target)
+	f.runtime.GetRuntimeFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return &domainRuntime.ArrowRuntime{
+			Ref: ns, State: domain.ArrowStateRunning, SideRun: &domainRuntime.Execution{Method: "backup"},
+		}, nil
+	}
+
+	started, err := f.usecase().Update(t.Context(), rollingRow, nil)
+
+	assert.False(t, started)
+	require.ErrorIs(t, err, apperrors.ErrMethodRunning)
+	assert.Empty(t, f.log.all())
+}
+
+func TestRuntimeUpdate_RuntimeCannotBeRead_StartsNothing(
+	t *testing.T,
+) {
+	target := rollingTarget()
+	f := newBracketFixture(domain.ArrowStateReady, &target)
+	f.runtime.GetRuntimeFn = func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return nil, assert.AnError
+	}
+
+	started, err := f.usecase().Update(t.Context(), rollingRow, nil)
+
+	assert.False(t, started)
+	require.ErrorIs(t, err, assert.AnError)
+}
+
+func TestRuntimeReset_MethodRunsBeside_IsRefused(
+	t *testing.T,
+) {
+	const ns = domain.Namespace("github.com/user/repo@v1.0.0")
+	rt := &mocks.MockRuntime{GetRuntimeFn: func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return &domainRuntime.ArrowRuntime{
+			Ref: ns, State: domain.ArrowStateRunning, SideRun: &domainRuntime.Execution{Method: "backup"},
+		}, nil
+	}}
+
+	err := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).Reset(t.Context(), ns)
+
+	require.ErrorIs(t, err, apperrors.ErrMethodRunning)
+	assert.Empty(t, rt.ForgottenNamespaces)
 }

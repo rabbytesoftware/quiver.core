@@ -48,16 +48,24 @@ func TestRuntimeRuntimeExists_DelegatesToRuntime(t *testing.T) {
 	}
 }
 
-func TestRuntimeStart_StopsUnneededServicesOnceRowsAreRecovered(
+func TestRuntimeStart_StopsUnneededServicesOnceRowsAreRecoveredAndAfterEachLateEnd(
 	t *testing.T,
 ) {
 	var calls []string
-	rt := &ucmocks.MockRuntime{StartFn: func(context.Context) { calls = append(calls, "recover") }}
+	rt := &ucmocks.MockRuntime{StartFn: func(
+		ctx context.Context,
+		endedLate func(
+			ctx context.Context,
+		),
+	) {
+		calls = append(calls, "recover")
+		endedLate(ctx)
+	}}
 	lc := &ucmocks.MockLifecycle{StopUnneededFn: func(context.Context) { calls = append(calls, "stop unneeded services") }}
 
 	NewRuntimeUsecase(&ucmocks.MockArrow{}, rt, lc).Start(t.Context())
 
-	assert.Equal(t, []string{"recover", "stop unneeded services"}, calls)
+	assert.Equal(t, []string{"recover", "stop unneeded services", "stop unneeded services"}, calls)
 }
 
 func TestRuntimeUsecase_ReservedVariable_RejectedOnEveryEntryPoint(

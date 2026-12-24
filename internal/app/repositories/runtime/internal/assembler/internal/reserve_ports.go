@@ -119,15 +119,25 @@ func (v *variables) portsThatStay(
 	if method == domain.MethodStop || method == domain.MethodUninstall {
 		return arrow.Netbridge
 	}
-	if isIdle(runtime.State) {
-		return nil
-	}
 	target := arrow.Targets[v.os]
-	inUse := methodports.MethodPorts(*arrow, target, domain.MethodExecute)
-	if runtime.Execution == nil {
-		return inUse
+	var inUse []netbridge.PortDef
+	if !isIdle(runtime.State) {
+		inUse = methodports.MethodPorts(*arrow, target, domain.MethodExecute)
 	}
-	return append(inUse, methodports.MethodPorts(*arrow, target, runtime.Execution.Method)...)
+	for _, run := range runtime.Runs() {
+		inUse = append(inUse, methodports.MethodPorts(*arrow, target, run.Method)...)
+	}
+	return append(inUse, openedBy(arrow, runtime)...)
+}
+
+func openedBy(
+	arrow *domain.Arrow,
+	runtime domainRuntime.ArrowRuntime,
+) []netbridge.PortDef {
+	opened := runtime.Ports()
+	return slices.DeleteFunc(slices.Clone(arrow.Netbridge), func(port netbridge.PortDef) bool {
+		return !slices.Contains(opened, port.Name)
+	})
 }
 
 func isIdle(

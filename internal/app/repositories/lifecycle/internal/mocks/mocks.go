@@ -233,6 +233,9 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.ArrowState, error)
+	LookForAppsFn func(
+		ctx context.Context,
+	)
 	GetRuntimeFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -353,6 +356,14 @@ func (m *MockRuntime) GetState(
 		return m.GetStateFn(ctx, ns)
 	}
 	return domain.ArrowStateAbsent, nil
+}
+
+func (m *MockRuntime) LookForApps(
+	ctx context.Context,
+) {
+	if m.LookForAppsFn != nil {
+		m.LookForAppsFn(ctx)
+	}
 }
 
 func (m *MockRuntime) GetRuntime(

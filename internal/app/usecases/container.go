@@ -15,6 +15,7 @@ type Container struct {
 	Arrow      ArrowUsecase
 	Runtime    RuntimeUsecase
 	Download   DownloadUsecase
+	Output     OutputUsecase
 	Collection CollectionUsecase
 	Search     SearchUsecase
 	Discovery  DiscoveryUsecase
@@ -30,7 +31,7 @@ func New(
 	m manifold.Manifold,
 	v vault.Vault,
 	w wizardPkg.Wizard,
-	stop func(),
+	system SystemUsecase,
 ) (*Container, error) {
 	pairingCodeTTL, err := time.ParseDuration(config.GetAuth().PairingCodeTTL)
 	if err != nil {
@@ -73,13 +74,14 @@ func New(
 		Arrow:      arrowUC,
 		Runtime:    runtimeUC,
 		Download:   NewDownloadUsecase(repos.Downloads),
+		Output:     NewOutputUsecase(runtimeUC, repos.Runtime),
 		Collection: quiverUC,
 		Search:     searchUC,
 		Discovery:  discoveryUC,
 		Config:     NewConfigUsecase(repos.Config),
 		Auth:       NewAuthUsecase(repos.PairingCode, repos.Device, pairingCodeTTL),
 		Path:       NewPathUsecase(w),
-		System:     NewSystemUsecase(stop),
+		System:     system,
 		Home:       homeUC,
 	}, nil
 }

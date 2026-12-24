@@ -12,10 +12,17 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.ArrowState, error)
+	LookForApps(
+		ctx context.Context,
+	)
 	Prepare(
 		ctx context.Context,
 		order domainRuntime.RunOrder,
 	) error
+	GetRuntime(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error)
 	BeginExecution(
 		ctx context.Context,
 		ns domain.Namespace,

@@ -59,7 +59,6 @@ func seedRunningRuntime(
 	pid int,
 ) {
 	t.Helper()
-	// Install to reach Ready, then begin a custom execute
 	_, err := ax.Send(context.Background(), commands.BeginInstall{Namespace: ns})
 	require.NoError(t, err)
 	_, err = ax.Send(context.Background(), commands.EndExecution{
@@ -76,7 +75,7 @@ func seedRunningRuntime(
 	if pid > 0 {
 		_, err = ax.Send(context.Background(), commands.RecordPID{
 			Namespace: ns,
-			PID:       pid,
+			Process:   domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: pid}}},
 		})
 		require.NoError(t, err)
 	}
@@ -165,14 +164,16 @@ func TestRecoverTransients_InstallingState_RecoverInterrupted(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateAbsent, got.State)
 }
 
-func TestRecoverTransients_RunningWithLivePID_Detach(t *testing.T) {
+func TestRecoverTransients_RunningWithLivePID_Detach(
+	t *testing.T,
+) {
 	ns := testNs()
 	axRuntime := newTestAsynxRuntime(t)
 	seedRunningRuntime(t, axRuntime, ns, 99999)
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return true },
+		IsTakenFn: func(pid int) bool { return true },
 	}
 
 	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
@@ -183,14 +184,16 @@ func TestRecoverTransients_RunningWithLivePID_Detach(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateDetached, got.State)
 }
 
-func TestRecoverTransients_RunningWithDeadPID_RecoverInterrupted(t *testing.T) {
+func TestRecoverTransients_RunningWithDeadPID_RecoverInterrupted(
+	t *testing.T,
+) {
 	ns := testNs()
 	axRuntime := newTestAsynxRuntime(t)
 	seedRunningRuntime(t, axRuntime, ns, 99999)
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return false },
+		IsTakenFn: func(pid int) bool { return false },
 	}
 
 	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
@@ -265,16 +268,16 @@ func TestRecoverTransients_AsynxGetNotFound_SkipsItem(t *testing.T) {
 
 // ─── a live process always recovers Detached ──
 
-// TestRecoverTransients_LivePID_Detaches pins that a live PID recovers via
-// RecordDetached, ending Detached with Execution nil, for every namespace.
-func TestRecoverTransients_LivePID_Detaches(t *testing.T) {
+func TestRecoverTransients_LivePID_Detaches(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/otherarrow@v1.0.0")
 	axRuntime := newTestAsynxRuntime(t)
 	seedRunningRuntime(t, axRuntime, ns, 66666)
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return true },
+		IsTakenFn: func(pid int) bool { return true },
 	}
 
 	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
@@ -289,77 +292,6 @@ func TestRecoverTransients_LivePID_Detaches(t *testing.T) {
 func isNotFoundErr(err error) bool {
 	return err != nil && (err == asynxModels.ErrNotFound ||
 		err.Error() == "asynx: aggregate not found")
-}
-
-// ─── sendRecoverInterrupted / recoverRunning direct tests ────────────────────
-
-func TestSendRecoverInterrupted_ShutdownAsynx_LogsAndReturns(t *testing.T) {
-	ns := testNs()
-	axRuntime := newTestAsynxRuntime(t)
-	// Seed installing runtime so SendWait would normally work.
-	seedInstallingRuntime(t, axRuntime, ns)
-	// Shut down asynx so SendWait returns an error.
-	_ = axRuntime.Shutdown(context.Background())
-
-	// Should not panic — error is logged.
-	runtimeinternal.SendRecoverInterrupted(
-		context.Background(),
-		ns,
-		domain.ArrowStateInstalling,
-		axRuntime,
-	)
-}
-
-func TestSendRecoverInterrupted_StableState_SendWaitError_LogsAndReturns(t *testing.T) {
-	ns := domain.Namespace("github.com/user/stable@v1.0.0")
-	axRuntime := newTestAsynxRuntime(t)
-	// Seed a ready runtime — RecoverInterrupted's Validate will reject it
-	// since Ready is a stable state → SendWait returns validation error.
-	seedRunningRuntime(t, axRuntime, ns, 0)
-	_, _ = axRuntime.Send(context.Background(), commands.EndExecution{
-		Namespace: ns,
-		Outcome:   domainRuntime.ExecutionOutcomeSuccess,
-	})
-
-	// Should not panic — validation error is logged.
-	runtimeinternal.SendRecoverInterrupted(
-		context.Background(),
-		ns,
-		domain.ArrowStateReady,
-		axRuntime,
-	)
-}
-
-func TestRecoverRunning_SendWaitDetachError_LogsAndReturns(t *testing.T) {
-	ns := domain.Namespace("github.com/user/detacherr@v1.0.0")
-	axRuntime := newTestAsynxRuntime(t)
-	seedRunningRuntime(t, axRuntime, ns, 42)
-
-	rt, err := axRuntime.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-
-	// Shut down so SendWait fails for RecordDetached.
-	_ = axRuntime.Shutdown(context.Background())
-
-	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return true },
-	}
-
-	// Should not panic — error is logged.
-	runtimeinternal.RecoverRunning(
-		context.Background(),
-		ns,
-		rt,
-		axRuntime,
-		w,
-	)
-}
-
-// ─── recoverRunning failure path ─────────────────────────────────────────────
-
-// TestRecoverTransients_RunningWithLivePID_SendWaitFails exercises the path
-// where recoverRunning is called and the RecordDetached SendWait succeeds.
-func TestRecoverTransients_RunningWithLivePID_Detach_Success(t *testing.T) {
 }
 
 func TestRecoverTransients_OrphanNotInCatalog_Recovers(t *testing.T) {
@@ -435,14 +367,28 @@ func recoverWithCloseSurface(
 	t.Helper()
 	var closed []domain.Namespace
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
-	w := &mocks.Wizard{ProcessAliveFn: func(int) bool { return alive }}
+	w := &mocks.Wizard{IsTakenFn: func(
+		int,
+	) bool {
+		return alive
+	}}
 	runtimeinternal.RecoverTransients(
 		context.Background(),
 		cat.listFn(),
-		func(context.Context) ([]domain.Namespace, error) { return nil, nil },
+		func(
+			context.Context,
+		) ([]domain.Namespace, error) {
+			return nil, nil
+		},
 		ax,
 		w,
-		runtimeinternal.WithCloseSurface(func(ns domain.Namespace) { closed = append(closed, ns) }),
+		runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{
+			CloseSurface: func(
+				ns domain.Namespace,
+			) {
+				closed = append(closed, ns)
+			},
+		}),
 	)
 	ax.WaitPublish()
 	return closed

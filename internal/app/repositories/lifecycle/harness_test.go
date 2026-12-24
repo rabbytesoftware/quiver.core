@@ -103,7 +103,7 @@ func servingBehind(
 		func(context.Context) ([]models.ArrowView, error) { return nil, nil },
 		domain.OSDarwinARM64,
 		func(context.Context) ([]domain.Namespace, error) { return nil, nil },
-		nil,
+		nil, &engineMocks.Transcript{}, nil,
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.runtime.Shutdown(context.WithoutCancel(t.Context())) })

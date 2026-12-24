@@ -15,7 +15,7 @@ type following struct {
 	ns       string
 	op       string
 	events   <-chan apidto.ArrowRuntimeDTO
-	previous *apidto.ReturnDTO
+	previous apidto.ArrowRuntimeDTO
 	job      followedJob
 	read     readRuntime
 }
@@ -70,8 +70,10 @@ func (f following) runResult(
 	steps stepChanges,
 	show show,
 ) (lifecycle.Result, error) {
-	return lifecycle.Wait(ctx, f.events, f.op, f.previous, func(event apidto.ArrowRuntimeDTO) {
-		steps.reportRun(event.ActiveRun, show)
+	return lifecycle.Wait(ctx, f.events, f.op, f.previous, func(
+		event apidto.ArrowRuntimeDTO,
+	) {
+		steps.reportRun(lifecycle.RunOf(event, f.op), show)
 	})
 }
 
@@ -96,7 +98,7 @@ func (f following) showSteps(
 ) {
 	event, open := receive(ctx, f.events)
 	for open {
-		steps.reportRun(event.ActiveRun, show)
+		steps.reportRun(lifecycle.RunOf(event, f.op), show)
 		event, open = receive(ctx, f.events)
 	}
 }

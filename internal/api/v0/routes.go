@@ -23,7 +23,7 @@ func (c *Container) Register(
 	protected.Use(c.AuthGate.RequireBearer())
 
 	arrows.Register(protected, c.arrowSvc, c.wsHandler.Arrow.Handle)
-	runtime.Register(protected, c.runtimeSvc, c.wsHandler.Runtime.Handle)
+	runtime.Register(protected, c.runtimeSvc, c.outputSvc, c.wsHandler.Runtime.Handle, c.wsHandler.Output)
 	download.Register(protected, c.downloadSvc, c.wsHandler.Downloads.Handle)
 	ui.Register(protected, c.surfaceSvc)
 	quivers.Register(protected, c.collectionSvc, c.wsHandler.Collection.Handle)
@@ -33,6 +33,6 @@ func (c *Container) Register(
 	if c.ConsoleLogs != nil {
 		consoleendpoint.Register(protected, c.ConsoleLogs, c.ConsoleVersion)
 	}
-	health.Register(rg)
+	health.Register(rg, c.StartedBy)
 	authendpoint.Register(rg, c.authSvc, c.AuthGate, c.rateLimiter)
 }

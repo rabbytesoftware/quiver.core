@@ -265,6 +265,59 @@ func TestLifecycle_AResetThatFailsLeavesTheJobAlone(
 	assert.ErrorIs(t, h.lc.Reset(t.Context(), row), assert.AnError)
 }
 
+func TestLifecycle_LooksForAppsFirst(
+	t *testing.T,
+) {
+	calls := []string{}
+	note := func(call string) { calls = append(calls, call) }
+	arrow := &mocks.MockArrow{
+		CheckAvailableFn: func(
+			context.Context,
+			domain.Namespace,
+		) (*domain.Available, error) {
+			note(domain.MethodUpdate)
+			return nil, nil
+		},
+	}
+	rt := &mocks.MockRuntime{
+		LookForAppsFn: func(
+			context.Context,
+		) {
+			note("look")
+		},
+		GetStateFn: func(
+			context.Context,
+			domain.Namespace,
+		) (domain.ArrowState, error) {
+			return domain.ArrowStateRunning, nil
+		},
+		BeginUninstallFn: func(
+			context.Context,
+			domain.Namespace,
+			map[string]string,
+		) error {
+			note("uninstall")
+			return nil
+		},
+		BeginExecutionFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			method string,
+			_ map[string]string,
+		) error {
+			note(method)
+			return nil
+		},
+	}
+	h := newLifecycle(t, arrow, rt, &mocks.MockGraph{})
+
+	require.NoError(t, h.lc.Execute(t.Context(), row, domain.MethodExecute, nil))
+	require.NoError(t, h.lc.Execute(t.Context(), row, domain.MethodUpdate, nil))
+	require.NoError(t, h.lc.Uninstall(t.Context(), row, nil))
+
+	assert.Equal(t, []string{"look", domain.MethodExecute, "look", domain.MethodUpdate, "look", "uninstall"}, calls)
+}
+
 func TestLifecycle_Update_WaitsUntilTheRouterClosedThePorts(
 	t *testing.T,
 ) {

@@ -7,7 +7,9 @@ import (
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 )
 
-func TestContainerNew_ExposesConfigUsecase(t *testing.T) {
+func TestContainerNew_ExposesConfigUsecase(
+	t *testing.T,
+) {
 	repos := &repositories.Container{
 		Arrow:      &ucmocks.MockArrow{},
 		Runtime:    &ucmocks.MockRuntime{},
@@ -15,7 +17,7 @@ func TestContainerNew_ExposesConfigUsecase(t *testing.T) {
 		Graph:      &ucmocks.MockGraph{},
 	}
 
-	container, err := New(repos, nil, nil, nil, nil)
+	container, err := New(repos, nil, nil, nil, NewSystemUsecase(nil, ""))
 	if err != nil {
 		t.Fatalf("New() failed: %v", err)
 	}

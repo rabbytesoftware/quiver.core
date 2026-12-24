@@ -1867,7 +1867,7 @@ const docTemplate = `{
         },
         "/health": {
             "get": {
-                "description": "Returns {\"status\":\"ok\"} when the daemon is running.",
+                "description": "Returns {\"status\":\"ok\"} once Core is ready. From the moment Core answers at all until then it returns 503 with {\"status\":\"starting\",\"reason\":\"...\"}, where reason says what it waits for. On the local socket both answers also carry started_by, the id the program that started Core gave it, when it gave one. Neither answer has the envelope of the other endpoints.",
                 "produces": [
                     "application/json"
                 ],
@@ -1877,12 +1877,15 @@ const docTemplate = `{
                 "summary": "Health check",
                 "responses": {
                     "200": {
-                        "description": "Daemon is healthy",
+                        "description": "Core is ready",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "$ref": "#/definitions/health.DTO"
+                        }
+                    },
+                    "503": {
+                        "description": "Core is starting",
+                        "schema": {
+                            "$ref": "#/definitions/health.DTO"
                         }
                     }
                 }
@@ -2033,6 +2036,71 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Arrow not found",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/runtime/{ns}/output": {
+            "get": {
+                "description": "Returns what the last run of a method printed, normal and error output together, in the order it was written. Without method, the last run of execute. Use the WebSocket upgrade on the same route to follow a run while it prints.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "runtime"
+                ],
+                "summary": "Read output",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Method name (default execute)",
+                        "name": "method",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "How many of the last lines (default 200, at most 5000)",
+                        "name": "tail",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.QueryResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/output.DTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "404": {
+                        "description": "Arrow not found, or the method never ran (output_not_found)",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
@@ -2574,6 +2642,9 @@ const docTemplate = `{
         "config.Arrows": {
             "type": "object",
             "properties": {
+                "app_watch_interval": {
+                    "type": "string"
+                },
                 "auto_retry": {
                     "$ref": "#/definitions/config.ArrowAutoRetry"
                 },
@@ -2670,6 +2741,15 @@ const docTemplate = `{
                 },
                 "lease": {
                     "type": "string"
+                }
+            }
+        },
+        "config.Output": {
+            "type": "object",
+            "properties": {
+                "max_bytes": {
+                    "type": "integer",
+                    "minimum": 2
                 }
             }
         },
@@ -2980,6 +3060,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "path": {
+                    "type": "string"
+                },
+                "process": {
                     "type": "string"
                 }
             }
@@ -4196,6 +4279,9 @@ const docTemplate = `{
                 },
                 "pid": {
                     "type": "integer"
+                },
+                "started_by": {
+                    "type": "string"
                 }
             }
         },
@@ -4338,6 +4424,9 @@ const docTemplate = `{
                 "netbridge": {
                     "$ref": "#/definitions/config.Netbridge"
                 },
+                "output": {
+                    "$ref": "#/definitions/config.Output"
+                },
                 "recommendation": {
                     "$ref": "#/definitions/config.Recommendation"
                 },
@@ -4359,6 +4448,20 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "plural": {
+                    "type": "string"
+                }
+            }
+        },
+        "health.DTO": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string"
+                },
+                "started_by": {
+                    "type": "string"
+                },
+                "status": {
                     "type": "string"
                 }
             }
@@ -4504,6 +4607,26 @@ const docTemplate = `{
                 "ProtocolTCPUDP"
             ]
         },
+        "output.DTO": {
+            "type": "object",
+            "properties": {
+                "execution_id": {
+                    "type": "string"
+                },
+                "method": {
+                    "type": "string"
+                },
+                "running": {
+                    "type": "boolean"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
         "platform.DTO": {
             "type": "object",
             "properties": {
@@ -4549,6 +4672,9 @@ const docTemplate = `{
                 },
                 "netbridge": {
                     "$ref": "#/definitions/config.Netbridge"
+                },
+                "output": {
+                    "$ref": "#/definitions/config.Output"
                 },
                 "recommendation": {
                     "$ref": "#/definitions/config.Recommendation"
