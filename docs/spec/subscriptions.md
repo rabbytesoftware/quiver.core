@@ -344,13 +344,15 @@ A second Core waits as long as the phases above can take, because after a self-u
 
 The CLI starts a Core when none answers, and ends it after a command once nothing runs. `quiver.pid` says: the CLI started the Core with this number, and may end it when it is idle. A Core the desktop app or a service manager started has no such file, and lives on.
 
-The CLI never signals a process. It compares the number in `quiver.pid` with the one in `core.lock`, and only when they are the same it asks for `POST /system/shutdown` over the local socket.
+The CLI never signals a process. It compares the number in `quiver.pid` with the one in `core.lock`, and only when the lock is really held and the two are the same it asks for `POST /system/shutdown` over the local socket.
+
+The socket the CLI talks to is always the one of `~/.quiver`, while `quiver.pid` and `core.lock` are in Core's home. With `QUIVER_HOME` set to another folder the two say nothing about each other, so the CLI then leaves every Core alone, and `quiver.pid` too.
 
 | What the CLI finds | What it does |
 |---|---|
 | A Core that answers and holds the lock with the number of `quiver.pid` | Asks it to shut down, if nothing runs, and removes `quiver.pid` |
 | A Core that answers and has another number | `quiver.pid` is a left-over: it goes, the Core stays |
-| A Core that answers, and a lock without a number (an older Core) | Nothing |
+| A Core that answers, and a lock nobody holds or without a number (an older Core, or one of another home) | Nothing |
 | A Core that is starting | Nothing |
 | No answer, and nobody holds the lock | Removes `quiver.pid` |
 | No answer, and the lock is held | Says on stderr that Core is running but doesn't answer, with its number. The exit code of the command stays |

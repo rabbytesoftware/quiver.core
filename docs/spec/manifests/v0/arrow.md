@@ -960,15 +960,38 @@ When `elevated: true`, the command runs with platform-specific privilege escalat
 Linux/macOS, UAC on Windows). `elevated` is Overrideable — different platforms can opt in or
 out independently.
 
-The step lasts until the command has ended and nothing it started still runs, or until its
-`timeout`. So a command that leaves its program in the background (`./server &`, `start /b`, a
-launcher that ends once the program is up) keeps the step going, and a stop ends that program too.
-Whether the step succeeded is told by the exit code of the command itself.
+Whether the step succeeded is told by the exit code of the command itself. How long it lasts
+depends on the method.
+
+- **In `execute`** the step lasts until the command has ended and nothing it started still runs, or
+  until its `timeout`. So a command that leaves its program in the background (`./server &`,
+  `start /b`, a launcher that ends once the program is up) keeps the arrow running, and a stop ends
+  that program too. The person's default browser is the exception: when the arrow opens a page in
+  it, the browser neither keeps the arrow running nor is it ended with it.
+- **In every other method** the step waits for what the command left behind for 30 seconds at most,
+  and never longer than its `timeout`. After that those programs are left alone, neither ended nor
+  counted, and the method goes on. An uninstaller that hands over to a copy of itself is waited for
+  this way. An app that the arrow placed doesn't hold the step: it is shown as running afterwards.
+
+An earlier step of `execute` that leaves a program behind therefore holds the next one. This never
+reaches its second step while the server runs:
+
+```yaml
+execute:
+  - type: run
+    command: ./server &
+  - type: run
+    command: ./open-window
+```
+
+Start both in one step (`./server & ./open-window`), and the arrow runs until both have ended.
 
 On macOS and Linux a program that detaches itself with `setsid`, as daemons do, isn't seen any
 more: the step can end while it runs, and a stop doesn't reach it. Start such a program in the
 foreground (most have a flag for it, `--foreground` or `--no-daemon`), or end it with a step of your
-own in `stop`.
+own in `stop`. On Windows the same is true of a program that leaves its job
+(`CREATE_BREAKAWAY_FROM_JOB`), and of one that a service, the task scheduler or Explorer starts for
+the command.
 
 ##### `ui`: an interface for as long as the run lives
 

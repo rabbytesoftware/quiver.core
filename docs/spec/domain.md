@@ -412,12 +412,21 @@ recovered on process restart.
 `DepSyncInfo` carries `AddedDeps []Namespace` and `RemovedDeps []Namespace` so
 the dep-sync reaction knows what changed.
 
-`Process` is a `ProcessID` with its `Group` and `HasInterface`. A number alone
+`Process` is a `ProcessID` with its `Family` and `HasInterface`. A number alone
 doesn't name a process, because the system uses numbers again, so a `ProcessID`
 is a number and a birth, a text only the process list can make and that is only
-ever compared ([runtime.md](runtime.md#who-a-process-is)). `Group` is the
-process group it leads, 0 when it leads none. `HasInterface` says whether the
+ever compared ([runtime.md](runtime.md#who-a-process-is)). `HasInterface` says whether the
 process serves an interface through Core, which is what a restart has to know.
+
+`Family` says who belongs to the program, so that a stop and a restarted Core
+find all of it from the row:
+
+| Field       | Type        | Notes                                                              |
+|-------------|-------------|--------------------------------------------------------------------|
+| `Group`     | `int`       | The process group it runs in, 0 when that isn't known.             |
+| `First`     | `ProcessID` | The first process, set as soon as another one carries the program on. Windows names the job after it. |
+| `Own`       | `[]string`  | The arrow's folder and the app it placed elsewhere. What runs from there always counts. |
+| `IsBrowser` | `bool`      | The arrow is the person's default browser itself, so none of it is left out. |
 
 ### `Execution`
 
@@ -427,7 +436,7 @@ process serves an interface through Core, which is what a restart has to know.
 | `ID`        | `string`             | Names this run. Its output and its return carry the same one.   |
 | `Steps`     | `[]StepProgress`     | One entry per step in the resolved list.                        |
 | `Variables` | `map[string]string`  | Values resolved at execution start.                             |
-| `ProcessID` | `ProcessID`          | The process of the step that runs now, and nothing between two steps. Without a birth in rows saved before it was recorded. |
+| `ProcessID`, `Family` | as in `Process` | The process of the step that runs now, and nothing between two steps. Without a birth in rows saved before it was recorded. |
 | `Stops`     | `*Execution`         | On a `_stop`: the run it ends. It comes back when the stop fails. |
 | `IsOver`    | `bool`               | The run has ended while a stop held the row.                    |
 | `WorkDir`   | `string`             | Working directory of the child.                                 |

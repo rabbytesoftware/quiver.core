@@ -80,7 +80,14 @@ When you detach, the arrow keeps running in the background:
     run `quiver status github.com/rabbyte/chat` to check
 ```
 
-An arrow counts as running until everything it started has ended, also when its own command ended first. `quiver stop` ends all of it. The one exception, on macOS and Linux, is a program that detaches itself completely, as classic Unix daemons do: Quiver doesn't see it, so it isn't shown as running and `quiver stop` doesn't end it.
+An arrow counts as running until everything it started has ended, also when its own command ended first. `quiver stop` ends all of it, except your default web browser: a page that an arrow opened neither keeps the arrow running nor is closed with it.
+
+Quiver doesn't see a program that detaches itself completely, so it isn't shown as running and `quiver stop` doesn't end it:
+
+- On macOS and Linux: a program that starts a session of its own, as classic Unix daemons do.
+- On Windows: a program that breaks away from the arrow's job, and one that the arrow starts through a service, the task scheduler or Explorer. After a crash of Quiver itself, it still sees the program on record and what that started, but not others the arrow had started beside it.
+
+On Linux Quiver finds your default browser in the settings of your desktop. Where there are none, or where the browser starts in an unusual way, the browser counts as part of the arrow.
 
 ### Custom methods
 

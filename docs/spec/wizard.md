@@ -168,7 +168,7 @@ The dispatch table is fixed at construction time. Eight step types map to eight 
 
 | Step type | Handler | Description |
 |-----------|---------|-------------|
-| `run` | `internal/step/run` | Spawns a shell-wrapped command; emits `EventKindPID` after start, and again when another process of the program has to be named; blocks on `Wait` until nobody of the program is left ([runtime.md § Process](runtime.md#process)); non-zero exit returns `ErrNonZeroExit`. When the step has a `ui` node, the handler validates it and emits `EventKindSurface` before starting the process, and defers `EventKindSurfaceClosed` so every way out closes it; it serves nothing. A listening ui requires `ARROW_UI_LISTEN` in `req.Vars` (else `run.ErrNoSocket`, and nothing starts); a `static` ui resolves its directory inside the workdir with symlinks followed, refusing an escape or a non-directory (`run.ErrBadStaticDir`), and is reported ready |
+| `run` | `internal/step/run` | Spawns a shell-wrapped command; emits `EventKindPID` after start, and again when another process of the program has to be named; blocks on `Wait` until the program is over, which in `_execute` is when nobody of it is left, and in every other method 30 seconds after its first process has ended at the latest ([runtime.md § Process](runtime.md#process)); non-zero exit returns `ErrNonZeroExit`. When the step has a `ui` node, the handler validates it and emits `EventKindSurface` before starting the process, and defers `EventKindSurfaceClosed` so every way out closes it; it serves nothing. A listening ui requires `ARROW_UI_LISTEN` in `req.Vars` (else `run.ErrNoSocket`, and nothing starts); a `static` ui resolves its directory inside the workdir with symlinks followed, refusing an escape or a non-directory (`run.ErrBadStaticDir`), and is reported ready |
 | `fetch` | `internal/step/download` | Downloads URL → `WorkDir`-relative or absolute destination via `internal/core/fns`; expands `${VAR}` references using `req.Vars` |
 | `signal` | `internal/step/signal` | Signals the target of the run with a `SignalKind` (graceful/kill/interrupt). In a `_stop` it then waits for the program to end, for its `timeout` at most. Without a target it returns `ErrNoProcess` |
 | `dependencies` | `internal/step/dependencies` | Calls the `Executor` injected at `New`; if `nil`, a no-op |
@@ -208,6 +208,9 @@ Every handler receives a `step.Request` derived from the `RunRequest` plus per-e
 | `Vars` | `req.Variables` |
 | `OSArch` | `runtime.GOOS + "/" + runtime.GOARCH`, computed per call; used to resolve `Overrideable[T]` step fields to their platform-specific value |
 | `Target` | What a signal step acts on: the arrow's program, or nil |
+| `Own` | The arrow's folder and the app it placed elsewhere (`shelf.Own`) |
+| `Placed` | Asked only when a step left something behind: the arrow's apps that are on the machine by then (`shelf.Expected`) |
+| `Patience` | How long the step waits for what it left behind. Zero, without an end, in `_execute` |
 | `Emit` | The `Execution.Emit` function — handlers use it to push events mid-step (currently only the run handler emits `pid`) |
 
 ### Per-step timeouts
