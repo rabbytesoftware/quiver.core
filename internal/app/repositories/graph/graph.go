@@ -25,21 +25,11 @@ type Graph interface {
 		ns domain.Namespace,
 	) (Plan, error)
 
-	Unplan(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (Plan, error)
-
 	HasDependents(
 		ctx context.Context,
 		ns domain.Namespace,
 		excludeNs domain.Namespace,
 	) (bool, error)
-
-	Orphans(
-		ctx context.Context,
-		ns domain.Namespace,
-	) ([]domain.Namespace, error)
 
 	GetDependents(
 		ctx context.Context,
@@ -142,48 +132,6 @@ func (g *graphService) Resolve(
 	}
 
 	return plan, nil
-}
-
-func (g *graphService) Unplan(
-	ctx context.Context,
-	ns domain.Namespace,
-) (Plan, error) {
-	plan, err := g.Resolve(ctx, ns)
-	if err != nil {
-		return nil, err
-	}
-
-	result := make(Plan, len(plan))
-	copy(result, plan)
-	for i, j := 0, len(result)-1; i < j; i, j = i+1, j-1 {
-		result[i], result[j] = result[j], result[i]
-	}
-
-	return result, nil
-}
-
-func (g *graphService) Orphans(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]domain.Namespace, error) {
-	plan, err := g.Resolve(ctx, ns)
-	if err != nil {
-		return nil, err
-	}
-
-	var orphans []domain.Namespace
-	for _, entry := range plan {
-		hasDeps, depErr := g.HasDependents(ctx, entry.Namespace, ns)
-		if depErr != nil {
-			return nil, fmt.Errorf("orphans: check dependents for %s: %w", entry.Namespace, depErr)
-		}
-		if hasDeps {
-			continue
-		}
-		orphans = append(orphans, entry.Namespace)
-	}
-
-	return orphans, nil
 }
 
 func (g *graphService) SyncDependencies(

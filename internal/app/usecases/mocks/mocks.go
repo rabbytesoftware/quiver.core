@@ -831,19 +831,11 @@ type MockGraph struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (graph.Plan, error)
-	UnplanFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (graph.Plan, error)
 	HasDependentsFn func(
 		ctx context.Context,
 		ns domain.Namespace,
 		excludeNs domain.Namespace,
 	) (bool, error)
-	OrphansFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-	) ([]domain.Namespace, error)
 	GetDependentsFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -870,16 +862,6 @@ func (m *MockGraph) Resolve(
 	return nil, nil
 }
 
-func (m *MockGraph) Unplan(
-	ctx context.Context,
-	ns domain.Namespace,
-) (graph.Plan, error) {
-	if m.UnplanFn != nil {
-		return m.UnplanFn(ctx, ns)
-	}
-	return nil, nil
-}
-
 func (m *MockGraph) HasDependents(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -889,16 +871,6 @@ func (m *MockGraph) HasDependents(
 		return m.HasDependentsFn(ctx, ns, excludeNs)
 	}
 	return false, nil
-}
-
-func (m *MockGraph) Orphans(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]domain.Namespace, error) {
-	if m.OrphansFn != nil {
-		return m.OrphansFn(ctx, ns)
-	}
-	return nil, nil
 }
 
 func (m *MockGraph) GetDependents(

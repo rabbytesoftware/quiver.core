@@ -256,11 +256,9 @@ a higher-level API to the use cases. Forward queries flow through DepTree:
 | Repo method | Role | Goes through DepTree? |
 |-------------|------|-----------------------|
 | `Resolve(ctx, ns) (Plan, error)` | Builds the install plan: DFS via DepTree, then types each entry (`tool` or `service`) using the side index populated during resolution | Yes |
-| `Unplan(ctx, ns) (Plan, error)` | Calls `Resolve` then reverses the slice — used for uninstall/orphan ordering (leaves last) | Yes (transitively) |
-| `Orphans(ctx, ns) ([]Namespace, error)` | Calls `Resolve` then filters entries whose `HasDependents` returns true (excluding `ns` itself) | Yes (transitively) |
 | `HasDependents(ctx, ns, excludeNs) (bool, error)` | Whether `GetDependents` has anyone besides `excludeNs` | No — DB query |
 | `GetDependents(ctx, ns) ([]Namespace, error)` | Who needs this version: their edge names it, or names no version and this is the one in use. A commit matches in any case, a bare `ns` stands for every version | No — DB query |
-| `SyncDependencies(ctx, ns, arrow)` | Persists the per-arrow direct-dep edges to the `dep_edges` SQLite table when manifests are added/updated | No — DB write |
+| `SyncDependencies(ctx, ns, arrow)` | Persists the per-arrow direct-dep edges to the `graph_dep_edges` SQLite table when manifests are added/updated | No — DB write |
 | `RemoveDependencies(ctx, ns)` | Deletes both outgoing and incoming edges for a namespace | No — DB write |
 | `DiffDeps(old, new)` | Pure in-memory diff of what two manifests declare, by full name | No |
 | `Declared(arrow)` | The rows a manifest's tools and services name on this platform, with their selectors | No |
@@ -298,26 +296,26 @@ Detailed sequence: see [usecases.md](usecases.md) §Install. The plan is consume
 topological order (dependencies before dependents); each dep gets its own
 `runtime.Begin{_install}` execution with its own Step 0 (potentially recursive).
 
-### 6.3 Uninstall Flow — Reverse Order via `Unplan`
+### 6.3 Uninstall Flow
 
 Before `_uninstall` begins, the use case rejects with 422 if `HasDependents` returns true
-(another arrow still needs this version of the target). On success, orphan cleanup uses the
-graph repository's `Orphans` method (which composes `Resolve` + `HasDependents`), then walks
-the orphans in **reverse topological order** (`Unplan` reverses `Resolve`) so leaves are
-uninstalled last. DepTree's role is the same DFS — orientation is flipped at the call site,
-not inside DepTree.
+(another arrow still needs this version of the target). When it ended, `reactions.go` in
+`repositories/lifecycle/internal/deps` goes over what `Resolve` lists for the target and over
+what an update of it left (§6.4). A dependency that nobody asked for, and that no installed
+arrow needs in that version, is uninstalled; a running one is stopped first, and uninstalled
+when its stop ends.
 
 ```mermaid
 flowchart TD
-    UStart([POST /v1/arrow/{ns}/_uninstall]) --> Check{HasDependents?}
+    UStart([POST /v0/runtime/ns/_uninstall]) --> Check{HasDependents?}
     Check -->|yes| Reject[422 Reject]
     Check -->|no| BeginU[runtime.Begin _uninstall]
     BeginU --> RunSteps[Wizard runs uninstall steps]
     RunSteps --> EndU[runtime.End success -> state removed]
-    EndU --> Orphans[graph.Orphans -> Resolve, filter by HasDependents]
-    Orphans --> Reverse[Unplan = reverse plan]
-    Reverse --> ULoop[For each orphan: uninstall]
-    ULoop --> CleanVault[Clean vault entries]
+    EndU --> Each[For each dependency: ResolveCatalogued, GetDependents]
+    Each -->|needed or asked for| Stays[Stays]
+    Each -->|running| Stop[BeginStop, then BeginUninstall]
+    Each -->|installed| Gone[BeginUninstall]
 ```
 
 ### 6.4 Dependencies between two versions

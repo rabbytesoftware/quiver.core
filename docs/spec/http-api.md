@@ -200,7 +200,7 @@ Returns **200 OK** with the mutation-result envelope (`UpdateResultDTO` under `d
 
 #### DELETE /arrow/{ns} — Remove
 
-Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. The use case layer rejects the call if the runtime is active or if other arrows depend on it. Returns **200 OK** on success. Errors: 404 (not found), 422 (state violation, dependents exist), 500.
+Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. The use case layer rejects the call if the runtime is active or if another arrow needs this version of it. Returns **200 OK** on success. Errors: 404 (not found), 422 (state violation, dependents exist), 500.
 
 #### GET /arrow — List
 

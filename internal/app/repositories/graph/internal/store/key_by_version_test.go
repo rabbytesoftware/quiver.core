@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -101,7 +102,7 @@ func TestNewDepEdgeStore_DatabaseOfAnEarlierBuild(
 			require.NoError(t, edges.Save(ctx, "github.com/u/game", "stable", secondVersion()))
 			reopened, err := store.NewDepEdgeStore(openFile(t, path))
 			require.NoError(t, err)
-			got, err := reopened.ByDependency(ctx, "github.com/u/java", "v21")
+			got, err := edgesTo(ctx, reopened, "github.com/u/java", "v21")
 			require.NoError(t, err)
 			assert.Equal(t, secondVersion()[1:], got)
 		})
@@ -127,4 +128,52 @@ func TestNewDepEdgeStore_StoppedWhileRebuilding_KeepsTheRows(
 	got, err := edges.EdgesToBare(context.Background(), "github.com/u/java")
 	require.NoError(t, err)
 	assert.ElementsMatch(t, rowsOfEarlierBuilds(), got)
+}
+
+func failOn(
+	statement string,
+	failure error,
+) func(tx *gorm.DB) {
+	return func(tx *gorm.DB) {
+		if strings.HasPrefix(tx.Statement.SQL.String(), statement) {
+			_ = tx.AddError(failure)
+		}
+	}
+}
+
+func TestNewDepEdgeStore_RebuildFails_KeepsTheRows(
+	t *testing.T,
+) {
+	broken := errors.New("disk full")
+	tests := []struct {
+		name    string
+		arrange func(db *gorm.DB) error
+	}{
+		{name: "the rows can't be read", arrange: func(db *gorm.DB) error {
+			return db.Callback().Query().Before("gorm:query").Register("fail", failOn("", broken))
+		}},
+		{name: "the old table can't go", arrange: func(db *gorm.DB) error {
+			return db.Callback().Raw().Before("gorm:raw").Register("fail", failOn("DROP TABLE", broken))
+		}},
+		{name: "the new table can't be made", arrange: func(db *gorm.DB) error {
+			return db.Callback().Raw().Before("gorm:raw").Register("fail", failOn("CREATE TABLE", broken))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := earlierDatabase(t, tableOfEarlierBuilds)
+			failing := openFile(t, path)
+			require.NoError(t, tt.arrange(failing))
+
+			_, err := store.NewDepEdgeStore(failing)
+			require.ErrorIs(t, err, broken)
+			require.NoError(t, adapterSQLite.CloseDB(failing))
+
+			edges, err := store.NewDepEdgeStore(openFile(t, path))
+			require.NoError(t, err)
+			got, err := edges.EdgesToBare(context.Background(), "github.com/u/java")
+			require.NoError(t, err)
+			assert.ElementsMatch(t, rowsOfEarlierBuilds(), got)
+		})
+	}
 }

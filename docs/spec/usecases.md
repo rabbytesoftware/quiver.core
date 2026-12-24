@@ -204,7 +204,7 @@ A projection on `collection.followed` mirrors the aggregate into a Bolt store (`
 
 ### 2.4 Graph repository
 
-Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`, `Declared`.
+Public methods: `Resolve`, `HasDependents`, `GetDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`, `Declared`.
 
 Owns the `graph_dep_edges` table, keyed by (from\_namespace, from\_version, to\_namespace, to\_version), with the constraint and the type beside it; both versions are selectors. An arrow may need several versions of one repository, and has an edge to each. An edge without a version is a need for the repository, whichever version is used. `SyncDependencies` upserts an arrow's edges and `RemoveDependencies` deletes them; the repositories container calls them from the arrow repository's `OnArrowAdded` / `OnArrowUpdated` (added and advanced or refreshed rows) and `OnArrowRemoved` callbacks.
 
@@ -217,7 +217,7 @@ The result is a `Plan = []PlanEntry{Namespace, Type}` in topological order with 
 
 **Whether a version is needed** is one rule, for refusing an uninstall or a removal, for the cascades after a stop or an uninstall, and for what an update dropped: a version is needed when an arrow names it, or names the repository without a version and this is the version it uses (`ResolveCatalogued` of the bare name). `GetDependents` lists who needs it, and `HasDependents` says whether any does besides the excluded one. Asked about a bare name, both answer for every version.
 
-`Orphans` re-runs `Resolve` and filters to entries with no other dependents. `DiffDeps` compares what two manifests declare by full name, so another version of the same dependency is one added and one removed.
+`DiffDeps` compares what two manifests declare by full name, so another version of the same dependency is one added and one removed.
 
 **The table of an earlier build** has a key without `to_version`, and so one version for each repository. `keyByVersion` finds such a key when the store opens, and in one transaction reads the rows, makes the table again and writes them back. Stopped in the middle, the old table is still whole. The second version an arrow needs was never written there, so the container's `KeepEdges` then writes the edges of every row from the manifests in the catalog, which needs no network. It does so at every start and writes only what differs: a database an older Core used in the meantime is completed too, and there is no mark that could be wrong.
 

@@ -3,6 +3,7 @@ package graph_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,10 +30,6 @@ func (e *errStore) Save(_ context.Context, _, _ string, _ []store.DepEdgeRow) er
 }
 func (e *errStore) DeleteFrom(_ context.Context, _, _ string) error { return e.deleteFromErr }
 func (e *errStore) DeleteTo(_ context.Context, _, _ string) error   { return e.deleteToErr }
-func (e *errStore) ByDependency(_ context.Context, _, _ string) ([]store.DepEdgeRow, error) {
-	return nil, nil
-}
-
 func (e *errStore) EdgesToBare(_ context.Context, _ string) ([]store.DepEdgeRow, error) {
 	return nil, e.edgesToBareErr
 }
@@ -90,7 +87,9 @@ func arrowWithServices(ns domain.Namespace, deps ...domain.Namespace) *domain.Ar
 	}
 }
 
-func TestResolve_NoDeps(t *testing.T) {
+func TestResolve_NoDeps(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/pkg@v1")
 	resolveManifest := func(_ context.Context, n domain.Namespace) (*domain.Arrow, error) {
 		return &domain.Arrow{Namespace: n}, nil
@@ -102,7 +101,9 @@ func TestResolve_NoDeps(t *testing.T) {
 	assert.Empty(t, plan)
 }
 
-func TestResolve_WithToolDep(t *testing.T) {
+func TestResolve_WithToolDep(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/pkg@v1")
 	depNs := domain.Namespace("github.com/user/dep@v1")
 
@@ -122,7 +123,9 @@ func TestResolve_WithToolDep(t *testing.T) {
 	assert.Equal(t, domain.ToolDep, plan[0].Type)
 }
 
-func TestResolve_WithServiceDep(t *testing.T) {
+func TestResolve_WithServiceDep(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/pkg@v1")
 	depNs := domain.Namespace("github.com/user/svc@v1")
 
@@ -142,7 +145,9 @@ func TestResolve_WithServiceDep(t *testing.T) {
 	assert.Equal(t, domain.ServiceDep, plan[0].Type)
 }
 
-func TestResolve_ManifestError(t *testing.T) {
+func TestResolve_ManifestError(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/pkg@v1")
 	resolveManifest := func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
 		return nil, errors.New("manifest error")
@@ -170,10 +175,9 @@ func declared(ns string) domain.DependencyEdge {
 	return domain.DependencyEdge{Namespace: n, Constraint: n.Ref(), Type: domain.ToolDep}
 }
 
-// A dependency's identity is the selector its dependent declared, never the
-// ref that selector resolves to today: the row it installs follows the
-// selector for its whole life.
-func TestResolve_DependencyIdentityIsTheDeclaredSelector(t *testing.T) {
+func TestResolve_DependencyIdentityIsTheDeclaredSelector(
+	t *testing.T,
+) {
 	root := domain.Namespace("github.com/user/pkg@v1")
 
 	testCases := []struct {
@@ -210,9 +214,9 @@ func TestResolve_DependencyIdentityIsTheDeclaredSelector(t *testing.T) {
 	}
 }
 
-// Two identities of one package are two dependencies: each keeps its own
-// type, and another version of the root itself is a dependency like any other.
-func TestResolve_TypesAndRootAreKeyedByIdentity(t *testing.T) {
+func TestResolve_TypesAndRootAreKeyedByIdentity(
+	t *testing.T,
+) {
 	root := domain.Namespace("github.com/user/pkg@v2")
 	svc := domain.Namespace("github.com/user/dep@v1.*")
 	tool := domain.Namespace("github.com/user/dep@v2.*")
@@ -245,10 +249,9 @@ func TestResolve_TypesAndRootAreKeyedByIdentity(t *testing.T) {
 	}, types)
 }
 
-// Two constraint selectors of one package are two rows: each dependent
-// resolves to its own, the edges name each selector, and forgetting one
-// leaves the other depended on.
-func TestGraph_ConstraintSelectorsOfOnePackageCoexist(t *testing.T) {
+func TestGraph_ConstraintSelectorsOfOnePackageCoexist(
+	t *testing.T,
+) {
 	ctx := context.Background()
 	es := newTestStore(t)
 	oldParent := domain.Namespace("github.com/user/old@v1")
@@ -278,14 +281,14 @@ func TestGraph_ConstraintSelectorsOfOnePackageCoexist(t *testing.T) {
 	assert.Equal(t, pkgV1, oldPlan[0].Namespace)
 	assert.Equal(t, pkgV2, newPlan[0].Namespace)
 
-	onV1, err := es.ByDependency(ctx, "github.com/user/pkg", "v1.*")
+	onV1, err := edgesTo(ctx, es, "github.com/user/pkg", "v1.*")
 	require.NoError(t, err)
 	require.Len(t, onV1, 1)
 	assert.Equal(t, "github.com/user/old", onV1[0].FromNamespace)
 
 	require.NoError(t, g.RemoveDependencies(ctx, pkgV1))
 
-	onV2, err := es.ByDependency(ctx, "github.com/user/pkg", "v2.*")
+	onV2, err := edgesTo(ctx, es, "github.com/user/pkg", "v2.*")
 	require.NoError(t, err)
 	require.Len(t, onV2, 1, "forgetting pkg@v1.* must leave new -> pkg@v2.* alone")
 	hasDeps, err := g.HasDependents(ctx, pkgV2, "")
@@ -293,9 +296,9 @@ func TestGraph_ConstraintSelectorsOfOnePackageCoexist(t *testing.T) {
 	assert.True(t, hasDeps)
 }
 
-// An advance moves a row in place, so re-syncing its edges must be idempotent
-// and must never touch the edges other rows have pointing at it.
-func TestSyncDependencies_AdvanceKeepsEdges(t *testing.T) {
+func TestSyncDependencies_AdvanceKeepsEdges(
+	t *testing.T,
+) {
 	ctx := context.Background()
 	es := newTestStore(t)
 	parent := domain.Namespace("github.com/user/parent@stable")
@@ -311,95 +314,20 @@ func TestSyncDependencies_AdvanceKeepsEdges(t *testing.T) {
 	require.NoError(t, g.SyncDependencies(ctx, dep, advanced))
 	require.NoError(t, g.SyncDependencies(ctx, dep, advanced))
 
-	incoming, err := es.ByDependency(ctx, "github.com/user/dep", "v1.*")
+	incoming, err := edgesTo(ctx, es, "github.com/user/dep", "v1.*")
 	require.NoError(t, err)
 	require.Len(t, incoming, 1, "the parent's edge onto the advanced row survives")
 	assert.Equal(t, "stable", incoming[0].FromVersion)
 
-	outgoing, err := es.ByDependency(ctx, "github.com/user/tool", "stable")
+	outgoing, err := edgesTo(ctx, es, "github.com/user/tool", "stable")
 	require.NoError(t, err)
 	require.Len(t, outgoing, 1, "the advanced row's own edge is written once")
 	assert.Equal(t, "v1.*", outgoing[0].FromVersion)
 }
 
-func TestUnplan_ReversesOrder(t *testing.T) {
-	ns := domain.Namespace("github.com/user/pkg@v1")
-	depA := domain.Namespace("github.com/user/depA@v1")
-	depB := domain.Namespace("github.com/user/depB@v1")
-
-	resolveManifest := func(_ context.Context, n domain.Namespace) (*domain.Arrow, error) {
-		switch n.BareNamespace() {
-		case ns.BareNamespace():
-			return arrowWithTools(n, depA, depB), nil
-		default:
-			return &domain.Arrow{Namespace: n}, nil
-		}
-	}
-
-	g := newGraph(t, newTestStore(t), resolveManifest)
-	plan, err := g.Resolve(context.Background(), ns)
-	require.NoError(t, err)
-
-	unplan, err := g.Unplan(context.Background(), ns)
-	require.NoError(t, err)
-
-	require.Len(t, unplan, len(plan))
-	for i, j := 0, len(plan)-1; i <= j; i, j = i+1, j-1 {
-		assert.Equal(t, plan[i].Namespace, unplan[j].Namespace)
-		assert.Equal(t, plan[j].Namespace, unplan[i].Namespace)
-	}
-}
-
-func TestOrphans_NoOrphans(t *testing.T) {
-	ns := domain.Namespace("github.com/user/pkg@v1")
-	depNs := domain.Namespace("github.com/user/dep@v1")
-
-	es := newTestStore(t)
-	err := es.Save(context.Background(), "github.com/user/other", "v1", []store.DepEdgeRow{
-		{
-			FromNamespace: "github.com/user/other",
-			FromVersion:   "v1",
-			ToNamespace:   "github.com/user/dep",
-			ToVersion:     "v1",
-			Constraint:    "",
-			DepType:       "tool",
-		},
-	})
-	require.NoError(t, err)
-
-	resolveManifest := func(_ context.Context, n domain.Namespace) (*domain.Arrow, error) {
-		if n.BareNamespace() == ns.BareNamespace() {
-			return arrowWithTools(n, depNs), nil
-		}
-		return &domain.Arrow{Namespace: n}, nil
-	}
-
-	g := newGraph(t, es, resolveManifest)
-	orphans, err := g.Orphans(context.Background(), ns)
-	require.NoError(t, err)
-	assert.Empty(t, orphans)
-}
-
-func TestOrphans_WithOrphans(t *testing.T) {
-	ns := domain.Namespace("github.com/user/pkg@v1")
-	depNs := domain.Namespace("github.com/user/dep@v1")
-
-	resolveManifest := func(_ context.Context, n domain.Namespace) (*domain.Arrow, error) {
-		if n.BareNamespace() == ns.BareNamespace() {
-			return arrowWithTools(n, depNs), nil
-		}
-		return &domain.Arrow{Namespace: n}, nil
-	}
-
-	// No other parents for dep → orphan
-	g := newGraph(t, newTestStore(t), resolveManifest)
-	orphans, err := g.Orphans(context.Background(), ns)
-	require.NoError(t, err)
-	assert.Len(t, orphans, 1)
-	assert.Equal(t, depNs.BareNamespace(), orphans[0].BareNamespace())
-}
-
-func TestSyncDependencies_SetsEdges(t *testing.T) {
+func TestSyncDependencies_SetsEdges(
+	t *testing.T,
+) {
 	es := newTestStore(t)
 	ns := domain.Namespace("github.com/user/a@v1")
 	depNs := domain.Namespace("github.com/user/b@v1")
@@ -416,12 +344,13 @@ func TestSyncDependencies_SetsEdges(t *testing.T) {
 	assert.Equal(t, ns.BareNamespace(), dependents[0].BareNamespace())
 }
 
-func TestRemoveDependencies_ClearsAllEdges(t *testing.T) {
+func TestRemoveDependencies_ClearsAllEdges(
+	t *testing.T,
+) {
 	es := newTestStore(t)
 	nsA := domain.Namespace("github.com/user/a@v1")
 	nsB := domain.Namespace("github.com/user/b@v1")
 
-	// A depends on B
 	err := es.Save(context.Background(), "github.com/user/a", "v1", []store.DepEdgeRow{
 		{
 			FromNamespace: "github.com/user/a",
@@ -438,17 +367,14 @@ func TestRemoveDependencies_ClearsAllEdges(t *testing.T) {
 	err = g.RemoveDependencies(context.Background(), nsA)
 	require.NoError(t, err)
 
-	// A no longer appears as a dependent of B
 	dependents, err := g.GetDependents(context.Background(), nsB)
 	require.NoError(t, err)
 	assert.Empty(t, dependents)
 }
 
-// namespace@ref is the primary identity: two refs of one namespace are two
-// arrows, and forgetting one must leave the other's edges alone. Deleting every
-// incoming edge by bare namespace left the surviving ref looking unneeded, and
-// it could then be removed out from under a parent that still declared it.
-func TestRemoveDependencies_OtherRefsOfTheSameDepSurvive(t *testing.T) {
+func TestRemoveDependencies_OtherRefsOfTheSameDepSurvive(
+	t *testing.T,
+) {
 	es := newTestStore(t)
 	ctx := context.Background()
 
@@ -474,25 +400,23 @@ func TestRemoveDependencies_OtherRefsOfTheSameDepSurvive(t *testing.T) {
 	g := newGraph(t, es, nil)
 	require.NoError(t, g.RemoveDependencies(ctx, domain.Namespace("github.com/user/dep@v1")))
 
-	gone, err := es.ByDependency(ctx, "github.com/user/dep", "v1")
+	gone, err := edgesTo(ctx, es, "github.com/user/dep", "v1")
 	require.NoError(t, err)
 	assert.Empty(t, gone, "the edges pointing at the forgotten ref are gone")
 
-	kept, err := es.ByDependency(ctx, "github.com/user/dep", "v2")
+	kept, err := edgesTo(ctx, es, "github.com/user/dep", "v2")
 	require.NoError(t, err)
 	require.Len(t, kept, 1, "parent -> dep@v2 must survive forgetting dep@v1")
 	assert.Equal(t, "github.com/user/parent", kept[0].FromNamespace)
 
-	// The consequence the lost edge had: dep@v2 would have looked unneeded and
-	// could then be removed while parent still declared it.
 	hasDeps, err := g.HasDependents(ctx, domain.Namespace("github.com/user/dep@v2"), domain.Namespace(""))
 	require.NoError(t, err)
 	assert.True(t, hasDeps, "dep@v2 is still depended on and must not look removable")
 }
 
-// The other half is scoped the same way: an arrow's own declarations belong to
-// the ref that declared them.
-func TestRemoveDependencies_OtherRefsOfTheSameParentSurvive(t *testing.T) {
+func TestRemoveDependencies_OtherRefsOfTheSameParentSurvive(
+	t *testing.T,
+) {
 	es := newTestStore(t)
 	ctx := context.Background()
 
@@ -511,7 +435,7 @@ func TestRemoveDependencies_OtherRefsOfTheSameParentSurvive(t *testing.T) {
 	g := newGraph(t, es, nil)
 	require.NoError(t, g.RemoveDependencies(ctx, domain.Namespace("github.com/user/parent@v1")))
 
-	kept, err := es.ByDependency(ctx, "github.com/user/dep", "v2")
+	kept, err := edgesTo(ctx, es, "github.com/user/dep", "v2")
 	require.NoError(t, err)
 	require.Len(t, kept, 1)
 	assert.Equal(t, "v2", kept[0].FromVersion)
@@ -543,41 +467,11 @@ func TestNew_StoreError(
 	require.Error(t, err)
 }
 
-// ─── Unplan: resolve error ────────────────────────────────────────────────────
-
-func TestUnplan_ResolveError(t *testing.T) {
-	resolveManifest := func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-		return nil, errors.New("manifest error")
-	}
-	g := newGraph(t, newTestStore(t), resolveManifest)
-	_, err := g.Unplan(context.Background(), domain.Namespace("github.com/user/pkg@v1"))
-	require.Error(t, err)
-}
-
-// ─── Orphans: HasDependents error ────────────────────────────────────────────
-
-func TestOrphans_HasDependentsError(
-	t *testing.T,
-) {
-	ns := domain.Namespace("github.com/user/pkg@v1")
-	depNs := domain.Namespace("github.com/user/dep@v1")
-
-	resolveManifest := func(_ context.Context, n domain.Namespace) (*domain.Arrow, error) {
-		if n.BareNamespace() == ns.BareNamespace() {
-			return arrowWithTools(n, depNs), nil
-		}
-		return &domain.Arrow{Namespace: n}, nil
-	}
-
-	es := &errStore{edgesToBareErr: errors.New("db error")}
-	g := graph.NewTestable(testOS, es, resolveManifest, noneCatalogued)
-	_, err := g.Orphans(context.Background(), ns)
-	require.Error(t, err)
-}
-
 // ─── RemoveDependencies error paths ──────────────────────────────────────────
 
-func TestRemoveDependencies_DeleteFromError(t *testing.T) {
+func TestRemoveDependencies_DeleteFromError(
+	t *testing.T,
+) {
 	boom := errors.New("delete from failed")
 	g := newGraph(t, &errStore{deleteFromErr: boom}, nil)
 
@@ -586,11 +480,23 @@ func TestRemoveDependencies_DeleteFromError(t *testing.T) {
 	assert.ErrorIs(t, err, boom)
 }
 
-func TestRemoveDependencies_DeleteToError(t *testing.T) {
+func TestRemoveDependencies_DeleteToError(
+	t *testing.T,
+) {
 	boom := errors.New("delete to failed")
 	g := newGraph(t, &errStore{deleteToErr: boom}, nil)
 
 	err := g.RemoveDependencies(context.Background(), domain.Namespace("github.com/user/pkg@v1"))
 
 	assert.ErrorIs(t, err, boom)
+}
+
+func edgesTo(
+	ctx context.Context,
+	edges store.DepEdgeStore,
+	namespace string,
+	version string,
+) ([]store.DepEdgeRow, error) {
+	rows, err := edges.EdgesToBare(ctx, namespace)
+	return slices.DeleteFunc(rows, func(row store.DepEdgeRow) bool { return row.ToVersion != version }), err
 }
