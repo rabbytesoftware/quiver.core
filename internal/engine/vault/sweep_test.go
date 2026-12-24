@@ -354,3 +354,33 @@ func TestSweep_AfterClose_IsSilentAndSafe(t *testing.T) {
 
 	assert.NotPanics(t, s.sweep)
 }
+
+func TestVault_LongSelector_CachesListsAndSweeps(
+	t *testing.T,
+) {
+	vaultDir, nsDir := t.TempDir(), t.TempDir()
+	base := time.Now()
+	v, err := NewWithClock(vaultDir, nsDir, time.Hour, func() time.Time { return base })
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = v.Close() })
+	ns := domain.Namespace("github.com/u/r@release-" + strings.Repeat("x", 240))
+
+	require.NoError(t, v.PutArrow(context.Background(), ns, testManifest))
+	got, err := v.GetArrow(context.Background(), ns)
+	require.NoError(t, err)
+	assert.Equal(t, testManifest.Content, got.Content)
+	versions, err := v.ListVersions(context.Background(), ns.BareNamespace())
+	require.NoError(t, err)
+	assert.Equal(t, []string{ns.Ref()}, versions)
+
+	dir, err := v.WorkDir(context.Background(), ns)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(filepath.Base(dir)), 96)
+
+	later, err := NewWithClock(vaultDir, nsDir, time.Hour, func() time.Time { return base.Add(2 * time.Hour) })
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = later.Close() })
+	later.(*store).sweepArrows()
+	_, err = later.GetArrow(context.Background(), ns)
+	assert.ErrorIs(t, err, ErrNotCached)
+}

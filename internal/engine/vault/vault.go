@@ -60,11 +60,20 @@ type Vault interface {
 	DeleteWorkDir(
 		ctx context.Context,
 		ns domain.Namespace,
+		catalog func(
+			ctx context.Context,
+		) ([]domain.Namespace, error),
 	) error
 
 	KeepFolders(
 		ctx context.Context,
-		rows []domain.Namespace,
+		used []domain.Namespace,
+		unknown []domain.Namespace,
+	) error
+
+	FinishRemovals(
+		ctx context.Context,
+		catalog []domain.Namespace,
 	) error
 
 	Rehome(

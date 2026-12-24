@@ -16,30 +16,43 @@ import (
 )
 
 const (
-	used      = domain.Namespace("github.com/u/game@release")
-	neverUsed = domain.Namespace("github.com/u/game@release/1")
-	shop      = domain.Namespace("github.com/u/shop@stable")
+	game      = domain.Namespace("github.com/u/game@release")
+	insideOne = domain.Namespace("github.com/u/game@Release/1")
+	shop      = domain.Namespace("github.com/u/shop@feat/x")
 )
 
-type keptFolders struct {
-	rows []domain.Namespace
-	err  error
+type askedFolders struct {
+	used      []domain.Namespace
+	unknown   []domain.Namespace
+	catalog   []domain.Namespace
+	keepErr   error
+	finishErr error
 }
 
-func (k *keptFolders) KeepFolders(
+func (a *askedFolders) KeepFolders(
 	_ context.Context,
-	rows []domain.Namespace,
+	used []domain.Namespace,
+	unknown []domain.Namespace,
 ) error {
-	k.rows = rows
-	return k.err
+	a.used, a.unknown = used, unknown
+	return a.keepErr
+}
+
+func (a *askedFolders) FinishRemovals(
+	_ context.Context,
+	catalog []domain.Namespace,
+) error {
+	a.catalog = catalog
+	return a.finishErr
 }
 
 func catalogOf(
 	err error,
+	versions ...models.VersionView,
 ) *ucmocks.MockArrow {
-	views := []models.ArrowView{
-		{Versions: []models.VersionView{{Namespace: used}, {Namespace: neverUsed}}},
-		{Versions: []models.VersionView{{Namespace: shop}}},
+	views := make([]models.ArrowView, len(versions))
+	for i, version := range versions {
+		views[i] = models.ArrowView{Versions: []models.VersionView{version}}
 	}
 	return &ucmocks.MockArrow{
 		ListFn: func(context.Context, *bool) ([]models.ArrowView, error) { return views, err },
@@ -47,43 +60,43 @@ func catalogOf(
 }
 
 func runsOf(
-	err error,
+	broken map[domain.Namespace]error,
+	ran ...domain.Namespace,
 ) *ucmocks.MockRuntime {
+	runtimes := map[domain.Namespace]*domainRuntime.ArrowRuntime{}
+	for _, ns := range ran {
+		runtimes[ns] = &domainRuntime.ArrowRuntime{Ref: ns}
+	}
 	return &ucmocks.MockRuntime{
 		GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-			if ns == neverUsed {
-				return nil, nil
-			}
-			return &domainRuntime.ArrowRuntime{}, err
+			return runtimes[ns], broken[ns]
 		},
 	}
 }
 
-func TestKeepFolder(
+func TestKeepFolder_Failures(
 	t *testing.T,
 ) {
 	full := errors.New("disk full")
+	rows := []domain.Namespace{game}
 	tests := []struct {
-		name    string
-		listErr error
-		runErr  error
-		keepErr error
-		want    []domain.Namespace
-		wantErr error
+		name        string
+		listErr     error
+		folders     askedFolders
+		wantCatalog []domain.Namespace
 	}{
-		{name: "every version that ever ran", want: []domain.Namespace{used, shop}},
-		{name: "a catalog that can't be read", listErr: full, wantErr: full},
-		{name: "a run that can't be read", runErr: full, wantErr: full},
-		{name: "a list that can't be written", keepErr: full, want: []domain.Namespace{used, shop}, wantErr: full},
+		{name: "a catalog that can't be read", listErr: full},
+		{name: "a list that can't be written", folders: askedFolders{keepErr: full}, wantCatalog: rows},
+		{name: "a removal that fails", folders: askedFolders{finishErr: full}, wantCatalog: rows},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			folders := &keptFolders{err: tt.keepErr}
+			catalog := catalogOf(tt.listErr, models.VersionView{Namespace: game})
 
-			err := keepfolder.KeepFolder(context.Background(), catalogOf(tt.listErr), runsOf(tt.runErr), folders)
+			err := keepfolder.KeepFolder(context.Background(), catalog, runsOf(nil), &tt.folders)
 
-			require.ErrorIs(t, err, tt.wantErr)
-			assert.Equal(t, tt.want, folders.rows)
+			require.ErrorIs(t, err, full)
+			assert.Equal(t, tt.wantCatalog, tt.folders.catalog)
 		})
 	}
 }

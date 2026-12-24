@@ -10,6 +10,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -191,8 +192,26 @@ func (r *reactions) deleteWorkDir(
 	if r.vault == nil {
 		return
 	}
-	if err := r.vault.DeleteWorkDir(ctx, ns); err != nil {
+	if err := r.vault.DeleteWorkDir(ctx, ns, r.rows); err != nil {
 		slog.WarnContext(ctx, "catalog: vault forget: delete work dir failed",
 			"ns", ns, "err", err)
 	}
+}
+
+func (r *reactions) rows(
+	ctx context.Context,
+) ([]domain.Namespace, error) {
+	arrows, err := r.store.List(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("list the catalog: %w", err)
+	}
+	versions := []models.VersionView{}
+	for _, arrow := range arrows {
+		versions = append(versions, arrow.Versions...)
+	}
+	rows := make([]domain.Namespace, len(versions))
+	for i, version := range versions {
+		rows[i] = version.Namespace
+	}
+	return rows, nil
 }

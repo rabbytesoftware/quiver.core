@@ -102,7 +102,7 @@ func TestKeepFolders(
 			earlierFolders(t, nsDir, tt.onDisk)
 
 			openVault(t, nsDir, tt.rows...)
-			openVault(t, nsDir, append(tt.rows, innerRow)...)
+			openVault(t, nsDir, tt.rows...)
 
 			assert.Equal(t, tt.want, recordedRows(t, nsDir))
 		})
@@ -126,74 +126,147 @@ func TestKeepFolders_NamesThatDifferOnlyInCase_AreNotRecordedTwice(
 	requireSaveOf(t, second, otherInner)
 }
 
-func TestKeepFolders_FolderThatCannotBeRead_IsTriedAgain(
+func TestKeepFolders_FolderThatCannotBeRead_HoldsNoOtherUp(
 	t *testing.T,
 ) {
 	if os.Geteuid() <= 0 {
 		t.Skip("this user may read every folder")
 	}
 	ctx := context.Background()
+	other := domain.Namespace("github.com/u/other@feat/x")
 	nsDir := t.TempDir()
 	inner := earlierFolder(t, nsDir, innerRow)
+	readable := earlierFolder(t, nsDir, other)
 	outer := filepath.Dir(inner)
 	require.NoError(t, os.Chmod(outer, 0o300))
 	t.Cleanup(func() { _ = os.Chmod(outer, 0o700) })
-	v := openVaultBeforeStart(t, nsDir)
 
-	require.ErrorContains(t, v.KeepFolders(ctx, []domain.Namespace{innerRow}), "look for an earlier folder")
-	assert.Empty(t, recordedRows(t, nsDir))
+	v := openVault(t, nsDir, innerRow, other)
+	assert.Equal(t, []string{readable}, dirsOf(t, v, other))
+	_, err := v.WorkDir(ctx, innerRow)
+	require.ErrorIs(t, err, ErrFoldersNotKept)
 	require.NoError(t, os.Chmod(outer, 0o700))
-	require.NoError(t, v.KeepFolders(ctx, []domain.Namespace{innerRow}))
+	require.NoError(t, v.DeleteWorkDir(ctx, outerRow, rowsOf(innerRow)))
+	requireSaveOf(t, inner, innerRow)
 
-	assert.Equal(t, []string{inner}, dirsOf(t, v, innerRow))
+	assert.Equal(t, []string{inner}, dirsOf(t, openVault(t, nsDir, innerRow, other), innerRow))
+}
+
+func TestKeepFolders_RowNobodyKnowsAbout_WaitsForTheNextStart(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	nsDir := t.TempDir()
+	outer := earlierFolder(t, nsDir, outerRow)
+	inner := earlierFolder(t, nsDir, innerRow)
+	v := openVaultBeforeStart(t, nsDir)
+	require.NoError(t, v.KeepFolders(ctx, []domain.Namespace{outerRow}, []domain.Namespace{innerRow, stableRow}))
+
+	_, err := v.WorkDir(ctx, innerRow)
+	require.ErrorIs(t, err, ErrFoldersNotKept)
+	assert.Equal(t, []string{outer, filepath.Join(nsDir, "github.com", "u", "r@stable")}, dirsOf(t, v, outerRow, stableRow))
+	require.NoError(t, v.DeleteWorkDir(ctx, outerRow, rowsOf(innerRow)))
+	requireSaveOf(t, inner, innerRow)
+
+	assert.Equal(t, []string{inner}, dirsOf(t, openVault(t, nsDir, innerRow), innerRow))
+}
+
+func TestKeepFolders_FoldersOfAnEarlierBuildMadeAfterTheFirstStart_AreKept(
+	t *testing.T,
+) {
+	nsDir := t.TempDir()
+	openVault(t, nsDir)
+	outer := earlierFolder(t, nsDir, outerRow)
+	inner := earlierFolder(t, nsDir, innerRow)
+
+	v := openVault(t, nsDir, outerRow, innerRow)
+	require.Equal(t, []string{outer, inner}, dirsOf(t, v, outerRow, innerRow))
+	require.NoError(t, v.DeleteWorkDir(context.Background(), outerRow, rowsOf()))
+
+	requireSaveOf(t, inner, innerRow)
+}
+
+func TestKeepFolders_NothingNew_WritesNothing(
+	t *testing.T,
+) {
+	nsDir := t.TempDir()
+	earlierFolders(t, nsDir, []domain.Namespace{outerRow, innerRow})
+	openVault(t, nsDir, outerRow, innerRow)
+	before := readFolderRecord(t, nsDir)
+
+	openVault(t, nsDir, outerRow, innerRow)
+
+	assert.Equal(t, before, readFolderRecord(t, nsDir))
+}
+
+func TestKeepFolders_FolderRecordedForAnother_IsNotGivenTwice(
+	t *testing.T,
+) {
+	nsDir := t.TempDir()
+	inner := earlierFolder(t, nsDir, innerRow)
+	writeFolderRecord(t, nsDir, `{"github.com/u/r@nightly": {"folder": "github.com/u/r@release/1"}}`)
+
+	v := openVault(t, nsDir, innerRow)
+
+	assert.Equal(t, []string{inner}, dirsOf(t, v, nightlyRow))
+	assert.NotContains(t, dirsOf(t, v, innerRow), inner)
+}
+
+func TestKeepFolders_FolderThatHasToGo_IsNotGivenToItsRow(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	nsDir := t.TempDir()
+	earlierFolders(t, nsDir, []domain.Namespace{outerRow, innerRow})
+	v := openVault(t, nsDir, outerRow)
+	require.NoError(t, v.DeleteWorkDir(ctx, outerRow, rowsOf(innerRow)))
+
+	openVault(t, nsDir, outerRow)
+
+	assert.Empty(t, recordedRows(t, nsDir))
+	assert.Len(t, orderedRemovals(t, nsDir), 1)
 }
 
 func TestKeepFolders_BeforeItRan_NothingIsGuessedOrDeleted(
 	t *testing.T,
 ) {
-	ctx := context.Background()
-	nsDir := t.TempDir()
-	inner := earlierFolder(t, nsDir, innerRow)
-	outer := earlierFolder(t, nsDir, outerRow)
-	v := openVaultBeforeStart(t, nsDir)
-
-	_, err := v.WorkDir(ctx, innerRow)
-	require.ErrorIs(t, err, ErrFoldersNotKept)
-	require.ErrorIs(t, v.DeleteWorkDir(ctx, innerRow), ErrFoldersNotKept)
-	require.ErrorIs(t, v.DeleteWorkDir(ctx, outerRow), ErrFoldersNotKept)
-
-	requireSaveOf(t, inner, innerRow)
-	requireSaveOf(t, outer, outerRow)
-}
-
-func TestNestedFolders_BothInstalled_RemovingOneKeepsTheOther(
-	t *testing.T,
-) {
 	tests := []struct {
 		name    string
 		removed domain.Namespace
-		kept    domain.Namespace
+		others  []domain.Namespace
+		want    []domain.Namespace
+		later   []domain.Namespace
 	}{
-		{name: "the outer one goes", removed: outerRow, kept: innerRow},
-		{name: "the inner one goes", removed: innerRow, kept: outerRow},
+		{
+			name:    "the inner one may be a folder of the outer arrow",
+			removed: innerRow,
+			others:  []domain.Namespace{outerRow},
+			want:    []domain.Namespace{outerRow, innerRow},
+			later:   []domain.Namespace{outerRow},
+		},
+		{
+			name:    "the outer one may hold the folder of the inner arrow",
+			removed: outerRow,
+			others:  []domain.Namespace{innerRow},
+			want:    []domain.Namespace{innerRow},
+			later:   []domain.Namespace{},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			both := []domain.Namespace{outerRow, innerRow}
 			nsDir := t.TempDir()
-			dirs := map[domain.Namespace]string{
-				outerRow: earlierFolder(t, nsDir, outerRow),
-				innerRow: earlierFolder(t, nsDir, innerRow),
-			}
-			v := openVault(t, nsDir, outerRow, innerRow)
-			require.Equal(t, []string{dirs[outerRow], dirs[innerRow]}, dirsOf(t, v, outerRow, innerRow))
+			earlierFolders(t, nsDir, both)
+			v := openVaultBeforeStart(t, nsDir)
+			_, err := v.WorkDir(ctx, innerRow)
+			require.ErrorIs(t, err, ErrFoldersNotKept)
 
-			require.NoError(t, v.DeleteWorkDir(context.Background(), tt.removed))
+			require.NoError(t, v.DeleteWorkDir(ctx, tt.removed, rowsOf(tt.others...)))
+			assert.Equal(t, tt.want, savesIn(t, nsDir, both))
+			require.NoError(t, openVault(t, nsDir).FinishRemovals(ctx, nil))
 
-			requireSaveOf(t, dirs[tt.kept], tt.kept)
-			assert.NoFileExists(t, filepath.Join(dirs[tt.removed], saveFile))
-			assert.Equal(t, []string{dirs[tt.kept]}, dirsOf(t, v, tt.kept))
-			require.NoError(t, v.DeleteWorkDir(context.Background(), tt.kept))
-			assert.NoDirExists(t, dirs[outerRow])
+			assert.Equal(t, tt.later, savesIn(t, nsDir, both))
 		})
 	}
 }
@@ -207,7 +280,7 @@ func TestNestedFolders_InnerAddedLater_NeverTakesAFolderOfTheOuterArrow(
 	v := openVault(t, nsDir, outerRow)
 
 	added := workDirWithSave(t, v, innerRow)
-	require.NoError(t, v.DeleteWorkDir(context.Background(), innerRow))
+	require.NoError(t, v.DeleteWorkDir(context.Background(), innerRow, rowsOf()))
 
 	assert.Equal(t, filepath.Join(nsDir, "github.com", "u", "r@release%2F1"), added)
 	requireSaveOf(t, own, innerRow)
@@ -221,7 +294,7 @@ func TestNestedFolders_OuterAddedLater_HasAFolderOfItsOwn(
 	v := openVault(t, nsDir, innerRow)
 
 	added := workDirWithSave(t, v, outerRow)
-	require.NoError(t, v.DeleteWorkDir(context.Background(), outerRow))
+	require.NoError(t, v.DeleteWorkDir(context.Background(), outerRow, rowsOf()))
 
 	assert.Equal(t, filepath.Join(nsDir, "github.com", "u", "r@release~2"), added)
 	assert.NoDirExists(t, added)
@@ -238,8 +311,8 @@ func TestNestedFolders_InnerSwitched_KeepsItsFiles(
 	v := openVault(t, nsDir, outerRow, innerRow)
 
 	require.NoError(t, v.Rehome(ctx, innerRow, nextRow))
-	require.NoError(t, v.DeleteWorkDir(ctx, innerRow))
-	require.NoError(t, v.DeleteWorkDir(ctx, outerRow))
+	require.NoError(t, v.DeleteWorkDir(ctx, innerRow, rowsOf()))
+	require.NoError(t, v.DeleteWorkDir(ctx, outerRow, rowsOf()))
 
 	assert.Equal(t, []string{inner}, dirsOf(t, v, nextRow))
 	requireSaveOf(t, inner, innerRow)
@@ -255,11 +328,11 @@ func TestNestedFolders_OuterSwitched_KeepsBoth(
 	v := openVault(t, nsDir, outerRow, innerRow)
 
 	require.NoError(t, v.Rehome(ctx, outerRow, stableRow))
-	require.NoError(t, v.DeleteWorkDir(ctx, outerRow))
+	require.NoError(t, v.DeleteWorkDir(ctx, outerRow, rowsOf()))
 
 	assert.Equal(t, []string{outer, inner}, dirsOf(t, v, stableRow, innerRow))
 	requireSaveOf(t, outer, outerRow)
-	require.NoError(t, v.DeleteWorkDir(ctx, stableRow))
+	require.NoError(t, v.DeleteWorkDir(ctx, stableRow, rowsOf()))
 	requireSaveOf(t, inner, innerRow)
 }
 

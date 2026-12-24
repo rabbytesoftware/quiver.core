@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/pathsafe"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/mocks"
 )
 
@@ -1217,4 +1219,27 @@ func TestPutArrow_DefaultFlag_RoundTrips(t *testing.T) {
 			assert.Equal(t, tc.isDefault, got.Default)
 		})
 	}
+}
+
+func TestVault_LegacyCacheEntry_ReadAndDeleted(
+	t *testing.T,
+) {
+	vaultDir := t.TempDir()
+	v, err := New(vaultDir, t.TempDir(), time.Hour)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = v.Close() })
+	ns := domain.Namespace("github.com/u/r@Nightly")
+	legacy := pathsafe.EarlierCacheName(ns)
+	require.NotEqual(t, pathsafe.CacheName(ns), legacy)
+	meta := []byte(`{"cached_at":"` + time.Now().UTC().Format(time.RFC3339) + `","filename":"ARROW.md"}`)
+	require.NoError(t, os.WriteFile(filepath.Join(vaultDir, legacy+metaSuffix), meta, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(vaultDir, legacy+".md"), []byte("# legacy"), 0o600))
+
+	got, err := v.GetArrow(context.Background(), ns)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("# legacy"), got.Content)
+
+	require.NoError(t, v.DeleteArrow(context.Background(), ns))
+	assert.NoFileExists(t, filepath.Join(vaultDir, legacy+metaSuffix))
+	assert.NoFileExists(t, filepath.Join(vaultDir, legacy+".md"))
 }

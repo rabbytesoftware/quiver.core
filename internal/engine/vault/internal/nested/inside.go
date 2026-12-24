@@ -84,37 +84,3 @@ func (i Inside) isOther(
 	}
 	return i.HasOthers(path, isIgnored)
 }
-
-func (i Inside) RemoveOthers(
-	dir string,
-) error {
-	if len(i) == 0 {
-		return os.RemoveAll(dir)
-	}
-	info, err := os.Lstat(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return nil
-	}
-	entries, err := os.ReadDir(dir)
-	failures := []error{err}
-	for _, entry := range entries {
-		failures = append(failures, i.removeOther(dir, entry.Name()))
-	}
-	return errors.Join(failures...)
-}
-
-func (i Inside) removeOther(
-	dir string,
-	name string,
-) error {
-	if i.has(name) {
-		return nil
-	}
-	return i.below(name).RemoveOthers(filepath.Join(dir, name))
-}

@@ -2,7 +2,6 @@ package vault
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -11,76 +10,142 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/nested"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/pathsafe"
 )
 
 func (s *store) KeepFolders(
 	_ context.Context,
-	rows []domain.Namespace,
+	used []domain.Namespace,
+	unknown []domain.Namespace,
 ) error {
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
 	err := s.folders.Change(func(folders *folderrecord.Folders) (bool, error) {
-		if folders.NestedKept {
-			return false, nil
-		}
-		err := errors.Join(
-			s.keepEach(*folders, rows, isNested),
-			s.keepEach(*folders, rows, holdsNested),
-		)
-		folders.NestedKept = true
-		return true, err
+		s.unsure = make(map[domain.Namespace]bool)
+		kept := s.keepEach(folders, used, isInsideAnother)
+		kept += s.keepEach(folders, used, holdsAnother)
+		s.doubtEach(*folders, unknown)
+		return folders.IsNew || kept > 0, nil
 	})
 	if err != nil {
 		return fmt.Errorf("vault: keep folders: %w", err)
 	}
+	s.foldersAreKept = true
 	return nil
 }
 
-func isNested(
+func isInsideAnother(
 	_ folderrecord.Folders,
-	found place,
+	folder string,
 ) bool {
-	return found.nested && !found.recorded
+	return len(nested.Holders(folder)) > 0
 }
 
-func holdsNested(
+func holdsAnother(
 	folders folderrecord.Folders,
-	found place,
+	folder string,
 ) bool {
-	return !found.recorded && len(nested.In(found.rel, recordedFolders(folders))) > 0
+	return len(nested.In(folder, folders.All())) > 0
 }
 
 func (s *store) keepEach(
-	folders folderrecord.Folders,
+	folders *folderrecord.Folders,
 	rows []domain.Namespace,
-	isKept func(folders folderrecord.Folders, found place) bool,
-) error {
+	isKept func(
+		folders folderrecord.Folders,
+		folder string,
+	) bool,
+) (kept int) {
 	for _, ns := range rows {
-		found, err := s.lookUp(folders, ns)
-		hasNoFolder := errors.Is(err, ErrWorkDirCollision) || errors.Is(err, ErrInvalidNamespace)
-		if hasNoFolder || (err == nil && !isKept(folders, found)) {
+		folder, isFound := s.earlierOf(*folders, ns, isKept)
+		if !isFound || isTaken(*folders, ns, folder) {
 			continue
 		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", ns, err)
-		}
-		keepFolder(folders, ns, found.rel)
+		folders.Give(ns, folderrecord.Entry{Folder: folder})
+		kept++
 	}
-	return nil
+	return kept
 }
 
-func keepFolder(
+func (s *store) doubtEach(
+	folders folderrecord.Folders,
+	rows []domain.Namespace,
+) {
+	for _, ns := range rows {
+		_, isNested := s.earlierOf(folders, ns, isInsideAnother)
+		_, isHolder := s.earlierOf(folders, ns, holdsAnother)
+		if !isNested && !isHolder {
+			continue
+		}
+		slog.Warn("vault: it isn't known whether this arrow has files in a folder, it isn't touched until the next start",
+			"ns", ns)
+		s.unsure[ns] = true
+	}
+}
+
+func (s *store) earlierOf(
+	folders folderrecord.Folders,
+	ns domain.Namespace,
+	isKept func(
+		folders folderrecord.Folders,
+		folder string,
+	) bool,
+) (folder string, isFound bool) {
+	folder, isFound, err := s.lookForEarlier(folders, ns, isKept)
+	if err != nil {
+		slog.Warn("vault: a folder can't be looked at, its arrow waits for the next start", "ns", ns, "err", err)
+		s.unsure[ns] = true
+	}
+	return folder, isFound
+}
+
+func (s *store) lookForEarlier(
+	folders folderrecord.Folders,
+	ns domain.Namespace,
+	isKept func(
+		folders folderrecord.Folders,
+		folder string,
+	) bool,
+) (folder string, isFound bool, err error) {
+	_, isRecorded := folders.Rows[ns]
+	_, isOrdered := folders.OrderedFor(ns)
+	if isRecorded || isOrdered || !folderrecord.IsArrowFolder(pathsafe.Folder(ns)) {
+		return "", false, nil
+	}
+	isOther := func(name string) bool { return !isKept(folders, name) }
+	if len(slices.DeleteFunc(pathsafe.Folders(ns), isOther)) == 0 {
+		return "", false, nil
+	}
+	for _, candidate := range slices.DeleteFunc(s.ownNames(ns), isOther) {
+		isFound, err := existsExactly(s.namespacesPath, candidate)
+		if err != nil || isFound {
+			return candidate, isFound, err
+		}
+	}
+	return "", false, nil
+}
+
+func (s *store) ownNames(
+	ns domain.Namespace,
+) []string {
+	usual := pathsafe.Folder(ns)
+	isThere, err := existsExactly(s.namespacesPath, usual)
+	if err == nil && isThere {
+		return []string{usual}
+	}
+	return pathsafe.Folders(ns)
+}
+
+func isTaken(
 	folders folderrecord.Folders,
 	ns domain.Namespace,
 	folder string,
-) {
-	isTaken := slices.ContainsFunc(recordedFolders(folders), func(recorded string) bool {
-		return strings.EqualFold(recorded, folder)
-	})
-	if isTaken {
-		slog.Warn("vault: its folder and a recorded one differ only in case, it gets a new one",
-			"ns", ns, "folder", folder)
-		return
+) bool {
+	taken := slices.IndexFunc(folders.All(), func(recorded string) bool { return strings.EqualFold(recorded, folder) })
+	if taken < 0 {
+		return false
 	}
-	folders.Rows[ns] = folderrecord.Entry{Folder: folder}
+	slog.Warn("vault: the folder with this arrow's name is recorded for another, it gets one of its own",
+		"ns", ns, "folder", folder, "recorded", folders.All()[taken])
+	return true
 }

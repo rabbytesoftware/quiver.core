@@ -45,7 +45,7 @@ func (s *store) moveFolder(
 	defer s.foldersMu.Unlock()
 	replaced := place{}
 	err := s.folders.Change(func(folders *folderrecord.Folders) (changed bool, err error) {
-		replaced, changed, err = s.giveFolder(*folders, from, to)
+		replaced, changed, err = s.giveFolder(folders, from, to)
 		return changed, err
 	})
 	if err == nil && replaced.path != "" {
@@ -55,11 +55,11 @@ func (s *store) moveFolder(
 }
 
 func (s *store) giveFolder(
-	folders folderrecord.Folders,
+	folders *folderrecord.Folders,
 	from domain.Namespace,
 	to domain.Namespace,
 ) (replaced place, given bool, err error) {
-	leaving, fromHasFiles, err := s.lookInto(folders, from)
+	leaving, fromHasFiles, err := s.lookInto(*folders, from)
 	if err != nil {
 		return place{}, false, err
 	}
@@ -67,37 +67,25 @@ func (s *store) giveFolder(
 	if movedBefore && !fromHasFiles {
 		return place{}, false, nil
 	}
-	replaced, toKeepsFiles, err := s.lookIntoNew(folders, to)
-	if err != nil {
+	replaced, toHasFiles, err := s.lookInto(*folders, to)
+	hasNoFolder := errors.Is(err, ErrWorkDirCollision)
+	if err != nil && !hasNoFolder {
 		return place{}, false, err
 	}
-	if movedBefore || toKeepsFiles {
+	keepsFiles := toHasFiles && replaced.recorded && !replaced.removing
+	if movedBefore || keepsFiles {
 		return place{}, false, ErrWorkDirTaken
 	}
 	delete(folders.Rows, from)
-	folders.Rows[to] = folderrecord.Entry{Folder: leaving.rel, MovedFrom: from}
+	folders.Give(to, folderrecord.Entry{Folder: leaving.rel, MovedFrom: from})
 	return replaced, true, nil
-}
-
-func (s *store) lookIntoNew(
-	folders folderrecord.Folders,
-	to domain.Namespace,
-) (replaced place, keepsFiles bool, err error) {
-	if folders.Rows[to].Removing {
-		return place{}, false, nil
-	}
-	replaced, hasFiles, err := s.lookInto(folders, to)
-	if errors.Is(err, ErrWorkDirCollision) {
-		return place{}, false, nil
-	}
-	return replaced, hasFiles && replaced.recorded, err
 }
 
 func (s *store) lookInto(
 	folders folderrecord.Folders,
 	ns domain.Namespace,
 ) (found place, hasFiles bool, err error) {
-	found, err = s.placeOf(folders, ns)
+	found, err = s.lookUp(folders, ns)
 	if err != nil {
 		return place{}, false, err
 	}

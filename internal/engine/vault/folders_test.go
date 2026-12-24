@@ -30,7 +30,7 @@ func openVault(
 ) Vault {
 	t.Helper()
 	v := openVaultBeforeStart(t, namespacesPath)
-	require.NoError(t, v.KeepFolders(context.Background(), rows))
+	require.NoError(t, v.KeepFolders(context.Background(), rows, nil))
 	return v
 }
 
@@ -43,6 +43,12 @@ func openVaultBeforeStart(
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = v.Close() })
 	return v
+}
+
+func rowsOf(
+	rows ...domain.Namespace,
+) func(context.Context) ([]domain.Namespace, error) {
+	return func(context.Context) ([]domain.Namespace, error) { return rows, nil }
 }
 
 func workDirWithSave(
@@ -104,6 +110,16 @@ func recordedRows(
 	folders, err := folderrecord.New(namespacesPath).Read()
 	require.NoError(t, err)
 	return folders.Rows
+}
+
+func orderedRemovals(
+	t *testing.T,
+	namespacesPath string,
+) []folderrecord.Removal {
+	t.Helper()
+	folders, err := folderrecord.New(namespacesPath).Read()
+	require.NoError(t, err)
+	return folders.Removals
 }
 
 func blockRecord(
@@ -221,7 +237,7 @@ func TestVault_UnreadableFolderRecord_HandsOutAndDeletesNothing(
 			require.ErrorIs(t, workDirErr, ErrFoldersUnreadable)
 			require.NoError(t, v.PutArrow(ctx, stableRow, testManifest))
 			require.ErrorIs(t, v.Rehome(ctx, stableRow, nightlyRow), ErrFoldersUnreadable)
-			require.ErrorIs(t, v.DeleteWorkDir(ctx, stableRow), ErrFoldersUnreadable)
+			require.ErrorIs(t, v.DeleteWorkDir(ctx, stableRow, rowsOf()), ErrFoldersUnreadable)
 			_, collectionErr := v.PutCollection(ctx, stableRow, &domain.Collection{Namespace: stableRow})
 			require.ErrorIs(t, collectionErr, ErrFoldersUnreadable)
 
@@ -300,27 +316,6 @@ func TestWorkDir_LegacyFolderOfAnother_IsNotTakenOver(
 	requireSaveOf(t, legacy, row)
 }
 
-func TestDeleteWorkDir_RecordLostAfterASwitch_KeepsTheFilesOfTheOther(
-	t *testing.T,
-) {
-	ctx := context.Background()
-	nsDir := t.TempDir()
-	v := openVault(t, nsDir)
-	dir := workDirWithSave(t, v, stableRow)
-	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
-	record := filepath.Join(nsDir, "folders.json")
-	require.NoError(t, os.Remove(record))
-	restarted := openVaultBeforeStart(t, nsDir)
-
-	_, err := restarted.WorkDir(ctx, stableRow)
-	require.ErrorIs(t, err, ErrFoldersUnreadable)
-	require.ErrorIs(t, restarted.DeleteWorkDir(ctx, stableRow), ErrFoldersUnreadable)
-	require.NoError(t, os.Rename(record+".bak", record))
-
-	assert.Equal(t, []string{dir, dir + "~2"}, dirsOf(t, restarted, nightlyRow, stableRow))
-	requireSaveOf(t, dir, stableRow)
-}
-
 func TestWorkDir_LegacyFolderBesideAUsualNameThatIsTaken_IsLeftAlone(
 	t *testing.T,
 ) {
@@ -337,23 +332,6 @@ func TestWorkDir_LegacyFolderBesideAUsualNameThatIsTaken_IsLeftAlone(
 
 	require.NoError(t, err)
 	assert.Equal(t, usual+"~2", added)
-}
-
-func TestDeleteWorkDir_NameThatIsNoFolderOfOneArrow_DeletesNothing(
-	t *testing.T,
-) {
-	for _, ns := range []domain.Namespace{"github.com/u/..", "folders.json/u/r@stable"} {
-		t.Run(ns.String(), func(t *testing.T) {
-			v := openVault(t, t.TempDir())
-			dir := workDirWithSave(t, v, stableRow)
-
-			require.ErrorIs(t, v.DeleteWorkDir(context.Background(), ns), ErrInvalidNamespace)
-			_, err := v.WorkDir(context.Background(), ns)
-			require.ErrorIs(t, err, ErrInvalidNamespace)
-
-			requireSaveOf(t, dir, stableRow)
-		})
-	}
 }
 
 func TestPutArrow_MakesAndRecordsNoFolder(
@@ -382,26 +360,6 @@ func (r *racedRecord) Change(
 ) error {
 	r.before()
 	return r.FolderRecord.Change(change)
-}
-
-func TestDeleteWorkDir_FolderGivenAwayInBetween_IsKept(
-	t *testing.T,
-) {
-	nsDir := t.TempDir()
-	v := openVault(t, nsDir)
-	dir := workDirWithSave(t, v, stableRow)
-	v.(*store).folders = &racedRecord{
-		FolderRecord: folderrecord.New(nsDir),
-		before: func() {
-			writeFile(t, filepath.Join(nsDir, "folders.json"),
-				`{"version": 1, "revision": 9, "nested_kept": true, "folders":
-					{"github.com/u/r@nightly": {"folder": "github.com/u/r@stable"}}}`)
-		},
-	}
-
-	require.NoError(t, v.DeleteWorkDir(context.Background(), stableRow))
-
-	requireSaveOf(t, dir, stableRow)
 }
 
 type callOrder struct {
@@ -440,7 +398,11 @@ func TestFolderLocks_HoldBetweenProcesses(
 		work func(v Vault) error
 	}{
 		{name: "a switch", work: func(v Vault) error { return v.Rehome(context.Background(), stableRow, nightlyRow) }},
-		{name: "a removal", work: func(v Vault) error { return v.DeleteWorkDir(context.Background(), stableRow) }},
+		{name: "a folder that is handed out for the first time", work: func(v Vault) error {
+			_, err := v.WorkDir(context.Background(), stableRow)
+			return err
+		}},
+		{name: "a removal", work: func(v Vault) error { return v.DeleteWorkDir(context.Background(), stableRow, rowsOf()) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -467,10 +429,13 @@ func TestFolderLocks_ThatCannotBeTaken_ChangeNothing(
 	nsDir := t.TempDir()
 	v := openVault(t, nsDir)
 	dir := workDirWithSave(t, v, stableRow)
+	require.NoError(t, os.RemoveAll(filepath.Join(nsDir, "folders.json.locks")))
 	writeFile(t, filepath.Join(nsDir, "folders.json.locks"), "")
 
+	_, err := v.WorkDir(ctx, nightlyRow)
+	require.ErrorContains(t, err, "hold")
 	require.ErrorContains(t, v.Rehome(ctx, stableRow, nightlyRow), "hold")
-	require.ErrorContains(t, v.DeleteWorkDir(ctx, stableRow), "hold")
+	require.ErrorContains(t, v.DeleteWorkDir(ctx, stableRow, rowsOf()), "hold")
 
 	assert.Equal(t, []string{dir}, dirsOf(t, v, stableRow))
 	requireSaveOf(t, dir, stableRow)
@@ -499,5 +464,6 @@ func TestWorkDir_WaitsForARemovalOfTheSameRow(
 
 	workDirWithSave(t, s, stableRow)
 
-	assert.Equal(t, []bool{false}, isFree)
+	assert.NotEmpty(t, isFree)
+	assert.NotContains(t, isFree, true)
 }

@@ -17,24 +17,24 @@ const (
 )
 
 type contents struct {
-	Version    int                        `json:"version"`
-	Revision   int                        `json:"revision"`
-	NestedKept bool                       `json:"nested_kept"`
-	Folders    map[domain.Namespace]Entry `json:"folders"`
+	Version  int                        `json:"version"`
+	Revision int                        `json:"revision"`
+	Folders  map[domain.Namespace]Entry `json:"folders"`
+	Removals []Removal                  `json:"removals,omitempty"`
 }
 
 func encode(
 	folders Folders,
 	revision int,
 ) ([]byte, error) {
-	if err := check(folders.Rows); err != nil {
+	if err := check(folders.Rows, folders.Removals); err != nil {
 		return nil, err
 	}
 	return json.MarshalIndent(contents{
-		Version:    formatVersion,
-		Revision:   revision,
-		NestedKept: folders.NestedKept,
-		Folders:    folders.Rows,
+		Version:  formatVersion,
+		Revision: revision,
+		Folders:  folders.Rows,
+		Removals: folders.Removals,
 	}, "", "  ")
 }
 
@@ -51,24 +51,51 @@ func decode(
 	if read.Folders == nil {
 		return contents{}, errors.New("it holds no list of folders")
 	}
-	return read, check(read.Folders)
+	return read, check(read.Folders, read.Removals)
 }
 
 func check(
 	entries map[domain.Namespace]Entry,
+	removals []Removal,
 ) error {
-	owners := make(map[string]domain.Namespace, len(entries))
+	owners := make(map[string]domain.Namespace, len(entries)+len(removals))
 	for ns, entry := range entries {
-		if !IsArrowFolder(entry.Folder) || !strings.Contains(entry.Folder, "@") {
-			return fmt.Errorf("the folder %q of %s is not the folder of one arrow", entry.Folder, ns)
+		if !strings.Contains(entry.Folder, "@") {
+			return notOneArrow(ns, entry.Folder)
 		}
-		name := strings.ToLower(entry.Folder)
-		if other, taken := owners[name]; taken {
-			return fmt.Errorf("%s and %s name the same folder %q", ns, other, entry.Folder)
+		if err := own(owners, ns, entry.Folder); err != nil {
+			return err
 		}
-		owners[name] = ns
+	}
+	for _, removal := range removals {
+		if err := own(owners, removal.Row, removal.Folder); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+func own(
+	owners map[string]domain.Namespace,
+	ns domain.Namespace,
+	folder string,
+) error {
+	if !IsArrowFolder(folder) {
+		return notOneArrow(ns, folder)
+	}
+	name := strings.ToLower(folder)
+	if other, isTaken := owners[name]; isTaken {
+		return fmt.Errorf("%s and %s name the same folder %q", ns, other, folder)
+	}
+	owners[name] = ns
+	return nil
+}
+
+func notOneArrow(
+	ns domain.Namespace,
+	folder string,
+) error {
+	return fmt.Errorf("the folder %q of %s is not the folder of one arrow", folder, ns)
 }
 
 func IsArrowFolder(

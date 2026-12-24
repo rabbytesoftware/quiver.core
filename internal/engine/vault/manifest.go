@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/pathsafe"
 )
 
 type quiverOnDisk struct {
@@ -103,7 +104,7 @@ func putArrow(
 	ns domain.Namespace,
 	file ManifestFile,
 ) error {
-	if _, err := s.placeAt(identityDir(ns)); err != nil {
+	if _, err := s.underNamespaces(pathsafe.Folder(ns)); err != nil {
 		return err
 	}
 	mu := s.namespaceLock(string(ns))

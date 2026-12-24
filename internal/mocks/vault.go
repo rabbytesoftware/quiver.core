@@ -112,11 +112,22 @@ func (m *Vault) WorkDir(
 func (m *Vault) DeleteWorkDir(
 	_ context.Context,
 	_ domain.Namespace,
+	_ func(
+		ctx context.Context,
+	) ([]domain.Namespace, error),
 ) error {
 	return nil
 }
 
 func (m *Vault) KeepFolders(
+	_ context.Context,
+	_ []domain.Namespace,
+	_ []domain.Namespace,
+) error {
+	return nil
+}
+
+func (m *Vault) FinishRemovals(
 	_ context.Context,
 	_ []domain.Namespace,
 ) error {

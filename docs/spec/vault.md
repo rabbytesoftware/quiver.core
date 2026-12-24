@@ -21,13 +21,15 @@ Package: `internal/engine/vault`
 |------|----------------|
 | `vault.go` | `Vault` interface + `quiverFilename` constant |
 | `store.go` | `store` struct, constructors `New` / `NewWithClock`, all interface dispatch, per-namespace locking, workdir handling |
-| `pathsafe.go` | Identity-safe percent-encoding of identity-derived filenames and directories (§4.1) |
+| `internal/pathsafe/` | Identity-safe percent-encoding of identity-derived filenames and directories, and the names earlier layouts gave them (§4.1) |
 | `folders.go` | Which folder a row has: the record first, then the usual name, then a free one (§7.1) |
-| `keep_folders.go` | Recording, once, the folders an earlier layout put inside one another (§7.3) |
-| `place.go` | One folder: where it is, whose it is, and which recorded ones are inside it |
+| `keep_folders.go` | Recording, at every start, the folders an earlier layout put inside one another (§7.3) |
+| `remove_folder.go` | Removing the folder of a row: ordering it, asking whether another row could own it, and finishing it later (§7.4) |
+| `place.go` | One folder: where it is and what it takes, and whether a name is on disk with exactly its spelling |
 | `rehome.go` | Giving the folder of one row to another version of it (§7.2) |
-| `internal/folderrecord/` | `folders.json`: read and checked, changed under a lock, replaced in one step, and its copy; the locks of the folders between processes (§9) |
-| `internal/nested/` | Recorded folders inside another: which there are, whether there is anything else, and removing everything else |
+| `internal/folderrecord/` | `folders.json`, with the folders of rows and the ones that have to go: read and checked, changed under a lock, replaced in one step, and its copy; the locks of the folders between processes (§9) |
+| `internal/claim/` | Whether two paths are one place for the disk, and removing a folder without the places others may own (§7.4) |
+| `internal/nested/` | Recorded folders inside another: which there are, and whether there is anything else |
 | `manifest.go` | Arrow manifest read/write/delete, collection JSON envelope read/write/delete, list versions, atomic write helper, namespace path acquisition |
 | `vault_entry.go` | `ManifestFile`, `CollectionVaultEntry`, `VaultMetadata` |
 | `sweep.go` | TTL sweep over arrow meta files and cached collections |
@@ -53,8 +55,9 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 | `ListCachedCollections(ctx) ([]Namespace, error)` | List every cached collection (§6.3). A list of folders that can't be read is an error, not a shorter list. |
 | `WorkDir(ctx, ns) (string, error)` | Return the namespace workdir path, creating it on first call. Single source of truth — callers must not compute paths themselves. |
 | `Usage(ctx, ns) (diskusage.Usage, error)` | The bytes and files in `ns`'s own workdir right now, with the time the count began. Never creates the workdir: one that doesn't exist takes no space. A link counts as itself, a workdir that is itself a link is measured where it points, and what disappears or can't be read while counting is skipped. A workdir that can't be read itself, or that is a link to nothing, is an error and never 0. The walk is `fns.Footprint`, and it ends with `ctx`. The recorded folder of another row inside it isn't counted (§7.3). |
-| `DeleteWorkDir(ctx, ns) error` | Remove the workdir tree. The cache (manifest + meta) is preserved. Prunes empty parent directories up to (but not including) `namespacesPath`, clearing macOS Finder metadata as needed. A recorded row is marked as being removed first, and forgotten once its folder is gone; when the folder can't be deleted (a file open on Windows) the mark stays, and the error is returned. A row that owns no folder deletes nothing. The recorded folder of another row inside it stays (§7.3). |
-| `KeepFolders(ctx, rows) error` | Record, once for a home, the folders of `rows` that an earlier layout put inside one another (§7.3). |
+| `DeleteWorkDir(ctx, ns, catalog) error` | Remove the workdir tree of a row that left the catalog. `catalog` answers the rows that are in it now, and is asked only when there is something to remove. The removal is written down first and then carried out; what another row could own stays (§7.4). The cache (manifest + meta) is preserved. Prunes empty parent directories up to (but not including) `namespacesPath`, clearing macOS Finder metadata as needed. When the folder can't be deleted (a file open on Windows) or `catalog` fails, the error is returned and the next start tries again. A row that owns no folder deletes nothing. |
+| `KeepFolders(ctx, used, unknown) error` | Record the folders of the rows in `used` that an earlier layout put inside one another. The rows in `unknown`, of which nobody could say whether they were used, get no such folder until the next start (§7.3). |
+| `FinishRemovals(ctx, catalog) error` | Carry out the removals that are still to be done, given the rows in the catalog. One that fails holds no other up (§7.4). |
 | `Rehome(ctx, from, to) error` | Give the folder of `from` to `to`, another version of the same arrow (§7.2). The folder itself isn't touched. |
 | `FindStars(ctx, ns) (*int, error)` | The stars the newest indexed find of `ns`'s repository carries, whatever ref or path `ns` names. Nil when no search learned them: the index keeps 0 for "never learned", so 0 is never an answer. |
 | `SearchArrows(ctx, query) ([]IndexRow, error)` | Search the index built from every manifest that was cached. A row outlives the manifest it was built from, so a hit doesn't mean `GetArrow` succeeds. |
@@ -135,8 +138,8 @@ Different selectors (`@v1.2.3`, `@stable`) of the same bare namespace share a pa
 ### 4.1 Identity-safe path components
 
 A selector can carry characters no filesystem path can (`v1.*`), and two identities must
-never share a path or nest one inside the other, so `pathsafe.go` encodes a selector into
-**one** path segment (`encodeRefSegment`) before it reaches the disk. It percent-encodes
+never share a path or nest one inside the other, so `pathsafe` encodes a selector into
+**one** path segment before it reaches the disk. It percent-encodes
 (upper-case hex):
 
 - the Windows-reserved characters `<>:"|?*\`, and `%` itself (so decoding back is unambiguous);
@@ -177,7 +180,7 @@ directory. A `preinstalled:` probe, which runs before any workdir exists for its
 gets a scratch directory of its own that is removed once it answered. A manifest cache entry written under the earlier filename is read
 the same way and deleted with the current one.
 
-`decodeNSDir` reverses either directory form when listing namespaces; a component that does
+`pathsafe.NamespaceOf` reverses either directory form when listing namespaces; a component that does
 not decode predates the encoding and is kept verbatim. `namespacePath` additionally refuses
 any namespace whose bare segments would resolve outside `namespacesPath`.
 
@@ -313,39 +316,45 @@ Sweep ignores read errors silently. The sweep goroutine has no retry — the nex
 - `assembler.Assemble` — sets `ResolvedExecution.WorkDir` for the runtime.
 - `assembler/internal/variables.go` — sets the `WORKDIR` and per-dependency workdir variables for execution.
 
-Caching a manifest makes no folder and records none, so adding, previewing and discovering an arrow work without the list of folders. What needs the folder fails when it can't be had, except a stop. It takes the folder and the variables the run it stops has recorded, so the arrow's stop steps still save what they save. Only when nothing is recorded, as for a process that outlived its Core (`detached`), it ends the process without them, and says so: `steps_skipped` in the answer, in the run and in its return ([http-api.md](http-api.md)).
+Caching a manifest makes no folder and records none, so adding, previewing and discovering an arrow work without the list of folders. What needs the folder fails when it can't be had, except a stop. It takes the folder and the variables the run it stops has recorded, so the arrow's stop steps still save what they save. Only when nothing is recorded, as for a process that outlived its Core (`detached`), the stop runs without them, and says so: `steps_skipped` in the answer, in the run and in its return ([http-api.md](http-api.md)). Nothing is signalled then, just as for an arrow that has no stop steps: the arrow reads `ready` and its program may go on running.
 
-`DeleteWorkDir(ctx, ns)` is wired to the arrow `OnForget` projection (`internal/app/repositories/arrow/internal/reactions.go`) so unfollowing an arrow tears down build artifacts. The cache files in `vaultPath` survive — re-installation does not need to re-fetch the manifest if the TTL has not expired.
+`DeleteWorkDir` is wired to the arrow `OnForget` projection (`internal/app/repositories/arrow/internal/reactions.go`) so unfollowing an arrow tears down build artifacts. The cache files in `vaultPath` survive — re-installation does not need to re-fetch the manifest if the TTL has not expired.
 
 Every folder the vault hands out or deletes passes `placeAt`: at least `host/user/repo`, spelled without `.` or `..`, inside `namespacesPath`, and never one of the record's own files. Anything else is `ErrInvalidNamespace`.
 
 ### 7.1 Which folder a row has
 
 A row's folder has the row's own name (§4.1), with exceptions. The exceptions are in
-`namespacesPath/folders.json`, one entry a row:
+`namespacesPath/folders.json`, one entry a row, with the folders that still have to go:
 
 ```json
 {
   "version": 1,
   "revision": 4,
-  "nested_kept": true,
   "folders": {
     "github.com/u/r@nightly": {
       "folder": "github.com/u/r@stable",
       "moved_from": "github.com/u/r@stable"
     }
-  }
+  },
+  "removals": [
+    {
+      "folder": "github.com/u/r@beta",
+      "row": "github.com/u/r@beta"
+    }
+  ]
 }
 ```
 
 `moved_from` says which row the folder was given from, so a repeated switch knows it is done.
-`removing` says the folder is being deleted: it is written before the first file goes, so files
-a failed removal left behind don't count as files somebody keeps. `revision` grows by one with
-every change, and `nested_kept` says that §7.3 was done.
+`removals` holds the folders of removed rows until they are gone (§7.4). It is written before the
+first file goes, so files a failed removal left behind don't count as files somebody keeps.
+`revision` grows by one with every change.
 
 A folder is looked for in this order:
 
-1. the one `folders.json` gives the row;
+1. the one `folders.json` gives the row, or the one that has to go since the row was removed: a
+   row that comes back takes it off that list and has its files again;
 2. the one with the row's name, or with a name of an earlier layout, unless `folders.json`
    gives it to another row, or to one inside it (§7.3). When the folder with the row's name
    belongs to another row, no earlier layout is tried: those files are more likely that row's;
@@ -384,8 +393,9 @@ files and says to put a good copy back and to delete neither. It is given when
   case.
 
 A home without either file has no such rows: that is every home before its first start with this
-build. So losing both files can't be noticed. Then a switched arrow gets a new, empty folder, and its files
-belong to the row whose name the folder has.
+build. When both are lost later, a switched arrow gets a new, empty folder, and its files belong to
+the row whose name the folder has. Nothing can repair that, but `folders.json.lock` is still there
+then, so the next change writes in the log that the list is gone.
 
 ### 7.2 Giving a folder to another version
 
@@ -400,7 +410,7 @@ nothing.
 | `to` has no folder, or an empty one | The folder is given; the empty one is removed. |
 | `to` isn't recorded, and a folder with its name has files | The folder is given. The other folder stays as it is: it is what an earlier removal couldn't delete. |
 | `to` keeps files in a recorded folder | `ErrWorkDirTaken`, nothing changes. |
-| `to` is recorded and its folder is being removed | The folder is given. What the removal left stays on disk and belongs to nobody. |
+| The folder of `to` still has to go (§7.4) | The folder is given. What the removal left goes at a later start. |
 | A folder or `folders.json` can't be read, or the new list can't be put in place | An error, nothing changes. |
 | The new list is in place, but its folder can't be flushed or the copy can't be written | An error, though the folder is given. Calling it again finds it done and brings the copy up to date. |
 
@@ -424,29 +434,71 @@ inside the one of `r@release`. Nothing on disk tells such a folder from one that
 for itself with the name `1`. The catalog does, but only for as long as both rows have been there
 since then.
 
-So `KeepFolders` writes them down once for a home, at the start of Core and before anything can
-delete a folder ([usecases.md](usecases.md) §7): first every row whose folder is inside another
-one, then every row whose folder holds one of those. It is given only the rows that ever ran. A row
-that never did has no files, and the folder with its name can only be its neighbour's.
-`nested_kept` then says it is done. It isn't asked again, since a row added later never has a folder
-of the earlier layout.
+So `KeepFolders` writes them down, at every start of Core and before anything can delete a folder
+([usecases.md](usecases.md) §7): first every row whose folder is inside another one, then every row
+whose folder holds one of those. Every start and not only the first, because an older build may have
+been used in between. With nothing new it reads the list, looks for the few rows with such a name,
+and writes nothing.
+
+It is given the rows that were ever used: installed or run once, or with a runtime now. A runtime
+that says only that the software was found on the machine (`preinstalled:`) is no use, since no step
+ran and no folder was made. A row the person only added counts too, unless its name is inside the one of another row in the catalog: then
+the folder with its name may be one that arrow made for itself. Such a row isn't given the folder,
+and §7.4 still keeps the folder from being deleted.
 
 | Case | What happens |
 |---|---|
-| Both were there | Both are recorded and keep their folders. |
-| The inner one is added later | It gets a folder of its own, with the usual flat name. |
+| Both were used | Both are recorded and keep their folders. |
+| The inner one is added later, or was never used | It gets a folder of its own, with the usual flat name. |
 | The outer one is added later | The folder with its name holds a recorded one, so it counts as taken and the row gets `~2`. |
-| One is removed | Everything in its folder goes, except the recorded folders inside. The rest of the folder goes with the last of them. |
 | One is given to another version | As always (§7.2). A recorded folder inside doesn't count as files of the outer one. |
 
-Until it is done nothing is guessed: a row whose folder is inside another one gets
-`ErrFoldersNotKept`, and no folder is deleted. That is the case when the catalog or a folder can't
-be read, and the next start tries again. On a filesystem that tells upper from lower case, two rows
-whose nested folders differ only in case can't both be recorded. The second gets a new folder, and
-the log names the old one.
+A row with a `/` in its selector is recorded as soon as it gets a folder, whatever its name, so a
+later start never takes it for a row of the earlier layout.
 
-A link on the way to a recorded folder is left alone, and names are compared without case: in doubt
-a file stays.
+One row never stops the others. When it can't be read whether a row was used, or its folder can't be
+looked into, the log says so and only that row gets `ErrFoldersNotKept`, until the next start. When
+the list can't be read or written, that is the answer for every row whose folder is inside another
+one. On a filesystem that tells upper from lower case, two rows whose nested folders differ only in
+case can't both be recorded. The second gets a new folder, and the log names the old one.
+
+### 7.4 Removing a folder
+
+**Core never deletes a folder that another row in the catalog could own.** `remove_folder.go` is the
+only place that answers this, for every folder that is removed. A row could own the folder it has in
+`folders.json`, the one with its name, and the ones with the names earlier layouts gave it, whether
+or not it was ever used and whether or not anything is recorded. Two paths are one folder when the
+disk says so (`os.SameFile`), which covers another case and links; where the disk can't be asked, names
+that differ only in case count as the same.
+
+A removal has two steps:
+
+1. The row loses its entry, and its folder is written to `removals`. So does a folder with the row's
+   usual name that nobody has: the one a switch to that row left alone (§7.2).
+2. The catalog is read, and what nobody else could own is deleted.
+
+| The folder | What happens |
+|---|---|
+| Nobody else could own it, or anything in it | It goes, and so does its line in `removals`. |
+| Another row could own it | It stays, and so does its line. |
+| Another row could own a folder inside it | Everything else in it goes. When that inner folder is recorded for its row, the removal is done: the rest goes with that row. Otherwise the line stays. |
+| It isn't known to be the row's own, because the row had `ErrFoldersNotKept` | As above, and it also stays while it is inside the folder of another row. |
+| Something can't be deleted, or the catalog can't be read | The error is returned, and the line stays. |
+
+What stays is named in the log. `FinishRemovals` tries every line again at the next start, after
+`KeepFolders`, so a folder goes once the last row that could own it is gone. A row that is in the
+catalog again has its line skipped, and gets the folder back when it needs one.
+
+After a switch the row in `moved_from` has given its folder away, so its name doesn't keep the folder
+from being removed. Only the last of several switches is known: after `a` → `b` → `c`, with `a` added
+again, removing `c` leaves the folder until `a` is removed too.
+
+What this leaves on disk: a subfolder that an arrow made for itself and that has the name of another
+row in the catalog, until that row is removed; and the folder of a row that was removed when Core
+stopped after the catalog forgot the row and before the removal was written down. Nothing asks for the
+second one again, but a row with that name that is added later gets it.
+
+A link on the way to such a folder is left alone.
 
 ---
 
@@ -463,8 +515,8 @@ The previous spec carried `IndirectDependencies` as a field on `VaultEntry` and 
 | `s.mu` (`sync.RWMutex`) | The map of per-namespace mutexes | `namespaceLock` getter/creator |
 | Per-namespace `sync.Mutex` (lazy) | One per namespace key | All Get/Put/Delete operations on that namespace |
 | `folders.json.lock`, a lock of the operating system | `folders.json`, between processes | Every change of the record; taken after `s.foldersMu` |
-| Per-namespace folder `sync.Mutex` (lazy) | The folder of one row | `WorkDir`, `DeleteWorkDir`, and `Rehome` for both rows, in the order of their names |
-| `folders.json.locks/<n>`, locks of the operating system | The folder of one row, between processes. 16 files, by a hash of the row's name, so there isn't one for every row there ever was | `DeleteWorkDir` and `Rehome`; taken after the mutexes, in the order of the files' names |
+| Per-namespace folder `sync.Mutex` (lazy) | The folder of one row | `WorkDir`, `DeleteWorkDir`, `FinishRemovals`, and `Rehome` for both rows, in the order of their names |
+| `folders.json.locks/<n>`, locks of the operating system | The folder of one row, between processes. 16 files, by a hash of the row's name, so there isn't one for every row there ever was | `DeleteWorkDir`, `FinishRemovals`, `Rehome`, and `WorkDir` when it makes or records the folder; taken after the mutexes, in the order of the files' names |
 | `s.foldersMu` | `folders.json` | Every search for a folder and every change of the record; taken last |
 
 Both reads (`GetArrow`, `GetCollection`) and writes (`PutArrow`, `PutCollection`, `DeleteArrow`, `DeleteCollection`) acquire the per-namespace mutex — there is no read/write distinction at the vault level. The shared `s.mu` is only used to serialise lazy creation of new per-namespace mutexes.
@@ -490,7 +542,7 @@ Every `Put*` writes to a temp file in the destination directory and `os.Rename`s
 | Step assembly | `WorkDir` | `runtime/internal/assembler/assembler.go` |
 | Variable resolution | `WorkDir` for self and dependency edges | `runtime/internal/assembler/internal/variables.go` |
 | Engine startup | `Start(ctx)` to begin sweeping | `engine.Container.Start` |
-| Start of Core | `KeepFolders` with every catalogued row that ever ran | `repositories.Container.KeepFolder` (`repositories/internal/keepfolder`) |
+| Start of Core | `KeepFolders` with every catalogued row that was ever used, then `FinishRemovals` with every catalogued row | `repositories.Container.KeepFolder` (`repositories/internal/keepfolder`) |
 
 Forget-as-a-Service (asynx v0.4.0) supplies the `OnForget` event that the arrow repository wires to `DeleteWorkDir`. The collection repository wires its own `OnForget` to `DeleteCollection` symmetrically. Vault has no Asynx import — all reaction wiring happens in the app layer.
 
@@ -511,7 +563,7 @@ Forget-as-a-Service (asynx v0.4.0) supplies the `OnForget` event that the arrow 
 | `ErrNotCached` | No meta file (or no manifest content) for the namespace | Fetch from Manifold and `PutArrow` / `PutCollection` |
 | `ErrStale` | Meta exists, content exists, but `now - CachedAt > ttl` | Refresh from Manifold; if refresh fails, parse the stale content |
 | `ErrFoldersUnreadable` | `folders.json` can't be trusted (§7.1) | Answer `folders_unreadable` with the paths of the list and its copy; a stop goes on with what the run recorded (§7) |
-| `ErrFoldersNotKept` | The folders of an earlier layout aren't recorded yet (§7.3) | Answer `work_dir_unavailable`; the next start records them |
+| `ErrFoldersNotKept` | The folder of this row is one of an earlier layout and couldn't be recorded (§7.3) | Answer `work_dir_unavailable`; the next start records them |
 | `ErrWorkDirTaken` | The version a folder is given to keeps files of its own (§7.2) | Refuse the switch |
 | `ErrInvalidNamespace` | `Namespace.Validate()` failed, or path traversal attempt detected by `acquireNamespace` | Treat as a programmer error; do not retry |
 

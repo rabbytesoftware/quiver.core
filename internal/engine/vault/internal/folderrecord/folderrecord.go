@@ -18,6 +18,8 @@ const (
 	backupExt     = ".bak"
 	lockExt       = ".lock"
 	unfinishedExt = ".tmp"
+
+	digestInName = 4
 )
 
 type FolderRecord interface {
@@ -46,7 +48,7 @@ func New(
 func (r *folderRecord) Read() (Folders, error) {
 	data, err := readFile(r.path)
 	if errors.Is(err, os.ErrNotExist) && !r.hasBackup() {
-		return Folders{Rows: map[domain.Namespace]Entry{}}, nil
+		return Folders{Rows: map[domain.Namespace]Entry{}, IsNew: true}, nil
 	}
 	if err != nil {
 		return Folders{}, r.unreadable(err)
@@ -55,11 +57,17 @@ func (r *folderRecord) Read() (Folders, error) {
 	if err != nil {
 		return Folders{}, r.unreadable(err)
 	}
-	return Folders{Rows: read.Folders, NestedKept: read.NestedKept}, nil
+	return Folders{Rows: read.Folders, Removals: read.Removals}, nil
 }
 
 func (r *folderRecord) hasBackup() bool {
-	_, err := os.Lstat(r.backup)
+	return exists(r.backup)
+}
+
+func exists(
+	path string,
+) bool {
+	_, err := os.Lstat(path)
 	return !errors.Is(err, os.ErrNotExist)
 }
 
@@ -75,6 +83,7 @@ func (r *folderRecord) Change(
 	if err := os.MkdirAll(r.folder, 0o700); err != nil {
 		return fmt.Errorf("folder record: make folder: %w", err)
 	}
+	hadList := exists(r.path + lockExt)
 	unlock, err := lock(r.path + lockExt)
 	if err != nil {
 		return fmt.Errorf("folder record: lock: %w", err)
@@ -84,6 +93,9 @@ func (r *folderRecord) Change(
 	folders, err := r.Read()
 	if err != nil {
 		return err
+	}
+	if folders.IsNew && hadList {
+		slog.Warn("folder record: the list of arrow folders and its copy are gone, it starts anew", "list", r.path)
 	}
 	revision, err := r.keepCopy()
 	if err != nil {
@@ -137,7 +149,7 @@ func (r *folderRecord) keepAside(
 	revision int,
 ) error {
 	digest := sha256.Sum256(newer)
-	aside := fmt.Sprintf("%s.%d-%x", r.backup, revision, digest[:4])
+	aside := fmt.Sprintf("%s.%d-%x", r.backup, revision, digest[:digestInName])
 	slog.Warn("folder record: an older list was put back, the newer one is kept beside it",
 		"list", r.path, "newer", aside)
 	if err := r.write(aside, newer); err != nil {

@@ -15,6 +15,7 @@ import (
 
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
@@ -373,6 +374,62 @@ func TestProjectForgotten_ReleasesVaultWorkDir(
 		"forgetting an arrow must release its work dir")
 }
 
+func listing(
+	views []models.ArrowView,
+	err error,
+) func(context.Context, *bool) ([]models.ArrowView, error) {
+	return func(context.Context, *bool) ([]models.ArrowView, error) { return views, err }
+}
+
+func forgetFrom(
+	t *testing.T,
+	rows *arrowStoreMocks.MockCQRS,
+) *workDirVault {
+	t.Helper()
+	ctx := context.Background()
+	axArrow := newTestAsynxArrow(t)
+	t.Cleanup(func() { _ = axArrow.Shutdown(ctx) })
+	v := &workDirVault{Vault: &mocks.Vault{}}
+	registerHooks(t, rows, axArrow, v, nil)
+	_, err := axArrow.Send(ctx, emitArrowCmd{ns: testNs(), eventName: "arrow.added." + testNs().String()})
+	require.NoError(t, err)
+	axArrow.WaitPublish()
+	require.NoError(t, axArrow.Forget(ctx, testNs().String()))
+	axArrow.WaitPublish()
+	return v
+}
+
+func TestProjectForgotten_NamesTheRowsThatMayOwnTheWorkDir(
+	t *testing.T,
+) {
+	broken := errors.New("disk full")
+	beta, other := domain.Namespace("github.com/user/repo@beta"), domain.Namespace("github.com/user/other@stable")
+	views := []models.ArrowView{
+		{Versions: []models.VersionView{{Namespace: rollingNs()}, {Namespace: beta}}},
+		{Versions: []models.VersionView{{Namespace: other}}},
+	}
+	tests := []struct {
+		name    string
+		listErr error
+		want    []domain.Namespace
+	}{
+		{name: "every version", want: []domain.Namespace{rollingNs(), beta, other}},
+		{name: "a catalog that can't be read", listErr: broken},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rows := &arrowStoreMocks.MockCQRS{}
+			rows.ListFn = listing(views, tt.listErr)
+
+			v := forgetFrom(t, rows)
+
+			assert.Equal(t, []domain.Namespace{testNs()}, v.released())
+			assert.Equal(t, tt.want, v.others)
+			assert.ErrorIs(t, v.listErr, tt.listErr)
+		})
+	}
+}
+
 func TestProjectAvailableChecked_ReachesTheReadModel(
 	t *testing.T,
 ) {
@@ -446,15 +503,21 @@ type workDirVault struct {
 	*mocks.Vault
 	mu      sync.Mutex
 	deleted []domain.Namespace
+	others  []domain.Namespace
+	listErr error
 }
 
 func (v *workDirVault) DeleteWorkDir(
-	_ context.Context,
+	ctx context.Context,
 	ns domain.Namespace,
+	catalog func(
+		ctx context.Context,
+	) ([]domain.Namespace, error),
 ) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.deleted = append(v.deleted, ns)
+	v.others, v.listErr = catalog(ctx)
 	return errors.New("workdir busy")
 }
 

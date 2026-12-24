@@ -2,7 +2,6 @@ package vault
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -16,7 +15,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/nested"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/pathsafe"
 )
 
 const (
@@ -39,6 +38,8 @@ type store struct {
 	locks          map[string]*sync.Mutex
 	folders        folderrecord.FolderRecord
 	foldersMu      sync.Mutex
+	foldersAreKept bool
+	unsure         map[domain.Namespace]bool
 }
 
 func New(
@@ -100,6 +101,7 @@ func newStore(
 		idx:            idx,
 		locks:          make(map[string]*sync.Mutex),
 		folders:        folderrecord.New(namespacesPath),
+		unsure:         make(map[domain.Namespace]bool),
 	}, nil
 }
 
@@ -179,29 +181,34 @@ func (s *store) namespaceLock(key string) *sync.Mutex {
 
 const metaSuffix = ".meta.json"
 
-func (s *store) metaFilePath(ns domain.Namespace) string {
-	return filepath.Join(s.vaultPath, encodeNS(ns)+metaSuffix)
+func (s *store) metaFilePath(
+	ns domain.Namespace,
+) string {
+	return filepath.Join(s.vaultPath, pathsafe.CacheName(ns)+metaSuffix)
 }
 
-func (s *store) manifestFilePath(ns domain.Namespace, filename string) string {
-	return filepath.Join(s.vaultPath, encodeNS(ns)+filepath.Ext(filename))
+func (s *store) manifestFilePath(
+	ns domain.Namespace,
+	filename string,
+) string {
+	return filepath.Join(s.vaultPath, pathsafe.CacheName(ns)+filepath.Ext(filename))
 }
 
-// cacheNames lists the names ns's manifest cache has had, current first: an
-// entry an earlier layout wrote is still read, and deleted with the rest.
-func cacheNames(ns domain.Namespace) []string {
-	current, legacy := encodeNS(ns), legacyEncodeNS(ns)
-	if current == legacy || len(legacy+metaSuffix) > maxComponentLen {
+func cacheNames(
+	ns domain.Namespace,
+) []string {
+	current, legacy := pathsafe.CacheName(ns), pathsafe.EarlierCacheName(ns)
+	if current == legacy || len(legacy+metaSuffix) > pathsafe.LongestName {
 		return []string{current}
 	}
 	return []string{current, legacy}
 }
 
-// cachedNamespace reads the namespace a cache entry belongs to from its
-// meta file name, or from the meta itself when the name was capped.
-func (s *store) cachedNamespace(metaName string) (domain.Namespace, bool) {
+func (s *store) cachedNamespace(
+	metaName string,
+) (domain.Namespace, bool) {
 	encoded := strings.TrimSuffix(metaName, metaSuffix)
-	if isHashed(encoded) {
+	if pathsafe.IsCut(encoded) {
 		meta, err := readMeta(filepath.Join(s.vaultPath, metaName))
 		return meta.Namespace, err == nil && meta.Namespace != ""
 	}
@@ -216,17 +223,7 @@ func (s *store) WorkDir(
 	if err := ns.Validate(); err != nil {
 		return "", ErrInvalidNamespace
 	}
-	lock := s.folderLock(ns)
-	lock.Lock()
-	defer lock.Unlock()
-	dir, err := s.claimPath(ns)
-	if err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("workdir %s: %w", ns, err)
-	}
-	return dir, nil
+	return s.claimFolder(ns)
 }
 
 func (s *store) Usage(
@@ -325,62 +322,6 @@ func (s *store) DeleteArrow(
 	return deleteArrow(s, ns)
 }
 
-func (s *store) DeleteWorkDir(
-	_ context.Context,
-	ns domain.Namespace,
-) error {
-	if err := ns.Validate(); err != nil {
-		return ErrInvalidNamespace
-	}
-	release, err := s.holdFolders(ns)
-	if err != nil {
-		return err
-	}
-	defer release()
-	found, err := s.markRemoving(ns)
-	hasNoFolder := found.spare || errors.Is(err, ErrWorkDirCollision)
-	if hasNoFolder {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := found.inside.RemoveOthers(found.path); err != nil {
-		return fmt.Errorf("workdir delete %s: %w", ns, err)
-	}
-	s.removeEmpty(found.path)
-	if !found.recorded {
-		return nil
-	}
-	return s.forgetFolder(ns)
-}
-
-func (s *store) removeEmpty(
-	dir string,
-) {
-	if !exists(dir) {
-		dir = filepath.Dir(dir)
-	}
-	for dir != s.namespacesPath && removeIfEmpty(dir) {
-		dir = filepath.Dir(dir)
-	}
-}
-
-func removeIfEmpty(
-	dir string,
-) bool {
-	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() {
-		return false
-	}
-	hasFiles, err := nested.Inside{}.HasOthers(dir, isFinderFile)
-	if err != nil || hasFiles {
-		return false
-	}
-	removeMacOSMetadata(dir)
-	return os.Remove(dir) == nil
-}
-
 func (s *store) DeleteCollection(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -436,25 +377,4 @@ func (s *store) ForgetArrow(
 		return ErrInvalidNamespace
 	}
 	return s.withIndex(func(i *index) error { return i.forget(ns) })
-}
-
-func removeMacOSMetadata(
-	dir string,
-) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if !isFinderFile(e.Name()) {
-			continue
-		}
-		_ = os.Remove(filepath.Join(dir, e.Name()))
-	}
-}
-
-func isFinderFile(
-	name string,
-) bool {
-	return name == ".DS_Store" || (len(name) > 2 && strings.HasPrefix(name, "._"))
 }

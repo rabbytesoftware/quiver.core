@@ -90,8 +90,8 @@ func TestRehome_RemovingTheOldRowKeepsTheFiles(
 	dir := workDirWithSave(t, v, stableRow)
 	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
 
-	require.NoError(t, v.DeleteWorkDir(ctx, stableRow))
-	require.NoError(t, v.DeleteWorkDir(ctx, stableRow))
+	require.NoError(t, v.DeleteWorkDir(ctx, stableRow, rowsOf()))
+	require.NoError(t, v.DeleteWorkDir(ctx, stableRow, rowsOf()))
 
 	requireSaveOf(t, dir, stableRow)
 }
@@ -104,17 +104,17 @@ func TestRehome_OldVersionAddedAgain_HasAFolderOfItsOwn(
 	v := openVault(t, nsDir)
 	moved := workDirWithSave(t, v, stableRow)
 	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
-	require.NoError(t, v.DeleteWorkDir(ctx, stableRow))
+	require.NoError(t, v.DeleteWorkDir(ctx, stableRow, rowsOf()))
 	require.NoError(t, v.PutArrow(ctx, stableRow, testManifest))
 
 	added := workDirWithSave(t, openVault(t, nsDir), stableRow)
 
 	assert.Equal(t, moved+"~2", added)
-	require.NoError(t, v.DeleteWorkDir(ctx, stableRow))
+	require.NoError(t, v.DeleteWorkDir(ctx, stableRow, rowsOf()))
 	assert.NoDirExists(t, added)
 	requireSaveOf(t, moved, stableRow)
 
-	require.NoError(t, v.DeleteWorkDir(ctx, nightlyRow))
+	require.NoError(t, v.DeleteWorkDir(ctx, nightlyRow, rowsOf()))
 	assert.NoDirExists(t, moved)
 	assert.Empty(t, recordedRows(t, nsDir))
 }
@@ -129,7 +129,7 @@ func TestRehome_Undone(
 	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
 
 	require.NoError(t, v.Rehome(ctx, nightlyRow, stableRow))
-	require.NoError(t, v.DeleteWorkDir(ctx, nightlyRow))
+	require.NoError(t, v.DeleteWorkDir(ctx, nightlyRow, rowsOf()))
 
 	back, err := openVault(t, nsDir).WorkDir(ctx, stableRow)
 	require.NoError(t, err)
@@ -147,7 +147,7 @@ func TestRehome_SeveralSwitchesInARow(
 	path := []domain.Namespace{stableRow, nightlyRow, betaRow, stableRow, nightlyRow}
 	for i, to := range path[1:] {
 		require.NoError(t, v.Rehome(ctx, path[i], to))
-		require.NoError(t, v.DeleteWorkDir(ctx, path[i]))
+		require.NoError(t, v.DeleteWorkDir(ctx, path[i], rowsOf()))
 	}
 
 	last, err := v.WorkDir(ctx, nightlyRow)
@@ -205,7 +205,7 @@ func TestRehome_CoreStopped(
 			name: "after the old row was removed",
 			stop: func(t *testing.T, v Vault, _ string) {
 				require.NoError(t, v.Rehome(context.Background(), stableRow, nightlyRow))
-				require.NoError(t, v.DeleteWorkDir(context.Background(), stableRow))
+				require.NoError(t, v.DeleteWorkDir(context.Background(), stableRow, rowsOf()))
 			},
 		},
 	}
@@ -220,7 +220,7 @@ func TestRehome_CoreStopped(
 			restarted := openVault(t, nsDir)
 
 			require.NoError(t, restarted.Rehome(ctx, stableRow, nightlyRow))
-			require.NoError(t, restarted.DeleteWorkDir(ctx, stableRow))
+			require.NoError(t, restarted.DeleteWorkDir(ctx, stableRow, rowsOf()))
 
 			got, err := restarted.WorkDir(ctx, nightlyRow)
 			require.NoError(t, err)
@@ -427,7 +427,7 @@ func TestRehome_NewNameWhoseRemovalFailed_IsFree(
 	left := workDirWithSave(t, v, stableRow)
 	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
 	t.Cleanup(holdFile(t, left))
-	require.Error(t, v.DeleteWorkDir(ctx, nightlyRow))
+	require.Error(t, v.DeleteWorkDir(ctx, nightlyRow, rowsOf()))
 	dir := workDirWithSave(t, v, betaRow)
 
 	require.NoError(t, v.Rehome(ctx, betaRow, nightlyRow))
@@ -444,7 +444,7 @@ func TestRehome_NewNameUsedAgainAfterAFailedRemoval_IsTaken(
 	left := workDirWithSave(t, v, stableRow)
 	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
 	release := holdFile(t, left)
-	require.Error(t, v.DeleteWorkDir(ctx, nightlyRow))
+	require.Error(t, v.DeleteWorkDir(ctx, nightlyRow, rowsOf()))
 	release()
 	require.Equal(t, []string{left}, dirsOf(t, v, nightlyRow))
 	workDirWithSave(t, v, betaRow)

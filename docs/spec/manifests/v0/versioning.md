@@ -863,7 +863,7 @@ options, and `POST /v0/arrow/{ns}`'s channel option.
 
 A selector can carry characters a filesystem cannot hold (`v1.*`), and two identities must
 never share a path or nest one inside the other, so every path component derived from an
-identity is encoded before it reaches the disk (`internal/engine/vault/pathsafe.go`,
+identity is encoded before it reaches the disk (`internal/engine/vault/internal/pathsafe/`,
 [vault.md §4.1](../../vault.md)):
 
 | Where | Encoding |

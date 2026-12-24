@@ -9,6 +9,11 @@ import (
 type Folders interface {
 	KeepFolders(
 		ctx context.Context,
-		rows []domain.Namespace,
+		used []domain.Namespace,
+		unknown []domain.Namespace,
+	) error
+	FinishRemovals(
+		ctx context.Context,
+		catalog []domain.Namespace,
 	) error
 }

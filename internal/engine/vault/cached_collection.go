@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/pathsafe"
 )
 
 const (
@@ -76,7 +77,7 @@ func (s *store) collectionsAt(
 	if isCollection {
 		return []cachedCollection{own}, nil
 	}
-	if depth == deepestCollection || strings.Contains(rel, "@") {
+	if depth == deepestCollection || isRowFolder(rel) {
 		return []cachedCollection{}, nil
 	}
 	return s.collectionsUnder(rel, depth, isSkipped)
@@ -94,8 +95,8 @@ func (s *store) collectionIn(
 	if json.Unmarshal(data, &onDisk) != nil || onDisk.Collection == nil || onDisk.CachedAt.IsZero() {
 		return cachedCollection{}, false, nil
 	}
-	ns := decodeNSDir(rel)
-	if isHashed(rel) {
+	ns := pathsafe.NamespaceOf(rel)
+	if pathsafe.IsCut(rel) {
 		ns = onDisk.Collection.Namespace
 	}
 	if ns == "" {
@@ -110,14 +111,14 @@ func (s *store) isFolderOf(
 	rel string,
 ) (bool, error) {
 	found, err := s.find(ns)
-	isOfNobody := errors.Is(err, ErrWorkDirCollision) || errors.Is(err, ErrInvalidNamespace)
+	isOfNobody := errors.Is(err, ErrWorkDirCollision) || errors.Is(err, ErrInvalidNamespace) || errors.Is(err, ErrFoldersNotKept)
 	if isOfNobody {
 		return false, nil
 	}
 	return err == nil && found.rel == rel, err
 }
 
-func isArrowFolder(
+func isRowFolder(
 	folder string,
 ) bool {
 	return strings.Contains(folder, "@")

@@ -24,24 +24,6 @@ func makeFiles(
 	}
 }
 
-func filesIn(
-	t *testing.T,
-	dir string,
-) []string {
-	t.Helper()
-	found := []string{}
-	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		rel, err := filepath.Rel(dir, path)
-		found = append(found, filepath.ToSlash(rel))
-		return err
-	})
-	require.NoError(t, err)
-	return found
-}
-
 func isNote(
 	name string,
 ) bool {
@@ -107,55 +89,4 @@ func TestInside_HasOthers_FolderThatIsNone(
 	require.ErrorContains(t, err, "look into folder")
 	_, err = nested.Inside{"a/b"}.HasOthers(dir, func(name string) bool { return name == "file" })
 	require.ErrorContains(t, err, "look into folder")
-}
-
-func TestInside_RemoveOthers(
-	t *testing.T,
-) {
-	files := []string{"1/save", "a/b/save", "a/other/save", "a/save", "save", "2/save"}
-	tests := []struct {
-		name   string
-		inside nested.Inside
-		want   []string
-	}{
-		{name: "everything but the recorded folders", inside: nested.Inside{"1", "a/b"}, want: []string{"1/save", "a/b/save"}},
-		{name: "another spelling is kept too", inside: nested.Inside{"A/B"}, want: []string{"a/b/save"}},
-		{name: "a recorded folder that is not on disk", inside: nested.Inside{"9/9"}, want: []string{}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			makeFiles(t, dir, files...)
-
-			require.NoError(t, tt.inside.RemoveOthers(dir))
-
-			assert.Equal(t, tt.want, filesIn(t, dir))
-		})
-	}
-}
-
-func TestInside_RemoveOthers_NothingRecorded_RemovesTheFolder(
-	t *testing.T,
-) {
-	dir := filepath.Join(t.TempDir(), "r@release")
-	makeFiles(t, dir, "save", "1/save")
-
-	require.NoError(t, nested.Inside{}.RemoveOthers(dir))
-	require.NoError(t, nested.Inside{"1"}.RemoveOthers(dir))
-
-	assert.NoDirExists(t, dir)
-}
-
-func TestInside_RemoveOthers_LinkOnTheWay_IsLeftAlone(
-	t *testing.T,
-) {
-	dir, drive := t.TempDir(), t.TempDir()
-	makeFiles(t, drive, "b/save", "save")
-	if err := os.Symlink(drive, filepath.Join(dir, "a")); err != nil {
-		t.Skipf("this machine makes no links: %v", err)
-	}
-
-	require.NoError(t, nested.Inside{"a/b"}.RemoveOthers(dir))
-
-	assert.Equal(t, []string{"b/save", "save"}, filesIn(t, drive))
 }

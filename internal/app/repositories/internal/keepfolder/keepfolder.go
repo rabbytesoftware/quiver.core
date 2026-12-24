@@ -2,6 +2,7 @@ package keepfolder
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -18,32 +19,30 @@ func KeepFolder(
 	if err != nil {
 		return fmt.Errorf("folders of the catalog: %w", err)
 	}
-	rows := []domain.Namespace{}
+	versions := []models.VersionView{}
 	for _, arrow := range arrows {
-		used, err := usedVersions(ctx, arrow.Versions, runs)
-		if err != nil {
-			return err
-		}
-		rows = append(rows, used...)
+		versions = append(versions, arrow.Versions...)
 	}
-	return folders.KeepFolders(ctx, rows)
+	rows := make([]domain.Namespace, len(versions))
+	for i, version := range versions {
+		rows[i] = version.Namespace
+	}
+	ran := ranVersions(ctx, versions, rows, runs)
+	return errors.Join(
+		folders.KeepFolders(ctx, ran.used, ran.unknown),
+		folders.FinishRemovals(ctx, rows),
+	)
 }
 
-func usedVersions(
+func ranVersions(
 	ctx context.Context,
 	versions []models.VersionView,
+	rows []domain.Namespace,
 	runs Runs,
-) ([]domain.Namespace, error) {
-	used := make([]domain.Namespace, 0, len(versions))
+) evidence {
+	found := evidence{}
 	for _, version := range versions {
-		run, err := runs.GetRuntime(ctx, version.Namespace)
-		if err != nil {
-			return nil, fmt.Errorf("what ran of %s: %w", version.Namespace, err)
-		}
-		if run == nil {
-			continue
-		}
-		used = append(used, version.Namespace)
+		found.add(ctx, version, rows, runs)
 	}
-	return used, nil
+	return found
 }

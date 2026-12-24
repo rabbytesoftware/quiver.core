@@ -1,7 +1,9 @@
 package folderrecord_test
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,27 +80,32 @@ func TestFolderRecord_Read(
 	t *testing.T,
 ) {
 	tests := []struct {
-		name     string
-		arrange  func(t *testing.T, dir string)
-		want     entries
-		wantKept bool
+		name    string
+		arrange func(t *testing.T, dir string)
+		want    folderrecord.Folders
 	}{
-		{name: "nothing recorded yet", arrange: func(*testing.T, string) {}, want: entries{}},
 		{
-			name: "a row in the folder of another, and one being removed",
-			arrange: records(`{"version": 1, "folders": {
-				"h/u/r@b": {"folder": "h/u/r@a", "moved_from": "h/u/r@a"},
-				"h/u/r@c": {"folder": "h/u/r@c", "removing": true}}}`),
-			want: entries{
-				rowB:      {Folder: "h/u/r@a", MovedFrom: rowA},
-				"h/u/r@c": {Folder: "h/u/r@c", Removing: true},
-			},
+			name:    "nothing recorded yet",
+			arrange: func(*testing.T, string) {},
+			want:    folderrecord.Folders{Rows: entries{}, IsNew: true},
 		},
 		{
-			name:     "with the folders of the earlier layout recorded",
-			arrange:  records(`{"version": 1, "revision": 3, "nested_kept": true, "folders": {}}`),
-			want:     entries{},
-			wantKept: true,
+			name:    "an empty list",
+			arrange: records(`{"version": 1, "revision": 3, "folders": {}}`),
+			want:    folderrecord.Folders{Rows: entries{}},
+		},
+		{
+			name: "a row in the folder of another, and folders that have to go",
+			arrange: records(`{"version": 1, "folders": {"h/u/r@b": {"folder": "h/u/r@a", "moved_from": "h/u/r@a"}},
+				"removals": [{"folder": "h/u/r@c", "row": "h/u/r@d", "moved_from": "h/u/r@c"},
+					{"folder": "h/u/r", "row": "h/u/r", "unproven": true}]}`),
+			want: folderrecord.Folders{
+				Rows: movedRow(),
+				Removals: []folderrecord.Removal{
+					{Folder: "h/u/r@c", Row: "h/u/r@d", MovedFrom: "h/u/r@c"},
+					{Folder: "h/u/r", Row: "h/u/r", Unproven: true},
+				},
+			},
 		},
 	}
 	for _, tt := range tests {
@@ -109,7 +116,7 @@ func TestFolderRecord_Read(
 			got, err := folderrecord.New(dir).Read()
 
 			require.NoError(t, err)
-			assert.Equal(t, folderrecord.Folders{Rows: tt.want, NestedKept: tt.wantKept}, got)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -158,6 +165,17 @@ func TestFolderRecord_Read_ListThatCannotBeTrusted(
 			arrange: records(`{"version": 1, "folders": {
 				"h/u/r@b": {"folder": "h/u/r@a"}, "h/u/r@c": {"folder": "h/U/R@a"}}}`),
 			wantErr: "name the same folder",
+		},
+		{
+			name: "one folder for a row and a removal",
+			arrange: records(`{"version": 1, "folders": {"h/u/r@b": {"folder": "h/u/r@a"}},
+				"removals": [{"folder": "h/u/R@a", "row": "h/u/r@a"}]}`),
+			wantErr: "name the same folder",
+		},
+		{
+			name:    "a removal of a whole user",
+			arrange: records(`{"version": 1, "folders": {}, "removals": [{"folder": "h/u", "row": "h/u/r@a"}]}`),
+			wantErr: "is not the folder of one arrow",
 		},
 		{
 			name:    "the folder of a repository, which holds the ones of others",
@@ -419,4 +437,56 @@ func TestFolderRecord_Change_SeveralOwnersAtOnce_LoseNothing(
 	got, err := folderrecord.New(dir).Read()
 	require.NoError(t, err)
 	assert.Equal(t, want, got.Rows)
+}
+
+func changeLogged(
+	t *testing.T,
+	record folderrecord.FolderRecord,
+) (logged string, err error) {
+	t.Helper()
+	written := &bytes.Buffer{}
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(written, nil)))
+	defer slog.SetDefault(before)
+	err = record.Change(changesNothing)
+	return written.String(), err
+}
+
+func removeEach(
+	t *testing.T,
+	dir string,
+	names []string,
+) {
+	t.Helper()
+	for _, name := range names {
+		require.NoError(t, os.Remove(filepath.Join(dir, name)))
+	}
+}
+
+func TestFolderRecord_Change_ListAndCopyGone(
+	t *testing.T,
+) {
+	const lost = "the list of arrow folders and its copy are gone"
+	tests := []struct {
+		name string
+		gone []string
+		want bool
+	}{
+		{name: "a home that never had them", gone: []string{recordName, backupName, "folders.json.lock"}},
+		{name: "both lost", gone: []string{recordName, backupName}, want: true},
+		{name: "nothing lost"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			record := folderrecord.New(dir)
+			require.NoError(t, replaceWith(record, movedRow()))
+			removeEach(t, dir, tt.gone)
+
+			logged, err := changeLogged(t, record)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, strings.Contains(logged, lost))
+		})
+	}
 }
