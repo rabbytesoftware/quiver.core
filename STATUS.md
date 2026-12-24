@@ -1,5 +1,5 @@
-WORKING on 61 to 67; everything before is in 9afe2cad
-2026-12-24T21:55:05Z
+FINISHED 566e28a3
+2026-12-24T22:22:07Z
 
 No open question.
 
@@ -21,23 +21,34 @@ Done since 242fe0bd (short paths under internal/engine/wizard/internal/runtime/i
 60. A follower that was passed is cut without "ended". quiver output --follow already ends with an error then. A client has to connect again, as websocket.md says; one that prints very much can see that more than once.
 Notes of 19:56Z to 21:18Z about depth: done.
 
-Found on the way and mended, each with a test
-- A step's timeout also counted the time in which Core saves the number of its program. Under load installs failed for it: TestStress_50ConcurrentInstalls failed 2 of 2 with 24 busy loops beside it, and passed 3 of 3 after. The timeout begins now when the program may run (Config.Within). os/exec no longer watches the context; the process does it itself.
-- TestPrintsALotWithoutALine_KeepsTheEnd expected one connection to see the end of a flood. With 60 it connects again, like a client.
+61 to 63. Taking up what a launcher left: the number of the group is asked for, on Linux only since process 1 began, and members count from the first process of the run.
+64. Windows, 259: the handle is looked at too. Ran under wine.
+65, 71. One rule: text never changes its place. When a program empties its file only the place of the file moves on, so the older half still belongs to the steps that printed it, also in a run that is over. A step from the time in between shows only what is new.
+66. Text is dropped only at the whole limit and after two failures in a row.
+67. architecture.md says all that isn't noticed.
+68. What stands before each ".." is resolved, and the rest is walked as before.
+69. The file is left alone when the program emptied it after the failed copy.
+70. A follower keeps the bytes of an unfinished letter itself.
+72. A copy that stays, or an older half that can't get its name, stops no trim any more. At a start the newest counts.
 
-Checks on 9afe2cad, Linux, Go 1.26.2
+Found on the way and mended, each with a test
+- TestNew_ConsoleLogs_ServeTheDaemonsOwnRecords (internal/) failed at random, on 9e9e0424 too (8 of 600 under load): a log line written after the shutdown made the log file again. The test waits for the request now: 0 of 1800.
+- A step's timeout also counted the time in which Core saves the number of its program. Under load installs failed for it: TestStress_50ConcurrentInstalls failed 2 of 2 with 24 busy loops beside it, and passed 3 of 3 after. The timeout begins now when the program may run (Config.Within). os/exec no longer watches the context; the process does it itself.
+- TestPrintsALotWithoutALine_KeepsTheEnd expected one connection to see the end of a flood. With 60 it follows once more when the flood is over.
+
+Checks on 566e28a3, Linux, Go 1.26.2
 - gofmt -l, go build ./..., go vet ./... (linux, windows, darwin): clean.
 - go test ./...: 285 packages pass, one fails: engine/netbridge, TestIsListenedOn and TestIsAnswered, because this machine has no IPv6.
 - go test -race on 87 packages (wizard, transcript, repositories/runtime, repositories/lifecycle, domain, cli/daemon, cmd/quiver, mocks): pass.
 - Integration tests (-race): 22 packages pass, three packages at a time instead of one.
 - golangci-lint run --new-from-rev=bf2388d8 ./...: 0 findings. make build-docs: no difference.
 - The command of test-coverage in golang:1.26.2-alpine as root, with -p 4 instead of -p 1: 285 packages pass, the same one fails for IPv6, 97.0% of statements.
-- Windows tests under wine, on e29c7a75: process, job, program and proclist. The five that fail there on 9e9e0424 fail, and TestPlacesOf and TestArgumentsOf, because wine doesn't have the question for a command line. The transcript's tests ran under wine only on ce983da5, before 54 to 60.
+- Windows tests under wine: process, job and program on e29c7a75, proclist, recording, archive and reading on 26e3cbd2. What fails there also fails on 9e9e0424, but for TestPlacesOf and TestArgumentsOf, because wine doesn't have the question for a command line.
 - make security: not run, today's gosec needs Go 1.26.7. The gosec in golangci-lint finds nothing.
-- One reader for 09067a4b..7c82d6d6 and another for 7c82d6d6..f5f8570e, neither of whom wrote anything; what was right is mended. The last two commits, e29c7a75 and 9afe2cad, answer the reader, the linter and one integration test. Nobody else has read them.
+- One reader for 09067a4b..7c82d6d6 and another for 7c82d6d6..26e3cbd2, neither of whom wrote anything; what was right is mended. The commits after 26e3cbd2 are those answers and the test in internal/. Nobody else has read them.
 
 Not certain
 1. Nothing ran on macOS or a real Windows. The macOS calls for the folder, the arguments, the end of a process and the start of the machine only compile here, and so does the Windows question for a command line.
-2. Linux: a program that empties its output and prints past the old length before anybody looks can't be told from one that only printed.
+2. What a program empties before anybody looked at its output isn't noticed.
 3. Linux, 39: the start of process 1 follows the clock. When the clock is set forward by more than the time between that start and the saving, a number of this boot looks older. Only rows without a birth.
 4. Test files over 500 lines, as before: api/v0/acceptance_test.go, lifecycle/internal/deps/deps_test.go, wizard/internal/step/run/handler_test.go (20 lines more now), wizard/internal/step/download/handler_test.go.
