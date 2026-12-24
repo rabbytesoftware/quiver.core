@@ -50,6 +50,6 @@ func (c BeginInstall) EmitEvent(
 			Variables: c.Variables,
 			WorkDir:   c.WorkDir,
 		},
-		PendingDepSync: touchedDeps(current),
+		PendingDepSync: touchedByInstall(current),
 	}
 }

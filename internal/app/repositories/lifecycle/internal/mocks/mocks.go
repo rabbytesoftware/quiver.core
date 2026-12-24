@@ -9,6 +9,10 @@ import (
 )
 
 type MockArrow struct {
+	ListFn func(
+		ctx context.Context,
+		userInstalled *bool,
+	) ([]models.ArrowView, error)
 	ListRepositoryFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -54,8 +58,16 @@ type MockArrow struct {
 	) error
 }
 
-// ResolveCatalogued defaults to the identity so tests that predate namespace
-// resolution keep exercising the namespace they passed in.
+func (m *MockArrow) List(
+	ctx context.Context,
+	userInstalled *bool,
+) ([]models.ArrowView, error) {
+	if m.ListFn != nil {
+		return m.ListFn(ctx, userInstalled)
+	}
+	return []models.ArrowView{}, nil
+}
+
 func (m *MockArrow) ResolveCatalogued(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -211,7 +223,7 @@ type MockRuntime struct {
 	SettleDepSyncFn func(
 		ctx context.Context,
 		ns domain.Namespace,
-		left []domain.Namespace,
+		pending domainRuntime.DepSyncInfo,
 	) error
 	ReconcileVersionBadgeFn func(
 		ctx context.Context,
@@ -320,10 +332,10 @@ func (m *MockRuntime) MarkOutdated(
 func (m *MockRuntime) SettleDepSync(
 	ctx context.Context,
 	ns domain.Namespace,
-	left []domain.Namespace,
+	pending domainRuntime.DepSyncInfo,
 ) error {
 	if m.SettleDepSyncFn != nil {
-		return m.SettleDepSyncFn(ctx, ns, left)
+		return m.SettleDepSyncFn(ctx, ns, pending)
 	}
 	return nil
 }

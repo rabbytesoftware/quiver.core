@@ -153,7 +153,8 @@ func TestSyncTargetDeps(
 			given: syncing{
 				pending: &domainRuntime.DepSyncInfo{
 					AddedDeps:   []domain.Namespace{redis, javaNew},
-					RemovedDeps: []domain.Namespace{steam, javaOld},
+					RemovedDeps: []domain.Namespace{steam},
+					LeftDeps:    []domain.Namespace{javaOld},
 				},
 				declared: []domain.Namespace{redis, steam},
 			},

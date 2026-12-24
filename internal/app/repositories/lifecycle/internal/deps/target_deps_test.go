@@ -3,6 +3,7 @@ package deps
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -52,14 +53,8 @@ func TestTargetDeps_Compare(
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			declared := map[domain.Namespace][]domain.Namespace{stableRow: tt.current, nightlyRow: tt.target}
-			graph := &mocks.MockGraph{
-				DeclaredFn: namesOf(declared),
-				DiffDepsFn: func(old, new *domain.Arrow) models.DepDiff {
-					return models.DepDiff{Added: declared[new.Namespace], Removed: declared[old.Namespace]}
-				},
-			}
 
-			got, err := NewTargetDeps(&mocks.MockArrow{}, &mocks.MockRuntime{}, graph).Compare(
+			got, err := NewTargetDeps(&mocks.MockArrow{}, &mocks.MockRuntime{}, graphOf(declared)).Compare(
 				&domain.Arrow{Namespace: stableRow},
 				&domain.Arrow{Namespace: nightlyRow},
 			)
@@ -70,61 +65,15 @@ func TestTargetDeps_Compare(
 	}
 }
 
-func namesOf(
+func graphOf(
 	declared map[domain.Namespace][]domain.Namespace,
-) func(arrow *domain.Arrow) []domain.Namespace {
-	return func(arrow *domain.Arrow) []domain.Namespace {
-		return declared[arrow.Namespace]
+) *mocks.MockGraph {
+	return &mocks.MockGraph{
+		DeclaredFn: func(arrow *domain.Arrow) []domain.Namespace { return declared[arrow.Namespace] },
+		DiffDepsFn: func(current, next *domain.Arrow) models.DepDiff {
+			return models.DepDiff{Added: declared[next.Namespace], Removed: declared[current.Namespace]}
+		},
 	}
-}
-
-type retiring struct {
-	row         *domain.Arrow
-	rowErr      error
-	nameErr     error
-	versions    []domain.Namespace
-	versionsErr error
-	needed      map[domain.Namespace][]domain.Namespace
-	neededErr   error
-	state       domain.ArrowState
-	stateErr    error
-	beginErr    error
-	uninstalled []domain.Namespace
-	stopped     []domain.Namespace
-}
-
-func (r *retiring) targetDeps() TargetDeps {
-	return NewTargetDeps(
-		&mocks.MockArrow{
-			ResolveCataloguedFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, error) {
-				return ns, r.nameErr
-			},
-			ListRepositoryFn: func(context.Context, domain.Namespace) ([]domain.Arrow, error) {
-				rows := make([]domain.Arrow, len(r.versions))
-				for i, ns := range r.versions {
-					rows[i] = domain.Arrow{Namespace: ns}
-				}
-				return rows, r.versionsErr
-			},
-			GetFn: func(context.Context, domain.Namespace) (*domain.Arrow, error) { return r.row, r.rowErr },
-		},
-		&mocks.MockRuntime{
-			GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) { return r.state, r.stateErr },
-			BeginUninstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
-				r.uninstalled = append(r.uninstalled, ns)
-				return r.beginErr
-			},
-			BeginStopFn: func(_ context.Context, ns domain.Namespace) error {
-				r.stopped = append(r.stopped, ns)
-				return r.beginErr
-			},
-		},
-		&mocks.MockGraph{
-			GetDependentsFn: func(_ context.Context, ns domain.Namespace) ([]domain.Namespace, error) {
-				return r.needed[ns], r.neededErr
-			},
-		},
-	)
 }
 
 func TestTargetDeps_Retire(
@@ -195,6 +144,16 @@ func TestTargetDeps_Retire(
 			declared: javaOld,
 		},
 		{
+			name:     "declared by the arrow that dropped it, whatever the edges say",
+			given:    retiring{row: dependency, declared: []domain.Namespace{javaOld}, state: domain.ArrowStateReady},
+			declared: javaOld,
+		},
+		{
+			name:     "declared without a version",
+			given:    retiring{row: dependency, declared: []domain.Namespace{java}, state: domain.ArrowStateReady},
+			declared: javaOld,
+		},
+		{
 			name:     "still installing",
 			given:    retiring{row: dependency, state: domain.ArrowStateInstalling},
 			declared: javaOld,
@@ -225,35 +184,78 @@ func TestTargetDeps_Retire(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			wantLeft := []domain.Namespace{}
-			if tt.wantErr != nil {
-				wantLeft = []domain.Namespace{tt.declared}
-			}
-
-			left, err := tt.given.targetDeps().Retire(context.Background(), []domain.Namespace{tt.declared})
+			left, err := tt.given.targetDeps().Retire(context.Background(), stableRow, []domain.Namespace{tt.declared})
 
 			require.ErrorIs(t, err, tt.wantErr)
-			assert.Equal(t, wantLeft, left)
+			assert.Equal(t, tt.wantErr != nil, slices.Contains(left, tt.declared))
 			assert.Equal(t, tt.uninstalled, tt.given.uninstalled)
 			assert.Equal(t, tt.stopped, tt.given.stopped)
 		})
 	}
 }
 
+func TestTargetDeps_Retire_OwnerWithoutARow(
+	t *testing.T,
+) {
+	broken := errors.New("disk full")
+	tests := []struct {
+		name        string
+		ownerErr    error
+		left        []domain.Namespace
+		uninstalled []domain.Namespace
+	}{
+		{name: "it is gone", ownerErr: apperrors.ErrNotFound, left: []domain.Namespace{}, uninstalled: []domain.Namespace{javaOld}},
+		{name: "it can't be read", ownerErr: broken, left: []domain.Namespace{javaOld}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			given := retiring{row: &domain.Arrow{}, state: domain.ArrowStateReady}
+			arrow := given.arrow()
+			arrow.GetFn = missingRow(stableRow, tt.ownerErr)
+
+			left, err := NewTargetDeps(arrow, given.runtime(), given.graph()).Retire(
+				context.Background(), stableRow, []domain.Namespace{javaOld},
+			)
+
+			assert.Equal(t, len(tt.left) > 0, errors.Is(err, broken))
+			assert.Equal(t, tt.left, left)
+			assert.Equal(t, tt.uninstalled, given.uninstalled)
+		})
+	}
+}
+
+func missingRow(
+	missing domain.Namespace,
+	failure error,
+) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	return func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+		if ns == missing {
+			return nil, failure
+		}
+		return &domain.Arrow{Namespace: ns}, nil
+	}
+}
+
+func (r *retiring) targetDeps() TargetDeps {
+	return NewTargetDeps(r.arrow(), r.runtime(), r.graph())
+}
+
 func TestTargetDeps_Retire_OneFailureHoldsNoOtherUp(
 	t *testing.T,
 ) {
-	given := retiring{row: &domain.Arrow{}, state: domain.ArrowStateReady}
-	targetDeps := given.targetDeps().(*targetDeps)
 	broken := errors.New("busy")
-	targetDeps.arrow.(*mocks.MockArrow).ResolveCataloguedFn = func(_ context.Context, ns domain.Namespace) (domain.Namespace, error) {
+	given := retiring{row: &domain.Arrow{}, state: domain.ArrowStateReady}
+	arrow := given.arrow()
+	arrow.ResolveCataloguedFn = func(_ context.Context, ns domain.Namespace) (domain.Namespace, error) {
 		if ns == javaOld {
 			return "", broken
 		}
 		return ns, nil
 	}
 
-	left, err := targetDeps.Retire(context.Background(), []domain.Namespace{javaOld, redis})
+	left, err := NewTargetDeps(arrow, given.runtime(), given.graph()).Retire(
+		context.Background(), stableRow, []domain.Namespace{javaOld, redis},
+	)
 
 	require.ErrorIs(t, err, broken)
 	assert.Equal(t, []domain.Namespace{javaOld}, left)

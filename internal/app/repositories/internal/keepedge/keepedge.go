@@ -8,7 +8,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 )
 
-func KeepEdges(
+func KeepEdge(
 	ctx context.Context,
 	catalog Catalog,
 	edges Edges,
@@ -31,9 +31,18 @@ func keepVersions(
 ) error {
 	failures := make([]error, 0, len(versions))
 	for _, version := range versions {
-		if err := edges.SyncDependencies(ctx, version.Namespace, &version.Metadata); err != nil {
-			failures = append(failures, fmt.Errorf("edges of %s: %w", version.Namespace, err))
-		}
+		failures = append(failures, keepVersion(ctx, version, edges))
 	}
 	return errors.Join(failures...)
+}
+
+func keepVersion(
+	ctx context.Context,
+	version models.VersionView,
+	edges Edges,
+) error {
+	if err := edges.SyncDependencies(ctx, version.Namespace, &version.Metadata); err != nil {
+		return fmt.Errorf("edges of %s: %w", version.Namespace, err)
+	}
+	return nil
 }

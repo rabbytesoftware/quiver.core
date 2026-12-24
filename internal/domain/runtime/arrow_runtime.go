@@ -13,8 +13,3 @@ type ArrowRuntime struct {
 func (r ArrowRuntime) NeedsDependencies() bool {
 	return r.PendingDepSync != nil && len(r.PendingDepSync.AddedDeps) > 0
 }
-
-type DepSyncInfo struct {
-	AddedDeps   []domain.Namespace
-	RemovedDeps []domain.Namespace
-}

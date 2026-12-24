@@ -288,10 +288,10 @@ func (c *Container) StartRecommendation(
 	c.Recommendation.Start(ctx)
 }
 
-func (c *Container) KeepEdges(
+func (c *Container) KeepEdge(
 	ctx context.Context,
 ) {
-	if err := keepedge.KeepEdges(ctx, c.Arrow, c.Graph); err != nil {
+	if err := keepedge.KeepEdge(ctx, c.Arrow, c.Graph); err != nil {
 		slog.ErrorContext(ctx, "repositories: dependency edges from the catalog", "err", err)
 	}
 }

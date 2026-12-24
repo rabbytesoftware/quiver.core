@@ -11,40 +11,68 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	appMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
+
+func newRepoWithDropped(
+	t *testing.T,
+	removed []domain.Namespace,
+) runtime.Runtime {
+	t.Helper()
+	ax := newTestAsynxRuntime(t)
+	seedState(t, ax, testNs(), domain.ArrowStateReady)
+	repo := newRepoWithAssembler(t, ax, successAssembler())
+	if len(removed) == 0 {
+		return repo
+	}
+	require.NoError(t, repo.MarkOutdated(context.Background(), testNs(), nil, removed))
+	return repo
+}
 
 func TestSettleDepSync(
 	t *testing.T,
 ) {
 	java := []domain.Namespace{"github.com/u/java@v17"}
+	left := domainRuntime.DepSyncInfo{LeftDeps: java}
 	tests := []struct {
 		name    string
 		removed []domain.Namespace
-		left    []domain.Namespace
+		pending domainRuntime.DepSyncInfo
 		want    *domainRuntime.DepSyncInfo
 	}{
 		{name: "nothing was touched"},
 		{name: "all are gone", removed: java},
-		{name: "one stays", removed: java, left: java, want: &domainRuntime.DepSyncInfo{RemovedDeps: java}},
+		{name: "one stays", removed: java, pending: left, want: &left},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
-			ax := newTestAsynxRuntime(t)
-			seedState(t, ax, testNs(), domain.ArrowStateReady)
-			repo := newRepoWithAssembler(t, ax, successAssembler())
-			if tt.removed != nil {
-				require.NoError(t, repo.MarkOutdated(ctx, testNs(), nil, tt.removed))
-			}
+			repo := newRepoWithDropped(t, tt.removed)
 
-			require.NoError(t, repo.SettleDepSync(ctx, testNs(), tt.left))
+			require.NoError(t, repo.SettleDepSync(context.Background(), testNs(), tt.pending))
 
-			got, err := repo.GetRuntime(ctx, testNs())
+			got, err := repo.GetRuntime(context.Background(), testNs())
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got.PendingDepSync)
 		})
+	}
+}
+
+func failingRuntime(
+	readErr error,
+	sendErr error,
+) *appMocks.AsynxRuntime {
+	return &appMocks.AsynxRuntime{
+		GetFn: func(context.Context, string) (domainRuntime.ArrowRuntime, error) {
+			return domainRuntime.ArrowRuntime{PendingDepSync: &domainRuntime.DepSyncInfo{}}, readErr
+		},
+		SendWaitFn: func(
+			context.Context,
+			asynxModels.Command[domainRuntime.ArrowRuntime],
+		) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
+			return asynxModels.Event[domainRuntime.ArrowRuntime]{}, sendErr
+		},
 	}
 }
 
@@ -64,21 +92,11 @@ func TestSettleDepSync_Failures(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ax := &appMocks.AsynxRuntime{
-				GetFn: func(context.Context, string) (domainRuntime.ArrowRuntime, error) {
-					return domainRuntime.ArrowRuntime{PendingDepSync: &domainRuntime.DepSyncInfo{}}, tt.readErr
-				},
-				SendWaitFn: func(
-					context.Context,
-					asynxModels.Command[domainRuntime.ArrowRuntime],
-				) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
-					return asynxModels.Event[domainRuntime.ArrowRuntime]{}, tt.sendErr
-				},
-			}
+			repo := newRepoWithAssembler(t, failingRuntime(tt.readErr, tt.sendErr), successAssembler())
 
-			err := newRepoWithAssembler(t, ax, successAssembler()).SettleDepSync(context.Background(), testNs(), nil)
+			err := repo.SettleDepSync(context.Background(), testNs(), domainRuntime.DepSyncInfo{})
 
-			require.ErrorIs(t, err, tt.wantErr)
+			assert.ErrorIs(t, err, tt.wantErr)
 		})
 	}
 }

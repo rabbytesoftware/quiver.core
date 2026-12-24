@@ -62,8 +62,9 @@ func (c *Container) Start(
 	ctx context.Context,
 ) {
 	c.repos.RecoverForgetCascade(ctx)
-	c.repos.KeepEdges(ctx)
+	c.repos.KeepEdge(ctx)
 	c.Runtime.Start(ctx)
+	c.repos.Lifecycle.RetireLeft(ctx)
 	c.promoteRunningBinary(ctx)
 	channel := selfarrow.Channel(config.GetArrows().SelfUpdateChannel, c.channel)
 	if err := selfarrow.EnsureRegistered(ctx, c.repos.Arrow, c.repos.Runtime, c.version, c.commit, channel); err != nil {

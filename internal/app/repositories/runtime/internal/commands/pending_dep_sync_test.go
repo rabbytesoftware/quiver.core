@@ -19,42 +19,68 @@ func TestPendingDepSync_IsCarriedThroughEveryCommand(
 ) {
 	const (
 		added   = domain.Namespace("github.com/org/added@v1")
+		kept    = domain.Namespace("github.com/org/kept@v1")
+		left    = domain.Namespace("github.com/org/left@v1")
 		removed = domain.Namespace("github.com/org/removed@v1")
 	)
 	ns := testNs()
-	pending := &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{added}, RemovedDeps: []domain.Namespace{removed}}
-	touched := &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{added, removed}}
+	success := domainRuntime.ExecutionOutcomeSuccess
+	pending := &domainRuntime.DepSyncInfo{
+		AddedDeps:   []domain.Namespace{added},
+		RemovedDeps: []domain.Namespace{removed},
+		LeftDeps:    []domain.Namespace{left},
+		KeptDeps:    []domain.Namespace{kept},
+	}
+	all := []domain.Namespace{added, kept, left, removed}
 	tests := []struct {
 		name    string
+		method  string
 		command emitting
 		want    *domainRuntime.DepSyncInfo
 	}{
 		{
-			name: "advance a step",
-			command: runtimecmds.AdvanceStep{
-				Namespace:   ns,
-				ExecutionID: "exec-1",
-				ToStatus:    domainRuntime.StepStatusCompleted,
-			},
-			want: pending,
+			name:    "advance a step",
+			command: runtimecmds.AdvanceStep{Namespace: ns, ExecutionID: "exec-1", ToStatus: domainRuntime.StepStatusCompleted},
+			want:    pending,
 		},
 		{name: "record a process", command: runtimecmds.RecordPID{Namespace: ns, ExecutionID: "exec-1", PID: 4242}, want: pending},
 		{
-			name: "end a run",
-			command: runtimecmds.EndExecution{
-				Namespace:   ns,
-				ExecutionID: "exec-1",
-				Outcome:     domainRuntime.ExecutionOutcomeSuccess,
-			},
-			want: pending,
+			name:    "end a run",
+			method:  domain.MethodExecute,
+			command: runtimecmds.EndExecution{Namespace: ns, ExecutionID: "exec-1", Outcome: success},
+			want:    pending,
+		},
+		{
+			name:    "an update that failed",
+			method:  domain.MethodUpdate,
+			command: runtimecmds.EndExecution{Namespace: ns, ExecutionID: "exec-1", Outcome: domainRuntime.ExecutionOutcomeFailed},
+			want:    pending,
+		},
+		{
+			name:    "an update whose files are in place",
+			method:  domain.MethodUpdate,
+			command: runtimecmds.EndExecution{Namespace: ns, ExecutionID: "exec-1", Outcome: success},
+			want:    &domainRuntime.DepSyncInfo{KeptDeps: all},
 		},
 		{name: "begin a run", command: runtimecmds.BeginExecution{Namespace: ns, Method: domain.MethodExecute}, want: pending},
 		{name: "begin a stop", command: runtimecmds.BeginStop{Namespace: ns}, want: pending},
 		{name: "begin an uninstall", command: runtimecmds.BeginUninstall{Namespace: ns}, want: pending},
 		{name: "leave a run alone", command: runtimecmds.RecordDetached{Namespace: ns}, want: pending},
 		{name: "recover after a crash", command: runtimecmds.RecoverInterrupted{Namespace: ns}, want: pending},
-		{name: "begin an update", command: runtimecmds.BeginUpdate{Namespace: ns}, want: touched},
-		{name: "begin an install", command: runtimecmds.BeginInstall{Namespace: ns}, want: touched},
+		{
+			name:    "find another change",
+			command: runtimecmds.MarkOutdated{Namespace: ns, RemovedDeps: []domain.Namespace{left}},
+			want:    &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{left}, KeptDeps: []domain.Namespace{kept}},
+		},
+		{
+			name:    "begin an update",
+			command: runtimecmds.BeginUpdate{Namespace: ns},
+			want: &domainRuntime.DepSyncInfo{
+				RemovedDeps: []domain.Namespace{added, left, removed},
+				KeptDeps:    []domain.Namespace{kept},
+			},
+		},
+		{name: "begin an install", command: runtimecmds.BeginInstall{Namespace: ns}, want: &domainRuntime.DepSyncInfo{RemovedDeps: all}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -63,7 +89,7 @@ func TestPendingDepSync_IsCarriedThroughEveryCommand(
 				State: domain.ArrowStateInstalling,
 				Execution: &domainRuntime.Execution{
 					ID:     "exec-1",
-					Method: domain.MethodInstall,
+					Method: tt.method,
 					Steps:  []domainRuntime.StepProgress{{Status: domainRuntime.StepStatusRunning}},
 				},
 				PendingDepSync: pending,

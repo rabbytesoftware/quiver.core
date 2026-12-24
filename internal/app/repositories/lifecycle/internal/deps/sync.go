@@ -53,7 +53,7 @@ func (d *deps) changeOf(
 	isDeclared := func(name domain.Namespace) bool { return slices.Contains(declared, name) }
 	return TargetChange{
 		Added:   slices.DeleteFunc(joined(pending.AddedDeps, diff.Added), isDropped),
-		Retired: slices.DeleteFunc(joined(pending.AddedDeps, pending.RemovedDeps, diff.Removed), isDeclared),
+		Retired: slices.DeleteFunc(joined(pending.AddedDeps, pending.RemovedDeps, pending.LeftDeps, diff.Removed), isDeclared),
 	}
 }
 

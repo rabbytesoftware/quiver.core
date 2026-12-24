@@ -19,28 +19,19 @@ const (
 	restoreTimeout = 30 * time.Second
 )
 
-// Settler closes update brackets: it commits a succeeded update, restores
-// the installed manifest otherwise, and re-derives the row's badge.
 type Settler interface {
-	// Settling reports whether an update of ns began and has not committed
-	// yet. Its runtime may already read ready or outdated: the commit that
-	// advances the row runs after the update's steps ended.
 	Settling(ns domain.Namespace) bool
-	// HoldBadge tells a version check whether to leave ns's badge alone:
-	// while ns settles, the row still names the target about to be stamped.
-	// A held check is remembered, and the settle re-derives the badge for it.
 	HoldBadge(ns domain.Namespace) bool
 	OnUpdateEnded(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)
-	// RestoreAbandoned puts the installed release's manifest back on a row
-	// whose bracket staged a target and then failed before any run began.
-	// The restore is tracked like a commit, so a shutdown drain waits for
-	// it, aborts it, or refuses it.
 	RestoreAbandoned(
 		ctx context.Context,
 		ns domain.Namespace,
+	)
+	RetireLeft(
+		ctx context.Context,
 	)
 }
 
@@ -53,23 +44,6 @@ type settler struct {
 	holds         *badgeHolds
 	detach        func(fn func())
 	commitTimeout time.Duration
-}
-
-// Option configures New.
-type Option func(*settler)
-
-// WithDetach replaces how a settling is run off the delivering goroutine.
-func WithDetach(
-	detach func(fn func()),
-) Option {
-	return func(s *settler) { s.detach = detach }
-}
-
-// WithCommitTimeout replaces the bound of a detached update commit.
-func WithCommitTimeout(
-	timeout time.Duration,
-) Option {
-	return func(s *settler) { s.commitTimeout = timeout }
 }
 
 func New(
@@ -186,9 +160,7 @@ func (s *settler) settleUpdate(
 ) {
 	succeeded := rt.LastReturn != nil && rt.LastReturn.Outcome == domainRuntime.ExecutionOutcomeSuccess
 	if !recorded {
-		if succeeded {
-			slog.WarnContext(ctx, "update: no target recorded for a finished update", "ns", rt.Ref)
-		}
+		slog.WarnContext(ctx, "update: no target recorded for a finished update", "ns", rt.Ref, "succeeded", succeeded)
 		return
 	}
 	committed := succeeded && s.commitUpdate(ctx, rt.Ref, target)
@@ -197,11 +169,11 @@ func (s *settler) settleUpdate(
 		return
 	}
 	defer cancel()
-	if committed {
-		s.retireDropped(closingCtx, rt.Ref)
+	if !committed {
+		s.restoreAndRetire(closingCtx, rt.Ref)
 		return
 	}
-	s.restoreAndRetire(closingCtx, rt.Ref)
+	s.retireAfterCommit(closingCtx, rt.Ref)
 }
 
 func (s *settler) restoreAndRetire(
@@ -211,7 +183,7 @@ func (s *settler) restoreAndRetire(
 	if !s.restoreInstalled(ctx, ns) {
 		return
 	}
-	s.retireDropped(ctx, ns)
+	s.retireAfterRestore(ctx, ns)
 }
 
 // afterSettle gives the writes that close a settling their own context once

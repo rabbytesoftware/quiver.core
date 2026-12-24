@@ -3,6 +3,7 @@ package repositories_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -21,8 +22,11 @@ import (
 	appmocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	repositories "github.com/rabbytesoftware/quiver.core/internal/app/repositories"
+	repoarrow "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"
@@ -1179,7 +1183,7 @@ func TestNew_GraphFails_ReturnsError(t *testing.T) {
 
 var errSubscribeBoom = errors.New("subscribe boom")
 
-func TestKeepEdges_DatabaseOfAnEarlierBuild_IsCompletedFromTheCatalog(
+func TestKeepEdge_DatabaseOfAnEarlierBuild_IsCompletedFromTheCatalog(
 	t *testing.T,
 ) {
 	const (
@@ -1209,7 +1213,7 @@ func TestKeepEdges_DatabaseOfAnEarlierBuild_IsCompletedFromTheCatalog(
 	c := newTestContainerOn(t, db, &mocks.Vault{}, &mocks.Manifold{})
 	before, err := c.Graph.GetDependents(ctx, javaNew)
 	require.NoError(t, err)
-	c.KeepEdges(ctx)
+	c.KeepEdge(ctx)
 
 	assert.Equal(t, []domain.Namespace{game}, before)
 	for _, java := range []domain.Namespace{javaOld, javaNew} {
@@ -1219,7 +1223,7 @@ func TestKeepEdges_DatabaseOfAnEarlierBuild_IsCompletedFromTheCatalog(
 	}
 }
 
-func TestKeepEdges_CatalogThatCannotBeRead_HoldsNoStartUp(
+func TestKeepEdge_CatalogThatCannotBeRead_HoldsNoStartUp(
 	t *testing.T,
 ) {
 	c := newTestContainer(t)
@@ -1227,7 +1231,111 @@ func TestKeepEdges_CatalogThatCannotBeRead_HoldsNoStartUp(
 		ListFn: func(context.Context, *bool) ([]models.ArrowView, error) { return nil, errors.New("disk full") },
 	}
 
-	assert.NotPanics(t, func() { c.KeepEdges(context.Background()) })
+	assert.NotPanics(t, func() { c.KeepEdge(context.Background()) })
+}
+
+type aheadArrow struct {
+	repoarrow.Arrow
+	available domain.Available
+}
+
+func (a *aheadArrow) CheckAvailable(
+	context.Context,
+	domain.Namespace,
+) (*domain.Available, error) {
+	return &a.available, nil
+}
+
+type refusingRuntime struct {
+	ucmocks.MockRuntime
+	graph   graph.Graph
+	watched domain.Namespace
+	pending domainRuntime.DepSyncInfo
+	refusal error
+	log     []string
+}
+
+func (r *refusingRuntime) GetState(
+	context.Context,
+	domain.Namespace,
+) (domain.ArrowState, error) {
+	return domain.ArrowStateReady, nil
+}
+
+func (r *refusingRuntime) GetRuntime(
+	context.Context,
+	domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	return &domainRuntime.ArrowRuntime{PendingDepSync: &r.pending}, nil
+}
+
+func (r *refusingRuntime) MarkOutdated(
+	_ context.Context,
+	_ domain.Namespace,
+	added []domain.Namespace,
+	removed []domain.Namespace,
+) error {
+	r.pending = domainRuntime.DepSyncInfo{AddedDeps: added, RemovedDeps: removed}
+	return nil
+}
+
+func (r *refusingRuntime) BeginUpdate(
+	context.Context,
+	domain.Namespace,
+	map[string]string,
+	string,
+) error {
+	return r.refusal
+}
+
+func (r *refusingRuntime) BeginUninstall(
+	ctx context.Context,
+	ns domain.Namespace,
+	_ map[string]string,
+) error {
+	dependents, err := r.graph.GetDependents(ctx, r.watched)
+	r.log = append(r.log, fmt.Sprintf("uninstall %s while %v need %s", ns, dependents, r.watched))
+	return err
+}
+
+func manifestsAt(
+	arrows map[string]*domain.Arrow,
+) func(context.Context, domain.Namespace, string, string) (*domain.Arrow, []byte, string, error) {
+	return func(_ context.Context, _ domain.Namespace, _, commit string) (*domain.Arrow, []byte, string, error) {
+		return arrows[commit], []byte("manifest"), "ARROW.md", nil
+	}
+}
+
+func TestUpdate_ThatNeverBegins_PutsTheEdgesBackBeforeItRetires(
+	t *testing.T,
+) {
+	const (
+		game    = domain.Namespace("github.com/user/game@v1")
+		javaOld = domain.Namespace("github.com/user/java@v17")
+		javaNew = domain.Namespace("github.com/user/java@v21")
+	)
+	ctx := context.Background()
+	refusal := errors.New("refused")
+	c, m := newAdoptingContainer(t, depArrow(game, javaOld))
+	java := &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "java"}}
+	m.ResolveArrowAtCommitFn = manifestsAt(map[string]*domain.Arrow{
+		"c1":  depArrow(game, javaOld),
+		"c2":  depArrow(game, javaNew),
+		"c17": java,
+		"c21": java,
+	})
+	m.SnapshotResult = domain.RefSnapshot{Tags: map[string]string{"v17": "c17", "v21": "c21"}}
+	require.NoError(t, c.Arrow.Adopt(ctx, game, domain.SelectorPin, domain.Resolved{Ref: "v1", Commit: "c1"}, []byte("manifest"), "ARROW.md"))
+	_, err := c.Arrow.AddDependency(ctx, javaOld)
+	require.NoError(t, err)
+	runtime := &refusingRuntime{graph: c.Graph, watched: javaOld, refusal: refusal}
+	ahead := &aheadArrow{Arrow: c.Arrow, available: domain.Available{Ref: "v1", Commit: "c2"}}
+
+	_, err = lifecycle.New(ahead, runtime, c.Graph).Update(ctx, game, nil)
+
+	require.ErrorIs(t, err, refusal)
+	assert.Equal(t, []string{"uninstall github.com/user/java@v21 while [github.com/user/game@v1] need github.com/user/java@v17"}, runtime.log)
+	requireDependents(t, c, javaNew)
 }
 
 func adoptPins(

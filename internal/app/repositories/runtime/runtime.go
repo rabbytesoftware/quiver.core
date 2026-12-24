@@ -128,7 +128,7 @@ type Runtime interface {
 	SettleDepSync(
 		ctx context.Context,
 		ns domain.Namespace,
-		left []domain.Namespace,
+		pending domainRuntime.DepSyncInfo,
 	) error
 	ClearVersionBadge(
 		ctx context.Context,

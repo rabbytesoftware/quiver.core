@@ -34,18 +34,18 @@ func TestSettleDepSync_Validate(
 func TestSettleDepSync_EmitEvent(
 	t *testing.T,
 ) {
-	left := []domain.Namespace{"github.com/u/java@v17"}
+	left := domainRuntime.DepSyncInfo{LeftDeps: []domain.Namespace{"github.com/u/java@v17"}}
 	tests := []struct {
-		name string
-		left []domain.Namespace
-		want *domainRuntime.DepSyncInfo
+		name    string
+		pending domainRuntime.DepSyncInfo
+		want    *domainRuntime.DepSyncInfo
 	}{
 		{name: "all are gone"},
-		{name: "one stays", left: left, want: &domainRuntime.DepSyncInfo{RemovedDeps: left}},
+		{name: "one stays", pending: left, want: &left},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			settle := runtimecmds.SettleDepSync{Namespace: testNs(), Left: tt.left}
+			settle := runtimecmds.SettleDepSync{Namespace: testNs(), Pending: tt.pending}
 			current := domainRuntime.ArrowRuntime{
 				Ref:            testNs(),
 				State:          domain.ArrowStateReady,

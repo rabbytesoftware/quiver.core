@@ -9,6 +9,7 @@ import (
 type TargetDeps interface {
 	Retire(
 		ctx context.Context,
+		owner domain.Namespace,
 		names []domain.Namespace,
 	) ([]domain.Namespace, error)
 }

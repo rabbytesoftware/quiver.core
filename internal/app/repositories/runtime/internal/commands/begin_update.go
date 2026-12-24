@@ -46,6 +46,6 @@ func (c BeginUpdate) EmitEvent(
 			WorkDir:   c.WorkDir,
 		},
 		LastReturn:     preserveLastReturn(current),
-		PendingDepSync: touchedDeps(current),
+		PendingDepSync: touchedByUpdate(current),
 	}
 }

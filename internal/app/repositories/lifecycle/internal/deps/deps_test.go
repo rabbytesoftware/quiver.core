@@ -666,102 +666,6 @@ func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(t *testing.T)
 	}
 }
 
-func TestMaybeAutoUninstallStopped_UserInstalled_NoOp(t *testing.T) {
-	beginCalled := false
-	a := &mocks.MockArrow{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-			return &domain.Arrow{UserInstalled: true}, nil
-		},
-	}
-	rt := &mocks.MockRuntime{
-		BeginUninstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
-			beginCalled = true
-			return nil
-		},
-	}
-	newUC(a, rt, &mocks.MockGraph{}).maybeAutoUninstallStopped(context.Background(), "test/arrow@v1")
-	if beginCalled {
-		t.Fatal("expected no uninstall for user-installed arrow")
-	}
-}
-
-func TestMaybeAutoUninstallStopped_GetArrowNil_NoOp(t *testing.T) {
-	beginCalled := false
-	a := &mocks.MockArrow{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) { return nil, nil },
-	}
-	rt := &mocks.MockRuntime{
-		BeginUninstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
-			beginCalled = true
-			return nil
-		},
-	}
-	newUC(a, rt, &mocks.MockGraph{}).maybeAutoUninstallStopped(context.Background(), "test/arrow@v1")
-	if beginCalled {
-		t.Fatal("expected no uninstall when arrow not found")
-	}
-}
-
-func TestMaybeAutoUninstallStopped_ParentsStillRunning_NoOp(
-	t *testing.T,
-) {
-	parentNs := domain.Namespace("test/parent@v1")
-	beginCalled := false
-
-	a := &mocks.MockArrow{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-			return &domain.Arrow{UserInstalled: false}, nil
-		},
-	}
-	g := &mocks.MockGraph{
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
-			return []domain.Namespace{parentNs}, nil
-		},
-	}
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
-			if ns == parentNs {
-				return domain.ArrowStateRunning, nil
-			}
-			return domain.ArrowStateAbsent, nil
-		},
-		BeginUninstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
-			beginCalled = true
-			return nil
-		},
-	}
-	newUC(a, rt, g).maybeAutoUninstallStopped(context.Background(), "test/arrow@v1")
-	if beginCalled {
-		t.Fatal("expected no uninstall when parents still running")
-	}
-}
-
-func TestMaybeAutoUninstallStopped_NoRunningParents_Uninstalls(
-	t *testing.T,
-) {
-	beginCalled := false
-	a := &mocks.MockArrow{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-			return &domain.Arrow{UserInstalled: false}, nil
-		},
-	}
-	g := &mocks.MockGraph{
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
-			return nil, nil
-		},
-	}
-	rt := &mocks.MockRuntime{
-		BeginUninstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
-			beginCalled = true
-			return nil
-		},
-	}
-	newUC(a, rt, g).maybeAutoUninstallStopped(context.Background(), "test/arrow@v1")
-	if !beginCalled {
-		t.Fatal("expected BeginUninstall to be called")
-	}
-}
-
 func TestRuntimeInstall_DepExistsError_ReturnsError(t *testing.T) {
 	depNs := domain.Namespace("test/dep@v1")
 	mainNs := domain.Namespace("test/main@v1")
@@ -1091,37 +995,6 @@ func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(t *testing.T) {
 	}
 }
 
-func TestCountRunning_MixedStates(t *testing.T) {
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
-			switch ns {
-			case "ns/running@v1":
-				return domain.ArrowStateRunning, nil
-			case "ns/absent@v1":
-				return domain.ArrowStateAbsent, nil
-			case "ns/ready@v1":
-				return domain.ArrowStateReady, nil
-			case "ns/empty@v1":
-				return "", nil
-			}
-			return domain.ArrowStateAbsent, nil
-		},
-	}
-	nss := []domain.Namespace{"ns/running@v1", "ns/absent@v1", "ns/ready@v1", "ns/empty@v1"}
-	n := countRunning(context.Background(), nss, rt.GetState)
-	// running + ready count; absent + "" do not
-	if n != 2 {
-		t.Fatalf("expected 2 running, got %d", n)
-	}
-}
-
-func TestCountRunning_Empty_Zero(t *testing.T) {
-	n := countRunning(context.Background(), nil, (&mocks.MockRuntime{}).GetState)
-	if n != 0 {
-		t.Fatalf("expected 0, got %d", n)
-	}
-}
-
 func TestInstallOneDep_GetStateError_ReturnsError(t *testing.T) {
 	stateErr := errors.New("state error")
 	rt := &mocks.MockRuntime{
@@ -1293,33 +1166,6 @@ func TestRuntimeOnStopEnded_FilteredParentsPreservesOther(t *testing.T) {
 	})
 	if stopCalled {
 		t.Fatal("expected no Stop when another parent is still running")
-	}
-}
-
-func TestMaybeAutoUninstallStopped_DependentsError_NoOp(
-	t *testing.T,
-) {
-	ns := domain.Namespace("test/dep@v1")
-	beginCalled := false
-	g := &mocks.MockGraph{
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
-			return nil, errors.New("get dependents error")
-		},
-	}
-	rt := &mocks.MockRuntime{
-		BeginUninstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
-			beginCalled = true
-			return nil
-		},
-	}
-	uc := newUC(&mocks.MockArrow{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-			return &domain.Arrow{Namespace: ns, UserInstalled: false}, nil
-		},
-	}, rt, g)
-	uc.maybeAutoUninstallStopped(context.Background(), ns)
-	if beginCalled {
-		t.Fatal("expected no BeginUninstall when the dependents are unknown")
 	}
 }
 

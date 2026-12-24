@@ -10,12 +10,13 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func (s *runtimeRepository) SettleDepSync(
 	ctx context.Context,
 	ns domain.Namespace,
-	left []domain.Namespace,
+	pending domainRuntime.DepSyncInfo,
 ) error {
 	current, err := s.GetRuntime(ctx, ns)
 	if err != nil {
@@ -27,7 +28,7 @@ func (s *runtimeRepository) SettleDepSync(
 
 	sendCtx, release := outsideHandler(ctx)
 	defer release()
-	_, err = s.axRuntime.SendWait(sendCtx, runtimecmds.SettleDepSync{Namespace: ns, Left: left})
+	_, err = s.axRuntime.SendWait(sendCtx, runtimecmds.SettleDepSync{Namespace: ns, Pending: pending})
 	if err == nil {
 		return nil
 	}

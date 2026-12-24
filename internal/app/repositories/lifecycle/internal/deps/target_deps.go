@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -17,6 +18,7 @@ type TargetDeps interface {
 	) (TargetChange, error)
 	Retire(
 		ctx context.Context,
+		owner domain.Namespace,
 		names []domain.Namespace,
 	) ([]domain.Namespace, error)
 }
@@ -58,30 +60,80 @@ func namesRow(
 
 func (t *targetDeps) Retire(
 	ctx context.Context,
+	owner domain.Namespace,
 	names []domain.Namespace,
 ) (left []domain.Namespace, err error) {
+	declared, err := t.declaredBy(ctx, owner)
+	if err != nil {
+		return names, fmt.Errorf("retire what %s dropped: %w", owner, err)
+	}
+	unused := t.unusedBy(owner, declared)
 	failures := make([]error, 0, len(names))
 	left = make([]domain.Namespace, 0, len(names))
 	for _, name := range names {
-		if err := t.retire(ctx, name); err != nil {
-			failures = append(failures, fmt.Errorf("retire %s: %w", name, err))
-			left = append(left, name)
+		err := t.retire(ctx, name, unused)
+		if err == nil {
+			continue
 		}
+		failures = append(failures, fmt.Errorf("retire %s: %w", name, err))
+		left = append(left, name)
 	}
 	return left, errors.Join(failures...)
 }
 
+func (t *targetDeps) declaredBy(
+	ctx context.Context,
+	owner domain.Namespace,
+) ([]domain.Namespace, error) {
+	arrow, err := t.arrow.Get(ctx, owner)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return []domain.Namespace{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read its manifest: %w", err)
+	}
+	return t.graph.Declared(arrow), nil
+}
+
+func (t *targetDeps) unusedBy(
+	owner domain.Namespace,
+	declared []domain.Namespace,
+) *unused {
+	return &unused{
+		arrow:   t.arrow,
+		runtime: t.runtime,
+		besides: owner,
+		isNeeded: func(ctx context.Context, row domain.Namespace) (bool, error) {
+			if anyNamesRow(declared, row) {
+				return true, nil
+			}
+			dependents, err := t.graph.GetDependents(ctx, row)
+			return len(dependents) > 0, err
+		},
+	}
+}
+
+func anyNamesRow(
+	names []domain.Namespace,
+	row domain.Namespace,
+) bool {
+	return slices.ContainsFunc(names, func(name domain.Namespace) bool {
+		return namesRow(name, row)
+	})
+}
+
 func (t *targetDeps) retire(
 	ctx context.Context,
-	declared domain.Namespace,
+	name domain.Namespace,
+	unused *unused,
 ) error {
-	rows, err := t.rowsOf(ctx, declared)
+	rows, err := t.rowsOf(ctx, name)
 	if err != nil {
 		return err
 	}
 	failures := make([]error, 0, len(rows))
 	for _, row := range rows {
-		failures = append(failures, t.retireRow(ctx, row))
+		failures = append(failures, unused.remove(ctx, row))
 	}
 	return errors.Join(failures...)
 }
@@ -116,59 +168,4 @@ func (t *targetDeps) versionsOf(
 		rows = append(rows, arrow.Namespace)
 	}
 	return rows, nil
-}
-
-func (t *targetDeps) retireRow(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	unneeded, err := t.isUnneeded(ctx, ns)
-	if err != nil || !unneeded {
-		return err
-	}
-	return t.takeAway(ctx, ns)
-}
-
-func (t *targetDeps) isUnneeded(
-	ctx context.Context,
-	ns domain.Namespace,
-) (bool, error) {
-	row, err := t.arrow.Get(ctx, ns)
-	if errors.Is(err, apperrors.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if row == nil || row.UserInstalled {
-		return false, nil
-	}
-	dependents, err := t.graph.GetDependents(ctx, ns)
-	return len(dependents) == 0, err
-}
-
-func (t *targetDeps) takeAway(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	state, err := t.runtime.GetState(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("get state: %w", err)
-	}
-	switch state {
-	case domain.ArrowStateReady, domain.ArrowStateOutdated:
-		return t.runtime.BeginUninstall(ctx, ns, nil)
-	case domain.ArrowStateRunning:
-		return t.runtime.BeginStop(ctx, ns)
-	case domain.ArrowStateInstalling,
-		domain.ArrowStateUpdating,
-		domain.ArrowStateDraining,
-		domain.ArrowStateDetached:
-		return apperrors.NewStateViolation("retire", string(state))
-	case domain.ArrowStateAbsent,
-		domain.ArrowStateStopping,
-		domain.ArrowStateUninstalling,
-		domain.ArrowStateRemoved:
-	}
-	return nil
 }

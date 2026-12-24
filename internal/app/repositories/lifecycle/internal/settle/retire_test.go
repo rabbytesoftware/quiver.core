@@ -3,10 +3,12 @@ package settle
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -21,10 +23,11 @@ type droppingFixture struct {
 	arrow   *mocks.MockArrow
 	runtime *mocks.MockRuntime
 	log     *callLog
-	settled [][]domain.Namespace
+	settled []domainRuntime.DepSyncInfo
 }
 
 func newDroppingFixture(
+	pending domainRuntime.DepSyncInfo,
 	broken map[string]error,
 ) *droppingFixture {
 	arrow, runtime, log := commitFixture(true, broken["moved"])
@@ -36,9 +39,12 @@ func newDroppingFixture(
 		}
 		return get(ctx, ns)
 	}
+	arrow.ListFn = func(context.Context, *bool) ([]models.ArrowView, error) {
+		view := models.ArrowView{Versions: []models.VersionView{{Namespace: rollingRow}}}
+		return []models.ArrowView{view}, broken["catalog"]
+	}
 	runtime.GetRuntimeFn = func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-		pending := &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{gained, dropped}}
-		return &domainRuntime.ArrowRuntime{Ref: ns, PendingDepSync: pending}, broken["runtime"]
+		return &domainRuntime.ArrowRuntime{Ref: ns, PendingDepSync: &pending}, broken["runtime"]
 	}
 	runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) {
 		return domain.ArrowStateReady, nil
@@ -47,76 +53,107 @@ func newDroppingFixture(
 		log.add("uninstall " + ns.String())
 		return broken[ns.String()]
 	}
-	runtime.SettleDepSyncFn = func(_ context.Context, _ domain.Namespace, left []domain.Namespace) error {
-		f.settled = append(f.settled, left)
+	runtime.SettleDepSyncFn = func(_ context.Context, _ domain.Namespace, pending domainRuntime.DepSyncInfo) error {
+		f.settled = append(f.settled, pending)
 		return broken["settle"]
 	}
 	return f
 }
 
-func TestRetireDropped_OnlyOnceTheRowIsSettled(
+func TestSettleUpdate_WhatHappensToItsDependencies(
 	t *testing.T,
 ) {
 	broken := errors.New("disk full")
+	names := []domain.Namespace{gained, dropped}
+	inPlace := domainRuntime.DepSyncInfo{KeptDeps: names}
+	none := []domain.Namespace{}
+	committed := []string{"re-resolve c2", "advance c2"}
 	uninstalls := []string{"uninstall " + gained.String(), "uninstall " + dropped.String()}
 	tests := []struct {
 		name    string
+		outcome domainRuntime.ExecutionOutcome
+		pending domainRuntime.DepSyncInfo
 		broken  map[string]error
-		log     []string
-		settled [][]domain.Namespace
+		log     [][]string
+		settled []domainRuntime.DepSyncInfo
 	}{
 		{
 			name:    "the update is in place",
-			log:     append([]string{"re-resolve c2", "advance c2"}, append(uninstalls, "reconcile badge")...),
-			settled: [][]domain.Namespace{{}},
+			outcome: domainRuntime.ExecutionOutcomeSuccess,
+			pending: inPlace,
+			log:     [][]string{committed, uninstalls, {"reconcile badge"}},
+			settled: []domainRuntime.DepSyncInfo{{LeftDeps: none}},
 		},
 		{
-			name:    "the old version is back",
+			name:    "its files are in place and only its commit failed",
+			outcome: domainRuntime.ExecutionOutcomeSuccess,
+			pending: inPlace,
 			broken:  map[string]error{"moved": broken},
-			log:     append([]string{"re-resolve c2", "restore c1"}, append(uninstalls, "reconcile badge")...),
-			settled: [][]domain.Namespace{{}},
+			log:     [][]string{{"re-resolve c2", "restore c1", "reconcile badge"}},
 		},
 		{
-			name:   "the old version can't be put back",
-			broken: map[string]error{"moved": broken, "row": broken},
-			log:    []string{"re-resolve c2", "reconcile badge"},
+			name:    "its steps failed",
+			outcome: domainRuntime.ExecutionOutcomeFailed,
+			pending: domainRuntime.DepSyncInfo{RemovedDeps: names},
+			log:     [][]string{{"restore c1"}, uninstalls, {"reconcile badge"}},
+			settled: []domainRuntime.DepSyncInfo{{LeftDeps: none}},
 		},
 		{
-			name:   "what it touched can't be read",
-			broken: map[string]error{"runtime": broken},
-			log:    []string{"re-resolve c2", "advance c2", "reconcile badge"},
+			name:    "its steps failed after an update whose commit failed",
+			outcome: domainRuntime.ExecutionOutcomeFailed,
+			pending: domainRuntime.DepSyncInfo{RemovedDeps: names, KeptDeps: names[:1]},
+			log:     [][]string{{"restore c1", "uninstall " + dropped.String(), "reconcile badge"}},
+			settled: []domainRuntime.DepSyncInfo{{LeftDeps: none, KeptDeps: names[:1]}},
+		},
+		{
+			name:    "the old version can't be put back",
+			outcome: domainRuntime.ExecutionOutcomeFailed,
+			pending: domainRuntime.DepSyncInfo{RemovedDeps: names},
+			broken:  map[string]error{"row": broken},
+			log:     [][]string{{"reconcile badge"}},
+		},
+		{
+			name:    "what it touched can't be read",
+			outcome: domainRuntime.ExecutionOutcomeSuccess,
+			pending: inPlace,
+			broken:  map[string]error{"runtime": broken},
+			log:     [][]string{committed, {"reconcile badge"}},
 		},
 		{
 			name:    "one can't be taken away",
+			outcome: domainRuntime.ExecutionOutcomeSuccess,
+			pending: inPlace,
 			broken:  map[string]error{gained.String(): broken},
-			log:     append([]string{"re-resolve c2", "advance c2"}, append(uninstalls, "reconcile badge")...),
-			settled: [][]domain.Namespace{{gained}},
+			log:     [][]string{committed, uninstalls, {"reconcile badge"}},
+			settled: []domainRuntime.DepSyncInfo{{LeftDeps: names[:1]}},
 		},
 		{
 			name:    "the end can't be recorded",
+			outcome: domainRuntime.ExecutionOutcomeSuccess,
+			pending: inPlace,
 			broken:  map[string]error{"settle": broken},
-			log:     append([]string{"re-resolve c2", "advance c2"}, append(uninstalls, "reconcile badge")...),
-			settled: [][]domain.Namespace{{}},
+			log:     [][]string{committed, uninstalls, {"reconcile badge"}},
+			settled: []domainRuntime.DepSyncInfo{{LeftDeps: none}},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newDroppingFixture(tt.broken)
+			f := newDroppingFixture(tt.pending, tt.broken)
 			uc := newUC(f.arrow, f.runtime, &mocks.MockGraph{})
 			uc.targets.Put(rollingRow, rollingTarget())
 
-			uc.onUpdateEnded(context.Background(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
+			uc.onUpdateEnded(context.Background(), updateEnded(rollingRow, tt.outcome))
 
-			assert.Equal(t, tt.log, f.log.all())
+			assert.Equal(t, slices.Concat(tt.log...), f.log.all())
 			assert.Equal(t, tt.settled, f.settled)
 		})
 	}
 }
 
-func TestRetireDropped_AfterAnUpdateThatNeverBegan(
+func TestRestoreAbandoned_RetiresWhatTheUpdateTouched(
 	t *testing.T,
 ) {
-	f := newDroppingFixture(nil)
+	f := newDroppingFixture(domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{gained, dropped}}, nil)
 	uc := newUC(f.arrow, f.runtime, &mocks.MockGraph{})
 
 	uc.settler.RestoreAbandoned(context.Background(), rollingRow)
@@ -127,5 +164,5 @@ func TestRetireDropped_AfterAnUpdateThatNeverBegan(
 		"uninstall " + dropped.String(),
 		"reconcile badge",
 	}, f.log.all())
-	assert.Equal(t, [][]domain.Namespace{{}}, f.settled)
+	assert.Equal(t, []domainRuntime.DepSyncInfo{{LeftDeps: []domain.Namespace{}}}, f.settled)
 }

@@ -27,7 +27,9 @@ func (c EndExecution) Validate(current *domainRuntime.ArrowRuntime) error {
 	return requireCurrentExecution("end execution", current, c.ExecutionID)
 }
 
-func (c EndExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+func (c EndExecution) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
 	exec := current.Execution
 
 	ret := domainRuntime.Return{
@@ -45,7 +47,7 @@ func (c EndExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRunti
 		State:          newState,
 		Execution:      nil,
 		LastReturn:     &ret,
-		PendingDepSync: current.PendingDepSync,
+		PendingDepSync: pendingAfterRun(current, c.Outcome),
 	}
 }
 

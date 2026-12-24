@@ -171,16 +171,20 @@ func TestRuntimeOnUninstallEnded_TakesWhatAnUpdateLeftToo(
 	t *testing.T,
 ) {
 	given := orphans{
-		catalogued: map[domain.Namespace]domain.Namespace{javaOld: javaOld, redis: redis, steam: steam},
+		catalogued: map[domain.Namespace]domain.Namespace{javaOld: javaOld, javaNew: javaNew, redis: redis, steam: steam},
 		dependents: map[domain.Namespace][]domain.Namespace{steam: {stableRow}},
 		state:      domain.ArrowStateReady,
 	}
 	uc := given.deps(models.Plan{{Namespace: redis, Type: domain.ToolDep}})
 
 	uc.onUninstallEnded(context.Background(), domainRuntime.ArrowRuntime{
-		Ref:            rollingRow,
-		PendingDepSync: &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{redis, javaOld, steam}},
+		Ref: rollingRow,
+		PendingDepSync: &domainRuntime.DepSyncInfo{
+			RemovedDeps: []domain.Namespace{redis, steam},
+			LeftDeps:    []domain.Namespace{javaOld},
+			KeptDeps:    []domain.Namespace{javaNew},
+		},
 	})
 
-	assert.Equal(t, []domain.Namespace{javaOld, redis}, given.uninstalled)
+	assert.Equal(t, []domain.Namespace{javaOld, javaNew, redis}, given.uninstalled)
 }

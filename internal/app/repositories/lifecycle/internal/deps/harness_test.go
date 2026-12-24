@@ -53,7 +53,3 @@ func (h *harness) installOneDep(ctx context.Context, ns domain.Namespace) error 
 func (h *harness) startServiceDep(ctx context.Context, ns domain.Namespace) error {
 	return h.deps.startServiceDep(ctx, ns)
 }
-
-func (h *harness) maybeAutoUninstallStopped(ctx context.Context, ns domain.Namespace) {
-	h.deps.maybeAutoUninstallStopped(ctx, ns)
-}

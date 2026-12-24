@@ -11,7 +11,7 @@ import (
 
 type SettleDepSync struct {
 	Namespace domain.Namespace
-	Left      []domain.Namespace
+	Pending   domainRuntime.DepSyncInfo
 }
 
 func (c SettleDepSync) AggregateID() string {
@@ -39,9 +39,6 @@ func (c SettleDepSync) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
 	next := *current
-	next.PendingDepSync = nil
-	if len(c.Left) > 0 {
-		next.PendingDepSync = &domainRuntime.DepSyncInfo{RemovedDeps: c.Left}
-	}
+	next.PendingDepSync = pendingOrNone(c.Pending)
 	return next
 }
