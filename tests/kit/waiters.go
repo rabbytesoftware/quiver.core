@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 )
 
@@ -142,9 +144,8 @@ func WaitForRuntime(
 
 	rt, status := tc.Runtime(ns)
 	for status != http.StatusOK || !cond(rt) {
-		if !tickedBefore(expired, ticker.C) {
-			t.Fatalf("WaitForRuntime(%s): timeout after %s waiting for %s (last: status=%d %+v)", ns, timeout, want, status, rt)
-		}
+		require.True(t, tickedBefore(expired, ticker.C),
+			"WaitForRuntime(%s): timeout after %s waiting for %s (last: status=%d %+v)", ns, timeout, want, status, rt)
 		rt, status = tc.Runtime(ns)
 	}
 	return rt

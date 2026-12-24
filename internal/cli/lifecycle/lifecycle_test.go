@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -121,15 +120,15 @@ func TestWait_ChannelClosedWithoutTerminalErrors(
 	assert.Error(t, err)
 }
 
-func TestWait_ContextTimeout(
+func TestWait_ContextEnds_SaysSo(
 	t *testing.T,
 ) {
 	ch := make(chan apidto.ArrowRuntimeDTO)
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
 
 	_, err := lifecycle.Wait(ctx, ch, "install", apidto.ArrowRuntimeDTO{}, nil)
-	assert.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
 }
 
 // ─── Wait: the previous run's return ─────────────────────────────────────────
@@ -270,4 +269,11 @@ func TestRunOf_FindsTheRunOfTheMethod(
 	assert.Same(t, arrow, lifecycle.RunOf(evt, "run"))
 	assert.Same(t, side, lifecycle.RunOf(evt, "backup"))
 	assert.Nil(t, lifecycle.RunOf(evt, "stop"))
+}
+
+func TestStepTitle_NoTitle_HasAName(
+	t *testing.T,
+) {
+	assert.Equal(t, "Copy", lifecycle.StepTitle(apidto.StepProgressDTO{Title: "Copy"}))
+	assert.Equal(t, lifecycle.UntitledStep, lifecycle.StepTitle(apidto.StepProgressDTO{}))
 }
