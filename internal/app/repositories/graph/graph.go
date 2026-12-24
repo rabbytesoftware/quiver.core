@@ -161,13 +161,13 @@ func (g *graphService) Resolve(
 
 		var children []domain.Namespace
 		for _, edge := range target.Tools {
-			resolved := dependencyIdentity(edge)
+			resolved := edge.Identity()
 			typeIndex[resolved] = domain.ToolDep
 			children = append(children, resolved)
 		}
 
 		for _, edge := range target.Services {
-			resolved := dependencyIdentity(edge)
+			resolved := edge.Identity()
 			typeIndex[resolved] = domain.ServiceDep
 			children = append(children, resolved)
 		}
@@ -279,7 +279,7 @@ func (g *graphService) Services(
 	}
 	services := make([]domain.Namespace, 0, len(arrow.Targets[g.os].Services))
 	for _, edge := range arrow.Targets[g.os].Services {
-		services = append(services, dependencyIdentity(edge))
+		services = append(services, edge.Identity())
 	}
 	return graphinternal.DedupNamespaces(services), nil
 }
@@ -322,7 +322,7 @@ func (g *graphService) SyncDependencies(
 			FromNamespace: ns.BareNamespace().String(),
 			FromVersion:   ns.Ref(),
 			ToNamespace:   e.Namespace.BareNamespace().String(),
-			ToVersion:     declaredSelector(e),
+			ToVersion:     e.Selector(),
 			Constraint:    e.Constraint,
 			DepType:       string(e.Type),
 		})
@@ -403,27 +403,4 @@ func (g *graphService) DiffDeps(
 		Removed:     removed,
 		Constrained: constrained,
 	}
-}
-
-// dependencyIdentity is the row a dependency edge installs: the selector the
-// dependent declared, never the ref it resolves to today. A bare declaration
-// stays bare; the install that first adds it decides its identity.
-func dependencyIdentity(
-	edge domain.DependencyEdge,
-) domain.Namespace {
-	bare := edge.Namespace.BareNamespace()
-	selector := declaredSelector(edge)
-	if selector == "" {
-		return bare
-	}
-	return bare.WithRef(selector)
-}
-
-func declaredSelector(
-	edge domain.DependencyEdge,
-) string {
-	if edge.Constraint != "" {
-		return edge.Constraint
-	}
-	return edge.Namespace.Ref()
 }

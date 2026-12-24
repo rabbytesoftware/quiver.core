@@ -601,6 +601,8 @@ func TestAdopt_StampsWhatWasPutThere(
 	}{
 		{"another version", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v2", Commit: "c2"}, true},
 		{"another commit of the same version", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v1", Commit: "c2"}, true},
+		{"another version without a commit", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v2"}, true},
+		{"the same version without a commit", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v1"}, false},
 		{"the same version again", domain.SelectorChannel, []domain.Resolved{before}, before, false},
 		{"a new row", domain.SelectorChannel, nil, before, true},
 		{"a manifest without a release", domain.SelectorPin, nil, domain.Resolved{Ref: "v1"}, false},

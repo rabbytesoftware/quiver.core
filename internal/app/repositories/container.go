@@ -388,14 +388,22 @@ func (c *Container) wireUsage() error {
 	if err := c.Runtime.OnRuntimeEnded(c.usage.AfterRun); err != nil {
 		return fmt.Errorf("repositories: wire usage: %w", err)
 	}
-	afterAdding := func(_ context.Context, _ domain.Namespace, arrow domain.Arrow) error {
+	afterAdding := func(
+		_ context.Context,
+		_ domain.Namespace,
+		arrow domain.Arrow,
+	) error {
 		c.usage.AfterAdoption(arrow)
 		return nil
 	}
 	if err := c.Arrow.OnArrowAdded(afterAdding); err != nil {
 		return fmt.Errorf("repositories: wire usage: %w", err)
 	}
-	afterAdvancing := func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error {
+	afterAdvancing := func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow *domain.Arrow,
+	) error {
 		return afterAdding(ctx, ns, *arrow)
 	}
 	if err := c.Arrow.OnArrowUpdated(afterAdvancing); err != nil {

@@ -49,15 +49,16 @@ func New(
 	crew := newCrew()
 	ledger := newLedger(queue, crew.wake)
 	entrance := gate.New(families)
-	concluding := conclusion.New(queue, finishersOf(performers))
-	carrier := newCarrier(crew, ledger, queue, runtime, performers, concluding, entrance)
+	conclude := conclusion.New(queue, finishersOf(performers)).Done
+	families.OnFree(crew.wake)
+	carrier := newCarrier(crew, ledger, queue, runtime, performers, conclude, entrance)
 	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier, entrance)
 	return &jobRunner{
 		queue:    queue,
 		holding:  holding,
 		crew:     crew,
 		ledger:   ledger,
-		recovery: newRecovery(ledger, queue, runtime, performers, concluding, entrance),
+		recovery: newRecovery(ledger, queue, runtime, performers, conclude, entrance),
 		sizer:    sizer,
 		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier),
 		carrier:  carrier,
@@ -102,6 +103,7 @@ func (r *jobRunner) Stop(
 }
 
 func (r *jobRunner) Wake() {
+	r.ledger.hurry()
 	r.crew.wake()
 }
 
@@ -148,8 +150,9 @@ func (r *jobRunner) step(
 		r.Wake()
 		return nil
 	}
+	r.recovery.goOn(ctx)
 	r.forgetGone(queue)
-	next, waits := r.gate.Next(ctx, queue)
+	next, waits := r.gate.Next(ctx, queue, r.fetcher.running())
 	if r.fetcher.stopReplaced(queue, next) {
 		return nil
 	}
@@ -157,6 +160,9 @@ func (r *jobRunner) step(
 		slog.WarnContext(ctx, "job runner: delete the folders no job needs", "err", err)
 	}
 	if err := r.fetcher.requeueReplaced(ctx, queue, next); err != nil {
+		return err
+	}
+	if err := r.fetcher.lead(ctx, queue); err != nil {
 		return err
 	}
 	r.sizer.start(ctx, queue)

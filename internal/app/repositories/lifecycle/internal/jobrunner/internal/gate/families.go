@@ -15,4 +15,7 @@ type Families interface {
 		ctx context.Context,
 		job downloadjob.Job,
 	) (bool, error)
+	OnFree(
+		react func(),
+	)
 }

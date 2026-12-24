@@ -13,6 +13,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -133,7 +134,7 @@ func TestJobRunner_StopLeavesTimeForWhatStopsAfterIt(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		queue := deafQueue{asked: make(chan struct{}, 1), answer: make(chan struct{})}
-		runner := jobrunner.New(queue, nil, nil, holding.New(t.TempDir()), nil)
+		runner := jobrunner.New(queue, nil, nil, holding.New(t.TempDir()), parentturn.New(nil, nil))
 		runner.Start(t.Context())
 		synctest.Wait()
 		began := time.Now()

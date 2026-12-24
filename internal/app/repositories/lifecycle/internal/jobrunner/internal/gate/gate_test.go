@@ -29,6 +29,11 @@ func (b *busy) IsFree(
 	return !b.jobs[job.ID], b.err
 }
 
+func (b *busy) OnFree(
+	func(),
+) {
+}
+
 func waiting(
 	ids ...string,
 ) (queue downloadjob.Queue) {
@@ -47,17 +52,20 @@ func TestNext_PassesOverWhoHasToWait(
 		name     string
 		families busy
 		queue    downloadjob.Queue
+		running  string
 		want     string
 	}{
-		{"the first one", busy{}, waiting("a", "b"), "a"},
-		{"the first whose family is free", busy{jobs: map[string]bool{"a": true}}, waiting("a", "b"), "b"},
-		{"nobody", busy{jobs: map[string]bool{"a": true}}, waiting("a"), ""},
-		{"one behind another job of its arrow", busy{}, behind, ""},
-		{"one whose family is not known", busy{err: assert.AnError}, waiting("a"), "a"},
+		{"the first one", busy{}, waiting("a", "b"), "", "a"},
+		{"the first whose family is free", busy{jobs: map[string]bool{"a": true}}, waiting("a", "b"), "", "b"},
+		{"nobody", busy{jobs: map[string]bool{"a": true}}, waiting("a"), "", ""},
+		{"one behind another job of its arrow", busy{}, behind, "", ""},
+		{"one whose family is not known", busy{err: assert.AnError}, waiting("a"), "", "a"},
+		{"the one that runs, although its family is busy by now", busy{jobs: map[string]bool{"a": true}}, waiting("a", "b"), "a", "a"},
+		{"one that was moved before the one that runs", busy{}, waiting("a", "b"), "b", "a"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			next, waits := New(&tc.families).Next(t.Context(), tc.queue)
+			next, waits := New(&tc.families).Next(t.Context(), tc.queue, tc.running)
 
 			assert.Equal(t, tc.want, next.ID)
 			assert.Equal(t, tc.want != "", waits)
@@ -65,7 +73,7 @@ func TestNext_PassesOverWhoHasToWait(
 	}
 }
 
-func TestTakeBack_OnceItsFamilyIsFree(
+func TestReturning_OnceItsFamilyIsFree(
 	t *testing.T,
 ) {
 	families, queue := &busy{jobs: map[string]bool{"a": true}}, waiting("a", "b")
@@ -73,19 +81,20 @@ func TestTakeBack_OnceItsFamilyIsFree(
 	_, entered, err := gate.Enter(t.Context(), queue.Jobs[0])
 	require.NoError(t, err)
 	require.False(t, entered)
-	assert.Empty(t, gate.TakeBack(t.Context(), queue))
+	assert.Empty(t, gate.Returning(t.Context(), queue))
 	families.jobs = nil
 	paused := queue
 	paused.Paused = true
 
-	assert.Empty(t, gate.TakeBack(t.Context(), paused))
-	assert.Equal(t, []string{"a"}, gate.TakeBack(t.Context(), queue))
-	assert.Empty(t, gate.TakeBack(t.Context(), queue))
+	assert.Empty(t, gate.Returning(t.Context(), paused))
+	assert.Equal(t, []string{"a"}, gate.Returning(t.Context(), queue))
+	gate.TakeBack("a")
+	assert.Empty(t, gate.Returning(t.Context(), queue))
 
-	next, _ := gate.Next(t.Context(), queue)
+	next, _ := gate.Next(t.Context(), queue, "")
 	assert.Equal(t, "b", next.ID)
 	gate.LineUp("a")
-	next, _ = gate.Next(t.Context(), queue)
+	next, _ = gate.Next(t.Context(), queue, "")
 	assert.Equal(t, "a", next.ID)
 }
 
@@ -100,6 +109,6 @@ func TestForget(
 
 	gate.Forget(func(jobID string) bool { return jobID == "a" })
 
-	next, _ := gate.Next(t.Context(), queue)
+	next, _ := gate.Next(t.Context(), queue, "")
 	assert.Equal(t, "a", next.ID)
 }

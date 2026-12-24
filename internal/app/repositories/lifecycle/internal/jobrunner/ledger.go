@@ -24,6 +24,7 @@ type ledger struct {
 
 	mu        sync.Mutex
 	unwritten map[string]func(ctx context.Context) error
+	isDue     bool
 	pause     time.Duration
 	timer     *time.Timer
 }
@@ -98,16 +99,30 @@ func (l *ledger) passed() {
 	l.mu.Lock()
 	l.timer = nil
 	l.mu.Unlock()
+	l.hurry()
 	l.wake()
+}
+
+func (l *ledger) hurry() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.isDue = true
+}
+
+func (l *ledger) takeDue() map[string]func(ctx context.Context) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.isDue {
+		return nil
+	}
+	l.isDue = false
+	return maps.Clone(l.unwritten)
 }
 
 func (l *ledger) retry(
 	ctx context.Context,
 ) {
-	l.mu.Lock()
-	entries := maps.Clone(l.unwritten)
-	l.mu.Unlock()
-	for jobID, entry := range entries {
+	for jobID, entry := range l.takeDue() {
 		l.write(ctx, jobID, entry)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -19,7 +20,7 @@ func TestAdvanceStage_WhereEachStageMayGo(
 		want answers
 	}{
 		{downloadjob.StageQueued, answers{violation, nil, violation, violation}},
-		{downloadjob.StageDownloading, answers{nil, violation, violation, violation}},
+		{downloadjob.StageDownloading, answers{nil, nil, violation, violation}},
 		{downloadjob.StageInstalling, answers{nil, nil, violation, violation}},
 		{downloadjob.StageDone, never},
 	}
@@ -70,4 +71,27 @@ func TestAdvanceStage_Leaves(
 			*queueOfJobs(jobAt("b", downloadjob.StageInstalling)),
 		},
 	})
+}
+
+func TestAdvanceStage_ADownloadIsAlwaysAtTheFront(
+	t *testing.T,
+) {
+	downloading := jobAt("c", downloadjob.StageDownloading)
+	testCases := []struct {
+		name  string
+		queue *downloadjob.Queue
+	}{
+		{"one that begins behind others", queueOfJobs(installingJob(), middleJob(), jobAt("w", downloadjob.StageQueued), lastJob(), doneJob())},
+		{"one that runs already", queueOfJobs(installingJob(), middleJob(), jobAt("w", downloadjob.StageQueued), downloading, doneJob())},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			command := AdvanceStage{ID: "c", Stage: downloadjob.StageDownloading}
+
+			require.NoError(t, command.Validate(tc.queue))
+
+			want := *queueOfJobs(installingJob(), measured(downloading, downloadjob.Progress{}), middleJob(), jobAt("w", downloadjob.StageQueued), doneJob())
+			assert.Equal(t, want, command.EmitEvent(tc.queue))
+		})
+	}
 }

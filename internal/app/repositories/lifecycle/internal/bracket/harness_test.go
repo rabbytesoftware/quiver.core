@@ -40,7 +40,7 @@ func newUC(
 		Choosing: accepting,
 		Joining:  accepting,
 		Keeping:  keeping.New(a, rt, g, noJob),
-		Removal:  removal.New(rt, rt, rt, g, parentturn.New(a), withdrawNothing, withdrawNothing),
+		Removal:  removal.New(rt, rt, rt, g, parentturn.New(a, g), withdrawNothing, withdrawNothing),
 	}, withdrawNothing, h.onUpdateEnded)
 	stranding := admission.NewStranding(a, rt, g, domain.CurrentOS())
 	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, stranding, h.kept)

@@ -194,6 +194,7 @@ type brittleQueue struct {
 	unwritable atomic.Bool
 	unreadable atomic.Bool
 	refused    chan string
+	advanced   chan string
 }
 
 func (q *brittleQueue) Queue(
@@ -227,7 +228,21 @@ func (q *brittleQueue) Advance(
 		q.refused <- string(stage) + " " + id
 		return assert.AnError
 	}
-	return q.DownloadQueue.Advance(ctx, id, stage)
+	err := q.DownloadQueue.Advance(ctx, id, stage)
+	if err == nil {
+		q.advanced <- string(stage) + " " + id
+	}
+	return err
+}
+
+func (q *brittleQueue) awaitStage(
+	stage downloadjob.Stage,
+	id string,
+) {
+	wanted := string(stage) + " " + id
+	for wanted != <-q.advanced {
+		continue
+	}
 }
 
 func (q *brittleQueue) heal() {
@@ -258,6 +273,14 @@ func (r rows) Get(
 	return &domain.Arrow{Extends: &domain.Extends{Arrow: parent.BareNamespace()}}, nil
 }
 
+func (r rows) ParentOf(
+	_ context.Context,
+	ns domain.Namespace,
+) (parent domain.Namespace, linked bool, err error) {
+	parent, linked = r[ns]
+	return parent, linked, nil
+}
+
 type harness struct {
 	t       *testing.T
 	core    *fakeCore
@@ -275,7 +298,7 @@ func newHarness(
 	t.Helper()
 	folder := t.TempDir()
 	stored := openQueue(t)
-	queue := &brittleQueue{DownloadQueue: stored, refused: make(chan string, 100)}
+	queue := &brittleQueue{DownloadQueue: stored, refused: make(chan string, 100), advanced: make(chan string, 1000)}
 	h := &harness{
 		t:       t,
 		queue:   queue,
@@ -292,10 +315,9 @@ func newHarness(
 			ended:    make(chan domainRuntime.ArrowRuntime, 1),
 		},
 	}
-	h.turns = parentturn.New(h.extends)
+	h.turns = parentturn.New(h.extends, h.extends)
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core}
 	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.turns)
-	h.turns.OnFree(func() { h.runner.Wake() })
 	require.NoError(t, queue.OnChanged(h.changed))
 	stored.Ready()
 	t.Cleanup(func() { require.NoError(t, h.runner.Stop(context.Background())) })

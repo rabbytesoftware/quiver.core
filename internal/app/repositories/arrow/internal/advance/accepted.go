@@ -34,7 +34,10 @@ func (a *advancer) NewestFitting(
 func (a *advancer) fitting(
 	identity domain.Namespace,
 	current *domain.Arrow,
-) func(context.Context, *domain.Arrow) (bool, error) {
+) func(
+	ctx context.Context,
+	arrow *domain.Arrow,
+) (bool, error) {
 	return func(
 		ctx context.Context,
 		arrow *domain.Arrow,
@@ -101,7 +104,10 @@ func (a *advancer) NewestAccepted(
 
 func asking(
 	accepts func(extension domain.Arrow) bool,
-) func(context.Context, *domain.Arrow) (bool, error) {
+) func(
+	ctx context.Context,
+	arrow *domain.Arrow,
+) (bool, error) {
 	return func(
 		_ context.Context,
 		arrow *domain.Arrow,

@@ -32,17 +32,15 @@ func requireWaiting(
 	return nil
 }
 
-func requireFrontOrDownloading(
+func requireFront(
 	current *downloadjob.Queue,
 	id string,
 ) error {
 	if err := requireWaiting(current, id); err != nil {
 		return err
 	}
-	queue := queueOf(current)
-	job, _ := queue.Find(id)
-	front, _ := queue.Front()
-	if front.ID != id && job.Stage != downloadjob.StageDownloading {
+	front, _ := queueOf(current).Front()
+	if front.ID != id {
 		return refused(apperrors.ErrDownloadNotFront)
 	}
 	return nil

@@ -21,7 +21,7 @@ func (c Pause) ShouldSnapshot() bool {
 func (c Pause) Validate(
 	current *downloadjob.Queue,
 ) error {
-	return requireFrontOrDownloading(current, c.ID)
+	return requireFront(current, c.ID)
 }
 
 func (c Pause) EmitEvent(

@@ -72,6 +72,11 @@ type Lifecycle interface {
 		ctx context.Context,
 	) error
 	Start() error
+	MoveJob(
+		ctx context.Context,
+		id string,
+		position int,
+	) error
 	StartJobs(
 		ctx context.Context,
 	)
@@ -90,6 +95,7 @@ type Lifecycle interface {
 type lifecycle struct {
 	*enqueuer
 	*withdrawer
+	*mover
 
 	runtime  Runtime
 	queue    Queue
@@ -116,7 +122,7 @@ func New(
 	settler := settle.New(arrow, runtime, targets, inFlight, held)
 	withdrawing := &withdrawer{queue: queue, holding: held}
 	services := service.New(arrow, runtime, graph)
-	turns := parentturn.New(arrow)
+	turns := parentturn.New(arrow, graph)
 	accepting := admission.New(arrow, runtime, graph, domain.CurrentOS())
 	leaving := removal.New(runtime, runtime, runtime, graph, turns, withdrawing.Withdraw, withdrawing.requireNotInstalling)
 	dependencies := deps.New(arrow, runtime, services, deps.Family{
@@ -135,11 +141,11 @@ func New(
 		downloadjob.VerbUpdate:  updater,
 	}
 	jobs := jobrunner.New(queue, runtime, performers, held, turns)
-	turns.OnFree(jobs.Wake)
 	open := &openJobs{queue: queue, runtime: runtime}
 	return &lifecycle{
 		enqueuer:   &enqueuer{arrow: arrow, queue: queue, open: open, holding: held, deps: dependencies, updater: updater},
 		withdrawer: withdrawing,
+		mover:      &mover{queue: queue, isFree: turns.IsFree},
 		runtime:    runtime,
 		queue:      queue,
 		removal:    leaving,

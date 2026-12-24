@@ -54,7 +54,8 @@ func (s *sizer) start(
 	ctx context.Context,
 	queue downloadjob.Queue,
 ) {
-	for _, jobID := range s.gate.TakeBack(ctx, queue) {
+	for _, jobID := range s.gate.Returning(ctx, queue) {
+		s.gate.TakeBack(jobID)
 		s.askAgain(jobID)
 	}
 	for _, job := range queue.Waiting() {

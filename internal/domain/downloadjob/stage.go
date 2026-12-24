@@ -30,7 +30,7 @@ func (s Stage) CanAdvanceTo(
 	case StageQueued:
 		return next == StageDownloading || next == StageInstalling
 	case StageDownloading:
-		return next == StageQueued || next == StageInstalling
+		return next == StageDownloading || next == StageQueued || next == StageInstalling
 	case StageInstalling, StageDone, StageFailed, StageCancelled:
 	}
 	return false

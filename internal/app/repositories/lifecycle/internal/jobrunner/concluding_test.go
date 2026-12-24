@@ -2,7 +2,9 @@ package jobrunner_test
 
 import (
 	"context"
+	"slices"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -90,4 +92,27 @@ func TestJobRunner_ConcludesOfARunThatWasCarriedOut(
 	h.runner.Wake()
 	assert.Equal(t, "a", <-core.tried)
 	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, h.reach("a", downloadjob.StageDone).Ending)
+}
+
+func TestJobRunner_AConclusionThatFailsForGoodIsNotTriedWithEveryTurn(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		const failures = 10
+		h, core := finishingHarness(t, slices.Repeat([]error{assert.AnError}, failures)...)
+		h.extends[nsOf("a")] = nsOf("server")
+		h.core.runtimes[nsOf("a")] = succeeded("a")
+		require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+		h.start()
+		synctest.Wait()
+		tried := len(core.tried)
+		assert.Less(t, tried, failures)
+		done, _, err := h.turns.TakeToUninstall(nsOf("server"), nil)
+		require.NoError(t, err)
+		done()
+		synctest.Wait()
+
+		assert.Len(t, core.tried, tried)
+	})
 }

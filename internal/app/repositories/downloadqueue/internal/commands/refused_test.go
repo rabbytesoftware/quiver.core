@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
 func TestRefused_KeepsItsReason(
@@ -19,7 +18,7 @@ func TestRefused_KeepsItsReason(
 	require.ErrorIs(t, err, apperrors.ErrDownloadFinished)
 }
 
-func TestRequireFrontOrDownloading(
+func TestRequireFront(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -34,17 +33,7 @@ func TestRequireFrontOrDownloading(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.id, func(t *testing.T) {
-			require.ErrorIs(t, requireFrontOrDownloading(fullQueue(false), tc.id), tc.want)
+			require.ErrorIs(t, requireFront(fullQueue(false), tc.id), tc.want)
 		})
 	}
-}
-
-func TestRequireFrontOrDownloading_OneBehindAWaitingJob(
-	t *testing.T,
-) {
-	queue := queueOfJobs(jobAt("a", downloadjob.StageQueued), jobAt("b", downloadjob.StageDownloading), jobAt("c", downloadjob.StageQueued))
-
-	require.NoError(t, requireFrontOrDownloading(queue, "a"))
-	require.NoError(t, requireFrontOrDownloading(queue, "b"))
-	require.ErrorIs(t, requireFrontOrDownloading(queue, "c"), apperrors.ErrDownloadNotFront)
 }

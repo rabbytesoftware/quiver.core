@@ -96,9 +96,11 @@ func TestLedger_AWriteThatFailsWhileAnotherIsTriedAgain_IsKept(
 		}
 		book.write(t.Context(), "a", beginSteps)
 
+		book.hurry()
 		book.retry(t.Context())
 		assert.True(t, book.holds("a"), "the ending is still to be written")
 
+		book.hurry()
 		book.retry(t.Context())
 		assert.False(t, book.holds("a"))
 		assert.Equal(t, []int{2, 2}, []int{len(stage.at), len(ending.at)})
@@ -125,8 +127,29 @@ func checkRefusal(
 	refused := &writes{began: time.Now(), fails: 1, reason: reason}
 
 	book.write(t.Context(), "a", refused.entry)
+	book.hurry()
 	book.retry(t.Context())
 
 	assert.False(t, book.holds("a"))
 	assert.Len(t, refused.at, 1)
+}
+
+func TestLedger_AnEntryHasItsOwnTime(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		book := newLedger(nil, func() {})
+		defer book.close()
+		full := &writes{began: time.Now(), fails: 9, reason: assert.AnError}
+		book.write(t.Context(), "a", full.entry)
+
+		for range 5 {
+			book.retry(t.Context())
+		}
+		assert.Len(t, full.at, 1)
+
+		book.hurry()
+		book.retry(t.Context())
+		assert.Len(t, full.at, 2)
+	})
 }

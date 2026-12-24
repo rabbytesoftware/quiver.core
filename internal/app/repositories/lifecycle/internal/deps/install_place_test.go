@@ -192,14 +192,38 @@ func gainingATool(
 	_ *domain.Arrow,
 	_ *domain.Arrow,
 ) models.DepDiff {
-	return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: "github.com/acme/tool@stable"}}}
+	return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: "github.com/acme/tool", Constraint: "v2.*"}}}
+}
+
+func TestPlanInstall_ADefaultVersionNobodyInstallsIsNotAskedAbout(
+	t *testing.T,
+) {
+	l, record := newLibrary(), &kinRecord{release: *extending(rollingRow)}
+	l.extending(record)
+	l.graph.DiffDepsFn = gainingATool
+	l.graph.ResolveFn = func(_ context.Context, ns domain.Namespace) (models.Plan, error) {
+		if ns == "github.com/acme/tool" {
+			return nil, assert.AnError
+		}
+		return nil, nil
+	}
+
+	_, needed, err := l.depsWith(record).PlanInstall(t.Context(), rollingRow, nil)
+
+	require.NoError(t, err)
+	assert.True(t, needed)
 }
 
 func planning(
 	plan models.Plan,
 	err error,
 ) func(context.Context, domain.Namespace) (models.Plan, error) {
-	return func(context.Context, domain.Namespace) (models.Plan, error) { return plan, err }
+	return func(_ context.Context, ns domain.Namespace) (models.Plan, error) {
+		if ns != "github.com/acme/tool@v2.*" {
+			return nil, nil
+		}
+		return plan, err
+	}
 }
 
 func TestPlanInstall_ADependencyThatCannotBeResolvedChangesNothing(

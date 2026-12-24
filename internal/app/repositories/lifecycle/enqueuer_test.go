@@ -308,3 +308,27 @@ func TestInstall_AClientThatLeavesAfterThePlanLeavesTheJob(
 	require.NoError(t, err)
 	assert.Equal(t, job, found)
 }
+
+func TestInstall_AClientThatLeavesWhileAJobIsOpenIsMarkedAllTheSame(
+	t *testing.T,
+) {
+	arrow, marked := cataloguedArrow(), make(chan error, 2)
+	h := newLifecycle(t, arrow, runtimeIn(&arrowState{state: domain.ArrowStateAbsent}), &mocks.MockGraph{})
+	arrow.MarkUserInstalledFn = func(ctx context.Context, _ domain.Namespace) error {
+		marked <- ctx.Err()
+		return nil
+	}
+	_, _, err := h.lc.Install(t.Context(), row, nil)
+	require.NoError(t, err)
+	client, leave := context.WithCancel(t.Context())
+	arrow.ExistsFn = func(context.Context, domain.Namespace) (bool, error) {
+		leave()
+		return true, nil
+	}
+
+	_, queued, err := h.lc.Install(client, row, nil)
+
+	require.NoError(t, err)
+	assert.True(t, queued)
+	assert.Equal(t, []error{nil, nil}, []error{<-marked, <-marked})
+}

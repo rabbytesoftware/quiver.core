@@ -78,12 +78,12 @@ func (p *installPlanner) requireResolvable(
 	release domain.Arrow,
 ) error {
 	for _, edge := range p.plans.DiffDeps(&domain.Arrow{}, &release).Added {
-		plan, err := p.plans.Resolve(ctx, edge.Namespace)
+		plan, err := p.plans.Resolve(ctx, edge.Identity())
 		if err != nil {
 			return fmt.Errorf("resolve deps: %w", err)
 		}
 		if slices.Contains(namespacesOf(plan), ns) {
-			return fmt.Errorf("resolve deps: %s needs %s: %w", edge.Namespace, ns, deptree.ErrCyclicDependency)
+			return fmt.Errorf("resolve deps: %s needs %s: %w", edge.Identity(), ns, deptree.ErrCyclicDependency)
 		}
 	}
 	return nil

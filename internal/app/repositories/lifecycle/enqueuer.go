@@ -39,7 +39,7 @@ func (e *enqueuer) Install(
 		return downloadjob.Job{}, false, fmt.Errorf("install: %w", err)
 	}
 	if queued {
-		return job, true, e.deps.MarkWanted(ctx, ns)
+		return job, true, e.deps.MarkWanted(context.WithoutCancel(ctx), ns)
 	}
 	return e.enqueue(ctx, downloadjob.Job{
 		Namespace: ns, Verb: downloadjob.VerbInstall, Variables: vars,

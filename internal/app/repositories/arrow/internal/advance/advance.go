@@ -253,7 +253,7 @@ func (a *advancer) adoptOnto(
 	}
 	if advance {
 		command := advanceTo(ns, m, resolved)
-		command.InstalledAt = adoptedAt(resolved)
+		command.InstalledAt = time.Now().UTC()
 		return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
 	}
 	err := a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{

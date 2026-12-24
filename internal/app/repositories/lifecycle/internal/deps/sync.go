@@ -113,10 +113,12 @@ func (d *deps) retireRemovedDep(
 	d.retire(ctx, depNs, ns, depState)
 }
 
-func edgesToNs(edges []domain.DependencyEdge) []domain.Namespace {
+func edgesToNs(
+	edges []domain.DependencyEdge,
+) []domain.Namespace {
 	ns := make([]domain.Namespace, 0, len(edges))
 	for _, e := range edges {
-		ns = append(ns, e.Namespace)
+		ns = append(ns, e.Identity())
 	}
 	return ns
 }

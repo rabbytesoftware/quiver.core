@@ -75,6 +75,96 @@ func TestFamilies_WhoWaitsForTheParentHoldsNobodyElse(
 	b.reach("skins", downloadjob.StageDone)
 }
 
+func (h *harness) order() (ids []string) {
+	h.t.Helper()
+	queue, err := h.queue.Queue(h.t.Context())
+	require.NoError(h.t, err)
+	for _, job := range queue.Waiting() {
+		ids = append(ids, job.ID)
+	}
+	return ids
+}
+
+func TestFamilies_TheOneThatDownloadsIsAtTheFront(
+	t *testing.T,
+) {
+	b := updatingParent(t)
+	other := b.crowd()
+	b.queue.awaitStage(downloadjob.StageDownloading, "other")
+	assert.Equal(t, []string{"other", "maps", "skins"}, b.order())
+
+	require.NoError(t, b.queue.Move(t.Context(), "maps", 0))
+	b.queue.awaitStage(downloadjob.StageDownloading, "other")
+	assert.Equal(t, []string{"other", "maps", "skins"}, b.order())
+	b.updating.end <- nil
+	b.reach("server", downloadjob.StageDone)
+
+	other.end <- nil
+	both := b.nextTwo()
+	assert.Contains(t, both, "install other")
+	assert.Contains(t, both, "fetch v1 maps")
+	assert.Empty(t, b.core.stopped, "the running download isn't put back")
+}
+
+func TestFamilies_ThePausedOneStaysAtTheFront(
+	t *testing.T,
+) {
+	b := updatingParent(t)
+	b.crowd()
+	require.NoError(t, b.queue.Pause(t.Context(), "other"))
+	assert.Equal(t, "fetch v1 other", <-b.core.stopped)
+
+	b.updating.end <- nil
+	b.reach("server", downloadjob.StageDone)
+	assert.Equal(t, []string{"other", "maps", "skins"}, b.order())
+	require.NoError(t, b.queue.Resume(t.Context(), "other"))
+
+	b.next("fetch v1", "other")
+}
+
+func TestFamilies_ThePausedOneStaysAtTheFrontOverARestart(
+	t *testing.T,
+) {
+	b := updatingParent(t)
+	b.crowd()
+	require.NoError(t, b.queue.Pause(t.Context(), "other"))
+	assert.Equal(t, "fetch v1 other", <-b.core.stopped)
+	b.updating.end <- nil
+	b.reach("server", downloadjob.StageDone)
+	require.NoError(t, b.runner.Stop(t.Context()))
+
+	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: b.core, downloadjob.VerbUpdate: b.core}
+	b.runner = jobrunner.New(b.queue, b.core, performers, b.held, b.turns)
+	b.start()
+	b.reach("other", downloadjob.StageQueued)
+	assert.Equal(t, []string{"other", "maps", "skins"}, b.order())
+	require.NoError(t, b.queue.Resume(t.Context(), "other"))
+
+	b.next("fetch v1", "other")
+}
+
+func TestFamilies_ADownloadWhoseFamilyGetsBusyGoesOnAndWaitsThen(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.extends[nsOf("maps")] = nsOf("server")
+	h.enqueue("maps")
+	h.start()
+	fetching := h.next("fetch v1", "maps")
+	done, _, err := h.turns.TakeToUninstall(nsOf("server"), nil)
+	require.NoError(t, err)
+	h.enqueue("other")
+
+	fetching.end <- nil
+
+	h.next("fetch v1", "other").end <- nil
+	h.next("install", "other").end <- nil
+	assert.Equal(t, downloadjob.StageQueued, h.stages()["maps"])
+	done()
+	h.next("fetch v1", "maps").end <- nil
+	h.next("install", "maps").end <- nil
+}
+
 func TestFamilies_WhoWaitsCanBeCancelled(
 	t *testing.T,
 ) {
@@ -138,7 +228,7 @@ func TestFamilies_WhatARestartFoundWaitsForTheFamilyToo(
 	h := newHarness(t)
 	h.enqueueUpdate("server", nsOf("server"))
 	require.NoError(t, h.queue.Advance(t.Context(), "server", downloadjob.StageInstalling))
-	done, _, err := h.turns.TakeToUninstall(nsOf("server"))
+	done, _, err := h.turns.TakeToUninstall(nsOf("server"), nil)
 	require.NoError(t, err)
 
 	h.start()
@@ -204,6 +294,11 @@ func (unreadable) Enter(
 	downloadjob.Job,
 ) (done func(), entered bool, err error) {
 	return nil, false, assert.AnError
+}
+
+func (unreadable) OnFree(
+	func(),
+) {
 }
 
 func (unreadable) IsFree(

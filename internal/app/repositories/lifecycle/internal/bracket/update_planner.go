@@ -110,7 +110,7 @@ func (p *updatePlanner) Orders(
 	gained := p.graph.DiffDeps(current, target.Arrow).Added
 	declared := make([]domain.Namespace, 0, len(gained))
 	for _, edge := range gained {
-		declared = append(declared, edge.Namespace)
+		declared = append(declared, edge.Identity())
 	}
 	orders, err := p.deps.OrdersOf(ctx, job, declared)
 	if err != nil {

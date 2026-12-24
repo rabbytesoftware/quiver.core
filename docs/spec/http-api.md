@@ -535,7 +535,7 @@ Every install and every update is a job in one queue. Its files are downloaded f
 |---|---|---|
 | GET | `/download` | The queue and the finished jobs. With an upgrade header, the live stream |
 | DELETE | `/download` | Clears the finished jobs |
-| POST | `/download/{job}/pause` | Pauses the queue. The job must be at the front, or be the one that downloads |
+| POST | `/download/{job}/pause` | Pauses the queue. The job must be at the front |
 | POST | `/download/{job}/resume` | Lets the queue go on. The same rule |
 | POST | `/download/{job}/move` | Body `{"position": 2}`. 0 is "Download now", and also ends a pause. A number past the end means last |
 | DELETE | `/download/{job}` | Cancels a job whose steps haven't started |
@@ -563,7 +563,7 @@ A job is `installing` from the moment its files are here until the arrow's row i
 
 A job that is still `queued` or `downloading` refuses neither. It is cancelled.
 
-Uninstalling an arrow whose extension is updated or installed answers `state_violation` too, with `{"namespaces": [...]}`: the arrow of the family that is busy. A job of an extension stays `queued` while its parent, or another extension of it, is updated, installed or uninstalled, and the jobs behind it go on. So the job that downloads isn't always the one at position 0.
+Uninstalling an arrow whose extension is updated or installed answers `state_violation` too, with `{"namespaces": [...]}`: the arrow of the family that is busy. A job of an extension stays `queued` while its parent, or another extension of it, is updated, installed or uninstalled, and the jobs behind it go on. The job that downloads, or the paused one, is always at position 0: a job that starts to download moves there. Moving a job that has to wait to 0 puts it at 1, behind that one, and ends no pause.
 
 Errors: 400 (no position, or a negative one), 404 (no such job), 422 (it isn't at the front, its steps started, or it is finished), 500.
 

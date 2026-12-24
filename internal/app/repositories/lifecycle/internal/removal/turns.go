@@ -9,9 +9,11 @@ import (
 type Turns interface {
 	TakeToUninstall(
 		parent domain.Namespace,
+		extensions []domain.Namespace,
 	) (done func(), holder domain.Namespace, err error)
 	AwaitToUninstall(
 		ctx context.Context,
 		parent domain.Namespace,
+		extensions []domain.Namespace,
 	) (done func(), err error)
 }

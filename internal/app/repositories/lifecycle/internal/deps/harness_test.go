@@ -74,7 +74,7 @@ func (h *harness) family(
 		Choosing: accepting,
 		Joining:  accepting,
 		Keeping:  keeping.New(a, rt, g, noJob),
-		Removal:  atOnce{removal.New(rt, rt, rt, g, parentturn.New(a), h.withdraw, idle)},
+		Removal:  atOnce{removal.New(rt, rt, rt, g, parentturn.New(a, g), h.withdraw, idle)},
 	}
 }
 

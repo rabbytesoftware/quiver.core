@@ -25,6 +25,7 @@ import (
 
 type Store interface {
 	Extensions
+	NewRows
 	Releases
 
 	List(
@@ -51,14 +52,6 @@ type Store interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
-	ResolveNew(
-		ctx context.Context,
-		ns domain.Namespace,
-		exists func(
-			ctx context.Context,
-			ns domain.Namespace,
-		) (bool, error),
-	) (identity domain.Namespace, arrow *domain.Arrow, err error)
 	ResolveInstall(
 		ctx context.Context,
 		ns domain.Namespace,

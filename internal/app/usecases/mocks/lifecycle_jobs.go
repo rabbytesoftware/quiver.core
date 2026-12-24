@@ -56,6 +56,14 @@ func (m *MockLifecycleJobs) Withdraw(
 	return nil
 }
 
+func (m *MockLifecycleJobs) MoveJob(
+	context.Context,
+	string,
+	int,
+) error {
+	return nil
+}
+
 func (m *MockLifecycleJobs) StartJobs(
 	context.Context,
 ) {

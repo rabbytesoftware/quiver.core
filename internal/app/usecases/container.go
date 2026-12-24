@@ -76,7 +76,7 @@ func New(
 	return &Container{
 		Arrow:      arrowUC,
 		Runtime:    runtimeUC,
-		Download:   NewDownloadUsecase(repos.Downloads),
+		Download:   NewDownloadUsecase(repos.Downloads, repos.Lifecycle.MoveJob),
 		Collection: quiverUC,
 		Search:     searchUC,
 		Discovery:  discoveryUC,

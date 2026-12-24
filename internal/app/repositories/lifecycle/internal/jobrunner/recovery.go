@@ -7,7 +7,6 @@ import (
 	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/gate"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -18,9 +17,13 @@ type recovery struct {
 	queue      Queue
 	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
-	conclusion conclusion.Conclusion
-	gate       *gate.Gate
-	done       bool
+	finishWell func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error
+	gate    *gate.Gate
+	waiting map[string]downloadjob.Job
+	done    bool
 }
 
 func newRecovery(
@@ -28,11 +31,15 @@ func newRecovery(
 	queue Queue,
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
-	concluding conclusion.Conclusion,
+	finishWell func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error,
 	entrance *gate.Gate,
 ) *recovery {
 	return &recovery{
-		ledger: ledger, queue: queue, runtime: runtime, performers: performers, conclusion: concluding, gate: entrance,
+		ledger: ledger, queue: queue, runtime: runtime, performers: performers, finishWell: finishWell, gate: entrance,
+		waiting: map[string]downloadjob.Job{},
 	}
 }
 
@@ -69,7 +76,10 @@ func (r *recovery) recoverJob(
 func (r *recovery) write(
 	ctx context.Context,
 	job downloadjob.Job,
-	entry func(ctx context.Context, job downloadjob.Job) error,
+	entry func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error,
 ) {
 	r.ledger.write(ctx, job.ID, func(ctx context.Context) error { return entry(ctx, job) })
 }
@@ -81,6 +91,18 @@ func (r *recovery) queueAgain(
 	return r.queue.Advance(context.WithoutCancel(ctx), job.ID, downloadjob.StageQueued)
 }
 
+func (r *recovery) goOn(
+	ctx context.Context,
+) {
+	for jobID, job := range r.waiting {
+		if !r.gate.IsFree(ctx, job) {
+			continue
+		}
+		delete(r.waiting, jobID)
+		r.write(ctx, job, r.concludeInTurn)
+	}
+}
+
 func (r *recovery) concludeInTurn(
 	ctx context.Context,
 	job downloadjob.Job,
@@ -90,7 +112,8 @@ func (r *recovery) concludeInTurn(
 		return err
 	}
 	if !entered {
-		return fmt.Errorf("the family of %s is busy", job.Namespace)
+		r.waiting[job.ID] = job
+		return nil
 	}
 	defer leave()
 	return r.conclude(ctx, job)
@@ -115,7 +138,7 @@ func (r *recovery) conclude(
 		slog.WarnContext(ctx, "job runner: a finished run could not be recorded", "job", job.ID, "ns", job.Namespace, "err", err)
 		return r.finish(ctx, job, failureOf(err))
 	}
-	return r.conclusion.Done(ctx, job)
+	return r.finishWell(ctx, job)
 }
 
 func (r *recovery) interrupt(

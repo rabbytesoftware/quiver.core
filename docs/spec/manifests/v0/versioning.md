@@ -743,8 +743,8 @@ network. It requires a namespace with a selector and a manifest filename.
 An existing row that is not user-installed is promoted (`SetUserInstalled`): whoever adopts
 a row installed it.
 
-An adoption with a commit that creates the row or moves it to another commit or version stamps
-`InstalledAt`: what is on disk was put there now, and no job says so. A client can tell by it that
+An adoption that moves a row to another commit or version stamps `InstalledAt`, also when only the
+ref is known, and so does one with a commit that creates the row: what is on disk was put there now, and no job says so. A client can tell by it that
 a failed update from before is over. The arrow's size is measured again, as after an install. The
 same version announced again changes nothing.
 

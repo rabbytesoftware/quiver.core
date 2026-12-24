@@ -18,6 +18,11 @@ type Queue interface {
 		ctx context.Context,
 		id string,
 	) error
+	Move(
+		ctx context.Context,
+		id string,
+		position int,
+	) error
 	Find(
 		ctx context.Context,
 		ns domain.Namespace,

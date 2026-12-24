@@ -47,10 +47,11 @@ func (g *Gate) sendAway(
 func (g *Gate) Next(
 	ctx context.Context,
 	queue downloadjob.Queue,
+	running string,
 ) (next downloadjob.Job, waits bool) {
 	waiting := queue.Waiting()
 	at := slices.IndexFunc(waiting, func(job downloadjob.Job) bool {
-		return !g.isAway(job.ID) && g.mayEnter(ctx, queue, job)
+		return job.ID == running || !g.isAway(job.ID) && g.mayEnter(ctx, queue, job)
 	})
 	if at < 0 {
 		return downloadjob.Job{}, false
@@ -58,7 +59,7 @@ func (g *Gate) Next(
 	return waiting[at], true
 }
 
-func (g *Gate) TakeBack(
+func (g *Gate) Returning(
 	ctx context.Context,
 	queue downloadjob.Queue,
 ) (jobIDs []string) {
@@ -69,7 +70,6 @@ func (g *Gate) TakeBack(
 		if !g.isSentAway(job.ID) || !g.mayEnter(ctx, queue, job) {
 			continue
 		}
-		g.takeBack(job.ID)
 		jobIDs = append(jobIDs, job.ID)
 	}
 	return jobIDs
@@ -80,9 +80,13 @@ func (g *Gate) mayEnter(
 	queue downloadjob.Queue,
 	job downloadjob.Job,
 ) bool {
-	if queue.IsBehindAnother(job) {
-		return false
-	}
+	return !queue.IsBehindAnother(job) && g.IsFree(ctx, job)
+}
+
+func (g *Gate) IsFree(
+	ctx context.Context,
+	job downloadjob.Job,
+) bool {
 	isFree, err := g.families.IsFree(ctx, job)
 	if err != nil {
 		slog.WarnContext(ctx, "job runner: whom a job has to wait for", "job", job.ID, "ns", job.Namespace, "err", err)
@@ -107,7 +111,7 @@ func (g *Gate) isSentAway(
 	return g.away[jobID]
 }
 
-func (g *Gate) takeBack(
+func (g *Gate) TakeBack(
 	jobID string,
 ) {
 	g.mu.Lock()

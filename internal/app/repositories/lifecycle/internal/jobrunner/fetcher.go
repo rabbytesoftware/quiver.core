@@ -67,6 +67,27 @@ func (f *fetcher) stopReplaced(
 	return true
 }
 
+func (f *fetcher) running() (jobID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fetching == nil {
+		return ""
+	}
+	return f.fetching.jobID
+}
+
+func (f *fetcher) lead(
+	ctx context.Context,
+	queue downloadjob.Queue,
+) error {
+	running := f.running()
+	front, _ := queue.Front()
+	if running == "" || front.ID == running {
+		return nil
+	}
+	return f.queue.Advance(context.WithoutCancel(ctx), running, downloadjob.StageDownloading)
+}
+
 func (f *fetcher) requeueReplaced(
 	ctx context.Context,
 	queue downloadjob.Queue,

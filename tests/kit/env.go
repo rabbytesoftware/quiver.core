@@ -285,7 +285,7 @@ func BuildEnv(
 ) *Env {
 	t.Helper()
 
-	ctx, cancel := context.WithCancel(context.Background()) // #nosec G118 -- cancel is called inside closeFn, which is invoked by e.Close()
+	ctx, cancel := context.WithCancel(context.Background())
 
 	cfg := envConfig{}
 	for _, opt := range opts {
@@ -342,7 +342,7 @@ func BuildEnv(
 	runDone := make(chan struct{})
 	go func() {
 		defer close(runDone)
-		apiContainer.Run(ln) //nolint:errcheck
+		_ = apiContainer.Run(ln)
 	}()
 
 	states := newStateWatcher(t, baseURL, socketPath)
@@ -353,7 +353,7 @@ func BuildEnv(
 	closeHTTP := func() {
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer shutdownCancel()
-		apiContainer.Shutdown(shutdownCtx) //nolint:errcheck
+		_ = apiContainer.Shutdown(shutdownCtx)
 		<-runDone
 		states.close()
 		arrows.close()

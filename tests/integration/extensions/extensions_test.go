@@ -339,7 +339,7 @@ func (s *ExtensionsSuite) TestExtensions_OneNamedAsAToolIsRefusedAlsoWithItsPare
 
 func (s *ExtensionsSuite) resolved(
 	ns string,
-) (installed string, ahead string) {
+) (installed, ahead string) {
 	detail := s.detail(ns)
 	if detail.Available == nil {
 		return detail.ResolvedRef, ""

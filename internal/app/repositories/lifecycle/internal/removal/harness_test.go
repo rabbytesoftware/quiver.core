@@ -2,6 +2,7 @@ package removal
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -53,13 +54,23 @@ func newFamily() *family {
 }
 
 func (f *family) removal() *Removal {
-	return f.removalInTurn(parentturn.New(f))
+	return f.removalInTurn(parentturn.New(f, f))
 }
 
 func (f *family) removalInTurn(
 	turns Turns,
 ) *Removal {
 	return New(f, f, f, f, turns, f.withdraw, f.mayWait)
+}
+
+func (f *family) ParentOf(
+	_ context.Context,
+	extension domain.Namespace,
+) (parent domain.Namespace, linked bool, err error) {
+	if slices.Contains(f.linked, extension) {
+		return server, true, nil
+	}
+	return "", false, nil
 }
 
 func (f *family) Get(
