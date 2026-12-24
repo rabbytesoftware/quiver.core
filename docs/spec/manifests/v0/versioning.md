@@ -665,7 +665,7 @@ sequenceDiagram
    same restore follows a commit that stamps nothing because the target moved (step 7). The
    host has no part in it, so it also works when the host doesn't answer. When Core ends in
    the middle of an update, the next start does the same before the job ends with
-   `interrupted`: the arrow is `ready`, or `outdated` by its badge, on the version it had,
+   `interrupted`, but only once the step that ran has ended ([runtime.md](../../runtime.md#after-a-restart)): the arrow is `ready`, or `outdated` by its badge, on the version it had,
    and Start, Stop and Uninstall run that version's steps. A kept manifest counts only for
    the version the row says is installed, so a row that moved on meanwhile (§10.2) is left
    alone. The kept manifest goes only when the update is recorded, when the installed manifest

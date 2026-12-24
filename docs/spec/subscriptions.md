@@ -311,7 +311,9 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 | `Stopping` | the same one, no interface | `stop.TakeBack` → `runtime.recovered.<ns>` (state → Running, with the run that was being stopped) |
 | `Stopping` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
 | `Stopping` | gone | `RecoverInterrupted` (state → Ready) |
-| `Draining` / `Installing` / `Uninstalling` / `Updating` | ended if its step had an interface | `RecoverInterrupted` (state → Absent for installing and for the uninstall of an arrow the person did not install, Ready for the others) |
+| `Installing` / `Updating` | the same one | the process is ended, then `RecoverInterrupted` (state → Absent for installing, Ready for updating) |
+| `Installing` / `Updating` | gone, or another program | `RecoverInterrupted`, with the same states |
+| `Draining` / `Uninstalling` | ended if its step had an interface | `RecoverInterrupted` (state → Ready; Absent for the uninstall of an arrow the person did not install) |
 | any state, with a method beside the arrow | ended | `side.End{cancelled}` → `runtime.side_ended.<ns>`, before the row itself is looked at |
 | `Running`, saved without a birth | its number is in use | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
 | `Ready` / `Absent` / `Detached` / `Removed` / `Outdated` | — | none |
