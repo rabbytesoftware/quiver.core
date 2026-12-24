@@ -359,6 +359,10 @@ Forget-as-a-Service (asynx v0.4.0) supplies the `OnForget` event that the arrow 
 
 **Searching the index.** Every word of the query is tested as a substring of the arrow's identity and texts. The full-text table takes part only when a word is long enough for a trigram, and then only ranks: it never leaves a row out. Its subquery is `MATERIALIZED`, or SQLite would scan and score it again for every row.
 
+**Extensions in the index.** `extends`, `extension_type` and `accepts` (the accepted types as JSON) are written from the manifest with the rest of `IndexMeta`; `IndexMetaOf(arrow)` takes from an arrow everything the vault can't read itself. A row has the first two or the last, never both. `IndexQuery.Extends` and `ExtensionType` keep the extensions of one arrow and of one type.
+
+**A tag twice.** A manifest may repeat a tag, and the index writes it once: the tag is part of a key, and refusing the second would make the arrow impossible to find.
+
 **Stars in the index.** Only a search learns stars, and its row expires with the index TTL. Caching the same `namespace@ref` again without a number (a manifest read, an install) keeps the newest number any ref of that namespace has, so a later write never forgets what a search found.
 
 ---

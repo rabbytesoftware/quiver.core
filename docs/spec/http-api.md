@@ -238,7 +238,7 @@ Asking stores nothing. `usage` on the detail changes after an install or an upda
 
 Returns full detail for a single arrow including current state, the active run (if any), and the most recent completed return. Supports WS upgrade — same dispatch as `GET /arrow`.
 
-The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `stars` (omitted while unknown), `usage` (`{bytes, files, measured_at}`, omitted until it is measured once and while nothing is installed), `active_run` (nullable), `last_return` (nullable), `methods`. `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended; `active_run` carries a `pid` for service-style executions.
+The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `stars` (omitted while unknown), `extends` and `extension_type` (on an extension only), `accepts` (on an arrow that takes extensions only, §6.4), `usage` (`{bytes, files, measured_at}`, omitted until it is measured once and while nothing is installed), `active_run` (nullable), `last_return` (nullable), `methods`. `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended; `active_run` carries a `pid` for service-style executions.
 
 **Methods.** `methods` is what the arrow can do on this computer, in the order to show it: `install`, `update`, `execute`, `stop` and `uninstall` as far as it has them, then its custom methods in the manifest's order. It is `[]` when there is nothing to run here, never null.
 
@@ -393,7 +393,7 @@ Registered from `internal/api/v0/endpoints/search/routes.go`.
 
 | Method | Path | Summary |
 |---|---|---|
-| GET | `/search?q=&limit=&os=` | Offline search over the catalog and the vault index ("Lane A") |
+| GET | `/search?q=&limit=&os=&extends=&type=` | Offline search over the catalog and the vault index ("Lane A") |
 | POST | `/search/discover` | Start a network discovery pass; **202** with a job id |
 | GET | `/search/discover/{job}` | Job summary; with `Upgrade: websocket`, the result stream ([websocket.md § 3.4](websocket.md)) |
 
@@ -402,6 +402,16 @@ Registered from `internal/api/v0/endpoints/search/routes.go`.
 **Limit.** `limit` (default 25, cap 100) counts arrows, not refs: the vault lane keeps every ref of the best-ranked bare namespaces, and the merged answer is cut to `limit` only after ranking and grouping.
 
 **OS filter.** `os` selects arrows whose compiled targets include that platform, in both lanes. The discovery stream applies the same rule to its own results through `?os=` on the WebSocket, so passing the same value to both keeps them consistent.
+
+**Extensions of one arrow.** `extends` (an arrow's namespace without a version) and `type` (one of its types) are parameters of `GET /search` and fields of the body of `POST /search/discover`. With `extends`:
+
+- `q` has to hold a word, else 400 with `search_words_required`. An `extends` that isn't one namespace without a version is 400 with `invalid_namespace`, and `type` without `extends` is 400.
+- `GET /search` stays offline. It answers with the extensions in the library, and with those that were seen, in a followed collection or by a search, when the arrow they extend accepts them. That is asked of the versions of the arrow in the library or, when there are none, of the manifest the vault keeps of it. An arrow this computer knows nothing about accepts nothing.
+- The pass asks the hosts for one topic, `quiver-ext-<name>`, instead of the general ones, and makes no second search without a topic. A candidate is streamed when its manifest extends exactly that arrow, with that type, and the arrow accepts it; every other one counts as skipped. If neither the library nor the vault has the extended arrow, it is read from its host first.
+
+An extension is an arrow, so one with the topic `quiver-arrow` is in the general search too. The texts and the topic are in [manifests/v0/arrow.md §3.5](manifests/v0/arrow.md).
+
+**What an arrow extends and accepts.** The arrow list, the arrow detail, search results (the home shelves and the stream included) and the members of a collection carry `extends` and `extension_type` on an extension, and `accepts` on an arrow that takes extensions: `[{key, label, plural}]` in the manifest's order. Each is omitted on every other arrow.
 
 **Stream vs. re-query.** Every result a discovery pass streams has been written to the vault index before it is emitted, so the re-query for the same text (same `os`, `limit` large enough for the result set) returns it, keyed by the same bare `namespace`. The stream is unranked and its rows describe only what the pass knew; clients replace it with the re-query once the stream closes. `known` is true when the arrow is already on this machine, in the catalog or as a manifest in the vault index, so every `GET /search` result has it. A client that shows a streamed row over its own list keeps its own row when `known` is true. `installed` is narrower: the catalog holds the arrow. `provenance` is empty when the pass doesn't know it, and `compatible_os` is what the last compile found; the install resolves it again. A contract test (`internal/api/v0/dto/search_contract_test.go`) pins the shared key.
 

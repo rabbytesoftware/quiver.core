@@ -167,6 +167,19 @@ netbridge:                   # optional — declared port intent
     default: integer         # optional — default port (1..65535 if non-zero)
     required: boolean        # optional (default: false)
 
+extends:                     # optional — makes this an extension of another arrow, see §3.4
+  arrow: string              # required within extends — a namespace without a version
+  type: string               # required within extends — a type that arrow lists
+
+extensions:                  # optional — the types of extension this arrow accepts, see §3.5
+  <type>:
+    label: string            # required
+    plural: string           # required
+    install: {fetch, run}    # required — each one text or a list, `*` stands for one piece
+    update: {fetch, run}     # optional — follows install when it isn't listed
+    uninstall: {fetch, run}  # optional, like execute, stop and methods
+    allow: [string]          # optional — ports, dependencies
+
 targets:                     # required — at least one entry; see §4
   <target-key>:
     base: string             # optional — parent target key (see §5)
@@ -224,7 +237,23 @@ classDiagram
         +Metadata metadata
         +Variable[] variables
         +PortDef[] netbridge
+        +Extends extends
+        +Map~string,ExtensionType~ extensions
         +Map~string,Target~ targets
+    }
+    class Extends {
+        +string arrow
+        +string type
+    }
+    class ExtensionType {
+        +string label
+        +string plural
+        +Map~string,StepRule~ rules
+        +string[] allow
+    }
+    class StepRule {
+        +string[] fetch
+        +string[] run
     }
     class Metadata {
         +string name
@@ -287,6 +316,9 @@ classDiagram
     ArrowManifest --> Metadata
     ArrowManifest --> Variable
     ArrowManifest --> PortDef
+    ArrowManifest --> Extends
+    ArrowManifest --> ExtensionType
+    ExtensionType --> StepRule
     ArrowManifest --> Target
     Target --> Lifecycle
     Target --> Method
@@ -345,6 +377,101 @@ A port is open from the moment the run has begun until it has ended, however it 
 client asks the person before a method that opens one, and names the ports, so give them names
 a person can read. A router may refuse: the program then runs as always and can be reached
 from this computer and the local network.
+
+### 3.4 `extends:` — an extension of another arrow
+
+An arrow that adds something to another arrow says which one, and as what:
+
+```yaml
+extends:
+  arrow: github.com/char2cs/crowbar   # one exact namespace, without a version
+  type: extension                     # a type that arrow lists in `extensions:`
+```
+
+Both keys are required. `arrow` is compared letter by letter: a fork lives under another
+namespace, so it isn't the arrow this one extends. An extension has steps of its own like any
+arrow, and one built-in name more, `${PARENT_PATH}`, the folder of the arrow it extends. Only
+the `command` of a `run` step of an extension may use it.
+
+The arrow it extends decides what those steps may be (§3.5). Core refuses an extension that
+doesn't fit when it is added to a library that has the arrow it extends, and keeps the manifest
+a row has when an update or a new read of it brings one that doesn't fit. With several versions
+of the extended arrow in the library, one that accepts it is enough. The manifest of the
+installed version is put back after a failed update without being asked about.
+
+### 3.5 `extensions:` — what an arrow accepts
+
+```yaml
+extensions:
+  extension:                          # the type, as `extends.type` names it
+    label: Extension
+    plural: Extensions
+    install:
+      fetch: https://github.com/*/*/releases/download/*/*.crowbar-ext
+      run: ${PARENT_PATH}/crowbar ext install ./*.crowbar-ext
+    uninstall:
+      run: ${PARENT_PATH}/crowbar ext uninstall *
+    allow: [ports]
+```
+
+| Key | Meaning |
+|-----|---------|
+| `label`, `plural` | Required. What people see for one and for several. The types are shown in the order they are written |
+| `install` | Required. What the steps of `install` may be |
+| `update`, `uninstall`, `execute`, `stop` | The same for each of these. One that isn't listed isn't allowed, except `update`, which then follows `install` |
+| `methods` | The same for every custom method |
+| `<method>.fetch`, `<method>.run` | One text or a list. A `fetch` step's `url` or a `run` step's `command` must fit one of them. Without a text for that kind of step, the method can't have one |
+| `allow` | A list of `ports`, `dependencies` or both. Empty unless written |
+
+`extract`, `portable` and `signal` steps need no text. A method whose steps are only those is
+listed with an empty entry, such as `stop: {}`.
+
+**How a text is read.** Everything but `*` stands for itself; nothing is escaped. A `*` is one
+piece of text and never empty. It holds letters, digits, `.` `_` `-` `+` `@` `:` `=` and names
+Quiver fills in, such as `${REF}`: the built-in names (§10.1) and the ports the extension
+declares. It starts with a letter, a digit, `_` or such a name, and never has two dots in a
+row. So it can't take in a space, a slash, a character the shell reads, an option or `..`. The
+whole text has to fit, not a part of it. It is compared with what the author of the extension
+wrote, before names are filled in. Where a step has one text a platform, the one for this
+computer counts. A value of another arrow (`${namespace.NAME}`) is never part of a `*`, because
+that arrow decides what it holds.
+
+**What no extension may have**, whatever the type says:
+
+- a `fetch`, `extract` or `portable` step that reads or writes outside its own folder: `..`, a
+  full path, or a name that isn't `${INSTALL_PATH}` or `${WORKDIR}` at the start, or `${REF}`,
+  `${PLATFORM}`, `${ARROW_NAMESPACE}` or a port of its own inside;
+- `preinstalled` steps, `variables`, `expose`, or `extensions` of its own;
+- `elevated` or `ui` on a step;
+- `netbridge` unless the type allows `ports`, and `tools` or `services` unless it allows
+  `dependencies`.
+
+The check is `extensionfit.ExtensionFit` ([domain.md](../../domain.md) §2). It names every problem at
+once, with a fixed rule:
+
+| Rule | Problem |
+|------|---------|
+| `other_parent` | `extends.arrow` is another arrow, or the arrow extends nothing |
+| `unknown_extension_type` | The extended arrow has no such type |
+| `variables_not_allowed`, `extensions_not_allowed`, `expose_not_allowed` | A part no extension may have |
+| `ports_not_allowed`, `dependencies_not_allowed` | A part this type doesn't allow |
+| `method_not_allowed` | A method the type doesn't list, or `preinstalled` |
+| `fetch_not_allowed`, `run_not_allowed` | A step that fits no text |
+| `outside_folder` | A path outside the extension's own folder |
+| `elevated_not_allowed`, `ui_not_allowed` | A key no step of an extension may have |
+| `step_not_allowed` | A type of step no manifest writes |
+
+A problem about a step also has `method`, `step` (its place in the method, from 0) and `text`
+(what was written). One about a method has only `method`.
+
+**Being found.** An extension sets the repository topic `quiver-ext-<name>`, where the name is the
+last part of the extended arrow's namespace in lower case, with everything but letters, digits and
+hyphens turned into a hyphen, cut at 39 characters. The topic only makes it a candidate: its
+manifest is read, and it is shown when it extends exactly that arrow and fits. With the topic
+`quiver-arrow` as well, it is also in the general search.
+
+A Core from before these keys refuses a manifest with either of them, because its schema refuses
+keys it doesn't know.
 
 ---
 
@@ -1191,6 +1318,8 @@ targets:
       uninstall: []
 ```
 
+An extension (§3.4) is never probed: what it adds lives in the arrow it extends.
+
 **When it runs.** At `Add` time (`POST /v0/arrow/:ns`), after the manifest resolves and
 *before* the catalog row is written. It is not a state transition and it does not appear in
 the state diagram: it runs while the Arrow has no runtime aggregate at all.
@@ -1296,8 +1425,9 @@ ones.
 | `${PLATFORM}` | Current platform as `GOOS/GOARCH` (e.g. `linux/amd64`) |
 | `${ARROW_UI_LISTEN}` | Unix socket address the arrow serves its interface on. Set only for a method with a `run` step whose `ui` listens; valid only in that run's `command`; see §8.5 |
 | `${REF}` | The git ref the arrow resolved to (e.g. `v1.2.0`, `main`) — during `_update`, the ref being updated to — verbatim, with no version derived from it. Never the selector: `pkg@stable` runs with `${REF} = v1.2.0` |
+| `${PARENT_PATH}` | Home directory of the arrow this one extends. Valid only in the `command` of an extension's `run` steps, `preinstalled` left out; see §3.4 |
 
-These five names, plus `${ARROW_UI_LISTEN}`, are also registered in `VariableRefsRule.buildKnownVars` so step-field
+These names are also registered in `VariableRefsRule.buildKnownVars` so step-field
 references to them do not trigger `unresolved_variable` errors.
 
 `preinstalled:` steps get a strict subset of this table — only `${ARROW_NAMESPACE}`,
@@ -1401,6 +1531,8 @@ is a separate `*.go` file under `internal/engine/manifold/ruleset/arrow/`.
 | `base_integrity` | `base_integrity.go` | No cycles in `base:`; parent must exist |
 | `overrideable_keys` | `overrideable_keys.go` | Every key is `*` or contains `/`; bare OS names rejected |
 | `overrideable_coverage` | `overrideable_coverage.go` | Every concrete OS the target matches is reachable; abstract targets skipped |
+| `extension_shape` | `internal/extensionrule/shape_rule.go` | `extends.arrow` is one namespace without a version and `extends.type` isn't empty (`invalid_extends`); every type in `extensions` has a name, a `label`, a `plural` and `install`, and allows only `ports` and `dependencies` (`invalid_extension_type`) |
+| `extension_wildcard` | `internal/extensionrule/wildcard_rule.go` | No text in `extensions` is empty or has two `*` in a row (`invalid_wildcard`) |
 
 ### Compiled rules (run on the per-OS resolved `domain.Target` map)
 
@@ -1408,7 +1540,7 @@ is a separate `*.go` file under `internal/engine/manifold/ruleset/arrow/`.
 |------|------|----------------|
 | `tools_services` | `tools_services.go` | Same namespace must not appear in both `tools:` and `services:` of one target |
 | `export_static` | `export_static.go` | Resolved export values must not contain `${` (no variable interpolation) |
-| `variable_refs` | `variable_refs.go` | Every `${TOKEN}` (without `.` or `:`) must resolve to a known name; `preinstalled` steps are held to the restricted set in §8.6 |
+| `variable_refs` | `variable_refs.go` | Every `${TOKEN}` (without `.` or `:`) must resolve to a known name; `${PARENT_PATH}` is known only in an extension's commands; `preinstalled` steps are held to the restricted set in §8.6 |
 | `service_package` | `service_package.go` | Manifest must not mix service targets and package targets |
 | `lifecycle_pairs` | `lifecycle_pairs.go` | `install`/`uninstall` paired, unless `install` is workdir-anchored `fetch`/`extract` only (§8.3); `stop` requires `execute` |
 | `service_consumer_lifecycle` | `service_consumer_lifecycle.go` | Targets with `services:` must define both `execute` and `stop` |
