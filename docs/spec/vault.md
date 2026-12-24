@@ -344,6 +344,12 @@ Every `Put*` writes to a temp file in the destination directory and `os.Rename`s
 
 Forget-as-a-Service (asynx v0.4.0) supplies the `OnForget` event that the arrow repository wires to `DeleteWorkDir`. The collection repository wires its own `OnForget` to `DeleteCollection` symmetrically. Vault has no Asynx import — all reaction wiring happens in the app layer.
 
+**Confidence in the index.** The row of an auto-made arrow keeps its generator's name, its level, and the level on this machine (`host_confidence`), read from the generator's platforms when the row is written. Results show the same level as the arrow's page without reading the manifest again. The column is empty for a manifest made before Fletcher kept platforms apart.
+
+**Columns of the index.** `AutoMigrate` only adds columns, so renaming one leaves the cached rows behind in the old name without an error. `TestOpenIndex_ColumnsAreStable` pins every column and its position, and only a deliberate change of the schema may edit its list.
+
+**Searching the index.** Every word of the query is tested as a substring of the arrow's identity and texts. The full-text table takes part only when a word is long enough for a trigram, and then only ranks: it never leaves a row out. Its subquery is `MATERIALIZED`, or SQLite would scan and score it again for every row.
+
 **Stars in the index.** Only a search learns stars, and its row expires with the index TTL. Caching the same `namespace@ref` again without a number (a manifest read, an install) keeps the newest number any ref of that namespace has, so a later write never forgets what a search found.
 
 ---

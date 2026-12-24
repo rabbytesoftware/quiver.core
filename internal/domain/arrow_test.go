@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 )
 
 func TestArrowState_IsActive_RunningReturnsTrue(t *testing.T) {
@@ -313,6 +315,30 @@ func TestArrow_CompatibleOS(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, Arrow{Targets: tc.targets}.CompatibleOS())
+		})
+	}
+}
+
+func TestArrow_HostConfidence(
+	t *testing.T,
+) {
+	split := map[OS]assessment.Assessment{OSWindowsARM64: {Confidence: "medium"}}
+	testCases := []struct {
+		name      string
+		generator *ArrowGenerator
+		host      OS
+		want      string
+	}{
+		{name: "declared", host: OSWindowsARM64},
+		{name: "a platform it covers", generator: &ArrowGenerator{Name: "fletcher/1", Confidence: "high", Platforms: split}, host: OSWindowsARM64, want: "medium"},
+		{name: "a platform it does not cover", generator: &ArrowGenerator{Name: "fletcher/1", Confidence: "high", Platforms: split}, host: OSLinuxAMD64},
+		{name: "made before the split", generator: &ArrowGenerator{Name: "fletcher/1", Confidence: "high"}, host: OSWindowsARM64},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			arrow := Arrow{ArrowMeta: ArrowMeta{Generator: tc.generator}}
+
+			assert.Equal(t, tc.want, arrow.HostConfidence(tc.host))
 		})
 	}
 }

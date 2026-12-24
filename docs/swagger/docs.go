@@ -2201,6 +2201,20 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "assessment.Assessment": {
+            "type": "object",
+            "properties": {
+                "confidence": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "config.API": {
             "type": "object",
             "properties": {
@@ -2439,8 +2453,20 @@ const docTemplate = `{
                 "confidence": {
                     "type": "string"
                 },
+                "general_warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "name": {
                     "type": "string"
+                },
+                "platforms": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/assessment.Assessment"
+                    }
                 },
                 "warnings": {
                     "type": "array",

@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 )
 
 func TestSearchResultDTOFrom(
@@ -316,4 +317,20 @@ func TestSearchResultDTO_Results_MatchesContract(
 	t *testing.T,
 ) {
 	contractexample.ContractExample(t, "testdata/contract/search_results.json", searchResults())
+}
+
+func TestSearchResultDTO_HostConfidence(
+	t *testing.T,
+) {
+	streamed := dto.SearchResultDTOFromDiscovery(discovery.Result{
+		Arrow: domain.Arrow{ArrowMeta: domain.ArrowMeta{Generator: &domain.ArrowGenerator{
+			Name:       "fletcher/1",
+			Confidence: "medium",
+			Platforms:  map[domain.OS]assessment.Assessment{domain.CurrentOS(): {Confidence: "high"}},
+		}}},
+	})
+	searched := dto.SearchResultDTOFrom(models.SearchResult{HostConfidence: "high"})
+
+	assert.Equal(t, "high", streamed.HostConfidence)
+	assert.Equal(t, "high", searched.HostConfidence)
 }

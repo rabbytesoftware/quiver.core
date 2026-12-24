@@ -12,6 +12,7 @@ import (
 
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 )
 
 const testIndexTTL = 720 * time.Hour
@@ -66,12 +67,9 @@ func TestOpenIndex_IsIdempotent(t *testing.T) {
 	require.NoError(t, second.close())
 }
 
-// TestOpenIndex_ColumnsAreStable pins every column name and its position.
-// AutoMigrate only ever adds columns, so a renamed one becomes a second, empty
-// column and orphans the cached rows without raising an error. Refactors that
-// move fields between row structs and embedded domain types have to leave this
-// list untouched; only a deliberate schema change may edit it.
-func TestOpenIndex_ColumnsAreStable(t *testing.T) {
+func TestOpenIndex_ColumnsAreStable(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name    string
 		table   string
@@ -84,6 +82,7 @@ func TestOpenIndex_ColumnsAreStable(t *testing.T) {
 				"namespace", "ref", "name", "description", "license", "url",
 				"icon", "banner", "stars", "source", "filename", "branch",
 				"seen_at", "row_expire_at", "generator", "confidence",
+				"host_confidence",
 			},
 		},
 		{
@@ -875,4 +874,31 @@ func TestIndex_FindStars_QueryError(
 
 	require.Error(t, err)
 	assert.Nil(t, got)
+}
+
+func TestIndex_Search_KeepsTheConfidenceOnThisMachine(
+	t *testing.T,
+) {
+	idx := newTestIndex(t)
+	now := time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC)
+	meta := testMeta()
+	meta.Arrow.Generator = &domain.ArrowGenerator{
+		Name:       "fletcher/1",
+		Confidence: "medium",
+		Platforms: map[domain.OS]assessment.Assessment{
+			domain.CurrentOS(): {Confidence: "high"},
+			"another/machine":  {Confidence: "medium", Warnings: []string{"emulated"}},
+		},
+	}
+	require.NoError(t, idx.upsert("github.com/u/r@v1", ManifestFile{Filename: "ARROW.md"}, meta, now, testIndexTTL))
+
+	rows, err := idx.search(IndexQuery{Text: "chrom", Limit: 10}, now)
+
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, &domain.ArrowGenerator{
+		Name:       "fletcher/1",
+		Confidence: "medium",
+		Platforms:  map[domain.OS]assessment.Assessment{domain.CurrentOS(): {Confidence: "high"}},
+	}, rows[0].Meta.Arrow.Generator)
 }

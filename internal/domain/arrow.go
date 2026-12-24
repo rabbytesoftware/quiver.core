@@ -78,6 +78,15 @@ func (a Arrow) Confidence() string {
 	return a.Generator.Confidence
 }
 
+func (a Arrow) HostConfidence(
+	host OS,
+) string {
+	if a.Origin() == ArrowOriginDeclared {
+		return ""
+	}
+	return a.Generator.Platforms[host].Confidence
+}
+
 type ArrowMedia struct {
 	Icon   string `yaml:"icon"   json:"icon"   gorm:"column:icon"`
 	Banner string `yaml:"banner" json:"banner" gorm:"column:banner"`

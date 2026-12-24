@@ -239,8 +239,10 @@ The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license
 | `generator` | Heuristics that produced the manifest, e.g. `fletcher/1` |
 | `confidence` | `high` \| `medium` \| `low` |
 | `warnings` | Omitted when empty; any of `assumed_arch`, `emulated`, `windows_exe_unverified`, `name_mismatch`, `unpinned_rolling_tag` |
+| `platforms` | By `os/arch`: the `confidence` on that platform and its own `warnings`, always a list. Omitted for a manifest made before platforms were kept apart |
+| `general_warnings` | The warnings that belong to the whole arrow (`name_mismatch`, `unpinned_rolling_tag`), omitted when empty |
 
-The arrow list items (`GET /arrow`) carry `origin` (always present) and `confidence` (omitted unless the arrow is inferred); discovery search results carry both, each omitted when empty. Search results from the vault lane (arrows Quiver has cached but not catalogued) report them too: the vault index stores the generator name and confidence.
+The arrow list items (`GET /arrow`) carry `origin` (always present) and `confidence` (omitted unless the arrow is inferred); discovery search results carry both, each omitted when empty. All of them also carry `host_confidence`, the level on the machine the daemon runs on, omitted when it isn't known, so a card and the arrow's page say the same. Search results from the vault lane (arrows Quiver has cached but not catalogued) report them too: the vault index stores the generator name and both levels.
 
 **Expose results.** Exposure is reported as ordinary steps of the run. An `_install` or `_update` of an arrow that declares `expose` entries ends with one step of type `expose` per entry (title `Expose <kind> <name>`): `completed` when the entry was placed; `completed` with a `note` (for example `nothing exposed: no executable found`) and no `error` when an `auto` entry resolved to nothing — expected when a manifest declares both a `cli` and a `desktop` `auto` entry and the archive holds only one; `failed`, with the reason in `error`, when Quiver declined it — for example a name owned by another arrow or by the user. A failed `expose` step never fails the run. An `_uninstall` of such an arrow starts with one step of type `unexpose` (`Remove exposed entries`).
 

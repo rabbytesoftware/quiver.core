@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -433,4 +434,26 @@ func TestSearch_VaultLaneRequestIsWidenedByCatalogHits(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, 7, v.SearchArrowsQuery.Limit)
+}
+
+func TestSearch_SaysTheConfidenceOnThisMachine(
+	t *testing.T,
+) {
+	generator := &domain.ArrowGenerator{
+		Name:       "fletcher/1",
+		Confidence: "medium",
+		Platforms:  map[domain.OS]assessment.Assessment{domain.CurrentOS(): {Confidence: "high"}},
+	}
+	hit := catalogHit("github.com/user/pkg", "pkg", "v1.0.0")
+	hit.Metadata.Generator = generator
+	row := vaultRow("github.com/user/seen", "v2.0.0", "seen pkg", 12)
+	row.Meta.Arrow.Generator = generator
+	uc := newSearch([]models.CatalogHit{hit}, nil, []vault.IndexRow{row}, nil, nil, nil)
+
+	got, err := uc.Search(context.Background(), models.SearchQuery{Text: "pkg"})
+
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, "high", got[0].HostConfidence)
+	assert.Equal(t, "high", got[1].HostConfidence)
 }

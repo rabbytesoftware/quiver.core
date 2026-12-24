@@ -128,19 +128,20 @@ func catalogResult(
 	}
 
 	return models.SearchResult{
-		Namespace:    bare,
-		Name:         hit.Metadata.Name,
-		Description:  hit.Metadata.Description,
-		Tags:         hit.Metadata.Tags,
-		Media:        hit.Metadata.Media,
-		Versions:     sortedRefs(hit.Refs),
-		CompatibleOS: hit.Metadata.CompatibleOS(),
-		Provenance:   provenance,
-		Installed:    true,
-		Known:        true,
-		Stars:        hit.Metadata.Stars,
-		Origin:       hit.Metadata.Origin(),
-		Confidence:   hit.Metadata.Confidence(),
+		Namespace:      bare,
+		Name:           hit.Metadata.Name,
+		Description:    hit.Metadata.Description,
+		Tags:           hit.Metadata.Tags,
+		Media:          hit.Metadata.Media,
+		Versions:       sortedRefs(hit.Refs),
+		CompatibleOS:   hit.Metadata.CompatibleOS(),
+		Provenance:     provenance,
+		Installed:      true,
+		Known:          true,
+		Stars:          hit.Metadata.Stars,
+		Origin:         hit.Metadata.Origin(),
+		Confidence:     hit.Metadata.Confidence(),
+		HostConfidence: hit.Metadata.HostConfidence(domain.CurrentOS()),
 	}
 }
 
@@ -188,21 +189,23 @@ func seenResult(
 	if _, ok := followed[bare]; ok {
 		provenance = models.ProvenanceCollection
 	}
+	arrow := domain.Arrow{ArrowMeta: row.Meta.Arrow}
 
 	return models.SearchResult{
-		Namespace:    bare,
-		Name:         row.Meta.Arrow.Name,
-		Description:  row.Meta.Arrow.Description,
-		Tags:         row.Meta.Arrow.Tags,
-		Media:        row.Meta.Arrow.Media,
-		Versions:     []string{row.Ref},
-		CompatibleOS: row.Meta.OS,
-		Provenance:   provenance,
-		Known:        true,
-		Stars:        models.FoundStars(row.Meta.Stars),
-		Source:       row.Meta.Source,
-		Origin:       domain.Arrow{ArrowMeta: row.Meta.Arrow}.Origin(),
-		Confidence:   domain.Arrow{ArrowMeta: row.Meta.Arrow}.Confidence(),
+		Namespace:      bare,
+		Name:           row.Meta.Arrow.Name,
+		Description:    row.Meta.Arrow.Description,
+		Tags:           row.Meta.Arrow.Tags,
+		Media:          row.Meta.Arrow.Media,
+		Versions:       []string{row.Ref},
+		CompatibleOS:   row.Meta.OS,
+		Provenance:     provenance,
+		Known:          true,
+		Stars:          models.FoundStars(row.Meta.Stars),
+		Source:         row.Meta.Source,
+		Origin:         arrow.Origin(),
+		Confidence:     arrow.Confidence(),
+		HostConfidence: arrow.HostConfidence(domain.CurrentOS()),
 	}
 }
 

@@ -39,16 +39,17 @@ func ArrowListItemDTOFrom(
 	a models.ArrowListDTO,
 ) ArrowListItemDTO {
 	return ArrowListItemDTO{
-		Namespace:    string(a.Namespace),
-		Name:         a.Name,
-		Description:  a.Description,
-		Tags:         a.Tags,
-		Media:        a.Media,
-		Versions:     installedVersionItems(a.Versions),
-		Origin:       a.Origin,
-		Confidence:   a.Confidence,
-		CompatibleOS: platformNames(a.CompatibleOS),
-		Stars:        a.Stars,
+		Namespace:      string(a.Namespace),
+		Name:           a.Name,
+		Description:    a.Description,
+		Tags:           a.Tags,
+		Media:          a.Media,
+		Versions:       installedVersionItems(a.Versions),
+		Origin:         a.Origin,
+		Confidence:     a.Confidence,
+		HostConfidence: a.HostConfidence,
+		CompatibleOS:   platformNames(a.CompatibleOS),
+		Stars:          a.Stars,
 	}
 }
 

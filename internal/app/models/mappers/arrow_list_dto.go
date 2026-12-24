@@ -2,24 +2,27 @@ package mappers
 
 import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 func ArrowListDTOsFrom(
 	views []models.ArrowView,
+	host domain.OS,
 ) []models.ArrowListDTO {
 	result := make([]models.ArrowListDTO, 0, len(views))
 	for _, view := range views {
 		result = append(result, models.ArrowListDTO{
-			Namespace:    view.Namespace,
-			Name:         view.Metadata.Name,
-			Description:  view.Metadata.Description,
-			Tags:         view.Metadata.Tags,
-			Media:        view.Metadata.Media,
-			Versions:     installedVersions(view.Versions),
-			Origin:       view.Metadata.Origin(),
-			Confidence:   view.Metadata.Confidence(),
-			CompatibleOS: view.Metadata.CompatibleOS(),
-			Stars:        view.Metadata.Stars,
+			Namespace:      view.Namespace,
+			Name:           view.Metadata.Name,
+			Description:    view.Metadata.Description,
+			Tags:           view.Metadata.Tags,
+			Media:          view.Metadata.Media,
+			Versions:       installedVersions(view.Versions),
+			Origin:         view.Metadata.Origin(),
+			Confidence:     view.Metadata.Confidence(),
+			HostConfidence: view.Metadata.HostConfidence(host),
+			CompatibleOS:   view.Metadata.CompatibleOS(),
+			Stars:          view.Metadata.Stars,
 		})
 	}
 	return result

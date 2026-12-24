@@ -194,14 +194,30 @@ func (u *arrowUsecase) List(
 	if err != nil {
 		return nil, err
 	}
-	for i, view := range views {
-		for j, ver := range view.Versions {
-			if state, stateErr := u.runtime.GetState(ctx, ver.Namespace); stateErr == nil {
-				views[i].Versions[j].State = state
-			}
-		}
+	for _, view := range views {
+		u.fillStates(ctx, view.Versions)
 	}
-	return mappers.ArrowListDTOsFrom(views), nil
+	return mappers.ArrowListDTOsFrom(views, domain.CurrentOS()), nil
+}
+
+func (u *arrowUsecase) fillStates(
+	ctx context.Context,
+	versions []models.VersionView,
+) {
+	for i, version := range versions {
+		versions[i].State = u.stateOf(ctx, version)
+	}
+}
+
+func (u *arrowUsecase) stateOf(
+	ctx context.Context,
+	version models.VersionView,
+) domain.ArrowState {
+	state, err := u.runtime.GetState(ctx, version.Namespace)
+	if err != nil {
+		return version.State
+	}
+	return state
 }
 
 func (u *arrowUsecase) Get(

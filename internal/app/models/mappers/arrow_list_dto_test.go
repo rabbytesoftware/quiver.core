@@ -9,14 +9,19 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/mappers"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 )
 
-func TestArrowListDTOsFrom_Empty(t *testing.T) {
-	result := mappers.ArrowListDTOsFrom(nil)
+func TestArrowListDTOsFrom_Empty(
+	t *testing.T,
+) {
+	result := mappers.ArrowListDTOsFrom(nil, domain.OSLinuxAMD64)
 	assert.Empty(t, result)
 }
 
-func TestArrowListDTOsFrom_MediaMapped(t *testing.T) {
+func TestArrowListDTOsFrom_MediaMapped(
+	t *testing.T,
+) {
 	views := []models.ArrowView{
 		{
 			Namespace: "github.com/org/repo",
@@ -28,13 +33,15 @@ func TestArrowListDTOsFrom_MediaMapped(t *testing.T) {
 			},
 		},
 	}
-	result := mappers.ArrowListDTOsFrom(views)
+	result := mappers.ArrowListDTOsFrom(views, domain.OSLinuxAMD64)
 	assert.Len(t, result, 1)
 	assert.Equal(t, "https://example.com/icon.png", result[0].Media.Icon)
 	assert.Equal(t, "https://example.com/banner.png", result[0].Media.Banner)
 }
 
-func TestArrowListDTOsFrom_MapsVersions(t *testing.T) {
+func TestArrowListDTOsFrom_MapsVersions(
+	t *testing.T,
+) {
 	at := time.Now().UTC()
 	lastUsed := at.Add(time.Hour)
 	views := []models.ArrowView{
@@ -56,7 +63,7 @@ func TestArrowListDTOsFrom_MapsVersions(t *testing.T) {
 		},
 	}
 
-	result := mappers.ArrowListDTOsFrom(views)
+	result := mappers.ArrowListDTOsFrom(views, domain.OSLinuxAMD64)
 
 	assert.Len(t, result, 1)
 	dto := result[0]
@@ -72,10 +79,9 @@ func TestArrowListDTOsFrom_MapsVersions(t *testing.T) {
 	assert.Equal(t, lastUsed, ver.LastUsedAt)
 }
 
-// A catalog row that has never been installed still names the ref it is filed
-// under; that it is not on disk is State and InstalledAt's to report, and the
-// Ref must not go empty to say it.
-func TestArrowListDTOsFrom_UninstalledVersionStillNamesItsRef(t *testing.T) {
+func TestArrowListDTOsFrom_UninstalledVersionStillNamesItsRef(
+	t *testing.T,
+) {
 	views := []models.ArrowView{
 		{
 			Namespace: "github.com/org/repo",
@@ -89,7 +95,7 @@ func TestArrowListDTOsFrom_UninstalledVersionStillNamesItsRef(t *testing.T) {
 		},
 	}
 
-	result := mappers.ArrowListDTOsFrom(views)
+	result := mappers.ArrowListDTOsFrom(views, domain.OSLinuxAMD64)
 
 	assert.Len(t, result, 1)
 	assert.Len(t, result[0].Versions, 1)
@@ -100,7 +106,9 @@ func TestArrowListDTOsFrom_UninstalledVersionStillNamesItsRef(t *testing.T) {
 	assert.True(t, ver.LastUsedAt.IsZero())
 }
 
-func TestArrowListDTOsFrom_VersionCarriesResolvedRef(t *testing.T) {
+func TestArrowListDTOsFrom_VersionCarriesResolvedRef(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name     string
 		metadata domain.Arrow
@@ -118,7 +126,7 @@ func TestArrowListDTOsFrom_VersionCarriesResolvedRef(t *testing.T) {
 					Namespace: "github.com/org/repo@stable",
 					Metadata:  tc.metadata,
 				}},
-			}})
+			}}, domain.OSLinuxAMD64)
 
 			assert.Len(t, result[0].Versions, 1)
 			assert.Equal(t, "stable", result[0].Versions[0].Ref)
@@ -127,7 +135,9 @@ func TestArrowListDTOsFrom_VersionCarriesResolvedRef(t *testing.T) {
 	}
 }
 
-func TestArrowListDTOsFrom_OriginAndConfidence(t *testing.T) {
+func TestArrowListDTOsFrom_OriginAndConfidence(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name           string
 		generator      *domain.ArrowGenerator
@@ -144,7 +154,7 @@ func TestArrowListDTOsFrom_OriginAndConfidence(t *testing.T) {
 				Metadata:  domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Repo", Generator: tc.generator}},
 			}}
 
-			result := mappers.ArrowListDTOsFrom(views)
+			result := mappers.ArrowListDTOsFrom(views, domain.OSLinuxAMD64)
 
 			assert.Len(t, result, 1)
 			assert.Equal(t, tc.wantOrigin, result[0].Origin)
@@ -162,7 +172,7 @@ func TestArrowListDTOsFrom_PlatformsAndStars(
 			Targets: map[domain.OS]domain.Target{domain.OSLinuxAMD64: {}, domain.OSDarwinARM64: {}},
 			Stars:   new(1240),
 		},
-	}})
+	}}, domain.OSLinuxAMD64)
 
 	assert.Equal(t, []models.ArrowListDTO{{
 		Namespace:    "github.com/org/repo",
@@ -171,4 +181,20 @@ func TestArrowListDTOsFrom_PlatformsAndStars(
 		CompatibleOS: []domain.OS{domain.OSDarwinARM64, domain.OSLinuxAMD64},
 		Stars:        new(1240),
 	}}, result)
+}
+
+func TestArrowListDTOsFrom_HostConfidence(
+	t *testing.T,
+) {
+	views := []models.ArrowView{{Metadata: domain.Arrow{ArrowMeta: domain.ArrowMeta{Generator: &domain.ArrowGenerator{
+		Name:       "fletcher/1",
+		Confidence: "medium",
+		Platforms:  map[domain.OS]assessment.Assessment{domain.OSLinuxAMD64: {Confidence: "high"}},
+	}}}}}
+
+	onLinux := mappers.ArrowListDTOsFrom(views, domain.OSLinuxAMD64)
+	onWindows := mappers.ArrowListDTOsFrom(views, domain.OSWindowsAMD64)
+
+	assert.Equal(t, "high", onLinux[0].HostConfidence)
+	assert.Empty(t, onWindows[0].HostConfidence)
 }

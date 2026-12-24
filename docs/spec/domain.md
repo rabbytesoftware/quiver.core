@@ -114,9 +114,11 @@ manifold contexts) — in those uses the installation fields stay zero.
 
 `ArrowMeta` carries: `Name`, `Description`, `License`, `URL`,
 `Maintainers []Credit`, `Credits []Credit`, `Tags []string`, `Media`, and `Generator *ArrowGenerator`
-(name, confidence, warnings) on a manifest Fletcher synthesized; `Origin()` is `inferred` when
+(name, confidence, warnings, the `assessment.Assessment` of each platform and the warnings of
+the whole arrow) on a manifest Fletcher synthesized; `Origin()` is `inferred` when
 `Generator.Name` is set, `declared` otherwise, and `Confidence()` returns the generator's
-confidence (empty when declared). Maximum lengths `MaxNameLength = 255` and
+confidence (empty when declared). `HostConfidence(os)` returns the level on one platform, empty when
+the arrow is declared, doesn't cover it, or was made before the platforms were kept apart. Maximum lengths `MaxNameLength = 255` and
 `MaxDescriptionLength = 1000` apply.
 
 There is no version field. An arrow's version is the ref it resolved to,

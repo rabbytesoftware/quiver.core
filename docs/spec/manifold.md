@@ -401,6 +401,15 @@ platform is **dropped** from the manifest and raises `name_mismatch`; a consiste
 merely is not named after the repo (`zen` in repo `desktop`) also raises `name_mismatch` (medium).
 `low` is reached only when no platform survives.
 
+**Platforms apart.** `warnings` is the one list of everything raised. The same block also says whose each warning is, so that a client can show the ones for its own machine:
+
+| Warning | Belongs to | Where |
+|---|---|---|
+| `assumed_arch`, `emulated`, `windows_exe_unverified` | A platform | `platforms.<os/arch>.warnings` |
+| `name_mismatch`, `unpinned_rolling_tag` | The whole arrow | `general_warnings` |
+
+A platform is `medium` when it has a warning of its own or the whole arrow has one, and `high` otherwise. Only the platforms that stay in the manifest are listed. A manifest made before this has neither part, and shows only the one list until it is made again.
+
 **Rolling tags.** A ref with no version core (`tip`, `nightly`; see `resolvers.ParseTag`) names
 assets replaced on every build, so a pinned `sha256` would fail later installs. Fletcher then
 omits the `fetch` checksum from every target, tolerates assets that carry no digest, and raises
@@ -408,7 +417,7 @@ omits the `fetch` checksum from every target, tolerates assets that carry no dig
 
 A `low` build is refused: `Recover` returns `NotFletchableError{Reason: low_confidence}` instead
 of a manifest, so every synthesized manifest is `high` or `medium`. The generator block is data
-exposed for debugging; nothing outside Fletcher branches on it.
+for clients to show; nothing outside Fletcher branches on it.
 
 **`NotFletchableError` reasons.** `fletcher.NotFletchableError{Reason}` wraps
 `fletcher.ErrNotFletchable`, and `ResolveArrow` wraps it in `resolver.ErrManifestNotFound`: to

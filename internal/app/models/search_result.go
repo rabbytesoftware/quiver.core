@@ -31,18 +31,19 @@ type CatalogHit struct {
 }
 
 type SearchResult struct {
-	Namespace    domain.Namespace
-	Name         string
-	Description  string
-	Tags         []string
-	Media        domain.ArrowMedia
-	Versions     []string
-	CompatibleOS []domain.OS
-	Provenance   string
-	Installed    bool
-	Known        bool
-	Stars        *int
-	Source       string
-	Origin       string
-	Confidence   string
+	Namespace      domain.Namespace
+	Name           string
+	Description    string
+	Tags           []string
+	Media          domain.ArrowMedia
+	Versions       []string
+	CompatibleOS   []domain.OS
+	Provenance     string
+	Installed      bool
+	Known          bool
+	Stars          *int
+	Source         string
+	Origin         string
+	Confidence     string
+	HostConfidence string
 }
