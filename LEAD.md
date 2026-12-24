@@ -185,3 +185,10 @@ Then the full checks, the job `test-coverage` as described at 49, one reader who
 
 ## 21:18Z
 On 320edf90: internal/engine/wizard/internal/runtime/internal/process/base_process_test.go:259 (TestNew_TheStartIsGivenUpWhileTheRunEnds_AsksForNobody) is 4 levels deep, tests may have 3. Name that function outside, or in a helper.
+
+## 21:54Z
+From the review of the processes at 9afe2cad: 50, 51, 53 hold and 57 nearly. Two more reviews are under way. Paths under internal/engine/wizard/, P = internal/runtime/internal/proclist.
+61. MAJOR: (52) wizard.go:354 asks `IsTaken(process.PID)`, but the number that can come round is the group's. When a launcher ended while Core lived, a later member is recorded, so the two differ; the whole group ends while Core is down, its number goes to a program of the person that runs in the arrow's folder, and that one is taken up and stopped with its group. Ask for `process.Group`. Test with PID and Group that differ and a living stranger that leads the group, and one where only the member's number was given anew.
+62. (52) P/linux.go:105-115 with `beganAfter`: in a container that is started again "same boot, began after" is true for a stranger's group. As in 51: nobody succeeds a process that began before process 1 did. Test.
+63. (52) P/linux.go:115 and darwin.go:104: the bound is the recorded process, which after a change of the leader isn't the oldest one, so older members that still run are left out and the arrow reads `ready`. The bound is the first process of the run (`FirstOne()`). Test.
+64. (57) P/windows.go:76: a process that ended with 259 reads as running as long as somebody holds a handle. For that code look at the handle, or at the time it ended, too. Test with a program that ends with 259.
