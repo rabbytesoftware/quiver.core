@@ -163,6 +163,10 @@ func (u *updater) executeUpdate(
 	if err != nil {
 		return false, fmt.Errorf("update: stop: %w", err)
 	}
+	err = u.runtime.SettlePorts(ctx, ns)
+	if err != nil {
+		return false, fmt.Errorf("update: close the ports: %w", err)
+	}
 	err = u.stageAndBegin(ctx, ns, current, target, vars)
 	return err == nil, err
 }

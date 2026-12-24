@@ -28,6 +28,13 @@ func (m *MockRuntime) CheckExecution(
 	return nil
 }
 
+func (m *MockRuntime) SettlePorts(
+	_ context.Context,
+	_ domain.Namespace,
+) error {
+	return nil
+}
+
 func (m *MockRuntime) CheckUpdate(
 	_ context.Context,
 	_ *domain.Arrow,

@@ -100,7 +100,7 @@ flowchart TD
     J --> I
 ```
 
-A number a name holds never moves without a number from the person. The person may have written it in the arrow's own files, in the settings of a friend's game or in a router, and Quiver can't change it there. So when another program listens on it, the run is refused and says which number it is. The person closes that program, or gives another number. A manifest that changes the protocol of a port keeps its number too: the reservation gets the new protocol, once the router has closed the number for the old one. Until then the run is refused. With forwarding off no router is ever asked to close it, so then it isn't waited for.
+A number a name holds never moves without a number from the person. The person may have written it in the arrow's own files, in the settings of a friend's game or in a router, and Quiver can't change it there. So when another program listens on it, the run is refused and says which number it is. The person closes that program, or gives another number. A manifest that changes the protocol of a port keeps its number too: the reservation gets the new protocol, once the router has closed the number for the old one. Until then the run is refused. An update stops the arrow itself, so it waits for that answer before it goes on (§9). With forwarding off no router is ever asked to close it, so then it isn't waited for.
 
 That wait can last. Quiver counts a number as closed when a router says so, or when Core has seen the whole lease go by. On another network, or with a router that can't be asked, and with Core never on for a whole lease, neither happens. Another number from the person is the way out.
 
@@ -228,6 +228,7 @@ The aggregate is keyed by the number. Every command snapshots. `DeallocatePort` 
 | A method is assembled | `Reserve` for the ports this method uses. The number a person gave for that name is `Chosen`; the one of the last run, or else the manifest's `default`, is `Preferred`. Then every reserved port of the arrow is a variable of the steps, with its number, whatever the caller or an earlier run said. A number that can't be had, given or held, refuses the run with `port_taken`, before anything of it starts, its services included. A port that is `required` and has no number stops the start; others are skipped and logged. |
 | `_stop` or `_uninstall` is assembled | The ports the arrow holds keep their number and aren't looked at, whatever the person gives: these methods open nothing, and a program that took a number must not keep an arrow from being removed. |
 | An update is asked for | `CheckNumbers` with the numbers the person gave for the ports of the target's manifest, before the running arrow is stopped (`runtime.CheckUpdate`). A number that can't be had refuses the update, and the arrow runs on. |
+| An update has stopped the arrow | The ports are settled once more and the router's answer is awaited (`exposure.Settle`), for 30 seconds at most, before the target is staged. Without that the update would nearly always reserve before the router has closed a port whose protocol changes, and be refused with the arrow down. A router that doesn't answer in that time doesn't stop the update: only a changed protocol is refused then. |
 | A method is assembled while the arrow runs | The ports of the program and of the method that runs keep their number, whatever the person gives: a method beside a server gets the number the server listens on. Any other number the arrow holds isn't looked at either, unless the person gives another one: whoever listens on it, the running arrow is the likely one. |
 | A run has begun, or ended | `Expose` with the ports that the runtime row says are open, by `runtime/internal/exposure`. It reads the row at that moment instead of trusting the event, so events that arrive late or twice can't leave a port open. One arrow is settled one at a time; two arrows don't wait for each other. A row that can't be read has no open ports. |
 | A run ends, fails, is stopped or killed | The same: its end closes what it opened. |
@@ -237,7 +238,7 @@ The aggregate is keyed by the number. Every command snapshots. `DeallocatePort` 
 | The runtime is forgotten (Reset, or the arrow is removed) | `Release`. When it fails the runtime isn't forgotten, so it can be tried again. |
 | An arrow becomes another row | `Reassign`, so it keeps its numbers and stays open. It is used from switching to another version on. |
 
-An arrow never waits for a router. Assembling and beginning a run take one turn per arrow, so a second start can't move the reservation between the two. Everything in `exposure` happens beside the run, and a router that is slow or gone delays neither a start nor Core's own start.
+A start never waits for a router. Assembling and beginning a run take one turn per arrow, so a second start can't move the reservation between the two. Everything in `exposure` happens beside the run, except the wait of an update, and a router that is slow or gone delays neither a start nor Core's own start.
 
 ---
 

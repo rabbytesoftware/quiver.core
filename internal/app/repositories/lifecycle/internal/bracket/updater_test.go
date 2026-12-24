@@ -31,9 +31,9 @@ func TestRuntimeExecute_Update_OutdatedRow_RunsTheBracketInOrder(
 		state domain.ArrowState
 		want  []string
 	}{
-		{"ready", domain.ArrowStateReady, []string{"check available", "stage c2", "begin update"}},
-		{"outdated", domain.ArrowStateOutdated, []string{"check available", "stage c2", "begin update"}},
-		{"running is stopped first", domain.ArrowStateRunning, []string{"check available", "stop", "stage c2", "begin update"}},
+		{"ready", domain.ArrowStateReady, []string{"check available", "settle ports", "stage c2", "begin update"}},
+		{"outdated", domain.ArrowStateOutdated, []string{"check available", "settle ports", "stage c2", "begin update"}},
+		{"running is stopped first", domain.ArrowStateRunning, []string{"check available", "stop", "settle ports", "stage c2", "begin update"}},
 	}
 
 	for _, tc := range testCases {
@@ -212,6 +212,7 @@ func TestRuntimeExecute_Update_TargetGainsADependency_InstallsItFirst(
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"check available",
+		"settle ports",
 		"stage c2",
 		"mark outdated",
 		"install " + dep.String(),
@@ -250,7 +251,7 @@ func TestRuntimeExecute_Update_Retry_SyncsWhatIsStillPending(
 
 	require.NoError(t, err)
 	assert.Equal(t, []domain.Namespace{dep}, ensured)
-	assert.Equal(t, []string{"check available", "stage c2", "begin update"}, f.log.all())
+	assert.Equal(t, []string{"check available", "settle ports", "stage c2", "begin update"}, f.log.all())
 }
 
 func failingAfter[T any](
@@ -301,6 +302,13 @@ func TestRuntimeExecute_Update_Failures(
 			wantLog: []string{"check available"},
 		},
 		{
+			name: "the caller gives up before the ports are closed",
+			arrange: func(f *bracketFixture) {
+				f.runtime.SettlePortsFn = func(context.Context, domain.Namespace) error { return boom }
+			},
+			wantLog: []string{"check available"},
+		},
+		{
 			name: "target manifest cannot be fetched",
 			arrange: func(f *bracketFixture) {
 				f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
@@ -333,7 +341,7 @@ func TestRuntimeExecute_Update_Failures(
 					return nil, boom
 				}
 			},
-			wantLog: []string{"check available", "stage"},
+			wantLog: []string{"check available", "settle ports", "stage"},
 		},
 		{
 			name: "dependency change cannot be recorded",
@@ -345,7 +353,7 @@ func TestRuntimeExecute_Update_Failures(
 					return boom
 				}
 			},
-			wantLog: []string{"check available", "stage c2"},
+			wantLog: []string{"check available", "settle ports", "stage c2"},
 		},
 		{
 			name: "state after staging cannot be read",
@@ -353,7 +361,7 @@ func TestRuntimeExecute_Update_Failures(
 				state := failingAfter(2, domain.ArrowStateReady, boom)
 				f.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return state() }
 			},
-			wantLog: []string{"check available", "stage c2"},
+			wantLog: []string{"check available", "settle ports", "stage c2"},
 		},
 		{
 			name: "pending dependencies cannot be synced",
@@ -363,7 +371,7 @@ func TestRuntimeExecute_Update_Failures(
 					return nil, boom
 				}
 			},
-			wantLog: []string{"check available", "stage c2"},
+			wantLog: []string{"check available", "settle ports", "stage c2"},
 		},
 		{
 			name: "update cannot begin",
@@ -373,7 +381,7 @@ func TestRuntimeExecute_Update_Failures(
 					return boom
 				}
 			},
-			wantLog: []string{"check available", "stage c2", "begin update"},
+			wantLog: []string{"check available", "settle ports", "stage c2", "begin update"},
 		},
 	}
 
@@ -661,7 +669,7 @@ func TestRuntimeExecute_Update_SecondBracketWaitsForTheFirst(
 
 	require.NoError(t, firstErr())
 	require.ErrorIs(t, <-secondErr, apperrors.ErrStateViolation)
-	assert.Equal(t, []string{"check available", "stage c2", "begin update"}, f.log.all())
+	assert.Equal(t, []string{"check available", "settle ports", "stage c2", "begin update"}, f.log.all())
 	remembered, ok := uc.targets.Take(rollingRow)
 	require.True(t, ok)
 	assert.Equal(t, first, remembered)
@@ -684,7 +692,7 @@ func TestRuntimeExecute_Update_WaitingCallerCanGiveUp(
 	require.ErrorIs(t, <-secondErr, context.Canceled)
 	release()
 	require.NoError(t, firstErr())
-	assert.Equal(t, []string{"check available", "stage c2", "begin update"}, f.log.all())
+	assert.Equal(t, []string{"check available", "settle ports", "stage c2", "begin update"}, f.log.all())
 }
 
 func TestRuntimeExecute_Update_PendingEndHandlerRejectsTheNextBracket(
@@ -704,7 +712,7 @@ func TestRuntimeExecute_Update_PendingEndHandlerRejectsTheNextBracket(
 	err := uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, nil)
 
 	require.ErrorIs(t, err, apperrors.ErrStateViolation)
-	assert.Equal(t, []string{"check available", "stage c1", "begin update"}, f.log.all())
+	assert.Equal(t, []string{"check available", "settle ports", "stage c1", "begin update"}, f.log.all())
 
 	uc.onUpdateEnded(context.Background(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
 
@@ -1135,5 +1143,5 @@ func TestUpdater_Update_StagesWhatItFetched(
 	require.NoError(t, err)
 	assert.True(t, started)
 	assert.Equal(t, fetched, staged)
-	assert.Equal(t, []string{"check available", "stop", "begin update"}, f.log.all())
+	assert.Equal(t, []string{"check available", "stop", "settle ports", "begin update"}, f.log.all())
 }

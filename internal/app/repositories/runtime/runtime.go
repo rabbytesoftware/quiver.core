@@ -164,6 +164,10 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	SettlePorts(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	MarkOutdated(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -375,6 +379,13 @@ func (s *runtimeRepository) AwaitStopped(
 	ns domain.Namespace,
 ) error {
 	return s.stopping.Await(ctx, ns)
+}
+
+func (s *runtimeRepository) SettlePorts(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return s.exposure.Settle(ctx, ns)
 }
 
 func (s *runtimeRepository) MarkOutdated(

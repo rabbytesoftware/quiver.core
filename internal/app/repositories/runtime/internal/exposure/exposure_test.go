@@ -113,6 +113,56 @@ func TestStop_EndsWhatARouterKeepsWaiting(
 	})
 }
 
+func TestSettle_WaitsForTheRouterAsLongAsItMay(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		caller time.Duration
+		want   error
+		waited time.Duration
+	}{
+		{name: "the router stays silent", caller: time.Minute, waited: 30 * time.Second},
+		{name: "the caller gives up", caller: 10 * time.Second, want: context.DeadlineExceeded, waited: 10 * time.Second},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			waited, err := settledBySilence(t, tc.caller)
+
+			require.ErrorIs(t, err, tc.want)
+			assert.Equal(t, tc.waited, waited)
+		})
+	}
+}
+
+func settledBySilence(
+	t *testing.T,
+	caller time.Duration,
+) (waited time.Duration, err error) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		silent := &silentRouter{asked: make(chan struct{}, 1)}
+		ctx, cancel := context.WithTimeout(t.Context(), caller)
+		defer cancel()
+		began := time.Now()
+		err = exposure.New(silent, noRun).Settle(ctx, game)
+		waited = time.Since(began)
+	})
+	return waited, err
+}
+
+func TestSettle_ClosesWhatNoRunNeeds(
+	t *testing.T,
+) {
+	var told []exposed
+	nb := &mocks.Netbridge{ExposeErr: errors.New("disk")}
+	nb.OnExpose = func(owner string, names []string) { told = append(told, exposed{owner: owner, names: names}) }
+
+	require.NoError(t, exposure.New(nb, noRun).Settle(t.Context(), game), "a port never fails a run")
+
+	assert.Equal(t, []exposed{{owner: game.String()}}, told)
+}
+
 func TestFollow_OneArrowDoesNotWaitForAnother(
 	t *testing.T,
 ) {

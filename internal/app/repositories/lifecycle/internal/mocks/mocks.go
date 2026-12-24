@@ -236,6 +236,7 @@ type MockRuntime struct {
 		ns domain.Namespace,
 	) error
 	AwaitStoppedFn      func(ctx context.Context, ns domain.Namespace) error
+	SettlePortsFn       func(ctx context.Context, ns domain.Namespace) error
 	CheckExecutionFn    func(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error
 	CheckUpdateFn       func(ctx context.Context, arrow *domain.Arrow, vars map[string]string) error
 	BeginServiceFn      func(ctx context.Context, ns domain.Namespace) error
@@ -263,6 +264,16 @@ func (m *MockRuntime) CheckExecution(
 ) error {
 	if m.CheckExecutionFn != nil {
 		return m.CheckExecutionFn(ctx, ns, method, vars)
+	}
+	return nil
+}
+
+func (m *MockRuntime) SettlePorts(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.SettlePortsFn != nil {
+		return m.SettlePortsFn(ctx, ns)
 	}
 	return nil
 }

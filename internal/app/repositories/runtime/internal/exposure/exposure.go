@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
@@ -11,13 +12,20 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-const stopParts = 2
+const (
+	stopParts     = 2
+	answerTimeout = 30 * time.Second
+)
 
 type Exposure interface {
 	Follow(
 		ctx context.Context,
 		ns domain.Namespace,
 	)
+	Settle(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	StartRenewal(
 		ctx context.Context,
 	)
@@ -48,6 +56,16 @@ func (e *exposure) Follow(
 	ns domain.Namespace,
 ) {
 	e.work.Go(context.WithoutCancel(ctx), func(ctx context.Context) { e.settle(ctx, ns) })
+}
+
+func (e *exposure) Settle(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	answered, cancel := context.WithTimeout(ctx, answerTimeout)
+	defer cancel()
+	e.settle(answered, ns)
+	return ctx.Err()
 }
 
 func (e *exposure) StartRenewal(

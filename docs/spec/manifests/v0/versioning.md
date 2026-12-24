@@ -577,6 +577,7 @@ sequenceDiagram
     U->>R: CheckUpdate(target manifest, given values)
     Note over U,R: refused up to here: nothing was stopped
     U->>R: stop and wait, if running
+    U->>R: SettlePorts (the router closes what the arrow had open)
     U->>A: StageTarget(ns, target manifest)
     A-->>U: target manifest staged (arrow.manifest_refreshed)
     U->>R: MarkOutdated + dep sync, if the target's deps differ
@@ -610,7 +611,10 @@ sequenceDiagram
    (`platform_not_supported`), a value its update steps need and the request doesn't give
    (`missing_variable`), or a port number in the request that can't be had (`port_taken`).
    Each is answered with 422, and the arrow runs on. Then a running arrow is stopped, and
-   the bracket waits for the stop to finish.
+   the bracket waits for the stop to finish. It also waits for the router's answer to
+   closing the arrow's ports (`runtime.SettlePorts`), because a port whose protocol the
+   target changes can only be had once it is closed. It waits for 30 seconds at most, and
+   goes on when the router hasn't answered: most updates change no protocol.
 4. **Stage the target manifest.** `StageTarget` takes the manifest step 3 read, so nothing is
    fetched while the arrow is down. It replaces the vault cache and sends `RefreshManifest`
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the

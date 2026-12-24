@@ -34,7 +34,6 @@ func (l *callLog) all() []string {
 	return append([]string(nil), l.calls...)
 }
 
-// bracketFixture wires the mocks an update bracket touches, logging each step.
 type bracketFixture struct {
 	log       *callLog
 	arrow     *mocks.MockArrow
@@ -85,6 +84,10 @@ func newBracketFixture(
 		BeginStopFn: func(context.Context, domain.Namespace) error {
 			f.log.add("stop")
 			f.setState(domain.ArrowStateReady)
+			return nil
+		},
+		SettlePortsFn: func(context.Context, domain.Namespace) error {
+			f.log.add("settle ports")
 			return nil
 		},
 		BeginUpdateFn: func(_ context.Context, _ domain.Namespace, vars map[string]string, _ string) error {
