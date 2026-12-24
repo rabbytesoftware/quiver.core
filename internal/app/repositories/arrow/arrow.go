@@ -128,6 +128,11 @@ type Arrow interface {
 		ns domain.Namespace,
 		at time.Time,
 	) error
+	RecordApp(
+		ctx context.Context,
+		ns domain.Namespace,
+		placed *bool,
+	) error
 	MeasureUsage(
 		ctx context.Context,
 		ns domain.Namespace,

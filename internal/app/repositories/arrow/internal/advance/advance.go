@@ -351,6 +351,7 @@ func (a *advancer) sendAdopted(
 		DirectInstall: true,
 		SelectorKind:  kind,
 		Resolved:      resolved,
+		AppPlaced:     m.AppPlaced,
 	})
 	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
 		return fmt.Errorf("adopt %s: %w", ns, apperrors.ErrAlreadyExists)

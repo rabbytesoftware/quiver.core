@@ -117,10 +117,6 @@ func (a *advancer) RefreshToTarget(
 	return m, nil
 }
 
-// AddDependency catalogues the row a dependency declaration installs and
-// returns its identity. A declaration resolves the same way an install does,
-// so a bare one lands on its repository's default channel. A row that
-// already exists is left exactly as it is.
 func (a *advancer) AddDependency(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -147,6 +143,7 @@ func (a *advancer) AddDependency(
 		Readme:       arrow.Readme,
 		SelectorKind: arrow.SelectorKind,
 		Resolved:     arrow.Resolved,
+		AppPlaced:    arrow.AppPlaced,
 	})
 	if err != nil && !errors.Is(err, asynxModels.ErrValidation) {
 		return "", mapSendErr("add dependency", identity, err)

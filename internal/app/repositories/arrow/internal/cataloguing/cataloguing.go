@@ -111,6 +111,7 @@ func (c *cataloguing) create(
 		Resolved:       arrow.Resolved,
 		Stars:          stars,
 		StarsCheckedAt: checkedAt,
+		AppPlaced:      arrow.AppPlaced,
 	})
 	if err == nil {
 		return nil

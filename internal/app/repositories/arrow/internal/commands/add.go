@@ -22,6 +22,7 @@ type AddArrow struct {
 	Resolved       domain.Resolved
 	Stars          *int
 	StarsCheckedAt time.Time
+	AppPlaced      *bool
 }
 
 func (c AddArrow) AggregateID() string {
@@ -60,5 +61,6 @@ func (c AddArrow) EmitEvent(
 		Resolved:       c.Resolved,
 		Stars:          c.Stars,
 		StarsCheckedAt: c.StarsCheckedAt,
+		AppPlaced:      c.AppPlaced,
 	}
 }
