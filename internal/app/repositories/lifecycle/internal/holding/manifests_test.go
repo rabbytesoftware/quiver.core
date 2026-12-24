@@ -91,7 +91,7 @@ func TestManifests_GoWhenTheirJobIsOver(
 		{"its job failed, and what is installed isn't restored", sweepingAt(downloadjob.StageFailed), []string{"installed.json", "owner"}},
 		{"its job failed", restoredAndSweepingAt(downloadjob.StageFailed), []string{"owner"}},
 		{"its job is done", restoredAndSweepingAt(downloadjob.StageDone), nil},
-		{"its arrow is removed", func(held holding.Holding, _ string) error { return held.Drop(app) }, nil},
+		{"its job is withdrawn", func(held holding.Holding, _ string) error { return held.Drop(app) }, []string{"installed.json", "owner"}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

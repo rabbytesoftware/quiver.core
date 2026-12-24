@@ -176,8 +176,26 @@ func (r *recovery) interrupt(
 		ExecutionID:  idOf(rt.Execution),
 		IsDependency: r.dependencies[ns],
 	}
-	if r.record(ctx, rt, interrupted) && hadInterface(rt) && r.hooks.CloseSurface != nil {
+	if !r.record(ctx, rt, interrupted) {
+		return
+	}
+	if hadInterface(rt) && r.hooks.CloseSurface != nil {
 		r.hooks.CloseSurface(ns)
+	}
+	if r.dependencies[ns] && rt.State == domain.ArrowStateUninstalling {
+		r.markUninstalled(ctx, ns)
+	}
+}
+
+func (r *recovery) markUninstalled(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if r.hooks.MarkUninstalled == nil {
+		return
+	}
+	if err := r.hooks.MarkUninstalled(ctx, ns); err != nil {
+		slog.WarnContext(ctx, "crash recovery: stamping the catalog failed", "ns", ns, "err", err)
 	}
 }
 

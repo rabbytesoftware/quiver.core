@@ -14,6 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Lifecycle interface {
@@ -229,7 +230,7 @@ func (l *lifecycle) OnEndedLate(
 }
 
 func (l *lifecycle) Start() error {
-	if err := l.runtime.OnRuntimeEnded(l.deps.OnRuntimeEnded); err != nil {
+	if err := l.runtime.OnRuntimeEnded(l.onRuntimeEnded); err != nil {
 		return fmt.Errorf("lifecycle: subscribe runtime ended: %w", err)
 	}
 	wake := func(context.Context, downloadjob.Queue) { l.jobs.Wake() }
@@ -237,6 +238,22 @@ func (l *lifecycle) Start() error {
 		return fmt.Errorf("lifecycle: subscribe queue changed: %w", err)
 	}
 	return nil
+}
+
+func (l *lifecycle) onRuntimeEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
+	if isUninstalled(rt) {
+		l.forgetInstalled(ctx, rt.Ref)
+	}
+	l.deps.OnRuntimeEnded(ctx, rt)
+}
+
+func isUninstalled(
+	rt domainRuntime.ArrowRuntime,
+) bool {
+	return rt.LastReturn != nil && rt.LastReturn.Method == domain.MethodUninstall && rt.LastReturn.Succeeded()
 }
 
 func (l *lifecycle) StartJobs(

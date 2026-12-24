@@ -669,7 +669,7 @@ sequenceDiagram
    and Start, Stop and Uninstall run that version's steps. A kept manifest counts only for
    the version the row says is installed, so a row that moved on meanwhile (§10.2) is left
    alone. The kept manifest goes only when the update is recorded, when the installed manifest
-   is back on the row, or when the arrow is gone. A restore that fails leaves it in the
+   is back on the row, or when the arrow is uninstalled or gone (an uninstall that fails keeps it). A restore that fails leaves it in the
    job's folder, whatever becomes of the job, and the next start tries once more. It isn't
    tried again in the same run, because a later try could overwrite the target a new update
    has staged by then; only a job that is still `installing` is. The badge is then re-derived

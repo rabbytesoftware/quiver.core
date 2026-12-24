@@ -36,6 +36,15 @@ func (w *withdrawer) Withdraw(
 	return nil
 }
 
+func (w *withdrawer) forgetInstalled(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if err := w.holding.ForgetInstalled(ns); err != nil {
+		slog.WarnContext(ctx, "withdraw: delete the manifest of what was installed", "ns", ns, "err", err)
+	}
+}
+
 func endedMeanwhile(
 	err error,
 ) bool {

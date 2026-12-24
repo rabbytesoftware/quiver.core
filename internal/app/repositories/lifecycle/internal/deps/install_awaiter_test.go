@@ -72,6 +72,11 @@ func TestInstallAwaited_AnotherJobInstallsIt(
 			nil,
 		},
 		{"it was installed meanwhile", []*domainRuntime.ArrowRuntime{&ready}, nil, nil},
+		{
+			"what was left of it ended before it was read, and it is installed meanwhile",
+			[]*domainRuntime.ArrowRuntime{{Ref: knownDep, State: domain.ArrowStateAbsent}, &ready},
+			nil, nil,
+		},
 		{"nothing installs it", []*domainRuntime.ArrowRuntime{nil}, nil, apperrors.ErrStateViolation},
 		{
 			"the end of an older run comes first",

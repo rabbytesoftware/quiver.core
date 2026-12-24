@@ -26,8 +26,11 @@ func (a *installAwaiter) awaitOther(
 	if rt != nil && rt.Execution != nil {
 		return a.awaitEnd(ctx, ns, rt.Execution.JobID, ended)
 	}
-	if rt == nil || needsInstall(rt.State) {
+	if rt == nil {
 		return refused
+	}
+	if needsInstall(rt.State) {
+		return installFailure(*rt)
 	}
 	return nil
 }

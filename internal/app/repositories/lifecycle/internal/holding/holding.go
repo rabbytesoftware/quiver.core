@@ -54,8 +54,7 @@ func (h *holding) Claim(
 func (h *holding) Drop(
 	ns domain.Namespace,
 ) error {
-	folder := h.Folder(ns)
-	return errors.Join(cleared(folder, installedFile), clearDownloaded(folder))
+	return clearDownloaded(h.Folder(ns))
 }
 
 func (h *holding) Sweep(

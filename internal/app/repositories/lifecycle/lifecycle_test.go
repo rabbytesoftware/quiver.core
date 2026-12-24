@@ -3,6 +3,8 @@ package lifecycle_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"testing/synctest"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
 const row = domain.Namespace("github.com/user/app@stable")
@@ -129,6 +132,31 @@ func TestLifecycle_Start_AnyEndStopsUnneededServices(
 	reaction(t.Context(), domainRuntime.ArrowRuntime{Ref: row})
 
 	assert.Equal(t, []domain.Namespace{service}, stopped)
+}
+
+func TestLifecycle_WhatWasInstalledIsKeptUntilItIsUninstalled(
+	t *testing.T,
+) {
+	reaction := func(context.Context, domainRuntime.ArrowRuntime) {}
+	rt := &mocks.MockRuntime{OnRuntimeEndedFn: func(fn func(context.Context, domainRuntime.ArrowRuntime)) error {
+		reaction = fn
+		return nil
+	}}
+	h := newLifecycle(t, &mocks.MockArrow{}, rt, &mocks.MockGraph{})
+	require.NoError(t, h.lc.Start())
+	kept := filepath.Join(h.root, vault.FolderName(row), "installed.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(kept), 0o750))
+	require.NoError(t, os.WriteFile(kept, []byte("{}"), 0o600))
+	uninstalled := func(outcome domainRuntime.ExecutionOutcome) domainRuntime.ArrowRuntime {
+		return domainRuntime.ArrowRuntime{Ref: row, LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: outcome}}
+	}
+
+	require.NoError(t, h.lc.Withdraw(t.Context(), row))
+	reaction(t.Context(), uninstalled(domainRuntime.ExecutionOutcomeFailed))
+	assert.FileExists(t, kept)
+
+	reaction(t.Context(), uninstalled(domainRuntime.ExecutionOutcomeSuccess))
+	assert.NoFileExists(t, kept)
 }
 
 func TestLifecycle_StopUnneededServices(

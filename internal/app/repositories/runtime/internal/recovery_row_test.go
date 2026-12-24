@@ -632,10 +632,11 @@ func TestRecover_ACutOffUninstall_GoesByWhoWantedTheArrow(
 	tests := map[string]struct {
 		catalogued []models.ArrowView
 		want       domain.ArrowState
+		marked     []domain.Namespace
 	}{
-		"a dependency being taken away": {catalogueOf(domain.Arrow{}), domain.ArrowStateAbsent},
-		"the person installed it":       {catalogueOf(domain.Arrow{UserInstalled: true}), domain.ArrowStateReady},
-		"nobody knows":                  {nil, domain.ArrowStateReady},
+		"a dependency being taken away": {catalogueOf(domain.Arrow{}), domain.ArrowStateAbsent, []domain.Namespace{testNs()}},
+		"the person installed it":       {catalogueOf(domain.Arrow{UserInstalled: true}), domain.ArrowStateReady, nil},
+		"nobody knows":                  {nil, domain.ArrowStateReady, nil},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(
@@ -645,14 +646,32 @@ func TestRecover_ACutOffUninstall_GoesByWhoWantedTheArrow(
 			row := rowOf(domain.ArrowStateUninstalling, domain.MethodUninstall, 0, plainSteps())
 			_, err := ax.SendWait(t.Context(), seededRow{row: row})
 			require.NoError(t, err)
+			var marked []domain.Namespace
 			catalog := &mockCatalog{listResult: tc.catalogued}
 
-			runtimeinternal.RecoverTransients(t.Context(), catalog.listFn(), onlyTestNs, ax, (&machine{}).wizard())
+			runtimeinternal.RecoverTransients(t.Context(), catalog.listFn(), onlyTestNs, ax, (&machine{}).wizard(),
+				runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{MarkUninstalled: marking(&marked)}))
 
 			got, err := ax.Get(t.Context(), testNs().String())
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got.State)
+			assert.Equal(t, tc.marked, marked)
 		})
+	}
+}
+
+func marking(
+	marked *[]domain.Namespace,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		*marked = append(*marked, ns)
+		return assert.AnError
 	}
 }
 
