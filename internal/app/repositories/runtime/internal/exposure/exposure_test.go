@@ -282,15 +282,21 @@ func (r *renewingPorts) StartRenewal(
 func TestStartRenewal_OutlivesWhoeverAskedForIt(
 	t *testing.T,
 ) {
-	nb := &renewingPorts{}
-	over, cancel := context.WithCancel(t.Context())
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		nb := &renewingPorts{}
+		over, cancel := context.WithCancel(t.Context())
+		e := exposure.New(nb, noRun)
 
-	e := exposure.New(nb, noRun)
-	e.StartRenewal(over)
-	cancel()
-	require.NoError(t, e.Stop(t.Context()))
+		e.StartRenewal(over)
+		cancel()
+		synctest.Wait()
+		require.NoError(t, e.Stop(t.Context()))
 
-	assert.NoError(t, nb.renewing.Err(), "the renewal ends with StopRenewal")
+		require.NotNil(t, nb.renewing)
+		assert.NoError(t, nb.renewing.Err(), "the renewal ends with StopRenewal")
+	})
 }
 
 func TestStartRenewal_WaitsUntilWhatWasFollowedBeforeIsTold(
