@@ -405,6 +405,7 @@ recovered on process restart.
 | `State`          | `ArrowState`    | Current state from §3.                                          |
 | `Execution`      | `*Execution`    | Non-nil only while a method is in flight.                       |
 | `LastReturn`     | `*Return`       | The most recent finished execution's outcome.                   |
+| `LastJobReturn`  | `*Return`       | How the last run of a download job ended. A later run without a job leaves it, so a job is judged by its own run. |
 | `SideRun`        | `*Execution`    | The method that runs beside the running arrow, one at a time.   |
 | `Unended`        | `Processes`     | The programs of earlier runs that could not be ended, one entry each: the arrow's own run and a method beside it can leave one each. Nothing begins while any of them lives, and the start of a run takes none off, because one can be noted between the check and the start. A row that still holds a single process is read as a list of one. |
 | `NeedsLeft`      | `bool`          | The arrow was uninstalled, and what only it needed is still to be taken away. |

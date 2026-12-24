@@ -44,6 +44,9 @@ func (c EndExecution) EmitEvent(
 	}
 	next.NeedsLeft = next.State == domain.ArrowStateAbsent && run.Method == domain.MethodUninstall
 	next.LastReturn = row.Return(run, c.Outcome)
+	if run.JobID != "" {
+		next.LastJobReturn = next.LastReturn
+	}
 	return next
 }
 

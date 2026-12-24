@@ -18,7 +18,7 @@ func succeeded(
 	jobID string,
 ) *domainRuntime.ArrowRuntime {
 	return &domainRuntime.ArrowRuntime{
-		LastReturn: &domainRuntime.Return{JobID: jobID, Outcome: domainRuntime.ExecutionOutcomeSuccess},
+		LastJobReturn: &domainRuntime.Return{JobID: jobID, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	}
 }
 
@@ -45,7 +45,7 @@ func TestRecovery_AnInstallIsJudgedByTheArrowsLastRun(
 	}
 	done := &downloadjob.Ending{Outcome: downloadjob.StageDone}
 	ended := func(jobID string, outcome domainRuntime.ExecutionOutcome) *domainRuntime.ArrowRuntime {
-		return &domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: jobID, Outcome: outcome}}
+		return &domainRuntime.ArrowRuntime{LastJobReturn: &domainRuntime.Return{JobID: jobID, Outcome: outcome}}
 	}
 	testCases := []struct {
 		name string
@@ -410,6 +410,8 @@ func TestRecovery_ARunThatWentThrough_IsDoneWhateverElseCannotBeRead(
 	}
 	startedSince, stillRunning := succeeded("a"), succeeded("a")
 	startedSince.Execution = &domainRuntime.Execution{ID: "start"}
+	stoppedSince := succeeded("a")
+	stoppedSince.LastReturn = &domainRuntime.Return{Method: domain.MethodExecute, Outcome: domainRuntime.ExecutionOutcomeFailed}
 	stillRunning.Execution = &domainRuntime.Execution{ID: "next", JobID: "a"}
 	tests := map[string]struct {
 		verb     downloadjob.Verb
@@ -424,6 +426,7 @@ func TestRecovery_ARunThatWentThrough_IsDoneWhateverElseCannotBeRead(
 		"an update, a stranger can't be read":  {downloadjob.VerbUpdate, succeeded("a"), unreadable("stranger"), downloadjob.StageDone, 0},
 		"an update that was another job's":     {downloadjob.VerbUpdate, succeeded("z"), unreadable("library"), downloadjob.StageFailed, 1},
 		"an update that was started since":     {downloadjob.VerbUpdate, startedSince, unreadable("library"), downloadjob.StageDone, 0},
+		"an update that ran and ended since":   {downloadjob.VerbUpdate, stoppedSince, nil, downloadjob.StageDone, 0},
 		"an update while a run is on its row":  {downloadjob.VerbUpdate, stillRunning, unreadable("library"), downloadjob.StageFailed, 1},
 	}
 	for name, tc := range tests {

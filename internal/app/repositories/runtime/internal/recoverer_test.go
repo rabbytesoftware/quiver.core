@@ -96,7 +96,9 @@ func seedInstallingRuntime(
 	require.NoError(t, err)
 }
 
-func makeArrowView(ns domain.Namespace) models.ArrowView {
+func makeArrowView(
+	ns domain.Namespace,
+) models.ArrowView {
 	return models.ArrowView{
 		Namespace: ns.BareNamespace(),
 		Metadata:  domain.Arrow{Namespace: ns},
@@ -288,7 +290,9 @@ func TestRecoverTransients_LivePID_Detaches(
 	assert.Nil(t, got.Execution)
 }
 
-func isNotFoundErr(err error) bool {
+func isNotFoundErr(
+	err error,
+) bool {
 	return err != nil && (err == asynxModels.ErrNotFound ||
 		err.Error() == "asynx: aggregate not found")
 }
@@ -396,7 +400,9 @@ func recoverWithCloseSurface(
 	return closed
 }
 
-func TestRecoverTransients_DeadRunWithSurface_ClosesTheSurface(t *testing.T) {
+func TestRecoverTransients_DeadRunWithSurface_ClosesTheSurface(
+	t *testing.T,
+) {
 	ns := testNs()
 	axRuntime := newTestAsynxRuntime(t)
 	seedRunningRuntime(t, axRuntime, ns, 99999)
@@ -410,7 +416,9 @@ func TestRecoverTransients_DeadRunWithSurface_ClosesTheSurface(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-func TestRecoverTransients_LiveRunWithSurface_LeavesTheSurface(t *testing.T) {
+func TestRecoverTransients_LiveRunWithSurface_LeavesTheSurface(
+	t *testing.T,
+) {
 	ns := testNs()
 	axRuntime := newTestAsynxRuntime(t)
 	seedRunningRuntime(t, axRuntime, ns, 99999)
@@ -421,7 +429,9 @@ func TestRecoverTransients_LiveRunWithSurface_LeavesTheSurface(t *testing.T) {
 	assert.Empty(t, closed)
 }
 
-func TestRecoverTransients_DeadRunWithoutSurface_ClosesNothing(t *testing.T) {
+func TestRecoverTransients_DeadRunWithoutSurface_ClosesNothing(
+	t *testing.T,
+) {
 	ns := testNs()
 	axRuntime := newTestAsynxRuntime(t)
 	seedRunningRuntime(t, axRuntime, ns, 99999)
@@ -463,7 +473,7 @@ func TestRecover_ARunWhoseStepsHadAllEnded_IsConcludedAsTheSuccessItWas(
 			recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, ax, (&machine{}).wizard(),
 				withHooks(stamps.hooks()))
 
-			assert.Equal(t, domainRuntime.ArrowRuntime{
+			want := domainRuntime.ArrowRuntime{
 				Ref:       testNs(),
 				State:     tc.want,
 				NeedsLeft: tc.method == domain.MethodUninstall,
@@ -471,7 +481,9 @@ func TestRecover_ARunWhoseStepsHadAllEnded_IsConcludedAsTheSuccessItWas(
 					ExecutionID: "run-1", Method: tc.method, JobID: "job-1", Steps: steps,
 					Outcome: domainRuntime.ExecutionOutcomeSuccess,
 				},
-			}, (<-ended).Aggregate)
+			}
+			want.LastJobReturn = want.LastReturn
+			assert.Equal(t, want, (<-ended).Aggregate)
 			assert.Equal(t, tc.stamped, stamps.said)
 		})
 	}

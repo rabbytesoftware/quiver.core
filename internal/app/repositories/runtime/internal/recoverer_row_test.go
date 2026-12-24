@@ -428,7 +428,7 @@ func TestRecover_AStepThatCannotBeEnded_FailsWithTheReason(
 
 			_, got := recoverRow(t, m, tc.row)
 
-			assert.Equal(t, domainRuntime.ArrowRuntime{
+			want := domainRuntime.ArrowRuntime{
 				Ref:     testNs(),
 				State:   tc.state,
 				Unended: domainRuntime.Processes{{Family: tc.row.Execution.Family}},
@@ -439,7 +439,9 @@ func TestRecover_AStepThatCannotBeEnded_FailsWithTheReason(
 					Steps:       failedAtTheSecond("process 5000 was left behind when Core ended and can't be ended: permission denied"),
 					JobID:       "job-1",
 				},
-			}, got)
+			}
+			want.LastJobReturn = want.LastReturn
+			assert.Equal(t, want, got)
 		})
 	}
 }

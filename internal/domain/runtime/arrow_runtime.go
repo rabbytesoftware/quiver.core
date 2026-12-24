@@ -11,6 +11,7 @@ type ArrowRuntime struct {
 	State          domain.ArrowState
 	Execution      *Execution
 	LastReturn     *Return
+	LastJobReturn  *Return `json:",omitempty"`
 	PendingDepSync *DepSyncInfo
 	SideRun        *Execution `json:",omitempty"`
 	LastSideReturn *Return    `json:",omitempty"`

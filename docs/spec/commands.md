@@ -144,7 +144,7 @@ Every command builds the next row from the current one (`carried`), so the run b
 
 ### `BeginInstall` (`runtime.begun`)
 
-`BeginInstall` and `BeginUpdate` carry the id and the holding folder of the download job they belong to; `EndExecution` keeps the id on `LastReturn`, which is how a restart knows whether a job's run ended.
+`BeginInstall` and `BeginUpdate` carry the id and the holding folder of the download job they belong to; `EndExecution` keeps the id on `LastReturn` and the whole return on `LastJobReturn`, which is how a restart knows whether a job's run ended.
 
 Starts the install lifecycle. Sent by the lifecycle repository after the assembler resolved variables, expanded steps from the manifest, and produced a work directory. Validation accepts a fresh aggregate (first install) or an existing one whose state is `absent` or `removed` and which has no in-flight execution. The emitted aggregate sets `State = installing` and seeds `Execution` with method `_install`, the pre-resolved steps marked `pending`, the variable map, and the work directory.
 

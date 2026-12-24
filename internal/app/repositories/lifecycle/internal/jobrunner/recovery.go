@@ -258,5 +258,5 @@ func ranThrough(
 	if rt == nil || rt.Execution != nil && rt.Execution.JobID == jobID {
 		return false
 	}
-	return rt.LastReturn.Succeeded() && rt.LastReturn.JobID == jobID
+	return rt.LastJobReturn.Succeeded() && rt.LastJobReturn.JobID == jobID
 }
