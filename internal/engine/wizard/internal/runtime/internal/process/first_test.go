@@ -193,7 +193,7 @@ func staysUntilKilled(
 	}
 }
 
-func TestCollectFirst_ItIsStillThere_IsCollectedLater(
+func TestCollectFirst_ItIsStillThere_HoldsNobodyUp(
 	t *testing.T,
 ) {
 	first := domainRuntime.ProcessID{PID: 7, Birth: "born"}
