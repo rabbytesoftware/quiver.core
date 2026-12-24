@@ -5,14 +5,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
-
 	"github.com/char2cs/asynx"
 	gormdb "gorm.io/gorm"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
@@ -110,7 +109,7 @@ type Arrow interface {
 		ns domain.Namespace,
 		kind domain.SelectorKind,
 		resolved domain.Resolved,
-		manifest []byte,
+		raw []byte,
 		filename string,
 	) error
 	AdoptInstalled(
