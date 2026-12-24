@@ -238,6 +238,20 @@ func TestVariables_Resolve_ANumberThatCannotBeHad(
 	}
 }
 
+func TestVariables_Resolve_ANumberTheRouterHasNotClosedYet(
+	t *testing.T,
+) {
+	refusal := &netbridge.PortTakenError{Name: "BACKUP_PORT", Number: 7001, NotClosedYet: true}
+	nb := &mocks.Netbridge{ReserveErr: refusal}
+	chosen := map[string]string{"BACKUP_PORT": "7001"}
+
+	_, err := resolvePorts(t, nb, "backup", readyWith(nil), chosen)
+
+	taken, isTaken := errors.AsType[*apperrors.PortTakenError](err)
+	require.True(t, isTaken, "%v", err)
+	assert.Equal(t, apperrors.NewPortNotClosedYet("BACKUP_PORT", 7001), taken)
+}
+
 func TestVariables_Resolve_AHeldNumberThatAnotherProgramHasNow(
 	t *testing.T,
 ) {

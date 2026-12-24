@@ -48,7 +48,7 @@ From `internal/domain/netbridge`:
 | `Protocol` | `tcp`, `udp`, `tcp/udp` | `tcp/udp` is two mappings and two binds. |
 | `PortDef` | `Name`, `Protocol`, `Default`, `Required` | What the manifest declares. `Default` 0 means no preference. `Validate()` checks name, range and protocol; unique names are checked by the manifold ruleset (`ruleset/arrow/netbridge.go`). |
 | `PortRequest` | `Name`, `Protocol`, `Preferred`, `Chosen` | One port to reserve. `Preferred` is tried first and may be replaced by another number. `Chosen` is the number a person gave: it is this one or none. 0 means not given, for both. |
-| `PortTakenError` | `Name`, `Number` | A number that can't be had: a person gave it, or the name holds it and another program listens on it. |
+| `PortTakenError` | `Name`, `Number`, `NotClosedYet` | A number that can't be had: a person gave it, or the name holds it and another program listens on it. `NotClosedYet` says that nobody else has it: the owner opened it for another protocol, and the router hasn't closed that yet. |
 | `ReservedPort` | `Name`, `Protocol`, `Number`, `Open` | One port as it is now. |
 
 `PortAllocation` (`internal/ports/port_allocation.go`) is the aggregate, private to the engine:
@@ -100,7 +100,7 @@ flowchart TD
     J --> I
 ```
 
-A number a name holds never moves without a number from the person. The person may have written it in the arrow's own files, in the settings of a friend's game or in a router, and Quiver can't change it there. So when another program listens on it, the run is refused and says which number it is. The person closes that program, or gives another number. A manifest that changes the protocol of a port keeps its number too: the reservation gets the new protocol, once the router has closed the number for the old one. Until then the run is refused. An update stops the arrow itself, so it waits for that answer before it goes on (§9). With forwarding off no router is ever asked to close it, so then it isn't waited for.
+A number a name holds never moves without a number from the person. The person may have written it in the arrow's own files, in the settings of a friend's game or in a router, and Quiver can't change it there. So when another program listens on it, the run is refused and says which number it is. The person closes that program, or gives another number. A manifest that changes the protocol of a port keeps its number too: the reservation gets the new protocol, once the router has closed the number for the old one. Until then the run is refused, and the refusal says so (`NotClosedYet`). An update stops the arrow itself, so it waits for that answer before it goes on (§9). With forwarding off no router is ever asked to close it, so then it isn't waited for.
 
 That wait can last. Quiver counts a number as closed when a router says so, or when Core has seen the whole lease go by. On another network, or with a router that can't be asked, and with Core never on for a whole lease, neither happens. Another number from the person is the way out.
 
@@ -268,7 +268,7 @@ The builder (`builder.go`) needs an event store and a snapshot store. The rest i
 |---|---|
 | `ErrNoPortAvailable` | No number in the range is free. |
 | `ErrPortOutOfRange` | A number is outside 1–65535. |
-| `*netbridge.PortTakenError` (`internal/domain/netbridge`) | A number a person gave is held by another arrow or name, or another program listens on it. Or that happened to the number a name holds. The app layer answers `port_taken`. |
+| `*netbridge.PortTakenError` (`internal/domain/netbridge`) | A number a person gave is held by another arrow or name, or another program listens on it. Or that happened to the number a name holds. Or the owner's own earlier opening, for another protocol, isn't closed on the router yet (`NotClosedYet`). The app layer answers `port_taken`. |
 | `ErrStopped` | A router should be asked after `Shutdown`. |
 | `ErrBuildFailed` | A store is missing, or the aggregate can't be built. |
 
@@ -283,6 +283,7 @@ internal/engine/netbridge/
 ├── netbridge.go          # The interface, what an owner holds, and recording
 ├── allocation.go         # Reserve: which name gets which number
 ├── refusal.go            # Which numbers can't be had, for Reserve and CheckNumbers
+├── claim.go              # Whether a number is free, someone else's, or the owner's and not closed yet
 ├── numbers.go            # What an owner holds, leaves and may have in use while its numbers are judged
 ├── forwarding.go         # Expose: opens, closes and renews
 ├── listening.go          # Whether a program listens on a number

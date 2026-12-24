@@ -103,7 +103,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrNoSurface` | 503 | `no_surface` | `"arrow has no open surface"` |
 | `ErrExecutionSuperseded` | 500 | `execution_superseded` | `"internal error"` |
 | `ErrServiceFailed` | 422 | `service_failed` | `"a service of the arrow could not be started"` |
-| `ErrPortTaken` | 422 | `port_taken` | names the port, as `"port 25565 is already in use"` |
+| `ErrPortTaken` | 422 | `port_taken` | names the port, as `"port 25565 is already in use"`, or `"this arrow's earlier opening of port 25565 isn't closed on the router yet"` when nobody else has it |
 | `ErrExtensionRemovalFailed` | 422 | `extension_removal_failed` | `"an extension could not be removed"` |
 | `ErrDependencyFailed` | in the job | `dependency_failed` | `"a dependency could not be installed"` |
 | `ErrExtensionParentMissing` | 422 | `extension_parent_missing` | `"the arrow this extends is not installed"` |

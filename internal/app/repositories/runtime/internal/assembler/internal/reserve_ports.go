@@ -44,13 +44,22 @@ func (v *variables) reservePorts(
 	refused := v.nb.Reserve(ctx, ns.String(), thatMayMove(requests, runtime.State, held))
 	taken, isTaken := errors.AsType[*netbridge.PortTakenError](refused)
 	if isTaken {
-		return nil, fmt.Errorf("reserve ports: %w", apperrors.NewPortTaken(taken.Name, taken.Number))
+		return nil, fmt.Errorf("reserve ports: %w", refusalOf(taken))
 	}
 	numbers, err := v.portNumbers(ctx, ns, arrow)
 	if err != nil {
 		return nil, err
 	}
 	return numbers, requireReserved(ctx, ns, used, numbers, refused)
+}
+
+func refusalOf(
+	taken *netbridge.PortTakenError,
+) error {
+	if taken.NotClosedYet {
+		return apperrors.NewPortNotClosedYet(taken.Name, taken.Number)
+	}
+	return apperrors.NewPortTaken(taken.Name, taken.Number)
 }
 
 func thatMayMove(
