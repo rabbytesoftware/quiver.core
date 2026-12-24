@@ -210,7 +210,7 @@ func TestFootprint_WhatDisappearsWhileCounting(
 		gone string
 		want size
 	}{
-		{name: "a file", gone: "b", want: withoutTheRemovedFile()},
+		{name: "a file", gone: "b", want: size{bytes: 23, files: 3}},
 		{name: "a folder", gone: "c", want: size{bytes: 23, files: 3}},
 	}
 	for _, tc := range testCases {
@@ -225,14 +225,6 @@ func TestFootprint_WhatDisappearsWhileCounting(
 			assert.Equal(t, tc.want, measure(t, ctx, root))
 		})
 	}
-}
-
-func withoutTheRemovedFile() size {
-	isSizeReadWithTheFolder := runtime.GOOS == "windows"
-	if isSizeReadWithTheFolder {
-		return size{bytes: 43, files: 4}
-	}
-	return size{bytes: 23, files: 3}
 }
 
 func removeOnCheck(
