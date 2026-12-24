@@ -267,3 +267,25 @@ func (s *DownloadsSuite) TestRestart_KilledWhileTakingADependencyAway_WhatItNeed
 	files.WaitDropped()
 	kit.WaitForArrowState(s.T(), restarted.Client, baseNS, domain.ArrowStateAbsent)
 }
+
+func (s *DownloadsSuite) TestRestart_ADependencyNobodyCanRead_IsTakenOutAndComesBackWithItsParent() {
+	libraryNS, appNS := kit.NSFor("quiver-test/library", "v1"), kit.NSFor("quiver-test/app", "v1")
+	arrows := s.manifestFolder(map[string]string{
+		"library": installing(runStep("echo installed")),
+		"app":     dependingOn(libraryNS, runStep("echo installed")),
+	})
+	home := s.T().TempDir()
+	daemon := kit.StartDaemon(s.T(), home, arrows)
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), appNS))
+	kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, appNS, "install"), kit.Finished)
+	daemon.Kill()
+	kit.SpoilRuntime(s.T(), home, libraryNS)
+	daemon = kit.StartDaemon(s.T(), home, arrows)
+
+	s.Require().NoError(daemon.RemoveArrow(s.T().Context(), libraryNS))
+	job := kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, appNS, "install"), kit.Finished)
+
+	s.Equal("done", job.Stage, "%+v", job.Failure)
+	kit.WaitForArrowState(s.T(), daemon.Client, libraryNS, domain.ArrowStateReady)
+	s.Require().Error(daemon.RemoveArrow(s.T().Context(), libraryNS), "the app needs it again")
+}

@@ -281,7 +281,15 @@ func TestArrowRemove_AStateNobodyCanRead_DoesNotKeepTheArrow(
 		return nil
 	}}
 
-	require.NoError(t, newArrowUC(a, &ucmocks.MockGraph{}, rt).Remove(t.Context(), "test/arrow@v1"))
+	needed := &ucmocks.MockGraph{HasDependentsFn: func(
+		context.Context,
+		domain.Namespace,
+		domain.Namespace,
+	) (bool, error) {
+		return true, nil
+	}}
+
+	require.NoError(t, newArrowUC(a, needed, rt).Remove(t.Context(), "test/arrow@v1"))
 
 	assert.Equal(t, []domain.Namespace{"test/arrow@v1"}, removed)
 }

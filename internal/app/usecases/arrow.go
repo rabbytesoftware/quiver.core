@@ -147,7 +147,10 @@ func (u *arrowUsecase) Remove(
 	}
 
 	err = u.requireAtRest(ctx, ns)
-	if err != nil && !errors.Is(err, apperrors.ErrStateUnreadable) {
+	if errors.Is(err, apperrors.ErrStateUnreadable) {
+		return u.takeOut(ctx, ns)
+	}
+	if err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
 
@@ -158,6 +161,13 @@ func (u *arrowUsecase) Remove(
 	if hasDeps {
 		return u.refuseRemoval(ctx, ns)
 	}
+	return u.takeOut(ctx, ns)
+}
+
+func (u *arrowUsecase) takeOut(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	if err := u.lifecycle.Withdraw(ctx, ns); err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
