@@ -130,28 +130,47 @@ func TestBeginAfterNothing_ACopyIsThere_CountsOn(
 	assert.Empty(t, r.strays)
 }
 
-func TestAddRest_TheProgramNeverRests_EndsAllTheSame(
+func TestAddRest_TheProgramPrintsInEveryPass_WhatWasSeenLastIsAdded(
 	t *testing.T,
 ) {
+	r, root := printed(t, "0123456789a")
+	itself := copied{suffix: currentSuffix, to: 10}
+
+	now, half, err := r.addRest(root, view{}, itself)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(11+mostPasses), now.size())
+	assert.Equal(t, now.size(), half.to)
+}
+
+func TestAddRest_AfterTheLastPass_OnlyARestUpToAHalfIsAdded(
+	t *testing.T,
+) {
+	const passed = 10 * mostPasses
 	tests := map[string]struct {
-		text  string
-		added int64
+		rest int
+		want int
 	}{
-		"it prints as fast as it is copied": {"0123456789a", 1},
-		"it is far ahead":                   {strings.Repeat("a", 1000), 10},
+		"nothing is left":   {0, passed},
+		"a half is left":    {10, passed + 10},
+		"more than a half":  {11, passed},
+		"it is far ahead":   {1000, passed},
+		"one byte was left": {1, passed + 1},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			r, root := printed(t, tc.text)
-			itself := copied{suffix: currentSuffix, to: 10}
+			text := strings.Repeat("0123456789", mostPasses) + strings.Repeat("z", tc.rest)
+			r, root := printed(t, text)
 
-			now, half, err := r.addRest(root, view{}, itself)
+			now, half, err := r.addRest(root, view{}, copiedFrom(1, 0))
 
 			require.NoError(t, err)
-			assert.Equal(t, 10+mostPasses*tc.added, half.to)
-			assert.Equal(t, int64(len(tc.text))+mostPasses*tc.added, now.size())
+			kept, err := root.ReadFile("one.old-1-0")
+			require.NoError(t, err)
+			assert.Equal(t, text[:tc.want], string(kept))
+			assert.Equal(t, []int64{int64(tc.want), int64(len(text))}, []int64{half.to, now.size()})
 		})
 	}
 }
