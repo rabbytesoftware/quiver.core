@@ -276,3 +276,18 @@ func TestTick_LimitCannotBeKept_SaysSo(
 
 	assert.ErrorContains(t, a.Tick(), "recording: older half")
 }
+
+func TestResume_ItsProgramStillPrints_ItsFilesStayWhenThatEnds(
+	t *testing.T,
+) {
+	folder, _ := unnameable(t)
+	left := programs{writer(1): true}
+	require.NoError(t, os.WriteFile(filepath.Join(folder, owner, "_execute", "one.json"), []byte(`{"run":"one","writers":[{"pid":1,"birth":"`+writer(1).Birth+`"}]}`), 0o600))
+	a := archive.New(folder, half, left.isRunning)
+
+	require.Error(t, a.Resume(serve, "one"))
+	clear(left)
+	require.Error(t, a.Tick())
+
+	assertHeld(t, a, "23456789ab")
+}

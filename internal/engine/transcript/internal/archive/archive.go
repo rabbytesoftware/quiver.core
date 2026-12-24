@@ -164,7 +164,7 @@ func (a *archive) recover(
 	slot Slot,
 	run string,
 ) error {
-	found, err := load(a.pathOf(slot), run, a.half)
+	found, err := a.takeBack(slot, run)
 	if errors.Is(err, recording.ErrNoFile) {
 		return ErrNoRun
 	}
@@ -175,6 +175,25 @@ func (a *archive) recover(
 	a.latest[slot] = found
 	delete(a.lost, slot)
 	return a.name(slot, found)
+}
+
+func (a *archive) takeBack(
+	slot Slot,
+	run string,
+) (*held, error) {
+	folder := a.pathOf(slot)
+	at := slices.IndexFunc(a.left, func(
+		left *held,
+	) bool {
+		return left.ID == run && left.Folder() == folder
+	})
+	if at < 0 {
+		return load(folder, run, a.half)
+	}
+	found := a.left[at]
+	a.left = slices.Delete(a.left, at, at+1)
+	found.Resume()
+	return found, nil
 }
 
 func (a *archive) Finish(

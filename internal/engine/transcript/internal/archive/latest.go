@@ -70,7 +70,7 @@ func (a *archive) name(
 		return nil
 	}
 	if err := nameLatest(a.pathOf(slot), run.ID); err != nil {
-		return err
+		return fmt.Errorf("archive: name run %s: %w", run.ID, err)
 	}
 	run.isUnnamed = false
 	return nil
