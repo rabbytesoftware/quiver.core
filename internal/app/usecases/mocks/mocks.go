@@ -1378,28 +1378,36 @@ func (m *MockLifecycle) Recheck(ctx context.Context, ns domain.Namespace) (model
 	return models.UpdateResult{}, nil
 }
 
-func (m *MockLifecycle) Settling(ns domain.Namespace) bool {
+func (m *MockLifecycle) Settling(
+	ns domain.Namespace,
+) bool {
 	if m.SettlingFn != nil {
 		return m.SettlingFn(ns)
 	}
 	return false
 }
 
-func (m *MockLifecycle) HoldBadge(ns domain.Namespace) bool {
+func (m *MockLifecycle) HoldBadge(
+	ns domain.Namespace,
+) bool {
 	if m.HoldBadgeFn != nil {
 		return m.HoldBadgeFn(ns)
 	}
 	return false
 }
 
-func (m *MockLifecycle) UpdateTarget(ns domain.Namespace) (domain.Available, bool) {
+func (m *MockLifecycle) UpdateTarget(
+	ns domain.Namespace,
+) (domain.Available, bool) {
 	if m.UpdateTargetFn != nil {
 		return m.UpdateTargetFn(ns)
 	}
 	return domain.Available{}, false
 }
 
-func (m *MockLifecycle) Drain(ctx context.Context) error {
+func (m *MockLifecycle) Drain(
+	ctx context.Context,
+) error {
 	if m.DrainFn != nil {
 		return m.DrainFn(ctx)
 	}

@@ -72,14 +72,15 @@ func New(
 	return s
 }
 
-// Settling reads the remembered target before the running commits:
-// OnUpdateEnded registers the commit before it releases the target, so in
-// this order no read falls between the two.
-func (s *settler) Settling(ns domain.Namespace) bool {
+func (s *settler) Settling(
+	ns domain.Namespace,
+) bool {
 	return s.targets.Pending(ns) || s.commits.InFlight(ns)
 }
 
-func (s *settler) HoldBadge(ns domain.Namespace) bool {
+func (s *settler) HoldBadge(
+	ns domain.Namespace,
+) bool {
 	s.holds.mu.Lock()
 	defer s.holds.mu.Unlock()
 	if !s.Settling(ns) {
