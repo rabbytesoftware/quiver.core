@@ -1,5 +1,5 @@
-QUESTION
-2026-12-24T17:59:03Z
+WORKING taking the folder names back
+2026-12-24T18:19:39Z
 
 Open question 1: the release of an extension is picked before its parent is known.
 Where:
