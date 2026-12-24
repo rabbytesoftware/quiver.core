@@ -89,3 +89,72 @@ func TestGroup_NothingIsLeftBehindWhenARunEnds(
 		assert.True(t, started)
 	})
 }
+
+func TestLinger_StopLeavesItHalfOfTheTimeToEndByItself(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		group := shutdown.NewGroup()
+		cancelled := make(chan time.Time, 1)
+		require.True(t, group.Linger(t.Context(), func(
+			ctx context.Context,
+		) {
+			<-ctx.Done()
+			cancelled <- time.Now()
+		}))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		start := time.Now()
+
+		require.NoError(t, group.Stop(ctx))
+
+		assert.Equal(t, time.Second/2, (<-cancelled).Sub(start))
+		assert.False(t, group.Linger(t.Context(), func(context.Context) {}))
+	})
+}
+
+func TestLinger_StopHasAllTheTime_IsNotCancelled(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		group := shutdown.NewGroup()
+		proceed, ended := make(chan struct{}), make(chan error, 1)
+		require.True(t, group.Linger(t.Context(), func(
+			ctx context.Context,
+		) {
+			<-proceed
+			ended <- ctx.Err()
+		}))
+		stopped := make(chan error, 1)
+		go func() { stopped <- group.Stop(context.Background()) }()
+		synctest.Wait()
+
+		close(proceed)
+
+		require.NoError(t, <-stopped)
+		assert.NoError(t, <-ended)
+	})
+}
+
+func TestLinger_EndsWithItsOwnContext(
+	t *testing.T,
+) {
+	group := shutdown.NewGroup()
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan error, 1)
+	require.True(t, group.Linger(ctx, func(
+		ctx context.Context,
+	) {
+		<-ctx.Done()
+		ended <- ctx.Err()
+	}))
+
+	cancel()
+
+	require.ErrorIs(t, <-ended, context.Canceled)
+	assert.NoError(t, group.Stop(t.Context()))
+}
