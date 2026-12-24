@@ -711,10 +711,14 @@ func TestRecordAndTheSettling_AdvanceWithTheKeptManifest(
 	for name, act := range map[string]func(
 		uc *harness,
 	){
-		"after a restart": func(uc *harness) {
+		"after a restart": func(
+			uc *harness,
+		) {
 			assert.NoError(t, uc.settler.Record(t.Context(), rollingRow, rollingTarget()))
 		},
-		"after its steps": func(uc *harness) {
+		"after its steps": func(
+			uc *harness,
+		) {
 			uc.targets.Put(rollingRow, rollingTarget())
 			uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
 		},

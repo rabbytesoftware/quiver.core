@@ -195,10 +195,11 @@ func checkRecovered(
 		domainRuntime.ArrowRuntime,
 	), 1)
 	rt := &mocks.MockRuntime{
-		OnRuntimeRecoveredFn: func(fn func(
-			context.Context,
-			domainRuntime.ArrowRuntime,
-		),
+		OnRuntimeRecoveredFn: func(
+			fn func(
+				context.Context,
+				domainRuntime.ArrowRuntime,
+			),
 		) error {
 			recovered <- fn
 			return nil

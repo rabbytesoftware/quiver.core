@@ -269,10 +269,12 @@ type MockRuntime struct {
 		ctx context.Context,
 		jobID string,
 	) ([]domain.Namespace, error)
-	OnRuntimeRecoveredFn func(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
+	OnRuntimeRecoveredFn func(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
 	MethodsFn           func(arrow domain.Arrow) []domain.MethodEntry
 	ForgottenNamespaces []domain.Namespace
 	ForgetErr           error

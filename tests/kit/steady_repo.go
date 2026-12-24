@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-git/go-billy/v5/memfs"
 	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/storage/memory"
 	"github.com/stretchr/testify/require"
@@ -31,4 +32,16 @@ func buildSteadyRepo(
 	require.NoError(t, err)
 	createTag(t, repo, steadyTag, hash)
 	return storer
+}
+
+func SteadyCommit(
+	t *testing.T,
+	manifest string,
+) string {
+	t.Helper()
+	repo, err := gogit.Open(buildSteadyRepo(t, []byte(manifest)), memfs.New())
+	require.NoError(t, err)
+	hash, err := repo.ResolveRevision(plumbing.Revision(steadyTag))
+	require.NoError(t, err)
+	return hash.String()
 }

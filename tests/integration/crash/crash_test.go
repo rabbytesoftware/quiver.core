@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
@@ -62,6 +63,17 @@ func (s *CrashSuite) requireInterrupted(
 	s.Equal(string(want), runtime.State)
 }
 
+func (s *CrashSuite) requireInstalled(
+	daemon *kit.Daemon,
+	ns string,
+	commit string,
+) dto.ArrowDetailDTO {
+	arrow, err := daemon.GetArrow(s.T().Context(), ns)
+	s.Require().NoError(err)
+	s.Require().Equal(commit, arrow.InstalledCommit)
+	return arrow
+}
+
 func (s *CrashSuite) TestCrash_MidInstall_Recovery() {
 	manifest, release := s.heldIn("tool-a-slow")
 	defer release()
@@ -100,12 +112,13 @@ func (s *CrashSuite) TestCrash_MidUpdate_Recovery() {
 	manifest, release := s.heldIn("tool-with-update")
 	defer release()
 	before, after := s.manifestFolder("updating", manifest), s.manifestFolder("updating", manifest+"\n")
+	installedCommit, targetCommit := kit.SteadyCommit(s.T(), manifest), kit.SteadyCommit(s.T(), manifest+"\n")
+	s.Require().NotEqual(installedCommit, targetCommit)
 	home, ns := s.T().TempDir(), kit.NSFor("quiver-test/updating", "v1")
 	daemon := kit.StartDaemon(s.T(), home, before)
 	s.Require().NoError(daemon.AddArrow(s.T().Context(), ns))
 	kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, ns, "install"), kit.Finished)
-	installed, err := daemon.GetArrow(s.T().Context(), ns)
-	s.Require().NoError(err)
+	s.requireInstalled(daemon, ns, installedCommit)
 	daemon.Kill()
 	daemon = kit.StartDaemon(s.T(), home, after)
 	jobID := kit.Begin(s.T(), daemon.Client, ns, "update")
@@ -115,12 +128,11 @@ func (s *CrashSuite) TestCrash_MidUpdate_Recovery() {
 	daemon = kit.StartDaemon(s.T(), home, after)
 
 	s.requireInterrupted(daemon, ns, jobID, domain.ArrowStateOutdated)
+	s.requireInstalled(daemon, ns, installedCommit)
 	release()
 	again := kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, ns, "update"), kit.Finished)
 	s.Equal("done", again.Stage, "%+v", again.Failure)
-	updated, err := daemon.GetArrow(s.T().Context(), ns)
-	s.Require().NoError(err)
-	s.NotEqual(installed.InstalledCommit, updated.InstalledCommit)
+	updated := s.requireInstalled(daemon, ns, targetCommit)
 	s.Nil(updated.Available)
 	s.Equal(string(domain.ArrowStateReady), updated.State)
 }

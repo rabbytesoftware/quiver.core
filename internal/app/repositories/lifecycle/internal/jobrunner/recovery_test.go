@@ -82,7 +82,11 @@ func TestRecovery_WhatCannotBeJudgedYet_DoesNotKeepTheRestWaiting(
 		hurt func(h *harness)
 		want downloadjob.Stage
 	}{
-		{"the runs cannot be listed", func(h *harness) { h.core.listErr = assert.AnError }, downloadjob.StageDone},
+		{"the runs cannot be listed", func(
+			h *harness,
+		) {
+			h.core.listErr = assert.AnError
+		}, downloadjob.StageDone},
 		{"the runtime cannot be read", func(h *harness) { h.core.readErr = assert.AnError }, downloadjob.StageDone},
 		{"the row cannot be written", func(h *harness) { h.core.recErr = assert.AnError }, downloadjob.StageDone},
 	}
