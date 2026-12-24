@@ -1,5 +1,5 @@
-WORKING values in a command
-2026-12-24T17:42:37Z
+WORKING review
+2026-12-24T17:48:27Z
 
 Open question 1: the release of an extension is picked before its parent is known.
 Where:
