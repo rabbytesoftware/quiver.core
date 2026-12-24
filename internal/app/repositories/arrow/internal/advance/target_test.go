@@ -319,7 +319,9 @@ func TestRefreshToTarget_NoRow_IsAFailure(
 	require.ErrorIs(t, err, apperrors.ErrNotFound)
 }
 
-func TestRefreshToTarget_AsynxFailures(t *testing.T) {
+func TestRefreshToTarget_AsynxFailures(
+	t *testing.T,
+) {
 	boom := errors.New("event store down")
 	target := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 

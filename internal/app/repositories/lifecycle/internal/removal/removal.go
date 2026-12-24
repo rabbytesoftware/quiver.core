@@ -96,9 +96,7 @@ func (r *removal) RetireUnneeded(
 	) error,
 ) {
 	isAdmitted := r.running.Go(context.WithoutCancel(ctx), func(ctx context.Context) {
-		if err := r.retireInTurn(ctx, ns, isUnneeded, leave); err != nil {
-			slog.WarnContext(ctx, "retire a dependency: uninstall", "ns", ns, "err", err)
-		}
+		r.retireInTurn(ctx, ns, isUnneeded, leave)
 	})
 	if !isAdmitted {
 		slog.InfoContext(ctx, "retire a dependency: the shutdown came first", "ns", ns)
@@ -114,16 +112,19 @@ func (r *removal) retireInTurn(
 	leave func(
 		ctx context.Context,
 	) error,
-) error {
+) {
 	done, err := r.turns.Take(ctx, ns)
 	if err != nil {
-		return err
+		slog.WarnContext(ctx, "retire a dependency: it stays", "ns", ns, "err", err)
+		return
 	}
 	defer done()
 	if !isUnneeded(ctx) {
-		return nil
+		return
 	}
-	return leave(ctx)
+	if err := leave(ctx); err != nil {
+		slog.WarnContext(ctx, "retire a dependency: uninstall", "ns", ns, "err", err)
+	}
 }
 
 func (r *removal) Drain(
@@ -256,7 +257,9 @@ func (r *removal) requireUnneeded(
 func (r *removal) neededBy(
 	ctx context.Context,
 	extension domain.Namespace,
-	counts func(ns domain.Namespace) bool,
+	counts func(
+		ns domain.Namespace,
+	) bool,
 ) ([]domain.Namespace, error) {
 	dependents, err := r.kinship.GetDependents(ctx, extension)
 	if err != nil {
@@ -269,8 +272,9 @@ func (r *removal) freeOne(
 	ctx context.Context,
 	installed []domain.Namespace,
 ) (domain.Namespace, error) {
+	isInstalled := func(ns domain.Namespace) bool { return slices.Contains(installed, ns) }
 	for _, extension := range installed {
-		needing, err := r.neededBy(ctx, extension, func(ns domain.Namespace) bool { return slices.Contains(installed, ns) })
+		needing, err := r.neededBy(ctx, extension, isInstalled)
 		if err != nil {
 			return "", err
 		}

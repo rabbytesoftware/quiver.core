@@ -110,11 +110,20 @@ func (a *admission) Join(
 	if err != nil {
 		return nil, err
 	}
-	undo = func(ctx context.Context) error { return a.links.UnlinkExtension(ctx, ns) }
-	if wasLinked {
-		undo = func(ctx context.Context) error { return a.links.LinkExtension(ctx, ns, before) }
-	}
+	undo = func(ctx context.Context) error { return a.relink(ctx, ns, before, wasLinked) }
 	return undo, a.links.LinkExtension(ctx, ns, parent)
+}
+
+func (a *admission) relink(
+	ctx context.Context,
+	ns domain.Namespace,
+	before domain.Namespace,
+	wasLinked bool,
+) error {
+	if !wasLinked {
+		return a.links.UnlinkExtension(ctx, ns)
+	}
+	return a.links.LinkExtension(ctx, ns, before)
 }
 
 func (a *admission) Leave(

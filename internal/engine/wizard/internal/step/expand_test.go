@@ -250,10 +250,9 @@ func TestRequest_Expand_NilVars(t *testing.T) {
 	assert.Equal(t, "echo ${WORKDIR} $HOME", req.Expand("echo ${WORKDIR} $HOME"))
 }
 
-// TestRequest_Expand_ShellExpansionWrappingKnownName asserts the shell's
-// ${VAR:-default} form stays whole even when VAR is a name Quiver knows: the
-// lookup key is the entire brace body, not the identifier inside it.
-func TestRequest_Expand_ShellExpansionWrappingKnownName(t *testing.T) {
+func TestRequest_Expand_ShellExpansionWrappingKnownName(
+	t *testing.T,
+) {
 	req := wizstep.Request{Vars: map[string]string{"VAR": "quiver-value"}}
 
 	assert.Equal(t, "${VAR:-fallback}", req.Expand("${VAR:-fallback}"))

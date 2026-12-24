@@ -784,7 +784,9 @@ func TestArrowAdoptInstalled_DelegatesAndLeavesTheRuntimeAlone(t *testing.T) {
 	}
 }
 
-func TestArrowUsecase_Update_RechecksThroughTheLifecycle(t *testing.T) {
+func TestArrowUsecase_Update_RechecksThroughTheLifecycle(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/app@stable")
 	want := models.UpdateResult{Available: &domain.Available{Ref: "stable", Commit: "c2"}}
 	lc := &ucmocks.MockLifecycle{

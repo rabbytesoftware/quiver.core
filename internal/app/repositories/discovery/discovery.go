@@ -313,11 +313,14 @@ func (d *discovery) verifyInto(
 	var counted counting.Counters
 	var wg sync.WaitGroup
 
+	verifying := func(candidate provider.Candidate) func() {
+		return func() { d.countInSlot(ctx, candidate, stream, &counted, slots) }
+	}
 	for _, candidate := range candidates {
 		if !takesAnother(ctx, &counted, goal, slots) {
 			break
 		}
-		wg.Go(func() { d.countInSlot(ctx, candidate, stream, &counted, slots) })
+		wg.Go(verifying(candidate))
 	}
 
 	wg.Wait()
@@ -451,9 +454,6 @@ func (d *discovery) inCatalog(
 	return err == nil && known
 }
 
-// inVault asks for the exact ref, not the bare namespace: the index is per-ref,
-// and having seen one ref of a repository says nothing about the one this pass
-// resolved.
 func (d *discovery) inVault(
 	ctx context.Context,
 	ns domain.Namespace,

@@ -162,12 +162,13 @@ func (c *carrier) carryOut(
 	awaited map[domain.Namespace]<-chan struct{},
 ) {
 	defer c.ended(job.ID)
+	conclude := func(ctx context.Context) error { return c.conclusion.done(ctx, job) }
 	err := c.awaitOthers(carrying, awaited)
 	if err == nil {
 		err = c.performers[job.Verb].CarryOut(carrying, job)
 	}
 	if err == nil {
-		c.ledger.write(ctx, job.ID, func(ctx context.Context) error { return c.conclusion.done(ctx, job) })
+		c.ledger.write(ctx, job.ID, conclude)
 		return
 	}
 	if ctx.Err() != nil {

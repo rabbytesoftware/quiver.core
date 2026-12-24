@@ -100,7 +100,9 @@ func TestAdvance_EmptyCommit_IsRejectedBeforeAnyFetch(t *testing.T) {
 	assert.Empty(t, v.ArrowOps)
 }
 
-func TestAdvance_AsynxFailures_AreMapped(t *testing.T) {
+func TestAdvance_AsynxFailures_AreMapped(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name      string
 		ax        *arrowMocks.AsynxArrow

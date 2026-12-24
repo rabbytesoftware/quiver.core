@@ -326,7 +326,9 @@ func TestVariable_Validate(t *testing.T) {
 	}
 }
 
-func TestReservedVariableNames_ListsEveryBuiltIn(t *testing.T) {
+func TestReservedVariableNames_ListsEveryBuiltIn(
+	t *testing.T,
+) {
 	assert.Equal(t, []string{
 		VarWorkdir,
 		VarInstallPath,
@@ -347,7 +349,9 @@ func TestReservedVariableNames_ReturnsAFreshSlice(t *testing.T) {
 	assert.Equal(t, VarWorkdir, ReservedVariableNames()[0])
 }
 
-func TestIsReservedVariable(t *testing.T) {
+func TestIsReservedVariable(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name string
 		in   string

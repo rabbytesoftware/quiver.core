@@ -25,10 +25,9 @@ func TestClosestFit(
 		{name: "the first version accepts it", parents: []domain.Arrow{same, bare}},
 		{name: "none accepts it, the closest counts", parents: []domain.Arrow{{}, bare}, want: []extensionfit.Problem{{Rule: extensionfit.RuleUnknownType}}},
 	}
+	extension := jira("extension", func(*domain.Arrow, *domain.Target) {})
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			extension := jira("extension", func(*domain.Arrow, *domain.Target) {})
-
 			assert.Equal(t, tc.want, extensionfit.ClosestFit(tc.parents, extension, domain.OSLinuxAMD64))
 		})
 	}

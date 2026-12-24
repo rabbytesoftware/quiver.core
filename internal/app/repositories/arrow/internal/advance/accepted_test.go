@@ -219,12 +219,12 @@ func TestRecordAvailable_OfAnExtensionIsTheNewestNewerReleaseThatFits(
 		{"none fits", nil, nil, nil},
 		{"the releases cannot be read", nil, assert.AnError, nil},
 	}
+	judge := func(domain.Arrow) (*domain.Available, bool, error) { return ahead, true, nil }
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			axArrow, r := newTestAsynxArrow(t), &arrowStoreMocks.MockCQRS{}
 			seedExtension(t, axArrow)
 			r.NewerAcceptedFn = findingNewer(t, *ahead, tc.found, tc.readErr)
-			judge := func(domain.Arrow) (*domain.Available, bool, error) { return ahead, true, nil }
 
 			got, _, err := newTestable(r, axArrow, &mocks.Vault{}, nil).RecordAvailable(t.Context(), rollingNs(), judge)
 

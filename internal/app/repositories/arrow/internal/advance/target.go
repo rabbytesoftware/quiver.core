@@ -15,9 +15,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 )
 
-// CheckAvailable re-resolves ns against a live snapshot, records the answer
-// as the row's Available and syncs the runtime badge to it. Unlike the
-// passive check it reports failures, and records nothing when it fails.
 func (a *advancer) CheckAvailable(
 	ctx context.Context,
 	ns domain.Namespace,

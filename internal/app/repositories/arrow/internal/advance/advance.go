@@ -223,8 +223,6 @@ func (a *advancer) adoptNew(
 	return a.sendAdopted(ctx, ns, m, kind, resolved)
 }
 
-// AdoptInstalled leaves the runtime alone, as the core's own adoption does:
-// whether anything is installed stays the runtime's to report.
 func (a *advancer) AdoptInstalled(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -411,10 +409,6 @@ func cacheableAt(
 	return file
 }
 
-// manifestAt is ns's manifest at target's commit. reuse takes the copy the
-// vault holds for that exact commit when there is one; a refresh that must
-// see what the host serves now passes false. A definitive absence is
-// recorded so a version check stops offering the target.
 func (a *advancer) manifestAt(
 	ctx context.Context,
 	ns domain.Namespace,

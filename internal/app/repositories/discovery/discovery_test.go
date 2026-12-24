@@ -295,13 +295,17 @@ func (c *collector) all() []discovery.Result {
 
 // ─── construction ────────────────────────────────────────────────────────────
 
-func TestNew_NilManifold_ReturnsError(t *testing.T) {
+func TestNew_NilManifold_ReturnsError(
+	t *testing.T,
+) {
 	d, err := discovery.New(nil, nil, newVault(t), neverKnown, nil, discovery.Config{})
 	require.Error(t, err)
 	assert.Nil(t, d)
 }
 
-func TestNew_NilVault_ReturnsError(t *testing.T) {
+func TestNew_NilVault_ReturnsError(
+	t *testing.T,
+) {
 	d, err := discovery.New(nil, &stubManifold{}, nil, neverKnown, nil, discovery.Config{})
 	require.Error(t, err)
 	assert.Nil(t, d)

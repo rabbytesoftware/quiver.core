@@ -51,7 +51,7 @@ func TestPlanInstall_AnExtensionIsChosenBeforeAnythingChanges(
 			l := newLibrary()
 			l.states[rollingRow] = tc.state
 			l.extending(tc.record)
-			l.runtime.PrepareFn = func(context.Context, domainRuntime.RunOrder) error { return tc.prepared }
+			l.runtime.PrepareFn = refusingWith(tc.prepared)
 
 			_, needed, err := l.depsWith(tc.record).PlanInstall(t.Context(), rollingRow, nil)
 
@@ -77,6 +77,12 @@ func TestPlanInstall_AReleaseThatCannotBeTakenLeavesTheOldLink(
 	assert.Equal(t, []string{"choose", "join", "undo"}, record.calls)
 }
 
+func answeringUnmoved(
+	unmoved bool,
+) func(context.Context, domain.Namespace, domain.Available) (bool, error) {
+	return func(context.Context, domain.Namespace, domain.Available) (bool, error) { return unmoved, nil }
+}
+
 func TestJudge_AnExtensionIsChosenAgain(
 	t *testing.T,
 ) {
@@ -99,7 +105,7 @@ func TestJudge_AnExtensionIsChosenAgain(
 		t.Run(tc.name, func(t *testing.T) {
 			l := newLibrary()
 			l.extending(tc.record)
-			l.arrow.TargetUnmovedFn = func(context.Context, domain.Namespace, domain.Available) (bool, error) { return tc.unmoved, nil }
+			l.arrow.TargetUnmovedFn = answeringUnmoved(tc.unmoved)
 
 			_, moved, err := l.depsWith(tc.record).Judge(t.Context(), installJob())
 

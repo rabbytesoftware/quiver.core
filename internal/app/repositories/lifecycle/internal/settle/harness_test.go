@@ -126,7 +126,10 @@ func (h *harness) Update(
 	}
 }
 
-func (h *harness) Reset(ctx context.Context, ns domain.Namespace) error {
+func (h *harness) Reset(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	if err := h.updater.Reset(ctx, ns); err != nil {
 		return err
 	}
