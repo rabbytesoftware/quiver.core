@@ -6,6 +6,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -13,7 +14,7 @@ func (a *advancer) FetchVersion(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (manifest.Fetched, error) {
-	identity, found, err := a.store.ResolveInstall(ctx, ns)
+	identity, found, err := a.store.ResolveInstall(ctx, ns, arrowstore.FromFreshRefs())
 	if err != nil {
 		return manifest.Fetched{}, fmt.Errorf("fetch version %s: %w", ns, MapResolveErr(err))
 	}

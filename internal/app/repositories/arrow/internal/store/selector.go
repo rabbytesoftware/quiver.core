@@ -26,6 +26,7 @@ type installOpts struct {
 	exists  ExistsFunc
 	preview bool
 	refless bool
+	fresh   bool
 }
 
 // CacheWhenAbsent caches the resolved manifest under the identity, but only
@@ -49,6 +50,14 @@ func Preview() InstallOption {
 	}
 }
 
+func FromFreshRefs() InstallOption {
+	return func(
+		o *installOpts,
+	) {
+		o.fresh = true
+	}
+}
+
 func (r *storeService) ResolveInstall(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -61,9 +70,7 @@ func (r *storeService) ResolveInstall(
 	o.refless = ns.Ref() == ""
 
 	take := r.manifold.Snapshot
-	if o.refless {
-		// Which channel a refless namespace follows is decided here, and a
-		// cached ref list up to a TTL old can still name the previous release.
+	if o.refless || o.fresh {
 		take = r.manifold.FreshSnapshot
 	}
 	identity, kind, snap, err := identify(ctx, ns, take)
