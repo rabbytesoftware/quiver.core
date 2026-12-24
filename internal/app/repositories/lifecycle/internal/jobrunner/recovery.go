@@ -22,7 +22,8 @@ type recovery struct {
 		ctx context.Context,
 		job downloadjob.Job,
 	) (bool, error)
-	done bool
+	waiting []domain.Namespace
+	done    bool
 }
 
 func newRecovery(
@@ -74,7 +75,7 @@ func (r *recovery) restoreOnce(
 ) {
 	rt, err := r.runtime.GetRuntime(ctx, ns)
 	if err == nil && isBeingChanged(rt) {
-		r.ledger.await(ns.String(), r.restoring(ns))
+		r.waiting = append(r.waiting, ns)
 		return
 	}
 	if err == nil || errors.Is(err, apperrors.ErrStateUnreadable) {
@@ -86,12 +87,13 @@ func (r *recovery) restoreOnce(
 	}
 }
 
-func (r *recovery) restoring(
-	ns domain.Namespace,
-) func(ctx context.Context) error {
-	return func(ctx context.Context) error {
+func (r *recovery) restoreWaiting(
+	ctx context.Context,
+) {
+	waiting := r.waiting
+	r.waiting = nil
+	for _, ns := range waiting {
 		r.restoreOnce(ctx, ns)
-		return nil
 	}
 }
 

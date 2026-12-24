@@ -123,6 +123,7 @@ func (r *jobRunner) step(
 	ctx context.Context,
 ) error {
 	r.ledger.retry(ctx)
+	r.recovery.restoreWaiting(ctx)
 	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
 	if err != nil {
 		return err
