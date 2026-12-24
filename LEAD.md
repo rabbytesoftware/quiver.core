@@ -10,3 +10,6 @@ W3 internal/engine/manifold/resolver/resolvers: eight tests need the git program
 
 ## 16:27Z
 A change to the protocol. STATUS.md may have more than two lines: after a blank line, the text of an open question (file and line, what you'd choose and why), and at the end the report. Only about the code, in your own words, nothing from the brief. That is where questions and reports are read; answers come here. A question that is answered goes out of the file, and line 1 is WORKING again as long as you have other work.
+
+## 16:30Z
+Your question on runner/run.go:32: leave it, as you'd choose. The step is completed, the run Core cut short is cancelled, and what follows a run (exposing, recording the install) isn't known to have happened. One sentence about it where docs/spec describes a run's outcomes.
