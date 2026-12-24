@@ -2,6 +2,7 @@ package recording
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -132,14 +133,44 @@ func TestBeginAfterNothing_ACopyIsThere_CountsOn(
 func TestAddRest_TheProgramNeverRests_EndsAllTheSame(
 	t *testing.T,
 ) {
-	r, root := printed(t, "0123456789a")
-	itself := copied{suffix: currentSuffix, to: 10}
+	tests := map[string]struct {
+		text  string
+		added int64
+	}{
+		"it prints as fast as it is copied": {"0123456789a", 1},
+		"it is far ahead":                   {strings.Repeat("a", 1000), 10},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			r, root := printed(t, tc.text)
+			itself := copied{suffix: currentSuffix, to: 10}
 
-	now, added, err := r.addRest(root, view{}, itself)
+			now, half, err := r.addRest(root, view{}, itself)
+
+			require.NoError(t, err)
+			assert.Equal(t, 10+mostPasses*tc.added, half.to)
+			assert.Equal(t, int64(len(tc.text))+mostPasses*tc.added, now.size())
+		})
+	}
+}
+
+func TestBegin_EmptiedAndFilledAgainUnnoticed_NoPlaceIsGivenTwice(
+	t *testing.T,
+) {
+	r, root := printed(t, "0123456789a")
+	v, err := r.look()
+	require.NoError(t, err)
+	require.NoError(t, root.WriteFile("one.old-1-2", []byte("23456789abcd"), 0o600))
+	current, err := openToEmpty(root, "one.log")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = current.Close() })
+
+	_, err = r.begin(root, current, v, copied{suffix: ".old-1-2", from: 2, to: 14})
 
 	require.NoError(t, err)
-	assert.Equal(t, int64(10+mostPasses), added.to)
-	assert.Equal(t, int64(11+mostPasses), now.size())
+	assert.Equal(t, []int64{2, 14, 14}, []int64{r.oldest, r.olderEnd, r.base})
 }
 
 func TestBegin_WhatCouldNotBeAdded_IsMissedByWhoFollows(

@@ -21,6 +21,7 @@ func TestBeginAfter_TheLastLineComesWhileTheRestIsAdded_IsKeptToo(
 ) {
 	flood := strings.Repeat("a", 3*block)
 	r, root := printed(t, flood)
+	r.half = int64(len(flood))
 	path := filepath.Join(root.Name(), "one.old-1-0")
 	require.NoError(t, syscall.Mkfifo(path, 0o600))
 	pipe, err := os.OpenFile(path, os.O_RDWR, 0)

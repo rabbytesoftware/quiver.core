@@ -87,7 +87,7 @@ func (r *recording) addRest(
 		if err != nil || hasNothingToAdd {
 			return now, half, err
 		}
-		half.to, err = appendTo(root, r.name+half.suffix, r.name+currentSuffix, half.to, max(now.size()-half.to, r.half))
+		half.to, err = appendTo(root, r.name+half.suffix, r.name+currentSuffix, half.to, r.half)
 		if err != nil {
 			return now, half, fmt.Errorf("recording: older half: %w", err)
 		}
@@ -132,7 +132,7 @@ func (r *recording) begin(
 		return false, errors.Join(fmt.Errorf("recording: empty: %w", err), r.settle(root))
 	}
 	r.replaceOlder(half.suffix)
-	r.oldest, r.olderEnd, r.base = v.base+half.from, v.base+half.to, v.base+v.size()
+	r.oldest, r.olderEnd, r.base = v.base+half.from, v.base+half.to, v.base+max(v.size(), half.to)
 	r.seen = 0
 	return true, r.settle(root)
 }
