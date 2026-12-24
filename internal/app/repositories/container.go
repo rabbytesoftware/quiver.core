@@ -347,10 +347,10 @@ func (c *Container) forgetRow(
 	ns domain.Namespace,
 ) error {
 	if err := c.Graph.RemoveDependencies(ctx, ns); err != nil {
-		return err
+		return fmt.Errorf("forget %s: %w", ns, err)
 	}
 	if err := c.Graph.UnlinkExtension(ctx, ns); err != nil {
-		return err
+		return fmt.Errorf("forget %s: %w", ns, err)
 	}
 	return c.Cascade.Enqueue(ctx, ns)
 }

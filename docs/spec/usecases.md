@@ -597,9 +597,9 @@ A dependency that was running is only stopped here. When its stop has ended, `ma
 One request uninstalls an arrow and its extensions. `lifecycle/internal/extension/removal.go` goes through these steps, and starts again at the first one after each extension:
 
 1. May the arrow go? If it runs or another arrow needs it, the request is refused and every extension that is still there stays.
-2. Does another arrow need one of the extensions? Then `extension_removal_failed` names it, as uninstalling that extension alone would be refused.
+2. Does an arrow other than these extensions need one of them? Then `extension_removal_failed` names it, as uninstalling that extension alone would be refused.
 3. Cancel the waiting or downloading jobs of the arrow and of its extensions.
-4. Uninstall the first extension that is installed, and wait for its end.
+4. Uninstall one extension, and wait for its end. One that another extension needs goes after that one.
 
 When none is left, the arrow's own uninstall begins and the request is answered. So the request stays open meanwhile, and its answer says whether the arrow began to uninstall. A client that goes away changes nothing: the work goes on, and a shutdown waits for it (`Drain`, half of the time it has) before it stops it. A second request for the same arrow waits for the first.
 

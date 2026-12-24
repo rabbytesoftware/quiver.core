@@ -85,9 +85,23 @@ func TestRemoveWithParent_Order(
 		},
 		{
 			"another arrow needs the last one, so none goes",
-			func(family *family) { family.needed = skins },
+			func(family *family) { family.needing = map[domain.Namespace][]domain.Namespace{skins: {maps, app}} },
 			nil,
 			&RemovalError{skins, []domain.Namespace{}, apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, []domain.Namespace{app})},
+		},
+		{
+			"one that another extension needs goes after it",
+			func(family *family) { family.needing = map[domain.Namespace][]domain.Namespace{maps: {skins}} },
+			[]string{uninstallSkins, uninstallMaps, "leave"},
+			nil,
+		},
+		{
+			"two that need each other still go",
+			func(family *family) {
+				family.needing = map[domain.Namespace][]domain.Namespace{maps: {skins}, skins: {maps}}
+			},
+			[]string{uninstallMaps, uninstallSkins, "leave"},
+			nil,
 		},
 		{
 			"the parent cannot leave",
@@ -112,13 +126,10 @@ func TestRemoveWithParent_Order(
 func TestRemoveWithParent_WhatCannotBeReadKeepsTheParent(
 	t *testing.T,
 ) {
-	for _, unreadable := range []string{"extensions", "state", "runtime", "await", "dependents", "names"} {
+	for _, unreadable := range []string{"extensions", "state", "runtime", "await", "dependents"} {
 		t.Run(unreadable, func(t *testing.T) {
 			family := newFamily()
 			family.errors[unreadable] = assert.AnError
-			if unreadable == "names" {
-				family.needed = maps
-			}
 
 			err := family.remove(t.Context(), family.extensions())
 

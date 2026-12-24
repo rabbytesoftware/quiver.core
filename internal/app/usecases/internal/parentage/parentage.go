@@ -69,5 +69,8 @@ func (p *parentage) ParentOf(
 		return "", nil
 	}
 	parent, _, err := p.graph.ParentOf(ctx, ns)
-	return parent, err
+	if err != nil {
+		return "", fmt.Errorf("parent of an extension: %w", err)
+	}
+	return parent, nil
 }

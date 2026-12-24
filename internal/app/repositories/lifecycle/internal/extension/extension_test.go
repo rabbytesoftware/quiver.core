@@ -28,7 +28,7 @@ type family struct {
 	states   map[domain.Namespace]domain.ArrowState
 	rows     map[domain.Namespace]domain.Arrow
 	linked   []domain.Namespace
-	needed   domain.Namespace
+	needing  map[domain.Namespace][]domain.Namespace
 	reasons  map[domain.Namespace]string
 	errors   map[string]error
 	calls    []string
@@ -133,19 +133,11 @@ func (f *family) ExtensionsOf(
 	return f.linked, f.errors["extensions"]
 }
 
-func (f *family) HasDependents(
+func (f *family) GetDependents(
 	_ context.Context,
 	ns domain.Namespace,
-	_ domain.Namespace,
-) (bool, error) {
-	return ns == f.needed, f.errors["dependents"]
-}
-
-func (f *family) GetDependents(
-	context.Context,
-	domain.Namespace,
 ) ([]domain.Namespace, error) {
-	return []domain.Namespace{app}, f.errors["names"]
+	return f.needing[ns], f.errors["dependents"]
 }
 
 func (f *family) GetState(

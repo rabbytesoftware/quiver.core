@@ -3,6 +3,7 @@ package extension
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
@@ -121,7 +122,11 @@ func (r *removal) removeNext(
 	if err != nil {
 		return nil, err
 	}
-	if err := r.requireUnneeded(ctx, installed, removed); err != nil {
+	needing, err := r.dependentsOf(ctx, installed)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireUnneeded(installed, needing, linked, removed); err != nil {
 		return nil, err
 	}
 	if err := r.cancelJobs(ctx, parent, linked, removed); err != nil {
@@ -130,10 +135,11 @@ func (r *removal) removeNext(
 	if len(installed) == 0 {
 		return removed, nil
 	}
-	if err := r.uninstall(ctx, installed[0]); err != nil {
-		return nil, &RemovalError{extension: installed[0], removed: removed, cause: err}
+	next := nextToGo(installed, needing)
+	if err := r.uninstall(ctx, next); err != nil {
+		return nil, &RemovalError{extension: next, removed: removed, cause: err}
 	}
-	return append(removed, installed[0]), nil
+	return append(removed, next), nil
 }
 
 func (r *removal) installedOf(
@@ -154,34 +160,48 @@ func (r *removal) installedOf(
 	return installed, nil
 }
 
-func (r *removal) requireUnneeded(
+func (r *removal) dependentsOf(
 	ctx context.Context,
 	installed []domain.Namespace,
+) (map[domain.Namespace][]domain.Namespace, error) {
+	needing := make(map[domain.Namespace][]domain.Namespace, len(installed))
+	for _, extension := range installed {
+		dependents, err := r.graph.GetDependents(ctx, extension)
+		if err != nil {
+			return nil, fmt.Errorf("who needs %s: %w", extension, err)
+		}
+		needing[extension] = dependents
+	}
+	return needing, nil
+}
+
+func requireUnneeded(
+	installed []domain.Namespace,
+	needing map[domain.Namespace][]domain.Namespace,
+	linked []domain.Namespace,
 	removed []domain.Namespace,
 ) error {
+	goesToo := func(ns domain.Namespace) bool { return slices.Contains(linked, ns) }
 	for _, extension := range installed {
-		needed, err := r.graph.HasDependents(ctx, extension, "")
-		if err != nil {
-			return fmt.Errorf("who needs %s: %w", extension, err)
+		others := slices.DeleteFunc(slices.Clone(needing[extension]), goesToo)
+		if len(others) == 0 {
+			continue
 		}
-		if needed {
-			return r.refuseNeeded(ctx, extension, removed)
-		}
+		cause := apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, others)
+		return &RemovalError{extension: extension, removed: removed, cause: cause}
 	}
 	return nil
 }
 
-func (r *removal) refuseNeeded(
-	ctx context.Context,
-	extension domain.Namespace,
-	removed []domain.Namespace,
-) error {
-	dependents, err := r.graph.GetDependents(ctx, extension)
-	if err != nil {
-		return fmt.Errorf("who needs %s: %w", extension, err)
-	}
-	cause := apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents)
-	return &RemovalError{extension: extension, removed: removed, cause: cause}
+func nextToGo(
+	installed []domain.Namespace,
+	needing map[domain.Namespace][]domain.Namespace,
+) domain.Namespace {
+	isInstalled := func(ns domain.Namespace) bool { return slices.Contains(installed, ns) }
+	free := slices.IndexFunc(installed, func(extension domain.Namespace) bool {
+		return !slices.ContainsFunc(needing[extension], isInstalled)
+	})
+	return installed[max(free, 0)]
 }
 
 func (r *removal) cancelJobs(
