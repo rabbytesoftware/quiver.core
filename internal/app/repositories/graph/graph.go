@@ -61,7 +61,8 @@ type Graph interface {
 	) error
 
 	DiffDeps(
-		old, new *domain.Arrow,
+		old *domain.Arrow,
+		new *domain.Arrow,
 	) DepDiff
 
 	Services(

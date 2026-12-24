@@ -454,7 +454,8 @@ func (m *MockGraph) GetDependents(
 }
 
 func (m *MockGraph) DiffDeps(
-	old, new *domain.Arrow,
+	old *domain.Arrow,
+	new *domain.Arrow,
 ) models.DepDiff {
 	if m.DiffDepsFn != nil {
 		return m.DiffDepsFn(old, new)

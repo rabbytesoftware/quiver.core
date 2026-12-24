@@ -23,6 +23,7 @@ type Graph interface {
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
 	DiffDeps(
-		old, new *domain.Arrow,
+		old *domain.Arrow,
+		new *domain.Arrow,
 	) models.DepDiff
 }

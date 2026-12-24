@@ -47,10 +47,18 @@ type Lifecycle interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.UpdateResult, error)
-	Settling(ns domain.Namespace) bool
-	HoldBadge(ns domain.Namespace) bool
-	UpdateTarget(ns domain.Namespace) (domain.Available, bool)
-	Drain(ctx context.Context) error
+	Settling(
+		ns domain.Namespace,
+	) bool
+	HoldBadge(
+		ns domain.Namespace,
+	) bool
+	UpdateTarget(
+		ns domain.Namespace,
+	) (domain.Available, bool)
+	Drain(
+		ctx context.Context,
+	) error
 	Methods(
 		ctx context.Context,
 		arrow domain.Arrow,
@@ -61,25 +69,24 @@ type Lifecycle interface {
 	Start() error
 }
 
-// Arrow is what the lifecycle needs from the arrow catalog.
 type Arrow interface {
 	bracket.Arrow
 	settle.Arrow
 	deps.Arrow
 }
 
-// Runtime is what the lifecycle needs from the runtime repository.
 type Runtime interface {
 	bracket.Runtime
 	settle.Runtime
 	deps.Runtime
-	OnRuntimeEnded(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
+	OnRuntimeEnded(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
 }
 
-// Graph is what the lifecycle needs from the dependency graph.
 type Graph interface {
 	bracket.Graph
 	deps.Graph
@@ -170,19 +177,27 @@ func (l *lifecycle) Recheck(
 	return l.advancer.Recheck(ctx, ns)
 }
 
-func (l *lifecycle) Settling(ns domain.Namespace) bool {
+func (l *lifecycle) Settling(
+	ns domain.Namespace,
+) bool {
 	return l.settler.Settling(ns)
 }
 
-func (l *lifecycle) HoldBadge(ns domain.Namespace) bool {
+func (l *lifecycle) HoldBadge(
+	ns domain.Namespace,
+) bool {
 	return l.settler.HoldBadge(ns)
 }
 
-func (l *lifecycle) UpdateTarget(ns domain.Namespace) (domain.Available, bool) {
+func (l *lifecycle) UpdateTarget(
+	ns domain.Namespace,
+) (domain.Available, bool) {
 	return l.targets.Peek(ns)
 }
 
-func (l *lifecycle) Drain(ctx context.Context) error {
+func (l *lifecycle) Drain(
+	ctx context.Context,
+) error {
 	return l.commits.Drain(ctx)
 }
 

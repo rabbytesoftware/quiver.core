@@ -1,3 +1,6 @@
 package netbridge
 
-type listenFn func(family, address string) error
+type listenFn func(
+	family string,
+	address string,
+) error

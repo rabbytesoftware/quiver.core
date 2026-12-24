@@ -7,7 +7,9 @@ import (
 )
 
 type Settler interface {
-	Settling(ns domain.Namespace) bool
+	Settling(
+		ns domain.Namespace,
+	) bool
 	RestoreAbandoned(
 		ctx context.Context,
 		ns domain.Namespace,

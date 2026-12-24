@@ -1,6 +1,8 @@
 package assembler
 
-type AssembleOption func(*assembleOptions)
+type AssembleOption func(
+	options *assembleOptions,
+)
 
 func WithTargetRef(
 	ref string,
