@@ -18,32 +18,27 @@ func MethodPorts(
 		return executePorts(arrow, target)
 	}
 	names := stepreferences.StepReferences(stepsOf(target, method))
-	for _, port := range arrow.Netbridge {
-		if _, named := names[port.Name]; named {
-			ports = append(ports, port)
-		}
-	}
-	return ports
+	return slices.DeleteFunc(slices.Clone(arrow.Netbridge), func(port netbridge.PortDef) bool {
+		_, named := names[port.Name]
+		return !named
+	})
 }
 
 func executePorts(
 	arrow domain.Arrow,
 	target domain.Target,
-) (ports []netbridge.PortDef) {
+) []netbridge.PortDef {
 	own := stepreferences.StepReferences(slices.Concat(
 		target.Lifecycle.Install,
 		target.Lifecycle.Update,
 		target.Lifecycle.Execute,
 	))
 	custom := stepreferences.StepReferences(customSteps(target))
-	for _, port := range arrow.Netbridge {
+	return slices.DeleteFunc(slices.Clone(arrow.Netbridge), func(port netbridge.PortDef) bool {
 		_, ownNamed := own[port.Name]
 		_, customNamed := custom[port.Name]
-		if ownNamed || !customNamed {
-			ports = append(ports, port)
-		}
-	}
-	return ports
+		return customNamed && !ownNamed
+	})
 }
 
 func customSteps(

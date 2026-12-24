@@ -85,7 +85,10 @@ func updateBest(
 	return bestKey, tieKey, bestRank
 }
 
-func buildResolvedTarget(t models.PrecompiledTarget, os domain.OS) (domain.Target, error) {
+func buildResolvedTarget(
+	t models.PrecompiledTarget,
+	os domain.OS,
+) (domain.Target, error) {
 	exports, err := resolveExports(t.Exports, os)
 	if err != nil {
 		return domain.Target{}, err
@@ -108,6 +111,7 @@ func buildResolvedTarget(t models.PrecompiledTarget, os domain.OS) (domain.Targe
 		Exports:      exports,
 		Lifecycle:    lifecycle,
 		Methods:      methods,
+		MethodOrder:  t.MethodOrder,
 		Expose:       t.Expose,
 	}, nil
 }

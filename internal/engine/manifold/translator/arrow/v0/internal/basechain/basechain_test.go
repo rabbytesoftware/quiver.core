@@ -1,6 +1,7 @@
 package basechain_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -494,5 +495,25 @@ func TestBaseChain_MergeExpose_EmptyChildOverridesParent(t *testing.T) {
 	}
 	if len(rt.Expose.CLI) != 0 {
 		t.Fatalf("Expose.CLI = %v, want empty (child declared cli: [])", rt.Expose.CLI)
+	}
+}
+
+func TestBaseChain_MethodOrder_BaseFirst(
+	t *testing.T,
+) {
+	targets := makeTargets(map[string]models.PrecompiledTarget{
+		"_base":   {MethodOrder: []string{"zip", "backup"}},
+		"_middle": {Base: "_base", MethodOrder: []string{"seed", "backup"}},
+		"linux/*": {Base: "_middle", MethodOrder: []string{"zip", "audit"}},
+	})
+
+	rt, err := basechain.BaseChain("linux/*", targets)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	want := []string{"zip", "backup", "seed", "audit"}
+	if !slices.Equal(rt.MethodOrder, want) {
+		t.Fatalf("MethodOrder = %v, want %v", rt.MethodOrder, want)
 	}
 }

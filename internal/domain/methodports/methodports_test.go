@@ -39,7 +39,7 @@ func portsByMethod(
 		customMethod,
 	} {
 		ports := methodports.MethodPorts(arrow, target, method)
-		if ports != nil {
+		if len(ports) > 0 {
 			byMethod[method] = ports
 		}
 	}

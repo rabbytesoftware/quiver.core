@@ -50,12 +50,13 @@ func addText(
 	text string,
 	names map[string]struct{},
 ) {
-	_, rest, found := strings.Cut(text, "${")
-	for found {
-		name, after, closed := strings.Cut(rest, "}")
-		if closed && name != "" {
-			names[name] = struct{}{}
-		}
-		_, rest, found = strings.Cut(after, "${")
+	_, rest, opened := strings.Cut(text, "${")
+	name, after, closed := strings.Cut(rest, "}")
+	if !opened || !closed {
+		return
 	}
+	if name != "" {
+		names[name] = struct{}{}
+	}
+	addText(after, names)
 }
