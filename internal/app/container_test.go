@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +22,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 )
 
 // testAddArrowCmd is a minimal Command[domain.Arrow] used to drive newAsynx's
@@ -276,7 +278,29 @@ func release(
 
 // newContainer wires the real thing on a temp home: the container's job is to
 // compose engines and adapters, and a stubbed engine would not exercise that.
-func newContainer(t *testing.T) *Container {
+type hostless struct {
+	manifold.Manifold
+}
+
+var errNoHost = errors.New("no host in this test")
+
+func (hostless) Snapshot(
+	context.Context,
+	domain.Namespace,
+) (domain.RefSnapshot, error) {
+	return domain.RefSnapshot{}, errNoHost
+}
+
+func (hostless) FreshSnapshot(
+	context.Context,
+	domain.Namespace,
+) (domain.RefSnapshot, error) {
+	return domain.RefSnapshot{}, errNoHost
+}
+
+func newContainer(
+	t *testing.T,
+) *Container {
 	t.Helper()
 
 	home := t.TempDir()
@@ -286,6 +310,7 @@ func newContainer(t *testing.T) *Container {
 	engines, err := engine.New(ctx, engine.WithHomeDir(home))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engines.Shutdown(context.Background()) })
+	engines.Manifold = hostless{Manifold: engines.Manifold}
 
 	adapters, err := adapter.New(adapter.WithHomeDir(home))
 	require.NoError(t, err)

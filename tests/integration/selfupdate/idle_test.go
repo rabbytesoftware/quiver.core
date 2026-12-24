@@ -47,7 +47,7 @@ func (d *daemon) runCLI(
 ) string {
 	d.t.Helper()
 	cmd := exec.CommandContext(d.t.Context(), d.self, args...)
-	cmd.Env = homeEnv(filepath.Dir(d.home))
+	cmd.Env = homeEnv(d.t, filepath.Dir(d.home))
 	output, err := cmd.CombinedOutput()
 	require.NoError(d.t, err, string(output))
 	return string(output)

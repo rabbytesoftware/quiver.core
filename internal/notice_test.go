@@ -52,7 +52,7 @@ func startOn(
 		return gateway.Dial(ctx, lender.Addr().String())
 	}
 	go func() {
-		c, err := New(ctx, "v0.0.0-test", "test-build", WithHomeDir(folder), WithStop(stop), WithStartedBy("0f8b"), WithGateway(lender, scheme))
+		c, err := New(ctx, "dev", "test-build", WithHomeDir(folder), WithStop(stop), WithStartedBy("0f8b"), WithGateway(lender, scheme))
 		if err == nil {
 			err = c.Start(ctx, host)
 		}

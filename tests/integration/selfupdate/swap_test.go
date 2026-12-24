@@ -73,9 +73,29 @@ type daemon struct {
 }
 
 func homeEnv(
+	t *testing.T,
 	user string,
 ) []string {
-	return append(os.Environ(), "QUIVER_HOME="+filepath.Join(user, ".quiver"), "HOME="+user)
+	t.Helper()
+	return append(os.Environ(),
+		"QUIVER_HOME="+filepath.Join(user, ".quiver"),
+		"HOME="+user,
+		"HTTPS_PROXY="+hostOfTheTest(t),
+	)
+}
+
+func hostOfTheTest(
+	t *testing.T,
+) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		_ *http.Request,
+	) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
 }
 
 func startOldDaemon(
@@ -97,7 +117,7 @@ func startOldDaemon(
 	t.Cleanup(func() { _ = logFile.Close() })
 
 	cmd := exec.Command(self, "daemon")
-	cmd.Env = homeEnv(user)
+	cmd.Env = homeEnv(t, user)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	require.NoError(t, cmd.Start())
 
