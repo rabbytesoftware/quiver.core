@@ -1,2 +1,2 @@
-WORKING vault index and discovery
-2026-12-24T16:33:39Z
+WORKING search and fields
+2026-12-24T16:39:29Z
