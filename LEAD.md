@@ -16,3 +16,9 @@ At 6d6747ce: internal/app/repositories/graph/services.go (split out in the merge
 
 ## 17:16Z
 A change to the protocol. After you wrote FINISHED or QUESTION, stay reachable: start one background command that fetches the -lead branch of this part once a minute and ends when its hash changes, or after three hours, and end your turn. When it ends with a change, read what was added to LEAD.md, set STATUS to WORKING and do it. (This loop is for the notes only; the rule against polling in tests stays.)
+
+## 17:45Z
+At 0092cb86:
+1. Files can be lost when switching an arrow that is not installed. retarget.go Rename -> moving.go row/rename calls arrow.Retarget then arrow.Remove(from), with no vault.Rehome. Uninstall keeps the arrow's folder (only forgetting the row deletes it), so whatever is still in x@stable's folder is deleted by Remove(from). Rehome before the row is renamed (it must stay safe to repeat), and test a switch of an uninstalled arrow that has a file in its folder.
+2. moving.go row() reads the target manifest (targets.of) only at move 5, after the folder, ports, output and state have left the old name. If it fails there, neither name is usable while the job retries. Reading it before the first move avoids that.
+3. arrow/internal/door/door.go declares more than one type (EnterFn beside Door/door).
