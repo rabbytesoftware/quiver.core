@@ -36,7 +36,7 @@ func TestGuarded_NothingBeginsWhileWhatTheLastRunLeftStillRuns(
 		ns domain.Namespace,
 	) error {
 		return apperrors.NewProgramLeft(ns, 5000)
-	})
+	}, noError)
 
 	for name, err := range guardedOrders(t.Context(), refusing) {
 		require.ErrorIs(t, err, apperrors.ErrProgramLeft, name)
@@ -50,15 +50,37 @@ func TestGuarded_NothingWasLeft_ReachesTheLaunch(
 	t *testing.T,
 ) {
 	asked := launch.New(newTestAsynxRuntime(t), errorAssembler(assert.AnError), absent)
-	free := launch.Guarded(asked, func(
-		context.Context,
-		domain.Namespace,
-	) error {
-		return nil
-	})
+	free := launch.Guarded(asked, noError, noError)
 
 	for name, err := range guardedOrders(t.Context(), free) {
 		require.Error(t, err, name)
 		require.NotErrorIs(t, err, apperrors.ErrProgramLeft, name)
 	}
+}
+
+func TestGuarded_ALastRunThatIsNotSettled_IsSettledFirst(
+	t *testing.T,
+) {
+	unsettled := launch.Guarded(launch.New(newTestAsynxRuntime(t), successAssembler(), absent), noError, func(
+		context.Context,
+		domain.Namespace,
+	) error {
+		return assert.AnError
+	})
+
+	orders := guardedOrders(t.Context(), unsettled)
+	orders["stop"] = unsettled.BeginStop(t.Context(), testNs())
+
+	for name, err := range orders {
+		require.ErrorIs(t, err, assert.AnError, name)
+	}
+	free := launch.Guarded(launch.New(newTestAsynxRuntime(t), successAssembler(), absent), noError, noError)
+	require.ErrorIs(t, free.BeginStop(t.Context(), testNs()), apperrors.ErrStateViolation)
+}
+
+func noError(
+	context.Context,
+	domain.Namespace,
+) error {
+	return nil
 }

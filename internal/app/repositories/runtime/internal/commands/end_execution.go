@@ -45,6 +45,7 @@ func (c EndExecution) EmitEvent(
 	if c.Left != nil {
 		next = goingOn(current, *c.Left)
 	}
+	next.NeedsLeft = next.State == domain.ArrowStateAbsent && run.Method == domain.MethodUninstall
 	next.Unended = cmp.Or(c.Unended, current.Unended)
 	next.LastReturn = row.Return(run, c.Outcome)
 	return next

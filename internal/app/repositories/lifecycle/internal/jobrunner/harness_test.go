@@ -45,6 +45,8 @@ type fakeCore struct {
 	ended    chan domainRuntime.ArrowRuntime
 	readErr  error
 	listErr  error
+	rowErr   error
+	settled  int
 	verdicts []verdict
 	refresh  []string
 	works    chan work
@@ -183,6 +185,21 @@ func (f *fakeCore) Lives(
 	return false, f.listErr
 }
 
+func (f *fakeCore) settledTimes() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.settled
+}
+
+func (f *fakeCore) SettleRows(
+	context.Context,
+) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.settled++
+	return f.rowErr
+}
+
 func (f *fakeCore) becomes(
 	ns domain.Namespace,
 	runtime *domainRuntime.ArrowRuntime,
@@ -201,7 +218,7 @@ func (f *fakeCore) restoredOnes() []domain.Namespace {
 func (f *fakeCore) heal() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.readErr, f.listErr, f.recErr, f.restErr = nil, nil, nil, nil
+	f.readErr, f.listErr, f.rowErr, f.recErr, f.restErr = nil, nil, nil, nil, nil
 }
 
 func (f *fakeCore) await(
@@ -308,7 +325,7 @@ func newHarness(
 		},
 	}
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core}
-	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.core.Lives)
+	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.core.Lives, h.core.SettleRows)
 	require.NoError(t, queue.OnChanged(h.changed))
 	stored.Ready()
 	t.Cleanup(func() { require.NoError(t, h.runner.Stop(context.Background())) })

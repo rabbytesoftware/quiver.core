@@ -59,5 +59,6 @@ func (c BeginInstall) EmitEvent(
 	next.PendingDepSync = nil
 	next.Process = nil
 	next.Unended = nil
+	next.NeedsLeft = false
 	return next
 }

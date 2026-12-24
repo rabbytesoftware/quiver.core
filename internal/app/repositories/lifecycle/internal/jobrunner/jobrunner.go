@@ -2,6 +2,7 @@ package jobrunner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -34,6 +35,10 @@ type jobRunner struct {
 	sizer    *sizer
 	fetcher  *fetcher
 	carrier  *carrier
+
+	settleRows func(
+		ctx context.Context,
+	) error
 }
 
 func New(
@@ -45,6 +50,9 @@ func New(
 		ctx context.Context,
 		job downloadjob.Job,
 	) (bool, error),
+	settleRows func(
+		ctx context.Context,
+	) error,
 ) JobRunner {
 	crew := newCrew()
 	ledger := newLedger(queue, crew.wake)
@@ -59,6 +67,8 @@ func New(
 		sizer:    sizer,
 		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier),
 		carrier:  carrier,
+
+		settleRows: settleRows,
 	}
 }
 
@@ -110,8 +120,13 @@ func (r *jobRunner) run(
 func (r *jobRunner) goOn(
 	ctx context.Context,
 ) {
+	unsettled := r.settleRows(ctx)
 	err := r.step(ctx)
-	if err == nil || isRefusal(err) {
+	if isRefusal(err) {
+		err = nil
+	}
+	err = errors.Join(unsettled, err)
+	if err == nil {
 		r.ledger.settled()
 		return
 	}

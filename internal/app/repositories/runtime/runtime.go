@@ -54,6 +54,7 @@ type Runtime interface {
 	printout.Output
 	runlist.RunList
 	remnant.Remnant
+	Resumed
 
 	BeginInstall(
 		ctx context.Context,
@@ -102,7 +103,7 @@ type Runtime interface {
 		takenAway func(
 			ctx context.Context,
 			ns domain.Namespace,
-		),
+		) error,
 	)
 	Shutdown(
 		ctx context.Context,
@@ -253,6 +254,7 @@ type runtimeRepository struct {
 	opens                 func(arrow domain.Arrow, target domain.Target, method string) []string
 	os                    domain.OS
 	stopping              stopping.Stopping
+	recovery              runtimeinternal.Recovery
 }
 
 func New(
@@ -305,7 +307,7 @@ func New(
 	repo.RunList = runlist.New(listRuntimeAggregates, repo.GetRuntime)
 	repo.stopping = stopping.New(repo.GetState)
 	repo.Remnant = remnant.New(repo.GetRuntime, w)
-	repo.Launch = launch.Guarded(launch.New(axRuntime, planned, repo.GetRuntime), repo.RequireEnded)
+	repo.Launch = launch.Guarded(launch.New(axRuntime, planned, repo.GetRuntime), repo.RequireEnded, repo.settle)
 	repo.Prefetch = prefetch.New(planned, w)
 	repo.printout = printout.New(transcript)
 	repo.Output = repo.printout
@@ -360,9 +362,9 @@ func (s *runtimeRepository) Start(
 	takenAway func(
 		ctx context.Context,
 		ns domain.Namespace,
-	),
+	) error,
 ) {
-	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard,
+	s.recovery = runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard,
 		runtimeinternal.WithHooks(s.reactions), runtimeinternal.WithLateEnds(endedLate),
 		runtimeinternal.WithTakenAway(takenAway))
 	s.exposure.StartRenewal(ctx)

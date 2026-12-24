@@ -19,6 +19,8 @@ type rows struct {
 	unread  []domain.Namespace
 	listErr error
 	readErr error
+
+	needsErr error
 }
 
 func (r rows) JobRuns(
@@ -38,8 +40,8 @@ func (r rows) GetRuntime(
 func (r rows) Needs(
 	context.Context,
 	domain.Namespace,
-) []domain.Namespace {
-	return []domain.Namespace{"a/library@v1"}
+) ([]domain.Namespace, error) {
+	return []domain.Namespace{"a/library@v1"}, r.needsErr
 }
 
 func TestLives(
@@ -52,6 +54,7 @@ func TestLives(
 		lives bool
 		err   error
 	}{
+		"what it needs isn't known yet":       {rows{unread: []domain.Namespace{stranger}, needsErr: assert.AnError}, false, assert.AnError},
 		"nothing runs":                        {rows{}, false, nil},
 		"a dependency is still installed":     {rows{living: []domain.Namespace{library}}, true, nil},
 		"the rows can't be listed":            {rows{listErr: assert.AnError}, false, assert.AnError},

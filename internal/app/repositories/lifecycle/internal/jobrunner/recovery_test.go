@@ -228,7 +228,7 @@ func TestRecovery_AJobOfALaterVersion_FailsAloneAndQuietly(
 ) {
 	h := newHarness(t)
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
-	h.runner = jobrunner.New(laterVersionQueue{jobQueue: h.queue}, h.core, performers, h.held, h.core.Lives)
+	h.runner = jobrunner.New(laterVersionQueue{jobQueue: h.queue}, h.core, performers, h.held, h.core.Lives, h.core.SettleRows)
 	h.enqueue("stage", "known")
 	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "verb", Namespace: nsOf("verb"), Verb: "teleport"}))
 
@@ -250,7 +250,7 @@ func TestRecovery_AVerbWithNothingToRecord_IsDoneWithItsRun(
 	h := newHarness(t)
 	h.core.runtimes[nsOf("a")] = succeeded("a")
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: plainPerformer{Performer: h.core}}
-	h.runner = jobrunner.New(h.queue, h.core, performers, h.held, h.core.Lives)
+	h.runner = jobrunner.New(h.queue, h.core, performers, h.held, h.core.Lives, h.core.SettleRows)
 	h.enqueue("a")
 	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
 
@@ -381,4 +381,23 @@ func TestRecovery_WhatIsLeftToRestore_IsRestoredThoughItsStateCannotBeRead(
 	h.start()
 
 	assert.Equal(t, []domain.Namespace{nsOf("gone")}, h.core.restoredOnes())
+}
+
+func TestRecovery_RowsThatAreNotSettledYet_AreLookedAtAtEachWakeAndHoldNoOther(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.rowErr = assert.AnError
+	h.core.becomes(nsOf("a"), stillUpdatingFor("a"))
+	h.enqueue("a", "b")
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+	h.start()
+	h.next("fetch v1", "b")
+	h.core.heal()
+	h.core.becomes(nsOf("a"), succeeded("a"))
+	h.runner.Wake()
+
+	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
+	assert.Positive(t, h.core.settledTimes())
 }

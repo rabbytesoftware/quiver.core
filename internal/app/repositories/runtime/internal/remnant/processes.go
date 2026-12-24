@@ -3,7 +3,7 @@ package remnant
 import domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 
 type Processes interface {
-	IsSameProcess(
-		process domainRuntime.ProcessID,
-	) bool
+	Living(
+		process domainRuntime.Process,
+	) *domainRuntime.Process
 }

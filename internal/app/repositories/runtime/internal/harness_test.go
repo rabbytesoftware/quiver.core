@@ -72,6 +72,7 @@ func (c seededRow) EmitEvent(
 type machine struct {
 	mu      sync.Mutex
 	alive   map[int]bool
+	member  int
 	stuck   bool
 	ended   []int
 	closed  []domain.Namespace
@@ -188,6 +189,7 @@ func (m *machine) wizard() *mocks.Wizard {
 			m.request = request
 			return started(request.PID), m.knows
 		},
+		LivingFn:     m.living,
 		EndProcessFn: m.end,
 		AttachFn: func(
 			_ context.Context,
@@ -199,6 +201,22 @@ func (m *machine) wizard() *mocks.Wizard {
 			return m.runs[process.PID]
 		},
 	}
+}
+
+func (m *machine) living(
+	process domainRuntime.Process,
+) *domainRuntime.Process {
+	if !process.IsIdentified() {
+		return nil
+	}
+	if m.member > 0 {
+		process.PID = m.member
+		return &process
+	}
+	if m.alive[process.PID] && process.ProcessID == program(process.PID) {
+		return &process
+	}
+	return nil
 }
 
 func (m *machine) end(
@@ -485,15 +503,17 @@ func failedAtTheSecond(
 
 func noting(
 	noted *[]domain.Namespace,
+	err error,
 ) func(
 	ctx context.Context,
 	ns domain.Namespace,
-) {
+) error {
 	return func(
 		_ context.Context,
 		ns domain.Namespace,
-	) {
+	) error {
 		*noted = append(*noted, ns)
+		return err
 	}
 }
 

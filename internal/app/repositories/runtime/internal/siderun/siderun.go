@@ -78,7 +78,7 @@ func (s *sideRun) run(
 	p.follow(ctx, exec)
 	_ = sheet.File.Close()
 	s.printout.Close(ctx, rt.Ref, run.Method, run.ID)
-	s.send(ctx, side.End{Namespace: rt.Ref, ExecutionID: run.ID, Outcome: exec.Outcome()})
+	s.send(ctx, side.End{Namespace: rt.Ref, ExecutionID: run.ID, Outcome: exec.Outcome(), Unended: p.unended})
 }
 
 func (s *sideRun) send(

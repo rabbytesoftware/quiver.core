@@ -13,7 +13,7 @@ type MockLifecycleLateEnds struct {
 	OnTakenAwayFn func(
 		ctx context.Context,
 		ns domain.Namespace,
-	)
+	) error
 }
 
 func (m *MockLifecycleLateEnds) OnEndedLate(
@@ -27,8 +27,9 @@ func (m *MockLifecycleLateEnds) OnEndedLate(
 func (m *MockLifecycleLateEnds) OnTakenAway(
 	ctx context.Context,
 	ns domain.Namespace,
-) {
+) error {
 	if m.OnTakenAwayFn != nil {
-		m.OnTakenAwayFn(ctx, ns)
+		return m.OnTakenAwayFn(ctx, ns)
 	}
+	return nil
 }

@@ -19,7 +19,7 @@ type processes interface {
 		ctx context.Context,
 		request wizardPkg.RecogniseRequest,
 	) (domainRuntime.Process, bool)
-	IsSameProcess(
-		process domainRuntime.ProcessID,
-	) bool
+	Living(
+		process domainRuntime.Process,
+	) *domainRuntime.Process
 }

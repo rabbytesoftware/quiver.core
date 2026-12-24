@@ -87,14 +87,7 @@ func TestLedger_AWriteThatFailsWhileAnotherIsTriedAgain_IsKept(
 		defer book.close()
 		ending := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
 		stage := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
-		beginSteps := func(ctx context.Context) error {
-			if err := stage.entry(ctx); err != nil {
-				return err
-			}
-			book.write(ctx, "a", ending.entry)
-			return nil
-		}
-		book.write(t.Context(), "a", beginSteps)
+		book.write(t.Context(), "a", stage.followedBy(book, ending))
 
 		book.retry(t.Context())
 		assert.True(t, book.holds("a"), "the ending is still to be written")
@@ -114,6 +107,19 @@ func TestLedger_ARefusalIsNotTriedAgain(
 	}
 	for _, reason := range reasons {
 		t.Run(reason.Error(), func(t *testing.T) { checkRefusal(t, reason) })
+	}
+}
+
+func (w *writes) followedBy(
+	book *ledger,
+	next *writes,
+) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if err := w.entry(ctx); err != nil {
+			return err
+		}
+		book.write(ctx, "a", next.entry)
+		return nil
 	}
 }
 

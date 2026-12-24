@@ -110,7 +110,7 @@ func TestCarrier_AStopJustBeforeTheSteps_LeavesNobodyWaiting(
 	cancel()
 	refused := make(chan error, 1)
 	queue := stoppingQueue{jobQueue: h.queue, beforeSteps: func() { refused <- h.runner.Stop(gone) }}
-	h.runner = jobrunner.New(queue, h.core, map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}, h.held, h.core.Lives)
+	h.runner = jobrunner.New(queue, h.core, map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}, h.held, h.core.Lives, h.core.SettleRows)
 	h.core.sizes[nsOf("a")] = downloadjob.Size{Files: 0, Total: new(int64)}
 	h.enqueue("a")
 	h.start()

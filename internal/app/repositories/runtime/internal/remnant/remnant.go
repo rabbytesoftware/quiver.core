@@ -42,8 +42,12 @@ func (r *remnant) RequireEnded(
 	if err != nil {
 		return fmt.Errorf("what the last run left: %w", err)
 	}
-	if rt == nil || rt.Unended == nil || !r.processes.IsSameProcess(rt.Unended.ProcessID) {
+	if rt == nil || rt.Unended == nil {
 		return nil
 	}
-	return apperrors.NewProgramLeft(ns, rt.Unended.PID)
+	living := r.processes.Living(*rt.Unended)
+	if living == nil {
+		return nil
+	}
+	return apperrors.NewProgramLeft(ns, living.PID)
 }

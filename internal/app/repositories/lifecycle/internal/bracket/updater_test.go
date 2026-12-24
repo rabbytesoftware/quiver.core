@@ -396,6 +396,17 @@ func TestRuntimeExecute_Update_Failures(
 	}
 }
 
+func (f *bracketFixture) stageFailsForTheTarget(
+	reason error,
+) func(context.Context, domain.Namespace, manifest.Fetched) (*domain.Arrow, error) {
+	return func(ctx context.Context, ns domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
+		if target.Release == rollingTarget() {
+			return nil, reason
+		}
+		return f.stage(ctx, ns, target)
+	}
+}
+
 func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 	t *testing.T,
 ) {
@@ -419,12 +430,7 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 		{
 			name: "staging itself fails",
 			arrange: func(f *bracketFixture, _ context.CancelFunc) {
-				f.arrow.StageTargetFn = func(ctx context.Context, ns domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
-					if target.Release == rollingTarget() {
-						return nil, boom
-					}
-					return f.stage(ctx, ns, target)
-				}
+				f.arrow.StageTargetFn = f.stageFailsForTheTarget(boom)
 			},
 			wantErr:  boom,
 			restored: underALiveContext,

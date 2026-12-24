@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -12,37 +13,43 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type living map[domainRuntime.ProcessID]bool
+type living map[int]int
 
-func (l living) IsSameProcess(
-	process domainRuntime.ProcessID,
-) bool {
-	return l[process]
+func (l living) Living(
+	process domainRuntime.Process,
+) *domainRuntime.Process {
+	member, lives := l[process.PID]
+	if !lives {
+		return nil
+	}
+	process.PID = member
+	return &process
 }
 
 func TestRequireEnded(
 	t *testing.T,
 ) {
-	left := domainRuntime.ProcessID{PID: 5000, Birth: "1"}
-	row := &domainRuntime.ArrowRuntime{Unended: &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: left}}}
+	row := &domainRuntime.ArrowRuntime{Unended: &domainRuntime.Process{
+		Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 5000, Birth: "1"}},
+	}}
+	const ns = domain.Namespace("a/app@v1")
 	tests := map[string]struct {
 		row     *domainRuntime.ArrowRuntime
 		readErr error
 		living  living
 		want    error
 	}{
-		"it still runs":           {row, nil, living{left: true}, apperrors.ErrProgramLeft},
-		"it has ended":            {row, nil, living{}, nil},
-		"its number is another's": {row, nil, living{{PID: 5000, Birth: "2"}: true}, nil},
-		"nothing was left":        {&domainRuntime.ArrowRuntime{}, nil, nil, nil},
-		"there is no row":         {nil, nil, nil, nil},
-		"the row can't be read":   {nil, apperrors.ErrStateUnreadable, nil, apperrors.ErrStateUnreadable},
+		"it still runs":             {row, nil, living{5000: 5000}, apperrors.NewProgramLeft(ns, 5000)},
+		"only one it started lives": {row, nil, living{5000: 5001}, apperrors.NewProgramLeft(ns, 5001)},
+		"it has ended":              {row, nil, living{}, nil},
+		"nothing was left":          {&domainRuntime.ArrowRuntime{}, nil, nil, nil},
+		"there is no row":           {nil, nil, nil, nil},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			require.ErrorIs(t, remnant.New(reading(tc.row, tc.readErr), tc.living).RequireEnded(t.Context(), "a/app@v1"), tc.want)
+			assert.Equal(t, tc.want, remnant.New(reading(tc.row, tc.readErr), tc.living).RequireEnded(t.Context(), ns))
 		})
 	}
 }
@@ -60,4 +67,12 @@ func reading(
 	) (*domainRuntime.ArrowRuntime, error) {
 		return row, err
 	}
+}
+
+func TestRequireEnded_ARowThatCannotBeRead_IsAnError(
+	t *testing.T,
+) {
+	err := remnant.New(reading(nil, apperrors.ErrStateUnreadable), living{}).RequireEnded(t.Context(), "a/app@v1")
+
+	require.ErrorIs(t, err, apperrors.ErrStateUnreadable)
 }

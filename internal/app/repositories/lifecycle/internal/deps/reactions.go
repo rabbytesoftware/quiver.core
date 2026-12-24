@@ -2,6 +2,7 @@ package deps
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 
@@ -52,20 +53,27 @@ func (d *deps) onUninstallEnded(
 	if !rt.LastReturn.Succeeded() {
 		return
 	}
-	d.RetireNeedsOf(ctx, rt.Ref)
+	if err := d.RetireNeedsOf(ctx, rt.Ref); err != nil {
+		slog.WarnContext(ctx, "retire what an arrow needed: tried again at the next start", "ns", rt.Ref, "err", err)
+		return
+	}
+	if err := d.runtime.TakeNeeds(ctx, rt.Ref); err != nil {
+		slog.WarnContext(ctx, "retire what an arrow needed: looked at again at the next start", "ns", rt.Ref, "err", err)
+	}
 }
 
 func (d *deps) RetireNeedsOf(
 	ctx context.Context,
 	gone domain.Namespace,
-) {
+) error {
 	plan, err := d.graph.Resolve(ctx, gone)
 	if err != nil {
-		return
+		return fmt.Errorf("what %s needed: %w", gone, err)
 	}
 	for _, entry := range plan {
 		d.retireWithout(ctx, entry.Namespace, gone)
 	}
+	return nil
 }
 
 func (d *deps) retireWithout(
@@ -137,10 +145,11 @@ func countRunning(
 ) int {
 	n := 0
 	for _, ns := range nss {
-		s, _ := getState(ctx, ns)
-		if s != domain.ArrowStateAbsent && s != domain.ArrowStateRemoved && s != "" {
-			n++
+		s, err := getState(ctx, ns)
+		if err == nil && needsFiles(s) {
+			continue
 		}
+		n++
 	}
 	return n
 }

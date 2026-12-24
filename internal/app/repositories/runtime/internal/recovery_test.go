@@ -2,6 +2,7 @@ package runtimeinternal_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -463,8 +464,9 @@ func TestRecover_ARunWhoseStepsHadAllEnded_IsConcludedAsTheSuccessItWas(
 				runtimeinternal.WithHooks(stamps.hooks()))
 
 			assert.Equal(t, domainRuntime.ArrowRuntime{
-				Ref:   testNs(),
-				State: tc.want,
+				Ref:       testNs(),
+				State:     tc.want,
+				NeedsLeft: tc.method == domain.MethodUninstall,
 				LastReturn: &domainRuntime.Return{
 					ExecutionID: "run-1", Method: tc.method, JobID: "job-1", Steps: steps,
 					Outcome: domainRuntime.ExecutionOutcomeSuccess,
@@ -497,4 +499,125 @@ func (s *stamps) hooks() runtimeinternal.CatalogHooks {
 			return nil
 		},
 	}
+}
+
+type refusingStore struct {
+	asynx.Asynx[domainRuntime.ArrowRuntime]
+	unreadable atomic.Bool
+	unwritable atomic.Bool
+}
+
+func (r *refusingStore) Preload(
+	ctx context.Context,
+	id string,
+) error {
+	if r.unreadable.Load() {
+		return sqlite.ErrRead
+	}
+	return r.Asynx.Preload(ctx, id)
+}
+
+func (r *refusingStore) Send(
+	ctx context.Context,
+	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
+) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
+	if r.unwritable.Load() {
+		return asynxModels.Event[domainRuntime.ArrowRuntime]{}, assert.AnError
+	}
+	return r.Asynx.Send(ctx, cmd)
+}
+
+func (r *refusingStore) SendWait(
+	ctx context.Context,
+	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
+) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
+	if r.unwritable.Load() {
+		return asynxModels.Event[domainRuntime.ArrowRuntime]{}, assert.AnError
+	}
+	return r.Asynx.SendWait(ctx, cmd)
+}
+
+func finishedInstall() domainRuntime.ArrowRuntime {
+	steps := plainSteps()
+	steps[0].Status = domainRuntime.StepStatusCompleted
+	return rowOf(domain.ArrowStateInstalling, domain.MethodInstall, 0, steps)
+}
+
+func TestRecover_WhatCannotBeReadOrWrittenYet_IsSettledLater(
+	t *testing.T,
+) {
+	cutOff := rowOf(domain.ArrowStateInstalling, domain.MethodInstall, 0, plainSteps())
+	tests := map[string]struct {
+		row  domainRuntime.ArrowRuntime
+		hurt func(store *refusingStore, isHurt bool)
+		want domain.ArrowState
+	}{
+		"the row can't be read":             {finishedInstall(), hurtReading, domain.ArrowStateReady},
+		"the end of a finished run":         {finishedInstall(), hurtWriting, domain.ArrowStateReady},
+		"the interruption of a cut-off run": {cutOff, hurtWriting, domain.ArrowStateAbsent},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			store := &refusingStore{Asynx: newTestAsynxRuntime(t)}
+			_, err := store.SendWait(t.Context(), seededRow{row: tc.row})
+			require.NoError(t, err)
+			tc.hurt(store, true)
+			recovery := runtimeinternal.RecoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, store, (&machine{}).wizard(),
+				runtimeinternal.WithHooks((&stamps{}).hooks()))
+			require.Error(t, recovery.Resume(t.Context()))
+			require.Error(t, recovery.Settle(t.Context(), testNs()))
+
+			tc.hurt(store, false)
+
+			require.NoError(t, recovery.Settle(t.Context(), testNs()))
+			require.NoError(t, recovery.Resume(t.Context()))
+			got, err := store.Get(t.Context(), testNs().String())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.State)
+		})
+	}
+}
+
+func hurtReading(
+	store *refusingStore,
+	isHurt bool,
+) {
+	store.unreadable.Store(isHurt)
+}
+
+func hurtWriting(
+	store *refusingStore,
+	isHurt bool,
+) {
+	store.unwritable.Store(isHurt)
+}
+
+func TestRecover_WhatWasStillToBeTakenAway_IsTakenAtTheNextStart(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntime(t)
+	_, err := ax.SendWait(t.Context(), seededRow{row: rowOf(domain.ArrowStateUninstalling, domain.MethodUninstall, 0, plainSteps())})
+	require.NoError(t, err)
+	catalog := &mockCatalog{listResult: catalogueOf(domain.Arrow{})}
+	taken := []domain.Namespace{}
+	start := func(
+		outcome error,
+	) domainRuntime.ArrowRuntime {
+		runtimeinternal.RecoverTransients(t.Context(), catalog.listFn(), onlyTestNs, ax, (&machine{}).wizard(),
+			runtimeinternal.WithTakenAway(noting(&taken, outcome)))
+		row, err := ax.Get(t.Context(), testNs().String())
+		require.NoError(t, err)
+		return row
+	}
+
+	died := start(assert.AnError)
+	settled := start(nil)
+	after := start(nil)
+
+	assert.Equal(t, []domain.Namespace{testNs(), testNs()}, taken)
+	assert.True(t, died.NeedsLeft)
+	assert.False(t, settled.NeedsLeft)
+	assert.Equal(t, settled, after)
 }

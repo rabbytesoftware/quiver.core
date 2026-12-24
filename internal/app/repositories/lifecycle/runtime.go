@@ -19,6 +19,9 @@ type Runtime interface {
 	service.Runtime
 	jobrunner.Runtime
 	leftover.Runtime
+	ResumeRecovery(
+		ctx context.Context,
+	) error
 	OnRuntimeEnded(
 		fn func(
 			ctx context.Context,

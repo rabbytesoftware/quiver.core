@@ -2,14 +2,17 @@ package runtimeinternal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -18,12 +21,8 @@ func (r *recovery) row(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {
-	if err := r.axRuntime.Preload(ctx, ns.String()); err != nil {
-		slog.ErrorContext(ctx, "crash recovery: a row can't be read and stays as it is", "ns", ns, "err", err)
-		return
-	}
-	rt, err := r.axRuntime.Get(ctx, ns.String())
-	if err != nil || rt.Ref == "" {
+	rt, isRead := r.read(ctx, ns)
+	if !isRead {
 		return
 	}
 
@@ -38,11 +37,51 @@ func (r *recovery) row(
 		domain.ArrowStateUpdating,
 		domain.ArrowStateDraining:
 		r.lifecycle(ctx, ns, rt)
-	case domain.ArrowStateAbsent,
-		domain.ArrowStateReady,
+	case domain.ArrowStateAbsent:
+		r.takeUp(rt)
+	case domain.ArrowStateReady,
 		domain.ArrowStateDetached,
 		domain.ArrowStateRemoved,
 		domain.ArrowStateOutdated:
+	}
+}
+
+func (r *recovery) read(
+	ctx context.Context,
+	ns domain.Namespace,
+) (rt domainRuntime.ArrowRuntime, isRead bool) {
+	err := r.axRuntime.Preload(ctx, ns.String())
+	if err == nil {
+		rt, err = r.axRuntime.Get(ctx, ns.String())
+	}
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return rt, false
+	}
+	if err != nil {
+		r.putOff(ctx, ns, readfault.Of(ns, err))
+		return rt, false
+	}
+	return rt, rt.Ref != ""
+}
+
+func (r *recovery) putOff(
+	ctx context.Context,
+	ns domain.Namespace,
+	err error,
+) {
+	if errors.Is(err, apperrors.ErrStateUnreadable) {
+		slog.ErrorContext(ctx, "crash recovery: a row can't be read and stays as it is", "ns", ns, "err", err)
+		return
+	}
+	slog.WarnContext(ctx, "crash recovery: a row is looked at again later", "ns", ns, "err", err)
+	r.unsettled.Add(ns, err)
+}
+
+func (r *recovery) takeUp(
+	rt domainRuntime.ArrowRuntime,
+) {
+	if rt.NeedsLeft {
+		r.goodbyes.Add(rt.Ref)
 	}
 }
 
@@ -105,7 +144,7 @@ func (r *recovery) running(
 		r.recognise(ctx, ns, rt, process.PID)
 		return
 	}
-	if rt.Execution == nil || !r.processes.IsSameProcess(process.ProcessID) {
+	if rt.Execution == nil || r.processes.Living(*process) == nil {
 		r.interrupt(ctx, ns, rt)
 		return
 	}
@@ -135,7 +174,7 @@ func (r *recovery) stopping(
 		r.recognise(ctx, ns, rt, rt.Execution.PID)
 		return
 	}
-	if process == nil || !r.processes.IsSameProcess(process.ProcessID) {
+	if process == nil || r.processes.Living(*process) == nil {
 		r.interrupt(ctx, ns, rt)
 		return
 	}
@@ -199,11 +238,20 @@ func (r *recovery) concludeFinished(
 	ctx context.Context,
 ) {
 	for _, rt := range r.finished.Take() {
-		slog.InfoContext(ctx, "crash recovery: every step of a run had ended", "ns", rt.Ref, "method", rt.Execution.Method)
-		ended := &drain{
-			axRuntime: r.axRuntime, hooks: r.hooks, ns: rt.Ref, executionID: rt.Execution.ID, method: rt.Execution.Method,
-		}
-		ended.conclude(ctx, domainRuntime.ExecutionOutcomeSuccess, nil)
+		r.concludeRun(ctx, rt)
+	}
+}
+
+func (r *recovery) concludeRun(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
+	slog.InfoContext(ctx, "crash recovery: every step of a run had ended", "ns", rt.Ref, "method", rt.Execution.Method)
+	ended := &drain{
+		axRuntime: r.axRuntime, hooks: r.hooks, ns: rt.Ref, executionID: rt.Execution.ID, method: rt.Execution.Method,
+	}
+	if err := ended.concludeAgain(ctx); err != nil {
+		r.putOffUnlessRefused(ctx, rt.Ref, err)
 	}
 }
 
@@ -298,7 +346,21 @@ func (r *recovery) tellTakenAway(
 	ctx context.Context,
 ) {
 	for _, ns := range r.goodbyes.Take() {
-		r.takenAway(ctx, ns)
+		r.takeNeeds(ctx, ns)
+	}
+}
+
+func (r *recovery) takeNeeds(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if err := r.takenAway(ctx, ns); err != nil {
+		slog.WarnContext(ctx, "crash recovery: what an arrow needed is taken away at the next start", "ns", ns, "err", err)
+		return
+	}
+	err := SendRetryingConflicts(ctx, r.axRuntime, runtimecmds.TakeNeeds{Namespace: ns})
+	if err != nil {
+		r.putOffUnlessRefused(ctx, ns, err)
 	}
 }
 
@@ -314,7 +376,7 @@ func (r *recovery) end(
 		reason error,
 	),
 ) {
-	if !r.processes.IsSameProcess(process.ProcessID) {
+	if r.processes.Living(*process) == nil {
 		gone(ctx)
 		return
 	}
@@ -378,10 +440,22 @@ func (r *recovery) record(
 	if _, err := r.axRuntime.SendWait(ctx, cmd); err != nil {
 		slog.WarnContext(ctx, "crash recovery: failed to recover",
 			"ns", rt.Ref, "from", rt.State, "event", cmd.EventName(), "err", err)
+		r.putOffUnlessRefused(ctx, rt.Ref, err)
 		return false
 	}
 	slog.InfoContext(ctx, "crash recovery: recovered", "ns", rt.Ref, "from", rt.State, "event", cmd.EventName())
 	return true
+}
+
+func (r *recovery) putOffUnlessRefused(
+	ctx context.Context,
+	ns domain.Namespace,
+	err error,
+) {
+	if errors.Is(err, asynxModels.ErrValidation) {
+		return
+	}
+	r.putOff(ctx, ns, fmt.Errorf("recover %s: %w", ns, err))
 }
 
 func idOf(

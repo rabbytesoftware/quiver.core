@@ -369,7 +369,7 @@ func TestRecover_ACutOffUninstall_GoesByWhoWantedTheArrow(
 
 			runtimeinternal.RecoverTransients(t.Context(), catalog.listFn(), onlyTestNs, ax, (&machine{}).wizard(),
 				runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{MarkUninstalled: marking(&marked)}),
-				runtimeinternal.WithTakenAway(noting(&takenAway)))
+				runtimeinternal.WithTakenAway(noting(&takenAway, nil)))
 
 			got, err := ax.Get(t.Context(), testNs().String())
 			require.NoError(t, err)
@@ -464,4 +464,32 @@ func TestRecover_AMethodBesideThatCannotBeEnded_FailsWithTheReason(
 			Steps:       failedAtTheSecond("process 6000 was left behind when Core ended and can't be ended: permission denied"),
 		},
 	}, got)
+}
+
+func TestRecover_OnlyWhatTheFirstProcessStartedLives_IsTheProgramAllTheSame(
+	t *testing.T,
+) {
+	const child = 5001
+	tests := map[string]struct {
+		row   domainRuntime.ArrowRuntime
+		ended []int
+		runs  bool
+	}{
+		"an install": {rowOf(domain.ArrowStateInstalling, domain.MethodInstall, stepPID, plainSteps()), []int{stepPID}, false},
+		"it runs":    {withProcess(rowOf(domain.ArrowStateRunning, domain.MethodExecute, arrowPID, plainSteps()), false), nil, true},
+		"it stops":   {withProcess(rowOf(domain.ArrowStateStopping, domain.MethodStop, 0, plainSteps()), false), nil, true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			m := &machine{alive: map[int]bool{}, member: child}
+
+			_, got := recoverRow(t, m, tc.row)
+
+			assert.Equal(t, tc.ended, m.ended)
+			assert.Equal(t, tc.runs, got.State == domain.ArrowStateRunning)
+			assert.Equal(t, tc.runs, m.runs[arrowPID] != nil)
+		})
+	}
 }

@@ -3,7 +3,9 @@ package runtimeinternal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/char2cs/asynx"
 
@@ -48,7 +50,7 @@ func (d *drain) events(
 	ctx context.Context,
 	exec wizardPkg.Execution,
 ) {
-	d.report = drainReport{}
+	d.report = drainReport{unended: d.report.unended}
 	for {
 		evt, ok := d.next(ctx, exec)
 		if !ok {
@@ -106,7 +108,7 @@ func (d *drain) apply(
 	case wizardPkg.EventKindSurfaceClosed:
 		d.report.superseded = closeSurface(ctx, d.hooks, d.axRuntime, d.ns, d.executionID)
 		d.report.surfaceReleased = !d.report.superseded
-	case wizardPkg.EventKindLeft, wizardPkg.EventKindEnded:
+	case wizardPkg.EventKindLeft, wizardPkg.EventKindUnended, wizardPkg.EventKindEnded:
 	}
 }
 
@@ -241,6 +243,12 @@ func (d *drain) conclude(
 		d.followLeft(ctx)
 		return
 	}
+	d.tidyUp(ctx)
+}
+
+func (d *drain) tidyUp(
+	ctx context.Context,
+) {
 	if d.hooks.CloseSurface != nil && !d.report.surfaceReleased {
 		d.hooks.CloseSurface(d.ns)
 	}
@@ -249,12 +257,31 @@ func (d *drain) conclude(
 	}
 }
 
+func (d *drain) concludeAgain(
+	ctx context.Context,
+) error {
+	if err := d.stamp(ctx, time.Now().UTC()); err != nil {
+		return fmt.Errorf("stamp the catalog: %w", err)
+	}
+	d.removePrintout(ctx)
+	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.EndExecution{
+		Namespace: d.ns, ExecutionID: d.executionID, Outcome: domainRuntime.ExecutionOutcomeSuccess,
+	})
+	if err != nil {
+		return fmt.Errorf("write the end: %w", err)
+	}
+	d.tidyUp(ctx)
+	return nil
+}
+
 func (d *drain) end(
 	ctx context.Context,
 	outcome domainRuntime.ExecutionOutcome,
 	left *domainRuntime.Process,
 ) bool {
-	end := runtimecmds.EndExecution{Namespace: d.ns, ExecutionID: d.executionID, Outcome: outcome, Left: left}
+	end := runtimecmds.EndExecution{
+		Namespace: d.ns, ExecutionID: d.executionID, Outcome: outcome, Left: left, Unended: d.report.unended,
+	}
 	err := SendRetryingConflicts(ctx, d.axRuntime, end)
 	isSuperseded := errors.Is(err, apperrors.ErrExecutionSuperseded)
 	if isSuperseded && d.isLeftToTheStop(ctx) {

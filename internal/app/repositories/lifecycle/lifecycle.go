@@ -88,7 +88,7 @@ type Lifecycle interface {
 	OnTakenAway(
 		ctx context.Context,
 		ns domain.Namespace,
-	)
+	) error
 	ForgetInstalled(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -142,7 +142,7 @@ func New(
 		deps:       dependencies,
 		updater:    updater,
 		advancer:   bracket.NewAdvancer(arrow, runtime, graph, targets),
-		jobs:       jobrunner.New(queue, runtime, performers, held, leftover.New(runtime, dependencies).Lives),
+		jobs:       jobrunner.New(queue, runtime, performers, held, leftover.New(runtime, dependencies).Lives, runtime.ResumeRecovery),
 	}
 }
 
@@ -241,9 +241,9 @@ func (l *lifecycle) OnEndedLate(
 func (l *lifecycle) OnTakenAway(
 	ctx context.Context,
 	ns domain.Namespace,
-) {
+) error {
 	l.ForgetInstalled(ctx, ns)
-	l.deps.RetireNeedsOf(ctx, ns)
+	return l.deps.RetireNeedsOf(ctx, ns)
 }
 
 func (l *lifecycle) Start() error {

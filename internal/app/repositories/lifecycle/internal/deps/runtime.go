@@ -40,6 +40,10 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (<-chan domainRuntime.ArrowRuntime, func(), error)
+	TakeNeeds(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	RequireEnded(
 		ctx context.Context,
 		ns domain.Namespace,

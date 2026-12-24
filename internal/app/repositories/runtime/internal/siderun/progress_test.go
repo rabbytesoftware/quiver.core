@@ -31,6 +31,7 @@ func TestProgress_StepsOfTheMethod_AreRecordedToItsEnd(
 			wizard.Event{Kind: wizard.EventKindPID, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(91), Group: 91}}, Saved: saved},
 			wizard.Event{Kind: wizard.EventKindStepFailed, StepIndex: 1, Err: os.ErrPermission, Printed: wizard.Passage{From: 5, To: 9}},
 			wizard.Event{Kind: wizard.EventKindLeft, StepIndex: 1, Left: []domainRuntime.ProcessID{program(92)}},
+			wizard.Event{Kind: wizard.EventKindUnended, StepIndex: 1, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(92)}}},
 			wizard.Event{Kind: wizard.EventKindEnded},
 		)
 	}}
@@ -45,7 +46,8 @@ func TestProgress_StepsOfTheMethod_AreRecordedToItsEnd(
 	require.NoError(t, <-saved)
 	got, err := ax.Get(t.Context(), ns.String())
 	require.NoError(t, err)
-	assert.Equal(t, []domainRuntime.ProcessID{program(91), program(92)}, out.writers)
+	assert.Equal(t, []domainRuntime.ProcessID{program(91), program(92), program(92)}, out.writers)
+	assert.Equal(t, &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(92)}}, got.Unended)
 	assert.Nil(t, got.SideRun)
 	assert.Equal(t, domain.ArrowStateRunning, got.State)
 	assert.Equal(t, &domainRuntime.Return{

@@ -16,6 +16,7 @@ type ArrowRuntime struct {
 	LastSideReturn *Return    `json:",omitempty"`
 	Process        *Process   `json:",omitempty"`
 	Unended        *Process   `json:",omitempty"`
+	NeedsLeft      bool       `json:",omitempty"`
 }
 
 func (r ArrowRuntime) Run(

@@ -326,3 +326,23 @@ func TestDrain_ANumber_IsAnsweredOnceTheRowHasIt(
 		})
 	}
 }
+
+func TestDrain_AStepWhoseProgramCouldNotBeEnded_IsRemembered(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntimeForHooks(t)
+	seedInstallingRuntimeForHooks(t, ax, testNs())
+	living := started(43)
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
+	exec.emit(wizard.Event{Kind: wizard.EventKindUnended, Process: living})
+	exec.close()
+
+	runtimeinternal.DrainExecution(t.Context(), exec, testNs().String(), testExecutionID, domain.MethodInstall,
+		noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, ax)
+
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateAbsent, got.State)
+	assert.Equal(t, &living, got.Unended)
+}

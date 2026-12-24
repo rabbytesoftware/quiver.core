@@ -527,6 +527,7 @@ func (m *MockArrow) OnArrowRemoved(
 
 type MockRuntime struct {
 	MockRemnant
+	MockResumed
 
 	MockRuntimeOrders
 	MockRunning
@@ -558,7 +559,7 @@ type MockRuntime struct {
 		takenAway func(
 			ctx context.Context,
 			ns domain.Namespace,
-		),
+		) error,
 	)
 	ShutdownFn       func(ctx context.Context) error
 	OnRuntimeEndedFn func(fn func(
@@ -700,7 +701,7 @@ func (m *MockRuntime) Start(
 	takenAway func(
 		ctx context.Context,
 		ns domain.Namespace,
-	),
+	) error,
 ) {
 	if m.StartFn != nil {
 		m.StartFn(ctx, endedLate, takenAway)

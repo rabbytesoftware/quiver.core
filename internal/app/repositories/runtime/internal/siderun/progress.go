@@ -16,6 +16,7 @@ type progress struct {
 	run     domainRuntime.Execution
 	step    int
 	process domainRuntime.Process
+	unended *domainRuntime.Process
 }
 
 func (p *progress) follow(
@@ -50,6 +51,8 @@ func (p *progress) apply(
 	case wizardPkg.EventKindStepFailed:
 		p.process = domainRuntime.Process{}
 		p.advance(ctx, evt, domainRuntime.StepStatusFailed)
+	case wizardPkg.EventKindUnended:
+		p.unended = &evt.Process
 	case wizardPkg.EventKindSurface, wizardPkg.EventKindSurfaceClosed, wizardPkg.EventKindLeft, wizardPkg.EventKindEnded:
 	}
 }

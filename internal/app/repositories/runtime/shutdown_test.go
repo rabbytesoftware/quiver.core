@@ -4,18 +4,40 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	appMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	runtimeMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
+
+const patience = time.Minute
+
+func runtimesInABubble(
+	t *testing.T,
+) asynx.Asynx[domainRuntime.ArrowRuntime] {
+	t.Helper()
+	events, err := sqlite.NewEventStore(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, events.Close()) })
+	snapshots, err := sqlite.NewSnapshotStore(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, snapshots.Close()) })
+	ax, err := asynx.New[domainRuntime.ArrowRuntime]().WithEventStore(events).WithSnapshotStore(snapshots).Build()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ax.Shutdown(context.Background()) })
+	return ax
+}
 
 func TestShutdown_NilWizard(
 	t *testing.T,
@@ -74,6 +96,12 @@ func TestShutdown_WizardError_StillDrainsAggregate(
 func TestShutdown_SlowWizard_HandsTheAggregateALiveContext(
 	t *testing.T,
 ) {
+	synctest.Test(t, checkSlowWizardHandsTheAggregateALiveContext)
+}
+
+func checkSlowWizardHandsTheAggregateALiveContext(
+	t *testing.T,
+) {
 	var aggregateCalled bool
 	var aggregateCtxErr error
 
@@ -90,7 +118,7 @@ func TestShutdown_SlowWizard_HandsTheAggregateALiveContext(
 	lc, err := runtime.NewTestable(axRuntime, slowWizard(), successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()
 
 	err = lc.Shutdown(ctx)
@@ -104,7 +132,13 @@ func TestShutdown_SlowWizard_HandsTheAggregateALiveContext(
 func TestShutdown_SlowWizard_StillDrainsAggregate(
 	t *testing.T,
 ) {
-	axRuntime := newTestAsynxRuntime(t)
+	synctest.Test(t, checkSlowWizardStillDrainsAggregate)
+}
+
+func checkSlowWizardStillDrainsAggregate(
+	t *testing.T,
+) {
+	axRuntime := runtimesInABubble(t)
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
@@ -114,7 +148,7 @@ func TestShutdown_SlowWizard_StillDrainsAggregate(
 	require.NoError(t, lc.BeginInstall(context.Background(), installOrder(testNs())),
 		"the aggregate must accept commands before shutdown")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 900*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()
 
 	err = lc.Shutdown(ctx)
@@ -130,7 +164,13 @@ func TestShutdown_SlowWizard_StillDrainsAggregate(
 func TestShutdown_StuckDrain_ReturnsWhenContextExpires(
 	t *testing.T,
 ) {
-	axRuntime := newTestAsynxRuntime(t)
+	synctest.Test(t, checkStuckDrainReturnsWhenContextExpires)
+}
+
+func checkStuckDrainReturnsWhenContextExpires(
+	t *testing.T,
+) {
+	axRuntime := runtimesInABubble(t)
 	cat := &runtimeMocks.MockArrow{}
 
 	stalled := &stalledExecution{
@@ -164,7 +204,7 @@ func TestShutdown_StuckDrain_ReturnsWhenContextExpires(
 	require.NoError(t, lc.BeginInstall(context.Background(), installOrder(testNs())))
 	axRuntime.WaitPublish()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()
 
 	err = lc.Shutdown(ctx)
@@ -178,7 +218,13 @@ func TestShutdown_StuckDrain_ReturnsWhenContextExpires(
 func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(
 	t *testing.T,
 ) {
-	axRuntime := newTestAsynxRuntime(t)
+	synctest.Test(t, checkSurvivingExecutionDoesNotWaitForDrain)
+}
+
+func checkSurvivingExecutionDoesNotWaitForDrain(
+	t *testing.T,
+) {
+	axRuntime := runtimesInABubble(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
 
@@ -209,7 +255,7 @@ func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(
 	require.NoError(t, lc.BeginExecution(context.Background(), ns, domain.MethodExecute, nil))
 	axRuntime.WaitPublish()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()
 
 	start := time.Now()
@@ -217,8 +263,7 @@ func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(
 	elapsed := time.Since(start)
 
 	require.NoError(t, err, "shutdown must not wait on a surviving execution's drain")
-	assert.Less(t, elapsed, 250*time.Millisecond,
-		"must return promptly rather than consuming its phase budget waiting on a drain that will never finish")
+	assert.Zero(t, elapsed, "no phase may spend its share on a drain that will never finish")
 }
 
 func TestShutdown_WizardAndDrainFail_ReturnsBothErrors(

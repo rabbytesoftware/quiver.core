@@ -199,7 +199,7 @@ func TestLifecycle_ADependencyWhoseUninstallWasCutOff_TakesItsNeedsWithIt(
 	require.NoError(t, os.MkdirAll(filepath.Dir(kept), 0o750))
 	require.NoError(t, os.WriteFile(kept, []byte("{}"), 0o600))
 
-	h.lc.OnTakenAway(t.Context(), row)
+	require.NoError(t, h.lc.OnTakenAway(t.Context(), row))
 
 	assert.NoFileExists(t, kept)
 	assert.Equal(t, []domain.Namespace{needed}, uninstalled)

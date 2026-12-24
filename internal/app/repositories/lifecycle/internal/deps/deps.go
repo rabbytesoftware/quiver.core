@@ -79,11 +79,11 @@ type Deps interface {
 	Needs(
 		ctx context.Context,
 		ns domain.Namespace,
-	) []domain.Namespace
+	) ([]domain.Namespace, error)
 	RetireNeedsOf(
 		ctx context.Context,
 		gone domain.Namespace,
-	)
+	) error
 }
 
 type deps struct {

@@ -63,6 +63,7 @@ func (c RecoverInterrupted) EmitEvent(
 	next.Execution = nil
 	next.PendingDepSync = nil
 	next.Process = nil
+	next.NeedsLeft = next.State == domain.ArrowStateAbsent && current.State == domain.ArrowStateUninstalling
 	return next
 }
 

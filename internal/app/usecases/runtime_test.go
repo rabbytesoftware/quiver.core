@@ -60,10 +60,10 @@ func TestRuntimeStart_TellsTheLifecycleOfTheRowsAndOfEachLateEnd(
 		takenAway func(
 			ctx context.Context,
 			ns domain.Namespace,
-		),
+		) error,
 	) {
 		calls = append(calls, "recover")
-		takenAway(ctx, "github.com/user/dep@v1")
+		require.NoError(t, takenAway(ctx, "github.com/user/dep@v1"))
 		endedLate(ctx)
 	}}
 	lc := &ucmocks.MockLifecycle{
@@ -73,8 +73,9 @@ func TestRuntimeStart_TellsTheLifecycleOfTheRowsAndOfEachLateEnd(
 		}, OnTakenAwayFn: func(
 			_ context.Context,
 			ns domain.Namespace,
-		) {
+		) error {
 			calls = append(calls, "taken away "+ns.String())
+			return nil
 		}},
 	}
 

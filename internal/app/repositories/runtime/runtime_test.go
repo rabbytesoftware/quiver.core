@@ -42,7 +42,8 @@ type catFuncs struct {
 func nothingTakenAway(
 	context.Context,
 	domain.Namespace,
-) {
+) error {
+	return nil
 }
 
 func nothingEnded(

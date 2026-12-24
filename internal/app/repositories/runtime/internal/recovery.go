@@ -2,6 +2,7 @@ package runtimeinternal
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 
@@ -21,6 +22,16 @@ type RecoveryOption func(
 	r *recovery,
 )
 
+type Recovery interface {
+	Resume(
+		ctx context.Context,
+	) error
+	Settle(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+}
+
 type recovery struct {
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
 	processes processes
@@ -33,7 +44,8 @@ type recovery struct {
 	takenAway func(
 		ctx context.Context,
 		ns domain.Namespace,
-	)
+	) error
+	unsettled    later.Unsettled
 	goodbyes     later.List[domain.Namespace]
 	finished     later.List[domainRuntime.ArrowRuntime]
 	dependencies map[domain.Namespace]bool
@@ -65,7 +77,7 @@ func WithTakenAway(
 	takenAway func(
 		ctx context.Context,
 		ns domain.Namespace,
-	),
+	) error,
 ) RecoveryOption {
 	return func(
 		r *recovery,
@@ -81,7 +93,7 @@ func RecoverTransients(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
 	opts ...RecoveryOption,
-) {
+) Recovery {
 	catalogued := cataloguedVersions(ctx, listArrows)
 	r := &recovery{
 		axRuntime: axRuntime,
@@ -89,7 +101,7 @@ func RecoverTransients(
 		attacher:  w,
 		recovered: make(chan struct{}),
 		endedLate: func(context.Context) {},
-		takenAway: func(context.Context, domain.Namespace) {},
+		takenAway: func(context.Context, domain.Namespace) error { return nil },
 
 		dependencies: dependenciesIn(catalogued),
 	}
@@ -104,8 +116,37 @@ func RecoverTransients(
 	}
 	_ = rows.Wait()
 	close(r.recovered)
+	r.finish(ctx)
+	return r
+}
+
+func (r *recovery) finish(
+	ctx context.Context,
+) {
 	r.concludeFinished(ctx)
 	r.tellTakenAway(ctx)
+}
+
+func (r *recovery) Resume(
+	ctx context.Context,
+) error {
+	failures := []error{}
+	for _, ns := range r.unsettled.All() {
+		failures = append(failures, r.Settle(ctx, ns))
+	}
+	return errors.Join(failures...)
+}
+
+func (r *recovery) Settle(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if r.unsettled.Take(ns) {
+		r.row(ctx, ns)
+		r.finish(ctx)
+		r.unsettled.Return(ns)
+	}
+	return r.unsettled.Of(ns)
 }
 
 func (r *recovery) recovering(
