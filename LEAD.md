@@ -24,3 +24,13 @@ Seen at dd95b12f: two tests from this branch still nest 4 levels (tests allow 3)
 
 ## 17:15Z
 A change to the protocol. After you wrote FINISHED or QUESTION, stay reachable: start one background command that fetches the -lead branch of this part once a minute and ends when its hash changes, or after three hours, and end your turn. When it ends with a change, read what was added to LEAD.md, set STATUS to WORKING and do it. (This loop is for the notes only; the rule against polling in tests stays.)
+
+## 17:22Z
+Read at fd2a55d9; the code rules leave these. Behaviour is still being read and may bring more.
+V1 internal/app/usecases/search.go imports the siblings extensionrows and extensionwords: one package with a singular name owns both, and extension_discovery.go uses it too. internal/domain/extensionfit/step_check.go imports ownfolder and wildcard: only extensionfit.go puts them together.
+V2 internal/api/v0/endpoints/search/handlers/discovery_test.go: TestDiscoverHandler_Extensions goes into the test file of the source it tests.
+V3 internal/app/repositories/discovery/extension_search.go:15: ParentsFn gets its own file.
+V4 internal/app/repositories/internal/lookup/lookup.go:95: one guard returns an error and an answer. Split it, and wrap the error. internal/engine/manifold/translator/arrow/v0/extensions_v0.go:15: wrap the error.
+V5 ruleset/arrow/internal/extensionrule/wildcard_rule.go:50: the rule's id is a named constant, as in shape_rule.go.
+V6 internal/app/usecases/discovery_test.go:19: the old comment is false now and goes.
+Short closures on one line stay as they are. Then the checks on the packages you touched, the linter for the whole part, and FINISHED with the new hash. If you have already been told that somebody merges your hash: they take the new one.
