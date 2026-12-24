@@ -1,5 +1,5 @@
-WORKING checks of 68f90425
-2026-12-24T18:52:36Z
+FINISHED 68f90425
+2026-12-24T18:54:29Z
 
 Report, code only.
 
@@ -38,7 +38,11 @@ Checks, each branch in a clone with core.autocrlf=true
 - gofmt, vet for linux, windows and darwin, golangci-lint against the head of the pull request (0 findings), build-docs (no difference): clean on all three.
 - Not run: any of it on Windows itself. That 43 in 4 is right there comes from the failed job, not from a run of the new test.
 - macOS: #285 and #286 passed. The job of #284 was cancelled after waiting in the queue, not failed, so #284 alone has no macOS result; #285 and #286 are on top of it. Nothing was started again.
-- The full checks on 68f90425 are running.
+
+Checks on 68f90425
+- gofmt, build, vet (linux with and without the integration tag, windows, darwin), golangci-lint --new-from-rev=ef042e40 (0 findings), build-docs (no difference): clean.
+- go test ./...: 285 packages passed, 1 failed, engine/netbridge with the two IPv6 tests. go test -race on core/fns/... and methodlist: 5 packages passed.
+- tests/integration with -race: 23 packages passed. The merge changes .gitattributes, one document and one unit test file, so Go answered 22 of them, and the unchanged unit packages, from its cache of the runs above.
 
 Join
-- No part merged yet.
+- No part merged yet; none is named yet. FINISHED is for the note of 18:43Z only.
