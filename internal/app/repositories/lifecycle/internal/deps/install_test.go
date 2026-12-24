@@ -247,6 +247,12 @@ func checkFreshTarget(
 	assert.Equal(t, append(want, "resolve deps", "resolve deps", "begin install"), calls)
 }
 
+func refusingWith(
+	refused error,
+) func(context.Context, domainRuntime.RunOrder) error {
+	return func(context.Context, domainRuntime.RunOrder) error { return refused }
+}
+
 func TestInstallOneDep_AnExtensionKeepsTheReasonOfItsRefusal(
 	t *testing.T,
 ) {
@@ -260,7 +266,7 @@ func TestInstallOneDep_AnExtensionKeepsTheReasonOfItsRefusal(
 	for wantCode, refused := range testCases {
 		t.Run(wantCode, func(t *testing.T) {
 			l := newLibrary()
-			l.runtime.BeginInstallFn = func(context.Context, domainRuntime.RunOrder) error { return refused }
+			l.runtime.BeginInstallFn = refusingWith(refused)
 
 			err := l.deps().installOneDep(t.Context(), installJob(), knownDep)
 

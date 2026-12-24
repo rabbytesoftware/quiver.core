@@ -96,7 +96,8 @@ func TestForbiddenRule_ParentsFolder_IsNoManifest(
 	t *testing.T,
 ) {
 	_, err := manifold.New(time.Second, nil, 0).ParseArrow(
-		[]byte(name + extends + onLinux("", `{type: fetch, url: "https://a/b", to: "${PARENT_PATH}/x"}`)))
+		[]byte(name + extends + onLinux("", `{type: fetch, url: "https://a/b", to: "${PARENT_PATH}/x"}`)),
+	)
 
 	broken, _ := errors.AsType[aerrors.RuleErrors](err)
 	require.Len(t, broken, 2)

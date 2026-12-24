@@ -1651,6 +1651,13 @@ func parentOfOne(
 	return g
 }
 
+func isReady(
+	context.Context,
+	domain.Namespace,
+) (domain.ArrowState, error) {
+	return domain.ArrowStateReady, nil
+}
+
 func TestUninstall_AParentThatStaysKeepsItsExtensions(
 	t *testing.T,
 ) {
@@ -1666,9 +1673,7 @@ func TestUninstall_AParentThatStaysKeepsItsExtensions(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			uninstalls := &uninstallRecord{}
-			rt := &mocks.MockRuntime{BeginUninstallFn: uninstalls.begin}
-			rt.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return domain.ArrowStateReady, nil }
-			rt.PrepareFn = func(context.Context, domainRuntime.RunOrder) error { return tc.prepare }
+			rt := &mocks.MockRuntime{BeginUninstallFn: uninstalls.begin, GetStateFn: isReady, PrepareFn: refusingWith(tc.prepare)}
 			h := newUC(&mocks.MockArrow{}, rt, parentOfOne(tc.needed))
 
 			err := h.Uninstall(t.Context(), rollingRow, nil)

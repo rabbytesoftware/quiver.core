@@ -105,7 +105,8 @@ func TestDiscoverExtensions(
 
 			index := newVault(t)
 			outcome, err := extensionDiscovery(t, host, index, crowbarAlone).DiscoverExtensions(
-				t.Context(), discovery.ExtensionQuery{Text: "  jira ", Parent: crowbar, Type: tc.extensionType}, found.emit)
+				t.Context(), discovery.ExtensionQuery{Text: "  jira ", Parent: crowbar, Type: tc.extensionType}, found.emit,
+			)
 
 			require.NoError(t, err)
 			close(host.queries)
@@ -170,7 +171,8 @@ func TestDiscoverExtensions_Refused(
 			host := &stubProvider{host: "github.com", queries: make(chan provider.SearchRequest, 1)}
 
 			outcome, err := extensionDiscovery(t, host, newVault(t), tc.parents).DiscoverExtensions(
-				t.Context(), discovery.ExtensionQuery{Text: tc.text, Parent: crowbar}, nil)
+				t.Context(), discovery.ExtensionQuery{Text: tc.text, Parent: crowbar}, nil,
+			)
 
 			require.ErrorIs(t, err, tc.want)
 			assert.Equal(t, discovery.Outcome{}, outcome)
