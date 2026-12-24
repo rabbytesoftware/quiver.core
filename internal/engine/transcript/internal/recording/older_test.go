@@ -30,39 +30,53 @@ func TestLoad_CoreWasKilledAtAStepOfATrim_GivesEachLineOnce(
 		after map[string]string
 	}{
 		"while the end was copied": {
-			map[string]string{"one.log": log + "beat\n", "one.tmp": "beat\nbe"}, whole,
+			map[string]string{"one.log": log + "beat\n", "one.tmp": "beat\nbe"},
+			whole,
 			map[string]string{"one.log": log + "beat\n"},
 		},
 		"while it was copied for the second time": {
-			map[string]string{"one.old": beats, "one.log": log, "one.tmp": "beat\nbe"}, kept(beats + log),
+			map[string]string{"one.old": beats, "one.log": log, "one.tmp": "beat\nbe"},
+			kept(beats + log),
 			map[string]string{"one.old": beats, "one.log": log},
 		},
 		"when it was copied": {
-			map[string]string{"one.log": log + "beat\n", "one.old-15": beats}, whole,
-			map[string]string{"one.log": log + "beat\n"},
+			map[string]string{"one.log": log + "beat\n", "one.old-15": beats},
+			kept(log + "beat\n"),
+			map[string]string{"one.old": "", "one.log": log + "beat\n"},
 		},
 		"when it was copied for the second time": {
-			map[string]string{"one.old": beats, "one.log": log, "one.old-15": beats}, kept(beats + log),
-			map[string]string{"one.old": beats, "one.log": log},
+			map[string]string{"one.old": beats, "one.log": log, "one.old-15": beats},
+			kept(log),
+			map[string]string{"one.old": "", "one.log": log},
 		},
 		"when the file was emptied": {
-			map[string]string{"one.old": "earlier\n", "one.log": "", "one.old-15": beats}, kept(beats),
+			map[string]string{"one.old": "earlier\n", "one.log": "", "one.old-15": beats},
+			kept(beats),
 			map[string]string{"one.old": beats, "one.log": ""},
 		},
 		"when it was emptied, and the same is printed again": {
-			map[string]string{"one.old": beats, "one.log": "new\n" + beats, "one.old-15": beats}, kept(beats + "new\n" + beats),
+			map[string]string{"one.old": beats, "one.log": "new\n" + beats, "one.old-15": beats},
+			kept(beats + "new\n" + beats),
 			map[string]string{"one.old": beats, "one.log": "new\n" + beats},
 		},
 		"when it was emptied, and more than there was is printed": {
-			map[string]string{"one.log": "one more\n" + beats + beats, "one.old-15": beats}, kept(beats + "one more\n" + beats + beats),
-			map[string]string{"one.old": beats, "one.log": "one more\n" + beats + beats},
+			map[string]string{"one.log": "one more\n" + beats + beats, "one.old-15": beats},
+			kept("one more\n" + beats + beats),
+			map[string]string{"one.old": "", "one.log": "one more\n" + beats + beats},
 		},
 		"when it was emptied without a copy": {
-			map[string]string{"one.old": "earlier\n", "one.log": "beat\n", "one.old-25": ""}, kept("beat\n"),
+			map[string]string{"one.old": "earlier\n", "one.log": "beat\n", "one.old-25": ""},
+			kept("beat\n"),
 			map[string]string{"one.old": "", "one.log": "beat\n"},
 		},
+		"when it was emptied without a copy, and more is printed": {
+			map[string]string{"one.log": log, "one.old-15": ""},
+			kept(log),
+			map[string]string{"one.old": "", "one.log": log},
+		},
 		"when all of it was done": {
-			map[string]string{"one.old": beats, "one.log": log}, kept(beats + log),
+			map[string]string{"one.old": beats, "one.log": log},
+			kept(beats + log),
 			map[string]string{"one.old": beats, "one.log": log},
 		},
 	}
@@ -106,7 +120,8 @@ func TestLoad_WhatATrimLeftCannotBePutInOrder_IsReadAllTheSame(
 			map[string]string{"one.log": "0123"}, "one.tmp", recording.Kept{Text: []byte("0123"), Next: 4},
 		},
 		"the older half waits for its name": {
-			map[string]string{"one.log": "cd", "one.old-2": "23456789ab"}, "one.old",
+			map[string]string{"one.log": "cd", "one.old-2": "23456789ab"},
+			"one.old",
 			recording.Kept{Text: []byte("23456789abcd"), Next: 12, Truncated: true},
 		},
 	}

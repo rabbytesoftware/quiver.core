@@ -21,15 +21,26 @@ func (r *recording) findOlder(
 	if err != nil || !isThere {
 		return err
 	}
-	isStillIn, err := last.isStillIn(root, r.name)
+	return r.takeCopy(root, last)
+}
+
+func (r *recording) takeCopy(
+	root *os.Root,
+	last copied,
+) error {
+	size, err := sizeOf(root, r.name+currentSuffix)
 	if err != nil {
 		return err
 	}
-	if isStillIn {
-		r.stray = last.suffix
+	isEmptied := size < last.to
+	if isEmptied {
+		r.older, r.base = last.suffix, last.to-last.from
 		return nil
 	}
-	r.older, r.base = last.suffix, last.to-last.from
+	if err := empty(root, r.name+last.suffix); err != nil {
+		return err
+	}
+	r.older, r.base = last.suffix, 0
 	return nil
 }
 

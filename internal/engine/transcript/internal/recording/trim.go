@@ -77,8 +77,12 @@ func (r *recording) beginAfter(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	size, err := r.currentSize()
+	if err != nil {
+		return false, errors.Join(err, removeIfPresent(root, r.name+half.suffix))
+	}
 	r.stray = half.suffix
-	half.to, err = appendTo(root, r.name+half.suffix, r.name+currentSuffix, half.to, r.half)
+	half.to, err = appendTo(root, r.name+half.suffix, r.name+currentSuffix, half.to, max(size-half.to, r.half))
 	if err != nil {
 		return false, errors.Join(fmt.Errorf("recording: older half: %w", err), r.settle(root))
 	}

@@ -14,12 +14,34 @@ import (
 
 var writers = []domainRuntime.ProcessID{{PID: 1, Birth: "born"}, {PID: 2, Birth: "born"}}
 
+func nobodyRuns(
+	domainRuntime.ProcessID,
+) bool {
+	return false
+}
+
+func TestNoteWriters_OnesThatStillRun_StayNoted(
+	t *testing.T,
+) {
+	rec, _ := create(t, t.TempDir(), "one")
+	require.NoError(t, rec.NoteWriters(writers, nobodyRuns))
+	third := domainRuntime.ProcessID{PID: 3, Birth: "born"}
+
+	require.NoError(t, rec.NoteWriters([]domainRuntime.ProcessID{third}, func(
+		process domainRuntime.ProcessID,
+	) bool {
+		return process == writers[1]
+	}))
+
+	assert.Equal(t, []domainRuntime.ProcessID{third, writers[1]}, rec.Writers())
+}
+
 func TestNoteWriters_AreKnownAfterwardsAndATrimLeavesThem(
 	t *testing.T,
 ) {
 	folder := t.TempDir()
 	rec, file := create(t, folder, "one")
-	require.NoError(t, rec.NoteWriters(writers))
+	require.NoError(t, rec.NoteWriters(writers, nobodyRuns))
 	write(t, file, "0123456789ab")
 	tick(t, rec)
 
@@ -37,10 +59,10 @@ func TestNoteWriters_TheSameAgain_WritesNothing(
 ) {
 	folder := t.TempDir()
 	rec, _ := create(t, folder, "one")
-	require.NoError(t, rec.NoteWriters(writers))
+	require.NoError(t, rec.NoteWriters(writers, nobodyRuns))
 	require.NoError(t, os.Remove(filepath.Join(folder, "one.json")))
 
-	require.NoError(t, rec.NoteWriters(writers))
+	require.NoError(t, rec.NoteWriters(writers, nobodyRuns))
 
 	assert.NoFileExists(t, filepath.Join(folder, "one.json"))
 }
@@ -54,7 +76,7 @@ func TestNoteWriters_FolderIsGone_SaysSo(
 	require.NoError(t, file.Close())
 	require.NoError(t, os.RemoveAll(folder))
 
-	require.ErrorContains(t, rec.NoteWriters(writers), "recording: folder")
+	require.ErrorIs(t, rec.NoteWriters(writers, nobodyRuns), recording.ErrNoFile)
 	_, err := recording.Written(folder)
 	assert.ErrorContains(t, err, "recording: folder")
 }
@@ -67,10 +89,10 @@ func TestNoteWriters_CannotBeWritten_TriesAgainWithTheSameList(
 	rec, _ := create(t, folder, "one")
 	require.NoError(t, os.Mkdir(obstacle, 0o700))
 
-	require.ErrorContains(t, rec.NoteWriters(writers), "recording: writers")
+	require.ErrorContains(t, rec.NoteWriters(writers, nobodyRuns), "recording: writers")
 	assert.Empty(t, rec.Writers())
 	require.NoError(t, os.Remove(obstacle))
-	require.NoError(t, rec.NoteWriters(writers))
+	require.NoError(t, rec.NoteWriters(writers, nobodyRuns))
 
 	assert.Equal(t, writers, rec.Writers())
 	assertWritten(t, []string{"one"}, folder)
@@ -110,7 +132,7 @@ func TestWritten_FolderHasTheSignsOfAPattern_IsFoundAllTheSame(
 	folder := filepath.Join(t.TempDir(), "a[b")
 	require.NoError(t, os.Mkdir(folder, 0o700))
 	rec, _ := create(t, folder, "one")
-	require.NoError(t, rec.NoteWriters(writers))
+	require.NoError(t, rec.NoteWriters(writers, nobodyRuns))
 
 	assertWritten(t, []string{"one"}, folder)
 }

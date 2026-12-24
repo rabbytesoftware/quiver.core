@@ -104,15 +104,18 @@ func TestTick_AStepCannotBeDone_LosesNothingWithoutSayingSo(
 		files    map[string]string
 	}{
 		"the end can't be copied": {
-			"one.tmp", true, "recording: older half", recording.Kept{Next: 12, Truncated: true},
+			"one.tmp", true, "recording: older half",
+			recording.Kept{Next: 12, Truncated: true},
 			map[string]string{"one.log": "", "one.old": ""},
 		},
 		"the copy can't be named": {
-			"one.old-2", true, "recording: older half", recording.Kept{Next: 12, Truncated: true},
+			"one.old-2", true, "recording: older half",
+			recording.Kept{Next: 12, Truncated: true},
 			map[string]string{"one.log": "", "one.old": ""},
 		},
 		"the older half can't be replaced": {
-			"one.old", true, "recording: older half", recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true},
+			"one.old", true, "recording: older half",
+			recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true},
 			map[string]string{"one.log": "", "one.old-2": "23456789ab"},
 		},
 	}

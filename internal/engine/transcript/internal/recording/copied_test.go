@@ -1,12 +1,8 @@
 package recording
 
 import (
-	"errors"
-	"io"
 	"os"
-	"strings"
 	"testing"
-	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,36 +33,6 @@ func TestCopiedIn_KnowsItsRunAndWhereItBegan(
 			require.NoError(t, err)
 			assert.Equal(t, tc.isThere, isThere)
 			assert.Equal(t, tc.want, found)
-		})
-	}
-}
-
-func TestIsSame_LongerThanABlock(
-	t *testing.T,
-) {
-	long, refused := strings.Repeat("beat\n", block), errors.New("refused")
-	tests := map[string]struct {
-		one   io.Reader
-		other io.Reader
-		want  bool
-		err   error
-	}{
-		"the same":                {strings.NewReader(long), strings.NewReader(long), true, nil},
-		"as long as a block":      {strings.NewReader(long[:block]), strings.NewReader(long[:block]), true, nil},
-		"nothing at all":          {strings.NewReader(""), strings.NewReader(""), true, nil},
-		"another at the end":      {strings.NewReader(long + "a"), strings.NewReader(long + "b"), false, nil},
-		"another at the start":    {strings.NewReader("a" + long), strings.NewReader("b" + long), false, nil},
-		"one can't be read":       {iotest.ErrReader(refused), strings.NewReader(long), false, refused},
-		"the other can't be read": {strings.NewReader(long), iotest.ErrReader(refused), false, refused},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(
-			t *testing.T,
-		) {
-			same, err := isSame(tc.one, tc.other)
-
-			require.ErrorIs(t, err, tc.err)
-			assert.Equal(t, tc.want, same)
 		})
 	}
 }

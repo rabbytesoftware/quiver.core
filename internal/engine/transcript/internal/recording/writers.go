@@ -19,10 +19,17 @@ func (r *recording) Writers() []domainRuntime.ProcessID {
 
 func (r *recording) NoteWriters(
 	writers []domainRuntime.ProcessID,
+	isRunning func(
+		process domainRuntime.ProcessID,
+	) bool,
 ) error {
 	r.work.Lock()
 	defer r.work.Unlock()
-	if slices.Equal(r.label.Writers, writers) {
+	if _, err := r.currentSize(); err != nil {
+		return err
+	}
+	all := withRunning(writers, r.label.Writers, isRunning)
+	if slices.Equal(r.label.Writers, all) {
 		return nil
 	}
 
@@ -32,12 +39,29 @@ func (r *recording) NoteWriters(
 	}
 	defer func() { _ = root.Close() }()
 
-	noted := label{Run: r.run, Writers: writers}
+	noted := label{Run: r.run, Writers: all}
 	if err := note.Write(root, r.name+labelSuffix, noted); err != nil {
 		return fmt.Errorf("recording: writers: %w", err)
 	}
 	r.keepLabel(noted)
 	return nil
+}
+
+func withRunning(
+	writers []domainRuntime.ProcessID,
+	before []domainRuntime.ProcessID,
+	isRunning func(
+		process domainRuntime.ProcessID,
+	) bool,
+) []domainRuntime.ProcessID {
+	all := slices.Clone(writers)
+	for _, writer := range before {
+		if slices.Contains(all, writer) || !isRunning(writer) {
+			continue
+		}
+		all = append(all, writer)
+	}
+	return all
 }
 
 func (r *recording) keepLabel(

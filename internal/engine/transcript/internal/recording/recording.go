@@ -37,6 +37,9 @@ type Recording interface {
 	Writers() []domainRuntime.ProcessID
 	NoteWriters(
 		writers []domainRuntime.ProcessID,
+		isRunning func(
+			process domainRuntime.ProcessID,
+		) bool,
 	) error
 	Move(
 		folder string,

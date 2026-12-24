@@ -84,7 +84,7 @@ Engines that need event sourcing (`netbridge`) hold their own private Asynx aggr
 
 When `<run>.log` holds half of `output.max_bytes` (10 MB by default), a new half begins, in one order: the end of it is copied to `<run>.tmp`, that is renamed to `<run>.old-<n>`, what was printed meanwhile is added, the file is emptied, because the program goes on writing to the same one, and `<run>.old-<n>` is renamed to `<run>.old`. Reading joins the older half and the file. Those who read wait only from the adding on.
 
-The names tell a start how far Core came. A `<run>.tmp` is removed. A `<run>.old-<n>` whose text is still in the file from byte `<n>` on was not used yet and is removed too, so the file has everything. Otherwise the file was emptied, and it becomes the older half. The two are compared a block at a time, and since only a copy of what is there is ever removed, lines that repeat lose nothing.
+The names tell a start how far Core came. A `<run>.tmp` is removed. When `<run>.log` ends before the end of a `<run>.old-<n>`, it was emptied, and that becomes the older half. When it doesn't, nobody can tell whether it was emptied and filled again since, so the file stays as it is and an empty older half says that the output is cut. That is so on the next tick at the latest, because such a file is always over its half.
 
 When the end can't be copied, on a full disk for example, an empty `<run>.old-<n>` takes its place, so that the limit holds and the output says that it is cut. When not even that can be made, or the file can't be emptied, all of it stays and the next tick tries again: text is never removed without a sign of it.
 

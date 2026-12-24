@@ -1,9 +1,11 @@
 package archive
 
 import (
+	"errors"
 	"slices"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"
 )
 
 func (a *archive) NoteWriters(
@@ -11,27 +13,23 @@ func (a *archive) NoteWriters(
 	run string,
 	writers []domainRuntime.ProcessID,
 ) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
 	written, isKept := a.find(slot, run)
 	if !isKept {
 		return ErrNoRun
 	}
-	noted := slices.Clone(writers)
-	for _, writer := range written.Writers() {
-		if slices.Contains(noted, writer) || !a.isRunning(writer) {
-			continue
-		}
-		noted = append(noted, writer)
+	err := written.NoteWriters(writers, a.isRunning)
+	if errors.Is(err, recording.ErrNoFile) {
+		return ErrNoRun
 	}
-	return written.NoteWriters(noted)
+	return err
 }
 
 func (a *archive) find(
 	slot Slot,
 	run string,
 ) (*held, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if last, ok := a.latest[slot]; ok && last.ID == run {
 		return last, true
 	}
