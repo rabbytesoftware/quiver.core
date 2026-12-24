@@ -80,6 +80,8 @@ When you detach, the arrow keeps running in the background:
     run `quiver status github.com/rabbyte/chat` to check
 ```
 
+An arrow counts as running until everything it started has ended, also when its own command ended first. `quiver stop` ends all of it. The one exception, on macOS and Linux, is a program that detaches itself completely, as classic Unix daemons do: Quiver doesn't see it, so it isn't shown as running and `quiver stop` doesn't end it.
+
 ### Custom methods
 
 Arrows can ship their own methods beyond the built-in five. Invoke them with the arrow's namespace first:

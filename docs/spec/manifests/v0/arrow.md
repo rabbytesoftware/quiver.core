@@ -960,6 +960,16 @@ When `elevated: true`, the command runs with platform-specific privilege escalat
 Linux/macOS, UAC on Windows). `elevated` is Overrideable — different platforms can opt in or
 out independently.
 
+The step lasts until the command has ended and nothing it started still runs, or until its
+`timeout`. So a command that leaves its program in the background (`./server &`, `start /b`, a
+launcher that ends once the program is up) keeps the step going, and a stop ends that program too.
+Whether the step succeeded is told by the exit code of the command itself.
+
+On macOS and Linux a program that detaches itself with `setsid`, as daemons do, isn't seen any
+more: the step can end while it runs, and a stop doesn't reach it. Start such a program in the
+foreground (most have a flag for it, `--foreground` or `--no-daemon`), or end it with a step of your
+own in `stop`.
+
 ##### `ui`: an interface for as long as the run lives
 
 ```yaml

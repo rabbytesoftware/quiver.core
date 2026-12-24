@@ -13,6 +13,7 @@ Its layers under `internal/engine/wizard/internal/runtime/`:
 | Facade | `runtime.go` | The `Runtime` interface |
 | Process | `internal/process/` | A program Core started: starting it, waiting for it, its exit code, and ending it when its context ends |
 | Program | `internal/program/` | A program by its identity, whoever started it: signalling it, waiting for its end, and what is left of it. The only code that sends a signal |
+| Job | `internal/job/` | Windows only: the named Job Object that holds what a program starts |
 | Process list | `internal/proclist/` | What runs on this machine, who a number belongs to now, and which processes belong together. One file for each system |
 | Ticker | `ticker.go` | The ticker that watching and ending a process wait on. Tests push it by hand |
 
@@ -77,12 +78,14 @@ There is no `Shutdown`. The Wizard owns it and ends work through contexts.
 
 | Method | Returns | Notes |
 |--------|---------|-------|
-| `Identity()` | `ProcessID` | Number and birth. |
-| `Done()` | `<-chan struct{}` | Closes when the process has ended. |
-| `Wait(ctx)` | `error` | Waits for that, or for the context. When the context ends it waits a moment longer for the process that was just ended. |
-| `ExitCode()` | `int` | `-1` until the process has ended. |
+| `Started()` | `domainRuntime.Process` | Number, birth and group of the first process. |
+| `Done()` | `<-chan struct{}` | Closes when the program is over. |
+| `Wait(ctx, moved)` | `error` | Waits for that, or for the context, and calls `moved` when another process of the program has to be named from now on. When the context ends it waits a moment longer for the program that was just ended. |
+| `ExitCode()` | `int` | `-1` until the program is over, then the code of its first process. |
 
-One goroutine waits for the process, sets the exit code and closes `Done`. The process prints straight into a file, so nothing has to be read to its end first: a run ends when its shell ends, also when a child it started lives on.
+**A program is over when its first process has ended and nobody of its family is left.** A shell that leaves its program in the background (`server &`, `start /b`) and a launcher that ends once its program runs don't end the step: the arrow is running until the last of them has ended, a stop reaches them, and the exit code is still the one of the first process. When the first process ends and others go on, the row names one of those, so what Core has on record always runs.
+
+One goroutine waits for all of it, sets the exit code and closes `Done`. It waits for the first process without taking its exit status away, so the number can't be used again while the family is read for the first time (`awaitFirst`, one file for each system). After that it looks every 100 milliseconds whether a process it knows still runs, and asks the system for the family once a second, or as soon as none of them runs.
 
 When the context of a process ends, `os/exec` calls the process's own `kill`, which ends the whole program through the same `Program` that a stop uses. A signal step says how a program is asked to quit; a context that ends is not a question.
 
@@ -104,9 +107,13 @@ A group's number can be used again as well, so it is signalled only under one ru
 
 An app the system opened may not lead a group. Then only the process itself is signalled.
 
+A process that leaves the group on purpose, with `setsid` for example as a daemon does, isn't part of the program any more. Core doesn't see it: the step can end before it does, and a stop doesn't reach it. An arrow that starts such a process has to end it with steps of its own.
+
 ### Windows
 
-Windows has no groups. The program is the process and its descendants, each verified: a process counts as a child only if it is younger than its parent, because Windows leaves the parent's number on a process after the parent has ended. Core opens a handle on each one, verifies it again through the list, ends it and waits for it. While a handle is held its number can't be used again. It then looks for what was started in the meantime, until there is nothing new.
+Windows has no groups. The program is the process, its descendants, and whoever is in its Job Object. The job is named after the first process and holds what that process starts, so a process stays known when the one between it and the first has ended. A program can start something outside the job, and then it is found as a descendant. If the job can't be made, the log says so and descendants are all there is.
+
+Each one is verified: a process counts as a child only if it is younger than its parent, because Windows leaves the parent's number on a process after the parent has ended. Core opens a handle on each one, verifies it again through the list, ends it and waits for it. While a handle is held its number can't be used again. It then looks for what was started in the meantime, until there is nothing new.
 
 Windows has no way to ask a program to quit from outside, so all three kinds end it.
 
@@ -152,7 +159,7 @@ On Windows a wrapped step hands its command line over whole (`SysProcAttr.CmdLin
 | `List` | `sysctl kern.proc.uid`, then `kern.procargs2` for the path | `/proc/<pid>/stat` and its `exe` link | A toolhelp snapshot, then the full image name |
 | `Identify` | `kern.proc.pid` | `/proc/<pid>/stat` and the boot id | The times of the opened process |
 | `IsRunning` | The same, without the dead ones nobody has waited for yet | The same | The same, and whether the process has ended |
-| `Family` | `kern.proc.pgrp` | The group in `stat` | The parents in the snapshot, with births compared |
+| `Family` | `kern.proc.pgrp` | The group in `stat` | The parents in the snapshot, with births compared, and the members of the job |
 
 `List` skips a program whose path can't be read. On macOS it also skips one whose path isn't absolute, because a program can write what it likes there. `Entry.StartedAt` is only for choosing the oldest of several; it follows the clock and identifies nobody.
 
@@ -168,7 +175,8 @@ A process gets one file for both kinds of output, opened for appending. It is th
 
 | Package | macOS and Linux | Windows |
 |---------|-----------------|---------|
-| `process/` | `unix.go` | `windows.go` |
+| `process/` | `unix.go`; `darwin.go` and `linux.go` for `awaitFirst` | `windows.go` |
+| `job/` | — | `job_windows.go` |
 | `program/` | `unix.go` | `windows.go`, `tree_windows.go` |
 | `proclist/` | `darwin.go`; `linux.go`, `linux_stat.go` | `windows.go`, `family_windows.go` |
 
@@ -261,7 +269,7 @@ A row that was running and is taken back doesn't change, so no event follows. Cl
 Recovering the rows comes first. Then two things follow:
 
 - **Ports.** A row that is taken back keeps the names of the ports its run opens, so following its process asks for them again and they stay open. The renewal of open ports starts once that is settled, so a server that went on never loses its port in between. Its first round closes every port the last Core left open that no run of this process needs. The one exception is a program with an interface that couldn't be ended: it is followed only after the wait for its end, and its ports open again then. It doesn't look at the rows, so a port whose arrow is unknown is closed too. It happens beside the start of Core, which never waits for a router.
-- **Services.** A row that is taken back is still known as a service. One that Quiver started for an arrow that has ended is stopped.
+- **Services.** A row that is taken back is still known as a service. One that Quiver started for an arrow that has ended is stopped. That is looked at once after the rows, and again after each process that was ended later (`WithLateEnds`), because only then its row says that nothing needs its services.
 
 `RecordDetached` clears the execution, and with it the names of the ports and whether the arrow was started as a service. Only a row whose process has no recorded birth ends there, and those were written before ports and services were recorded. So the ports of a detached arrow are closed although it still runs: Core can't tell when it ends, and an open port must never outlive the program behind it. A detached service is left for the person to stop.
 
