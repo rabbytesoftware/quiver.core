@@ -104,8 +104,18 @@ func isAnyInside(
 	return slices.ContainsFunc(places, func(
 		place string,
 	) bool {
-		return place != "" && isInside(folder, filepath.Clean(place), "")
+		return place != "" && isInside(folder, straight(place), "")
 	})
+}
+
+func straight(
+	place string,
+) string {
+	goesUp := slices.Contains(strings.Split(filepath.ToSlash(place), "/"), "..")
+	if goesUp {
+		place = resolved(place)
+	}
+	return filepath.Clean(place)
 }
 
 func isInside(

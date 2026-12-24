@@ -89,6 +89,14 @@ func (darwin) Successors(
 	if process.Group <= 0 {
 		return nil, nil
 	}
+	booted, err := unix.SysctlTimeval("kern.boottime")
+	if err != nil {
+		return nil, fmt.Errorf("proclist: when the machine started: %w", err)
+	}
+	isOfAnotherStart := !beganAfter(process.ProcessID, domainRuntime.ProcessID{Birth: strconv.FormatInt(time.Unix(booted.Unix()).UnixMicro(), 10)})
+	if isOfAnotherStart {
+		return nil, nil
+	}
 	members, err := membersOf(process.Group)
 	if err != nil {
 		return nil, err

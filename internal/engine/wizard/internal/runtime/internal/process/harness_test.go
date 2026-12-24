@@ -57,7 +57,11 @@ func unmoved(
 	process domainRuntime.Process,
 ) {
 	t.Helper()
-	return func(process domainRuntime.Process) { t.Errorf("the program went on as %d", process.PID) }
+	return func(
+		process domainRuntime.Process,
+	) {
+		t.Errorf("the program went on as %d", process.PID)
+	}
 }
 
 func printedBy(

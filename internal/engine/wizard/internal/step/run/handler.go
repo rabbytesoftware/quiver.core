@@ -127,7 +127,8 @@ func limitOf(
 	timeout string,
 ) (func(
 	ctx context.Context,
-) (context.Context, context.CancelFunc), error) {
+) (context.Context, context.CancelFunc), error,
+) {
 	if timeout == "" {
 		return withoutLimit, nil
 	}
