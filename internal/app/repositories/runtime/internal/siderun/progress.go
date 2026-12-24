@@ -15,7 +15,7 @@ type progress struct {
 	ns      domain.Namespace
 	run     domainRuntime.Execution
 	step    int
-	process domainRuntime.ProcessID
+	process domainRuntime.Process
 }
 
 func (p *progress) follow(
@@ -40,10 +40,10 @@ func (p *progress) apply(
 		p.process = evt.Process
 		p.advance(ctx, evt, domainRuntime.StepStatusRunning)
 	case wizardPkg.EventKindStepCompleted:
-		p.process = domainRuntime.ProcessID{}
+		p.process = domainRuntime.Process{}
 		p.advance(ctx, evt, domainRuntime.StepStatusCompleted)
 	case wizardPkg.EventKindStepFailed:
-		p.process = domainRuntime.ProcessID{}
+		p.process = domainRuntime.Process{}
 		p.advance(ctx, evt, domainRuntime.StepStatusFailed)
 	case wizardPkg.EventKindSurface, wizardPkg.EventKindSurfaceClosed, wizardPkg.EventKindEnded:
 	}

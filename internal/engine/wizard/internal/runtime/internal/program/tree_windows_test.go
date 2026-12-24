@@ -36,7 +36,8 @@ func (nobodyRuns) IsRunning(
 }
 
 func (n nobodyRuns) Family(
-	domainRuntime.Process,
+	int,
+	[]domainRuntime.ProcessID,
 ) ([]domainRuntime.ProcessID, error) {
 	return n.family, nil
 }

@@ -22,6 +22,7 @@ const (
 	roleEnv    = "QUIVER_PROGRAM_ROLE"
 	roleParent = "parent"
 	roleChild  = "child"
+	patience   = time.Minute
 )
 
 func TestMain(
@@ -123,7 +124,7 @@ func (f family) requireAllGone(
 	t.Helper()
 	_, err := io.Copy(io.Discard, f.printed)
 	require.NoError(t, err)
-	require.NoError(t, f.open(f.parent).AwaitEnd(t.Context(), time.Minute))
+	require.NoError(t, f.open(f.parent).AwaitEnd(t.Context(), patience))
 	assert.False(t, f.list.IsRunning(f.parent))
 	assert.False(t, f.list.IsRunning(f.child))
 }
@@ -131,12 +132,35 @@ func (f family) requireAllGone(
 func (f family) open(
 	process domainRuntime.ProcessID,
 ) program.Program {
-	return program.New(f.list, everyTick, domainRuntime.Process{ProcessID: process})
+	return program.New(f.list, patiently, domainRuntime.Process{ProcessID: process})
 }
 
-func everyTick(
-	_ time.Duration,
+func (f family) openImpatient(
+	process domainRuntime.ProcessID,
+) program.Program {
+	return program.New(f.list, impatiently, domainRuntime.Process{ProcessID: process})
+}
+
+func patiently(
+	every time.Duration,
 ) (<-chan time.Time, func()) {
-	ticker := time.NewTicker(time.Millisecond)
-	return ticker.C, ticker.Stop
+	if every == patience {
+		return nil, func() {}
+	}
+	return ticked(), func() {}
+}
+
+func impatiently(
+	every time.Duration,
+) (<-chan time.Time, func()) {
+	if every == patience {
+		return ticked(), func() {}
+	}
+	return nil, func() {}
+}
+
+func ticked() <-chan time.Time {
+	ticks := make(chan time.Time)
+	close(ticks)
+	return ticks
 }

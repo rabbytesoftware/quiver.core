@@ -29,25 +29,10 @@ func isIn(
 	return err == nil && pid > 0 && found == group
 }
 
-func (p *program) note() {
-	if !p.isGroupOurs() {
-		return
-	}
-	family, err := p.list.Family(p.process)
-	if err != nil || !p.isGroupOurs() {
-		return
-	}
-	p.noted = family
-}
-
-func (p *program) isGroupOurs() bool {
-	return p.process.Group > 0 && slices.ContainsFunc(p.noted, p.isMember)
-}
-
 func (p *program) isMember(
 	process domainRuntime.ProcessID,
 ) bool {
-	return isIn(process.PID, p.process.Group) && p.list.IsRunning(process)
+	return p.process.Group > 0 && isIn(process.PID, p.process.Group) && p.list.IsRunning(process)
 }
 
 func (p *program) send(
@@ -57,7 +42,7 @@ func (p *program) send(
 	if err != nil {
 		return err
 	}
-	if p.isGroupOurs() {
+	if slices.ContainsFunc(p.noted, p.isMember) {
 		return deliver(-p.process.Group, sig)
 	}
 
@@ -66,12 +51,6 @@ func (p *program) send(
 		failed = append(failed, deliver(process.PID, sig))
 	}
 	return errors.Join(failed...)
-}
-
-func (p *program) isGone(
-	process domainRuntime.ProcessID,
-) bool {
-	return !p.list.IsRunning(process)
 }
 
 func signalOf(

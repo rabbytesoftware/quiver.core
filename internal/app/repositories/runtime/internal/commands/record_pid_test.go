@@ -17,10 +17,11 @@ func TestRecordPID_WhileRunning_RemembersTheProcess(
 ) {
 	row := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
 
-	got := commands.RecordPID{ExecutionID: "main", Process: program(77)}.EmitEvent(&row)
+	got := commands.RecordPID{ExecutionID: "main", Process: started(77)}.EmitEvent(&row)
 
-	assert.Equal(t, &domainRuntime.Process{ProcessID: program(77)}, got.Process)
+	assert.Equal(t, new(started(77)), got.Process)
 	assert.Equal(t, program(77), got.Execution.ProcessID)
+	assert.Equal(t, 77, got.Execution.Group)
 	assert.Equal(t, program(4821), row.Execution.ProcessID)
 }
 
@@ -33,13 +34,25 @@ func TestRecordPID_StartedWhileItIsStopped_IsTheOneToStop(
 	row.Execution.ProcessID = domainRuntime.ProcessID{}
 	row.Process = nil
 	stopping := commands.BeginStop{Namespace: testNs(), ExecutionID: "stop"}.EmitEvent(&row)
-	cmd := commands.RecordPID{Namespace: testNs(), ExecutionID: "main", Process: program(77)}
+	cmd := commands.RecordPID{Namespace: testNs(), ExecutionID: "main", Process: started(77)}
 
 	require.NoError(t, cmd.Validate(&stopping))
 	got := cmd.EmitEvent(&stopping)
 
-	assert.Equal(t, &domainRuntime.Process{ProcessID: program(77), HasInterface: true}, got.Process)
+	assert.Equal(t, &domainRuntime.Process{ProcessID: program(77), Group: 77, HasInterface: true}, got.Process)
 	assert.Equal(t, program(77), got.Execution.Stops.ProcessID)
 	assert.Equal(t, "stop", got.Execution.ID)
 	assert.False(t, stopping.Execution.Stops.IsIdentified())
+}
+
+func TestRecordPID_AnotherOneCarriesTheProgramOn_KeepsItsGroupAndInterface(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
+	after := domainRuntime.Process{ProcessID: program(78), Group: 77, HasInterface: true}
+
+	got := commands.RecordPID{ExecutionID: "main", Process: after}.EmitEvent(&row)
+
+	assert.Equal(t, &after, got.Process)
+	assert.Equal(t, 77, got.Execution.Group)
 }

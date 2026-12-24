@@ -18,17 +18,17 @@ func TestAwaitEnd_FirstProcessIsGone_TheRestIsStillTheProgram(
 	t *testing.T,
 ) {
 	f := startFamily(t)
-	going := f.open(f.parent)
-	require.ErrorIs(t, going.AwaitEnd(t.Context(), time.Millisecond), program.ErrStillRunning)
+	going := f.openImpatient(f.parent)
+	require.ErrorIs(t, going.AwaitEnd(t.Context(), patience), program.ErrStillRunning)
 
 	f.leave()
 
-	require.ErrorIs(t, going.AwaitEnd(t.Context(), time.Millisecond), program.ErrStillRunning)
+	require.ErrorIs(t, going.AwaitEnd(t.Context(), patience), program.ErrStillRunning)
 	assert.Equal(t, &domainRuntime.Process{ProcessID: f.child, Group: f.parent.PID}, going.Left())
 
-	again := program.New(f.list, everyTick, *going.Left())
+	again := program.New(f.list, patiently, *going.Left())
 	require.NoError(t, again.Signal(domainstep.SignalKindGraceful))
-	require.NoError(t, again.AwaitEnd(t.Context(), time.Minute))
+	require.NoError(t, again.AwaitEnd(t.Context(), patience))
 	f.requireAllGone(t)
 }
 
@@ -38,7 +38,7 @@ func TestSignal_ProcessThatLeadsNoGroup_ReachesOnlyThatProcess(
 	f := startFamily(t)
 
 	require.NoError(t, f.open(f.child).Signal(domainstep.SignalKindGraceful))
-	require.NoError(t, f.open(f.child).AwaitEnd(t.Context(), time.Minute))
+	require.NoError(t, f.open(f.child).AwaitEnd(t.Context(), patience))
 
 	assert.True(t, f.list.IsRunning(f.parent))
 }
@@ -47,12 +47,36 @@ func TestSignal_IsNotInTheGroupItWasRecordedWith_ReachesOnlyThatProcess(
 	t *testing.T,
 ) {
 	f, stranger := startFamily(t), startFamily(t)
-	moved := program.New(f.list, everyTick, domainRuntime.Process{ProcessID: f.child, Group: stranger.parent.PID})
+	moved := program.New(f.list, patiently, domainRuntime.Process{ProcessID: f.child, Group: stranger.parent.PID})
 
 	require.NoError(t, moved.Signal(domainstep.SignalKindKill))
-	require.NoError(t, moved.AwaitEnd(t.Context(), time.Minute))
+	require.NoError(t, moved.AwaitEnd(t.Context(), patience))
 
 	assert.True(t, f.list.IsRunning(f.parent))
 	assert.True(t, f.list.IsRunning(stranger.parent))
 	assert.True(t, f.list.IsRunning(stranger.child))
+}
+
+func TestFollow_AnotherOneCarriesTheProgramOn_SaysWhoItIsNow(
+	t *testing.T,
+) {
+	f := startFamily(t)
+	ticks := make(chan time.Time)
+	handed := func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }
+	going := program.New(f.list, handed, domainRuntime.Process{ProcessID: f.parent, Group: f.parent.PID, HasInterface: true})
+	moved := make(chan domainRuntime.Process, 1)
+	ended := make(chan bool)
+	go func() {
+		ended <- going.Follow(t.Context(), time.Second, func(process domainRuntime.Process) { moved <- process })
+	}()
+	ticks <- time.Time{}
+
+	f.leave()
+	ticks <- time.Time{}
+	assert.Equal(t, domainRuntime.Process{ProcessID: f.child, Group: f.parent.PID, HasInterface: true}, <-moved)
+
+	require.NoError(t, f.open(f.child).Signal(domainstep.SignalKindKill))
+	f.requireAllGone(t)
+	ticks <- time.Time{}
+	assert.True(t, <-ended)
 }

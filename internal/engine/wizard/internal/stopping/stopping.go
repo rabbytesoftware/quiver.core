@@ -47,7 +47,7 @@ func (s *stopping) Stop(
 	target := &target{program: program}
 	outcome := s.runner.Run(ctx, req, target, exec)
 	err := target.settle(ctx)
-	if ctx.Err() != nil && process.ProcessID != req.Process.ProcessID {
+	if ctx.Err() != nil && isAnother(process, req.Process) {
 		s.endLateStart(ctx, req.Namespace, process)
 	}
 	exec.Leave(program.Left())
@@ -68,10 +68,17 @@ func processOf(
 		return req.Process
 	}
 	found := stopped.Halt()
-	if !found.IsIdentified() || found == req.Process.ProcessID {
+	if !found.IsIdentified() {
 		return req.Process
 	}
-	return domainRuntime.Process{ProcessID: found}
+	return found
+}
+
+func isAnother(
+	found domainRuntime.Process,
+	recorded domainRuntime.Process,
+) bool {
+	return found.ProcessID != recorded.ProcessID && found.Group != recorded.Group
 }
 
 func (s *stopping) endLateStart(

@@ -50,7 +50,7 @@ func onBegun(
 	ctx = context.WithoutCancel(ctx)
 	run := *rt.Execution
 	if run.IsIdentified() && run.Method != domain.MethodStop {
-		follow(ctx, rt, run.ProcessID, hooks, axRuntime, w)
+		follow(ctx, rt, *processOf(&run), hooks, axRuntime, w)
 		return
 	}
 
@@ -150,7 +150,7 @@ func openPrintout(
 func follow(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
-	process domainRuntime.ProcessID,
+	process domainRuntime.Process,
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w attacher,

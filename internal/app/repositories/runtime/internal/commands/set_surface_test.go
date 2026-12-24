@@ -30,7 +30,7 @@ func runningWithSurface(
 		Steps:       domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
 	})
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "e1", Process: program(42)})
+	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "e1", Process: started(42)})
 	require.NoError(t, err)
 	_, err = ax.Send(context.Background(), commands.SetSurface{
 		Namespace:   ns,
@@ -73,7 +73,7 @@ func TestSurface_SurvivesRecordPID(
 	t *testing.T,
 ) {
 	ax, ns := runningWithSurface(t)
-	_, err := ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "e1", Process: program(7)})
+	_, err := ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "e1", Process: started(7)})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())

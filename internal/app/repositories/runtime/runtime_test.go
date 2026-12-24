@@ -1418,7 +1418,7 @@ func TestStart_AServiceThatIsTakenBackKeepsItsPortsBeforeTheRenewal(
 	}
 	h.wizard.AttachFn = func(
 		ctx context.Context,
-		_ domainRuntime.ProcessID,
+		_ domainRuntime.Process,
 	) wizardPkg.Execution {
 		return h.start(ctx, wizardPkg.RunRequest{})
 	}

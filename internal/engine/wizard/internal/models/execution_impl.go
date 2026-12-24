@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	eventsOfAStep  = 5
+	eventsOfAStep  = 6
 	eventsOfTheEnd = 2
 )
 
@@ -20,7 +20,7 @@ type ExecutionImpl struct {
 	mu       sync.RWMutex
 	outcome  domainRuntime.ExecutionOutcome
 	left     *domainRuntime.Process
-	process  domainRuntime.ProcessID
+	process  domainRuntime.Process
 	recorded chan struct{}
 }
 
@@ -70,6 +70,9 @@ func (e *ExecutionImpl) note(
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if ev.Process.IsIdentified() && e.process.IsIdentified() {
+		return
+	}
 	e.process = ev.Process
 	close(e.recorded)
 	e.recorded = make(chan struct{})
@@ -108,7 +111,7 @@ func (e *ExecutionImpl) Halted() <-chan struct{} {
 	return e.halted
 }
 
-func (e *ExecutionImpl) Halt() domainRuntime.ProcessID {
+func (e *ExecutionImpl) Halt() domainRuntime.Process {
 	e.halting.Do(func() { close(e.halted) })
 	process, recorded := e.current()
 	for !process.IsIdentified() && e.awaits(recorded) {
@@ -117,7 +120,7 @@ func (e *ExecutionImpl) Halt() domainRuntime.ProcessID {
 	return process
 }
 
-func (e *ExecutionImpl) current() (domainRuntime.ProcessID, <-chan struct{}) {
+func (e *ExecutionImpl) current() (domainRuntime.Process, <-chan struct{}) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.process, e.recorded

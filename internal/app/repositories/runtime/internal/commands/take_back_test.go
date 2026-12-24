@@ -16,7 +16,7 @@ func TestTakeBack_CoreEndedDuringTheStop_IsRunningAgain(
 	t *testing.T,
 ) {
 	running := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
-	running.Process.Group = 4821
+	running.Process.Group, running.Execution.Group = 4821, 4821
 	row := stoppingRow(running)
 	cmd := commands.TakeBack{Namespace: testNs()}
 

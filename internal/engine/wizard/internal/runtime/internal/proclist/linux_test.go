@@ -84,13 +84,22 @@ func TestLinux_Family_IsTheGroup(
 ) {
 	list := table(t, thisBoot, runningStat)
 
-	members, err := list.Family(domainRuntime.Process{Group: 5})
-	require.NoError(t, err)
-	assert.Equal(t, []domainRuntime.ProcessID{seven}, members)
+	stranger := domainRuntime.ProcessID{PID: 7, Birth: "another"}
+	for name, tc := range map[string]struct {
+		group int
+		known domainRuntime.ProcessID
+		want  []domainRuntime.ProcessID
+	}{
+		"a known one is in it":           {5, seven, []domainRuntime.ProcessID{seven}},
+		"the known one is in another":    {6, seven, []domainRuntime.ProcessID{seven}},
+		"no group was recorded":          {0, seven, []domainRuntime.ProcessID{seven}},
+		"another program has the number": {5, stranger, []domainRuntime.ProcessID{}},
+	} {
+		members, err := list.Family(tc.group, []domainRuntime.ProcessID{tc.known})
 
-	members, err = list.Family(domainRuntime.Process{Group: 6})
-	require.NoError(t, err)
-	assert.Empty(t, members)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, members, name)
+	}
 }
 
 func TestLinux_NoTable_SaysSo(
@@ -102,7 +111,7 @@ func TestLinux_NoTable_SaysSo(
 	require.ErrorIs(t, err, os.ErrNotExist)
 	_, err = list.Identify(7)
 	require.ErrorIs(t, err, os.ErrNotExist)
-	_, err = list.Family(domainRuntime.Process{Group: 5})
+	_, err = list.Family(5, nil)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.False(t, list.IsRunning(seven))
 }

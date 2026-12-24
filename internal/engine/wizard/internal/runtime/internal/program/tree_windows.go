@@ -5,6 +5,8 @@ package program
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"golang.org/x/sys/windows"
 
@@ -72,28 +74,16 @@ func (t *tree) endOne(
 }
 
 func (t *tree) startedMeanwhile() []domainRuntime.ProcessID {
-	var found []domainRuntime.ProcessID
-	for process := range t.held {
-		family, err := t.list.Family(domainRuntime.Process{ProcessID: process})
-		if err != nil {
-			return nil
-		}
-		found = t.appendUnheld(found, family)
+	family, err := t.list.Family(0, slices.Collect(maps.Keys(t.held)))
+	if err != nil {
+		return nil
 	}
-	return found
-}
-
-func (t *tree) appendUnheld(
-	found []domainRuntime.ProcessID,
-	family []domainRuntime.ProcessID,
-) []domainRuntime.ProcessID {
-	for _, process := range family {
-		if _, isHeld := t.held[process]; isHeld {
-			continue
-		}
-		found = appendNew(found, []domainRuntime.ProcessID{process})
-	}
-	return found
+	return slices.DeleteFunc(family, func(
+		process domainRuntime.ProcessID,
+	) bool {
+		_, isHeld := t.held[process]
+		return isHeld
+	})
 }
 
 func (t *tree) release() {

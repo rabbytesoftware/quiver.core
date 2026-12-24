@@ -24,14 +24,14 @@ func TestAdvance_ChangesOnlyTheRunBeside(
 		ToStatus:    domainRuntime.StepStatusFailed,
 		Error:       &message,
 		Output:      "disk is full\n",
-		Process:     program(91),
+		Process:     started(91),
 	}
 
 	require.NoError(t, cmd.Validate(&row))
 	got := cmd.EmitEvent(&row)
 
 	run := *row.SideRun
-	run.ProcessID = program(91)
+	run.ProcessID, run.Group = program(91), 91
 	run.Steps = []domainRuntime.StepProgress{{
 		Step:   row.SideRun.Steps[0].Step,
 		Status: domainRuntime.StepStatusFailed,

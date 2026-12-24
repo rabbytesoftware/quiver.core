@@ -130,7 +130,7 @@ func (r *recovery) follow(
 	rt domainRuntime.ArrowRuntime,
 	process domainRuntime.Process,
 ) {
-	follow(context.WithoutCancel(ctx), rt, process.ProcessID, r.hooks, r.axRuntime, r.attacher)
+	follow(context.WithoutCancel(ctx), rt, process, r.hooks, r.axRuntime, r.attacher)
 	slog.InfoContext(ctx, "crash recovery: following the process again", "ns", rt.Ref, "pid", process.PID)
 }
 
@@ -232,5 +232,5 @@ func processOf(
 	if run == nil {
 		return &domainRuntime.Process{}
 	}
-	return &domainRuntime.Process{ProcessID: run.ProcessID, HasInterface: run.HasInterface()}
+	return &domainRuntime.Process{ProcessID: run.ProcessID, Group: run.Group, HasInterface: run.HasInterface()}
 }

@@ -17,6 +17,12 @@ func program(
 	return domainRuntime.ProcessID{PID: pid, Birth: "1"}
 }
 
+func started(
+	pid int,
+) domainRuntime.Process {
+	return domainRuntime.Process{ProcessID: program(pid), Group: pid}
+}
+
 func busyRow(
 	state domain.ArrowState,
 	method string,

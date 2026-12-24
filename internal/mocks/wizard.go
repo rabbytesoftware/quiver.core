@@ -21,7 +21,7 @@ type Wizard struct {
 	) bool
 	AttachFn func(
 		ctx context.Context,
-		process domainRuntime.ProcessID,
+		process domainRuntime.Process,
 	) wizard.Execution
 	DetectFn func(
 		ctx context.Context,
@@ -86,7 +86,7 @@ func (m *Wizard) IsSameProcess(
 
 func (m *Wizard) Attach(
 	ctx context.Context,
-	process domainRuntime.ProcessID,
+	process domainRuntime.Process,
 ) wizard.Execution {
 	if m.AttachFn != nil {
 		return m.AttachFn(ctx, process)

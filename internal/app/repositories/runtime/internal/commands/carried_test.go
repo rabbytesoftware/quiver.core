@@ -18,6 +18,12 @@ func program(
 	return domainRuntime.ProcessID{PID: pid, Birth: "1"}
 }
 
+func started(
+	pid int,
+) domainRuntime.Process {
+	return domainRuntime.Process{ProcessID: program(pid), Group: pid}
+}
+
 func busyRow(
 	state domain.ArrowState,
 	method string,
@@ -62,7 +68,7 @@ func TestEveryCommand_WithARunBeside_CarriesItAndTheProcessUntilItsRunIsOver(
 		"mark_outdated":          {busyRow(domain.ArrowStateReady, ""), commands.MarkOutdated{Namespace: ns}, held},
 		"mark_version_outdated":  {busyRow(domain.ArrowStateReady, ""), commands.MarkVersionOutdated{Namespace: ns}, held},
 		"record_detached":        {busyRow(domain.ArrowStateRunning, domain.MethodExecute), commands.RecordDetached{Namespace: ns}, held},
-		"record_pid_of_stop":     {busyRow(domain.ArrowStateStopping, domain.MethodStop), commands.RecordPID{Namespace: ns, ExecutionID: "main", Process: program(9)}, held},
+		"record_pid_of_stop":     {busyRow(domain.ArrowStateStopping, domain.MethodStop), commands.RecordPID{Namespace: ns, ExecutionID: "main", Process: started(9)}, held},
 		"record_preinstalled":    {busyRow(domain.ArrowStateAbsent, ""), commands.RecordPreinstalled{Namespace: ns}, held},
 		"restart_execution":      {busyRow(domain.ArrowStateInstalling, domain.MethodInstall), commands.RestartExecution{Namespace: ns, ExecutionID: "main"}, held},
 		"set_surface":            {busyRow(domain.ArrowStateRunning, domain.MethodExecute), commands.SetSurface{Namespace: ns, ExecutionID: "main"}, held},

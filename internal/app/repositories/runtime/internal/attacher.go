@@ -10,6 +10,6 @@ import (
 type attacher interface {
 	Attach(
 		ctx context.Context,
-		process domainRuntime.ProcessID,
+		process domainRuntime.Process,
 	) wizardPkg.Execution
 }

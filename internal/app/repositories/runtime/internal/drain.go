@@ -264,7 +264,7 @@ func (d *drain) followLeft(
 	if err != nil || rt.State != domain.ArrowStateRunning || rt.Execution == nil || !rt.Execution.IsOver {
 		return
 	}
-	follow(ctx, rt, rt.Process.ProcessID, d.hooks, d.axRuntime, d.attacher)
+	follow(ctx, rt, *rt.Process, d.hooks, d.axRuntime, d.attacher)
 }
 
 func (d *drain) stampCatalog(

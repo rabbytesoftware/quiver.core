@@ -18,7 +18,7 @@ type Advance struct {
 	Error       *string
 	Note        *string
 	Output      string
-	Process     domainRuntime.ProcessID
+	Process     domainRuntime.Process
 }
 
 func (c Advance) AggregateID() string {
@@ -55,7 +55,7 @@ func (c Advance) EmitEvent(
 		Note:   c.Note,
 		Output: c.Output,
 	}.At(run.Steps, c.StepIndex)
-	run.ProcessID = c.Process
+	run.ProcessID, run.Group = c.Process.ProcessID, c.Process.Group
 
 	next := *current
 	next.SideRun = &run

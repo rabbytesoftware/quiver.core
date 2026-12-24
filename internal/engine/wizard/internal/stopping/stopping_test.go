@@ -131,7 +131,7 @@ func TestStop_NothingIsRunning_OnlyRunsItsSteps(
 func TestStop_TheRunStartsItsProgramOnlyNow_StopsThatOne(
 	t *testing.T,
 ) {
-	late := domainRuntime.ProcessID{PID: 43, Birth: "2"}
+	late := domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "2"}, Group: 43}
 	stopped := models.NewExecution(2)
 	go func() {
 		<-stopped.Halted()
@@ -143,26 +143,31 @@ func TestStop_TheRunStartsItsProgramOnlyNow_StopsThatOne(
 		Stop(t.Context(), requestOf(domainRuntime.Process{}), stopped, models.NewExecution(2))
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, outcome)
-	assert.Equal(t, late, programs.program.process.ProcessID)
+	assert.Equal(t, late, programs.program.process)
 	assert.Empty(t, programs.ended)
 }
 
-func TestStop_TheRunKnowsTheRecordedProgram_KeepsItsGroup(
+func TestStop_TheRunFollowsItsProgram_StopsItFromItsFirstOne(
 	t *testing.T,
 ) {
+	first := domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 41, Birth: "1"}, Group: recorded.Group}
 	stopped := models.NewExecution(2)
-	stopped.Emit(models.Event{Kind: models.EventKindPID, Process: recorded.ProcessID})
+	stopped.Emit(models.Event{Kind: models.EventKindPID, Process: first})
+	stopped.Emit(models.Event{Kind: models.EventKindPID, Process: recorded})
 	programs := &fakeRuntime{program: &fakeProgram{isRunning: true, endsOn: domainstep.SignalKindGraceful}}
 
 	New(signalling(0, domainRuntime.ExecutionOutcomeSuccess), programs).
 		Stop(t.Context(), requestOf(recorded), stopped, models.NewExecution(2))
 
-	assert.Equal(t, recorded, programs.program.process)
+	assert.Equal(t, first, programs.program.process)
 }
 
-func runningUnrecorded() *models.ExecutionImpl {
+func runningIn(
+	group int,
+) *models.ExecutionImpl {
 	exec := models.NewExecution(2)
-	exec.Emit(models.Event{Kind: models.EventKindPID, Process: domainRuntime.ProcessID{PID: 43, Birth: "2"}})
+	first := domainRuntime.ProcessID{PID: group, Birth: "2"}
+	exec.Emit(models.Event{Kind: models.EventKindPID, Process: domainRuntime.Process{ProcessID: first, Group: group}})
 	return exec
 }
 
@@ -182,8 +187,9 @@ func TestStop_CoreShutsDownMeanwhile(
 		isLeft  bool
 	}{
 		"the recorded program is taken up at the next start": {isLeft: true},
-		"one nobody recorded is ended for good":              {stopped: runningUnrecorded(), ended: 1},
-		"one that can't be ended is said":                    {stopped: runningUnrecorded(), ended: 1, endErr: errors.New("refused"), isLeft: true},
+		"so is what its first one left":                      {stopped: runningIn(recorded.Group), isLeft: true},
+		"one nobody recorded is ended for good":              {stopped: runningIn(43), ended: 1},
+		"one that can't be ended is said":                    {stopped: runningIn(43), ended: 1, endErr: errors.New("refused"), isLeft: true},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(

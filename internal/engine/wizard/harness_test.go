@@ -96,8 +96,8 @@ func endOnPID(
 	if ev.Kind != EventKindPID {
 		return
 	}
-	assert.True(t, w.IsSameProcess(ev.Process))
-	require.NoError(t, w.EndProcess(context.Background(), domainRuntime.Process{ProcessID: ev.Process}))
+	assert.True(t, w.IsSameProcess(ev.Process.ProcessID))
+	require.NoError(t, w.EndProcess(context.Background(), ev.Process))
 }
 
 func installApp(

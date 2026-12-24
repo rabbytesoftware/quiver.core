@@ -50,7 +50,7 @@ func TestExecution_NobodyListensYet_KeepsEveryEventOfItsSteps(
 ) {
 	const steps = 20
 	exec := NewExecution(steps)
-	perStep := []EventKind{EventKindStepStarted, EventKindSurface, EventKindPID, EventKindSurfaceClosed, EventKindStepFailed}
+	perStep := []EventKind{EventKindStepStarted, EventKindSurface, EventKindPID, EventKindPID, EventKindSurfaceClosed, EventKindStepFailed}
 	for i := range steps * len(perStep) {
 		exec.Emit(Event{Kind: perStep[i%len(perStep)], StepIndex: i / len(perStep)})
 	}
@@ -80,8 +80,8 @@ func TestExecution_OutcomeBeforeFinish(
 
 func halting(
 	exec *ExecutionImpl,
-) <-chan domainRuntime.ProcessID {
-	found := make(chan domainRuntime.ProcessID, 1)
+) <-chan domainRuntime.Process {
+	found := make(chan domainRuntime.Process, 1)
 	go func() { found <- exec.Halt() }()
 	return found
 }
@@ -89,14 +89,23 @@ func halting(
 func TestHalt_WaitsUntilTheRunKnowsItsProgramOrIsOver(
 	t *testing.T,
 ) {
-	started := domainRuntime.ProcessID{PID: 42, Birth: "1"}
+	started := domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 42, Birth: "1"}, Group: 42}
+	left := domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "2"}, Group: 42}
 	tests := map[string]struct {
 		before func(*ExecutionImpl)
 		during func(*ExecutionImpl)
-		want   domainRuntime.ProcessID
+		want   domainRuntime.Process
 	}{
 		"a program is running": {
 			before: func(e *ExecutionImpl) { e.Emit(Event{Kind: EventKindPID, Process: started}) },
+			during: func(*ExecutionImpl) {},
+			want:   started,
+		},
+		"its first one left another": {
+			before: func(e *ExecutionImpl) {
+				e.Emit(Event{Kind: EventKindPID, Process: started})
+				e.Emit(Event{Kind: EventKindPID, Process: left})
+			},
 			during: func(*ExecutionImpl) {},
 			want:   started,
 		},

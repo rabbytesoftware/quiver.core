@@ -3,7 +3,6 @@ package program_test
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,13 +40,13 @@ func TestSignal_NumberBelongsToAnotherProgram_NothingIsSignalled(
 	f := startFamily(t)
 	earlier := f.parent
 	earlier.Birth = "an earlier program with this number"
-	left := program.New(f.list, everyTick, domainRuntime.Process{ProcessID: earlier, Group: f.parent.PID})
+	left := program.New(f.list, patiently, domainRuntime.Process{ProcessID: earlier, Group: f.parent.PID})
 
 	for _, kind := range everyKind {
 		require.ErrorIs(t, left.Signal(kind), program.ErrNotRunning)
 	}
 
-	require.NoError(t, left.AwaitEnd(t.Context(), time.Minute))
+	require.NoError(t, left.AwaitEnd(t.Context(), patience))
 	assert.Nil(t, left.Left())
 	assert.True(t, f.list.IsRunning(f.parent))
 	assert.True(t, f.list.IsRunning(f.child))
@@ -78,15 +77,15 @@ func TestAwaitEnd_ProgramGoesOn_SaysSo(
 	t *testing.T,
 ) {
 	f := startFamily(t)
-	going := f.open(f.parent)
+	going := f.openImpatient(f.parent)
 
-	err := going.AwaitEnd(t.Context(), time.Millisecond)
+	err := going.AwaitEnd(t.Context(), patience)
 
 	require.ErrorIs(t, err, program.ErrStillRunning)
-	require.ErrorContains(t, err, "after 1ms")
+	require.ErrorContains(t, err, "after 1m0s")
 	assert.Equal(t, f.parent, going.Left().ProcessID)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	assert.ErrorIs(t, going.AwaitEnd(ctx, time.Minute), context.Canceled)
+	assert.ErrorIs(t, f.open(f.parent).AwaitEnd(ctx, patience), context.Canceled)
 }

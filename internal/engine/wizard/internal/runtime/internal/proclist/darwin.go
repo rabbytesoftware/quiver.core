@@ -63,22 +63,26 @@ func (darwin) IsRunning(
 	return err == nil && proc.Proc.P_stat != zombie && identityOf(proc) == process
 }
 
-func (darwin) Family(
-	process domainRuntime.Process,
+func (d darwin) Family(
+	group int,
+	known []domainRuntime.ProcessID,
 ) ([]domainRuntime.ProcessID, error) {
-	procs, err := unix.SysctlKinfoProcSlice(oneGroup, process.Group)
+	if group <= 0 {
+		return runningOf(d, known), nil
+	}
+	procs, err := unix.SysctlKinfoProcSlice(oneGroup, group)
 	if err != nil {
-		return nil, fmt.Errorf("proclist: group %d: %w", process.Group, err)
+		return nil, fmt.Errorf("proclist: group %d: %w", group, err)
 	}
 
-	members := make([]domainRuntime.ProcessID, 0, len(procs))
+	members := make([]member, 0, len(procs))
 	for i := range procs {
-		if procs[i].Proc.P_stat == zombie {
-			continue
-		}
-		members = append(members, identityOf(&procs[i]))
+		members = append(members, member{ProcessID: identityOf(&procs[i]), hasEnded: procs[i].Proc.P_stat == zombie})
 	}
-	return members, nil
+	if family, isOurs := familyOf(members, known); isOurs {
+		return family, nil
+	}
+	return runningOf(d, known), nil
 }
 
 func find(

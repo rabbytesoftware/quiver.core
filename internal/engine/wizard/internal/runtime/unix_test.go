@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func TestEnd_IgnoresTheRequest_IsKilledAfterThePatience(
@@ -29,7 +27,7 @@ func TestEnd_IgnoresTheRequest_IsKilledAfterThePatience(
 	_, err = bufio.NewReader(reader).ReadString('\n')
 	require.NoError(t, err)
 
-	require.NoError(t, rt.End(t.Context(), domainRuntime.Process{ProcessID: proc.Identity()}, time.Millisecond))
+	require.NoError(t, rt.End(t.Context(), proc.Started(), time.Millisecond))
 
 	<-proc.Done()
 }

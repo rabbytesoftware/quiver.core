@@ -66,7 +66,7 @@ func TestBeginStop_KeepsWhatTheRunItStopsHolds(
 		Ports: []string{"GAME_PORT"}, Service: true,
 	})
 	require.NoError(t, err)
-	_, err = ax.Send(t.Context(), commands.RecordPID{Namespace: testNs(), ExecutionID: "run", Process: program(42)})
+	_, err = ax.Send(t.Context(), commands.RecordPID{Namespace: testNs(), ExecutionID: "run", Process: started(42)})
 	require.NoError(t, err)
 
 	_, err = ax.Send(t.Context(), commands.BeginStop{Namespace: testNs(), ExecutionID: "stop"})

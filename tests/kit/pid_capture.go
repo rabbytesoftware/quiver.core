@@ -97,9 +97,9 @@ func isWatched(
 
 func (w *pidCapturingWizard) Attach(
 	ctx context.Context,
-	process domainRuntime.ProcessID,
+	process domainRuntime.Process,
 ) wizard.Execution {
-	w.pids.record(strconv.Itoa(process.PID), process)
+	w.pids.record(strconv.Itoa(process.PID), process.ProcessID)
 	return w.Wizard.Attach(ctx, process)
 }
 
@@ -132,7 +132,7 @@ func (e *pidSniffingExecution) observe(
 	ev wizard.Event,
 ) {
 	if ev.Kind == wizard.EventKindPID {
-		e.pids.record(e.ns, ev.Process)
+		e.pids.record(e.ns, ev.Process.ProcessID)
 	}
 }
 

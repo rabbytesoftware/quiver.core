@@ -60,7 +60,7 @@ func TestStart_RunsTheCommand(
 	proc, err := newRuntime(t).Start(t.Context(), config)
 
 	require.NoError(t, err)
-	require.NoError(t, proc.Wait(t.Context()))
+	require.NoError(t, proc.Wait(t.Context(), func(domainRuntime.Process) {}))
 	assert.Equal(t, 3, proc.ExitCode())
 
 	_, err = newRuntime(t).Start(t.Context(), NewConfig(nil))
@@ -72,7 +72,7 @@ func TestRuntime_KnowsTheProcessItStarted(
 ) {
 	rt := newRuntime(t)
 	proc := startWaiting(t, rt)
-	process := proc.Identity()
+	process := proc.Started().ProcessID
 
 	running, err := rt.Running(t.Context())
 
@@ -102,7 +102,7 @@ func TestEnd_ShutdownIsUnderWay_EndsItAllTheSame(
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	require.NoError(t, rt.End(ctx, domainRuntime.Process{ProcessID: proc.Identity()}, time.Minute))
+	require.NoError(t, rt.End(ctx, proc.Started(), time.Minute))
 
 	<-proc.Done()
 }
@@ -112,7 +112,7 @@ func TestSignalled_UnknownKind_SaysSo(
 ) {
 	rt := newRuntime(t)
 	proc := startWaiting(t, rt)
-	program := rt.Program(domainRuntime.Process{ProcessID: proc.Identity()})
+	program := rt.Program(proc.Started())
 
 	require.ErrorIs(t, signalled(t.Context(), program, "bogus", time.Minute), ErrInvalidSignal)
 

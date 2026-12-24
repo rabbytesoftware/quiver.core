@@ -4,6 +4,8 @@ package killed_test
 
 import (
 	"net/http"
+	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -143,6 +145,21 @@ func (s *KilledSuite) TestRunning_IsTakenBack_AndStopReachesIt() {
 	s.Equal(http.StatusAccepted, client.Stop(sc.ns))
 	env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
 	s.False(env.ProcessAlive(pid))
+}
+
+func (s *KilledSuite) TestRunning_TheLauncherHasEnded_WhatItLeftIsTakenBack() {
+	sc := s.scene("leaving-launcher").installed()
+	gates := s.T().TempDir()
+	s.Require().NoError(syscall.Mkfifo(filepath.Join(gates, "leave"), 0o600))
+	s.Require().Equal(http.StatusAccepted, sc.client.Execute(sc.ns, "execute", map[string]string{"GATES": gates}))
+	left := kit.WaitForLeft(s.T(), sc.client, sc.ns, "execute", patience)
+
+	env, client := sc.killed()
+
+	s.Equal(left, sc.processOf(client, "execute"))
+	s.Equal(http.StatusAccepted, client.Stop(sc.ns))
+	env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
+	s.False(env.ProcessAlive(left))
 }
 
 func (s *KilledSuite) TestRunning_KeepsWhatItPrinted() {

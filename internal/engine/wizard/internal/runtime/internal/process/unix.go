@@ -6,6 +6,7 @@ import (
 	"strings"
 	"syscall"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
@@ -22,4 +23,10 @@ func attributesOf(
 	_ *models.Config,
 ) *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setpgid: true}
+}
+
+func hold(
+	_ domainRuntime.Process,
+) (func(), error) {
+	return func() {}, nil
 }

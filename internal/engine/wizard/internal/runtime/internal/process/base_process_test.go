@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,7 +30,24 @@ func start(
 func open(
 	process domainRuntime.Process,
 ) program.Program {
-	return program.New(proclist.New(), nil, process)
+	return program.New(proclist.New(), ticked, process)
+}
+
+func ticked(
+	time.Duration,
+) (<-chan time.Time, func()) {
+	ticks := make(chan time.Time)
+	close(ticks)
+	return ticks, func() {}
+}
+
+func unmoved(
+	t *testing.T,
+) func(
+	process domainRuntime.Process,
+) {
+	t.Helper()
+	return func(process domainRuntime.Process) { t.Errorf("the program went on as %d", process.PID) }
 }
 
 func printedBy(
@@ -45,7 +63,7 @@ func printedBy(
 	proc, err := start(t.Context(), config)
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
-	require.NoError(t, proc.Wait(t.Context()))
+	require.NoError(t, proc.Wait(t.Context(), unmoved(t)))
 
 	printed, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -80,16 +98,16 @@ func TestOutput_ParentClosesItsHandle_ProgramKeepsWriting(
 	config := models.NewConfig([]string{os.Args[0], "-test.run=^TestEcho$"})
 	config.Output = file
 	config.Env[echoEnv] = "1"
-	proc := &baseProcess{cmd: commandOf(t.Context(), config), known: make(chan struct{}), done: make(chan struct{})}
+	proc := newBaseProcess(commandOf(t.Context(), config), open)
 	proc.cmd.Stdin = said
-	require.NoError(t, proc.start(proclist.New().Identify))
+	require.NoError(t, proc.start(t.Context(), proclist.New().Identify))
 
 	require.NoError(t, file.Close())
 	require.NoError(t, said.Close())
 	_, err = io.WriteString(say, "after the handle was closed")
 	require.NoError(t, err)
 	require.NoError(t, say.Close())
-	require.NoError(t, proc.Wait(context.Background()))
+	require.NoError(t, proc.Wait(context.Background(), unmoved(t)))
 
 	printed, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -102,7 +120,7 @@ func TestOutput_NoFile_RunsAllTheSame(
 	proc, err := start(t.Context(), shell("echo dropped"))
 	require.NoError(t, err)
 
-	require.NoError(t, proc.Wait(t.Context()))
+	require.NoError(t, proc.Wait(t.Context(), unmoved(t)))
 
 	assert.Equal(t, 0, proc.ExitCode())
 }
@@ -134,11 +152,11 @@ func TestIdentity_IsTheProcessThatWasStarted(
 	require.NoError(t, err)
 
 	assert.Equal(t, stillGoing, proc.ExitCode())
-	assert.True(t, proclist.New().IsRunning(proc.Identity()))
+	assert.True(t, proclist.New().IsRunning(proc.Started().ProcessID))
 
 	cancel()
 	<-proc.Done()
-	assert.False(t, proclist.New().IsRunning(proc.Identity()))
+	assert.False(t, proclist.New().IsRunning(proc.Started().ProcessID))
 }
 
 func TestWait_CancelledContextReturnsOnlyOnceTheProcessIsGone(
@@ -149,9 +167,9 @@ func TestWait_CancelledContextReturnsOnlyOnceTheProcessIsGone(
 	require.NoError(t, err)
 
 	cancel()
-	require.ErrorIs(t, proc.Wait(ctx), context.Canceled)
+	require.ErrorIs(t, proc.Wait(ctx, unmoved(t)), context.Canceled)
 
-	assert.False(t, proclist.New().IsRunning(proc.Identity()))
+	assert.False(t, proclist.New().IsRunning(proc.Started().ProcessID))
 }
 
 func TestNew_WhatCannotStart_SaysSo(

@@ -17,7 +17,8 @@ type Proclist interface {
 		process domainRuntime.ProcessID,
 	) bool
 	Family(
-		process domainRuntime.Process,
+		group int,
+		known []domainRuntime.ProcessID,
 	) ([]domainRuntime.ProcessID, error)
 }
 

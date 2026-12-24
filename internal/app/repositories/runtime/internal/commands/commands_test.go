@@ -769,7 +769,7 @@ func TestRecordPID_WhileRunning_SetsPID(
 
 	_, err = ax.Send(context.Background(), commands.RecordPID{
 		Namespace: ns,
-		Process:   program(12345),
+		Process:   started(12345),
 	})
 	require.NoError(t, err)
 
@@ -788,7 +788,7 @@ func TestRecordPID_NoActiveExecution_Fails(
 
 	_, err := ax.Send(context.Background(), commands.RecordPID{
 		Namespace: ns,
-		Process:   program(12345),
+		Process:   started(12345),
 	})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
@@ -803,7 +803,7 @@ func TestRecordPID_WhileInstalling_SetsPID(
 
 	_, err := ax.Send(context.Background(), commands.RecordPID{
 		Namespace: ns,
-		Process:   program(99999),
+		Process:   started(99999),
 	})
 	require.NoError(t, err)
 
@@ -938,7 +938,7 @@ func TestRecordPID_NilCurrent_Fails(
 
 	_, err := ax.Send(context.Background(), commands.RecordPID{
 		Namespace: ns,
-		Process:   program(999),
+		Process:   started(999),
 	})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
@@ -1148,7 +1148,7 @@ func TestBeginStop_CarriesPIDFromRunning(
 		Namespace: ns, Method: domain.MethodExecute,
 	})
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, Process: program(42)})
+	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, Process: started(42)})
 	require.NoError(t, err)
 
 	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
@@ -1417,7 +1417,7 @@ func TestRecordPID_ForeignExecution_IsSuperseded(
 	_, err := ax.Send(context.Background(), commands.RecordPID{
 		Namespace:   ns,
 		ExecutionID: "gone",
-		Process:     program(4242),
+		Process:     started(4242),
 	})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrExecutionSuperseded)
@@ -1652,7 +1652,7 @@ func TestCommands_EmitEvent_PreservePendingDepSync(
 		},
 		{
 			name: "RecordPID",
-			cmd:  commands.RecordPID{Namespace: ns, ExecutionID: "exec-1", Process: program(4242)},
+			cmd:  commands.RecordPID{Namespace: ns, ExecutionID: "exec-1", Process: started(4242)},
 		},
 		{
 			name: "EndExecution",

@@ -7,7 +7,7 @@ func withoutProgram(
 	run domainRuntime.Execution,
 ) domainRuntime.ArrowRuntime {
 	ended := run.ProcessID
-	run.ProcessID = domainRuntime.ProcessID{}
+	run.ProcessID, run.Group = domainRuntime.ProcessID{}, 0
 
 	next := withRun(current, run)
 	if next.Process != nil && next.Process.ProcessID == ended {

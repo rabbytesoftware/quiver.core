@@ -108,7 +108,7 @@ func TestDrainExecution_Superseded_StopsSendingAfterTakeover(
 	runID, _ := seedStoppedOverRun(t, axRuntime, ns)
 
 	exec := newFakeExecution(domainRuntime.ExecutionOutcomeCancelled)
-	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: program(4242)})
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(4242)})
 	exec.emit(wizard.Event{Kind: wizard.EventKindStepCompleted, StepIndex: 0})
 	exec.close()
 

@@ -36,6 +36,12 @@ func program(
 	return domainRuntime.ProcessID{PID: pid, Birth: "1"}
 }
 
+func started(
+	pid int,
+) domainRuntime.Process {
+	return domainRuntime.Process{ProcessID: program(pid), Group: pid}
+}
+
 type seededRow struct {
 	row domainRuntime.ArrowRuntime
 }
@@ -152,7 +158,7 @@ func (m *machine) wizard() *mocks.Wizard {
 		EndProcessFn: m.end,
 		AttachFn: func(
 			_ context.Context,
-			process domainRuntime.ProcessID,
+			process domainRuntime.Process,
 		) wizard.Execution {
 			m.mu.Lock()
 			defer m.mu.Unlock()

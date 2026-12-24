@@ -68,17 +68,25 @@ func (system) IsRunning(
 	return err == nil && identityOf(process.PID, started) == process && !hasEnded(held)
 }
 
-func (s system) Family(
-	process domainRuntime.Process,
+func (system) Family(
+	_ int,
+	known []domainRuntime.ProcessID,
 ) ([]domainRuntime.ProcessID, error) {
 	rows, err := table()
 	if err != nil {
 		return nil, err
 	}
-	if found, err := s.Identify(process.PID); err != nil || found != process.ProcessID {
-		return nil, nil
+
+	f := newFamily(rows)
+	for _, process := range known {
+		f.add(process.PID, isProcess(process))
 	}
-	return newFamily(rows).of(process.PID), nil
+	for _, process := range known {
+		if err := f.addJobOf(process); err != nil {
+			return nil, err
+		}
+	}
+	return f.members, nil
 }
 
 func table() ([]windows.ProcessEntry32, error) {

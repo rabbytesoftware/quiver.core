@@ -188,7 +188,7 @@ func TestDrainExecution_PIDEvent_SendsRecordPID(
 	seedRunningRuntimeForHooks(t, axRuntime, ns)
 
 	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
-	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: program(42)})
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
 	exec.close()
 
 	runtimeinternal.DrainExecution(context.Background(), exec, ns.String(), testExecutionID, domain.MethodExecute, noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, axRuntime)
@@ -437,7 +437,7 @@ func TestSendPID_SendError_NoopAndLogged(
 	_ = axRuntime.Shutdown(context.Background())
 
 	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
-	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: program(42)})
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
 	exec.close()
 
 	runtimeinternal.DrainExecution(context.Background(), exec, ns.String(), testExecutionID, domain.MethodExecute, noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, axRuntime)
@@ -797,9 +797,9 @@ func TestDrain_TheStopLeavesAProgramNobodyRuns_FollowsIt(
 	left := &domainRuntime.Process{ProcessID: program(4822), Group: 4821}
 	w := &mocks.Wizard{AttachFn: func(
 		_ context.Context,
-		process domainRuntime.ProcessID,
+		process domainRuntime.Process,
 	) wizard.Execution {
-		assert.Equal(t, left.ProcessID, process)
+		assert.Equal(t, *left, process)
 		return followed
 	}}
 

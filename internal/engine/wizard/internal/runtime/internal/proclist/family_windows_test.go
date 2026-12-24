@@ -5,6 +5,7 @@ package proclist
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,8 +25,12 @@ func TestFamily_OnlyWhatStartedAfterItsParent_BelongsToIt(
 	own, err := newSystem().Identify(self)
 	require.NoError(t, err)
 
-	assert.Equal(t, []domainRuntime.ProcessID{own}, newFamily(rows).of(self))
-	assert.Contains(t, newFamily(rows).of(parent), own)
+	fromSelf, fromParent := newFamily(rows), newFamily(rows)
+	fromSelf.add(self, isProcess(own))
+	fromParent.add(parent, startedSince(time.Time{}))
+
+	assert.Equal(t, []domainRuntime.ProcessID{own}, fromSelf.members)
+	assert.Contains(t, fromParent.members, own)
 }
 
 func TestFamily_NumberBelongsToAnother_IsEmpty(
@@ -33,7 +38,7 @@ func TestFamily_NumberBelongsToAnother_IsEmpty(
 ) {
 	stranger := domainRuntime.ProcessID{PID: os.Getpid(), Birth: "another"}
 
-	members, err := newSystem().Family(domainRuntime.Process{ProcessID: stranger})
+	members, err := newSystem().Family(0, []domainRuntime.ProcessID{stranger})
 
 	require.NoError(t, err)
 	assert.Empty(t, members)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
@@ -57,9 +58,11 @@ func (h *handler) Execute(
 	if err != nil {
 		return err
 	}
-	emit(req, models.Event{Kind: models.EventKindPID, Process: proc.Identity()})
-
-	if err := proc.Wait(stepCtx); err != nil {
+	record := func(process domainRuntime.Process) {
+		emit(req, models.Event{Kind: models.EventKindPID, Process: process})
+	}
+	record(proc.Started())
+	if err := proc.Wait(stepCtx, record); err != nil {
 		return err
 	}
 	if proc.ExitCode() != 0 {

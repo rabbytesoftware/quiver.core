@@ -6,13 +6,15 @@ import (
 	"slices"
 	"time"
 
-	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 )
 
-const poll = 50 * time.Millisecond
+const (
+	poll      = 50 * time.Millisecond
+	lookEvery = time.Second
+)
 
 type Program interface {
 	Signal(
@@ -22,6 +24,13 @@ type Program interface {
 		ctx context.Context,
 		patience time.Duration,
 	) error
+	Follow(
+		ctx context.Context,
+		every time.Duration,
+		moved func(
+			process domainRuntime.Process,
+		),
+	) bool
 	Left() *domainRuntime.Process
 }
 
@@ -30,6 +39,7 @@ type program struct {
 	ticker func(
 		every time.Duration,
 	) (<-chan time.Time, func())
+	first   domainRuntime.ProcessID
 	process domainRuntime.Process
 	noted   []domainRuntime.ProcessID
 }
@@ -42,19 +52,14 @@ func New(
 	process domainRuntime.Process,
 ) Program {
 	process.Group = groupOf(process)
-	return &program{
-		list:    list,
-		ticker:  ticker,
-		process: process,
-		noted:   []domainRuntime.ProcessID{process.ProcessID},
-	}
+	return &program{list: list, ticker: ticker, first: process.ProcessID, process: process}
 }
 
 func (p *program) Signal(
 	kind domainstep.SignalKind,
 ) error {
-	p.note()
-	if !p.isRunning() {
+	p.look()
+	if p.isOver() {
 		return ErrNotRunning
 	}
 	return p.send(kind)
@@ -64,16 +69,10 @@ func (p *program) AwaitEnd(
 	ctx context.Context,
 	patience time.Duration,
 ) error {
-	waiting, cancel := context.WithTimeout(ctx, patience)
-	defer cancel()
-	ticks, stop := p.ticker(poll)
+	expired, stop := p.ticker(max(patience, poll))
 	defer stop()
 
-	p.note()
-	for p.isRunning() && tick.Await(waiting, ticks) {
-		p.note()
-	}
-	if !p.isRunning() {
+	if p.await(ctx, poll, expired, func(domainRuntime.Process) {}) {
 		return nil
 	}
 	if ctx.Err() != nil {
@@ -82,19 +81,86 @@ func (p *program) AwaitEnd(
 	return fmt.Errorf("%w after %s", ErrStillRunning, patience)
 }
 
-func (p *program) Left() *domainRuntime.Process {
-	left := p.process
-	if p.list.IsRunning(left.ProcessID) {
-		return &left
+func (p *program) Follow(
+	ctx context.Context,
+	every time.Duration,
+	moved func(
+		process domainRuntime.Process,
+	),
+) bool {
+	return p.await(ctx, every, nil, moved)
+}
+
+func (p *program) await(
+	ctx context.Context,
+	every time.Duration,
+	expired <-chan time.Time,
+	moved func(
+		process domainRuntime.Process,
+	),
+) bool {
+	ticks, stop := p.ticker(every)
+	defer stop()
+
+	rounds := max(1, int(lookEvery/every))
+	for round := 1; !p.isOver(); round++ {
+		if p.move() {
+			moved(p.process)
+		}
+		select {
+		case <-ticks:
+		case <-expired:
+			return p.isOver()
+		case <-ctx.Done():
+			return p.isOver()
+		}
+		if round%rounds == 0 {
+			p.look()
+		}
 	}
-	at := slices.IndexFunc(p.noted, p.list.IsRunning)
-	if at < 0 {
+	return true
+}
+
+func (p *program) Left() *domainRuntime.Process {
+	p.look()
+	if p.isOver() {
 		return nil
 	}
-	left.ProcessID = p.noted[at]
+	p.move()
+	left := p.process
 	return &left
 }
 
-func (p *program) isRunning() bool {
-	return slices.ContainsFunc(p.noted, p.list.IsRunning)
+func (p *program) isOver() bool {
+	if !slices.ContainsFunc(p.noted, p.list.IsRunning) {
+		p.look()
+	}
+	return len(p.noted) == 0
+}
+
+func (p *program) look() {
+	known := append(slices.Clone(p.noted), p.first)
+	family, err := p.list.Family(p.process.Group, known)
+	if err != nil {
+		family = slices.DeleteFunc(known, p.isGone)
+	}
+	p.noted = family
+}
+
+func (p *program) move() bool {
+	if slices.Contains(p.noted, p.process.ProcessID) && !p.isGone(p.process.ProcessID) {
+		return false
+	}
+	at := slices.IndexFunc(p.noted, p.list.IsRunning)
+	if at < 0 {
+		return false
+	}
+	p.process.ProcessID = p.noted[at]
+	return true
+}
+
+func (p *program) isGone(
+	process domainRuntime.ProcessID,
+) bool {
+	return !p.list.IsRunning(process)
 }

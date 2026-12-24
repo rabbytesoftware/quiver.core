@@ -8,10 +8,13 @@ import (
 )
 
 type Process interface {
-	Identity() domainRuntime.ProcessID
+	Started() domainRuntime.Process
 	Done() <-chan struct{}
 	Wait(
 		ctx context.Context,
+		moved func(
+			process domainRuntime.Process,
+		),
 	) error
 	ExitCode() int
 }

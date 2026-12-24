@@ -67,20 +67,37 @@ func (l linux) IsRunning(
 }
 
 func (l linux) Family(
-	process domainRuntime.Process,
+	group int,
+	known []domainRuntime.ProcessID,
 ) ([]domainRuntime.ProcessID, error) {
+	if group <= 0 {
+		return runningOf(l, known), nil
+	}
+	members, err := l.membersOf(group)
+	if err != nil {
+		return nil, fmt.Errorf("proclist: group %d: %w", group, err)
+	}
+	if family, isOurs := familyOf(members, known); isOurs {
+		return family, nil
+	}
+	return runningOf(l, known), nil
+}
+
+func (l linux) membersOf(
+	group int,
+) ([]member, error) {
 	boot, names, err := l.processes()
 	if err != nil {
-		return nil, fmt.Errorf("proclist: group %d: %w", process.Group, err)
+		return nil, err
 	}
 
-	var members []domainRuntime.ProcessID
+	var members []member
 	for _, name := range names {
 		found, err := l.statOf(name)
-		if err != nil || found.hasEnded || found.group != process.Group {
+		if err != nil || found.group != group {
 			continue
 		}
-		members = append(members, found.identity(boot))
+		members = append(members, member{ProcessID: found.identity(boot), hasEnded: found.hasEnded})
 	}
 	return members, nil
 }

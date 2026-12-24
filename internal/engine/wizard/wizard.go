@@ -11,7 +11,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/attachment"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/probe"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/reach"
@@ -88,7 +87,7 @@ type Wizard interface {
 
 	Attach(
 		ctx context.Context,
-		process domainRuntime.ProcessID,
+		process domainRuntime.Process,
 	) Execution
 
 	Detect(
@@ -113,7 +112,6 @@ type wizard struct {
 	runner  runner.Runner
 	runtime wizrt.Runtime
 	shelf   shelf.Shelf
-	ticker  wizrt.Ticker
 	work    shutdown.Group
 	running sync.Map
 
@@ -156,7 +154,6 @@ func New(
 		runner:  steps,
 		runtime: rt,
 		shelf:   sh,
-		ticker:  cfg.ticker,
 		work:    shutdown.NewGroup(),
 
 		stopping: stopping.New(steps, rt),
@@ -334,25 +331,25 @@ func (w *wizard) EndProcess(
 
 func (w *wizard) Attach(
 	ctx context.Context,
-	process domainRuntime.ProcessID,
+	process domainRuntime.Process,
 ) Execution {
-	exec := models.NewExecution(0)
-	running := func() bool { return w.runtime.IsRunning(process) }
-	if !w.work.Go(ctx, func(ctx context.Context) { w.follow(ctx, running, exec) }) {
+	exec := models.NewExecution(1)
+	program := w.runtime.Program(process)
+	if !w.work.Go(ctx, func(ctx context.Context) { follow(ctx, program, exec) }) {
 		exec.Release()
 	}
 	return exec
 }
 
-func (w *wizard) follow(
+func follow(
 	ctx context.Context,
-	running func() bool,
+	program wizrt.Program,
 	exec *models.ExecutionImpl,
 ) {
-	ticks, stopTicks := w.ticker(attachPoll)
-	defer stopTicks()
-
-	if !attachment.Attachment(ctx, running, ticks) {
+	moved := func(process domainRuntime.Process) {
+		exec.Emit(Event{Kind: EventKindPID, Process: process})
+	}
+	if !program.Follow(ctx, attachPoll, moved) {
 		exec.Release()
 		return
 	}

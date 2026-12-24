@@ -20,7 +20,7 @@ const (
 type Event struct {
 	Kind      EventKind
 	StepIndex int
-	Process   domainRuntime.ProcessID
+	Process   domainRuntime.Process
 	Err       error
 	Printed   Passage
 	Note      string

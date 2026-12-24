@@ -12,6 +12,7 @@ import (
 )
 
 type fakeProgram struct {
+	runtime.Program
 	process   domainRuntime.Process
 	isRunning bool
 	endsOn    domainstep.SignalKind

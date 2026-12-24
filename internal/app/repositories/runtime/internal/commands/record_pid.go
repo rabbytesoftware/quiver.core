@@ -8,7 +8,7 @@ import (
 type RecordPID struct {
 	Namespace   domain.Namespace
 	ExecutionID string
-	Process     domainRuntime.ProcessID
+	Process     domainRuntime.Process
 }
 
 func (c RecordPID) AggregateID() string {
@@ -33,12 +33,14 @@ func (c RecordPID) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
 	run := *current.Run(c.ExecutionID)
-	run.ProcessID = c.Process
+	run.ProcessID, run.Group = c.Process.ProcessID, c.Process.Group
 
 	next := withRun(current, run)
 	isStopped := current.Execution.ID != run.ID
 	if isStopped || current.State == domain.ArrowStateRunning {
-		next.Process = &domainRuntime.Process{ProcessID: c.Process, HasInterface: run.HasInterface()}
+		process := c.Process
+		process.HasInterface = process.HasInterface || run.HasInterface()
+		next.Process = &process
 	}
 	return next
 }

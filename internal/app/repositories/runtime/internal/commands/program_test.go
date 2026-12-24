@@ -48,7 +48,7 @@ func TestAdvanceStep_AStepOfTheStopEnds_KeepsTheProgramToStop(
 	row := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
 	saves := domainStep.NewRunStep("Save", "save.sh", false, "", true)
 	stopping := commands.BeginStop{ExecutionID: "stop", Steps: []domainStep.Step{saves}}.EmitEvent(&row)
-	saving := commands.RecordPID{ExecutionID: "stop", Process: program(9)}.EmitEvent(&stopping)
+	saving := commands.RecordPID{ExecutionID: "stop", Process: started(9)}.EmitEvent(&stopping)
 
 	got := commands.AdvanceStep{ExecutionID: "stop", ToStatus: domainRuntime.StepStatusCompleted}.EmitEvent(&saving)
 

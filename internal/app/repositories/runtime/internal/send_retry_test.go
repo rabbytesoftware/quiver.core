@@ -133,7 +133,7 @@ func TestSendPID_SurvivesATransientVersionConflict(
 ) {
 	ax := withConflicts(newTestRuntime(t), map[string]int{"commands.RecordPID": 2})
 
-	superseded := drainOnly(t, ax, wizard.Event{Kind: wizard.EventKindPID, Process: program(22502)})
+	superseded := drainOnly(t, ax, wizard.Event{Kind: wizard.EventKindPID, Process: started(22502)})
 
 	assert.False(t, superseded)
 	rt, err := ax.Get(t.Context(), probeNs.String())
@@ -202,7 +202,7 @@ func TestSendPID_PersistentVersionConflict_GivesUpBoundedAndLogsOnce(
 	ax := withConflicts(newTestRuntime(t), map[string]int{"commands.RecordPID": persistentConflict})
 
 	start := time.Now()
-	superseded := drainOnly(t, ax, wizard.Event{Kind: wizard.EventKindPID, Process: program(42)})
+	superseded := drainOnly(t, ax, wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
 
 	assert.False(t, superseded)
 	assert.Less(t, time.Since(start), 5*time.Second)
@@ -233,7 +233,7 @@ func TestSendPID_Superseded_IsNotRetried(
 ) {
 	ax := withConflicts(newTestRuntime(t), map[string]int{})
 	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
-	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: program(42)})
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
 	exec.close()
 
 	superseded := runtimeinternal.DrainEvents(t.Context(), exec, probeNs.String(), "an-older-execution",
@@ -251,7 +251,7 @@ func TestSendRetryingConflicts_StopsWaitingWhenTheContextEnds(
 	cancel()
 
 	err := runtimeinternal.SendRetryingConflicts(ctx, ax, commands.RecordPID{
-		Namespace: probeNs, ExecutionID: testExecutionID, Process: program(42),
+		Namespace: probeNs, ExecutionID: testExecutionID, Process: started(42),
 	})
 
 	require.ErrorIs(t, err, asynxModels.ErrPipelineFailed)
@@ -266,7 +266,7 @@ func TestSendRetryingConflicts_DoesNotRetryAWriteThatLanded(
 	closed := &dispatcherClosedRuntime{Asynx: ax, onSend: func() { landed++ }}
 
 	err := runtimeinternal.SendRetryingConflicts(t.Context(), closed, commands.RecordPID{
-		Namespace: probeNs, ExecutionID: testExecutionID, Process: program(42),
+		Namespace: probeNs, ExecutionID: testExecutionID, Process: started(42),
 	})
 
 	require.ErrorIs(t, err, asynxModels.ErrDispatcherClosed)
@@ -308,7 +308,7 @@ func TestConcurrentWriters_DrainAndProbe_NeitherIsLost(
 		wg.Go(func() {
 			drainOnly(t, ax,
 				wizard.Event{Kind: wizard.EventKindStepStarted, StepIndex: 0},
-				wizard.Event{Kind: wizard.EventKindPID, Process: program(4242)},
+				wizard.Event{Kind: wizard.EventKindPID, Process: started(4242)},
 			)
 		})
 		wg.Go(func() {
@@ -379,7 +379,7 @@ func TestSendRetryingConflicts_PlainPipelineFailureIsNotRetried(
 	ax := &pipelineFailingRuntime{Asynx: newTestRuntime(t), onSend: func() { sends++ }}
 
 	err := runtimeinternal.SendRetryingConflicts(t.Context(), ax, commands.RecordPID{
-		Namespace: probeNs, ExecutionID: testExecutionID, Process: program(42),
+		Namespace: probeNs, ExecutionID: testExecutionID, Process: started(42),
 	})
 
 	require.ErrorIs(t, err, asynxModels.ErrPipelineFailed)

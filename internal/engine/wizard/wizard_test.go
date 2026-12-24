@@ -466,7 +466,7 @@ func TestWizard_Attach_ProcessEnds_OutcomeIsUnknown(
 	child := startWaiter(t, os.Args[0])
 	require.True(t, w.IsSameProcess(child.process))
 
-	attached := w.Attach(t.Context(), child.process)
+	attached := w.Attach(t.Context(), domainRuntime.Process{ProcessID: child.process})
 	ticker.ticks <- time.Time{}
 	child.quit()
 	ticker.ticks <- time.Time{}
@@ -482,7 +482,7 @@ func TestWizard_Attach_AnotherProcessHasTheNumber_EndsAtOnce(
 	w := newTestWizard(t)
 	child := startWaiter(t, os.Args[0])
 
-	attached := w.Attach(t.Context(), domainRuntime.ProcessID{PID: child.process.PID, Birth: "another"})
+	attached := w.Attach(t.Context(), domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: child.process.PID, Birth: "another"}})
 
 	<-attached.Done()
 	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, attached.Outcome())
@@ -496,7 +496,7 @@ func TestWizard_Shutdown_StopsFollowingWithoutSayingItEnded(
 	w, err := New(nil, testExtractMaxBytes, ticker.set)
 	require.NoError(t, err)
 	child := startWaiter(t, os.Args[0])
-	attached := w.Attach(t.Context(), child.process)
+	attached := w.Attach(t.Context(), domainRuntime.Process{ProcessID: child.process})
 	ticker.ticks <- time.Time{}
 
 	require.NoError(t, w.Shutdown(t.Context()))
@@ -506,7 +506,7 @@ func TestWizard_Shutdown_StopsFollowingWithoutSayingItEnded(
 	_, more := <-attached.Events()
 	assert.False(t, more)
 	assert.Empty(t, attached.Outcome())
-	late := w.Attach(t.Context(), child.process)
+	late := w.Attach(t.Context(), domainRuntime.Process{ProcessID: child.process})
 	<-late.Done()
 	assert.Empty(t, late.Outcome())
 	assert.True(t, w.IsSameProcess(child.process))
