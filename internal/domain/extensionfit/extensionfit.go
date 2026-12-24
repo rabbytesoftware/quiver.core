@@ -5,6 +5,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/allowance"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit/internal/plainname"
 )
 
 const methodPreinstalled = "preinstalled"
@@ -66,7 +67,10 @@ func notAllowedByType(
 	accepted domain.ExtensionType,
 ) (problems []Problem) {
 	hasDependencies := len(target.Tools)+len(target.Services) > 0
-	if len(extension.Netbridge) > 0 && !accepted.Allows(allowance.Ports) {
+	hasPorts := len(extension.Netbridge) > 0
+	hasPlainNames := len(plainPorts(extension)) == len(extension.Netbridge)
+	portsFit := hasPlainNames && accepted.Allows(allowance.Ports)
+	if hasPorts && !portsFit {
 		problems = append(problems, Problem{Rule: RulePortsNotAllowed})
 	}
 	if hasDependencies && !accepted.Allows(allowance.Dependencies) {
@@ -80,7 +84,7 @@ func neverInMethods(
 	target domain.Target,
 	platform domain.OS,
 ) (problems []Problem) {
-	ports := portNames(extension)
+	ports := plainPorts(extension)
 	for _, m := range methodsOf(target) {
 		problems = append(problems, neverInMethod(m, platform, ports)...)
 	}
@@ -105,7 +109,7 @@ func unlistedInMethods(
 	platform domain.OS,
 	accepted domain.ExtensionType,
 ) (problems []Problem) {
-	ports := portNames(extension)
+	ports := plainPorts(extension)
 	for _, m := range methodsOf(target) {
 		problems = append(problems, unlistedInMethod(m, accepted, platform, ports)...)
 	}
@@ -142,12 +146,14 @@ func located(
 	return found
 }
 
-func portNames(
+func plainPorts(
 	extension domain.Arrow,
-) []string {
-	names := make([]string, len(extension.Netbridge))
-	for i, port := range extension.Netbridge {
-		names[i] = port.Name
+) (names []string) {
+	for _, port := range extension.Netbridge {
+		if !plainname.PlainName(port.Name) {
+			continue
+		}
+		names = append(names, port.Name)
 	}
 	return names
 }
