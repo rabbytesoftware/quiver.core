@@ -36,7 +36,7 @@ func (u *Unsettled) All() (unsettled []domain.Namespace) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	for ns, row := range u.rows {
-		if row.cause() == nil {
+		if row.cause() == nil && !row.isBeingSettled() {
 			continue
 		}
 		unsettled = append(unsettled, ns)
@@ -59,8 +59,9 @@ func (u *Unsettled) Settle(
 		return fmt.Errorf("wait until %s is settled: %w", ns, ctx.Err())
 	}
 	defer func() { <-row.turn }()
+	settling := withTurn(context.WithoutCancel(ctx))
 	for _, again := range u.take(row) {
-		again(context.WithoutCancel(ctx))
+		again(settling)
 	}
 	return u.causeOf(row)
 }

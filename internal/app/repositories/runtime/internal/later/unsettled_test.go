@@ -58,6 +58,7 @@ func TestUnsettled_AnotherWaitsUntilItIsSettled(
 		})
 		go func() { assert.NoError(t, u.Settle(t.Context(), "a/app@v1")) }()
 		synctest.Wait()
+		assert.Equal(t, []domain.Namespace{"a/app@v1"}, u.All(), "it can still fail again")
 		go func() {
 			assert.NoError(t, u.Settle(t.Context(), "a/app@v1"))
 			order <- "went on"

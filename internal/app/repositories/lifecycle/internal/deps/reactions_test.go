@@ -246,6 +246,7 @@ func TestOnRuntimeEnded_WhatIsNotAwayYet_StaysOnTheRow(
 		"its uninstall is refused": {domain.ArrowStateReady, assert.AnError, nil, false},
 		"it runs, so it stops":     {domain.ArrowStateRunning, nil, []domain.Namespace{neededNoMore}, false},
 		"it is stopping already":   {domain.ArrowStateStopping, nil, nil, false},
+		"it is going already":      {domain.ArrowStateUninstalling, nil, nil, true},
 		"it is gone already":       {domain.ArrowStateAbsent, nil, nil, true},
 	}
 	for name, tc := range tests {

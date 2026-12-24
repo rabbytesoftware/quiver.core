@@ -2,6 +2,7 @@ package runtimeinternal_test
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -705,4 +706,37 @@ func failingToStamp(
 	) error {
 		return reason
 	}
+}
+
+func TestRecover_AWriteThatIsDoneAgain_DoesNotWaitForWhoHearsIt(
+	t *testing.T,
+) {
+	store, heard, goOn := &refusingStore{Asynx: newTestAsynxRuntime(t)}, make(chan struct{}), make(chan struct{})
+	row := rowOf(domain.ArrowStateInstalling, domain.MethodInstall, stepPID, twoSteps())
+	_, err := store.SendWait(t.Context(), seededRow{row: row})
+	require.NoError(t, err)
+	_, err = store.Subscribe("runtime.ended."+testNs().String(), func(
+		context.Context,
+		asynxModels.Event[domainRuntime.ArrowRuntime],
+	) {
+		close(heard)
+		<-goOn
+	})
+	require.NoError(t, err)
+	drains := lingering{Group: shutdown.NewGroup(), left: &sync.WaitGroup{}}
+	hurtWriting(store, true)
+	recovery := recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, store,
+		(&machine{alive: map[int]bool{stepPID: true}, stuck: true}).wizard(),
+		runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{Drains: drains}))
+	drains.left.Wait()
+	hurtWriting(store, false)
+
+	require.NoError(t, recovery.Settle(t.Context(), testNs()))
+
+	<-heard
+	close(goOn)
+	got, err := store.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateAbsent, got.State)
+	assert.NotNil(t, got.Unended)
 }

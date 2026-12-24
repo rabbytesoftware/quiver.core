@@ -135,6 +135,9 @@ func (d *deps) retire(
 	ns domain.Namespace,
 	state domain.ArrowState,
 ) error {
+	if state == domain.ArrowStateUninstalling {
+		return nil
+	}
 	if state.CanBegin(domain.MethodUninstall) {
 		return d.uninstallUnneeded(ctx, ns)
 	}

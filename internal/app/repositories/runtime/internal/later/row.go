@@ -35,6 +35,10 @@ func (r *row) take() []func(
 	return work
 }
 
+func (r *row) isBeingSettled() bool {
+	return len(r.turn) > 0
+}
+
 func (r *row) cause() error {
 	return errors.Join(r.causes...)
 }

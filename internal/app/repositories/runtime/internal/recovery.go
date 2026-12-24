@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -137,17 +138,6 @@ func (r *recovery) RecoverTransients(
 	r.tellTakenAway(ctx)
 }
 
-func (r *recovery) sayGoodbye(
-	ctx context.Context,
-	ns domain.Namespace,
-) {
-	if r.isEveryRowLookedAt() {
-		r.takeNeeds(ctx, ns)
-		return
-	}
-	r.goodbyes.Add(ns)
-}
-
 func (r *recovery) concludeLater(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
@@ -207,12 +197,32 @@ func (r *recovery) forgetNeeds(
 	r.putOffUnlessRefused(ctx, ns, err, again)
 }
 
+func (r *recovery) putOffUnlessRefused(
+	ctx context.Context,
+	ns domain.Namespace,
+	err error,
+	again func(
+		ctx context.Context,
+	),
+) (isPutOff bool) {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, asynxModels.ErrValidation) {
+		slog.WarnContext(ctx, "crash recovery: a write was refused", "ns", ns, "err", err)
+		return false
+	}
+	slog.WarnContext(ctx, "crash recovery: it is written again later", "ns", ns, "err", err)
+	r.unsettled.Add(ns, err, again)
+	return true
+}
+
 func (r *recovery) Resume(
 	ctx context.Context,
 ) error {
 	failures := []error{}
 	for _, ns := range r.unsettled.All() {
-		failures = append(failures, r.unsettled.Settle(ctx, ns))
+		failures = append(failures, r.Settle(ctx, ns))
 	}
 	return errors.Join(failures...)
 }
@@ -221,6 +231,7 @@ func (r *recovery) Settle(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
+	defer r.tellTakenAway(context.WithoutCancel(ctx))
 	return r.unsettled.Settle(ctx, ns)
 }
 

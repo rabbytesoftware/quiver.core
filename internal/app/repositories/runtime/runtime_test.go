@@ -1435,12 +1435,7 @@ func TestStop_TheProgramOfTheRunCannotBeEnded_NothingBeginsUntilItIsGone(
 			require.NoError(t, h.begin(t, domain.MethodExecute))
 			run := <-h.runs
 			require.NoError(t, h.begin(t, domain.MethodStop))
-			stop := <-h.runs
-			ends := map[string]func(){
-				"runtime.stopped.":          func() { endWithoutItsProgram(run) },
-				"runtime.unended_recorded.": func() { endWithoutItsProgram(run) },
-				"runtime.ended.":            func() { stop.End(domainRuntime.ExecutionOutcomeSuccess) },
-			}
+			ends := endsOf(run, <-h.runs)
 
 			for _, event := range events {
 				h.awaiting(t, event, ends[event])
@@ -1463,6 +1458,17 @@ func endWithoutItsProgram(
 		Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "1"}}},
 	})
 	run.End(domainRuntime.ExecutionOutcomeFailed)
+}
+
+func endsOf(
+	run *mocks.LiveExecution,
+	stop *mocks.LiveExecution,
+) map[string]func() {
+	return map[string]func(){
+		"runtime.stopped.":          func() { endWithoutItsProgram(run) },
+		"runtime.unended_recorded.": func() { endWithoutItsProgram(run) },
+		"runtime.ended.":            func() { stop.End(domainRuntime.ExecutionOutcomeSuccess) },
+	}
 }
 
 func (h *serverHost) awaiting(

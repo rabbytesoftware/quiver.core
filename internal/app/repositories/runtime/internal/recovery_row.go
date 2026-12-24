@@ -12,6 +12,7 @@ import (
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/later"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -38,7 +39,7 @@ func (r *recovery) row(
 		domain.ArrowStateDraining:
 		r.lifecycle(ctx, ns, rt)
 	case domain.ArrowStateAbsent:
-		r.takeUp(ctx, rt)
+		r.takeUp(rt)
 	case domain.ArrowStateReady,
 		domain.ArrowStateDetached,
 		domain.ArrowStateRemoved,
@@ -78,11 +79,10 @@ func (r *recovery) lookAgain(
 }
 
 func (r *recovery) takeUp(
-	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 ) {
 	if rt.NeedsLeft {
-		r.sayGoodbye(ctx, rt.Ref)
+		r.goodbyes.Add(rt.Ref)
 	}
 }
 
@@ -311,7 +311,7 @@ func (r *recovery) interrupt(
 	r.closeSurface(ns, rt)
 	if r.dependencies[ns] && rt.State == domain.ArrowStateUninstalling {
 		r.markUninstalled(ctx, ns)
-		r.sayGoodbye(ctx, ns)
+		r.goodbyes.Add(ns)
 	}
 }
 
@@ -435,31 +435,22 @@ func (r *recovery) send(
 	rt domainRuntime.ArrowRuntime,
 	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
 ) error {
-	if _, err := r.axRuntime.SendWait(ctx, cmd); err != nil {
+	if err := r.sent(ctx, cmd); err != nil {
 		return fmt.Errorf("write %s of a row that was %s: %w", cmd.EventName(), rt.State, err)
 	}
 	slog.InfoContext(ctx, "crash recovery: recovered", "ns", rt.Ref, "from", rt.State, "event", cmd.EventName())
 	return nil
 }
 
-func (r *recovery) putOffUnlessRefused(
+func (r *recovery) sent(
 	ctx context.Context,
-	ns domain.Namespace,
-	err error,
-	again func(
-		ctx context.Context,
-	),
-) (isPutOff bool) {
-	if err == nil {
-		return false
+	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
+) error {
+	if later.HoldsTurn(ctx) {
+		return SendRetryingConflicts(ctx, r.axRuntime, cmd)
 	}
-	if errors.Is(err, asynxModels.ErrValidation) {
-		slog.WarnContext(ctx, "crash recovery: a write was refused", "ns", ns, "err", err)
-		return false
-	}
-	slog.WarnContext(ctx, "crash recovery: it is written again later", "ns", ns, "err", err)
-	r.unsettled.Add(ns, err, again)
-	return true
+	_, err := r.axRuntime.SendWait(ctx, cmd)
+	return err
 }
 
 func idOf(
