@@ -1,7 +1,8 @@
-WORKING on 73; everything before is in 566e28a3
-2026-12-24T22:23:12Z
+QUESTION
+2026-12-24T22:29:55Z
 
-No open question.
+Open question, about 74 (recording/older.go:30, copied.go:29). The number in `<run>.old-<n>` can't order the copies: it is the place in the current file where the copy begins, and a start needs it to tell whether the file was emptied (older.go, takeCopy). That place counts from 0 again after each emptying, so a later copy often has the smaller number. `<run>.old` has no number at all.
+I'd choose: the name becomes `<run>.old-<count>-<place>`. The count is one more than the highest that is there, and the place stays what it is. An older half gets the name `<run>.old` only when no other copy is left, so any counted copy is newer than `<run>.old`, and among several the highest count is the newest. No time of a file is asked any more. Is that right? 73 and 75 to 78 go on meanwhile and don't depend on it.
 
 Done since 242fe0bd (short paths under internal/engine/wizard/internal/runtime/internal/ and internal/engine/transcript/internal/)
 33 to 35, 48. A trim has one order, and the names of the files say how far it came: the end is copied to .tmp, renamed to .old-<n>, what came meanwhile is added, the file is emptied, and the copy becomes .old. That .old is there says that the text is cut. No label, no comparing of text, nothing large in memory. repeated.go is gone.
