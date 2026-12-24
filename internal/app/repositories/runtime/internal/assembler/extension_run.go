@@ -131,7 +131,7 @@ func (e *extensionRun) readByShell(
 	if step.Type() != domainStep.StepTypeRun {
 		return nil
 	}
-	named := stepreferences.StepReferences([]domainStep.Step{step.Resolve(e.os.String())})
+	named := stepreferences.InnermostReferences([]domainStep.Step{step.Resolve(e.os.String())})
 	return slices.DeleteFunc(slices.Sorted(maps.Keys(named)), func(name string) bool {
 		_, isFilledIn := vars[name]
 		return !isFilledIn && !requested.knows(name) || isFilledIn && e.isPlain(name, vars[name], folders)

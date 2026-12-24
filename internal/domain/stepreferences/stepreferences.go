@@ -1,6 +1,8 @@
 package stepreferences
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -11,57 +13,77 @@ const nameOpen = "${"
 func StepReferences(
 	steps []step.Step,
 ) map[string]struct{} {
+	return namesOf(steps, whole)
+}
+
+func InnermostReferences(
+	steps []step.Step,
+) map[string]struct{} {
+	return namesOf(steps, innermost)
+}
+
+func namesOf(
+	steps []step.Step,
+	nameIn func(opened string) string,
+) map[string]struct{} {
 	names := make(map[string]struct{})
-	for _, s := range steps {
-		addStep(s, names)
+	for _, text := range textsOf(steps) {
+		addText(text, names, nameIn)
 	}
+	delete(names, "")
 	return names
 }
 
-func addStep(
-	s step.Step,
-	names map[string]struct{},
-) {
-	switch typed := s.(type) {
-	case step.RunStep:
-		addField(typed.Command, names)
-	case step.FetchStep:
-		addField(typed.URL, names)
-		addField(typed.To, names)
-		addField(typed.Checksum, names)
-	case step.ExtractStep:
-		addField(typed.From, names)
-		addField(typed.To, names)
-	case step.PortableStep:
-		addField(typed.From, names)
-		addField(typed.To, names)
+func textsOf(
+	steps []step.Step,
+) (texts []string) {
+	for _, s := range steps {
+		for _, field := range fieldsOf(s) {
+			texts = append(texts, field.Default)
+			texts = slices.AppendSeq(texts, maps.Values(field.OSArch))
+		}
 	}
+	return texts
 }
 
-func addField(
-	field step.Overrideable[string],
-	names map[string]struct{},
-) {
-	addText(field.Default, names)
-	for _, value := range field.OSArch {
-		addText(value, names)
+func fieldsOf(
+	s step.Step,
+) []step.Overrideable[string] {
+	switch typed := s.(type) {
+	case step.RunStep:
+		return []step.Overrideable[string]{typed.Command}
+	case step.FetchStep:
+		return []step.Overrideable[string]{typed.URL, typed.To, typed.Checksum}
+	case step.ExtractStep:
+		return []step.Overrideable[string]{typed.From, typed.To}
+	case step.PortableStep:
+		return []step.Overrideable[string]{typed.From, typed.To}
 	}
+	return nil
 }
 
 func addText(
 	text string,
 	names map[string]struct{},
+	nameIn func(opened string) string,
 ) {
 	_, rest, opened := strings.Cut(text, nameOpen)
 	name, after, closed := strings.Cut(rest, "}")
 	if !opened || !closed {
 		return
 	}
-	if inner := strings.LastIndex(name, nameOpen); inner >= 0 {
-		name = name[inner+len(nameOpen):]
-	}
-	if name != "" {
-		names[name] = struct{}{}
-	}
-	addText(after, names)
+	names[nameIn(name)] = struct{}{}
+	addText(after, names, nameIn)
+}
+
+func whole(
+	opened string,
+) string {
+	return opened
+}
+
+func innermost(
+	opened string,
+) string {
+	return opened[strings.LastIndex(nameOpen+opened, nameOpen):]
 }
