@@ -42,7 +42,9 @@ func (c BeginUninstall) Validate(current *domainRuntime.ArrowRuntime) error {
 	return nil
 }
 
-func (c BeginUninstall) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+func (c BeginUninstall) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
 	return domainRuntime.ArrowRuntime{
 		Ref:   c.Namespace,
 		State: domain.ArrowStateUninstalling,
@@ -53,6 +55,7 @@ func (c BeginUninstall) EmitEvent(current *domainRuntime.ArrowRuntime) domainRun
 			Variables: c.Variables,
 			WorkDir:   c.WorkDir,
 		},
-		LastReturn: preserveLastReturn(current),
+		LastReturn:     preserveLastReturn(current),
+		PendingDepSync: preservePendingDepSync(current),
 	}
 }

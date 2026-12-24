@@ -39,9 +39,6 @@ func SetVersionOutdated(
 	}
 }
 
-// versionOutdatedCommand picks the command ns's current state needs to reach
-// the drift answer, or nil when it is already there or is none of a version
-// check's business.
 func versionOutdatedCommand(
 	ctx context.Context,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
@@ -63,7 +60,7 @@ func versionOutdatedCommand(
 		return runtimecmds.MarkVersionOutdated{Namespace: ns}, nil
 	}
 
-	if current.State != domain.ArrowStateOutdated || current.PendingDepSync != nil {
+	if current.State != domain.ArrowStateOutdated || current.NeedsDependencies() {
 		return nil, nil
 	}
 

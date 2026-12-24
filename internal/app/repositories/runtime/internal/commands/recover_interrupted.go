@@ -61,12 +61,15 @@ func (c RecoverInterrupted) Validate(current *domainRuntime.ArrowRuntime) error 
 	return fmt.Errorf("recover interrupted: %w", asynxModels.ErrValidation)
 }
 
-func (c RecoverInterrupted) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+func (c RecoverInterrupted) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
 	return domainRuntime.ArrowRuntime{
-		Ref:        c.Namespace,
-		State:      stableStateFor(current.State),
-		Execution:  nil,
-		LastReturn: current.LastReturn,
+		Ref:            c.Namespace,
+		State:          stableStateFor(current.State),
+		Execution:      nil,
+		LastReturn:     current.LastReturn,
+		PendingDepSync: current.PendingDepSync,
 	}
 }
 

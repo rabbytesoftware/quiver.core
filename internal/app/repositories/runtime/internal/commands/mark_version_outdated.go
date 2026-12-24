@@ -53,10 +53,3 @@ func (c MarkVersionOutdated) EmitEvent(current *domainRuntime.ArrowRuntime) doma
 		PendingDepSync: preservePendingDepSync(current),
 	}
 }
-
-func preservePendingDepSync(current *domainRuntime.ArrowRuntime) *domainRuntime.DepSyncInfo {
-	if current == nil {
-		return nil
-	}
-	return current.PendingDepSync
-}

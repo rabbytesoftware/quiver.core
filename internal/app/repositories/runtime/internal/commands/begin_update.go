@@ -32,7 +32,9 @@ func (c BeginUpdate) Validate(current *domainRuntime.ArrowRuntime) error {
 	return nil
 }
 
-func (c BeginUpdate) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+func (c BeginUpdate) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
 	return domainRuntime.ArrowRuntime{
 		Ref:   c.Namespace,
 		State: domain.ArrowStateUpdating,
@@ -44,6 +46,6 @@ func (c BeginUpdate) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntim
 			WorkDir:   c.WorkDir,
 		},
 		LastReturn:     preserveLastReturn(current),
-		PendingDepSync: nil,
+		PendingDepSync: touchedDeps(current),
 	}
 }

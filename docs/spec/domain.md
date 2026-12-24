@@ -220,11 +220,10 @@ reaches `running` directly, and `BeginExecution` accepts it anywhere it accepts
 `ready`. Applying an update is always an explicit trigger — never a precondition
 the user has to satisfy before the arrow can be used again.
 
-The one exception is an `outdated` carrying a `PendingDepSync`. That one was
-written by `MarkOutdated` to record that the arrow's *dependency graph* changed
-and has not been re-synced, which is a genuine reason not to run it; the drift
-flavour written by `MarkVersionOutdated` never carries one. `BeginExecution`
-tells the two apart on exactly that field.
+The one exception is an `outdated` whose `PendingDepSync` has `AddedDeps`: an
+update recorded that the arrow needs more than is installed, which is a genuine
+reason not to run it. `ArrowRuntime.NeedsDependencies` tells the two apart.
+`RemovedDeps` alone are only waiting to be taken away and hold nothing up.
 
 ### Update preserves the prior install
 
@@ -388,10 +387,11 @@ recovered on process restart.
 | `State`          | `ArrowState`    | Current state from §3.                                          |
 | `Execution`      | `*Execution`    | Non-nil only while a method is in flight.                       |
 | `LastReturn`     | `*Return`       | The most recent finished execution's outcome.                   |
-| `PendingDepSync` | `*DepSyncInfo`  | Signals a post-update reconciliation owed by the runtime.       |
+| `PendingDepSync` | `*DepSyncInfo`  | The dependencies an update touches, until it is settled.        |
 
-`DepSyncInfo` carries `AddedDeps []Namespace` and `RemovedDeps []Namespace` so
-the dep-sync reaction knows what changed.
+`DepSyncInfo` carries `AddedDeps []Namespace`, still to be installed, and
+`RemovedDeps []Namespace`, to be taken away if nothing needs them once the
+update is over. See [commands.md](commands.md).
 
 ### `Execution`
 

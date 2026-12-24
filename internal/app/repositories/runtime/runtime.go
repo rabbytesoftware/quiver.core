@@ -44,9 +44,6 @@ type Runtime interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) error
-	// BeginUpdate begins ns's update steps with ${REF} set to targetRef, the
-	// ref the update began toward; an empty one leaves ${REF} at the
-	// installed ref.
 	BeginUpdate(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -70,8 +67,6 @@ type Runtime interface {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)) error
-	// OnRuntimeEndedDurable is OnRuntimeEnded delivered durably, for
-	// observers that only project the event outward.
 	OnRuntimeEndedDurable(fn func(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -130,23 +125,19 @@ type Runtime interface {
 		addedDeps []domain.Namespace,
 		removedDeps []domain.Namespace,
 	) error
-	// ClearVersionBadge takes a version-drift Outdated back to Ready once an
-	// advance has landed; an Outdated carrying a PendingDepSync, or any other
-	// state, is left alone.
+	SettleDepSync(
+		ctx context.Context,
+		ns domain.Namespace,
+		left []domain.Namespace,
+	) error
 	ClearVersionBadge(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// ReconcileVersionBadge re-derives ns's version badge from its catalog
-	// row as the row stands now: Outdated while it has something available,
-	// Ready otherwise. The update bracket calls it once an update settled.
 	ReconcileVersionBadge(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// MarkReady lands ns's runtime aggregate at Ready without an install ever
-	// having run, the same outcome MarkPreinstalled records for a preinstalled
-	// detection.
 	MarkReady(
 		ctx context.Context,
 		ns domain.Namespace,

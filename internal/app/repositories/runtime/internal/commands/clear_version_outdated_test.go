@@ -54,20 +54,20 @@ func TestClearVersionOutdated_Validate_RejectsPendingDepSync(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-// An empty-but-present DepSyncInfo is still a dependency sync as far as
-// syncDeps' own nil test is concerned, so it must be refused too.
-func TestClearVersionOutdated_Validate_RejectsEmptyPendingDepSync(t *testing.T) {
+func TestClearVersionOutdated_DependenciesLeftToTakeAway_HoldNothingUp(
+	t *testing.T,
+) {
 	ns := testNs()
-	current := &domainRuntime.ArrowRuntime{
+	pending := &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{"github.com/org/removed@v1"}}
+	current := &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateOutdated, PendingDepSync: pending}
+	clear := runtimecmds.ClearVersionOutdated{Namespace: ns}
+
+	require.NoError(t, clear.Validate(current))
+	assert.Equal(t, domainRuntime.ArrowRuntime{
 		Ref:            ns,
-		State:          domain.ArrowStateOutdated,
-		PendingDepSync: &domainRuntime.DepSyncInfo{},
-	}
-
-	err := runtimecmds.ClearVersionOutdated{Namespace: ns}.Validate(current)
-
-	require.Error(t, err)
-	assert.True(t, isValidationErr(err))
+		State:          domain.ArrowStateReady,
+		PendingDepSync: pending,
+	}, clear.EmitEvent(current))
 }
 
 func TestClearVersionOutdated_Validate_RejectsNoAggregate(t *testing.T) {

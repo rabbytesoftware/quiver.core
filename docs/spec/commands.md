@@ -87,7 +87,9 @@ Writes the row of another version of an arrow that is already in the library. `A
 | `Usage` | Nil: the folder is measured again once the new version is in it |
 | `SwitchedFrom` | The old row's namespace |
 
-Asking again for a switch that already wrote its row changes nothing and succeeds, also once the old row is gone: `SwitchedFrom` and `Resolved` say it is the same one. Any other row under the new name is `ErrAlreadyExists`. A target without a commit, the same version, or another repository is `ErrInvalidNamespace`; an old row that isn't there is `ErrNotFound`. A new field of `domain.Arrow` has to be given a row in this table, and a test fails until it is.
+A `models.Release` holds all that is needed from the host, so whoever runs the switch reads it before the folder is given away and keeps it. Nothing after that needs a network.
+
+Asking again for a switch that already wrote its row changes nothing and succeeds, also once the old row is gone: `SwitchedFrom` and `Resolved` say it is the same one. Any other row under the new name is `ErrAlreadyExists`. A target without a commit, the same version, another repository, or a commit selector in capitals is `ErrInvalidNamespace`; a manifest that can't be read, or without a file name, is `ErrInvalidManifest`; an old row that isn't there is `ErrNotFound`. A new field of `domain.Arrow` has to be given a row in this table, and a test fails until it is.
 
 ### `SetUserInstalled` (`arrow.user_installed`)
 
@@ -131,7 +133,7 @@ Moves the row to a new version in place: replaces the manifest fields with the m
 
 ## ArrowRuntime Commands
 
-`ArrowRuntime` carries the live execution context for an Arrow: the current `State` (one of `absent`, `installing`, `ready`, `running`, `stopping`, `detached`, `uninstalling`, `updating`, `outdated`, `draining`, `removed`), an optional `Execution` block (method name, step progress array, variables, PID, work directory), the most recent `LastReturn` (method, outcome, completed steps, variables snapshot), and an optional `PendingDepSync` describing dependency drift discovered while the arrow was idle.
+`ArrowRuntime` carries the live execution context for an Arrow: the current `State` (one of `absent`, `installing`, `ready`, `running`, `stopping`, `detached`, `uninstalling`, `updating`, `outdated`, `draining`, `removed`), an optional `Execution` block (method name, step progress array, variables, PID, work directory), the most recent `LastReturn` (method, outcome, completed steps, variables snapshot), and an optional `PendingDepSync`: the dependencies an update adds (`AddedDeps`), and those to look at once it is over (`RemovedDeps`).
 
 Lifecycle methods are constants in the `domain` package: `MethodInstall`, `MethodUninstall`, `MethodUpdate`, `MethodStop`, plus the user-supplied method name passed to `BeginExecution`. Each `Begin*` command produces the event `runtime.begun.<ns>` so subscribers can observe execution start uniformly regardless of method.
 
@@ -148,7 +150,9 @@ Lifecycle methods are constants in the `domain` package: `MethodInstall`, `Metho
 | `RecordPID` | `runtime.pid_recorded.<ns>` | yes | `Execution != nil` |
 | `RecordDetached` | `runtime.detached.<ns>` | yes | current state has a transition to `detached` |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | yes | current state is transient (`installing`, `uninstalling`, `updating`, `running`, `stopping`, `draining`) |
-| `MarkOutdated` | `runtime.outdated.<ns>` | yes | aggregate absent OR state is `ready` |
+| `MarkOutdated` | `runtime.outdated.<ns>` | yes | aggregate absent OR state is `ready` or `outdated` |
+| `ClearVersionOutdated` | `runtime.outdated_cleared.<ns>` | yes | state is `outdated`, `Execution == nil`, no dependency left to install |
+| `SettleDepSync` | `runtime.deps_settled.<ns>` | yes | `PendingDepSync != nil` |
 
 ### `BeginInstall` (`runtime.begun`)
 
@@ -164,11 +168,11 @@ Starts a custom or built-in `_execute`-style method from `ready` (or another whi
 
 ### `BeginStop` (`runtime.begun`)
 
-Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, replaces `Execution` with the `_stop` method block, and preserves the prior PID so the reaction can locate the process. The repository tries the send up to five times on `ErrPipelineFailed`, then surfaces `ErrStateViolation`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. The running execution's own `AdvanceStep`/`RecordPID` never conflict with it, because Asynx runs the commands of an aggregate one at a time.
+Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, replaces `Execution` with the `_stop` method block, and preserves the prior PID so the reaction can locate the process. It has the stop's own variables, or those of the run it stops when the stop has none, as one without steps does ([vault.md §7.1](vault.md)). The repository tries the send up to five times on `ErrPipelineFailed`, then surfaces `ErrStateViolation`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. The running execution's own `AdvanceStep`/`RecordPID` never conflict with it, because Asynx runs the commands of an aggregate one at a time.
 
 ### `BeginUpdate` (`runtime.begun`)
 
-Starts the update lifecycle. Validation requires `State == outdated` or `State == ready` (an opportunistic update is allowed even before `MarkOutdated` fires). The emitted aggregate sets `State = updating`, seeds `Execution` with the `_update` method block, preserves `LastReturn`, and explicitly clears `PendingDepSync` because the update consumes the drift the marker recorded.
+Starts the update lifecycle. Validation requires `State == outdated` or `State == ready` (an opportunistic update is allowed even before `MarkOutdated` fires). The emitted aggregate sets `State = updating`, seeds `Execution` with the `_update` method block, preserves `LastReturn`, and moves every name in `PendingDepSync` to `RemovedDeps`: what had to be installed is, and all of them are looked at once the update is settled.
 
 ### `EndExecution` (`runtime.ended`)
 
@@ -196,7 +200,19 @@ Resets an arrow caught in a transient state at startup back to a stable state. M
 
 ### `MarkOutdated` (`runtime.outdated`)
 
-Records that a graph re-evaluation discovered dependency drift while the arrow was idle. The command carries the lists of added and removed dependency namespaces. Validation accepts either a fresh aggregate (no runtime yet) or `State == ready`; any other state means there is already work in progress and the marker would race. The emitted aggregate sets `State = outdated` and stores the drift in `PendingDepSync`. `BeginUpdate` later clears it.
+Records which dependencies an update changes, before it installs any. Validation accepts a fresh aggregate, `ready` and `outdated`: an arrow a version check already moved to `outdated` is installed and idle too. The emitted aggregate sets `State = outdated` and replaces `PendingDepSync` with the lists it was given, which the caller has joined with what an earlier update left.
+
+### `ClearVersionOutdated` (`runtime.outdated_cleared`)
+
+Takes the badge away once nothing newer is ahead. It is refused while dependencies wait to be installed. Dependencies that only wait to be taken away hold nothing up, and stay in `PendingDepSync`.
+
+### `SettleDepSync` (`runtime.deps_settled`)
+
+Sent when an update is over and what it touched was looked at. It clears `PendingDepSync`, or leaves in `RemovedDeps` the ones that couldn't be taken away yet, for the next update or uninstall of this arrow.
+
+### Carrying `PendingDepSync`
+
+Every other runtime command keeps `PendingDepSync` as it is, so a crash, a stop or a run in between can't lose it. `BeginInstall` does what `BeginUpdate` does with it. A test runs through all of them.
 
 ---
 
