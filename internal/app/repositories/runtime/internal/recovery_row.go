@@ -38,7 +38,7 @@ func (r *recovery) row(
 		domain.ArrowStateDraining:
 		r.lifecycle(ctx, ns, rt)
 	case domain.ArrowStateAbsent:
-		r.takeUp(rt)
+		r.takeUp(ctx, rt)
 	case domain.ArrowStateReady,
 		domain.ArrowStateDetached,
 		domain.ArrowStateRemoved,
@@ -58,13 +58,13 @@ func (r *recovery) read(
 		return rt, false
 	}
 	if err != nil {
-		r.putOff(ctx, ns, readfault.Of(ns, err))
+		r.lookAgain(ctx, ns, readfault.Of(ns, err))
 		return rt, false
 	}
 	return rt, rt.Ref != ""
 }
 
-func (r *recovery) putOff(
+func (r *recovery) lookAgain(
 	ctx context.Context,
 	ns domain.Namespace,
 	err error,
@@ -74,14 +74,15 @@ func (r *recovery) putOff(
 		return
 	}
 	slog.WarnContext(ctx, "crash recovery: a row is looked at again later", "ns", ns, "err", err)
-	r.unsettled.Add(ns, err)
+	r.unsettled.Add(ns, err, func(ctx context.Context) { r.row(ctx, ns) })
 }
 
 func (r *recovery) takeUp(
+	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 ) {
 	if rt.NeedsLeft {
-		r.goodbyes.Add(rt.Ref)
+		r.sayGoodbye(ctx, rt.Ref)
 	}
 }
 
@@ -96,16 +97,24 @@ func (r *recovery) endBeside(
 	r.end(ctx, ns, processOf(rt.SideRun), func(
 		ctx context.Context,
 	) {
-		r.record(ctx, rt, side.End{
-			Namespace:   ns,
-			ExecutionID: rt.SideRun.ID,
-			Outcome:     domainRuntime.ExecutionOutcomeCancelled,
-		})
+		r.cancelBeside(ctx, ns, rt)
 	}, func(
 		ctx context.Context,
 		reason error,
 	) {
 		r.failBeside(ctx, ns, rt, reason)
+	})
+}
+
+func (r *recovery) cancelBeside(
+	ctx context.Context,
+	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
+) {
+	r.record(ctx, rt, func(ctx context.Context) { r.cancelBeside(ctx, ns, rt) }, side.End{
+		Namespace:   ns,
+		ExecutionID: rt.SideRun.ID,
+		Outcome:     domainRuntime.ExecutionOutcomeCancelled,
 	})
 }
 
@@ -116,14 +125,14 @@ func (r *recovery) failBeside(
 	reason error,
 ) {
 	message := reason.Error()
-	r.record(ctx, rt, side.Advance{
+	again := func(ctx context.Context) { r.failBeside(ctx, ns, rt, reason) }
+	r.record(ctx, rt, again, side.Advance{
 		Namespace:   ns,
 		ExecutionID: rt.SideRun.ID,
 		StepIndex:   rt.SideRun.StepAtWork(),
 		ToStatus:    domainRuntime.StepStatusFailed,
 		Error:       &message,
-	})
-	r.record(ctx, rt, side.End{
+	}, side.End{
 		Namespace:   ns,
 		ExecutionID: rt.SideRun.ID,
 		Outcome:     domainRuntime.ExecutionOutcomeFailed,
@@ -167,7 +176,7 @@ func (r *recovery) stopping(
 ) {
 	process := rt.Process
 	if process != nil && r.isUnidentified(process) {
-		r.record(ctx, rt, runtimecmds.RecordDetached{Namespace: ns})
+		r.detach(ctx, ns, rt)
 		return
 	}
 	if process == nil && r.isUnidentified(processOf(rt.Execution)) {
@@ -195,9 +204,16 @@ func (r *recovery) takeBack(
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
 ) {
-	r.record(ctx, rt, stop.TakeBack{Namespace: ns})
+	isTaken := r.record(ctx, rt, func(ctx context.Context) { r.takeBack(ctx, ns, rt) }, stop.TakeBack{Namespace: ns})
+	if !isTaken {
+		return
+	}
 	taken, err := r.axRuntime.Get(ctx, ns.String())
-	if err != nil || taken.State != domain.ArrowStateRunning {
+	if err != nil {
+		r.lookAgain(ctx, ns, readfault.Of(ns, err))
+		return
+	}
+	if taken.State != domain.ArrowStateRunning {
 		return
 	}
 	r.follow(ctx, taken, *taken.Process)
@@ -218,7 +234,7 @@ func (r *recovery) lifecycle(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	if changesFiles(rt.State) && rt.Execution != nil && rt.Execution.RanThrough() {
-		r.finished.Add(rt)
+		r.concludeLater(ctx, rt)
 		return
 	}
 	process := processOf(rt.Execution)
@@ -232,27 +248,6 @@ func (r *recovery) lifecycle(
 	) {
 		r.fail(ctx, ns, rt, reason)
 	})
-}
-
-func (r *recovery) concludeFinished(
-	ctx context.Context,
-) {
-	for _, rt := range r.finished.Take() {
-		r.concludeRun(ctx, rt)
-	}
-}
-
-func (r *recovery) concludeRun(
-	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
-) {
-	slog.InfoContext(ctx, "crash recovery: every step of a run had ended", "ns", rt.Ref, "method", rt.Execution.Method)
-	ended := &drain{
-		axRuntime: r.axRuntime, hooks: r.hooks, ns: rt.Ref, executionID: rt.Execution.ID, method: rt.Execution.Method,
-	}
-	if err := ended.concludeAgain(ctx); err != nil {
-		r.putOffUnlessRefused(ctx, rt.Ref, err)
-	}
 }
 
 func changesFiles(
@@ -271,14 +266,14 @@ func (r *recovery) fail(
 ) {
 	<-r.recovered
 	message := reason.Error()
-	r.record(ctx, rt, runtimecmds.AdvanceStep{
+	again := func(ctx context.Context) { r.fail(ctx, ns, rt, reason) }
+	isRecorded := r.record(ctx, rt, again, runtimecmds.AdvanceStep{
 		Namespace:   ns,
 		ExecutionID: rt.Execution.ID,
 		StepIndex:   rt.Execution.StepAtWork(),
 		ToStatus:    domainRuntime.StepStatusFailed,
 		Error:       &message,
-	})
-	isRecorded := r.record(ctx, rt, runtimecmds.EndExecution{
+	}, runtimecmds.EndExecution{
 		Namespace:   ns,
 		ExecutionID: rt.Execution.ID,
 		Outcome:     domainRuntime.ExecutionOutcomeFailed,
@@ -310,13 +305,13 @@ func (r *recovery) interrupt(
 		ExecutionID:  idOf(rt.Execution),
 		IsDependency: r.dependencies[ns],
 	}
-	if !r.record(ctx, rt, interrupted) {
+	if !r.record(ctx, rt, r.interruption(ns, rt), interrupted) {
 		return
 	}
 	r.closeSurface(ns, rt)
 	if r.dependencies[ns] && rt.State == domain.ArrowStateUninstalling {
 		r.markUninstalled(ctx, ns)
-		r.goodbyes.Add(ns)
+		r.sayGoodbye(ctx, ns)
 	}
 }
 
@@ -337,31 +332,8 @@ func (r *recovery) markUninstalled(
 	if r.hooks.MarkUninstalled == nil {
 		return
 	}
-	if err := r.hooks.MarkUninstalled(ctx, ns); err != nil {
-		slog.WarnContext(ctx, "crash recovery: stamping the catalog failed", "ns", ns, "err", err)
-	}
-}
-
-func (r *recovery) tellTakenAway(
-	ctx context.Context,
-) {
-	for _, ns := range r.goodbyes.Take() {
-		r.takeNeeds(ctx, ns)
-	}
-}
-
-func (r *recovery) takeNeeds(
-	ctx context.Context,
-	ns domain.Namespace,
-) {
-	if err := r.takenAway(ctx, ns); err != nil {
-		slog.WarnContext(ctx, "crash recovery: what an arrow needed is taken away at the next start", "ns", ns, "err", err)
-		return
-	}
-	err := SendRetryingConflicts(ctx, r.axRuntime, runtimecmds.TakeNeeds{Namespace: ns})
-	if err != nil {
-		r.putOffUnlessRefused(ctx, ns, err)
-	}
+	again := func(ctx context.Context) { r.markUninstalled(ctx, ns) }
+	r.putOffUnlessRefused(ctx, ns, r.hooks.MarkUninstalled(ctx, ns), again)
 }
 
 func (r *recovery) end(
@@ -432,30 +404,62 @@ func (r *recovery) endLeft(
 	return nil
 }
 
+func (r *recovery) detach(
+	ctx context.Context,
+	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
+) {
+	r.record(ctx, rt, func(ctx context.Context) { r.detach(ctx, ns, rt) }, runtimecmds.RecordDetached{Namespace: ns})
+}
+
 func (r *recovery) record(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
+	again func(
+		ctx context.Context,
+	),
+	cmds ...asynxModels.Command[domainRuntime.ArrowRuntime],
+) (isRecorded bool) {
+	for _, cmd := range cmds {
+		err := r.send(ctx, rt, cmd)
+		if r.putOffUnlessRefused(ctx, rt.Ref, err, again) {
+			return false
+		}
+		isRecorded = err == nil
+	}
+	return isRecorded
+}
+
+func (r *recovery) send(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
 	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
-) bool {
+) error {
 	if _, err := r.axRuntime.SendWait(ctx, cmd); err != nil {
-		slog.WarnContext(ctx, "crash recovery: failed to recover",
-			"ns", rt.Ref, "from", rt.State, "event", cmd.EventName(), "err", err)
-		r.putOffUnlessRefused(ctx, rt.Ref, err)
-		return false
+		return fmt.Errorf("write %s of a row that was %s: %w", cmd.EventName(), rt.State, err)
 	}
 	slog.InfoContext(ctx, "crash recovery: recovered", "ns", rt.Ref, "from", rt.State, "event", cmd.EventName())
-	return true
+	return nil
 }
 
 func (r *recovery) putOffUnlessRefused(
 	ctx context.Context,
 	ns domain.Namespace,
 	err error,
-) {
-	if errors.Is(err, asynxModels.ErrValidation) {
-		return
+	again func(
+		ctx context.Context,
+	),
+) (isPutOff bool) {
+	if err == nil {
+		return false
 	}
-	r.putOff(ctx, ns, fmt.Errorf("recover %s: %w", ns, err))
+	if errors.Is(err, asynxModels.ErrValidation) {
+		slog.WarnContext(ctx, "crash recovery: a write was refused", "ns", ns, "err", err)
+		return false
+	}
+	slog.WarnContext(ctx, "crash recovery: it is written again later", "ns", ns, "err", err)
+	r.unsettled.Add(ns, err, again)
+	return true
 }
 
 func idOf(

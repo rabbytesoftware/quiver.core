@@ -1,8 +1,8 @@
 package later
 
 import (
+	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 
@@ -10,60 +10,83 @@ import (
 )
 
 type Unsettled struct {
-	mu     sync.Mutex
-	causes map[domain.Namespace]error
-	taken  map[domain.Namespace]bool
+	mu   sync.Mutex
+	rows map[domain.Namespace]*row
 }
 
 func (u *Unsettled) Add(
 	ns domain.Namespace,
 	cause error,
+	again func(
+		ctx context.Context,
+	),
 ) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.causes == nil {
-		u.causes = map[domain.Namespace]error{}
+	if u.rows == nil {
+		u.rows = map[domain.Namespace]*row{}
 	}
-	u.causes[ns] = cause
+	if u.rows[ns] == nil {
+		u.rows[ns] = newRow()
+	}
+	u.rows[ns].add(cause, again)
 }
 
-func (u *Unsettled) Take(
-	ns domain.Namespace,
-) (isTaken bool) {
+func (u *Unsettled) All() (unsettled []domain.Namespace) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.causes[ns] == nil || u.taken[ns] {
-		return false
+	for ns, row := range u.rows {
+		if row.cause() == nil {
+			continue
+		}
+		unsettled = append(unsettled, ns)
 	}
-	if u.taken == nil {
-		u.taken = map[domain.Namespace]bool{}
-	}
-	u.taken[ns] = true
-	delete(u.causes, ns)
-	return true
+	slices.Sort(unsettled)
+	return unsettled
 }
 
-func (u *Unsettled) Return(
+func (u *Unsettled) Settle(
+	ctx context.Context,
 	ns domain.Namespace,
+) error {
+	row := u.rowOf(ns)
+	if row == nil {
+		return nil
+	}
+	select {
+	case row.turn <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("wait until %s is settled: %w", ns, ctx.Err())
+	}
+	defer func() { <-row.turn }()
+	for _, again := range u.take(row) {
+		again(context.WithoutCancel(ctx))
+	}
+	return u.causeOf(row)
+}
+
+func (u *Unsettled) rowOf(
+	ns domain.Namespace,
+) *row {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.rows[ns]
+}
+
+func (u *Unsettled) take(
+	row *row,
+) []func(
+	ctx context.Context,
 ) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	delete(u.taken, ns)
+	return row.take()
 }
 
-func (u *Unsettled) All() []domain.Namespace {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return slices.Sorted(maps.Keys(u.causes))
-}
-
-func (u *Unsettled) Of(
-	ns domain.Namespace,
+func (u *Unsettled) causeOf(
+	row *row,
 ) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.taken[ns] {
-		return fmt.Errorf("%s: %w", ns, ErrTaken)
-	}
-	return u.causes[ns]
+	return row.cause()
 }

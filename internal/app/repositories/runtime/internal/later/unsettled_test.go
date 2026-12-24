@@ -1,7 +1,9 @@
 package later_test
 
 import (
+	"context"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -10,27 +12,79 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestUnsettled_IsTakenByOneAndHeldUntilItIsReturned(
+func nothing(
+	context.Context,
+) {
+}
+
+func TestUnsettled_IsDoneAgainOnce(
+	t *testing.T,
+) {
+	u, times := later.Unsettled{}, 0
+	require.NoError(t, u.Settle(t.Context(), "a/app@v1"))
+	u.Add("b/app@v1", assert.AnError, nothing)
+	u.Add("a/app@v1", assert.AnError, func(context.Context) { times++ })
+	assert.Equal(t, []domain.Namespace{"a/app@v1", "b/app@v1"}, u.All())
+
+	require.NoError(t, u.Settle(t.Context(), "a/app@v1"))
+	require.NoError(t, u.Settle(t.Context(), "a/app@v1"))
+
+	assert.Equal(t, 1, times)
+	assert.Equal(t, []domain.Namespace{"b/app@v1"}, u.All())
+}
+
+func TestUnsettled_WhatFailsAgain_IsKept(
 	t *testing.T,
 ) {
 	u := later.Unsettled{}
-	assert.False(t, u.Take("a/app@v1"))
-	require.NoError(t, u.Of("a/app@v1"))
-	u.Add("b/app@v1", assert.AnError)
-	u.Add("a/app@v1", assert.AnError)
-	assert.Equal(t, []domain.Namespace{"a/app@v1", "b/app@v1"}, u.All())
-	require.ErrorIs(t, u.Of("a/app@v1"), assert.AnError)
+	u.Add("a/app@v1", assert.AnError, func(context.Context) { u.Add("a/app@v1", assert.AnError, nothing) })
 
-	assert.True(t, u.Take("a/app@v1"))
-	assert.False(t, u.Take("a/app@v1"))
-	require.ErrorIs(t, u.Of("a/app@v1"), later.ErrTaken)
-	assert.Equal(t, []domain.Namespace{"b/app@v1"}, u.All())
-	u.Add("a/app@v1", assert.AnError)
-	assert.False(t, u.Take("a/app@v1"), "somebody still settles it")
+	require.ErrorIs(t, u.Settle(t.Context(), "a/app@v1"), assert.AnError)
+	assert.Equal(t, []domain.Namespace{"a/app@v1"}, u.All())
+	require.NoError(t, u.Settle(t.Context(), "a/app@v1"))
+	assert.Empty(t, u.All())
+}
 
-	u.Return("a/app@v1")
-	require.ErrorIs(t, u.Of("a/app@v1"), assert.AnError)
-	assert.True(t, u.Take("a/app@v1"))
-	u.Return("a/app@v1")
-	require.NoError(t, u.Of("a/app@v1"))
+func TestUnsettled_AnotherWaitsUntilItIsSettled(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		u, goOn, order := later.Unsettled{}, make(chan struct{}), make(chan string, 2)
+		u.Add("a/app@v1", assert.AnError, func(context.Context) {
+			<-goOn
+			order <- "settled"
+		})
+		go func() { assert.NoError(t, u.Settle(t.Context(), "a/app@v1")) }()
+		synctest.Wait()
+		go func() {
+			assert.NoError(t, u.Settle(t.Context(), "a/app@v1"))
+			order <- "went on"
+		}()
+		gaveUp, giveUp := context.WithCancel(t.Context())
+		giveUp()
+		synctest.Wait()
+		require.ErrorIs(t, u.Settle(gaveUp, "a/app@v1"), context.Canceled)
+
+		close(goOn)
+		synctest.Wait()
+
+		assert.Equal(t, []string{"settled", "went on"}, []string{<-order, <-order})
+	})
+}
+
+func TestUnsettled_IsDoneEvenIfTheOrderIsGivenUp(
+	t *testing.T,
+) {
+	u, given := later.Unsettled{}, assert.AnError
+	ctx, cancel := context.WithCancel(t.Context())
+	u.Add("a/app@v1", assert.AnError, func(ctx context.Context) {
+		cancel()
+		given = ctx.Err()
+	})
+
+	require.NoError(t, u.Settle(ctx, "a/app@v1"))
+
+	assert.NoError(t, given)
 }

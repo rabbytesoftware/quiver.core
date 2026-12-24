@@ -44,3 +44,31 @@ func TestEndRun_NothingStopsIt_IsSuperseded(
 	require.ErrorIs(t, stop.EndRun{ExecutionID: "stop"}.Validate(&stopping), apperrors.ErrExecutionSuperseded)
 	assert.ErrorIs(t, stop.EndRun{ExecutionID: "gone"}.Validate(&stopping), apperrors.ErrExecutionSuperseded)
 }
+
+func TestEndRun_RemembersAProgramThatCouldNotBeEnded(
+	t *testing.T,
+) {
+	before, now := &domainRuntime.Process{HasInterface: true}, &domainRuntime.Process{}
+	tests := map[string]struct {
+		before *domainRuntime.Process
+		now    *domainRuntime.Process
+		want   *domainRuntime.Process
+	}{
+		"everything ended":  {},
+		"this one lives":    {nil, now, now},
+		"an earlier one":    {before, nil, before},
+		"the newest counts": {before, now, now},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			row := stoppingRow(busyRow(domain.ArrowStateRunning, domain.MethodExecute))
+			row.Unended = tc.before
+
+			got := stop.EndRun{Namespace: testNs(), ExecutionID: "main", Unended: tc.now}.EmitEvent(&row)
+
+			assert.Same(t, tc.want, got.Unended)
+		})
+	}
+}

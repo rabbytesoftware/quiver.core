@@ -11,6 +11,7 @@ import (
 
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -36,15 +37,16 @@ func (r *recovery) recognise(
 ) {
 	process, isRecognised := r.recognised(ctx, ns, rt, pid)
 	if !isRecognised {
-		r.record(ctx, rt, runtimecmds.RecordDetached{Namespace: ns})
+		r.detach(ctx, ns, rt)
 		return
 	}
-	if !r.record(ctx, rt, identifying(ns, rt, process)) {
+	again := func(ctx context.Context) { r.recognise(ctx, ns, rt, pid) }
+	if !r.record(ctx, rt, again, identifying(ns, rt, process)) {
 		return
 	}
 	known, err := r.axRuntime.Get(ctx, ns.String())
 	if err != nil {
-		slog.WarnContext(ctx, "crash recovery: read the row again", "ns", ns, "err", err)
+		r.lookAgain(ctx, ns, readfault.Of(ns, err))
 		return
 	}
 	r.running(ctx, ns, known)

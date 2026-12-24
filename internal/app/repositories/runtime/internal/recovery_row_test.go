@@ -211,7 +211,7 @@ func TestRecover_StoreIsClosed_LeavesTheRow(
 	require.NoError(t, ax.Shutdown(context.Background()))
 
 	assert.NotPanics(t, func() {
-		runtimeinternal.RecoverTransients(t.Context(),
+		recoverTransients(t.Context(),
 			func(
 				context.Context,
 			) ([]models.ArrowView, error) {
@@ -367,7 +367,7 @@ func TestRecover_ACutOffUninstall_GoesByWhoWantedTheArrow(
 			var marked, takenAway []domain.Namespace
 			catalog := &mockCatalog{listResult: tc.catalogued}
 
-			runtimeinternal.RecoverTransients(t.Context(), catalog.listFn(), onlyTestNs, ax, (&machine{}).wizard(),
+			recoverTransients(t.Context(), catalog.listFn(), onlyTestNs, ax, (&machine{}).wizard(),
 				runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{MarkUninstalled: marking(&marked)}),
 				runtimeinternal.WithTakenAway(noting(&takenAway, nil)))
 

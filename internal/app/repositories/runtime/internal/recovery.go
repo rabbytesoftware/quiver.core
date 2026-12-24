@@ -10,6 +10,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/later"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -23,6 +24,15 @@ type RecoveryOption func(
 )
 
 type Recovery interface {
+	RecoverTransients(
+		ctx context.Context,
+		listArrows func(
+			ctx context.Context,
+		) ([]models.ArrowView, error),
+		listRuntimeAggregates func(
+			ctx context.Context,
+		) ([]domain.Namespace, error),
+	)
 	Resume(
 		ctx context.Context,
 	) error
@@ -86,15 +96,11 @@ func WithTakenAway(
 	}
 }
 
-func RecoverTransients(
-	ctx context.Context,
-	listArrows func(ctx context.Context) ([]models.ArrowView, error),
-	listRuntimeAggregates func(ctx context.Context) ([]domain.Namespace, error),
+func NewRecovery(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
 	opts ...RecoveryOption,
 ) Recovery {
-	catalogued := cataloguedVersions(ctx, listArrows)
 	r := &recovery{
 		axRuntime: axRuntime,
 		processes: w,
@@ -102,13 +108,24 @@ func RecoverTransients(
 		recovered: make(chan struct{}),
 		endedLate: func(context.Context) {},
 		takenAway: func(context.Context, domain.Namespace) error { return nil },
-
-		dependencies: dependenciesIn(catalogued),
 	}
 	for _, opt := range opts {
 		opt(r)
 	}
+	return r
+}
 
+func (r *recovery) RecoverTransients(
+	ctx context.Context,
+	listArrows func(
+		ctx context.Context,
+	) ([]models.ArrowView, error),
+	listRuntimeAggregates func(
+		ctx context.Context,
+	) ([]domain.Namespace, error),
+) {
+	catalogued := cataloguedVersions(ctx, listArrows)
+	r.dependencies = dependenciesIn(catalogued)
 	var rows errgroup.Group
 	rows.SetLimit(recoveriesAtOnce)
 	for _, ns := range collectRecoveryNamespaces(ctx, catalogued, listRuntimeAggregates) {
@@ -116,15 +133,78 @@ func RecoverTransients(
 	}
 	_ = rows.Wait()
 	close(r.recovered)
-	r.finish(ctx)
-	return r
-}
-
-func (r *recovery) finish(
-	ctx context.Context,
-) {
 	r.concludeFinished(ctx)
 	r.tellTakenAway(ctx)
+}
+
+func (r *recovery) sayGoodbye(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if r.isEveryRowLookedAt() {
+		r.takeNeeds(ctx, ns)
+		return
+	}
+	r.goodbyes.Add(ns)
+}
+
+func (r *recovery) concludeLater(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
+	if r.isEveryRowLookedAt() {
+		r.concludeRun(ctx, rt)
+		return
+	}
+	r.finished.Add(rt)
+}
+
+func (r *recovery) concludeFinished(
+	ctx context.Context,
+) {
+	for _, rt := range r.finished.Take() {
+		r.concludeRun(ctx, rt)
+	}
+}
+
+func (r *recovery) concludeRun(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
+	slog.InfoContext(ctx, "crash recovery: every step of a run had ended", "ns", rt.Ref, "method", rt.Execution.Method)
+	ended := &drain{
+		axRuntime: r.axRuntime, hooks: r.hooks, ns: rt.Ref, executionID: rt.Execution.ID, method: rt.Execution.Method,
+	}
+	again := func(ctx context.Context) { r.concludeRun(ctx, rt) }
+	r.putOffUnlessRefused(ctx, rt.Ref, ended.concludeAgain(ctx), again)
+}
+
+func (r *recovery) tellTakenAway(
+	ctx context.Context,
+) {
+	for _, ns := range r.goodbyes.Take() {
+		r.takeNeeds(ctx, ns)
+	}
+}
+
+func (r *recovery) takeNeeds(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if err := r.takenAway(ctx, ns); err != nil {
+		slog.WarnContext(ctx, "crash recovery: what an arrow needed is taken away at the next start", "ns", ns, "err", err)
+		return
+	}
+	r.forgetNeeds(ctx, ns)
+}
+
+func (r *recovery) forgetNeeds(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	again := func(ctx context.Context) { r.forgetNeeds(ctx, ns) }
+	err := SendRetryingConflicts(ctx, r.axRuntime, runtimecmds.TakeNeeds{Namespace: ns})
+	r.putOffUnlessRefused(ctx, ns, err, again)
 }
 
 func (r *recovery) Resume(
@@ -132,7 +212,7 @@ func (r *recovery) Resume(
 ) error {
 	failures := []error{}
 	for _, ns := range r.unsettled.All() {
-		failures = append(failures, r.Settle(ctx, ns))
+		failures = append(failures, r.unsettled.Settle(ctx, ns))
 	}
 	return errors.Join(failures...)
 }
@@ -141,12 +221,16 @@ func (r *recovery) Settle(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	if r.unsettled.Take(ns) {
-		r.row(ctx, ns)
-		r.finish(ctx)
-		r.unsettled.Return(ns)
+	return r.unsettled.Settle(ctx, ns)
+}
+
+func (r *recovery) isEveryRowLookedAt() bool {
+	select {
+	case <-r.recovered:
+		return true
+	default:
+		return false
 	}
-	return r.unsettled.Of(ns)
 }
 
 func (r *recovery) recovering(

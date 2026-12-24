@@ -15,8 +15,10 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
@@ -105,29 +107,32 @@ func makeArrowView(ns domain.Namespace) models.ArrowView {
 
 // ─── RecoverTransients tests ─────────────────────────────────────────────────
 
-func TestRecoverTransients_ListError_ReturnsEarly(t *testing.T) {
+func TestRecoverTransients_ListError_ReturnsEarly(
+	t *testing.T,
+) {
 	cat := &mockCatalog{listErr: assert.AnError}
 	axRuntime := newTestAsynxRuntime(t)
 	w := &mocks.Wizard{}
 
-	// Should not panic; list error returns early
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
 }
 
-func TestRecoverTransients_NoItems_Noop(t *testing.T) {
+func TestRecoverTransients_NoItems_Noop(
+	t *testing.T,
+) {
 	cat := &mockCatalog{listResult: nil}
 	axRuntime := newTestAsynxRuntime(t)
 	w := &mocks.Wizard{}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
-	// Nothing should crash
+	recoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
 }
 
-func TestRecoverTransients_StableState_Nothing(t *testing.T) {
+func TestRecoverTransients_StableState_Nothing(
+	t *testing.T,
+) {
 	ns := testNs()
 	axRuntime := newTestAsynxRuntime(t)
 
-	// Seed a ready runtime
 	_, err := axRuntime.Send(context.Background(), commands.BeginInstall{Namespace: ns})
 	require.NoError(t, err)
 	_, err = axRuntime.Send(context.Background(), commands.EndExecution{
@@ -139,15 +144,16 @@ func TestRecoverTransients_StableState_Nothing(t *testing.T) {
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
 
-	// State should remain ready
 	got, err := axRuntime.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-func TestRecoverTransients_InstallingState_RecoverInterrupted(t *testing.T) {
+func TestRecoverTransients_InstallingState_RecoverInterrupted(
+	t *testing.T,
+) {
 	ns := testNs()
 	axRuntime := newTestAsynxRuntime(t)
 	seedInstallingRuntime(t, axRuntime, ns)
@@ -155,14 +161,12 @@ func TestRecoverTransients_InstallingState_RecoverInterrupted(t *testing.T) {
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
 
-	// Must eventually settle — give goroutines time to complete
 	axRuntime.WaitPublish()
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
 	require.NoError(t, err)
-	// Installing → Absent (recovery mapping)
 	assert.Equal(t, domain.ArrowStateAbsent, got.State)
 }
 
@@ -178,7 +182,7 @@ func TestRecoverTransients_RunningWithLivePID_Detach(
 		IsTakenFn: func(pid int) bool { return true },
 	}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
 	axRuntime.WaitPublish()
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
@@ -198,7 +202,7 @@ func TestRecoverTransients_RunningWithDeadPID_RecoverInterrupted(
 		IsTakenFn: func(pid int) bool { return false },
 	}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
 	axRuntime.WaitPublish()
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
@@ -206,16 +210,17 @@ func TestRecoverTransients_RunningWithDeadPID_RecoverInterrupted(
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-func TestRecoverTransients_RunningWithNoPID_RecoverInterrupted(t *testing.T) {
+func TestRecoverTransients_RunningWithNoPID_RecoverInterrupted(
+	t *testing.T,
+) {
 	ns := testNs()
 	axRuntime := newTestAsynxRuntime(t)
-	// Run without PID
 	seedRunningRuntime(t, axRuntime, ns, 0)
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
 	axRuntime.WaitPublish()
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
@@ -223,47 +228,44 @@ func TestRecoverTransients_RunningWithNoPID_RecoverInterrupted(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-func TestRecoverTransients_PreloadError_SkipsItem(t *testing.T) {
+func TestRecoverTransients_PreloadError_SkipsItem(
+	t *testing.T,
+) {
 	ns := testNs()
 
-	// Use a mock runtime that returns an error on Preload
 	axRuntime := newTestAsynxRuntime(t)
-	// ns doesn't exist in runtime — Preload will fail gracefully since ns has no runtime yet
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{}
 
-	// Should not crash; namespace with no runtime state is just skipped
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
 }
 
-func TestRecoverTransients_RuntimeGetError_SkipsItem(t *testing.T) {
+func TestRecoverTransients_RuntimeGetError_SkipsItem(
+	t *testing.T,
+) {
 	ns := testNs()
 	axRuntime := newTestAsynxRuntime(t)
 
-	// Seed a preloadable entry but with no event (so Get returns ErrNotFound)
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
-	// No panic expected
+	recoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
 }
 
 // ─── Verify ErrNotFound is properly handled ───────────────────────────────
 
-func TestRecoverTransients_AsynxGetNotFound_SkipsItem(t *testing.T) {
+func TestRecoverTransients_AsynxGetNotFound_SkipsItem(
+	t *testing.T,
+) {
 	ns := testNs()
 	axRuntime := newTestAsynxRuntime(t)
 
-	// Preload something that won't have events — Get will return ErrNotFound
-	// but we still need it to be in an "existing aggregate" store
-	// Since no events were sent, Get returns ErrNotFound, which skips the item
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
 
-	// Should not have changed anything
 	_, err := axRuntime.Get(context.Background(), ns.String())
 	assert.True(t, isNotFoundErr(err))
 }
@@ -282,7 +284,7 @@ func TestRecoverTransients_LivePID_Detaches(
 		IsTakenFn: func(pid int) bool { return true },
 	}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
 	axRuntime.WaitPublish()
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
@@ -296,13 +298,14 @@ func isNotFoundErr(err error) bool {
 		err.Error() == "asynx: aggregate not found")
 }
 
-func TestRecoverTransients_OrphanNotInCatalog_Recovers(t *testing.T) {
+func TestRecoverTransients_OrphanNotInCatalog_Recovers(
+	t *testing.T,
+) {
 	orphan := domain.Namespace("github.com/u/orphan@main")
 
 	axRuntime := newTestAsynxRuntime(t)
 	seedInstallingRuntime(t, axRuntime, orphan)
 
-	// Catalog is empty — the orphan is not here
 	listArrows := func(context.Context) ([]models.ArrowView, error) {
 		return nil, nil
 	}
@@ -311,7 +314,7 @@ func TestRecoverTransients_OrphanNotInCatalog_Recovers(t *testing.T) {
 	}
 
 	w := &mocks.Wizard{}
-	runtimeinternal.RecoverTransients(context.Background(), listArrows, listAgg, axRuntime, w)
+	recoverTransients(context.Background(), listArrows, listAgg, axRuntime, w)
 	axRuntime.WaitPublish()
 
 	got, err := axRuntime.Get(context.Background(), orphan.String())
@@ -320,7 +323,9 @@ func TestRecoverTransients_OrphanNotInCatalog_Recovers(t *testing.T) {
 		"orphan stuck in installing should be recovered to absent")
 }
 
-func TestRecoverTransients_UnionDeduplicates(t *testing.T) {
+func TestRecoverTransients_UnionDeduplicates(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/u/dup@v1")
 
 	axRuntime := newTestAsynxRuntime(t)
@@ -334,7 +339,7 @@ func TestRecoverTransients_UnionDeduplicates(t *testing.T) {
 	}
 
 	w := &mocks.Wizard{}
-	runtimeinternal.RecoverTransients(context.Background(), listArrows, listAgg, axRuntime, w)
+	recoverTransients(context.Background(), listArrows, listAgg, axRuntime, w)
 	axRuntime.WaitPublish()
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
@@ -374,7 +379,7 @@ func recoverWithCloseSurface(
 	) bool {
 		return alive
 	}}
-	runtimeinternal.RecoverTransients(
+	recoverTransients(
 		context.Background(),
 		cat.listFn(),
 		func(
@@ -460,7 +465,7 @@ func TestRecover_ARunWhoseStepsHadAllEnded_IsConcludedAsTheSuccessItWas(
 			defer stop()
 			stamps := &stamps{}
 
-			runtimeinternal.RecoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, ax, (&machine{}).wizard(),
+			recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, ax, (&machine{}).wizard(),
 				runtimeinternal.WithHooks(stamps.hooks()))
 
 			assert.Equal(t, domainRuntime.ArrowRuntime{
@@ -564,7 +569,7 @@ func TestRecover_WhatCannotBeReadOrWrittenYet_IsSettledLater(
 			_, err := store.SendWait(t.Context(), seededRow{row: tc.row})
 			require.NoError(t, err)
 			tc.hurt(store, true)
-			recovery := runtimeinternal.RecoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, store, (&machine{}).wizard(),
+			recovery := recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, store, (&machine{}).wizard(),
 				runtimeinternal.WithHooks((&stamps{}).hooks()))
 			require.Error(t, recovery.Resume(t.Context()))
 			require.Error(t, recovery.Settle(t.Context(), testNs()))
@@ -605,7 +610,7 @@ func TestRecover_WhatWasStillToBeTakenAway_IsTakenAtTheNextStart(
 	start := func(
 		outcome error,
 	) domainRuntime.ArrowRuntime {
-		runtimeinternal.RecoverTransients(t.Context(), catalog.listFn(), onlyTestNs, ax, (&machine{}).wizard(),
+		recoverTransients(t.Context(), catalog.listFn(), onlyTestNs, ax, (&machine{}).wizard(),
 			runtimeinternal.WithTakenAway(noting(&taken, outcome)))
 		row, err := ax.Get(t.Context(), testNs().String())
 		require.NoError(t, err)
@@ -620,4 +625,84 @@ func TestRecover_WhatWasStillToBeTakenAway_IsTakenAtTheNextStart(
 	assert.True(t, died.NeedsLeft)
 	assert.False(t, settled.NeedsLeft)
 	assert.Equal(t, settled, after)
+}
+
+func TestRecover_AWriteThatIsDoneAgain_DoesNotFollowTheProgramTwice(
+	t *testing.T,
+) {
+	row := withSide(withProcess(rowOf(domain.ArrowStateRunning, domain.MethodExecute, arrowPID, plainSteps()), false))
+	store, attached := &refusingStore{Asynx: newTestAsynxRuntime(t)}, []domainRuntime.Process{}
+	_, err := store.SendWait(t.Context(), seededRow{row: row})
+	require.NoError(t, err)
+	w := (&machine{alive: map[int]bool{arrowPID: true}}).wizard()
+	w.AttachFn = func(
+		_ context.Context,
+		process domainRuntime.Process,
+	) wizard.Execution {
+		attached = append(attached, process)
+		exec := newFakeExecution("")
+		exec.close()
+		return exec
+	}
+	drains := shutdown.NewGroup()
+	hurtWriting(store, true)
+	recovery := recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, store, w,
+		runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{Drains: drains}))
+	require.Error(t, recovery.Settle(t.Context(), testNs()))
+	hurtWriting(store, false)
+
+	require.NoError(t, recovery.Settle(t.Context(), testNs()))
+
+	got, err := store.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, []domainRuntime.Process{*row.Process}, attached)
+	assert.Equal(t, domain.ArrowStateRunning, got.State)
+	assert.Nil(t, got.SideRun)
+	require.NoError(t, drains.Stop(t.Context()))
+}
+
+func TestRecover_AFinishedRunTheCatalogCannotTake(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		reason error
+		want   domain.ArrowState
+	}{
+		"it isn't in the catalog":     {asynxModels.ErrValidation, domain.ArrowStateReady},
+		"the catalog fails right now": {assert.AnError, domain.ArrowStateInstalling},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			ax := newTestAsynxRuntime(t)
+			_, err := ax.SendWait(t.Context(), seededRow{row: finishedInstall()})
+			require.NoError(t, err)
+			hooks := runtimeinternal.CatalogHooks{MarkInstalled: failingToStamp(tc.reason)}
+
+			recovery := recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, ax, (&machine{}).wizard(),
+				runtimeinternal.WithHooks(hooks))
+
+			got, err := ax.Get(t.Context(), testNs().String())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.State)
+			assert.Equal(t, tc.want == domain.ArrowStateReady, recovery.Resume(t.Context()) == nil)
+		})
+	}
+}
+
+func failingToStamp(
+	reason error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+	at time.Time,
+) error {
+	return func(
+		context.Context,
+		domain.Namespace,
+		time.Time,
+	) error {
+		return reason
+	}
 }

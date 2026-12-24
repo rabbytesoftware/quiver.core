@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
@@ -260,11 +261,16 @@ func (d *drain) tidyUp(
 func (d *drain) concludeAgain(
 	ctx context.Context,
 ) error {
-	if err := d.stamp(ctx, time.Now().UTC()); err != nil {
+	err := d.stamp(ctx, time.Now().UTC())
+	isRefused := errors.Is(err, asynxModels.ErrValidation)
+	if err != nil && !isRefused {
 		return fmt.Errorf("stamp the catalog: %w", err)
 	}
+	if isRefused {
+		slog.WarnContext(ctx, "runtime: the catalog has nothing to stamp", "ns", d.ns, "method", d.method, "err", err)
+	}
 	d.removePrintout(ctx)
-	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.EndExecution{
+	err = SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.EndExecution{
 		Namespace: d.ns, ExecutionID: d.executionID, Outcome: domainRuntime.ExecutionOutcomeSuccess,
 	})
 	if err != nil {
@@ -297,7 +303,9 @@ func (d *drain) end(
 func (d *drain) isLeftToTheStop(
 	ctx context.Context,
 ) bool {
-	err := SendRetryingConflicts(ctx, d.axRuntime, stop.EndRun{Namespace: d.ns, ExecutionID: d.executionID})
+	err := SendRetryingConflicts(ctx, d.axRuntime, stop.EndRun{
+		Namespace: d.ns, ExecutionID: d.executionID, Unended: d.report.unended,
+	})
 	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
 		return false
 	}

@@ -316,7 +316,7 @@ func recoverRow(
 	_, err := ax.SendWait(t.Context(), seededRow{row: rt})
 	require.NoError(t, err)
 
-	runtimeinternal.RecoverTransients(t.Context(),
+	recoverTransients(t.Context(),
 		func(
 			context.Context,
 		) ([]models.ArrowView, error) {
@@ -530,4 +530,21 @@ func marking(
 		*marked = append(*marked, ns)
 		return assert.AnError
 	}
+}
+
+func recoverTransients(
+	ctx context.Context,
+	listArrows func(
+		ctx context.Context,
+	) ([]models.ArrowView, error),
+	listRuntimeAggregates func(
+		ctx context.Context,
+	) ([]domain.Namespace, error),
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	w wizard.Wizard,
+	opts ...runtimeinternal.RecoveryOption,
+) runtimeinternal.Recovery {
+	recovery := runtimeinternal.NewRecovery(axRuntime, w, opts...)
+	recovery.RecoverTransients(ctx, listArrows, listRuntimeAggregates)
+	return recovery
 }

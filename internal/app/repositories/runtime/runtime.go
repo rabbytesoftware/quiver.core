@@ -364,9 +364,10 @@ func (s *runtimeRepository) Start(
 		ns domain.Namespace,
 	) error,
 ) {
-	s.recovery = runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard,
+	s.recovery = runtimeinternal.NewRecovery(s.axRuntime, s.wizard,
 		runtimeinternal.WithHooks(s.reactions), runtimeinternal.WithLateEnds(endedLate),
 		runtimeinternal.WithTakenAway(takenAway))
+	s.recovery.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates)
 	s.exposure.StartRenewal(ctx)
 }
 
