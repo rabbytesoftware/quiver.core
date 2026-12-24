@@ -53,9 +53,9 @@ type Runtime interface {
 	BeganAt(
 		pid int,
 	) (time.Time, error)
-	FolderOf(
+	PlacesOf(
 		pid int,
-	) string
+	) []string
 	Running(
 		ctx context.Context,
 	) ([]Entry, error)
@@ -171,10 +171,10 @@ func (r *runtime) BeganAt(
 	return r.list.BeganAt(pid)
 }
 
-func (r *runtime) FolderOf(
+func (r *runtime) PlacesOf(
 	pid int,
-) string {
-	return proclist.FolderOf(pid)
+) []string {
+	return proclist.PlacesOf(pid)
 }
 
 func (r *runtime) Running(

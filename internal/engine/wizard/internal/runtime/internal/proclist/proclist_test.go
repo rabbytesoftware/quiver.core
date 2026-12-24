@@ -26,7 +26,7 @@ func TestMain(
 	m *testing.M,
 ) {
 	if os.Getenv(waitEnv) != "" {
-		_, _ = io.Copy(io.Discard, os.Stdin)
+		_, _ = io.Copy(os.Stdout, os.Stdin)
 		return
 	}
 	os.Exit(m.Run())

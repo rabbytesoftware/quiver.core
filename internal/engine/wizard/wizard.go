@@ -319,7 +319,7 @@ func (w *wizard) ownProgram(
 	program := w.runtime.Program(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: found, Own: own}})
 	program.Look()
 	left := program.Left()
-	if left == nil || !sighting.Belongs(program.Rest(), w.runtime.FolderOf(request.PID), own) {
+	if left == nil || !sighting.Belongs(program.Rest(), w.runtime.PlacesOf, own) {
 		return domainRuntime.Process{}, false
 	}
 	return *left, true

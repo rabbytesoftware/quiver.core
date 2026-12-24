@@ -74,23 +74,31 @@ func isFile(
 
 func Belongs(
 	programs []runtime.Entry,
-	folder string,
+	placesOf func(
+		pid int,
+	) []string,
 	own []string,
 ) bool {
-	return isInside(folder, own) || slices.ContainsFunc(programs, func(
+	return slices.ContainsFunc(programs, func(
 		program runtime.Entry,
 	) bool {
-		return isInside(program.Path, own)
+		places := append(placesOf(program.PID), program.Path)
+		return slices.ContainsFunc(places, isInside(own))
 	})
 }
 
 func isInside(
-	path string,
 	own []string,
+) func(
+	path string,
 ) bool {
-	return path != "" && slices.ContainsFunc(own, func(
-		folder string,
+	return func(
+		path string,
 	) bool {
-		return folder == path || workfs.Inside(folder, path)
-	})
+		return path != "" && slices.ContainsFunc(own, func(
+			folder string,
+		) bool {
+			return workfs.Inside(folder, path)
+		})
+	}
 }

@@ -95,24 +95,39 @@ func TestBelongs_ItsFolderOrAnyOfItsPrograms(
 ) {
 	folder := t.TempDir()
 	own := []string{filepath.Join(folder, "arrow"), filepath.Join(folder, "app")}
-	inside, shell := runtime.Entry{Path: filepath.Join(own[1], "server")}, runtime.Entry{Path: filepath.Join(folder, "sh")}
+	program := func(
+		pid int,
+		path string,
+	) runtime.Entry {
+		return runtime.Entry{ProcessID: domainRuntime.ProcessID{PID: pid}, Path: path}
+	}
+	shell, server := program(1, filepath.Join(folder, "sh")), program(2, filepath.Join(own[1], "server"))
 	tests := map[string]struct {
 		programs []runtime.Entry
-		folder   string
+		places   map[int][]string
 		want     bool
 	}{
-		"it works in the arrow's folder": {[]runtime.Entry{shell}, own[0], true},
-		"it works below it":              {nil, filepath.Join(own[0], "bin"), true},
-		"it started the arrow's program": {[]runtime.Entry{shell, inside}, "", true},
-		"a folder of a similar name":     {[]runtime.Entry{shell}, own[0] + "s", false},
-		"nothing is known":               {[]runtime.Entry{{}}, "", false},
+		"it works in the arrow's folder":     {[]runtime.Entry{shell}, map[int][]string{1: {own[0]}}, true},
+		"it works below it":                  {[]runtime.Entry{shell}, map[int][]string{1: {filepath.Join(own[0], "bin")}}, true},
+		"it runs a script of the arrow":      {[]runtime.Entry{shell}, map[int][]string{1: {folder, filepath.Join(own[1], "x.py")}}, true},
+		"one it started runs a script of it": {[]runtime.Entry{shell, program(3, "")}, map[int][]string{3: {filepath.Join(own[1], "x.py")}}, true},
+		"it started the arrow's program":     {[]runtime.Entry{shell, server}, nil, true},
+		"a folder of a similar name":         {[]runtime.Entry{shell}, map[int][]string{1: {own[0] + "s"}}, false},
+		"another process is in the folder":   {[]runtime.Entry{shell}, map[int][]string{2: {own[0]}}, false},
+		"nothing is known":                   {[]runtime.Entry{{}}, nil, false},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			assert.Equal(t, tc.want, sighting.Belongs(tc.programs, tc.folder, own))
+			placesOf := func(
+				pid int,
+			) []string {
+				return tc.places[pid]
+			}
+
+			assert.Equal(t, tc.want, sighting.Belongs(tc.programs, placesOf, own))
 		})
 	}
 }

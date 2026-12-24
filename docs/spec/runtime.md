@@ -50,7 +50,7 @@ Only the Wizard imports it.
 | `End(ctx, Process, patience) → error` | Asks a program to quit, waits, then ends it. See [Ending a program](#ending-a-program). |
 | `IsRunning(ProcessID) → bool` | Whether that very process runs. |
 | `Identify(pid) → ProcessID` | Who has the number now. `ErrNobody` means that it is free; any other error is somebody who can't be read. |
-| `FolderOf(pid) → string` | The folder a process works in, empty when it isn't known. Only Linux says it. |
+| `PlacesOf(pid) → []string` | The absolute paths a process can be known by: those among the arguments of its command line, and the folder it works in, which Windows doesn't say. |
 | `IsTaken(pid) → bool` | Whether the number is in use, by whomever, also by one that can't be read. Only for rows an older version saved without a birth. |
 | `Running(ctx) → ([]Entry, error)` | One list of every program the user can see: identity, start time and path. |
 | `NewConfig([]string) → *Config` | A `Config` with its defaults. |
@@ -237,7 +237,7 @@ A process gets one file for both kinds of output, opened for appending. It is th
 | `browser/` | `darwin.go`; `linux.go`, `defaults_linux.go`, `key_file_linux.go`, `launcher_linux.go` | `windows.go` |
 | `command/` | `unix.go` | `windows.go` |
 | `program/` | `unix.go` | `windows.go`, `tree_windows.go` |
-| `proclist/` | `darwin.go`; `linux.go`, `linux_stat.go` | `windows.go`, `family_windows.go` |
+| `proclist/` | `darwin.go`; `linux.go`, `linux_stat.go`; `places_darwin.go`, `places_linux.go` | `windows.go`, `family_windows.go`, `places_windows.go` |
 
 Everything else has no build tag. `New` refuses a system it doesn't know with `ErrUnsupportedOS`; nothing asks for the system after that.
 
@@ -317,7 +317,7 @@ flowchart TD
 | Install, update or uninstall | Interrupted: the arrow is `absent`. If the step that ran had an interface, its process is ended too. |
 | A method beside the arrow | Recorded as cancelled, and its process is ended. |
 | The process is gone, or is another one | Interrupted. Nothing is ended. |
-| Saved by a version without births, and the number is in use by the arrow's program | It gets its birth and is treated like the others above. It is the arrow's when it started before the event that saved the number, that event wasn't one of a stop step, and it works in the arrow's folder (asked on Linux only) or it, or one it started, is a program from that folder or the app placed elsewhere. |
+| Saved by a version without births, and the number is in use by the arrow's program | It gets its birth and is treated like the others above. It is the arrow's when it started before the event that saved the number, that event wasn't one of a stop step, and it, or one it started, is a program from the arrow's folder or the app placed elsewhere, works in one of those folders, or has an argument that is an absolute path inside them, like a script that an interpreter from elsewhere runs. Windows tells nobody where another process works, so there a script with a relative path stays one that nobody can tell. |
 | Saved by a version without births, and whoever has the number began after it was saved and isn't the arrow's | The number is free: interrupted, like one whose process is gone. So is a `detached` row. |
 | Saved by a version without births, and nobody can tell, the system can't be read, or a stop step may have written the number | Marked `detached`, with the number and the arrow's folder kept. |
 
