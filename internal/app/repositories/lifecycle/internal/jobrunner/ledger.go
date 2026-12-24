@@ -58,7 +58,16 @@ func (l *ledger) write(
 		return
 	}
 	slog.ErrorContext(ctx, "job runner: the queue could not be written, trying again later", "job", jobID, "err", err)
-	l.await(jobID, entry)
+	l.hold(jobID, entry)
+}
+
+func (l *ledger) hold(
+	jobID string,
+	entry func(ctx context.Context) error,
+) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.open[jobID] = entry
 	l.postpone(jobID)
 }
 
@@ -108,14 +117,14 @@ func (l *ledger) settled() {
 }
 
 func (l *ledger) later() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.postpone(theQueue)
 }
 
 func (l *ledger) postpone(
 	name string,
 ) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	if !l.isDue(name) {
 		return
 	}

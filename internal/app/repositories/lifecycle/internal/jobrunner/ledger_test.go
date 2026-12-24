@@ -2,6 +2,7 @@ package jobrunner
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -102,6 +103,24 @@ func TestLedger_AnUnrelatedWake_LeavesAnEntryItsOwnTime(
 		assert.Equal(t, []time.Duration{1 * time.Second, 2 * time.Second}, second.at)
 		assert.Equal(t, []time.Duration{2 * time.Second}, waiting.at, "what waits for a step is asked at each wake")
 	})
+}
+
+func TestLedger_WritesOfOneJobAtOnce_LeaveNoTimeWithoutAnEntry(
+	t *testing.T,
+) {
+	book := newLedger(nil, func() {})
+	defer book.close()
+	var writers sync.WaitGroup
+	for i := range 64 {
+		reason := map[bool]error{true: assert.AnError}[i%2 == 0]
+		writers.Go(func() {
+			book.write(t.Context(), "a", func(context.Context) error { return reason })
+		})
+	}
+
+	writers.Wait()
+
+	assert.Equal(t, len(book.open), len(book.due))
 }
 
 func TestLedger_AFailedQueue_IsTriedOnceForEachPause(
