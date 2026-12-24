@@ -40,7 +40,7 @@ func TestIsRunning_EndedButStillHeld_IsNotRunning(
 func TestAppendRunning_WhatCannotBeOpened_IsLeftOut(
 	t *testing.T,
 ) {
-	assert.Empty(t, appendRunning(nil, 0))
+	assert.Empty(t, appendRunning(nil, 0, nil))
 }
 
 func TestIdentify_NumberNoProcessCanHave_SaysSo(
