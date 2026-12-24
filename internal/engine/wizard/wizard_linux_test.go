@@ -54,7 +54,7 @@ func TestExecute_OpensThePersonsBrowserAndEnds_IsOver(
 	rec := runSync(t.Context(), w, methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked, running.path))))
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
-	running.hear(t, t.Context().Done())
+	running.hear(t, endOf(t, rec.Left))
 	requireRunningFrom(t, w, browser)
 }
 

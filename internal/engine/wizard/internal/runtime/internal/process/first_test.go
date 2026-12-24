@@ -198,23 +198,21 @@ func TestCollectFirst_ItIsStillThere_IsCollectedLater(
 ) {
 	first := domainRuntime.ProcessID{PID: 7, Birth: "born"}
 	reader, writer := io.Pipe()
-	collected := make(chan struct{}, 2)
+	unwatched := 0
 	p := &baseProcess{cmd: exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$"), exitCode: stillGoing, left: []domainRuntime.ProcessID{first}}
 	p.started.ProcessID = first
 	p.cmd.Stdin = reader
 	p.unwatch = func() bool {
-		collected <- struct{}{}
-		return true
+		unwatched++
+		return unwatched == 1
 	}
 	require.NoError(t, p.cmd.Start())
 
 	p.collectFirst()
 
 	assert.Equal(t, stillGoing, p.ExitCode())
-	<-collected
-	assert.Empty(t, collected, "it is still waited for")
+	assert.Equal(t, 1, unwatched)
 	require.NoError(t, writer.Close())
-	<-collected
 }
 
 func isUnderWay() bool {

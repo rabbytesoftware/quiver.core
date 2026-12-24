@@ -187,8 +187,12 @@ func (p *baseProcess) watch(
 }
 
 func (p *baseProcess) collect() {
-	_ = p.cmd.Wait()
+	p.reap()
 	p.awaitKill()
+}
+
+func (p *baseProcess) reap() {
+	_ = p.cmd.Wait()
 }
 
 func (p *baseProcess) awaitKill() {

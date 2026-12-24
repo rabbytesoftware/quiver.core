@@ -25,7 +25,7 @@ func (p *baseProcess) collectFirst() {
 	isStillThere := slices.Contains(p.left, p.started.ProcessID)
 	if isStillThere {
 		p.awaitKill()
-		go p.collect()
+		go p.reap()
 		return
 	}
 	p.collect()
@@ -37,12 +37,12 @@ func (p *baseProcess) leaveFirst(
 ) {
 	p.awaitKill()
 	p.left = p.stillThere()
-	go p.reap(ended)
+	go p.reapAfter(ended)
 }
 
-func (p *baseProcess) reap(
+func (p *baseProcess) reapAfter(
 	ended <-chan error,
 ) {
 	<-ended
-	p.collect()
+	p.reap()
 }
