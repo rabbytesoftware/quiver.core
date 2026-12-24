@@ -131,3 +131,6 @@ From both reviews of 4f33dd78; 9, 10 and 12 to 17 are mended. With 18 this is al
 63c9d8b1, paths under internal/app/repositories/runtime:
 1. Point 28 is open for a stop. When a stop supersedes the running step and its program can't be ended, the old run's drain gets EventKindUnended but nothing writes it: internal/drain.go end() sends EndExecution, which is superseded, isLeftToTheStop then sends stop.EndRun and returns, and EndRun has no Unended (and clears the row's Process); apply() also skips observe once the run is superseded. So the arrow comes to rest without the memory and an update or uninstall goes over the living program. Record it on that path too. Test: stop a running step whose program can't be ended, then order an update.
 2. resumed.go is a new file without a resumed_test.go beside it.
+
+## 20:06Z
+d20aa725: internal/app/repositories/runtime/runtime_test.go:1433, TestStop_TheProgramOfTheRunCannotBeEnded_NothingBeginsUntilItIsGone still nests four levels deep; tests stop at three.
