@@ -2,6 +2,8 @@ package wizard
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -44,6 +46,8 @@ var (
 	// ErrChecksumMismatch is what a failed fetch step's event carries when the
 	// downloaded content did not match the checksum its manifest declares.
 	ErrChecksumMismatch = stepdownload.ErrChecksumMismatch
+
+	ErrNoApp = shelf.ErrNoApp
 )
 
 type Wizard interface {
@@ -92,6 +96,10 @@ type Wizard interface {
 	SetupPath(
 		ctx context.Context,
 	) (PathStatus, error)
+	HasApp(
+		ctx context.Context,
+		workdir string,
+	) (bool, error)
 }
 
 type wizard struct {
@@ -284,6 +292,20 @@ func (w *wizard) SetupPath(
 	ctx context.Context,
 ) (PathStatus, error) {
 	return w.shelf.SetupPath(ctx)
+}
+
+func (w *wizard) HasApp(
+	ctx context.Context,
+	workdir string,
+) (bool, error) {
+	_, err := w.shelf.AppEntry(ctx, workdir)
+	if errors.Is(err, shelf.ErrNoApp) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("has app %s: %w", workdir, err)
+	}
+	return true, nil
 }
 
 func (w *wizard) Shutdown(

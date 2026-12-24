@@ -8,16 +8,17 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/placement"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-// RecoveryOption adjusts what RecoverTransients does beyond the runtime store.
 type RecoveryOption func(*recoveryOptions)
 
 type recoveryOptions struct {
 	closeSurface func(ns domain.Namespace)
+	placement    placement.Placement
 }
 
 // WithCloseSurface releases what a surface held (its socket file) for a run
@@ -28,6 +29,14 @@ func WithCloseSurface(
 ) RecoveryOption {
 	return func(o *recoveryOptions) {
 		o.closeSurface = closeSurface
+	}
+}
+
+func WithPlacement(
+	apps placement.Placement,
+) RecoveryOption {
+	return func(o *recoveryOptions) {
+		o.placement = apps
 	}
 }
 
@@ -44,28 +53,39 @@ func RecoverTransients(
 		opt(&o)
 	}
 	for _, ns := range collectRecoveryNamespaces(ctx, listArrows, listRuntimeAggregates) {
-		if preloadErr := axRuntime.Preload(ctx, ns.String()); preloadErr != nil {
-			continue
-		}
-		rt, getErr := axRuntime.Get(ctx, ns.String())
-		if getErr != nil || rt.Ref == "" {
-			continue
-		}
-		switch rt.State {
-		case domain.ArrowStateRunning:
-			recoverRunning(ctx, ns, rt, axRuntime, w, o.closeSurface)
-		case domain.ArrowStateInstalling,
-			domain.ArrowStateUninstalling,
-			domain.ArrowStateUpdating,
-			domain.ArrowStateStopping,
-			domain.ArrowStateDraining:
-			sendRecoverInterrupted(ctx, ns, rt.State, axRuntime)
-		case domain.ArrowStateAbsent,
-			domain.ArrowStateReady,
-			domain.ArrowStateDetached,
-			domain.ArrowStateRemoved,
-			domain.ArrowStateOutdated:
-		}
+		recoverRow(ctx, ns, axRuntime, w, o)
+	}
+}
+
+func recoverRow(
+	ctx context.Context,
+	ns domain.Namespace,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	w wizardPkg.Wizard,
+	o recoveryOptions,
+) {
+	if err := axRuntime.Preload(ctx, ns.String()); err != nil {
+		return
+	}
+	rt, err := axRuntime.Get(ctx, ns.String())
+	if err != nil || rt.Ref == "" {
+		return
+	}
+	switch rt.State {
+	case domain.ArrowStateRunning:
+		recoverRunning(ctx, ns, rt, axRuntime, w, o.closeSurface)
+	case domain.ArrowStateInstalling,
+		domain.ArrowStateUninstalling,
+		domain.ArrowStateUpdating,
+		domain.ArrowStateStopping,
+		domain.ArrowStateDraining:
+		recordInterruptedApp(ctx, rt, o.placement)
+		sendRecoverInterrupted(ctx, ns, rt.State, axRuntime)
+	case domain.ArrowStateAbsent,
+		domain.ArrowStateReady,
+		domain.ArrowStateDetached,
+		domain.ArrowStateRemoved,
+		domain.ArrowStateOutdated:
 	}
 }
 

@@ -9,9 +9,8 @@ import (
 type drainReport struct {
 	superseded       bool
 	checksumMismatch bool
-	// surfaceReleased is true once a closed surface's socket has been released,
-	// so the end of the execution does not release it a second time.
-	surfaceReleased bool
+	surfaceReleased  bool
+	foundNoApp       bool
 }
 
 func (r *drainReport) observe(
@@ -22,5 +21,8 @@ func (r *drainReport) observe(
 	}
 	if errors.Is(evt.Err, wizardPkg.ErrChecksumMismatch) {
 		r.checksumMismatch = true
+	}
+	if errors.Is(evt.Err, wizardPkg.ErrNoApp) {
+		r.foundNoApp = true
 	}
 }

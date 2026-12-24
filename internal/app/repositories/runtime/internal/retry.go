@@ -29,6 +29,7 @@ func superviseExecution(
 		exec = retried
 		report = drainEvents(ctx, exec, ns, executionID, hooks, axRuntime)
 	}
+	recordApp(ctx, exec, report, req, hooks)
 	finishExecution(ctx, exec, report, ns, executionID, req.Method, hooks, axRuntime)
 }
 

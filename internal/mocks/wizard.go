@@ -7,7 +7,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-// Wizard is a test double for wizard.Wizard.
 type Wizard struct {
 	StartFn        func(ctx context.Context, req wizard.RunRequest) wizard.Execution
 	ProbeFn        func(ctx context.Context, req wizard.RunRequest) error
@@ -15,8 +14,8 @@ type Wizard struct {
 	ProcessAliveFn func(pid int) bool
 	PathStatusFn   func(ctx context.Context) (wizard.PathStatus, error)
 	SetupPathFn    func(ctx context.Context) (wizard.PathStatus, error)
-	// BlockStart, when non-nil, blocks Start until the channel is closed.
-	BlockStart chan struct{}
+	HasAppFn       func(ctx context.Context, workdir string) (bool, error)
+	BlockStart     chan struct{}
 }
 
 func (m *Wizard) Start(
@@ -74,6 +73,16 @@ func (m *Wizard) SetupPath(
 		return m.SetupPathFn(ctx)
 	}
 	return wizard.PathStatus{}, nil
+}
+
+func (m *Wizard) HasApp(
+	ctx context.Context,
+	workdir string,
+) (bool, error) {
+	if m.HasAppFn != nil {
+		return m.HasAppFn(ctx, workdir)
+	}
+	return false, nil
 }
 
 // doneExecution is an already-finished Execution used by the mock.

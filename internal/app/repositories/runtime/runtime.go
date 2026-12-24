@@ -14,6 +14,7 @@ import (
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/draining"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/placement"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -170,6 +171,7 @@ type runtimeRepository struct {
 	closeSurface          func(ns domain.Namespace)
 	netbridge             netbridge.Netbridge
 	draining              draining.Draining
+	placement             placement.Placement
 }
 
 func New(
@@ -188,6 +190,7 @@ func New(
 	os domain.OS,
 	listRuntimeAggregates ListRuntimeAggregatesFn,
 	refreshManifest RefreshManifestFn,
+	recordApp RecordAppFn,
 ) (Runtime, error) {
 	planned := assembler.NewPlanned(
 		assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os),
@@ -206,6 +209,7 @@ func New(
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
 		closeSurface:          closeSurface,
 		draining:              draining.New(),
+		placement:             placement.New(w, placement.GetArrowFn(getArrow), placement.RecordAppFn(recordApp)),
 	}
 	repo.Launch = launch.New(axRuntime, planned, repo.GetState)
 
@@ -218,6 +222,7 @@ func New(
 		Reassemble:            repo.Reassemble,
 		SurfaceReady:          surfaceReady,
 		CloseSurface:          closeSurface,
+		Placement:             repo.placement,
 	}
 
 	if err := runtimeinternal.RegisterReactions(axRuntime, hooks, w, repo.draining.Add); err != nil {
@@ -242,7 +247,7 @@ func (s *runtimeRepository) RuntimeExists(
 }
 
 func (s *runtimeRepository) Start(ctx context.Context) {
-	var opts []runtimeinternal.RecoveryOption
+	opts := []runtimeinternal.RecoveryOption{runtimeinternal.WithPlacement(s.placement)}
 	if s.closeSurface != nil {
 		opts = append(opts, runtimeinternal.WithCloseSurface(s.closeSurface))
 	}

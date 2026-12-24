@@ -183,6 +183,7 @@ func newRuntime(
 		os,
 		listRuntimeAggregates,
 		manifestrefresh.ManifestRefresh(cat, updateTarget),
+		cat.RecordApp,
 	)
 }
 
