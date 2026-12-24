@@ -3,14 +3,21 @@ package runtime
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/mocks"
 )
 
-func TestNew(t *testing.T) {
-	rt, err := New()
+func TestNew(
+	t *testing.T,
+) {
+	rt, err := New(NewTicker)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -19,8 +26,10 @@ func TestNew(t *testing.T) {
 	}
 }
 
-func TestNew_UnsupportedOS(t *testing.T) {
-	_, err := newForOS("freebsd")
+func TestNew_UnsupportedOS(
+	t *testing.T,
+) {
+	_, err := newForOS("freebsd", NewTicker)
 	if !errors.Is(err, ErrUnsupportedOS) {
 		t.Errorf("newForOS(freebsd) = %v, want ErrUnsupportedOS", err)
 	}
@@ -52,8 +61,10 @@ func TestNew_SupportedOS(t *testing.T) {
 	}
 }
 
-func TestRuntime_Start(t *testing.T) {
-	rt, err := New()
+func TestRuntime_Start(
+	t *testing.T,
+) {
+	rt, err := New(NewTicker)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -65,7 +76,6 @@ func TestRuntime_Start(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
-	defer proc.Close()
 
 	if proc.ID() == "" {
 		t.Error("Start() returned process with empty ID")
@@ -74,8 +84,10 @@ func TestRuntime_Start(t *testing.T) {
 	proc.Wait(ctx)
 }
 
-func TestRuntime_Start_EmptyCommand(t *testing.T) {
-	rt, err := New()
+func TestRuntime_Start_EmptyCommand(
+	t *testing.T,
+) {
+	rt, err := New(NewTicker)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -89,8 +101,10 @@ func TestRuntime_Start_EmptyCommand(t *testing.T) {
 	}
 }
 
-func TestRuntime_Signal_Graceful(t *testing.T) {
-	rt, err := New()
+func TestRuntime_Signal_Graceful(
+	t *testing.T,
+) {
+	rt, err := New(NewTicker)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -106,8 +120,10 @@ func TestRuntime_Signal_Graceful(t *testing.T) {
 	}
 }
 
-func TestRuntime_Signal_Kill(t *testing.T) {
-	rt, err := New()
+func TestRuntime_Signal_Kill(
+	t *testing.T,
+) {
+	rt, err := New(NewTicker)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -123,8 +139,10 @@ func TestRuntime_Signal_Kill(t *testing.T) {
 	}
 }
 
-func TestRuntime_Signal_Interrupt(t *testing.T) {
-	rt, err := New()
+func TestRuntime_Signal_Interrupt(
+	t *testing.T,
+) {
+	rt, err := New(NewTicker)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -140,8 +158,10 @@ func TestRuntime_Signal_Interrupt(t *testing.T) {
 	}
 }
 
-func TestRuntime_Signal_Invalid(t *testing.T) {
-	rt, err := New()
+func TestRuntime_Signal_Invalid(
+	t *testing.T,
+) {
+	rt, err := New(NewTicker)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -154,21 +174,24 @@ func TestRuntime_Signal_Invalid(t *testing.T) {
 	}
 }
 
-func TestRuntime_SignalPID_InvalidPID(t *testing.T) {
-	rt, err := New()
+func TestRuntime_SignalPID_InvalidPID(
+	t *testing.T,
+) {
+	rt, err := New(NewTicker)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	// PID -1 is always invalid; expect an error.
 	err = rt.SignalPID(context.Background(), -1, domainstep.SignalKindGraceful)
 	if err == nil {
 		t.Error("SignalPID(-1) expected error, got nil")
 	}
 }
 
-func TestRuntime_Start_WithShellWrap(t *testing.T) {
-	rt, err := New()
+func TestRuntime_Start_WithShellWrap(
+	t *testing.T,
+) {
+	rt, err := New(NewTicker)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -181,7 +204,6 @@ func TestRuntime_Start_WithShellWrap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start() with ShellWrap error = %v", err)
 	}
-	defer proc.Close()
 
 	proc.Wait(ctx)
 
@@ -190,27 +212,37 @@ func TestRuntime_Start_WithShellWrap(t *testing.T) {
 	}
 }
 
-func TestRuntime_Start_OutputCapture(t *testing.T) {
-	rt, err := New()
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
+func TestRuntime_KnowsTheProcessItStarted(
+	t *testing.T,
+) {
+	rt, err := New(NewTicker)
+	require.NoError(t, err)
+	config := NewConfig([]string{waiting})
+	config.ShellWrap = true
+	before := time.Now().Add(-2 * time.Second)
+	proc, err := rt.Start(t.Context(), config)
+	require.NoError(t, err)
+	pid := proc.PID()
 
-	ctx := context.Background()
-	config := NewConfig([]string{"echo", "hello"})
+	started := rt.StartedAt(pid)
+	programs, err := rt.Programs(t.Context())
 
-	proc, err := rt.Start(ctx, config)
-	if err != nil {
-		t.Fatalf("Start() error = %v", err)
-	}
-	defer proc.Close()
+	require.NoError(t, err)
+	assert.WithinRange(t, started, before, time.Now().Add(2*time.Second))
+	assert.True(t, slices.ContainsFunc(programs, func(
+		program Program,
+	) bool {
+		return program.PID == pid
+	}))
+	assert.True(t, rt.IsSame(pid, started))
+	assert.False(t, rt.IsSame(pid, started.Add(-time.Hour)))
+	assert.False(t, rt.IsSame(pid, time.Time{}))
+	assert.False(t, rt.IsSame(0, started))
 
-	proc.Wait(ctx)
-
-	output := proc.Output()
-	if output == "" {
-		t.Error("Output() should not be empty after process completes")
-	}
+	require.NoError(t, rt.End(t.Context(), pid, time.Minute))
+	<-proc.Done()
+	assert.False(t, rt.IsSame(pid, started))
+	assert.True(t, rt.StartedAt(pid).IsZero())
 }
 
 func TestNewConfig_Defaults(t *testing.T) {
@@ -227,25 +259,28 @@ func TestNewConfig_Defaults(t *testing.T) {
 	}
 }
 
-func TestProcessAlive_CurrentProcess(t *testing.T) {
-	rt, err := New()
+func TestProcessAlive_CurrentProcess(
+	t *testing.T,
+) {
+	rt, err := New(NewTicker)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	pid := 1 // PID 1 (init) is always alive on Unix
+	pid := 1
 	if !rt.ProcessAlive(pid) {
 		t.Logf("PID 1 reported not alive — may be in a container without init")
 	}
 }
 
-func TestProcessAlive_DeadPID(t *testing.T) {
-	rt, err := New()
+func TestProcessAlive_DeadPID(
+	t *testing.T,
+) {
+	rt, err := New(NewTicker)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	// PID 0 is never a valid process PID.
 	if rt.ProcessAlive(0) {
 		t.Error("ProcessAlive(0) should return false")
 	}

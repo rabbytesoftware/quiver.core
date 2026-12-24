@@ -14,9 +14,11 @@ import (
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
 )
 
-func newTestSetup(t *testing.T) (*handler, runtime.Runtime) {
+func newTestSetup(
+	t *testing.T,
+) (*handler, runtime.Runtime) {
 	t.Helper()
-	rt, err := runtime.New()
+	rt, err := runtime.New(runtime.NewTicker)
 	require.NoError(t, err)
 	return NewHandler(rt).(*handler), rt
 }

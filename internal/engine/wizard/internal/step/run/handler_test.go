@@ -22,9 +22,11 @@ import (
 
 const testNSKey = "test/user/repo/arrow"
 
-func newTestHandler(t *testing.T) wizstep.Handler[domainstep.RunStep] {
+func newTestHandler(
+	t *testing.T,
+) wizstep.Handler[domainstep.RunStep] {
 	t.Helper()
-	rt, err := runtime.New()
+	rt, err := runtime.New(runtime.NewTicker)
 	require.NoError(t, err)
 	return steprun.NewHandler(rt)
 }
@@ -322,11 +324,10 @@ func TestHandler_Execute_UINilEmit_NoPanic(t *testing.T) {
 	})
 }
 
-// capturingRuntime records the config a step is started with, so the two
-// properties that matter can be asserted without running a shell: what reaches
-// the process, and what does not. sh and cmd.exe disagree on every construct a
-// shell-based assertion would use, and neither disagreement is Quiver's.
-type capturingRuntime struct{ got *runtime.Config }
+type capturingRuntime struct {
+	runtime.Runtime
+	got *runtime.Config
+}
 
 func (r *capturingRuntime) Start(
 	_ context.Context,
@@ -335,16 +336,6 @@ func (r *capturingRuntime) Start(
 	r.got = cfg
 	return nil, errors.New("captured")
 }
-
-func (r *capturingRuntime) SignalPID(
-	_ context.Context,
-	_ int,
-	_ domainstep.SignalKind,
-) error {
-	return nil
-}
-
-func (r *capturingRuntime) ProcessAlive(_ int) bool { return false }
 
 func capturedConfig(
 	t *testing.T,
@@ -386,8 +377,10 @@ func TestHandler_Execute_VarsNeverReachTheProcessEnvironment(t *testing.T) {
 	assert.Empty(t, cfg.Env)
 }
 
-// errRuntime is a runtime.Runtime whose Start always fails.
-type errRuntime struct{ err error }
+type errRuntime struct {
+	runtime.Runtime
+	err error
+}
 
 func (r errRuntime) Start(
 	_ context.Context,
@@ -395,16 +388,6 @@ func (r errRuntime) Start(
 ) (runtime.Process, error) {
 	return nil, r.err
 }
-
-func (r errRuntime) SignalPID(
-	_ context.Context,
-	_ int,
-	_ domainstep.SignalKind,
-) error {
-	return nil
-}
-
-func (r errRuntime) ProcessAlive(_ int) bool { return false }
 
 func TestHandler_Execute_StartError(t *testing.T) {
 	wantErr := errors.New("start failed")

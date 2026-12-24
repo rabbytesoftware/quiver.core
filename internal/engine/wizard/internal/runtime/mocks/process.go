@@ -16,7 +16,6 @@ type Process struct {
 	StopErr      error
 	KillErr      error
 	InterruptErr error
-	CloseErr     error
 }
 
 func NewProcess(
@@ -77,22 +76,4 @@ func (m *Process) Done() <-chan struct{} {
 	return ch
 }
 
-func (m *Process) Close() error { return m.CloseErr }
-
 func (m *Process) ExitCode() int { return 0 }
-
-func (m *Process) Output() string { return "" }
-
-func (m *Process) Error() string { return "" }
-
-func (m *Process) StreamOutput() <-chan string {
-	ch := make(chan string)
-	close(ch)
-	return ch
-}
-
-func (m *Process) StreamError() <-chan string {
-	ch := make(chan string)
-	close(ch)
-	return ch
-}

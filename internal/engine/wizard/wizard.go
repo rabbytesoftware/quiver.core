@@ -126,7 +126,7 @@ func New(
 	extractMaxBytes int64,
 	opts ...Option,
 ) (Wizard, error) {
-	rt, err := wizrt.New()
+	rt, err := wizrt.New(wizrt.NewTicker)
 	if err != nil {
 		return nil, err
 	}

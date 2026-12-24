@@ -24,15 +24,7 @@ func newProcess(
 ) (Process, error) {
 	if config.ShellWrap {
 		joined := strings.Join(config.Command, " ")
-		config = &models.Config{
-			Command:     []string{"sh", "-c", joined},
-			WorkDir:     config.WorkDir,
-			Env:         config.Env,
-			Timeout:     config.Timeout,
-			KillTimeout: config.KillTimeout,
-			StopTimeout: config.StopTimeout,
-			BufferSize:  config.BufferSize,
-		}
+		config = config.WithCommand([]string{"sh", "-c", joined})
 	}
 
 	base, err := newBaseProcess(ctx, config)
@@ -42,18 +34,7 @@ func newProcess(
 
 	base.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
-	// exec.CommandContext's own cancellation kills the single spawned PID,
-	// which leaks exactly what signalGroup exists to prevent: a cancelled
-	// one-shot step — the only kind wizard.Shutdown cancels — would leave
-	// whatever its shell forked still running. ESRCH here only means the
-	// process beat the cancellation to it, which is the outcome cancelling
-	// wanted anyway.
-	base.cmd.Cancel = func() error {
-		if err := signalGroup(base.PID(), syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-			return err
-		}
-		return nil
-	}
+	base.cmd.Cancel = base.killGroup
 
 	p := &unixProcess{baseProcess: base}
 
@@ -62,6 +43,13 @@ func newProcess(
 	}
 
 	return p, nil
+}
+
+func (p *baseProcess) killGroup() error {
+	if err := signalGroup(p.PID(), syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	return nil
 }
 
 func (p *unixProcess) Stop(
@@ -192,13 +180,52 @@ func signalPID(
 		return fmt.Errorf("unsupported signal: %s: %w", sig, models.ErrInvalidSignal)
 	}
 
-	// Every PID that reaches here was emitted by run's own step handler from a
-	// process newProcess spawned, so it is always a group leader and the
-	// group-wide delivery signalGroup performs is the one a lifecycle `stop`
-	// step means: reach the step's shell and whatever it forked, not the
-	// wrapper alone.
-	if err := signalGroup(pid, osSig); err != nil {
+	if err := syscall.Kill(signalTarget(pid), osSig); err != nil {
 		return fmt.Errorf("signalPID %d: %w", pid, err)
+	}
+	return nil
+}
+
+func signalTarget(
+	pid int,
+) int {
+	if group, err := syscall.Getpgid(pid); err == nil && group != pid {
+		return pid
+	}
+	return -pid
+}
+
+func end(
+	ctx context.Context,
+	pid int,
+	patience time.Duration,
+	ticks <-chan time.Time,
+) error {
+	target := signalTarget(pid)
+	gone := func() bool { return syscall.Kill(target, 0) != nil }
+
+	if err := askToEnd(target, syscall.SIGTERM); err != nil {
+		return err
+	}
+	if awaitGone(ctx, gone, patience, ticks) {
+		return nil
+	}
+
+	if err := askToEnd(target, syscall.SIGKILL); err != nil {
+		return err
+	}
+	if !awaitGone(ctx, gone, cancelGrace, ticks) {
+		return fmt.Errorf("end %d: %w", pid, models.ErrKillTimeout)
+	}
+	return nil
+}
+
+func askToEnd(
+	target int,
+	sig syscall.Signal,
+) error {
+	if err := syscall.Kill(target, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return fmt.Errorf("signal %d: %w", target, err)
 	}
 	return nil
 }

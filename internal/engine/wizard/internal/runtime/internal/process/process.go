@@ -2,6 +2,8 @@ package process
 
 import (
 	"context"
+	"fmt"
+	"time"
 
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
@@ -18,13 +20,7 @@ type Process interface {
 	Interrupt(ctx context.Context) error
 
 	Wait(ctx context.Context) error
-	Close() error
 	ExitCode() int
-
-	Output() string
-	Error() string
-	StreamOutput() <-chan string
-	StreamError() <-chan string
 }
 
 func New(
@@ -42,8 +38,45 @@ func SignalPID(
 	return signalPID(ctx, pid, sig)
 }
 
-// IsAlive reports whether a process with the given PID is currently running.
-// Returns false on Windows (safe default: treat as dead, trigger recovery).
-func IsAlive(pid int) bool {
+func IsAlive(
+	pid int,
+) bool {
 	return isAlive(pid)
+}
+
+func End(
+	ctx context.Context,
+	pid int,
+	patience time.Duration,
+	ticks <-chan time.Time,
+) error {
+	if pid <= 0 {
+		return fmt.Errorf("invalid PID: %d", pid)
+	}
+	return end(ctx, pid, patience, ticks)
+}
+
+func awaitGone(
+	ctx context.Context,
+	gone func() bool,
+	patience time.Duration,
+	ticks <-chan time.Time,
+) bool {
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+
+	for !gone() && ctx.Err() == nil {
+		awaitTick(ctx, ticks)
+	}
+	return gone()
+}
+
+func awaitTick(
+	ctx context.Context,
+	ticks <-chan time.Time,
+) {
+	select {
+	case <-ctx.Done():
+	case <-ticks:
+	}
 }

@@ -1,8 +1,11 @@
 package models
 
 import (
+	"os"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestNewConfig_Defaults(t *testing.T) {
@@ -65,4 +68,27 @@ func TestConfig_Validate_Valid(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Errorf("Validate() = %v, want nil", err)
 	}
+}
+
+func TestConfig_WithCommand_ChangesOnlyTheCommand(
+	t *testing.T,
+) {
+	config := &Config{
+		Command:     []string{"echo hi"},
+		WorkDir:     "/work",
+		Env:         map[string]string{"KEY": "value"},
+		Timeout:     time.Second,
+		KillTimeout: 2 * time.Second,
+		StopTimeout: 3 * time.Second,
+		ShellWrap:   true,
+		Output:      os.Stdout,
+	}
+	want := *config
+	want.Command = []string{"sh", "-c", "echo hi"}
+	want.ShellWrap = false
+
+	got := config.WithCommand([]string{"sh", "-c", "echo hi"})
+
+	assert.Equal(t, &want, got)
+	assert.Equal(t, []string{"echo hi"}, config.Command)
 }

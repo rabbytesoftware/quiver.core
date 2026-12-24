@@ -4,7 +4,6 @@ import (
 	"context"
 	"runtime"
 	"testing"
-	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
@@ -16,7 +15,9 @@ func longRunning() string {
 	return "sleep 60"
 }
 
-func TestWait_CancelledContextReturnsOnlyOnceTheProcessIsGone(t *testing.T) {
+func TestWait_CancelledContextReturnsOnlyOnceTheProcessIsGone(
+	t *testing.T,
+) {
 	config := models.NewConfig([]string{longRunning()})
 	config.ShellWrap = true
 	ctx, cancel := context.WithCancel(context.Background())
@@ -26,21 +27,11 @@ func TestWait_CancelledContextReturnsOnlyOnceTheProcessIsGone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newProcess() error = %v", err)
 	}
-	t.Cleanup(func() { _ = proc.Close() })
 	pid := proc.PID()
 
-	waited := make(chan error, 1)
-	go func() { waited <- proc.Wait(ctx) }()
-	time.Sleep(200 * time.Millisecond)
 	cancel()
-
-	select {
-	case err := <-waited:
-		if err != context.Canceled {
-			t.Fatalf("Wait() error = %v, want context.Canceled", err)
-		}
-	case <-time.After(cancelGrace + 5*time.Second):
-		t.Fatal("Wait() did not return after the context was cancelled")
+	if err := proc.Wait(ctx); err != context.Canceled {
+		t.Fatalf("Wait() error = %v, want context.Canceled", err)
 	}
 
 	select {

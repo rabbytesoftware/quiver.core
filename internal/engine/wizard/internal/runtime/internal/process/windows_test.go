@@ -4,15 +4,16 @@ package process
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
@@ -21,33 +22,15 @@ import (
 func runShellWrapped(
 	t *testing.T,
 	command string,
-) Process {
+) (string, int) {
 	t.Helper()
 
-	config := models.NewConfig([]string{command})
-	config.ShellWrap = true
-
-	proc, err := newProcess(context.Background(), config)
-	if err != nil {
-		t.Fatalf("newProcess(%s) error = %v", command, err)
-	}
-	t.Cleanup(func() { _ = proc.Close() })
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	if err := proc.Wait(ctx); err != nil {
-		t.Fatalf("Wait(%s) error = %v", command, err)
-	}
-
-	return proc
+	return printedBy(t, shell(command))
 }
 
-// The whole point of the fix, run for real: a quoted path that contains a
-// space has to survive into cmd's own parser. Before CmdLine was set, go
-// escaped the quotes as \" and the backslashes landed inside the path, so the
-// installed case answered "not installed" and no error was raised anywhere.
-func TestWindowsProcess_ShellWrap_QuotedPathWithSpacesIsFound(t *testing.T) {
+func TestWindowsProcess_ShellWrap_QuotedPathWithSpacesIsFound(
+	t *testing.T,
+) {
 	dir := filepath.Join(t.TempDir(), "Program Files", "Quiver")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
@@ -68,27 +51,21 @@ func TestWindowsProcess_ShellWrap_QuotedPathWithSpacesIsFound(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			command := `if exist "` + tc.path + `" (exit 0) else (exit 1)`
 
-			if got := runShellWrapped(t, command).ExitCode(); got != tc.wantExit {
-				t.Errorf("ExitCode = %d, want %d for %s", got, tc.wantExit, command)
-			}
+			_, got := runShellWrapped(t, command)
+
+			require.Equal(t, tc.wantExit, got)
 		})
 	}
 }
 
-// A command that itself OPENS with a quote is the case a bare paste-in would
-// still have broken: with no wrapper quotes added, cmd's own second quoting
-// rule sees the command's leading quote as the line's first character and
-// strips it together with the line's last quote, corrupting the command's own
-// quoting rather than removing a pair that belongs to quiver. Bracketing adds
-// its own outer pair first, so the character cmd's rule 2 finds at that
-// position is quiver's, not the command's: exactly what cmdline_test.go's
-// "quoted path with arguments" case pins at the string level. This test runs
-// the same shape through a real cmd.exe, by invoking a copy of cmd.exe itself
-// from a quoted, space-containing path with a further-quoted argument.
-func TestWindowsProcess_ShellWrap_LeadingQuotedCommandIsFound(t *testing.T) {
+func TestWindowsProcess_ShellWrap_LeadingQuotedCommandIsFound(
+	t *testing.T,
+) {
 	systemCmd := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
 	data, err := os.ReadFile(systemCmd)
 	if err != nil {
@@ -101,28 +78,24 @@ func TestWindowsProcess_ShellWrap_LeadingQuotedCommandIsFound(t *testing.T) {
 	}
 
 	nested := filepath.Join(dir, "nested.exe")
-	if err := os.WriteFile(nested, data, 0o755); err != nil { // #nosec -- a real, runnable cmd.exe copy is the point of this test
+	if err := os.WriteFile(nested, data, 0o755); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	// The command handed to runShellWrapped is itself the "` + <quoted path> +
-	// `" /C echo "..." shape cmdline_test.go already pins at the string level:
-	// it opens with a quote (the copied cmd.exe's own quoted path) and carries
-	// a second, later quoted segment (echo's argument).
 	command := `"` + nested + `" /C echo found-the-nested-invocation`
-	proc := runShellWrapped(t, command)
+	got, exit := runShellWrapped(t, command)
 
-	if got := proc.ExitCode(); got != 0 {
-		t.Errorf("ExitCode = %d, want 0 for %s", got, command)
+	if exit != 0 {
+		t.Errorf("ExitCode = %d, want 0 for %s", exit, command)
 	}
-	if got := proc.Output(); !strings.Contains(got, "found-the-nested-invocation") {
+	if !strings.Contains(got, "found-the-nested-invocation") {
 		t.Errorf("Output = %q, want it to contain %q", got, "found-the-nested-invocation")
 	}
 }
 
-// The simpler shapes that already worked have to keep working: setting CmdLine
-// changes the bytes cmd receives for every run step, not only quoted ones.
-func TestWindowsProcess_ShellWrap_UnquotedCommandsStillRun(t *testing.T) {
+func TestWindowsProcess_ShellWrap_UnquotedCommandsStillRun(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name     string
 		command  string
@@ -137,15 +110,13 @@ func TestWindowsProcess_ShellWrap_UnquotedCommandsStillRun(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			proc := runShellWrapped(t, tc.command)
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			printed, got := runShellWrapped(t, tc.command)
 
-			if got := proc.ExitCode(); got != tc.wantExit {
-				t.Errorf("ExitCode = %d, want %d for %s", got, tc.wantExit, tc.command)
-			}
-			if tc.wantOut != "" && !strings.Contains(proc.Output(), tc.wantOut) {
-				t.Errorf("Output = %q, want it to contain %q", proc.Output(), tc.wantOut)
-			}
+			require.Equal(t, tc.wantExit, got)
+			require.Contains(t, printed, tc.wantOut)
 		})
 	}
 }
@@ -160,7 +131,6 @@ func TestWindowsProcess_ShellWrap_SetsCmdLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newProcess() error = %v", err)
 	}
-	t.Cleanup(func() { _ = proc.Close() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -189,7 +159,6 @@ func TestWindowsProcess_WithoutShellWrap_LeavesCmdLineEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newProcess() error = %v", err)
 	}
-	t.Cleanup(func() { _ = proc.Close() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -231,7 +200,6 @@ func TestWindowsProcess_StepsAreCreatedWithoutAConsoleWindow(t *testing.T) {
 			if err != nil {
 				t.Fatalf("newProcess() error = %v", err)
 			}
-			t.Cleanup(func() { _ = proc.Close() })
 
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
@@ -270,66 +238,66 @@ func TestWindowsShellCommandLine_GoEscapingWouldMangleTheProbe(t *testing.T) {
 	}
 }
 
-// childOf returns the PID of a direct child of parent, or 0 when it has none.
-func childOf(t *testing.T, parent int) int {
+func startTree(
+	t *testing.T,
+) (Process, io.Reader) {
 	t.Helper()
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
 
-	script := "(Get-CimInstance Win32_Process -Filter 'ParentProcessId=" + strconv.Itoa(parent) + "' | Select-Object -First 1).ProcessId"
-	out, err := exec.Command("powershell", "-NoProfile", "-Command", script).Output()
-	if err != nil {
-		t.Fatalf("listing children of %d: %v", parent, err)
-	}
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-	return pid
+	config := shell("ping -n 120 127.0.0.1")
+	config.Output = writer
+	proc, err := newProcess(t.Context(), config)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	_, err = reader.Read(make([]byte, 1))
+	require.NoError(t, err)
+	return proc, reader
 }
 
-func pidRunning(t *testing.T, pid int) bool {
-	t.Helper()
-
-	out, err := exec.Command("tasklist", "/FI", "PID eq "+strconv.Itoa(pid), "/NH").Output()
-	if err != nil {
-		t.Fatalf("tasklist: %v", err)
+func TestWindowsProcess_EveryWayToEndIt_ReachesTheChildToo(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		end  func(Process) error
+	}{
+		{"stop", func(
+			proc Process,
+		) error {
+			return proc.Stop(context.Background())
+		}},
+		{"end", func(
+			proc Process,
+		) error {
+			return End(context.Background(), proc.PID(), time.Minute, time.Tick(time.Millisecond))
+		}},
 	}
-	return strings.Contains(string(out), " "+strconv.Itoa(pid)+" ")
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			proc, reader := startTree(t)
+
+			require.NoError(t, tc.end(proc))
+
+			_, err := io.Copy(io.Discard, reader)
+			require.NoError(t, err)
+			require.False(t, isAlive(proc.PID()))
+		})
+	}
 }
 
-// A shell-wrapped step is cmd.exe /C <command>, so the program the step runs
-// is a child of cmd. Stopping the step has to take that child with it, or it
-// outlives its run: an arrow's ui server would keep running, unreachable.
-func TestWindowsProcess_Stop_KillsTheWholeTree(t *testing.T) {
-	config := models.NewConfig([]string{"ping -n 120 127.0.0.1 >nul"})
-	config.ShellWrap = true
+func TestEnd_NothingThere_IsDone(
+	t *testing.T,
+) {
+	proc, err := newProcess(t.Context(), shell("exit 0"))
+	require.NoError(t, err)
+	<-proc.Done()
 
-	proc, err := newProcess(context.Background(), config)
-	if err != nil {
-		t.Fatalf("newProcess() error = %v", err)
-	}
-	t.Cleanup(func() { _ = proc.Close() })
-
-	var child int
-	deadline := time.Now().Add(15 * time.Second)
-	for child == 0 && time.Now().Before(deadline) {
-		child = childOf(t, proc.PID())
-		time.Sleep(200 * time.Millisecond)
-	}
-	if child == 0 {
-		t.Fatal("the shell never started its child")
-	}
-	t.Cleanup(func() { _ = exec.Command("taskkill", "/F", "/PID", strconv.Itoa(child)).Run() })
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := proc.Stop(ctx); err != nil {
-		t.Fatalf("Stop() error = %v", err)
-	}
-
-	deadline = time.Now().Add(10 * time.Second)
-	for pidRunning(t, child) && time.Now().Before(deadline) {
-		time.Sleep(200 * time.Millisecond)
-	}
-	if pidRunning(t, child) {
-		t.Errorf("child %d outlived Stop: only the shell was killed", child)
-	}
+	require.NoError(t, End(t.Context(), proc.PID(), time.Minute, nil))
 }
 
 func TestIsAlive_FollowsTheProcess(t *testing.T) {

@@ -84,7 +84,7 @@ func newRunner(
 	extractMaxBytes int64,
 ) runner.Runner {
 	t.Helper()
-	rt, err := wizrt.New()
+	rt, err := wizrt.New(wizrt.NewTicker)
 	require.NoError(t, err)
 	return runner.New(rt, shelf.New(shelf.WithSandboxHome(home)), depExec, extractMaxBytes)
 }

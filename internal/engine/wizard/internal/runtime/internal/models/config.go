@@ -1,6 +1,9 @@
 package models
 
-import "time"
+import (
+	"os"
+	"time"
+)
 
 type Config struct {
 	Command     []string
@@ -9,7 +12,7 @@ type Config struct {
 	Timeout     time.Duration
 	KillTimeout time.Duration
 	StopTimeout time.Duration
-	BufferSize  int
+	Output      *os.File
 	ShellWrap   bool
 }
 
@@ -33,4 +36,13 @@ func (c *Config) Validate() error {
 		return ErrInvalidTimeout
 	}
 	return nil
+}
+
+func (c *Config) WithCommand(
+	command []string,
+) *Config {
+	next := *c
+	next.Command = command
+	next.ShellWrap = false
+	return &next
 }

@@ -44,15 +44,7 @@ func newProcess(
 	if shellWrapped {
 		cmdLine = windowsShellCommandLine(config.Command)
 		joined := strings.Join(config.Command, " ")
-		config = &models.Config{
-			Command:     []string{windowsShell, windowsShellFlag, joined},
-			WorkDir:     config.WorkDir,
-			Env:         config.Env,
-			Timeout:     config.Timeout,
-			KillTimeout: config.KillTimeout,
-			StopTimeout: config.StopTimeout,
-			BufferSize:  config.BufferSize,
-		}
+		config = config.WithCommand([]string{windowsShell, windowsShellFlag, joined})
 	}
 
 	base, err := newBaseProcess(ctx, config)
@@ -60,25 +52,12 @@ func newProcess(
 		return nil, err
 	}
 
-	// Command still resolves cmd.exe into the application name CreateProcess is
-	// given, but the line cmd itself re-parses comes from here. A step that is
-	// not shell-wrapped is left alone: it runs an executable directly, and Go's
-	// escaping is the right escaping for that.
 	base.cmd.SysProcAttr = noWindowAttrs()
 	if shellWrapped {
 		base.cmd.SysProcAttr.CmdLine = cmdLine
 	}
 
-	// exec.CommandContext's own cancellation kills the single spawned PID,
-	// which for a shell-wrapped step is only cmd.exe: whatever it launched
-	// would outlive the step. See killTree.
-	base.cmd.Cancel = func() error {
-		pid := base.PID()
-		if err := killTree(pid); err != nil && !isProcessGone(err) {
-			return base.cmd.Process.Kill()
-		}
-		return nil
-	}
+	base.cmd.Cancel = base.killSpawnedTree
 
 	p := &windowsProcess{baseProcess: base}
 
@@ -87,6 +66,13 @@ func newProcess(
 	}
 
 	return p, nil
+}
+
+func (p *baseProcess) killSpawnedTree() error {
+	if err := killTree(p.PID()); err != nil && !isProcessGone(err) {
+		return p.cmd.Process.Kill()
+	}
+	return nil
 }
 
 func (p *windowsProcess) Stop(
@@ -261,6 +247,24 @@ func signalPID(
 	default:
 		return fmt.Errorf("unsupported signal: %s", sig)
 	}
+}
+
+func end(
+	ctx context.Context,
+	pid int,
+	_ time.Duration,
+	ticks <-chan time.Time,
+) error {
+	gone := func() bool { return !isAlive(pid) }
+	if gone() {
+		return nil
+	}
+
+	killErr := killTree(pid)
+	if awaitGone(ctx, gone, cancelGrace, ticks) {
+		return nil
+	}
+	return fmt.Errorf("end %d: %w", pid, errors.Join(models.ErrKillTimeout, killErr))
 }
 
 func isProcessGone(err error) bool {
