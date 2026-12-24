@@ -204,7 +204,8 @@ func (d *deps) StopIfRunning(
 func requireStopped(
 	ended domainRuntime.ArrowRuntime,
 ) error {
-	if ended.State == domain.ArrowStateRunning {
+	isGoingOn := ended.State == domain.ArrowStateRunning || ended.State == domain.ArrowStateDetached
+	if isGoingOn {
 		return apperrors.NewStateViolation("stop", string(ended.State))
 	}
 	return nil

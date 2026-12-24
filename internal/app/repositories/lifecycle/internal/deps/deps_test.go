@@ -1586,23 +1586,39 @@ func TestStopIfRunning(t *testing.T) {
 	}
 }
 
-func TestStopIfRunning_TheProgramGoesOn_SaysSo(
-	t *testing.T,
-) {
+func stopEndingAs(
+	state domain.ArrowState,
+) *mocks.MockRuntime {
 	told := make(chan domainRuntime.ArrowRuntime, 1)
-	told <- domainRuntime.ArrowRuntime{State: domain.ArrowStateRunning}
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
+	told <- domainRuntime.ArrowRuntime{State: state}
+	return &mocks.MockRuntime{
+		GetStateFn: func(
+			context.Context,
+			domain.Namespace,
+		) (domain.ArrowState, error) {
 			return domain.ArrowStateRunning, nil
 		},
-		ListenEndedFn: func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+		ListenEndedFn: func(
+			context.Context,
+			domain.Namespace,
+		) (<-chan domainRuntime.ArrowRuntime, func(), error) {
 			return told, func() {}, nil
 		},
 	}
+}
 
-	err := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).deps.StopIfRunning(t.Context(), rollingRow)
+func TestStopIfRunning_TheProgramGoesOn_SaysSo(
+	t *testing.T,
+) {
+	for _, state := range []domain.ArrowState{domain.ArrowStateRunning, domain.ArrowStateDetached} {
+		t.Run(string(state), func(
+			t *testing.T,
+		) {
+			err := newUC(&mocks.MockArrow{}, stopEndingAs(state), &mocks.MockGraph{}).deps.StopIfRunning(t.Context(), rollingRow)
 
-	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+			assert.ErrorIs(t, err, apperrors.ErrStateViolation)
+		})
+	}
 }
 
 func TestRuntimeInstall_MarksTheArrowUserInstalledFirst(t *testing.T) {
