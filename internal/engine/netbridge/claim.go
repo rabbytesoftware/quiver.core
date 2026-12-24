@@ -3,7 +3,7 @@ package netbridge
 type claim int
 
 const (
-	unclaimed claim = iota
-	claimedByAnother
+	claimedByAnother claim = iota
+	unclaimed
 	notClosedYet
 )
