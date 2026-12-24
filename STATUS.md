@@ -1,5 +1,5 @@
-WORKING output at 7c82d6d6 merged, checks running
-2026-12-24T21:28:51Z
+WORKING output joined 01d459cd
+2026-12-24T21:42:30Z
 
 Report, code only.
 
@@ -44,6 +44,23 @@ Checks on 68f90425
 - go test ./...: 285 packages passed, 1 failed, engine/netbridge with the two IPv6 tests. go test -race on core/fns/... and methodlist: 5 packages passed.
 - tests/integration with -race: 23 packages passed. The merge changes .gitattributes, one document and one unit test file, so Go answered 22 of them, and the unchanged unit packages, from its cache of the runs above.
 
+Join: output at 7c82d6d6, 01d459cd
+On b988305b, whose report follows below.
+
+Decided
+- tests/integration/killed and its three arrows are those of the output part.
+- AGENTS.md names internal/savednumber and internal/placement in the same sentence.
+- recovery_row_test.go keeps the tests of both: whose a saved number is, and what is recorded of an arrow's app when a run was cut off. 498 lines.
+- Read for sense: a detached row whose number was given anew is now interrupted at a start. It records nothing of the app, because only rows that install, update or uninstall do. runtime/internal has 14 source files.
+- The mends of startable on top are unchanged. The four test files without a source are gone with the output part.
+
+Checks on 01d459cd
+- gofmt, build, vet (linux with and without the integration tag, windows, darwin), golangci-lint --new-from-rev=62dbe360 (0 findings), build-docs (no difference): clean.
+- go test ./...: 286 packages passed, 1 failed, engine/netbridge with TestIsListenedOn and TestIsAnswered: no IPv6 here.
+- test-coverage in golang:1.26-alpine itself, as root, with the flags of ci.yml: 286 packages passed, the same one failed; 97.0 % in all. The packages were split over two containers, each with -p 1 -parallel 1. The three tests that failed there before pass.
+- tests/integration with -race: 23 packages passed, none from the cache.
+- Not run on macOS or Windows; no long repeated runs, as said.
+
 Join: output, b988305b
 f7df2052 merged as 080fbbba; b988305b mends a test on top.
 
@@ -74,6 +91,4 @@ For the session on claude/atlantis-runaway; nothing of it is changed here
 - Memory: the 10 GB Core itself left no dump. One started by hand whose folder was removed after 1 second, with network, went from 0.3 to 1.4 GB in 40 seconds. Its dump shows discovery.verifyOne > gitFetcher.Fetch > cloneRepo > go-git CloneContext: the home refresh clones a repository. Once in one try; the same start with its folder kept stayed at 0.33 GB, and so did, without network, the ones that lost folder, socket or output. Whether the lost folder matters or only which repository is cloned isn't known.
 
 Not done or not certain
-- engine/wizard/internal/runtime/internal/process has four test files without a source beside them, from output at f7df2052. Not touched, because work on that part goes on.
-- The newer commits of claude/atlantis-output aren't in it.
 - The coverage job fails on b988305b with three tests of output that ask for GNU programs; they are mended in that part. From the next join on the checks include that job. Docker works on this machine, so it runs in golang:1.26-alpine itself, as root. A trial on b988305b: 283 packages passed; engine/wizard (the browser test, and one that hangs until the 10 minutes are over), its process package (`ps -p`) and netbridge (IPv6) failed; coverage 96.8 %, without what the hanging package would have added.
