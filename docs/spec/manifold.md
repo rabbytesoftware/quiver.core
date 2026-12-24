@@ -91,7 +91,7 @@ The resolver layer takes a `Namespace` and returns raw manifest bytes plus the f
 | Fetcher | When it applies | How it fetches |
 |---|---|---|
 | `httpFetcher` | `namespace.Domain()` is in `metadata.GetPlatforms()` (currently `github.com`, `gitlab.com`, `bitbucket.org`) | Single `GET` against the platform's `RawURL` template, substituting `{user}/{repo}/{branch}/{file}`. Branch defaults to the platform's `DefaultBranch` (currently `main`) unless `namespace.Ref()` overrides it. |
-| `gitFetcher` | Always, for what a person named (universal fallback); never for what Core reads by itself | `gogit.CloneContext` with `Depth=1` into `memory.NewStorage()` + `memfs.New()`, optionally pinned to `Ref()` as tag (then retried as branch). Reads the file from the in-memory worktree. |
+| `gitFetcher` | Always, for what a person named (universal fallback); never for what Core reads by itself | Asks the server for the one commit `Ref()` names, as a tag, then as a branch, and for the one file, over git's own protocol, into a folder that is removed afterwards. See below. |
 
 The resolver hands each fetcher that returns `CanResolve(ns) == true` the full candidate list, in fetcher order: every candidate over HTTP, then every candidate via git. First success wins. When none succeeds, the failures are returned together, and only absence everywhere is `ErrManifestNotFound`.
 
@@ -115,6 +115,17 @@ git still runs. A ref naming a branch trusts the raw 404 too: a manifest
 pushed to that branch moments ago can still 404 while the host's raw CDN serves a cached miss,
 so Fletcher may synthesize for it until the cache expires. The declared manifest wins on the
 next re-resolve (vault TTL, refresh or update), so this only delays the switch.
+
+**What a fetch through git costs** (`resolvers/internal/repofile`). It holds nothing but the one
+file in memory. A server that offers `filter` and `allow-reachable-sha1-in-want` (GitHub and
+GitLab do) is asked for the commit and its trees without any file, and then for the file. Any
+other server sends the whole snapshot of that one commit. Either goes to a folder of its own under
+`~/.quiver/clones`, which is removed however the fetch ends; what a Core that was killed left there
+is removed when the next one starts. Two run at a time in the whole of Core, the next ones wait.
+Together the files of one fetch may take 256 MB. More ends it with `ErrRepositoryTooLarge`, and the
+person reads that the repository is too large. Every read and write of these files asks whether the
+fetch is still wanted, because go-git looks at the context only while it downloads: resolving the
+deltas of a large repository went on long after its time was over.
 
 Filename candidates per call:
 
@@ -154,7 +165,7 @@ sequenceDiagram
         end
         alt H failed, or found nothing without a ref
             R->>G: Fetch(ctx, ns, file, timeout)
-            G->>Web: clone --depth=1 (memory)
+            G->>Web: the commit, its trees, the one file
             alt found
                 G-->>R: ([]byte, nil)
             else missing path
@@ -167,7 +178,7 @@ sequenceDiagram
     R-->>M: (bytes, filename, err)
 ```
 
-Every fetch derives a `context.WithTimeout(ctx, fetchTimeout)`. The timeout is constructor-injected and defaults to 30s; a tighter caller deadline always wins. The git fetcher's tag-then-branch retry happens only when `Ref()` is non-empty, since `gogit` requires a `ReferenceName` to disambiguate.
+Every fetch derives a `context.WithTimeout(ctx, fetchTimeout)`. The timeout is constructor-injected and defaults to 30s; a tighter caller deadline always wins. The git fetcher looks for `Ref()` among the tags, then among the branches; without one it takes the head. A commit is neither, and is `ErrFetchFailed`.
 
 Resolver-side errors:
 
@@ -176,6 +187,7 @@ Resolver-side errors:
 | `resolver.ErrNotFound` | Manifest file does not exist at any candidate path on the remote (HTTP 404 or missing path in cloned worktree). |
 | `resolver.ErrManifestNotFound` | Wraps `ErrNotFound`; returned only when **every** fetcher definitively reported the file absent, or when HTTP alone reported it absent at a pinned ref (`resolvers.ErrAbsentAtRef`, see above). A transport, timeout or rate-limit failure on any fetcher that ran keeps its own error instead. This is the only error that lets Fletcher run (§4.1). |
 | `resolver.ErrFetchFailed` | Network/transport failure: non-2xx HTTP status, clone failure, body read error, etc. |
+| `resolver.ErrRepositoryTooLarge` | Wraps `ErrFetchFailed`: a fetch through git passed its limit on disk. |
 | `resolver.ErrUnsupportedPlatform` | Reserved for namespaces whose domain neither HTTP nor git can serve (currently unused — git is universal). |
 
 ### 4.1 Fletcher — synthesized manifests
@@ -640,7 +652,7 @@ Callers use `errors.Is` for the sentinels and `errors.As` for `RuleErrors` / `Am
 
 ## 9. Constraints and non-goals
 
-- No disk I/O. All clones go through `memory.NewStorage()` + `memfs.New()`; HTTP responses are buffered into memory; YAML is parsed in-place. Persistence is `vault`'s job.
+- No persistence. A fetch through git uses a folder of its own, which is gone when it ends; HTTP responses are buffered into memory; YAML is parsed in-place. Persistence is `vault`'s job.
 - No event emission, no command bus, no orchestration. Pure functions over namespaces.
 - No authentication. Public repositories only.
 - No mutation of the input bytes. The bytes returned from `ResolveArrow` are exactly what was fetched; the parsed aggregate is a separate value.

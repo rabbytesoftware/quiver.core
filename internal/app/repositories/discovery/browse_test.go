@@ -480,7 +480,7 @@ func TestBrowse_ManyRepositoriesWithoutAManifest_ClonesNone(
 		) {
 			git, asked := gitHost(t)
 			lookup := answerAll(t, tc.status)
-			m := manifold.NewWithResolvers(manifoldresolver.New(time.Minute, lookup), noRefs{}, lookup)
+			m := manifold.NewWithResolvers(manifoldresolver.New(time.Minute, lookup, t.TempDir()), noRefs{}, lookup)
 			p := &stubProvider{host: git}
 			for i := range repositories {
 				ns := domain.Namespace(fmt.Sprintf("%s/popular/repo-%d", git, i))

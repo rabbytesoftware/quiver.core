@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"time"
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
@@ -118,6 +120,8 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 		return nil, fmt.Errorf("engine container: %w", err)
 	}
 
+	removeLeftClones(ctx, dirs.clones)
+
 	es, err := sqlite.NewEventStore(filepath.Join(
 		dirs.events,
 		"netbridge.db",
@@ -199,7 +203,7 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 
 	return &Container{
 		Vault:     v,
-		Manifold:  manifold.New(fetchTimeout, hostLookup(providers), manifoldCacheTTL, manifold.WithFletcher(config.GetManifold().Fletcher.Enabled)),
+		Manifold:  manifold.New(fetchTimeout, hostLookup(providers), manifoldCacheTTL, manifold.WithCloneFolder(dirs.clones), manifold.WithFletcher(config.GetManifold().Fletcher.Enabled)),
 		Wizard:    wiz,
 		Netbridge: nb,
 		DepTree:   deptree.New(),
@@ -229,16 +233,18 @@ type engineDirs struct {
 	events string
 	store  string
 	run    string
+	clones string
 }
 
 func resolveDirs(
 	cfg engineOpts,
 ) (engineDirs, error) {
-	events, store, run := paths.Events, paths.Store, paths.Run
+	events, store, run, clones := paths.Events, paths.Store, paths.Run, paths.Clones
 	if cfg.homeDir != "" {
 		events = func() (string, error) { return paths.EventsAt(cfg.homeDir) }
 		store = func() (string, error) { return paths.StoreAt(cfg.homeDir) }
 		run = func() (string, error) { return paths.RunAt(cfg.homeDir) }
+		clones = func() (string, error) { return paths.ClonesAt(cfg.homeDir) }
 	}
 
 	var dirs engineDirs
@@ -252,8 +258,26 @@ func resolveDirs(
 	if dirs.run, err = run(); err != nil {
 		return dirs, fmt.Errorf("run dir: %w", err)
 	}
+	if dirs.clones, err = clones(); err != nil {
+		return dirs, fmt.Errorf("clones dir: %w", err)
+	}
 
 	return dirs, nil
+}
+
+func removeLeftClones(
+	ctx context.Context,
+	folder string,
+) {
+	left, err := fns.List(ctx, folder)
+	if err != nil {
+		slog.WarnContext(ctx, "engine container: list the clones a Core left", "err", err)
+	}
+	for _, clone := range left {
+		if err := fns.RemoveAll(ctx, filepath.Join(folder, filepath.Base(clone))); err != nil {
+			slog.WarnContext(ctx, "engine container: remove a clone a Core left", "err", err)
+		}
+	}
 }
 
 func wizardOptions(

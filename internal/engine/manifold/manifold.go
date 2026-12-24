@@ -152,7 +152,7 @@ func newManifold(
 	}
 
 	return withOptions(&manifold{
-		rsv:       resolver.New(fetchTimeout, lookup),
+		rsv:       resolver.New(fetchTimeout, lookup, ""),
 		parser:    parser.New(translator.NewTranslator(), compiler.New(), ruleset.New()),
 		hosts:     lookup,
 		timeout:   fetchTimeout,
