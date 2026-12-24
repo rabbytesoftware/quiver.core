@@ -179,3 +179,8 @@ dc077cf5: internal/app/repositories/runtime/internal/launch/guarded_test.go:117,
 45. Merge claude/atlantis-output at 7c82d6d6: its last small mends follow in a later hash, but it has the tests that fail in Alpine and the two of `killed` put right. Where both mended the same thing the output part's version stays. Then the job `test-coverage` once more as ci.yml has it: only the IPv6 tests may be red.
 46. One parameter a line in runtime/internal/recoverer_test.go:99, 291, 399, 413, 424.
 Then FINISHED with the hash.
+
+## 21:37Z
+From the review of the code at 988b0d43: 38 to 42 hold, the rules too. Two rare ones; the review of the behaviour still runs. Paths under internal/app/repositories/lifecycle/internal/.
+47. (41) jobrunner/recovery.go:136-143: the first `GetRuntime` of the job's own row fails for a reason that passes, and its error is ignored; then a needed row can't be decoded, and the job is given up although nobody read how its run ended. An update that went through gets its old manifest over the new files. Any error but `ErrStateUnreadable` is returned, so that the ledger tries again. Test: the first read fails once, a needed row is unreadable, the last return is a success of this job.
+48. (42) leftover/leftover.go:63-66: `living` already has names when one row fails to be read, and `Running` gives nil with the error, so the refusal names nobody. Look at the other rows too and return what was found with the error. Test.
