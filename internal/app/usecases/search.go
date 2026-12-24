@@ -64,7 +64,7 @@ func (s *searchUsecase) Search(
 
 	followed := s.followedArrows(ctx)
 	catalog := catalogResults(found.Hits, followed)
-	seen := withInstalled(seenResults(found.Rows, namespaceSet(catalog), followed), found.Installed)
+	seen := withInstalled(seenResults(found.Rows, namespaceSet(catalog), followed), found)
 
 	merged := merge(q.Text, catalog, seen, followed)
 	return merged[:min(len(merged), q.Limit)], nil
@@ -72,11 +72,11 @@ func (s *searchUsecase) Search(
 
 func withInstalled(
 	seen []models.SearchResult,
-	installed []domain.Namespace,
+	found extension.Found,
 ) []models.SearchResult {
 	results := slices.Clone(seen)
 	for i, result := range results {
-		if !slices.Contains(installed, result.Namespace) {
+		if !found.IsInstalled(result.Namespace) {
 			continue
 		}
 		results[i].Installed = true

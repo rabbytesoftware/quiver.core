@@ -4,17 +4,17 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extension"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestFound_NothingToFind(
+func TestFound_IsInstalled(
 	t *testing.T,
 ) {
-	found, err := extension.Find(t.Context(), &library{}, manifests{parents: acceptingCrowbar()}, &index{}, models.SearchQuery{Text: "x", Extends: crowbar})
+	found := extension.Found{Installed: []domain.Namespace{jira}}
 
-	require.NoError(t, err)
-	assert.Equal(t, extension.Found{}, found)
+	assert.True(t, found.IsInstalled(jira))
+	assert.False(t, found.IsInstalled(crowbar))
+	assert.False(t, extension.Found{}.IsInstalled(jira))
 }
