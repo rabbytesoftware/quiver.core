@@ -1,29 +1,31 @@
-WORKING checks of the switch
-2026-12-24T19:02:13Z
+FINISHED a9381073
+2026-12-24T19:39:06Z
 
-## Question: quiver.core's own row
-internal/app/repositories/lifecycle/internal/retarget/admission.go (admit) and internal/app/selfarrow/selfarrow.go (EnsureRegistered).
-Core's own row can be switched like any other. At the next start EnsureRegistered runs before the jobs. It adopts the row of the configured channel, or else of the build's channel, and removes every other row of Core. If the moves weren't finished by then, the job ends as `interrupted` although Core is the new version. If `self_update_channel` names the old channel, the switched row is removed again. This comes from reading the code; it wasn't run.
-I'd refuse to switch Core's own row for now, with `state_violation`, because following another channel needs that setting to change too. It isn't built: it would be a new rule. Refuse it, or make the switch change the setting?
+## Report, at a9381073
+All points up to 18:46Z are done and pushed.
 
-## Report, at 7bdd870c
-Part 1's open points, the three merges and the switch are done and pushed. The points of 16:45Z to 18:12Z are done too.
+What the 18:18Z note asked for:
+1. Core's own row: `lifecycle/own_switcher.go` asks `selfarrow.Follower`, which writes `arrows.self_update_channel` and moves the row at once, the way the next start would. Then the ordinary update runs. An integration test switches a stable build to nightly-latest, restarts Core and finds row, setting and start in agreement; the replacing of the program itself isn't part of that test. Only a channel can be followed (`channel_not_found` otherwise), and a build without a version refuses.
+2. A move that can never succeed takes the earlier moves back, ends the job as failed (new code `work_dir_taken`, 409) and lets the names go. What can pass later is still tried again.
+3. The Rename is safe to repeat, and output is whole wherever Core ends: files are linked into the new place before the old names go.
+4. A hanging step ends with `quiver download cancel` / `DELETE /v0/download/{job}`. A rename that was cut off is finished at the next start. A wrong checksum in the middle of the steps gets its one retry. A dependency left because its name was held goes at the end. TestFollow_AnotherOneCarriesTheProgramOn: the test looked before the child process was gone; 82 of 188 rounds failed under load before, 0 of 192 after.
+5. starting.go:113 is left to where it came from.
 
-Checks on 7bdd870c: build, vet (also windows and darwin), gofmt, all integration packages pass. `make build-docs` had no difference at cd15a986; nothing it reads changed since.
+Also found and fixed, each with a test:
+- `self_update_channel` set by hand to a channel the build isn't from had no effect: the row was stored as an ordered channel and went on following the old one.
+- The job runner could delete the folder a request was just filling, so an update or a switch failed at random.
+- A job that had just failed, or was planned again for another version, could be downloaded once more at the old one.
+- Settings are written under one lock now, since the switch writes them too.
+- TestStop_RunHasMoreSteps_NoneOfThemBegins failed at random: it took another process of the first step for the second step.
+
+Checks at a9381073: build, vet (also windows and darwin), gofmt and every integration package pass; the app repositories pass with the race detector.
 - Unit tests: only TestIsListenedOn/6_* and TestIsAnswered in engine/netbridge fail. This machine has no IPv6, and they fail on b0d0bf46 too.
-- Lint: one finding, internal/api/v0/starting/starting.go:113 (exhaustive), from the output branch.
-- Race detector: app, vault, cli, api and domain passed at b000e5ca. After that only lifecycle, its job runner and the CLI runtime commands and the transcript engine ran with it again.
-- A separate reader went over the diff twice. The fixes after that (cd15a986, 7bdd870c) were tested but not read again.
+- Lint: one finding, internal/api/v0/starting/starting.go:113.
+- At ec4d74f7, one commit earlier: the race detector over app, domain, vault, wizard, api and cli; switching and selfupdate three times with it; `make build-docs` without a difference.
+- A separate reader went over the changes twice. It found seven gaps, all fixed: a move resumed when the version can't be read any more, a rename finished twice, an update of Core slipping in, a cancel just before a run begins, a cancel that meets a read error, a caller that leaves in the middle, and a cancel while another install is awaited. The second time it found two in those fixes. a9381073 fixes them and is tested, but wasn't read again.
 
-Limits you should know:
-- A switch whose step hangs can't be reset, because its names are held. The step's timeout or a restart of Core ends it.
-- A move that can never succeed (for example ErrWorkDirTaken) is retried without end, and the names stay held.
-- Only in the library: if Core ends between writing the new row and removing the old one, both rows stay and asking again answers already_exists. The files are with the new row, so remove the old one.
-- A wrong checksum in the middle of the steps fails the switch without the one retry an update gets. While downloading it is retried.
-- A dependency that a cascade had to leave because its name was held stays installed.
-- The size is measured again after the switch, not copied.
-- The check for extensions has no interface yet: unused it would be dead code. It belongs in admit.
-- 18:12Z: archive.Rename now clears only the slot of a method that is about to move there; tested by repeating a half-done rename at once and after a restart. A test of the output part expected everything under the new name to go, so I changed it to a stale run of the same method. What is left: if Core ends between the files of one method, the older half of its output can be lost.
-- Seen once under load: TestFollow_AnotherOneCarriesTheProgramOn failed, then passed 30 times alone.
+Not certain:
+- The checksum retry in the middle of a switch is covered by unit tests only, not on a real Core.
+- The check for extensions has no interface yet: unused it would be dead code. It belongs in `admit`.
 
-Chosen: three folders were over 15 files, so deps/internal/installation, vault/internal/index and the CLI's runtime/internal/progress are packages of their own. usecases/mocks has 21 source files, one for each stub.
+Chosen: AGENTS.md said Core's update has no special case in lifecycle. I added one sentence there for the switch of Core's own row.
