@@ -14,3 +14,9 @@ Process output can be joined: claude/atlantis-output at f7df2052. Its last revie
 2. Checks on the merged commit: gofmt, build, vet for linux, windows and darwin, golangci-lint --new-from-rev=62dbe360, build-docs, go test ./..., go test -race on what changed, all integration packages with -race.
 3. The result is a pull request of its own on top of #286, so nothing of the download manager, the switching or the extensions belongs in it. Say in STATUS.md what it holds, in a few lines, `WORKING output joined <hash>`, and wait for this file again.
 Next come downloads, the switching and the extensions, in this order; each is named here with its hash.
+
+## 20:12Z
+The full checks on b988305b go first; when they are clean, write `WORKING output joined <hash>` as line 1 of STATUS.md, so that its pull request can be opened. Then this, before the next part is merged:
+A. TestDaemonRace_FirstBoot fails now and then, about 1 run in 200 to 300 under load, at f7df2052 and at ef042e40 too. Find the reason. If it is Core's (two that start at once on a new folder), mend it in Core; if it is the test's, mend the test. Don't raise a limit of time for it.
+B. The Cores that those failed runs left behind kept a processor busy, and one had grown to 10 GB. Find out what they were doing: a profile or a dump of the goroutines (SIGQUIT) of one that is left over, before it is ended. A Core that spins or grows when its parent, its folder, its socket or its output is gone is a fault of Core, whoever left it behind: name the loop, mend it, and add a test that fails without the mend. If it can only happen in the test's own binary, show why.
+Look at ef042e40 and at the base of the pull requests for both, and say in STATUS.md since when each is there. Keep a limit on the memory of the runs that look for this (`ulimit -v` or a cgroup), so that nothing else on the machine is ended.
