@@ -10,13 +10,17 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 )
 
-func drafted(ns domain.Namespace) *domain.Arrow {
+func drafted(
+	ns domain.Namespace,
+) *domain.Arrow {
 	arrow := &domain.Arrow{Namespace: ns}
 	arrow.Generator = &domain.ArrowGenerator{Name: "fletcher/1"}
 	return arrow
 }
 
-func TestElsewhere(t *testing.T) {
+func TestElsewhere(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name  string
 		arrow *domain.Arrow
@@ -40,7 +44,9 @@ func TestElsewhere(t *testing.T) {
 	}
 }
 
-func TestNotARelease_IsAMissingManifest(t *testing.T) {
+func TestNotARelease_IsAMissingManifest(
+	t *testing.T,
+) {
 	err := draft.NotARelease(drafted("github.com/acme/tool@v1.2.0"))
 
 	if !errors.Is(err, resolver.ErrManifestNotFound) {

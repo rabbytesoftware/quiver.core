@@ -235,7 +235,9 @@ func TestNew_CacheTTL_ThreadsThroughAndGovernsExpiry(t *testing.T) {
 	}
 }
 
-func TestResolveArrow_InvalidNamespace(t *testing.T) {
+func TestResolveArrow_InvalidNamespace(
+	t *testing.T,
+) {
 	namespaceErr := errors.New("invalid namespace")
 	m := &manifold{
 		rsv:    &stubResolver{arrowErr: namespaceErr},
@@ -247,7 +249,9 @@ func TestResolveArrow_InvalidNamespace(t *testing.T) {
 	}
 }
 
-func TestResolveArrow_UnsupportedPlatform(t *testing.T) {
+func TestResolveArrow_UnsupportedPlatform(
+	t *testing.T,
+) {
 	m := &manifold{
 		rsv:    &stubResolver{arrowErr: resolver.ErrUnsupportedPlatform},
 		parser: parser.New(&stubTranslator{}, compiler.New(), ruleset.New()),
@@ -261,7 +265,9 @@ func TestResolveArrow_UnsupportedPlatform(t *testing.T) {
 	}
 }
 
-func TestResolveArrow_ResolverError(t *testing.T) {
+func TestResolveArrow_ResolverError(
+	t *testing.T,
+) {
 	resolveErr := errors.New("resolver failed")
 	m := &manifold{
 		rsv:    &stubResolver{arrowErr: resolveErr},
@@ -276,7 +282,9 @@ func TestResolveArrow_ResolverError(t *testing.T) {
 	}
 }
 
-func TestResolveArrow_TranslatorError(t *testing.T) {
+func TestResolveArrow_TranslatorError(
+	t *testing.T,
+) {
 	translateErr := errors.New("translator failed")
 	m := &manifold{
 		rsv:    &stubResolver{arrowData: []byte("test")},
@@ -294,7 +302,9 @@ func TestResolveArrow_TranslatorError(t *testing.T) {
 	}
 }
 
-func TestResolveArrow_Success(t *testing.T) {
+func TestResolveArrow_Success(
+	t *testing.T,
+) {
 	precompiled := map[string]models.PrecompiledTarget{
 		"*": {
 			Lifecycle: domain.TargetLifecycle{
@@ -331,7 +341,9 @@ func TestResolveArrow_Success(t *testing.T) {
 	}
 }
 
-func TestResolveArrowAt_Success(t *testing.T) {
+func TestResolveArrowAt_Success(
+	t *testing.T,
+) {
 	precompiled := map[string]models.PrecompiledTarget{
 		"*": {
 			Lifecycle: domain.TargetLifecycle{
@@ -379,7 +391,9 @@ func TestResolveArrowAt_Success(t *testing.T) {
 	}
 }
 
-func TestResolveArrowAt_ResolverError(t *testing.T) {
+func TestResolveArrowAt_ResolverError(
+	t *testing.T,
+) {
 	resolveErr := errors.New("resolver failed")
 	m := &manifold{
 		rsv:    &stubResolver{arrowAtErr: resolveErr},
@@ -395,7 +409,9 @@ func TestResolveArrowAt_ResolverError(t *testing.T) {
 	}
 }
 
-func TestResolveArrowAt_TranslatorError(t *testing.T) {
+func TestResolveArrowAt_TranslatorError(
+	t *testing.T,
+) {
 	translateErr := errors.New("translator failed")
 	m := &manifold{
 		rsv:    &stubResolver{arrowAtData: []byte("test")},
@@ -414,7 +430,9 @@ func TestResolveArrowAt_TranslatorError(t *testing.T) {
 	}
 }
 
-func TestResolveCollection_InvalidNamespace(t *testing.T) {
+func TestResolveCollection_InvalidNamespace(
+	t *testing.T,
+) {
 	namespaceErr := errors.New("invalid namespace")
 	m := &manifold{
 		rsv:    &stubResolver{quiverErr: namespaceErr},
@@ -426,7 +444,9 @@ func TestResolveCollection_InvalidNamespace(t *testing.T) {
 	}
 }
 
-func TestResolveCollection_UnsupportedPlatform(t *testing.T) {
+func TestResolveCollection_UnsupportedPlatform(
+	t *testing.T,
+) {
 	m := &manifold{
 		rsv:    &stubResolver{quiverErr: resolver.ErrUnsupportedPlatform},
 		parser: parser.New(&stubTranslator{}, compiler.New(), ruleset.New()),
@@ -440,7 +460,9 @@ func TestResolveCollection_UnsupportedPlatform(t *testing.T) {
 	}
 }
 
-func TestResolveCollection_ResolverError(t *testing.T) {
+func TestResolveCollection_ResolverError(
+	t *testing.T,
+) {
 	resolveErr := errors.New("resolver failed")
 	m := &manifold{
 		rsv:    &stubResolver{quiverErr: resolveErr},
@@ -455,7 +477,9 @@ func TestResolveCollection_ResolverError(t *testing.T) {
 	}
 }
 
-func TestResolveCollection_TranslatorError(t *testing.T) {
+func TestResolveCollection_TranslatorError(
+	t *testing.T,
+) {
 	translateErr := errors.New("translator failed")
 	m := &manifold{
 		rsv:    &stubResolver{quiverData: []byte("test")},
@@ -470,7 +494,9 @@ func TestResolveCollection_TranslatorError(t *testing.T) {
 	}
 }
 
-func TestResolveCollection_Success(t *testing.T) {
+func TestResolveCollection_Success(
+	t *testing.T,
+) {
 	expectedManifest := &domain.Collection{
 		Meta: domain.CollectionMeta{Name: "my-quiver", Description: "A test quiver"},
 	}
@@ -493,8 +519,9 @@ func TestResolveCollection_Success(t *testing.T) {
 	}
 }
 
-func TestResolveArrow_AssemblerValidationError(t *testing.T) {
-	// ArrowManifest with duplicate variables will fail validation
+func TestResolveArrow_AssemblerValidationError(
+	t *testing.T,
+) {
 	precompiled := map[string]models.PrecompiledTarget{
 		"*": {
 			Lifecycle: domain.TargetLifecycle{
@@ -510,7 +537,7 @@ func TestResolveArrow_AssemblerValidationError(t *testing.T) {
 	invalidManifest := &domain.Arrow{
 		Variables: []domain.Variable{
 			{Name: "VAR1"},
-			{Name: "VAR1"}, // duplicate
+			{Name: "VAR1"},
 		},
 	}
 	m := &manifold{
@@ -523,7 +550,9 @@ func TestResolveArrow_AssemblerValidationError(t *testing.T) {
 	}
 }
 
-func TestResolveCollection_SuccessAfterResolve(t *testing.T) {
+func TestResolveCollection_SuccessAfterResolve(
+	t *testing.T,
+) {
 	expectedManifest := &domain.Collection{
 		Meta: domain.CollectionMeta{Name: "test-quiver", Description: "A test quiver"},
 	}
@@ -660,7 +689,9 @@ func TestNewWithResolvers_UsesInjectedResolver(t *testing.T) {
 
 // ─── empty-command coverage across every lifecycle key ───────────────────────
 
-func TestResolveArrow_QuiverHosted_ResolvesViaOwningCollection(t *testing.T) {
+func TestResolveArrow_QuiverHosted_ResolvesViaOwningCollection(
+	t *testing.T,
+) {
 	precompiled := map[string]models.PrecompiledTarget{
 		"*": {
 			Lifecycle: domain.TargetLifecycle{
@@ -706,7 +737,9 @@ func TestResolveArrow_QuiverHosted_ResolvesViaOwningCollection(t *testing.T) {
 	}
 }
 
-func TestResolveArrow_QuiverHosted_ArrowNotInCollection_ReturnsError(t *testing.T) {
+func TestResolveArrow_QuiverHosted_ArrowNotInCollection_ReturnsError(
+	t *testing.T,
+) {
 	m := &manifold{
 		rsv: &stubResolver{quiverData: []byte("collection bytes")},
 		parser: parser.New(&stubTranslator{
@@ -725,7 +758,9 @@ func TestResolveArrow_QuiverHosted_ArrowNotInCollection_ReturnsError(t *testing.
 	}
 }
 
-func TestResolveArrow_QuiverHosted_ExternalEntrySameNamespace_DoesNotMatch(t *testing.T) {
+func TestResolveArrow_QuiverHosted_ExternalEntrySameNamespace_DoesNotMatch(
+	t *testing.T,
+) {
 	m := &manifold{
 		rsv: &stubResolver{quiverData: []byte("collection bytes")},
 		parser: parser.New(&stubTranslator{
@@ -748,7 +783,9 @@ func TestResolveArrow_QuiverHosted_ExternalEntrySameNamespace_DoesNotMatch(t *te
 	}
 }
 
-func TestResolveArrow_QuiverHosted_CollectionResolveFails_ReturnsError(t *testing.T) {
+func TestResolveArrow_QuiverHosted_CollectionResolveFails_ReturnsError(
+	t *testing.T,
+) {
 	collErr := errors.New("network down")
 	m := &manifold{
 		rsv:    &stubResolver{quiverErr: collErr},
@@ -761,7 +798,9 @@ func TestResolveArrow_QuiverHosted_CollectionResolveFails_ReturnsError(t *testin
 	}
 }
 
-func TestResolveArrow_NonQuiverHosted_SkipsCollectionLookup(t *testing.T) {
+func TestResolveArrow_NonQuiverHosted_SkipsCollectionLookup(
+	t *testing.T,
+) {
 	m := &manifold{
 		rsv: &stubResolver{arrowData: []byte("test"), arrowFilename: "ARROW.md"},
 		parser: parser.New(&stubTranslator{
@@ -1074,7 +1113,9 @@ func TestListChannels_DifferentNamespaces_CachedIndependently(t *testing.T) {
 	}
 }
 
-func TestListChannels_AreTheSnapshotsChannels(t *testing.T) {
+func TestListChannels_AreTheSnapshotsChannels(
+	t *testing.T,
+) {
 	snap := domain.RefSnapshot{
 		Tags:     map[string]string{"v1.0.0": "c100", "v2.0.0": "c200", "v3.0.0-rc1": "c3rc"},
 		Branches: map[string]string{"main": "cmain"},
@@ -1124,10 +1165,9 @@ func TestListChannels_SnapshotError_Propagates(t *testing.T) {
 	}
 }
 
-// TestListChannels_CacheExpiresAfterTTL_RefetchesLive proves the cache
-// eventually re-checks the remote: past its TTL, a third call must hit
-// ListTags again, and must pick up a tag added in the meantime.
-func TestListChannels_CacheExpiresAfterTTL_RefetchesLive(t *testing.T) {
+func TestListChannels_CacheExpiresAfterTTL_RefetchesLive(
+	t *testing.T,
+) {
 	const testTTL = 24 * time.Hour
 	crs := &stubConstraintResolver{listTags: []string{"v1.0.0"}}
 	now := time.Now()
@@ -1146,7 +1186,6 @@ func TestListChannels_CacheExpiresAfterTTL_RefetchesLive(t *testing.T) {
 		t.Fatalf("first = %+v, want a single stable channel at v1.0.0", first)
 	}
 
-	// Still within TTL: served from cache, unaffected by the new tag.
 	crs.listTags = []string{"v1.0.0", "v2.0.0"}
 	clock.now = now.Add(time.Hour)
 	cached, err := m.ListChannels(context.Background(), ns)
@@ -1160,7 +1199,6 @@ func TestListChannels_CacheExpiresAfterTTL_RefetchesLive(t *testing.T) {
 		t.Errorf("listTagsCall = %d, want 1 (still within TTL)", crs.listTagsCall)
 	}
 
-	// Past TTL: must refetch and pick up the new tag.
 	clock.now = now.Add(testTTL + time.Minute)
 	fresh, err := m.ListChannels(context.Background(), ns)
 	if err != nil {

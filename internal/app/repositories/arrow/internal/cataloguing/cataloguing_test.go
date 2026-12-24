@@ -32,7 +32,9 @@ func newCataloguing(
 	return cataloguing.New(r, axArrow, func(context.Context, domain.Namespace, *domain.Arrow) error { return nil })
 }
 
-func newTestAsynxArrow(t *testing.T) asynx.Asynx[domain.Arrow] {
+func newTestAsynxArrow(
+	t *testing.T,
+) asynx.Asynx[domain.Arrow] {
 	t.Helper()
 	es, err := sqlite.NewEventStore(":memory:")
 	require.NoError(t, err)
@@ -69,22 +71,30 @@ func (c addArrowCommand) EventName() string { return "arrow.added." + c.ns.Strin
 
 func (c addArrowCommand) ShouldSnapshot() bool { return true }
 
-func (c addArrowCommand) Validate(current *domain.Arrow) error {
+func (c addArrowCommand) Validate(
+	current *domain.Arrow,
+) error {
 	if current != nil {
 		return asynxModels.ErrValidation
 	}
 	return nil
 }
 
-func (c addArrowCommand) EmitEvent(_ *domain.Arrow) domain.Arrow {
+func (c addArrowCommand) EmitEvent(
+	_ *domain.Arrow,
+) domain.Arrow {
 	return domain.Arrow{Namespace: c.ns, UserInstalled: c.userInstalled}
 }
 
-func addArrowCmd(ns domain.Namespace) asynxModels.Command[domain.Arrow] {
+func addArrowCmd(
+	ns domain.Namespace,
+) asynxModels.Command[domain.Arrow] {
 	return addArrowCommand{ns: ns, userInstalled: false}
 }
 
-func addArrowCmdUserInstalled(ns domain.Namespace) asynxModels.Command[domain.Arrow] {
+func addArrowCmdUserInstalled(
+	ns domain.Namespace,
+) asynxModels.Command[domain.Arrow] {
 	return addArrowCommand{ns: ns, userInstalled: true}
 }
 
@@ -101,7 +111,9 @@ func seedDependencyRow(
 	require.NoError(t, err)
 }
 
-func TestAdd_NewArrow(t *testing.T) {
+func TestAdd_NewArrow(
+	t *testing.T,
+) {
 	axArrow := newTestAsynxArrow(t)
 	ns := testNs()
 	expected := testArrow()
@@ -121,7 +133,9 @@ func TestAdd_NewArrow(t *testing.T) {
 	assert.True(t, exists)
 }
 
-func TestAdd_ExistingIdentity_TargetMoved_LeavesRowAndCacheAlone(t *testing.T) {
+func TestAdd_ExistingIdentity_TargetMoved_LeavesRowAndCacheAlone(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/char2cs/crowbar@nightly")
 	commit := "c1"
 	m := &mocks.Manifold{
@@ -158,7 +172,9 @@ func TestAdd_ExistingIdentity_TargetMoved_LeavesRowAndCacheAlone(t *testing.T) {
 	assert.Equal(t, domain.Resolved{Ref: "nightly", Commit: "c1", Fingerprint: "c1"}, got.Resolved)
 }
 
-func TestAdd_ExistingUserInstalled_Noop(t *testing.T) {
+func TestAdd_ExistingUserInstalled_Noop(
+	t *testing.T,
+) {
 	axArrow := newTestAsynxArrow(t)
 	ns := testNs()
 
@@ -175,7 +191,9 @@ func TestAdd_ExistingUserInstalled_Noop(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestAdd_ExistingNotUserInstalled_SetsUserInstalled(t *testing.T) {
+func TestAdd_ExistingNotUserInstalled_SetsUserInstalled(
+	t *testing.T,
+) {
 	axArrow := newTestAsynxArrow(t)
 	ns := testNs()
 
@@ -199,7 +217,9 @@ func TestAdd_ExistingNotUserInstalled_SetsUserInstalled(t *testing.T) {
 	assert.True(t, got.UserInstalled)
 }
 
-func TestRemove_NotFound(t *testing.T) {
+func TestRemove_NotFound(
+	t *testing.T,
+) {
 	axArrow := newTestAsynxArrow(t)
 	cat := newCataloguing(&arrowStoreMocks.MockCQRS{}, axArrow)
 	err := cat.Remove(context.Background(), testNs())
@@ -207,7 +227,9 @@ func TestRemove_NotFound(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrNotFound)
 }
 
-func TestRemove_AbsentRuntime_Success(t *testing.T) {
+func TestRemove_AbsentRuntime_Success(
+	t *testing.T,
+) {
 	axArrow := newTestAsynxArrow(t)
 	ns := testNs()
 
@@ -223,7 +245,9 @@ func TestRemove_AbsentRuntime_Success(t *testing.T) {
 	assert.False(t, exists)
 }
 
-func TestAdd_ResolveInstallError(t *testing.T) {
+func TestAdd_ResolveInstallError(
+	t *testing.T,
+) {
 	r := &arrowStoreMocks.MockCQRS{
 		ResolveInstallFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
 			return ns, nil, errors.New("resolve error")
@@ -234,7 +258,9 @@ func TestAdd_ResolveInstallError(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestRemove_NotFound_NoSeededArrow(t *testing.T) {
+func TestRemove_NotFound_NoSeededArrow(
+	t *testing.T,
+) {
 	axArrow := newTestAsynxArrow(t)
 	cat := newCataloguing(&arrowStoreMocks.MockCQRS{}, axArrow)
 	err := cat.Remove(context.Background(), testNs())
@@ -242,7 +268,9 @@ func TestRemove_NotFound_NoSeededArrow(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrNotFound)
 }
 
-func TestAddArrow_GetReturnsNonErrNotFoundError(t *testing.T) {
+func TestAddArrow_GetReturnsNonErrNotFoundError(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := &arrowMocks.AsynxArrow{
 		GetFn: func(ctx context.Context, id string) (domain.Arrow, error) {
@@ -259,7 +287,9 @@ func TestAddArrow_GetReturnsNonErrNotFoundError(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestAddArrow_SendValidationError_ReturnsAlreadyExists(t *testing.T) {
+func TestAddArrow_SendValidationError_ReturnsAlreadyExists(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := &arrowMocks.AsynxArrow{
 		GetFn: func(ctx context.Context, id string) (domain.Arrow, error) {
@@ -280,7 +310,9 @@ func TestAddArrow_SendValidationError_ReturnsAlreadyExists(t *testing.T) {
 	assert.True(t, errors.Is(err, apperrors.ErrAlreadyExists))
 }
 
-func TestAddArrow_SendPipelineFailedError_ReturnsAlreadyExists(t *testing.T) {
+func TestAddArrow_SendPipelineFailedError_ReturnsAlreadyExists(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := &arrowMocks.AsynxArrow{
 		GetFn: func(ctx context.Context, id string) (domain.Arrow, error) {
@@ -301,7 +333,9 @@ func TestAddArrow_SendPipelineFailedError_ReturnsAlreadyExists(t *testing.T) {
 	assert.True(t, errors.Is(err, apperrors.ErrAlreadyExists))
 }
 
-func TestAddArrow_SendGenericError(t *testing.T) {
+func TestAddArrow_SendGenericError(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := &arrowMocks.AsynxArrow{
 		GetFn: func(ctx context.Context, id string) (domain.Arrow, error) {
@@ -321,7 +355,9 @@ func TestAddArrow_SendGenericError(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestRemove_ExistsError(t *testing.T) {
+func TestRemove_ExistsError(
+	t *testing.T,
+) {
 	axArrow := &arrowMocks.AsynxArrow{
 		ExistsFn: func(ctx context.Context, id string) (bool, error) {
 			return false, errors.New("db error")
@@ -332,7 +368,9 @@ func TestRemove_ExistsError(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestAdd_RulesetRejectionMapsToInvalidManifest(t *testing.T) {
+func TestAdd_RulesetRejectionMapsToInvalidManifest(
+	t *testing.T,
+) {
 	r := &arrowStoreMocks.MockCQRS{
 		ResolveInstallFn: func(
 			_ context.Context, ns domain.Namespace,
@@ -356,7 +394,9 @@ func TestAdd_RulesetRejectionMapsToInvalidManifest(t *testing.T) {
 	assert.Equal(t, "insufficient_coverage", rules[0].Rule)
 }
 
-func TestAdd_NoSupportedPlatformMapsToPlatformNotSupported(t *testing.T) {
+func TestAdd_NoSupportedPlatformMapsToPlatformNotSupported(
+	t *testing.T,
+) {
 	r := &arrowStoreMocks.MockCQRS{
 		ResolveInstallFn: func(
 			_ context.Context, ns domain.Namespace,
@@ -372,7 +412,9 @@ func TestAdd_NoSupportedPlatformMapsToPlatformNotSupported(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrPlatformNotSupported)
 }
 
-func TestAdd_RemoteFailureMapsToFetchFailed(t *testing.T) {
+func TestAdd_RemoteFailureMapsToFetchFailed(
+	t *testing.T,
+) {
 	r := &arrowStoreMocks.MockCQRS{
 		ResolveInstallFn: func(
 			_ context.Context, ns domain.Namespace,
@@ -388,7 +430,9 @@ func TestAdd_RemoteFailureMapsToFetchFailed(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrFetchFailed)
 }
 
-func TestAdd_ExistingSentinelIsPreserved(t *testing.T) {
+func TestAdd_ExistingSentinelIsPreserved(
+	t *testing.T,
+) {
 	r := &arrowStoreMocks.MockCQRS{
 		ResolveInstallFn: func(
 			_ context.Context, ns domain.Namespace,
@@ -405,7 +449,9 @@ func TestAdd_ExistingSentinelIsPreserved(t *testing.T) {
 	assert.NotErrorIs(t, err, apperrors.ErrFetchFailed)
 }
 
-func TestMarkUserInstalled(t *testing.T) {
+func TestMarkUserInstalled(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name          string
 		seed          bool
@@ -445,7 +491,9 @@ func TestMarkUserInstalled(t *testing.T) {
 	}
 }
 
-func TestAdd_DetectionFails_AddsNothing(t *testing.T) {
+func TestAdd_DetectionFails_AddsNothing(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)
 	broken := errors.New("runtime store down")
@@ -463,7 +511,9 @@ func TestAdd_DetectionFails_AddsNothing(t *testing.T) {
 	assert.False(t, exists)
 }
 
-func TestMarkUserInstalled_WriteFails(t *testing.T) {
+func TestMarkUserInstalled_WriteFails(
+	t *testing.T,
+) {
 	broken := errors.New("event store down")
 	testCases := []struct {
 		name    string

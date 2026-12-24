@@ -15,7 +15,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestWithVersionOutdatedSync_RowSettling_LeavesTheBadgeToTheUpdate(t *testing.T) {
+func TestWithVersionOutdatedSync_RowSettling_LeavesTheBadgeToTheUpdate(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name     string
 		settling bool

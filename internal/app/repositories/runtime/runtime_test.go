@@ -302,7 +302,9 @@ func (e *stalledExecution) Outcome() domainRuntime.ExecutionOutcome {
 	return domainRuntime.ExecutionOutcomeSuccess
 }
 
-func TestShutdown_StuckDrain_ReturnsWhenContextExpires(t *testing.T) {
+func TestShutdown_StuckDrain_ReturnsWhenContextExpires(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
@@ -326,8 +328,6 @@ func TestShutdown_StuckDrain_ReturnsWhenContextExpires(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, lc.BeginInstall(context.Background(), testNs(), nil))
-	// onBegun registers the drain synchronously inside the projection handler,
-	// so once publishing settles the goroutine is counted.
 	axRuntime.WaitPublish()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -341,15 +341,9 @@ func TestShutdown_StuckDrain_ReturnsWhenContextExpires(t *testing.T) {
 		"with the wizard and the aggregate stopping cleanly, the stuck drain is the one phase that reports the expiry")
 }
 
-// TestShutdown_SurvivingExecution_DoesNotWaitForDrain mirrors
-// TestShutdown_StuckDrain_ReturnsWhenContextExpires but with a MethodExecute
-// execution — a supervised process the wizard layer no longer cancels or
-// waits for on shutdown (Task 1.6). Its drainExecution goroutine ranges over
-// Events() forever, exactly like the stalled install case above; the
-// difference under test is that the runtime-layer drain phase must not wait
-// for it either, so Shutdown must return promptly instead of burning its
-// whole phase budget and reporting a deadline exceeded.
-func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(t *testing.T) {
+func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
@@ -372,9 +366,6 @@ func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(t *testing.T) {
 
 	seedReadyRuntime(t, axRuntime, ns)
 	require.NoError(t, lc.BeginExecution(context.Background(), ns, domain.MethodExecute, nil))
-	// onBegun registers the drain synchronously inside the projection handler,
-	// so once publishing settles the goroutine is counted (or, after the fix,
-	// deliberately not counted).
 	axRuntime.WaitPublish()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)

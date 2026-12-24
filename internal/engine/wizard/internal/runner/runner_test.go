@@ -89,7 +89,9 @@ func newRunner(
 	return runner.New(rt, shelf.New(shelf.WithSandboxHome(home)), depExec, extractMaxBytes)
 }
 
-func newTestReq(steps ...domainstep.Step) models.RunRequest {
+func newTestReq(
+	steps ...domainstep.Step,
+) models.RunRequest {
 	return models.RunRequest{
 		Namespace: "test/user/repo/arrow",
 		Method:    domain.MethodInstall,
@@ -101,7 +103,9 @@ func newTestReq(steps ...domainstep.Step) models.RunRequest {
 
 const testExtractMaxBytes = int64(1 << 20)
 
-func TestRun_StepTypeMismatch_NoPanic(t *testing.T) {
+func TestRun_StepTypeMismatch_NoPanic(
+	t *testing.T,
+) {
 	r := newRunner(t, t.TempDir(), nil, testExtractMaxBytes)
 	s := mocks.Step{TypeVal: domainstep.StepTypeRun, ExitOnFailureVal: true}
 
@@ -126,7 +130,9 @@ func gzipBytes(
 	return buf.Bytes()
 }
 
-func TestRun_ExtractAndPortableSteps_Dispatched(t *testing.T) {
+func TestRun_ExtractAndPortableSteps_Dispatched(
+	t *testing.T,
+) {
 	kinds := []struct {
 		name string
 		step domainstep.Step
@@ -181,7 +187,9 @@ func TestRun_ExtractAndPortableSteps_Dispatched(t *testing.T) {
 	}
 }
 
-func TestRun_UnknownStepType_Continue(t *testing.T) {
+func TestRun_UnknownStepType_Continue(
+	t *testing.T,
+) {
 	r := newRunner(t, t.TempDir(), nil, testExtractMaxBytes)
 	rec := runSync(context.Background(), r, newTestReq(mocks.Step{TypeVal: "unknown"}))
 
@@ -189,7 +197,9 @@ func TestRun_UnknownStepType_Continue(t *testing.T) {
 	assert.Equal(t, []int{0}, rec.Failed)
 }
 
-func TestRun_UnknownStepType_ExitOnFailure(t *testing.T) {
+func TestRun_UnknownStepType_ExitOnFailure(
+	t *testing.T,
+) {
 	r := newRunner(t, t.TempDir(), nil, testExtractMaxBytes)
 	s := mocks.Step{TypeVal: "unknown", ExitOnFailureVal: true}
 
@@ -199,7 +209,9 @@ func TestRun_UnknownStepType_ExitOnFailure(t *testing.T) {
 	assert.Equal(t, []int{0}, rec.Failed)
 }
 
-func TestRun_StepFailure_ExitOnFailure(t *testing.T) {
+func TestRun_StepFailure_ExitOnFailure(
+	t *testing.T,
+) {
 	r := newRunner(t, t.TempDir(), nil, testExtractMaxBytes)
 	s := domainstep.NewRunStep("fail", "false", false, "5s", true)
 
@@ -210,7 +222,9 @@ func TestRun_StepFailure_ExitOnFailure(t *testing.T) {
 	assert.Equal(t, []int{0}, rec.Failed)
 }
 
-func TestRun_StepFailure_ContinueOnFailure(t *testing.T) {
+func TestRun_StepFailure_ContinueOnFailure(
+	t *testing.T,
+) {
 	r := newRunner(t, t.TempDir(), nil, testExtractMaxBytes)
 	fail := domainstep.NewRunStep("fail", "false", false, "5s", false)
 	ok := domainstep.NewRunStep("ok", "echo done", false, "5s", true)
@@ -223,7 +237,9 @@ func TestRun_StepFailure_ContinueOnFailure(t *testing.T) {
 	assert.Equal(t, []int{1}, rec.Completed)
 }
 
-func TestRun_ContextCancelled_StepsAbort(t *testing.T) {
+func TestRun_ContextCancelled_StepsAbort(
+	t *testing.T,
+) {
 	r := newRunner(t, t.TempDir(), nil, testExtractMaxBytes)
 	long := domainstep.NewRunStep("sleep", "sleep 10", false, "30s", true)
 
@@ -234,7 +250,9 @@ func TestRun_ContextCancelled_StepsAbort(t *testing.T) {
 	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, rec.Outcome)
 }
 
-func TestRun_CtxCancelledBetweenSteps_StopsEarly(t *testing.T) {
+func TestRun_CtxCancelledBetweenSteps_StopsEarly(
+	t *testing.T,
+) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -254,7 +272,9 @@ func TestRun_CtxCancelledBetweenSteps_StopsEarly(t *testing.T) {
 	assert.Equal(t, 1, executed, "only first step should have executed")
 }
 
-func TestRun_RunStep_EmitsPIDEvent(t *testing.T) {
+func TestRun_RunStep_EmitsPIDEvent(
+	t *testing.T,
+) {
 	r := newRunner(t, t.TempDir(), nil, testExtractMaxBytes)
 	s := domainstep.NewRunStep("echo", "echo hello", false, "5s", true)
 
@@ -264,7 +284,9 @@ func TestRun_RunStep_EmitsPIDEvent(t *testing.T) {
 	assert.Greater(t, rec.PIDs[0], 0)
 }
 
-func TestRun_CtxCancelledDuringLastStep_ReturnsCancelled(t *testing.T) {
+func TestRun_CtxCancelledDuringLastStep_ReturnsCancelled(
+	t *testing.T,
+) {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	r := newRunner(t, t.TempDir(), func(_ context.Context, _ wizstep.Request, _ domainstep.DependenciesStep) error {
@@ -276,7 +298,9 @@ func TestRun_CtxCancelledDuringLastStep_ReturnsCancelled(t *testing.T) {
 	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, rec.Outcome)
 }
 
-func TestRun_WithDepExecutor_InvokedOnDependenciesStep(t *testing.T) {
+func TestRun_WithDepExecutor_InvokedOnDependenciesStep(
+	t *testing.T,
+) {
 	called := false
 	r := newRunner(t, t.TempDir(), func(_ context.Context, _ wizstep.Request, _ domainstep.DependenciesStep) error {
 		called = true
@@ -294,7 +318,9 @@ func TestRun_WithDepExecutor_InvokedOnDependenciesStep(t *testing.T) {
 	assert.True(t, called)
 }
 
-func TestRun_RunUIStaticEmitsSurfaceThenClosesWhenTheRunEnds(t *testing.T) {
+func TestRun_RunUIStaticEmitsSurfaceThenClosesWhenTheRunEnds(
+	t *testing.T,
+) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "dist"), 0o755))
 	req := newTestReq(domainstep.NewRunStep("keepalive", "echo hi", false, "5s", true).
@@ -310,7 +336,9 @@ func TestRun_RunUIStaticEmitsSurfaceThenClosesWhenTheRunEnds(t *testing.T) {
 	assert.Equal(t, 1, rec.SurfacesClosed)
 }
 
-func TestRun_RunUIClosesBeforeTheNextStepRuns(t *testing.T) {
+func TestRun_RunUIClosesBeforeTheNextStepRuns(
+	t *testing.T,
+) {
 	req := newTestReq(
 		domainstep.NewRunStep("chat", "echo hi", false, "5s", true).WithUI(domainstep.UIOptions{}),
 		domainstep.NewRunStep("after", "echo after", false, "5s", true),
@@ -384,7 +412,9 @@ func (s exposeSandbox) link(
 	return target
 }
 
-func TestRun_ExposeSteps_ReportEachEntryWithoutFailingTheRun(t *testing.T) {
+func TestRun_ExposeSteps_ReportEachEntryWithoutFailingTheRun(
+	t *testing.T,
+) {
 	s := newExposeSandbox(t)
 	ns := domain.Namespace("github.com/acme/tool@v1")
 	wd := s.workdir(t, ns)
@@ -404,7 +434,9 @@ func TestRun_ExposeSteps_ReportEachEntryWithoutFailingTheRun(t *testing.T) {
 	assert.Equal(t, filepath.Join(wd, "tool"), s.link(t, "tool"))
 }
 
-func TestRun_ExposeAutoStepThatFindsNothing_CompletesWithANote(t *testing.T) {
+func TestRun_ExposeAutoStepThatFindsNothing_CompletesWithANote(
+	t *testing.T,
+) {
 	s := newExposeSandbox(t)
 	ns := domain.Namespace("github.com/acme/tool@v1")
 	wd := s.emptyWorkdir(t, ns)
@@ -421,7 +453,9 @@ func TestRun_ExposeAutoStepThatFindsNothing_CompletesWithANote(t *testing.T) {
 	assert.Contains(t, rec.Notes, 1)
 }
 
-func TestRun_ExposeStepsAfterAFatalFailure_NeverRun(t *testing.T) {
+func TestRun_ExposeStepsAfterAFatalFailure_NeverRun(
+	t *testing.T,
+) {
 	s := newExposeSandbox(t)
 	ns := domain.Namespace("github.com/acme/tool@v1")
 	wd := s.workdir(t, ns)
@@ -436,7 +470,9 @@ func TestRun_ExposeStepsAfterAFatalFailure_NeverRun(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(s.bin, "tool"))
 }
 
-func TestRun_UnexposeStep_RemovesOnlyThisWorkdirsEntries(t *testing.T) {
+func TestRun_UnexposeStep_RemovesOnlyThisWorkdirsEntries(
+	t *testing.T,
+) {
 	s := newExposeSandbox(t)
 	v1 := domain.Namespace("github.com/acme/tool@v1")
 	v2 := domain.Namespace("github.com/acme/tool@v2")
@@ -459,7 +495,9 @@ func TestRun_UnexposeStep_RemovesOnlyThisWorkdirsEntries(t *testing.T) {
 	assert.True(t, os.IsNotExist(err))
 }
 
-func TestRun_UnexposeStep_OutsideTheNamespacesFails(t *testing.T) {
+func TestRun_UnexposeStep_OutsideTheNamespacesFails(
+	t *testing.T,
+) {
 	s := newExposeSandbox(t)
 
 	rec := s.run("github.com/acme/tool@v1", domain.MethodUninstall, t.TempDir(), domainstep.NewUnexposeStep())
@@ -468,7 +506,9 @@ func TestRun_UnexposeStep_OutsideTheNamespacesFails(t *testing.T) {
 	assert.Equal(t, []int{0}, rec.Failed)
 }
 
-func TestRun_RunStepNamingTheAppStartsTheExposedExecutable(t *testing.T) {
+func TestRun_RunStepNamingTheAppStartsTheExposedExecutable(
+	t *testing.T,
+) {
 	s := newExposeSandbox(t)
 	ns := domain.Namespace("github.com/acme/tool@v1")
 	wd := s.emptyWorkdir(t, ns)
@@ -487,14 +527,18 @@ func TestRun_RunStepNamingTheAppStartsTheExposedExecutable(t *testing.T) {
 	assert.FileExists(t, out)
 }
 
-func TestRun_ExposeStepsOnBothSidesOfARun_AreAllReported(t *testing.T) {
+func TestRun_ExposeStepsOnBothSidesOfARun_AreAllReported(
+	t *testing.T,
+) {
 	s := newExposeSandbox(t)
 	ns := domain.Namespace("github.com/acme/tool@v1")
 	wd := s.workdir(t, ns)
 	expose := domainstep.NewExposeStep("cli", "tool", "${INSTALL_PATH}/tool")
-	run := domainstep.NewRunStep("r", "true", false, "", true)
+	marker := filepath.Join(t.TempDir(), "ran")
+	run := domainstep.NewRunStep("r", "touch "+marker, false, "", true)
 
 	rec := s.run(ns, domain.MethodInstall, wd, expose, expose, run, expose)
 
 	assert.Equal(t, []int{0, 1, 2, 3}, rec.Started)
+	assert.FileExists(t, marker, "the run step between the entries runs")
 }

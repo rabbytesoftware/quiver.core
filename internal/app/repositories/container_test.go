@@ -638,7 +638,9 @@ func TestDiscovery_UnknownCandidateIsNotFlaggedKnown(t *testing.T) {
 	assert.Equal(t, 1, outcome.Skipped)
 }
 
-func TestDiscovery_CandidateInTheCatalogIsFlaggedKnown(t *testing.T) {
+func TestDiscovery_CandidateInTheCatalogIsFlaggedKnown(
+	t *testing.T,
+) {
 	c, axArrow := newDiscoverableContainer(t, nil)
 
 	ns := domain.Namespace("github.com/user/pkg@v1.0.0")

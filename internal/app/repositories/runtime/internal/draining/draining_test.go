@@ -11,7 +11,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestWait_ReturnsOnceEveryOneShotDrainIsDone(t *testing.T) {
+func TestWait_ReturnsOnceEveryOneShotDrainIsDone(
+	t *testing.T,
+) {
 	drains := draining.New()
 	first, ok := drains.Add(domain.MethodInstall)
 	require.True(t, ok)
@@ -23,7 +25,9 @@ func TestWait_ReturnsOnceEveryOneShotDrainIsDone(t *testing.T) {
 	require.NoError(t, drains.Wait(context.Background()))
 }
 
-func TestWait_OneShotDrainStillRunning_ReturnsTheContextError(t *testing.T) {
+func TestWait_OneShotDrainStillRunning_ReturnsTheContextError(
+	t *testing.T,
+) {
 	drains := draining.New()
 	done, ok := drains.Add(domain.MethodInstall)
 	require.True(t, ok)
@@ -34,7 +38,9 @@ func TestWait_OneShotDrainStillRunning_ReturnsTheContextError(t *testing.T) {
 	require.ErrorIs(t, drains.Wait(ctx), context.Canceled)
 }
 
-func TestWait_SupervisedDrainStillRunning_DoesNotWaitForIt(t *testing.T) {
+func TestWait_SupervisedDrainStillRunning_DoesNotWaitForIt(
+	t *testing.T,
+) {
 	for _, method := range []string{domain.MethodExecute, "custom"} {
 		t.Run(method, func(t *testing.T) {
 			drains := draining.New()
@@ -47,7 +53,9 @@ func TestWait_SupervisedDrainStillRunning_DoesNotWaitForIt(t *testing.T) {
 	}
 }
 
-func TestAdd_AfterWait_RefusesTheDrain(t *testing.T) {
+func TestAdd_AfterWait_RefusesTheDrain(
+	t *testing.T,
+) {
 	drains := draining.New()
 	require.NoError(t, drains.Wait(context.Background()))
 

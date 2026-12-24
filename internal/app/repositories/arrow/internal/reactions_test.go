@@ -28,15 +28,23 @@ type recordingHub struct {
 	events []apphub.ArrowEvent
 }
 
-func (h *recordingHub) BroadcastArrow(e apphub.ArrowEvent) {
+func (h *recordingHub) BroadcastArrow(
+	e apphub.ArrowEvent,
+) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.events = append(h.events, e)
 }
 
-func (h *recordingHub) BroadcastArrowRuntime(_ domainRuntime.ArrowRuntime) {}
+func (h *recordingHub) BroadcastArrowRuntime(
+	_ domainRuntime.ArrowRuntime,
+) {
+}
 
-func (h *recordingHub) BroadcastCollection(_ apphub.CollectionEvent) {}
+func (h *recordingHub) BroadcastCollection(
+	_ apphub.CollectionEvent,
+) {
+}
 
 func (h *recordingHub) count() int {
 	h.mu.Lock()
@@ -59,7 +67,9 @@ type observation struct {
 	broadcasts int
 }
 
-func TestProjectAdded_ReactionsRunBeforeReadModelAndBroadcast(t *testing.T) {
+func TestProjectAdded_ReactionsRunBeforeReadModelAndBroadcast(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)
 	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
@@ -96,7 +106,9 @@ func TestProjectAdded_ReactionsRunBeforeReadModelAndBroadcast(t *testing.T) {
 	assert.Equal(t, 1, hub.count())
 }
 
-func TestProjectUpdated_ReactionsRunBeforeReadModelAndBroadcast(t *testing.T) {
+func TestProjectUpdated_ReactionsRunBeforeReadModelAndBroadcast(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)
 	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
@@ -132,7 +144,9 @@ func TestProjectUpdated_ReactionsRunBeforeReadModelAndBroadcast(t *testing.T) {
 	assert.Equal(t, int32(1), projected.Load())
 }
 
-func TestProjectInstalled_WritesReadModelAndAnnounces(t *testing.T) {
+func TestProjectInstalled_WritesReadModelAndAnnounces(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)
 	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
@@ -155,7 +169,9 @@ func TestProjectInstalled_WritesReadModelAndAnnounces(t *testing.T) {
 	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, hub.kinds())
 }
 
-func TestProjectUninstalled_WritesReadModelAndAnnounces(t *testing.T) {
+func TestProjectUninstalled_WritesReadModelAndAnnounces(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)
 	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
@@ -178,7 +194,9 @@ func TestProjectUninstalled_WritesReadModelAndAnnounces(t *testing.T) {
 	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, hub.kinds())
 }
 
-func TestProjectAvailableChecked_WritesReadModelAndAnnounces(t *testing.T) {
+func TestProjectAvailableChecked_WritesReadModelAndAnnounces(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)
 	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
@@ -201,7 +219,9 @@ func TestProjectAvailableChecked_WritesReadModelAndAnnounces(t *testing.T) {
 	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, hub.kinds())
 }
 
-func TestProjectAdded_ReadModelFailureIsNotAnnounced(t *testing.T) {
+func TestProjectAdded_ReadModelFailureIsNotAnnounced(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)
 	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
@@ -221,7 +241,9 @@ func TestProjectAdded_ReadModelFailureIsNotAnnounced(t *testing.T) {
 	assert.Zero(t, hub.count(), "a read model that was never written must not be announced")
 }
 
-func TestProjectForgotten_ReadModelClearedBeforeReactions(t *testing.T) {
+func TestProjectForgotten_ReadModelClearedBeforeReactions(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)
 	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
@@ -261,7 +283,9 @@ func TestProjectForgotten_ReadModelClearedBeforeReactions(t *testing.T) {
 	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted, apphub.CatalogRemoved}, hub.kinds())
 }
 
-func TestProjectForgotten_ReadModelFailureKeepsReactionsAndBroadcast(t *testing.T) {
+func TestProjectForgotten_ReadModelFailureKeepsReactionsAndBroadcast(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)
 	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
@@ -291,7 +315,9 @@ func TestProjectForgotten_ReadModelFailureKeepsReactionsAndBroadcast(t *testing.
 	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, hub.kinds())
 }
 
-func TestProjectForgotten_ReleasesVaultWorkDir(t *testing.T) {
+func TestProjectForgotten_ReleasesVaultWorkDir(
+	t *testing.T,
+) {
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)
 	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
@@ -310,7 +336,9 @@ func TestProjectForgotten_ReleasesVaultWorkDir(t *testing.T) {
 		"forgetting an arrow must release its work dir")
 }
 
-func TestProjectAvailableChecked_ReachesTheReadModel(t *testing.T) {
+func TestProjectAvailableChecked_ReachesTheReadModel(
+	t *testing.T,
+) {
 	ns := rollingNs()
 	axArrow := newTestAsynxArrow(t)
 	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
@@ -385,7 +413,9 @@ func seedSelectorRow(
 	require.NoError(t, err)
 }
 
-func TestProjectUsage_WritesReadModelAndAnnounces(t *testing.T) {
+func TestProjectUsage_WritesReadModelAndAnnounces(
+	t *testing.T,
+) {
 	for _, topic := range []string{"arrow.user_installed.", "arrow.last_used."} {
 		t.Run(topic, func(t *testing.T) {
 			ns := testNs()
@@ -403,7 +433,9 @@ func TestProjectUsage_WritesReadModelAndAnnounces(t *testing.T) {
 	}
 }
 
-func TestRegisterReactions_SubscriptionRefused_ReturnsError(t *testing.T) {
+func TestRegisterReactions_SubscriptionRefused_ReturnsError(
+	t *testing.T,
+) {
 	refused := errors.New("asynx is shutting down")
 	testCases := []struct {
 		name    string

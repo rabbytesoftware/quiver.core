@@ -16,7 +16,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestKnown_LookupFailure_PropagatesTheError(t *testing.T) {
+func TestKnown_LookupFailure_PropagatesTheError(
+	t *testing.T,
+) {
 	locked := errors.New("database is locked")
 	broken := &ucmocks.MockArrow{
 		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
@@ -28,7 +30,9 @@ func TestKnown_LookupFailure_PropagatesTheError(t *testing.T) {
 	require.ErrorIs(t, err, locked)
 }
 
-func TestArrow_ReturnsAggregate(t *testing.T) {
+func TestArrow_ReturnsAggregate(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/pkg@v1.0.0")
 	want := domain.Arrow{Namespace: ns, ArrowMeta: domain.ArrowMeta{Name: "pkg"}}
 
@@ -44,7 +48,9 @@ func TestArrow_ReturnsAggregate(t *testing.T) {
 	assert.Equal(t, want, *got)
 }
 
-func TestArrow_PropagatesError(t *testing.T) {
+func TestArrow_PropagatesError(
+	t *testing.T,
+) {
 	boom := errors.New("not found")
 	get := lookup.Arrow(&appmocks.AsynxArrow{
 		GetFn: func(_ context.Context, _ string) (domain.Arrow, error) {
@@ -56,7 +62,9 @@ func TestArrow_PropagatesError(t *testing.T) {
 	assert.ErrorIs(t, err, boom)
 }
 
-func TestDependents_ExcludesNobody(t *testing.T) {
+func TestDependents_ExcludesNobody(
+	t *testing.T,
+) {
 	var seenExclude domain.Namespace
 	check := lookup.Dependents(&ucmocks.MockGraph{
 		HasDependentsFn: func(_ context.Context, _, exclude domain.Namespace) (bool, error) {
@@ -71,7 +79,9 @@ func TestDependents_ExcludesNobody(t *testing.T) {
 	assert.Equal(t, domain.Namespace(""), seenExclude)
 }
 
-func TestCatalog_ListsEveryArrow(t *testing.T) {
+func TestCatalog_ListsEveryArrow(
+	t *testing.T,
+) {
 	var seenFilter *bool
 	list := lookup.Catalog(&ucmocks.MockArrow{
 		ListFn: func(_ context.Context, userInstalled *bool) ([]models.ArrowView, error) {
@@ -86,7 +96,9 @@ func TestCatalog_ListsEveryArrow(t *testing.T) {
 	assert.Nil(t, seenFilter, "the runtime wants the whole catalog, not just what a user asked for")
 }
 
-func TestKnown_AnswersWhetherTheCatalogHasTheArrow(t *testing.T) {
+func TestKnown_AnswersWhetherTheCatalogHasTheArrow(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name   string
 		getErr error

@@ -10,7 +10,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/translator/arrow/v0/internal/osmatch"
 )
 
-func TestMatches(t *testing.T) {
+func TestMatches(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name string
 		key  string
@@ -33,7 +35,9 @@ func TestMatches(t *testing.T) {
 	}
 }
 
-func TestSpecificity_ExactBeatsGlobBeatsCatchAll(t *testing.T) {
+func TestSpecificity_ExactBeatsGlobBeatsCatchAll(
+	t *testing.T,
+) {
 	catchAll := osmatch.Specificity("*")
 	glob := osmatch.Specificity("linux/*")
 	exact := osmatch.Specificity("linux/amd64")
@@ -43,7 +47,9 @@ func TestSpecificity_ExactBeatsGlobBeatsCatchAll(t *testing.T) {
 	}
 }
 
-func TestValue(t *testing.T) {
+func TestValue(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name   string
 		osArch map[string]string
@@ -72,7 +78,9 @@ func TestValue(t *testing.T) {
 	}
 }
 
-func TestValue_EqualSpecificity_ReturnsError(t *testing.T) {
+func TestValue_EqualSpecificity_ReturnsError(
+	t *testing.T,
+) {
 	tied := step.Overrideable[string]{OSArch: map[string]string{"linux/*": "by-os", "*/amd64": "by-arch"}}
 
 	_, err := osmatch.Value(tied, domain.OSLinuxAMD64)

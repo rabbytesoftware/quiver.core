@@ -16,13 +16,17 @@ import (
 
 const fileName = "device_store.db"
 
-func TestOpen_AbsentFile_ReturnsNil(t *testing.T) {
+func TestOpen_AbsentFile_ReturnsNil(
+	t *testing.T,
+) {
 	db, err := legacydevice.Open(t.TempDir())
 	require.NoError(t, err)
 	assert.Nil(t, db)
 }
 
-func TestOpen_UnstatablePath_ReturnsError(t *testing.T) {
+func TestOpen_UnstatablePath_ReturnsError(
+	t *testing.T,
+) {
 	if runtime.GOOS == "windows" {
 		t.Skip("windows reports a path under a file as not found")
 	}
@@ -33,7 +37,9 @@ func TestOpen_UnstatablePath_ReturnsError(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestRetire(t *testing.T) {
+func TestRetire(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name         string
 		withFile     bool
@@ -62,7 +68,9 @@ func TestRetire(t *testing.T) {
 	}
 }
 
-func TestRetire_FileGone_StillReleasesTheHandle(t *testing.T) {
+func TestRetire_FileGone_StillReleasesTheHandle(
+	t *testing.T,
+) {
 	if runtime.GOOS == "windows" {
 		t.Skip("windows cannot delete a file that is still open")
 	}
@@ -75,7 +83,9 @@ func TestRetire_FileGone_StillReleasesTheHandle(t *testing.T) {
 	assert.Nil(t, legacydevice.Retire(db, dir))
 }
 
-func TestOpen_FileTheDaemonOnceWrote_IsOpened(t *testing.T) {
+func TestOpen_FileTheDaemonOnceWrote_IsOpened(
+	t *testing.T,
+) {
 	dir := t.TempDir()
 	written, err := adapterSqlite.OpenDB(filepath.Join(dir, fileName))
 	require.NoError(t, err)
@@ -89,7 +99,9 @@ func TestOpen_FileTheDaemonOnceWrote_IsOpened(t *testing.T) {
 	require.NoError(t, adapterSqlite.CloseDB(db))
 }
 
-func TestOpen_NotADatabase_ReturnsError(t *testing.T) {
+func TestOpen_NotADatabase_ReturnsError(
+	t *testing.T,
+) {
 	dir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dir, fileName), 0o750))
 
@@ -98,6 +110,8 @@ func TestOpen_NotADatabase_ReturnsError(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestRetire_UnusableHandle_IsLetGo(t *testing.T) {
+func TestRetire_UnusableHandle_IsLetGo(
+	t *testing.T,
+) {
 	assert.Nil(t, legacydevice.Retire(&gormdb.DB{Config: &gormdb.Config{}}, t.TempDir()))
 }

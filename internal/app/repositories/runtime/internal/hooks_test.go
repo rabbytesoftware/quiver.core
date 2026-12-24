@@ -663,7 +663,9 @@ func (c emitNamedCmd) EmitEvent(current *domainRuntime.ArrowRuntime) domainRunti
 	return domainRuntime.ArrowRuntime{Ref: c.ns}
 }
 
-func TestHooks_CallBackWithTheRuntimeOfTheirEvent(t *testing.T) {
+func TestHooks_CallBackWithTheRuntimeOfTheirEvent(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name     string
 		topic    string

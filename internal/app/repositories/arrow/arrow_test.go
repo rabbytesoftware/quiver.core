@@ -450,10 +450,9 @@ func TestValidateManifest_Valid(t *testing.T) {
 	assert.True(t, result.Valid)
 }
 
-// Add keys the row by the identity ResolveInstall settled on, not the
-// namespace as requested, and carries the selector state through the explicit
-// AddArrow fields into both the aggregate and the read model.
-func TestAdd_StampsIdentityAndSelectorState(t *testing.T) {
+func TestAdd_StampsIdentityAndSelectorState(
+	t *testing.T,
+) {
 	axArrow := newTestAsynxArrow(t)
 	requested := testNs().BareNamespace()
 	identity := requested.WithRef("stable")
@@ -1578,9 +1577,9 @@ func TestNew_RefreshedManifest_IsBroadcastAsNotUserInstalled(t *testing.T) {
 	assert.False(t, hub.events[0].UserInstalled)
 }
 
-// An arrow with an execute and no install has nothing to install, so adding it
-// must leave it Ready: Start would otherwise be refused as "not installed".
-func TestValidateManifest_Invalid_IsAnAnswer(t *testing.T) {
+func TestValidateManifest_Invalid_IsAnAnswer(
+	t *testing.T,
+) {
 	m := &mocks.Manifold{ParseArrowErr: errors.New("bad manifest")}
 	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), nil, m)
 
@@ -1592,7 +1591,9 @@ func TestValidateManifest_Invalid_IsAnAnswer(t *testing.T) {
 	assert.Equal(t, "bad manifest", result.Errors[0].Message)
 }
 
-func TestArrowService_Add_ExecuteWithoutInstall_IsReady(t *testing.T) {
+func TestArrowService_Add_ExecuteWithoutInstall_IsReady(
+	t *testing.T,
+) {
 	ctx := context.Background()
 	ns := testNs()
 	axArrow := newTestAsynxArrow(t)

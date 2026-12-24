@@ -12,7 +12,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestBadge_Sync(t *testing.T) {
+func TestBadge_Sync(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name     string
 		row      domain.Arrow

@@ -23,13 +23,29 @@ type fakeSurface struct {
 	cleaned   []domain.Namespace
 }
 
-func (f *fakeSurface) SocketPath(domain.Namespace) string { return "" }
+func (f *fakeSurface) SocketPath(
+	domain.Namespace,
+) string {
+	return ""
+}
 
-func (f *fakeSurface) Prepare(domain.Namespace) (string, error) { return "", nil }
+func (f *fakeSurface) Prepare(
+	domain.Namespace,
+) (string, error) {
+	return "", nil
+}
 
-func (f *fakeSurface) Handler(surface.Spec) (http.Handler, error) { return nil, surface.ErrNoSurface }
+func (f *fakeSurface) Handler(
+	surface.Spec,
+) (http.Handler, error) {
+	return nil, surface.ErrNoSurface
+}
 
-func (f *fakeSurface) Cleanup(ns domain.Namespace) { f.cleaned = append(f.cleaned, ns) }
+func (f *fakeSurface) Cleanup(
+	ns domain.Namespace,
+) {
+	f.cleaned = append(f.cleaned, ns)
+}
 
 func (f *fakeSurface) Ready(
 	_ context.Context,
@@ -41,7 +57,9 @@ func (f *fakeSurface) Ready(
 	return true
 }
 
-func TestSurfaceHooks_DelegateToTheSurfaceEngine(t *testing.T) {
+func TestSurfaceHooks_DelegateToTheSurfaceEngine(
+	t *testing.T,
+) {
 	surfaces := &fakeSurface{}
 	ready, closeSurface := assembler.SurfaceHooks(surfaces)
 	ns := domain.Namespace("github.com/user/chat@v1.0.0")
@@ -58,14 +76,18 @@ func TestSurfaceHooks_DelegateToTheSurfaceEngine(t *testing.T) {
 	assert.Equal(t, []domain.Namespace{ns}, surfaces.cleaned)
 }
 
-func TestSurfaceHooks_NoEngineLeavesThemUnset(t *testing.T) {
+func TestSurfaceHooks_NoEngineLeavesThemUnset(
+	t *testing.T,
+) {
 	ready, closeSurface := assembler.SurfaceHooks(nil)
 
 	assert.Nil(t, ready)
 	assert.Nil(t, closeSurface)
 }
 
-func TestNewPlanned_AddsTheStepsTheWizardPlans(t *testing.T) {
+func TestNewPlanned_AddsTheStepsTheWizardPlans(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/tool@v1.0.0")
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -89,7 +111,9 @@ func TestNewPlanned_AddsTheStepsTheWizardPlans(t *testing.T) {
 	assert.Greater(t, len(resolved.Steps), len(assembled))
 }
 
-func TestNewPlanned_ErrorsPassThrough(t *testing.T) {
+func TestNewPlanned_ErrorsPassThrough(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name        string
 		assembleErr error

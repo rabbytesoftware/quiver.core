@@ -9,11 +9,15 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/translator/arrow/v0/internal/basechain"
 )
 
-func makeTargets(targets map[string]models.PrecompiledTarget) map[string]models.PrecompiledTarget {
+func makeTargets(
+	targets map[string]models.PrecompiledTarget,
+) map[string]models.PrecompiledTarget {
 	return targets
 }
 
-func TestBaseChain_MissingBase(t *testing.T) {
+func TestBaseChain_MissingBase(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"linux/*": {Base: "_nonexistent"},
 	})
@@ -23,7 +27,9 @@ func TestBaseChain_MissingBase(t *testing.T) {
 	}
 }
 
-func TestBaseChain_PreinstalledLifecycle_Inherited(t *testing.T) {
+func TestBaseChain_PreinstalledLifecycle_Inherited(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_common": {
 			Lifecycle: domain.TargetLifecycle{
@@ -51,7 +57,9 @@ func TestBaseChain_PreinstalledLifecycle_Inherited(t *testing.T) {
 	}
 }
 
-func TestBaseChain_ChildOverridesParentInstall(t *testing.T) {
+func TestBaseChain_ChildOverridesParentInstall(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Lifecycle: domain.TargetLifecycle{
@@ -76,7 +84,9 @@ func TestBaseChain_ChildOverridesParentInstall(t *testing.T) {
 	}
 }
 
-func TestBaseChain_Cycle(t *testing.T) {
+func TestBaseChain_Cycle(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_a":      {Base: "_b"},
 		"_b":      {Base: "_a"},
@@ -88,7 +98,9 @@ func TestBaseChain_Cycle(t *testing.T) {
 	}
 }
 
-func TestBaseChain_MergeRequirements_ChildOverridesParent(t *testing.T) {
+func TestBaseChain_MergeRequirements_ChildOverridesParent(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Requirements: domain.Requirement{
@@ -125,7 +137,9 @@ func TestBaseChain_MergeRequirements_ChildOverridesParent(t *testing.T) {
 	}
 }
 
-func TestBaseChain_MergeRequirements_ChildPartial(t *testing.T) {
+func TestBaseChain_MergeRequirements_ChildPartial(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Requirements: domain.Requirement{
@@ -161,7 +175,9 @@ func TestBaseChain_MergeRequirements_ChildPartial(t *testing.T) {
 	}
 }
 
-func TestBaseChain_MergeExports_ParentAndChild(t *testing.T) {
+func TestBaseChain_MergeExports_ParentAndChild(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Exports: map[string]step.Overrideable[string]{
@@ -197,7 +213,9 @@ func TestBaseChain_MergeExports_ParentAndChild(t *testing.T) {
 	}
 }
 
-func TestBaseChain_MergeMethods_ParentAndChild(t *testing.T) {
+func TestBaseChain_MergeMethods_ParentAndChild(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Methods: map[string]domain.Method{
@@ -234,7 +252,9 @@ func TestBaseChain_MergeMethods_ParentAndChild(t *testing.T) {
 	}
 }
 
-func TestBaseChain_MergeNamespaces_ParentInherited(t *testing.T) {
+func TestBaseChain_MergeNamespaces_ParentInherited(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Tools: []domain.Namespace{
@@ -259,7 +279,9 @@ func TestBaseChain_MergeNamespaces_ParentInherited(t *testing.T) {
 	}
 }
 
-func TestBaseChain_MergeNamespaces_EmptyChildOverridesParent(t *testing.T) {
+func TestBaseChain_MergeNamespaces_EmptyChildOverridesParent(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Tools: []domain.Namespace{"github.com/org/tool"},
@@ -283,7 +305,9 @@ func TestBaseChain_MergeNamespaces_EmptyChildOverridesParent(t *testing.T) {
 	}
 }
 
-func TestBaseChain_MergeRequirements_PartialOverride(t *testing.T) {
+func TestBaseChain_MergeRequirements_PartialOverride(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Requirements: domain.Requirement{CpuCores: 2, MemoryGB: 4, DiskGB: 10},
@@ -313,7 +337,9 @@ func TestBaseChain_MergeRequirements_PartialOverride(t *testing.T) {
 	}
 }
 
-func TestBaseChain_MergeNamespaces_EmptyChildInheritsParent(t *testing.T) {
+func TestBaseChain_MergeNamespaces_EmptyChildInheritsParent(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Services: []domain.Namespace{"github.com/org/svc"},
@@ -337,7 +363,9 @@ func TestBaseChain_MergeNamespaces_EmptyChildInheritsParent(t *testing.T) {
 	}
 }
 
-func TestBaseChain_MergeRequirements_AllZeroChildInheritsAll(t *testing.T) {
+func TestBaseChain_MergeRequirements_AllZeroChildInheritsAll(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Requirements: domain.Requirement{CpuCores: 4, MemoryGB: 8, DiskGB: 20},
@@ -367,7 +395,9 @@ func TestBaseChain_MergeRequirements_AllZeroChildInheritsAll(t *testing.T) {
 	}
 }
 
-func TestBaseChain_BaseInheritance_OmittedChildLifecycle(t *testing.T) {
+func TestBaseChain_BaseInheritance_OmittedChildLifecycle(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Lifecycle: domain.TargetLifecycle{
@@ -410,7 +440,9 @@ func TestBaseChain_BaseInheritance_OmittedChildLifecycle(t *testing.T) {
 	}
 }
 
-func TestBaseChain_MergeExpose_ChildInheritsParent(t *testing.T) {
+func TestBaseChain_MergeExpose_ChildInheritsParent(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Expose: domain.Expose{
@@ -437,7 +469,9 @@ func TestBaseChain_MergeExpose_ChildInheritsParent(t *testing.T) {
 	}
 }
 
-func TestBaseChain_MergeExpose_ChildReplacesParent(t *testing.T) {
+func TestBaseChain_MergeExpose_ChildReplacesParent(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Expose: domain.Expose{
@@ -469,7 +503,9 @@ func TestBaseChain_MergeExpose_ChildReplacesParent(t *testing.T) {
 	}
 }
 
-func TestBaseChain_MergeExpose_EmptyChildOverridesParent(t *testing.T) {
+func TestBaseChain_MergeExpose_EmptyChildOverridesParent(
+	t *testing.T,
+) {
 	targets := makeTargets(map[string]models.PrecompiledTarget{
 		"_base": {
 			Expose: domain.Expose{

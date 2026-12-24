@@ -44,7 +44,9 @@ func (e *executedSteps) execute(
 	return e.err
 }
 
-func TestCheck_AnUnanswerableProbeIsVacuous(t *testing.T) {
+func TestCheck_AnUnanswerableProbeIsVacuous(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name  string
 		steps []domainstep.Step
@@ -66,14 +68,18 @@ func TestCheck_AnUnanswerableProbeIsVacuous(t *testing.T) {
 	}
 }
 
-func TestCheck_AnswerableSteps_AreAccepted(t *testing.T) {
+func TestCheck_AnswerableSteps_AreAccepted(
+	t *testing.T,
+) {
 	require.NoError(t, probe.Check(newTestReq(
 		domainstep.NewDependenciesStep("deps"),
 		domainstep.NewRunStep("detect", "true", false, "5s", true),
 	)))
 }
 
-func TestProbe_FailingStep_DoesNotDetect(t *testing.T) {
+func TestProbe_FailingStep_DoesNotDetect(
+	t *testing.T,
+) {
 	missing := errors.New("not found")
 	executed := &executedSteps{err: missing}
 
@@ -86,7 +92,9 @@ func TestProbe_FailingStep_DoesNotDetect(t *testing.T) {
 	assert.Equal(t, []string{"missing"}, executed.titles, "no step may run after the answer is known")
 }
 
-func TestProbe_CancelledContext_DoesNotDetect(t *testing.T) {
+func TestProbe_CancelledContext_DoesNotDetect(
+	t *testing.T,
+) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	executed := &executedSteps{}
@@ -97,7 +105,9 @@ func TestProbe_CancelledContext_DoesNotDetect(t *testing.T) {
 	assert.Empty(t, executed.titles)
 }
 
-func TestProbe_UnboundedStep_CutOffByCeiling(t *testing.T) {
+func TestProbe_UnboundedStep_CutOffByCeiling(
+	t *testing.T,
+) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 
@@ -113,7 +123,9 @@ func TestProbe_UnboundedStep_CutOffByCeiling(t *testing.T) {
 	})
 }
 
-func TestProbe_NoWorkDir_RunsInAScratchDirectory(t *testing.T) {
+func TestProbe_NoWorkDir_RunsInAScratchDirectory(
+	t *testing.T,
+) {
 	req := newTestReq(domainstep.NewRunStep("probe", "true", false, "5s", true))
 	req.WorkDir = ""
 	executed := &executedSteps{}
@@ -124,7 +136,9 @@ func TestProbe_NoWorkDir_RunsInAScratchDirectory(t *testing.T) {
 	assert.NoDirExists(t, executed.workDir, "the scratch directory is removed")
 }
 
-func TestProbe_NoTempDirectory_DoesNotDetect(t *testing.T) {
+func TestProbe_NoTempDirectory_DoesNotDetect(
+	t *testing.T,
+) {
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	t.Setenv("TMP", filepath.Join(t.TempDir(), "missing"))
 	req := newTestReq(domainstep.NewRunStep("probe", "true", false, "5s", true))

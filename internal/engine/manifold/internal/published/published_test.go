@@ -33,7 +33,9 @@ func (s *stubSnapshots) FreshSnapshot(
 	return s.snap, s.err
 }
 
-func TestPublished(t *testing.T) {
+func TestPublished(
+	t *testing.T,
+) {
 	snap := domain.RefSnapshot{
 		Tags:     map[string]string{"v1.0.0": "c100", "v2.0.0": "c200", "v3.0.0-rc1": "c3rc"},
 		Branches: map[string]string{"main": "cmain"},
