@@ -572,6 +572,7 @@ sequenceDiagram
     U->>A: CheckAvailable(ns)
     A->>M: FreshSnapshot + Drift
     A-->>U: Available (nil -> nothing to do, HTTP 200 no-op)
+    U->>R: CheckPorts (refused here: nothing was stopped)
     U->>R: stop and wait, if running
     U->>A: RefreshToTarget(ns, target)
     A->>M: manifest at target commit
@@ -600,7 +601,11 @@ sequenceDiagram
    instead of 202.
    A runtime not in `ready`, `outdated` or `running` skips the bracket and goes to the
    runtime's ordinary method path, which applies its own state rules.
-3. **Stop.** A running arrow is stopped, and the bracket waits for the stop to finish.
+3. **Check the ports, then stop.** A port number in the request that can't be had refuses the
+   update (`port_taken`, 422) while the arrow runs on. Then a running arrow is stopped, and
+   the bracket waits for the stop to finish. Only the ports the installed manifest declares
+   are known here. A number for a port that is new in the target is looked at in step 6, and
+   when it can't be had step 8 restores the installed manifest.
 4. **Stage the target manifest.** `RefreshToTarget` fetches the manifest at the target
    commit, replaces the vault cache and sends `RefreshManifest`
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the
