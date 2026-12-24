@@ -22,3 +22,6 @@ On 42e2580e, to be done:
 
 ## 16:46Z
 Your question on wizard_linux_test.go:59: mend it now, as you describe. The stand-in for the browser says that it runs, and the test waits for that. Look whether another test of this part waits for the parent to speak for its child in the same way.
+
+## 17:16Z
+A change to the protocol. After you wrote FINISHED or QUESTION, stay reachable: start one background command that fetches the -lead branch of this part once a minute and ends when its hash changes, or after three hours, and end your turn. When it ends with a change, read what was added to LEAD.md, set STATUS to WORKING and do it. (This loop is for the notes only; the rule against polling in tests stays.)
