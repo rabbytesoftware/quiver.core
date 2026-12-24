@@ -1,9 +1,9 @@
-WORKING points of 21:34Z and 21:35Z, in review and checks
-2026-12-24T21:48:52Z
+FINISHED 5956bc947a42f777d5b9b8d072953adefe753dee
+2026-12-24T22:24:39Z
 
 Open questions: none that stop anything. What I'd like looked at is under "Choices" and "Not certain".
 
-Report, last commit 32d7eef9cc490aeeb9fd1369a6477e6d0c7da832.
+Report, last commit 5956bc947a42f777d5b9b8d072953adefe753dee.
 
 Points (the ones before G26 stand as reported for 229e6b35, apart from what these change):
 - G26 done. The cause is the test's. Closing "as in a crash" only closed the HTTP side; that Core went on living in the test process, and its stop step (`sleep 1`) ended by itself. It recorded `ready` before the second Core opened the store. The second Core then had nothing to recover and sent no event, and the test waited for that event until its limit. Nobody in Core waits for anybody. The four tests that crash in the middle of a step had the same gap. Their step now stays until the test is over, and the crashed Core is ended after the test. 48 runs of the four, 12 at a time, passed; before, 12 of 14 parallel starts hung. 1aadf292 is something else: there Core was ended too early, here too late.
@@ -15,25 +15,41 @@ Points (the ones before G26 stand as reported for 229e6b35, apart from what thes
 - G33, G35, G38, G39, G40 done. `manifold.NewerReleases` leaves out what is known to be older. An install looks at the newest releases each time. A refused plan puts the link back and hasn't moved the row. An update asked for while an install concludes gets a job of its own behind it.
 - G34 done: place, mark, queue.
 - G43 done. An adoption with a commit that differs from the row, or on a new row, stamps `InstalledAt`, and the size is measured again. The same version again changes nothing.
+- G45 done. What the queue couldn't take has a time of its own. A family that becomes free doesn't bring it forward; only its timer and a change of the queue do. Tested with an end that can't be written for good, counting the tries.
+- G46 done. A dependency is resolved at the identity its edge declares (`DependencyEdge.Identity()`). Tested with a default version that isn't judged, and with a cycle in the right one.
+- G47 done. A removal asks all it needs first and withdraws jobs only then.
+- G48 done. An arrow found with a job is marked as wanted also when the client has left.
+- G49 done. An adoption that moves a row to another version stamps `InstalledAt`, also without a commit. The docs say it.
+- G50 done, the style items too.
+- G51 done. The job that downloads, or the paused one, is always first; one that is taken past others moves there. A family that becomes free doesn't put a running download back. "Download now" on a job that has to wait puts it behind the one that downloads or is paused, and ends no pause.
+- G52 done. Pause and resume take only the first job again. `requeueReplaced` stays, because a download whose family became busy still needs it. Tested with a pause while another waits, a family that becomes free, and a resume by the same id, also over a restart.
+- G53 done. Only what belongs to the version that goes holds up its uninstall. Tested with two versions, with and without extensions.
+- G54 done. A removal that waits goes before the jobs of the family.
 
 Faults found on the way, fixed:
 - After an adoption, an extension that already didn't fit would have held back every update of the parent. Only one that fits now and would stop fitting does.
 - TestShared_WhatWasInstalledMeanwhile_IsNotWaitedFor failed once: it took for granted that one job installs before the next one downloads. Both begin at the same time, and the test takes them in either order now.
+- A download that ended while the runner was deciding could be fetched a second time: seen once in 144 runs under load when its family had become busy, and found by a reader for one that failed. The runner notes which download runs before it reads the queue, and passes over that one. Two tests hold the runner at exactly these moments; without the fix each fails 30 times of 30.
+- "Download now" on a waiting job was forgotten when its family became free during a pause.
 
 Checks on that commit:
 - gofmt, build, vet for linux, windows and darwin: clean. golangci-lint from 3313fd10: 0 findings. Swagger generated again without a difference; asyncapi valid.
 - go test ./...: 294 packages pass, one fails: engine/netbridge with TestIsListenedOn and TestIsAnswered, because this machine has no IPv6.
 - go test -race on the changed packages: 78 pass. tests/integration with -race: all 21 pass.
 - The CI job's tests in `golang:1.26-alpine`, as root, with -race, four packages at a time in place of one: 294 pass, and only the same two IPv6 tests fail. tests/integration wasn't run in that image.
-- One reader that wrote nothing went through 229e6b35..7ec0f795 and found four things (a port in a shell default, a sentence in the docs, a client that leaves during the plan, the order of cancelling). They are fixed in the last commit, which only I have read.
+- The tests of the job runner, 12 processes at a time with 12 rounds each: all pass.
+- One reader that wrote nothing went through 32d7eef9..933b992a (an earlier one through the same part before its last commit). It found a second moment for the double download, two sentences in the docs that were not exact, and two files that only hold an interface and have no test file. The first three are fixed in the last commit, which only I have read. The two files are as the others of their kind (`links.go`, `new_rows.go`).
 
 Choices:
 - A waiting job says `queued`; the API has no stage `waiting`, and I added none.
-- The pause and resume of the queue also take the job that downloads, because it isn't always the first one now.
-- A download that runs is put back in the queue when its family becomes busy. Its files stay.
+- A download whose family becomes busy goes on to its end and waits then, with its files kept.
+- A job without files installs during a pause, unless it had to wait for its family before; then it waits for the end of the pause.
+- "Download now" on a waiting job while nothing downloads and nothing is paused puts it first, until the next one begins to download.
+- Jobs of all versions of an arrow still go one after another.
+- An uninstall of an extension itself, while its own job installs, is answered with `download_already_installing`.
 - An arrow without extensions can be uninstalled while another version of it updates.
 - A second request to uninstall the same parent is refused while the first one runs; before, it waited.
-- A manifest adopted without a commit (seeded, or from a collection) doesn't stamp `InstalledAt`. Neither does an adoption of the very version the row already names, also when nothing was ever installed from that row.
+- A new row adopted without a commit (seeded, or from a collection) doesn't get `InstalledAt`. Neither does an adoption of the very version the row already names, also when nothing was ever installed from that row.
 
 Not certain:
 - Stopping an arrow whose program outlived a crash of Core (`detached`) sets it to `ready`, but the program goes on. I saw it in TestCrash_Detached_StopTerminatesProcess, which only looks at the state. It has nothing to do with extensions, so I left it.
