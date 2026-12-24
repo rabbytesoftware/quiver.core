@@ -49,8 +49,6 @@ type Env struct {
 	collections           *collectionWatcher
 }
 
-// envConfig collects the pieces a test may swap into the wiring before the
-// containers are built.
 type envConfig struct {
 	providers []provider.Provider
 	manifold  func(manifold.Manifold) manifold.Manifold
@@ -59,6 +57,17 @@ type envConfig struct {
 	cloneOnly bool
 	fletcher  hosts.Lookup
 	logs      logring.Ring
+	appWatch  time.Duration
+}
+
+func WithAppWatch(
+	interval time.Duration,
+) EnvOption {
+	return func(
+		c *envConfig,
+	) {
+		c.appWatch = interval
+	}
 }
 
 // WithLogRing sets the ring the console's log stream reads from, so a test can
@@ -297,7 +306,7 @@ func BuildEnv(
 		app.WithCommit(cfg.build.commit),
 		app.WithChannel(cfg.build.channel),
 		app.WithVersionCheckInterval(0),
-		app.WithAppWatchInterval(0),
+		app.WithAppWatchInterval(cfg.appWatch),
 	)
 	require.NoError(t, err)
 

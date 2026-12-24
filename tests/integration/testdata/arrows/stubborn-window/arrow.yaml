@@ -22,5 +22,5 @@ targets:
       stop:
         - type: signal
           signal: graceful
-          timeout: 200ms
+          timeout: 1s
           title: Ask

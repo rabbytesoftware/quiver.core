@@ -44,8 +44,9 @@ type scene struct {
 
 func (s *StoppingSuite) installed(
 	ns string,
+	opts ...kit.EnvOption,
 ) *scene {
-	env := s.NewEnv()
+	env := s.NewEnv(opts...)
 	sc := &scene{s: s, env: env, client: env.TypedClient(s.T()), ns: ns}
 	s.Require().Equal(http.StatusCreated, sc.client.Add(ns))
 	s.Require().Equal(http.StatusAccepted, sc.client.Install(ns, nil))
@@ -134,14 +135,14 @@ func (s *StoppingSuite) TestProgramGoesOn_AnUpdateIsRefused() {
 }
 
 func (s *StoppingSuite) TestAppOpenedByHand_IsTakenOverAndStopped() {
-	sc := s.installed(kit.NSFor("quiver-test/opened-app", "v1"))
+	sc := s.installed(kit.NSFor("quiver-test/opened-app", "v1"), kit.WithAppWatch(time.Hour))
 	app := exec.Command(s.programIn(sc.env.Home), "3600")
 	s.Require().NoError(app.Start())
 	s.T().Cleanup(func() { _ = app.Process.Kill() })
 
-	s.Equal(http.StatusUnprocessableEntity, sc.client.Execute(sc.ns, "execute", nil))
-	s.Equal(app.Process.Pid, sc.pid())
-	s.Equal(http.StatusAccepted, sc.client.Stop(sc.ns))
+	s.Require().Equal(http.StatusUnprocessableEntity, sc.client.Execute(sc.ns, "execute", nil))
+	s.Require().Equal(app.Process.Pid, sc.pid())
+	s.Require().Equal(http.StatusAccepted, sc.client.Stop(sc.ns))
 
 	s.ErrorContains(app.Wait(), "terminated")
 	sc.env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
