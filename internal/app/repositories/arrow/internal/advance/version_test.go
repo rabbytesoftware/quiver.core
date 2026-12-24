@@ -133,3 +133,27 @@ func TestHeldName_TakesNoNewRow(
 	require.NoError(t, err)
 	assert.False(t, exists)
 }
+
+func TestHeldName_ARowThatIsThere_GetsNoNewNeed(
+	t *testing.T,
+) {
+	release := domain.Available{Ref: "nightly", Commit: "c9"}
+	ax, st, m := newTestAsynxArrow(t), storeWithNightly(nil, nil), hostThatAnswers(nil)
+	free := newTestable(st, ax, &mocks.Vault{}, m)
+	_, err := free.AddDependency(t.Context(), nightlyApp)
+	require.NoError(t, err)
+	before, err := ax.Get(t.Context(), nightlyApp.String())
+	require.NoError(t, err)
+	held := newTestable(st, ax, &mocks.Vault{}, m, withNamesHeld(apperrors.ErrStateViolation))
+
+	_, addErr := held.AddDependency(t.Context(), nightlyApp)
+	_, stageErr := held.StageTarget(t.Context(), nightlyApp, manifest.Fetched{Arrow: &domain.Arrow{}, Release: release})
+	advanceErr := held.Advance(t.Context(), nightlyApp, release)
+
+	for name, err := range map[string]error{"add": addErr, "stage": stageErr, "advance": advanceErr} {
+		assert.ErrorIs(t, err, apperrors.ErrStateViolation, name)
+	}
+	after, err := ax.Get(t.Context(), nightlyApp.String())
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+}

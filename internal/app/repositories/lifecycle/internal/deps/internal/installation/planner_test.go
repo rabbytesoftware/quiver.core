@@ -457,3 +457,31 @@ func TestRefresh_WhatIsMissingCannotBeTold(
 
 	assert.ErrorIs(t, l.installation().Refresh(t.Context(), installJob()), assert.AnError)
 }
+
+type shutGate struct{}
+
+func (shutGate) RefuseHeld(
+	context.Context,
+	string,
+	[]domain.Namespace,
+) error {
+	return apperrors.ErrStateViolation
+}
+
+func TestPlanInstall_WhatItWouldInstallNeedsAHeldName_IsRefused(
+	t *testing.T,
+) {
+	for _, state := range []domain.ArrowState{domain.ArrowStateAbsent, domain.ArrowStateReady} {
+		t.Run(string(state), func(t *testing.T) {
+			l := newLibrary()
+			l.states[rollingRow] = state
+			i := l.installation()
+			i.entrance = shutGate{}
+
+			_, needed, err := i.PlanInstall(t.Context(), rollingRow, nil)
+
+			require.ErrorIs(t, err, apperrors.ErrStateViolation)
+			assert.False(t, needed)
+		})
+	}
+}

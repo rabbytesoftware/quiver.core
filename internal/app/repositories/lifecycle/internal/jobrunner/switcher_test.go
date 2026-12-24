@@ -260,3 +260,20 @@ func TestSwitch_ThatItsStepsEndedIsWrittenLate_TheAppRanMeanwhile(
 		})
 	}
 }
+
+func TestSwitch_HowItsStepsEndedIsReadLate_StillGoesForward(
+	t *testing.T,
+) {
+	h := interruptedSwitch(t)
+	h.runSince(succeeded("a"))
+	h.core.readErr = assert.AnError
+	h.start()
+	h.runner.GoOn(t.Context())
+	assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageInstalling}, h.stages())
+
+	h.core.heal()
+	h.runner.Wake()
+
+	assert.True(t, h.reach("a", downloadjob.StageDone).Stepped)
+	assert.Empty(t, h.core.restored)
+}

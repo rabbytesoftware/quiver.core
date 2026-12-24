@@ -30,6 +30,12 @@ func TestMockLifecycleSwitch_AnswersWhatItIsGiven(
 	leave, err := quiet.EnterName("add", "github.com/u/r@stable")
 	require.NoError(t, err)
 	leave()
+	leave, err = quiet.UseName("stop", "github.com/u/r@stable")
+	require.NoError(t, err)
+	leave()
+	leave, err = quiet.EnterNeeds("add", &domain.Arrow{})
+	require.NoError(t, err)
+	leave()
 
 	_, isSwitching, err := quiet.RefreshSwitch(t.Context(), "github.com/u/r@stable")
 	require.NoError(t, err)

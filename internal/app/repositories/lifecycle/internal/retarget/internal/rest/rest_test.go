@@ -16,6 +16,7 @@ type app struct {
 	runs    int
 	failing map[string]error
 	calls   []string
+	onAwait func()
 }
 
 func (a *app) call(
@@ -58,6 +59,9 @@ func (a *app) AwaitRest(
 	domain.Namespace,
 ) error {
 	a.runs--
+	if a.onAwait != nil {
+		a.onAwait()
+	}
 	return a.call("await")
 }
 
@@ -89,4 +93,15 @@ func TestAwait(
 			assert.Equal(t, tt.calls, a.calls)
 		})
 	}
+}
+
+func TestAwait_AfterItEnded_ItCannotBeTold(
+	t *testing.T,
+) {
+	a := &app{runs: 1, failing: map[string]error{}}
+	a.onAwait = func() { a.failing["look"] = assert.AnError }
+
+	_, err := rest.Await(t.Context(), downloadjob.Job{ID: "a"}, a, a)
+
+	require.ErrorIs(t, err, assert.AnError)
 }
