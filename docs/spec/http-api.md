@@ -126,7 +126,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 
 "In the job" means the code is in a download job's `failure` and not in an answer. They have no HTTP status of their own, so they would be 500.
 
-`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one.
+`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one. `extension_not_accepted` has `{"namespaces": [...], "problems": [{"rule", "method", "step", "text"}]}`: the extension, and every reason the arrow it extends has against it ([manifests/v0/arrow.md §3.5](manifests/v0/arrow.md)). Adding, seeding or adopting such an extension answers it, and so does an update to a version that no longer fits; the row then keeps the manifest it has.
 
 A 5xx is logged with its whole chain, because the answer holds only a constant sentence. `no_surface` is a 503 but its chain isn't logged: an arrow without an open window is an expected state. The request log (§5) still has its line for every request. A 4xx already tells the caller what was wrong and isn't logged.
 

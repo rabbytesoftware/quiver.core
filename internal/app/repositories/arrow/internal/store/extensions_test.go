@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
@@ -75,7 +74,7 @@ func TestHeldManifest(
 func TestHeldManifest_NoVault_HoldsNothing(
 	t *testing.T,
 ) {
-	var r store.Store = openHeld(t, nil, &mocks.Manifold{})
+	r := openHeld(t, nil, &mocks.Manifold{})
 
 	_, held := r.HeldManifest(t.Context(), parentBare+"@v2")
 
