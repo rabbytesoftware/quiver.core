@@ -65,6 +65,12 @@ func TestMethodPorts(
 			want:  map[string][]netbridge.PortDef{domain.MethodExecute: game},
 		},
 		{
+			name:   "a port named in the default of another name",
+			ports:  game,
+			target: domain.Target{Lifecycle: domain.TargetLifecycle{Install: runs("configure ${OVERRIDE:-${GAME_PORT}}")}},
+			want:   map[string][]netbridge.PortDef{domain.MethodInstall: game, domain.MethodUpdate: game, domain.MethodExecute: game},
+		},
+		{
 			name:   "a port named only in install",
 			ports:  game,
 			target: domain.Target{Lifecycle: domain.TargetLifecycle{Install: runs("configure ${GAME_PORT}")}},

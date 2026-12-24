@@ -19,20 +19,21 @@ const (
 )
 
 type family struct {
-	mu       sync.Mutex
-	states   map[domain.Namespace]domain.ArrowState
-	linked   []domain.Namespace
-	stops    map[domain.Namespace]domainRuntime.Return
-	needing  map[domain.Namespace][]domain.Namespace
-	reasons  map[domain.Namespace]string
-	errors   map[string]error
-	calls    []string
-	awaited  chan domain.Namespace
-	finishes map[domain.Namespace]chan struct{}
-	refuseAt map[int]error
-	ending   map[domain.Namespace]domain.ArrowState
-	asked    int
-	waiting  map[domain.Namespace]func()
+	mu        sync.Mutex
+	states    map[domain.Namespace]domain.ArrowState
+	linked    []domain.Namespace
+	stops     map[domain.Namespace]domainRuntime.Return
+	needing   map[domain.Namespace][]domain.Namespace
+	reasons   map[domain.Namespace]string
+	errors    map[string]error
+	calls     []string
+	awaited   chan domain.Namespace
+	finishes  map[domain.Namespace]chan struct{}
+	refuseAt  map[int]error
+	ending    map[domain.Namespace]domain.ArrowState
+	asked     int
+	waiting   map[domain.Namespace]func()
+	withdrawn []domain.Namespace
 }
 
 func newFamily() *family {
@@ -218,6 +219,7 @@ func (f *family) withdraw(
 ) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.withdrawn = append(f.withdrawn, ns)
 	if stop, waits := f.waiting[ns]; waits {
 		stop()
 		delete(f.waiting, ns)

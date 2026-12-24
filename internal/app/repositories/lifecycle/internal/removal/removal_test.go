@@ -426,6 +426,7 @@ func TestRemoveWithParent_AJobThatWaitsKeepsItsPlaceWhenTheParentMayNotGo(
 
 			require.ErrorIs(t, err, tc.want)
 			assert.Empty(t, family.recorded())
+			assert.NotContains(t, family.withdrawn, server)
 		})
 	}
 }

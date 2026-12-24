@@ -28,6 +28,17 @@ func (h *harness) installFirst() work {
 	return h.next("install", "a")
 }
 
+func (h *harness) installFirstAndFetchSecond() work {
+	h.t.Helper()
+	h.next("fetch needed", "a").end <- nil
+	h.next("fetch v1", "a").end <- nil
+	both := h.nextTwo()
+	require.Contains(h.t, both, "install a")
+	require.Contains(h.t, both, "fetch v1 b")
+	both["fetch v1 b"].end <- nil
+	return both["install a"]
+}
+
 func TestShared_WhatAJobStillHasToInstall_IsLeftToIt(
 	t *testing.T,
 ) {
@@ -44,9 +55,7 @@ func TestShared_WhatAJobStillHasToInstall_IsLeftToIt(
 			h := newSharingHarness(t)
 			h.enqueue("a", "b")
 			h.start()
-			first := h.installFirst()
-
-			h.next("fetch v1", "b").end <- nil
+			first := h.installFirstAndFetchSecond()
 
 			require.Equal(t, nsOf("library"), <-h.core.listened)
 			assert.Empty(t, h.core.works, "its steps wait")
@@ -64,9 +73,7 @@ func TestShared_WhatWasInstalledMeanwhile_IsNotWaitedFor(
 	h.core.runtimes[nsOf("library")] = &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}
 	h.enqueue("a", "b")
 	h.start()
-	h.installFirst()
-
-	h.next("fetch v1", "b").end <- nil
+	h.installFirstAndFetchSecond()
 
 	h.next("install", "b")
 }
@@ -87,9 +94,7 @@ func TestShared_WhatCannotBeFollowed_FailsTheJob(
 			tc.hurt(h.core)
 			h.enqueue("a", "b")
 			h.start()
-			h.installFirst()
-
-			h.next("fetch v1", "b").end <- nil
+			h.installFirstAndFetchSecond()
 
 			assert.Equal(t, "internal", h.reach("b", downloadjob.StageFailed).Ending.Code)
 		})
@@ -102,8 +107,7 @@ func TestShared_AJobThatIsStopped_WaitsForNobody(
 	h := newSharingHarness(t)
 	h.enqueue("a", "b")
 	h.start()
-	h.installFirst()
-	h.next("fetch v1", "b").end <- nil
+	h.installFirstAndFetchSecond()
 	<-h.core.listened
 
 	require.NoError(t, h.runner.Stop(t.Context()))

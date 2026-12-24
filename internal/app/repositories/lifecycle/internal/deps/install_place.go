@@ -66,7 +66,7 @@ func (p *installPlanner) place(
 	if err != nil {
 		return err
 	}
-	if err := p.settleIn(ctx, ns, release, vars); err != nil {
+	if err := p.settleIn(context.WithoutCancel(ctx), ns, release, vars); err != nil {
 		return errors.Join(err, undo(context.WithoutCancel(ctx)))
 	}
 	return nil
@@ -100,7 +100,7 @@ func (p *installPlanner) settleIn(
 	if err := p.runtime.Prepare(ctx, order); err != nil {
 		return err
 	}
-	return p.moveTo(context.WithoutCancel(ctx), ns, release)
+	return p.moveTo(ctx, ns, release)
 }
 
 func (p *installPlanner) moveTo(
