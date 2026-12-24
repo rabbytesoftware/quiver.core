@@ -110,6 +110,7 @@ func TestRunEnded(
 		{name: "an uninstall", run: ended(domain.MethodUninstall, success), before: new(true)},
 		{name: "a failed uninstall that kept the app", run: ended(domain.MethodUninstall, failed), placed: true, before: new(true)},
 		{name: "a failed uninstall that removed the app", run: ended(domain.MethodUninstall, failed), before: new(true), want: []*bool{new(false)}},
+		{name: "a failed method of the arrow", run: ended("backup", failed), before: new(true)},
 		{name: "a method of the arrow", run: ended("backup", success), before: new(true)},
 	}
 	for _, tc := range testCases {

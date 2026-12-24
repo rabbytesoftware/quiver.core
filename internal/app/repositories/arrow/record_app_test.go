@@ -62,7 +62,6 @@ func TestRecordApp_UnknownArrow_IsRefused(
 func TestRefreshedManifest_IsAnnouncedWithWhatIsRecordedOfTheApp(
 	t *testing.T,
 ) {
-	ctx := context.Background()
 	testCases := []struct {
 		name string
 		rows []arrowcmds.AddArrow
@@ -73,24 +72,33 @@ func TestRefreshedManifest_IsAnnouncedWithWhatIsRecordedOfTheApp(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			db, err := adapterSQLite.OpenDB(":memory:")
-			require.NoError(t, err)
-			axArrow := newTestAsynxArrow(t)
-			for _, row := range tc.rows {
-				_, err = axArrow.SendWait(ctx, row)
-				require.NoError(t, err)
-			}
-			announced := make(announcements, 1)
-			cat, err := arrowRepo.New(db, axArrow, &mocks.Vault{
-				GetArrowErr:  vault.ErrStale,
-				GetArrowFile: vault.ManifestFile{Content: []byte("stale")},
-			}, &mocks.Manifold{ParseArrowResult: &domain.Arrow{}, ResolveArrowResult: &domain.Arrow{}}, announced)
-			require.NoError(t, err)
+			cat, announced := refreshing(t, tc.rows)
 
-			_, err = cat.ResolveManifest(ctx, testNs())
+			_, err := cat.ResolveManifest(context.Background(), testNs())
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, (<-announced).AppPlaced)
 		})
 	}
+}
+
+func refreshing(
+	t *testing.T,
+	rows []arrowcmds.AddArrow,
+) (arrowRepo.Arrow, announcements) {
+	t.Helper()
+	db, err := adapterSQLite.OpenDB(":memory:")
+	require.NoError(t, err)
+	axArrow := newTestAsynxArrow(t)
+	for _, row := range rows {
+		_, err = axArrow.SendWait(context.Background(), row)
+		require.NoError(t, err)
+	}
+	stale := vault.ManifestFile{Content: []byte("stale")}
+	held := &mocks.Vault{GetArrowErr: vault.ErrStale, GetArrowFile: stale}
+	fresh := &mocks.Manifold{ParseArrowResult: &domain.Arrow{}, ResolveArrowResult: &domain.Arrow{}}
+	announced := make(announcements, 1)
+	cat, err := arrowRepo.New(db, axArrow, held, fresh, announced)
+	require.NoError(t, err)
+	return cat, announced
 }
