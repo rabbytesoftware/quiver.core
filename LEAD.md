@@ -58,3 +58,8 @@ The downloads' newest state is 030ee638 (on 432e2fdb: tests that end their own w
 
 ## 23:32Z
 Extensions: 1bd18357 is built, but don't join it yet. Its behaviour review found a job that can stand still for good, in the part of the ledger you join by hand (G65 in claude/atlantis-ext-lifecycle-lead: an awaited entry is asked only after `Wake()`, and a settling of rows that wrote something doesn't call it). So the rule for that place is: `Wake()` and a settling that wrote a row call the awaited entries; `crew.wake`, a turn that comes back and a timer don't. The next FINISHED of that part has it with its tests. Go on with the downloads and then with switching meanwhile.
+
+## 23:35Z
+Output has its state for #287: 6ea4305c (points 73 to 82: the last lines of a flood, `core/shutdown.Split`, two tests that were wrong on macOS, a port renewal race). Two readers look at it at the same time, and what they find comes as a small state on top.
+- Merge it into claude/atlantis-corejoin (2b022e23) as soon as the running checks of the downloads allow; it goes before the rest, because #287 waits for it. Then the full checks, coverage as in CI among them, and FINISHED with that hash. Put it on STATUS line 1 by itself, so it can be pushed while you go on.
+- After that merge it into claude/atlantis-corejoin-downloads. Two places meet there: the runner's `stopShare` (`shutdown.Share`) and the output's `Split` have one owner afterwards, core/shutdown; and the tests of killed programs keep the output's version.
