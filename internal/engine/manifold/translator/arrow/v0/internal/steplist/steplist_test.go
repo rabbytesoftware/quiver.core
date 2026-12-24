@@ -4,8 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -13,7 +14,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/translator/arrow/v0/internal/steplist"
 )
 
-func TestStepList_AmbiguousFieldOSArch_ReturnsError(t *testing.T) {
+func TestStepList_AmbiguousFieldOSArch_ReturnsError(
+	t *testing.T,
+) {
 	install := step.NewRunStep("install", "", false, "", true)
 	install.Command = step.Overrideable[string]{
 		OSArch: map[string]string{
@@ -35,7 +38,9 @@ func TestStepList_AmbiguousFieldOSArch_ReturnsError(t *testing.T) {
 	}
 }
 
-func TestStepList_DependenciesStep_PassesThroughUnchanged(t *testing.T) {
+func TestStepList_DependenciesStep_PassesThroughUnchanged(
+	t *testing.T,
+) {
 	steps := step.StepList{
 		step.NewDependenciesStep("deps"),
 		step.NewRunStep("install", "echo ok", false, "", true),
@@ -59,7 +64,9 @@ func tieKeysMatch(
 	return (gotKey1 == wantA && gotKey2 == wantB) || (gotKey1 == wantB && gotKey2 == wantA)
 }
 
-func TestStepList_OverrideableResolution(t *testing.T) {
+func TestStepList_OverrideableResolution(
+	t *testing.T,
+) {
 	cmd := step.Overrideable[string]{
 		Default: "default-cmd",
 		OSArch: map[string]string{
@@ -114,7 +121,9 @@ func fromToSteps() []fromToKind {
 	}
 }
 
-func TestStepList_FromTo_OverrideableResolution(t *testing.T) {
+func TestStepList_FromTo_OverrideableResolution(
+	t *testing.T,
+) {
 	for _, tc := range fromToSteps() {
 		t.Run(tc.name, func(t *testing.T) {
 			from := step.Overrideable[string]{
@@ -123,20 +132,32 @@ func TestStepList_FromTo_OverrideableResolution(t *testing.T) {
 			}
 			steps := step.StepList{tc.build(from, step.Overrideable[string]{Default: "./"})}
 
-			for os, want := range map[domain.OS]string{domain.OSLinuxAMD64: "./linux-amd64", domain.OSLinuxARM64: "./default"} {
-				rt, err := steplist.StepList(steps, os)
-				if err != nil {
-					t.Fatalf("%s: unexpected error: %v", os, err)
-				}
-				if got := tc.from(rt[0]); got != want {
-					t.Fatalf("%s: expected %s, got %q", os, want, got)
-				}
-			}
+			requireFrom(t, tc, steps, domain.OSLinuxAMD64, "./linux-amd64")
+			requireFrom(t, tc, steps, domain.OSLinuxARM64, "./default")
 		})
 	}
 }
 
-func TestStepList_FromTo_AmbiguousOSArch_ReturnsError(t *testing.T) {
+func requireFrom(
+	t *testing.T,
+	kind fromToKind,
+	steps step.StepList,
+	os domain.OS,
+	want string,
+) {
+	t.Helper()
+	resolved, err := steplist.StepList(steps, os)
+	if err != nil {
+		t.Fatalf("%s: unexpected error: %v", os, err)
+	}
+	if got := kind.from(resolved[0]); got != want {
+		t.Fatalf("%s: expected %s, got %q", os, want, got)
+	}
+}
+
+func TestStepList_FromTo_AmbiguousOSArch_ReturnsError(
+	t *testing.T,
+) {
 	for _, tc := range fromToSteps() {
 		t.Run(tc.name, func(t *testing.T) {
 			to := step.Overrideable[string]{OSArch: map[string]string{"linux/*": "./by-os/", "*/amd64": "./by-arch/"}}
@@ -144,18 +165,30 @@ func TestStepList_FromTo_AmbiguousOSArch_ReturnsError(t *testing.T) {
 
 			_, err := steplist.StepList(steps, domain.OSLinuxAMD64)
 
-			var ambig *models.AmbiguousTargetError
-			if !errors.As(err, &ambig) {
-				t.Fatalf("expected *AmbiguousTargetError for tied OSArch keys, got %v", err)
-			}
-			if !tieKeysMatch(ambig.Key1, ambig.Key2, "linux/*", "*/amd64") {
-				t.Errorf("tied keys = %q, %q, want linux/* and */amd64 in either order", ambig.Key1, ambig.Key2)
-			}
+			requireTie(t, err, "linux/*", "*/amd64")
 		})
 	}
 }
 
-func TestStepList_EveryField_AmbiguousOSArch_NamesTheField(t *testing.T) {
+func requireTie(
+	t *testing.T,
+	err error,
+	wantA string,
+	wantB string,
+) {
+	t.Helper()
+	var ambig *models.AmbiguousTargetError
+	if !errors.As(err, &ambig) {
+		t.Fatalf("expected *AmbiguousTargetError for tied OSArch keys, got %v", err)
+	}
+	if !tieKeysMatch(ambig.Key1, ambig.Key2, wantA, wantB) {
+		t.Errorf("tied keys = %q, %q, want %s and %s in either order", ambig.Key1, ambig.Key2, wantA, wantB)
+	}
+}
+
+func TestStepList_EveryField_AmbiguousOSArch_NamesTheField(
+	t *testing.T,
+) {
 	tied := step.Overrideable[string]{OSArch: map[string]string{"linux/*": "a", "*/amd64": "b"}}
 	tiedSignal := step.Overrideable[step.SignalKind]{OSArch: map[string]step.SignalKind{"linux/*": "TERM", "*/amd64": "KILL"}}
 	tiedFlag := step.Overrideable[bool]{OSArch: map[string]bool{"linux/*": true, "*/amd64": false}}
@@ -180,14 +213,14 @@ func TestStepList_EveryField_AmbiguousOSArch_NamesTheField(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(fmt.Sprintf("%T %s", tc.step, tc.name), func(t *testing.T) {
 			_, err := steplist.StepList(step.StepList{tc.step}, domain.OSLinuxAMD64)
-			if err == nil || !strings.Contains(err.Error(), ": "+tc.name+": ") {
-				t.Fatalf("error = %v, want one naming %q", err, tc.name)
-			}
+			require.ErrorContains(t, err, ": "+tc.name+": ")
 		})
 	}
 }
 
-func TestStepList_ResolvedFieldsKeepOnlyTheChosenValue(t *testing.T) {
+func TestStepList_ResolvedFieldsKeepOnlyTheChosenValue(
+	t *testing.T,
+) {
 	perOS := func(value string) step.Overrideable[string] {
 		return step.Overrideable[string]{Default: "default", OSArch: map[string]string{"linux/*": value}}
 	}
@@ -214,7 +247,9 @@ func TestStepList_ResolvedFieldsKeepOnlyTheChosenValue(t *testing.T) {
 	}
 }
 
-func TestStepList_NotDeclared_StaysNil(t *testing.T) {
+func TestStepList_NotDeclared_StaysNil(
+	t *testing.T,
+) {
 	resolved, err := steplist.StepList(nil, domain.OSLinuxAMD64)
 	if err != nil || resolved != nil {
 		t.Fatalf("StepList(nil) = %v, %v, want nil, nil", resolved, err)

@@ -287,13 +287,30 @@ func TestWizard_New_CreatesNonNilWizard(t *testing.T) {
 
 // ─── Probe ───────────────────────────────────────────────────────────────────
 
-func TestProbe_NoSteps_DoesNotDetect(t *testing.T) {
+func TestProbe_NoSteps_DoesNotDetect(
+	t *testing.T,
+) {
 	w := newTestWizard(t)
 
 	err := w.Probe(context.Background(), newTestReq())
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrVacuousProbe)
+}
+
+func TestProbe_EmptyCommandAfterGoodStep_IsRejectedBeforeAnyStepRuns(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+
+	err := w.Probe(context.Background(), newTestReq(
+		domainstep.NewRunStep("first", "touch "+marker, false, "5s", true),
+		domainstep.NewRunStep("second", "", false, "5s", true),
+	))
+
+	assert.ErrorIs(t, err, ErrVacuousProbe)
+	assert.NoFileExists(t, marker, "the empty step is rejected before any step runs")
 }
 
 func TestProbe_AllStepsSucceed_Detects(t *testing.T) {
@@ -368,7 +385,9 @@ func TestProbe_ShutdownCancelsInFlight(t *testing.T) {
 	}
 }
 
-func TestPlan_ExposesTheTargetOfTheGivenOS(t *testing.T) {
+func TestPlan_ExposesTheTargetOfTheGivenOS(
+	t *testing.T,
+) {
 	arrow := &domain.Arrow{
 		ArrowMeta: domain.ArrowMeta{Media: domain.ArrowMedia{Icon: "icon.png"}},
 		Targets: map[domain.OS]domain.Target{
@@ -383,7 +402,9 @@ func TestPlan_ExposesTheTargetOfTheGivenOS(t *testing.T) {
 	assert.Equal(t, []domainstep.Step{run}, Plan(domain.MethodInstall, arrow, domain.OSDarwinARM64, []domainstep.Step{run}))
 }
 
-func TestStart_FetchChecksumMismatch_FailedEventCarriesSentinel(t *testing.T) {
+func TestStart_FetchChecksumMismatch_FailedEventCarriesSentinel(
+	t *testing.T,
+) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("payload"))
 	}))
@@ -408,7 +429,9 @@ func TestStart_FetchChecksumMismatch_FailedEventCarriesSentinel(t *testing.T) {
 
 const zeroDigest = "0000000000000000000000000000000000000000000000000000000000000000"
 
-func TestWizard_PathStatus_StaysInTheSandbox(t *testing.T) {
+func TestWizard_PathStatus_StaysInTheSandbox(
+	t *testing.T,
+) {
 	if goruntime.GOOS == "windows" {
 		t.Skip("exposes command folders on the user Path instead of symlinks")
 	}

@@ -47,7 +47,9 @@ func rememberedTarget(
 	}
 }
 
-func TestManifestRefresh_StagesTheReleaseTheRunBuilds(t *testing.T) {
+func TestManifestRefresh_StagesTheReleaseTheRunBuilds(
+	t *testing.T,
+) {
 	installed := domain.Resolved{Ref: "v1.0.0", Commit: "c1"}
 	began := &domain.Available{Ref: "v1.1.0", Commit: "c2"}
 	testCases := []struct {
@@ -84,7 +86,9 @@ func TestManifestRefresh_StagesTheReleaseTheRunBuilds(t *testing.T) {
 	}
 }
 
-func TestManifestRefresh_Failures(t *testing.T) {
+func TestManifestRefresh_Failures(
+	t *testing.T,
+) {
 	errBoom := errors.New("boom")
 	target := &domain.Available{Ref: "v1.1.0", Commit: "c2"}
 	testCases := []struct {

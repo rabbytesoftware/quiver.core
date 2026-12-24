@@ -66,11 +66,15 @@ func detectableManifest() []byte {
 	))
 }
 
-func TestPreinstalled_WithoutAWizard_DetectsNothing(t *testing.T) {
+func TestPreinstalled_WithoutAWizard_DetectsNothing(
+	t *testing.T,
+) {
 	assert.Empty(t, preinstalled.Preinstalled(nil, nil, domain.CurrentOS()))
 }
 
-func TestPreinstalled_TheWizardsAnswerDecidesTheState(t *testing.T) {
+func TestPreinstalled_TheWizardsAnswerDecidesTheState(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name      string
 		answer    error

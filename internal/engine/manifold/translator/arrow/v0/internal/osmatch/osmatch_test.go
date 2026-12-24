@@ -4,13 +4,18 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/translator/arrow/v0/internal/osmatch"
 )
 
-func TestMatches(t *testing.T) {
+func TestMatches(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name string
 		key  string
@@ -26,14 +31,14 @@ func TestMatches(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := osmatch.Matches(tc.key, domain.OSLinuxAMD64); got != tc.want {
-				t.Fatalf("Matches(%q) = %v, want %v", tc.key, got, tc.want)
-			}
+			assert.Equal(t, tc.want, osmatch.Matches(tc.key, domain.OSLinuxAMD64))
 		})
 	}
 }
 
-func TestSpecificity_ExactBeatsGlobBeatsCatchAll(t *testing.T) {
+func TestSpecificity_ExactBeatsGlobBeatsCatchAll(
+	t *testing.T,
+) {
 	catchAll := osmatch.Specificity("*")
 	glob := osmatch.Specificity("linux/*")
 	exact := osmatch.Specificity("linux/amd64")
@@ -43,7 +48,9 @@ func TestSpecificity_ExactBeatsGlobBeatsCatchAll(t *testing.T) {
 	}
 }
 
-func TestValue(t *testing.T) {
+func TestValue(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name   string
 		osArch map[string]string
@@ -62,17 +69,15 @@ func TestValue(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := osmatch.Value(step.Overrideable[string]{Default: "default", OSArch: tc.osArch}, domain.OSLinuxAMD64)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if got != tc.want {
-				t.Fatalf("Value = %q, want %q", got, tc.want)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
 		})
 	}
 }
 
-func TestValue_EqualSpecificity_ReturnsError(t *testing.T) {
+func TestValue_EqualSpecificity_ReturnsError(
+	t *testing.T,
+) {
 	tied := step.Overrideable[string]{OSArch: map[string]string{"linux/*": "by-os", "*/amd64": "by-arch"}}
 
 	_, err := osmatch.Value(tied, domain.OSLinuxAMD64)

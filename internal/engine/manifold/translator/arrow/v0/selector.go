@@ -1,7 +1,6 @@
 package v0
 
 import (
-	"cmp"
 	"fmt"
 	"strings"
 
@@ -122,14 +121,12 @@ func resolveExports(
 	os domain.OS,
 ) (map[string]string, error) {
 	result := make(map[string]string, len(exports))
-	var failed error
 	for name, export := range exports {
 		val, err := resolveExport(name, export, os)
+		if err != nil {
+			return nil, err
+		}
 		result[name] = val
-		failed = cmp.Or(failed, err)
-	}
-	if failed != nil {
-		return nil, failed
 	}
 	return result, nil
 }
@@ -151,7 +148,6 @@ func resolveLifecycle(
 	os domain.OS,
 ) (domain.TargetLifecycle, error) {
 	var out domain.TargetLifecycle
-	var failed error
 
 	for _, l := range []struct {
 		name string
@@ -166,13 +162,12 @@ func resolveLifecycle(
 		{"preinstalled", lc.Preinstalled, &out.Preinstalled},
 	} {
 		steps, err := resolveSteps(l.name, l.src, os)
+		if err != nil {
+			return domain.TargetLifecycle{}, err
+		}
 		*l.dst = steps
-		failed = cmp.Or(failed, err)
 	}
 
-	if failed != nil {
-		return domain.TargetLifecycle{}, failed
-	}
 	return out, nil
 }
 
@@ -193,14 +188,12 @@ func resolveMethods(
 	os domain.OS,
 ) (map[string]domain.Method, error) {
 	result := make(map[string]domain.Method, len(methods))
-	var failed error
 	for name, m := range methods {
 		method, err := resolveMethod(name, m, os)
+		if err != nil {
+			return nil, err
+		}
 		result[name] = method
-		failed = cmp.Or(failed, err)
-	}
-	if failed != nil {
-		return nil, failed
 	}
 	return result, nil
 }

@@ -392,15 +392,9 @@ func TestContainer_PromoteRunningBinary_UnwritableHome_LogsAndContinues(t *testi
 	assert.NotPanics(t, func() { c.promoteRunningBinary(context.Background()) })
 }
 
-// TestContainer_Start_SelfRegistrationFails_LogsAndContinues forces
-// EnsureRegistered's own catalog calls to fail by closing the arrows
-// read-model database out from under it before Start runs, the same
-// real-failure technique (not a mock) TestContainer_Shutdown_ArrowsDBUnusable_ReturnsCloseError
-// and TestContainer_PromoteRunningBinary_UnwritableHome_LogsAndContinues both
-// use. A non-empty, non-"dev" version is required so EnsureRegistered does
-// not no-op before ever reaching a catalog call. Start must still complete
-// without panicking.
-func TestContainer_Start_SelfRegistrationFails_LogsAndContinues(t *testing.T) {
+func TestContainer_Start_SelfRegistrationFails_LogsAndContinues(
+	t *testing.T,
+) {
 	c := newContainer(t)
 	c.version = "stable-25.9.2-test"
 	require.NoError(t, readmodel.Close(c.arrowsDB))

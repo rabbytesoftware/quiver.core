@@ -12,7 +12,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
 )
 
-func TestValidation_ValidManifest_SplitsThePlatforms(t *testing.T) {
+func TestValidation_ValidManifest_SplitsThePlatforms(
+	t *testing.T,
+) {
 	result := validation.Validation(&domain.Arrow{
 		Targets: map[domain.OS]domain.Target{domain.OSDarwinARM64: {}},
 	}, nil)
@@ -24,7 +26,9 @@ func TestValidation_ValidManifest_SplitsThePlatforms(t *testing.T) {
 	assert.NotContains(t, result.UnsupportedPlatforms, domain.OSDarwinARM64)
 }
 
-func TestValidation_InvalidManifest_ListsWhatIsWrong(t *testing.T) {
+func TestValidation_InvalidManifest_ListsWhatIsWrong(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name string
 		err  error
