@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
@@ -73,7 +72,7 @@ type Launch interface {
 
 type launch struct {
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
-	assembler assembler.Assembler
+	assembler Assembler
 	runtimeOf func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -83,7 +82,7 @@ type launch struct {
 
 func New(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	asm assembler.Assembler,
+	asm Assembler,
 	runtimeOf func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -125,7 +124,7 @@ func (l *launch) prepare(
 	if !state.CanBegin(order.Method) {
 		return apperrors.NewStateViolation(op, string(state))
 	}
-	if _, err := l.assemble(ctx, order, assembler.ClaimingNothing()); err != nil {
+	if _, err := l.assembler.Preview(ctx, order); err != nil {
 		return fmt.Errorf("prepare %s: %w", op, err)
 	}
 	return nil
@@ -142,15 +141,6 @@ func (l *launch) state(
 	return rt.State, nil
 }
 
-func (l *launch) assemble(
-	ctx context.Context,
-	order domainRuntime.RunOrder,
-	opts ...assembler.AssembleOption,
-) (assembler.ResolvedExecution, error) {
-	opts = append(opts, assembler.WithManifest(order.Manifest), assembler.WithTargetRef(order.TargetRef))
-	return l.assembler.Assemble(ctx, order.Namespace, order.Method, order.Variables, opts...)
-}
-
 func (l *launch) BeginInstall(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
@@ -162,7 +152,7 @@ func (l *launch) install(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) error {
-	resolved, err := l.assemble(ctx, order)
+	resolved, err := l.assembler.Assemble(ctx, order)
 	if err != nil {
 		return fmt.Errorf("begin install: %w", err)
 	}
@@ -247,7 +237,7 @@ func (l *launch) checkExecution(
 	method string,
 	vars map[string]string,
 ) error {
-	_, err := l.assembler.Assemble(ctx, ns, method, vars)
+	_, err := l.assembler.Assemble(ctx, domainRuntime.RunOrder{Namespace: ns, Method: method, Variables: vars})
 	if err != nil {
 		return fmt.Errorf("check execution: %w", err)
 	}
@@ -280,7 +270,7 @@ func (l *launch) execution(
 	method string,
 	vars map[string]string,
 ) (runtimecmds.BeginExecution, error) {
-	resolved, err := l.assembler.Assemble(ctx, ns, method, vars)
+	resolved, err := l.assembler.Assemble(ctx, domainRuntime.RunOrder{Namespace: ns, Method: method, Variables: vars})
 	if err != nil {
 		return runtimecmds.BeginExecution{}, err
 	}
@@ -307,9 +297,9 @@ func (l *launch) stop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodStop, nil)
+	resolved, err := l.assembler.Assemble(ctx, domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodStop})
 	if errors.Is(err, apperrors.ErrMethodNotFound) {
-		resolved, err = assembler.ResolvedExecution{}, nil
+		resolved, err = domainRuntime.ResolvedExecution{}, nil
 	}
 	if err != nil {
 		return fmt.Errorf("begin stop: %w", err)
@@ -363,7 +353,7 @@ func (l *launch) uninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUninstall, vars)
+	resolved, err := l.assembler.Assemble(ctx, domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodUninstall, Variables: vars})
 	if err != nil {
 		return fmt.Errorf("begin uninstall: %w", err)
 	}
@@ -388,7 +378,7 @@ func (l *launch) update(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) error {
-	resolved, err := l.assemble(ctx, order)
+	resolved, err := l.assembler.Assemble(ctx, order)
 	if err != nil {
 		return fmt.Errorf("begin update: %w", err)
 	}
@@ -410,11 +400,11 @@ func (l *launch) Reassemble(
 	method string,
 	vars map[string]string,
 ) ([]domainStep.Step, error) {
-	var opts []assembler.AssembleOption
+	order := domainRuntime.RunOrder{Namespace: ns, Method: method, Variables: answersOf(vars)}
 	if method == domain.MethodUpdate {
-		opts = append(opts, assembler.WithTargetRef(vars[domain.VarRef]))
+		order.TargetRef = vars[domain.VarRef]
 	}
-	resolved, err := l.assembler.Assemble(ctx, ns, method, answersOf(vars), opts...)
+	resolved, err := l.assembler.Assemble(ctx, order)
 	if err != nil {
 		return nil, fmt.Errorf("reassemble %s: %w", method, err)
 	}

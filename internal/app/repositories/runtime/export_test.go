@@ -22,7 +22,7 @@ import (
 )
 
 // Re-export for tests.
-type ResolvedExecution = assembler.ResolvedExecution
+type ResolvedExecution = domainRuntime.ResolvedExecution
 
 func NewTestable(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],

@@ -19,11 +19,12 @@ import (
 type Assembler interface {
 	Assemble(
 		ctx context.Context,
-		ns domain.Namespace,
-		method string,
-		userVars map[string]string,
-		opts ...AssembleOption,
-	) (ResolvedExecution, error)
+		order domainRuntime.RunOrder,
+	) (domainRuntime.ResolvedExecution, error)
+	Preview(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) (domainRuntime.ResolvedExecution, error)
 }
 
 type assemblerService struct {
@@ -50,34 +51,44 @@ func New(
 
 func (a *assemblerService) Assemble(
 	ctx context.Context,
-	ns domain.Namespace,
-	method string,
-	userVars map[string]string,
-	opts ...AssembleOption,
-) (ResolvedExecution, error) {
-	options := assembleOptionsOf(opts)
-	arrow, err := options.arrowOf(ctx, ns, a.getArrow)
+	order domainRuntime.RunOrder,
+) (domainRuntime.ResolvedExecution, error) {
+	return a.resolved(ctx, order, a.variables.Resolve)
+}
+
+func (a *assemblerService) Preview(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) (domainRuntime.ResolvedExecution, error) {
+	return a.resolved(ctx, order, a.variables.Preview)
+}
+
+func (a *assemblerService) resolved(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+	resolve resolveFn,
+) (domainRuntime.ResolvedExecution, error) {
+	arrow, err := a.getArrow.ManifestOf(ctx, order)
 	if errors.Is(err, asynxModels.ErrNotFound) {
-		return ResolvedExecution{}, fmt.Errorf("assemble: %w", apperrors.ErrNotFound)
+		return domainRuntime.ResolvedExecution{}, fmt.Errorf("assemble: %w", apperrors.ErrNotFound)
 	}
 	if err != nil {
-		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
+		return domainRuntime.ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
 	target, err := assemblerinternal.ResolveTarget(arrow, a.os)
 	if err != nil {
-		return ResolvedExecution{}, err
+		return domainRuntime.ResolvedExecution{}, err
 	}
-	steps, availableIn, err := assemblerinternal.StepsForMethod(target, method)
+	steps, availableIn, err := assemblerinternal.StepsForMethod(target, order.Method)
 	if err != nil {
-		return ResolvedExecution{}, err
+		return domainRuntime.ResolvedExecution{}, err
 	}
-	resolve := options.resolverOf(a.variables)
-	vars, err := resolve(ctx, ns, arrow, method, steps, userVars)
+	vars, err := resolve(ctx, order.Namespace, arrow, order.Method, steps, order.Variables)
 	if err != nil {
-		return ResolvedExecution{}, err
+		return domainRuntime.ResolvedExecution{}, err
 	}
-	vars[domain.VarRef] = cmp.Or(options.targetRef, vars[domain.VarRef])
-	return ResolvedExecution{
+	vars[domain.VarRef] = cmp.Or(order.TargetRef, vars[domain.VarRef])
+	return domainRuntime.ResolvedExecution{
 		Steps:       steps,
 		Variables:   vars,
 		AvailableIn: availableIn,

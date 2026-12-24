@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -25,12 +24,12 @@ type Prefetch interface {
 }
 
 type prefetch struct {
-	assembler assembler.Assembler
+	assembler Assembler
 	wizard    wizardPkg.Wizard
 }
 
 func New(
-	asm assembler.Assembler,
+	asm Assembler,
 	w wizardPkg.Wizard,
 ) Prefetch {
 	return &prefetch{assembler: asm, wizard: w}
@@ -63,15 +62,7 @@ func (p *prefetch) requestOf(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) (wizardPkg.RunRequest, error) {
-	resolved, err := p.assembler.Assemble(
-		ctx,
-		order.Namespace,
-		order.Method,
-		order.Variables,
-		assembler.WithManifest(order.Manifest),
-		assembler.WithTargetRef(order.TargetRef),
-		assembler.ClaimingNothing(),
-	)
+	resolved, err := p.assembler.Preview(ctx, order)
 	if err != nil {
 		return wizardPkg.RunRequest{}, err
 	}

@@ -1,12 +1,12 @@
-package assembler
+package runtime
 
 import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
 type ResolvedExecution struct {
-	Steps       []domainStep.Step
+	Steps       []step.Step
 	Variables   map[string]string
 	AvailableIn []domain.ArrowState
 	WorkDir     string
