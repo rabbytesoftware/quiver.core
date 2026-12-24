@@ -112,3 +112,7 @@ On a974d218, to be done:
 - internal/engine/wizard/internal/stopping/stopping_test.go:327 and runtime/internal/command/document_test.go:29: one level too deep for a test.
 - internal/engine/wizard/internal/stopping/nobody.go has no nobody_test.go.
 - internal/engine/wizard/internal/runtime/runtime.go, `BeganAt`: an empty answer of Describe is read as `ErrNobody`, but Describe also answers empty when the system can't be read (windows.go: `table()` fails). `Recognise` then says nobody has the number and the run is ended as interrupted while the pid may live. Only "no such process" or an ended one means that.
+
+## 20:03Z
+On 3c198e0b, to be done:
+- internal/app/repositories/runtime/internal/savednumber/savednumber_test.go:125 and internal/engine/wizard/internal/runtime/internal/command/arithmetic_test.go:29: one level too deep for a test.
