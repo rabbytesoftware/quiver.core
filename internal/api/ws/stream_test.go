@@ -1,8 +1,10 @@
 package ws_test
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -113,4 +115,48 @@ func TestStream_NotAnUpgrade_IsRefused(
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/stream", nil))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestStream_ClientReadsLater_MissesNothingAndHoldsNobodyUp(
+	t *testing.T,
+) {
+	const messages = 256
+	page := bytes.Repeat([]byte("x"), 64<<10)
+	everything := func(
+		send func(
+			data []byte,
+		) bool,
+	) bool {
+		for i := range messages {
+			if !send(append([]byte(strconv.Itoa(i)+" "), page...)) {
+				return false
+			}
+		}
+		return true
+	}
+	slow, quick := &streamed{}, &streamed{}
+	waiting := slow.serve(t, everything)
+
+	assert.Equal(t, messages, countInOrder(t, quick.serve(t, everything)))
+	assert.Equal(t, messages, countInOrder(t, waiting))
+	<-slow.done
+	<-quick.done
+}
+
+func countInOrder(
+	t *testing.T,
+	conn *websocket.Conn,
+) int {
+	t.Helper()
+	count := 0
+	for {
+		_, got, err := conn.ReadMessage()
+		if err != nil {
+			require.True(t, websocket.IsCloseError(err, websocket.CloseNormalClosure), "%v", err)
+			return count
+		}
+		number, _, _ := bytes.Cut(got, []byte(" "))
+		require.Equal(t, strconv.Itoa(count), string(number))
+		count++
+	}
 }

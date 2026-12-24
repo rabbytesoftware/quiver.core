@@ -28,7 +28,11 @@ func Stream(
 		readPump(conn)
 	})
 
-	completed := write(cl.queue)
-	cl.leave(completed)
-	pumps.Wait()
+	defer pumps.Wait()
+
+	if write(cl.queue) {
+		cl.requestFinish()
+		return
+	}
+	close(cl.done)
 }

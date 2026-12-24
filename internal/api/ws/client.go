@@ -67,16 +67,6 @@ func (c *client) queue(
 	}
 }
 
-func (c *client) leave(
-	completed bool,
-) {
-	if completed {
-		c.requestFinish()
-		return
-	}
-	close(c.done)
-}
-
 func readPump(conn *websocket.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(pongTimeout))
 	conn.SetPongHandler(func(string) error {
