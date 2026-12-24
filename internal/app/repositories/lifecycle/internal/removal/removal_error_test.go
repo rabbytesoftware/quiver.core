@@ -1,4 +1,4 @@
-package extension
+package removal
 
 import (
 	"testing"
@@ -20,13 +20,13 @@ func TestRemovalError_Describe(
 	}{
 		{
 			"a step that said why",
-			&RemovalError{extension: skins, removed: []domain.Namespace{maps}, cause: &stepError{reason: "exit status 1"}},
+			&RemovalError{refused: skins, removed: []domain.Namespace{maps}, cause: &stepError{reason: "exit status 1"}},
 			map[string]any{"namespaces": []string{skins.String()}, "removed": []string{maps.String()}, "message": "exit status 1"},
 			apperrors.ErrStepFailed,
 		},
 		{
 			"an extension that runs",
-			&RemovalError{extension: maps, cause: apperrors.NewStateViolation("uninstall", "running")},
+			&RemovalError{refused: maps, cause: apperrors.NewStateViolation("uninstall", "running")},
 			map[string]any{"namespaces": []string{maps.String()}, "removed": []string{}, "message": "cannot uninstall: arrow is running"},
 			apperrors.ErrStateViolation,
 		},
@@ -39,7 +39,7 @@ func TestRemovalError_Describe(
 			assert.Equal(t, "an extension could not be removed", sentence)
 			assert.Equal(t, tc.want, detail)
 			assert.ErrorIs(t, tc.err, tc.cause)
-			assert.ErrorContains(t, tc.err, tc.err.extension.String())
+			assert.ErrorContains(t, tc.err, tc.err.refused.String())
 		})
 	}
 }

@@ -140,13 +140,13 @@ func TestIsWanted(
 	testCases := []struct {
 		name   string
 		arrow  domain.Arrow
-		record *extensionRecord
+		record *kinRecord
 		want   bool
 	}{
-		{"the person asked for it", domain.Arrow{UserInstalled: true}, &extensionRecord{}, true},
-		{"an extension needs it", domain.Arrow{}, &extensionRecord{needed: true}, true},
-		{"nobody does", domain.Arrow{}, &extensionRecord{}, false},
-		{"that cannot be read", domain.Arrow{}, &extensionRecord{refusal: assert.AnError}, true},
+		{"the person asked for it", domain.Arrow{UserInstalled: true}, &kinRecord{}, true},
+		{"an extension needs it", domain.Arrow{}, &kinRecord{needed: true}, true},
+		{"nobody does", domain.Arrow{}, &kinRecord{}, false},
+		{"that cannot be read", domain.Arrow{}, &kinRecord{refusal: assert.AnError}, true},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

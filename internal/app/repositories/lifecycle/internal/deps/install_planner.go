@@ -15,11 +15,23 @@ import (
 type installPlanner struct {
 	*installOrders
 
-	brackets   Brackets
-	extensions Extensions
+	family Family
 }
 
 func (p *installPlanner) MarkWanted(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if err := p.requireCatalogued(ctx, ns); err != nil {
+		return err
+	}
+	if err := p.arrow.MarkUserInstalled(ctx, ns); err != nil {
+		return fmt.Errorf("install: %w", err)
+	}
+	return nil
+}
+
+func (p *installPlanner) requireCatalogued(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
@@ -30,9 +42,6 @@ func (p *installPlanner) MarkWanted(
 	if !exists {
 		return fmt.Errorf("install: %w", apperrors.ErrNotFound)
 	}
-	if err := p.arrow.MarkUserInstalled(ctx, ns); err != nil {
-		return fmt.Errorf("install: %w", err)
-	}
 	return nil
 }
 
@@ -41,49 +50,57 @@ func (p *installPlanner) PlanInstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) (target domain.Available, needed bool, err error) {
-	needed, err = p.advancedNeedsInstall(ctx, ns)
+	if err := p.requireCatalogued(ctx, ns); err != nil {
+		return domain.Available{}, false, err
+	}
+	needed, err = p.freshNeedsInstall(ctx, ns)
 	if err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
 	if !needed {
 		return p.planMissing(ctx, ns)
 	}
-	if err := p.joinParent(ctx, ns); err != nil {
-		return domain.Available{}, false, fmt.Errorf("install: %w", err)
-	}
-	if _, err := p.graph.Resolve(ctx, ns); err != nil {
-		return domain.Available{}, false, fmt.Errorf("install: resolve deps: %w", err)
-	}
-	if err := p.runtime.Prepare(ctx, orderFor(downloadjob.Job{}, ns, vars)); err != nil {
+	if err := p.settle(ctx, ns, vars); err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
 	target, err = p.recordedTarget(ctx, ns)
 	return target, err == nil, err
 }
 
-func (p *installPlanner) joinParent(
+func (p *installPlanner) settle(
 	ctx context.Context,
 	ns domain.Namespace,
+	vars map[string]string,
 ) error {
-	closeBracket, err := p.brackets.Open(ctx, ns)
+	extended, err := extendedBy(ctx, p.arrow, ns)
 	if err != nil {
 		return err
 	}
-	defer closeBracket()
-	waits, err := stateIs(ctx, p.runtime, ns, needsFiles)
-	if err != nil || !waits {
+	if extended == "" {
+		err = p.family.Admission.Leave(ctx, ns)
+	} else {
+		err = p.place(ctx, ns, vars)
+	}
+	if err != nil {
 		return err
 	}
-	return p.extensions.JoinParent(ctx, ns)
+	if _, err := p.graph.Resolve(ctx, ns); err != nil {
+		return fmt.Errorf("resolve deps: %w", err)
+	}
+	return p.runtime.Prepare(ctx, orderFor(downloadjob.Job{}, ns, vars))
 }
 
-func (p *installPlanner) advancedNeedsInstall(
+func (p *installPlanner) freshNeedsInstall(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (bool, error) {
 	needed, err := stateNeedsInstall(ctx, p.runtime, ns)
 	if err != nil || !needed {
 		return false, err
+	}
+	extended, err := extendedBy(ctx, p.arrow, ns)
+	if err != nil || extended != "" {
+		return err == nil, err
 	}
 	if err := p.advanceToAvailable(ctx, ns); err != nil {
 		return false, err
@@ -125,7 +142,7 @@ func (p *installPlanner) advanceToAvailable(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	closeBracket, err := p.brackets.Open(ctx, ns)
+	closeBracket, err := p.family.Brackets.Open(ctx, ns)
 	if err != nil {
 		return err
 	}
@@ -158,9 +175,6 @@ func (p *installPlanner) advanceToAvailable(
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, apperrors.ErrExtensionNotAccepted) {
-		return p.extensions.JoinWithOlder(ctx, ns, fmt.Errorf("advance to %s: %w", target.Ref, err))
-	}
 	if !errors.Is(err, apperrors.ErrNotFound) && !errors.Is(err, apperrors.ErrFetchFailed) {
 		return fmt.Errorf("advance to %s: %w", target.Ref, err)
 	}
@@ -180,11 +194,25 @@ func (p *installPlanner) Judge(
 	if !needed || job.Target.Commit == "" {
 		return job.Target, false, nil
 	}
-	if err := p.recheckTarget(ctx, job); err != nil {
+	if err := p.recheck(ctx, job); err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
 	target, err = p.recordedTarget(ctx, job.Namespace)
 	return target, target.Commit != job.Target.Commit, err
+}
+
+func (p *installPlanner) recheck(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	if err := p.recheckTarget(ctx, job); err != nil {
+		return err
+	}
+	extended, err := extendedBy(ctx, p.arrow, job.Namespace)
+	if err != nil || extended == "" {
+		return err
+	}
+	return p.place(ctx, job.Namespace, job.Variables)
 }
 
 func (p *installPlanner) recheckTarget(
@@ -201,6 +229,10 @@ func (p *installPlanner) recheckTarget(
 		return nil
 	}
 	if _, err := p.arrow.CheckAvailable(ctx, job.Namespace); err != nil {
+		return err
+	}
+	extended, err := extendedBy(ctx, p.arrow, job.Namespace)
+	if err != nil || extended != "" {
 		return err
 	}
 	return p.advanceToAvailable(ctx, job.Namespace)

@@ -58,6 +58,9 @@ func (l *ledger) write(
 func isRefusal(
 	err error,
 ) bool {
+	if _, isPostponed := errors.AsType[*postponedError](err); isPostponed {
+		return false
+	}
 	return errors.Is(err, apperrors.ErrDownloadNotFound) ||
 		errors.Is(err, apperrors.ErrDownloadFinished) ||
 		errors.Is(err, apperrors.ErrDownloadAlreadyInstalling) ||

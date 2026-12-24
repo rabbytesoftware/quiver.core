@@ -1,4 +1,4 @@
-package extension
+package keeping
 
 import (
 	"testing"
@@ -31,10 +31,10 @@ func TestMarkParent(
 			family := newFamily()
 			family.parents, family.errors[tc.failing] = tc.parents, assert.AnError
 
-			err := family.extensions().MarkParent(t.Context(), maps)
+			err := family.keeping().MarkParent(t.Context(), maps)
 
 			require.ErrorIs(t, err, tc.want)
-			assert.Equal(t, tc.wantCalls, family.recorded())
+			assert.Equal(t, tc.wantCalls, family.calls)
 		})
 	}
 }
@@ -58,7 +58,7 @@ func TestNeedsParent(
 			family := newFamily()
 			family.linked, family.jobs = tc.linked, tc.jobs
 
-			needed, err := family.extensions().NeedsParent(t.Context(), server)
+			needed, err := family.keeping().NeedsParent(t.Context(), server)
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, needed)
@@ -74,7 +74,7 @@ func TestNeedsParent_WhatCannotBeReadIsAnError(
 			family := newFamily()
 			family.errors[unreadable] = assert.AnError
 
-			_, err := family.extensions().NeedsParent(t.Context(), server)
+			_, err := family.keeping().NeedsParent(t.Context(), server)
 
 			assert.ErrorIs(t, err, assert.AnError)
 		})

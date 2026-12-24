@@ -1,4 +1,4 @@
-package extension
+package removal
 
 import (
 	"errors"
@@ -9,13 +9,13 @@ import (
 )
 
 type RemovalError struct {
-	extension domain.Namespace
-	removed   []domain.Namespace
-	cause     error
+	refused domain.Namespace
+	removed []domain.Namespace
+	cause   error
 }
 
 func (e *RemovalError) Error() string {
-	return fmt.Sprintf("%s: %s: %s", apperrors.ErrExtensionRemovalFailed, e.extension, e.cause)
+	return fmt.Sprintf("%s: %s: %s", apperrors.ErrExtensionRemovalFailed, e.refused, e.cause)
 }
 
 func (e *RemovalError) Unwrap() []error {
@@ -28,7 +28,7 @@ func (e *RemovalError) Detail() map[string]any {
 		removed[i] = extension.String()
 	}
 	return map[string]any{
-		"namespaces": []string{e.extension.String()},
+		"namespaces": []string{e.refused.String()},
 		"removed":    removed,
 		"message":    e.message(),
 	}

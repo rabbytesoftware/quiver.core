@@ -16,7 +16,6 @@ import (
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
@@ -36,17 +35,16 @@ func newCataloguing(
 		axArrow,
 		func(context.Context, domain.Namespace, *domain.Arrow) error { return nil },
 		func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
-		acceptsAll,
+		takesTheNewest,
 	)
 }
 
-func acceptsAll(
-	context.Context,
-	domain.Namespace,
-	*domain.Arrow,
-	*domain.Arrow,
-) error {
-	return nil
+func takesTheNewest(
+	_ context.Context,
+	_ domain.Namespace,
+	newest *domain.Arrow,
+) (*domain.Arrow, error) {
+	return newest, nil
 }
 
 func newTestAsynxArrow(
@@ -170,7 +168,7 @@ func TestAdd_ANewRowStartsWithTheStarsKnown(
 			asked <- ns
 			return new(120), checkedAt
 		},
-		acceptsAll,
+		takesTheNewest,
 	)
 
 	require.NoError(t, cat.Add(context.Background(), ns))
@@ -565,7 +563,7 @@ func TestAdd_DetectionFails_AddsNothing(
 		axArrow,
 		func(context.Context, domain.Namespace, *domain.Arrow) error { return broken },
 		func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
-		acceptsAll,
+		takesTheNewest,
 	)
 
 	require.ErrorIs(t, cat.Add(context.Background(), ns), broken)
@@ -673,9 +671,9 @@ func starsNeverLearned(
 
 func answering(
 	err error,
-) advance.FitCheck {
-	return func(context.Context, domain.Namespace, *domain.Arrow, *domain.Arrow) error {
-		return err
+) cataloguing.ChooseFunc {
+	return func(_ context.Context, _ domain.Namespace, newest *domain.Arrow) (*domain.Arrow, error) {
+		return newest, err
 	}
 }
 
@@ -694,22 +692,25 @@ func sendAll(
 func TestAdd_ExtensionWhoseNewestReleaseDoesNotFit_TakesAnOlderOne(
 	t *testing.T,
 ) {
-	newest, ahead := testArrow(), &domain.Available{Ref: "v2", Commit: "c2"}
-	older := &domain.Arrow{Resolved: domain.Resolved{Ref: "v1", Commit: "c1"}, SelectorKind: domain.SelectorOrderedChannel, Available: ahead}
-	r := &arrowStoreMocks.MockCQRS{ResolveInstallFn: func(context.Context, domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-		return testNs(), newest, nil
-	}}
-	r.NewestAcceptedFn = func(context.Context, domain.Namespace, domain.SelectorKind, arrowstore.AcceptFunc) (*domain.Arrow, error) {
-		return older, nil
+	older := &domain.Arrow{Resolved: domain.Resolved{Ref: "v1", Commit: "c1"}, SelectorKind: domain.SelectorOrderedChannel}
+	choose := func(context.Context, domain.Namespace, *domain.Arrow) (*domain.Arrow, error) { return older, nil }
+	for _, cacheErr := range []error{nil, assert.AnError} {
+		var cached []domain.Available
+		r := &arrowStoreMocks.MockCQRS{ResolveInstallFn: func(context.Context, domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+			return testNs(), testArrow(), nil
+		}}
+		r.CacheReleaseFn = func(_ context.Context, _ domain.Namespace, release domain.Available) error {
+			cached = append(cached, release)
+			return cacheErr
+		}
+		axArrow, probed := newTestAsynxArrow(t), false
+
+		err := cataloguing.New(r, axArrow, markingProbe(&probed), starsNeverLearned, choose).Add(t.Context(), testNs())
+
+		require.ErrorIs(t, err, cacheErr)
+		assert.Equal(t, []domain.Available{{Ref: "v1", Commit: "c1"}}, cached)
+		row, getErr := axArrow.Get(t.Context(), testNs().String())
+		assert.Equal(t, cacheErr != nil, getErr != nil)
+		assert.Equal(t, older.Resolved.Ref == row.Resolved.Ref, cacheErr == nil)
 	}
-	axArrow, probed := newTestAsynxArrow(t), false
-	refused := answering(apperrors.NewExtensionNotAccepted(testNs(), nil))
-
-	require.NoError(t, cataloguing.New(r, axArrow, markingProbe(&probed), starsNeverLearned, refused).Add(t.Context(), testNs()))
-
-	row, err := axArrow.Get(t.Context(), testNs().String())
-	require.NoError(t, err)
-	assert.Equal(t, domain.Arrow{
-		Namespace: testNs(), UserInstalled: true, SelectorKind: domain.SelectorOrderedChannel, Resolved: older.Resolved, Available: ahead,
-	}, row)
 }

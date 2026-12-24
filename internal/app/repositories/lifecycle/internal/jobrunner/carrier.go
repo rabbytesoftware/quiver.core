@@ -19,6 +19,7 @@ type carrier struct {
 	queue      Queue
 	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
+	conclusion *conclusion
 
 	mu        sync.Mutex
 	carried   map[string]*task
@@ -38,6 +39,7 @@ func newCarrier(
 		queue:      queue,
 		runtime:    runtime,
 		performers: performers,
+		conclusion: &conclusion{queue: queue, performers: performers},
 		carried:    map[string]*task{},
 		replanned:  map[string]bool{},
 	}
@@ -165,7 +167,7 @@ func (c *carrier) carryOut(
 		err = c.performers[job.Verb].CarryOut(carrying, job)
 	}
 	if err == nil {
-		c.ledger.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
+		c.ledger.write(ctx, job.ID, func(ctx context.Context) error { return c.conclusion.done(ctx, job) })
 		return
 	}
 	if ctx.Err() != nil {
@@ -231,6 +233,24 @@ func (c *carrier) carries(
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.carried[jobID] != nil
+}
+
+func (c *carrier) awaitOver(
+	ctx context.Context,
+	jobID string,
+) error {
+	c.mu.Lock()
+	steps := c.carried[jobID]
+	c.mu.Unlock()
+	if steps == nil {
+		return nil
+	}
+	select {
+	case <-steps.over:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("wait for job %s: %w", jobID, ctx.Err())
+	}
 }
 
 func (c *carrier) abandon(

@@ -1,34 +1,32 @@
-package advance
+package errors
 
 import (
 	"errors"
 	"fmt"
 	"slices"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	asynxModels "github.com/char2cs/asynx/models"
+
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
 )
 
-// appSentinels are the app-layer classifications an error may already carry.
-// MapResolveErr consults them so a precise classification made downstream is
-// not overwritten by this one.
 var appSentinels = []error{
-	apperrors.ErrNotFound,
-	apperrors.ErrAlreadyExists,
-	apperrors.ErrStateViolation,
-	apperrors.ErrMethodNotFound,
-	apperrors.ErrFetchFailed,
-	apperrors.ErrInvalidNamespace,
-	apperrors.ErrDependentsExist,
-	apperrors.ErrInvalidManifest,
-	apperrors.ErrPlatformNotSupported,
-	apperrors.ErrMissingVariable,
-	apperrors.ErrReservedVariable,
-	apperrors.ErrInvalidConfig,
+	ErrNotFound,
+	ErrAlreadyExists,
+	ErrStateViolation,
+	ErrMethodNotFound,
+	ErrFetchFailed,
+	ErrInvalidNamespace,
+	ErrDependentsExist,
+	ErrInvalidManifest,
+	ErrPlatformNotSupported,
+	ErrMissingVariable,
+	ErrReservedVariable,
+	ErrInvalidConfig,
 }
 
-func MapResolveErr(
+func FromResolve(
 	err error,
 ) error {
 	if err == nil {
@@ -37,17 +35,17 @@ func MapResolveErr(
 
 	switch {
 	case errors.Is(err, ruleset.ErrNoSupportedPlatform):
-		return fmt.Errorf("%w: %w", apperrors.ErrPlatformNotSupported, err)
+		return fmt.Errorf("%w: %w", ErrPlatformNotSupported, err)
 	case errors.Is(err, ruleset.ErrInvalidManifest):
-		return fmt.Errorf("%w: %w", apperrors.ErrInvalidManifest, err)
+		return fmt.Errorf("%w: %w", ErrInvalidManifest, err)
 	case errors.Is(err, manifoldresolver.ErrNotFound):
-		return fmt.Errorf("%w: %w", apperrors.ErrNotFound, err)
+		return fmt.Errorf("%w: %w", ErrNotFound, err)
 	}
 
 	if isClassified(err) {
 		return err
 	}
-	return fmt.Errorf("%w: %w", apperrors.ErrFetchFailed, err)
+	return fmt.Errorf("%w: %w", ErrFetchFailed, err)
 }
 
 func isClassified(
@@ -56,4 +54,13 @@ func isClassified(
 	return slices.ContainsFunc(appSentinels, func(sentinel error) bool {
 		return errors.Is(err, sentinel)
 	})
+}
+
+func FromRead(
+	err error,
+) error {
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return fmt.Errorf("row forgotten: %w", ErrNotFound)
+	}
+	return err
 }

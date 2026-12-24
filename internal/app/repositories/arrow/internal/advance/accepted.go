@@ -10,43 +10,37 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func NewestFitting(
+func (a *advancer) NewestFitting(
 	ctx context.Context,
-	releases arrowstore.Releases,
-	check FitCheck,
 	identity domain.Namespace,
 	newest *domain.Arrow,
 ) (*domain.Arrow, error) {
-	refusal := check(ctx, identity, nil, newest)
+	refusal := a.checkFit(ctx, identity, nil, newest)
 	if refusal == nil {
 		return newest, nil
 	}
 	if !errors.Is(refusal, apperrors.ErrExtensionNotAccepted) {
 		return nil, refusal
 	}
-	older, err := releases.NewestAccepted(ctx, identity, newest.SelectorKind, fitting(check, identity, newest))
+	older, err := a.store.NewestAccepted(ctx, identity, newest.SelectorKind, a.fitting(identity, newest))
 	if err != nil {
-		return nil, MapResolveErr(err)
+		return nil, apperrors.FromResolve(err)
 	}
 	if older == nil {
 		return nil, refusal
 	}
-	if err := releases.CacheRelease(ctx, identity, releaseOf(older)); err != nil {
-		return nil, MapResolveErr(err)
-	}
 	return older, nil
 }
 
-func fitting(
-	check FitCheck,
+func (a *advancer) fitting(
 	identity domain.Namespace,
-	newest *domain.Arrow,
+	current *domain.Arrow,
 ) arrowstore.AcceptFunc {
 	return func(
 		ctx context.Context,
 		arrow *domain.Arrow,
 	) (bool, error) {
-		return isAccepted(check(ctx, identity, newest, arrow))
+		return isAccepted(a.checkFit(ctx, identity, current, arrow))
 	}
 }
 
@@ -59,35 +53,51 @@ func isAccepted(
 	return err == nil, err
 }
 
+func (a *advancer) fittingAhead(
+	ctx context.Context,
+	ns domain.Namespace,
+	current domain.Arrow,
+	ahead *domain.Available,
+) (*domain.Available, error) {
+	if ahead == nil || current.Extends == nil {
+		return ahead, nil
+	}
+	current.Namespace = ns
+	newer, err := a.store.NewerAccepted(ctx, current, *ahead, a.fitting(ns, &current))
+	if err != nil {
+		return nil, fmt.Errorf("look for a release that fits: %w", apperrors.FromResolve(err))
+	}
+	if newer == nil {
+		return nil, nil
+	}
+	release := releaseOf(newer)
+	return &release, nil
+}
+
 func releaseOf(
 	arrow *domain.Arrow,
 ) domain.Available {
 	return domain.Available{Ref: arrow.Resolved.Ref, Commit: arrow.Resolved.Commit}
 }
 
-func (a *advancer) AdvanceToAccepted(
+func (a *advancer) NewestAccepted(
 	ctx context.Context,
 	ns domain.Namespace,
 	accepts func(extension domain.Arrow) bool,
-) (bool, error) {
+) (*domain.Arrow, error) {
 	row, err := a.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return false, fmt.Errorf("advance %s to a release that fits: %w", ns, MapGetErr(err))
+		return nil, fmt.Errorf("newest release of %s that fits: %w", ns, apperrors.FromRead(err))
 	}
 	newest, err := a.store.NewestAccepted(ctx, ns, row.SelectorKind, asking(accepts))
-	if err != nil {
-		return false, fmt.Errorf("advance to a release that fits: %w", MapResolveErr(err))
-	}
-	if newest == nil {
-		return false, nil
-	}
-	if releaseOf(newest) != releaseOf(&row) {
-		err = a.Advance(ctx, ns, releaseOf(newest))
+	if err == nil && newest == nil && row.Available != nil {
+		row.Namespace = ns
+		newest, err = a.store.NewerAccepted(ctx, row, *row.Available, asking(accepts))
 	}
 	if err != nil {
-		return false, err
+		return nil, fmt.Errorf("newest release that fits: %w", apperrors.FromResolve(err))
 	}
-	return true, a.recordNewer(ctx, ns, newest)
+	return newest, nil
 }
 
 func asking(
@@ -99,15 +109,4 @@ func asking(
 	) (bool, error) {
 		return accepts(*arrow), nil
 	}
-}
-
-func (a *advancer) recordNewer(
-	ctx context.Context,
-	ns domain.Namespace,
-	chosen *domain.Arrow,
-) error {
-	_, _, err := a.RecordAvailable(ctx, ns, func(current domain.Arrow) (*domain.Available, bool, error) {
-		return chosen.Available, releaseOf(&current) == releaseOf(chosen), nil
-	})
-	return mapSendErr("record what is ahead of", ns, err)
 }

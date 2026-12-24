@@ -20,18 +20,24 @@ import (
 func jiraAt(
 	name string,
 	commit string,
-	available *domain.Available,
 ) *domain.Arrow {
 	release := jiraManifest(name)
 	release.Resolved = domain.Resolved{Ref: "nightly-latest", Commit: commit, Fingerprint: commit}
-	release.Available = available
 	return release
 }
 
 type releases struct {
 	arrowStoreMocks.MockReleases
+}
 
-	cached []domain.Available
+func choosing(
+	t *testing.T,
+	listed *releases,
+	check advance.FitCheck,
+) advance.Advancer {
+	t.Helper()
+	store := &arrowStoreMocks.MockCQRS{MockReleases: listed.MockReleases}
+	return newTestable(store, newTestAsynxArrow(t), &mocks.Vault{}, nil, withFitCheck(check))
 }
 
 func releasing(
@@ -40,10 +46,6 @@ func releasing(
 	r := &releases{}
 	r.NewestAcceptedFn = func(ctx context.Context, _ domain.Namespace, _ domain.SelectorKind, check arrowstore.AcceptFunc) (*domain.Arrow, error) {
 		return firstAccepted(ctx, listed, check)
-	}
-	r.CacheReleaseFn = func(_ context.Context, _ domain.Namespace, release domain.Available) error {
-		r.cached = append(r.cached, release)
-		return nil
 	}
 	return r
 }
@@ -86,52 +88,42 @@ func TestNewestFitting(
 	t *testing.T,
 ) {
 	refusal := refuseAll(t.Context(), rollingNs(), nil, nil)
-	newest, older := jiraAt("New", "c2", nil), jiraAt("Old", "c1", nil)
+	newest, older := jiraAt("New", "c2"), jiraAt("Old", "c1")
 	testCases := []struct {
-		name       string
-		check      advance.FitCheck
-		listed     []*domain.Arrow
-		want       *domain.Arrow
-		wantErr    error
-		wantCached []domain.Available
+		name    string
+		check   advance.FitCheck
+		listed  []*domain.Arrow
+		want    *domain.Arrow
+		wantErr error
 	}{
-		{"the newest", accepts("New", refusal), []*domain.Arrow{newest, older}, newest, nil, nil},
-		{"an older one", accepts("Old", refusal), []*domain.Arrow{newest, older}, older, nil, []domain.Available{{Ref: "nightly-latest", Commit: "c1"}}},
-		{"none", accepts("Other", refusal), []*domain.Arrow{newest, older}, nil, refusal, nil},
-		{"only one release", accepts("Old", refusal), nil, nil, refusal, nil},
-		{"the parent cannot be read", accepts("Old", assert.AnError), []*domain.Arrow{newest, older}, nil, assert.AnError, nil},
+		{"the newest", accepts("New", refusal), []*domain.Arrow{newest, older}, newest, nil},
+		{"an older one", accepts("Old", refusal), []*domain.Arrow{newest, older}, older, nil},
+		{"none", accepts("Other", refusal), []*domain.Arrow{newest, older}, nil, refusal},
+		{"only one release", accepts("Old", refusal), nil, nil, refusal},
+		{"the parent cannot be read", accepts("Old", assert.AnError), []*domain.Arrow{newest, older}, nil, assert.AnError},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := releasing(tc.listed...)
-
-			got, err := advance.NewestFitting(t.Context(), r, tc.check, rollingNs(), newest)
+			got, err := choosing(t, releasing(tc.listed...), tc.check).NewestFitting(t.Context(), rollingNs(), newest)
 
 			assert.Equal(t, tc.wantErr, err)
 			assert.Equal(t, tc.want, got)
-			assert.Equal(t, tc.wantCached, r.cached)
 		})
 	}
 }
 
-func TestNewestFitting_AReleaseThatCannotBeReadIsAnError(
+func TestNewestFitting_ReleasesThatCannotBeReadAreAnError(
 	t *testing.T,
 ) {
-	older := jiraAt("Old", "c1", nil)
-	notCached, notRead := releasing(older), &releases{}
-	notCached.CacheReleaseFn = func(context.Context, domain.Namespace, domain.Available) error { return assert.AnError }
-	notRead.NewestAcceptedFn = func(context.Context, domain.Namespace, domain.SelectorKind, arrowstore.AcceptFunc) (*domain.Arrow, error) {
+	down := &releases{}
+	down.NewestAcceptedFn = func(context.Context, domain.Namespace, domain.SelectorKind, arrowstore.AcceptFunc) (*domain.Arrow, error) {
 		return nil, assert.AnError
 	}
-	check := accepts("Old", refuseAll(t.Context(), rollingNs(), nil, nil))
-	for name, r := range map[string]*releases{"its manifest": notCached, "the list": notRead} {
-		t.Run(name, func(t *testing.T) {
-			_, err := advance.NewestFitting(t.Context(), r, check, rollingNs(), jiraAt("New", "c2", nil))
 
-			require.ErrorIs(t, err, assert.AnError)
-			assert.ErrorIs(t, err, apperrors.ErrFetchFailed)
-		})
-	}
+	_, err := choosing(t, down, refuseAll).NewestFitting(t.Context(), rollingNs(), jiraAt("New", "c2"))
+
+	require.ErrorIs(t, err, assert.AnError)
+	assert.ErrorIs(t, err, apperrors.ErrFetchFailed)
 }
 
 func isOld(
@@ -154,7 +146,7 @@ func TestNewestFitting_AnOlderReleaseExtendsTheSameArrow(
 ) {
 	const crowbar = domain.Namespace("github.com/char2cs/crowbar")
 	rows := parentRows{crowbar: {{Namespace: crowbar + "@stable", Extensions: []domain.ExtensionType{{Key: "theme"}}}}}
-	check := acceptance.New(rows, domain.CurrentOS()).Check
+	check := acceptance.New(rows, nil, domain.CurrentOS()).Check
 	newest := &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "New"}, Extends: &domain.Extends{Arrow: crowbar, Type: "gone"}}
 	testCases := []struct {
 		name    string
@@ -169,7 +161,7 @@ func TestNewestFitting_AnOlderReleaseExtendsTheSameArrow(
 		t.Run(tc.name, func(t *testing.T) {
 			older := &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Old"}, Extends: tc.extends}
 
-			_, err := advance.NewestFitting(t.Context(), releasing(newest, older), check, rollingNs(), newest)
+			_, err := choosing(t, releasing(newest, older), check).NewestFitting(t.Context(), rollingNs(), newest)
 
 			assert.Equal(t, tc.fits, err == nil)
 			assert.Equal(t, tc.fits, !errors.Is(err, apperrors.ErrExtensionNotAccepted))
@@ -177,57 +169,81 @@ func TestNewestFitting_AnOlderReleaseExtendsTheSameArrow(
 	}
 }
 
-func TestAdvanceToAccepted(
+func TestNewestAccepted(
 	t *testing.T,
 ) {
-	newest := domain.Available{Ref: "nightly-latest", Commit: "c3"}
-	testCases := []struct {
-		name          string
-		listed        []*domain.Arrow
-		wantFound     bool
-		wantCommit    string
-		wantAvailable *domain.Available
-	}{
-		{"another release", []*domain.Arrow{jiraAt("Old", "c0", &newest)}, true, "c0", &newest},
-		{"the one it has", []*domain.Arrow{jiraAt("Old", "c1", &newest)}, true, "c1", &newest},
-		{"none", nil, false, "c1", nil},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			axArrow := newTestAsynxArrow(t)
-			seedExtension(t, axArrow)
-			r := &arrowStoreMocks.MockCQRS{MockReleases: releasing(tc.listed...).MockReleases}
-			cat := newTestable(r, axArrow, &mocks.Vault{}, manifoldThatServes("Old"))
-
-			found, err := cat.AdvanceToAccepted(t.Context(), rollingNs(), isOld)
-
-			require.NoError(t, err)
-			assert.Equal(t, tc.wantFound, found)
-			row := rowOf(t, axArrow)
-			assert.Equal(t, tc.wantCommit, row.Resolved.Commit)
-			assert.Equal(t, tc.wantAvailable, row.Available)
-		})
-	}
-}
-
-func TestAdvanceToAccepted_Refused(
-	t *testing.T,
-) {
-	anything := func(domain.Arrow) bool { return true }
-	without := newTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), &mocks.Vault{}, nil)
-	axArrow, down := newTestAsynxArrow(t), &arrowStoreMocks.MockCQRS{}
-	seedExtension(t, axArrow)
+	old := jiraAt("Old", "c0")
+	axArrow := newTestAsynxArrow(t)
+	before := seedExtension(t, axArrow)
+	r := &arrowStoreMocks.MockCQRS{MockReleases: releasing(jiraAt("New", "c3"), old).MockReleases}
+	down := &arrowStoreMocks.MockCQRS{}
 	down.NewestAcceptedFn = func(context.Context, domain.Namespace, domain.SelectorKind, arrowstore.AcceptFunc) (*domain.Arrow, error) {
 		return nil, assert.AnError
 	}
 
-	_, noRow := without.AdvanceToAccepted(t.Context(), rollingNs(), anything)
-	_, notRead := newTestable(down, axArrow, &mocks.Vault{}, nil).AdvanceToAccepted(t.Context(), rollingNs(), anything)
-	refused := &arrowStoreMocks.MockCQRS{MockReleases: releasing(jiraAt("Old", "c0", nil)).MockReleases}
-	_, notAccepted := newTestable(refused, axArrow, &mocks.Vault{}, manifoldThatServes("Old"), withFitCheck(refuseAll)).
-		AdvanceToAccepted(t.Context(), rollingNs(), anything)
+	found, err := newTestable(r, axArrow, &mocks.Vault{}, nil).NewestAccepted(t.Context(), rollingNs(), isOld)
+	_, notRead := newTestable(down, axArrow, &mocks.Vault{}, nil).NewestAccepted(t.Context(), rollingNs(), isOld)
+	_, noRow := newTestable(r, newTestAsynxArrow(t), &mocks.Vault{}, nil).NewestAccepted(t.Context(), rollingNs(), isOld)
 
-	require.ErrorIs(t, noRow, apperrors.ErrNotFound)
+	require.NoError(t, err)
+	assert.Equal(t, old, found)
+	assert.Equal(t, before, rowOf(t, axArrow))
 	require.ErrorIs(t, notRead, assert.AnError)
-	assert.ErrorIs(t, notAccepted, apperrors.ErrExtensionNotAccepted)
+	assert.ErrorIs(t, noRow, apperrors.ErrNotFound)
+}
+
+func TestRecordAvailable_OfAnExtensionIsTheNewestNewerReleaseThatFits(
+	t *testing.T,
+) {
+	ahead, fits := &domain.Available{Ref: "nightly-latest", Commit: "c3"}, &domain.Available{Ref: "nightly-latest", Commit: "c2"}
+	testCases := []struct {
+		name    string
+		found   *domain.Arrow
+		readErr error
+		want    *domain.Available
+	}{
+		{"one fits", jiraAt("Old", "c2"), nil, fits},
+		{"none fits", nil, nil, nil},
+		{"the releases cannot be read", nil, assert.AnError, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			axArrow, r := newTestAsynxArrow(t), &arrowStoreMocks.MockCQRS{}
+			seedExtension(t, axArrow)
+			r.NewerAcceptedFn = func(_ context.Context, current domain.Arrow, asked domain.Available, _ arrowstore.AcceptFunc) (*domain.Arrow, error) {
+				assert.Equal(t, rollingNs(), current.Namespace)
+				assert.Equal(t, *ahead, asked)
+				return tc.found, tc.readErr
+			}
+			judge := func(domain.Arrow) (*domain.Available, bool, error) { return ahead, true, nil }
+
+			got, _, err := newTestable(r, axArrow, &mocks.Vault{}, nil).RecordAvailable(t.Context(), rollingNs(), judge)
+
+			require.ErrorIs(t, err, tc.readErr)
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.want, rowOf(t, axArrow).Available)
+		})
+	}
+}
+
+func TestAdopt_AParentWhoseExtensionsWouldStopFitting_IsNotTouched(
+	t *testing.T,
+) {
+	axArrow := newTestAsynxArrow(t)
+	seedSelectorRow(t, axArrow, stableNs(), domain.SelectorChannel, domain.Resolved{Ref: "v1", Commit: "c1"})
+	before, err := axArrow.Get(t.Context(), stableNs().String())
+	require.NoError(t, err)
+	stranded := func(_ context.Context, parent domain.Namespace, brought *domain.Arrow) error {
+		assert.Equal(t, stableNs(), parent)
+		assert.Equal(t, "New", brought.Name)
+		return apperrors.ErrExtensionNotAccepted
+	}
+	cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, &mocks.Vault{}, failOnNetworkManifold(t, adoptedManifest("New")), withStrandedCheck(stranded))
+
+	err = cat.Adopt(t.Context(), stableNs(), domain.SelectorChannel, domain.Resolved{Ref: "v2", Commit: "c2"}, []byte("raw"), "ARROW.md")
+
+	require.ErrorIs(t, err, apperrors.ErrExtensionNotAccepted)
+	after, err := axArrow.Get(t.Context(), stableNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
 }

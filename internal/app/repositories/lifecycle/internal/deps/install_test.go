@@ -61,7 +61,7 @@ func checkRefusedBracket(
 	}
 	g := &mocks.MockGraph{ResolveFn: func(context.Context, domain.Namespace) (models.Plan, error) { return tc.plan, nil }}
 	uc := newUC(a, rt, g)
-	uc.deps.brackets = refusedBrackets{err: boom}
+	uc.deps.installPlanner.family.Brackets = refusedBrackets{err: boom}
 
 	_, err := uc.Install(context.Background(), rollingRow, nil)
 
@@ -277,30 +277,15 @@ func TestInstallOneDep_AnExtensionKeepsTheReasonOfItsRefusal(
 	}
 }
 
-func TestCarryOut_MarksTheParentOnceTheExtensionIsInstalled(
+func TestFinish_MarksTheParent(
 	t *testing.T,
 ) {
-	testCases := []struct {
-		name    string
-		refused error
-		markErr error
-		want    []domain.Namespace
-	}{
-		{"installed", nil, nil, []domain.Namespace{rollingRow}},
-		{"installed, and the mark fails", nil, assert.AnError, []domain.Namespace{rollingRow}},
-		{"not installed", assert.AnError, nil, nil},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			l := newLibrary()
-			l.runtime.BeginInstallFn = refusingWith(tc.refused)
-			l.graph.ResolveFn = nil
-			record := &extensionRecord{markErr: tc.markErr}
+	for _, markErr := range []error{nil, assert.AnError} {
+		record := &kinRecord{markErr: markErr}
 
-			err := l.depsWith(record).CarryOut(t.Context(), installJob())
+		err := newLibrary().depsWith(record).Finish(t.Context(), installJob())
 
-			assert.ErrorIs(t, err, tc.refused)
-			assert.Equal(t, tc.want, record.marked)
-		})
+		require.ErrorIs(t, err, markErr)
+		assert.Equal(t, []domain.Namespace{rollingRow}, record.marked)
 	}
 }

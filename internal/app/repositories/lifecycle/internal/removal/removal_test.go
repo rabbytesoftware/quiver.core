@@ -1,4 +1,4 @@
-package extension
+package removal
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -36,7 +37,7 @@ func TestRemoveWithParent_AStopThatCannotBeAwaitedKeepsTheParent(
 	family := newFamily()
 	family.states[maps], family.errors["await stop"] = domain.ArrowStateRunning, assert.AnError
 
-	require.ErrorIs(t, family.remove(t.Context(), family.extensions()), assert.AnError)
+	require.ErrorIs(t, family.remove(t.Context(), family.removal()), assert.AnError)
 
 	assert.NotContains(t, family.recorded(), "leave")
 }
@@ -84,7 +85,7 @@ func TestRemoveWithParent_Order(
 			"the first one fails",
 			func(family *family) { family.reasons[maps] = "exit status 1" },
 			[]string{uninstallMaps},
-			&RemovalError{maps, []domain.Namespace{}, &stepError{"exit status 1"}},
+			&RemovalError{maps, nil, &stepError{"exit status 1"}},
 		},
 		{
 			"the second one fails",
@@ -133,13 +134,13 @@ func TestRemoveWithParent_Order(
 			func(family *family) {
 				family.errors["withdraw "+idle.String()] = apperrors.ErrDownloadAlreadyInstalling
 			},
-			nil, &RemovalError{idle, []domain.Namespace{}, apperrors.ErrDownloadAlreadyInstalling},
+			nil, &RemovalError{idle, nil, apperrors.ErrDownloadAlreadyInstalling},
 		},
 		{
 			"another arrow needs the last one, so none goes",
 			func(family *family) { family.needing = map[domain.Namespace][]domain.Namespace{skins: {maps, app}} },
 			nil,
-			&RemovalError{skins, []domain.Namespace{}, apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, []domain.Namespace{app})},
+			&RemovalError{skins, nil, apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, []domain.Namespace{app})},
 		},
 		{
 			"one that another extension needs goes after it",
@@ -156,10 +157,31 @@ func TestRemoveWithParent_Order(
 			nil,
 		},
 		{
-			"the parent cannot leave",
+			"the parent cannot leave after its extensions",
 			func(family *family) { family.errors["leave"] = assert.AnError },
 			[]string{uninstallMaps, uninstallSkins, "leave"},
+			&RemovalError{server, []domain.Namespace{maps, skins}, assert.AnError},
+		},
+		{
+			"the parent cannot leave, and it had no extensions",
+			func(family *family) { family.linked, family.errors["leave"] = nil, assert.AnError },
+			[]string{"leave"},
 			assert.AnError,
+		},
+		{
+			"the parent was started after the first one was gone",
+			func(family *family) { family.refuseAt = map[int]error{3: apperrors.ErrStateViolation} },
+			[]string{uninstallMaps},
+			&RemovalError{server, []domain.Namespace{maps}, apperrors.ErrStateViolation},
+		},
+		{
+			"one that was being installed ends before its job is cancelled",
+			func(family *family) {
+				family.states[idle] = domain.ArrowStateInstalling
+				family.ending = map[domain.Namespace]domain.ArrowState{idle: domain.ArrowStateReady}
+			},
+			[]string{"uninstall github.com/acme/idle@stable", uninstallMaps, uninstallSkins, "leave"},
+			nil,
 		},
 	}
 	for _, tc := range testCases {
@@ -167,7 +189,7 @@ func TestRemoveWithParent_Order(
 			family := newFamily()
 			tc.change(family)
 
-			err := family.remove(t.Context(), family.extensions())
+			err := family.remove(t.Context(), family.removal())
 
 			assert.Equal(t, tc.want, err)
 			assert.Equal(t, tc.wantCalls, family.recorded())
@@ -183,7 +205,7 @@ func TestRemoveWithParent_WhatCannotBeReadKeepsTheParent(
 			family := newFamily()
 			family.errors[unreadable] = assert.AnError
 
-			err := family.remove(t.Context(), family.extensions())
+			err := family.remove(t.Context(), family.removal())
 
 			assert.ErrorIs(t, err, assert.AnError)
 			assert.NotContains(t, family.recorded(), "leave")
@@ -197,17 +219,17 @@ func TestRemoveWithParent_GoesOnWithoutTheClient(
 	family := newFamily()
 	finish := make(chan struct{})
 	family.finishes[maps] = finish
-	extensions := family.extensions()
+	removing := family.removal()
 	ctx, goAway := context.WithCancel(t.Context())
 	answer := make(chan error, 1)
-	go func() { answer <- family.remove(ctx, extensions) }()
+	go func() { answer <- family.remove(ctx, removing) }()
 	require.Equal(t, maps, <-family.awaited)
 
 	goAway()
 	require.ErrorIs(t, <-answer, context.Canceled)
 	close(finish)
 
-	require.NoError(t, extensions.Drain(t.Context()))
+	require.NoError(t, removing.Drain(t.Context()))
 	assert.Equal(t, []string{uninstallMaps, uninstallSkins, "leave"}, family.recorded())
 }
 
@@ -218,10 +240,10 @@ func TestRemoveWithParent_ASecondRequestWaitsForTheFirst(
 		family := newFamily()
 		finish := make(chan struct{})
 		family.finishes[maps] = finish
-		extensions := family.extensions()
+		removing := family.removal()
 		answers := make(chan error, 2)
-		go func() { answers <- family.remove(t.Context(), extensions) }()
-		go func() { answers <- family.remove(t.Context(), extensions) }()
+		go func() { answers <- family.remove(t.Context(), removing) }()
+		go func() { answers <- family.remove(t.Context(), removing) }()
 		synctest.Wait()
 		assert.Equal(t, []string{uninstallMaps}, family.recorded())
 
@@ -239,18 +261,18 @@ func TestDrain_StopsARemovalThatTakesTooLongAndStartsNoOther(
 	synctest.Test(t, func(t *testing.T) {
 		family := newFamily()
 		family.finishes[maps] = make(chan struct{})
-		extensions := family.extensions()
+		removing := family.removal()
 		answer := make(chan error, 1)
-		go func() { answer <- family.remove(t.Context(), extensions) }()
+		go func() { answer <- family.remove(t.Context(), removing) }()
 		<-family.awaited
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 
-		drained := extensions.Drain(ctx)
+		drained := removing.Drain(ctx)
 
 		require.ErrorIs(t, drained, context.DeadlineExceeded)
 		require.ErrorIs(t, <-answer, context.Canceled)
-		require.ErrorIs(t, family.remove(t.Context(), extensions), apperrors.ErrInterrupted)
+		require.ErrorIs(t, family.remove(t.Context(), removing), apperrors.ErrInterrupted)
 		assert.Equal(t, []string{uninstallMaps}, family.recorded())
 	})
 }
@@ -260,7 +282,7 @@ func TestDrain_ReportsARemovalThatDoesNotEnd(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		family := newFamily()
-		extensions := family.extensions()
+		removing := family.removal()
 		deaf := make(chan struct{})
 		leaving := make(chan struct{})
 		answer := make(chan error, 1)
@@ -269,14 +291,70 @@ func TestDrain_ReportsARemovalThatDoesNotEnd(
 			<-deaf
 			return nil
 		}
-		go func() { answer <- extensions.RemoveWithParent(t.Context(), server, family.mayGo, leave) }()
+		go func() { answer <- removing.RemoveWithParent(t.Context(), server, family.mayGo, leave) }()
 		<-leaving
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 
-		require.ErrorIs(t, extensions.Drain(ctx), context.DeadlineExceeded)
+		require.ErrorIs(t, removing.Drain(ctx), context.DeadlineExceeded)
 
 		close(deaf)
 		require.NoError(t, <-answer)
 	})
+}
+
+func TestRetireUnneeded(
+	t *testing.T,
+) {
+	for _, isUnneeded := range []bool{true, false} {
+		family := newFamily()
+		removing := family.removal()
+
+		removing.RetireUnneeded(t.Context(), server, func(context.Context) bool { return isUnneeded }, family.leave)
+
+		require.NoError(t, removing.Drain(t.Context()))
+		assert.Equal(t, isUnneeded, len(family.recorded()) == 1)
+	}
+}
+
+func TestRetireUnneeded_WaitsForTheTurnAndLooksThen(
+	t *testing.T,
+) {
+	family, turns := newFamily(), parentturn.New()
+	removing := New(family, family, turns, family.withdraw)
+	done, err := turns.Take(t.Context(), server)
+	require.NoError(t, err)
+	looked := make(chan struct{})
+	isUnneeded := func(context.Context) bool {
+		close(looked)
+		return true
+	}
+
+	removing.RetireUnneeded(t.Context(), server, isUnneeded, family.leave)
+	assert.Empty(t, looked)
+	assert.Empty(t, family.recorded())
+	done()
+
+	<-looked
+	require.NoError(t, removing.Drain(t.Context()))
+	assert.Equal(t, []string{"leave"}, family.recorded())
+}
+
+func TestRetireUnneeded_AShutdownComesFirst(
+	t *testing.T,
+) {
+	family, turns := newFamily(), parentturn.New()
+	removing := New(family, family, turns, family.withdraw)
+	done, err := turns.Take(t.Context(), server)
+	require.NoError(t, err)
+	defer done()
+	needed := func(context.Context) bool { return true }
+	removing.RetireUnneeded(t.Context(), server, needed, family.leave)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.Error(t, removing.Drain(ctx))
+	removing.RetireUnneeded(t.Context(), server, needed, family.leave)
+
+	assert.Empty(t, family.recorded())
 }

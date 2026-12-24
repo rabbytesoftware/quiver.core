@@ -19,6 +19,7 @@ import (
 type enqueuer struct {
 	arrow   Arrow
 	queue   Queue
+	open    *openJobs
 	holding holding.Holding
 	deps    deps.Deps
 	updater bracket.Updater
@@ -33,12 +34,13 @@ func (e *enqueuer) Install(
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("install: %w", err)
 	}
-	if err := e.deps.MarkWanted(ctx, ns); err != nil {
-		return downloadjob.Job{}, false, err
-	}
-	return e.enqueue(ctx, downloadjob.Job{
+	job, queued, err = e.enqueue(ctx, downloadjob.Job{
 		Namespace: ns, Verb: downloadjob.VerbInstall, Variables: vars,
 	}, e.deps.PlanInstall)
+	if err != nil {
+		return downloadjob.Job{}, false, err
+	}
+	return job, queued, e.deps.MarkWanted(ctx, ns)
 }
 
 func (e *enqueuer) Update(
@@ -61,6 +63,9 @@ func (e *enqueuer) enqueue(
 	plan planJob,
 ) (enqueued downloadjob.Job, queued bool, err error) {
 	current, found, err := e.queue.Find(ctx, job.Namespace)
+	if err == nil && found && current.Verb != job.Verb {
+		current, found, err = e.open.findUnlessOver(ctx, job.Namespace)
+	}
 	if err != nil || found {
 		return current, found, err
 	}

@@ -55,6 +55,7 @@ type updater struct {
 	*updatePlanner
 
 	targets  Targets
+	turns    Turns
 	services Services
 }
 
@@ -67,6 +68,7 @@ func NewUpdater(
 	deps Deps,
 	services Services,
 	extensions Extensions,
+	turns Turns,
 	manifests Manifests,
 ) Updater {
 	return &updater{
@@ -75,6 +77,7 @@ func NewUpdater(
 			extensions: extensions, manifests: manifests,
 		},
 		targets:  targets,
+		turns:    turns,
 		services: services,
 	}
 }
@@ -111,6 +114,11 @@ func (u *updater) CarryOut(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	leaveTurn, err := u.takeTurn(ctx, job.Namespace)
+	if err != nil {
+		return err
+	}
+	defer leaveTurn()
 	settled, stop := u.settler.Outcome(job.Namespace)
 	defer stop()
 	if err := u.begin(ctx, job); err != nil {
@@ -128,13 +136,42 @@ func (u *updater) Record(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	leaveTurn, err := u.takeTurn(ctx, job.Namespace)
+	if err != nil {
+		return err
+	}
+	defer leaveTurn()
 	return u.settler.Record(ctx, job.Namespace, job.Target)
+}
+
+func (u *updater) takeTurn(
+	ctx context.Context,
+	ns domain.Namespace,
+) (done func(), err error) {
+	row, err := u.arrow.Get(ctx, ns)
+	if err != nil {
+		return nil, fmt.Errorf("update: get current: %w", err)
+	}
+	parent := ns
+	if row != nil && row.Extends != nil {
+		parent = row.Extends.Arrow
+	}
+	done, err = u.turns.Take(ctx, parent)
+	if err != nil {
+		return nil, fmt.Errorf("update: %w", err)
+	}
+	return done, nil
 }
 
 func (u *updater) Restore(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	leaveTurn, err := u.takeTurn(ctx, job.Namespace)
+	if err != nil {
+		return err
+	}
+	defer leaveTurn()
 	return u.settler.RestoreInterrupted(ctx, job.Namespace)
 }
 

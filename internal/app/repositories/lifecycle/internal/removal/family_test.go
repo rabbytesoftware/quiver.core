@@ -1,35 +1,27 @@
-package extension
+package removal
 
 import (
 	"context"
 	"sync"
-	"testing"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 const (
-	app         = domain.Namespace("github.com/acme/app@stable")
-	server      = domain.Namespace("github.com/acme/server@stable")
-	maps        = domain.Namespace("github.com/acme/maps@stable")
-	skins       = domain.Namespace("github.com/acme/skins@stable")
-	olderServer = domain.Namespace("github.com/acme/server@v1.*")
-	idle        = domain.Namespace("github.com/acme/idle@stable")
+	app    = domain.Namespace("github.com/acme/app@stable")
+	server = domain.Namespace("github.com/acme/server@stable")
+	maps   = domain.Namespace("github.com/acme/maps@stable")
+	skins  = domain.Namespace("github.com/acme/skins@stable")
+	idle   = domain.Namespace("github.com/acme/idle@stable")
 )
 
 type family struct {
 	mu       sync.Mutex
 	states   map[domain.Namespace]domain.ArrowState
-	rows     map[domain.Namespace]domain.Arrow
-	releases []domain.Arrow
 	linked   []domain.Namespace
-	parents  map[domain.Namespace]domain.Namespace
-	jobs     map[domain.Namespace]bool
 	stops    map[domain.Namespace]domainRuntime.Return
 	needing  map[domain.Namespace][]domain.Namespace
 	reasons  map[domain.Namespace]string
@@ -37,6 +29,9 @@ type family struct {
 	calls    []string
 	awaited  chan domain.Namespace
 	finishes map[domain.Namespace]chan struct{}
+	refuseAt map[int]error
+	ending   map[domain.Namespace]domain.ArrowState
+	asked    int
 }
 
 func newFamily() *family {
@@ -47,83 +42,35 @@ func newFamily() *family {
 			skins:  domain.ArrowStateOutdated,
 			idle:   domain.ArrowStateAbsent,
 		},
-		rows:     map[domain.Namespace]domain.Arrow{},
 		linked:   []domain.Namespace{idle, maps, skins},
-		reasons:  map[domain.Namespace]string{},
 		errors:   map[string]error{},
+		reasons:  map[domain.Namespace]string{},
 		awaited:  make(chan domain.Namespace, 4),
 		finishes: map[domain.Namespace]chan struct{}{},
 	}
 }
 
-func (f *family) extensions() Extension {
-	return New(f, f, f, f.withdraw, f.hasJob, domain.OSLinuxAMD64)
+func (f *family) removal() Removal {
+	return New(f, f, parentturn.New(), f.withdraw)
 }
 
-func (f *family) Get(
-	_ context.Context,
-	ns domain.Namespace,
-) (*domain.Arrow, error) {
-	row, found := f.rows[ns]
-	if !found {
-		return nil, apperrors.ErrNotFound
-	}
-	return &row, nil
-}
-
-func (f *family) ParentVersions(
-	_ context.Context,
-	parent domain.Namespace,
-) (versions []domain.Arrow, err error) {
-	for _, ns := range []domain.Namespace{server, olderServer} {
-		if ns.BareNamespace() != parent {
-			continue
-		}
-		version := f.rows[ns]
-		version.Namespace = ns
-		versions = append(versions, version)
-	}
-	return versions, f.errors["versions"]
-}
-
-func (f *family) AdvanceToAccepted(
-	_ context.Context,
-	ns domain.Namespace,
-	accepts func(extension domain.Arrow) bool,
-) (bool, error) {
-	if err := f.record("walk the releases of " + ns.String()); err != nil {
-		return false, err
-	}
-	for _, release := range f.releases {
-		if !accepts(release) {
-			continue
-		}
-		f.rows[ns] = release
-		return true, nil
-	}
-	return false, nil
-}
-
-func (f *family) MarkUserInstalled(
-	_ context.Context,
-	ns domain.Namespace,
+func (f *family) remove(
+	ctx context.Context,
+	removal Removal,
 ) error {
-	return f.record("want " + ns.String())
+	return removal.RemoveWithParent(ctx, server, f.mayGo, f.leave)
 }
 
-func (f *family) LinkExtension(
-	_ context.Context,
-	extension domain.Namespace,
-	parent domain.Namespace,
+func (f *family) mayGo(
+	context.Context,
 ) error {
-	return f.record("link " + extension.String() + " to " + parent.String())
-}
-
-func (f *family) UnlinkExtension(
-	_ context.Context,
-	extension domain.Namespace,
-) error {
-	return f.record("unlink " + extension.String())
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked++
+	if err, refuses := f.refuseAt[f.asked]; refuses {
+		return err
+	}
+	return f.errors["may go"]
 }
 
 func (f *family) record(
@@ -155,21 +102,6 @@ func (f *family) ExtensionsOf(
 	domain.Namespace,
 ) ([]domain.Namespace, error) {
 	return f.linked, f.errors["extensions"]
-}
-
-func (f *family) ParentOf(
-	_ context.Context,
-	extension domain.Namespace,
-) (parent domain.Namespace, linked bool, err error) {
-	parent, linked = f.parents[extension]
-	return parent, linked, f.errors["parent"]
-}
-
-func (f *family) hasJob(
-	_ context.Context,
-	ns domain.Namespace,
-) (bool, error) {
-	return f.jobs[ns], f.errors["job"]
 }
 
 func (f *family) BeginStop(
@@ -262,38 +194,15 @@ func (f *family) withdraw(
 ) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if ended, ends := f.ending[ns]; ends {
+		f.states[ns] = ended
+		delete(f.ending, ns)
+	}
 	return f.errors["withdraw "+ns.String()]
-}
-
-func (f *family) mayGo(
-	context.Context,
-) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.errors["may go"]
 }
 
 func (f *family) leave(
 	context.Context,
 ) error {
 	return f.record("leave")
-}
-
-func (f *family) remove(
-	ctx context.Context,
-	extensions Extension,
-) error {
-	return extensions.RemoveWithParent(ctx, server, f.mayGo, f.leave)
-}
-
-func TestExtension_JoinsAParentAndLeavesWithIt(
-	t *testing.T,
-) {
-	family := newAdmissionFamily()
-	extensions := family.extensions()
-
-	require.NoError(t, extensions.JoinParent(t.Context(), maps))
-	require.NoError(t, family.remove(t.Context(), extensions))
-
-	assert.Equal(t, []string{linkMaps, uninstallMaps, uninstallSkins, "leave"}, family.recorded())
 }

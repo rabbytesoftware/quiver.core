@@ -10,7 +10,6 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -150,35 +149,45 @@ func failingFor(
 	}
 }
 
-type extensionRecord struct {
-	Extensions
-
-	joined  []domain.Namespace
-	older   []error
+type kinRecord struct {
+	release domain.Arrow
 	refusal error
+	joinErr error
+	calls   []string
 	marked  []domain.Namespace
 	markErr error
 	needed  bool
 }
 
-func (r *extensionRecord) JoinParent(
-	_ context.Context,
-	ns domain.Namespace,
-) error {
-	r.joined = append(r.joined, ns)
-	return r.refusal
+func (r *kinRecord) Choose(
+	context.Context,
+	domain.Namespace,
+) (release domain.Arrow, parent domain.Namespace, err error) {
+	r.calls = append(r.calls, "choose")
+	return r.release, "github.com/acme/server@stable", r.refusal
 }
 
-func (r *extensionRecord) JoinWithOlder(
-	_ context.Context,
-	_ domain.Namespace,
-	refusal error,
-) error {
-	r.older = append(r.older, refusal)
-	return r.refusal
+func (r *kinRecord) Join(
+	context.Context,
+	domain.Namespace,
+	domain.Namespace,
+) (undo func(ctx context.Context) error, err error) {
+	r.calls = append(r.calls, "join")
+	return func(context.Context) error {
+		r.calls = append(r.calls, "undo")
+		return nil
+	}, r.joinErr
 }
 
-func (r *extensionRecord) MarkParent(
+func (r *kinRecord) Leave(
+	context.Context,
+	domain.Namespace,
+) error {
+	r.calls = append(r.calls, "leave")
+	return nil
+}
+
+func (r *kinRecord) MarkParent(
 	_ context.Context,
 	extension domain.Namespace,
 ) error {
@@ -186,7 +195,7 @@ func (r *extensionRecord) MarkParent(
 	return r.markErr
 }
 
-func (r *extensionRecord) NeedsParent(
+func (r *kinRecord) NeedsParent(
 	context.Context,
 	domain.Namespace,
 ) (bool, error) {
@@ -200,9 +209,12 @@ func extending(
 }
 
 func (l *library) depsWith(
-	record *extensionRecord,
+	record *kinRecord,
 ) *deps {
-	return New(l.arrow, l.runtime, l.graph, bracket.NewTargets(), nil, record, nil, nil).(*deps)
+	d := l.deps()
+	d.family.Admission, d.family.Keeping = record, record
+	d.installPlanner.family = d.family
+	return d
 }
 
 func TestOrders_ADependencyThatIsAnExtensionIsRefused(
@@ -228,14 +240,14 @@ func TestOrders_ADependencyThatIsAnExtensionIsRefused(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			l, record := newLibrary(), &extensionRecord{}
+			l, record := newLibrary(), &kinRecord{}
 			tc.change(l)
 
 			_, err := l.depsWith(record).Orders(t.Context(), installJob())
 
 			assert.Equal(t, tc.want == nil, err == nil)
 			assert.ErrorIs(t, err, errors.Unwrap(tc.want))
-			assert.Empty(t, record.joined)
+			assert.Empty(t, record.calls)
 		})
 	}
 }

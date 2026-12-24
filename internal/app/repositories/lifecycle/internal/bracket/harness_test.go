@@ -3,9 +3,12 @@ package bracket
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/admission"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/extension"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/keeping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/removal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -14,6 +17,7 @@ import (
 )
 
 type harness struct {
+	turns   Turns
 	targets *targets
 	commits *mocks.Commits
 	settler settle.Settler
@@ -29,9 +33,17 @@ func newUC(
 ) *harness {
 	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits(), kept: &mocks.Manifests{}}
 	h.settler = settle.New(a, rt, h.targets, h.commits, h.kept)
-	extensions := extension.New(a, rt, g, withdrawNothing, noJob, domain.CurrentOS())
-	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), extensions, withdrawNothing, h.onUpdateEnded)
-	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, extensions, h.kept)
+	turns := parentturn.New()
+	h.deps = deps.New(a, rt, g, service.New(a, rt, g), deps.Family{
+		Brackets:  h.targets,
+		Turns:     turns,
+		Admission: admission.New(a, rt, g, domain.CurrentOS()),
+		Keeping:   keeping.New(a, rt, g, noJob),
+		Removal:   removal.New(rt, g, turns, withdrawNothing),
+	}, withdrawNothing, h.onUpdateEnded)
+	h.turns = turns
+	stranding := admission.NewStranding(a, rt, g, domain.CurrentOS())
+	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, stranding, turns, h.kept)
 	return h
 }
 

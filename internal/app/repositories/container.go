@@ -18,6 +18,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/familylinks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepusage"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/manifestrefresh"
@@ -81,7 +82,8 @@ func New(
 	opts ...Option,
 ) (*Container, error) {
 	cfg := resolveOpts(opts)
-	cat, err := repoarrow.New(db, axArrow, v, m, hub, arrowOptions(w, axRuntime, os, cfg.versionCheckInterval)...)
+	links := familylinks.New()
+	cat, err := repoarrow.New(db, axArrow, v, m, hub, arrowOptions(w, axRuntime, os, cfg.versionCheckInterval, links)...)
 	if err != nil {
 		return nil, fmt.Errorf("repositories: arrow: %w", err)
 	}
@@ -90,6 +92,7 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("repositories: graph: %w", err)
 	}
+	links.Set(g)
 
 	coll, err := collection.NewFromDBPath(axCollection, collectionDBPath, v, m)
 	if err != nil {
@@ -213,9 +216,11 @@ func arrowOptions(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	os domain.OS,
 	versionCheckInterval *time.Duration,
+	links repoarrow.Links,
 ) []repoarrow.Option {
 	opts := []repoarrow.Option{
 		repoarrow.WithVersionOutdatedSync(runtime.SetVersionOutdated(axRuntime)),
+		repoarrow.WithLinks(links),
 	}
 	if versionCheckInterval != nil {
 		opts = append(opts, repoarrow.WithVersionCheckInterval(*versionCheckInterval))

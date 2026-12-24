@@ -26,11 +26,16 @@ type Advancer interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) error
-	AdvanceToAccepted(
+	NewestAccepted(
 		ctx context.Context,
 		ns domain.Namespace,
 		accepts func(extension domain.Arrow) bool,
-	) (bool, error)
+	) (*domain.Arrow, error)
+	NewestFitting(
+		ctx context.Context,
+		identity domain.Namespace,
+		newest *domain.Arrow,
+	) (*domain.Arrow, error)
 	Adopt(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -90,8 +95,9 @@ type advancer struct {
 	vault    vault.Vault
 	manifold manifold.Manifold
 
-	syncBadge func(ctx context.Context, ns domain.Namespace)
-	checkFit  FitCheck
+	syncBadge     func(ctx context.Context, ns domain.Namespace)
+	checkFit      FitCheck
+	checkStranded StrandedCheck
 }
 
 func New(
@@ -101,14 +107,16 @@ func New(
 	m manifold.Manifold,
 	syncBadge func(ctx context.Context, ns domain.Namespace),
 	checkFit FitCheck,
+	checkStranded StrandedCheck,
 ) Advancer {
 	return &advancer{
-		store:     store,
-		axArrow:   axArrow,
-		vault:     v,
-		manifold:  m,
-		syncBadge: syncBadge,
-		checkFit:  checkFit,
+		store:         store,
+		axArrow:       axArrow,
+		vault:         v,
+		manifold:      m,
+		syncBadge:     syncBadge,
+		checkFit:      checkFit,
+		checkStranded: checkStranded,
 	}
 }
 
@@ -138,7 +146,7 @@ func (a *advancer) Advance(
 
 	m, raw, filename, err := a.manifestAt(ctx, ns, target, true)
 	if err != nil {
-		return fmt.Errorf("advance %s: %w", ns, MapResolveErr(err))
+		return fmt.Errorf("advance %s: %w", ns, apperrors.FromResolve(err))
 	}
 	if err := a.checkBrought(ctx, ns, m); err != nil {
 		return fmt.Errorf("advance: %w", err)
@@ -186,7 +194,7 @@ func (a *advancer) Adopt(
 
 	current, err := a.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return fmt.Errorf("adopt %s: %w", ns, MapGetErr(err))
+		return fmt.Errorf("adopt %s: %w", ns, apperrors.FromRead(err))
 	}
 	if err := a.adoptOnto(ctx, ns, current, m, resolved, cache); err != nil {
 		return err
@@ -224,7 +232,7 @@ func (a *advancer) AdoptInstalled(
 ) error {
 	adoption, err := a.store.ResolveAdoption(ctx, ns, resolvedRef)
 	if err != nil {
-		return fmt.Errorf("adopt installed: %w", MapResolveErr(err))
+		return fmt.Errorf("adopt installed: %w", apperrors.FromResolve(err))
 	}
 	return a.Adopt(ctx, adoption.Identity, adoption.Kind, adoption.Resolved, adoption.Manifest, adoption.Filename)
 }
@@ -245,6 +253,9 @@ func (a *advancer) adoptOnto(
 		return nil
 	}
 	if err := a.checkBrought(ctx, ns, m); err != nil {
+		return fmt.Errorf("adopt: %w", err)
+	}
+	if err := a.checkStranded(ctx, ns, m); err != nil {
 		return fmt.Errorf("adopt: %w", err)
 	}
 	if err := a.replaceCachedManifest(ctx, ns, cache); err != nil {
@@ -422,5 +433,5 @@ func (a *advancer) manifestAt(
 	if errors.Is(err, manifoldresolver.ErrNotFound) {
 		a.store.RecordAbsent(ctx, ns, target)
 	}
-	return nil, nil, "", MapResolveErr(err)
+	return nil, nil, "", apperrors.FromResolve(err)
 }

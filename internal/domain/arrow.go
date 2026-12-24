@@ -155,6 +155,10 @@ func (s ArrowState) IsInstalled() bool {
 	return s != "" && s != ArrowStateAbsent && s != ArrowStateRemoved && s != ArrowStateInstalling
 }
 
+func (s ArrowState) StaysInstalled() bool {
+	return s == ArrowStateInstalling || s.IsInstalled() && s != ArrowStateUninstalling
+}
+
 func (s ArrowState) IsActive() bool {
 	return s == ArrowStateRunning ||
 		s == ArrowStateStopping ||

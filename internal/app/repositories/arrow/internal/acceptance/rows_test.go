@@ -20,3 +20,14 @@ func (l library) Versions(
 	}
 	return l.rows, l.err
 }
+
+type anyRows struct {
+	library
+}
+
+func (a anyRows) Versions(
+	context.Context,
+	domain.Namespace,
+) ([]domain.Arrow, error) {
+	return a.rows, a.err
+}

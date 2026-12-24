@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -26,9 +25,6 @@ func (d *deps) CarryOut(
 	}
 	if err := d.installAwaited(ctx, orderFor(job, job.Namespace, job.Variables)); err != nil {
 		return fmt.Errorf("install: %w", err)
-	}
-	if err := d.extensions.MarkParent(ctx, job.Namespace); err != nil {
-		slog.WarnContext(ctx, "install: the parent of an extension isn't marked as wanted", "ns", job.Namespace, "err", err)
 	}
 	return nil
 }
@@ -121,11 +117,11 @@ func (d *deps) beginInstall(
 		return false, err
 	}
 
-	closeBracket, err := d.brackets.Open(ctx, order.Namespace)
+	done, err := d.openInTurn(ctx, order.Namespace)
 	if err != nil {
 		return false, err
 	}
-	defer closeBracket()
+	defer done()
 	needed, err = stateNeedsInstall(ctx, d.runtime, order.Namespace)
 	if err != nil || !needed {
 		return false, err

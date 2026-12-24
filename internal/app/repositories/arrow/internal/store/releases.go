@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -18,6 +19,12 @@ type Releases interface {
 		ctx context.Context,
 		identity domain.Namespace,
 		kind domain.SelectorKind,
+		check AcceptFunc,
+	) (*domain.Arrow, error)
+	NewerAccepted(
+		ctx context.Context,
+		current domain.Arrow,
+		ahead domain.Available,
 		check AcceptFunc,
 	) (*domain.Arrow, error)
 	CacheRelease(
@@ -37,7 +44,47 @@ func (r *storeService) NewestAccepted(
 	if err != nil {
 		return nil, fmt.Errorf("releases of %s: %w", identity, wrapManifoldErr("snapshot", err))
 	}
-	releases := manifold.Releases(kind, identity.Ref(), snap)
+	return r.firstAccepted(ctx, identity, kind, manifold.Releases(kind, identity.Ref(), snap), check)
+}
+
+func (r *storeService) NewerAccepted(
+	ctx context.Context,
+	current domain.Arrow,
+	ahead domain.Available,
+	check AcceptFunc,
+) (*domain.Arrow, error) {
+	snap, err := r.manifold.Snapshot(ctx, current.Namespace)
+	if err != nil {
+		return nil, fmt.Errorf("releases of %s: %w", current.Namespace, wrapManifoldErr("snapshot", err))
+	}
+	releases := manifold.Releases(current.SelectorKind, current.Namespace.Ref(), snap)
+	if len(releases) == 0 {
+		releases = []domain.Available{ahead}
+	}
+	return r.firstAccepted(ctx, current.Namespace, current.SelectorKind, newerThan(current.Resolved, releases), check)
+}
+
+func newerThan(
+	installed domain.Resolved,
+	releases []domain.Available,
+) []domain.Available {
+	at := slices.IndexFunc(releases, func(release domain.Available) bool { return release.Ref == installed.Ref })
+	if at < 0 {
+		return releases
+	}
+	if releases[at].Commit != installed.Commit {
+		at++
+	}
+	return releases[:at]
+}
+
+func (r *storeService) firstAccepted(
+	ctx context.Context,
+	identity domain.Namespace,
+	kind domain.SelectorKind,
+	releases []domain.Available,
+	check AcceptFunc,
+) (*domain.Arrow, error) {
 	for _, release := range releases[:min(len(releases), releasesReadAtMost)] {
 		arrow, err := r.acceptedAt(ctx, identity, release, check)
 		if err != nil {
@@ -47,7 +94,6 @@ func (r *storeService) NewestAccepted(
 			continue
 		}
 		arrow.SelectorKind, arrow.Resolved = kind, resolvedAt(release)
-		arrow.Available = newerThan(release, releases[0])
 		return arrow, nil
 	}
 	return nil, nil
@@ -80,16 +126,6 @@ func isUnusable(
 		errors.Is(err, apperrors.ErrInvalidManifest) ||
 		errors.Is(err, ruleset.ErrInvalidManifest) ||
 		errors.Is(err, ruleset.ErrNoSupportedPlatform)
-}
-
-func newerThan(
-	release domain.Available,
-	newest domain.Available,
-) *domain.Available {
-	if release == newest {
-		return nil
-	}
-	return &newest
 }
 
 func (r *storeService) CacheRelease(

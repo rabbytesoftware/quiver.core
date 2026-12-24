@@ -60,6 +60,7 @@ type options struct {
 	versionOutdatedSync SetVersionOutdatedFn
 	// versionCheckInterval is nil unless WithVersionCheckInterval was passed.
 	versionCheckInterval *time.Duration
+	links                Links
 }
 
 // Option configures New.

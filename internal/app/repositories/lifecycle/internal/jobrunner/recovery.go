@@ -16,6 +16,7 @@ type recovery struct {
 	queue      Queue
 	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
+	conclusion *conclusion
 	done       bool
 }
 
@@ -25,7 +26,7 @@ func newRecovery(
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
 ) *recovery {
-	return &recovery{ledger: ledger, queue: queue, runtime: runtime, performers: performers}
+	return &recovery{ledger: ledger, queue: queue, runtime: runtime, performers: performers, conclusion: &conclusion{queue: queue, performers: performers}}
 }
 
 func (r *recovery) recover(
@@ -92,7 +93,7 @@ func (r *recovery) conclude(
 		slog.WarnContext(ctx, "job runner: a finished run could not be recorded", "job", job.ID, "ns", job.Namespace, "err", err)
 		return r.finish(ctx, job, failureOf(err))
 	}
-	return r.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
+	return r.conclusion.done(ctx, job)
 }
 
 func (r *recovery) interrupt(

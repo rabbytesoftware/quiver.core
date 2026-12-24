@@ -1,4 +1,4 @@
-package extension
+package advance
 
 import (
 	"context"
@@ -6,7 +6,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type HasJobFn func(
+type StrandedCheck func(
 	ctx context.Context,
-	ns domain.Namespace,
-) (bool, error)
+	parent domain.Namespace,
+	brought *domain.Arrow,
+) error

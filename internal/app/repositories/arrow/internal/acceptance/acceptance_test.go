@@ -1,6 +1,8 @@
 package acceptance_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -131,7 +133,7 @@ func TestAcceptance_Check(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := acceptance.New(library{rows: tc.rows}, domain.OSLinuxAMD64).Check(t.Context(), jira, tc.current, tc.brought)
+			err := acceptance.New(library{rows: tc.rows}, nil, domain.OSLinuxAMD64).Check(t.Context(), jira, tc.current, tc.brought)
 
 			assert.Equal(t, refusalOf(tc.want), err)
 		})
@@ -150,7 +152,7 @@ func refusalOf(
 func TestAcceptance_Check_LibraryNotRead(
 	t *testing.T,
 ) {
-	err := acceptance.New(library{err: assert.AnError}, domain.OSLinuxAMD64).Check(t.Context(), jira, nil, extensionThatRuns())
+	err := acceptance.New(library{err: assert.AnError}, nil, domain.OSLinuxAMD64).Check(t.Context(), jira, nil, extensionThatRuns())
 
 	require.ErrorIs(t, err, assert.AnError)
 }
@@ -176,7 +178,7 @@ func TestAcceptance_Check_Manifests(
 			extension := parsed(t, tc.written)
 
 			problems := extensionfit.ExtensionFit(*parent, *extension, domain.OSLinuxAMD64)
-			err := acceptance.New(library{rows: []domain.Arrow{*parent}}, domain.OSLinuxAMD64).Check(t.Context(), jira, nil, extension)
+			err := acceptance.New(library{rows: []domain.Arrow{*parent}}, nil, domain.OSLinuxAMD64).Check(t.Context(), jira, nil, extension)
 
 			assert.Equal(t, tc.want, rulesOf(problems))
 			assert.Equal(t, tc.want != nil, err != nil)
@@ -191,4 +193,89 @@ func rulesOf(
 		rules = append(rules, problem.Rule)
 	}
 	return rules
+}
+
+type family struct {
+	parent     domain.Namespace
+	extensions []domain.Namespace
+	err        error
+}
+
+func (f family) ParentOf(
+	context.Context,
+	domain.Namespace,
+) (parent domain.Namespace, linked bool, err error) {
+	return f.parent, f.parent != "", f.err
+}
+
+func (f family) ExtensionsOf(
+	context.Context,
+	domain.Namespace,
+) ([]domain.Namespace, error) {
+	return f.extensions, f.err
+}
+
+func TestAcceptance_Check_AnInstalledExtensionIsAskedAboutItsParent(
+	t *testing.T,
+) {
+	rows := library{rows: []domain.Arrow{parentThatRuns(crowbar+"@nightly", "add *"), parentThatRuns(crowbar + "@stable")}}
+	installed, brought := extensionThatRuns("add x"), extensionThatRuns("add x")
+	installed.InstalledAt = time.Unix(1, 0)
+	testCases := []struct {
+		name    string
+		current *domain.Arrow
+		links   acceptance.Links
+		refused bool
+		wantErr error
+	}{
+		{"its parent accepts it", installed, family{parent: crowbar + "@nightly"}, false, nil},
+		{"its parent does not", installed, family{parent: crowbar + "@stable"}, true, nil},
+		{"it isn't installed", extensionThatRuns("add x"), family{parent: crowbar + "@stable"}, false, nil},
+		{"no parent is recorded", installed, family{}, false, nil},
+		{"its parent left the library", installed, family{parent: crowbar + "@v9"}, false, nil},
+		{"nobody knows the links", installed, nil, false, nil},
+		{"the links cannot be read", installed, family{err: assert.AnError}, false, assert.AnError},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := acceptance.New(rows, tc.links, domain.OSLinuxAMD64).Check(t.Context(), jira, tc.current, brought)
+
+			assert.Equal(t, tc.refused, errors.Is(err, apperrors.ErrExtensionNotAccepted))
+			assert.Equal(t, tc.wantErr != nil, errors.Is(err, assert.AnError))
+		})
+	}
+}
+
+func TestAcceptance_CheckStranded(
+	t *testing.T,
+) {
+	installed, added := *extensionThatRuns("add x"), *extensionThatRuns("add x")
+	installed.Namespace, installed.InstalledAt = jira, time.Unix(1, 0)
+	added.Namespace = jira
+	linked := family{parent: crowbar + "@stable", extensions: []domain.Namespace{jira}}
+	accepting, refusing := parentThatRuns("", "add *"), parentThatRuns("")
+	testCases := []struct {
+		name    string
+		rows    library
+		links   acceptance.Links
+		brought domain.Arrow
+		want    error
+	}{
+		{"it goes on fitting", library{rows: []domain.Arrow{installed}}, linked, accepting, nil},
+		{"it would stop fitting", library{rows: []domain.Arrow{installed}}, linked, refusing, apperrors.ErrExtensionNotAccepted},
+		{"it isn't installed", library{rows: []domain.Arrow{added}}, linked, refusing, nil},
+		{"it left the library", library{}, linked, refusing, nil},
+		{"there is none", library{}, family{}, refusing, nil},
+		{"nobody knows the links", library{}, nil, refusing, nil},
+		{"the links cannot be read", library{}, family{err: assert.AnError}, refusing, assert.AnError},
+		{"the library cannot be read", library{err: assert.AnError}, linked, refusing, assert.AnError},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := acceptance.New(anyRows{tc.rows}, tc.links, domain.OSLinuxAMD64).CheckStranded(t.Context(), crowbar+"@stable", &tc.brought)
+
+			assert.ErrorIs(t, err, tc.want)
+			assert.Equal(t, tc.want == nil, err == nil)
+		})
+	}
 }

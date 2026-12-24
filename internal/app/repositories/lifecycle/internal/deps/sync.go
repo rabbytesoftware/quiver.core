@@ -65,7 +65,7 @@ func (d *deps) syncDeps(
 		}
 	}
 	for _, declared := range rt.PendingDepSync.RemovedDeps {
-		d.retireRemovedDep(ctx, declared)
+		d.retireRemovedDep(ctx, declared, job.Namespace)
 	}
 	return nil
 }
@@ -92,6 +92,7 @@ func (d *deps) ensureAddedDeps(
 func (d *deps) retireRemovedDep(
 	ctx context.Context,
 	declared domain.Namespace,
+	ns domain.Namespace,
 ) {
 	depNs, err := d.arrow.ResolveCatalogued(ctx, declared)
 	if err != nil {
@@ -109,7 +110,7 @@ func (d *deps) retireRemovedDep(
 	if stateErr != nil {
 		return
 	}
-	d.retire(ctx, depNs, depState)
+	d.retire(ctx, depNs, ns, depState)
 }
 
 func edgesToNs(edges []domain.DependencyEdge) []domain.Namespace {

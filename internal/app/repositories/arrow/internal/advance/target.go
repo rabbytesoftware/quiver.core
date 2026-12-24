@@ -32,7 +32,7 @@ func (a *advancer) CheckAvailable(
 
 	snap, err := a.manifold.FreshSnapshot(ctx, ns)
 	if err != nil {
-		return nil, fmt.Errorf("check available %s: %w", ns, MapResolveErr(err))
+		return nil, fmt.Errorf("check available %s: %w", ns, apperrors.FromResolve(err))
 	}
 
 	available, _, err := a.RecordAvailable(ctx, ns, func(current domain.Arrow) (*domain.Available, bool, error) {
@@ -60,13 +60,13 @@ func (a *advancer) TargetUnmoved(
 ) (bool, error) {
 	current, err := a.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return false, fmt.Errorf("target unmoved %s: %w", ns, MapGetErr(err))
+		return false, fmt.Errorf("target unmoved %s: %w", ns, apperrors.FromRead(err))
 	}
 	asking, cancel := context.WithTimeout(ctx, answerLimit)
 	defer cancel()
 	snap, err := a.manifold.FreshSnapshot(asking, ns)
 	if err != nil {
-		return false, fmt.Errorf("target unmoved %s: %w", ns, MapResolveErr(err))
+		return false, fmt.Errorf("target unmoved %s: %w", ns, apperrors.FromResolve(err))
 	}
 	commit, ok := manifold.RefCommit(current.SelectorKind, ns.Ref(), target.Ref, snap)
 	return ok && commit == target.Commit, nil
@@ -146,7 +146,7 @@ func (a *advancer) AddDependency(
 ) (domain.Namespace, error) {
 	identity, arrow, err := a.store.ResolveInstall(ctx, ns, arrowstore.CacheWhenAbsent(a.identityExists))
 	if err != nil {
-		return "", fmt.Errorf("add dependency %s: %w", ns, MapResolveErr(err))
+		return "", fmt.Errorf("add dependency %s: %w", ns, apperrors.FromResolve(err))
 	}
 
 	exists, err := a.axArrow.Exists(ctx, identity.String())
@@ -156,12 +156,25 @@ func (a *advancer) AddDependency(
 	if exists {
 		return identity, nil
 	}
-	arrow, err = NewestFitting(ctx, a.store, a.checkFit, identity, arrow)
+	chosen, err := a.NewestFitting(ctx, identity, arrow)
 	if err != nil {
 		return "", fmt.Errorf("add dependency: %w", err)
 	}
+	if chosen != arrow {
+		err = a.store.CacheRelease(ctx, identity, releaseOf(chosen))
+	}
+	if err != nil {
+		return "", fmt.Errorf("add dependency %s: %w", identity, apperrors.FromResolve(err))
+	}
+	return identity, a.addRow(ctx, identity, chosen)
+}
 
-	_, err = a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
+func (a *advancer) addRow(
+	ctx context.Context,
+	identity domain.Namespace,
+	arrow *domain.Arrow,
+) error {
+	_, err := a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
 		Namespace:    identity,
 		ArrowMeta:    arrow.ArrowMeta,
 		Variables:    arrow.Variables,
@@ -175,7 +188,7 @@ func (a *advancer) AddDependency(
 		Available:    arrow.Available,
 	})
 	if err != nil && !errors.Is(err, asynxModels.ErrValidation) {
-		return "", mapSendErr("add dependency", identity, err)
+		return mapSendErr("add dependency", identity, err)
 	}
-	return identity, nil
+	return nil
 }

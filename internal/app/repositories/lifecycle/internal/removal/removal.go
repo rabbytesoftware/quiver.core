@@ -1,0 +1,397 @@
+package removal
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+)
+
+const drainShare = 2
+
+type Removal interface {
+	RemoveWithParent(
+		ctx context.Context,
+		parent domain.Namespace,
+		mayGo func(
+			ctx context.Context,
+		) error,
+		leave func(
+			ctx context.Context,
+		) error,
+	) error
+	RetireUnneeded(
+		ctx context.Context,
+		ns domain.Namespace,
+		isUnneeded func(
+			ctx context.Context,
+		) bool,
+		leave func(
+			ctx context.Context,
+		) error,
+	)
+	Drain(
+		ctx context.Context,
+	) error
+}
+
+type removal struct {
+	runtime  Runtime
+	kinship  Kinship
+	turns    Turns
+	withdraw RowFn
+	running  shutdown.Group
+}
+
+func New(
+	runtime Runtime,
+	kinship Kinship,
+	turns Turns,
+	withdraw RowFn,
+) Removal {
+	return &removal{runtime: runtime, kinship: kinship, turns: turns, withdraw: withdraw, running: shutdown.NewGroup()}
+}
+
+func (r *removal) RemoveWithParent(
+	ctx context.Context,
+	parent domain.Namespace,
+	mayGo func(
+		ctx context.Context,
+	) error,
+	leave func(
+		ctx context.Context,
+	) error,
+) error {
+	if err := mayGo(ctx); err != nil {
+		return err
+	}
+	outcome := make(chan error, 1)
+	isAdmitted := r.running.Go(context.WithoutCancel(ctx), func(ctx context.Context) {
+		outcome <- r.removeInTurn(ctx, parent, mayGo, leave)
+	})
+	if !isAdmitted {
+		return fmt.Errorf("remove %s with its extensions: %w", parent, apperrors.ErrInterrupted)
+	}
+	select {
+	case err := <-outcome:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (r *removal) RetireUnneeded(
+	ctx context.Context,
+	ns domain.Namespace,
+	isUnneeded func(
+		ctx context.Context,
+	) bool,
+	leave func(
+		ctx context.Context,
+	) error,
+) {
+	isAdmitted := r.running.Go(context.WithoutCancel(ctx), func(ctx context.Context) {
+		if err := r.retireInTurn(ctx, ns, isUnneeded, leave); err != nil {
+			slog.WarnContext(ctx, "retire a dependency: uninstall", "ns", ns, "err", err)
+		}
+	})
+	if !isAdmitted {
+		slog.InfoContext(ctx, "retire a dependency: the shutdown came first", "ns", ns)
+	}
+}
+
+func (r *removal) retireInTurn(
+	ctx context.Context,
+	ns domain.Namespace,
+	isUnneeded func(
+		ctx context.Context,
+	) bool,
+	leave func(
+		ctx context.Context,
+	) error,
+) error {
+	done, err := r.turns.Take(ctx, ns)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if !isUnneeded(ctx) {
+		return nil
+	}
+	return leave(ctx)
+}
+
+func (r *removal) Drain(
+	ctx context.Context,
+) error {
+	waiting, cancel := shutdown.Share(ctx, drainShare)
+	defer cancel()
+	err := r.running.Wait(waiting)
+	if err == nil {
+		return nil
+	}
+	if stopErr := r.running.Stop(ctx); stopErr != nil {
+		err = stopErr
+	}
+	return fmt.Errorf("drain the removal of extensions: %w", err)
+}
+
+func (r *removal) removeInTurn(
+	ctx context.Context,
+	parent domain.Namespace,
+	mayGo func(
+		ctx context.Context,
+	) error,
+	leave func(
+		ctx context.Context,
+	) error,
+) error {
+	done, err := r.turns.Take(ctx, parent)
+	if err != nil {
+		return err
+	}
+	defer done()
+	removed, err := r.removeExtensions(ctx, parent, mayGo)
+	if err == nil {
+		err = leave(ctx)
+	}
+	return afterRemoving(parent, removed, err)
+}
+
+func afterRemoving(
+	parent domain.Namespace,
+	removed []domain.Namespace,
+	refusal error,
+) error {
+	_, isNamed := errors.AsType[*RemovalError](refusal)
+	if refusal == nil || isNamed || len(removed) == 0 {
+		return refusal
+	}
+	return &RemovalError{refused: parent, removed: removed, cause: refusal}
+}
+
+func (r *removal) removeExtensions(
+	ctx context.Context,
+	parent domain.Namespace,
+	mayGo func(
+		ctx context.Context,
+	) error,
+) (removed []domain.Namespace, err error) {
+	for {
+		if err := mayGo(ctx); err != nil {
+			return removed, err
+		}
+		next, remains, err := r.nextOf(ctx, parent, removed)
+		if err != nil || !remains {
+			return removed, err
+		}
+		if err := r.uninstall(ctx, next); err != nil {
+			return removed, &RemovalError{refused: next, removed: removed, cause: err}
+		}
+		removed = append(removed, next)
+	}
+}
+
+func (r *removal) nextOf(
+	ctx context.Context,
+	parent domain.Namespace,
+	removed []domain.Namespace,
+) (next domain.Namespace, remains bool, err error) {
+	linked, err := r.kinship.ExtensionsOf(ctx, parent)
+	if err != nil {
+		return "", false, fmt.Errorf("remove the extensions of %s: %w", parent, err)
+	}
+	family := append(slices.Clone(linked), parent)
+	if _, err := r.removable(ctx, linked, family, removed); err != nil {
+		return "", false, err
+	}
+	if err := r.cancelJobs(ctx, parent, linked, removed); err != nil {
+		return "", false, err
+	}
+	installed, err := r.removable(ctx, linked, family, removed)
+	if err != nil || len(installed) == 0 {
+		return "", false, err
+	}
+	next, err = r.freeOne(ctx, installed)
+	return next, err == nil, err
+}
+
+func (r *removal) removable(
+	ctx context.Context,
+	linked []domain.Namespace,
+	family []domain.Namespace,
+	removed []domain.Namespace,
+) ([]domain.Namespace, error) {
+	installed, err := r.installedOf(ctx, linked)
+	if err != nil {
+		return nil, err
+	}
+	for _, extension := range installed {
+		others, err := r.neededBy(ctx, extension, func(ns domain.Namespace) bool { return !slices.Contains(family, ns) })
+		if err != nil {
+			return nil, err
+		}
+		if len(others) > 0 {
+			cause := apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, others)
+			return nil, &RemovalError{refused: extension, removed: removed, cause: cause}
+		}
+	}
+	return installed, nil
+}
+
+func (r *removal) neededBy(
+	ctx context.Context,
+	extension domain.Namespace,
+	counts func(ns domain.Namespace) bool,
+) ([]domain.Namespace, error) {
+	dependents, err := r.kinship.GetDependents(ctx, extension)
+	if err != nil {
+		return nil, fmt.Errorf("who needs %s: %w", extension, err)
+	}
+	return slices.DeleteFunc(slices.Clone(dependents), func(ns domain.Namespace) bool { return !counts(ns) }), nil
+}
+
+func (r *removal) freeOne(
+	ctx context.Context,
+	installed []domain.Namespace,
+) (domain.Namespace, error) {
+	for _, extension := range installed {
+		needing, err := r.neededBy(ctx, extension, func(ns domain.Namespace) bool { return slices.Contains(installed, ns) })
+		if err != nil {
+			return "", err
+		}
+		if len(needing) == 0 {
+			return extension, nil
+		}
+	}
+	return installed[0], nil
+}
+
+func (r *removal) installedOf(
+	ctx context.Context,
+	linked []domain.Namespace,
+) ([]domain.Namespace, error) {
+	installed := make([]domain.Namespace, 0, len(linked))
+	for _, extension := range linked {
+		state, err := r.runtime.GetState(ctx, extension)
+		if err != nil {
+			return nil, fmt.Errorf("get state of %s: %w", extension, err)
+		}
+		if !state.IsInstalled() {
+			continue
+		}
+		installed = append(installed, extension)
+	}
+	return installed, nil
+}
+
+func (r *removal) cancelJobs(
+	ctx context.Context,
+	parent domain.Namespace,
+	linked []domain.Namespace,
+	removed []domain.Namespace,
+) error {
+	if err := r.withdraw(ctx, parent); err != nil {
+		return fmt.Errorf("uninstall: %w", err)
+	}
+	for _, extension := range linked {
+		if err := r.withdraw(ctx, extension); err != nil {
+			return &RemovalError{refused: extension, removed: removed, cause: err}
+		}
+	}
+	return nil
+}
+
+func (r *removal) uninstall(
+	ctx context.Context,
+	extension domain.Namespace,
+) error {
+	if err := r.stop(ctx, extension); err != nil {
+		return err
+	}
+	refused := r.runtime.BeginUninstall(ctx, extension, nil)
+	if refused != nil && !r.isLeaving(ctx, extension) {
+		return refused
+	}
+	if err := r.runtime.AwaitUninstalled(ctx, extension); err != nil {
+		return err
+	}
+	rt, err := r.runtime.GetRuntime(ctx, extension)
+	if err != nil {
+		return fmt.Errorf("get runtime of %s: %w", extension, err)
+	}
+	if rt == nil || !rt.State.IsInstalled() {
+		return nil
+	}
+	return newStepError(rt.LastReturn)
+}
+
+func (r *removal) stop(
+	ctx context.Context,
+	extension domain.Namespace,
+) error {
+	state, err := r.runtime.GetState(ctx, extension)
+	if err != nil {
+		return fmt.Errorf("get state of %s: %w", extension, err)
+	}
+	if !isUp(state) && !isEnding(state) {
+		return nil
+	}
+	if isUp(state) {
+		err = r.runtime.BeginStop(ctx, extension)
+	}
+	if err != nil && r.isStillUp(ctx, extension) {
+		return err
+	}
+	if err := r.runtime.AwaitStopped(ctx, extension); err != nil {
+		return err
+	}
+	return r.requireStopped(ctx, extension)
+}
+
+func isUp(
+	state domain.ArrowState,
+) bool {
+	return state == domain.ArrowStateRunning || state == domain.ArrowStateDetached
+}
+
+func isEnding(
+	state domain.ArrowState,
+) bool {
+	return state == domain.ArrowStateStopping || state == domain.ArrowStateDraining
+}
+
+func (r *removal) isStillUp(
+	ctx context.Context,
+	extension domain.Namespace,
+) bool {
+	state, err := r.runtime.GetState(ctx, extension)
+	return err != nil || isUp(state)
+}
+
+func (r *removal) requireStopped(
+	ctx context.Context,
+	extension domain.Namespace,
+) error {
+	rt, err := r.runtime.GetRuntime(ctx, extension)
+	if err != nil {
+		return fmt.Errorf("get runtime of %s: %w", extension, err)
+	}
+	if rt == nil || rt.LastReturn == nil || rt.LastReturn.Method != domain.MethodStop || rt.LastReturn.Succeeded() {
+		return nil
+	}
+	return newStepError(rt.LastReturn)
+}
+
+func (r *removal) isLeaving(
+	ctx context.Context,
+	extension domain.Namespace,
+) bool {
+	state, err := r.runtime.GetState(ctx, extension)
+	return err == nil && (state == domain.ArrowStateUninstalling || !state.IsInstalled())
+}

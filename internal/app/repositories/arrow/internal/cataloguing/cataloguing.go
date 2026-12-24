@@ -10,7 +10,6 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -36,7 +35,7 @@ type cataloguing struct {
 	axArrow            asynx.Asynx[domain.Arrow]
 	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error
 	knownStars         func(ctx context.Context, ns domain.Namespace) (*int, time.Time)
-	checkFit           advance.FitCheck
+	newestFitting      ChooseFunc
 }
 
 func New(
@@ -44,14 +43,14 @@ func New(
 	axArrow asynx.Asynx[domain.Arrow],
 	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
 	knownStars func(ctx context.Context, ns domain.Namespace) (*int, time.Time),
-	checkFit advance.FitCheck,
+	newestFitting ChooseFunc,
 ) Cataloguing {
 	return &cataloguing{
 		store:              store,
 		axArrow:            axArrow,
 		markIfPreinstalled: markIfPreinstalled,
 		knownStars:         knownStars,
-		checkFit:           checkFit,
+		newestFitting:      newestFitting,
 	}
 }
 
@@ -59,12 +58,15 @@ func (c *cataloguing) Add(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	identity, arrow, err := c.store.ResolveInstall(ctx, ns, arrowstore.CacheWhenAbsent(c.identityExists))
+	identity, newest, err := c.store.ResolveInstall(ctx, ns, arrowstore.CacheWhenAbsent(c.identityExists))
 	if err != nil {
-		return fmt.Errorf("add: %w", advance.MapResolveErr(err))
+		return fmt.Errorf("add: %w", apperrors.FromResolve(err))
 	}
-	arrow, err = c.fitting(ctx, identity, arrow)
+	arrow, err := c.fitting(ctx, identity, newest)
 	if err != nil {
+		return fmt.Errorf("add: %w", err)
+	}
+	if err := c.cacheChosen(ctx, identity, newest, arrow); err != nil {
 		return fmt.Errorf("add: %w", err)
 	}
 	arrow.UserInstalled = true
@@ -86,7 +88,20 @@ func (c *cataloguing) fitting(
 	if exists {
 		return arrow, nil
 	}
-	return advance.NewestFitting(ctx, c.store, c.checkFit, identity, arrow)
+	return c.newestFitting(ctx, identity, arrow)
+}
+
+func (c *cataloguing) cacheChosen(
+	ctx context.Context,
+	identity domain.Namespace,
+	newest *domain.Arrow,
+	chosen *domain.Arrow,
+) error {
+	if chosen == newest {
+		return nil
+	}
+	release := domain.Available{Ref: chosen.Resolved.Ref, Commit: chosen.Resolved.Commit}
+	return apperrors.FromResolve(c.store.CacheRelease(ctx, identity, release))
 }
 
 func (c *cataloguing) identityExists(
@@ -168,7 +183,7 @@ func (c *cataloguing) MarkUserInstalled(
 ) error {
 	current, err := c.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return fmt.Errorf("mark user installed %s: %w", ns, advance.MapGetErr(err))
+		return fmt.Errorf("mark user installed %s: %w", ns, apperrors.FromRead(err))
 	}
 	if current.UserInstalled {
 		return nil

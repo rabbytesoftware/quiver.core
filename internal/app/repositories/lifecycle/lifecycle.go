@@ -6,12 +6,15 @@ import (
 	"fmt"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/admission"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/extension"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/keeping"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/removal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -88,16 +91,16 @@ type lifecycle struct {
 	*enqueuer
 	*withdrawer
 
-	runtime   Runtime
-	queue     Queue
-	extension extension.Extension
-	targets   bracket.Targets
-	commits   commits.Commits
-	settler   settle.Settler
-	deps      deps.Deps
-	updater   bracket.Updater
-	advancer  bracket.Advancer
-	jobs      jobrunner.JobRunner
+	runtime  Runtime
+	queue    Queue
+	removal  removal.Removal
+	targets  bracket.Targets
+	commits  commits.Commits
+	settler  settle.Settler
+	deps     deps.Deps
+	updater  bracket.Updater
+	advancer bracket.Advancer
+	jobs     jobrunner.JobRunner
 }
 
 func New(
@@ -113,26 +116,36 @@ func New(
 	settler := settle.New(arrow, runtime, targets, inFlight, held)
 	withdrawing := &withdrawer{queue: queue, holding: held}
 	services := service.New(arrow, runtime, graph)
-	extensions := extension.New(arrow, runtime, graph, withdrawing.Withdraw, withdrawing.hasJob, domain.CurrentOS())
-	dependencies := deps.New(arrow, runtime, graph, targets, services, extensions, withdrawing.Withdraw, settler.OnUpdateEnded)
-	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, extensions, held)
+	turns := parentturn.New()
+	leaving := removal.New(runtime, graph, turns, withdrawing.Withdraw)
+	dependencies := deps.New(arrow, runtime, graph, services, deps.Family{
+		Brackets:  targets,
+		Admission: admission.New(arrow, runtime, graph, domain.CurrentOS()),
+		Keeping:   keeping.New(arrow, runtime, graph, withdrawing.hasJob),
+		Removal:   leaving,
+		Turns:     turns,
+	}, withdrawing.Withdraw, settler.OnUpdateEnded)
+	stranding := admission.NewStranding(arrow, runtime, graph, domain.CurrentOS())
+	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, stranding, turns, held)
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,
 	}
+	jobs := jobrunner.New(queue, runtime, performers, held)
+	open := &openJobs{queue: queue, runtime: runtime, jobs: jobs}
 	return &lifecycle{
-		enqueuer:   &enqueuer{arrow: arrow, queue: queue, holding: held, deps: dependencies, updater: updater},
+		enqueuer:   &enqueuer{arrow: arrow, queue: queue, open: open, holding: held, deps: dependencies, updater: updater},
 		withdrawer: withdrawing,
 		runtime:    runtime,
 		queue:      queue,
-		extension:  extensions,
+		removal:    leaving,
 		targets:    targets,
 		commits:    inFlight,
 		settler:    settler,
 		deps:       dependencies,
 		updater:    updater,
 		advancer:   bracket.NewAdvancer(arrow, runtime, graph, targets),
-		jobs:       jobrunner.New(queue, runtime, performers, held),
+		jobs:       jobs,
 	}
 }
 
@@ -203,7 +216,7 @@ func (l *lifecycle) UpdateTarget(
 func (l *lifecycle) Drain(
 	ctx context.Context,
 ) error {
-	return errors.Join(l.extension.Drain(ctx), l.commits.Drain(ctx))
+	return errors.Join(l.removal.Drain(ctx), l.commits.Drain(ctx))
 }
 
 func (l *lifecycle) Methods(

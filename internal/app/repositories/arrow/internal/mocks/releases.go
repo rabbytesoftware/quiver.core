@@ -14,6 +14,12 @@ type MockReleases struct {
 		kind domain.SelectorKind,
 		check store.AcceptFunc,
 	) (*domain.Arrow, error)
+	NewerAcceptedFn func(
+		ctx context.Context,
+		current domain.Arrow,
+		ahead domain.Available,
+		check store.AcceptFunc,
+	) (*domain.Arrow, error)
 	CacheReleaseFn func(
 		ctx context.Context,
 		identity domain.Namespace,
@@ -31,6 +37,18 @@ func (m *MockReleases) NewestAccepted(
 		return nil, nil
 	}
 	return m.NewestAcceptedFn(ctx, identity, kind, check)
+}
+
+func (m *MockReleases) NewerAccepted(
+	ctx context.Context,
+	current domain.Arrow,
+	ahead domain.Available,
+	check store.AcceptFunc,
+) (*domain.Arrow, error) {
+	if m.NewerAcceptedFn == nil {
+		return nil, nil
+	}
+	return m.NewerAcceptedFn(ctx, current, ahead, check)
 }
 
 func (m *MockReleases) CacheRelease(

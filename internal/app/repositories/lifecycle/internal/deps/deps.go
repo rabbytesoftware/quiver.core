@@ -3,6 +3,7 @@ package deps
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -14,6 +15,10 @@ type Deps interface {
 	MarkWanted(
 		ctx context.Context,
 		ns domain.Namespace,
+	) error
+	Finish(
+		ctx context.Context,
+		job downloadjob.Job,
 	) error
 	PlanInstall(
 		ctx context.Context,
@@ -86,7 +91,7 @@ type deps struct {
 	arrow       Arrow
 	runtime     Runtime
 	graph       Graph
-	extensions  Extensions
+	family      Family
 	withdraw    func(ctx context.Context, ns domain.Namespace) error
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
 }
@@ -95,24 +100,22 @@ func New(
 	arrow Arrow,
 	runtime Runtime,
 	graph Graph,
-	brackets Brackets,
 	services Services,
-	extensions Extensions,
+	family Family,
 	withdraw func(ctx context.Context, ns domain.Namespace) error,
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) Deps {
 	return &deps{
 		installPlanner: &installPlanner{
 			installOrders: &installOrders{arrow: arrow, runtime: runtime, graph: graph},
-			brackets:      brackets,
-			extensions:    extensions,
+			family:        family,
 		},
 		installAwaiter: &installAwaiter{runtime: runtime},
 		Services:       services,
 		arrow:          arrow,
 		runtime:        runtime,
 		graph:          graph,
-		extensions:     extensions,
+		family:         family,
 		withdraw:       withdraw,
 		updateEnded:    updateEnded,
 	}
@@ -129,7 +132,14 @@ func (d *deps) Uninstall(
 	}
 	mayGo := func(ctx context.Context) error { return d.requireLeaving(ctx, ns, vars) }
 	leave := func(ctx context.Context) error { return d.runtime.BeginUninstall(ctx, ns, vars) }
-	return d.extensions.RemoveWithParent(ctx, ns, mayGo, leave)
+	return d.family.Removal.RemoveWithParent(ctx, ns, mayGo, leave)
+}
+
+func (d *deps) Finish(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	return d.family.Keeping.MarkParent(ctx, job.Namespace)
 }
 
 func (d *deps) requireLeaving(
@@ -137,12 +147,12 @@ func (d *deps) requireLeaving(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	needed, err := d.graph.HasDependents(ctx, ns, "")
+	dependents, needed, err := d.dependentsBeside(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("uninstall: %w", err)
 	}
 	if needed {
-		return d.refuseUninstall(ctx, ns)
+		return fmt.Errorf("uninstall: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
 	}
 	order := domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodUninstall, Variables: vars}
 	if err := d.runtime.Prepare(ctx, order); err != nil {
@@ -151,15 +161,25 @@ func (d *deps) requireLeaving(
 	return nil
 }
 
-func (d *deps) refuseUninstall(
+func (d *deps) dependentsBeside(
 	ctx context.Context,
 	ns domain.Namespace,
-) error {
+) (others []domain.Namespace, needed bool, err error) {
+	needed, err = d.graph.HasDependents(ctx, ns, "")
+	if err != nil || !needed {
+		return nil, false, err
+	}
 	dependents, err := d.graph.GetDependents(ctx, ns)
 	if err != nil {
-		return fmt.Errorf("uninstall: name dependents: %w", err)
+		return nil, false, fmt.Errorf("name dependents: %w", err)
 	}
-	return fmt.Errorf("uninstall: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
+	extensions, err := d.graph.ExtensionsOf(ctx, ns)
+	if err != nil {
+		return nil, false, fmt.Errorf("name extensions: %w", err)
+	}
+	goesToo := func(dependent domain.Namespace) bool { return slices.Contains(extensions, dependent) }
+	others = slices.DeleteFunc(slices.Clone(dependents), goesToo)
+	return others, len(others) > 0 || len(dependents) == 0, nil
 }
 
 func (d *deps) Stop(

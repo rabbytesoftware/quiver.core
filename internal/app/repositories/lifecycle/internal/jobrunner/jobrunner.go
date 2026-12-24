@@ -23,6 +23,10 @@ type JobRunner interface {
 	Abandon(
 		ns domain.Namespace,
 	)
+	AwaitOver(
+		ctx context.Context,
+		jobID string,
+	) error
 }
 
 type jobRunner struct {
@@ -88,6 +92,13 @@ func (r *jobRunner) Abandon(
 	ns domain.Namespace,
 ) {
 	r.carrier.abandon(ns)
+}
+
+func (r *jobRunner) AwaitOver(
+	ctx context.Context,
+	jobID string,
+) error {
+	return r.carrier.awaitOver(ctx, jobID)
 }
 
 func (r *jobRunner) run(

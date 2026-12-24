@@ -3,10 +3,13 @@ package settle
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/admission"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/extension"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/keeping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/removal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -36,6 +39,7 @@ type harness struct {
 	deps    deps.Deps
 	updater bracket.Updater
 	runtime *beginning
+	abandon context.CancelFunc
 	waits   bool
 }
 
@@ -50,9 +54,16 @@ func newDetachedUC(
 		runtime: &beginning{MockRuntime: rt, begun: make(chan struct{}, 1)},
 	}
 	h.settler = New(a, rt, h.targets, h.commits, &mocks.Manifests{})
-	extensions := extension.New(a, rt, g, withdrawNothing, noJob, domain.CurrentOS())
-	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), extensions, withdrawNothing, h.onUpdateEnded)
-	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, extensions, &mocks.Manifests{})
+	turns := parentturn.New()
+	h.deps = deps.New(a, rt, g, service.New(a, rt, g), deps.Family{
+		Brackets:  h.targets,
+		Turns:     turns,
+		Admission: admission.New(a, rt, g, domain.CurrentOS()),
+		Keeping:   keeping.New(a, rt, g, noJob),
+		Removal:   removal.New(rt, g, turns, withdrawNothing),
+	}, withdrawNothing, h.onUpdateEnded)
+	stranding := admission.NewStranding(a, rt, g, domain.CurrentOS())
+	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, stranding, turns, &mocks.Manifests{})
 	return h
 }
 
@@ -104,7 +115,9 @@ func (h *harness) Update(
 		return false, err
 	}
 	ended := make(chan error, 1)
-	go func() { ended <- h.updater.CarryOut(ctx, updateJob(ns, target, vars)) }()
+	carrying, abandon := context.WithCancel(ctx)
+	h.abandon = abandon
+	go func() { ended <- h.updater.CarryOut(carrying, updateJob(ns, target, vars)) }()
 	select {
 	case <-h.runtime.begun:
 		return true, nil
@@ -114,7 +127,11 @@ func (h *harness) Update(
 }
 
 func (h *harness) Reset(ctx context.Context, ns domain.Namespace) error {
-	return h.updater.Reset(ctx, ns)
+	if err := h.updater.Reset(ctx, ns); err != nil {
+		return err
+	}
+	h.abandon()
+	return nil
 }
 
 func (h *harness) Settling(ns domain.Namespace) bool {

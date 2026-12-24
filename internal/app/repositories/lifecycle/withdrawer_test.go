@@ -137,8 +137,10 @@ func stoppingUnneeded(
 	arrow := &mocks.MockArrow{GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 		return &domain.Arrow{Namespace: ns}, nil
 	}}
-	require.NoError(t, lifecycle.New(arrow, rt, graph, queue, t.TempDir()).Start())
+	lc := lifecycle.New(arrow, rt, graph, queue, t.TempDir())
+	require.NoError(t, lc.Start())
 	react(t.Context(), domainRuntime.ArrowRuntime{Ref: service, LastReturn: &domainRuntime.Return{Method: domain.MethodStop}})
+	require.NoError(t, lc.Drain(t.Context()))
 	return uninstalled
 }
 

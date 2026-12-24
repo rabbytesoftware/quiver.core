@@ -6,21 +6,21 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type MockAdvanceToAccepted struct {
-	AdvanceToAcceptedFn func(
+type MockNewestAccepted struct {
+	NewestAcceptedFn func(
 		ctx context.Context,
 		ns domain.Namespace,
 		accepts func(extension domain.Arrow) bool,
-	) (bool, error)
+	) (*domain.Arrow, error)
 }
 
-func (m *MockAdvanceToAccepted) AdvanceToAccepted(
+func (m *MockNewestAccepted) NewestAccepted(
 	ctx context.Context,
 	ns domain.Namespace,
 	accepts func(extension domain.Arrow) bool,
-) (bool, error) {
-	if m.AdvanceToAcceptedFn == nil {
-		return false, nil
+) (*domain.Arrow, error) {
+	if m.NewestAcceptedFn == nil {
+		return nil, nil
 	}
-	return m.AdvanceToAcceptedFn(ctx, ns, accepts)
+	return m.NewestAcceptedFn(ctx, ns, accepts)
 }

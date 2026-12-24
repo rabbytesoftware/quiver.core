@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
@@ -22,7 +23,7 @@ func (a *advancer) checkBrought(
 ) error {
 	current, err := a.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return fmt.Errorf("read %s: %w", ns, MapGetErr(err))
+		return fmt.Errorf("read %s: %w", ns, apperrors.FromRead(err))
 	}
 	return a.checkAgainst(ctx, ns, current, brought)
 }
@@ -34,7 +35,7 @@ func (a *advancer) checkStaged(
 ) error {
 	current, err := a.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return fmt.Errorf("read %s: %w", ns, MapGetErr(err))
+		return fmt.Errorf("read %s: %w", ns, apperrors.FromRead(err))
 	}
 	installed := domain.Available{Ref: current.Resolved.Ref, Commit: current.Resolved.Commit}
 	if target.Release == installed {

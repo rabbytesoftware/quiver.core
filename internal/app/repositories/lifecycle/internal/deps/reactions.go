@@ -31,15 +31,10 @@ func (d *deps) maybeAutoUninstallStopped(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {
-	arrow, err := d.arrow.Get(ctx, ns)
-	if err != nil || arrow == nil || d.isWanted(ctx, ns, *arrow) {
+	if !d.isUnneeded(ctx, ns, "") {
 		return
 	}
-	parents, err := d.graph.GetDependents(ctx, ns)
-	if err != nil || countRunning(ctx, parents, d.runtime.GetState) > 0 {
-		return
-	}
-	d.uninstallUnneeded(ctx, ns)
+	d.uninstallUnneeded(ctx, ns, "")
 }
 
 func (d *deps) onUninstallEnded(
@@ -68,20 +63,10 @@ func (d *deps) retireWithout(
 	if err != nil || needsInstall(state) {
 		return
 	}
-	parents, err := d.graph.GetDependents(ctx, depNs)
-	if err != nil {
-		slog.ErrorContext(ctx, "retire a dependency: who needs it", "ns", depNs, "err", err)
+	if !d.isUnneeded(ctx, depNs, gone) {
 		return
 	}
-	others := slices.DeleteFunc(slices.Clone(parents), func(parent domain.Namespace) bool { return parent == gone })
-	if countRunning(ctx, others, d.runtime.GetState) > 0 {
-		return
-	}
-	arrow, err := d.arrow.Get(ctx, depNs)
-	if err != nil || arrow == nil || d.isWanted(ctx, depNs, *arrow) {
-		return
-	}
-	d.retire(ctx, depNs, state)
+	d.retire(ctx, depNs, gone, state)
 }
 
 func (d *deps) isWanted(
@@ -92,7 +77,7 @@ func (d *deps) isWanted(
 	if arrow.UserInstalled {
 		return true
 	}
-	needed, err := d.extensions.NeedsParent(ctx, ns)
+	needed, err := d.family.Keeping.NeedsParent(ctx, ns)
 	if err != nil {
 		slog.WarnContext(ctx, "retire a dependency: which extensions need it", "ns", ns, "err", err)
 		return true
@@ -103,10 +88,11 @@ func (d *deps) isWanted(
 func (d *deps) retire(
 	ctx context.Context,
 	ns domain.Namespace,
+	gone domain.Namespace,
 	state domain.ArrowState,
 ) {
 	if state.CanBegin(domain.MethodUninstall) {
-		d.uninstallUnneeded(ctx, ns)
+		d.uninstallUnneeded(ctx, ns, gone)
 		return
 	}
 	if state != domain.ArrowStateRunning && state != domain.ArrowStateStopping {
@@ -120,14 +106,33 @@ func (d *deps) retire(
 func (d *deps) uninstallUnneeded(
 	ctx context.Context,
 	ns domain.Namespace,
+	gone domain.Namespace,
 ) {
 	if err := d.withdraw(ctx, ns); err != nil {
 		slog.WarnContext(ctx, "retire a dependency: withdraw its job", "ns", ns, "err", err)
 		return
 	}
-	if err := d.runtime.BeginUninstall(ctx, ns, nil); err != nil {
-		slog.WarnContext(ctx, "retire a dependency: uninstall", "ns", ns, "err", err)
+	isUnneeded := func(ctx context.Context) bool { return d.isUnneeded(ctx, ns, gone) }
+	leave := func(ctx context.Context) error { return d.runtime.BeginUninstall(ctx, ns, nil) }
+	d.family.Removal.RetireUnneeded(ctx, ns, isUnneeded, leave)
+}
+
+func (d *deps) isUnneeded(
+	ctx context.Context,
+	ns domain.Namespace,
+	gone domain.Namespace,
+) bool {
+	parents, err := d.graph.GetDependents(ctx, ns)
+	if err != nil {
+		slog.ErrorContext(ctx, "retire a dependency: who needs it", "ns", ns, "err", err)
+		return false
 	}
+	others := slices.DeleteFunc(slices.Clone(parents), func(parent domain.Namespace) bool { return parent == gone })
+	if countRunning(ctx, others, d.runtime.GetState) > 0 {
+		return false
+	}
+	arrow, err := d.arrow.Get(ctx, ns)
+	return err == nil && arrow != nil && !d.isWanted(ctx, ns, *arrow)
 }
 
 func countRunning(

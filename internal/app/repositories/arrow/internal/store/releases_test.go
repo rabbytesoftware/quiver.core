@@ -68,10 +68,9 @@ func accepting(
 func releaseAt(
 	ref string,
 	commit string,
-	available *domain.Available,
 ) *domain.Arrow {
 	return &domain.Arrow{
-		ArrowMeta: domain.ArrowMeta{Name: ref}, SelectorKind: domain.SelectorOrderedChannel, Available: available,
+		ArrowMeta: domain.ArrowMeta{Name: ref}, SelectorKind: domain.SelectorOrderedChannel,
 		Resolved: domain.Resolved{Ref: ref, Commit: commit, Fingerprint: commit},
 	}
 }
@@ -82,7 +81,6 @@ func TestNewestAccepted(
 	broken := map[string]error{"v1.3.0": resolver.ErrManifestNotFound, "v1.2.0": ruleset.ErrInvalidManifest}
 	unread := fmt.Errorf("%w: a schema nobody knows", manifold.ErrInvalidManifest)
 	unwritten := map[string]error{"v1.3.0": unread, "v1.2.0": ruleset.ErrNoSupportedPlatform}
-	newest := &domain.Available{Ref: "v1.3.0", Commit: "c3"}
 	testCases := []struct {
 		name     string
 		minor    int
@@ -91,11 +89,11 @@ func TestNewestAccepted(
 		want     *domain.Arrow
 		wantRead []string
 	}{
-		{"the newest", 3, accepting("v1.3.0", "v1.0.0"), nil, releaseAt("v1.3.0", "c3", nil), []string{"v1.3.0"}},
-		{"the first older one", 3, accepting("v1.1.0", "v1.0.0"), nil, releaseAt("v1.1.0", "c1", newest), []string{"v1.3.0", "v1.2.0", "v1.1.0"}},
+		{"the newest", 3, accepting("v1.3.0", "v1.0.0"), nil, releaseAt("v1.3.0", "c3"), []string{"v1.3.0"}},
+		{"the first older one", 3, accepting("v1.1.0", "v1.0.0"), nil, releaseAt("v1.1.0", "c1"), []string{"v1.3.0", "v1.2.0", "v1.1.0"}},
 		{"none", 1, accepting(), nil, nil, []string{"v1.1.0", "v1.0.0"}},
-		{"one behind two that cannot be used", 3, accepting("v1.1.0"), broken, releaseAt("v1.1.0", "c1", newest), []string{"v1.3.0", "v1.2.0", "v1.1.0"}},
-		{"one behind two that cannot be read here", 3, accepting("v1.1.0"), unwritten, releaseAt("v1.1.0", "c1", newest), []string{"v1.3.0", "v1.2.0", "v1.1.0"}},
+		{"one behind two that cannot be used", 3, accepting("v1.1.0"), broken, releaseAt("v1.1.0", "c1"), []string{"v1.3.0", "v1.2.0", "v1.1.0"}},
+		{"one behind two that cannot be read here", 3, accepting("v1.1.0"), unwritten, releaseAt("v1.1.0", "c1"), []string{"v1.3.0", "v1.2.0", "v1.1.0"}},
 		{
 			"the eleventh isn't read", 10, accepting("v1.0.0"), nil, nil,
 			[]string{"v1.10.0", "v1.9.0", "v1.8.0", "v1.7.0", "v1.6.0", "v1.5.0", "v1.4.0", "v1.3.0", "v1.2.0", "v1.1.0"},
@@ -113,6 +111,54 @@ func TestNewestAccepted(
 			assert.Equal(t, tc.wantRead, host.read)
 		})
 	}
+}
+
+func TestNewerAccepted(
+	t *testing.T,
+) {
+	ahead := domain.Available{Ref: "main", Commit: "c9"}
+	testCases := []struct {
+		name      string
+		kind      domain.SelectorKind
+		installed domain.Resolved
+		check     store.AcceptFunc
+		want      *domain.Arrow
+		wantRead  []string
+	}{
+		{"the newest", domain.SelectorOrderedChannel, domain.Resolved{Ref: "v1.1.0", Commit: "c1"}, accepting("v1.3.0"), releaseAt("v1.3.0", "c3"), []string{"v1.3.0"}},
+		{"one between", domain.SelectorOrderedChannel, domain.Resolved{Ref: "v1.1.0", Commit: "c1"}, accepting("v1.2.0"), releaseAt("v1.2.0", "c2"), []string{"v1.3.0", "v1.2.0"}},
+		{"none that is newer", domain.SelectorOrderedChannel, domain.Resolved{Ref: "v1.1.0", Commit: "c1"}, accepting("v1.1.0"), nil, []string{"v1.3.0", "v1.2.0"}},
+		{"its own that moved", domain.SelectorOrderedChannel, domain.Resolved{Ref: "v1.3.0", Commit: "c0"}, accepting("v1.3.0"), releaseAt("v1.3.0", "c3"), []string{"v1.3.0"}},
+		{"it has the newest", domain.SelectorOrderedChannel, domain.Resolved{Ref: "v1.3.0", Commit: "c3"}, accepting("v1.3.0"), nil, nil},
+		{"one that isn't listed any more", domain.SelectorOrderedChannel, domain.Resolved{Ref: "v0.9.0", Commit: "x"}, accepting("v1.0.0"), releaseAt("v1.0.0", "c0"), []string{"v1.3.0", "v1.2.0", "v1.1.0", "v1.0.0"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			host := newReleaseHost(3)
+			current := domain.Arrow{Namespace: jira, SelectorKind: tc.kind, Resolved: tc.installed}
+
+			got, err := openHeld(t, nil, host.Manifold).NewerAccepted(t.Context(), current, ahead, tc.check)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.wantRead, host.read)
+		})
+	}
+}
+
+func TestNewerAccepted_ABranchHasOneRelease(
+	t *testing.T,
+) {
+	host := newReleaseHost(1)
+	current := domain.Arrow{Namespace: jira.BareNamespace() + "@main", SelectorKind: domain.SelectorBranchChannel, Resolved: domain.Resolved{Ref: "main", Commit: "c8"}}
+
+	got, err := openHeld(t, nil, host.Manifold).NewerAccepted(t.Context(), current, domain.Available{Ref: "main", Commit: "c9"}, accepting("main"))
+
+	require.NoError(t, err)
+	assert.Equal(t, "c9", got.Resolved.Commit)
+	host.SnapshotErr = assert.AnError
+	_, err = openHeld(t, nil, host.Manifold).NewerAccepted(t.Context(), current, domain.Available{}, accepting())
+	assert.ErrorIs(t, err, assert.AnError)
 }
 
 func TestNewestAccepted_WhatCannotBeAskedIsAnError(

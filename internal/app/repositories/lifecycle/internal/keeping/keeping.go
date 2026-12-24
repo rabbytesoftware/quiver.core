@@ -1,4 +1,4 @@
-package extension
+package keeping
 
 import (
 	"context"
@@ -7,22 +7,42 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
+type Keeping interface {
+	MarkParent(
+		ctx context.Context,
+		extension domain.Namespace,
+	) error
+	NeedsParent(
+		ctx context.Context,
+		parent domain.Namespace,
+	) (bool, error)
+}
+
 type keeping struct {
-	arrow   Arrow
-	runtime Runtime
-	graph   Graph
+	marker  Marker
+	states  States
+	kinship Kinship
 	hasJob  HasJobFn
+}
+
+func New(
+	marker Marker,
+	states States,
+	kinship Kinship,
+	hasJob HasJobFn,
+) Keeping {
+	return &keeping{marker: marker, states: states, kinship: kinship, hasJob: hasJob}
 }
 
 func (k *keeping) MarkParent(
 	ctx context.Context,
 	extension domain.Namespace,
 ) error {
-	parent, linked, err := k.graph.ParentOf(ctx, extension)
+	parent, linked, err := k.kinship.ParentOf(ctx, extension)
 	if err != nil || !linked {
 		return err
 	}
-	if err := k.arrow.MarkUserInstalled(ctx, parent); err != nil {
+	if err := k.marker.MarkUserInstalled(ctx, parent); err != nil {
 		return fmt.Errorf("mark %s as wanted: %w", parent, err)
 	}
 	return nil
@@ -32,7 +52,7 @@ func (k *keeping) NeedsParent(
 	ctx context.Context,
 	parent domain.Namespace,
 ) (bool, error) {
-	linked, err := k.graph.ExtensionsOf(ctx, parent)
+	linked, err := k.kinship.ExtensionsOf(ctx, parent)
 	if err != nil {
 		return false, err
 	}
@@ -49,11 +69,11 @@ func (k *keeping) isHereOrComing(
 	ctx context.Context,
 	extension domain.Namespace,
 ) (bool, error) {
-	state, err := k.runtime.GetState(ctx, extension)
+	state, err := k.states.GetState(ctx, extension)
 	if err != nil {
 		return false, fmt.Errorf("get state of %s: %w", extension, err)
 	}
-	if isUsableSoon(state) {
+	if state.StaysInstalled() {
 		return true, nil
 	}
 	return k.hasJob(ctx, extension)

@@ -1,11 +1,10 @@
-package extension
+package errors
 
 import (
 	"fmt"
 	"slices"
 	"strings"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit"
 )
@@ -15,7 +14,7 @@ type StrandedError struct {
 	problems   []extensionfit.Problem
 }
 
-func (e *StrandedError) with(
+func (e *StrandedError) With(
 	extension domain.Namespace,
 	problems []extensionfit.Problem,
 ) *StrandedError {
@@ -28,12 +27,19 @@ func (e *StrandedError) with(
 	}
 }
 
+func (e *StrandedError) OrNil() error {
+	if len(e.extensions) == 0 {
+		return nil
+	}
+	return e
+}
+
 func (e *StrandedError) Error() string {
-	return fmt.Sprintf("%s: %s", apperrors.ErrExtensionNotAccepted, strings.Join(e.extensions, ", "))
+	return fmt.Sprintf("%s: %s", ErrExtensionNotAccepted, strings.Join(e.extensions, ", "))
 }
 
 func (e *StrandedError) Unwrap() error {
-	return apperrors.ErrExtensionNotAccepted
+	return ErrExtensionNotAccepted
 }
 
 func (e *StrandedError) Detail() map[string]any {

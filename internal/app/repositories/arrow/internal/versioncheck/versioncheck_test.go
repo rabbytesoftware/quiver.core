@@ -32,7 +32,7 @@ func newCheck(
 	setOutdated func(ctx context.Context, ns domain.Namespace, outdated bool) error,
 ) versioncheck.VersionCheck {
 	badge := versioncheck.NewBadge(axArrow, setOutdated)
-	advancer := advance.New(r, axArrow, nil, nil, badge.Sync, nil)
+	advancer := advance.New(r, axArrow, nil, nil, badge.Sync, nil, nil)
 	return versioncheck.New(r, axArrow, advancer, badge)
 }
 
