@@ -18,3 +18,6 @@ Seen at b0d86da7. Some new code nests deeper than the limit (2 levels; 3 only fo
 
 ## 16:46Z
 Seen at 9e9d9d76: one more for the nesting list above, internal/app/usecases/extension_rows_test.go:90 (TestSearch_Extensions, 4 levels, tests allow 3). The earlier ones are still there at this commit.
+
+## 17:09Z
+Seen at dd95b12f: two tests from this branch still nest 4 levels (tests allow 3): internal/app/repositories/internal/lookup/lookup_test.go:152 and internal/app/repositories/arrow/internal/cataloguing/cataloguing_test.go:646.
