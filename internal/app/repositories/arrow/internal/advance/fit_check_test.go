@@ -85,14 +85,34 @@ func writesOf(
 			_, err := cat.StageTarget(ctx, rollingNs(), manifest.Fetched{Arrow: jiraManifest(name), Release: ahead})
 			return err
 		},
-		"an adoption of a newer version": func(ctx context.Context, cat advance.Advancer) error {
-			resolved := domain.Resolved{Ref: "nightly-latest", Commit: "c2"}
-			return cat.Adopt(ctx, rollingNs(), domain.SelectorPin, resolved, []byte("raw"), "arrow.yaml")
-		},
-		"an adoption of the same version": func(ctx context.Context, cat advance.Advancer) error {
-			resolved := domain.Resolved{Ref: "nightly-latest", Commit: "c1", Fingerprint: "c1"}
-			return cat.Adopt(ctx, rollingNs(), domain.SelectorPin, resolved, []byte("raw"), "arrow.yaml")
-		},
+	}
+}
+
+func TestAdopt_IsRecordedWhateverItsParentAccepts(
+	t *testing.T,
+) {
+	installed := domain.Resolved{Ref: "nightly-latest", Commit: "c1", Fingerprint: "c1"}
+	testCases := []struct {
+		name  string
+		seed  func(t *testing.T, axArrow asynx.Asynx[domain.Arrow]) domain.Arrow
+		moved domain.Resolved
+	}{
+		{"a newer version", seedExtension, domain.Resolved{Ref: "nightly-latest", Commit: "c2"}},
+		{"the same version", seedExtension, installed},
+		{"a new row", func(*testing.T, asynx.Asynx[domain.Arrow]) domain.Arrow { return domain.Arrow{} }, installed},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			axArrow := newTestAsynxArrow(t)
+			tc.seed(t, axArrow)
+			cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, &mocks.Vault{}, manifoldThatServes("New"), withFitCheck(refuseAll))
+
+			require.NoError(t, cat.Adopt(t.Context(), rollingNs(), domain.SelectorPin, tc.moved, []byte("raw"), "arrow.yaml"))
+
+			row := rowOf(t, axArrow)
+			assert.Equal(t, tc.moved, row.Resolved)
+			assert.Equal(t, jiraManifest("New").ArrowMeta, row.ArrowMeta)
+		})
 	}
 }
 
@@ -188,9 +208,6 @@ func TestNewExtensionRow(
 		"a dependency": func(ctx context.Context, cat advance.Advancer) error {
 			_, err := cat.AddDependency(ctx, rollingNs())
 			return err
-		},
-		"an adoption": func(ctx context.Context, cat advance.Advancer) error {
-			return cat.Adopt(ctx, rollingNs(), domain.SelectorPin, domain.Resolved{}, []byte("raw"), "arrow.yaml")
 		},
 	}
 	store := &arrowStoreMocks.MockCQRS{ResolveInstallFn: func(context.Context, domain.Namespace) (domain.Namespace, *domain.Arrow, error) {

@@ -140,9 +140,7 @@ func (u *arrowUsecase) AdoptInstalled(
 	ns domain.Namespace,
 	resolvedRef string,
 ) error {
-	return u.lifecycle.ChangeParent(ctx, ns, func(ctx context.Context) error {
-		return u.arrow.AdoptInstalled(ctx, ns, resolvedRef)
-	})
+	return u.arrow.AdoptInstalled(ctx, ns, resolvedRef)
 }
 
 func (u *arrowUsecase) Update(
@@ -281,9 +279,7 @@ func (u *arrowUsecase) Seed(
 	ns domain.Namespace,
 	data []byte,
 ) error {
-	return u.lifecycle.ChangeParent(ctx, ns, func(ctx context.Context) error {
-		return u.arrow.Adopt(ctx, ns, domain.SelectorPin, domain.Resolved{Ref: ns.Ref()}, data, seededFilename)
-	})
+	return u.arrow.Adopt(ctx, ns, domain.SelectorPin, domain.Resolved{Ref: ns.Ref()}, data, seededFilename)
 }
 
 func (u *arrowUsecase) ValidateManifest(

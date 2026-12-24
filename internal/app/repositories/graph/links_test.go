@@ -25,7 +25,9 @@ func newLinkedGraph(
 	t.Helper()
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
-	linked, err := graph.New(db, testOS, nil)
+	links, err := graph.NewLinks(db)
+	require.NoError(t, err)
+	linked, err := graph.New(db, testOS, nil, links)
 	require.NoError(t, err)
 	for _, extension := range extensions {
 		require.NoError(t, linked.LinkExtension(context.Background(), extension, serverRow))

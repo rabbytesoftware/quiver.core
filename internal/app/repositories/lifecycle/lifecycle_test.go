@@ -295,20 +295,3 @@ func (s *server) lastMethod(
 	require.NotNil(t, run.LastReturn)
 	return run.LastReturn.Method
 }
-
-func TestLifecycle_ChangeParent_WaitsForItsTurn(
-	t *testing.T,
-) {
-	lc := newLifecycle(t, &mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}).lc
-	gone, leave := context.WithCancel(t.Context())
-	leave()
-
-	err := lc.ChangeParent(t.Context(), row, func(ctx context.Context) error {
-		waited := lc.ChangeParent(gone, row, func(context.Context) error { return nil })
-		assert.ErrorIs(t, waited, context.Canceled)
-		return assert.AnError
-	})
-
-	require.ErrorIs(t, err, assert.AnError)
-	assert.NoError(t, lc.ChangeParent(t.Context(), row, func(context.Context) error { return nil }))
-}

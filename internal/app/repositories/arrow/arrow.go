@@ -258,8 +258,8 @@ func newService(
 		preinstalled: o.preinstalled,
 	}
 	s.Badge = versioncheck.NewBadge(axArrow, o.versionOutdatedSync)
-	accepting := acceptance.New(r, o.links, domain.CurrentOS())
-	s.Advancer = advance.New(r, axArrow, v, m, s.Sync, accepting.Check, accepting.CheckStranded)
+	accepting := acceptance.New(r, acceptance.ParentOfFn(o.parentOf), domain.CurrentOS())
+	s.Advancer = advance.New(r, axArrow, v, m, s.Sync, accepting.Check)
 	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge)
 	s.StarCheck = starcheck.New(r, axArrow, v, m, time.Now)
 	s.Measuring = measuring.New(r, axArrow, v)

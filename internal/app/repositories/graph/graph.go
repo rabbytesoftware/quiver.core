@@ -98,7 +98,7 @@ type Graph interface {
 }
 
 type graphService struct {
-	*extensions
+	*Links
 
 	os              domain.OS
 	edgeStore       store.DepEdgeStore
@@ -110,18 +110,15 @@ func New(
 	db *gorm.DB,
 	os domain.OS,
 	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error),
+	links *Links,
 ) (Graph, error) {
 	edgeStore, err := store.NewDepEdgeStore(db)
 	if err != nil {
 		return nil, fmt.Errorf("graph: init store: %w", err)
 	}
-	links, err := store.NewExtensionLinks(db)
-	if err != nil {
-		return nil, fmt.Errorf("graph: init store: %w", err)
-	}
 
 	return &graphService{
-		extensions:      &extensions{reader: links, writer: links},
+		Links:           links,
 		os:              os,
 		edgeStore:       edgeStore,
 		resolveManifest: resolveManifest,

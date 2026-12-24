@@ -18,7 +18,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/familylinks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepusage"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/manifestrefresh"
@@ -82,13 +81,16 @@ func New(
 	opts ...Option,
 ) (*Container, error) {
 	cfg := resolveOpts(opts)
-	links := familylinks.New()
-	cat, err := repoarrow.New(db, axArrow, v, m, hub, arrowOptions(w, axRuntime, os, cfg.versionCheckInterval, links)...)
+	links, err := graph.NewLinks(db)
+	if err != nil {
+		return nil, fmt.Errorf("repositories: %w", err)
+	}
+	cat, err := repoarrow.New(db, axArrow, v, m, hub, arrowOptions(w, axRuntime, os, cfg.versionCheckInterval, links.ParentOf)...)
 	if err != nil {
 		return nil, fmt.Errorf("repositories: arrow: %w", err)
 	}
 
-	g, err := graph.New(db, os, cat.ResolveManifest)
+	g, err := graph.New(db, os, cat.ResolveManifest, links)
 	if err != nil {
 		return nil, fmt.Errorf("repositories: graph: %w", err)
 	}
@@ -104,7 +106,6 @@ func New(
 		discardCollection(coll)
 		return nil, fmt.Errorf("repositories: runtime: %w", err)
 	}
-	links.Set(g, rt)
 
 	fc, err := cascade.New(db, rt.Forget)
 	if err != nil {
@@ -216,11 +217,11 @@ func arrowOptions(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	os domain.OS,
 	versionCheckInterval *time.Duration,
-	links repoarrow.Links,
+	parentOf repoarrow.ParentOfFn,
 ) []repoarrow.Option {
 	opts := []repoarrow.Option{
 		repoarrow.WithVersionOutdatedSync(runtime.SetVersionOutdated(axRuntime)),
-		repoarrow.WithLinks(links),
+		repoarrow.WithParentOf(parentOf),
 	}
 	if versionCheckInterval != nil {
 		opts = append(opts, repoarrow.WithVersionCheckInterval(*versionCheckInterval))

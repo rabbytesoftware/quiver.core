@@ -4,42 +4,54 @@ import (
 	"context"
 	"fmt"
 
+	"gorm.io/gorm"
+
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type extensions struct {
+type Links struct {
 	reader store.LinkReader
 	writer store.LinkWriter
 }
 
-func (e *extensions) LinkExtension(
+func NewLinks(
+	db *gorm.DB,
+) (*Links, error) {
+	links, err := store.NewExtensionLinks(db)
+	if err != nil {
+		return nil, fmt.Errorf("graph: links: %w", err)
+	}
+	return &Links{reader: links, writer: links}, nil
+}
+
+func (l *Links) LinkExtension(
 	ctx context.Context,
 	extension domain.Namespace,
 	parent domain.Namespace,
 ) error {
 	link := store.ExtensionLinkRow{Extension: extension.String(), Parent: parent.String()}
-	if err := e.writer.Save(ctx, link); err != nil {
+	if err := l.writer.Save(ctx, link); err != nil {
 		return fmt.Errorf("link %s to %s: %w", extension, parent, err)
 	}
 	return nil
 }
 
-func (e *extensions) UnlinkExtension(
+func (l *Links) UnlinkExtension(
 	ctx context.Context,
 	extension domain.Namespace,
 ) error {
-	if err := e.writer.Delete(ctx, extension.String()); err != nil {
+	if err := l.writer.Delete(ctx, extension.String()); err != nil {
 		return fmt.Errorf("unlink %s: %w", extension, err)
 	}
 	return nil
 }
 
-func (e *extensions) ExtensionsOf(
+func (l *Links) ExtensionsOf(
 	ctx context.Context,
 	parent domain.Namespace,
 ) ([]domain.Namespace, error) {
-	links, err := e.reader.To(ctx, parent.String())
+	links, err := l.reader.To(ctx, parent.String())
 	if err != nil {
 		return nil, fmt.Errorf("extensions of %s: %w", parent, err)
 	}
@@ -50,11 +62,11 @@ func (e *extensions) ExtensionsOf(
 	return linked, nil
 }
 
-func (e *extensions) ParentOf(
+func (l *Links) ParentOf(
 	ctx context.Context,
 	extension domain.Namespace,
 ) (parent domain.Namespace, linked bool, err error) {
-	link, linked, err := e.reader.Of(ctx, extension.String())
+	link, linked, err := l.reader.Of(ctx, extension.String())
 	if err != nil {
 		return "", false, fmt.Errorf("parent of %s: %w", extension, err)
 	}

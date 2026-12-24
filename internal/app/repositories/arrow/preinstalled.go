@@ -55,12 +55,10 @@ func (o preinstalledOpts) enabled() bool {
 
 type options struct {
 	preinstalled preinstalledOpts
-	// versionOutdatedSync is zero unless WithVersionOutdatedSync was passed;
-	// see version_outdated.go.
-	versionOutdatedSync SetVersionOutdatedFn
-	// versionCheckInterval is nil unless WithVersionCheckInterval was passed.
+
+	versionOutdatedSync  SetVersionOutdatedFn
 	versionCheckInterval *time.Duration
-	links                Links
+	parentOf             ParentOfFn
 }
 
 // Option configures New.
@@ -80,16 +78,16 @@ func WithPreinstalledDetection(
 	}
 }
 
-func WithLinks(
-	links Links,
+func WithParentOf(
+	parentOf ParentOfFn,
 ) Option {
-	return func(o *options) { o.links = links }
+	return func(o *options) { o.parentOf = parentOf }
 }
 
 func resolveOptions(
 	opts []Option,
 ) options {
-	var o options
+	o := options{parentOf: noParentOf}
 	for _, apply := range opts {
 		apply(&o)
 	}

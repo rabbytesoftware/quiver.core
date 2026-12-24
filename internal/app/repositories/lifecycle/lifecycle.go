@@ -78,13 +78,6 @@ type Lifecycle interface {
 	StopJobs(
 		ctx context.Context,
 	) error
-	ChangeParent(
-		ctx context.Context,
-		ns domain.Namespace,
-		change func(
-			ctx context.Context,
-		) error,
-	) error
 	Methods(
 		ctx context.Context,
 		arrow domain.Arrow,
@@ -228,21 +221,6 @@ func (l *lifecycle) Drain(
 	ctx context.Context,
 ) error {
 	return errors.Join(l.removal.Drain(ctx), l.commits.Drain(ctx))
-}
-
-func (l *lifecycle) ChangeParent(
-	ctx context.Context,
-	ns domain.Namespace,
-	change func(
-		ctx context.Context,
-	) error,
-) error {
-	done, err := l.turns.TakeFamily(ctx, ns)
-	if err != nil {
-		return err
-	}
-	defer done()
-	return change(ctx)
 }
 
 func (l *lifecycle) Methods(

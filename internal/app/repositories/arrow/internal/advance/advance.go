@@ -94,9 +94,8 @@ type advancer struct {
 	vault    vault.Vault
 	manifold manifold.Manifold
 
-	syncBadge     func(ctx context.Context, ns domain.Namespace)
-	checkFit      FitCheck
-	checkStranded StrandedCheck
+	syncBadge func(ctx context.Context, ns domain.Namespace)
+	checkFit  FitCheck
 }
 
 func New(
@@ -106,16 +105,14 @@ func New(
 	m manifold.Manifold,
 	syncBadge func(ctx context.Context, ns domain.Namespace),
 	checkFit FitCheck,
-	checkStranded StrandedCheck,
 ) Advancer {
 	return &advancer{
-		store:         store,
-		axArrow:       axArrow,
-		vault:         v,
-		manifold:      m,
-		syncBadge:     syncBadge,
-		checkFit:      checkFit,
-		checkStranded: checkStranded,
+		store:     store,
+		axArrow:   axArrow,
+		vault:     v,
+		manifold:  m,
+		syncBadge: syncBadge,
+		checkFit:  checkFit,
 	}
 }
 
@@ -213,9 +210,6 @@ func (a *advancer) adoptNew(
 	resolved domain.Resolved,
 	cache vault.ManifestFile,
 ) error {
-	if err := a.checkFit(ctx, ns, nil, m); err != nil {
-		return fmt.Errorf("adopt: %w", err)
-	}
 	if err := a.replaceCachedManifest(ctx, ns, cache); err != nil {
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
@@ -248,12 +242,6 @@ func (a *advancer) adoptOnto(
 	advance := current.Resolved != resolved
 	if !advance && sameManifest(&current, m) {
 		return nil
-	}
-	if err := a.checkBrought(ctx, ns, m); err != nil {
-		return fmt.Errorf("adopt: %w", err)
-	}
-	if err := a.checkStranded(ctx, ns, m); err != nil {
-		return fmt.Errorf("adopt: %w", err)
 	}
 	if err := a.replaceCachedManifest(ctx, ns, cache); err != nil {
 		return fmt.Errorf("adopt %s: %w", ns, err)

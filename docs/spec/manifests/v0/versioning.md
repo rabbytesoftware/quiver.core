@@ -743,6 +743,9 @@ network. It requires a namespace with a selector and a manifest filename.
 An existing row that is not user-installed is promoted (`SetUserInstalled`): whoever adopts
 a row installed it.
 
+An adoption is never refused because of an extension, neither one that is adopted nor one that
+is installed in the adopted arrow ([usecases.md §8.1](../../usecases.md)).
+
 Two callers use it besides core registration:
 
 - `POST /v0/arrow/{ns}/manifest` (seed) adopts the posted manifest as a **pin of its own

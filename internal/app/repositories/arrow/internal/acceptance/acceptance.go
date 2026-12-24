@@ -17,25 +17,20 @@ type Acceptance interface {
 		current *domain.Arrow,
 		brought *domain.Arrow,
 	) error
-	CheckStranded(
-		ctx context.Context,
-		parent domain.Namespace,
-		brought *domain.Arrow,
-	) error
 }
 
 type acceptance struct {
 	rows     Rows
-	links    Links
+	parentOf ParentOfFn
 	platform domain.OS
 }
 
 func New(
 	rows Rows,
-	links Links,
+	parentOf ParentOfFn,
 	platform domain.OS,
 ) Acceptance {
-	return &acceptance{rows: rows, links: links, platform: platform}
+	return &acceptance{rows: rows, parentOf: parentOf, platform: platform}
 }
 
 func (a *acceptance) Check(
@@ -72,10 +67,7 @@ func (a *acceptance) parentsOf(
 	if err != nil || current == nil || current.InstalledAt.IsZero() {
 		return versions, err
 	}
-	if a.links == nil {
-		return versions, nil
-	}
-	parent, linked, err := a.links.ParentOf(ctx, ns)
+	parent, linked, err := a.parentOf(ctx, ns)
 	if err != nil || !linked {
 		return versions, err
 	}
@@ -84,50 +76,6 @@ func (a *acceptance) parentsOf(
 		return versions, nil
 	}
 	return versions[at : at+1], nil
-}
-
-func (a *acceptance) CheckStranded(
-	ctx context.Context,
-	parent domain.Namespace,
-	brought *domain.Arrow,
-) error {
-	if a.links == nil {
-		return nil
-	}
-	linked, err := a.links.ExtensionsOf(ctx, parent)
-	if err != nil {
-		return fmt.Errorf("read the extensions of %s: %w", parent, err)
-	}
-	stranded := &apperrors.StrandedError{}
-	for _, ns := range linked {
-		problems, err := a.problemsWith(ctx, ns, *brought)
-		if err != nil {
-			return err
-		}
-		stranded = stranded.With(ns, problems)
-	}
-	return stranded.OrNil()
-}
-
-func (a *acceptance) problemsWith(
-	ctx context.Context,
-	ns domain.Namespace,
-	parent domain.Arrow,
-) ([]extensionfit.Problem, error) {
-	stays, err := a.links.StaysInstalled(ctx, ns)
-	if err != nil || !stays {
-		return nil, err
-	}
-	versions, err := a.rows.Versions(ctx, ns.BareNamespace())
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", ns, err)
-	}
-	at := slices.IndexFunc(versions, func(version domain.Arrow) bool { return version.Namespace == ns })
-	if at < 0 || versions[at].Extends == nil {
-		return nil, nil
-	}
-	parent.Namespace = versions[at].Extends.Arrow
-	return extensionfit.ExtensionFit(parent, versions[at], a.platform), nil
 }
 
 func extendedBy(

@@ -147,7 +147,6 @@ func rowSequence(rows ...domain.Arrow) func(context.Context, string) (domain.Arr
 type testOpts struct {
 	outdated func(ctx context.Context, ns domain.Namespace, outdated bool) error
 	checkFit advance.FitCheck
-	stranded advance.StrandedCheck
 }
 
 type testOption func(*testOpts)
@@ -166,20 +165,6 @@ func withFitCheck(
 	return func(o *testOpts) { o.checkFit = check }
 }
 
-func withStrandedCheck(
-	check advance.StrandedCheck,
-) testOption {
-	return func(o *testOpts) { o.stranded = check }
-}
-
-func strandsNone(
-	context.Context,
-	domain.Namespace,
-	*domain.Arrow,
-) error {
-	return nil
-}
-
 func acceptsAll(
 	context.Context,
 	domain.Namespace,
@@ -196,7 +181,7 @@ func newTestable(
 	m manifold.Manifold,
 	opts ...testOption,
 ) advance.Advancer {
-	o := testOpts{checkFit: acceptsAll, stranded: strandsNone}
+	o := testOpts{checkFit: acceptsAll}
 	for _, apply := range opts {
 		apply(&o)
 	}
@@ -209,5 +194,5 @@ func newTestable(
 			return
 		}
 		_ = o.outdated(ctx, ns, row.Available != nil)
-	}, o.checkFit, o.stranded)
+	}, o.checkFit)
 }

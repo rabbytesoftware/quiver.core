@@ -140,12 +140,19 @@ func (r parentRows) Versions(
 	return r[ns], nil
 }
 
+func noParentOf(
+	context.Context,
+	domain.Namespace,
+) (parent domain.Namespace, linked bool, err error) {
+	return "", false, nil
+}
+
 func TestNewestFitting_AnOlderReleaseExtendsTheSameArrow(
 	t *testing.T,
 ) {
 	const crowbar = domain.Namespace("github.com/char2cs/crowbar")
 	rows := parentRows{crowbar: {{Namespace: crowbar + "@stable", Extensions: []domain.ExtensionType{{Key: "theme"}}}}}
-	check := acceptance.New(rows, nil, domain.CurrentOS()).Check
+	check := acceptance.New(rows, noParentOf, domain.CurrentOS()).Check
 	newest := &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "New"}, Extends: &domain.Extends{Arrow: crowbar, Type: "gone"}}
 	testCases := []struct {
 		name    string
@@ -232,26 +239,4 @@ func TestRecordAvailable_OfAnExtensionIsTheNewestNewerReleaseThatFits(
 			assert.Equal(t, tc.want, rowOf(t, axArrow).Available)
 		})
 	}
-}
-
-func TestAdopt_AParentWhoseExtensionsWouldStopFitting_IsNotTouched(
-	t *testing.T,
-) {
-	axArrow := newTestAsynxArrow(t)
-	seedSelectorRow(t, axArrow, stableNs(), domain.SelectorChannel, domain.Resolved{Ref: "v1", Commit: "c1"})
-	before, err := axArrow.Get(t.Context(), stableNs().String())
-	require.NoError(t, err)
-	stranded := func(_ context.Context, parent domain.Namespace, brought *domain.Arrow) error {
-		assert.Equal(t, stableNs(), parent)
-		assert.Equal(t, "New", brought.Name)
-		return apperrors.ErrExtensionNotAccepted
-	}
-	cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, &mocks.Vault{}, failOnNetworkManifold(t, adoptedManifest("New")), withStrandedCheck(stranded))
-
-	err = cat.Adopt(t.Context(), stableNs(), domain.SelectorChannel, domain.Resolved{Ref: "v2", Commit: "c2"}, []byte("raw"), "ARROW.md")
-
-	require.ErrorIs(t, err, apperrors.ErrExtensionNotAccepted)
-	after, err := axArrow.Get(t.Context(), stableNs().String())
-	require.NoError(t, err)
-	assert.Equal(t, before, after)
 }

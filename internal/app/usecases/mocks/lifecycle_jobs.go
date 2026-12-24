@@ -8,8 +8,6 @@ import (
 )
 
 type MockLifecycleJobs struct {
-	MockLifecycleFamily
-
 	InstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,

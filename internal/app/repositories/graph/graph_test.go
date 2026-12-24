@@ -626,7 +626,9 @@ func TestNew_Success(t *testing.T) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
-	g, err := graph.New(db, testOS, nil)
+	links, err := graph.NewLinks(db)
+	require.NoError(t, err)
+	g, err := graph.New(db, testOS, nil, links)
 	require.NoError(t, err)
 	require.NotNil(t, g)
 }
@@ -638,7 +640,9 @@ func TestNew_StoreError(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, sqlDB.Close())
 
-	_, err = graph.New(db, testOS, nil)
+	_, err = graph.New(db, testOS, nil, nil)
+	require.Error(t, err)
+	_, err = graph.NewLinks(db)
 	require.Error(t, err)
 }
 
