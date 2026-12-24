@@ -16,23 +16,21 @@ import (
 )
 
 type stubFiles struct {
-	url      string
-	ref      string
-	paths    []string
-	deadline time.Duration
-	err      error
+	url     string
+	ref     string
+	paths   []string
+	timeout time.Duration
+	err     error
 }
 
 func (s *stubFiles) Read(
-	ctx context.Context,
+	_ context.Context,
 	url string,
 	ref string,
 	paths []string,
+	timeout time.Duration,
 ) ([]byte, string, error) {
-	s.url, s.ref, s.paths = url, ref, paths
-	if at, ok := ctx.Deadline(); ok {
-		s.deadline = time.Until(at)
-	}
+	s.url, s.ref, s.paths, s.timeout = url, ref, paths, timeout
 	if s.err != nil {
 		return nil, "", s.err
 	}
@@ -63,8 +61,7 @@ func TestGitFetcher_Fetch_AsksForTheFilesAtTheRef(
 	assert.Equal(t, "https://example.org/user/repo", files.url)
 	assert.Equal(t, "v1.0.0", files.ref)
 	assert.Equal(t, []string{"ARROW.md", "arrow.yaml"}, files.paths)
-	assert.Positive(t, files.deadline)
-	assert.LessOrEqual(t, files.deadline, time.Hour)
+	assert.Equal(t, time.Hour, files.timeout)
 }
 
 func TestGitFetcher_Fetch_Failures(
@@ -80,7 +77,7 @@ func TestGitFetcher_Fetch_Failures(
 		{name: "no repository is absence", err: transport.ErrRepositoryNotFound, want: ErrNotFound, wantNot: ErrFetchFailed},
 		{name: "too large says so", err: repofile.ErrTooLarge, want: ErrRepositoryTooLarge, wantNot: ErrNotFound},
 		{name: "too large is a failed fetch", err: repofile.ErrTooLarge, want: ErrFetchFailed, wantNot: ErrNotFound},
-		{name: "a commit is no tag or branch", err: repofile.ErrNoRef, want: ErrFetchFailed, wantNot: ErrNotFound},
+		{name: "a ref nobody serves", err: repofile.ErrNoRef, want: ErrFetchFailed, wantNot: ErrNotFound},
 		{name: "anything else", err: errors.New("connection refused"), want: ErrFetchFailed, wantNot: ErrNotFound},
 	}
 	for _, tc := range testCases {

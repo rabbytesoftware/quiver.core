@@ -67,7 +67,6 @@ func TestDescribe_NamedErrors(
 		"ErrStateViolation":            {apperrors.ErrStateViolation, "state_violation", "state violation"},
 		"ErrMethodNotFound":            {apperrors.ErrMethodNotFound, "method_not_found", "method not found"},
 		"ErrFetchFailed":               {apperrors.ErrFetchFailed, "fetch_failed", "fetch failed"},
-		"a repository too large":       {fmt.Errorf("%w: %w", apperrors.ErrFetchFailed, resolver.ErrRepositoryTooLarge), "fetch_failed", "fetch failed: the repository is too large"},
 		"ErrInvalidNamespace":          {apperrors.ErrInvalidNamespace, "invalid_namespace", "invalid namespace"},
 		"ErrDependentsExist":           {apperrors.ErrDependentsExist, "dependents_exist", "other arrows depend on this arrow"},
 		"ErrPlatformNotSupported":      {apperrors.ErrPlatformNotSupported, "platform_not_supported", "no target for the current platform"},
@@ -169,6 +168,11 @@ func TestDescribe_WrappedErrors(
 			"context stays out of the sentence",
 			fmt.Errorf("catalog: %w", apperrors.ErrNotFound),
 			description{code: "not_found", sentence: "not found"},
+		},
+		{
+			"a repository too large says so",
+			fmt.Errorf("add: %w: %w", apperrors.ErrFetchFailed, resolver.ErrRepositoryTooLarge),
+			description{code: "fetch_failed", sentence: "fetch failed: the repository is too large"},
 		},
 		{
 			"a state violation says why",

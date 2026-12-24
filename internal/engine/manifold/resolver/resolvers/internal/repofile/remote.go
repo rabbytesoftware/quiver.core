@@ -91,5 +91,8 @@ func commitOf(
 	if commit, ok := offer.References[plumbing.NewBranchReferenceName(ref).String()]; ok {
 		return commit, nil
 	}
+	if plumbing.IsHash(ref) && offer.Capabilities.Supports(capability.AllowReachableSHA1InWant) {
+		return plumbing.NewHash(ref), nil
+	}
 	return plumbing.ZeroHash, fmt.Errorf("%w: %q", ErrNoRef, ref)
 }

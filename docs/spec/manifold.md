@@ -34,7 +34,7 @@ The `Manifold` interface is the only surface the app layer imports.
 
 The parsing itself is `internal/parser`: translate, the rules before compiling, compile, the rules after. Every error `ParseArrow` returns wraps `ErrInvalidManifest`, so a caller can tell bad content from a failed fetch without reading the text. `ResolveArrow` and `ResolveCollection` hand it what they fetched.
 
-`ResolveArrowAtCommit` is how every install, adoption and advance reads a manifest: at the commit the selector points at (`namespace.WithRef(commit)`), which raw-file hosts serve as a ref. `ref` is the ref that commit was resolved from (`Resolved.Ref`, the update's target ref, or the admitted ref of an adoption). When the fetch at the commit fails for any reason other than an invalid manifest — the clone path only checks out tags and branches, so a self-hosted git server never serves a SHA — it falls back to `namespace.WithRef(ref)`: the resolved ref, never the namespace's own selector, which for a channel or constraint (`stable`, `v1.*`) names no git ref at all. No fallback runs when `ref` is empty or is the commit itself. The ref may have moved since it was resolved. Only the update bracket verifies the commit afterwards (its snapshot re-check before it stamps anything); an add or an adoption on such a host records the snapshot's commit, so a tag that moved in between is simply offered as an update by the next check.
+`ResolveArrowAtCommit` is how every install, adoption and advance reads a manifest: at the commit the selector points at (`namespace.WithRef(commit)`), which raw-file hosts serve as a ref. `ref` is the ref that commit was resolved from (`Resolved.Ref`, the update's target ref, or the admitted ref of an adoption). When the fetch at the commit fails for any reason other than an invalid manifest — a self-hosted git server usually serves tags and branches only — it falls back to `namespace.WithRef(ref)`: the resolved ref, never the namespace's own selector, which for a channel or constraint (`stable`, `v1.*`) names no git ref at all. No fallback runs when `ref` is empty or is the commit itself. The ref may have moved since it was resolved. Only the update bracket verifies the commit afterwards (its snapshot re-check before it stamps anything); an add or an adoption on such a host records the snapshot's commit, so a tag that moved in between is simply offered as an update by the next check.
 
 `RepoMetadata` asks the host of the namespace and is `ErrNoHost` when none serves it. `Stars` is nil when the host doesn't say, which is not the same as 0. Only GitHub answers: its repository API, one metered request per repository, whose answer the provider keeps for one hour and whose failure for ten minutes. A repository that moved is followed by its redirect. Every other host is `ErrNoRepoMetadata`. The only caller is the arrow repository's star check ([subscriptions.md](./subscriptions.md)); Fletcher never asks it (§4.1).
 
@@ -91,7 +91,7 @@ The resolver layer takes a `Namespace` and returns raw manifest bytes plus the f
 | Fetcher | When it applies | How it fetches |
 |---|---|---|
 | `httpFetcher` | `namespace.Domain()` is in `metadata.GetPlatforms()` (currently `github.com`, `gitlab.com`, `bitbucket.org`) | Single `GET` against the platform's `RawURL` template, substituting `{user}/{repo}/{branch}/{file}`. Branch defaults to the platform's `DefaultBranch` (currently `main`) unless `namespace.Ref()` overrides it. |
-| `gitFetcher` | Always, for what a person named (universal fallback); never for what Core reads by itself | Asks the server for the one commit `Ref()` names, as a tag, then as a branch, and for the one file, over git's own protocol, into a folder that is removed afterwards. See below. |
+| `gitFetcher` | Always, for what a person named (universal fallback); never for what Core reads by itself | Asks the server for the one commit `Ref()` names, as a tag, a branch, or a commit when the server serves commits, and for the one file, over git's own protocol, into a folder that is removed afterwards. See below. |
 
 The resolver hands each fetcher that returns `CanResolve(ns) == true` the full candidate list, in fetcher order: every candidate over HTTP, then every candidate via git. First success wins. When none succeeds, the failures are returned together, and only absence everywhere is `ErrManifestNotFound`.
 
@@ -116,12 +116,13 @@ pushed to that branch moments ago can still 404 while the host's raw CDN serves 
 so Fletcher may synthesize for it until the cache expires. The declared manifest wins on the
 next re-resolve (vault TTL, refresh or update), so this only delays the switch.
 
-**What a fetch through git costs** (`resolvers/internal/repofile`). It holds nothing but the one
-file in memory. A server that offers `filter` and `allow-reachable-sha1-in-want` (GitHub and
+**What a fetch through git costs** (`resolvers/internal/repofile`). The repository is never held in
+memory: what arrives goes to disk, and memory takes the index and the deltas being resolved (Kubernetes
+whole: 135 MB, one file of Chromium: 135 MB). A server that offers `filter` and `allow-reachable-sha1-in-want` (GitHub and
 GitLab do) is asked for the commit and its trees without any file, and then for the file. Any
 other server sends the whole snapshot of that one commit. Either goes to a folder of its own under
 `~/.quiver/clones`, which is removed however the fetch ends; what a Core that was killed left there
-is removed when the next one starts. Two run at a time in the whole of Core, the next ones wait.
+is removed when the next one starts. Two run at a time in the whole of Core. The next ones wait, and their own time begins when it is their turn.
 Together the files of one fetch may take 256 MB. More ends it with `ErrRepositoryTooLarge`, and the
 person reads that the repository is too large. Every read and write of these files asks whether the
 fetch is still wanted, because go-git looks at the context only while it downloads: resolving the
@@ -178,15 +179,15 @@ sequenceDiagram
     R-->>M: (bytes, filename, err)
 ```
 
-Every fetch derives a `context.WithTimeout(ctx, fetchTimeout)`. The timeout is constructor-injected and defaults to 30s; a tighter caller deadline always wins. The git fetcher looks for `Ref()` among the tags, then among the branches; without one it takes the head. A commit is neither, and is `ErrFetchFailed`.
+Every fetch derives a `context.WithTimeout(ctx, fetchTimeout)`. The timeout is constructor-injected and defaults to 30s; a tighter caller deadline always wins. The git fetcher looks for `Ref()` among the tags, then among the branches; without one it takes the head. A full commit is asked for as it is when the server offers `allow-reachable-sha1-in-want`, and is `ErrFetchFailed` otherwise.
 
 Resolver-side errors:
 
 | Sentinel | Meaning |
 |---|---|
-| `resolver.ErrNotFound` | Manifest file does not exist at any candidate path on the remote (HTTP 404 or missing path in cloned worktree). |
+| `resolver.ErrNotFound` | Manifest file does not exist at any candidate path on the remote (HTTP 404 or missing path in the fetched tree). |
 | `resolver.ErrManifestNotFound` | Wraps `ErrNotFound`; returned only when **every** fetcher definitively reported the file absent, or when HTTP alone reported it absent at a pinned ref (`resolvers.ErrAbsentAtRef`, see above). A transport, timeout or rate-limit failure on any fetcher that ran keeps its own error instead. This is the only error that lets Fletcher run (§4.1). |
-| `resolver.ErrFetchFailed` | Network/transport failure: non-2xx HTTP status, clone failure, body read error, etc. |
+| `resolver.ErrFetchFailed` | Network/transport failure: non-2xx HTTP status, a failed fetch through git, body read error, etc. |
 | `*resolver.HostBusyError` | Wraps `ErrFetchFailed`: the host answered 429, or 403 with a time to wait, which it carries. The other candidate names are not asked for. |
 | `resolver.ErrRepositoryTooLarge` | Wraps `ErrFetchFailed`: a fetch through git passed its limit on disk. |
 | `resolver.ErrUnsupportedPlatform` | Reserved for namespaces whose domain neither HTTP nor git can serve (currently unused — git is universal). |

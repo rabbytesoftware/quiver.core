@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	gogit "github.com/go-git/go-git/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -101,4 +102,17 @@ func TestConstraintResolver_HostThatAsksToWait(
 			assert.Equal(t, tc.wantBusy, errors.As(err, &busy))
 		})
 	}
+}
+
+func TestGitFetcher_HostThatAsksToWait(
+	t *testing.T,
+) {
+	url, _ := serveRefusals(t, http.StatusTooManyRequests, "40")
+	_, listing := newCR(time.Minute).listRefsPeeling(context.Background(), url, gogit.IgnorePeeled)
+
+	err := wrapFetchErr(listing, url)
+
+	var busy *HostBusyError
+	require.ErrorAs(t, err, &busy)
+	assert.Equal(t, 40*time.Second, busy.RetryAfter)
 }
