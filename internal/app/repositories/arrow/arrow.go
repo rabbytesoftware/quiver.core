@@ -5,21 +5,20 @@ import (
 	"fmt"
 	"time"
 
-	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/starcheck"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/validation"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
-
 	"github.com/char2cs/asynx"
 	gormdb "gorm.io/gorm"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/starcheck"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/validation"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/watch"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
@@ -152,9 +151,6 @@ type Arrow interface {
 		ns domain.Namespace,
 		at time.Time,
 	) error
-	// CheckVersionNow launches an immediate version-drift check for ns,
-	// bypassing the TTL GetDetail's passive check otherwise
-	// enforces, detached from the caller.
 	CheckVersionNow(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -244,7 +240,8 @@ func New(
 	}
 
 	s = newService(r, axArrow, v, m, resolveOptions(opts))
-	if err := arrowinternal.RegisterReactions(axArrow, r, v, hub, &s.Hooks); err != nil {
+	s.Hooks, err = arrowinternal.RegisterReactions(axArrow, r, v, hub)
+	if err != nil {
 		return nil, err
 	}
 

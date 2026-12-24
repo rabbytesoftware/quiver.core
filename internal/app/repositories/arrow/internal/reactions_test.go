@@ -8,16 +8,14 @@ import (
 	"sync/atomic"
 	"testing"
 
-	asynxModels "github.com/char2cs/asynx/models"
-
-	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
-	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
-
 	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
+	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
+	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -449,7 +447,7 @@ func TestRegisterReactions_SubscriptionRefused_ReturnsError(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := arrowinternal.RegisterReactions(tc.axArrow, &arrowStoreMocks.MockCQRS{}, nil, nil, &arrowinternal.Hooks{})
+			_, err := arrowinternal.RegisterReactions(tc.axArrow, &arrowStoreMocks.MockCQRS{}, nil, nil)
 
 			require.ErrorIs(t, err, refused)
 		})

@@ -20,12 +20,20 @@ func Arrow(
 	axArrow asynx.Asynx[domain.Arrow],
 ) func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 	return func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-		got, err := axArrow.Get(ctx, ns.String())
-		if err != nil {
-			return nil, err
-		}
-		return &got, nil
+		return arrow(ctx, axArrow, ns)
 	}
+}
+
+func arrow(
+	ctx context.Context,
+	axArrow asynx.Asynx[domain.Arrow],
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	got, err := axArrow.Get(ctx, ns.String())
+	if err != nil {
+		return nil, err
+	}
+	return &got, nil
 }
 
 func Dependents(
@@ -48,13 +56,21 @@ func Known(
 	cat repoarrow.Arrow,
 ) discovery.KnownFn {
 	return func(ctx context.Context, ns domain.Namespace) (bool, error) {
-		_, err := cat.Get(ctx, ns)
-		if err == nil {
-			return true, nil
-		}
-		if errors.Is(err, apperrors.ErrNotFound) {
-			return false, nil
-		}
-		return false, fmt.Errorf("catalog has %s: %w", ns, err)
+		return known(ctx, cat, ns)
 	}
+}
+
+func known(
+	ctx context.Context,
+	cat repoarrow.Arrow,
+	ns domain.Namespace,
+) (bool, error) {
+	_, err := cat.Get(ctx, ns)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return false, nil
+	}
+	return false, fmt.Errorf("catalog has %s: %w", ns, err)
 }

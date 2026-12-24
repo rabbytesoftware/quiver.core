@@ -513,6 +513,7 @@ sequenceDiagram
 | **Hub interface in app layer** | API-version handlers depend on `hub.Subscriber`, not the other way around; the app builder can broadcast without importing the API. |
 | **One sentinel error file** | The HTTP layer has a single import for status mapping. |
 | **Single Asynx config** | Sharding (8) and queue depth (1000) chosen in `container.go::newAsynx` apply uniformly across all three aggregates. |
+| **`WorkersPerShard` stays at the asynx default** | One worker per shard would serialize load, validate and write, so commands on one aggregate could never conflict, but it deadlocks arrow deletion: a worker of the arrow instance waits in the synchronous `OnArrowRemoved` cascade on a send into the runtime instance, whose only worker waits on a send of its own. With more workers the loser of a race gets `ErrPipelineFailed`, which the repositories answer as `ErrStateViolation`; only `BeginStop` retries. The circular wait still exists and now needs all 8 workers of a shard blocked. What removes it is a forget cascade that doesn't block. |
 
 ### Version drift
 

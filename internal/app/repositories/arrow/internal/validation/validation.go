@@ -2,6 +2,7 @@ package validation
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -25,46 +26,49 @@ func valid(
 	for os := range m.Targets {
 		supported = append(supported, os)
 	}
-	unsupported := make([]domain.OS, 0)
-	for _, os := range domain.AllOS() {
-		if _, ok := m.Targets[os]; !ok {
-			unsupported = append(unsupported, os)
-		}
-	}
 	return &models.ValidationResult{
-		Valid:                true,
-		SupportedPlatforms:   supported,
-		UnsupportedPlatforms: unsupported,
+		Valid:              true,
+		SupportedPlatforms: supported,
+		UnsupportedPlatforms: slices.DeleteFunc(domain.AllOS(), func(os domain.OS) bool {
+			_, declared := m.Targets[os]
+			return declared
+		}),
 	}
 }
 
 func invalid(
 	err error,
 ) *models.ValidationResult {
-	var asmErrs ruleset.RuleErrors
-	if errors.As(err, &asmErrs) {
-		errs := make([]models.ValidationError, len(asmErrs))
-		for i, ae := range asmErrs {
-			errs[i] = models.ValidationError{
-				Field:   ae.Field,
-				Rule:    ae.Rule,
-				Message: ae.Message,
-			}
-		}
-		return &models.ValidationResult{
-			Valid:                false,
-			Errors:               errs,
-			SupportedPlatforms:   []domain.OS{},
-			UnsupportedPlatforms: []domain.OS{},
+	var ruleErrs ruleset.RuleErrors
+	if errors.As(err, &ruleErrs) {
+		return refused(brokenRules(ruleErrs))
+	}
+	return refused([]models.ValidationError{{
+		Rule:    "parse_error",
+		Message: err.Error(),
+	}})
+}
+
+func brokenRules(
+	ruleErrs ruleset.RuleErrors,
+) []models.ValidationError {
+	errs := make([]models.ValidationError, len(ruleErrs))
+	for i, ruleErr := range ruleErrs {
+		errs[i] = models.ValidationError{
+			Field:   ruleErr.Field,
+			Rule:    ruleErr.Rule,
+			Message: ruleErr.Message,
 		}
 	}
+	return errs
+}
 
+func refused(
+	errs []models.ValidationError,
+) *models.ValidationResult {
 	return &models.ValidationResult{
-		Valid: false,
-		Errors: []models.ValidationError{{
-			Rule:    "parse_error",
-			Message: err.Error(),
-		}},
+		Valid:                false,
+		Errors:               errs,
 		SupportedPlatforms:   []domain.OS{},
 		UnsupportedPlatforms: []domain.OS{},
 	}

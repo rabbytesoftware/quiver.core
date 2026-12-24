@@ -9,14 +9,26 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type Hooks struct {
+type Hooks interface {
+	OnArrowAdded(
+		fn func(ctx context.Context, ns domain.Namespace, arrow domain.Arrow) error,
+	) error
+	OnArrowUpdated(
+		fn func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
+	) error
+	OnArrowRemoved(
+		fn func(ctx context.Context, ns domain.Namespace) error,
+	) error
+}
+
+type hooks struct {
 	mu         sync.RWMutex
 	addedFns   []func(ctx context.Context, ns domain.Namespace, arrow domain.Arrow) error
 	updatedFns []func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error
 	removedFns []func(ctx context.Context, ns domain.Namespace) error
 }
 
-func (h *Hooks) OnArrowAdded(
+func (h *hooks) OnArrowAdded(
 	fn func(ctx context.Context, ns domain.Namespace, arrow domain.Arrow) error,
 ) error {
 	h.mu.Lock()
@@ -25,7 +37,7 @@ func (h *Hooks) OnArrowAdded(
 	return nil
 }
 
-func (h *Hooks) OnArrowUpdated(
+func (h *hooks) OnArrowUpdated(
 	fn func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
 ) error {
 	h.mu.Lock()
@@ -34,7 +46,7 @@ func (h *Hooks) OnArrowUpdated(
 	return nil
 }
 
-func (h *Hooks) OnArrowRemoved(
+func (h *hooks) OnArrowRemoved(
 	fn func(ctx context.Context, ns domain.Namespace) error,
 ) error {
 	h.mu.Lock()
@@ -43,43 +55,46 @@ func (h *Hooks) OnArrowRemoved(
 	return nil
 }
 
-func (h *Hooks) runAdded(
+func (h *hooks) runAdded(
 	ctx context.Context,
 	arrow domain.Arrow,
 ) {
 	for _, fn := range h.addedCallbacks() {
-		if err := fn(ctx, arrow.Namespace, arrow); err != nil {
-			slog.ErrorContext(ctx, "arrow callback OnArrowAdded failed",
-				"ns", arrow.Namespace, "err", err)
-		}
+		logFailure(ctx, "OnArrowAdded", arrow.Namespace, fn(ctx, arrow.Namespace, arrow))
 	}
 }
 
-func (h *Hooks) runUpdated(
+func (h *hooks) runUpdated(
 	ctx context.Context,
 	arrow domain.Arrow,
 ) {
 	for _, fn := range h.updatedCallbacks() {
-		if err := fn(ctx, arrow.Namespace, &arrow); err != nil {
-			slog.ErrorContext(ctx, "arrow callback OnArrowUpdated failed",
-				"ns", arrow.Namespace, "err", err)
-		}
+		logFailure(ctx, "OnArrowUpdated", arrow.Namespace, fn(ctx, arrow.Namespace, &arrow))
 	}
 }
 
-func (h *Hooks) runRemoved(
+func (h *hooks) runRemoved(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {
 	for _, fn := range h.removedCallbacks() {
-		if err := fn(ctx, ns); err != nil {
-			slog.ErrorContext(ctx, "arrow callback OnArrowRemoved failed",
-				"ns", ns, "err", err)
-		}
+		logFailure(ctx, "OnArrowRemoved", ns, fn(ctx, ns))
 	}
 }
 
-func (h *Hooks) addedCallbacks() []func(
+func logFailure(
+	ctx context.Context,
+	callback string,
+	ns domain.Namespace,
+	err error,
+) {
+	if err == nil {
+		return
+	}
+	slog.ErrorContext(ctx, "arrow callback "+callback+" failed", "ns", ns, "err", err)
+}
+
+func (h *hooks) addedCallbacks() []func(
 	ctx context.Context,
 	ns domain.Namespace,
 	arrow domain.Arrow,
@@ -89,7 +104,7 @@ func (h *Hooks) addedCallbacks() []func(
 	return slices.Clone(h.addedFns)
 }
 
-func (h *Hooks) updatedCallbacks() []func(
+func (h *hooks) updatedCallbacks() []func(
 	ctx context.Context,
 	ns domain.Namespace,
 	arrow *domain.Arrow,
@@ -99,7 +114,7 @@ func (h *Hooks) updatedCallbacks() []func(
 	return slices.Clone(h.updatedFns)
 }
 
-func (h *Hooks) removedCallbacks() []func(
+func (h *hooks) removedCallbacks() []func(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {

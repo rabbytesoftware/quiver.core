@@ -12,7 +12,7 @@ import (
 )
 
 func TestWait_ReturnsOnceEveryOneShotDrainIsDone(t *testing.T) {
-	var drains draining.Draining
+	drains := draining.New()
 	first, ok := drains.Add(domain.MethodInstall)
 	require.True(t, ok)
 	second, ok := drains.Add(domain.MethodUpdate)
@@ -24,7 +24,7 @@ func TestWait_ReturnsOnceEveryOneShotDrainIsDone(t *testing.T) {
 }
 
 func TestWait_OneShotDrainStillRunning_ReturnsTheContextError(t *testing.T) {
-	var drains draining.Draining
+	drains := draining.New()
 	done, ok := drains.Add(domain.MethodInstall)
 	require.True(t, ok)
 	t.Cleanup(done)
@@ -37,7 +37,7 @@ func TestWait_OneShotDrainStillRunning_ReturnsTheContextError(t *testing.T) {
 func TestWait_SupervisedDrainStillRunning_DoesNotWaitForIt(t *testing.T) {
 	for _, method := range []string{domain.MethodExecute, "custom"} {
 		t.Run(method, func(t *testing.T) {
-			var drains draining.Draining
+			drains := draining.New()
 			done, ok := drains.Add(method)
 			require.True(t, ok)
 			t.Cleanup(done)
@@ -48,7 +48,7 @@ func TestWait_SupervisedDrainStillRunning_DoesNotWaitForIt(t *testing.T) {
 }
 
 func TestAdd_AfterWait_RefusesTheDrain(t *testing.T) {
-	var drains draining.Draining
+	drains := draining.New()
 	require.NoError(t, drains.Wait(context.Background()))
 
 	done, ok := drains.Add(domain.MethodInstall)

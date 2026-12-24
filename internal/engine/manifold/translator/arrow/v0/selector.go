@@ -1,6 +1,7 @@
 package v0
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -117,14 +118,28 @@ func resolveExports(
 	os domain.OS,
 ) (map[string]string, error) {
 	result := make(map[string]string, len(exports))
-	for k, v := range exports {
-		val, err := osmatch.Value(v, os)
-		if err != nil {
-			return nil, fmt.Errorf("export %q: %w", k, err)
-		}
-		result[k] = val
+	var failed error
+	for name, export := range exports {
+		val, err := resolveExport(name, export, os)
+		result[name] = val
+		failed = cmp.Or(failed, err)
+	}
+	if failed != nil {
+		return nil, failed
 	}
 	return result, nil
+}
+
+func resolveExport(
+	name string,
+	export step.Overrideable[string],
+	os domain.OS,
+) (string, error) {
+	val, err := osmatch.Value(export, os)
+	if err != nil {
+		return "", fmt.Errorf("export %q: %w", name, err)
+	}
+	return val, nil
 }
 
 func resolveLifecycle(
@@ -132,6 +147,7 @@ func resolveLifecycle(
 	os domain.OS,
 ) (domain.TargetLifecycle, error) {
 	var out domain.TargetLifecycle
+	var failed error
 
 	for _, l := range []struct {
 		name string
@@ -145,14 +161,27 @@ func resolveLifecycle(
 		{"uninstall", lc.Uninstall, &out.Uninstall},
 		{"preinstalled", lc.Preinstalled, &out.Preinstalled},
 	} {
-		resolved, err := steplist.StepList(l.src, os)
-		if err != nil {
-			return domain.TargetLifecycle{}, fmt.Errorf("lifecycle %s: %w", l.name, err)
-		}
-		*l.dst = resolved
+		steps, err := resolveSteps(l.name, l.src, os)
+		*l.dst = steps
+		failed = cmp.Or(failed, err)
 	}
 
+	if failed != nil {
+		return domain.TargetLifecycle{}, failed
+	}
 	return out, nil
+}
+
+func resolveSteps(
+	hook string,
+	steps step.StepList,
+	os domain.OS,
+) (step.StepList, error) {
+	resolved, err := steplist.StepList(steps, os)
+	if err != nil {
+		return nil, fmt.Errorf("lifecycle %s: %w", hook, err)
+	}
+	return resolved, nil
 }
 
 func resolveMethods(
@@ -160,17 +189,28 @@ func resolveMethods(
 	os domain.OS,
 ) (map[string]domain.Method, error) {
 	result := make(map[string]domain.Method, len(methods))
+	var failed error
 	for name, m := range methods {
-		steps, err := steplist.StepList(m.Steps, os)
-		if err != nil {
-			return nil, fmt.Errorf("method %q: %w", name, err)
-		}
-		result[name] = domain.Method{
-			AvailableIn: m.AvailableIn,
-			Steps:       steps,
-		}
+		method, err := resolveMethod(name, m, os)
+		result[name] = method
+		failed = cmp.Or(failed, err)
+	}
+	if failed != nil {
+		return nil, failed
 	}
 	return result, nil
+}
+
+func resolveMethod(
+	name string,
+	m domain.Method,
+	os domain.OS,
+) (domain.Method, error) {
+	steps, err := steplist.StepList(m.Steps, os)
+	if err != nil {
+		return domain.Method{}, fmt.Errorf("method %q: %w", name, err)
+	}
+	return domain.Method{AvailableIn: m.AvailableIn, Steps: steps}, nil
 }
 
 func toDepEdges(namespaces []domain.Namespace, depType domain.DepType) []domain.DependencyEdge {
