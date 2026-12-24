@@ -19,6 +19,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 )
 
 type description struct {
@@ -66,6 +67,7 @@ func TestDescribe_NamedErrors(
 		"ErrStateViolation":            {apperrors.ErrStateViolation, "state_violation", "state violation"},
 		"ErrMethodNotFound":            {apperrors.ErrMethodNotFound, "method_not_found", "method not found"},
 		"ErrFetchFailed":               {apperrors.ErrFetchFailed, "fetch_failed", "fetch failed"},
+		"a repository too large":       {fmt.Errorf("%w: %w", apperrors.ErrFetchFailed, resolver.ErrRepositoryTooLarge), "fetch_failed", "fetch failed: the repository is too large"},
 		"ErrInvalidNamespace":          {apperrors.ErrInvalidNamespace, "invalid_namespace", "invalid namespace"},
 		"ErrDependentsExist":           {apperrors.ErrDependentsExist, "dependents_exist", "other arrows depend on this arrow"},
 		"ErrPlatformNotSupported":      {apperrors.ErrPlatformNotSupported, "platform_not_supported", "no target for the current platform"},

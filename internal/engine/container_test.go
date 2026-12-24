@@ -398,3 +398,22 @@ func TestContainer_Shutdown_EndsWhoFollows(
 	assert.False(t, more)
 	assert.ErrorIs(t, feed.Err(), context.Canceled)
 }
+
+func TestNew_RemovesTheClonesAnEarlierCoreLeft(
+	t *testing.T,
+) {
+	home := t.TempDir()
+	clones, err := paths.ClonesAt(home)
+	require.NoError(t, err)
+	left := filepath.Join(clones, "repository-1", "objects")
+	require.NoError(t, os.MkdirAll(left, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(left, "pack"), []byte("half"), 0o400))
+
+	c, err := New(context.Background(), WithHomeDir(home))
+	require.NoError(t, err)
+	release(t, c)
+
+	entries, err := os.ReadDir(clones)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}

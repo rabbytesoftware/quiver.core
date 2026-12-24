@@ -49,6 +49,7 @@ type resolver struct {
 func New(
 	timeout time.Duration,
 	lookup hosts.Lookup,
+	cloneFolder string,
 ) Resolver {
 	if timeout == 0 {
 		timeout = defaultFetchTimeout
@@ -57,7 +58,7 @@ func New(
 	rawFiles := resolvers.NewHTTP(lookup)
 	return &resolver{
 		timeout:    timeout,
-		fetchers:   []resolvers.Fetcher{rawFiles, resolvers.NewGit()},
+		fetchers:   []resolvers.Fetcher{rawFiles, resolvers.NewGit(cloneFolder)},
 		unattended: []resolvers.Fetcher{rawFiles},
 	}
 }

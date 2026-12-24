@@ -16,3 +16,5 @@ var ErrAbsentAtRef = fmt.Errorf("%w: absent at the pinned ref", ErrNotFound)
 // ErrFetchFailed is returned when the remote git repository cannot be cloned,
 // HTTP request fails, or the file cannot be read from the in-memory worktree.
 var ErrFetchFailed = errors.New("resolver: fetch failed")
+
+var ErrRepositoryTooLarge = fmt.Errorf("%w: the repository is too large", ErrFetchFailed)
