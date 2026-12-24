@@ -1,35 +1,43 @@
-WORKING on 50 to 60; 33 to 49 are in 7c82d6d6, all checks passed there, also in golang:1.26.2-alpine
-2026-12-24T21:10:15Z
+FINISHED 9afe2cad
+2026-12-24T21:51:28Z
 
-Nothing here waits for an answer. One thing for you to decide is under "Not certain", 1.
+No open question.
 
-Done since f7df2052 (process/, proclist/, command/, job/ under internal/engine/wizard/internal/runtime/internal/)
-16. transcript: where the older half ends is written before the file is emptied, and a start leaves out what is repeated. Later also: a finished copy that is nowhere else becomes the older half.
-17 to 22, 26 to 32: done, in the commits up to a974d218.
-19:56Z, 20:03Z and 20:07Z: done. BeganAt is now a question to each system's list and says "nobody" only for no such process or an ended one. Depth, and nobody_test.go, too.
-23. process/spawned_windows.go creates the program suspended inside an unnamed job that ends with Core, by the attribute list. leash_windows.go puts it in the named one and lets it outlive Core once its number is saved. environment_windows.go and streams_windows.go are what it is given. Tests: arguments, folder, environment, handles and console compared with what os/exec gives, and a killed Core.
-24. proclist/places_*.go: the absolute paths among a process's arguments, and its folder (Linux and macOS). sighting.Belongs takes both, also of those it started. On Windows a script with a relative path stays one that nobody can tell, stated in docs/spec/runtime.md.
-25. process/first.go, noteKilled: where the program may go on without Core the first process is ended alone, and how it ended decides about the rest.
+Done since 242fe0bd (short paths under internal/engine/wizard/internal/runtime/internal/ and internal/engine/transcript/internal/)
+33 to 35, 48. A trim has one order, and the names of the files say how far it came: the end is copied to .tmp, renamed to .old-<n>, what came meanwhile is added, the file is emptied, and the copy becomes .old. That .old is there says that the text is cut. No label, no comparing of text, nothing large in memory. repeated.go is gone.
+36. A run whose file can't be removed is still trimmed. Who prints is asked and the run removed in one step.
+37. No lock that a reader needs is held over a sync or over the first copy. Exception: renaming an owner, and naming a new run, still sync under the archive's lock.
+38. A failure is logged again only after a trim or a naming worked.
+39, 51. Linux: a number is freed only when it was saved before process 1 began. Core's own number is never an arrow's.
+40, 42. A run that is over creates no program. A start that was given up is never signalled later; ending goes by the process that is held.
+41, 57. Windows: BeganAt asks with the limited right and tells the end by the exit code.
+43. Ended by us means SIGKILL. macOS reads it from the table of processes, Linux too.
+44 to 47, 53 to 56: done.
+49. The tests' own binary stands in for cat, sleep and ps. hear ends when who should speak has ended. I had the real image: golang:1.26.2-alpine, as root, with the packages the workflow installs.
+50. A place counts when it, or any of its parents resolved and joined with the rest, is inside.
+52. Running and stopping rows: what a launcher left when it ended while Core was away is taken up, on macOS and Linux. Tested with a real launcher and a killed Core. Windows: a stated limit.
+58. Below the whole limit a copy that fails drops nothing.
+59. A program that empties its own output: marked as cut, followers go on from there. A test with a real script.
+60. A follower that was passed is cut without "ended". quiver output --follow already ends with an error then. A client has to connect again, as websocket.md says; one that prints very much can see that more than once.
+Notes of 19:56Z to 21:18Z about depth: done.
 
 Found on the way and mended, each with a test
-- A number that a stop step had saved could be recognised as the arrow's when Stop was pressed later. When a number was saved is a package of its own now (repositories/runtime/internal/savednumber), and such a number vouches for nothing.
-- A here document written "<<- END", and a shift in arithmetic, hid the rest of a script.
-- A program that was never identified would have been signalled as number 0 by the first version of 25. Caught by the reader; it never left this branch.
-- tests/integration/killed: two tests failed once in a run under load, because Core was killed after the number was saved and before the program was let run, which ends it by design. They now wait until the program has printed. Four fixtures' steps print a word for that.
+- A step's timeout also counted the time in which Core saves the number of its program. Under load installs failed for it: TestStress_50ConcurrentInstalls failed 2 of 2 with 24 busy loops beside it, and passed 3 of 3 after. The timeout begins now when the program may run (Config.Within). os/exec no longer watches the context; the process does it itself.
+- TestPrintsALotWithoutALine_KeepsTheEnd expected one connection to see the end of a flood. With 60 it connects again, like a client.
 
-Checks on 242fe0bd, Linux, as a normal user, Go 1.26.2
+Checks on 9afe2cad, Linux, Go 1.26.2
 - gofmt -l, go build ./..., go vet ./... (linux, windows, darwin): clean.
 - go test ./...: 285 packages pass, one fails: engine/netbridge, TestIsListenedOn and TestIsAnswered, because this machine has no IPv6.
 - go test -race on 87 packages (wizard, transcript, repositories/runtime, repositories/lifecycle, domain, cli/daemon, cmd/quiver, mocks): pass.
-- Integration tests (-race): 22 packages pass, run three packages at a time instead of one.
+- Integration tests (-race): 22 packages pass, three packages at a time instead of one.
 - golangci-lint run --new-from-rev=bf2388d8 ./...: 0 findings. make build-docs: no difference.
-- TestWait_CoreEndsBeforeTheFirstHasEnded_EndsAll 210 times after 25: pass.
-- make security: not run. Today's gosec needs Go 1.26.7. An older gosec on wizard/runtime, transcript and repositories/runtime found nothing beyond what is excluded already, but the tree it read was between two commits.
-- Windows tests under wine: process and proclist on 242fe0bd, job and program on the commit of 23. The five that fail there on 9e9e0424 are the only old ones that fail. TestPlacesOf and TestArgumentsOf fail as well: wine doesn't have the question for a command line.
-- A separate reader went over a974d218..09067a4b; what was right is mended. The three commits after it are those fixes and the integration tests; nobody else has read them.
+- The command of test-coverage in golang:1.26.2-alpine as root, with -p 4 instead of -p 1: 285 packages pass, the same one fails for IPv6, 97.0% of statements.
+- Windows tests under wine, on e29c7a75: process, job, program and proclist. The five that fail there on 9e9e0424 fail, and TestPlacesOf and TestArgumentsOf, because wine doesn't have the question for a command line. The transcript's tests ran under wine only on ce983da5, before 54 to 60.
+- make security: not run, today's gosec needs Go 1.26.7. The gosec in golangci-lint finds nothing.
+- One reader for 09067a4b..7c82d6d6 and another for 7c82d6d6..f5f8570e, neither of whom wrote anything; what was right is mended. The last two commits, e29c7a75 and 9afe2cad, answer the reader, the linter and one integration test. Nobody else has read them.
 
 Not certain
-1. Linux, 19: "began later than its number was saved" compares two times of the clock. When the clock is set forward by more than two seconds between the two, a program of the arrow that nothing connects to its folder looks newer, and its row is freed while it runs. Only for rows saved without a birth. The other way, never freeing such a number on Linux, brings back what 19 mended after a restart. I'd leave it; say so if you want the other.
-2. Nothing ran on macOS or a real Windows. The macOS calls of 24 and 25 (the folder, the arguments, the end of a process) and the Windows question for a command line only compile here. Run the tests on both before a release.
-3. 25: a first process that somebody else ends by a signal in that same moment counts as ended by us.
-4. Two older test files are over 500 lines, as before: api/v0/acceptance_test.go and lifecycle/internal/deps/deps_test.go. Packages inside one internal/ folder import each other in several places, as before.
+1. Nothing ran on macOS or a real Windows. The macOS calls for the folder, the arguments, the end of a process and the start of the machine only compile here, and so does the Windows question for a command line.
+2. Linux: a program that empties its output and prints past the old length before anybody looks can't be told from one that only printed.
+3. Linux, 39: the start of process 1 follows the clock. When the clock is set forward by more than the time between that start and the saving, a number of this boot looks older. Only rows without a birth.
+4. Test files over 500 lines, as before: api/v0/acceptance_test.go, lifecycle/internal/deps/deps_test.go, wizard/internal/step/run/handler_test.go (20 lines more now), wizard/internal/step/download/handler_test.go.
