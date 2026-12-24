@@ -9,6 +9,7 @@ import (
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/jobrun"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
@@ -42,6 +43,7 @@ func NewTestable(
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		drains:                shutdown.NewGroup(),
+		runs:                  jobrun.New(),
 		nb:                    &mocks.Netbridge{Closed: true},
 		opens:                 openport.NoPorts,
 		os:                    domain.CurrentOS(),

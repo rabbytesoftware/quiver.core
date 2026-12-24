@@ -26,7 +26,10 @@ func (a *awaiter) RunAwaited(
 		return fmt.Errorf("listen to %s: %w", order.Namespace, err)
 	}
 	defer stop()
-	if err := begin(ctx, order); err != nil {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err := begin(context.WithoutCancel(ctx), order); err != nil {
 		return err
 	}
 	return a.awaitEnd(ctx, order.Namespace, order.JobID, ended)

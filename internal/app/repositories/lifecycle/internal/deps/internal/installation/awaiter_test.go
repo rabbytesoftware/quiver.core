@@ -200,3 +200,16 @@ func endedWith(
 		return ch, func() {}, nil
 	}
 }
+
+func TestRunAwaited_CancelledBeforeItBegins_BeginsNothing(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	begun := []domainRuntime.RunOrder{}
+
+	err := newLibrary().installation().RunAwaited(ctx, domainRuntime.RunOrder{}, noting(&begun, nil))
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, begun)
+}

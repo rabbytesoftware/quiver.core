@@ -62,5 +62,5 @@ func (i *installation) beginInstall(
 	if err != nil || !needed {
 		return false, err
 	}
-	return true, i.runtime.BeginInstall(ctx, order)
+	return true, i.runtime.BeginInstall(context.WithoutCancel(ctx), order)
 }
