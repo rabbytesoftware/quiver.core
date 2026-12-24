@@ -3,6 +3,7 @@ package netbridge
 import (
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net"
 	"slices"
 	"strconv"
@@ -76,7 +77,10 @@ func isAnswered(
 	if err != nil {
 		return false
 	}
-	_ = connection.Close()
+	err = connection.Close()
+	if err != nil {
+		slog.Debug("netbridge: connection to a local port not closed", "address", address, "err", err)
+	}
 	return true
 }
 
