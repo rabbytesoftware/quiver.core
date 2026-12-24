@@ -1126,9 +1126,32 @@ The `signal` value is an enum (`step.SignalKind`):
 
 | Value | Linux / macOS | Windows |
 |-------|---------------|---------|
-| `graceful` | `SIGTERM` | `Stop-Process` |
-| `kill` | `SIGKILL` | `taskkill /F` |
-| `interrupt` | `SIGINT` | `GenerateConsoleCtrlEvent` |
+| `graceful` | `SIGTERM` | The program is ended |
+| `kill` | `SIGKILL` | The program is ended |
+| `interrupt` | `SIGINT` | The program is ended |
+
+Windows can't ask a program to quit from outside. If it has to save something first, use a `run`
+step that tells it so before the `signal` step.
+
+The signal goes to the arrow's program: the process of its `execute` step and what that process
+started.
+
+In `stop:` the step waits for the program to end, and `timeout` is how long: 30 seconds when it
+isn't given. If the program still runs after that, the step has failed. With
+`exit_on_failure: false` the next step runs, so a manifest that wants to insist says so itself:
+
+```yaml
+stop:
+  - type: signal
+    signal: graceful
+    timeout: 10s
+    exit_on_failure: false
+  - type: signal
+    signal: kill
+```
+
+Quiver never ends a program by force on its own. If it still runs after the last step, the stop
+has failed, and the arrow stays `running`.
 
 #### `dependencies` — synthetic, never written by hand
 

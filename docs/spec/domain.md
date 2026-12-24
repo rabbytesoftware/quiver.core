@@ -396,10 +396,12 @@ recovered on process restart.
 `DepSyncInfo` carries `AddedDeps []Namespace` and `RemovedDeps []Namespace` so
 the dep-sync reaction knows what changed.
 
-`Process` is `{PID, StartedAt, Interface}`. A number alone doesn't name a
-process, because the system uses numbers again, so the start time belongs to it.
-`Interface` says whether the process serves an interface through Core, which is
-what a restart has to know.
+`Process` is a `ProcessID` with its `Group` and `HasInterface`. A number alone
+doesn't name a process, because the system uses numbers again, so a `ProcessID`
+is a number and a birth, a text only the process list can make and that is only
+ever compared ([runtime.md](runtime.md#who-a-process-is)). `Group` is the
+process group it leads, 0 when it leads none. `HasInterface` says whether the
+process serves an interface through Core, which is what a restart has to know.
 
 ### `Execution`
 
@@ -409,8 +411,9 @@ what a restart has to know.
 | `ID`        | `string`             | Names this run. Its output and its return carry the same one.   |
 | `Steps`     | `[]StepProgress`     | One entry per step in the resolved list.                        |
 | `Variables` | `map[string]string`  | Values resolved at execution start.                             |
-| `PID`       | `int`                | Process id of the spawned child (for `_execute`).               |
-| `StartedAt` | `time.Time`          | When that process started; zero in rows saved before it was recorded. |
+| `ProcessID` | `ProcessID`          | The process of the step that runs now, and nothing between two steps. Without a birth in rows saved before it was recorded. |
+| `Stops`     | `*Execution`         | On a `_stop`: the run it ends. It comes back when the stop fails. |
+| `IsOver`    | `bool`               | The run has ended while a stop held the row.                    |
 | `WorkDir`   | `string`             | Working directory of the child.                                 |
 | `Surface`   | `*Surface`           | The interface opened by the `ui` node of the `run` step currently running; nil until that run opens it, cleared when the run exits, dropped with the execution. |
 
@@ -526,9 +529,9 @@ All concrete steps embed `BasicStep` (private fields written by
 | `Signal`  | `Overrideable[SignalKind]`    | One of `graceful`, `kill`, `interrupt`.                |
 | `Timeout` | `Overrideable[string]`        | Duration string.                                       |
 
-`SignalKind` constants: `SignalKindGraceful` (SIGTERM / Stop-Process),
-`SignalKindKill` (SIGKILL / `taskkill /F`), `SignalKindInterrupt` (SIGINT /
-`GenerateConsoleCtrlEvent`). Cross-platform by design — never raw POSIX names.
+`SignalKind` constants: `SignalKindGraceful` (SIGTERM), `SignalKindKill`
+(SIGKILL) and `SignalKindInterrupt` (SIGINT). On Windows all three end the
+program ([runtime.md](runtime.md#signals)). Never raw POSIX names.
 
 ### `DependenciesStep`
 

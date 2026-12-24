@@ -345,7 +345,7 @@ Triggers a lifecycle method. The optional JSON body is `{"variables": {"KEY": "v
 | `install` | `Install(ns, vars)` — full dependency-resolved install |
 | `uninstall` | `Uninstall(ns, vars)` — reverse-deps check + cascade cleanup |
 | `execute` | `Execute(ns, MethodExecute, vars)` — run the manifest's `_execute` |
-| `stop` | `Stop(ns)` — stop a running execution; ignores body variables |
+| `stop` | `Stop(ns)` — ask the arrow's program to quit; ignores body variables. If it goes on, the arrow is `running` again and `last_return` is a failed `_stop` with the reason on its last step |
 | `update` / `_update` | `Update(ns, vars)` — the update bracket: re-resolve the selector, stop if running, stage the target manifest, sync dependency changes, run the target's `update` steps, and advance the row in place only if the target is unmoved when they succeed. A row with nothing ahead begins nothing and the response is **200** (idempotent no-op; no runtime event follows). A row whose previous update has not settled — still updating, or its steps ended and its commit has not landed (`settling: true`) — is refused with **422** (state violation) and runs nothing. The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
 | anything else | `Execute(ns, method, vars)` — custom user-defined method. On a running arrow it runs beside it, one at a time; a second one is refused with **422** `method_running` |
 

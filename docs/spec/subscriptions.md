@@ -92,6 +92,7 @@ The graph repository has no subscription of its own: its edges are written by th
 | `runtime.side_*` | `runtime/internal/hooks.go::OnSideChanged()` (callback API) | The run beside the arrow began, moved on or ended — wired to hub and to nothing else |
 | `runtime.begun.*` | `runtime/internal/hooks.go::OnRuntimeBegun()` (callback API) | Public registration shape — wired to hub |
 | `runtime.ended.*` | `runtime/internal/hooks.go::OnRuntimeEnded()` (callback API) | Public registration shape — wired to hub and to usecases (`onRuntimeEnded`) |
+| `runtime.stopped.*` | nobody | The run that a `_stop` ended is over. The end of the stop itself is what anyone wants to hear |
 | `runtime.recovered.*` | `runtime/internal/hooks.go::OnRuntimeRecovered()` (callback API) | Public registration shape — wired to hub |
 | `runtime.detached.*` | `runtime/internal/hooks.go::OnRuntimeDetached()` (callback API) | Public registration shape — wired to hub |
 | `runtime.pid_recorded.*` | `runtime/internal/hooks.go::OnRuntimePIDRecorded()` (callback API) | Public registration shape — wired to hub |
@@ -249,23 +250,23 @@ sequenceDiagram
   Repo->>Repo: assemble _stop steps from manifest
   Repo->>AX: Send(BeginStop)
   Note over AX: precondition: state ∈ {Running, Detached}<br/>retries on ErrPipelineFailed<br/>(a conflict with a second process, or any other pipeline failure)
-  AX->>AX: emit runtime.begun.<ns> (state=Stopping, method=_stop, PID=the arrow's process)
+  AX->>AX: emit runtime.begun.<ns> (state=Stopping, method=_stop, with the run it stops)
   AX-)Reac: dispatch
-  Reac->>Wiz: Start(ctx, RunRequest{Method:"_stop", PID:process, Steps:[...]})
-  Wiz->>Proc: SignalStep → SIGTERM(PID) → grace → SIGKILL(PID)
+  Reac->>Wiz: Start(ctx, RunRequest{Method:"_stop", Stops, Process, Steps:[...]})
+  Wiz->>Proc: the signal steps, each waiting for the end
   Proc-->>Wiz: process exit
-  Wiz-)Reac: events drain via drainExecution
+  Wiz-)Reac: events of the run
   Reac->>AX: EndExecution(Success)
   AX->>AX: emit runtime.ended.<ns>
   AX-)UC: OnRuntimeEnded → onStopEnded (cascade dep stops)
 ```
 
-Two concurrent goroutines run during stop:
+Two runs are drained during a stop:
 
-1. The original `_execute` drain goroutine continues to drain wizard events for the long-lived `_execute` execution. Its `RunRequest.Method == MethodExecute`. When the OS process exits (because `_stop` killed it), the `_execute` wizard reports outcome `Success`/`Failed`, and the drain emits an `EndExecution` for the execute cycle.
-2. The new `_stop` execution starts in parallel via the `runtime.begun.*` reaction firing for the `BeginStop` event. It runs the manifest's stop steps (typically a `SignalStep` with `SIGTERM`/`SIGKILL`), and on completion emits its own `EndExecution`.
+1. The run that is stopped. It starts no further step, and when its process ends its drain finds that the row belongs to the stop. It then sends `EndStopped`, which marks that run as over inside the row (`Execution.Stops`), and its event `runtime.stopped.<ns>` has a name of its own so nothing takes it for the end of the arrow.
+2. The `_stop` run. It decides: its end is the only `runtime.ended.<ns>`.
 
-Because both `EndExecution` commands target the same aggregate ID, Asynx runs them one after the other: one process never has two commands for an aggregate in flight. The use-case layer's `onRuntimeEnded` reaction sees both — `MethodExecute`'s end is a no-op (no cascade match), and `MethodStop`'s end triggers `onStopEnded` to cascade dep stops.
+When the stop didn't end the program, `EndExecution` carries what still runs. The row is `running` again with the run that was being stopped, and `LastReturn` is the failed `_stop`. That event is broadcast like every other end, so a client that waits for the stop learns that it failed, and nothing has to ask. Nothing that reacts to a stopped arrow happens then: no dependency is stopped, nothing is uninstalled, and an update that needed the stop is refused with `ErrStateViolation`. If the program ends by itself later, the drain that follows it sends the usual end, and the row is `ready`.
 
 The retry loop in `runtime/internal/launch/launch.go::BeginStop` (5 attempts on `ErrPipelineFailed`) covers a conflict and every other pipeline failure. The only conflict comes from a second process that writes to the same store between the `Validate` and the append; `ErrPipelineFailed` also wraps store, projection and enqueue failures, and those are retried too. Inside one process Asynx runs the commands of an aggregate strictly one at a time, so the drain goroutine's `AdvanceStep` and `RecordPID` wait for the stop, or the stop for them, and never conflict with it. `ErrValidation` is never retried — it means the arrow is not in a stoppable state.
 
@@ -275,19 +276,19 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 
 ## Crash Recovery
 
-`Runtime.Start(ctx)` calls `runtimeinternal.RecoverTransients` once at startup. This is **not** a subscription. It is one pass over the persisted aggregates that finishes before anything else starts, and it sends these commands:
+`Runtime.Start(ctx)` calls `runtimeinternal.RecoverTransients` once at startup. This is **not** a subscription. It is one pass over the persisted aggregates, eight at a time, that finishes before anything else starts. Only ending a process that was left behind goes on after it, because that can take half a minute. It sends these commands:
 
 | What the row says | Process on record | Command |
 |---|---|---|
 | `Running` | the same one, no interface | none: the wizard follows it again and the run goes on |
 | `Running` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
 | `Running` | gone, or another program | `RecoverInterrupted` (state → Ready) |
-| `Stopping` | the same one, no interface | `RecoverInterrupted`, then `AdoptProcess` → `runtime.begun.<ns>` (state → Running) |
+| `Stopping` | the same one, no interface | `TakeBack` → `runtime.recovered.<ns>` (state → Running, with the run that was being stopped) |
 | `Stopping` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
 | `Stopping` | gone | `RecoverInterrupted` (state → Ready) |
 | `Draining` / `Installing` / `Uninstalling` / `Updating` | ended if its step had an interface | `RecoverInterrupted` (state → Ready for draining, Absent for the others) |
 | any state, with a method beside the arrow | ended | `EndSide{cancelled}` → `runtime.side_ended.<ns>`, before the row itself is looked at |
-| `Running`, saved without a start time | alive | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
+| `Running`, saved without a birth | its number is in use | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
 | `Ready` / `Absent` / `Detached` / `Removed` / `Outdated` | — | none |
 
 The hub broadcasts these events through the runtime callback wiring, so a client that is connected sees the corrected row at once. A running arrow that is followed again sends no event, because its row didn't change.
@@ -298,9 +299,19 @@ See [runtime.md § PID Persistence and Crash Recovery](runtime.md#pid-persistenc
 
 ## Shutdown
 
-There is no SIGTERM/SIGINT signal handler in `cmd/quiver/daemon.go` today. `daemon.go` calls `internal.Container.Start(ctx, host, port)`, which blocks on `c.API.Run(host, port)` (Gin's `Run`). When Gin returns, the goroutine returns and the process exits without calling `App.Shutdown` or the engine container's shutdown hooks.
+`quiver daemon` ends the context of `internal.Container.Start` on SIGINT and SIGTERM, and the container then goes through its phases (`shutdownPhases`), each with a budget of its own:
 
-`App.Shutdown(ctx)` exists and delegates to `Runtime.Shutdown(ctx)`, which:
+1. Requests stop.
+2. The update commits that are in flight land.
+3. The app drains: every aggregate, as below.
+4. The engines end what they still hold.
+5. The stores close, so a write that was in flight still reached an open one.
+6. The folder is released ([One Core for a folder](#one-core-for-a-folder)).
+7. The log closes last, so the others can still write to it.
+
+A phase that takes longer than its budget is left behind and not waited for. A write that comes after its store closed is then lost, and the aggregate is read from the event store on the next start. A daemon that never exits would be worse.
+
+`Runtime.Shutdown(ctx)`:
 
 1. Calls `wizard.Shutdown(ctx)` — cancels the runs that end with the daemon and waits for them.
 2. Stops the group of drains (`drains.Stop`) so no further drain goroutines spawn from late-arriving `runtime.begun.*` events.
@@ -309,9 +320,13 @@ There is no SIGTERM/SIGINT signal handler in `cmd/quiver/daemon.go` today. `daem
 
 Every phase runs even when an earlier one fails, and each gets its own share of the context. A process that refuses to stop would otherwise spend the whole budget in the wizard, and the aggregate would drain on a dead context: it would return at once and leave its last writes to land on a store that is closing.
 
-Because nothing wires this to a process signal, in practice the daemon currently terminates abruptly. Subscriptions stop firing the moment the process dies; partial executions are surfaced on the next start by `RecoverTransients`.
-
 See [wizard.md § Shutdown](wizard.md#shutdown) and [runtime.md § Shutdown](runtime.md#shutdown) for the engine-side details.
+
+### One Core for a folder
+
+Two Cores on one folder would each follow, end and record the same programs. So a Core holds its folder from before it opens anything in it until its stores are closed: an exclusive lock on `store/core.lock` (`internal/home.go`, over `core/filelock`). The system lets go of it when the process ends, however it ends, so a crash leaves nothing to clean up. The file itself stays and means nothing.
+
+A second Core waits as long as the phases above can take, because after a self-update the new Core starts while the old one still ends. If the folder isn't free by then it says which folder is in use and exits without having opened a store.
 
 ---
 
