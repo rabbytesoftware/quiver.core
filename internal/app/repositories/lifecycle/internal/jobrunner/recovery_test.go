@@ -101,7 +101,7 @@ func TestRecovery_WhatCannotBeJudgedYet_DoesNotKeepTheRestWaiting(
 			h.start()
 			h.next("fetch v1", "b")
 			h.core.heal()
-			h.runner.Wake()
+			h.endPauses()
 
 			assert.Equal(t, tc.want, h.reach("a", tc.want).Stage)
 		})
@@ -137,7 +137,7 @@ func TestRecovery_WhatCannotBeRestoredYet_IsRestoredLater(
 	h.start()
 	require.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
 	h.core.heal()
-	h.runner.Wake()
+	h.endPauses()
 
 	assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
 }
@@ -173,7 +173,7 @@ func TestRecovery_AnEndThatCannotBeWritten_IsWrittenLater(
 	h.start()
 	require.Equal(t, "finish a", <-h.queue.refused)
 	h.queue.heal()
-	h.runner.Wake()
+	h.endPauses()
 
 	assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
 }
@@ -228,7 +228,7 @@ func TestRecovery_AJobOfALaterVersion_FailsAloneAndQuietly(
 ) {
 	h := newHarness(t)
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
-	h.runner = jobrunner.New(laterVersionQueue{jobQueue: h.queue}, h.core, performers, h.held, h.core.Lives, h.core.SettleRows)
+	h.runner = jobrunner.New(laterVersionQueue{jobQueue: h.queue}, h.core, performers, h.held, h.core.Lives, h.core.SettleRows, h.after)
 	h.enqueue("stage", "known")
 	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "verb", Namespace: nsOf("verb"), Verb: "teleport"}))
 
@@ -250,7 +250,7 @@ func TestRecovery_AVerbWithNothingToRecord_IsDoneWithItsRun(
 	h := newHarness(t)
 	h.core.runtimes[nsOf("a")] = succeeded("a")
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: plainPerformer{Performer: h.core}}
-	h.runner = jobrunner.New(h.queue, h.core, performers, h.held, h.core.Lives, h.core.SettleRows)
+	h.runner = jobrunner.New(h.queue, h.core, performers, h.held, h.core.Lives, h.core.SettleRows, h.after)
 	h.enqueue("a")
 	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
 
@@ -460,6 +460,7 @@ func TestRecovery_HowTheOwnRunEndedCannotBeReadYet_IsAskedAgain(
 	h.start()
 	assert.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
 	h.core.ownRowCanBeRead()
+	h.endPauses()
 
 	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
 	assert.Empty(t, h.core.restoredOnes())

@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
@@ -136,7 +137,7 @@ func New(
 		downloadjob.VerbUpdate:  updater,
 	}
 	left := leftover.New(runtime, dependencies)
-	jobs := jobrunner.New(queue, runtime, performers, held, left.Lives, runtime.ResumeRecovery)
+	jobs := jobrunner.New(queue, runtime, performers, held, left.Lives, runtime.ResumeRecovery, afterwards)
 	withdrawing.abandon, withdrawing.running = jobs.Abandon, left.Running
 	return &lifecycle{
 		enqueuer: &enqueuer{
@@ -294,4 +295,11 @@ func (l *lifecycle) StopJobs(
 	ctx context.Context,
 ) error {
 	return l.jobs.Stop(ctx)
+}
+
+func afterwards(
+	pause time.Duration,
+	then func(),
+) {
+	time.AfterFunc(pause, then)
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
-	"slices"
 	"sync"
 	"time"
 
@@ -22,21 +21,30 @@ const (
 type ledger struct {
 	queue Queue
 	wake  func()
+	after func(
+		pause time.Duration,
+		then func(),
+	)
 
-	mu     sync.Mutex
-	open   map[string]func(ctx context.Context) error
-	due    map[string]time.Time
-	pauses map[string]time.Duration
-	timer  *time.Timer
+	mu       sync.Mutex
+	open     map[string]func(ctx context.Context) error
+	paused   map[string]int
+	pauses   map[string]time.Duration
+	begun    int
+	isClosed bool
 }
 
 func newLedger(
 	queue Queue,
 	wake func(),
+	after func(
+		pause time.Duration,
+		then func(),
+	),
 ) *ledger {
 	return &ledger{
-		queue: queue, wake: wake,
-		open: map[string]func(ctx context.Context) error{}, due: map[string]time.Time{}, pauses: map[string]time.Duration{},
+		queue: queue, wake: wake, after: after,
+		open: map[string]func(ctx context.Context) error{}, paused: map[string]int{}, pauses: map[string]time.Duration{},
 	}
 }
 
@@ -68,7 +76,7 @@ func (l *ledger) hold(
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.open[jobID] = entry
-	l.postpone(jobID)
+	l.pause(jobID)
 }
 
 func (l *ledger) await(
@@ -95,7 +103,7 @@ func (l *ledger) forget(
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.open, jobID)
-	delete(l.due, jobID)
+	delete(l.paused, jobID)
 }
 
 func (l *ledger) startOver(
@@ -103,7 +111,7 @@ func (l *ledger) startOver(
 ) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, isPostponed := l.due[name]; isPostponed {
+	if l.isPaused(name) {
 		return
 	}
 	delete(l.pauses, name)
@@ -112,63 +120,70 @@ func (l *ledger) startOver(
 func (l *ledger) settled() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.due, theQueue)
+	delete(l.paused, theQueue)
 	delete(l.pauses, theQueue)
 }
 
 func (l *ledger) later() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.postpone(theQueue)
+	l.pause(theQueue)
 }
 
-func (l *ledger) postpone(
+func (l *ledger) pause(
 	name string,
 ) {
-	if !l.isDue(name) {
+	if l.isPaused(name) {
 		return
 	}
 	l.pauses[name] = min(max(2*l.pauses[name], firstPause), longestPause)
-	l.due[name] = time.Now().Add(l.pauses[name])
-	l.arm()
+	l.begun++
+	begun := l.begun
+	l.paused[name] = begun
+	l.after(l.pauses[name], func() { l.goOn(name, begun) })
 }
 
-func (l *ledger) isDue(
+func (l *ledger) isPaused(
 	name string,
 ) bool {
-	return !time.Now().Before(l.due[name])
+	return l.paused[name] > 0
 }
 
-func (l *ledger) arm() {
-	if l.timer != nil {
-		l.timer.Stop()
+func (l *ledger) goOn(
+	name string,
+	begun int,
+) {
+	if l.endPause(name, begun) {
+		l.wake()
 	}
-	if len(l.due) == 0 {
-		return
+}
+
+func (l *ledger) endPause(
+	name string,
+	begun int,
+) (isOver bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.isClosed || l.paused[name] != begun {
+		return false
 	}
-	next := slices.MinFunc(slices.Collect(maps.Values(l.due)), time.Time.Compare)
-	l.timer = time.AfterFunc(time.Until(next), l.wake)
+	delete(l.paused, name)
+	return true
 }
 
 func (l *ledger) retry(
 	ctx context.Context,
 ) {
-	for jobID, entry := range l.dueNow() {
+	for jobID, entry := range l.ready() {
 		l.write(ctx, jobID, entry)
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.arm()
 }
 
-func (l *ledger) dueNow() map[string]func(ctx context.Context) error {
+func (l *ledger) ready() map[string]func(ctx context.Context) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.isDue(theQueue) {
-		delete(l.due, theQueue)
-	}
 	entries := maps.Clone(l.open)
-	maps.DeleteFunc(entries, func(jobID string, _ func(ctx context.Context) error) bool { return !l.isDue(jobID) })
+	maps.DeleteFunc(entries, func(jobID string, _ func(ctx context.Context) error) bool { return l.isPaused(jobID) })
 	return entries
 }
 
@@ -184,9 +199,7 @@ func (l *ledger) holds(
 func (l *ledger) close() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.timer != nil {
-		l.timer.Stop()
-	}
+	l.isClosed = true
 }
 
 func (l *ledger) finish(
