@@ -707,7 +707,7 @@ daemon is replaced (§10.3), and until the new daemon has answered, the swap can
 ran the update never records it and never calls its job `done`: the settling waits, and when the daemon ends, the job stays
 `installing`. If nothing takes over within a minute, the installed manifest is put back and the job is `failed` with
 `interrupted`. The build that runs next adopts its own state, and that row is the fact: nothing is recorded over it. Once
-that daemon has answered a first request, which is what the updater waits for, the job is concluded with one write: `done`
+that daemon has answered `GET /v0/health` with `ok`, which is what the updater waits for, the job is concluded with one write: `done`
 when the row has the target's commit, and `failed` with `interrupted` when it hasn't. A new daemon that ends before it
 answered leaves the job to the build that is put back. The container says which row that is (`Lifecycle.StartJobs`), and
 the API when Core has answered (`Lifecycle.Answered`); the lifecycle knows only that the row was adopted.

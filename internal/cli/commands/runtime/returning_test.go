@@ -118,3 +118,20 @@ func TestReturning_StopsWithItsContext(
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, []component.Step{{Name: returnStep, State: component.StepRunning}}, shown)
 }
+
+func TestReturning_StopsWithItsContextWhileItFollowsAgain(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		ctx, cancel := context.WithCancel(t.Context())
+		core := &fakeReturningCore{queues: listed(make(chan download.QueueEventDTO))}
+		lost := returning{core: core, job: followedJob{id: "a", subject: subject}}
+		time.AfterFunc(time.Minute, cancel)
+
+		_, err := lost.untilItEnds(ctx, recording(&[]component.Step{}))
+
+		require.Equal(t, context.Canceled, err)
+	})
+}

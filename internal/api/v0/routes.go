@@ -20,7 +20,6 @@ import (
 func (c *Container) Register(
 	rg *gin.RouterGroup,
 ) {
-	rg.Use(middleware.OnFirstAnswer(c.downloadSvc.Answered))
 	protected := rg.Group("")
 	protected.Use(c.AuthGate.RequireBearer())
 
@@ -35,6 +34,6 @@ func (c *Container) Register(
 	if c.ConsoleLogs != nil {
 		consoleendpoint.Register(protected, c.ConsoleLogs, c.ConsoleVersion)
 	}
-	health.Register(rg, c.StartedBy)
+	health.Register(rg.Group("", middleware.OnFirstAnswer(c.downloadSvc.Answered)), c.StartedBy)
 	authendpoint.Register(rg, c.authSvc, c.AuthGate, c.rateLimiter)
 }

@@ -4,7 +4,6 @@ import (
 	"sync"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gorilla/websocket"
 )
 
 func OnFirstAnswer(
@@ -15,9 +14,6 @@ func OnFirstAnswer(
 		c *gin.Context,
 	) {
 		c.Next()
-		if websocket.IsWebSocketUpgrade(c.Request) {
-			return
-		}
 		first.Do(answered)
 	}
 }

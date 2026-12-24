@@ -32,6 +32,8 @@ func TestContainer_Register_MountsHealthRoute(
 	r.UnescapePathValues = true
 	c.Register(r.Group(""))
 
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/arrow", nil))
+	assert.Empty(t, downloads.Calls)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
 	assert.Equal(t, http.StatusOK, w.Code)

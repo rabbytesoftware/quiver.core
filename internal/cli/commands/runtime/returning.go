@@ -92,7 +92,7 @@ func (r returning) withVersion(
 	failure error,
 ) error {
 	if failure == nil || ctx.Err() != nil {
-		return nil
+		return failure
 	}
 	version, err := r.version(ctx)
 	if err != nil {

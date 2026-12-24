@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestOnFirstAnswer_TellsOnceAndNotForAStream(
+func TestOnFirstAnswer_TellsOnceAndAfterTheAnswer(
 	t *testing.T,
 ) {
 	gin.SetMode(gin.TestMode)
@@ -22,13 +22,9 @@ func TestOnFirstAnswer_TellsOnceAndNotForAStream(
 		told = append(told, "handled")
 		c.Status(http.StatusOK)
 	})
-	stream := httptest.NewRequest(http.MethodGet, "/health", nil)
-	stream.Header.Set("Connection", "upgrade")
-	stream.Header.Set("Upgrade", "websocket")
 
-	router.ServeHTTP(httptest.NewRecorder(), stream)
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health", nil))
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health", nil))
 
-	assert.Equal(t, []string{"handled", "handled", "told", "handled"}, told)
+	assert.Equal(t, []string{"handled", "told", "handled"}, told)
 }
