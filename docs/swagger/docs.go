@@ -3573,6 +3573,9 @@ const docTemplate = `{
                 "resolved_ref": {
                     "type": "string"
                 },
+                "startable": {
+                    "type": "boolean"
+                },
                 "state": {
                     "type": "string"
                 }

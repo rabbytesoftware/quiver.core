@@ -6,15 +6,13 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-// InstalledVersionItemDTO is one namespace@selector of a catalog entry. Ref is
-// the selector the row is filed under and is always set; ResolvedRef is the ref
-// it installed, empty until it resolved one.
 type InstalledVersionItemDTO struct {
 	Ref         string `json:"ref" yaml:"ref"`
 	ResolvedRef string `json:"resolved_ref" yaml:"resolved_ref"`
 	State       string `json:"state" yaml:"state"`
 	InstalledAt string `json:"installed_at,omitempty" yaml:"installed_at,omitempty"`
 	LastUsedAt  string `json:"last_used_at,omitempty" yaml:"last_used_at,omitempty"`
+	Startable   bool   `json:"startable" yaml:"startable"`
 }
 
 type ArrowListItemDTO struct {
@@ -66,6 +64,7 @@ func installedVersionItems(
 			State:       string(version.State),
 			InstalledAt: timestampOf(version.InstalledAt),
 			LastUsedAt:  timestampOf(version.LastUsedAt),
+			Startable:   version.Startable,
 		})
 	}
 	return items

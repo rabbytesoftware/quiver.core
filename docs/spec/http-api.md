@@ -218,7 +218,7 @@ Response shape (query envelope, `data` is a list):
       "description": "...",
       "tags": ["utility"],
       "versions": [
-        { "ref": "stable", "resolved_ref": "v1.0.0", "state": "ready", "installed_at": "2026-04-11T15:33:00Z", "last_used_at": "2026-08-01T09:30:00Z" }
+        { "ref": "stable", "resolved_ref": "v1.0.0", "state": "ready", "installed_at": "2026-04-11T15:33:00Z", "last_used_at": "2026-08-01T09:30:00Z", "startable": true }
       ],
       "startable": true
     }
@@ -228,7 +228,7 @@ Response shape (query envelope, `data` is a list):
 
 `ref` is the selector the row is filed under and is always set. `resolved_ref` is the ref the row resolved to — the version, since an arrow manifest declares none of its own — and is empty only for a row that never resolved one. Whether anything is on disk is `installed_at`'s to say: it is omitted until a successful `_install` stamps it, and again after an `_uninstall`. `last_used_at` is stamped when a successful `_execute` run completes, and is omitted while the row has never been run. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
 
-`startable` is always present: `true` when the arrow has an `execute` with steps for the machine the daemon runs on, `false` when it has none or isn't made for that machine. It is the rule `POST /runtime/{ns}/execute` itself refuses by (`method_not_found`, `platform_not_supported`), and it says nothing about `state`: an arrow that isn't installed yet can be `startable`. When a namespace has several rows it speaks for the first entry of `versions`, as `name`, `media` and `compatible_os` do. The `upserted` messages of the stream carry it too, for the row they name.
+`startable` is always present: `true` when the arrow has an `execute` with steps for the machine the daemon runs on, `false` when it has none or isn't made for that machine. It is the rule `POST /runtime/{ns}/execute` itself refuses by (`method_not_found`, `platform_not_supported`), and it says nothing about `state`: an arrow that isn't installed yet can be `startable`. Each entry of `versions` carries its own. The one beside `name` speaks for the first entry, as `name`, `media` and `compatible_os` do. The `upserted` messages of the stream carry it too, for the row they name.
 
 #### GET /arrow/{ns}/usage — Disk usage
 

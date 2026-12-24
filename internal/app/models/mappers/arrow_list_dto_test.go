@@ -217,3 +217,27 @@ func TestArrowListDTOsFrom_Startable(
 	assert.False(t, onLinuxARM[0].Startable)
 	assert.False(t, onWindows[0].Startable)
 }
+
+func TestArrowListDTOsFrom_StartableOfEachVersion(
+	t *testing.T,
+) {
+	start := step.StepList{step.NewRunStep("Start", "true", false, "", true)}
+	stable := domain.Arrow{Targets: map[domain.OS]domain.Target{domain.OSLinuxAMD64: {}}}
+	nightly := domain.Arrow{Targets: map[domain.OS]domain.Target{
+		domain.OSLinuxAMD64: {Lifecycle: domain.TargetLifecycle{Execute: start}},
+	}}
+
+	result := mappers.ArrowListDTOsFrom([]models.ArrowView{{
+		Metadata: stable,
+		Versions: []models.VersionView{
+			{Namespace: "github.com/org/repo@stable", Metadata: stable},
+			{Namespace: "github.com/org/repo@nightly", Metadata: nightly},
+		},
+	}}, domain.OSLinuxAMD64)
+
+	assert.False(t, result[0].Startable)
+	assert.Equal(t, []models.InstalledVersionDTO{
+		{Ref: "stable"},
+		{Ref: "nightly", Startable: true},
+	}, result[0].Versions)
+}

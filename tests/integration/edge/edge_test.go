@@ -140,6 +140,8 @@ func (s *EdgeSuite) TestEdge_ListSaysWhichArrowsCanBeStartedHere() {
 	got := map[string]bool{}
 	for _, item := range items {
 		got[path.Base(item.Namespace)] = item.Startable
+		s.Require().Len(item.Versions, 1)
+		s.Equal(item.Startable, item.Versions[0].Startable)
 	}
 	s.Equal(want, got)
 }

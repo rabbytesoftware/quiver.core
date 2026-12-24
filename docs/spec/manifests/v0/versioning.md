@@ -823,7 +823,7 @@ moves to what the selector points at.
 | `license`, `user_installed`, `installed_at`, `last_used_at`, `state`, `active_run`, `last_return` | Unchanged catalog and runtime fields |
 
 `GET /v0/arrow` groups rows by bare namespace. Each `versions[]` entry is
-`{ref, resolved_ref, state, installed_at, last_used_at}`, where `ref` is the identity's
+`{ref, resolved_ref, state, installed_at, last_used_at, startable}`, where `ref` is the identity's
 selector (always set), `resolved_ref` the installed ref, and `installed_at` / `last_used_at`
 are omitted until they happen.
 

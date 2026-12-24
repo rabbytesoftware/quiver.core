@@ -100,7 +100,9 @@ func TestInstalledVersionItemDTO_WireShape(t *testing.T) {
 	assert.Equal(t, "2026-04-11T15:33:00Z", decoded["installed_at"])
 }
 
-func TestArrowListItemDTO_WireShape_Version(t *testing.T) {
+func TestArrowListItemDTO_WireShape_Version(
+	t *testing.T,
+) {
 	d := dto.ArrowListItemDTOFrom(models.ArrowListDTO{
 		Namespace: domain.Namespace("github.com/user/repo"),
 		Versions: []models.InstalledVersionDTO{{
@@ -109,6 +111,7 @@ func TestArrowListItemDTO_WireShape_Version(t *testing.T) {
 			State:       domain.ArrowStateReady,
 			InstalledAt: time.Date(2026, 4, 11, 15, 33, 0, 0, time.UTC),
 			LastUsedAt:  time.Date(2026, 8, 1, 9, 30, 0, 0, time.UTC),
+			Startable:   true,
 		}},
 	})
 
@@ -123,6 +126,7 @@ func TestArrowListItemDTO_WireShape_Version(t *testing.T) {
 		"state":        "ready",
 		"installed_at": "2026-04-11T15:33:00Z",
 		"last_used_at": "2026-08-01T09:30:00Z",
+		"startable":    true,
 	}, got)
 }
 
@@ -191,7 +195,7 @@ func TestArrowListItemDTO_Library_MatchesContract(
 		{
 			Namespace: "github.com/char2cs/crowbar", Name: "Crowbar", Description: "Many coding agents, one window",
 			Tags: []string{"developer-tools"}, Media: domain.ArrowMedia{Icon: "https://example.com/crowbar.png", Banner: ""},
-			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", ResolvedRef: "v1.4.0", State: "running", InstalledAt: "2026-12-20T10:00:00Z", LastUsedAt: "2026-12-23T08:00:00Z"}},
+			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", ResolvedRef: "v1.4.0", State: "running", InstalledAt: "2026-12-20T10:00:00Z", LastUsedAt: "2026-12-23T08:00:00Z", Startable: true}},
 			Origin:   "declared", CompatibleOS: []string{"darwin/arm64", "linux/amd64"}, Stars: new(1240), Startable: true,
 			Accepts: crowbarAccepts(),
 		},
@@ -205,7 +209,7 @@ func TestArrowListItemDTO_Library_MatchesContract(
 		{
 			Namespace: "github.com/acme/blender", Name: "Blender", Description: "3D creation suite",
 			Tags: []string{"graphics"}, Media: domain.ArrowMedia{},
-			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", State: "absent"}},
+			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", State: "absent", Startable: true}},
 			Origin:   "inferred", Confidence: "medium", HostConfidence: "high",
 			CompatibleOS: []string{"darwin/arm64", "windows/arm64"}, Stars: new(0), Startable: true,
 		},

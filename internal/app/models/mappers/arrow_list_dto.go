@@ -17,7 +17,7 @@ func ArrowListDTOsFrom(
 			Description:    view.Metadata.Description,
 			Tags:           view.Metadata.Tags,
 			Media:          view.Metadata.Media,
-			Versions:       installedVersions(view.Versions),
+			Versions:       installedVersions(view.Versions, host),
 			Origin:         view.Metadata.Origin(),
 			Confidence:     view.Metadata.Confidence(),
 			HostConfidence: view.Metadata.HostConfidence(host),
@@ -31,6 +31,7 @@ func ArrowListDTOsFrom(
 
 func installedVersions(
 	views []models.VersionView,
+	host domain.OS,
 ) []models.InstalledVersionDTO {
 	versions := make([]models.InstalledVersionDTO, 0, len(views))
 	for _, view := range views {
@@ -40,6 +41,7 @@ func installedVersions(
 			State:       view.State,
 			InstalledAt: view.Metadata.InstalledAt,
 			LastUsedAt:  view.Metadata.LastUsedAt,
+			Startable:   view.Metadata.Startable(host),
 		})
 	}
 	return versions
