@@ -3,6 +3,7 @@ package v0
 import (
 	"github.com/gin-gonic/gin"
 
+	"github.com/rabbytesoftware/quiver.core/internal/api/middleware"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/arrows"
 	authendpoint "github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/auth"
 	quivers "github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/collections"
@@ -19,6 +20,7 @@ import (
 func (c *Container) Register(
 	rg *gin.RouterGroup,
 ) {
+	rg.Use(middleware.OnFirstAnswer(c.downloadSvc.Answered))
 	protected := rg.Group("")
 	protected.Use(c.AuthGate.RequireBearer())
 

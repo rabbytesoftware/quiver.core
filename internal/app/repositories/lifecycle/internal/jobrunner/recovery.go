@@ -165,6 +165,10 @@ func (r *recovery) recordDone(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	if !r.isDecided(job) {
+		r.ledger.await(job.ID, r.concluding(job))
+		return nil
+	}
 	err := r.record(ctx, job)
 	if err != nil && !isLasting(err) {
 		return err
@@ -218,6 +222,13 @@ func (r *recovery) restore(
 		return nil
 	}
 	return concluder.Restore(ctx, job)
+}
+
+func (r *recovery) isDecided(
+	job downloadjob.Job,
+) bool {
+	concluder, concludes := r.performers[job.Verb].(Concluder)
+	return !concludes || concluder.IsDecided(job)
 }
 
 func (r *recovery) record(

@@ -802,37 +802,48 @@ func TestRecord_ARowThatWasAdopted_SaysWhatRuns(
 	}
 }
 
-func TestOnUpdateEnded_CoreLeavesWhileItSettles_AnAdoptedRowIsLeftToTheNextStart(
+func TestOnUpdateEnded_ARowThatWasAdopted_IsLeftToTheBuildThatRunsNext(
 	t *testing.T,
 ) {
-	tests := map[string]struct {
-		adopted domain.Namespace
-		moment  func(s Settler)
-		want    []string
-		settled int
-	}{
-		"Core leaves":               {rollingRow, Settler.Leave, []string{"re-resolve c2", "reconcile badge"}, 0},
-		"Core stays":                {rollingRow, func(Settler) {}, []string{"re-resolve c2", "advance c2", "reconcile badge"}, 1},
-		"another arrow's row stays": {"quiver/core", Settler.Leave, []string{"re-resolve c2", "advance c2", "reconcile badge"}, 1},
+	tests := map[string]settlingAdopted{
+		"Core leaves":             {rollingRow, Settler.Leave, []string{"reconcile badge"}, nil},
+		"nothing takes over":      {rollingRow, func(Settler) {}, []string{"restore c1", "reconcile badge"}, []error{apperrors.ErrInterrupted}},
+		"another arrow's row was": {"quiver/core", Settler.Leave, []string{"re-resolve c2", "advance c2", "reconcile badge"}, []error{nil}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			a, rt, log := commitFixture(true, nil)
-			uc := newUC(a, rt, &mocks.MockGraph{})
-			uc.settler.Adopted(tc.adopted)
-			tc.moment(uc.settler)
-			uc.targets.Put(rollingRow, rollingTarget())
-			outcome, stop := uc.settler.Outcome(rollingRow)
-			defer stop()
-
-			uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
-
-			assert.Equal(t, tc.want, log.all())
-			assert.Len(t, outcome, tc.settled)
-			assert.False(t, uc.settler.Settling(rollingRow))
+			synctest.Test(t, tc.check)
 		})
+	}
+}
+
+type settlingAdopted struct {
+	adopted  domain.Namespace
+	moment   func(s Settler)
+	want     []string
+	outcomes []error
+}
+
+func (s settlingAdopted) check(
+	t *testing.T,
+) {
+	a, rt, log := commitFixture(true, nil)
+	uc := newUC(a, rt, &mocks.MockGraph{})
+	uc.settler.Adopted(s.adopted)
+	s.moment(uc.settler)
+	uc.targets.Put(rollingRow, rollingTarget())
+	outcome, stop := uc.settler.Outcome(rollingRow)
+	defer stop()
+
+	uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
+
+	assert.Equal(t, s.want, log.all())
+	assert.False(t, uc.settler.Settling(rollingRow))
+	require.Len(t, outcome, len(s.outcomes))
+	for _, want := range s.outcomes {
+		require.ErrorIs(t, <-outcome, want)
 	}
 }
 

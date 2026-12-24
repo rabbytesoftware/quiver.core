@@ -703,9 +703,14 @@ nothing is stamped: the row stays outdated at what it had installed, the next st
 manifest back (step 8), and the next update runs the update steps again. That is the same worst case as a target that moved.
 
 The row that a start adopts (§10.2), quiver.core's own, is the one exception to step 7. Its update run ends before the
-daemon is replaced (§10.3), so a settling that hasn't recorded its target when Core ends its jobs can't know whether the update took:
-it records nothing, re-derives the badge and leaves the job `installing`. The build that runs next adopts its own state,
-and that row is the fact: nothing is recorded over it. The job is done when the row has the target's commit, and `interrupted` when it hasn't. The container says which row that is (`Lifecycle.StartJobs`); the lifecycle knows only that it was adopted.
+daemon is replaced (§10.3), and until the new daemon has answered, the swap can still be rolled back. So the daemon that
+ran the update never records it and never calls its job `done`: the settling waits, and when the daemon ends, the job stays
+`installing`. If nothing takes over within a minute, the installed manifest is put back and the job is `failed` with
+`interrupted`. The build that runs next adopts its own state, and that row is the fact: nothing is recorded over it. Once
+that daemon has answered a first request, which is what the updater waits for, the job is concluded with one write: `done`
+when the row has the target's commit, and `failed` with `interrupted` when it hasn't. A new daemon that ends before it
+answered leaves the job to the build that is put back. The container says which row that is (`Lifecycle.StartJobs`), and
+the API when Core has answered (`Lifecycle.Answered`); the lifecycle knows only that the row was adopted.
 
 ---
 
@@ -807,7 +812,7 @@ A `fetch` downloads the release binary for the platform from the release being u
 (`checksum: sha256sums:<url>`), and a `run` executes **that new binary** with the hidden
 `quiver self-update <binary>` command. Run by the daemon it is about to replace, the command
 only starts a detached copy of itself (no stdio, so the run's pipes close) and exits 0: the
-update run ends normally and the settling skips core's row.
+update run ends normally and the settling leaves core's row to the next daemon (§8).
 
 The detached copy does the swap, the same on every OS:
 
@@ -821,12 +826,17 @@ The detached copy does the swap, the same on every OS:
    waits up to 30 s for `GET /v0/health`. A new daemon that answers `starting`, because the old
    one hasn't let go of the folder yet, gets up to 60 s for that first, and its 30 s after it.
 5. If any step after the shutdown fails, puts the previous binary back and starts it again.
-   The row is left outdated, which is correct: the update did not take.
+   The row is left outdated and the job of the update fails (§8): the update did not take.
 
 Processes the old daemon supervised are not its children, so they survive and are followed
 again by the new daemon (the same recovery as any restart). The aside is removed only once
 the new daemon is healthy, since it is the rollback; a crash in between leaves it for the next
 swap to clear. Steps are logged to `logs/self-update.log`.
+
+`quiver update` follows the job across the swap. When the download list closes, it waits up to four minutes for Core to
+answer again, follows the job there to its end, and says which version the row is at. The same holds for a connection that
+broke while Core went on. When Core doesn't answer, it says that the connection was lost and that the update may have gone
+on, and exits with a failure.
 
 The release workflows name their tags with `.github/scripts/release-tag.sh`, pinned by
 `tests/releasetags`. A `beta/<series>` branch must name a calendar series (`26.5`) or a date

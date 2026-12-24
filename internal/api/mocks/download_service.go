@@ -61,3 +61,7 @@ func (m *DownloadService) ClearFinished(
 ) error {
 	return m.called("clear finished")
 }
+
+func (m *DownloadService) Answered() {
+	_ = m.called("answered")
+}

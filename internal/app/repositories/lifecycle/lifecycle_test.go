@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -459,51 +460,70 @@ func TestLifecycle_Update_WaitsUntilTheRouterClosedThePorts(
 	})
 }
 
-func TestLifecycle_CoreLeavesWhileItsOwnUpdateSettles_TheNextStartDecides(
+func TestLifecycle_CoreLeavesAfterItsOwnUpdateRan_TheNextStartSaysHowItWentOnceItAnswered(
 	t *testing.T,
 ) {
 	synctest.Test(t, func(
 		t *testing.T,
 	) {
-		router := newSlowRouter()
-		close(router.answers)
-		s := servingBehind(t, router)
-		advanced := atomic.Bool{}
-		asked, answered := s.holdSettling()
-		s.catalog.AdvanceFn = func(context.Context, domain.Namespace, domain.Available, *manifest.Fetched) error {
-			advanced.Store(true)
-			return nil
-		}
-		require.NoError(t, s.lc.Start())
-		s.follow(t)
-		s.lc.StartJobs(context.Background(), row.BareNamespace())
-		job, _, err := s.lc.Update(t.Context(), row, nil)
-		require.NoError(t, err)
-		<-asked
+		s := updatedCore(t)
+		assert.Equal(t, downloadjob.StageInstalling, s.lastStage(t))
 
 		require.NoError(t, s.lc.StopJobs(t.Context()))
-		close(answered)
 		require.NoError(t, s.lc.Drain(t.Context()))
+		assert.Equal(t, downloadjob.StageInstalling, s.lastStage(t))
 
-		assert.False(t, advanced.Load())
-		queue, err := s.queue.Queue(t.Context())
-		require.NoError(t, err)
-		left, _ := queue.Find(job.ID)
-		assert.Equal(t, downloadjob.StageInstalling, left.Stage)
+		next := lifecycle.New(s.catalog, s.runtime, &mocks.MockGraph{}, s.queue, s.root)
+		next.StartJobs(context.Background(), row.BareNamespace())
+		synctest.Wait()
+		assert.Equal(t, downloadjob.StageInstalling, s.lastStage(t), "what started can still be taken back")
+		next.Answered()
+		synctest.Wait()
+		assert.Equal(t, downloadjob.StageFailed, s.lastStage(t), "the row has another commit")
+		require.NoError(t, next.StopJobs(t.Context()))
 	})
 }
 
-func (s *server) holdSettling() (asked <-chan struct{}, answered chan<- struct{}) {
-	asks, answers := make(chan struct{}), make(chan struct{})
-	s.catalog.TargetUnmovedFn = func(context.Context, domain.Namespace, domain.Available) (bool, error) {
-		if !s.isStaged() {
-			return true, nil
-		}
-		close(asks)
-		<-answers
-		return true, nil
-	}
-	return asks, answers
+func TestLifecycle_NothingTakesOverFromCore_ItsUpdateFails(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		s := updatedCore(t)
+
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+
+		assert.Equal(t, downloadjob.StageFailed, s.lastStage(t))
+		require.NoError(t, s.lc.StopJobs(t.Context()))
+	})
+}
+
+func updatedCore(
+	t *testing.T,
+) *server {
+	t.Helper()
+	router := newSlowRouter()
+	close(router.answers)
+	s := servingBehind(t, router)
+	require.NoError(t, s.lc.Start())
+	s.follow(t)
+	s.lc.StartJobs(context.Background(), row.BareNamespace())
+	_, _, err := s.lc.Update(t.Context(), row, nil)
+	require.NoError(t, err)
+	synctest.Wait()
+	assert.Equal(t, domain.MethodUpdate, s.lastMethod(t))
+	return s
+}
+
+func (s *server) lastStage(
+	t *testing.T,
+) downloadjob.Stage {
+	t.Helper()
+	queue, err := s.queue.Queue(t.Context())
+	require.NoError(t, err)
+	return queue.Jobs[len(queue.Jobs)-1].Stage
 }
 
 func (s *server) lastMethod(

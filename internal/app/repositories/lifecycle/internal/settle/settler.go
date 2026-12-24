@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync/atomic"
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -48,6 +47,10 @@ type Settler interface {
 	Adopted(
 		arrow domain.Namespace,
 	)
+	Answered()
+	IsDecided(
+		ns domain.Namespace,
+	) bool
 	Leave()
 }
 
@@ -60,8 +63,7 @@ type settler struct {
 	results *outcomes
 
 	manifests Manifests
-	adopted   atomic.Pointer[domain.Namespace]
-	isLeaving atomic.Bool
+	handover  *handover
 }
 
 func New(
@@ -80,6 +82,7 @@ func New(
 		results: &outcomes{listeners: map[domain.Namespace]chan error{}},
 
 		manifests: manifests,
+		handover:  newHandover(),
 	}
 }
 
@@ -152,12 +155,21 @@ func (s *settler) settle(
 ) {
 	settleCtx, cancel := s.commits.Bound(ctx, commitTimeout)
 	defer cancel()
-	outcome := s.settleUpdate(settleCtx, rt, target, recorded)
-	s.releaseSettled(settleCtx, rt.Ref)
-	if errors.Is(outcome, apperrors.ErrInterrupted) {
+	if s.isHandedOver(settleCtx, rt) {
+		slog.InfoContext(ctx, "update: the build that runs next says whether it took", "ns", rt.Ref, "ref", target.Ref)
+		s.releaseSettled(settleCtx, rt.Ref)
 		return
 	}
+	outcome := s.settleUpdate(settleCtx, rt, target, recorded)
+	s.releaseSettled(settleCtx, rt.Ref)
 	s.results.publish(rt.Ref, outcome)
+}
+
+func (s *settler) isHandedOver(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) bool {
+	return s.handover.isOf(rt.Ref) && rt.LastReturn.Succeeded() && s.handover.hasBegun(ctx)
 }
 
 // releaseSettled re-derives ns's badge from the row and lets the row go. A
@@ -192,7 +204,7 @@ func (s *settler) settleUpdate(
 	target domain.Available,
 	recorded bool,
 ) error {
-	failure := runFailure(rt)
+	failure := s.failureOf(rt)
 	if !recorded {
 		slog.WarnContext(ctx, "update: no target recorded for a finished update", "ns", rt.Ref, "failure", failure)
 		return failure
@@ -204,9 +216,6 @@ func (s *settler) settleUpdate(
 		s.forgetInstalled(ctx, rt.Ref)
 		return nil
 	}
-	if errors.Is(failure, apperrors.ErrInterrupted) {
-		return failure
-	}
 	restoreCtx, cancel, ok := s.afterSettle(ctx)
 	if !ok {
 		return failure
@@ -216,13 +225,16 @@ func (s *settler) settleUpdate(
 	return failure
 }
 
-func runFailure(
+func (s *settler) failureOf(
 	rt domainRuntime.ArrowRuntime,
 ) error {
-	if rt.LastReturn.Succeeded() {
-		return nil
+	if !rt.LastReturn.Succeeded() {
+		return fmt.Errorf("update of %s: %w", rt.Ref, apperrors.ErrStepFailed)
 	}
-	return fmt.Errorf("update of %s: %w", rt.Ref, apperrors.ErrStepFailed)
+	if s.handover.isOf(rt.Ref) {
+		return fmt.Errorf("update of %s: nothing took over within %s: %w", rt.Ref, handoverTimeout, apperrors.ErrInterrupted)
+	}
+	return nil
 }
 
 // afterSettle gives the writes that close a settling their own context once
@@ -251,10 +263,6 @@ func (s *settler) commitUpdate(
 	moved := s.targetMoved(ctx, ns, target)
 	if ctx.Err() != nil {
 		return fmt.Errorf("update: record the target of %s: %w", ns, ctx.Err())
-	}
-	if s.isLeaving.Load() && s.isAdopted(ns) {
-		slog.InfoContext(ctx, "update: the build that runs next says whether it took", "ns", ns, "ref", target.Ref)
-		return fmt.Errorf("update of %s to %s: %w", ns, target.Ref, apperrors.ErrInterrupted)
 	}
 	if moved {
 		slog.WarnContext(ctx, "update: target moved during update",
@@ -293,7 +301,7 @@ func (s *settler) Record(
 		return fmt.Errorf("update: read %s to record its version: %w", ns, err)
 	}
 	isThere := row.Resolved.Commit == target.Commit
-	if !isThere && !s.isAdopted(ns) {
+	if !isThere && !s.handover.isOf(ns) {
 		err = s.arrow.Advance(ctx, ns, target, s.manifests.Target(ns, target))
 	}
 	if err != nil {
@@ -303,7 +311,7 @@ func (s *settler) Record(
 	if err := s.reconciled(ctx, ns); err != nil {
 		return err
 	}
-	if !isThere && s.isAdopted(ns) {
+	if !isThere && s.handover.isOf(ns) {
 		return fmt.Errorf("update of %s: it runs %s and not %s: %w", ns, row.Resolved.Ref, target.Ref, apperrors.ErrInterrupted)
 	}
 	return nil
@@ -312,19 +320,21 @@ func (s *settler) Record(
 func (s *settler) Adopted(
 	arrow domain.Namespace,
 ) {
-	bare := arrow.BareNamespace()
-	s.adopted.Store(&bare)
+	s.handover.adopted(arrow)
+}
+
+func (s *settler) Answered() {
+	s.handover.answer()
+}
+
+func (s *settler) IsDecided(
+	ns domain.Namespace,
+) bool {
+	return s.handover.isDecided(ns)
 }
 
 func (s *settler) Leave() {
-	s.isLeaving.Store(true)
-}
-
-func (s *settler) isAdopted(
-	ns domain.Namespace,
-) bool {
-	adopted := s.adopted.Load()
-	return adopted != nil && ns.BareNamespace() == *adopted
+	s.handover.leave()
 }
 
 func (s *settler) reconciled(

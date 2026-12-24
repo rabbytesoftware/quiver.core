@@ -78,6 +78,7 @@ type Lifecycle interface {
 		ctx context.Context,
 		adopted domain.Namespace,
 	)
+	Answered()
 	StopJobs(
 		ctx context.Context,
 	) error
@@ -289,6 +290,11 @@ func (l *lifecycle) StartJobs(
 ) {
 	l.settler.Adopted(adopted)
 	l.jobs.Start(ctx)
+}
+
+func (l *lifecycle) Answered() {
+	l.settler.Answered()
+	l.jobs.Wake()
 }
 
 func (l *lifecycle) StopJobs(

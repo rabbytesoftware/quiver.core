@@ -54,6 +54,8 @@ type fakeCore struct {
 	stopped  chan string
 	holdSize bool
 	stuck    chan struct{}
+
+	isUndecided atomic.Bool
 }
 
 type verdict struct {
@@ -95,6 +97,12 @@ func (f *fakeCore) Refresh(
 	defer f.mu.Unlock()
 	f.refresh = append(f.refresh, job.ID)
 	return nil
+}
+
+func (f *fakeCore) IsDecided(
+	downloadjob.Job,
+) bool {
+	return !f.isUndecided.Load()
 }
 
 func (f *fakeCore) Record(
