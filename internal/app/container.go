@@ -34,6 +34,7 @@ import (
 type Container struct {
 	Arrow      usecases.ArrowUsecase
 	Runtime    usecases.RuntimeUsecase
+	Output     usecases.OutputUsecase
 	Surface    usecases.SurfaceUsecase
 	Collection usecases.CollectionUsecase
 	Search     usecases.SearchUsecase
@@ -269,6 +270,7 @@ func assemble(
 	return &Container{
 		Arrow:      uc.Arrow,
 		Runtime:    uc.Runtime,
+		Output:     uc.Output,
 		Collection: uc.Collection,
 		Search:     uc.Search,
 		Discovery:  uc.Discovery,

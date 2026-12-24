@@ -56,6 +56,27 @@ func (c *client) requestKick() {
 	c.kickOnce.Do(func() { close(c.kick) })
 }
 
+func (c *client) queue(
+	data []byte,
+) bool {
+	select {
+	case c.send <- data:
+		return true
+	case <-c.dead:
+		return false
+	}
+}
+
+func (c *client) leave(
+	completed bool,
+) {
+	if completed {
+		c.requestFinish()
+		return
+	}
+	close(c.done)
+}
+
 func readPump(conn *websocket.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(pongTimeout))
 	conn.SetPongHandler(func(string) error {
