@@ -55,27 +55,6 @@ func TestStart_SingleRunStep(
 	assert.Empty(t, rec.Failed)
 }
 
-func TestWizard_Shutdown_Empty(
-	t *testing.T,
-) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	err = w.Shutdown(context.Background())
-	require.NoError(t, err)
-}
-
-func TestWizard_Shutdown_CancelledContext(
-	t *testing.T,
-) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_ = w.Shutdown(ctx)
-}
-
 func TestWizard_IsTaken_AnyProgramThatHasTheNumber(
 	t *testing.T,
 ) {
@@ -159,19 +138,6 @@ func TestProbe_UnknownStepType_DoesNotDetect(
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrUnknownStepType)
-}
-
-func TestProbe_AfterShutdown_Refused(
-	t *testing.T,
-) {
-	w := newTestWizard(t)
-	require.NoError(t, w.Shutdown(context.Background()))
-
-	err := w.Probe(context.Background(), newTestReq(
-		domainstep.NewRunStep("detect", "exit 0", false, "5s", true),
-	))
-
-	require.ErrorIs(t, err, ErrShuttingDown)
 }
 
 func TestProbe_ShutdownCancelsInFlight(
@@ -457,6 +423,37 @@ func TestWizard_Shutdown_StopsFollowingWithoutSayingItEnded(
 	assert.True(t, w.IsSameProcess(child.process))
 }
 
+func TestWizard_Recognise_AnothersIsFreedOnlyWhenTheNumberWasTakenAfterItWasSaved(
+	t *testing.T,
+) {
+	child := startWaiter(t, os.Args[0])
+	saved := time.Unix(1_000_000, 0)
+	before, later := saved.Add(-time.Hour), saved.Add(time.Hour)
+	tests := map[string]struct {
+		began time.Time
+		since time.Time
+		want  Recognition
+	}{
+		"nothing happened":                      {before, before, RecognitionStranger},
+		"the clock was set forward":             {later, before, RecognitionStranger},
+		"the machine was restarted":             {later, later, RecognitionNobody},
+		"it was restarted and the clock is set": {later.Add(time.Hour), later.Add(time.Hour), RecognitionNobody},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			w := newTestWizard(t).(*wizard)
+			w.runtime = mocks.Clocked{Runtime: w.runtime, Began: tc.began, Since: tc.since}
+
+			_, got := w.Recognise(t.Context(), RecogniseRequest{PID: child.process.PID, WorkDir: t.TempDir(), Before: saved})
+
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestWizard_Recognise_ByWhenItBeganAndWhatIsItsOwn(
 	t *testing.T,
 ) {
@@ -472,7 +469,6 @@ func TestWizard_Recognise_ByWhenItBeganAndWhatIsItsOwn(
 		"the arrow's, from before":        {RecogniseRequest{PID: pid, WorkDir: own, Before: now}, RecognitionArrow},
 		"the arrow's, but it began later": {RecogniseRequest{PID: pid, WorkDir: own, Before: earlier}, RecognitionStranger},
 		"another's, from before":          {RecogniseRequest{PID: pid, WorkDir: other, Before: now}, RecognitionStranger},
-		"another's that began later":      {RecogniseRequest{PID: pid, WorkDir: other, Before: earlier}, RecognitionNobody},
 		"nobody knows when it was saved":  {RecogniseRequest{PID: pid, WorkDir: own}, RecognitionStranger},
 		"nobody knows the folder":         {RecogniseRequest{PID: pid, Before: now}, RecognitionStranger},
 		"nobody has the number":           {RecogniseRequest{WorkDir: own, Before: now}, RecognitionNobody},

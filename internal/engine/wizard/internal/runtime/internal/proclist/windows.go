@@ -60,20 +60,26 @@ func (system) Identify(
 func (system) BeganAt(
 	pid int,
 ) (time.Time, error) {
-	process, err := open(pid)
+	process, err := openWith(windows.PROCESS_QUERY_LIMITED_INFORMATION, pid)
 	if err != nil {
 		return time.Time{}, err
 	}
 	defer func() { _ = windows.CloseHandle(process) }()
 
-	state, err := windows.WaitForSingleObject(process, 0)
+	started, ended, err := lifeOf(process)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("proclist: whether %d has ended: %w", pid, err)
+		return time.Time{}, err
 	}
-	if state != uint32(windows.WAIT_TIMEOUT) {
+	if ended != (windows.Filetime{}) {
 		return time.Time{}, fmt.Errorf("%w: %d", ErrNotRunning, pid)
 	}
-	return startOf(process)
+	return started, nil
+}
+
+func (s system) TakenSince(
+	pid int,
+) (time.Time, error) {
+	return s.BeganAt(pid)
 }
 
 func (system) IsRunning(
@@ -211,10 +217,17 @@ func identityOf(
 func open(
 	pid int,
 ) (windows.Handle, error) {
+	return openWith(readable, pid)
+}
+
+func openWith(
+	access uint32,
+	pid int,
+) (windows.Handle, error) {
 	if pid <= 0 || pid > math.MaxUint32 {
 		return 0, fmt.Errorf("%w: %d", ErrNotRunning, pid)
 	}
-	process, err := windows.OpenProcess(readable, false, uint32(pid))
+	process, err := windows.OpenProcess(access, false, uint32(pid))
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return 0, fmt.Errorf("%w: %d: %w", ErrNotRunning, pid, err)
 	}
@@ -234,11 +247,18 @@ func hasEnded(
 func startOf(
 	process windows.Handle,
 ) (time.Time, error) {
-	var created, exited, kernel, user windows.Filetime
-	if err := windows.GetProcessTimes(process, &created, &exited, &kernel, &user); err != nil {
-		return time.Time{}, fmt.Errorf("proclist: start: %w", err)
+	started, _, err := lifeOf(process)
+	return started, err
+}
+
+func lifeOf(
+	process windows.Handle,
+) (started time.Time, ended windows.Filetime, err error) {
+	var created, kernel, user windows.Filetime
+	if err := windows.GetProcessTimes(process, &created, &ended, &kernel, &user); err != nil {
+		return time.Time{}, windows.Filetime{}, fmt.Errorf("proclist: start: %w", err)
 	}
-	return time.Unix(0, created.Nanoseconds()), nil
+	return time.Unix(0, created.Nanoseconds()), ended, nil
 }
 
 func pathOf(

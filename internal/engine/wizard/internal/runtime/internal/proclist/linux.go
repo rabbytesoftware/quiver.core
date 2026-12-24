@@ -79,6 +79,16 @@ func (l linux) BeganAt(
 	return time.Unix(booted, found.startedAt().UnixNano()), nil
 }
 
+func (l linux) TakenSince(
+	_ int,
+) (time.Time, error) {
+	booted, err := l.bootedAt()
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Unix(booted, 0), nil
+}
+
 func (l linux) IsRunning(
 	process domainRuntime.ProcessID,
 ) bool {

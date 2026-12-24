@@ -155,3 +155,37 @@ func TestWizard_Shutdown_CancelsARunBesideAnArrow(
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, run.Outcome())
 }
+
+func TestWizard_Shutdown_Empty(
+	t *testing.T,
+) {
+	w, err := New(nil, testExtractMaxBytes)
+	require.NoError(t, err)
+
+	err = w.Shutdown(context.Background())
+	require.NoError(t, err)
+}
+
+func TestWizard_Shutdown_CancelledContext(
+	t *testing.T,
+) {
+	w, err := New(nil, testExtractMaxBytes)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = w.Shutdown(ctx)
+}
+
+func TestProbe_AfterShutdown_Refused(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	require.NoError(t, w.Shutdown(context.Background()))
+
+	err := w.Probe(context.Background(), newTestReq(
+		domainstep.NewRunStep("detect", "exit 0", false, "5s", true),
+	))
+
+	require.ErrorIs(t, err, ErrShuttingDown)
+}

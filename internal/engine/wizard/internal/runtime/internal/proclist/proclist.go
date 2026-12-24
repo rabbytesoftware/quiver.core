@@ -17,6 +17,9 @@ type Proclist interface {
 	BeganAt(
 		pid int,
 	) (time.Time, error)
+	TakenSince(
+		pid int,
+	) (time.Time, error)
 	IsRunning(
 		process domainRuntime.ProcessID,
 	) bool

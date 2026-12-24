@@ -9,7 +9,6 @@ import (
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/savednumber"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -293,32 +292,6 @@ func (r *recovery) detached(
 	if recognition == wizardPkg.RecognitionNobody {
 		r.interrupt(ctx, ns, rt)
 	}
-}
-
-func (r *recovery) whose(
-	ctx context.Context,
-	ns domain.Namespace,
-	rt domainRuntime.ArrowRuntime,
-	pid int,
-) (domainRuntime.Process, wizardPkg.Recognition) {
-	recorded, err := savednumber.SavedAt(ctx, r.axRuntime, ns, pid)
-	if err != nil {
-		slog.WarnContext(ctx, "crash recovery: when the number was saved isn't known", "ns", ns, "err", err)
-		return domainRuntime.Process{}, wizardPkg.RecognitionStranger
-	}
-	return r.processes.Recognise(ctx, wizardPkg.RecogniseRequest{PID: pid, WorkDir: folderOf(rt), Before: recorded})
-}
-
-func folderOf(
-	rt domainRuntime.ArrowRuntime,
-) string {
-	if rt.Execution != nil {
-		return rt.Execution.WorkDir
-	}
-	if rt.Process == nil || len(rt.Process.Own) == 0 {
-		return ""
-	}
-	return rt.Process.Own[0]
 }
 
 func identifying(

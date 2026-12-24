@@ -301,10 +301,17 @@ func (w *wizard) Recognise(
 	if isOwn && !isLater {
 		return process, RecognitionArrow
 	}
-	if isLater && !isOwn {
+	if !isOwn && w.isTakenLater(request) {
 		return domainRuntime.Process{}, RecognitionNobody
 	}
 	return domainRuntime.Process{}, RecognitionStranger
+}
+
+func (w *wizard) isTakenLater(
+	request RecogniseRequest,
+) bool {
+	since, err := w.runtime.TakenSince(request.PID)
+	return err == nil && since.After(request.Before.Add(rounding))
 }
 
 func (w *wizard) ownProgram(

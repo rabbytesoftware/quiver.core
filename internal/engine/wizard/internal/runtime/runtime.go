@@ -53,6 +53,9 @@ type Runtime interface {
 	BeganAt(
 		pid int,
 	) (time.Time, error)
+	TakenSince(
+		pid int,
+	) (time.Time, error)
 	PlacesOf(
 		pid int,
 	) []string
@@ -169,6 +172,12 @@ func (r *runtime) BeganAt(
 	pid int,
 ) (time.Time, error) {
 	return r.list.BeganAt(pid)
+}
+
+func (r *runtime) TakenSince(
+	pid int,
+) (time.Time, error) {
+	return r.list.TakenSince(pid)
 }
 
 func (r *runtime) PlacesOf(

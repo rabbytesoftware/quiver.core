@@ -183,9 +183,20 @@ func TestLinux_BeganAt_NobodyKnowsWhenTheMachineStarted_SaysSo(
 	_, err := list.BeganAt(7)
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrNotRunning)
+	_, err = list.TakenSince(7)
+	require.Error(t, err)
 
 	require.NoError(t, os.Remove(filepath.Join(folder, statFile)))
 	_, err = list.BeganAt(7)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.NotErrorIs(t, err, ErrNotRunning)
+}
+
+func TestLinux_TakenSince_IsWhenTheMachineStarted(
+	t *testing.T,
+) {
+	since, err := table(t, thisBoot, runningStat).TakenSince(7)
+
+	require.NoError(t, err)
+	assert.Equal(t, time.Unix(1000, 0), since)
 }

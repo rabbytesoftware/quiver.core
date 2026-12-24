@@ -3,7 +3,6 @@ package runtimeinternal_test
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -439,17 +438,4 @@ func TestRecover_SavedWithoutABirth_IsTakenBackOnlyWhenItIsRecognised(
 			assert.Equal(t, tc.state == domain.ArrowStateRunning, m.runs[arrowPID] != nil)
 		})
 	}
-}
-
-func TestRecover_SavedWithoutABirth_AsksWithWhatTheRowSays(
-	t *testing.T,
-) {
-	before := time.Now()
-	m := &machine{alive: map[int]bool{arrowPID: true}}
-
-	recoverRow(t, m, savedWithoutABirth(domain.ArrowStateRunning, domain.MethodExecute, startedSteps()))
-
-	assert.Equal(t, arrowPID, m.request.PID)
-	assert.Equal(t, "/arrow", m.request.WorkDir)
-	assert.WithinRange(t, m.request.Before, before.Add(-time.Second), time.Now())
 }

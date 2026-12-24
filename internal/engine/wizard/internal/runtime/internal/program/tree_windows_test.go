@@ -36,6 +36,12 @@ func (nobodyRuns) BeganAt(
 	return time.Time{}, proclist.ErrNotRunning
 }
 
+func (n nobodyRuns) TakenSince(
+	pid int,
+) (time.Time, error) {
+	return n.BeganAt(pid)
+}
+
 func (nobodyRuns) IsRunning(
 	domainRuntime.ProcessID,
 ) bool {

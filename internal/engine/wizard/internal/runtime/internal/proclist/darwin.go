@@ -70,6 +70,12 @@ func (darwin) BeganAt(
 	return startOf(proc), nil
 }
 
+func (d darwin) TakenSince(
+	pid int,
+) (time.Time, error) {
+	return d.BeganAt(pid)
+}
+
 func (darwin) IsRunning(
 	process domainRuntime.ProcessID,
 ) bool {

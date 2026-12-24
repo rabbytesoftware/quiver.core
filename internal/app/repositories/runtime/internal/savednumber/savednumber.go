@@ -24,9 +24,8 @@ func SavedAt(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	ns domain.Namespace,
 	pid int,
-) (time.Time, error) {
-	var at time.Time
-	err := axRuntime.Replay(ctx, ns.String(), theFirst, theLast, func(
+) (at time.Time, err error) {
+	err = axRuntime.Replay(ctx, ns.String(), theFirst, theLast, func(
 		_ context.Context,
 		evt asynxModels.Event[domainRuntime.ArrowRuntime],
 	) {

@@ -171,6 +171,9 @@ func TestBeganAt_IsTheTimeOfTheClock(
 	began, err := proclist.New().BeganAt(child.Process.Pid)
 	require.NoError(t, err)
 	assert.WithinRange(t, began, before.Add(-rounding), time.Now().Add(rounding))
+	since, err := proclist.New().TakenSince(child.Process.Pid)
+	require.NoError(t, err)
+	assert.False(t, since.After(began))
 
 	end()
 	gone, err := proclist.New().BeganAt(child.Process.Pid)
