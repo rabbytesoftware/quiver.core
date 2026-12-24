@@ -8,8 +8,18 @@ import (
 )
 
 type OutputService struct {
-	ReadFn   func(ctx context.Context, ns domain.Namespace, method string, lines int) (models.Output, error)
-	FollowFn func(ctx context.Context, ns domain.Namespace, method string, lines int) (models.OutputFeed, error)
+	ReadFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		lines int,
+	) (models.Output, error)
+	FollowFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		lines int,
+	) (models.OutputFeed, error)
 }
 
 func (m *OutputService) Read(

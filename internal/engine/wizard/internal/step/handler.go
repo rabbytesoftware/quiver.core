@@ -15,7 +15,9 @@ type Request struct {
 	OSArch  domain.OS
 	PID     int
 	Output  *os.File
-	Emit    func(models.Event)
+	Emit    func(
+		models.Event,
+	)
 }
 
 type Handler[S any] interface {

@@ -56,7 +56,9 @@ type Container struct {
 	channel  string
 	homeDir  string
 
-	stopOutput func(ctx context.Context) error
+	stopOutput func(
+		ctx context.Context,
+	) error
 }
 
 func (c *Container) Start(

@@ -252,7 +252,9 @@ func TestWindowsProcess_EveryWayToEndIt_ReachesTheChildToo(
 ) {
 	testCases := []struct {
 		name string
-		end  func(Process) error
+		end  func(
+			Process,
+		) error
 	}{
 		{"stop", func(
 			proc Process,

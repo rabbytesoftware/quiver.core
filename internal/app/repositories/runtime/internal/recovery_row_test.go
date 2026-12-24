@@ -59,15 +59,20 @@ func (c seededRow) EmitEvent(
 }
 
 type machine struct {
-	mu      sync.Mutex
-	alive   map[int]bool
-	stuck   bool
-	ended   []int
-	closed  []domain.Namespace
-	runs    map[int]*fakeExecution
-	drains  shutdown.Group
-	prints  *prints
-	resume  func(ctx context.Context, ns domain.Namespace, method, executionID string) string
+	mu     sync.Mutex
+	alive  map[int]bool
+	stuck  bool
+	ended  []int
+	closed []domain.Namespace
+	runs   map[int]*fakeExecution
+	drains shutdown.Group
+	prints *prints
+	resume func(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		executionID string,
+	) string
 	closing bool
 }
 

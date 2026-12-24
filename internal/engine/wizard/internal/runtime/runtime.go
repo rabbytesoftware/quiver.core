@@ -40,7 +40,9 @@ type Runtime interface {
 		sig domainstep.SignalKind,
 	) error
 
-	ProcessAlive(pid int) bool
+	ProcessAlive(
+		pid int,
+	) bool
 
 	StartedAt(
 		pid int,

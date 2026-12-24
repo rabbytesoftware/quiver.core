@@ -46,7 +46,10 @@ type Hooks interface {
 		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 	) error
 	OnSideChanged(
-		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
 	) error
 }
 
@@ -133,7 +136,10 @@ func (h *hooks) OnRuntimePreinstalled(
 }
 
 func (h *hooks) OnSideChanged(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	return errors.Join(
 		h.onDurable("runtime.side_begun.*", fn),

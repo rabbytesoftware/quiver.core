@@ -42,7 +42,9 @@ func TestStream_Completed_SendsEverythingThenCloses(
 ) {
 	s := &streamed{}
 	conn := s.serve(t, func(
-		send func(data []byte) bool,
+		send func(
+			data []byte,
+		) bool,
 	) bool {
 		return send([]byte("one")) && send([]byte("two"))
 	})
@@ -63,7 +65,9 @@ func TestStream_CutShort_ClosesWithoutSayingItCompleted(
 ) {
 	s := &streamed{}
 	conn := s.serve(t, func(
-		func(data []byte) bool,
+		func(
+			data []byte,
+		) bool,
 	) bool {
 		return false
 	})
@@ -80,7 +84,9 @@ func TestStream_ClientLeaves_StopsWriting(
 ) {
 	s := &streamed{}
 	conn := s.serve(t, func(
-		send func(data []byte) bool,
+		send func(
+			data []byte,
+		) bool,
 	) bool {
 		for send([]byte("again")) {
 		}

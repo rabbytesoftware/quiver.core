@@ -448,8 +448,11 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 	boom := errors.New("boom")
 
 	testCases := []struct {
-		name         string
-		arrange      func(f *bracketFixture, cancel context.CancelFunc)
+		name    string
+		arrange func(
+			f *bracketFixture,
+			cancel context.CancelFunc,
+		)
 		wantErr      error
 		wantRestored []bool
 	}{
@@ -1106,7 +1109,10 @@ func TestUpdater_AwaitSettled(t *testing.T) {
 
 func failsWhenReadAgain(
 	err error,
-) func(ctx context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
 	var reads atomic.Int32
 	return func(
 		_ context.Context,

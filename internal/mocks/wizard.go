@@ -15,11 +15,24 @@ type Wizard struct {
 	ProcessAliveFn func(pid int) bool
 	PathStatusFn   func(ctx context.Context) (wizard.PathStatus, error)
 	SetupPathFn    func(ctx context.Context) (wizard.PathStatus, error)
-	IsSameFn       func(pid int, startedAt time.Time) bool
-	AttachFn       func(ctx context.Context, pid int, startedAt time.Time) wizard.Execution
-	DetectFn       func(ctx context.Context, requests []wizard.DetectRequest) ([]wizard.Detection, error)
-	EndProcessFn   func(ctx context.Context, pid int) error
-	BlockStart     chan struct{}
+	IsSameFn       func(
+		pid int,
+		startedAt time.Time,
+	) bool
+	AttachFn func(
+		ctx context.Context,
+		pid int,
+		startedAt time.Time,
+	) wizard.Execution
+	DetectFn func(
+		ctx context.Context,
+		requests []wizard.DetectRequest,
+	) ([]wizard.Detection, error)
+	EndProcessFn func(
+		ctx context.Context,
+		pid int,
+	) error
+	BlockStart chan struct{}
 }
 
 func (m *Wizard) Start(

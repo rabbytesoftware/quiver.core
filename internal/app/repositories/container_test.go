@@ -1034,7 +1034,10 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(
 		name string,
 	) *ucmocks.MockRuntime {
 		fail := func(
-			_ func(context.Context, domainRuntime.ArrowRuntime),
+			_ func(
+				context.Context,
+				domainRuntime.ArrowRuntime,
+			),
 		) error {
 			return boom
 		}
@@ -1085,7 +1088,10 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(
 			name: "collection followed",
 			collection: &ucmocks.MockCollection{
 				OnCollectionFollowedFn: func(
-					_ func(context.Context, domain.Collection),
+					_ func(
+						context.Context,
+						domain.Collection,
+					),
 				) error {
 					return boom
 				},
@@ -1095,7 +1101,10 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(
 			name: "collection unfollowed",
 			collection: &ucmocks.MockCollection{
 				OnCollectionUnfollowedFn: func(
-					_ func(context.Context, domain.Namespace),
+					_ func(
+						context.Context,
+						domain.Namespace,
+					),
 				) error {
 					return boom
 				},
@@ -1130,7 +1139,10 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(
 	)
 
 	captureRuntime := func(
-		fn func(context.Context, domainRuntime.ArrowRuntime),
+		fn func(
+			context.Context,
+			domainRuntime.ArrowRuntime,
+		),
 	) error {
 		runtimeHooks = append(runtimeHooks, fn)
 		return nil
@@ -1151,13 +1163,19 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(
 	}
 	collectionMock := &ucmocks.MockCollection{
 		OnCollectionFollowedFn: func(
-			fn func(context.Context, domain.Collection),
+			fn func(
+				context.Context,
+				domain.Collection,
+			),
 		) error {
 			followedHook = fn
 			return nil
 		},
 		OnCollectionUnfollowedFn: func(
-			fn func(context.Context, domain.Namespace),
+			fn func(
+				context.Context,
+				domain.Namespace,
+			),
 		) error {
 			unfollowedHook = fn
 			return nil

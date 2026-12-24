@@ -60,13 +60,19 @@ type Launch interface {
 type launch struct {
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
 	assembler assembler.Assembler
-	runtimeOf func(ctx context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error)
+	runtimeOf func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error)
 }
 
 func New(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	asm assembler.Assembler,
-	runtimeOf func(ctx context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error),
+	runtimeOf func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error),
 ) Launch {
 	return &launch{axRuntime: axRuntime, assembler: asm, runtimeOf: runtimeOf}
 }

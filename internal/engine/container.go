@@ -248,7 +248,9 @@ func resolveDirs(
 func dirIn(
 	homeDir string,
 	usual func() (string, error),
-	at func(homeDir string) (string, error),
+	at func(
+		homeDir string,
+	) (string, error),
 ) (string, error) {
 	if homeDir == "" {
 		return usual()

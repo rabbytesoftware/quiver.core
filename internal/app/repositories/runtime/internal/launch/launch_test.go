@@ -677,7 +677,10 @@ func TestStateViolation_NamesTheOperationAndTheCurrentState(
 
 func reads(
 	ax asynx.Asynx[domainRuntime.ArrowRuntime],
-) func(ctx context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
 	return func(
 		ctx context.Context,
 		ns domain.Namespace,

@@ -57,8 +57,10 @@ func Wait(
 type waiter struct {
 	method   string
 	previous apidto.ArrowRuntimeDTO
-	onEvent  func(apidto.ArrowRuntimeDTO)
-	began    bool
+	onEvent  func(
+		apidto.ArrowRuntimeDTO,
+	)
+	began bool
 }
 
 func (w *waiter) next(

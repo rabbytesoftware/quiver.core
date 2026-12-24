@@ -30,11 +30,13 @@ type appWatch struct {
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
 	detector  detector
 	folders   folders
-	arrows    func(ctx context.Context) ([]models.ArrowView, error)
-	os        domain.OS
-	ticks     Ticks
-	watching  shutdown.Group
-	once      sync.Once
+	arrows    func(
+		ctx context.Context,
+	) ([]models.ArrowView, error)
+	os       domain.OS
+	ticks    Ticks
+	watching shutdown.Group
+	once     sync.Once
 
 	mu      sync.Mutex
 	leaving map[domain.Namespace]domainRuntime.Process
@@ -44,7 +46,9 @@ func New(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	detector detector,
 	folders folders,
-	arrows func(ctx context.Context) ([]models.ArrowView, error),
+	arrows func(
+		ctx context.Context,
+	) ([]models.ArrowView, error),
 	os domain.OS,
 	ticks Ticks,
 ) AppWatch {

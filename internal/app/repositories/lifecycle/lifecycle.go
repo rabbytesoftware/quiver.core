@@ -95,10 +95,12 @@ type Runtime interface {
 	LookForApps(
 		ctx context.Context,
 	)
-	OnRuntimeEnded(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
+	OnRuntimeEnded(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
 }
 
 // Graph is what the lifecycle needs from the dependency graph.

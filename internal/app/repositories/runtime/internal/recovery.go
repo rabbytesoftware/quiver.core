@@ -16,14 +16,21 @@ import (
 
 const recoveriesAtOnce = 8
 
-type RecoveryOption func(*recovery)
+type RecoveryOption func(
+	r *recovery,
+)
 
 type recovery struct {
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
 	processes processes
 	attacher  attacher
 	hooks     CatalogHooks
-	resume    func(ctx context.Context, ns domain.Namespace, method, executionID string) string
+	resume    func(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		executionID string,
+	) string
 }
 
 func WithHooks(
@@ -37,7 +44,12 @@ func WithHooks(
 }
 
 func WithResume(
-	resume func(ctx context.Context, ns domain.Namespace, method, executionID string) string,
+	resume func(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		executionID string,
+	) string,
 ) RecoveryOption {
 	return func(
 		r *recovery,
@@ -94,7 +106,9 @@ func collectRecoveryNamespaces(
 
 func cataloguedNamespaces(
 	ctx context.Context,
-	listArrows func(ctx context.Context) ([]models.ArrowView, error),
+	listArrows func(
+		ctx context.Context,
+	) ([]models.ArrowView, error),
 ) (found []domain.Namespace) {
 	views, err := listArrows(ctx)
 	if err != nil {

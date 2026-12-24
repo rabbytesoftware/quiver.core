@@ -70,54 +70,78 @@ type Runtime interface {
 		ctx context.Context,
 	) error
 
-	OnRuntimeEnded(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
-	OnRuntimeEndedDurable(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
-	OnRuntimeBegun(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
-	OnRuntimeRecovered(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
-	OnRuntimeDetached(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
-	OnRuntimePIDRecorded(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
-	OnRuntimeSurfaceSet(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
-	OnRuntimeOutdated(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
-	OnRuntimeOutdatedCleared(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
-	OnRuntimeStepAdvanced(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
-	OnRuntimePreinstalled(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
-	OnSideChanged(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
+	OnRuntimeEnded(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
+	OnRuntimeEndedDurable(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
+	OnRuntimeBegun(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
+	OnRuntimeRecovered(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
+	OnRuntimeDetached(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
+	OnRuntimePIDRecorded(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
+	OnRuntimeSurfaceSet(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
+	OnRuntimeOutdated(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
+	OnRuntimeOutdatedCleared(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
+	OnRuntimeStepAdvanced(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
+	OnRuntimePreinstalled(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
+	OnSideChanged(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
 	GetState(
 		ctx context.Context,
 		ns domain.Namespace,

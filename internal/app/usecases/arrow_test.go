@@ -799,7 +799,10 @@ func TestArrowRemove_MethodRunsBeside_IsRefused(
 func answers(
 	row *domainRuntime.ArrowRuntime,
 	err error,
-) func(ctx context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
 	return func(
 		context.Context,
 		domain.Namespace,

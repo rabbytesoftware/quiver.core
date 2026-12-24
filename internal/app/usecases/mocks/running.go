@@ -10,14 +10,33 @@ import (
 
 type MockRunning struct {
 	OnSideChangedFn func(fn func(ctx context.Context, rt domainRuntime.ArrowRuntime)) error
-	LookForAppsFn   func(ctx context.Context)
-	ReadOutputFn    func(ctx context.Context, ns domain.Namespace, method string, lines int) (models.Output, error)
-	FollowOutputFn  func(ctx context.Context, ns domain.Namespace, method string, lines int) (models.OutputFeed, error)
-	RenameOutputFn  func(ctx context.Context, from, to domain.Namespace) error
+	LookForAppsFn   func(
+		ctx context.Context,
+	)
+	ReadOutputFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		lines int,
+	) (models.Output, error)
+	FollowOutputFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		lines int,
+	) (models.OutputFeed, error)
+	RenameOutputFn func(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
 }
 
 func (m *MockRunning) OnSideChanged(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnSideChangedFn != nil {
 		return m.OnSideChangedFn(fn)

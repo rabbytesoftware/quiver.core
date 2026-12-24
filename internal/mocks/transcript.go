@@ -9,13 +9,37 @@ import (
 )
 
 type Transcript struct {
-	OpenFn   func(ctx context.Context, key transcript.Key) (*os.File, error)
-	TailFn   func(ctx context.Context, key transcript.Key, lines int) (transcript.Excerpt, error)
-	FollowFn func(ctx context.Context, key transcript.Key, lines int) (transcript.Feed, error)
-	WatchFn  func(ctx context.Context, key transcript.Key) error
-	CloseFn  func(ctx context.Context, key transcript.Key) error
-	RenameFn func(ctx context.Context, from, to domain.Namespace) error
-	RemoveFn func(ctx context.Context, owner domain.Namespace) error
+	OpenFn func(
+		ctx context.Context,
+		key transcript.Key,
+	) (*os.File, error)
+	TailFn func(
+		ctx context.Context,
+		key transcript.Key,
+		lines int,
+	) (transcript.Excerpt, error)
+	FollowFn func(
+		ctx context.Context,
+		key transcript.Key,
+		lines int,
+	) (transcript.Feed, error)
+	WatchFn func(
+		ctx context.Context,
+		key transcript.Key,
+	) error
+	CloseFn func(
+		ctx context.Context,
+		key transcript.Key,
+	) error
+	RenameFn func(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
+	RemoveFn func(
+		ctx context.Context,
+		owner domain.Namespace,
+	) error
 }
 
 func (m *Transcript) Open(

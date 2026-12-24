@@ -134,7 +134,9 @@ func WaitForRuntime(
 	ns string,
 	want string,
 	timeout time.Duration,
-	cond func(rt dto.ArrowRuntimeDTO) bool,
+	cond func(
+		rt dto.ArrowRuntimeDTO,
+	) bool,
 ) dto.ArrowRuntimeDTO {
 	t.Helper()
 

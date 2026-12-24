@@ -137,7 +137,9 @@ func eventWriter(
 
 func jsonWriter(
 	w io.Writer,
-) func(event outputdto.EventDTO) error {
+) func(
+	event outputdto.EventDTO,
+) error {
 	encoder := json.NewEncoder(w)
 	return func(
 		event outputdto.EventDTO,
@@ -148,7 +150,9 @@ func jsonWriter(
 
 func textWriter(
 	w io.Writer,
-) func(event outputdto.EventDTO) error {
+) func(
+	event outputdto.EventDTO,
+) error {
 	return func(
 		event outputdto.EventDTO,
 	) error {

@@ -54,12 +54,18 @@ type Printout interface {
 
 type printout struct {
 	transcript transcript.Transcript
-	runtimeOf  func(ctx context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error)
+	runtimeOf  func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error)
 }
 
 func New(
 	kept transcript.Transcript,
-	runtimeOf func(ctx context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error),
+	runtimeOf func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error),
 ) Printout {
 	return &printout{transcript: kept, runtimeOf: runtimeOf}
 }

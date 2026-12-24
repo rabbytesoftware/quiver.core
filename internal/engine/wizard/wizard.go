@@ -73,7 +73,9 @@ type Wizard interface {
 		ctx context.Context,
 	) error
 
-	ProcessAlive(pid int) bool
+	ProcessAlive(
+		pid int,
+	) bool
 
 	IsSameProcess(
 		pid int,
@@ -167,8 +169,12 @@ func (w *wizard) Start(
 func admitted(
 	caller context.Context,
 	req RunRequest,
-	run func(ctx context.Context),
-) func(ctx context.Context) {
+	run func(
+		ctx context.Context,
+	),
+) func(
+	ctx context.Context,
+) {
 	if EndsWithCore(req) {
 		return run
 	}
@@ -194,7 +200,9 @@ func isOneShotMethod(
 
 func outlive(
 	ctx context.Context,
-	run func(ctx context.Context),
+	run func(
+		ctx context.Context,
+	),
 ) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

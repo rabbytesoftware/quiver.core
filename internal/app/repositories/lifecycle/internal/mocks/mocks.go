@@ -180,8 +180,10 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.ArrowState, error)
-	LookForAppsFn func(ctx context.Context)
-	GetRuntimeFn  func(
+	LookForAppsFn func(
+		ctx context.Context,
+	)
+	GetRuntimeFn func(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domainRuntime.ArrowRuntime, error)

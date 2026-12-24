@@ -40,7 +40,9 @@ func followOutput(
 	}
 
 	apiws.Stream(c, leave, func(
-		send func(data []byte) bool,
+		send func(
+			data []byte,
+		) bool,
 	) bool {
 		return writeOutput(feed, send)
 	})
@@ -48,7 +50,9 @@ func followOutput(
 
 func writeOutput(
 	feed models.OutputFeed,
-	send func(data []byte) bool,
+	send func(
+		data []byte,
+	) bool,
 ) bool {
 	for text := range feed.Text {
 		if !sendEvent(send, outputdto.TextEventFrom(feed, text)) {
@@ -62,7 +66,9 @@ func writeOutput(
 }
 
 func sendEvent(
-	send func(data []byte) bool,
+	send func(
+		data []byte,
+	) bool,
 	event outputdto.EventDTO,
 ) bool {
 	data, err := json.Marshal(event)

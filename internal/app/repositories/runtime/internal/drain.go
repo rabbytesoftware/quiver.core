@@ -49,7 +49,11 @@ func (d *drain) events(
 	exec wizardPkg.Execution,
 ) {
 	d.report = drainReport{}
-	for evt, ok := d.next(ctx, exec); ok; evt, ok = d.next(ctx, exec) {
+	for {
+		evt, ok := d.next(ctx, exec)
+		if !ok {
+			return
+		}
 		d.apply(context.WithoutCancel(ctx), evt)
 	}
 }

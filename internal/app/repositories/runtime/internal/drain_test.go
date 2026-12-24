@@ -730,6 +730,19 @@ func emitAll(
 	exec.close()
 }
 
+func endsInto(
+	ended *[]int,
+	err error,
+) *mocks.Wizard {
+	return &mocks.Wizard{EndProcessFn: func(
+		_ context.Context,
+		pid int,
+	) error {
+		*ended = append(*ended, pid)
+		return err
+	}}
+}
+
 func TestDrain_ProgramStartsAfterItsRunIsOver_IsEnded(
 	t *testing.T,
 ) {
@@ -742,7 +755,9 @@ func TestDrain_ProgramStartsAfterItsRunIsOver_IsEnded(
 		return err
 	}
 	tests := map[string]struct {
-		before func(ax asynx.Asynx[domainRuntime.ArrowRuntime]) error
+		before func(
+			ax asynx.Asynx[domainRuntime.ArrowRuntime],
+		) error
 		events []wizard.Event
 		fails  error
 	}{
@@ -773,13 +788,7 @@ func TestDrain_ProgramStartsAfterItsRunIsOver_IsEnded(
 			exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
 			emitAll(exec, tt.events)
 			var ended []int
-			w := &mocks.Wizard{EndProcessFn: func(
-				_ context.Context,
-				pid int,
-			) error {
-				ended = append(ended, pid)
-				return tt.fails
-			}}
+			w := endsInto(&ended, tt.fails)
 
 			runtimeinternal.SuperviseExecution(t.Context(), exec,
 				wizard.RunRequest{Namespace: testNs(), Method: domain.MethodExecute}, runID, runtimeinternal.CatalogHooks{}, w, ax)

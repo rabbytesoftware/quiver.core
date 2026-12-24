@@ -437,7 +437,10 @@ func TestGroup_EveryWayToEndIt_ReachesTheChildToo(
 	const waiting = "sleep 300 & echo $!; wait"
 	testCases := []struct {
 		name string
-		end  func(context.CancelFunc, Process) error
+		end  func(
+			context.CancelFunc,
+			Process,
+		) error
 	}{
 		{"kill", func(
 			_ context.CancelFunc,
