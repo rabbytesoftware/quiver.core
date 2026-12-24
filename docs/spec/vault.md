@@ -426,6 +426,9 @@ nothing.
 | A folder or `folders.json` can't be read, or the new list can't be put in place | An error, nothing changes. |
 | The new list is in place, but its folder can't be flushed or the copy can't be written | An error, though the folder is given. Calling it again finds it done and brings the copy up to date. |
 
+`MovedFolders` lists every row that has the folder of another one, with the row it came from, so a
+rename that was cut off can be found.
+
 `Rehome(to, from)` undoes it, for as long as `from` was given no new files. A folder that isn't
 on disk is given all the same, since its drive may only be away. An empty folder is removed only
 when it is a real one: a link stays, and so does what it points at.

@@ -1768,7 +1768,7 @@ const docTemplate = `{
         },
         "/download/{job}": {
             "delete": {
-                "description": "Takes a waiting job out of the queue and deletes its files. A job whose steps have started can no longer be cancelled.",
+                "description": "Takes a waiting job out of the queue and deletes its files. A job whose steps have started can no longer be cancelled, except a switch: its steps are ended and the arrow stays the version it was.",
                 "tags": [
                     "downloads"
                 ],

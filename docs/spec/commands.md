@@ -91,6 +91,10 @@ A `models.Release` holds all that is needed from the host, so whoever runs the s
 
 Asking again for a switch that already wrote its row changes nothing and succeeds, also once the old row is gone: `SwitchedFrom` and `Resolved` say it is the same one. Any other row under the new name is `ErrAlreadyExists`. A target without a commit, the same version, another repository, or a commit selector in capitals is `ErrInvalidNamespace`; a manifest that can't be read, or without a file name, is `ErrInvalidManifest`; an old row that isn't there is `ErrNotFound`. A new field of `domain.Arrow` has to be given a row in this table, and a test fails until it is.
 
+### `ForgetSwitch` (`arrow.switch_forgotten`)
+
+Clears `SwitchedFrom`. Before a row is written under a name, every row that was switched away from that name forgets it (`advance.ReleaseName`): the name belongs to a new arrow from then on. So `SwitchedFrom` names a row that is in the library only while a switch between the two isn't finished, and the next start can finish it ([usecases.md §8.2](usecases.md)).
+
 ### `SetUserInstalled` (`arrow.user_installed`)
 
 Promotes an existing arrow to user-installed status without mutating any other field. Used when a user explicitly adds an arrow that was previously pulled in only as a transitive dependency, and when an adoption lands on such a row. Validation requires the aggregate to exist.
@@ -237,7 +241,7 @@ Takes the badge away once nothing newer is ahead. It is refused while dependenci
 
 ### `InheritState` (`runtime.inherited`)
 
-Writes the runtime of the name an arrow was switched to. `Runtime.Inherit(from, to)` sends it with the old runtime and then forgets that one. Everything is carried over: the last returns, the process on record, and which programs were left running. Only `Ref`, `State` (`ready`) and `PendingDepSync` (none: a switch settles its dependencies itself) are new. The heir has the last run of the old one, and that is how a repeated `Inherit` finds that only the forgetting is left.
+Writes the runtime of the name an arrow was switched to. `Runtime.Inherit(from, to)` sends it with the old runtime and then forgets that one. Everything is carried over: the last returns, the process on record, and which programs were left running. Only `Ref`, `State` (`ready`) and `PendingDepSync` (none: a switch settles its dependencies itself) are new. The heir has the last run of the old one, and that is how a repeated `Inherit` finds that only the forgetting is left. An heir that is installed and has another last run is another arrow: `ErrAlreadyExists`.
 
 ### `SettleDepSync` (`runtime.deps_settled`)
 

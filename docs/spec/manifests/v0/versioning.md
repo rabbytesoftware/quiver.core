@@ -66,6 +66,8 @@ the library, each with a folder and a runtime of its own, and an arrow can't be 
 name that is taken. **A plain update still never changes what a row follows.** Only a switch
 does, and nothing starts one but the user.
 
+quiver.core's own row goes another way (§10.2).
+
 ---
 
 ## 2. Selectors
@@ -815,9 +817,13 @@ On every boot `selfarrow.EnsureRegistered`:
 1. Does nothing for an unstamped build (`version` empty or `dev`).
 2. Adopts the embedded `ARROW.md` offline as `quiver.core@<channel>` with
    `Resolved{version, commit, commit}` — kind `channel:pointer` when the build is published
-   under the channel's own name (`nightly-latest`), `channel:ordered` otherwise (`stable`,
-   `beta`, `hotfix`) — or as `quiver.core@<version>`, a `pin:tag`, when no channel is known.
-   An existing row keeps the kind it was stored with.
+   under the channel's own name (`nightly-latest`), `channel:ordered` when its version is one
+   of that channel (`stable-26.5` of `stable`), and `channel` when the setting names another
+   channel than the build is from, since only the repository can say what that one is — or as
+   `quiver.core@<version>`, a `pin:tag`, when no channel is known.
+   An existing row keeps the kind it was stored with, except an ordered one that has to be
+   `channel` by this rule: it would go on following the channel of the build, so it is
+   written again.
 3. Settles the row's runtime: an absent runtime is marked ready; an `outdated` badge left
    over from before this build's own update is cleared when the row has nothing available.
 4. Launches an immediate version check.
@@ -826,6 +832,16 @@ On every boot `selfarrow.EnsureRegistered`:
 
 Because the identity is the channel, an update of core keeps `quiver.core@stable` for its
 whole life; the boot after an update only moves `Resolved` onto the new build.
+
+**Switching it.** `POST /v0/arrow/{ns}/switch` on this row moves nothing of what an ordinary
+switch moves. `lifecycle` asks `selfarrow.Follower`, which writes `arrows.self_update_channel`
+and does at once what the next boot would do: the row becomes `quiver.core@<channel>` and the
+one before is removed. Then the row is updated like any other (§10.3). So the row, the setting
+and the next start agree at every moment. Only a channel can be followed, because that is what
+the setting holds; anything else is `channel_not_found`. The switch is refused while an update
+of the row waits or runs, and in a build without a version. When the row can't be moved, the
+setting goes back to what it was. When the update fails, or is cancelled, the row still follows
+the new channel and stays outdated, and updating it tries again.
 
 ### 10.3 How core updates itself
 

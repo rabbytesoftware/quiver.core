@@ -317,6 +317,9 @@ When the job is done the arrow is `{ns}` with the new selector, and the old name
 | 422 | `version_needed` | Another arrow names this version, or keeps it for its files. `detail.namespaces` says who |
 | 422 | what an update is refused for | A missing value, a port that is taken, no target for this platform |
 | 502 | `fetch_failed` | The repository can't be read |
+| 409 | `work_dir_taken` | The new version already has a folder with files of its own. Usually found by the job |
+
+Quiver's own arrow follows a channel only (400 `channel_not_found` otherwise). Its switch writes `arrows.self_update_channel`, moves the row at once and answers with the job of an **update**, or 200 when nothing is ahead ([versioning.md §10.2](manifests/v0/versioning.md)).
 
 Every rule is asked again when the job's turn comes. What refuses it then is the job's `failure`, and nothing was changed. While the steps run and the arrow is moved, every other request for the old or the new name answers `state_violation`.
 
@@ -555,7 +558,7 @@ Every install, every update and every switch of an installed arrow is a job in o
 | POST | `/download/{job}/pause` | Pauses the queue. The job must be at the front |
 | POST | `/download/{job}/resume` | Lets the queue go on. The same rule |
 | POST | `/download/{job}/move` | Body `{"position": 2}`. 0 is "Download now", and also ends a pause. A number past the end means last |
-| DELETE | `/download/{job}` | Cancels a job whose steps haven't started |
+| DELETE | `/download/{job}` | Cancels a job whose steps haven't started, or a switch at any time before its steps ended well |
 
 All of them answer **200**. `GET /download` answers `{"paused": bool, "jobs": [...]}`:
 
@@ -579,6 +582,8 @@ A job is `installing` from the moment its files are here until the arrow's row i
 | `download_already_installing` | The arrow is at rest, but its job isn't finished: it installs a dependency, stages the new version, or records the row. Also for a dependency that a switch is installing |
 
 A job that is still `queued` or `downloading` refuses neither. It is cancelled.
+
+Cancelling a switch whose steps run answers 200 at once. Its steps are ended, what was installed only for it is taken away again, and the job is `cancelled`; the arrow is the version it was. When the steps ended well in the same moment, the switch is done instead and the job is `done`. Once the arrow is being moved, cancelling answers 422 like for any other job.
 
 Errors: 400 (no position, or a negative one), 404 (no such job), 422 (it isn't at the front, its steps started, or it is finished), 500.
 
