@@ -23,3 +23,10 @@ type Job struct {
 	FinishedAt time.Time          `json:"finishedAt,omitzero" yaml:"finishedAt,omitempty"`
 	Ending     *Ending            `json:"ending,omitempty" yaml:"ending,omitempty"`
 }
+
+func (j Job) Names() []domain.Namespace {
+	if j.SwitchTo == "" {
+		return []domain.Namespace{j.Namespace}
+	}
+	return []domain.Namespace{j.Namespace, j.SwitchTo}
+}
