@@ -1608,7 +1608,7 @@ const docTemplate = `{
         },
         "/health": {
             "get": {
-                "description": "Returns {\"status\":\"ok\"} when the daemon is running.",
+                "description": "Returns {\"status\":\"ok\"} once Core is ready. While it still waits for its folder it returns 503 with {\"status\":\"starting\",\"reason\":\"...\"}, where reason says what it waits for. Neither answer has the envelope of the other endpoints.",
                 "produces": [
                     "application/json"
                 ],
@@ -1619,6 +1619,15 @@ const docTemplate = `{
                 "responses": {
                     "200": {
                         "description": "Daemon is healthy",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Core is starting",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
