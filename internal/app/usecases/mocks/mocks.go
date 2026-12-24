@@ -395,6 +395,14 @@ func (m *MockArrow) TargetUnmoved(
 	return true, nil
 }
 
+func (m *MockArrow) ManifestAt(
+	_ context.Context,
+	ns domain.Namespace,
+	_ domain.Available,
+) (*domain.Arrow, error) {
+	return &domain.Arrow{Namespace: ns}, nil
+}
+
 func (m *MockArrow) RefreshToTarget(
 	ctx context.Context,
 	ns domain.Namespace,

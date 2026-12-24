@@ -67,6 +67,11 @@ type Advancer interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) (*domain.Arrow, error)
+	ManifestAt(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+	) (*domain.Arrow, error)
 	// AddDependency catalogues the row a dependency declaration installs, if
 	// it is not catalogued yet, and returns its identity.
 	AddDependency(

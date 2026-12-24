@@ -117,6 +117,22 @@ func (a *advancer) RefreshToTarget(
 	return m, nil
 }
 
+func (a *advancer) ManifestAt(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+) (*domain.Arrow, error) {
+	if target.Commit == "" {
+		return nil, fmt.Errorf("manifest at %s of %s: target has no commit: %w", target.Ref, ns, apperrors.ErrInvalidNamespace)
+	}
+	m, _, _, err := a.manifestAt(ctx, ns, target, false)
+	if err != nil {
+		return nil, fmt.Errorf("manifest at %s of %s: %w", target.Ref, ns, MapResolveErr(err))
+	}
+	m.Namespace = ns
+	return m, nil
+}
+
 // AddDependency catalogues the row a dependency declaration installs and
 // returns its identity. A declaration resolves the same way an install does,
 // so a bare one lands on its repository's default channel. A row that

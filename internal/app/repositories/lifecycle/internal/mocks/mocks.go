@@ -30,6 +30,7 @@ type MockArrow struct {
 		ns domain.Namespace,
 		target domain.Available,
 	) (bool, error)
+	ManifestAtFn      func(ctx context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error)
 	RefreshToTargetFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -101,6 +102,17 @@ func (m *MockArrow) TargetUnmoved(
 		return m.TargetUnmovedFn(ctx, ns, target)
 	}
 	return true, nil
+}
+
+func (m *MockArrow) ManifestAt(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+) (*domain.Arrow, error) {
+	if m.ManifestAtFn != nil {
+		return m.ManifestAtFn(ctx, ns, target)
+	}
+	return &domain.Arrow{Namespace: ns}, nil
 }
 
 func (m *MockArrow) RefreshToTarget(

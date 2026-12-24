@@ -354,6 +354,37 @@ func TestRefreshToTarget_AsynxFailures(t *testing.T) {
 	}
 }
 
+func TestManifestAt_ReadsATargetWithoutTouchingTheRow(
+	t *testing.T,
+) {
+	ax := newTestAsynxArrow(t)
+	seedSelectorRow(t, ax, rollingNs(), domain.SelectorChannel, domain.Resolved{Ref: "nightly-latest", Commit: "c1"})
+	before, err := ax.Get(t.Context(), rollingNs().String())
+	require.NoError(t, err)
+	m := &mocks.Manifold{ResolveArrowAtCommitResult: &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Target"}}}
+	cat := newTestable(&arrowStoreMocks.MockCQRS{}, ax, &mocks.Vault{PutArrowErr: assert.AnError}, m)
+
+	got, err := cat.ManifestAt(t.Context(), rollingNs(), domain.Available{Ref: "nightly-latest", Commit: "c2"})
+
+	require.NoError(t, err)
+	assert.Equal(t, &domain.Arrow{Namespace: rollingNs(), ArrowMeta: domain.ArrowMeta{Name: "Target"}}, got)
+	after, err := ax.Get(t.Context(), rollingNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+}
+
+func TestManifestAt_Fails(
+	t *testing.T,
+) {
+	cat := newTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), &mocks.Vault{}, &mocks.Manifold{ResolveArrowAtCommitErr: assert.AnError})
+
+	_, err := cat.ManifestAt(t.Context(), rollingNs(), domain.Available{Ref: "nightly-latest"})
+	require.ErrorIs(t, err, apperrors.ErrInvalidNamespace)
+
+	_, err = cat.ManifestAt(t.Context(), rollingNs(), domain.Available{Ref: "nightly-latest", Commit: "c2"})
+	require.ErrorIs(t, err, apperrors.ErrFetchFailed)
+}
+
 func TestAddDependency_AddsTheIdentityTheSelectorResolvesTo(t *testing.T) {
 	ctx := context.Background()
 	axArrow := newTestAsynxArrow(t)
