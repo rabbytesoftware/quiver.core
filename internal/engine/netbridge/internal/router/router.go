@@ -91,7 +91,7 @@ func (r *router) Close(
 	port int,
 	protocol netbridge.Protocol,
 ) error {
-	r.change(port, func(l lease) lease { return l.closing(r.wallClock(), r.asked) })
+	r.change(port, func(l lease) lease { return l.closing(r.wallClock()) })
 	err := r.ask(ctx, func(known []strategies.Strategy) error { return reverse(ctx, known, port, protocol) })
 	if err != nil {
 		return err

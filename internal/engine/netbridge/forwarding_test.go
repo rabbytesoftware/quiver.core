@@ -244,13 +244,14 @@ func closesWhatTheRouterRefusedToClose(
 	f.reserve(t, game, tcp("GAME_PORT", free[0]))
 	f.expose(t, game, "GAME_PORT")
 	f.StartRenewal(context.Background())
+	synctest.Wait()
 	f.router.Refuse(errRouter)
 	f.expose(t, game)
 	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}, f.ports(t, game))
 	f.router.Refuse(nil)
 	f.router.Asked()
 
-	f.tickAfter(30 * time.Minute)
+	f.tickAfter(30 * time.Second)
 	assert.Equal(t, []string{asksClose(free[0])}, f.router.Asked())
 
 	f.tickAfter(30 * time.Minute)
@@ -264,6 +265,7 @@ func endsWithItsLease(
 	f.reserve(t, game, tcp("GAME_PORT", free[0]))
 	f.expose(t, game, "GAME_PORT")
 	f.StartRenewal(context.Background())
+	synctest.Wait()
 	f.router.Refuse(errRouter)
 	f.expose(t, game)
 	f.router.Asked()

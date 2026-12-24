@@ -114,11 +114,11 @@ func TestLease_OfAPortThatCannotBeClosed(
 	r := router.New(found(gateway), time.Hour, at.now)
 
 	require.Error(t, r.Close(t.Context(), 9000, tcp))
-	assert.Equal(t, known{mayBeOpen: true}, whatIsKnown(r))
+	assert.Equal(t, known{mayBeOpen: true, due: true}, whatIsKnown(r), "it is asked again at the next look")
 
 	at.pass(30 * time.Minute)
-	assert.Equal(t, known{mayBeOpen: true, due: true}, whatIsKnown(r))
 	require.Error(t, r.Close(t.Context(), 9000, tcp))
+	assert.Equal(t, known{mayBeOpen: true, due: true}, whatIsKnown(r))
 
 	at.pass(30 * time.Minute)
 	assert.Equal(t, known{due: true}, whatIsKnown(r), "its lease is over")

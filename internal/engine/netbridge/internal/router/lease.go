@@ -51,10 +51,9 @@ func (l lease) refused(
 
 func (l lease) closing(
 	now time.Time,
-	asked time.Duration,
 ) lease {
 	l.openUntil = time.Time{}
-	l.askAgainAt = now.Add(asked / 2)
+	l.askAgainAt = now
 	return l
 }
 
