@@ -37,10 +37,12 @@ func opener(
 	t *testing.T,
 	browser string,
 	asked pipe,
+	running pipe,
 ) string {
 	t.Helper()
-	script := filepath.Join(t.TempDir(), "open.sh")
-	require.NoError(t, os.WriteFile(script, []byte("'"+browser+"' '"+asked.path+"' &\n"), 0o600))
+	script, greeting := filepath.Join(t.TempDir(), "open.sh"), filepath.Join(t.TempDir(), "greeting")
+	require.NoError(t, os.WriteFile(greeting, []byte("the browser runs\n"), 0o600))
+	require.NoError(t, os.WriteFile(script, []byte("'"+browser+"' '"+greeting+"' '"+asked.path+"' > '"+running.path+"' &\n"), 0o600))
 	return "sh '" + script + "'"
 }
 
@@ -50,7 +52,7 @@ func TestExecute_OpensThePersonsBrowserAndEnds_IsOver(
 	browser, asked := installBrowser(t), newPipe(t)
 	w := newTestWizard(t)
 
-	rec := runSync(t.Context(), w, methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked))))
+	rec := runSync(t.Context(), w, methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked, newPipe(t)))))
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
 	requireRunningFrom(t, w, browser)
@@ -59,12 +61,12 @@ func TestExecute_OpensThePersonsBrowserAndEnds_IsOver(
 func TestStop_TheAppAndTheBrowserItOpenedBothRun_OnlyTheAppEnds(
 	t *testing.T,
 ) {
-	browser, asked, ready := installBrowser(t), newPipe(t), newPipe(t)
+	browser, asked, running := installBrowser(t), newPipe(t), newPipe(t)
 	w := newTestWizard(t)
 	req := methodRequest(t, domain.MethodExecute,
-		runStep(opener(t, browser, asked)+"; echo ready > '"+ready.path+"'; read line < '"+newPipe(t).path+"'"))
+		runStep(opener(t, browser, asked, running)+"; read line < '"+newPipe(t).path+"'"))
 	run := w.Start(t.Context(), req)
-	ready.hear(t)
+	running.hear(t)
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, runSync(t.Context(), w, stopRequest(req)).Outcome)
 
@@ -77,7 +79,7 @@ func TestExecute_TheArrowIsThatBrowser_IsStoppedWithAllOfIt(
 ) {
 	browser, asked := installBrowser(t), newPipe(t)
 	named := methodRequest(t, domain.MethodExecute, runStep("cd / && '"+browser+"' '"+asked.path+"' & exit 0"))
-	placed := methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked)))
+	placed := methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked, newPipe(t))))
 	placed.WorkDir = filepath.Dir(browser)
 
 	for name, req := range map[string]RunRequest{"named in its command": named, "placed by it": placed} {
