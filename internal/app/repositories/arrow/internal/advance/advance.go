@@ -19,19 +19,12 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
-// Advancer moves catalog rows: it records what is ahead of a row, stages a
-// target's manifest, advances a row in place and adopts installed state.
 type Advancer interface {
-	// Advance moves ns's row in place to target, refreshing its cached
-	// manifest to the one at target's commit.
 	Advance(
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
 	) error
-	// Adopt registers already-installed state for ns from manifest bytes the
-	// caller holds, named filename, creating the row or advancing it, without
-	// any network.
 	Adopt(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -40,28 +33,20 @@ type Advancer interface {
 		manifest []byte,
 		filename string,
 	) error
-	// AdoptInstalled registers resolvedRef, settled against the live remote,
-	// as what ns's identity already has installed, and adopts it.
 	AdoptInstalled(
 		ctx context.Context,
 		ns domain.Namespace,
 		resolvedRef string,
 	) error
-	// CheckAvailable re-resolves ns against a live snapshot, records what is
-	// ahead of it as its Available (nil when current) and returns it.
 	CheckAvailable(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Available, error)
-	// TargetUnmoved reports whether target's ref still stands at target's
-	// commit on the remote right now.
 	TargetUnmoved(
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
 	) (bool, error)
-	// RefreshToTarget stages the manifest at target's commit on ns's row,
-	// leaving what is installed untouched, and returns it.
 	RefreshToTarget(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -72,8 +57,6 @@ type Advancer interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) (*domain.Arrow, error)
-	// AddDependency catalogues the row a dependency declaration installs, if
-	// it is not catalogued yet, and returns its identity.
 	AddDependency(
 		ctx context.Context,
 		ns domain.Namespace,

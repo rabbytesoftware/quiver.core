@@ -2,7 +2,6 @@ package usecases
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,9 +17,11 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// newUC wires the usecase to a real lifecycle over the same mocks, so a test
-// observes what reaches the repositories.
-func newUC(a *ucmocks.MockArrow, rt *ucmocks.MockRuntime, g *ucmocks.MockGraph) RuntimeUsecase {
+func newUC(
+	a *ucmocks.MockArrow,
+	rt *ucmocks.MockRuntime,
+	g *ucmocks.MockGraph,
+) RuntimeUsecase {
 	return NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, ""))
 }
 
@@ -58,9 +59,9 @@ func TestRuntimeStart_DelegatesToRuntime(t *testing.T) {
 	}
 }
 
-// Every built-in is a fact about the execution, so a request that sets one is
-// asking for something Quiver cannot honour and must be told so.
-func TestRuntimeUsecase_ReservedVariable_RejectedOnEveryEntryPoint(t *testing.T) {
+func TestRuntimeUsecase_ReservedVariable_RejectedOnEveryEntryPoint(
+	t *testing.T,
+) {
 	entryPoints := map[string]func(uc RuntimeUsecase, vars map[string]string) error{
 		"install": func(uc RuntimeUsecase, vars map[string]string) error {
 			_, _, err := uc.Install(context.Background(), "github.com/user/repo@v1", vars)
@@ -79,41 +80,45 @@ func TestRuntimeUsecase_ReservedVariable_RejectedOnEveryEntryPoint(t *testing.T)
 	}
 
 	for entry, call := range entryPoints {
-		for _, name := range domain.ReservedVariableNames() {
-			t.Run(entry+"/"+name, func(t *testing.T) {
-				reached := false
-				rt := &ucmocks.MockRuntime{
-					MockRuntimeOrders: ucmocks.MockRuntimeOrders{
-						PrepareFn: func(_ context.Context, _ domainRuntime.RunOrder) error {
-							reached = true
-							return nil
-						},
-					},
-					BeginUninstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
-						reached = true
-						return nil
-					},
-					BeginExecutionFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) error {
-						reached = true
-						return nil
-					},
-				}
-				uc := newUC(&ucmocks.MockArrow{}, rt, &ucmocks.MockGraph{})
-
-				err := call(uc, map[string]string{name: "hijacked"})
-
-				if !errors.Is(err, apperrors.ErrReservedVariable) {
-					t.Fatalf("expected ErrReservedVariable, got %v", err)
-				}
-				if reached {
-					t.Fatal("request reached the runtime repository instead of being rejected")
-				}
-			})
-		}
+		t.Run(entry, func(t *testing.T) { requireRefusedReserved(t, call) })
 	}
 }
 
-func TestRuntimeUsecase_SeveralReservedVariables_RejectsDeterministically(t *testing.T) {
+func requireRefusedReserved(
+	t *testing.T,
+	call func(uc RuntimeUsecase, vars map[string]string) error,
+) {
+	t.Helper()
+	for _, name := range domain.ReservedVariableNames() {
+		var reached []string
+		uc := newUC(&ucmocks.MockArrow{}, runtimeNoting(&reached), &ucmocks.MockGraph{})
+
+		err := call(uc, map[string]string{name: "hijacked"})
+
+		require.ErrorIs(t, err, apperrors.ErrReservedVariable, name)
+		require.Empty(t, reached, name)
+	}
+}
+
+func runtimeNoting(
+	reached *[]string,
+) *ucmocks.MockRuntime {
+	note := func(name string) error {
+		*reached = append(*reached, name)
+		return nil
+	}
+	return &ucmocks.MockRuntime{
+		MockRuntimeOrders: ucmocks.MockRuntimeOrders{
+			PrepareFn: func(context.Context, domainRuntime.RunOrder) error { return note("prepare") },
+		},
+		BeginUninstallFn: func(context.Context, domain.Namespace, map[string]string) error { return note("uninstall") },
+		BeginExecutionFn: func(context.Context, domain.Namespace, string, map[string]string) error { return note("execute") },
+	}
+}
+
+func TestRuntimeUsecase_SeveralReservedVariables_RejectsDeterministically(
+	t *testing.T,
+) {
 	uc := newUC(&ucmocks.MockArrow{}, &ucmocks.MockRuntime{}, &ucmocks.MockGraph{})
 
 	vars := map[string]string{}
@@ -129,7 +134,9 @@ func TestRuntimeUsecase_SeveralReservedVariables_RejectsDeterministically(t *tes
 	}
 }
 
-func TestRuntimeUsecase_NonReservedVariable_ReachesTheRepository(t *testing.T) {
+func TestRuntimeUsecase_NonReservedVariable_ReachesTheRepository(
+	t *testing.T,
+) {
 	var gotInstall, gotUninstall, gotExecute map[string]string
 	rt := &ucmocks.MockRuntime{
 		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
@@ -351,7 +358,9 @@ func TestRuntimeGetRuntime_ResolvesBareNamespace(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-func TestRuntimeUsecase_ThinVerbs_ReachTheLifecycle(t *testing.T) {
+func TestRuntimeUsecase_ThinVerbs_ReachTheLifecycle(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/app@stable")
 	var calls []string
 	lc := &ucmocks.MockLifecycle{

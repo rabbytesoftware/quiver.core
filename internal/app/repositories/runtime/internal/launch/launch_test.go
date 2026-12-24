@@ -645,10 +645,9 @@ func TestPrepare_ByTheStateOfTheArrow(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			state := func(context.Context, domain.Namespace) (domain.ArrowState, error) { return tc.state, nil }
 			ax := newTestAsynxRuntime(t)
 
-			err := launch.New(ax, successAssembler(), state).Prepare(t.Context(), tc.order)
+			err := launch.New(ax, successAssembler(), always(tc.state)).Prepare(t.Context(), tc.order)
 
 			assert.Equal(t, tc.wantErr, err)
 			exists, existsErr := ax.Exists(t.Context(), testNs().String())
@@ -656,6 +655,12 @@ func TestPrepare_ByTheStateOfTheArrow(
 			assert.False(t, exists, "preparing begins nothing")
 		})
 	}
+}
+
+func always(
+	state domain.ArrowState,
+) func(context.Context, domain.Namespace) (domain.ArrowState, error) {
+	return func(context.Context, domain.Namespace) (domain.ArrowState, error) { return state, nil }
 }
 
 func TestPrepare_Fails(

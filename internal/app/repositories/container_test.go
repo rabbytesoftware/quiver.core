@@ -124,7 +124,9 @@ func newTestAsynxCollection(t *testing.T) asynx.Asynx[domain.Collection] {
 	return ax
 }
 
-func newTestContainer(t *testing.T) *repositories.Container {
+func newTestContainer(
+	t *testing.T,
+) *repositories.Container {
 	t.Helper()
 
 	db, err := adapterSQLite.OpenDB(":memory:")
@@ -168,9 +170,6 @@ func newTestContainer(t *testing.T) *repositories.Container {
 	return c
 }
 
-// newTestContainerWithVaultAndManifold builds a container with a real vault
-// and an injected manifold, so tests can assert on the manifold call count a
-// resolution path actually produces.
 func newTestContainerWithVaultAndManifold(
 	t *testing.T,
 	v vault.Vault,
@@ -232,7 +231,9 @@ func (c testFollowCmd) EmitEvent(_ *domain.Collection) domain.Collection {
 	return domain.Collection{Namespace: c.ns}
 }
 
-func TestNew_RuntimeWiringFails_ReleasesCollectionStore(t *testing.T) {
+func TestNew_RuntimeWiringFails_ReleasesCollectionStore(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -282,7 +283,9 @@ func TestNew_Success_ReturnsNonNilContainer(t *testing.T) {
 	assert.NotNil(t, c.Cascade)
 }
 
-func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
+func TestNew_OnArrowAdded_TriggersSyncDependencies(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -322,7 +325,6 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	// Add an arrow with a dependency so SyncDependencies writes edges.
 	ns := domain.Namespace("github.com/user/myapp@v1.0.0")
 	depNs := domain.Namespace("github.com/user/dep@v0.1.0")
 
@@ -340,17 +342,14 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
 
 	var syncCalled atomic.Bool
 
-	// Wire a second callback to detect sync.
 	require.NoError(t, c.Arrow.OnArrowAdded(func(_ context.Context, _ domain.Namespace, _ domain.Arrow) error {
 		syncCalled.Store(true)
 		return nil
 	}))
 
-	// Trigger SyncDependencies directly to verify graph accepts it.
 	err = c.Graph.SyncDependencies(context.Background(), ns, arrow)
 	require.NoError(t, err)
 
-	// Verify HasDependents reports the dep edge was written.
 	hasDeps, err := c.Graph.HasDependents(context.Background(), depNs, domain.Namespace(""))
 	require.NoError(t, err)
 	assert.True(t, hasDeps, "expected dep edge to exist after SyncDependencies")
@@ -397,7 +396,6 @@ func TestRegisterHubProjections_WiresWithoutError(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// stubHub satisfies apphub.WebSocketHub without importing the hub package.
 type stubHub struct {
 	arrowBroadcasts   atomic.Int32
 	runtimeBroadcasts atomic.Int32
@@ -425,8 +423,6 @@ func (h *stubHub) BroadcastDownloads(
 
 // ─── Shutdown ─────────────────────────────────────────────────────────────────
 
-// shutdownRecorder builds a Container whose three aggregates append their name
-// to order when drained, so the drain sequence is observable.
 func shutdownRecorder(
 	order *[]string,
 	runtimeErr error,
@@ -463,7 +459,9 @@ func shutdownRecorder(
 	}
 }
 
-func TestContainer_Shutdown_DrainsRuntimeBeforeArrow(t *testing.T) {
+func TestContainer_Shutdown_DrainsRuntimeBeforeArrow(
+	t *testing.T,
+) {
 	var order []string
 
 	c := shutdownRecorder(&order, nil)
@@ -473,7 +471,9 @@ func TestContainer_Shutdown_DrainsRuntimeBeforeArrow(t *testing.T) {
 		"arrow must drain last among the arrow-related aggregates so a lost MarkInstalled cannot leave a ready runtime with no installed ref")
 }
 
-func TestContainer_Shutdown_RunsEveryPhaseDespiteFailure(t *testing.T) {
+func TestContainer_Shutdown_RunsEveryPhaseDespiteFailure(
+	t *testing.T,
+) {
 	var order []string
 	drainErr := errors.New("drain boom")
 
@@ -486,7 +486,9 @@ func TestContainer_Shutdown_RunsEveryPhaseDespiteFailure(t *testing.T) {
 		"a failed drain must not skip the remaining aggregates")
 }
 
-func TestContainer_Shutdown_CollectsEveryPhaseError(t *testing.T) {
+func TestContainer_Shutdown_CollectsEveryPhaseError(
+	t *testing.T,
+) {
 	runtimeErr := errors.New("runtime boom")
 	collectionErr := errors.New("collection boom")
 	arrowErr := errors.New("arrow boom")
@@ -508,15 +510,14 @@ func TestContainer_Shutdown_CollectsEveryPhaseError(t *testing.T) {
 	assert.ErrorIs(t, err, arrowErr)
 }
 
-func TestContainer_Shutdown_SlowRuntimeDrain_DoesNotStarveTheOthers(t *testing.T) {
+func TestContainer_Shutdown_SlowRuntimeDrain_DoesNotStarveTheOthers(
+	t *testing.T,
+) {
 	var collectionRan, arrowRan bool
 	var collectionCtxErr, arrowCtxErr error
 
 	c := &repositories.Container{
 		Cascade: &ucmocks.MockCascade{},
-		// The runtime drain of an arrow whose process will not die: it holds on
-		// until its own budget runs out. Sharing one context makes that budget the
-		// whole of ctx, and every aggregate after it drains on a dead one.
 		Runtime: &ucmocks.MockRuntime{ShutdownFn: func(ctx context.Context) error {
 			<-ctx.Done()
 			return ctx.Err()
@@ -1053,7 +1054,9 @@ func TestWireCallbacks_RegisteredReactionsDriveGraphAndCascade(t *testing.T) {
 
 // ─── RegisterHubProjections ──────────────────────────────────────────────────
 
-func TestRegisterHubProjections_PropagatesRegistrationErrors(t *testing.T) {
+func TestRegisterHubProjections_PropagatesRegistrationErrors(
+	t *testing.T,
+) {
 	boom := errors.New("register failed")
 
 	runtimeHook := func(name string) *ucmocks.MockRuntime {
@@ -1086,7 +1089,8 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(t *testing.T) {
 
 	testCases := []struct {
 		name       string
-		collection *ucmocks.MockCollection
+		downloads  ucmocks.MockDownloadQueue
+		collection ucmocks.MockCollection
 	}{
 		{name: "begun"},
 		{name: "ended"},
@@ -1098,11 +1102,21 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(t *testing.T) {
 		{name: "outdated cleared"},
 		{name: "step advanced"},
 		{name: "preinstalled"},
-		{name: "downloads changed"},
-		{name: "downloads progressed"},
+		{
+			name: "downloads changed",
+			downloads: ucmocks.MockDownloadQueue{
+				OnChangedFn: func(func(context.Context, downloadjob.Queue)) error { return boom },
+			},
+		},
+		{
+			name: "downloads progressed",
+			downloads: ucmocks.MockDownloadQueue{
+				OnProgressFn: func(func(context.Context, string, downloadjob.Progress)) error { return boom },
+			},
+		},
 		{
 			name: "collection followed",
-			collection: &ucmocks.MockCollection{
+			collection: ucmocks.MockCollection{
 				OnCollectionFollowedFn: func(_ func(context.Context, domain.Collection)) error {
 					return boom
 				},
@@ -1110,36 +1124,19 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(t *testing.T) {
 		},
 		{
 			name: "collection unfollowed",
-			collection: &ucmocks.MockCollection{
+			collection: ucmocks.MockCollection{
 				OnCollectionUnfollowedFn: func(_ func(context.Context, domain.Namespace)) error {
 					return boom
 				},
 			},
 		},
 	}
-
-	refuse := map[string]*ucmocks.MockDownloadQueue{
-		"downloads changed": {
-			OnChangedFn: func(func(context.Context, downloadjob.Queue)) error { return boom },
-		},
-		"downloads progressed": {
-			OnProgressFn: func(func(context.Context, string, downloadjob.Progress)) error { return boom },
-		},
-	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			downloads, refused := refuse[tc.name]
-			if !refused {
-				downloads = &ucmocks.MockDownloadQueue{}
-			}
-			coll := tc.collection
-			if coll == nil {
-				coll = &ucmocks.MockCollection{}
-			}
 			c := &repositories.Container{
 				Runtime:    runtimeHook(tc.name),
-				Downloads:  downloads,
-				Collection: coll,
+				Downloads:  &tc.downloads,
+				Collection: &tc.collection,
 			}
 
 			err := c.RegisterHubProjections(&stubHub{})
@@ -1150,9 +1147,9 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(t *testing.T) {
 	}
 }
 
-// Every registered hook must reach the hub, or a client never learns the state
-// changed.
-func TestRegisterHubProjections_RegisteredHooksBroadcast(t *testing.T) {
+func TestRegisterHubProjections_RegisteredHooksBroadcast(
+	t *testing.T,
+) {
 	var (
 		runtimeHooks   []func(context.Context, domainRuntime.ArrowRuntime)
 		followedHook   func(context.Context, domain.Collection)
@@ -1206,13 +1203,11 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(t *testing.T) {
 
 // ─── New: construction failures ──────────────────────────────────────────────
 
-func TestNew_GraphFails_ReturnsError(t *testing.T) {
+func TestNew_GraphFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
-	// arrow is constructed before graph, so a globally broken db (e.g. closed)
-	// would surface as an arrow failure instead. A view squatting on graph's
-	// table name leaves arrow's own tables untouched and fails only graph's
-	// migration.
 	require.NoError(t, db.Exec("CREATE VIEW graph_dep_edges AS SELECT 1 as from_namespace").Error)
 
 	axArrow := newTestAsynxArrow(t)
@@ -1237,7 +1232,9 @@ func TestNew_GraphFails_ReturnsError(t *testing.T) {
 
 var errSubscribeBoom = errors.New("subscribe boom")
 
-func TestNew_ArrowFails_ReturnsError(t *testing.T) {
+func TestNew_ArrowFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1269,7 +1266,9 @@ func TestNew_ArrowFails_ReturnsError(t *testing.T) {
 	assert.Nil(t, c)
 }
 
-func TestNew_CollectionFails_ReturnsError(t *testing.T) {
+func TestNew_CollectionFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1282,7 +1281,6 @@ func TestNew_CollectionFails_ReturnsError(t *testing.T) {
 		_ = axCollection.Shutdown(context.Background())
 	})
 
-	// A directory is not a database file.
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, t.TempDir(),
 		nil, nil, nil, nil,
@@ -1294,7 +1292,9 @@ func TestNew_CollectionFails_ReturnsError(t *testing.T) {
 	assert.Nil(t, c)
 }
 
-func TestNew_PairingCodeFails_ReturnsError(t *testing.T) {
+func TestNew_PairingCodeFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1318,7 +1318,9 @@ func TestNew_PairingCodeFails_ReturnsError(t *testing.T) {
 	assert.Nil(t, c)
 }
 
-func TestNew_DeviceFails_ReturnsError(t *testing.T) {
+func TestNew_DeviceFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 

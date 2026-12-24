@@ -118,13 +118,17 @@ func TestFetch_NamesWhatFailed(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			w := &mocks.Wizard{
-				FetchFn: func(context.Context, wizardPkg.RunRequest, func(downloadjob.Progress)) error { return tc.err },
-			}
+			w := &mocks.Wizard{FetchFn: failingWith(tc.err)}
 
 			err := prefetch.New(resolvingTo(assembler.ResolvedExecution{}, nil), w).Fetch(t.Context(), order(), nil)
 
 			assert.Equal(t, tc.want, err)
 		})
 	}
+}
+
+func failingWith(
+	err error,
+) func(context.Context, wizardPkg.RunRequest, func(downloadjob.Progress)) error {
+	return func(context.Context, wizardPkg.RunRequest, func(downloadjob.Progress)) error { return err }
 }

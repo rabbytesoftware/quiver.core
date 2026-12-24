@@ -194,7 +194,9 @@ func TestShutdown_WizardError(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestShutdown_WizardError_StillDrainsAggregate(t *testing.T) {
+func TestShutdown_WizardError_StillDrainsAggregate(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	wizardErr := errors.New("process refused to stop")
@@ -263,7 +265,9 @@ func TestShutdown_SlowWizard_HandsTheAggregateALiveContext(t *testing.T) {
 		"the aggregate drain must get a share of its own, not the one the wizard spent")
 }
 
-func TestShutdown_SlowWizard_StillDrainsAggregate(t *testing.T) {
+func TestShutdown_SlowWizard_StillDrainsAggregate(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
@@ -738,7 +742,9 @@ func newPlanningRuntime(
 	return lc
 }
 
-func TestBeginInstall_RunsAndRecordsTheStepsTheWizardPlans(t *testing.T) {
+func TestBeginInstall_RunsAndRecordsTheStepsTheWizardPlans(
+	t *testing.T,
+) {
 	ns := testNs()
 	arrow := plannedArrow(ns)
 	started := make(chan wizardPkg.RunRequest, 1)
@@ -768,7 +774,9 @@ func TestBeginInstall_RunsAndRecordsTheStepsTheWizardPlans(t *testing.T) {
 	}
 }
 
-func TestBeginInstall_ArrowUnreadableWhilePlanning_Fails(t *testing.T) {
+func TestBeginInstall_ArrowUnreadableWhilePlanning_Fails(
+	t *testing.T,
+) {
 	ns := testNs()
 	boom := errors.New("catalog closed")
 	reads := 0
@@ -1017,7 +1025,9 @@ func (e *scriptedExecution) Events() <-chan wizardPkg.Event          { return e.
 func (e *scriptedExecution) Done() <-chan struct{}                   { return e.done }
 func (e *scriptedExecution) Outcome() domainRuntime.ExecutionOutcome { return e.outcome }
 
-func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t *testing.T) {
+func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(
+	t *testing.T,
+) {
 	ns := testNs()
 	var mu sync.Mutex
 	arrow := &domain.Arrow{
@@ -1083,7 +1093,9 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t
 	assert.Len(t, runs, 0)
 }
 
-func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutRetrying(t *testing.T) {
+func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutRetrying(
+	t *testing.T,
+) {
 	ns := testNs()
 	var refreshed atomic.Bool
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {

@@ -11,7 +11,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 )
 
-// Container holds all adapter-layer event and snapshot stores, paired per aggregate.
 type Container struct {
 	Arrow       Stores
 	Runtime     Stores
@@ -46,8 +45,9 @@ func WithHomeDir(dir string) Option {
 	return func(o *adapterOpts) { o.homeDir = dir }
 }
 
-// New constructs all adapter event and snapshot stores.
-func New(opts ...Option) (*Container, error) {
+func New(
+	opts ...Option,
+) (*Container, error) {
 	cfg := adapterOpts{}
 	for _, o := range opts {
 		o(&cfg)
