@@ -107,6 +107,11 @@ type Manifold interface {
 		ref string,
 		commit string,
 	) (*domain.Arrow, []byte, string, error)
+
+	RepoMetadata(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (domain.RepoMetadata, error)
 }
 
 // StableChannel is the channel a tag belongs to when it carries no channel
@@ -383,4 +388,15 @@ func (m *manifold) ResolveCollection(
 		return nil, err
 	}
 	return m.ParseCollection(data, namespace)
+}
+
+func (m *manifold) RepoMetadata(
+	ctx context.Context,
+	ns domain.Namespace,
+) (domain.RepoMetadata, error) {
+	host, ok := m.hosts(ns)
+	if !ok {
+		return domain.RepoMetadata{}, fmt.Errorf("manifold: repo metadata %s: %w", ns, ErrNoHost)
+	}
+	return host.RepoMetadata(ctx, ns)
 }

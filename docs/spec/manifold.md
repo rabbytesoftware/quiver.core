@@ -25,6 +25,7 @@ The `Manifold` interface is the only surface the app layer imports.
 | `ListChannels` | `ctx`, `namespace` | `[]ChannelInfo`, `error` |
 | `Snapshot` | `ctx`, `namespace` | `domain.RefSnapshot` (cached), `error` |
 | `FreshSnapshot` | `ctx`, `namespace` | `domain.RefSnapshot` (read live, refreshes the cache), `error` |
+| `RepoMetadata` | `ctx`, `namespace` | `domain.RepoMetadata`: what the namespace's host says about the repository (description, owner avatar, stars), `error` |
 
 `ResolveArrow` returns the raw bytes alongside the parsed aggregate so the app layer (Vault, primarily) can persist exactly what was fetched without re-serializing. The filename is whichever of `ARROW.md` / `arrow.yaml` / `<auid>.md` / `<auid>.yaml` was actually picked up.
 
@@ -33,6 +34,8 @@ The `Manifold` interface is the only surface the app layer imports.
 The parsing itself is `internal/parser`: translate, the rules before compiling, compile, the rules after. Every error `ParseArrow` returns wraps `ErrInvalidManifest`, so a caller can tell bad content from a failed fetch without reading the text. `ResolveArrow` and `ResolveCollection` hand it what they fetched.
 
 `ResolveArrowAtCommit` is how every install, adoption and advance reads a manifest: at the commit the selector points at (`namespace.WithRef(commit)`), which raw-file hosts serve as a ref. `ref` is the ref that commit was resolved from (`Resolved.Ref`, the update's target ref, or the admitted ref of an adoption). When the fetch at the commit fails for any reason other than an invalid manifest — the clone path only checks out tags and branches, so a self-hosted git server never serves a SHA — it falls back to `namespace.WithRef(ref)`: the resolved ref, never the namespace's own selector, which for a channel or constraint (`stable`, `v1.*`) names no git ref at all. No fallback runs when `ref` is empty or is the commit itself. The ref may have moved since it was resolved. Only the update bracket verifies the commit afterwards (its snapshot re-check before it stamps anything); an add or an adoption on such a host records the snapshot's commit, so a tag that moved in between is simply offered as an update by the next check.
+
+`RepoMetadata` asks the host of the namespace and is `ErrNoHost` when none serves it. `Stars` is nil when the host doesn't say, which is not the same as 0. Only GitHub answers: its repository API, one metered request per repository, whose answer the provider keeps for one hour and whose failure for ten minutes. A repository that moved is followed by its redirect. Every other host is `ErrNoRepoMetadata`. The only caller is the arrow repository's star check ([subscriptions.md](./subscriptions.md)); Fletcher never asks it (§4.1).
 
 ### 2.1 Ref snapshots, selectors and drift
 
@@ -609,6 +612,7 @@ After all compiled rules run, the manifold ruleset adds one more check: `len(man
 | Validation | `aerrors.ErrInvalidManifest` (via `RuleError.Unwrap`); also `aerrors.ErrNoSupportedPlatform` | Ruleset |
 | Assembly/compile | Wrapped errors from selector (`AmbiguousTargetError`, `ErrNoTargetForOS`) and base-chain walk | Compiler / selector |
 | Selector | `manifold.ErrUnknownSelector` — a selector that names no channel, ref, glob or commit, a constraint no tag matches, or a target absent from the snapshot; transport failures while listing refs are wrapped | `versioning/internal/{selector,drift,admit}`, ref lister |
+| Repository facts | `manifold.ErrNoHost`; the host's own errors as they are | `RepoMetadata` |
 | Synthesis | `fletcher.NotFletchableError` wrapped in `resolver.ErrManifestNotFound` (§4.1); transient failures as `resolver.ErrFetchFailed` | Fletcher |
 
 Callers use `errors.Is` for the sentinels and `errors.As` for `RuleErrors` / `AmbiguousTargetError` to extract structured detail.

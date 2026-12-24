@@ -45,6 +45,9 @@ type Manifold struct {
 	ResolveArrowAtCommitFilename string
 	ResolveArrowAtCommitErr      error
 
+	RepoMetadataResult domain.RepoMetadata
+	RepoMetadataErr    error
+
 	// ResolveArrowCalls counts every ResolveArrow invocation, so a test can
 	// assert a cache hit skipped the manifold entirely rather than only
 	// checking the returned value.
@@ -169,4 +172,11 @@ func (m *Manifold) ResolveArrowAtCommit(
 		return m.ResolveArrowAtCommitFn(ctx, ns, ref, commit)
 	}
 	return m.ResolveArrowAtCommitResult, m.ResolveArrowAtCommitRaw, m.ResolveArrowAtCommitFilename, m.ResolveArrowAtCommitErr
+}
+
+func (m *Manifold) RepoMetadata(
+	_ context.Context,
+	_ domain.Namespace,
+) (domain.RepoMetadata, error) {
+	return m.RepoMetadataResult, m.RepoMetadataErr
 }

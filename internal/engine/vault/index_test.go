@@ -775,3 +775,100 @@ func TestIndex_Upsert_DuplicateTagInManifest(t *testing.T) {
 	require.Equal(t, []string{"browser", "web"}, rows[0].Meta.Arrow.Tags,
 		"a repeated tag must be stored once, not fail the write")
 }
+
+func starsMeta(
+	stars int,
+) IndexMeta {
+	meta := testMeta()
+	meta.Stars = stars
+	return meta
+}
+
+func TestIndex_FindStars(
+	t *testing.T,
+) {
+	now := time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC)
+	type found struct {
+		ns    domain.Namespace
+		stars int
+		at    time.Time
+	}
+	testCases := []struct {
+		name  string
+		found []found
+		ask   domain.Namespace
+		want  *int
+	}{
+		{name: "never seen", ask: "github.com/u/r"},
+		{
+			name:  "never learned",
+			found: []found{{ns: "github.com/u/r@v1", at: now}},
+			ask:   "github.com/u/r",
+		},
+		{
+			name:  "any version answers for the repository",
+			found: []found{{ns: "github.com/u/r@v1", stars: 42, at: now}},
+			ask:   "github.com/u/r@v2",
+			want:  new(42),
+		},
+		{
+			name:  "an arrow of a collection reads its repository",
+			found: []found{{ns: "github.com/u/r@v1", stars: 42, at: now}},
+			ask:   "github.com/u/r/tool@v1",
+			want:  new(42),
+		},
+		{
+			name: "the newest find wins",
+			found: []found{
+				{ns: "github.com/u/r@v2", stars: 50, at: now},
+				{ns: "github.com/u/r@v1", stars: 42, at: now.Add(-time.Hour)},
+			},
+			ask:  "github.com/u/r",
+			want: new(50),
+		},
+		{
+			name:  "a fork is a repository of its own",
+			found: []found{{ns: "github.com/u/r@v1", stars: 42, at: now}},
+			ask:   "github.com/fork/r",
+		},
+		{
+			name:  "expired",
+			found: []found{{ns: "github.com/u/r@v1", stars: 42, at: now.Add(-testIndexTTL)}},
+			ask:   "github.com/u/r",
+		},
+		{
+			name: "a later write without a number keeps the one learned",
+			found: []found{
+				{ns: "github.com/u/r@v1", stars: 42, at: now.Add(-time.Hour)},
+				{ns: "github.com/u/r@v1", at: now},
+			},
+			ask:  "github.com/u/r",
+			want: new(42),
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			idx := newTestIndex(t)
+			for _, f := range tc.found {
+				require.NoError(t, idx.upsert(f.ns, ManifestFile{Filename: "ARROW.md"}, starsMeta(f.stars), f.at, testIndexTTL))
+			}
+
+			got, err := idx.findStars(tc.ask, now)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestIndex_FindStars_QueryError(
+	t *testing.T,
+) {
+	idx := newTestIndex(t)
+	require.NoError(t, idx.db.Exec(`DROP TABLE vault_arrows`).Error)
+
+	got, err := idx.findStars("github.com/u/r", time.Unix(0, 0))
+
+	require.Error(t, err)
+	assert.Nil(t, got)
+}
