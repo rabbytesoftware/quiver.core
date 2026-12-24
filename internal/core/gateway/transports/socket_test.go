@@ -10,19 +10,29 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway/transports"
 )
 
-// tempSocketPath returns a short unique socket path safe on macOS (UNIX_PATH_MAX = 104).
-func tempSocketPath(t *testing.T) string {
+func tempSocketPath(
+	t *testing.T,
+) string {
 	t.Helper()
-	f, err := os.CreateTemp("", "qv-*.sock")
+	dir, err := os.MkdirTemp("", "qv-")
 	require.NoError(t, err)
-	path := f.Name()
-	f.Close()
-	os.Remove(path)
-	t.Cleanup(func() { os.Remove(path) })
-	return path
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(dir)) })
+	return filepath.Join(dir, "s")
+}
+
+func leaveUnansweredSocket(
+	t *testing.T,
+	path string,
+) {
+	t.Helper()
+	ln, err := net.Listen("unix", path)
+	require.NoError(t, err)
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	require.NoError(t, ln.Close())
 }
 
 func TestSocketTransport_Listen_Fresh(t *testing.T) {
@@ -160,46 +170,143 @@ func TestSocketTransport_Listen_ChmodError(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "socket file should be cleaned up after chmod failure")
 }
 
-func TestSocketListener_Close_RemovesFile(t *testing.T) {
+func TestSocketTransport_Listen_LeavesTheSocketOfWhoeverHoldsTheClaim(
+	t *testing.T,
+) {
 	path := tempSocketPath(t)
-
-	transport := transports.NewSocket(path)
-
-	ln, err := transport.Listen()
+	claim, err := filelock.TryHold(path + ".lock")
+	require.NoError(t, err)
+	defer claim.Close()
+	leaveUnansweredSocket(t, path)
+	before, err := os.Stat(path)
 	require.NoError(t, err)
 
-	require.NoError(t, ln.Close())
+	_, err = transports.NewSocket(path).Listen()
 
-	_, err = os.Stat(path)
-	assert.True(t, os.IsNotExist(err), "socket file should be removed after Close")
+	require.ErrorIs(t, err, transports.ErrDaemonRunning)
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(before, after))
 }
 
-// The production bug, as a regression test: a daemon that loses a race for
-// its own socket path must not be able to delete the winner's live socket on
-// its way out. This reproduces the race directly rather than the timing that
-// causes it -- two listeners never need to race in real time for the second
-// one's Close to run after a third party has already replaced the file at
-// this path, which is why the fix checks file identity rather than trying to
-// prevent the race itself.
-func TestSocketListener_Close_LeavesAnotherListenersSocketAlone(t *testing.T) {
+func TestSocketTransport_Listen_ClaimThatCannotBeMade(
+	t *testing.T,
+) {
 	path := tempSocketPath(t)
+	require.NoError(t, os.Mkdir(path+".lock", 0o700))
 
-	transport := transports.NewSocket(path)
+	_, err := transports.NewSocket(path).Listen()
 
-	loser, err := transport.Listen()
-	require.NoError(t, err, "the loser must bind successfully to reproduce the race: only its Close, afterwards, is the hazard")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, transports.ErrDaemonRunning)
+	assert.NoFileExists(t, path)
+}
 
-	// Stand-in for a second daemon that won the same path: removes the
-	// loser's file and binds its own fresh listener there, exactly what
-	// handleStale + net.Listen do together for a real second process.
-	require.NoError(t, os.Remove(path))
-	winner, err := net.Listen("unix", path)
+func TestSocketTransport_Listen_AfterARefusalTheClaimIsFree(
+	t *testing.T,
+) {
+	path := tempSocketPath(t)
+	older, err := net.Listen("unix", path)
 	require.NoError(t, err)
-	defer winner.Close()
+	_, err = transports.NewSocket(path).Listen()
+	require.ErrorIs(t, err, transports.ErrDaemonRunning)
+	require.NoError(t, older.Close())
 
-	require.NoError(t, loser.Close(), "the loser's own Close must still report success")
+	ln, err := transports.NewSocket(path).Listen()
 
+	require.NoError(t, err)
+	assert.NoError(t, ln.Close())
+}
+
+func TestSocketTransport_Listen_SecondWhileTheFirstHasBoundAndDoesNotListenYet(
+	t *testing.T,
+) {
+	path := tempSocketPath(t)
+	bound := make(chan struct{})
+	goOn := make(chan struct{})
+	listen := func(
+		network string,
+		address string,
+	) (net.Listener, error) {
+		leaveUnansweredSocket(t, address)
+		close(bound)
+		<-goOn
+		return listenOnOwnFile(network, address)
+	}
+	first := listenAsync(transports.NewHeldSocket(path, listen, os.Remove))
+	<-bound
+
+	second, err := transports.NewSocket(path).Listen()
+	close(goOn)
+	winner := <-first
+
+	require.NoError(t, winner.err)
+	defer winner.ln.Close()
+	require.ErrorIs(t, err, transports.ErrDaemonRunning)
+	assert.Nil(t, second)
+	assertAnswers(t, path)
+}
+
+func TestSocketTransport_Listen_TwoStartersOnALeftoverFile(
+	t *testing.T,
+) {
+	path := tempSocketPath(t)
+	leaveUnansweredSocket(t, path)
+	aboutToRemove := make(chan struct{})
+	goOn := make(chan struct{})
+	remove := func(
+		path string,
+	) error {
+		close(aboutToRemove)
+		<-goOn
+		return os.Remove(path)
+	}
+	first := listenAsync(transports.NewHeldSocket(path, net.Listen, remove))
+	<-aboutToRemove
+
+	second, err := transports.NewSocket(path).Listen()
+	close(goOn)
+	winner := <-first
+
+	require.NoError(t, winner.err)
+	defer winner.ln.Close()
+	require.ErrorIs(t, err, transports.ErrDaemonRunning)
+	assert.Nil(t, second)
+	assertAnswers(t, path)
+}
+
+type listening struct {
+	ln  net.Listener
+	err error
+}
+
+func listenAsync(
+	transport transports.Transport,
+) <-chan listening {
+	done := make(chan listening, 1)
+	go func() {
+		ln, err := transport.Listen()
+		done <- listening{ln: ln, err: err}
+	}()
+	return done
+}
+
+func listenOnOwnFile(
+	network string,
+	address string,
+) (net.Listener, error) {
+	if err := os.Remove(address); err != nil {
+		return nil, err
+	}
+	return net.Listen(network, address)
+}
+
+func assertAnswers(
+	t *testing.T,
+	path string,
+) {
+	t.Helper()
 	conn, err := net.Dial("unix", path)
-	require.NoError(t, err, "the winner's socket must still be dialable after the loser's Close ran")
-	conn.Close()
+	require.NoError(t, err)
+	assert.NoError(t, conn.Close())
 }

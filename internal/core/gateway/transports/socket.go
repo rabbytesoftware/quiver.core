@@ -4,83 +4,106 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 )
 
+const claimSuffix = ".lock"
+
 var chmod = os.Chmod
 
-// ErrDaemonRunning is returned when a Quiver daemon already owns the socket path or named pipe.
 var ErrDaemonRunning = errors.New("gateway: daemon already running")
 
 type socketTransport struct {
-	path string
+	path   string
+	listen func(
+		network string,
+		address string,
+	) (net.Listener, error)
+	remove func(
+		path string,
+	) error
 }
 
-// NewSocket returns a Transport that binds a Unix domain socket at path.
 func NewSocket(
 	path string,
 ) Transport {
-	return &socketTransport{path: path}
+	return &socketTransport{path: path, listen: net.Listen, remove: os.Remove}
 }
 
 func (s *socketTransport) Listen() (net.Listener, error) {
-	// internal.PrepareGateway now binds this before internal.New ever runs --
-	// on a genuine first boot that includes whatever used to create the
-	// Quiver home directory itself (core.New, by way of the log file it
-	// opens), so this can no longer assume the directory is already there.
 	dir := filepath.Dir(s.path)
 	if err := fns.MkdirAll(context.Background(), dir, 0o750); err != nil {
 		return nil, fmt.Errorf("gateway: socket: mkdir %s: %w", dir, err)
 	}
 
+	claim, err := s.claim()
+	if err != nil {
+		return nil, err
+	}
+
+	ln, err := s.bind(claim)
+	if err != nil {
+		return nil, errors.Join(err, claim.Close())
+	}
+	return ln, nil
+}
+
+func (s *socketTransport) claim() (io.Closer, error) {
+	claim, err := filelock.TryHold(s.path + claimSuffix)
+	if errors.Is(err, filelock.ErrHeld) {
+		return nil, ErrDaemonRunning
+	}
+	if err != nil {
+		return nil, fmt.Errorf("gateway: socket: claim %s: %w", s.path, err)
+	}
+	return claim, nil
+}
+
+func (s *socketTransport) bind(
+	claim io.Closer,
+) (net.Listener, error) {
 	if err := s.handleStale(); err != nil {
 		return nil, err
 	}
 
-	ln, err := net.Listen("unix", s.path)
+	ln, err := s.listen("unix", s.path)
 	if err != nil {
 		return nil, fmt.Errorf("gateway: socket: listen %s: %w", s.path, err)
 	}
-
-	// *net.UnixListener unlinks the path itself on Close, unconditionally --
-	// the same unsafe-on-a-race behaviour socketListener.Close exists to
-	// replace, not add to. Left enabled, it deletes a sibling's live socket
-	// before our own, ownership-checked removal ever runs. Unix-only: this
-	// type assertion fails harmlessly on Windows, which has no such default
-	// to disable.
 	if unixLn, ok := ln.(*net.UnixListener); ok {
 		unixLn.SetUnlinkOnClose(false)
 	}
 
-	// Both remaining failure paths below abort before this function ever
-	// hands the listener back, so nothing else can have raced onto path yet
-	// -- unlike socketListener.Close, an unconditional removal here is safe,
-	// and is now this function's own job now that SetUnlinkOnClose(false)
-	// means ln.Close() no longer does it.
-	if runtime.GOOS != "windows" {
-		if err := chmod(s.path, 0o600); err != nil {
-			_ = ln.Close()
-			_ = os.Remove(s.path)
-			return nil, fmt.Errorf("gateway: socket: chmod %s: %w", s.path, err)
-		}
+	boundInfo, err := s.protect()
+	if err != nil {
+		return nil, errors.Join(err, ln.Close(), s.remove(s.path))
 	}
+	return &socketListener{Listener: ln, path: s.path, boundInfo: boundInfo, claim: claim}, nil
+}
 
-	// Recorded now, while this call still knows the file at path is the one
-	// net.Listen just created -- see socketListener.Close for why Close needs
-	// this rather than trusting the path alone.
+func (s *socketTransport) protect() (os.FileInfo, error) {
+	if err := s.keepPrivate(); err != nil {
+		return nil, fmt.Errorf("gateway: socket: chmod %s: %w", s.path, err)
+	}
 	boundInfo, err := os.Stat(s.path)
 	if err != nil {
-		_ = ln.Close()
-		_ = os.Remove(s.path)
 		return nil, fmt.Errorf("gateway: socket: stat %s: %w", s.path, err)
 	}
+	return boundInfo, nil
+}
 
-	return &socketListener{Listener: ln, path: s.path, boundInfo: boundInfo}, nil
+func (s *socketTransport) keepPrivate() error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	return chmod(s.path, 0o600)
 }
 
 func (s *socketTransport) handleStale() error {
@@ -90,7 +113,7 @@ func (s *socketTransport) handleStale() error {
 
 	conn, err := net.Dial("unix", s.path)
 	if err != nil {
-		return os.Remove(s.path)
+		return s.remove(s.path)
 	}
 
 	_ = conn.Close()
