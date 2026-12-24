@@ -89,3 +89,11 @@ From the second review of 0ae80d51 (its first fault is point 9).
 11. lifecycle/internal/deps/install.go:96-106, `installOnce`, with end_execution.go:49: after an install whose program couldn't be ended, the arrow is `absent` with no execution. A job that was still queued or downloading, or a new order for a parent, begins the install again while the old installer still writes into the folder. docs/spec/usecases.md:414 says that it doesn't install over a program that still runs: make that true for every job, not only the one that waits. It is refused, or waits, until that program is gone, and what the person sees says why. Test it with a queued job and with a new order.
 12. jobrunner/recovery.go:67 passes a namespace to `ledger.await`, whose parameter is a `jobID` (ledger.go:57), so one map holds both and the log names the arrow as `job`. One kind of key.
 The length of test files is no fault. One more stretch is being read (5a864ea2..0c9c32bb); its points may follow.
+
+## 18:54Z
+From the last stretch that was read, which holds; four small faults. Fix each, with a test. Paths under internal/app/repositories.
+13. downloadqueue/internal/meter/reading.go:62-68 and meter.go:69: a download slower than one piece every three seconds shows speed 0 for as long as it lasts, against docs/spec/websocket.md:163. Measure from the moment it stalled, so that the first bytes after it give a speed and a frame.
+14. downloadqueue/internal/lookout/lookout.go:49: Stop doesn't wait for a ring that is already running, which then reads the queue after it was closed. Stop waits for it.
+15. downloadqueue/internal/meter/meter.go:57: a report that comes after a cancel brings the reading back, and it stays in memory. A job that was forgotten takes no report.
+16. runtime/internal/drain.go:223-227: the catalogue is stamped and the output removed before `EndExecution`. When Core ends in between, after an uninstall that succeeded, a person's own arrow is `ready` with its files gone, Start fails and a new uninstall runs on an empty folder. Recovery must be able to tell that the run had succeeded, or the row is written first and a missing stamp is mended at the next start.
+All reviews are now in: points 9 to 16. The newer process output is named here when it is reviewed.
