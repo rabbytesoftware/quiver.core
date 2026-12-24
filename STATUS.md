@@ -1,5 +1,5 @@
-WORKING point 18, the job on the last return
-2026-12-24T19:35:31Z
+WORKING the merge of f7df2052, then points 19 to 28
+2026-12-24T19:38:12Z
 
 Report. Branch claude/atlantis-downloads at 4f33dd78. Everything of the notes up to 19:15Z is done but the merge: the output part has not named a newer finished commit yet. A trial merge of 463221a7 had four small conflicts (three in documents), built, and passed the unit tests of internal/app and the wizard; it was undone.
 
