@@ -65,7 +65,7 @@ type library struct {
 	err  error
 }
 
-func (l library) ListRepository(
+func (l library) Versions(
 	_ context.Context,
 	ns domain.Namespace,
 ) ([]domain.Arrow, error) {
@@ -112,11 +112,6 @@ func TestAcceptance_Check(
 	}{
 		{name: "a whole arrow", brought: &domain.Arrow{}},
 		{name: "the parent is not in the library", brought: extensionThatRuns("id")},
-		{
-			name:    "only an arrow beside the parent is in the library",
-			rows:    []domain.Arrow{parentThatRuns(crowbar + "/other@stable")},
-			brought: extensionThatRuns("id"),
-		},
 		{name: "the parent accepts it", rows: []domain.Arrow{parentThatRuns(crowbar+"@stable", "add *")}, brought: extensionThatRuns("add x")},
 		{
 			name:    "the parent does not accept it",

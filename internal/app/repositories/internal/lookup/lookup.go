@@ -74,3 +74,29 @@ func known(
 	}
 	return false, fmt.Errorf("catalog has %s: %w", ns, err)
 }
+
+func Parents(
+	cat repoarrow.Arrow,
+) discovery.ParentsFn {
+	return func(ctx context.Context, parent domain.Namespace) ([]domain.Arrow, error) {
+		return parents(ctx, cat, parent)
+	}
+}
+
+func parents(
+	ctx context.Context,
+	cat repoarrow.Arrow,
+	parent domain.Namespace,
+) ([]domain.Arrow, error) {
+	versions, err := cat.ParentVersions(ctx, parent)
+	if err != nil || len(versions) > 0 {
+		return versions, err
+	}
+	resolved, err := cat.ResolveManifest(ctx, parent)
+	if err != nil {
+		return nil, fmt.Errorf("resolve %s: %w", parent, err)
+	}
+	version := *resolved
+	version.Namespace = parent
+	return []domain.Arrow{version}, nil
+}

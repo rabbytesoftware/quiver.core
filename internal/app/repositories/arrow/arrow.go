@@ -31,6 +31,8 @@ import (
 )
 
 type Arrow interface {
+	Extensions
+
 	List(
 		ctx context.Context,
 		userInstalled *bool,

@@ -94,3 +94,22 @@ func Identity(
 	}
 	return version.Namespace, nil
 }
+
+func Versions(
+	ctx context.Context,
+	db storage.Store,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	vm, err := db.FindByKey(ctx, ns.BareNamespace().String())
+	if err != nil {
+		return nil, fmt.Errorf("reader versions of %s: %w", ns, err)
+	}
+	if vm == nil {
+		return nil, nil
+	}
+	versions := make([]domain.Arrow, len(vm.Versions))
+	for i, version := range vm.Versions {
+		versions[i] = version.Metadata
+	}
+	return versions, nil
+}

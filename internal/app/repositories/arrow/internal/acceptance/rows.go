@@ -7,7 +7,7 @@ import (
 )
 
 type Rows interface {
-	ListRepository(
+	Versions(
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Arrow, error)

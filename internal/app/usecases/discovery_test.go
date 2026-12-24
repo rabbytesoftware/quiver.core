@@ -25,7 +25,16 @@ type discoverFn func(
 ) (discovery.Outcome, error)
 
 type stubPipeline struct {
-	fn discoverFn
+	fn         discoverFn
+	extensions func(ctx context.Context, q discovery.ExtensionQuery) (discovery.Outcome, error)
+}
+
+func (s *stubPipeline) DiscoverExtensions(
+	ctx context.Context,
+	q discovery.ExtensionQuery,
+	_ func(discovery.Result),
+) (discovery.Outcome, error) {
+	return s.extensions(ctx, q)
 }
 
 func (s *stubPipeline) Discover(

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery/internal/counting"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
@@ -27,7 +28,7 @@ func (d *discovery) Browse(
 	unique := dedupe(candidates)
 	plan := d.plan(ctx, unique, req.Budget)
 
-	stream := newStream(emit)
+	stream := newStream(emit, everyArrow)
 	for _, hit := range plan.cached {
 		stream.send(d.cachedResult(ctx, hit))
 	}
@@ -35,29 +36,26 @@ func (d *discovery) Browse(
 
 	return Outcome{
 		Found:     len(unique),
-		Verified:  len(plan.cached) + counted.verified,
-		Skipped:   plan.absent + counted.skipped,
+		Verified:  len(plan.cached) + counted.Verified,
+		Skipped:   plan.absent + counted.Skipped,
 		Providers: outcomes,
 		Order:     plan.order,
 	}, nil
 }
 
-// resolvePending resolves the new candidates in search order, stopping early
-// once the vault's hits plus the newly proven ones reach want. A want of zero
-// resolves every pending candidate.
 func (d *discovery) resolvePending(
 	ctx context.Context,
 	plan browsePlan,
 	want int,
 	emit func(Result),
-) tally {
+) counting.Tally {
 	if want <= 0 {
 		return d.verify(ctx, plan.pending, emit)
 	}
 
 	remaining := want - len(plan.cached)
 	if remaining <= 0 {
-		return tally{}
+		return counting.Tally{}
 	}
 	return d.verifyUntil(ctx, plan.pending, emit, remaining)
 }

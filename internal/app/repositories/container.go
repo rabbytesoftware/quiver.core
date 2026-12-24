@@ -235,7 +235,7 @@ func newDiscovery(
 
 	search := config.GetSearch()
 
-	return discovery.New(providers, m, v, lookup.Known(cat), discovery.Config{
+	return discovery.New(providers, m, v, lookup.Known(cat), lookup.Parents(cat), discovery.Config{
 		Topics:           metadata.GetDiscovery().Topics,
 		PerProviderLimit: search.PerProviderLimit,
 		FetchConcurrency: search.FetchConcurrency,

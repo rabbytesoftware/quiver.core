@@ -14,6 +14,8 @@ import (
 )
 
 type MockArrow struct {
+	MockArrowExtensions
+
 	ListFn func(
 		ctx context.Context,
 		userInstalled *bool,
