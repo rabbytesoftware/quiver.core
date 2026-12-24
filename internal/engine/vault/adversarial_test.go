@@ -36,16 +36,18 @@ func TestAdversarial_WorkDir_NestedSelectorIsInsideAnotherIdentity(t *testing.T)
 	assert.NoError(t, statErr, "removing crowbar@release must not delete crowbar@release/1.0's workdir")
 }
 
-func TestAdversarial_Identities_DifferingOnlyByCaseShareDisk(
-	t *testing.T,
-) {
+// TestAdversarial_Identities_DifferingOnlyByCaseShareDisk: git refs are case
+// sensitive, so tags "Nightly" and "nightly" are two pointer channels and two
+// identities, but their workdirs and manifest cache files differ only by
+// case, which is one path on the default macOS and Windows filesystems.
+func TestAdversarial_Identities_DifferingOnlyByCaseShareDisk(t *testing.T) {
 	s := newTestStore(t)
 	upper := domain.Namespace("github.com/u/crowbar@Nightly")
 	lower := domain.Namespace("github.com/u/crowbar@nightly")
 
-	upperDir, err := s.openedFolder(upper)
+	upperDir, err := s.namespacePath(upper)
 	require.NoError(t, err)
-	lowerDir, err := s.openedFolder(lower)
+	lowerDir, err := s.namespacePath(lower)
 	require.NoError(t, err)
 	assert.False(t, strings.EqualFold(upperDir, lowerDir),
 		"two identities must never map to workdirs a case-insensitive filesystem treats as one: %s vs %s", upperDir, lowerDir)
@@ -53,16 +55,16 @@ func TestAdversarial_Identities_DifferingOnlyByCaseShareDisk(
 		"two identities must never share a manifest cache file on a case-insensitive filesystem")
 }
 
-func TestAdversarial_Identities_GlobAndItsEscapeStayApart(
-	t *testing.T,
-) {
+// TestAdversarial_Identities_GlobAndItsEscapeStayApart proves v1.* and the
+// literal selector v1.%2A never share a workdir or a cache file.
+func TestAdversarial_Identities_GlobAndItsEscapeStayApart(t *testing.T) {
 	s := newTestStore(t)
 	glob := domain.Namespace("github.com/u/crowbar@v1.*")
 	literal := domain.Namespace("github.com/u/crowbar@v1.%2A")
 
-	globDir, err := s.openedFolder(glob)
+	globDir, err := s.namespacePath(glob)
 	require.NoError(t, err)
-	literalDir, err := s.openedFolder(literal)
+	literalDir, err := s.namespacePath(literal)
 	require.NoError(t, err)
 	assert.NotEqual(t, globDir, literalDir)
 	assert.NotEqual(t, s.manifestFilePath(glob, "ARROW.md"), s.manifestFilePath(literal, "ARROW.md"))

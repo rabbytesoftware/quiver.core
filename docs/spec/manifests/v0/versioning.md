@@ -896,18 +896,18 @@ identity is encoded before it reaches the disk (`internal/engine/vault/pathsafe.
 
 | Where | Encoding |
 |---|---|
-| Manifest cache filename (`vaultPath/`) | The bare namespace percent-encoded, `@`, then the selector as one identity segment — `github.com%2Fchar2cs%2Fcrowbar@v1.%2A.md` |
-| Workdir directory (`namespacesPath/`) | The bare namespace as directories, each percent-encoded; the last is `repo@<selector as one identity segment>` — `crowbar@release%2F1.0` |
+| Manifest cache filename (`vaultPath/`) | `url.PathEscape` of the bare namespace, `@`, then the selector as one identity segment — `github.com%2Fchar2cs%2Fcrowbar@v1.%2A.md` |
+| Workdir directory (`namespacesPath/`) | The bare namespace as directories; the last is `repo@<selector as one identity segment>` — `crowbar@release%2F1.0` |
 
-A name holds lower-case letters, digits and `. _ - + @ =`; every other byte is percent-encoded.
-So `@release/1.0` is never inside `@release`'s workdir and uninstalling one never deletes the
-other's files, `@Nightly` and `@nightly` stay apart on case-insensitive filesystems, and a folder
-is one word in a command, whatever the selector holds. A `.` at the end of a selector is encoded
-too. A name over 96 bytes is cut and suffixed with a digest of the full identity, which keeps a
-workdir under a typical Windows home well under `MAX_PATH`.
-A name of plain characters keeps its spelling. A workdir or cache entry an earlier layout created
-is still found, so no installed arrow loses its files; a workdir whose old name holds a character
-a shell reads is renamed when it is first opened.
+The identity segment percent-encodes `/` (so `@release/1.0` is never inside `@release`'s
+workdir, and uninstalling one never deletes the other's files), upper-case letters and
+non-ASCII bytes (so `@Nightly` and `@nightly` stay apart on case-insensitive filesystems),
+the Windows-reserved characters `<>:"|?*\`, `%`, `~`, control characters and a trailing `.`
+or space. A name over 96 bytes is cut and suffixed with a digest of the full identity, which
+keeps a workdir under a typical Windows home well under `MAX_PATH`.
+A plain lower-case tag or branch keeps its spelling, so its layout is unchanged; a workdir
+or cache entry an earlier layout created (a selector with `/` nested as directories, or one
+with upper-case letters) is still found where it is, so no installed arrow loses its files.
 
 ## 13. Worked examples
 

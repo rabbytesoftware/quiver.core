@@ -231,15 +231,13 @@ func TestHelperPutArrow_CreatesFiles(t *testing.T) {
 	assert.NoError(t, statErr)
 }
 
-func TestHelperPutArrow_CreatesWorkdir(
-	t *testing.T,
-) {
+func TestHelperPutArrow_CreatesWorkdir(t *testing.T) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 
 	require.NoError(t, putArrow(s, ns, testFile))
 
-	workdir, err := s.openedFolder(ns)
+	workdir, err := s.namespacePath(ns)
 	require.NoError(t, err)
 	_, err = os.Stat(workdir)
 	assert.NoError(t, err)

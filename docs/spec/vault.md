@@ -21,8 +21,7 @@ Package: `internal/engine/vault`
 |------|----------------|
 | `vault.go` | `Vault` interface + `quiverFilename` constant |
 | `store.go` | `store` struct, constructors `New` / `NewWithClock`, all interface dispatch, per-namespace locking, workdir handling |
-| `pathsafe.go` | Percent-encoding of identity-derived filenames and directories (§4.1) |
-| `opened_folder.go` | Finds a workdir on disk, under its name or an earlier one, and renames it when a command couldn't hold that one (§4.1) |
+| `pathsafe.go` | Identity-safe percent-encoding of identity-derived filenames and directories (§4.1) |
 | `manifest.go` | Arrow manifest read/write/delete, collection JSON envelope read/write/delete, list versions, list cached collections, atomic write helper, namespace path acquisition |
 | `vault_entry.go` | `ManifestFile`, `CollectionVaultEntry`, `VaultMetadata` |
 | `sweep.go` | TTL sweep over arrow meta files and collection JSON files |
@@ -120,9 +119,9 @@ Two distinct keying strategies coexist:
 
 | Concern | Key | Encoding | Location |
 |---------|-----|----------|----------|
-| Arrow manifest cache | full `Namespace` (bare + `@selector`) | The bare namespace percent-encoded, a literal `@`, then the selector as one identity segment (see below) — one flat filename | `vaultPath/` |
-| Arrow workdir | full `Namespace` (bare + `@selector`) | The bare namespace as directories, each percent-encoded; the last is `repo@<selector as one identity segment>` (see below) | `namespacesPath/<ns-path>/` |
-| Collection envelope | full `Namespace` (collections are unversioned in practice) | As an arrow's workdir | `namespacesPath/<ns-path>/collection.json` |
+| Arrow manifest cache | full `Namespace` (bare + `@selector`) | `url.PathEscape` of the bare namespace, a literal `@`, then the selector as one identity segment (see below) — one flat filename | `vaultPath/` |
+| Arrow workdir | full `Namespace` (bare + `@selector`) | `filepath.FromSlash` of the bare namespace; the last directory is `repo@<selector as one identity segment>` (see below) | `namespacesPath/<ns-path>/` |
+| Collection envelope | full `Namespace` (collections are unversioned in practice) | `filepath.FromSlash` | `namespacesPath/<ns-path>/collection.json` |
 
 The flat layout for the manifest cache exists because two manifest filenames (`arrow.yaml` vs `ARROW.md`) cannot collide inside the same directory — encoding the namespace into the filename and keeping the original extension solves both ambiguity and case-insensitive filesystems.
 
@@ -130,44 +129,35 @@ Different selectors (`@v1.2.3`, `@stable`) of the same bare namespace share a pa
 
 ### 4.1 Identity-safe path components
 
-A folder's name is written into commands (`${INSTALL_PATH}`, `${PARENT_PATH}`, a dependency's
-`<namespace>.INSTALL_PATH`), a selector can carry characters no filesystem path can (`v1.*`),
-and two identities must never share a path or nest one inside the other. So a name holds plain
-characters only: lower-case letters, digits and `. _ - + @ =`. `pathsafe.go` writes every other
-byte as `%XX` (upper-case hex), in the selector, which becomes **one** path segment
-(`encodeRefSegment`), and in the host, the user and the name before the `@`:
+A selector can carry characters no filesystem path can (`v1.*`), and two identities must
+never share a path or nest one inside the other, so `pathsafe.go` encodes a selector into
+**one** path segment (`encodeRefSegment`) before it reaches the disk. It percent-encodes
+(upper-case hex):
 
-- what a shell reads: a space, a new line, `; & | $ ( ) { } [ ] < > * ? ! # ' " \ ~ ^ ,` and the
-  backtick;
 - the Windows-reserved characters `<>:"|?*\`, and `%` itself (so decoding back is unambiguous);
-- `/` in a selector, so `@release/1.0` is the sibling `repo@release%2F1.0`, never a directory
-  inside `@release`'s workdir that removing `@release` would delete;
+- `/`, so `@release/1.0` is the sibling `repo@release%2F1.0`, never a directory inside
+  `@release`'s workdir that removing `@release` would delete;
 - upper-case ASCII letters and every non-ASCII byte, so `@Nightly` (`repo@%4Eightly`) and
   `@nightly` stay two paths on a case-insensitive or normalizing filesystem (macOS, Windows);
-- a `.` at the end of a selector, which Windows silently strips — and which is what keeps `.`
-  and `..` from ever reaching the filesystem.
+- `~` (which git forbids in a ref) and control characters;
+- a trailing `.` or space, which Windows silently strips — and which is what keeps `.` and
+  `..` from ever reaching the filesystem.
 
-A name of plain characters (`v1.2.0`, `nightly-latest`, `stable`) keeps its spelling. A name longer
+A plain lower-case tag or branch name without `/` (`v1.2.0`, `nightly-latest`, `stable`)
+keeps its spelling, so its workdir and cache name are the same as before. A name longer
 than 96 bytes (a legal git ref can be far longer than the 255-byte component limit) is cut
-without splitting an escape and suffixed with `%7e` (lower case, which no escape has) and 32 hex characters of the SHA-256 of
+without splitting an escape and suffixed with `~` and 32 hex characters of the SHA-256 of
 the full identity, so two long identities never share it. 96 bytes keeps a workdir under a
 typical Windows home (`C:\Users\<name>\.quiver\namespaces\<host>\<user>\<segment>`) far
 enough under `MAX_PATH` (260) for the arrow's own files. A capped name cannot be decoded,
 so the manifest meta records its `namespace` and a capped collection directory is named by
 the `collection.json` inside it.
 
-A workdir created under an earlier layout is found when the new path does not exist and the
-old one does with exactly that spelling. The earlier layouts are: only the selector escaped,
-with fewer characters, and `~` before the digest of a cut name; the selector split on `/` into
-nested directories, each component escaping only what Windows refuses; and the selector not
-escaped at all (`repo@v1.*`). If the old path holds only letters, digits, `. _ - + @ = %` and
-`/`, the workdir stays where it is. Otherwise `openedFolder` renames it to its new name when it
-is first asked for: in one step, under a lock, and never over a folder that exists. If it can't
-be renamed, the vault answers with the error and not with the old path. What names the old path
-outside the vault, such as a link in `~/.quiver/bin`, points at nothing until the arrow is
-updated, or uninstalled and installed again. An old spelling that is the name of another
-identity (`repo@x%41`, the folder of `@xA`) is never looked for. A collection's folder counts as
-made only when `collection.json` is in it, because an arrow inside the collection makes it too. Every existence check reads directory entries, so a case-folded sibling identity
+Existing data keeps working without a move. A workdir created under an earlier layout —
+the selector split on `/` into nested directories, each component escaping only what
+Windows refuses, or the selector not escaped at all (`repo@v1.*`, before paths were
+escaped) — is used when the new path does not exist and the old one does with exactly that
+spelling. Every existence check reads directory entries, so a case-folded sibling identity
 is never mistaken for it. When the new path exists only through case folding — on macOS or
 Windows, `repo@v1.0` landing in the directory an earlier layout gave `repo@V1.0` — it is
 another identity's workdir, and `WorkDir` refuses it (`ErrWorkDirCollision`) rather than
@@ -181,8 +171,8 @@ directory. A `preinstalled:` probe, which runs before any workdir exists for its
 gets a scratch directory of its own that is removed once it answered. A manifest cache entry written under the earlier filename is read
 the same way and deleted with the current one.
 
-`decodeNSDir` reverses every directory form when listing namespaces; a path that does not
-decode predates the encoding and is kept verbatim. `openedFolder` additionally refuses
+`decodeNSDir` reverses either directory form when listing namespaces; a component that does
+not decode predates the encoding and is kept verbatim. `namespacePath` additionally refuses
 any namespace whose bare segments would resolve outside `namespacesPath`.
 
 ---
