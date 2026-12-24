@@ -128,11 +128,10 @@ func TestFetchManifest_FirstFetcherWithoutTheManifest(
 		name          string
 		firstErr      error
 		wantData      []byte
-		wantErr       error
 		wantSecondRan bool
 	}{
 		{name: "absent there, the second is asked", firstErr: resolvers.ErrNotFound, wantData: []byte("manifest"), wantSecondRan: true},
-		{name: "failed, nobody else is asked", firstErr: resolvers.ErrFetchFailed, wantErr: resolvers.ErrFetchFailed},
+		{name: "failed, the second is asked", firstErr: resolvers.ErrFetchFailed, wantData: []byte("manifest"), wantSecondRan: true},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(
@@ -146,7 +145,7 @@ func TestFetchManifest_FirstFetcherWithoutTheManifest(
 
 			data, _, err := r.fetchManifest(context.Background(), "github.com/user/repo", []string{"arrow.yaml"})
 
-			require.ErrorIs(t, err, tc.wantErr)
+			require.NoError(t, err)
 			assert.Equal(t, tc.wantData, data)
 			assert.Equal(t, tc.wantSecondRan, second.called)
 		})
@@ -489,57 +488,60 @@ func statusServer(
 	status int,
 ) hosts.Lookup {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		_ *http.Request,
+	) {
 		w.WriteHeader(status)
 	}))
 	t.Cleanup(server.Close)
-	return func(_ domain.Namespace) (hosts.Host, bool) {
+	return func(
+		_ domain.Namespace,
+	) (hosts.Host, bool) {
 		return rawHost{base: server.URL}, true
 	}
 }
 
-func TestFetchManifest_ClassifiesAbsence(t *testing.T) {
-	gitNoneFound := fmt.Errorf("%w: none of [ARROW.md arrow.yaml] found", resolvers.ErrNotFound)
-	gitCloneFailed := fmt.Errorf("%w: clone https://example: dial tcp: i/o timeout", resolvers.ErrFetchFailed)
+func TestFetchManifest_ClassifiesAbsence(
+	t *testing.T,
+) {
+	refless := domain.Namespace("github.com/user/repo")
+	pinned := refless.WithRef("v1.0.0")
+	noneFound := fmt.Errorf("%w: none of [ARROW.md arrow.yaml] found", resolvers.ErrNotFound)
+	cloneFailed := fmt.Errorf("%w: clone https://example: dial tcp: i/o timeout", resolvers.ErrFetchFailed)
 
 	testCases := []struct {
-		name              string
-		namespace         domain.Namespace
-		httpStatus        int
-		gitErr            error
-		wantManifestMiss  bool
-		wantIs            error
-		wantGitErr        error
-		wantGitFetcherRan bool
+		name             string
+		namespace        domain.Namespace
+		httpStatus       int
+		gitErr           error
+		wantManifestMiss bool
+		wantIs           []error
+		wantGitRan       bool
 	}{
-		{name: "http 404 and git none found", namespace: "github.com/user/repo", httpStatus: http.StatusNotFound, gitErr: gitNoneFound, wantManifestMiss: true, wantIs: resolvers.ErrNotFound, wantGitFetcherRan: true},
-		{name: "http 500 ends it", namespace: "github.com/user/repo@v1.0.0", httpStatus: http.StatusInternalServerError, gitErr: gitNoneFound, wantIs: resolvers.ErrFetchFailed},
-		{name: "http 503 ends it", namespace: "github.com/user/repo@v1.0.0", httpStatus: http.StatusServiceUnavailable, gitErr: gitNoneFound, wantIs: resolvers.ErrFetchFailed},
-		{name: "http rate limited ends it", namespace: "github.com/user/repo@v1.0.0", httpStatus: http.StatusTooManyRequests, gitErr: gitNoneFound, wantIs: resolvers.ErrFetchFailed},
-		{name: "refless http 404 and git transport failure", namespace: "github.com/user/repo", httpStatus: http.StatusNotFound, gitErr: gitCloneFailed, wantIs: resolvers.ErrFetchFailed, wantGitErr: gitCloneFailed, wantGitFetcherRan: true},
-		{name: "pinned ref http 404 skips git transport failure", namespace: "github.com/user/repo@v1.0.0", httpStatus: http.StatusNotFound, gitErr: gitCloneFailed, wantManifestMiss: true, wantIs: resolvers.ErrNotFound, wantGitFetcherRan: false},
+		{name: "http 404 and git none found", namespace: refless, httpStatus: http.StatusNotFound, gitErr: noneFound, wantManifestMiss: true, wantIs: []error{resolvers.ErrNotFound}, wantGitRan: true},
+		{name: "http 500 and git not found", namespace: pinned, httpStatus: http.StatusInternalServerError, gitErr: noneFound, wantIs: []error{resolvers.ErrFetchFailed}, wantGitRan: true},
+		{name: "http 503 and git not found", namespace: pinned, httpStatus: http.StatusServiceUnavailable, gitErr: noneFound, wantIs: []error{resolvers.ErrFetchFailed}, wantGitRan: true},
+		{name: "http rate limited and git not found", namespace: pinned, httpStatus: http.StatusTooManyRequests, gitErr: noneFound, wantIs: []error{resolvers.ErrFetchFailed}, wantGitRan: true},
+		{name: "http rate limited and git transport failure", namespace: pinned, httpStatus: http.StatusTooManyRequests, gitErr: cloneFailed, wantIs: []error{resolvers.ErrFetchFailed, cloneFailed}, wantGitRan: true},
+		{name: "refless http 404 and git transport failure", namespace: refless, httpStatus: http.StatusNotFound, gitErr: cloneFailed, wantIs: []error{resolvers.ErrFetchFailed, cloneFailed}, wantGitRan: true},
+		{name: "pinned ref http 404 skips git", namespace: pinned, httpStatus: http.StatusNotFound, gitErr: cloneFailed, wantManifestMiss: true, wantIs: []error{resolvers.ErrNotFound}},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			gitFetcher := &stubFetcher{canResolve: true, err: tc.gitErr}
-			r := &resolver{
-				timeout: 5 * time.Second,
-				fetchers: []resolvers.Fetcher{
-					resolvers.NewHTTP(statusServer(t, tc.httpStatus)),
-					gitFetcher,
-				},
-			}
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			git := &stubFetcher{canResolve: true, err: tc.gitErr}
+			rawFiles := resolvers.NewHTTP(statusServer(t, tc.httpStatus))
+			r := &resolver{timeout: 5 * time.Second, fetchers: []resolvers.Fetcher{rawFiles, git}}
 
 			_, _, err := r.ResolveArrow(context.Background(), tc.namespace)
 
-			require.Error(t, err)
-			assert.ErrorIs(t, err, tc.wantIs)
-			assert.Equal(t, tc.wantManifestMiss, errors.Is(err, ErrManifestNotFound))
-			assert.Equal(t, tc.wantGitFetcherRan, gitFetcher.called,
-				"git is only asked when the host may still have the manifest under another name")
-			if tc.wantGitErr != nil {
-				assert.ErrorIs(t, err, tc.wantGitErr)
+			for _, want := range tc.wantIs {
+				require.ErrorIs(t, err, want)
 			}
+			assert.Equal(t, tc.wantManifestMiss, errors.Is(err, ErrManifestNotFound))
+			assert.Equal(t, tc.wantGitRan, git.called)
 		})
 	}
 }

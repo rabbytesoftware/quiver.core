@@ -379,9 +379,6 @@ func acquire(
 	}
 }
 
-// verifyOne fetches the candidate's manifest from the branch the search response
-// named, indexes it, and streams it. It reports whether the candidate proved to
-// be an arrow.
 func (d *discovery) verifyOne(
 	ctx context.Context,
 	candidate provider.Candidate,
@@ -389,31 +386,16 @@ func (d *discovery) verifyOne(
 ) bool {
 	bare := candidate.Namespace.BareNamespace()
 	resolvedNs := bare.WithRef(candidate.DefaultBranch)
-
-	// Read before the manifest, so the commit it names is never newer than
-	// what was built: a tag's commit is what lets an add reuse this build.
 	snap, snapErr := d.manifold.Snapshot(ctx, bare)
-	arrow, raw, filename, err := d.manifold.ResolveArrow(ctx, resolvedNs)
+	arrow, raw, filename, err := d.manifold.ResolveFoundArrow(ctx, resolvedNs)
 	if err != nil {
 		d.recordAbsent(ctx, resolvedNs, err)
 		return false
 	}
-
-	// The branch the manifest was fetched from is the revision a discovered
-	// arrow has: discovery runs on the metered path and never spends a request
-	// asking a host for its latest release. The namespace carries it, and nothing
-	// stores a second copy. The one exception is a manifest manifold drafted
-	// from a release tag while the branch was only where the search pointed: it
-	// names that tag itself, and the arrow lives there, where details, add and
-	// install will look for it.
 	if arrow.Namespace.BareNamespace() == bare {
 		resolvedNs = arrow.Namespace
 	}
 	arrow.Namespace = resolvedNs
-
-	// Both stores are asked before index runs. Indexing writes this very arrow
-	// to the vault, so reading the vault afterwards would have every candidate
-	// report itself as one the machine already had.
 	inCatalog := d.inCatalog(ctx, arrow.Namespace)
 	inVault := d.inVault(ctx, arrow.Namespace)
 

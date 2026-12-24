@@ -20,6 +20,7 @@ The `Manifold` interface is the only surface the app layer imports.
 | `ResolveCollection` | `ctx`, `namespace` | `*domain.Collection`, `error` |
 | `ParseArrow` | raw `[]byte` | `*domain.Arrow`, `error` |
 | `ParseCollection` | raw `[]byte`, `domain.Namespace` (collection ns) | `*domain.Collection`, `error` |
+| `ResolveFoundArrow` | `ctx`, `namespace` | as `ResolveArrow`, for a repository Core found by itself: raw files only, never a clone (§4) |
 | `ResolveArrowAt` | `ctx`, `namespace`, `path` | as `ResolveArrow`, at an explicit path inside the repository. For a caller that already knows where the file is, such as following a collection, so the collection isn't resolved again for each of its arrows. |
 | `ResolveArrowAtCommit` | `ctx`, `namespace`, `ref`, `commit` | as `ResolveArrow`, fetched at `commit` (falling back to `ref`) and stamped with `namespace` |
 | `ListChannels` | `ctx`, `namespace` | `[]ChannelInfo`, `error` |
@@ -90,21 +91,27 @@ The resolver layer takes a `Namespace` and returns raw manifest bytes plus the f
 | Fetcher | When it applies | How it fetches |
 |---|---|---|
 | `httpFetcher` | `namespace.Domain()` is in `metadata.GetPlatforms()` (currently `github.com`, `gitlab.com`, `bitbucket.org`) | Single `GET` against the platform's `RawURL` template, substituting `{user}/{repo}/{branch}/{file}`. Branch defaults to the platform's `DefaultBranch` (currently `main`) unless `namespace.Ref()` overrides it. |
-| `gitFetcher` | When no fetcher before it failed: a host without raw files, or a refless namespace without a manifest on the guessed branches | `gogit.CloneContext` with `Depth=1` into `memory.NewStorage()` + `memfs.New()`, optionally pinned to `Ref()` as tag (then retried as branch). Reads the file from the in-memory worktree. |
+| `gitFetcher` | Always, for what a person named (universal fallback); never for what Core reads by itself | `gogit.CloneContext` with `Depth=1` into `memory.NewStorage()` + `memfs.New()`, optionally pinned to `Ref()` as tag (then retried as branch). Reads the file from the in-memory worktree. |
 
-The resolver hands each fetcher that returns `CanResolve(ns) == true` the full candidate list, in fetcher order: every candidate over HTTP, then every candidate via git. The first success or failure ends it; only absence goes on to the next fetcher.
+The resolver hands each fetcher that returns `CanResolve(ns) == true` the full candidate list, in fetcher order: every candidate over HTTP, then every candidate via git. First success wins. When none succeeds, the failures are returned together, and only absence everywhere is `ErrManifestNotFound`.
+
+**Who asks decides whether git may be asked.** The caller says it, by the method it takes.
+`ResolveArrow` and the other methods are for what a person named: a view, an add, an install, an
+update, a collection and its members. `ResolveFoundArrow` is for what Core reads by itself, which
+is every candidate of a search and of the home refresh (`discovery.verifyOne` is its one caller).
+It reads raw files only and never takes git's way: such a pass goes over dozens of popular
+repositories at once, and a host that refuses its raw files for a while would turn it into as many
+clones. A version check reads no manifest at all, only the refs.
 
 A namespace that carries a ref is settled by HTTP alone when HTTP can answer: if the host's raw
 URL at that exact ref returns 404 for every candidate, the HTTP fetcher reports
 `resolvers.ErrAbsentAtRef` and the resolver returns `ErrManifestNotFound` without cloning. A
 clone could only confirm the absence, and on large repositories (`astral-sh/uv`,
 `torvalds/linux`) it times out first, which would keep Fletcher from ever running. Any non-404
-answer (5xx, 429, transport failure) on any candidate is a failure, not absence. It is the answer:
-the resolver returns it and git isn't asked. A clone holds the whole repository in memory for the
-sake of one file, so a host that refuses its raw files for a while would otherwise turn the home
-refresh, which reads the manifests of many popular repositories at once, into as many clones. A
-refless namespace guesses the host's default branches, so a 404 there is
-not definitive and git still runs. A ref naming a branch trusts the raw 404 too: a manifest
+answer (5xx, 429, transport failure) on any candidate is a failure, not absence, and git is asked
+next: a person whose network blocks a host's raw files can still add, install and update what they
+name. A refless namespace guesses the host's default branches, so a 404 there is not definitive and
+git still runs. A ref naming a branch trusts the raw 404 too: a manifest
 pushed to that branch moments ago can still 404 while the host's raw CDN serves a cached miss,
 so Fletcher may synthesize for it until the cache expires. The declared manifest wins on the
 next re-resolve (vault TTL, refresh or update), so this only delays the switch.
@@ -145,7 +152,7 @@ sequenceDiagram
                 H-->>R: ErrFetchFailed
             end
         end
-        alt H does not apply, or found nothing without a ref
+        alt H failed, or found nothing without a ref
             R->>G: Fetch(ctx, ns, file, timeout)
             G->>Web: clone --depth=1 (memory)
             alt found
@@ -443,7 +450,7 @@ which the app layer maps to `apperrors.ErrFetchFailed` (502). It is never cached
 **Caching.** Fletcher output is cached by the vault like any manifest (24h TTL). Manifold never
 touches the vault: caching is the app layer's job. The arrow store's resolver
 (`arrow/internal/store/resolver.go`) reads the vault first, else calls `ResolveArrow` and
-`PutArrow`s the result. Discovery (both passes) calls `ResolveArrow` at the default branch the
+`PutArrow`s the result. Discovery (both passes) calls `ResolveFoundArrow` at the default branch the
 search response named and `PutArrow`s the manifest with the index metadata before streaming it,
 so every streamed result is returned by the `GET /v0/search` that follows. A candidate that fails to resolve is skipped, not streamed. A
 repository Fletcher cannot build is recorded as confirmed-absent, like any repository without a

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -12,6 +15,8 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -392,4 +397,109 @@ func TestBrowse_WantWithCancelledContext_DispatchesNothing(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Empty(t, m.requests())
+}
+
+type rawFilesHost struct {
+	hosts.Host
+	base string
+}
+
+func (h rawFilesHost) RawFileURL(
+	_ domain.Namespace,
+	ref string,
+	file string,
+) (string, error) {
+	return h.base + "/" + ref + "/" + file, nil
+}
+
+func (h rawFilesHost) DefaultBranches() []string {
+	return []string{"main", "master"}
+}
+
+type noRefs struct{}
+
+func (noRefs) Refs(
+	_ context.Context,
+	_ domain.Namespace,
+) (domain.RefSnapshot, error) {
+	return domain.RefSnapshot{}, nil
+}
+
+func answerAll(
+	t *testing.T,
+	status int,
+) hosts.Lookup {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		_ *http.Request,
+	) {
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(server.Close)
+	return func(
+		_ domain.Namespace,
+	) (hosts.Host, bool) {
+		return rawFilesHost{base: server.URL}, true
+	}
+}
+
+func gitHost(
+	t *testing.T,
+) (string, <-chan struct{}) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	asked := make(chan struct{}, 1000)
+	go func() {
+		for conn, err := ln.Accept(); err == nil; conn, err = ln.Accept() {
+			asked <- struct{}{}
+			_ = conn.Close()
+		}
+	}()
+	return ln.Addr().String(), asked
+}
+
+func TestBrowse_ManyRepositoriesWithoutAManifest_ClonesNone(
+	t *testing.T,
+) {
+	const repositories = 60
+	testCases := []struct {
+		name   string
+		status int
+		branch string
+	}{
+		{name: "absent on the branch the host named", status: http.StatusNotFound, branch: "main"},
+		{name: "absent on the guessed branches", status: http.StatusNotFound},
+		{name: "the host of raw files fails", status: http.StatusInternalServerError, branch: "main"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			git, asked := gitHost(t)
+			lookup := answerAll(t, tc.status)
+			m := manifold.NewWithResolvers(manifoldresolver.New(time.Minute, lookup), noRefs{}, lookup)
+			p := &stubProvider{host: git}
+			for i := range repositories {
+				ns := domain.Namespace(fmt.Sprintf("%s/popular/repo-%d", git, i))
+				p.unmarkedCandidates = append(p.unmarkedCandidates, provider.Candidate{Namespace: ns, DefaultBranch: tc.branch})
+			}
+			d, err := discovery.New([]provider.Provider{p}, m, newVault(t), neverKnown, discovery.Config{})
+			require.NoError(t, err)
+
+			outcome, err := d.Browse(context.Background(), discovery.BrowseRequest{
+				Sources: []discovery.BrowseSource{browseSource(git)},
+				Budget:  repositories,
+			}, func(discovery.Result) {})
+
+			require.NoError(t, err)
+			assert.Equal(t, repositories, outcome.Skipped)
+			_, _, _, err = m.ResolveArrow(context.Background(), domain.Namespace(git+"/named/by-a-person"))
+			require.Error(t, err)
+			<-asked
+			assert.LessOrEqual(t, len(asked), 1, "only what a person named goes to git")
+		})
+	}
 }

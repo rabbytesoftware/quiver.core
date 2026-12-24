@@ -19,6 +19,11 @@ type Resolver interface {
 		namespace domain.Namespace,
 	) ([]byte, string, error)
 
+	ResolveFoundArrow(
+		ctx context.Context,
+		namespace domain.Namespace,
+	) ([]byte, string, error)
+
 	// ResolveArrowAt fetches a manifest at an explicit path within the
 	// namespace's repository (markdown tried before YAML), for a
 	// quiver-hosted arrow whose location was already looked up in its
@@ -35,16 +40,12 @@ type Resolver interface {
 	) ([]byte, error)
 }
 
-// Resolver converts a namespace into YAML bytes by resolving the namespace
-// to a git clone URL and file path, then fetching the file from the repository.
 type resolver struct {
-	timeout  time.Duration
-	fetchers []resolvers.Fetcher
+	timeout    time.Duration
+	fetchers   []resolvers.Fetcher
+	unattended []resolvers.Fetcher
 }
 
-// New builds a resolver that tries each host's raw-file URL before cloning.
-// A namespace on a host the lookup does not know still resolves: git needs no
-// host knowledge.
 func New(
 	timeout time.Duration,
 	lookup hosts.Lookup,
@@ -53,12 +54,11 @@ func New(
 		timeout = defaultFetchTimeout
 	}
 
+	rawFiles := resolvers.NewHTTP(lookup)
 	return &resolver{
-		timeout: timeout,
-		fetchers: []resolvers.Fetcher{
-			resolvers.NewHTTP(lookup),
-			resolvers.NewGit(),
-		},
+		timeout:    timeout,
+		fetchers:   []resolvers.Fetcher{rawFiles, resolvers.NewGit()},
+		unattended: []resolvers.Fetcher{rawFiles},
 	}
 }
 
@@ -70,6 +70,14 @@ func (r *resolver) ResolveArrow(
 		return nil, "", fmt.Errorf("resolver: invalid namespace: %w", err)
 	}
 	return r.fetchManifest(ctx, namespace, []string{"ARROW.md", "arrow.yaml"})
+}
+
+func (r *resolver) ResolveFoundArrow(
+	ctx context.Context,
+	namespace domain.Namespace,
+) ([]byte, string, error) {
+	rawFilesOnly := &resolver{timeout: r.timeout, fetchers: r.unattended}
+	return rawFilesOnly.ResolveArrow(ctx, namespace)
 }
 
 func (r *resolver) ResolveArrowAt(
@@ -103,7 +111,7 @@ func (r *resolver) fetchManifest(
 	namespace domain.Namespace,
 	filePaths []string,
 ) ([]byte, string, error) {
-	unresolved := fmt.Errorf("%w: no fetcher could resolve %s", resolvers.ErrFetchFailed, namespace)
+	var failure, absence error
 
 	for _, f := range r.fetchers {
 		if !f.CanResolve(namespace) {
@@ -113,14 +121,35 @@ func (r *resolver) fetchManifest(
 		if err == nil {
 			return data, matchedPath, nil
 		}
-		if !errors.Is(err, resolvers.ErrNotFound) {
-			return nil, "", err
-		}
-		unresolved = fmt.Errorf("%w: %s: %w", resolvers.ErrManifestNotFound, namespace, err)
 		if errors.Is(err, resolvers.ErrAbsentAtRef) {
-			return nil, "", unresolved
+			return nil, "", missing(namespace, err)
 		}
+		failure, absence = classifyFailure(failure, absence, err)
 	}
 
-	return nil, "", unresolved
+	if failure != nil {
+		return nil, "", failure
+	}
+	if absence != nil {
+		return nil, "", missing(namespace, absence)
+	}
+	return nil, "", fmt.Errorf("%w: no fetcher could resolve %s", resolvers.ErrFetchFailed, namespace)
+}
+
+func classifyFailure(
+	failure error,
+	absence error,
+	err error,
+) (error, error) {
+	if errors.Is(err, resolvers.ErrNotFound) {
+		return failure, err
+	}
+	return errors.Join(failure, err), absence
+}
+
+func missing(
+	namespace domain.Namespace,
+	absence error,
+) error {
+	return fmt.Errorf("%w: %s: %w", resolvers.ErrManifestNotFound, namespace, absence)
 }
