@@ -103,3 +103,19 @@ func TestBeginAfter_TheProgramEmptiedItsOutputMeanwhile_TheCopyIsLeftOut(
 	assert.Equal(t, []int64{12, 12, 3}, []int64{r.base, r.passed, r.seen})
 	assert.Equal(t, []string{"", ""}, []string{r.older, r.stray})
 }
+
+func TestTrim_TheProgramEmptiedItsOutputSinceTheLook_IsLeftAsItIs(
+	t *testing.T,
+) {
+	r, root := printed(t, "new")
+	r.seen = 12
+
+	hasTrimmed, err := r.trim(root)
+
+	require.NoError(t, err)
+	assert.False(t, hasTrimmed)
+	assert.Equal(t, []int64{12, 12, 3}, []int64{r.base, r.passed, r.seen})
+	left, err := root.ReadFile("one.log")
+	require.NoError(t, err)
+	assert.Equal(t, "new", string(left))
+}

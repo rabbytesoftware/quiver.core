@@ -52,7 +52,7 @@ func (r *recording) trim(
 	root *os.Root,
 ) (hasTrimmed bool, err error) {
 	v, err := r.settleLocked(root)
-	if err != nil {
+	if err != nil || v.size() <= r.half {
 		return false, err
 	}
 	half, err := r.copyEnd(root, v)
