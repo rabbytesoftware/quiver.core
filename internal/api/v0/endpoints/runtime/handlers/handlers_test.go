@@ -198,9 +198,6 @@ func TestInstall_MethodNotFound_Returns404(t *testing.T) {
 
 // ─── reserved variables ──────────────────────────────────────────────────────
 
-// Wired to the real usecase rather than a stub: the point is that a request
-// setting a built-in is refused before anything is executed, and that the
-// client is told which variable was refused rather than silently ignored.
 func setupWithRealUsecase() *gin.Engine {
 	a, rt := &ucmocks.MockArrow{}, &ucmocks.MockRuntime{}
 	uc := usecases.NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, &ucmocks.MockGraph{}, &ucmocks.MockDownloadQueue{}, ""))

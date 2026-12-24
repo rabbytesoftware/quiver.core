@@ -14,15 +14,21 @@ import (
 func downloadsDef(
 	downloads usecases.DownloadUsecase,
 ) apiws.StreamDef[apphub.DownloadEvent] {
-	def := apiws.StreamDef[apphub.DownloadEvent]{
+	return apiws.StreamDef[apphub.DownloadEvent]{
 		Overflow:  apiws.OverflowDisconnect,
 		Namespace: func(apphub.DownloadEvent) string { return "" },
 		Serialize: serializeDownload,
+		Replay:    replayOf(downloads),
 	}
-	if downloads != nil {
-		def.Replay = func(string) []apphub.DownloadEvent { return currentQueue(downloads) }
+}
+
+func replayOf(
+	downloads usecases.DownloadUsecase,
+) func(key string) []apphub.DownloadEvent {
+	if downloads == nil {
+		return nil
 	}
-	return def
+	return func(string) []apphub.DownloadEvent { return currentQueue(downloads) }
 }
 
 func serializeDownload(

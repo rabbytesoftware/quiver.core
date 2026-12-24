@@ -1,6 +1,10 @@
 package download
 
-import "github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+import (
+	"slices"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+)
 
 type QueueDTO struct {
 	Paused bool     `json:"paused" yaml:"paused"`
@@ -10,15 +14,21 @@ type QueueDTO struct {
 func QueueDTOFrom(
 	queue downloadjob.Queue,
 ) QueueDTO {
+	waiting := queue.Waiting()
 	jobs := make([]JobDTO, 0, len(queue.Jobs))
-	waiting := 0
 	for _, job := range queue.Jobs {
-		if !job.Stage.Waiting() {
-			jobs = append(jobs, JobDTOFrom(job, nil))
-			continue
-		}
-		jobs = append(jobs, JobDTOFrom(job, new(waiting)))
-		waiting++
+		jobs = append(jobs, JobDTOFrom(job, positionIn(waiting, job)))
 	}
 	return QueueDTO{Paused: queue.Paused, Jobs: jobs}
+}
+
+func positionIn(
+	waiting []downloadjob.Job,
+	job downloadjob.Job,
+) *int {
+	at := slices.IndexFunc(waiting, func(other downloadjob.Job) bool { return other.ID == job.ID })
+	if at < 0 {
+		return nil
+	}
+	return &at
 }

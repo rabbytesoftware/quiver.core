@@ -40,11 +40,11 @@ func TestRegister_EveryRouteOfTheQueue(
 		{http.MethodPost, "/download/a/resume", "", "", http.StatusOK, []string{"resume a"}},
 		{http.MethodPost, "/download/a/move", `{"position":0}`, "", http.StatusOK, []string{"move a 0"}},
 	}
+	live := func(c *gin.Context) { c.Status(http.StatusSwitchingProtocols) }
 	for _, tc := range testCases {
 		t.Run(tc.method+" "+tc.path+tc.upgrade, func(t *testing.T) {
 			svc := &mocks.DownloadService{}
 			router := gin.New()
-			live := func(c *gin.Context) { c.Status(http.StatusSwitchingProtocols) }
 			downloads.Register(router.Group(""), svc, live)
 			request := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 			request.Header.Set("Upgrade", tc.upgrade)
