@@ -155,3 +155,10 @@ To 29, a plain way for the leftover check: when the needs can't be known, every 
 
 ## 20:28Z
 bde86688: internal/app/repositories/lifecycle/internal/deps/needs.go:26, Needs nests three levels (a loop with a function inside it, not a loop guard); two is the limit. Move the adding of unseen needs to its own function.
+
+## 20:50Z
+From the review of the code at 875c531d: 29 to 37 are mended, three small things are left. The review of the behaviour still runs. Paths under internal/app/repositories/.
+38. lifecycle/withdrawer.go:88-92, `isLost` throws away which rows `JobRuns` couldn't read. When the job's own row can't be decoded and the row of a dependency that it is installing can't be read just now, a cancel or a removal ends the job and puts the manifest back while that step may still write. The recovery waits there (22), a person's order does too: ask `GetRuntime` for each unread row and return every error that isn't `ErrStateUnreadable`. Test: own row undecodable, the dependency's read fails once.
+39. runtime/internal/commands: `Begin*` clears `Unended` (begin_execution.go:93, begin_install.go:61, begin_update.go:57, begin_uninstall.go:56). A program that is recorded between `RequireEnded` and the send, by a run that was replaced and ran into its limit, is wiped, and the next order goes over it while it lives. `Begin*` clears nothing, or only the very processes that were checked. Test: `RecordUnended` between the check and the send.
+40. runtime/internal/recoverer_test.go:26, 38, 109, 257, 274: old comments in a file that was renamed. They go.
+And for the checks before FINISHED: the job `test-coverage` in .github/workflows/ci.yml runs everything in `golang:<version>-alpine`, as root and with BusyBox, with `-race -p 1 -parallel 1`. Run yours that way, in that image if you can have it or with BusyBox's applets first in PATH, and say so. Three tests of process output fail there and are being mended in claude/atlantis-output; they come with its next hash, which is named here.
