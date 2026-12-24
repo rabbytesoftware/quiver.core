@@ -2,7 +2,6 @@ package adapter
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -45,6 +44,23 @@ func storedFacts(
 	return facts
 }
 
+func setAsideFrom(
+	t *testing.T,
+	events string,
+	file string,
+) [][]byte {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(events, file+damagedMark+"*"))
+	require.NoError(t, err)
+	kept := make([][]byte, 0, len(paths))
+	for _, path := range paths {
+		content, err := os.ReadFile(filepath.Clean(path))
+		require.NoError(t, err)
+		kept = append(kept, content)
+	}
+	return kept
+}
+
 func TestNew_ADamagedDownloadsFile_IsSetAsideAndTheRestIsKept(
 	t *testing.T,
 ) {
@@ -64,49 +80,73 @@ func TestNew_ADamagedDownloadsFile_IsSetAsideAndTheRestIsKept(
 
 			assert.Len(t, storedFacts(t, home), tc.facts)
 
-			kept, err := os.ReadFile(filepath.Join(events, tc.damaged+damagedSuffix))
-			require.NoError(t, err)
-			assert.Equal(t, garbage, kept)
+			assert.Equal(t, [][]byte{garbage}, setAsideFrom(t, events, tc.damaged))
 		})
 	}
 }
 
-func TestNew_ADownloadsFileThatCannotBeSetAside_IsAnError(
+func TestNew_ASecondDamagedDownloadsFile_LeavesTheFirstOne(
 	t *testing.T,
 ) {
+	first, second := bytes.Repeat([]byte{0xff}, 4096), bytes.Repeat([]byte{0xfe}, 4096)
 	home, events := homeWithADownload(t)
-	require.NoError(t, os.WriteFile(filepath.Join(events, downloadsFile), bytes.Repeat([]byte{0xff}, 4096), 0o600))
-	require.NoError(t, os.MkdirAll(filepath.Join(events, downloadsFile+damagedSuffix, "full"), 0o750))
+	for _, garbage := range [][]byte{first, second} {
+		require.NoError(t, os.WriteFile(filepath.Join(events, downloadsFile), garbage, 0o600))
+		assert.Empty(t, storedFacts(t, home))
+	}
 
-	_, err := New(WithHomeDir(home))
+	assert.Equal(t, [][]byte{first, second}, setAsideFrom(t, events, downloadsFile))
+}
 
-	assert.ErrorContains(t, err, "adapter: set the stored downloads aside:")
+func TestNew_ADownloadsFileThatCannotBeChecked_IsAnErrorAndStays(
+	t *testing.T,
+) {
+	for _, file := range []string{downloadsFile, downloadsSnapshotsFile} {
+		t.Run(file, func(t *testing.T) {
+			home, events := homeWithADownload(t)
+			require.NoError(t, os.Remove(filepath.Join(events, file)))
+			require.NoError(t, os.Mkdir(filepath.Join(events, file), 0o750))
+
+			_, err := New(WithHomeDir(home))
+
+			require.ErrorContains(t, err, "adapter: check the stored downloads:")
+			assert.DirExists(t, filepath.Join(events, file))
+		})
+	}
 }
 
 func TestRenewDownload_StartsWithEmptyStores(
 	t *testing.T,
 ) {
-	home, _ := homeWithADownload(t)
+	home, events := homeWithADownload(t)
 	c, err := New(WithHomeDir(home))
 	require.NoError(t, err)
 
-	require.NoError(t, c.RenewDownload(errors.New("unreadable")))
+	require.NoError(t, c.RenewDownload(assert.AnError))
 
 	facts, err := c.Download.Events.ReadFrom(t.Context(), storedDownload, 0)
 	require.NoError(t, err)
 	assert.Empty(t, facts)
+	assert.Len(t, setAsideFrom(t, events, downloadsFile), 1)
 	require.NoError(t, c.Close())
 }
 
-func TestRenewDownload_AFileThatCannotBeSetAside_IsAnError(
+func TestRenewDownload_FilesThatCannotBeSetAside_AreAnError(
 	t *testing.T,
 ) {
-	home, events := homeWithADownload(t)
-	c, err := New(WithHomeDir(home))
-	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(filepath.Join(events, downloadsFile+damagedSuffix, "full"), 0o750))
+	c := &Container{eventsPath: "\x00"}
 
-	err = c.RenewDownload(errors.New("unreadable"))
+	err := c.RenewDownload(assert.AnError)
 
 	assert.ErrorContains(t, err, "adapter: set the stored downloads aside:")
+}
+
+func TestRenewDownload_AFolderThatIsGone_IsAnError(
+	t *testing.T,
+) {
+	c := &Container{eventsPath: filepath.Join(t.TempDir(), "gone")}
+
+	err := c.RenewDownload(assert.AnError)
+
+	assert.ErrorContains(t, err, "adapter: download event store:")
 }

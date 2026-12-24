@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/adapter"
+	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -57,21 +59,39 @@ func TestNewDownloads_FactsThatCannotBeRead_AreSetAsideForAnEmptyQueue(
 	assert.Equal(t, downloads, root)
 	events, err := paths.EventsAt(home)
 	require.NoError(t, err)
-	assert.FileExists(t, filepath.Join(events, "downloads.db.damaged"))
+	kept, err := filepath.Glob(filepath.Join(events, "downloads.db.damaged-*"))
+	require.NoError(t, err)
+	assert.Len(t, kept, 1)
 }
 
-func TestNewDownloads_FactsThatCannotBeSetAside_AreAnError(
+type refusingStore struct {
+	sqlite.Store
+}
+
+func (refusingStore) ReadFrom(
+	context.Context,
+	string,
+	int64,
+) ([][]byte, error) {
+	return nil, sqlite.ErrRead
+}
+
+func TestNewDownloads_AStoreThatDoesNotAnswer_KeepsItsFiles(
 	t *testing.T,
 ) {
 	home := t.TempDir()
 	adapters := openUnreadable(t, home)
+	adapters.Download.Events = refusingStore{Store: adapters.Download.Events}
 	events, err := paths.EventsAt(home)
 	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(filepath.Join(events, "downloads.db.damaged", "full"), 0o750))
 
 	_, _, err = newDownloads(adapters, home)
 
-	assert.ErrorContains(t, err, "asynx download: adapter: set the stored downloads aside:")
+	require.ErrorIs(t, err, sqlite.ErrRead)
+	kept, err := filepath.Glob(filepath.Join(events, "*.damaged-*"))
+	require.NoError(t, err)
+	assert.Empty(t, kept)
+	assert.FileExists(t, filepath.Join(events, "downloads.db"))
 }
 
 func TestNewDownloads_AFolderThatCannotBeMade_IsAnError(

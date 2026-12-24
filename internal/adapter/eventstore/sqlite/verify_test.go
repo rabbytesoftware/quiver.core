@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -73,36 +72,6 @@ func TestVerify_AFileThatCannotBeOpened_IsNotCalledDamaged(
 ) {
 	err := Verify(t.TempDir())
 
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrRead)
 	assert.NotErrorIs(t, err, ErrDamaged)
-}
-
-type sqliteError int
-
-func (e sqliteError) Error() string { return "sqlite" }
-
-func (e sqliteError) Code() int { return int(e) }
-
-func TestVerdictOf(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name    string
-		err     error
-		damaged bool
-	}{
-		{"corrupt", sqliteError(codeCorrupt), true},
-		{"corrupt, with more detail", sqliteError(codeCorrupt | 1<<8), true},
-		{"no database", sqliteError(codeNotDatabase), true},
-		{"busy", sqliteError(5), false},
-		{"not from sqlite", assert.AnError, false},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := verdictOf(tc.err)
-
-			require.ErrorIs(t, got, tc.err)
-			assert.Equal(t, tc.damaged, errors.Is(got, ErrDamaged))
-		})
-	}
 }

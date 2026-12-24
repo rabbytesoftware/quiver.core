@@ -42,9 +42,6 @@ func (s *Store) Put(
 	return nil
 }
 
-// Get returns the stored snapshot for aggregateID. found is false when no
-// snapshot exists, which is the normal state for an aggregate that has never
-// been snapshotted.
 func (s *Store) Get(
 	ctx context.Context,
 	aggregateID string,
@@ -57,7 +54,7 @@ func (s *Store) Get(
 		return nil, false, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("snapshotstore: get (%s): %w", aggregateID, err)
+		return nil, false, fmt.Errorf("snapshotstore: get (%s): %w", aggregateID, entries.ReadFailure(err))
 	}
 	return entry.Data, true, nil
 }

@@ -33,6 +33,21 @@ func (c *Container) Close() error {
 	return errors.Join(errs...)
 }
 
+func (c *Container) RenewDownload(
+	cause error,
+) error {
+	shutdown.CloseAll(c.downloadClosers...)
+	if err := setAside(c.eventsPath, []string{downloadsFile, downloadsSnapshotsFile}, cause); err != nil {
+		return err
+	}
+	stores, closers, err := openStores(c.eventsPath, "download", downloadsFile, downloadsSnapshotsFile)
+	if err != nil {
+		return err
+	}
+	c.Download, c.downloadClosers = stores, closers
+	return nil
+}
+
 type adapterOpts struct{ homeDir string }
 
 // Option configures adapter.New.

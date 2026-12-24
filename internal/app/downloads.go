@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
 	"github.com/rabbytesoftware/quiver.core/internal/adapter"
+	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
@@ -35,12 +37,15 @@ func openDownloads(
 	if err != nil {
 		return nil, err
 	}
-	_, unreadable := downloadqueue.Stored(context.Background(), ax)
-	if unreadable == nil {
+	_, err = downloadqueue.Stored(context.Background(), ax)
+	if err == nil {
 		return ax, nil
 	}
 	leave(ax)
-	if err := adapters.RenewDownload(unreadable); err != nil {
+	if errors.Is(err, sqlite.ErrRead) {
+		return nil, err
+	}
+	if err := adapters.RenewDownload(err); err != nil {
 		return nil, err
 	}
 	return newAsynx[downloadjob.Queue](adapters.Download)

@@ -7,53 +7,53 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
-	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 )
 
 const (
 	downloadsFile          = "downloads.db"
 	downloadsSnapshotsFile = "downloads_snapshots.db"
-	damagedSuffix          = ".damaged"
+	damagedMark            = ".damaged-"
+	damagedAt              = "20060102T150405.000000000"
 )
-
-func (c *Container) RenewDownload(
-	cause error,
-) error {
-	shutdown.CloseAll(c.downloadClosers...)
-	if err := setAside(c.eventsPath, cause, downloadsFile, downloadsSnapshotsFile); err != nil {
-		return err
-	}
-	stores, closers, err := openStores(c.eventsPath, "download", downloadsFile, downloadsSnapshotsFile)
-	if err != nil {
-		return err
-	}
-	c.Download, c.downloadClosers = stores, closers
-	return nil
-}
 
 func setDamagedDownloadsAside(
 	folder string,
 ) error {
-	if err := sqlite.Verify(filepath.Join(folder, downloadsFile)); errors.Is(err, sqlite.ErrDamaged) {
-		return setAside(folder, err, downloadsFile, downloadsSnapshotsFile)
+	facts := []string{downloadsFile, downloadsSnapshotsFile}
+	if err := setAsideIfDamaged(folder, downloadsFile, facts); err != nil {
+		return err
 	}
-	if err := sqlite.Verify(filepath.Join(folder, downloadsSnapshotsFile)); errors.Is(err, sqlite.ErrDamaged) {
-		return setAside(folder, err, downloadsSnapshotsFile)
+	return setAsideIfDamaged(folder, downloadsSnapshotsFile, facts[1:])
+}
+
+func setAsideIfDamaged(
+	folder string,
+	file string,
+	files []string,
+) error {
+	err := sqlite.Verify(filepath.Join(folder, file))
+	if err == nil {
+		return nil
 	}
-	return nil
+	if !errors.Is(err, sqlite.ErrDamaged) {
+		return fmt.Errorf("adapter: check the stored downloads: %w", err)
+	}
+	return setAside(folder, files, err)
 }
 
 func setAside(
 	folder string,
+	files []string,
 	cause error,
-	files ...string,
 ) error {
+	suffix := damagedMark + time.Now().UTC().Format(damagedAt)
 	slog.Error("adapter: the stored downloads can't be read; they are set aside",
-		"folder", folder, "files", files, "suffix", damagedSuffix, "err", cause)
+		"folder", folder, "files", files, "suffix", suffix, "err", cause)
 	for _, file := range files {
-		if err := setFileAside(filepath.Join(folder, file)); err != nil {
+		if err := setFileAside(filepath.Join(folder, file), suffix); err != nil {
 			return fmt.Errorf("adapter: set the stored downloads aside: %w", err)
 		}
 	}
@@ -62,9 +62,10 @@ func setAside(
 
 func setFileAside(
 	path string,
+	suffix string,
 ) error {
 	for _, journal := range []string{"", "-journal", "-wal", "-shm"} {
-		err := os.Rename(path+journal, path+damagedSuffix+journal)
+		err := os.Rename(path+journal, path+suffix+journal)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

@@ -337,7 +337,7 @@ The download queue recovers after it (`lifecycle.StartJobs`, `jobrunner/recovery
 
 The runner always starts. What can't be written here is logged for that job, and the others go on.
 
-A damaged `downloads.db` doesn't stop Core. `adapter.New` checks the file, and a file that isn't sound, or facts that can't be read, are renamed to `downloads.db.damaged` with a line in the log. The queue starts empty. The arrows and what is installed aren't in that file.
+A damaged `downloads.db` doesn't stop Core. `adapter.New` checks the file, and a file that isn't sound, or that holds facts nobody can decode, is renamed to `downloads.db.damaged-<time>` with a line in the log, so a second one never replaces the first. The queue starts empty. The arrows and what is installed aren't in that file. A file that can't be read for another reason (it is locked, or the disk doesn't answer) isn't damaged: Core says so and doesn't start, and the file stays.
 
 Recovery emits regular events on `Asynx[ArrowRuntime]` (`runtime.recovered.*` or `runtime.detached.*`), so any subscriber — including the WebSocket hub — sees the post-recovery state.
 
