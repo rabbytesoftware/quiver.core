@@ -39,3 +39,10 @@ Point 3 of the last note is withdrawn: f1d160b9 already names all five states th
 
 ## 18:27Z
 On 114bc807: internal/engine/wizard/internal/runtime/internal/process/base_process_test.go:285, TestWait_ItsEndIsSeenBeforeItsTime_SaysWhetherWeEndedIt: the `if` inside `t.Run` inside `for` is one level too deep for a test. Cancel without the condition (a nil cause in the table can be its own case outside the loop, or a helper builds the context).
+
+## 18:37Z
+From a review of f1d160b9, on top of points 1 and 2. Fix each, with a test where it behaves.
+4. base_process.go:261-276: after a kill, followAll follows with context.WithoutCancel and has no end. When one member can't be killed (a child run through sudo, one in uninterruptible sleep), `done` never closes, the goroutine and the job handle stay, Left() is nil when step/run/handler.go:71 reads it, and the output files of a program that still prints can be deleted. Bound the following after a kill with a patience that is handed in; when it is over, all.Present() is what is left.
+5. engine/transcript/excerpt_test.go tests what is in transcript.go: put its four tests into transcript_test.go.
+6. process/harness_unix_test.go holds two types: one file each.
+Two more reviews are being read; their points may follow. Then FINISHED with the new hash.
