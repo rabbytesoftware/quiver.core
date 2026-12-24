@@ -1,6 +1,7 @@
 package program
 
 import (
+	"maps"
 	"slices"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -71,11 +72,12 @@ func (p *program) forget(
 	isGone := func(process domainRuntime.ProcessID) bool { return !slices.Contains(family, process) }
 	p.process.Spared = slices.DeleteFunc(slices.Clone(p.process.Spared), isGone)
 	p.apart = slices.DeleteFunc(p.apart, isGone)
-	for process := range p.seen {
-		if isGone(process) {
-			delete(p.seen, process)
-		}
-	}
+	maps.DeleteFunc(p.seen, func(
+		process domainRuntime.ProcessID,
+		_ sight,
+	) bool {
+		return isGone(process)
+	})
 }
 
 func (p *program) describe(
@@ -132,9 +134,10 @@ func (p *program) withThoseLeftAlone(
 ) []proclist.Entry {
 	entries = slices.Clone(entries)
 	for process, seen := range p.seen {
-		if p.isLeftAlone(process) && !slices.Contains(entries, seen.entry) {
-			entries = append(entries, seen.entry)
+		if !p.isLeftAlone(process) || slices.Contains(entries, seen.entry) {
+			continue
 		}
+		entries = append(entries, seen.entry)
 	}
 	return entries
 }

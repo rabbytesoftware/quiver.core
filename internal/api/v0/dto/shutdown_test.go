@@ -9,7 +9,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 )
 
-func TestShutdownDTOFrom(t *testing.T) {
+func TestShutdownDTOFrom(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name string
 		info models.ShutdownInfo

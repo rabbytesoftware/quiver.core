@@ -35,9 +35,3 @@ func (s *splitter) end() {
 	}
 	s.word.Reset()
 }
-
-func isLine(
-	word string,
-) bool {
-	return strings.ContainsAny(word, separators)
-}

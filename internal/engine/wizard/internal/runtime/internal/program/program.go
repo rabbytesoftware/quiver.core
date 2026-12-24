@@ -176,10 +176,14 @@ func (p *program) await(
 		}
 		p.tell(moved)
 		if !isNext(ctx, ticks, expired) {
-			p.Look()
-			return p.isOver()
+			return p.isOverNow()
 		}
 	}
+}
+
+func (p *program) isOverNow() bool {
+	p.Look()
+	return p.isOver()
 }
 
 func (p *program) keepUp(

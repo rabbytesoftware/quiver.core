@@ -7,7 +7,9 @@ import (
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 )
 
-func TestContainerNew_ExposesConfigUsecase(t *testing.T) {
+func TestContainerNew_ExposesConfigUsecase(
+	t *testing.T,
+) {
 	repos := &repositories.Container{
 		Arrow:      &ucmocks.MockArrow{},
 		Runtime:    &ucmocks.MockRuntime{},

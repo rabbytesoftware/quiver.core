@@ -13,7 +13,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestSystemUsecase_Shutdown_StopsAndReportsProcess(t *testing.T) {
+func TestSystemUsecase_Shutdown_StopsAndReportsProcess(
+	t *testing.T,
+) {
 	stopped := 0
 	uc := usecases.NewSystemUsecase(func() { stopped++ }, "0f8b")
 
@@ -27,7 +29,9 @@ func TestSystemUsecase_Shutdown_StopsAndReportsProcess(t *testing.T) {
 	assert.Equal(t, "0f8b", info.StartedBy)
 }
 
-func TestSystemUsecase_Shutdown_NoStopFuncIsStateViolation(t *testing.T) {
+func TestSystemUsecase_Shutdown_NoStopFuncIsStateViolation(
+	t *testing.T,
+) {
 	uc := usecases.NewSystemUsecase(nil, "")
 
 	_, err := uc.Shutdown(context.Background())

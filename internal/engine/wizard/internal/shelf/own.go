@@ -44,9 +44,11 @@ func (s *shelf) Expected(
 		return programs
 	}
 	for _, target := range discover.Targets(l, workdir, desktop) {
-		if program, err := appExecutable(target); err == nil {
-			programs = append(programs, program)
+		program, err := appExecutable(target)
+		if err != nil {
+			continue
 		}
+		programs = append(programs, program)
 	}
 	return programs
 }

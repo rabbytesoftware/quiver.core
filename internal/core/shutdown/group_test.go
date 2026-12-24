@@ -31,16 +31,54 @@ func TestGroup_StopEndsWhatRunsAndStartsNoOther(
 	assert.False(t, group.Go(context.Background(), run))
 }
 
+type starter func(
+	group shutdown.Group,
+	ctx context.Context,
+	run func(
+		ctx context.Context,
+	),
+) bool
+
+func saysByWhom(
+	start starter,
+) func(
+	t *testing.T,
+) {
+	return func(
+		t *testing.T,
+	) {
+		requireCauses(t, start)
+	}
+}
+
+func requireCauses(
+	t *testing.T,
+	start starter,
+) {
+	t.Helper()
+	group := shutdown.NewGroup()
+	causes := make(chan error, 1)
+	run := func(ctx context.Context) {
+		<-ctx.Done()
+		causes <- context.Cause(ctx)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	require.True(t, start(group, ctx, run))
+	cancel()
+	require.ErrorIs(t, <-causes, context.Canceled)
+	require.True(t, start(group, t.Context(), run))
+	ending, end := context.WithTimeout(t.Context(), time.Second)
+	defer end()
+
+	require.NoError(t, group.Stop(ending))
+
+	require.ErrorIs(t, <-causes, shutdown.ErrEnding)
+}
+
 func TestGroup_WhatIsCancelledKnowsByWhom(
 	t *testing.T,
 ) {
-	starters := map[string]func(
-		group shutdown.Group,
-		ctx context.Context,
-		run func(
-			ctx context.Context,
-		),
-	) bool{
+	starters := map[string]starter{
 		"at once":             shutdown.Group.Go,
 		"after half the time": shutdown.Group.Linger,
 	}
@@ -48,25 +86,7 @@ func TestGroup_WhatIsCancelledKnowsByWhom(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			synctest.Test(t, func(t *testing.T) {
-				group := shutdown.NewGroup()
-				causes := make(chan error, 1)
-				run := func(ctx context.Context) {
-					<-ctx.Done()
-					causes <- context.Cause(ctx)
-				}
-				ctx, cancel := context.WithCancel(t.Context())
-				require.True(t, start(group, ctx, run))
-				cancel()
-				require.ErrorIs(t, <-causes, context.Canceled)
-				require.True(t, start(group, t.Context(), run))
-				ending, end := context.WithTimeout(t.Context(), time.Second)
-				defer end()
-
-				require.NoError(t, group.Stop(ending))
-
-				assert.ErrorIs(t, <-causes, shutdown.ErrEnding)
-			})
+			synctest.Test(t, saysByWhom(start))
 		})
 	}
 }

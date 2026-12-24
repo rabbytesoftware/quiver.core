@@ -178,11 +178,9 @@ func (c *Container) gatewayFor(
 	return c.bindGateway(host)
 }
 
-// bindGateway is Start's fallback for a Container that was never given a
-// pre-bound listener via WithGateway -- every caller before PrepareGateway
-// existed, and every test. It resolves and binds exactly as Start always did
-// before WithGateway was added.
-func (c *Container) bindGateway(host string) (net.Listener, error) {
+func (c *Container) bindGateway(
+	host string,
+) (net.Listener, error) {
 	cfg := config.GetAPI()
 	if host != "" {
 		cfg.Host = host

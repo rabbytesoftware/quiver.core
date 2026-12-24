@@ -20,15 +20,13 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/mocks"
 )
 
-// testRecord holds events collected from an Execution for assertions.
 type testRecord struct {
-	Started   []int
-	Completed []int
-	Failed    []int
-	PIDs      []int
-	Left      []domainRuntime.ProcessID
-	Surfaces  []*domainRuntime.Surface
-	// SurfacesClosed counts EventKindSurfaceClosed events.
+	Started        []int
+	Completed      []int
+	Failed         []int
+	PIDs           []int
+	Left           []domainRuntime.ProcessID
+	Surfaces       []*domainRuntime.Surface
 	SurfacesClosed int
 	Notes          map[int]string
 	Outcome        domainRuntime.ExecutionOutcome
@@ -147,14 +145,13 @@ func TestWizard_Shutdown_CancelledContext(t *testing.T) {
 	_ = w.Shutdown(ctx)
 }
 
-func TestWizard_Shutdown_CancelsActiveExecution(t *testing.T) {
+func TestWizard_Shutdown_CancelsActiveExecution(
+	t *testing.T,
+) {
 	w, err := New(nil, testExtractMaxBytes)
 	require.NoError(t, err)
 
 	exec := w.Start(context.Background(), newTestReq(newAwaiting(t).step))
-
-	// Consume events until the PID fires (process has started), then shut down.
-	// Remaining events drain naturally as the execution is cancelled.
 	for ev := range exec.Events() {
 		if ev.Kind == EventKindPID {
 			go w.Shutdown(context.Background())
@@ -164,7 +161,9 @@ func TestWizard_Shutdown_CancelsActiveExecution(t *testing.T) {
 	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, exec.Outcome())
 }
 
-func TestWizard_Shutdown_DoesNotCancelExecuteMethodExecution(t *testing.T) {
+func TestWizard_Shutdown_DoesNotCancelExecuteMethodExecution(
+	t *testing.T,
+) {
 	w, err := New(nil, testExtractMaxBytes)
 	require.NoError(t, err)
 
@@ -177,13 +176,6 @@ func TestWizard_Shutdown_DoesNotCancelExecuteMethodExecution(t *testing.T) {
 		WorkDir:   os.TempDir(),
 	}
 	exec := w.Start(context.Background(), req)
-
-	// Wait for the process to actually start, then shut the wizard down.
-	// _execute survives shutdown, so Shutdown returns immediately without
-	// waiting for this execution — the loop keeps draining below (rather
-	// than breaking here) so the assertion below only runs once Finish has
-	// actually closed the events channel, regardless of how fast Shutdown
-	// itself returns.
 	for ev := range exec.Events() {
 		if ev.Kind == EventKindPID {
 			require.NoError(t, w.Shutdown(context.Background()))
@@ -194,7 +186,9 @@ func TestWizard_Shutdown_DoesNotCancelExecuteMethodExecution(t *testing.T) {
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, exec.Outcome())
 }
 
-func TestWizard_Shutdown_CancelsAnExecutionThatHoldsASurface(t *testing.T) {
+func TestWizard_Shutdown_CancelsAnExecutionThatHoldsASurface(
+	t *testing.T,
+) {
 	w, err := New(nil, testExtractMaxBytes)
 	require.NoError(t, err)
 
@@ -217,25 +211,21 @@ func TestWizard_Shutdown_CancelsAnExecutionThatHoldsASurface(t *testing.T) {
 	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, exec.Outcome())
 }
 
-func TestWizard_Shutdown_DoesNotCancelCustomMethodExecution(t *testing.T) {
+func TestWizard_Shutdown_DoesNotCancelCustomMethodExecution(
+	t *testing.T,
+) {
 	w, err := New(nil, testExtractMaxBytes)
 	require.NoError(t, err)
 
 	long := newAwaiting(t)
 	req := RunRequest{
 		Namespace: "test/user/repo/arrow",
-		Method:    "start", // a manifest-defined custom method (see methods.start), not one of the four one-shot lifecycle methods
+		Method:    "start",
 		Variables: map[string]string{},
 		Steps:     []domainstep.Step{long.step},
 		WorkDir:   os.TempDir(),
 	}
 	exec := w.Start(context.Background(), req)
-
-	// Mirrors TestWizard_Shutdown_DoesNotCancelExecuteMethodExecution: the
-	// cancel-on-shutdown set is a finite whitelist of the four one-shot
-	// lifecycle methods, not everything-but-_execute — a custom method (as
-	// used by the service-running integration fixture's methods.start) must
-	// survive shutdown exactly like _execute does.
 	for ev := range exec.Events() {
 		if ev.Kind == EventKindPID {
 			require.NoError(t, w.Shutdown(context.Background()))
@@ -246,7 +236,9 @@ func TestWizard_Shutdown_DoesNotCancelCustomMethodExecution(t *testing.T) {
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, exec.Outcome())
 }
 
-func TestWizard_Shutdown_DoesNotWaitForSurvivingExecution(t *testing.T) {
+func TestWizard_Shutdown_DoesNotWaitForSurvivingExecution(
+	t *testing.T,
+) {
 	w, err := New(nil, testExtractMaxBytes)
 	require.NoError(t, err)
 
@@ -315,7 +307,9 @@ func TestProbe_EmptyCommandAfterGoodStep_IsRejectedBeforeAnyStepRuns(
 	assert.NoFileExists(t, marker, "the empty step is rejected before any step runs")
 }
 
-func TestProbe_AllStepsSucceed_Detects(t *testing.T) {
+func TestProbe_AllStepsSucceed_Detects(
+	t *testing.T,
+) {
 	w := newTestWizard(t)
 	req := newTestReq(
 		domainstep.NewRunStep("first", "exit 0", false, "5s", true),
@@ -325,7 +319,9 @@ func TestProbe_AllStepsSucceed_Detects(t *testing.T) {
 	assert.NoError(t, w.Probe(context.Background(), req))
 }
 
-func TestProbe_ExpandsVariables(t *testing.T) {
+func TestProbe_ExpandsVariables(
+	t *testing.T,
+) {
 	w := newTestWizard(t)
 	marker := filepath.Join(t.TempDir(), "marker")
 	require.NoError(t, os.WriteFile(marker, []byte("x"), 0o600))
@@ -349,7 +345,9 @@ func TestProbe_UnknownStepType_DoesNotDetect(t *testing.T) {
 	assert.ErrorIs(t, err, ErrUnknownStepType)
 }
 
-func TestProbe_AfterShutdown_Refused(t *testing.T) {
+func TestProbe_AfterShutdown_Refused(
+	t *testing.T,
+) {
 	w := newTestWizard(t)
 	require.NoError(t, w.Shutdown(context.Background()))
 
@@ -360,10 +358,9 @@ func TestProbe_AfterShutdown_Refused(t *testing.T) {
 	require.ErrorIs(t, err, ErrShuttingDown)
 }
 
-// TestProbe_ShutdownCancelsInFlight: a probe already running when Shutdown
-// starts is cancelled and waited for, exactly as a one-shot lifecycle method
-// would be.
-func TestProbe_ShutdownCancelsInFlight(t *testing.T) {
+func TestProbe_ShutdownCancelsInFlight(
+	t *testing.T,
+) {
 	w := newTestWizard(t)
 	long := newAwaiting(t)
 	errs := make(chan error, 1)
