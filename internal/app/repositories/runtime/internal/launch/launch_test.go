@@ -536,7 +536,7 @@ func TestBeginUpdate_RefVariable(
 			ax := newTestAsynxRuntime(t)
 			ns := domain.Namespace("github.com/user/crowbar@stable")
 			getArrow := alwaysArrow(updatableArrow(ns, tc.available))
-			repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64), absent)
+			repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64, withoutParent), absent)
 			seedReadyRuntime(t, ax, ns)
 
 			require.NoError(t, repo.BeginUpdate(context.Background(), updateOrder(ns, tc.target)))
@@ -561,7 +561,7 @@ func TestBeginUpdate_CatalogReadFails_ReturnsError(
 	ax := newTestAsynxRuntime(t)
 	ns := domain.Namespace("github.com/user/crowbar@stable")
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, assert.AnError }
-	repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64), absent)
+	repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64, withoutParent), absent)
 	seedReadyRuntime(t, ax, ns)
 
 	require.ErrorIs(t, repo.BeginUpdate(context.Background(), updateOrder(ns, "v1.3.0")), assert.AnError)
@@ -850,4 +850,11 @@ func TestBegin_GivesUpWithItsCallerBeforeItsTurn(
 	for name, begin := range testCases {
 		t.Run(name, func(t *testing.T) { require.ErrorIs(t, begin(), context.Canceled) })
 	}
+}
+
+func withoutParent(
+	context.Context,
+	domain.Namespace,
+) (parent domain.Namespace, linked bool, err error) {
+	return "", false, nil
 }

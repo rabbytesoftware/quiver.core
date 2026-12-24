@@ -244,6 +244,7 @@ func New(
 	markUninstalled MarkUninstalledFn,
 	markLastUsed MarkLastUsedFn,
 	hasDependents HasDependentsFn,
+	parentOf ParentOfFn,
 	listArrows ListArrowsFn,
 	os domain.OS,
 	listRuntimeAggregates ListRuntimeAggregatesFn,
@@ -254,7 +255,10 @@ func New(
 		opens = openport.OpenPorts
 	}
 	planned := assembler.NewPlanned(
-		assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os),
+		assembler.New(
+			assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os,
+			assembler.ParentOfFn(parentOf),
+		),
 		assembler.GetArrowFn(getArrow),
 		opens,
 		os,

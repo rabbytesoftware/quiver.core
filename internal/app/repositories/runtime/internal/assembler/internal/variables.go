@@ -39,6 +39,10 @@ type Variables interface {
 		steps []domainStep.Step,
 		userVars map[string]string,
 	) (map[string]string, error)
+	DependencyFolders(
+		ctx context.Context,
+		target domain.Target,
+	) []string
 }
 
 type variables struct {

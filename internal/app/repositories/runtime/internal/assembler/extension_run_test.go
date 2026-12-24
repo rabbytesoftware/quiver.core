@@ -1,0 +1,221 @@
+package assembler
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
+)
+
+const (
+	libraryTool = "github.com/acme/library.TOOL"
+	addTool     = "./add ${" + libraryTool + "}"
+)
+
+func (h *household) assembler() Assembler {
+	return New(h.getArrow, h.getArrow, h, h.vault, &mocks.Netbridge{}, nil, platform, h.parentOf)
+}
+
+func (h *household) released(
+	ref string,
+) {
+	h.rows[mapsRow].Resolved = domain.Resolved{Ref: ref}
+}
+
+func (h *household) exports(
+	tool string,
+) {
+	h.rows[libraryRow].Targets = map[domain.OS]domain.Target{platform: {Exports: map[string]string{"TOOL": tool}}}
+}
+
+func refusedAt(
+	value string,
+	method string,
+	step int,
+) error {
+	return apperrors.NewExtensionNotAccepted(mapsRow, []extensionfit.Problem{
+		{Rule: extensionfit.RuleValueNotPlain, Method: method, Step: &step, Text: value},
+	})
+}
+
+func TestExtensionRun_WhatIsFilledIn(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name     string
+		command  string
+		ref      string
+		tool     string
+		variable string
+		want     string
+		refusal  error
+	}{
+		{"a version", "./add ${REF}", "v1.2.0", "", "REF", "v1.2.0", nil},
+		{"a second command in the version", "./add ${REF}", "v1;reboot", "", "REF", "", refusedAt("v1;reboot", "execute", 0)},
+		{"a command inside the version", "./add ${REF}", "v$(reboot)", "", "REF", "", refusedAt("v$(reboot)", "execute", 0)},
+		{"another command beside the version", "./add ${REF}", "v1&reboot", "", "REF", "", refusedAt("v1&reboot", "execute", 0)},
+		{
+			"a version nobody names", "./add x", "v1;reboot", "", "REF", "",
+			apperrors.NewExtensionNotAccepted(mapsRow, []extensionfit.Problem{{Rule: extensionfit.RuleValueNotPlain, Text: "v1;reboot"}}),
+		},
+		{"a tool in its own folder", addTool, "v1", "./bin/tool", libraryTool, serverFolder + "/bin/tool", nil},
+		{"a tool that is a command", addTool, "v1", "./tool;reboot", libraryTool, "", refusedAt(serverFolder+"/tool;reboot", "execute", 0)},
+		{"a tool that is an option", addTool, "v1", "--force", libraryTool, "", refusedAt("--force", "execute", 0)},
+		{"a tool nobody names", "./add x", "v1", "--force", libraryTool, "--force", nil},
+		{"the folder of the parent", "./add ${PARENT_PATH}", "v1", "", "PARENT_PATH", serverFolder, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHousehold()
+			h.rows[mapsRow] = mapsWith(tc.command)
+			h.released(tc.ref)
+			h.exports(tc.tool)
+
+			got, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
+
+			assert.Equal(t, tc.refusal == nil, err == nil)
+			assert.Equal(t, tc.want, got.Variables[tc.variable])
+			if tc.refusal != nil {
+				assert.ErrorContains(t, err, tc.refusal.Error())
+				_, _, wantDetail := apperrors.Describe(tc.refusal)
+				_, _, detail := apperrors.Describe(err)
+				assert.Equal(t, wantDetail, detail)
+			}
+		})
+	}
+}
+
+func TestExtensionRun_AFolderWithASpaceIsStillFilledIn(
+	t *testing.T,
+) {
+	h := newHousehold()
+	h.vault.WorkDirValue = "/Users/Ada Lovelace/quiver"
+	h.rows[mapsRow] = mapsWith(addTool)
+	h.exports("./bin/tool")
+
+	got, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, "/Users/Ada Lovelace/quiver/bin/tool", got.Variables[libraryTool])
+}
+
+func TestExtensionRun_EveryMethod(
+	t *testing.T,
+) {
+	const tag = "v1;reboot"
+	testCases := []struct {
+		method string
+		runs   bool
+	}{
+		{domain.MethodInstall, false},
+		{domain.MethodUpdate, false},
+		{domain.MethodExecute, false},
+		{"backup", false},
+		{domain.MethodStop, true},
+		{domain.MethodUninstall, true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.method, func(t *testing.T) {
+			withTag, orphan, stranded := newHousehold(), newHousehold(), newHousehold()
+			withTag.released(tag)
+			orphan.parent = ""
+			stranded.rows[serverRow].Extensions = nil
+
+			got, tagErr := withTag.assembler().Assemble(t.Context(), mapsRow, tc.method, nil)
+			_, orphanErr := orphan.assembler().Assemble(t.Context(), mapsRow, tc.method, nil)
+			_, strandedErr := stranded.assembler().Assemble(t.Context(), mapsRow, tc.method, nil)
+
+			assert.NotContains(t, got.Variables, domain.VarRef)
+			if tc.runs {
+				require.NoError(t, tagErr)
+				assert.NoError(t, orphanErr)
+				assert.NoError(t, strandedErr)
+				return
+			}
+			require.ErrorIs(t, tagErr, apperrors.ErrExtensionNotAccepted)
+			assert.ErrorIs(t, orphanErr, apperrors.ErrExtensionParentMissing)
+			assert.ErrorIs(t, strandedErr, apperrors.ErrExtensionNotAccepted)
+		})
+	}
+}
+
+func TestExtensionRun_AnUpdateIsJudgedByItsNewManifest(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		target *domain.Arrow
+		ref    string
+		want   error
+	}{
+		{"it fits", mapsWith("./add ${REF}"), "v2", nil},
+		{"it asks for more", mapsWith("./erase"), "v2", apperrors.ErrExtensionNotAccepted},
+		{"its tag is a command", mapsWith("./add ${REF}"), "v2;reboot", apperrors.ErrExtensionNotAccepted},
+		{"it extends nothing any more", &domain.Arrow{Namespace: mapsRow, Targets: mapsWith("./add x").Targets}, "v2", apperrors.ErrExtensionNotAccepted},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := newHousehold().assembler().Assemble(
+				t.Context(), mapsRow, domain.MethodUpdate, nil, WithManifest(tc.target), WithTargetRef(tc.ref),
+			)
+
+			assert.ErrorIs(t, err, tc.want)
+			assert.Equal(t, tc.want == nil, err == nil)
+		})
+	}
+}
+
+func TestExtensionRun_AnOrdinaryArrowIsBuiltAsBefore(
+	t *testing.T,
+) {
+	h := newHousehold()
+	h.parent = ""
+	ordinary := mapsWith("./add ${REF}")
+	ordinary.Extends = nil
+	h.rows[mapsRow] = ordinary
+	h.released("v1;reboot")
+	h.exports("--force")
+
+	installed, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
+	require.NoError(t, err)
+	updated, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodUpdate, nil, WithManifest(ordinary))
+	require.NoError(t, err)
+
+	want := map[string]string{
+		"REF": "v1;reboot", "ARROW_NAMESPACE": mapsRow.String(), "PLATFORM": "linux/amd64",
+		"WORKDIR": serverFolder, "INSTALL_PATH": serverFolder,
+		"github.com/acme/library.INSTALL_PATH": serverFolder, libraryTool: "--force",
+	}
+	assert.Equal(t, want, installed.Variables)
+	assert.Equal(t, want, updated.Variables)
+}
+
+func TestExtensionRun_WhatCannotBeReadIsNoRun(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		method string
+		change func(h *household)
+		opts   []AssembleOption
+	}{
+		{"the row of an update", domain.MethodUpdate, func(h *household) { h.rowErr = errDisk }, []AssembleOption{WithManifest(&domain.Arrow{Targets: mapsWith("x").Targets})}},
+		{"the link of one that stops", domain.MethodStop, func(h *household) { h.parentErr = errDisk }, nil},
+		{"the folder of one that starts", domain.MethodExecute, func(h *household) { h.vault.WorkDirErr = errDisk }, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHousehold()
+			tc.change(h)
+
+			_, err := h.assembler().Assemble(t.Context(), mapsRow, tc.method, nil, tc.opts...)
+
+			assert.ErrorIs(t, err, errDisk)
+		})
+	}
+}

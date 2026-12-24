@@ -29,6 +29,7 @@ type Assembler interface {
 type assemblerService struct {
 	getArrow  GetArrowFn
 	variables assemblerinternal.Variables
+	extension *extensionRun
 	os        domain.OS
 }
 
@@ -40,11 +41,18 @@ func New(
 	nb Ports,
 	surfaces SocketProvider,
 	os domain.OS,
+	parentOf ParentOfFn,
 ) Assembler {
+	variables := assemblerinternal.NewVariables(getDepArrow, axRuntime, v, nb, surfaces, os)
 	return &assemblerService{
 		getArrow:  getArrow,
-		variables: assemblerinternal.NewVariables(getDepArrow, axRuntime, v, nb, surfaces, os),
-		os:        os,
+		variables: variables,
+		extension: &extensionRun{
+			family:  &family{parentOf: parentOf, getArrow: getArrow, axRuntime: axRuntime, vault: v, os: os},
+			folders: variables.DependencyFolders,
+			os:      os,
+		},
+		os: os,
 	}
 }
 
@@ -71,16 +79,59 @@ func (a *assemblerService) Assemble(
 	if err != nil {
 		return ResolvedExecution{}, err
 	}
-	resolve := options.resolverOf(a.variables)
-	vars, err := resolve(ctx, ns, arrow, method, steps, userVars)
+	requested := run{
+		ns: ns, arrow: arrow, target: target, method: method, steps: steps, isPlanned: options.manifest != nil,
+	}
+	vars, err := a.fillIn(ctx, requested, userVars, options)
 	if err != nil {
 		return ResolvedExecution{}, err
 	}
-	vars[domain.VarRef] = cmp.Or(options.targetRef, vars[domain.VarRef])
 	return ResolvedExecution{
 		Steps:       steps,
 		Variables:   vars,
 		AvailableIn: availableIn,
 		WorkDir:     vars[domain.VarWorkdir],
 	}, nil
+}
+
+func (a *assemblerService) fillIn(
+	ctx context.Context,
+	requested run,
+	userVars map[string]string,
+	options assembleOptions,
+) (map[string]string, error) {
+	isExtension, err := a.extension.is(ctx, requested)
+	if err != nil {
+		return nil, fmt.Errorf("assemble: %w", err)
+	}
+	if !isExtension {
+		return a.resolve(ctx, requested, userVars, options)
+	}
+	if err := a.extension.requireAccepted(ctx, requested); err != nil {
+		return nil, fmt.Errorf("assemble: %w", err)
+	}
+	vars, err := a.resolve(ctx, requested, userVars, options)
+	if err != nil {
+		return nil, err
+	}
+	vars, err = a.extension.filledIn(ctx, requested, vars)
+	if err != nil {
+		return nil, fmt.Errorf("assemble: %w", err)
+	}
+	return vars, nil
+}
+
+func (a *assemblerService) resolve(
+	ctx context.Context,
+	requested run,
+	userVars map[string]string,
+	options assembleOptions,
+) (map[string]string, error) {
+	resolve := options.resolverOf(a.variables)
+	vars, err := resolve(ctx, requested.ns, requested.arrow, requested.method, requested.steps, userVars)
+	if err != nil {
+		return nil, err
+	}
+	vars[domain.VarRef] = cmp.Or(options.targetRef, vars[domain.VarRef])
+	return vars, nil
 }

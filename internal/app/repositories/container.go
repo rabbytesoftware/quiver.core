@@ -200,6 +200,7 @@ func newRuntime(
 		cat.MarkUninstalled,
 		cat.MarkLastUsed,
 		lookup.Dependents(g),
+		g.ParentOf,
 		lookup.Catalog(cat),
 		os,
 		listRuntimeAggregates,
