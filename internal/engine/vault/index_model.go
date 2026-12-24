@@ -1,20 +1,34 @@
 package vault
 
 import (
+	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 )
 
-// IndexMeta is the searchable metadata a caller supplies alongside a manifest.
-// Vault cannot parse manifests itself, so this must come from whoever already did.
 type IndexMeta struct {
-	Arrow  domain.ArrowMeta
-	OS     []domain.OS
-	Stars  int
-	Source string
-	Branch string
+	Arrow         domain.ArrowMeta
+	OS            []domain.OS
+	Stars         int
+	Source        string
+	Branch        string
+	Extends       domain.Namespace
+	ExtensionType string
+	Accepts       []domain.ExtensionType
+}
+
+func IndexMetaOf(
+	arrow domain.Arrow,
+) IndexMeta {
+	meta := IndexMeta{Arrow: arrow.ArrowMeta, OS: arrow.CompatibleOS(), Accepts: arrow.Extensions}
+	if arrow.Extends != nil {
+		meta.Extends = arrow.Extends.Arrow
+		meta.ExtensionType = arrow.Extends.Type
+	}
+	return meta
 }
 
 // IndexRow is one cached namespace@ref as returned by a search.
@@ -25,11 +39,12 @@ type IndexRow struct {
 	SeenAt    time.Time
 }
 
-// IndexQuery selects rows by free text, optionally constrained to a platform.
 type IndexQuery struct {
-	Text  string
-	OS    domain.OS
-	Limit int
+	Text          string
+	OS            domain.OS
+	Limit         int
+	Extends       domain.Namespace
+	ExtensionType string
 }
 
 type arrowIndexRow struct {
@@ -45,6 +60,9 @@ type arrowIndexRow struct {
 	Generator      string `gorm:"column:generator"`
 	Confidence     string `gorm:"column:confidence"`
 	HostConfidence string `gorm:"column:host_confidence"`
+	Extends        string `gorm:"column:extends;not null;default:'';index"`
+	ExtensionType  string `gorm:"column:extension_type;not null;default:''"`
+	Accepts        []byte `gorm:"column:accepts"`
 }
 
 func (arrowIndexRow) TableName() string { return "vault_arrows" }
@@ -64,6 +82,32 @@ type arrowOSRow struct {
 }
 
 func (arrowOSRow) TableName() string { return "vault_arrow_os" }
+
+func (r *arrowIndexRow) setExtension(
+	meta IndexMeta,
+) error {
+	r.Extends = meta.Extends.String()
+	r.ExtensionType = meta.ExtensionType
+	if len(meta.Accepts) == 0 {
+		return nil
+	}
+	accepts, err := json.Marshal(meta.Accepts)
+	if err != nil {
+		return fmt.Errorf("vault index: write the accepted types: %w", err)
+	}
+	r.Accepts = accepts
+	return nil
+}
+
+func (r arrowIndexRow) accepts() (types []domain.ExtensionType, err error) {
+	if len(r.Accepts) == 0 {
+		return nil, nil
+	}
+	if err := json.Unmarshal(r.Accepts, &types); err != nil {
+		return nil, fmt.Errorf("vault index: read the accepted types: %w", err)
+	}
+	return types, nil
+}
 
 func (r *arrowIndexRow) setGenerator(
 	g *domain.ArrowGenerator,

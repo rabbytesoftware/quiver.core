@@ -92,6 +92,9 @@ func (i *index) upsert(
 		RowExpireAt: now.Add(ttl).Unix(),
 	}
 	row.setGenerator(meta.Arrow.Generator)
+	if err := row.setExtension(meta); err != nil {
+		return err
+	}
 
 	return i.db.Transaction(func(tx *gorm.DB) error {
 		return replaceRow(tx, row, meta, now)
@@ -220,16 +223,6 @@ func replaceFTS(
 	return nil
 }
 
-// search returns every ref of the best-ranked namespaces matching q.Text.
-//
-// A row matches when each whitespace-separated token of the query appears,
-// case-insensitively, in its namespace, name, description or one of its tags;
-// see termMatchClause. Trigram FTS only supplies the ranking (bm25, name above
-// tags above description), and rows it does not score sort after those it does,
-// so a query too short for a trigram, or an arrow whose only match is its
-// repository name, is still found. Rows past row_expire_at are excluded even if
-// the sweep has not yet removed them. q.Limit counts namespaces, not rows: it
-// is applied after grouping, so an arrow cached under many refs costs one slot.
 func (i *index) search(
 	q IndexQuery,
 	now time.Time,
@@ -243,10 +236,8 @@ func (i *index) search(
 		limit = defaultSearchLimit
 	}
 
-	sql, args := searchSQL(tokens, q.OS, now)
+	sql, args := searchSQL(tokens, q, now)
 
-	// Scanning into the row type leaves filename and row_expire_at zero: the
-	// projection is deliberately narrower than the table.
 	var scanned []arrowIndexRow
 	if err := i.db.Raw(sql, args...).Scan(&scanned).Error; err != nil {
 		return nil, fmt.Errorf("vault index: search: %w", err)
@@ -255,56 +246,91 @@ func (i *index) search(
 	return i.hydrate(firstNamespaces(scanned, limit))
 }
 
-func (i *index) hydrate(scanned []arrowIndexRow) ([]IndexRow, error) {
+func (i *index) hydrate(
+	scanned []arrowIndexRow,
+) ([]IndexRow, error) {
 	if len(scanned) == 0 {
 		return []IndexRow{}, nil
 	}
+	tags, err := i.tagsOf(scanned)
+	if err != nil {
+		return nil, err
+	}
+	oses, err := i.platformsOf(scanned)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]IndexRow, 0, len(scanned))
+	for _, s := range scanned {
+		key := rowKey(s.Namespace, s.Ref)
+		row, err := indexRowOf(s, tags[key], oses[key])
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
 
+func (i *index) tagsOf(
+	scanned []arrowIndexRow,
+) (map[string][]string, error) {
 	where, args := keyPredicate(scanned)
-
-	var tagRows []arrowTagRow
-	if err := i.db.Where(where, args...).Order("tag").Find(&tagRows).Error; err != nil {
+	var rows []arrowTagRow
+	if err := i.db.Where(where, args...).Order("tag").Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("vault index: load tags: %w", err)
 	}
 	tags := make(map[string][]string, len(scanned))
-	for _, r := range tagRows {
-		k := rowKey(r.Namespace, r.Ref)
-		tags[k] = append(tags[k], r.Tag)
+	for _, r := range rows {
+		key := rowKey(r.Namespace, r.Ref)
+		tags[key] = append(tags[key], r.Tag)
 	}
+	return tags, nil
+}
 
-	var osRows []arrowOSRow
-	if err := i.db.Where(where, args...).Order("os").Find(&osRows).Error; err != nil {
+func (i *index) platformsOf(
+	scanned []arrowIndexRow,
+) (map[string][]domain.OS, error) {
+	where, args := keyPredicate(scanned)
+	var rows []arrowOSRow
+	if err := i.db.Where(where, args...).Order("os").Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("vault index: load os: %w", err)
 	}
 	oses := make(map[string][]domain.OS, len(scanned))
-	for _, r := range osRows {
-		k := rowKey(r.Namespace, r.Ref)
-		oses[k] = append(oses[k], domain.OS(r.OS))
+	for _, r := range rows {
+		key := rowKey(r.Namespace, r.Ref)
+		oses[key] = append(oses[key], domain.OS(r.OS))
 	}
+	return oses, nil
+}
 
-	rows := make([]IndexRow, 0, len(scanned))
-	for _, s := range scanned {
-		k := rowKey(s.Namespace, s.Ref)
-		// Tags are the one part of ArrowMeta the row cannot hold, so they come
-		// back from their own table rather than from the scan.
-		arrow := s.ArrowMeta
-		arrow.Tags = tags[k]
-		arrow.Generator = s.generator()
-
-		rows = append(rows, IndexRow{
-			Namespace: domain.Namespace(s.Namespace),
-			Ref:       s.Ref,
-			SeenAt:    time.Unix(s.SeenAt, 0).UTC(),
-			Meta: IndexMeta{
-				Arrow:  arrow,
-				OS:     oses[k],
-				Stars:  s.Stars,
-				Source: s.Source,
-				Branch: s.Branch,
-			},
-		})
+func indexRowOf(
+	s arrowIndexRow,
+	tags []string,
+	oses []domain.OS,
+) (IndexRow, error) {
+	accepts, err := s.accepts()
+	if err != nil {
+		return IndexRow{}, err
 	}
-	return rows, nil
+	arrow := s.ArrowMeta
+	arrow.Tags = tags
+	arrow.Generator = s.generator()
+	return IndexRow{
+		Namespace: domain.Namespace(s.Namespace),
+		Ref:       s.Ref,
+		SeenAt:    time.Unix(s.SeenAt, 0).UTC(),
+		Meta: IndexMeta{
+			Arrow:         arrow,
+			OS:            oses,
+			Stars:         s.Stars,
+			Source:        s.Source,
+			Branch:        s.Branch,
+			Extends:       domain.Namespace(s.Extends),
+			ExtensionType: s.ExtensionType,
+			Accepts:       accepts,
+		},
+	}, nil
 }
 
 func rowKey(

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -164,30 +163,15 @@ func cacheConfirmedAbsent(
 	}
 }
 
-// Cacheable pairs the raw manifest with the searchable metadata the vault
-// cannot derive itself. Stars, Source and Branch stay zero — those belong to
-// discovery, not to manifest resolution.
-//
-// Every path that caches a manifest goes through it, because a manifest cached
-// without this metadata is invisible to the vault lane of search.
 func Cacheable(
 	arrow *domain.Arrow,
 	rawBytes []byte,
 	filename string,
 ) vault.ManifestFile {
-	oses := make([]domain.OS, 0, len(arrow.Targets))
-	for os := range arrow.Targets {
-		oses = append(oses, os)
-	}
-	slices.Sort(oses)
-
 	return vault.ManifestFile{
 		Content:  rawBytes,
 		Filename: filename,
-		Meta: &vault.IndexMeta{
-			Arrow: arrow.ArrowMeta,
-			OS:    oses,
-		},
+		Meta:     new(vault.IndexMetaOf(*arrow)),
 	}
 }
 
