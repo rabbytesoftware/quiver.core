@@ -74,6 +74,21 @@ func TestHTTPFetcher_AnyFailureEndsTheAsking(
 	assert.Len(t, asked, 1)
 }
 
+func serveBytes(
+	t *testing.T,
+	size int,
+) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		_ *http.Request,
+	) {
+		_, _ = w.Write(make([]byte, size))
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
 func TestHTTPFetcher_ManifestSize(
 	t *testing.T,
 ) {
@@ -89,15 +104,7 @@ func TestHTTPFetcher_ManifestSize(
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
-			server := httptest.NewServer(http.HandlerFunc(func(
-				w http.ResponseWriter,
-				_ *http.Request,
-			) {
-				_, _ = w.Write(make([]byte, tc.size))
-			}))
-			t.Cleanup(server.Close)
-
-			_, _, err := NewHTTP(everyHostIs(server.URL)).
+			_, _, err := NewHTTP(everyHostIs(serveBytes(t, tc.size))).
 				Fetch(context.Background(), "github.com/user/repo", []string{"ARROW.md"}, time.Minute)
 
 			require.ErrorIs(t, err, tc.want)
@@ -125,6 +132,36 @@ func TestHTTPFetcher_HostThatAsksToWait_IsAskedOnce(
 			assert.ErrorContains(t, err, "the host asks to wait 40s")
 		})
 	}
+}
+
+func TestHTTPFetcher_HostThatAskedToWait_IsLeftAlone(
+	t *testing.T,
+) {
+	url, asked := serveRefusals(t, http.StatusTooManyRequests, "40")
+	fetcher := NewHTTP(everyHostIs(url))
+	var answers []bool
+	for _, member := range []domain.Namespace{"github.com/user/one", "github.com/user/two"} {
+		_, _, err := fetcher.Fetch(context.Background(), member, []string{"ARROW.md"}, time.Minute)
+		answers = append(answers, errors.As(err, new(*HostBusyError)))
+	}
+
+	assert.Equal(t, []bool{true, true}, answers)
+	assert.Len(t, asked, 1)
+}
+
+func TestConstraintResolver_HostThatAskedToWait_IsLeftAlone(
+	t *testing.T,
+) {
+	url, asked := serveRefusals(t, http.StatusTooManyRequests, "40")
+	lister := newCR(time.Minute)
+	var answers []bool
+	for _, member := range []string{"/one", "/two"} {
+		_, err := lister.refsWithCloneURL(context.Background(), url+member)
+		answers = append(answers, errors.As(err, new(*HostBusyError)))
+	}
+
+	assert.Equal(t, []bool{true, true}, answers)
+	assert.Len(t, asked, 1)
 }
 
 func TestConstraintResolver_HostThatAsksToWait(

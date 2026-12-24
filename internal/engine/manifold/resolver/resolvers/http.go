@@ -12,11 +12,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
 )
 
-// httpFetcher reads a manifest over HTTP from wherever its host serves raw
-// files. Which URL that is, and which refs to fall back on, are the host's
-// answers: this fetcher only decides which of them to try and what a 404 means.
 type httpFetcher struct {
 	hosts hosts.Lookup
+	waits waits
 }
 
 func NewHTTP(
@@ -71,7 +69,7 @@ func (h *httpFetcher) fetchBranches(
 ) ([]byte, error) {
 	absence := fmt.Errorf("%w: %s has no candidate branch", ErrNotFound, namespace.Domain())
 	for _, branch := range branchesOf(host, namespace) {
-		data, err := fetchRawFile(ctx, host, namespace, branch, filePath, timeout)
+		data, err := h.fetchRawFile(ctx, host, namespace, branch, filePath, timeout)
 		if !errors.Is(err, ErrNotFound) {
 			return data, err
 		}
@@ -90,7 +88,7 @@ func branchesOf(
 	return host.DefaultBranches()
 }
 
-func fetchRawFile(
+func (h *httpFetcher) fetchRawFile(
 	ctx context.Context,
 	host hosts.Host,
 	namespace domain.Namespace,
@@ -102,7 +100,12 @@ func fetchRawFile(
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
 	}
-	return fetchHTTP(ctx, rawURL, timeout)
+	if err := h.waits.stillAsked(rawURL, time.Now()); err != nil {
+		return nil, err
+	}
+	data, err := fetchHTTP(ctx, rawURL, timeout)
+	h.waits.note(rawURL, err, time.Now())
+	return data, err
 }
 
 func fetchHTTP(

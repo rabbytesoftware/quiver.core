@@ -97,8 +97,9 @@ The resolver hands each fetcher that returns `CanResolve(ns) == true` the full c
 
 **Who asks decides whether git may be asked.** The caller says it, by the method it takes.
 `ResolveArrow` and the other methods are for what a person named: a view, an add, an install, an
-update, a collection and its members. `ResolveFoundArrow` is for what Core reads by itself, which
-is every candidate of a search and of the home refresh (`discovery.verifyOne` is its one caller).
+update, a collection. `ResolveFoundArrow` is for what nobody named: every candidate of a search and
+of the home refresh (`discovery.verifyOne`), and the members of a collection that live in other
+repositories (`manifold.Found` wraps a manifold so that all its arrows are read this way).
 It reads raw files only and never takes git's way: such a pass goes over dozens of popular
 repositories at once, and a host that refuses its raw files for a while would turn it into as many
 clones. A version check reads no manifest at all, only the refs.
@@ -197,7 +198,7 @@ Resolver-side errors:
 | `resolver.ErrNotFound` | Manifest file does not exist at any candidate path on the remote (HTTP 404 or missing path in the fetched tree). |
 | `resolver.ErrManifestNotFound` | Wraps `ErrNotFound`; returned only when **every** fetcher definitively reported the file absent, or when HTTP alone reported it absent at a pinned ref (`resolvers.ErrAbsentAtRef`, see above). A transport, timeout or rate-limit failure on any fetcher that ran keeps its own error instead. This is the only error that lets Fletcher run (§4.1). |
 | `resolver.ErrFetchFailed` | Network/transport failure: non-2xx HTTP status, a failed fetch through git, body read error, etc. |
-| `*resolver.HostBusyError` | Wraps `ErrFetchFailed`: the host answered 429, or 403 with a time to wait, which it carries. The other candidate names are not asked for. Over git only a 429 is seen, because go-git drops the headers of a 403. |
+| `*resolver.HostBusyError` | Wraps `ErrFetchFailed`: the host answered 429, or 403 with a time to wait, which it carries. The other candidate names are not asked for. Over git only a 429 is seen, because go-git drops the headers of a 403. Until that time is over the host is not asked again, for raw files or for refs, and whoever wants something gets this error with what is left of it. |
 | `resolver.ErrManifestTooLarge` | Wraps `ErrFetchFailed`: the manifest has more than 4 MB. |
 | `resolver.ErrRepositoryTooLarge` | Wraps `ErrFetchFailed`: a fetch through git passed its limit on disk. |
 | `resolver.ErrUnsupportedPlatform` | Reserved for namespaces whose domain neither HTTP nor git can serve (currently unused — git is universal). |
