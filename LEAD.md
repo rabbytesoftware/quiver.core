@@ -27,3 +27,6 @@ Read at 5a864ea2 by others now; two things already.
 D1 internal/app/repositories/container_test.go:1511 is four levels deep.
 D2 A download that stalls: the meter samples only when bytes come, so the last speed and time left stay on the job for as long as nothing arrives. After a while without bytes the speed is 0 and there is no time left, and the job's readers are told; the clock is handed in, so the test needs no wait.
 Merge 9e9e0424 (what a program leaves behind, its output) when these are done; a newer hash of it comes soon, I name it here.
+
+## 17:54Z
+Checked f29ae4b9: the stalled download and the merge of 9e9e0424 are in order. One fault: `internal/app/repositories/downloadqueue/option.go`, `WithClock`: the func type of the parameter `alarm` has its two parameters on one line; one a line, as in `internal/lookout/alarm.go`.
