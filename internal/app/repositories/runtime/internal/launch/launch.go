@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/char2cs/asynx"
@@ -17,6 +18,8 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
+
+const stopAttempts = 5
 
 type Launch interface {
 	BeginInstall(
@@ -83,13 +86,7 @@ func (l *launch) BeginInstall(
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
 	})
-	if err != nil {
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return l.stateViolation(ctx, "install", ns)
-		}
-		return fmt.Errorf("begin install: %w", err)
-	}
-	return nil
+	return l.sent(ctx, ns, "begin install", "install", err)
 }
 
 func (l *launch) BeginExecution(
@@ -111,13 +108,7 @@ func (l *launch) BeginExecution(
 		AvailableIn: resolved.AvailableIn,
 		WorkDir:     resolved.WorkDir,
 	})
-	if err != nil {
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return l.stateViolation(ctx, methodOp(method), ns)
-		}
-		return fmt.Errorf("begin execution: %w", err)
-	}
-	return nil
+	return l.sent(ctx, ns, "begin execution", methodOp(method), err)
 }
 
 func (l *launch) BeginStop(
@@ -125,32 +116,43 @@ func (l *launch) BeginStop(
 	ns domain.Namespace,
 ) error {
 	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodStop, nil)
-	if err != nil {
-		if !errors.Is(err, apperrors.ErrMethodNotFound) {
-			return fmt.Errorf("begin stop: %w", err)
-		}
-		resolved = assembler.ResolvedExecution{}
+	if errors.Is(err, apperrors.ErrMethodNotFound) {
+		resolved, err = assembler.ResolvedExecution{}, nil
 	}
-	cmd := runtimecmds.BeginStop{
+	if err != nil {
+		return fmt.Errorf("begin stop: %w", err)
+	}
+	err = l.sendStop(ctx, runtimecmds.BeginStop{
 		Namespace:   ns,
 		ExecutionID: uuid.NewString(),
 		Steps:       resolved.Steps,
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
+	})
+	if errors.Is(err, asynxModels.ErrValidation) {
+		return l.stateViolation(ctx, "stop", ns)
 	}
-	for range 5 {
+	if errors.Is(err, asynxModels.ErrPipelineFailed) {
+		return apperrors.ErrStateViolation
+	}
+	return err
+}
+
+func (l *launch) sendStop(
+	ctx context.Context,
+	cmd runtimecmds.BeginStop,
+) error {
+	_, err := l.axRuntime.Send(ctx, cmd)
+	for retry := 1; retry < stopAttempts && isContention(err); retry++ {
 		_, err = l.axRuntime.Send(ctx, cmd)
-		if err == nil {
-			return nil
-		}
-		if errors.Is(err, asynxModels.ErrValidation) {
-			return l.stateViolation(ctx, "stop", ns)
-		}
-		if !errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return err
-		}
 	}
-	return apperrors.ErrStateViolation
+	return err
+}
+
+func isContention(
+	err error,
+) bool {
+	return errors.Is(err, asynxModels.ErrPipelineFailed) && !errors.Is(err, asynxModels.ErrValidation)
 }
 
 func (l *launch) BeginUninstall(
@@ -169,13 +171,7 @@ func (l *launch) BeginUninstall(
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
 	})
-	if err != nil {
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return l.stateViolation(ctx, "uninstall", ns)
-		}
-		return fmt.Errorf("begin uninstall: %w", err)
-	}
-	return nil
+	return l.sent(ctx, ns, "begin uninstall", "uninstall", err)
 }
 
 func (l *launch) BeginUpdate(
@@ -195,13 +191,7 @@ func (l *launch) BeginUpdate(
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
 	})
-	if err != nil {
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return l.stateViolation(ctx, "update", ns)
-		}
-		return fmt.Errorf("begin update: %w", err)
-	}
-	return nil
+	return l.sent(ctx, ns, "begin update", "update", err)
 }
 
 func (l *launch) Reassemble(
@@ -225,13 +215,27 @@ func answersOf(
 	vars map[string]string,
 ) map[string]string {
 	answers := make(map[string]string, len(vars))
-	for name, value := range vars {
-		if domain.IsReservedVariable(name) || strings.Contains(name, domain.NamespaceSeparator) {
-			continue
-		}
-		answers[name] = value
-	}
+	maps.Copy(answers, vars)
+	maps.DeleteFunc(answers, func(name, _ string) bool {
+		return domain.IsReservedVariable(name) || strings.Contains(name, domain.NamespaceSeparator)
+	})
 	return answers
+}
+
+func (l *launch) sent(
+	ctx context.Context,
+	ns domain.Namespace,
+	stage string,
+	op string,
+	err error,
+) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
+		return l.stateViolation(ctx, op, ns)
+	}
+	return fmt.Errorf("%s: %w", stage, err)
 }
 
 func (l *launch) stateViolation(

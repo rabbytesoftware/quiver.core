@@ -22,16 +22,22 @@ func Check(
 	}
 
 	osArch := domain.CurrentOS().String()
-	for i, s := range req.Steps {
-		run, ok := s.(domainstep.RunStep)
-		if !ok {
-			continue
-		}
-		if run.Command.Resolve(osArch) == "" {
-			return fmt.Errorf("probe step %d: empty command: %w", i, models.ErrVacuousProbe)
-		}
+	var err error
+	for i := 0; i < len(req.Steps) && err == nil; i++ {
+		err = checkStep(i, req.Steps[i], osArch)
 	}
+	return err
+}
 
+func checkStep(
+	i int,
+	s domainstep.Step,
+	osArch string,
+) error {
+	run, ok := s.(domainstep.RunStep)
+	if ok && run.Command.Resolve(osArch) == "" {
+		return fmt.Errorf("probe step %d: empty command: %w", i, models.ErrVacuousProbe)
+	}
 	return nil
 }
 
@@ -41,26 +47,52 @@ func Probe(
 	execute ExecuteFn,
 ) error {
 	if req.WorkDir == "" {
-		scratch, err := os.MkdirTemp("", "quiver-probe-*")
-		if err != nil {
-			return fmt.Errorf("probe: scratch directory: %w", err)
-		}
-		defer removeScratch(scratch)
-		req.WorkDir = scratch
+		return probeInScratch(ctx, req, execute)
 	}
+	return probeSteps(ctx, req, execute)
+}
 
+func probeInScratch(
+	ctx context.Context,
+	req models.RunRequest,
+	execute ExecuteFn,
+) error {
+	scratch, err := os.MkdirTemp("", "quiver-probe-*")
+	if err != nil {
+		return fmt.Errorf("probe: scratch directory: %w", err)
+	}
+	defer removeScratch(scratch)
+	req.WorkDir = scratch
+	return probeSteps(ctx, req, execute)
+}
+
+func probeSteps(
+	ctx context.Context,
+	req models.RunRequest,
+	execute ExecuteFn,
+) error {
 	runCtx, cancel := context.WithTimeout(ctx, MaxDuration)
 	defer cancel()
 
-	for i, s := range req.Steps {
-		if err := runCtx.Err(); err != nil {
-			return fmt.Errorf("probe step %d: %w", i, err)
-		}
-		if err := execute(runCtx, req, s, nil); err != nil {
-			return fmt.Errorf("probe step %d: %w", i, err)
-		}
+	var err error
+	for i := 0; i < len(req.Steps) && err == nil; i++ {
+		err = probeStep(runCtx, req, i, execute)
 	}
+	return err
+}
 
+func probeStep(
+	ctx context.Context,
+	req models.RunRequest,
+	i int,
+	execute ExecuteFn,
+) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("probe step %d: %w", i, err)
+	}
+	if err := execute(ctx, req, req.Steps[i], nil); err != nil {
+		return fmt.Errorf("probe step %d: %w", i, err)
+	}
 	return nil
 }
 

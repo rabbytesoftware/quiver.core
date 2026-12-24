@@ -14,19 +14,29 @@ func ManifestRefresh(
 	updateTarget func(domain.Namespace) (domain.Available, bool),
 ) runtime.RefreshManifestFn {
 	return func(ctx context.Context, ns domain.Namespace, method string) error {
-		row, err := cat.Get(ctx, ns)
-		if err != nil {
-			return fmt.Errorf("refresh manifest %s: %w", ns, err)
-		}
-		release, err := builtRelease(ns, row, method, updateTarget)
-		if err != nil {
-			return fmt.Errorf("refresh manifest %s: %w", ns, err)
-		}
-		if _, err := cat.RefreshToTarget(ctx, ns, release); err != nil {
-			return fmt.Errorf("refresh manifest %s: %w", ns, err)
-		}
-		return nil
+		return refresh(ctx, cat, updateTarget, ns, method)
 	}
+}
+
+func refresh(
+	ctx context.Context,
+	cat Catalog,
+	updateTarget func(domain.Namespace) (domain.Available, bool),
+	ns domain.Namespace,
+	method string,
+) error {
+	row, err := cat.Get(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("refresh manifest %s: %w", ns, err)
+	}
+	release, err := builtRelease(ns, row, method, updateTarget)
+	if err != nil {
+		return fmt.Errorf("refresh manifest %s: %w", ns, err)
+	}
+	if _, err := cat.RefreshToTarget(ctx, ns, release); err != nil {
+		return fmt.Errorf("refresh manifest %s: %w", ns, err)
+	}
+	return nil
 }
 
 func builtRelease(
