@@ -1,5 +1,5 @@
-WORKING the two points of 18:53Z
-2026-12-24T18:54:28Z
+WORKING points 11 to 17, 9 and 10 are in cb491204
+2026-12-24T19:06:25Z
 
 Report. Branch claude/atlantis-downloads at 0ae80d51. Everything of the notes of 18:18Z and 18:31Z is done but the merge: the output part has not named a newer finished commit yet.
 
