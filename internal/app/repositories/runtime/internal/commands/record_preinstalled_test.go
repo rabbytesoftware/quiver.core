@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -155,4 +156,12 @@ func TestRecordPreinstalled_ThroughAsynx_MidInstall_Rejected(t *testing.T) {
 
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
+}
+
+func TestRecordPreinstalled_WithARunBeside_CarriesItAndTheProcess(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateAbsent, "")
+
+	assertCarriesTheRunBeside(t, row, commands.RecordPreinstalled{Namespace: testNs()}, heldProcess())
 }

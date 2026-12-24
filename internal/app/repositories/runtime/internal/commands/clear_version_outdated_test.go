@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -161,4 +162,12 @@ func TestClearVersionOutdated_ThroughAsynx_DepSyncOutdated_Refused(t *testing.T)
 	assert.Equal(t, domain.ArrowStateOutdated, got.State)
 	require.NotNil(t, got.PendingDepSync)
 	assert.Equal(t, []domain.Namespace{"a/b/c@v1"}, got.PendingDepSync.AddedDeps)
+}
+
+func TestClearVersionOutdated_WithARunBeside_CarriesItAndTheProcess(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateOutdated, "")
+
+	assertCarriesTheRunBeside(t, row, commands.ClearVersionOutdated{Namespace: testNs()}, heldProcess())
 }

@@ -220,3 +220,58 @@ func ticked() <-chan time.Time {
 	close(ticks)
 	return ticks
 }
+
+type nobodys struct{}
+
+func (nobodys) IsNamedIn(
+	string,
+	[]string,
+) bool {
+	return false
+}
+
+func (nobodys) Is(
+	proclist.Entry,
+	[]string,
+) bool {
+	return false
+}
+
+func (nobodys) Among(
+	[]proclist.Entry,
+	domainRuntime.Process,
+) []domainRuntime.ProcessID {
+	return nil
+}
+
+type standIn struct {
+	nobodys
+	process domainRuntime.ProcessID
+}
+
+func (s standIn) Is(
+	entry proclist.Entry,
+	_ []string,
+) bool {
+	return entry.ProcessID == s.process
+}
+
+func (s standIn) Among(
+	entries []proclist.Entry,
+	process domainRuntime.Process,
+) []domainRuntime.ProcessID {
+	if process.IsBrowser {
+		return nil
+	}
+	var found []domainRuntime.ProcessID
+	for _, entry := range entries {
+		if entry.ProcessID == s.process {
+			found = append(found, entry.ProcessID)
+		}
+	}
+	return found
+}
+
+func (f family) started() domainRuntime.Process {
+	return domainRuntime.Process{Family: domainRuntime.Family{ProcessID: f.parent, Group: f.parent.PID}}
+}

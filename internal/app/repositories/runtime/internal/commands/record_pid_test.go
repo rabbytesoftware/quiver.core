@@ -57,3 +57,11 @@ func TestRecordPID_AnotherOneCarriesTheProgramOn_KeepsItsGroupAndInterface(
 	assert.Equal(t, &after, got.Process)
 	assert.Equal(t, 77, got.Execution.Group)
 }
+
+func TestRecordPID_OfAStop_WithARunBeside_CarriesItAndTheProcess(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateStopping, domain.MethodStop)
+
+	assertCarriesTheRunBeside(t, row, commands.RecordPID{Namespace: testNs(), ExecutionID: "main", Process: started(9)}, heldProcess())
+}

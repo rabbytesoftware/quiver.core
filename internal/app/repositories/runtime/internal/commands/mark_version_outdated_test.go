@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -167,4 +168,12 @@ func TestMarkVersionOutdated_ThroughAsynx_NoAggregate_Rejected(t *testing.T) {
 
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
+}
+
+func TestMarkVersionOutdated_WithARunBeside_CarriesItAndTheProcess(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateReady, "")
+
+	assertCarriesTheRunBeside(t, row, commands.MarkVersionOutdated{Namespace: testNs()}, heldProcess())
 }
