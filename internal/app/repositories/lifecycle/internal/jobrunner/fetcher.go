@@ -91,8 +91,11 @@ func (f *fetcher) start(
 	if queue.Paused || !waiting {
 		return nil
 	}
+	if f.isTaken(front.ID) {
+		return nil
+	}
 	known, sized := f.sizer.known(front.ID)
-	if !sized || f.isTaken(front.ID) {
+	if !sized {
 		return nil
 	}
 	isStill, err := f.isStillInFront(ctx, front)
@@ -121,7 +124,8 @@ func (f *fetcher) isStillInFront(
 		return false, err
 	}
 	front, waiting := queue.Front()
-	return waiting && !queue.Paused && front.ID == job.ID && front.Stage == job.Stage, nil
+	isTheSame := front.ID == job.ID && front.Stage == job.Stage && front.Target == job.Target
+	return waiting && !queue.Paused && isTheSame, nil
 }
 
 func (f *fetcher) isTaken(

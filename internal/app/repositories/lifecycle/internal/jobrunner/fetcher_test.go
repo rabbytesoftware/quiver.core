@@ -243,3 +243,22 @@ func TestFetcher_AJobThatFailedSinceTheQueueWasRead_IsNotFetchedAgain(
 
 	h.next("fetch v1", "b")
 }
+
+func TestFetcher_AJobThatWasReplannedSinceTheQueueWasRead_IsFetchedAtItsNewTarget(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.verdicts = []verdict{{target: domain.Available{Ref: "v2", Commit: "c2"}, moved: true}}
+	h.enqueue("a")
+	h.start()
+	moving := h.next("fetch v1", "a")
+	read := h.queue.slowDown()
+	h.runner.Wake()
+	<-read.taken
+
+	moving.end <- apperrors.ErrChecksumMismatch
+	h.await(func(queue downloadjob.Queue) bool { return queue.Jobs[0].Target.Ref == "v2" }, "a")
+	close(read.letOn)
+
+	h.next("fetch v2", "a")
+}
