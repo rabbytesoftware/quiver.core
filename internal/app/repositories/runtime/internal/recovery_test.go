@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	surfacecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/surface"
+
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
@@ -349,7 +351,7 @@ func seedSurface(
 	t.Helper()
 	rt, err := ax.Get(context.Background(), ns.String())
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.SetSurface{
+	_, err = ax.Send(context.Background(), surfacecmds.Set{
 		Namespace:   ns,
 		ExecutionID: rt.Execution.ID,
 		Surface:     domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen, Path: "/"},

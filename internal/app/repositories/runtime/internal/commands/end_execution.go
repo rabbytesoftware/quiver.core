@@ -42,7 +42,7 @@ func (c EndExecution) EmitEvent(
 	if c.Left != nil {
 		next = row.TakenBack(current, *c.Left)
 	}
-	next.PendingDepSync = pendingAfterRun(current, c.Outcome)
+	next.PendingDepSync = row.PendingAfterRun(current, c.Outcome)
 	next.LastReturn = row.Return(run, c.Outcome)
 	return next
 }

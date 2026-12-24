@@ -1,8 +1,10 @@
-package commands_test
+package badge_test
 
 import (
 	"context"
 	"testing"
+
+	badgecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/badge"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,7 +16,7 @@ import (
 
 func TestClearVersionOutdated_Metadata(t *testing.T) {
 	ns := testNs()
-	cmd := runtimecmds.ClearVersionOutdated{Namespace: ns}
+	cmd := badgecmds.Clear{Namespace: ns}
 
 	assert.Equal(t, ns.String(), cmd.AggregateID())
 	assert.Equal(t, "runtime.outdated_cleared."+ns.String(), cmd.EventName())
@@ -25,7 +27,7 @@ func TestClearVersionOutdated_FromOutdated_SetsReady(t *testing.T) {
 	ns := testNs()
 	ret := &domainRuntime.Return{Method: domain.MethodInstall}
 	current := &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateOutdated, LastReturn: ret}
-	cmd := runtimecmds.ClearVersionOutdated{Namespace: ns}
+	cmd := badgecmds.Clear{Namespace: ns}
 
 	require.NoError(t, cmd.Validate(current))
 	next := cmd.EmitEvent(current)
@@ -48,7 +50,7 @@ func TestClearVersionOutdated_Validate_RejectsPendingDepSync(t *testing.T) {
 		PendingDepSync: &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{"a/b/c@v1"}},
 	}
 
-	err := runtimecmds.ClearVersionOutdated{Namespace: ns}.Validate(current)
+	err := badgecmds.Clear{Namespace: ns}.Validate(current)
 
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
@@ -60,7 +62,7 @@ func TestClearVersionOutdated_DependenciesLeftToTakeAway_HoldNothingUp(
 	ns := testNs()
 	pending := &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{"github.com/org/removed@v1"}}
 	current := &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateOutdated, PendingDepSync: pending}
-	clear := runtimecmds.ClearVersionOutdated{Namespace: ns}
+	clear := badgecmds.Clear{Namespace: ns}
 
 	require.NoError(t, clear.Validate(current))
 	assert.Equal(t, domainRuntime.ArrowRuntime{
@@ -71,7 +73,7 @@ func TestClearVersionOutdated_DependenciesLeftToTakeAway_HoldNothingUp(
 }
 
 func TestClearVersionOutdated_Validate_RejectsNoAggregate(t *testing.T) {
-	cmd := runtimecmds.ClearVersionOutdated{Namespace: testNs()}
+	cmd := badgecmds.Clear{Namespace: testNs()}
 
 	require.Error(t, cmd.Validate(nil))
 	assert.True(t, isValidationErr(cmd.Validate(nil)))
@@ -89,7 +91,7 @@ func TestClearVersionOutdated_Validate_RejectsInFlightExecution(t *testing.T) {
 		Execution: &domainRuntime.Execution{ID: "exec-1"},
 	}
 
-	err := runtimecmds.ClearVersionOutdated{Namespace: ns}.Validate(current)
+	err := badgecmds.Clear{Namespace: ns}.Validate(current)
 
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
@@ -113,7 +115,7 @@ func TestClearVersionOutdated_Validate_RejectsOtherStates(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := runtimecmds.ClearVersionOutdated{Namespace: ns}.Validate(
+			err := badgecmds.Clear{Namespace: ns}.Validate(
 				&domainRuntime.ArrowRuntime{Ref: ns, State: tc.state},
 			)
 
@@ -128,10 +130,10 @@ func TestClearVersionOutdated_ThroughAsynx_OutdatedBecomesReady(t *testing.T) {
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
 
-	_, err := ax.SendWait(context.Background(), runtimecmds.MarkVersionOutdated{Namespace: ns})
+	_, err := ax.SendWait(context.Background(), badgecmds.Set{Namespace: ns})
 	require.NoError(t, err)
 
-	_, err = ax.SendWait(context.Background(), runtimecmds.ClearVersionOutdated{Namespace: ns})
+	_, err = ax.SendWait(context.Background(), badgecmds.Clear{Namespace: ns})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
@@ -152,7 +154,7 @@ func TestClearVersionOutdated_ThroughAsynx_DepSyncOutdated_Refused(t *testing.T)
 	})
 	require.NoError(t, err)
 
-	_, err = ax.SendWait(context.Background(), runtimecmds.ClearVersionOutdated{Namespace: ns})
+	_, err = ax.SendWait(context.Background(), badgecmds.Clear{Namespace: ns})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 

@@ -56,7 +56,7 @@ func (c BeginInstall) EmitEvent(
 		Holding:   c.Holding,
 	}
 	next.LastReturn = nil
-	next.PendingDepSync = touchedByInstall(current)
+	next.PendingDepSync = row.TouchedByInstall(current)
 	next.Process = nil
 	return next
 }

@@ -6,11 +6,12 @@ import (
 	"log/slog"
 	"time"
 
+	surfacecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/surface"
+
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -80,7 +81,7 @@ func (p *surfaceProbe) recordReady(
 ) {
 	ready := p.surface
 	ready.Ready = true
-	err := SendRetryingConflicts(ctx, p.axRuntime, runtimecmds.SetSurface{
+	err := SendRetryingConflicts(ctx, p.axRuntime, surfacecmds.Set{
 		Namespace:   p.ns,
 		ExecutionID: p.executionID,
 		Surface:     ready,
@@ -101,7 +102,7 @@ func sendSurface(
 	executionID string,
 	s domainRuntime.Surface,
 ) bool {
-	err := SendRetryingConflicts(ctx, axRuntime, runtimecmds.SetSurface{
+	err := SendRetryingConflicts(ctx, axRuntime, surfacecmds.Set{
 		Namespace:   ns,
 		ExecutionID: executionID,
 		Surface:     s,
@@ -124,7 +125,7 @@ func closeSurface(
 	ns domain.Namespace,
 	executionID string,
 ) bool {
-	err := SendRetryingConflicts(ctx, axRuntime, runtimecmds.ClearSurface{
+	err := SendRetryingConflicts(ctx, axRuntime, surfacecmds.Clear{
 		Namespace:   ns,
 		ExecutionID: executionID,
 	})

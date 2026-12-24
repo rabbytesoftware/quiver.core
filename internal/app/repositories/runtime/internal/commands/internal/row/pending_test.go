@@ -1,4 +1,4 @@
-package commands_test
+package row_test
 
 import (
 	"testing"
@@ -26,7 +26,7 @@ func TestPendingDepSync_IsCarriedThroughEveryCommand(
 		left    = domain.Namespace("github.com/org/left@v1")
 		removed = domain.Namespace("github.com/org/removed@v1")
 	)
-	ns := testNs()
+	ns := domain.Namespace("github.com/org/repo@v1")
 	success := domainRuntime.ExecutionOutcomeSuccess
 	pending := &domainRuntime.DepSyncInfo{
 		AddedDeps:   []domain.Namespace{added},
@@ -46,7 +46,7 @@ func TestPendingDepSync_IsCarriedThroughEveryCommand(
 			command: runtimecmds.AdvanceStep{Namespace: ns, ExecutionID: "exec-1", ToStatus: domainRuntime.StepStatusCompleted},
 			want:    pending,
 		},
-		{name: "record a process", command: runtimecmds.RecordPID{Namespace: ns, ExecutionID: "exec-1", Process: started(4242)}, want: pending},
+		{name: "record a process", command: runtimecmds.RecordPID{Namespace: ns, ExecutionID: "exec-1", Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 4242, Birth: "1"}}}}, want: pending},
 		{
 			name:    "end a run",
 			method:  domain.MethodExecute,
@@ -116,7 +116,7 @@ func TestPendingDepSync_NothingTouched_LeavesNothing(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Nil(t, runtimecmds.BeginInstall{Namespace: testNs()}.EmitEvent(tt.current).PendingDepSync)
+			assert.Nil(t, runtimecmds.BeginInstall{Namespace: "github.com/org/repo@v1"}.EmitEvent(tt.current).PendingDepSync)
 		})
 	}
 }

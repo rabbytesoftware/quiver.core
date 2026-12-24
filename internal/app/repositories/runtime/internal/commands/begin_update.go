@@ -52,7 +52,7 @@ func (c BeginUpdate) EmitEvent(
 		JobID:     c.JobID,
 		Holding:   c.Holding,
 	}
-	next.PendingDepSync = touchedByUpdate(current)
+	next.PendingDepSync = row.TouchedByUpdate(current)
 	next.Process = nil
 	return next
 }

@@ -1,4 +1,4 @@
-package commands
+package surface
 
 import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
@@ -6,31 +6,31 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type SetSurface struct {
+type Set struct {
 	Namespace   domain.Namespace
 	ExecutionID string
 	Surface     domainRuntime.Surface
 }
 
-func (c SetSurface) AggregateID() string {
+func (c Set) AggregateID() string {
 	return c.Namespace.String()
 }
 
-func (c SetSurface) EventName() string {
+func (c Set) EventName() string {
 	return "runtime.surface_set." + c.Namespace.String()
 }
 
-func (c SetSurface) ShouldSnapshot() bool {
+func (c Set) ShouldSnapshot() bool {
 	return true
 }
 
-func (c SetSurface) Validate(
+func (c Set) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
 	return row.RequireRun("set surface", current, c.ExecutionID)
 }
 
-func (c SetSurface) EmitEvent(
+func (c Set) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
 	run := *current.Run(c.ExecutionID)

@@ -5,6 +5,7 @@ import (
 
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -51,6 +52,6 @@ func (c InheritState) EmitEvent(
 	next := c.Left
 	next.Ref = c.Namespace
 	next.State = domain.ArrowStateReady
-	next.PendingDepSync = pendingOrNone(domainRuntime.DepSyncInfo{KeptDeps: c.Left.PendingDeps().KeptDeps})
+	next.PendingDepSync = row.PendingOrNone(domainRuntime.DepSyncInfo{KeptDeps: c.Left.PendingDeps().KeptDeps})
 	return next
 }

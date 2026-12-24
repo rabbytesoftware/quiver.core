@@ -3,6 +3,9 @@ package commands_test
 import (
 	"testing"
 
+	badgecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/badge"
+	surfacecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/surface"
+
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 
@@ -63,16 +66,16 @@ func TestEveryCommand_WithARunBeside_CarriesItAndTheProcessUntilItsRunIsOver(
 		"begin_stop":             {busyRow(domain.ArrowStateRunning, domain.MethodExecute), stop.Begin{Namespace: ns}, held},
 		"begin_uninstall":        {busyRow(domain.ArrowStateReady, ""), commands.BeginUninstall{Namespace: ns}, nil},
 		"begin_update":           {busyRow(domain.ArrowStateReady, ""), commands.BeginUpdate{Namespace: ns}, nil},
-		"clear_surface":          {withSurface(busyRow(domain.ArrowStateRunning, domain.MethodExecute)), commands.ClearSurface{Namespace: ns, ExecutionID: "main"}, held},
-		"clear_version_outdated": {busyRow(domain.ArrowStateOutdated, ""), commands.ClearVersionOutdated{Namespace: ns}, held},
+		"clear_surface":          {withSurface(busyRow(domain.ArrowStateRunning, domain.MethodExecute)), surfacecmds.Clear{Namespace: ns, ExecutionID: "main"}, held},
+		"clear_version_outdated": {busyRow(domain.ArrowStateOutdated, ""), badgecmds.Clear{Namespace: ns}, held},
 		"end_execution_of_stop":  {busyRow(domain.ArrowStateStopping, domain.MethodStop), commands.EndExecution{Namespace: ns, ExecutionID: "main"}, nil},
 		"mark_outdated":          {busyRow(domain.ArrowStateReady, ""), commands.MarkOutdated{Namespace: ns}, held},
-		"mark_version_outdated":  {busyRow(domain.ArrowStateReady, ""), commands.MarkVersionOutdated{Namespace: ns}, held},
+		"mark_version_outdated":  {busyRow(domain.ArrowStateReady, ""), badgecmds.Set{Namespace: ns}, held},
 		"record_detached":        {busyRow(domain.ArrowStateRunning, domain.MethodExecute), commands.RecordDetached{Namespace: ns}, held},
 		"record_pid_of_stop":     {busyRow(domain.ArrowStateStopping, domain.MethodStop), commands.RecordPID{Namespace: ns, ExecutionID: "main", Process: started(9)}, held},
 		"record_preinstalled":    {busyRow(domain.ArrowStateAbsent, ""), commands.RecordPreinstalled{Namespace: ns}, held},
 		"restart_execution":      {busyRow(domain.ArrowStateInstalling, domain.MethodInstall), commands.RestartExecution{Namespace: ns, ExecutionID: "main"}, held},
-		"set_surface":            {busyRow(domain.ArrowStateRunning, domain.MethodExecute), commands.SetSurface{Namespace: ns, ExecutionID: "main"}, held},
+		"set_surface":            {busyRow(domain.ArrowStateRunning, domain.MethodExecute), surfacecmds.Set{Namespace: ns, ExecutionID: "main"}, held},
 	}
 
 	for name, tc := range tests {

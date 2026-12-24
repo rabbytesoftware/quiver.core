@@ -1,8 +1,10 @@
-package commands_test
+package surface_test
 
 import (
 	"context"
 	"testing"
+
+	surfacecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/surface"
 
 	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
@@ -33,7 +35,7 @@ func runningWithSurface(
 	require.NoError(t, err)
 	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "e1", Process: started(42)})
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.SetSurface{
+	_, err = ax.Send(context.Background(), surfacecmds.Set{
 		Namespace:   ns,
 		ExecutionID: "e1",
 		Surface:     domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen, Path: "/", Ready: true},
@@ -51,21 +53,21 @@ func TestSetSurface_SetsSurfaceAndKeepsRest(t *testing.T) {
 	assert.Equal(t, 42, got.Execution.PID)
 	assert.Equal(t, &domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen, Path: "/", Ready: true}, got.Execution.Surface)
 
-	cmd := commands.SetSurface{Namespace: ns}
+	cmd := surfacecmds.Set{Namespace: ns}
 	assert.Equal(t, "runtime.surface_set."+ns.String(), cmd.EventName())
 	assert.Equal(t, ns.String(), cmd.AggregateID())
 }
 
 func TestSetSurface_DoesNotMutatePrevious(t *testing.T) {
 	cur := &domainRuntime.ArrowRuntime{Execution: &domainRuntime.Execution{ID: "e1"}}
-	next := commands.SetSurface{ExecutionID: "e1", Surface: domainRuntime.Surface{Path: "/"}}.EmitEvent(cur)
+	next := surfacecmds.Set{ExecutionID: "e1", Surface: domainRuntime.Surface{Path: "/"}}.EmitEvent(cur)
 	assert.Nil(t, cur.Execution.Surface)
 	require.NotNil(t, next.Execution.Surface)
 }
 
 func TestSetSurface_RejectsSupersededExecution(t *testing.T) {
 	ax, ns := runningWithSurface(t)
-	_, err := ax.Send(context.Background(), commands.SetSurface{Namespace: ns, ExecutionID: "other"})
+	_, err := ax.Send(context.Background(), surfacecmds.Set{Namespace: ns, ExecutionID: "other"})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrExecutionSuperseded)
 }
@@ -139,41 +141,4 @@ func TestSurface_DroppedByRecordDetached(t *testing.T) {
 	got, err := ax.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.Nil(t, got.Execution)
-}
-
-func TestClearSurface_RemovesSurfaceAndKeepsRest(t *testing.T) {
-	ax, ns := runningWithSurface(t)
-	_, err := ax.Send(context.Background(), commands.ClearSurface{Namespace: ns, ExecutionID: "e1"})
-	require.NoError(t, err)
-
-	got, err := ax.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-	assert.Equal(t, domain.ArrowStateRunning, got.State)
-	assert.Equal(t, 42, got.Execution.PID)
-	assert.Nil(t, got.Execution.Surface)
-}
-
-func TestClearSurface_DoesNotMutatePrevious(t *testing.T) {
-	cur := &domainRuntime.ArrowRuntime{Execution: &domainRuntime.Execution{ID: "e1", Surface: &domainRuntime.Surface{Path: "/"}}}
-	next := commands.ClearSurface{ExecutionID: "e1"}.EmitEvent(cur)
-	assert.NotNil(t, cur.Execution.Surface)
-	assert.Nil(t, next.Execution.Surface)
-}
-
-func TestClearSurface_RejectsSupersededExecution(t *testing.T) {
-	ax, ns := runningWithSurface(t)
-	_, err := ax.Send(context.Background(), commands.ClearSurface{Namespace: ns, ExecutionID: "other"})
-	require.Error(t, err)
-	assert.ErrorIs(t, err, apperrors.ErrExecutionSuperseded)
-
-	got, err := ax.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-	assert.NotNil(t, got.Execution.Surface)
-}
-
-func TestClearSurface_NamesItsEvent(t *testing.T) {
-	ns := testNs()
-	cmd := commands.ClearSurface{Namespace: ns}
-	assert.Equal(t, "runtime.surface_cleared."+ns.String(), cmd.EventName())
-	assert.Equal(t, ns.String(), cmd.AggregateID())
 }

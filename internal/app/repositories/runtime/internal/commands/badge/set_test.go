@@ -1,20 +1,21 @@
-package commands_test
+package badge_test
 
 import (
 	"context"
 	"testing"
 
+	badgecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/badge"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func TestMarkVersionOutdated_Metadata(t *testing.T) {
 	ns := testNs()
-	cmd := runtimecmds.MarkVersionOutdated{Namespace: ns}
+	cmd := badgecmds.Set{Namespace: ns}
 
 	assert.Equal(t, ns.String(), cmd.AggregateID())
 	assert.Equal(t, "runtime.outdated."+ns.String(), cmd.EventName(),
@@ -25,7 +26,7 @@ func TestMarkVersionOutdated_Metadata(t *testing.T) {
 func TestMarkVersionOutdated_FromReady_SetsOutdated(t *testing.T) {
 	ns := testNs()
 	current := &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateReady}
-	cmd := runtimecmds.MarkVersionOutdated{Namespace: ns}
+	cmd := badgecmds.Set{Namespace: ns}
 
 	require.NoError(t, cmd.Validate(current))
 	next := cmd.EmitEvent(current)
@@ -41,7 +42,7 @@ func TestMarkVersionOutdated_NeverInventsPendingDepSync(t *testing.T) {
 	ns := testNs()
 	current := &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateReady}
 
-	next := runtimecmds.MarkVersionOutdated{Namespace: ns}.EmitEvent(current)
+	next := badgecmds.Set{Namespace: ns}.EmitEvent(current)
 
 	assert.Nil(t, next.PendingDepSync,
 		"version drift must not read downstream as a dependency sync that changed nothing")
@@ -60,7 +61,7 @@ func TestMarkVersionOutdated_CarriesPendingDepSyncThrough(t *testing.T) {
 		PendingDepSync: sync,
 	}
 
-	next := runtimecmds.MarkVersionOutdated{Namespace: ns}.EmitEvent(current)
+	next := badgecmds.Set{Namespace: ns}.EmitEvent(current)
 
 	assert.Equal(t, sync, next.PendingDepSync, "a real pending dep sync must not be destroyed")
 	assert.Equal(t, ret, next.LastReturn, "an existing return history survives")
@@ -71,7 +72,7 @@ func TestMarkVersionOutdated_CarriesPendingDepSyncThrough(t *testing.T) {
 func TestMarkVersionOutdated_FromOutdated_IsIdempotent(t *testing.T) {
 	ns := testNs()
 	current := &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateOutdated}
-	cmd := runtimecmds.MarkVersionOutdated{Namespace: ns}
+	cmd := badgecmds.Set{Namespace: ns}
 
 	require.NoError(t, cmd.Validate(current))
 	assert.Equal(t, domain.ArrowStateOutdated, cmd.EmitEvent(current).State)
@@ -81,7 +82,7 @@ func TestMarkVersionOutdated_FromOutdated_IsIdempotent(t *testing.T) {
 // nothing: a version check runs for any namespace GetDetail is asked about,
 // including ones nobody ever installed.
 func TestMarkVersionOutdated_Validate_RejectsNoAggregate(t *testing.T) {
-	cmd := runtimecmds.MarkVersionOutdated{Namespace: testNs()}
+	cmd := badgecmds.Set{Namespace: testNs()}
 
 	require.Error(t, cmd.Validate(nil))
 	assert.True(t, isValidationErr(cmd.Validate(nil)))
@@ -96,7 +97,7 @@ func TestMarkVersionOutdated_Validate_RejectsNoAggregate(t *testing.T) {
 func TestMarkVersionOutdated_EmitEvent_NilCurrent_NoPanic(t *testing.T) {
 	ns := testNs()
 
-	next := runtimecmds.MarkVersionOutdated{Namespace: ns}.EmitEvent(nil)
+	next := badgecmds.Set{Namespace: ns}.EmitEvent(nil)
 
 	assert.Equal(t, domain.ArrowStateOutdated, next.State)
 	assert.Nil(t, next.PendingDepSync)
@@ -111,7 +112,7 @@ func TestMarkVersionOutdated_Validate_RejectsInFlightExecution(t *testing.T) {
 		Execution: &domainRuntime.Execution{ID: "exec-1"},
 	}
 
-	err := runtimecmds.MarkVersionOutdated{Namespace: ns}.Validate(current)
+	err := badgecmds.Set{Namespace: ns}.Validate(current)
 
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
@@ -136,7 +137,7 @@ func TestMarkVersionOutdated_Validate_RejectsOtherStates(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := runtimecmds.MarkVersionOutdated{Namespace: ns}.Validate(
+			err := badgecmds.Set{Namespace: ns}.Validate(
 				&domainRuntime.ArrowRuntime{Ref: ns, State: tc.state},
 			)
 
@@ -151,7 +152,7 @@ func TestMarkVersionOutdated_ThroughAsynx_ReadyBecomesOutdated(t *testing.T) {
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
 
-	_, err := ax.SendWait(context.Background(), runtimecmds.MarkVersionOutdated{Namespace: ns})
+	_, err := ax.SendWait(context.Background(), badgecmds.Set{Namespace: ns})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
@@ -163,7 +164,7 @@ func TestMarkVersionOutdated_ThroughAsynx_ReadyBecomesOutdated(t *testing.T) {
 func TestMarkVersionOutdated_ThroughAsynx_NoAggregate_Rejected(t *testing.T) {
 	ax := buildAsynx(t)
 
-	_, err := ax.SendWait(context.Background(), runtimecmds.MarkVersionOutdated{Namespace: testNs()})
+	_, err := ax.SendWait(context.Background(), badgecmds.Set{Namespace: testNs()})
 
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))

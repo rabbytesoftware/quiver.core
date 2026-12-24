@@ -1,4 +1,4 @@
-package commands
+package badge
 
 import (
 	"fmt"
@@ -10,23 +10,23 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type ClearVersionOutdated struct {
+type Clear struct {
 	Namespace domain.Namespace
 }
 
-func (c ClearVersionOutdated) AggregateID() string {
+func (c Clear) AggregateID() string {
 	return c.Namespace.String()
 }
 
-func (c ClearVersionOutdated) EventName() string {
+func (c Clear) EventName() string {
 	return "runtime.outdated_cleared." + c.Namespace.String()
 }
 
-func (c ClearVersionOutdated) ShouldSnapshot() bool {
+func (c Clear) ShouldSnapshot() bool {
 	return true
 }
 
-func (c ClearVersionOutdated) Validate(
+func (c Clear) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
 	if current == nil || current.Ref == "" {
@@ -45,7 +45,7 @@ func (c ClearVersionOutdated) Validate(
 	return nil
 }
 
-func (c ClearVersionOutdated) EmitEvent(
+func (c Clear) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
 	next := row.Carried(current)
