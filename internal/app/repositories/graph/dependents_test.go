@@ -63,12 +63,37 @@ func TestGetDependents(
 	}
 }
 
-func TestGetDependents_StoreFailure_KeepsItsCause(
+func TestGetVersionDependents(
+	t *testing.T,
+) {
+	tests := []struct {
+		name string
+		ns   domain.Namespace
+		want []domain.Namespace
+	}{
+		{name: "only who names it", ns: "github.com/u/java@v17", want: []domain.Namespace{pinned, both}},
+		{name: "a commit in another case", ns: "github.com/u/java@abcdef1", want: []domain.Namespace{commit}},
+		{name: "a version only a need without one covers", ns: "github.com/u/java@v8", want: []domain.Namespace{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := graphOfDependents(t).GetVersionDependents(context.Background(), tt.ns)
+
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tt.want, got)
+		})
+	}
+}
+
+func TestDependents_StoreFailure_KeepsItsCause(
 	t *testing.T,
 ) {
 	full := errors.New("disk full")
+	g := newGraph(t, &errStore{edgesToBareErr: full}, nil)
 
-	_, err := newGraph(t, &errStore{edgesToBareErr: full}, nil).GetDependents(context.Background(), "github.com/u/java@v17")
+	_, anyErr := g.GetDependents(context.Background(), "github.com/u/java@v17")
+	_, versionErr := g.GetVersionDependents(context.Background(), "github.com/u/java@v17")
 
-	assert.ErrorIs(t, err, full)
+	assert.ErrorIs(t, anyErr, full)
+	assert.ErrorIs(t, versionErr, full)
 }

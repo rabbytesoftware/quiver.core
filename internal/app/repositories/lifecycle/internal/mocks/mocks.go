@@ -278,7 +278,10 @@ func (m *MockRuntime) BeginUpdate(ctx context.Context, ns domain.Namespace, vars
 }
 
 func (m *MockRuntime) OnRuntimeEnded(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeEndedFn != nil {
 		return m.OnRuntimeEndedFn(fn)
@@ -367,7 +370,14 @@ type MockGraph struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
-	DiffDepsFn func(old, new *domain.Arrow) models.DepDiff
+	GetVersionDependentsFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+	DiffDepsFn func(
+		old *domain.Arrow,
+		new *domain.Arrow,
+	) models.DepDiff
 	DeclaredFn func(arrow *domain.Arrow) []domain.Namespace
 }
 
@@ -392,7 +402,8 @@ func (m *MockGraph) GetDependents(
 }
 
 func (m *MockGraph) DiffDeps(
-	old, new *domain.Arrow,
+	old *domain.Arrow,
+	new *domain.Arrow,
 ) models.DepDiff {
 	if m.DiffDepsFn != nil {
 		return m.DiffDepsFn(old, new)
@@ -407,4 +418,14 @@ func (m *MockGraph) Declared(
 		return m.DeclaredFn(arrow)
 	}
 	return nil
+}
+
+func (m *MockGraph) GetVersionDependents(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	if m.GetVersionDependentsFn != nil {
+		return m.GetVersionDependentsFn(ctx, ns)
+	}
+	return nil, nil
 }

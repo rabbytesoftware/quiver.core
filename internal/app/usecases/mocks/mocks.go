@@ -448,7 +448,11 @@ func (m *MockArrow) Shutdown(ctx context.Context) error {
 }
 
 func (m *MockArrow) OnArrowAdded(
-	fn func(ctx context.Context, ns domain.Namespace, arrow domain.Arrow) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow domain.Arrow,
+	) error,
 ) error {
 	if m.OnArrowAddedFn != nil {
 		return m.OnArrowAddedFn(fn)
@@ -457,7 +461,11 @@ func (m *MockArrow) OnArrowAdded(
 }
 
 func (m *MockArrow) OnArrowUpdated(
-	fn func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow *domain.Arrow,
+	) error,
 ) error {
 	if m.OnArrowUpdatedFn != nil {
 		return m.OnArrowUpdatedFn(fn)
@@ -466,7 +474,10 @@ func (m *MockArrow) OnArrowUpdated(
 }
 
 func (m *MockArrow) OnArrowRemoved(
-	fn func(ctx context.Context, ns domain.Namespace) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error,
 ) error {
 	if m.OnArrowRemovedFn != nil {
 		return m.OnArrowRemovedFn(fn)
@@ -653,7 +664,10 @@ func (m *MockRuntime) Shutdown(ctx context.Context) error {
 }
 
 func (m *MockRuntime) OnRuntimeEnded(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeEndedFn != nil {
 		return m.OnRuntimeEndedFn(fn)
@@ -662,7 +676,10 @@ func (m *MockRuntime) OnRuntimeEnded(
 }
 
 func (m *MockRuntime) OnRuntimeEndedDurable(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeEndedDurableFn != nil {
 		return m.OnRuntimeEndedDurableFn(fn)
@@ -671,7 +688,10 @@ func (m *MockRuntime) OnRuntimeEndedDurable(
 }
 
 func (m *MockRuntime) OnRuntimeBegun(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeBegunFn != nil {
 		return m.OnRuntimeBegunFn(fn)
@@ -680,7 +700,10 @@ func (m *MockRuntime) OnRuntimeBegun(
 }
 
 func (m *MockRuntime) OnRuntimeRecovered(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeRecoveredFn != nil {
 		return m.OnRuntimeRecoveredFn(fn)
@@ -689,7 +712,10 @@ func (m *MockRuntime) OnRuntimeRecovered(
 }
 
 func (m *MockRuntime) OnRuntimeDetached(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeDetachedFn != nil {
 		return m.OnRuntimeDetachedFn(fn)
@@ -698,7 +724,10 @@ func (m *MockRuntime) OnRuntimeDetached(
 }
 
 func (m *MockRuntime) OnRuntimePIDRecorded(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimePIDRecordedFn != nil {
 		return m.OnRuntimePIDRecordedFn(fn)
@@ -707,7 +736,10 @@ func (m *MockRuntime) OnRuntimePIDRecorded(
 }
 
 func (m *MockRuntime) OnRuntimeSurfaceSet(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeSurfaceSetFn != nil {
 		return m.OnRuntimeSurfaceSetFn(fn)
@@ -716,7 +748,10 @@ func (m *MockRuntime) OnRuntimeSurfaceSet(
 }
 
 func (m *MockRuntime) OnRuntimeOutdated(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeOutdatedFn != nil {
 		return m.OnRuntimeOutdatedFn(fn)
@@ -725,7 +760,10 @@ func (m *MockRuntime) OnRuntimeOutdated(
 }
 
 func (m *MockRuntime) OnRuntimeOutdatedCleared(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeOutdatedClearedFn != nil {
 		return m.OnRuntimeOutdatedClearedFn(fn)
@@ -734,7 +772,10 @@ func (m *MockRuntime) OnRuntimeOutdatedCleared(
 }
 
 func (m *MockRuntime) OnRuntimeStepAdvanced(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeStepAdvancedFn != nil {
 		return m.OnRuntimeStepAdvancedFn(fn)
@@ -743,7 +784,10 @@ func (m *MockRuntime) OnRuntimeStepAdvanced(
 }
 
 func (m *MockRuntime) OnRuntimePreinstalled(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimePreinstalledFn != nil {
 		return m.OnRuntimePreinstalledFn(fn)
@@ -835,6 +879,10 @@ type MockGraph struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
+	GetVersionDependentsFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
 	SyncDependenciesFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -844,7 +892,10 @@ type MockGraph struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	DiffDepsFn func(old, new *domain.Arrow) graph.DepDiff
+	DiffDepsFn func(
+		old *domain.Arrow,
+		new *domain.Arrow,
+	) graph.DepDiff
 }
 
 func (m *MockGraph) Resolve(
@@ -889,7 +940,8 @@ func (m *MockGraph) RemoveDependencies(
 }
 
 func (m *MockGraph) DiffDeps(
-	old, new *domain.Arrow,
+	old *domain.Arrow,
+	new *domain.Arrow,
 ) graph.DepDiff {
 	if m.DiffDepsFn != nil {
 		return m.DiffDepsFn(old, new)
@@ -1233,6 +1285,10 @@ func (m *MockRecommendation) OnHomeRefreshed(
 }
 
 type MockLifecycle struct {
+	DependentsFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
 	InstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,
