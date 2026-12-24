@@ -214,3 +214,11 @@ Then the full checks, the job `test-coverage`, and FINISHED with the hash.
 - Find which of the two it was at 7c82d6d6 (a loaded machine, many runs), and say whether 33 to 60 mended it and by what.
 - Keep it noticed: whenever a follower is told "ended", what it heard ends with `alast\n`, or it was marked as cut and the saved output, read right then, does. Only a connection that was cut without "ended" may connect again.
 - 200 runs of it with busy loops beside, 0 failures, then FINISHED together with 61 to 72.
+
+## 22:25Z
+566e28a3 is reviewed for the processes: 61 to 72 hold. For 73 the reviewer has the likely cause, by reading:
+73, cause. internal/engine/transcript/internal/recording/trim.go:128: the second copy takes `max(v.size()-half.to, r.half)` bytes with a size measured before the copy begins. When `half` or more came during the first copy, it stops at that old size, and what is printed meanwhile is emptied with the file. A flood that prints `last` then and exits loses it, for the follower and for the saved output. 566e28a3 still has it. Prove it with a test that writes at that point by a signal.
+Mend: right before the emptying copy again what came since, pass by pass, until a pass brings less than one block; a bound on the passes, so that a flood without an end can't hold the lock.
+The instant between the last read and the emptying stays: write it in docs/spec where the trimming is told, in one sentence. If your 200 runs under load still show it, say how often.
+output_test.go:150 throws away what the first follower hears: it is checked as 73 says.
+74. recording/older.go:30: which older half is the newest goes by the times of the files, wrong after a clock set back. Go by the number in the name.
