@@ -5,7 +5,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
-	"net/http/cgi"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -66,14 +65,33 @@ func serve(
 	if err != nil {
 		t.Skip("git CLI not installed")
 	}
-	server := httptest.NewServer(&cgi.Handler{
-		Path:   git,
-		Args:   []string{"http-backend"},
-		Env:    []string{"GIT_PROJECT_ROOT=" + dir, "GIT_HTTP_EXPORT_ALL=1"},
-		Stderr: io.Discard,
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /info/refs", func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		_, _ = io.WriteString(w, "001e# service=git-upload-pack\n0000")
+		uploadPack(w, r, exec.Command(git, "upload-pack", "--stateless-rpc", "--advertise-refs", dir))
 	})
+	mux.HandleFunc("POST /git-upload-pack", func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		uploadPack(w, r, exec.Command(git, "upload-pack", "--stateless-rpc", dir))
+	})
+	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	return server.URL + "/.git"
+	return server.URL
+}
+
+func uploadPack(
+	w io.Writer,
+	r *http.Request,
+	serving *exec.Cmd,
+) {
+	serving.Stdin = r.Body
+	serving.Stdout = w
+	_ = serving.Run()
 }
 
 func commit(
