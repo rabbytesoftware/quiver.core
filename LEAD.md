@@ -7,3 +7,10 @@ Check with GOOS=windows go vet ./... and by checking the repository out with cor
 
 ## 18:55Z
 Thank you, the three fixes are on the pull requests. Stay: set line 1 of STATUS.md to `WORKING waiting for output` and wait for this file again, starting a new wait whenever the three hours are over. The first part to join, process output, is named here once it is reviewed.
+
+## 19:39Z
+Process output can be joined: claude/atlantis-output at f7df2052. Its last review is still running, so a newer hash with small mends may follow; start now all the same.
+1. Merge f7df2052 into claude/atlantis-corejoin. Where the two have the same thing twice, the output part's own version stays, with your fixes of startable on top. Read every conflict and every file both sides changed for sense, not only for text: a merge without a conflict can still be wrong.
+2. Checks on the merged commit: gofmt, build, vet for linux, windows and darwin, golangci-lint --new-from-rev=62dbe360, build-docs, go test ./..., go test -race on what changed, all integration packages with -race.
+3. The result is a pull request of its own on top of #286, so nothing of the download manager, the switching or the extensions belongs in it. Say in STATUS.md what it holds, in a few lines, `WORKING output joined <hash>`, and wait for this file again.
+Next come downloads, the switching and the extensions, in this order; each is named here with its hash.
