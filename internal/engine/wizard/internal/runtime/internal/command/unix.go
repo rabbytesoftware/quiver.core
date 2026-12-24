@@ -7,6 +7,9 @@ import "os"
 const (
 	quotes = `"'`
 	escape = '\\'
+
+	comment      = '#'
+	documentRune = '<'
 )
 
 func expanded(

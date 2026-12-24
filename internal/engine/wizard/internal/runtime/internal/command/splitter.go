@@ -10,9 +10,59 @@ type splitter struct {
 	isQuoted  bool
 	isNameRaw bool
 	isLiteral bool
+	isComment bool
+	signs     string
+	documents []*document
+	isInside  bool
 }
 
 func (s *splitter) take(
+	r rune,
+) {
+	if s.isInside {
+		s.takeOfDocument(r)
+		return
+	}
+	isPlain := s.quote == unquoted && !s.isLiteral
+	if isPlain {
+		s.noteSigns(r)
+	}
+	if s.isComment {
+		return
+	}
+	s.takeOfCommand(r)
+	if isPlain && r == '\n' {
+		s.isInside = len(s.documents) > 0
+	}
+}
+
+func (s *splitter) takeOfDocument(
+	r rune,
+) {
+	if !s.documents[0].endsWith(r) {
+		s.documents[0].take(r)
+		return
+	}
+	s.documents = s.documents[1:]
+	s.isInside = len(s.documents) > 0
+}
+
+func (s *splitter) noteSigns(
+	r rune,
+) {
+	isBeginning := s.text.Len() == 0 && !s.isQuoted
+	s.isComment = (s.isComment && r != '\n') || (r == comment && isBeginning)
+	if r == documentRune {
+		s.endWord()
+		s.signs += string(r)
+		return
+	}
+	if s.signs != documentSign {
+		s.signs = ""
+	}
+}
+
+func (s *splitter) takeOfCommand(
 	r rune,
 ) {
 	switch {
@@ -52,7 +102,12 @@ func (s *splitter) open(
 }
 
 func (s *splitter) endWord() {
-	if s.text.Len() > 0 || s.isQuoted {
+	isWord := s.text.Len() > 0 || s.isQuoted
+	if isWord && s.signs == documentSign {
+		s.documents, s.signs = append(s.documents, newDocument(s.text.String())), ""
+		isWord = false
+	}
+	if isWord {
 		s.words = append(s.words, word{text: s.text.String(), isQuoted: s.isQuoted, isNameRaw: s.isNameRaw})
 	}
 	s.text.Reset()
@@ -61,6 +116,7 @@ func (s *splitter) endWord() {
 
 func (s *splitter) endCommand() {
 	s.endWord()
+	s.signs = ""
 	if len(s.words) > 0 {
 		s.commands = append(s.commands, s.words)
 	}
