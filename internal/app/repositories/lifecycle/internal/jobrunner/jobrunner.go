@@ -87,10 +87,9 @@ func (r *jobRunner) Start(
 	r.crew.running.Go(ctx, r.run)
 }
 
-func (r *jobRunner) GoOn(
-	ctx context.Context,
-) {
-	r.crew.running.Go(ctx, r.recovery.goOn)
+func (r *jobRunner) GoOn() {
+	r.recovery.listen()
+	r.Wake()
 }
 
 func (r *jobRunner) Stop(
@@ -149,6 +148,7 @@ func (r *jobRunner) step(
 	ctx context.Context,
 ) error {
 	r.ledger.retry(ctx)
+	r.recovery.goOn(ctx)
 	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
 	if err != nil {
 		return err

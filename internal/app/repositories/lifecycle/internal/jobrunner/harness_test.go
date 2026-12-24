@@ -118,16 +118,14 @@ func (f *fakeCore) Refresh(
 }
 
 func (f *fakeCore) Record(
-	_ context.Context,
+	ctx context.Context,
 	job downloadjob.Job,
 ) error {
 	f.mu.Lock()
-	open := f.open
 	f.recorded = append(f.recorded, job.ID)
 	f.mu.Unlock()
-	if open != nil {
-		f.waits <- job.ID
-		<-open
+	if err := f.whileOpen(ctx, job.ID); err != nil {
+		return err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -135,13 +133,34 @@ func (f *fakeCore) Record(
 }
 
 func (f *fakeCore) Restore(
-	_ context.Context,
+	ctx context.Context,
 	job downloadjob.Job,
 ) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.restored = append(f.restored, job.ID)
+	f.mu.Unlock()
+	if err := f.whileOpen(ctx, job.ID); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.restErr
+}
+
+func (f *fakeCore) whileOpen(
+	ctx context.Context,
+	jobID string,
+) error {
+	if f.open == nil {
+		return ctx.Err()
+	}
+	f.waits <- jobID
+	select {
+	case <-f.open:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (f *fakeCore) CarryOut(

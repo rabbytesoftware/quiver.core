@@ -238,9 +238,11 @@ func (c *carrier) apart(
 		ctx context.Context,
 	) error,
 ) {
-	if err := entry(ctx); err != nil {
-		c.ledger.postpone(ctx, jobID, c.spawning(jobID, entry), err)
+	err := entry(ctx)
+	if err == nil || ctx.Err() != nil {
+		return
 	}
+	c.ledger.postpone(ctx, jobID, c.spawning(jobID, entry), err)
 }
 
 func (c *carrier) spawning(

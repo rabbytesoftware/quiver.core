@@ -120,17 +120,29 @@ func (r *recovery) postpone(
 	return true
 }
 
+func (r *recovery) listen() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.listens = true
+}
+
 func (r *recovery) goOn(
 	ctx context.Context,
 ) {
-	r.mu.Lock()
-	r.listens = true
-	postponed := r.postponed
-	r.postponed = nil
-	r.mu.Unlock()
-	for _, job := range postponed {
+	for _, job := range r.takePostponed() {
 		r.write(ctx, job, r.recordAndConclude)
 	}
+}
+
+func (r *recovery) takePostponed() []downloadjob.Job {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.listens {
+		return nil
+	}
+	postponed := r.postponed
+	r.postponed = nil
+	return postponed
 }
 
 func (r *recovery) recordAndConclude(

@@ -1,6 +1,9 @@
 package jobrunner_test
 
 import (
+	"context"
+	"log/slog"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,7 +56,7 @@ func TestSwitch_CutOff_GoesOnOnlyWhenCoreIsReady(
 			assert.Equal(t, []string{"a"}, h.switches.held)
 			assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageInstalling}, h.stages())
 
-			h.runner.GoOn(t.Context())
+			h.runner.GoOn()
 			h.reach("a", tt.want)
 			assert.Equal(t, tt.recorded, h.core.recorded)
 			assert.Equal(t, tt.restored, h.core.restored)
@@ -69,7 +72,7 @@ func TestSwitch_TheQueueIsReadOnlyLater_StillGoesOn(
 	h.queue.unreadable.Store(true)
 	h.start()
 	<-h.queue.refused
-	h.runner.GoOn(t.Context())
+	h.runner.GoOn()
 	h.queue.heal()
 	h.runner.Wake()
 
@@ -173,7 +176,7 @@ func TestSwitch_ThatWaitsForAnOpenApp_HoldsNobodyElseUp(
 			h.core.open = make(chan struct{})
 			h.core.runtimes = map[domain.Namespace]*domainRuntime.ArrowRuntime{nsOf("a"): succeeded("a")}
 			h.start()
-			h.runner.GoOn(t.Context())
+			h.runner.GoOn()
 			return h
 		},
 	}
@@ -194,6 +197,92 @@ func TestSwitch_ThatWaitsForAnOpenApp_HoldsNobodyElseUp(
 	}
 }
 
+type errorCount struct {
+	slog.Handler
+
+	count atomic.Int64
+}
+
+func (e *errorCount) Enabled(
+	_ context.Context,
+	level slog.Level,
+) bool {
+	return level >= slog.LevelError
+}
+
+func (e *errorCount) Handle(
+	context.Context,
+	slog.Record,
+) error {
+	e.count.Add(1)
+	return nil
+}
+
+func countErrors(
+	t *testing.T,
+) *errorCount {
+	t.Helper()
+	before, errs := slog.Default(), &errorCount{Handler: slog.DiscardHandler}
+	slog.SetDefault(slog.New(errs))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	return errs
+}
+
+func TestSwitch_GoesOnAfterARestart_UntilTheRunnerStops(
+	t *testing.T,
+) {
+	recorded := func(h *harness) []string { return h.core.recorded }
+	restored := func(h *harness) []string { return h.core.restored }
+	tests := map[string]struct {
+		runtime *domainRuntime.ArrowRuntime
+		did     func(
+			h *harness,
+		) []string
+		want downloadjob.Stage
+	}{
+		"its app is open":         {succeeded("a"), recorded, downloadjob.StageDone},
+		"what it did is put back": {nil, restored, downloadjob.StageFailed},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			errs := countErrors(t)
+			h := interruptedSwitch(t)
+			h.core.open = make(chan struct{})
+			h.runSince(tt.runtime)
+			h.start()
+			h.runner.GoOn()
+			<-h.core.waits
+			h.enqueue("b")
+			h.next("fetch v1", "b").end <- nil
+			h.next("install", "b").end <- nil
+			h.reach("b", downloadjob.StageDone)
+
+			close(h.core.open)
+
+			h.reach("a", tt.want)
+			assert.Equal(t, []string{"a"}, tt.did(h))
+			assert.Zero(t, errs.count.Load())
+		})
+	}
+}
+
+func TestSwitch_CoreStopsWhileTheAppIsOpen_IsNoError(
+	t *testing.T,
+) {
+	errs := countErrors(t)
+	h := interruptedSwitch(t)
+	h.core.open = make(chan struct{})
+	h.runSince(succeeded("a"))
+	h.start()
+	h.runner.GoOn()
+	<-h.core.waits
+
+	require.NoError(t, h.runner.Stop(context.Background()))
+
+	assert.Zero(t, errs.count.Load())
+	assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageInstalling}, h.stages())
+}
+
 func TestSwitch_TheAppRanSinceItsStepsEnded_StillGoesForward(
 	t *testing.T,
 ) {
@@ -205,7 +294,7 @@ func TestSwitch_TheAppRanSinceItsStepsEnded_StillGoesForward(
 	h.core.runtimes = map[domain.Namespace]*domainRuntime.ArrowRuntime{nsOf("a"): succeeded("the app")}
 	h.core.mu.Unlock()
 
-	h.runner.GoOn(t.Context())
+	h.runner.GoOn()
 
 	h.reach("a", downloadjob.StageDone)
 	assert.Empty(t, h.core.restored)
@@ -262,7 +351,7 @@ func TestSwitch_ThatItsStepsEndedIsWrittenLate_TheAppRanMeanwhile(
 			h.runSince(succeeded("the app"))
 			h.queue.heal()
 
-			h.runner.GoOn(t.Context())
+			h.runner.GoOn()
 			h.runner.Wake()
 
 			assert.True(t, h.reach("a", downloadjob.StageDone).Stepped)
@@ -279,7 +368,7 @@ func TestSwitch_HowItsStepsEndedIsReadLate_StillGoesForward(
 	h.runSince(succeeded("a"))
 	h.core.readErr = assert.AnError
 	h.start()
-	h.runner.GoOn(t.Context())
+	h.runner.GoOn()
 	assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageInstalling}, h.stages())
 
 	h.core.heal()

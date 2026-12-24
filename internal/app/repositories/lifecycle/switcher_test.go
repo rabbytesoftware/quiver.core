@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -339,6 +340,38 @@ func TestSwitch_LeftByCoresEnd_GoesOnOnceTheServerListens(
 			assert.Empty(t, s.began)
 		})
 	}
+}
+
+func TestSwitch_LeftByCoresEndWithItsAppOpen_IsAwaitedOnce(
+	t *testing.T,
+) {
+	s := switchingFrom(t, domain.ArrowStateReady)
+	require.NoError(t, s.queue.Enqueue(t.Context(), waitingSwitch()))
+	s.advance(t, []downloadjob.Stage{downloadjob.StageInstalling})
+	s.state.set(domain.ArrowStateReady, &domainRuntime.Return{
+		Method: domain.MethodUpdate, JobID: "a", Outcome: domainRuntime.ExecutionOutcomeSuccess,
+	})
+	waits, closed, isClosed := make(chan struct{}, 10), make(chan struct{}), atomic.Bool{}
+	s.runtime.IsAtRestFn = func(context.Context, domain.Namespace) (bool, error) { return isClosed.Load(), nil }
+	s.runtime.AwaitRestFn = func(ctx context.Context, _ domain.Namespace) error {
+		waits <- struct{}{}
+		select {
+		case <-closed:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	s.start(t)
+	s.lc.GoOnWithJobs(t.Context())
+	<-waits
+	require.NoError(t, s.queue.ClearFinished(t.Context()))
+
+	isClosed.Store(true)
+	close(closed)
+
+	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, s.ending("a"))
+	assert.Empty(t, waits)
 }
 
 func TestCancelJob_WhileASwitchRuns_EndsItsSteps(

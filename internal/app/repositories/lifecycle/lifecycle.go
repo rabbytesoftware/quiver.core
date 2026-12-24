@@ -422,7 +422,7 @@ func (l *lifecycle) GoOnWithJobs(
 	ctx context.Context,
 ) {
 	l.finishRenames(ctx)
-	l.jobs.GoOn(ctx)
+	l.jobs.GoOn()
 }
 
 func (l *lifecycle) finishRenames(

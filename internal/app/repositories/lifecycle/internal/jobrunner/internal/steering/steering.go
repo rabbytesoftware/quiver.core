@@ -1,11 +1,7 @@
 package steering
 
-import "context"
-
 type Steering interface {
-	GoOn(
-		ctx context.Context,
-	)
+	GoOn()
 	Cancel(
 		jobID string,
 	) (isCancelled bool)
