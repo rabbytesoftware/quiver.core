@@ -49,8 +49,8 @@ func mayHaveOpened(
 func isFault(
 	err error,
 ) bool {
-	_, is := errors.AsType[*soap.SOAPFaultError](err)
-	return is
+	_, found := errors.AsType[*soap.SOAPFaultError](err)
+	return found
 }
 
 func wantsPermanent(

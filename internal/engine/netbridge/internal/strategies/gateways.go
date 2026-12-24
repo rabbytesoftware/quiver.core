@@ -7,12 +7,12 @@ import (
 )
 
 type gateways struct {
-	search    func(ctx context.Context) ([]internetGateway, error)
-	localIPs  func() ([]string, error)
-	mu        sync.Mutex
-	latest    internetGateway
-	doubted   bool
-	confirmed bool
+	search         func(ctx context.Context) ([]internetGateway, error)
+	localIPs       func() ([]string, error)
+	mu             sync.Mutex
+	latest         internetGateway
+	doubted        bool
+	silentButFound bool
 }
 
 func newGateways(
@@ -78,7 +78,7 @@ func (g *gateways) keep(
 ) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.confirmed = g.doubted && next.network == g.latest.network
+	g.silentButFound = g.doubted && next.network == g.latest.network
 	g.latest = next
 	g.doubted = false
 }
@@ -88,7 +88,7 @@ func (g *gateways) doubt(
 ) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if silent != g.latest || g.confirmed {
+	if silent != g.latest || g.silentButFound {
 		return
 	}
 	g.doubted = true

@@ -85,14 +85,14 @@ func (s *upnpStrategy) add(
 		ctx, "", wanted.number, wanted.protocol, wanted.number, gateway.network.client, true, mappingDescription, seconds,
 	)
 	if err != nil {
-		s.hear(gateway, err)
+		s.doubtIfSilent(gateway, err)
 		return err
 	}
 	s.added.keep(wanted, grant{network: gateway.network, until: began.Add(time.Duration(seconds) * time.Second)})
 	return nil
 }
 
-func (s *upnpStrategy) hear(
+func (s *upnpStrategy) doubtIfSilent(
 	gateway internetGateway,
 	err error,
 ) {
@@ -134,7 +134,7 @@ func (s *upnpStrategy) takeBack(
 		return nil
 	}
 	err = gateway.DeletePortMappingCtx(ctx, "", open.number, open.protocol)
-	s.hear(gateway, err)
+	s.doubtIfSilent(gateway, err)
 	if err != nil && faultCode(err) != noSuchEntry {
 		return err
 	}
@@ -148,7 +148,7 @@ func (s *upnpStrategy) isOwn(
 	open mapping,
 ) (bool, error) {
 	_, client, _, description, _, err := gateway.GetSpecificPortMappingEntryCtx(ctx, "", open.number, open.protocol)
-	s.hear(gateway, err)
+	s.doubtIfSilent(gateway, err)
 	if faultCode(err) == noSuchEntry {
 		return false, nil
 	}
