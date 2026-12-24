@@ -43,14 +43,13 @@ import (
 )
 
 type Container struct {
-	Arrow      repoarrow.Arrow
-	Runtime    runtime.Runtime
-	Collection collection.Collection
-	Graph      graph.Graph
-	Lifecycle  lifecycle.Lifecycle
-	Cascade    cascade.Cascade
-	Discovery  discovery.Discovery
-	// Recommendation is nil when Discovery is: it refreshes through it.
+	Arrow          repoarrow.Arrow
+	Runtime        runtime.Runtime
+	Collection     collection.Collection
+	Graph          graph.Graph
+	Lifecycle      lifecycle.Lifecycle
+	Cascade        cascade.Cascade
+	Discovery      discovery.Discovery
 	Recommendation recommendation.Recommendation
 	Config         repoconfig.Config
 	PairingCode    pairingcode.PairingCode

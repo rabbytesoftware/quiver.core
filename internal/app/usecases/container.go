@@ -17,16 +17,12 @@ type Container struct {
 	Download   DownloadUsecase
 	Collection CollectionUsecase
 	Search     SearchUsecase
-	// Discovery is nil when the container was built without a vault or a
-	// manifold, mirroring the repository that has nothing to run.
-	Discovery DiscoveryUsecase
-	Config    ConfigUsecase
-	Auth      AuthUsecase
-	Path      PathUsecase
-	System    SystemUsecase
-	// Home is nil when the container was built without discovery, since there
-	// is nothing to recommend from.
-	Home HomeUsecase
+	Discovery  DiscoveryUsecase
+	Config     ConfigUsecase
+	Auth       AuthUsecase
+	Path       PathUsecase
+	System     SystemUsecase
+	Home       HomeUsecase
 }
 
 func New(

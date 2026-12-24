@@ -39,17 +39,13 @@ type Container struct {
 	Surface    usecases.SurfaceUsecase
 	Collection usecases.CollectionUsecase
 	Search     usecases.SearchUsecase
-	// Discovery is nil when the container was built without a vault or a
-	// manifold: there is nothing for a discovery pass to parse with or write
-	// to, so the routes report it rather than half-running.
-	Discovery usecases.DiscoveryUsecase
-	Config    usecases.ConfigUsecase
-	Auth      usecases.AuthUsecase
-	Path      usecases.PathUsecase
-	System    usecases.SystemUsecase
-	// Home is nil when the container was built without discovery.
-	Home usecases.HomeUsecase
-	Hub  *hub.Hub
+	Discovery  usecases.DiscoveryUsecase
+	Config     usecases.ConfigUsecase
+	Auth       usecases.AuthUsecase
+	Path       usecases.PathUsecase
+	System     usecases.SystemUsecase
+	Home       usecases.HomeUsecase
+	Hub        *hub.Hub
 
 	repos    *repositories.Container
 	arrowsDB *gormdb.DB
