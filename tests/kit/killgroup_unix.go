@@ -4,7 +4,9 @@ package kit
 
 import "syscall"
 
-func KillGroup(pid int) {
+func KillGroup(
+	pid int,
+) {
 	if pid <= 0 {
 		return
 	}

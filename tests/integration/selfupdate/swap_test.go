@@ -248,10 +248,9 @@ func triggerUpdate(t *testing.T, d *daemon, srv *httptest.Server) {
 	require.True(t, started, "the update run must start")
 }
 
-// The whole of the feature, on real processes: the old build's own update
-// downloads the new build, the new build replaces the daemon on the same
-// socket, and a process the old daemon supervised outlives it.
-func TestSelfUpdate_E2E_NewDaemonTakesOverTheSocket(t *testing.T) {
+func TestSelfUpdate_E2E_NewDaemonTakesOverTheSocket(
+	t *testing.T,
+) {
 	bins := buildBinaries(t)
 	d := startOldDaemon(t, bins)
 	version, buildID := d.version()

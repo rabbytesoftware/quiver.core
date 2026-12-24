@@ -140,15 +140,14 @@ func WaitForRuntime(
 	defer ticker.Stop()
 	expired := time.After(timeout)
 
-	for {
-		rt, status := tc.Runtime(ns)
-		if status == http.StatusOK && cond(rt) {
-			return rt
-		}
+	rt, status := tc.Runtime(ns)
+	for status != http.StatusOK || !cond(rt) {
 		select {
 		case <-ticker.C:
 		case <-expired:
 			t.Fatalf("WaitForRuntime(%s): timeout after %s waiting for %s (last: status=%d %+v)", ns, timeout, want, status, rt)
 		}
+		rt, status = tc.Runtime(ns)
 	}
+	return rt
 }

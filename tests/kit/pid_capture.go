@@ -13,8 +13,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-// pidRegistry tracks the most recent PID recorded for each namespace, fed
-// exclusively by pidCapturingWizard, and only ever holds non-one-shot PIDs.
 type pidRegistry struct {
 	mu   sync.Mutex
 	pids map[string]int
@@ -25,7 +23,10 @@ func newPIDRegistry() *pidRegistry {
 	return &pidRegistry{pids: make(map[string]int)}
 }
 
-func (r *pidRegistry) record(ns string, pid int) {
+func (r *pidRegistry) record(
+	ns string,
+	pid int,
+) {
 	if pid <= 0 {
 		return
 	}
@@ -120,11 +121,11 @@ func (e *pidSniffingExecution) Events() <-chan wizard.Event {
 // namespace's PID to land in pids before giving up on it.
 const pidWaitTimeout = 2 * time.Second
 
-// killSurvivingProcesses force-kills any still-alive OS process pids knows
-// about: an _execute or custom-method process is meant to outlive a
-// production shutdown, so wizard.Shutdown never asks it to exit, but a
-// finished test still needs it gone.
-func killSurvivingProcesses(states *stateWatcher, pids *pidRegistry, wiz wizard.Wizard) {
+func killSurvivingProcesses(
+	states *stateWatcher,
+	pids *pidRegistry,
+	wiz wizard.Wizard,
+) {
 	waitForPendingPIDs(states, pids, wiz, pidWaitTimeout)
 
 	for _, pid := range pids.snapshot() {

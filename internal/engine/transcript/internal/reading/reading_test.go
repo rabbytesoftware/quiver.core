@@ -182,6 +182,17 @@ func TestFollow_ReadingFailsLater_Ends(
 	assert.Empty(t, collect(parts))
 }
 
+func followUntil(
+	ctx context.Context,
+	stopped <-chan struct{},
+	kept []byte,
+	parts chan<- string,
+) <-chan error {
+	ended := make(chan error, 1)
+	go func() { ended <- reading.Follow(ctx, stopped, &source{text: "ab"}, kept, 2, parts) }()
+	return ended
+}
+
 func TestFollow_Stopped_SaysSo(
 	t *testing.T,
 ) {
@@ -197,10 +208,8 @@ func TestFollow_Stopped_SaysSo(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			stopped, parts, ended := make(chan struct{}), make(chan string), make(chan error, 1)
-			go func() {
-				ended <- reading.Follow(t.Context(), stopped, &source{text: "ab"}, []byte(tc.kept), 2, parts)
-			}()
+			stopped, parts := make(chan struct{}), make(chan string)
+			ended := followUntil(t.Context(), stopped, []byte(tc.kept), parts)
 			take(parts, tc.take)
 
 			close(stopped)

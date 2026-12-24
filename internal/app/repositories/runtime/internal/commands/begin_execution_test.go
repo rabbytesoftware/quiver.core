@@ -1,7 +1,6 @@
 package commands_test
 
 import (
-	"slices"
 	"testing"
 
 	asynxModels "github.com/char2cs/asynx/models"
@@ -30,10 +29,12 @@ func workingRow(
 func accepted(
 	row domainRuntime.ArrowRuntime,
 	methods map[string]asynxModels.Command[domainRuntime.ArrowRuntime],
-) map[string]bool {
-	got := map[string]bool{}
+) []string {
+	var got []string
 	for name, method := range methods {
-		got[name] = method.Validate(&row) == nil
+		if method.Validate(&row) == nil {
+			got = append(got, name)
+		}
 	}
 	return got
 }
@@ -75,12 +76,7 @@ func TestEveryMethod_InEveryState(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			want := map[string]bool{}
-			for method := range methods {
-				want[method] = slices.Contains(tc.want, method)
-			}
-
-			assert.Equal(t, want, accepted(tc.row, methods))
+			assert.ElementsMatch(t, tc.want, accepted(tc.row, methods))
 		})
 	}
 }

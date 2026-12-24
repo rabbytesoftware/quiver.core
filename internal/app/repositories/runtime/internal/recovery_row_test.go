@@ -441,6 +441,21 @@ func TestRecover_CoreIsAlreadyStopping_FollowsNothing(
 	assert.Empty(t, m.runs)
 }
 
+type askedOutput struct {
+	previous string
+	runs     []string
+}
+
+func (a *askedOutput) resume(
+	_ context.Context,
+	_ domain.Namespace,
+	method string,
+	executionID string,
+) string {
+	a.runs = append(a.runs, method+" "+executionID)
+	return cmp.Or(executionID, a.previous)
+}
+
 func TestRecover_TakenBack_KeepsItsOutput(
 	t *testing.T,
 ) {
@@ -458,22 +473,14 @@ func TestRecover_TakenBack_KeepsItsOutput(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			var asked []string
+			asked := &askedOutput{previous: tc.previous}
 			m := &machine{alive: map[int]bool{arrowPID: true}, prints: &prints{calls: make(chan string, 1)}}
-			m.resume = func(
-				_ context.Context,
-				_ domain.Namespace,
-				method string,
-				executionID string,
-			) string {
-				asked = append(asked, method+" "+executionID)
-				return cmp.Or(executionID, tc.previous)
-			}
+			m.resume = asked.resume
 
 			_, got := recoverRow(t, m, withProcess(rowOf(tc.state, tc.method, arrowPID, plainSteps()), false))
 			m.runs[arrowPID].close()
 
-			assert.Equal(t, []string{tc.want}, asked)
+			assert.Equal(t, []string{tc.want}, asked.runs)
 			assert.Equal(t, cmp.Or(tc.previous, "run-1"), got.Execution.ID)
 			assert.Equal(t, "close "+got.Execution.Method+" "+got.Execution.ID, <-m.prints.calls)
 		})

@@ -53,19 +53,7 @@ func (s *SelfUpdateSuite) getDetail(tc *kit.TypedClient, ns string) dto.ArrowDet
 	return detail
 }
 
-// TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart is the concrete,
-// automatable proof behind this feature's core promise: a process the daemon
-// is actively supervising is never killed by the daemon's own self-update.
-// It does not start a real replacement daemon (that is the end-to-end proof in
-// tests/integration/selfupdate/swap_test.go); it exercises the restart the swap
-// leaves the new binary with, using the same env1->env2 pairing this
-// codebase's crash-recovery tests already use (tests/integration/crash/crash_test.go)
-// to simulate "a process restarted with no in-memory state".
 func (s *SelfUpdateSuite) TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart() {
-	// The self-arrow follows a selector (here the constraint v*, standing in
-	// for the release channel the fixture's v1/v2 tags do not classify into);
-	// an update only runs when that selector has moved ahead of what is
-	// installed, so v2 is published after the self-arrow is installed at v1.
 	selfNS := selfNamespace + "@v*"
 
 	v1Content := kit.ReadFixture(s.T(), "self-update/v1/arrow.yaml")
@@ -77,7 +65,6 @@ func (s *SelfUpdateSuite) TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart
 	env1 := s.NewEnv()
 	tc1 := env1.TypedClient(s.T())
 
-	// --- the supervised process that must survive Core's own self-update ---
 	fixtureNS := kit.NSFor("quiver-test/self-update-fixture", "v1")
 	require.Equal(s.T(), http.StatusCreated, tc1.Add(fixtureNS))
 	env1.WaitForState(s.T(), fixtureNS, domain.ArrowStateReady, 120*time.Second)
@@ -91,16 +78,7 @@ func (s *SelfUpdateSuite) TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart
 	require.Greater(s.T(), originalPID, 0)
 	s.T().Cleanup(func() { kit.KillGroup(originalPID) })
 
-	// --- self-arrow: registered, then bootstrapped to Ready. Its manifest
-	// (mirroring Task 1.1's real one) defines only an update lifecycle — no
-	// install — so BeginInstall's own dependency-resolution step is the only
-	// thing that runs; "already installed by definition" made concrete. ---
 	require.Equal(s.T(), http.StatusCreated, tc1.Add(selfNS))
-	// ResolveVariables (internal/app/repositories/runtime/internal/assembler/internal/variables.go)
-	// requires every arrow-level declared variable with no default to be
-	// supplied on ANY execution of the arrow, not just the lifecycle method
-	// that references it — so QUIVER_RELEASE_ASSET_URL/CHECKSUM must be
-	// supplied here too, even though Install never reads them.
 	bootstrapVars := map[string]string{
 		"QUIVER_RELEASE_ASSET_URL": "unused-for-install",
 		"QUIVER_RELEASE_CHECKSUM":  "unused-for-install",
@@ -110,8 +88,6 @@ func (s *SelfUpdateSuite) TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart
 
 	v2Commit := kit.AddV2ToRepo(s.T(), storer, v2Content)
 
-	// --- fixture HTTP server standing in for the resolved release asset,
-	// exercising Task 1.5's checksum verification rather than bypassing it ---
 	payload := []byte("fake quiver.core release binary contents")
 	sum := sha256.Sum256(payload)
 	checksum := hex.EncodeToString(sum[:])
@@ -130,11 +106,8 @@ func (s *SelfUpdateSuite) TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart
 
 	env1.WaitForState(s.T(), selfNS, domain.ArrowStateReady, 60*time.Second)
 
-	env1.CloseWithoutKilling() // the fixture's OS process survives — mirrors what a real swap leaves behind
+	env1.CloseWithoutKilling()
 
-	// The relaunched binary is the v2 build: it adopts its own new state on
-	// the self-arrow's identity, which is what settles that row. Its version
-	// checks can never answer, so only that adoption can clear the badge.
 	env2 := kit.BuildEnv(s.T(), s.Repos, s.CollectionRepos, env1.Home,
 		kit.WithBuild("v2", v2Commit, "v*"),
 		kit.WithManifoldWrapper(func(inner manifold.Manifold) manifold.Manifold {

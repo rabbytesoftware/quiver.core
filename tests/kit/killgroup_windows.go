@@ -4,7 +4,9 @@ package kit
 
 import "os"
 
-func KillGroup(pid int) {
+func KillGroup(
+	pid int,
+) {
 	if pid <= 0 {
 		return
 	}
