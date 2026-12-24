@@ -153,6 +153,7 @@ func TestSaveAt_EveryFieldRoundTrips(
 			VersionCheckTTL:      "2h",
 			VersionCheckInterval: "3h",
 			AppWatchInterval:     "10s",
+			StarTTL:              "12h",
 			ExtractMaxBytes:      1073741824,
 		},
 		Search: Search{

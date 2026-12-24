@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	v0 "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/translator/arrow/v0"
@@ -1016,7 +1017,9 @@ targets:
 	}
 }
 
-func TestMap_Generator(t *testing.T) {
+func TestMap_Generator(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name     string
 		metadata string
@@ -1036,6 +1039,22 @@ func TestMap_Generator(t *testing.T) {
 				Warnings:   []string{"assumed_arch", "emulated"},
 			},
 		},
+		{
+			name: "generator with the warnings of each platform",
+			metadata: "  name: forged\n  generator:\n    name: fletcher/1\n    confidence: medium\n    warnings: [emulated]\n" +
+				"    platforms:\n      darwin/arm64: {confidence: high}\n      windows/arm64: {confidence: medium, warnings: [emulated]}\n" +
+				"    general_warnings: [name_mismatch]\n",
+			want: &domain.ArrowGenerator{
+				Name:       "fletcher/1",
+				Confidence: "medium",
+				Warnings:   []string{"emulated"},
+				Platforms: map[domain.OS]assessment.Assessment{
+					domain.OSDarwinARM64:  {Confidence: "high"},
+					domain.OSWindowsARM64: {Confidence: "medium", Warnings: []string{"emulated"}},
+				},
+				GeneralWarnings: []string{"name_mismatch"},
+			},
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1051,7 +1070,9 @@ func TestMap_Generator(t *testing.T) {
 	}
 }
 
-func TestMap_Generator_SchemaRejectsInvalidShapes(t *testing.T) {
+func TestMap_Generator_SchemaRejectsInvalidShapes(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name      string
 		generator string
@@ -1059,6 +1080,9 @@ func TestMap_Generator_SchemaRejectsInvalidShapes(t *testing.T) {
 		{name: "unknown confidence", generator: "    name: fletcher/1\n    confidence: certain\n"},
 		{name: "missing name", generator: "    confidence: high\n"},
 		{name: "non-string warning", generator: "    name: fletcher/1\n    confidence: low\n    warnings: [{a: b}]\n"},
+		{name: "platform without a confidence", generator: "    name: fletcher/1\n    confidence: low\n    platforms:\n      darwin/arm64: {warnings: []}\n"},
+		{name: "platform with an unknown confidence", generator: "    name: fletcher/1\n    confidence: low\n    platforms:\n      darwin/arm64: {confidence: certain}\n"},
+		{name: "non-string general warning", generator: "    name: fletcher/1\n    confidence: low\n    general_warnings: [{a: b}]\n"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

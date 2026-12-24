@@ -25,7 +25,7 @@ func TestHomeDTOFrom_MapsShelvesArrowsAndTheFlag(
 			ID:          "popular",
 			Title:       "Popular",
 			RefreshedAt: at,
-			Arrows:      []models.SearchResult{{Namespace: domain.Namespace("github.com/a/one"), Name: "One", Stars: 7}},
+			Arrows:      []models.SearchResult{{Namespace: domain.Namespace("github.com/a/one"), Name: "One", Stars: new(7)}},
 		}},
 	})
 

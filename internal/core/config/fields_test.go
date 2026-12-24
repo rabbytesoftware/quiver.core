@@ -25,6 +25,7 @@ func changedConfig() ConfigData {
 			VersionCheckTTL:      "1s",
 			VersionCheckInterval: "1s",
 			AppWatchInterval:     "9s",
+			StarTTL:              "1s",
 			SelfUpdateChannel:    "rc",
 			ExtractMaxBytes:      1,
 		},
@@ -65,6 +66,7 @@ func TestKeys_CoverEveryDocumentedSetting(
 		"arrows.version_check_ttl",
 		"arrows.version_check_interval",
 		"arrows.app_watch_interval",
+		"arrows.star_ttl",
 		"arrows.self_update_channel",
 		"arrows.extract_max_bytes",
 		"search.per_provider_limit",
@@ -185,6 +187,15 @@ func TestSetField_DecodesEveryType(
 				c ConfigData,
 			) bool {
 				return c.Arrows.AppWatchInterval == "0s"
+			},
+		},
+		{
+			key: "arrows.star_ttl",
+			raw: `"12h"`,
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Arrows.StarTTL == "12h"
 			},
 		},
 		{
@@ -327,6 +338,11 @@ func TestValidate_ReportsOffendingKey(
 		) {
 			c.Arrows.AppWatchInterval = "-5s"
 		}, "arrows.app_watch_interval"},
+		{"star ttl", func(
+			c *ConfigData,
+		) {
+			c.Arrows.StarTTL = "0s"
+		}, "arrows.star_ttl"},
 		{"extract max bytes", func(
 			c *ConfigData,
 		) {

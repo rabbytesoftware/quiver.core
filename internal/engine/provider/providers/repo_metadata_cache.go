@@ -9,20 +9,18 @@ import (
 )
 
 const (
+	repoMetadataTTL        = time.Hour
 	repoMetadataFailureTTL = 10 * time.Minute
 	repoMetadataMaxEntries = 4096
 )
 
 type repoMetadataEntry struct {
-	ready    chan struct{}
-	meta     domain.RepoMetadata
-	err      error
-	failedAt time.Time
+	ready      chan struct{}
+	meta       domain.RepoMetadata
+	err        error
+	answeredAt time.Time
 }
 
-// repoMetadataCache lets concurrent and repeated callers share one request
-// per repository. A success is kept for the process; a failure is kept for a
-// while, so a rate-limited host is not asked again for every draft.
 type repoMetadataCache struct {
 	mu      sync.Mutex
 	entries map[string]*repoMetadataEntry
@@ -49,11 +47,7 @@ func (c *repoMetadataCache) get(
 ) (domain.RepoMetadata, error) {
 	entry, owner := c.claim(key)
 	if owner {
-		entry.meta, entry.err = load(context.WithoutCancel(ctx))
-		if entry.err != nil {
-			entry.failedAt = c.now()
-		}
-		close(entry.ready)
+		go c.fill(context.WithoutCancel(ctx), entry, load)
 	}
 
 	select {
@@ -62,6 +56,17 @@ func (c *repoMetadataCache) get(
 	case <-ctx.Done():
 		return domain.RepoMetadata{}, ctx.Err()
 	}
+}
+
+func (c *repoMetadataCache) fill(
+	ctx context.Context,
+	entry *repoMetadataEntry,
+	load repoMetadataLoad,
+) {
+	defer close(entry.ready)
+
+	entry.meta, entry.err = load(ctx)
+	entry.answeredAt = c.now()
 }
 
 func (c *repoMetadataCache) claim(
@@ -89,5 +94,12 @@ func (c *repoMetadataCache) expired(
 	default:
 		return false
 	}
-	return entry.err != nil && c.now().Sub(entry.failedAt) >= repoMetadataFailureTTL
+	return c.now().Sub(entry.answeredAt) >= entry.ttl()
+}
+
+func (e *repoMetadataEntry) ttl() time.Duration {
+	if e.err != nil {
+		return repoMetadataFailureTTL
+	}
+	return repoMetadataTTL
 }

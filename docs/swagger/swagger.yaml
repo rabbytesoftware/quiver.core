@@ -2,6 +2,15 @@ basePath: /v0
 consumes:
 - application/json
 definitions:
+  assessment.Assessment:
+    properties:
+      confidence:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   config.API:
     properties:
       host:
@@ -25,6 +34,8 @@ definitions:
         minimum: 1
         type: integer
       self_update_channel:
+        type: string
+      star_ttl:
         type: string
       version_check_interval:
         type: string
@@ -166,8 +177,16 @@ definitions:
     properties:
       confidence:
         type: string
+      general_warnings:
+        items:
+          type: string
+        type: array
       name:
         type: string
+      platforms:
+        additionalProperties:
+          $ref: '#/definitions/assessment.Assessment'
+        type: object
       warnings:
         items:
           type: string
@@ -1238,6 +1257,11 @@ definitions:
       truncated:
         type: boolean
     type: object
+  platform.DTO:
+    properties:
+      platform:
+        type: string
+    type: object
   platform.InferenceDTO:
     properties:
       confidence:
@@ -1791,6 +1815,48 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Get arrow readme
+      tags:
+      - arrows
+  /arrow/{ns}/usage:
+    get:
+      description: 'Counts the bytes and files of the arrow''s own folder now and
+        answers with the result. Nothing is stored: the usage on the arrow detail
+        changes after an install, an update or a switch.'
+      parameters:
+      - description: Arrow namespace
+        in: path
+        name: ns
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/disk.UsageDTO'
+              type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The arrow is not installed
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Measure an arrow's folder
       tags:
       - arrows
   /auth/devices:
@@ -2691,6 +2757,29 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Set up PATH
+      tags:
+      - system
+  /system/platform:
+    get:
+      description: Names the machine this daemon runs on as os/architecture, the same
+        names a manifest's targets and compatible_os use.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/platform.DTO'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Read the daemon's platform
       tags:
       - system
   /system/shutdown:

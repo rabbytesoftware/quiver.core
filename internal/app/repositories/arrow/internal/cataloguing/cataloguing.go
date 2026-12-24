@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -34,17 +35,20 @@ type cataloguing struct {
 	store              arrowstore.Store
 	axArrow            asynx.Asynx[domain.Arrow]
 	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error
+	knownStars         func(ctx context.Context, ns domain.Namespace) (*int, time.Time)
 }
 
 func New(
 	store arrowstore.Store,
 	axArrow asynx.Asynx[domain.Arrow],
 	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
+	knownStars func(ctx context.Context, ns domain.Namespace) (*int, time.Time),
 ) Cataloguing {
 	return &cataloguing{
 		store:              store,
 		axArrow:            axArrow,
 		markIfPreinstalled: markIfPreinstalled,
+		knownStars:         knownStars,
 	}
 }
 
@@ -94,16 +98,19 @@ func (c *cataloguing) create(
 	ns domain.Namespace,
 	arrow *domain.Arrow,
 ) error {
+	stars, checkedAt := c.knownStars(ctx, ns)
 	_, err := c.axArrow.SendWait(ctx, arrowcmds.AddArrow{
-		Namespace:     ns,
-		ArrowMeta:     arrow.ArrowMeta,
-		Variables:     arrow.Variables,
-		Netbridge:     arrow.Netbridge,
-		Targets:       arrow.Targets,
-		Readme:        arrow.Readme,
-		DirectInstall: arrow.UserInstalled,
-		SelectorKind:  arrow.SelectorKind,
-		Resolved:      arrow.Resolved,
+		Namespace:      ns,
+		ArrowMeta:      arrow.ArrowMeta,
+		Variables:      arrow.Variables,
+		Netbridge:      arrow.Netbridge,
+		Targets:        arrow.Targets,
+		Readme:         arrow.Readme,
+		DirectInstall:  arrow.UserInstalled,
+		SelectorKind:   arrow.SelectorKind,
+		Resolved:       arrow.Resolved,
+		Stars:          stars,
+		StarsCheckedAt: checkedAt,
 	})
 	if err == nil {
 		return nil
