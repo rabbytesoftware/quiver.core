@@ -26,10 +26,7 @@ func TestAwaitUninstalled_EndsWithTheUninstallHoweverItEnds(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := hostServer(t, &mocks.Netbridge{})
-			h.be(t, domain.ArrowStateReady, nil)
-			require.NoError(t, h.repo.BeginUninstall(t.Context(), gameServer, nil))
-			over := make(chan error, 1)
-			go func() { over <- h.repo.AwaitUninstalled(t.Context(), gameServer) }()
+			over := h.awaitUninstall(t)
 
 			tc.end(t, h)
 
@@ -39,4 +36,15 @@ func TestAwaitUninstalled_EndsWithTheUninstallHoweverItEnds(
 			assert.Equal(t, tc.want, state)
 		})
 	}
+}
+
+func (h *serverHost) awaitUninstall(
+	t *testing.T,
+) <-chan error {
+	t.Helper()
+	h.be(t, domain.ArrowStateReady, nil)
+	require.NoError(t, h.repo.BeginUninstall(t.Context(), gameServer, nil))
+	over := make(chan error, 1)
+	go func() { over <- h.repo.AwaitUninstalled(t.Context(), gameServer) }()
+	return over
 }

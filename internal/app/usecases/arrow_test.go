@@ -650,7 +650,9 @@ func TestArrowGetManifest_ResolveManifestError(t *testing.T) {
 	}
 }
 
-func TestArrowUsecase_Remove_BareNamespaceResolvesToCataloguedRef(t *testing.T) {
+func TestArrowUsecase_Remove_BareNamespaceResolvesToCataloguedRef(
+	t *testing.T,
+) {
 	var removed domain.Namespace
 
 	arrow := &ucmocks.MockArrow{

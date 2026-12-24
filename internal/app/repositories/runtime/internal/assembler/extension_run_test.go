@@ -43,6 +43,13 @@ func refusedAt(
 	})
 }
 
+func detailOf(
+	err error,
+) map[string]any {
+	_, _, detail := apperrors.Describe(err)
+	return detail
+}
+
 func TestExtensionRun_WhatIsFilledIn(
 	t *testing.T,
 ) {
@@ -78,14 +85,9 @@ func TestExtensionRun_WhatIsFilledIn(
 
 			got, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
 
-			assert.Equal(t, tc.refusal == nil, err == nil)
 			assert.Equal(t, tc.want, got.Variables[tc.variable])
-			if tc.refusal != nil {
-				assert.ErrorContains(t, err, tc.refusal.Error())
-				_, _, wantDetail := apperrors.Describe(tc.refusal)
-				_, _, detail := apperrors.Describe(err)
-				assert.Equal(t, wantDetail, detail)
-			}
+			assert.Equal(t, tc.refusal == nil, err == nil)
+			assert.Equal(t, detailOf(tc.refusal), detailOf(err))
 		})
 	}
 }
@@ -107,22 +109,24 @@ func TestExtensionRun_AFolderWithASpaceIsStillFilledIn(
 func TestExtensionRun_EveryMethod(
 	t *testing.T,
 ) {
-	const tag = "v1;reboot"
+	notAccepted, parentMissing := apperrors.ErrExtensionNotAccepted, apperrors.ErrExtensionParentMissing
 	testCases := []struct {
-		method string
-		runs   bool
+		method       string
+		wantTag      error
+		wantOrphan   error
+		wantStranded error
 	}{
-		{domain.MethodInstall, false},
-		{domain.MethodUpdate, false},
-		{domain.MethodExecute, false},
-		{"backup", false},
-		{domain.MethodStop, true},
-		{domain.MethodUninstall, true},
+		{domain.MethodInstall, notAccepted, parentMissing, notAccepted},
+		{domain.MethodUpdate, notAccepted, parentMissing, notAccepted},
+		{domain.MethodExecute, notAccepted, parentMissing, notAccepted},
+		{"backup", notAccepted, parentMissing, notAccepted},
+		{domain.MethodStop, nil, nil, nil},
+		{domain.MethodUninstall, nil, nil, nil},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.method, func(t *testing.T) {
 			withTag, orphan, stranded := newHousehold(), newHousehold(), newHousehold()
-			withTag.released(tag)
+			withTag.released("v1;reboot")
 			orphan.parent = ""
 			stranded.rows[serverRow].Extensions = nil
 
@@ -131,15 +135,9 @@ func TestExtensionRun_EveryMethod(
 			_, strandedErr := stranded.assembler().Assemble(t.Context(), mapsRow, tc.method, nil)
 
 			assert.NotContains(t, got.Variables, domain.VarRef)
-			if tc.runs {
-				require.NoError(t, tagErr)
-				assert.NoError(t, orphanErr)
-				assert.NoError(t, strandedErr)
-				return
-			}
-			require.ErrorIs(t, tagErr, apperrors.ErrExtensionNotAccepted)
-			assert.ErrorIs(t, orphanErr, apperrors.ErrExtensionParentMissing)
-			assert.ErrorIs(t, strandedErr, apperrors.ErrExtensionNotAccepted)
+			require.ErrorIs(t, tagErr, tc.wantTag)
+			assert.ErrorIs(t, orphanErr, tc.wantOrphan)
+			assert.ErrorIs(t, strandedErr, tc.wantStranded)
 		})
 	}
 }

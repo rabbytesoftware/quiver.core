@@ -987,9 +987,9 @@ func TestWireCallbacks_PropagatesRegistrationErrors(t *testing.T) {
 	}
 }
 
-// The wiring is what the invariant is made of, so the registered reactions have
-// to reach the graph — and, for removal, the cascade queue — and in that order.
-func TestWireCallbacks_RegisteredReactionsDriveGraphAndCascade(t *testing.T) {
+func TestWireCallbacks_RegisteredReactionsDriveGraphAndCascade(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/pkg@v1.0.0")
 
 	var (
@@ -1045,9 +1045,6 @@ func TestWireCallbacks_RegisteredReactionsDriveGraphAndCascade(t *testing.T) {
 
 	assert.Equal(t, []string{"sync", "sync", "remove edges", "unlink", "enqueue cascade"}, order)
 
-	// A graph that cannot drop the edges must stop the cascade: enqueueing the
-	// runtime for forgetting would leave the edges pointing at an arrow nobody
-	// owns.
 	order = nil
 	graphMock.RemoveDependenciesFn = func(_ context.Context, _ domain.Namespace) error {
 		return syncErr

@@ -54,14 +54,22 @@ func (e *extensionRun) filledIn(
 	maps.Copy(filled, folder)
 	readByShell := e.valuesReadByShell(ctx, requested.target, vars)
 	if requested.leaves() {
-		maps.DeleteFunc(filled, func(name, _ string) bool { return readByShell[name] != "" })
-		return filled, nil
+		return without(filled, readByShell), nil
 	}
 	problems := e.problemsOf(requested, readByShell)
 	if len(problems) > 0 {
 		return nil, apperrors.NewExtensionNotAccepted(requested.ns, problems)
 	}
 	return filled, nil
+}
+
+func without(
+	vars map[string]string,
+	left map[string]string,
+) map[string]string {
+	kept := maps.Clone(vars)
+	maps.DeleteFunc(kept, func(name, _ string) bool { return left[name] != "" })
+	return kept
 }
 
 func (e *extensionRun) valuesReadByShell(
@@ -108,13 +116,22 @@ func (e *extensionRun) problemsOf(
 ) (problems []extensionfit.Problem) {
 	method := strings.TrimPrefix(requested.method, "_")
 	for _, name := range slices.Sorted(maps.Keys(readByShell)) {
-		found := e.problemsIn(requested.written(), method, name, readByShell[name])
-		if len(found) == 0 && isOwnVersion(name) {
-			found = append(found, extensionfit.Problem{Rule: extensionfit.RuleValueNotPlain, Text: readByShell[name]})
-		}
-		problems = append(problems, found...)
+		problems = append(problems, e.problemsWith(requested.written(), method, name, readByShell[name])...)
 	}
 	return problems
+}
+
+func (e *extensionRun) problemsWith(
+	steps []domainStep.Step,
+	method string,
+	name string,
+	value string,
+) []extensionfit.Problem {
+	found := e.problemsIn(steps, method, name, value)
+	if len(found) > 0 || !isOwnVersion(name) {
+		return found
+	}
+	return []extensionfit.Problem{{Rule: extensionfit.RuleValueNotPlain, Text: value}}
 }
 
 func (e *extensionRun) problemsIn(

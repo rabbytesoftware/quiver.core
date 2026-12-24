@@ -1627,6 +1627,30 @@ func TestUninstall_DependentsUnreadable(
 	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
 }
 
+type uninstallRecord struct {
+	begun []domain.Namespace
+}
+
+func (u *uninstallRecord) begin(
+	_ context.Context,
+	ns domain.Namespace,
+	_ map[string]string,
+) error {
+	u.begun = append(u.begun, ns)
+	return nil
+}
+
+func parentOfOne(
+	needed bool,
+) *mocks.MockGraph {
+	g := &mocks.MockGraph{}
+	g.HasDependentsFn = func(context.Context, domain.Namespace, domain.Namespace) (bool, error) { return needed, nil }
+	g.ExtensionsOfFn = func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+		return []domain.Namespace{"github.com/acme/maps@stable"}, nil
+	}
+	return g
+}
+
 func TestUninstall_AParentThatStaysKeepsItsExtensions(
 	t *testing.T,
 ) {
@@ -1641,27 +1665,16 @@ func TestUninstall_AParentThatStaysKeepsItsExtensions(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			g := &mocks.MockGraph{HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
-				return tc.needed, nil
-			}}
-			g.ExtensionsOfFn = func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
-				return []domain.Namespace{"github.com/acme/maps@stable"}, nil
-			}
-			var uninstalled []domain.Namespace
-			rt := &mocks.MockRuntime{
-				GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) { return domain.ArrowStateReady, nil },
-				PrepareFn:  func(context.Context, domainRuntime.RunOrder) error { return tc.prepare },
-				BeginUninstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
-					uninstalled = append(uninstalled, ns)
-					return nil
-				},
-			}
-			h := newUC(&mocks.MockArrow{}, rt, g)
+			uninstalls := &uninstallRecord{}
+			rt := &mocks.MockRuntime{BeginUninstallFn: uninstalls.begin}
+			rt.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return domain.ArrowStateReady, nil }
+			rt.PrepareFn = func(context.Context, domainRuntime.RunOrder) error { return tc.prepare }
+			h := newUC(&mocks.MockArrow{}, rt, parentOfOne(tc.needed))
 
 			err := h.Uninstall(t.Context(), rollingRow, nil)
 
 			require.ErrorIs(t, err, tc.want)
-			assert.Empty(t, uninstalled)
+			assert.Empty(t, uninstalls.begun)
 			assert.Empty(t, h.withdrawn)
 		})
 	}

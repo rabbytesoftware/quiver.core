@@ -146,9 +146,10 @@ func (r *removal) installedOf(
 		if err != nil {
 			return nil, fmt.Errorf("get state of %s: %w", extension, err)
 		}
-		if state.IsInstalled() {
-			installed = append(installed, extension)
+		if !state.IsInstalled() {
+			continue
 		}
+		installed = append(installed, extension)
 	}
 	return installed, nil
 }

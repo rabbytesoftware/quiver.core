@@ -17,14 +17,21 @@ func (v *variables) DependencyFolders(
 		return folders
 	}
 	for _, edge := range slices.Concat(target.Tools, target.Services) {
-		folder, err := v.folderOf(ctx, edge.Namespace)
-		if err != nil {
-			slog.WarnContext(ctx, "resolve variables: folder of a dependency not known", "dep", edge.Namespace, "err", err)
-			continue
-		}
-		folders = append(folders, folder)
+		folders = append(folders, v.knownFolderOf(ctx, edge.Namespace)...)
 	}
 	return folders
+}
+
+func (v *variables) knownFolderOf(
+	ctx context.Context,
+	declared domain.Namespace,
+) []string {
+	folder, err := v.folderOf(ctx, declared)
+	if err != nil {
+		slog.WarnContext(ctx, "resolve variables: folder of a dependency not known", "dep", declared, "err", err)
+		return nil
+	}
+	return []string{folder}
 }
 
 func (v *variables) folderOf(

@@ -95,9 +95,11 @@ func (r *rowRemoval) requireExtensionsGone(
 		if err != nil {
 			return fmt.Errorf("get state of %s: %w", extension, err)
 		}
-		if state.IsInstalled() || state.IsActive() {
-			installed = append(installed, extension)
+		isGone := !state.IsInstalled() && !state.IsActive()
+		if isGone {
+			continue
 		}
+		installed = append(installed, extension)
 	}
 	if len(installed) == 0 {
 		return nil
