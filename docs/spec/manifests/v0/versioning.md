@@ -388,7 +388,7 @@ A check reads refs only: whether a target's manifest can be fetched is learned w
 on it (an update stages it, an install of an absent row or a catalog advance reads it). A fetch
 that definitively finds no manifest at the target records so in the vault — a not-found marker at
 the target's ref, for its commit — and a check does not offer a target so marked; the update
-bracket judges the row again when it cannot stage its target, so a target no update can install
+bracket judges the row again when it cannot fetch its target, so a target no update can install
 stops being offered right after the first attempt. A read of that same commit (an add, a preview,
 the details of a repository an add just failed on) answers not found from the marker without
 asking the host. The marker never replaces a cached manifest, so a pin whose ref is a row's own
@@ -572,10 +572,12 @@ sequenceDiagram
     U->>A: CheckAvailable(ns)
     A->>M: FreshSnapshot + Drift
     A-->>U: Available (nil -> nothing to do, HTTP 200 no-op)
-    U->>R: CheckPorts (refused here: nothing was stopped)
-    U->>R: stop and wait, if running
-    U->>A: RefreshToTarget(ns, target)
+    U->>A: FetchTarget(ns, target)
     A->>M: manifest at target commit
+    U->>R: CheckPorts(target manifest)
+    Note over U,R: refused up to here: nothing was stopped
+    U->>R: stop and wait, if running
+    U->>A: StageTarget(ns, target manifest)
     A-->>U: target manifest staged (arrow.manifest_refreshed)
     U->>R: MarkOutdated + dep sync, if the target's deps differ
     U->>R: BeginUpdate (target's update: steps, ${REF} = target ref)
@@ -601,13 +603,14 @@ sequenceDiagram
    instead of 202.
    A runtime not in `ready`, `outdated` or `running` skips the bracket and goes to the
    runtime's ordinary method path, which applies its own state rules.
-3. **Check the ports, then stop.** A port number in the request that can't be had refuses the
-   update (`port_taken`, 422) while the arrow runs on. Then a running arrow is stopped, and
-   the bracket waits for the stop to finish. Only the ports the installed manifest declares
-   are known here. A number for a port that is new in the target is looked at in step 6, and
-   when it can't be had step 8 restores the installed manifest.
-4. **Stage the target manifest.** `RefreshToTarget` fetches the manifest at the target
-   commit, replaces the vault cache and sends `RefreshManifest`
+3. **Read the target, check its ports, then stop.** `FetchTarget` reads the manifest at the
+   target commit and changes nothing. One that can't be read refuses the update, and the row
+   is judged again, so a target without a manifest stops being offered. A port number in the
+   request that can't be had for a port of the target refuses the update too (`port_taken`,
+   422). In both cases the arrow runs on. Then a running arrow is stopped, and the bracket
+   waits for the stop to finish.
+4. **Stage the target manifest.** `StageTarget` takes the manifest step 3 read, so nothing is
+   fetched while the arrow is down. It replaces the vault cache and sends `RefreshManifest`
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the
    row still says what is installed while the target's own `update:` steps are assembled.
 5. **Dependencies.** Dependencies the target gained or lost are marked on the runtime

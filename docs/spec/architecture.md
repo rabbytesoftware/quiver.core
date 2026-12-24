@@ -123,7 +123,7 @@ Each repository's `internal/` subtree holds its commands, upcasters, store schem
 
 ### 3.4 Models
 
-`models/` holds app-layer view types and DTO definitions consumed by both usecases and tests. The `mappers/` subpackage converts between domain aggregates and DTOs without leaking domain mutability across the api boundary.
+`models/` holds app-layer view types and DTO definitions consumed by both usecases and tests. The `mappers/` subpackage converts between domain aggregates and DTOs without leaking domain mutability across the api boundary. `manifest/` is a manifest that was fetched and isn't staged yet, as the arrow and lifecycle repositories hand it to each other.
 
 ### 3.5 Errors
 
