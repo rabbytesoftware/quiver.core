@@ -1,5 +1,5 @@
-FINISHED 6ea4305ceaffb786e5b32a2d5133c58c6579cf54
-2026-12-24T23:33:15Z
+WORKING on 83 and 84; everything before is in 6ea4305c
+2026-12-24T23:40:16Z
 
 No open question.
 
