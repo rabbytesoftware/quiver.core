@@ -217,3 +217,96 @@ func TestSocketTransport_Listen_AfterARefusalTheClaimIsFree(
 	require.NoError(t, err)
 	assert.NoError(t, ln.Close())
 }
+
+func TestSocketTransport_Listen_SecondWhileTheFirstHasBoundAndDoesNotListenYet(
+	t *testing.T,
+) {
+	path := tempSocketPath(t)
+	bound := make(chan struct{})
+	goOn := make(chan struct{})
+	listen := func(
+		network string,
+		address string,
+	) (net.Listener, error) {
+		leaveUnansweredSocket(t, address)
+		close(bound)
+		<-goOn
+		return listenOnOwnFile(network, address)
+	}
+	first := listenAsync(transports.NewHeldSocket(path, listen, os.Remove))
+	<-bound
+
+	second, err := transports.NewSocket(path).Listen()
+	close(goOn)
+	winner := <-first
+
+	require.NoError(t, winner.err)
+	defer winner.ln.Close()
+	require.ErrorIs(t, err, transports.ErrDaemonRunning)
+	assert.Nil(t, second)
+	assertAnswers(t, path)
+}
+
+func TestSocketTransport_Listen_TwoStartersOnALeftoverFile(
+	t *testing.T,
+) {
+	path := tempSocketPath(t)
+	leaveUnansweredSocket(t, path)
+	aboutToRemove := make(chan struct{})
+	goOn := make(chan struct{})
+	remove := func(
+		path string,
+	) error {
+		close(aboutToRemove)
+		<-goOn
+		return os.Remove(path)
+	}
+	first := listenAsync(transports.NewHeldSocket(path, net.Listen, remove))
+	<-aboutToRemove
+
+	second, err := transports.NewSocket(path).Listen()
+	close(goOn)
+	winner := <-first
+
+	require.NoError(t, winner.err)
+	defer winner.ln.Close()
+	require.ErrorIs(t, err, transports.ErrDaemonRunning)
+	assert.Nil(t, second)
+	assertAnswers(t, path)
+}
+
+type listening struct {
+	ln  net.Listener
+	err error
+}
+
+func listenAsync(
+	transport transports.Transport,
+) <-chan listening {
+	done := make(chan listening, 1)
+	go func() {
+		ln, err := transport.Listen()
+		done <- listening{ln: ln, err: err}
+	}()
+	return done
+}
+
+func listenOnOwnFile(
+	network string,
+	address string,
+) (net.Listener, error) {
+	if err := os.Remove(address); err != nil {
+		return nil, err
+	}
+	return net.Listen(network, address)
+}
+
+func assertAnswers(
+	t *testing.T,
+	path string,
+) {
+	t.Helper()
+	conn, err := net.Dial("unix", path)
+	require.NoError(t, err)
+	assert.NoError(t, conn.Close())
+}

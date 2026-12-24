@@ -18,18 +18,23 @@ const claimSuffix = ".lock"
 
 var chmod = os.Chmod
 
-// ErrDaemonRunning is returned when a Quiver daemon already owns the socket path or named pipe.
 var ErrDaemonRunning = errors.New("gateway: daemon already running")
 
 type socketTransport struct {
-	path string
+	path   string
+	listen func(
+		network string,
+		address string,
+	) (net.Listener, error)
+	remove func(
+		path string,
+	) error
 }
 
-// NewSocket returns a Transport that binds a Unix domain socket at path.
 func NewSocket(
 	path string,
 ) Transport {
-	return &socketTransport{path: path}
+	return &socketTransport{path: path, listen: net.Listen, remove: os.Remove}
 }
 
 func (s *socketTransport) Listen() (net.Listener, error) {
@@ -68,7 +73,7 @@ func (s *socketTransport) bind(
 		return nil, err
 	}
 
-	ln, err := net.Listen("unix", s.path)
+	ln, err := s.listen("unix", s.path)
 	if err != nil {
 		return nil, fmt.Errorf("gateway: socket: listen %s: %w", s.path, err)
 	}
@@ -78,7 +83,7 @@ func (s *socketTransport) bind(
 
 	boundInfo, err := s.protect()
 	if err != nil {
-		return nil, errors.Join(err, ln.Close(), os.Remove(s.path))
+		return nil, errors.Join(err, ln.Close(), s.remove(s.path))
 	}
 	return &socketListener{Listener: ln, path: s.path, boundInfo: boundInfo, claim: claim}, nil
 }
@@ -108,7 +113,7 @@ func (s *socketTransport) handleStale() error {
 
 	conn, err := net.Dial("unix", s.path)
 	if err != nil {
-		return os.Remove(s.path)
+		return s.remove(s.path)
 	}
 
 	_ = conn.Close()
