@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/extension"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -35,7 +36,7 @@ func newUC(
 	g *mocks.MockGraph,
 ) *harness {
 	h := &harness{arrow: a}
-	h.deps = New(a, rt, g, bracket.NewTargets(), service.New(a, rt, g), h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
+	h.deps = New(a, rt, g, bracket.NewTargets(), service.New(a, rt, g), extension.New(rt, g, h.withdraw), h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
 		h.updatesEnded = append(h.updatesEnded, rt)
 	}).(*deps)
 	return h

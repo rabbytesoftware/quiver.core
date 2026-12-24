@@ -207,6 +207,8 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
+	MockRuntimeUninstalls
+
 	PrepareFn        func(ctx context.Context, order domainRuntime.RunOrder) error
 	BeginInstallFn   func(ctx context.Context, order domainRuntime.RunOrder) error
 	BeginExecutionFn func(
@@ -408,6 +410,8 @@ func (m *MockRuntime) Forget(ctx context.Context, ns domain.Namespace) error {
 }
 
 type MockGraph struct {
+	MockGraphExtensions
+
 	ResolveFn func(
 		ctx context.Context,
 		ns domain.Namespace,

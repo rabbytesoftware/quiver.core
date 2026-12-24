@@ -525,6 +525,7 @@ func (m *MockArrow) OnArrowRemoved(
 
 type MockRuntime struct {
 	MockRuntimeOrders
+	MockRuntimeUninstalls
 
 	BeginExecutionFn func(
 		ctx context.Context,

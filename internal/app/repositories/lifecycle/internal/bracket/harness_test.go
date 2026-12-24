@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/extension"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
@@ -28,7 +29,7 @@ func newUC(
 ) *harness {
 	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits(), kept: &mocks.Manifests{}}
 	h.settler = settle.New(a, rt, h.targets, h.commits, h.kept)
-	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
+	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), extension.New(rt, g, withdrawNothing), withdrawNothing, h.onUpdateEnded)
 	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, h.kept)
 	return h
 }

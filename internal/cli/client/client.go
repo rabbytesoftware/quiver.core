@@ -143,11 +143,10 @@ type envelope struct {
 	Data      json.RawMessage `json:"data"`
 }
 
-// send performs one request attempt and returns the raw status and body.
-// reqBody may be nil.
 func (c *Client) send(
 	ctx context.Context,
-	method, path string,
+	method string,
+	path string,
 	reqBody []byte,
 ) (int, []byte, error) {
 	var body io.Reader
@@ -166,7 +165,7 @@ func (c *Client) send(
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := c.httpFor(path).Do(req)
 	if err != nil {
 		return 0, nil, &ConnError{Server: c.baseURL, Err: err}
 	}

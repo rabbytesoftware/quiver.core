@@ -86,6 +86,7 @@ type deps struct {
 	arrow       Arrow
 	runtime     Runtime
 	graph       Graph
+	extensions  Extensions
 	withdraw    func(ctx context.Context, ns domain.Namespace) error
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
 }
@@ -96,6 +97,7 @@ func New(
 	graph Graph,
 	brackets Brackets,
 	services Services,
+	extensions Extensions,
 	withdraw func(ctx context.Context, ns domain.Namespace) error,
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) Deps {
@@ -109,6 +111,7 @@ func New(
 		arrow:          arrow,
 		runtime:        runtime,
 		graph:          graph,
+		extensions:     extensions,
 		withdraw:       withdraw,
 		updateEnded:    updateEnded,
 	}
@@ -123,22 +126,28 @@ func (d *deps) Uninstall(
 	if err != nil {
 		return fmt.Errorf("uninstall: %w", err)
 	}
+	mayGo := func(ctx context.Context) error { return d.requireLeaving(ctx, ns, vars) }
+	leave := func(ctx context.Context) error { return d.runtime.BeginUninstall(ctx, ns, vars) }
+	return d.extensions.RemoveWithParent(ctx, ns, mayGo, leave)
+}
 
-	hasDeps, err := d.graph.HasDependents(ctx, ns, "")
+func (d *deps) requireLeaving(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
+	needed, err := d.graph.HasDependents(ctx, ns, "")
 	if err != nil {
-		return err
+		return fmt.Errorf("uninstall: %w", err)
 	}
-	if hasDeps {
+	if needed {
 		return d.refuseUninstall(ctx, ns)
 	}
 	order := domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodUninstall, Variables: vars}
 	if err := d.runtime.Prepare(ctx, order); err != nil {
 		return fmt.Errorf("uninstall: %w", err)
 	}
-	if err := d.withdraw(ctx, ns); err != nil {
-		return fmt.Errorf("uninstall: %w", err)
-	}
-	return d.runtime.BeginUninstall(ctx, ns, vars)
+	return nil
 }
 
 func (d *deps) refuseUninstall(

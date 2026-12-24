@@ -2,12 +2,14 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/extension"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
@@ -86,15 +88,16 @@ type lifecycle struct {
 	*enqueuer
 	*withdrawer
 
-	runtime  Runtime
-	queue    Queue
-	targets  bracket.Targets
-	commits  commits.Commits
-	settler  settle.Settler
-	deps     deps.Deps
-	updater  bracket.Updater
-	advancer bracket.Advancer
-	jobs     jobrunner.JobRunner
+	runtime   Runtime
+	queue     Queue
+	extension extension.Extension
+	targets   bracket.Targets
+	commits   commits.Commits
+	settler   settle.Settler
+	deps      deps.Deps
+	updater   bracket.Updater
+	advancer  bracket.Advancer
+	jobs      jobrunner.JobRunner
 }
 
 func New(
@@ -110,7 +113,8 @@ func New(
 	settler := settle.New(arrow, runtime, targets, inFlight, held)
 	withdrawing := &withdrawer{queue: queue, holding: held}
 	services := service.New(arrow, runtime, graph)
-	dependencies := deps.New(arrow, runtime, graph, targets, services, withdrawing.Withdraw, settler.OnUpdateEnded)
+	extensions := extension.New(runtime, graph, withdrawing.Withdraw)
+	dependencies := deps.New(arrow, runtime, graph, targets, services, extensions, withdrawing.Withdraw, settler.OnUpdateEnded)
 	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, held)
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: dependencies,
@@ -121,6 +125,7 @@ func New(
 		withdrawer: withdrawing,
 		runtime:    runtime,
 		queue:      queue,
+		extension:  extensions,
 		targets:    targets,
 		commits:    inFlight,
 		settler:    settler,
@@ -198,7 +203,7 @@ func (l *lifecycle) UpdateTarget(
 func (l *lifecycle) Drain(
 	ctx context.Context,
 ) error {
-	return l.commits.Drain(ctx)
+	return errors.Join(l.extension.Drain(ctx), l.commits.Drain(ctx))
 }
 
 func (l *lifecycle) Methods(

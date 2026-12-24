@@ -171,6 +171,10 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	AwaitUninstalled(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	SettlePorts(
 		ctx context.Context,
 		ns domain.Namespace,
