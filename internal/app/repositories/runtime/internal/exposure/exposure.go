@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 const (
@@ -128,17 +126,7 @@ func (e *exposure) openedNow(
 	if rt == nil {
 		return nil
 	}
-	return openedBy(*rt)
-}
-
-func openedBy(
-	rt domainRuntime.ArrowRuntime,
-) (names []string) {
-	for _, run := range rt.Runs() {
-		names = append(names, run.Ports...)
-	}
-	slices.Sort(names)
-	return slices.Compact(names)
+	return rt.Ports()
 }
 
 func (e *exposure) Stop(

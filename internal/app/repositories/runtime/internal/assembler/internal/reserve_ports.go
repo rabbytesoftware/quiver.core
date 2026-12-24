@@ -118,7 +118,17 @@ func (v *variables) portsThatStay(
 	for _, run := range runtime.Runs() {
 		inUse = append(inUse, methodports.MethodPorts(*arrow, target, run.Method)...)
 	}
-	return inUse
+	return append(inUse, openedBy(arrow, runtime)...)
+}
+
+func openedBy(
+	arrow *domain.Arrow,
+	runtime domainRuntime.ArrowRuntime,
+) []netbridge.PortDef {
+	opened := runtime.Ports()
+	return slices.DeleteFunc(slices.Clone(arrow.Netbridge), func(port netbridge.PortDef) bool {
+		return !slices.Contains(opened, port.Name)
+	})
 }
 
 func isIdle(

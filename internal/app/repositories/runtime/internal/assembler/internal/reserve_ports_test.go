@@ -295,6 +295,22 @@ func TestVariables_Resolve_BesideARunningArrowItsOwnNumberIsNeverRefused(
 	}
 }
 
+func TestVariables_Resolve_TheManifestChangedUnderARunningArrow_ItsOpenPortStays(
+	t *testing.T,
+) {
+	nb := &mocks.Netbridge{}
+	require.NoError(t, nb.Reserve(t.Context(), testNsForVars().String(), []netbridge.PortRequest{{Name: "BACKUP_PORT", Preferred: 7000}}))
+	running := domainRuntime.ArrowRuntime{
+		State:     domain.ArrowStateRunning,
+		Execution: &domainRuntime.Execution{Method: domain.MethodExecute, Ports: []string{"BACKUP_PORT"}},
+	}
+
+	told, err := resolvePorts(t, nb, "backup", running, map[string]string{"BACKUP_PORT": "7100"})
+
+	require.NoError(t, err)
+	assert.Equal(t, "7000", told["BACKUP_PORT"])
+}
+
 func TestVariables_Resolve_ANumberThatIsNone(
 	t *testing.T,
 ) {

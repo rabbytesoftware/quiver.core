@@ -79,6 +79,8 @@ A program can learn its port from a file that install wrote, and then no step of
 
 The same function gives the reservation, the ports a run records and opens, and the ports its consent names. So no run can open a port its consent doesn't name.
 
+What a run *uses* and what it *opens* are two facts. What it uses is what `MethodPorts` says. What it opens is on the row, as `Ports` of the run, and `ArrowRuntime.Ports()` gives those of every run of the arrow; it is empty for the lifecycle methods, when `netbridge.enabled` is off and for an app opened outside Quiver. A port keeps its number while a run uses it or has it open, so a manifest that changes under a running arrow doesn't move a port the run has open.
+
 A port the method doesn't use is reserved too when the person gave it a number: the run is told that number, but doesn't open it.
 
 ---

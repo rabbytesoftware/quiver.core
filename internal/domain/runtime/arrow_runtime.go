@@ -1,6 +1,10 @@
 package runtime
 
-import "github.com/rabbytesoftware/quiver.core/internal/domain"
+import (
+	"slices"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+)
 
 type ArrowRuntime struct {
 	Ref            domain.Namespace
@@ -38,6 +42,14 @@ func (r ArrowRuntime) Runs() []Execution {
 		found = append(found, *run)
 	}
 	return found
+}
+
+func (r ArrowRuntime) Ports() (names []string) {
+	for _, run := range r.Runs() {
+		names = append(names, run.Ports...)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 type DepSyncInfo struct {
