@@ -517,7 +517,16 @@ For a given OS:
 4. **Tie at the top rank** is `AmbiguousTargetError` — fail compile.
 5. **No match** is `ErrNoTargetForOS` — silently omitted from `Targets` (some OSes simply aren't supported).
 6. **Flatten the base chain** — walk `base:` references depth-first, merging parent into child (requirements field-wise, namespaces child-wins, exports/methods merged maps, step lists child-wins-if-non-nil). Cycles produce a hard error.
-7. **Resolve overrideables** — for each `Overrideable[T]`, run the same specificity algorithm against the OS, falling back to `Default` when nothing matches. Tools/services become `DependencyEdge` carrying their `Constraint` from `namespace@ref`. Steps are resolved via `Step.Resolve(os)`.
+7. **Resolve overrideables** — for each `Overrideable[T]`, run the same specificity algorithm against the OS, falling back to `Default` when nothing matches. Tools/services become `DependencyEdge` carrying their `Constraint` from `namespace@ref`. A step's fields go through the same algorithm and keep only the chosen value, as a `Default` with no OS keys, so nothing later can resolve them for another OS.
+
+| Package | What it does |
+|---------|--------------|
+| `arrow/v0/selector.go` | Steps 1 to 5, and the resolved `domain.Target` |
+| `arrow/v0/internal/basechain` | Step 6 |
+| `arrow/v0/internal/osmatch` | Which keys match an OS, how specific each is, and the value an `Overrideable` gives |
+| `arrow/v0/internal/steplist` | Step 7 for a list of steps |
+
+Steps are not resolved by the domain's `Step.Resolve`: that is an exact lookup of the key. Matching globs can end in a tie, which must be refused as `AmbiguousTargetError` instead of taking whichever key a map hands over first, and `domain` cannot know that error. Only a step with no `Overrideable` field goes through `Step.Resolve`, which returns it as it is.
 
 ### 5.7 Collection v0 mapper specifics
 

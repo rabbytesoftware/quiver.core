@@ -449,7 +449,7 @@ targets:
 
 ### 5.2 Override rules
 
-The `base:` chain is walked in `selector.go::flattenBaseChain`. After flattening, child fields
+The `base:` chain is walked in `v0/internal/basechain` (`BaseChain`). After flattening, child fields
 override parent fields with these rules:
 
 | Field category | Behavior |
@@ -551,16 +551,16 @@ so a field that satisfies coverage through a glob resolves through that same glo
 ### 6.5 Resolution
 
 Every Overrideable field — `exports:` values and step fields alike — is resolved once, at
-**compile time**, by `selector.go::resolveOverrideable`: the moment a precompiled target is
+**compile time**, by `osmatch.Value` (`v0/internal/osmatch`): the moment a precompiled target is
 flattened into a `domain.Target` for one concrete `GOOS/GOARCH`. Nothing is resolved again at
 step-execution time; a resolved step carries the single chosen value and no key map at all.
 
 | Where | Resolver | Glob keys (`linux/*`, `*/arm64`, `*`) |
 |-------|----------|----------------------------------------|
-| `exports:` values | `selector.go::resolveOverrideable` | **Resolved** |
-| Step fields (`run`, `fetch`, `extract`, `portable`, `signal`) | `selector.go::resolveStepList` → `resolveOverrideable` | **Resolved** |
+| `exports:` values | `osmatch.Value` | **Resolved** |
+| Step fields (`run`, `fetch`, `extract`, `portable`, `signal`) | `steplist.StepList` (`v0/internal/steplist`) → `osmatch.Value` | **Resolved** |
 
-`resolveOverrideable` selects the best-matching key for the target OS using the same
+`osmatch.Value` selects the best-matching key for the target OS using the same
 specificity ranking as target selection (§4.4): exact key (rank 3) beats a glob containing
 `*` (rank 2), which beats the bare catch-all `*` (rank 1). Among the keys that match, the
 most specific wins. If no key matches, the `Default` value is returned — so `default:` is the
