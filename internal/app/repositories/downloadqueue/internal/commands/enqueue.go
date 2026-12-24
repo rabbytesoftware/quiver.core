@@ -1,6 +1,8 @@
 package commands
 
 import (
+	"slices"
+
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
@@ -24,7 +26,7 @@ func (c Enqueue) ShouldSnapshot() bool {
 func (c Enqueue) Validate(
 	current *downloadjob.Queue,
 ) error {
-	if _, found := queueOf(current).Unfinished(c.Job.Namespace); found {
+	if slices.ContainsFunc(queueOf(current).Open(c.Job.Namespace), c.isInItsPlace) {
 		return refused(apperrors.ErrAlreadyExists)
 	}
 	return nil
@@ -38,4 +40,10 @@ func (c Enqueue) EmitEvent(
 	job.Stage = downloadjob.StageQueued
 	queue.Jobs = append(queue.Jobs, job)
 	return arranged(queue)
+}
+
+func (c Enqueue) isInItsPlace(
+	open downloadjob.Job,
+) bool {
+	return open.Verb == c.Job.Verb || open.Stage.Waiting()
 }

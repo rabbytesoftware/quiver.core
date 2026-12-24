@@ -3,19 +3,40 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type openJobs struct {
 	queue   Queue
 	runtime Runtime
-	jobs    jobrunner.JobRunner
 }
 
-func (o *openJobs) awaitConcluded(
+func (o *openJobs) answering(
+	ctx context.Context,
+	ns domain.Namespace,
+	verb downloadjob.Verb,
+) (job downloadjob.Job, found bool, err error) {
+	queue, err := o.queue.Queue(ctx)
+	if err != nil {
+		return downloadjob.Job{}, false, fmt.Errorf("find the job of %s: %w", ns, err)
+	}
+	open := queue.Open(ns)
+	same := slices.IndexFunc(open, func(job downloadjob.Job) bool { return job.Verb == verb })
+	if same >= 0 {
+		return open[same], true, nil
+	}
+	if len(open) == 0 {
+		return downloadjob.Job{}, false, nil
+	}
+	return o.unlessItIsOver(ctx, open[0])
+}
+
+func (o *openJobs) unlessItIsOver(
 	ctx context.Context,
 	open downloadjob.Job,
 ) (job downloadjob.Job, found bool, err error) {
@@ -23,22 +44,19 @@ func (o *openJobs) awaitConcluded(
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("get runtime of %s: %w", open.Namespace, err)
 	}
-	isInstalled := rt != nil && rt.State.IsInstalled()
-	addsWhatIsMissing := isInstalled && open.Verb == downloadjob.VerbInstall
-	hasRun := rt != nil && rt.LastReturn != nil && rt.LastReturn.JobID == open.ID
-	if !hasRun && !addsWhatIsMissing {
+	addsWhatIsMissing := rt != nil && rt.State.IsInstalled() && open.Verb == downloadjob.VerbInstall
+	if !addsWhatIsMissing && !hasRun(rt, open) {
 		return open, true, nil
 	}
-	if hasRun {
-		err = o.jobs.AwaitOver(ctx, open.ID)
-	}
-	if err != nil {
-		return downloadjob.Job{}, false, err
-	}
-	job, found, err = o.queue.Find(ctx, open.Namespace)
-	isStillOpen := err == nil && found && job.ID == open.ID
-	if isStillOpen && addsWhatIsMissing {
+	if open.Stage.Waiting() {
 		return downloadjob.Job{}, false, fmt.Errorf("%s has an open job: %w", open.Namespace, apperrors.ErrDownloadAlreadyInstalling)
 	}
-	return job, found, err
+	return downloadjob.Job{}, false, nil
+}
+
+func hasRun(
+	rt *domainRuntime.ArrowRuntime,
+	job downloadjob.Job,
+) bool {
+	return rt != nil && rt.LastReturn != nil && rt.LastReturn.JobID == job.ID
 }

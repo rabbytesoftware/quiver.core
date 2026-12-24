@@ -7,7 +7,10 @@ import (
 )
 
 type Turns interface {
-	Take(
+	TakeToUninstall(
+		parent domain.Namespace,
+	) (done func(), holder domain.Namespace, err error)
+	AwaitToUninstall(
 		ctx context.Context,
 		parent domain.Namespace,
 	) (done func(), err error)

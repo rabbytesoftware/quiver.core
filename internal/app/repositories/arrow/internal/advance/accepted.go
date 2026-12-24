@@ -21,7 +21,7 @@ func (a *advancer) NewestFitting(
 	if !errors.Is(refusal, apperrors.ErrExtensionNotAccepted) {
 		return nil, refusal
 	}
-	older, err := a.store.NewestAccepted(ctx, identity, newest.SelectorKind, a.fitting(identity, newest))
+	older, err := a.releases.NewestAccepted(ctx, identity, newest.SelectorKind, a.fitting(identity, newest))
 	if err != nil {
 		return nil, apperrors.FromResolve(err)
 	}
@@ -62,7 +62,7 @@ func (a *advancer) fittingAhead(
 		return ahead, nil
 	}
 	current.Namespace = ns
-	newer, err := a.store.NewerAccepted(ctx, current, *ahead, a.fitting(ns, &current))
+	newer, err := a.releases.NewerAccepted(ctx, current, *ahead, a.fitting(ns, &current))
 	if err != nil {
 		return nil, fmt.Errorf("look for a release that fits: %w", apperrors.FromResolve(err))
 	}
@@ -88,10 +88,10 @@ func (a *advancer) NewestAccepted(
 	if err != nil {
 		return nil, fmt.Errorf("newest release of %s that fits: %w", ns, apperrors.FromRead(err))
 	}
-	newest, err := a.store.NewestAccepted(ctx, ns, row.SelectorKind, asking(accepts))
+	newest, err := a.releases.NewestAccepted(ctx, ns, row.SelectorKind, asking(accepts))
 	if err == nil && newest == nil && row.Available != nil {
 		row.Namespace = ns
-		newest, err = a.store.NewerAccepted(ctx, row, *row.Available, asking(accepts))
+		newest, err = a.releases.NewerAccepted(ctx, row, *row.Available, asking(accepts))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("newest release that fits: %w", apperrors.FromResolve(err))

@@ -42,7 +42,7 @@ func TestPlanInstall_AnExtensionIsChosenBeforeAnythingChanges(
 		{"the release it has", &kinRecord{release: *extending(rollingRow)}, "", nil, nil, []string{"choose", "join"}},
 		{"a newer one", &kinRecord{release: newer}, "", nil, nil, []string{"choose", "join", "advance to v2"}},
 		{"none fits", &kinRecord{refusal: refusal}, "", nil, refusal, []string{"choose"}},
-		{"a value in it isn't plain", &kinRecord{release: newer}, "", refusal, refusal, []string{"choose", "join", "undo"}},
+		{"a value in it isn't plain", &kinRecord{release: newer}, "", refusal, refusal, []string{"choose"}},
 		{"the link cannot be written", &kinRecord{release: newer, joinErr: assert.AnError}, "", nil, assert.AnError, []string{"choose", "join"}},
 		{"another job installs it", &kinRecord{}, domain.ArrowStateInstalling, apperrors.ErrStateViolation, apperrors.ErrStateViolation, nil},
 	}
@@ -116,50 +116,7 @@ func TestJudge_AnExtensionIsChosenAgain(
 	}
 }
 
-func TestInstall_AnExtensionBeginsInTheTurnOfItsParent(
-	t *testing.T,
-) {
-	l, record := newLibrary(), &kinRecord{}
-	l.extending(record)
-	began := make(chan struct{}, 1)
-	l.runtime.BeginInstallFn = func(context.Context, domainRuntime.RunOrder) error {
-		began <- struct{}{}
-		return nil
-	}
-	d := l.depsWith(record)
-	done, err := d.family.Turns.Take(t.Context(), "github.com/acme/server@stable")
-	require.NoError(t, err)
-	gone, leave := context.WithCancel(t.Context())
-	leave()
-
-	_, waited := d.beginInstall(gone, orderFor(installJob(), rollingRow, nil), d.openInTurn)
-	require.ErrorIs(t, waited, context.Canceled)
-	assert.Empty(t, began)
-	done()
-	begun, err := d.beginInstall(t.Context(), orderFor(installJob(), rollingRow, nil), d.openInTurn)
-
-	require.NoError(t, err)
-	assert.True(t, begun)
-	assert.Len(t, began, 1)
-}
-
-func TestOpenInTurn_ABracketThatIsRefusedGivesTheTurnBack(
-	t *testing.T,
-) {
-	l, record := newLibrary(), &kinRecord{}
-	l.extending(record)
-	d := l.depsWith(record)
-	d.installPlanner.family.Brackets = refusedBrackets{err: assert.AnError}
-
-	_, err := d.openInTurn(t.Context(), rollingRow)
-
-	require.ErrorIs(t, err, assert.AnError)
-	done, err := d.family.Turns.Take(t.Context(), "github.com/acme/server")
-	require.NoError(t, err)
-	done()
-}
-
-func TestInstallOneDep_AnExtensionOfTheArrowThatHoldsTheTurn(
+func TestInstallOneDep_AnExtensionIsNotInstalledForAnotherArrow(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -177,31 +134,10 @@ func TestInstallOneDep_AnExtensionOfTheArrowThatHoldsTheTurn(
 			l.states[rollingRow] = tc.state
 			l.runtime.BeginInstallFn = refusingWith(apperrors.ErrStateViolation)
 			d := l.depsWith(record)
-			done, err := d.family.Turns.Take(t.Context(), "github.com/acme/server@stable")
-			require.NoError(t, err)
-			defer done()
 
 			assert.ErrorIs(t, d.installOneDep(t.Context(), installJob(), rollingRow), tc.want)
 		})
 	}
-}
-
-func TestRecheck_AnExtensionThatStillStandsTakesNoTurn(
-	t *testing.T,
-) {
-	l, record := newLibrary(), &kinRecord{stands: true}
-	l.extending(record)
-	l.arrow.TargetUnmovedFn = answeringUnmoved(true)
-	d := l.depsWith(record)
-	done, err := d.family.Turns.Take(t.Context(), "github.com/acme/server@stable")
-	require.NoError(t, err)
-	defer done()
-
-	_, moved, err := d.Judge(t.Context(), installJob())
-
-	require.NoError(t, err)
-	assert.False(t, moved)
-	assert.Empty(t, record.calls)
 }
 
 func TestCarryOut_AParentThatChangedMeanwhileIsChosenAgain(

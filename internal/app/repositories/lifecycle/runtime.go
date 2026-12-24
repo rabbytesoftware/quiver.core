@@ -16,7 +16,9 @@ type Runtime interface {
 	bracket.Runtime
 	settle.Runtime
 	deps.Runtime
-	removal.Runtime
+	removal.States
+	removal.Stopper
+	removal.Uninstaller
 	service.Runtime
 	jobrunner.Runtime
 	OnRuntimeEnded(

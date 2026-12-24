@@ -89,17 +89,21 @@ type Advancer interface {
 }
 
 type advancer struct {
-	store    Store
-	axArrow  asynx.Asynx[domain.Arrow]
-	vault    vault.Vault
-	manifold manifold.Manifold
+	releases  Releases
+	absences  Absences
+	manifests Manifests
+	axArrow   asynx.Asynx[domain.Arrow]
+	vault     vault.Vault
+	manifold  manifold.Manifold
 
 	syncBadge func(ctx context.Context, ns domain.Namespace)
 	checkFit  FitCheck
 }
 
 func New(
-	store Store,
+	releases Releases,
+	absences Absences,
+	manifests Manifests,
 	axArrow asynx.Asynx[domain.Arrow],
 	v vault.Vault,
 	m manifold.Manifold,
@@ -107,7 +111,9 @@ func New(
 	checkFit FitCheck,
 ) Advancer {
 	return &advancer{
-		store:     store,
+		releases:  releases,
+		absences:  absences,
+		manifests: manifests,
 		axArrow:   axArrow,
 		vault:     v,
 		manifold:  m,
@@ -221,7 +227,7 @@ func (a *advancer) AdoptInstalled(
 	ns domain.Namespace,
 	resolvedRef string,
 ) error {
-	adoption, err := a.store.ResolveAdoption(ctx, ns, resolvedRef)
+	adoption, err := a.manifests.ResolveAdoption(ctx, ns, resolvedRef)
 	if err != nil {
 		return fmt.Errorf("adopt installed: %w", apperrors.FromResolve(err))
 	}
@@ -403,7 +409,7 @@ func (a *advancer) manifestAt(
 	reuse bool,
 ) (*domain.Arrow, []byte, string, error) {
 	if reuse {
-		if m, file, ok := a.store.CachedAtCommit(ctx, ns, target); ok {
+		if m, file, ok := a.manifests.CachedAtCommit(ctx, ns, target); ok {
 			return m, file.Content, file.Filename, nil
 		}
 	}
@@ -412,7 +418,7 @@ func (a *advancer) manifestAt(
 		return m, raw, filename, nil
 	}
 	if errors.Is(err, manifoldresolver.ErrNotFound) {
-		a.store.RecordAbsent(ctx, ns, target)
+		a.absences.RecordAbsent(ctx, ns, target)
 	}
 	return nil, nil, "", apperrors.FromResolve(err)
 }

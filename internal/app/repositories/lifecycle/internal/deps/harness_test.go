@@ -55,7 +55,7 @@ func newUC(
 ) *harness {
 	h := &harness{arrow: a}
 	h.targets = bracket.NewTargets()
-	h.deps = New(a, rt, g, service.New(a, rt, g), h.family(a, rt, g), h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
+	h.deps = New(a, rt, service.New(a, rt, g), h.family(a, rt, g), h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
 		h.updatesEnded = append(h.updatesEnded, rt)
 	}).(*deps)
 	return h
@@ -66,20 +66,20 @@ func (h *harness) family(
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) Family {
-	turns := parentturn.New(a)
 	accepting := admission.New(a, rt, g, domain.CurrentOS())
 	return Family{
 		Brackets: h.targets,
-		Turns:    turns,
+		Plans:    g,
+		Needs:    g,
 		Choosing: accepting,
 		Joining:  accepting,
 		Keeping:  keeping.New(a, rt, g, noJob),
-		Removal:  atOnce{removal.New(rt, g, turns, h.withdraw, idle)},
+		Removal:  atOnce{removal.New(rt, rt, rt, g, parentturn.New(a), h.withdraw, idle)},
 	}
 }
 
 type atOnce struct {
-	removal.Removal
+	*removal.Removal
 }
 
 func (atOnce) RetireUnneeded(

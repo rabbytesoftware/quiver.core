@@ -272,3 +272,39 @@ func TestEnqueue_AQueueThatCannotBeWritten(
 	assert.Equal(t, downloadjob.Job{}, job)
 	require.ErrorIs(t, lc.Start(), assert.AnError)
 }
+
+func TestInstall_IsMarkedAsWantedBeforeItIsQueued(
+	t *testing.T,
+) {
+	arrow := cataloguedArrow()
+	h := newLifecycle(t, arrow, runtimeIn(&arrowState{state: domain.ArrowStateAbsent}), &mocks.MockGraph{})
+	arrow.MarkUserInstalledFn = func(context.Context, domain.Namespace) error { return assert.AnError }
+
+	_, queued, err := h.lc.Install(t.Context(), row, nil)
+
+	require.ErrorIs(t, err, assert.AnError)
+	assert.False(t, queued)
+	_, found, err := h.queue.Find(t.Context(), row)
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
+func TestInstall_AClientThatLeavesAfterThePlanLeavesTheJob(
+	t *testing.T,
+) {
+	arrow := cataloguedArrow()
+	h := newLifecycle(t, arrow, runtimeIn(&arrowState{state: domain.ArrowStateAbsent}), &mocks.MockGraph{})
+	client, leave := context.WithCancel(t.Context())
+	arrow.MarkUserInstalledFn = func(ctx context.Context, _ domain.Namespace) error {
+		leave()
+		return ctx.Err()
+	}
+
+	job, queued, err := h.lc.Install(client, row, nil)
+
+	require.NoError(t, err)
+	assert.True(t, queued)
+	found, _, err := h.queue.Find(t.Context(), row)
+	require.NoError(t, err)
+	assert.Equal(t, job, found)
+}

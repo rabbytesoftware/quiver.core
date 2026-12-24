@@ -17,7 +17,6 @@ import (
 )
 
 type harness struct {
-	turns   parentturn.ParentTurn
 	targets *targets
 	commits *mocks.Commits
 	settler settle.Settler
@@ -33,19 +32,18 @@ func newUC(
 ) *harness {
 	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits(), kept: &mocks.Manifests{}}
 	h.settler = settle.New(a, rt, h.targets, h.commits, h.kept)
-	turns := parentturn.New(a)
 	accepting := admission.New(a, rt, g, domain.CurrentOS())
-	h.deps = deps.New(a, rt, g, service.New(a, rt, g), deps.Family{
+	h.deps = deps.New(a, rt, service.New(a, rt, g), deps.Family{
 		Brackets: h.targets,
-		Turns:    turns,
+		Plans:    g,
+		Needs:    g,
 		Choosing: accepting,
 		Joining:  accepting,
 		Keeping:  keeping.New(a, rt, g, noJob),
-		Removal:  removal.New(rt, g, turns, withdrawNothing, withdrawNothing),
+		Removal:  removal.New(rt, rt, rt, g, parentturn.New(a), withdrawNothing, withdrawNothing),
 	}, withdrawNothing, h.onUpdateEnded)
-	h.turns = turns
 	stranding := admission.NewStranding(a, rt, g, domain.CurrentOS())
-	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, stranding, turns, h.kept)
+	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, stranding, h.kept)
 	return h
 }
 

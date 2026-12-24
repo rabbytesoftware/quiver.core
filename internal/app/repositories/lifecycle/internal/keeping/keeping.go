@@ -7,18 +7,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type Keeping interface {
-	MarkParent(
-		ctx context.Context,
-		extension domain.Namespace,
-	) error
-	NeedsParent(
-		ctx context.Context,
-		parent domain.Namespace,
-	) (bool, error)
-}
-
-type keeping struct {
+type Keeping struct {
 	marker  Marker
 	states  States
 	kinship Kinship
@@ -30,11 +19,11 @@ func New(
 	states States,
 	kinship Kinship,
 	hasJob HasJobFn,
-) Keeping {
-	return &keeping{marker: marker, states: states, kinship: kinship, hasJob: hasJob}
+) *Keeping {
+	return &Keeping{marker: marker, states: states, kinship: kinship, hasJob: hasJob}
 }
 
-func (k *keeping) MarkParent(
+func (k *Keeping) MarkParent(
 	ctx context.Context,
 	extension domain.Namespace,
 ) error {
@@ -48,7 +37,7 @@ func (k *keeping) MarkParent(
 	return nil
 }
 
-func (k *keeping) NeedsParent(
+func (k *Keeping) NeedsParent(
 	ctx context.Context,
 	parent domain.Namespace,
 ) (bool, error) {
@@ -65,7 +54,7 @@ func (k *keeping) NeedsParent(
 	return false, nil
 }
 
-func (k *keeping) isHereOrComing(
+func (k *Keeping) isHereOrComing(
 	ctx context.Context,
 	extension domain.Namespace,
 ) (bool, error) {

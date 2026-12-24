@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
 func extendedBy(
@@ -22,32 +24,6 @@ func extendedBy(
 		return "", nil
 	}
 	return row.Extends.Arrow, nil
-}
-
-func (p *installPlanner) openInTurn(
-	ctx context.Context,
-	ns domain.Namespace,
-) (done func(), err error) {
-	extended, err := extendedBy(ctx, p.arrow, ns)
-	if err != nil {
-		return nil, err
-	}
-	if extended == "" {
-		return p.family.Brackets.Open(ctx, ns)
-	}
-	leaveTurn, err := p.family.Turns.Take(ctx, extended)
-	if err != nil {
-		return nil, err
-	}
-	closeBracket, err := p.family.Brackets.Open(ctx, ns)
-	if err != nil {
-		leaveTurn()
-		return nil, err
-	}
-	return func() {
-		closeBracket()
-		leaveTurn()
-	}, nil
 }
 
 func (p *installPlanner) openDependency(
@@ -70,7 +46,7 @@ func (p *installPlanner) place(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	done, err := p.openInTurn(ctx, ns)
+	done, err := p.family.Brackets.Open(ctx, ns)
 	if err != nil {
 		return err
 	}
@@ -83,18 +59,44 @@ func (p *installPlanner) place(
 	if err != nil {
 		return err
 	}
+	if err := p.requirePrepared(ctx, ns, release, vars); err != nil {
+		return err
+	}
+	return p.settleIn(context.WithoutCancel(ctx), ns, release, parent)
+}
+
+func (p *installPlanner) requirePrepared(
+	ctx context.Context,
+	ns domain.Namespace,
+	release domain.Arrow,
+	vars map[string]string,
+) error {
+	for _, edge := range p.plans.DiffDeps(&domain.Arrow{}, &release).Added {
+		plan, err := p.plans.Resolve(ctx, edge.Namespace)
+		if err != nil {
+			return fmt.Errorf("resolve deps: %w", err)
+		}
+		if slices.Contains(namespacesOf(plan), ns) {
+			return fmt.Errorf("resolve deps: %s needs %s: %w", edge.Namespace, ns, deptree.ErrCyclicDependency)
+		}
+	}
+	order := orderFor(downloadjob.Job{}, ns, vars)
+	order.Manifest = &release
+	return p.runtime.Prepare(ctx, order)
+}
+
+func (p *installPlanner) settleIn(
+	ctx context.Context,
+	ns domain.Namespace,
+	release domain.Arrow,
+	parent domain.Namespace,
+) error {
 	undo, err := p.family.Joining.Join(ctx, ns, parent)
 	if err != nil {
 		return err
 	}
-	order := orderFor(downloadjob.Job{}, ns, vars)
-	order.Manifest = &release
-	err = p.runtime.Prepare(ctx, order)
-	if err == nil {
-		err = p.moveTo(ctx, ns, release)
-	}
-	if err != nil {
-		return errors.Join(err, undo(context.WithoutCancel(ctx)))
+	if err := p.moveTo(ctx, ns, release); err != nil {
+		return errors.Join(err, undo(ctx))
 	}
 	return nil
 }

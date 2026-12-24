@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/gate"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -24,10 +25,6 @@ type JobRunner interface {
 	Abandon(
 		ns domain.Namespace,
 	)
-	AwaitOver(
-		ctx context.Context,
-		jobID string,
-	) error
 }
 
 type jobRunner struct {
@@ -39,6 +36,7 @@ type jobRunner struct {
 	sizer    *sizer
 	fetcher  *fetcher
 	carrier  *carrier
+	gate     *gate.Gate
 }
 
 func New(
@@ -46,21 +44,24 @@ func New(
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
 	holding Holding,
+	families gate.Families,
 ) JobRunner {
 	crew := newCrew()
 	ledger := newLedger(queue, crew.wake)
+	entrance := gate.New(families)
 	concluding := conclusion.New(queue, finishersOf(performers))
-	carrier := newCarrier(crew, ledger, queue, runtime, performers, concluding)
-	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier)
+	carrier := newCarrier(crew, ledger, queue, runtime, performers, concluding, entrance)
+	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier, entrance)
 	return &jobRunner{
 		queue:    queue,
 		holding:  holding,
 		crew:     crew,
 		ledger:   ledger,
-		recovery: newRecovery(ledger, queue, runtime, performers, concluding),
+		recovery: newRecovery(ledger, queue, runtime, performers, concluding, entrance),
 		sizer:    sizer,
 		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier),
 		carrier:  carrier,
+		gate:     entrance,
 	}
 }
 
@@ -110,13 +111,6 @@ func (r *jobRunner) Abandon(
 	r.carrier.abandon(ns)
 }
 
-func (r *jobRunner) AwaitOver(
-	ctx context.Context,
-	jobID string,
-) error {
-	return r.carrier.awaitOver(ctx, jobID)
-}
-
 func (r *jobRunner) run(
 	ctx context.Context,
 ) {
@@ -155,17 +149,21 @@ func (r *jobRunner) step(
 		return nil
 	}
 	r.forgetGone(queue)
-	if r.fetcher.stopReplaced(queue) {
+	next, waits := r.gate.Next(ctx, queue)
+	if r.fetcher.stopReplaced(queue, next) {
 		return nil
 	}
 	if err := r.holding.Sweep(queue); err != nil {
 		slog.WarnContext(ctx, "job runner: delete the folders no job needs", "err", err)
 	}
-	if err := r.fetcher.requeueReplaced(ctx, queue); err != nil {
+	if err := r.fetcher.requeueReplaced(ctx, queue, next); err != nil {
 		return err
 	}
 	r.sizer.start(ctx, queue)
-	return r.fetcher.start(ctx, queue)
+	if queue.Paused || !waits {
+		return nil
+	}
+	return r.fetcher.start(ctx, next)
 }
 
 func (r *jobRunner) forgetGone(
@@ -178,4 +176,5 @@ func (r *jobRunner) forgetGone(
 	r.sizer.forget(isGone)
 	r.fetcher.forget(isGone)
 	r.carrier.forget(isGone)
+	r.gate.Forget(isGone)
 }

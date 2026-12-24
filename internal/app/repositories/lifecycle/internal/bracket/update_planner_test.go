@@ -115,6 +115,12 @@ func stranding(
 	f.graph.ExtensionsOfFn = func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
 		return []domain.Namespace{"github.com/acme/maps@stable"}, nil
 	}
+	f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+		if ns == rollingRow {
+			return &domain.Arrow{Namespace: ns, Extensions: []domain.ExtensionType{{Key: "map"}}}, nil
+		}
+		return &domain.Arrow{Namespace: ns, Extends: &domain.Extends{Arrow: rollingRow.BareNamespace(), Type: "map"}}, nil
+	}
 }
 
 func TestCarryOut_AnUpdateThatWouldStrandAnExtensionTouchesNothing(

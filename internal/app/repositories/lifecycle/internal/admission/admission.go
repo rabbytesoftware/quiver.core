@@ -11,12 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit"
 )
 
-type Admission interface {
-	Choosing
-	Joining
-}
-
-type admission struct {
+type Admission struct {
 	rows     Rows
 	states   States
 	links    Links
@@ -28,11 +23,11 @@ func New(
 	states States,
 	links Links,
 	platform domain.OS,
-) Admission {
-	return &admission{rows: rows, states: states, links: links, platform: platform}
+) *Admission {
+	return &Admission{rows: rows, states: states, links: links, platform: platform}
 }
 
-func (a *admission) Choose(
+func (a *Admission) Choose(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (release domain.Arrow, parent domain.Namespace, err error) {
@@ -54,36 +49,13 @@ func (a *admission) Choose(
 	return release, installed[a.accepting(installed, release)].Namespace, nil
 }
 
-func (a *admission) Stands(
-	ctx context.Context,
-	ns domain.Namespace,
-) (bool, error) {
-	row, err := a.rows.Get(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("read %s: %w", ns, err)
-	}
-	parent, linked, err := a.links.ParentOf(ctx, ns)
-	if err != nil || !linked || row.Extends == nil {
-		return false, err
-	}
-	installed, err := a.installedParents(ctx, row.Extends.Arrow)
-	if err != nil {
-		return false, err
-	}
-	recorded := slices.DeleteFunc(installed, func(version domain.Arrow) bool { return version.Namespace != parent })
-	return a.accepting(recorded, *row) >= 0, nil
-}
-
-func (a *admission) releaseFor(
+func (a *Admission) releaseFor(
 	ctx context.Context,
 	ns domain.Namespace,
 	row domain.Arrow,
 	installed []domain.Arrow,
 ) (domain.Arrow, error) {
 	fits := a.accepting(installed, row) >= 0
-	if fits && row.Available == nil {
-		return row, nil
-	}
 	read := []domain.Arrow{}
 	newest, err := a.rows.NewestAccepted(ctx, ns, func(extension domain.Arrow) bool {
 		read = append(read, extension)
@@ -105,7 +77,7 @@ func (a *admission) releaseFor(
 	return domain.Arrow{}, a.refusal(ns, installed, append(read, row)[0])
 }
 
-func (a *admission) Join(
+func (a *Admission) Join(
 	ctx context.Context,
 	ns domain.Namespace,
 	parent domain.Namespace,
@@ -121,7 +93,7 @@ func (a *admission) Join(
 	return undo, a.links.LinkExtension(ctx, ns, parent)
 }
 
-func (a *admission) relink(
+func (a *Admission) relink(
 	ctx context.Context,
 	ns domain.Namespace,
 	before domain.Namespace,
@@ -133,14 +105,14 @@ func (a *admission) relink(
 	return a.links.LinkExtension(ctx, ns, before)
 }
 
-func (a *admission) Leave(
+func (a *Admission) Leave(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
 	return a.links.UnlinkExtension(ctx, ns)
 }
 
-func (a *admission) refusal(
+func (a *Admission) refusal(
 	ns domain.Namespace,
 	installed []domain.Arrow,
 	extension domain.Arrow,
@@ -148,7 +120,7 @@ func (a *admission) refusal(
 	return apperrors.NewExtensionNotAccepted(ns, extensionfit.ClosestFit(installed, extension, a.platform))
 }
 
-func (a *admission) accepting(
+func (a *Admission) accepting(
 	installed []domain.Arrow,
 	extension domain.Arrow,
 ) int {
@@ -157,7 +129,7 @@ func (a *admission) accepting(
 	})
 }
 
-func (a *admission) requireParents(
+func (a *Admission) requireParents(
 	ctx context.Context,
 	bare domain.Namespace,
 ) ([]domain.Arrow, error) {
@@ -171,7 +143,7 @@ func (a *admission) requireParents(
 	return installed, nil
 }
 
-func (a *admission) installedParents(
+func (a *Admission) installedParents(
 	ctx context.Context,
 	bare domain.Namespace,
 ) ([]domain.Arrow, error) {

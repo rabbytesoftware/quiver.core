@@ -42,7 +42,7 @@ func (a *advancer) cachedTarget(
 	ns domain.Namespace,
 	target domain.Available,
 ) *manifest.Fetched {
-	m, file, cached := a.store.CachedAtCommit(ctx, ns, target)
+	m, file, cached := a.manifests.CachedAtCommit(ctx, ns, target)
 	if !cached {
 		return nil
 	}

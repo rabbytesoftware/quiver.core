@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -66,4 +67,29 @@ func TestQueue_Unfinished_SkipsTheFinishedJobsOfTheSameArrow(
 
 	_, ok = mixedQueue().Unfinished("github.com/acme/tool@stable")
 	assert.False(t, ok)
+}
+
+func TestQueue_IsBehindAnother(
+	t *testing.T,
+) {
+	const maps, server = domain.Namespace("github.com/acme/maps@stable"), domain.Namespace("github.com/acme/server@stable")
+	update := downloadjob.Job{ID: "u", Namespace: maps, Stage: downloadjob.StageQueued}
+	testCases := []struct {
+		name  string
+		other downloadjob.Job
+		want  bool
+	}{
+		{"its arrow is installed by another job", downloadjob.Job{ID: "i", Namespace: maps, Stage: downloadjob.StageInstalling}, true},
+		{"the other one has ended", downloadjob.Job{ID: "i", Namespace: maps, Stage: downloadjob.StageDone}, false},
+		{"the other one is of another arrow", downloadjob.Job{ID: "i", Namespace: server, Stage: downloadjob.StageInstalling}, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			queue := downloadjob.Queue{Jobs: []downloadjob.Job{tc.other, update}}
+
+			assert.Equal(t, tc.want, queue.IsBehindAnother(update))
+			assert.False(t, queue.IsBehindAnother(tc.other))
+			assert.Contains(t, queue.Open(maps), update)
+		})
+	}
 }

@@ -101,7 +101,6 @@ type deps struct {
 func New(
 	arrow Arrow,
 	runtime Runtime,
-	graph Graph,
 	services Services,
 	family Family,
 	withdraw func(ctx context.Context, ns domain.Namespace) error,
@@ -109,15 +108,15 @@ func New(
 ) Deps {
 	return &deps{
 		installPlanner: &installPlanner{
-			installOrders: &installOrders{arrow: arrow, runtime: runtime, plans: graph},
+			installOrders: &installOrders{arrow: arrow, runtime: runtime, plans: family.Plans},
 			family:        family,
 		},
 		installAwaiter: &installAwaiter{runtime: runtime},
 		Services:       services,
 		arrow:          arrow,
 		runtime:        runtime,
-		plans:          graph,
-		needs:          graph,
+		plans:          family.Plans,
+		needs:          family.Needs,
 		family:         family,
 		withdraw:       withdraw,
 		updateEnded:    updateEnded,

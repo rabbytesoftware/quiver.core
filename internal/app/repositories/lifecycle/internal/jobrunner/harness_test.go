@@ -14,6 +14,7 @@ import (
 	queuemocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -244,12 +245,27 @@ func openQueue(
 	return queue
 }
 
+type rows map[domain.Namespace]domain.Namespace
+
+func (r rows) Get(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	parent, extends := r[ns]
+	if !extends {
+		return &domain.Arrow{}, nil
+	}
+	return &domain.Arrow{Extends: &domain.Extends{Arrow: parent.BareNamespace()}}, nil
+}
+
 type harness struct {
 	t       *testing.T
 	core    *fakeCore
 	queue   *brittleQueue
 	runner  jobrunner.JobRunner
 	held    holding.Holding
+	turns   *parentturn.ParentTurn
+	extends rows
 	changes chan downloadjob.Queue
 }
 
@@ -263,6 +279,7 @@ func newHarness(
 	h := &harness{
 		t:       t,
 		queue:   queue,
+		extends: rows{},
 		held:    holding.New(filepath.Join(folder, "downloads")),
 		changes: make(chan downloadjob.Queue, 1000),
 		core: &fakeCore{
@@ -275,8 +292,10 @@ func newHarness(
 			ended:    make(chan domainRuntime.ArrowRuntime, 1),
 		},
 	}
-	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
-	h.runner = jobrunner.New(queue, h.core, performers, h.held)
+	h.turns = parentturn.New(h.extends)
+	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core}
+	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.turns)
+	h.turns.OnFree(func() { h.runner.Wake() })
 	require.NoError(t, queue.OnChanged(h.changed))
 	stored.Ready()
 	t.Cleanup(func() { require.NoError(t, h.runner.Stop(context.Background())) })

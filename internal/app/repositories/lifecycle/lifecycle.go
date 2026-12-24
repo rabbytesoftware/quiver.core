@@ -93,8 +93,7 @@ type lifecycle struct {
 
 	runtime  Runtime
 	queue    Queue
-	removal  removal.Removal
-	turns    parentturn.ParentTurn
+	removal  *removal.Removal
 	targets  bracket.Targets
 	commits  commits.Commits
 	settler  settle.Settler
@@ -119,30 +118,31 @@ func New(
 	services := service.New(arrow, runtime, graph)
 	turns := parentturn.New(arrow)
 	accepting := admission.New(arrow, runtime, graph, domain.CurrentOS())
-	leaving := removal.New(runtime, graph, turns, withdrawing.Withdraw, withdrawing.requireNotInstalling)
-	dependencies := deps.New(arrow, runtime, graph, services, deps.Family{
+	leaving := removal.New(runtime, runtime, runtime, graph, turns, withdrawing.Withdraw, withdrawing.requireNotInstalling)
+	dependencies := deps.New(arrow, runtime, services, deps.Family{
+		Plans:    graph,
+		Needs:    graph,
 		Brackets: targets,
 		Choosing: accepting,
 		Joining:  accepting,
 		Keeping:  keeping.New(arrow, runtime, graph, withdrawing.hasJob),
 		Removal:  leaving,
-		Turns:    turns,
 	}, withdrawing.Withdraw, settler.OnUpdateEnded)
 	stranding := admission.NewStranding(arrow, runtime, graph, domain.CurrentOS())
-	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, stranding, turns, held)
+	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, stranding, held)
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,
 	}
-	jobs := jobrunner.New(queue, runtime, performers, held)
-	open := &openJobs{queue: queue, runtime: runtime, jobs: jobs}
+	jobs := jobrunner.New(queue, runtime, performers, held, turns)
+	turns.OnFree(jobs.Wake)
+	open := &openJobs{queue: queue, runtime: runtime}
 	return &lifecycle{
 		enqueuer:   &enqueuer{arrow: arrow, queue: queue, open: open, holding: held, deps: dependencies, updater: updater},
 		withdrawer: withdrawing,
 		runtime:    runtime,
 		queue:      queue,
 		removal:    leaving,
-		turns:      turns,
 		targets:    targets,
 		commits:    inFlight,
 		settler:    settler,

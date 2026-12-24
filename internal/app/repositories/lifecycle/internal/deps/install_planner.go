@@ -63,7 +63,7 @@ func (p *installPlanner) PlanInstall(
 	if err := p.settle(ctx, ns, vars); err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
-	target, err = p.recordedTarget(ctx, ns)
+	target, err = p.recordedTarget(context.WithoutCancel(ctx), ns)
 	return target, err == nil, err
 }
 
@@ -72,28 +72,27 @@ func (p *installPlanner) settle(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	if err := p.settleParent(ctx, ns, vars); err != nil {
-		return err
-	}
-	if _, err := p.plans.Resolve(ctx, ns); err != nil {
-		return fmt.Errorf("resolve deps: %w", err)
-	}
-	return p.runtime.Prepare(ctx, orderFor(downloadjob.Job{}, ns, vars))
-}
-
-func (p *installPlanner) settleParent(
-	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-) error {
 	extended, err := extendedBy(ctx, p.arrow, ns)
 	if err != nil {
 		return err
 	}
-	if extended == "" {
-		return p.family.Joining.Leave(ctx, ns)
+	waits, err := stateIs(ctx, p.runtime, ns, needsFiles)
+	if err != nil {
+		return err
 	}
-	return p.place(ctx, ns, vars)
+	if extended != "" && waits {
+		return p.place(ctx, ns, vars)
+	}
+	if _, err := p.plans.Resolve(ctx, ns); err != nil {
+		return fmt.Errorf("resolve deps: %w", err)
+	}
+	if err := p.runtime.Prepare(ctx, orderFor(downloadjob.Job{}, ns, vars)); err != nil {
+		return err
+	}
+	if extended != "" {
+		return nil
+	}
+	return p.family.Joining.Leave(context.WithoutCancel(ctx), ns)
 }
 
 func (p *installPlanner) freshNeedsInstall(
@@ -223,27 +222,12 @@ func (p *installPlanner) recheck(
 		return err
 	}
 	if extended != "" {
-		return p.placeAgain(ctx, job, unmoved)
+		return p.place(ctx, job.Namespace, job.Variables)
 	}
 	if unmoved {
 		return nil
 	}
 	return p.advanceToAvailable(ctx, job.Namespace)
-}
-
-func (p *installPlanner) placeAgain(
-	ctx context.Context,
-	job downloadjob.Job,
-	unmoved bool,
-) error {
-	stands, err := p.family.Choosing.Stands(ctx, job.Namespace)
-	if err != nil {
-		return err
-	}
-	if stands && unmoved {
-		return nil
-	}
-	return p.place(ctx, job.Namespace, job.Variables)
 }
 
 func (p *installPlanner) isUnmoved(

@@ -76,6 +76,6 @@ func (f *family) record(
 	return f.errors[call]
 }
 
-func (f *family) keeping() Keeping {
+func (f *family) keeping() *Keeping {
 	return New(f, f, f, f.hasJob)
 }

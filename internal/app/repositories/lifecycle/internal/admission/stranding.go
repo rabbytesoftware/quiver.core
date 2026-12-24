@@ -9,15 +9,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit"
 )
 
-type Stranding interface {
-	RequireNoneStranded(
-		ctx context.Context,
-		parent domain.Namespace,
-		target *domain.Arrow,
-	) error
-}
-
-type stranding struct {
+type Stranding struct {
 	rows     Rows
 	states   States
 	kinship  Kinship
@@ -29,11 +21,11 @@ func NewStranding(
 	states States,
 	kinship Kinship,
 	platform domain.OS,
-) Stranding {
-	return &stranding{rows: rows, states: states, kinship: kinship, platform: platform}
+) *Stranding {
+	return &Stranding{rows: rows, states: states, kinship: kinship, platform: platform}
 }
 
-func (s *stranding) RequireNoneStranded(
+func (s *Stranding) RequireNoneStranded(
 	ctx context.Context,
 	parent domain.Namespace,
 	target *domain.Arrow,
@@ -42,11 +34,18 @@ func (s *stranding) RequireNoneStranded(
 	if err != nil {
 		return err
 	}
-	next := *target
-	next.Namespace = parent
+	if len(linked) == 0 {
+		return nil
+	}
+	installed, err := s.rows.Get(ctx, parent)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", parent, err)
+	}
+	current, next := *installed, *target
+	current.Namespace, next.Namespace = parent, parent
 	stranded := &apperrors.StrandedError{}
 	for _, extension := range linked {
-		problems, err := s.problemsWith(ctx, next, extension)
+		problems, err := s.problemsAt(ctx, current, next, extension)
 		if err != nil {
 			return err
 		}
@@ -55,9 +54,10 @@ func (s *stranding) RequireNoneStranded(
 	return stranded.OrNil()
 }
 
-func (s *stranding) problemsWith(
+func (s *Stranding) problemsAt(
 	ctx context.Context,
-	parent domain.Arrow,
+	installed domain.Arrow,
+	target domain.Arrow,
 	extension domain.Namespace,
 ) ([]extensionfit.Problem, error) {
 	state, err := s.states.GetState(ctx, extension)
@@ -71,5 +71,9 @@ func (s *stranding) problemsWith(
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", extension, err)
 	}
-	return extensionfit.ExtensionFit(parent, *row, s.platform), nil
+	fits := len(extensionfit.ExtensionFit(installed, *row, s.platform)) == 0
+	if !fits {
+		return nil, nil
+	}
+	return extensionfit.ExtensionFit(target, *row, s.platform), nil
 }

@@ -94,6 +94,9 @@ func stateViolationSentence(
 	if violation, ok := errors.AsType[*StateViolationError](err); ok {
 		return violation.Error()
 	}
+	if busy, ok := errors.AsType[*FamilyBusyError](err); ok {
+		return busy.Error()
+	}
 	return ErrStateViolation.Error()
 }
 

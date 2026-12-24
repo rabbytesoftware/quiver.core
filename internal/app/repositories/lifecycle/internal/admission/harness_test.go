@@ -125,6 +125,6 @@ func (f *family) record(
 	return f.errors[call]
 }
 
-func (f *family) admission() Admission {
+func (f *family) admission() *Admission {
 	return New(f, f, f, domain.OSLinuxAMD64)
 }

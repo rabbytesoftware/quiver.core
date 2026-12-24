@@ -185,7 +185,7 @@ func newTestable(
 	for _, apply := range opts {
 		apply(&o)
 	}
-	return advance.New(r, axArrow, v, m, func(ctx context.Context, ns domain.Namespace) {
+	return advance.New(r, r, r, axArrow, v, m, func(ctx context.Context, ns domain.Namespace) {
 		if o.outdated == nil {
 			return
 		}

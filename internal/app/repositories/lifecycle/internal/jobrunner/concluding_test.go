@@ -47,7 +47,7 @@ func finishingHarness(
 	for _, err := range errs {
 		core.errs <- err
 	}
-	h.runner = jobrunner.New(h.queue, h.core, map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: core}, h.held)
+	h.runner = jobrunner.New(h.queue, h.core, map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: core}, h.held, h.turns)
 	h.enqueue("a")
 	return h, core
 }
@@ -90,22 +90,4 @@ func TestJobRunner_ConcludesOfARunThatWasCarriedOut(
 	h.runner.Wake()
 	assert.Equal(t, "a", <-core.tried)
 	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, h.reach("a", downloadjob.StageDone).Ending)
-}
-
-func TestJobRunner_AwaitOver(
-	t *testing.T,
-) {
-	h, _ := finishingHarness(t, nil)
-	h.start()
-	require.NoError(t, h.runner.AwaitOver(t.Context(), "nobody"))
-	h.next("fetch v1", "a").end <- nil
-	install := h.next("install", "a")
-	gone, leave := context.WithCancel(t.Context())
-	leave()
-	require.ErrorIs(t, h.runner.AwaitOver(gone, "a"), context.Canceled)
-
-	install.end <- nil
-
-	require.NoError(t, h.runner.AwaitOver(t.Context(), "a"))
-	assert.Equal(t, downloadjob.StageDone, h.stages()["a"])
 }

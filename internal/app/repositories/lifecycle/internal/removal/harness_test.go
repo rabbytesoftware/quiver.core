@@ -32,6 +32,7 @@ type family struct {
 	refuseAt map[int]error
 	ending   map[domain.Namespace]domain.ArrowState
 	asked    int
+	waiting  map[domain.Namespace]func()
 }
 
 func newFamily() *family {
@@ -50,22 +51,38 @@ func newFamily() *family {
 	}
 }
 
-func (f *family) removal() Removal {
-	return New(f, f, parentturn.New(nil), f.withdraw, f.mayWait)
+func (f *family) removal() *Removal {
+	return f.removalInTurn(parentturn.New(f))
+}
+
+func (f *family) removalInTurn(
+	turns Turns,
+) *Removal {
+	return New(f, f, f, f, turns, f.withdraw, f.mayWait)
+}
+
+func (f *family) Get(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	if ns.BareNamespace() == server.BareNamespace() {
+		return &domain.Arrow{}, nil
+	}
+	return &domain.Arrow{Extends: &domain.Extends{Arrow: server.BareNamespace()}}, nil
 }
 
 func (f *family) remove(
 	ctx context.Context,
-	removal Removal,
+	removal *Removal,
 ) error {
 	return removal.RemoveWithParent(ctx, server, f.mayGo, f.leave)
 }
 
 func (f *family) mayWait(
-	context.Context,
-	domain.Namespace,
+	_ context.Context,
+	ns domain.Namespace,
 ) error {
-	return f.errors["may wait"]
+	return f.errors["may wait "+ns.String()]
 }
 
 func (f *family) mayGo(
@@ -201,6 +218,10 @@ func (f *family) withdraw(
 ) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if stop, waits := f.waiting[ns]; waits {
+		stop()
+		delete(f.waiting, ns)
+	}
 	if ended, ends := f.ending[ns]; ends {
 		f.states[ns] = ended
 		delete(f.ending, ns)

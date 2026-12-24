@@ -52,14 +52,14 @@ func newFetcher(
 
 func (f *fetcher) stopReplaced(
 	queue downloadjob.Queue,
+	next downloadjob.Job,
 ) (ending bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fetching == nil {
 		return false
 	}
-	front, waiting := queue.Front()
-	mayGoOn := waiting && !queue.Paused && f.fetching.jobID == front.ID
+	mayGoOn := !queue.Paused && f.fetching.jobID == next.ID
 	if mayGoOn {
 		return false
 	}
@@ -70,10 +70,10 @@ func (f *fetcher) stopReplaced(
 func (f *fetcher) requeueReplaced(
 	ctx context.Context,
 	queue downloadjob.Queue,
+	next downloadjob.Job,
 ) error {
-	front, _ := queue.Front()
 	for _, job := range queue.Waiting() {
-		if job.Stage != downloadjob.StageDownloading || job.ID == front.ID {
+		if job.Stage != downloadjob.StageDownloading || job.ID == next.ID {
 			continue
 		}
 		if err := f.queue.Advance(context.WithoutCancel(ctx), job.ID, downloadjob.StageQueued); err != nil {
@@ -85,24 +85,20 @@ func (f *fetcher) requeueReplaced(
 
 func (f *fetcher) start(
 	ctx context.Context,
-	queue downloadjob.Queue,
+	next downloadjob.Job,
 ) error {
-	front, waiting := queue.Front()
-	if queue.Paused || !waiting {
+	known, sized := f.sizer.known(next.ID)
+	if !sized || f.isTaken(next.ID) {
 		return nil
 	}
-	known, sized := f.sizer.known(front.ID)
-	if !sized || f.isTaken(front.ID) {
-		return nil
-	}
-	if err := f.enterDownloading(ctx, front); err != nil {
+	if err := f.enterDownloading(ctx, next); err != nil {
 		return err
 	}
-	fetching, download := newTask(ctx, front)
+	fetching, download := newTask(ctx, next)
 	f.mu.Lock()
 	f.fetching = download
 	f.mu.Unlock()
-	if !f.crew.spawn(ctx, func() { f.download(ctx, fetching, front, known) }) {
+	if !f.crew.spawn(ctx, func() { f.download(ctx, fetching, next, known) }) {
 		f.ended()
 	}
 	return nil
@@ -145,12 +141,20 @@ func (f *fetcher) download(
 		f.proceed(ctx, fetching, job, orders)
 		return
 	}
-	if errors.Is(err, apperrors.ErrChecksumMismatch) {
+	if mayBeMended(err) {
 		err = f.planAgain(ctx, fetching, job, err)
 	}
 	if err != nil && fetching.Err() == nil {
 		f.ledger.fail(ctx, job, err)
 	}
+}
+
+func mayBeMended(
+	err error,
+) bool {
+	return errors.Is(err, apperrors.ErrChecksumMismatch) ||
+		errors.Is(err, apperrors.ErrExtensionNotAccepted) ||
+		errors.Is(err, apperrors.ErrExtensionParentMissing)
 }
 
 func (f *fetcher) ended() {
@@ -175,14 +179,14 @@ func (f *fetcher) planAgain(
 	ctx context.Context,
 	fetching context.Context,
 	job downloadjob.Job,
-	mismatch error,
+	failure error,
 ) error {
-	moved, err := f.carrier.replanMoved(ctx, fetching, job)
-	if err != nil {
+	moved, entered, err := f.carrier.replanInTurn(ctx, fetching, job)
+	if err != nil || !entered {
 		return err
 	}
 	if !moved && f.wasRefreshed(job.ID) {
-		return mismatch
+		return failure
 	}
 	if !moved {
 		err = f.refresh(fetching, job)

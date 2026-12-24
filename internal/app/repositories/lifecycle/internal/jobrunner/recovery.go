@@ -8,6 +8,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/gate"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -18,6 +19,7 @@ type recovery struct {
 	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
 	conclusion conclusion.Conclusion
+	gate       *gate.Gate
 	done       bool
 }
 
@@ -27,8 +29,11 @@ func newRecovery(
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
 	concluding conclusion.Conclusion,
+	entrance *gate.Gate,
 ) *recovery {
-	return &recovery{ledger: ledger, queue: queue, runtime: runtime, performers: performers, conclusion: concluding}
+	return &recovery{
+		ledger: ledger, queue: queue, runtime: runtime, performers: performers, conclusion: concluding, gate: entrance,
+	}
 }
 
 func (r *recovery) recover(
@@ -56,7 +61,7 @@ func (r *recovery) recoverJob(
 	case downloadjob.StageDownloading:
 		r.write(ctx, job, r.queueAgain)
 	case downloadjob.StageInstalling:
-		r.write(ctx, job, r.conclude)
+		r.write(ctx, job, r.concludeInTurn)
 	case downloadjob.StageQueued, downloadjob.StageDone, downloadjob.StageFailed, downloadjob.StageCancelled:
 	}
 }
@@ -74,6 +79,21 @@ func (r *recovery) queueAgain(
 	job downloadjob.Job,
 ) error {
 	return r.queue.Advance(context.WithoutCancel(ctx), job.ID, downloadjob.StageQueued)
+}
+
+func (r *recovery) concludeInTurn(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	leave, entered, err := r.gate.Enter(ctx, job)
+	if err != nil {
+		return err
+	}
+	if !entered {
+		return fmt.Errorf("the family of %s is busy", job.Namespace)
+	}
+	defer leave()
+	return r.conclude(ctx, job)
 }
 
 func (r *recovery) conclude(

@@ -35,14 +35,14 @@ func (d *deps) installOwn(
 	job downloadjob.Job,
 ) error {
 	order := orderFor(job, job.Namespace, job.Variables)
-	refused := d.installAwaited(ctx, order, d.openInTurn)
+	refused := d.installAwaited(ctx, order, d.family.Brackets.Open)
 	if !errors.Is(refused, apperrors.ErrExtensionNotAccepted) && !errors.Is(refused, apperrors.ErrExtensionParentMissing) {
 		return refused
 	}
 	if err := d.place(ctx, job.Namespace, job.Variables); err != nil {
 		return err
 	}
-	return d.installAwaited(ctx, order, d.openInTurn)
+	return d.installAwaited(ctx, order, d.family.Brackets.Open)
 }
 
 func (d *deps) installPlan(

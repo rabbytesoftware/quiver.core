@@ -36,7 +36,7 @@ func (a *advancer) CheckAvailable(
 		if err != nil {
 			return nil, false, fmt.Errorf("%w: %w", apperrors.ErrNotFound, err)
 		}
-		if !outdated || current.Extends == nil && a.store.KnownAbsent(ctx, ns, target) {
+		if !outdated || current.Extends == nil && a.absences.KnownAbsent(ctx, ns, target) {
 			return nil, true, nil
 		}
 		return &target, true, nil
@@ -140,7 +140,7 @@ func (a *advancer) AddDependency(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (domain.Namespace, error) {
-	identity, arrow, err := a.store.ResolveNew(ctx, ns, a.identityExists)
+	identity, arrow, err := a.manifests.ResolveNew(ctx, ns, a.identityExists)
 	if err != nil {
 		return "", fmt.Errorf("add dependency %s: %w", ns, apperrors.FromResolve(err))
 	}
@@ -157,7 +157,7 @@ func (a *advancer) AddDependency(
 		return "", fmt.Errorf("add dependency: %w", err)
 	}
 	if chosen != arrow {
-		err = a.store.CacheRelease(ctx, identity, releaseOf(chosen))
+		err = a.releases.CacheRelease(ctx, identity, releaseOf(chosen))
 	}
 	if err != nil {
 		return "", fmt.Errorf("add dependency %s: %w", identity, apperrors.FromResolve(err))

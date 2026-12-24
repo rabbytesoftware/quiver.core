@@ -13,6 +13,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -76,7 +77,9 @@ func TestRemoveWithParent_Order(
 		},
 		{
 			"a parent whose job installs isn't waited for",
-			func(family *family) { family.errors["may wait"] = apperrors.ErrDownloadAlreadyInstalling },
+			func(family *family) {
+				family.errors["may wait "+server.String()] = apperrors.ErrDownloadAlreadyInstalling
+			},
 			nil, fmt.Errorf("uninstall: %w", apperrors.ErrDownloadAlreadyInstalling),
 		},
 		{
@@ -238,28 +241,6 @@ func TestRemoveWithParent_GoesOnWithoutTheClient(
 	assert.Equal(t, []string{uninstallMaps, uninstallSkins, "leave"}, family.recorded())
 }
 
-func TestRemoveWithParent_ASecondRequestWaitsForTheFirst(
-	t *testing.T,
-) {
-	synctest.Test(t, func(t *testing.T) {
-		family := newFamily()
-		finish := make(chan struct{})
-		family.finishes[maps] = finish
-		removing := family.removal()
-		answers := make(chan error, 2)
-		go func() { answers <- family.remove(t.Context(), removing) }()
-		go func() { answers <- family.remove(t.Context(), removing) }()
-		synctest.Wait()
-		assert.Equal(t, []string{uninstallMaps}, family.recorded())
-
-		close(finish)
-
-		require.NoError(t, <-answers)
-		require.NoError(t, <-answers)
-		assert.Equal(t, []string{uninstallMaps, uninstallSkins, "leave", "leave"}, family.recorded())
-	})
-}
-
 func TestDrain_StopsARemovalThatTakesTooLongAndStartsNoOther(
 	t *testing.T,
 ) {
@@ -326,8 +307,8 @@ func TestRetireUnneeded_WaitsForTheTurnAndLooksThen(
 	t *testing.T,
 ) {
 	family, turns := newFamily(), parentturn.New(nil)
-	removing := New(family, family, turns, family.withdraw, family.mayWait)
-	done, err := turns.Take(t.Context(), server)
+	removing := family.removalInTurn(turns)
+	done, _, err := turns.TakeToUninstall(server)
 	require.NoError(t, err)
 	looked := make(chan struct{})
 	isUnneeded := func(context.Context) bool {
@@ -349,8 +330,8 @@ func TestRetireUnneeded_AShutdownComesFirst(
 	t *testing.T,
 ) {
 	family, turns := newFamily(), parentturn.New(nil)
-	removing := New(family, family, turns, family.withdraw, family.mayWait)
-	done, err := turns.Take(t.Context(), server)
+	removing := family.removalInTurn(turns)
+	done, _, err := turns.TakeToUninstall(server)
 	require.NoError(t, err)
 	defer done()
 	needed := func(context.Context) bool { return true }
@@ -362,4 +343,91 @@ func TestRetireUnneeded_AShutdownComesFirst(
 	removing.RetireUnneeded(t.Context(), server, needed, family.leave)
 
 	assert.Empty(t, family.recorded())
+}
+
+func TestRemoveWithParent_ASecondRequestIsRefused(
+	t *testing.T,
+) {
+	family, finish, answer := newFamily(), make(chan struct{}), make(chan error, 1)
+	family.finishes[maps] = finish
+	removing := family.removal()
+	go func() { answer <- family.remove(t.Context(), removing) }()
+	<-family.awaited
+
+	err := family.remove(t.Context(), removing)
+
+	close(finish)
+	require.NoError(t, <-answer)
+	assert.Equal(t, fmt.Errorf("uninstall: %w", apperrors.NewFamilyBusy("uninstall", server, domain.ArrowStateUninstalling)), err)
+}
+
+func TestRemoveWithParent_AFamilyThatIsBusy(
+	t *testing.T,
+) {
+	const olderServer = domain.Namespace("github.com/acme/server@v1.*")
+	updating := func(ns domain.Namespace) error {
+		return fmt.Errorf("uninstall: %w", apperrors.NewFamilyBusy("uninstall", ns, domain.ArrowStateUpdating))
+	}
+	testCases := []struct {
+		name       string
+		busy       domain.Namespace
+		installing bool
+		linked     []domain.Namespace
+		want       error
+		wantCalls  []string
+	}{
+		{"an extension that is updating", maps, true, []domain.Namespace{maps}, updating(maps), nil},
+		{"an extension whose job only waits", maps, false, []domain.Namespace{maps}, nil, []string{uninstallMaps, "leave"}},
+		{"another version of the parent", olderServer, true, []domain.Namespace{maps}, updating(olderServer), nil},
+		{"another version of an arrow without extensions", olderServer, true, nil, nil, []string{"leave"}},
+		{"an extension of another version", skins, false, []domain.Namespace{maps}, updating(skins), nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			family := newFamily()
+			family.linked = tc.linked
+			if tc.installing {
+				family.errors["may wait "+tc.busy.String()] = apperrors.ErrDownloadAlreadyInstalling
+			}
+			turns := parentturn.New(family)
+			leave, _, err := turns.Enter(t.Context(), downloadjob.Job{ID: "u", Namespace: tc.busy, Verb: downloadjob.VerbUpdate})
+			require.NoError(t, err)
+			family.waiting = map[domain.Namespace]func(){tc.busy: leave}
+
+			err = family.remove(t.Context(), family.removalInTurn(turns))
+
+			assert.Equal(t, tc.want, err)
+			assert.Equal(t, tc.wantCalls, family.recorded())
+		})
+	}
+}
+
+func TestRemoveWithParent_AJobThatWaitsKeepsItsPlaceWhenTheParentMayNotGo(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		change func(family *family)
+		want   error
+	}{
+		{"another arrow needs the extension", func(family *family) { family.needing = map[domain.Namespace][]domain.Namespace{maps: {app}} }, apperrors.ErrDependentsExist},
+		{"its job begins just then", func(family *family) {
+			family.errors["withdraw "+maps.String()] = apperrors.ErrDownloadAlreadyInstalling
+		}, apperrors.ErrDownloadAlreadyInstalling},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			family := newFamily()
+			tc.change(family)
+			turns := parentturn.New(family)
+			leave, _, err := turns.Enter(t.Context(), downloadjob.Job{ID: "u", Namespace: maps, Verb: downloadjob.VerbUpdate})
+			require.NoError(t, err)
+			defer leave()
+
+			err = family.remove(t.Context(), family.removalInTurn(turns))
+
+			require.ErrorIs(t, err, tc.want)
+			assert.Empty(t, family.recorded())
+		})
+	}
 }

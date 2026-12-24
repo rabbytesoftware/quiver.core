@@ -33,6 +33,20 @@ func (q Queue) Unfinished(
 	return q.Jobs[at], true
 }
 
+func (q Queue) Open(
+	ns domain.Namespace,
+) []Job {
+	return slices.DeleteFunc(slices.Clone(q.Jobs), func(job Job) bool { return job.Namespace != ns || job.Stage.Finished() })
+}
+
+func (q Queue) IsBehindAnother(
+	job Job,
+) bool {
+	return slices.ContainsFunc(q.Open(job.Namespace), func(other Job) bool {
+		return other.ID != job.ID && other.Stage == StageInstalling
+	})
+}
+
 func (q Queue) Waiting() []Job {
 	return q.at(Stage.Waiting)
 }

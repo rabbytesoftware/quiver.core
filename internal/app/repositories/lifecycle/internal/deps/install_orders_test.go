@@ -150,7 +150,6 @@ func failingFor(
 }
 
 type kinRecord struct {
-	stands  bool
 	release domain.Arrow
 	refusal error
 	joinErr error
@@ -166,13 +165,6 @@ func (r *kinRecord) Choose(
 ) (release domain.Arrow, parent domain.Namespace, err error) {
 	r.calls = append(r.calls, "choose")
 	return r.release, "github.com/acme/server@stable", r.refusal
-}
-
-func (r *kinRecord) Stands(
-	context.Context,
-	domain.Namespace,
-) (bool, error) {
-	return r.stands, nil
 }
 
 func (r *kinRecord) Join(

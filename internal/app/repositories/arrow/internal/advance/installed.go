@@ -18,7 +18,7 @@ func (a *advancer) InstalledManifest(
 		return manifest.Fetched{}, fmt.Errorf("installed manifest %s: %w", ns, apperrors.FromRead(err))
 	}
 	release := domain.Available{Ref: row.Resolved.Ref, Commit: row.Resolved.Commit}
-	_, file, _ := a.store.CachedAtCommit(ctx, ns, release)
+	_, file, _ := a.manifests.CachedAtCommit(ctx, ns, release)
 	installed := manifestOf(&row)
 	installed.Namespace = ns
 	return manifest.Fetched{Arrow: &installed, Raw: file.Content, Filename: file.Filename, Release: release}, nil

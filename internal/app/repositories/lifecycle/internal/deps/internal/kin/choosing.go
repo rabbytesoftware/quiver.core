@@ -11,8 +11,4 @@ type Choosing interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (release domain.Arrow, parent domain.Namespace, err error)
-	Stands(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (bool, error)
 }
