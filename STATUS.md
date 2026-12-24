@@ -1,41 +1,42 @@
-WORKING checks of the points up to 21:00Z
-2026-12-24T21:05:53Z
+FINISHED 32d7eef9cc490aeeb9fd1369a6477e6d0c7da832
+2026-12-24T21:28:07Z
 
 Open questions: none that stop anything. What I'd like looked at is under "Choices" and "Not certain".
 
-Report, last commit 229e6b3564340dec3539cf20b6aafe3c1ba30a8e.
+Report, last commit 32d7eef9cc490aeeb9fd1369a6477e6d0c7da832.
 
-Points:
-- G3, G4, G6, G7, G9, G10, G12: done as reported before, apart from what the points below change. G1 is taken back. ae1f0f68 is merged.
-- G13, G14, G15 done. `shelltext` is gone. A name whose value isn't plain, or that Quiver knows and that has no value, stays in the command, and the environment of that step holds the name with its own text. A dependency's name is written as `${QUIVER_TEXT_n}`. Known are the built-in names, the ports of the arrow and the names of its declared dependencies. Any other name belongs to the shell and is no reason to refuse. A name inside a default, `${CACHE:-${INSTALL_PATH}}`, is filled in now, for every arrow.
-- G16 done. A job is done only when the parent is marked, also after a restart; an error of the mark is tried again.
-- G17 done. Once an extension is gone, every refusal is `extension_removal_failed` with `removed` and `message`; `namespaces` names the arrow itself when that one couldn't go.
-- G18 done. When the files are here, parent and release are chosen again if the release moved or the recorded parent isn't there or refuses. If the parent changes after that, once more when the install is refused.
-- G19, G22 done. `lifecycle/internal/parentturn` is one turn for all versions of a parent: a removal until the parent begins to leave, an update until it is settled, the choice of a parent, the begin of an extension's install or update, an adoption, and the orphan clean-up. Jobs are cancelled before the extensions are read.
-- G20 done. Release and parent are chosen and the run is prepared before anything is written.
-- G21: both were real. An extension that names its own parent as a tool doesn't keep it any more. Adopting a version that would strand an extension is refused with `extension_not_accepted`.
-- G23 done. An update takes the newest newer release that fits, and only that one is recorded as `available`. Without one an update answers like a current arrow (200).
-- G24 done. Each row of the family is asked about before the first is removed.
-- G25 done, except this: advance and cataloguing still import `arrow/internal/store` and `commands`, as before this part. cataloguing no longer imports advance; the mapping of errors is in `app/errors`. The package `extension` became admission, removal, keeping and parentturn.
-- 20:04Z done: comments, nesting and signatures, also at the other places of the diff where the checker found the same.
+Points (the ones before G26 stand as reported for 229e6b35, apart from what these change):
+- G26 done. The cause is the test's. Closing "as in a crash" only closed the HTTP side; that Core went on living in the test process, and its stop step (`sleep 1`) ended by itself. It recorded `ready` before the second Core opened the store. The second Core then had nothing to recover and sent no event, and the test waited for that event until its limit. Nobody in Core waits for anybody. The four tests that crash in the middle of a step had the same gap. Their step now stays until the test is over, and the crashed Core is ended after the test. 48 runs of the four, 12 at a time, passed; before, 12 of 14 parallel starts hung. 1aadf292 is something else: there Core was ended too early, here too late.
+- G27, G28, G42 done. New interfaces have at most three methods, embedded ones counted; admission, removal, keeping, parentturn, the graph's links and the gate are structs, and who uses them declares what it needs. JobRunner is back at four. The composites lifecycle.Arrow, Graph and Runtime are as before.
+- G29, G36 done. An update, or an install of an extension, whose family is busy stays `queued` and keeps its place; the jobs behind it go on, and it can be cancelled, moved and paused. The runner is woken when the turn is given back (`jobrunner/internal/gate`). Parent and release are chosen again before the install. Tested with a held update, an install, an update and an unrelated job, cancelled, paused, and over a restart, in the unit tests and against a whole Core (the pause only in the unit tests).
+- G30, G37 done. Removing a parent is refused at once with `state_violation`, and `namespaces` names the extension or the other version that is busy. Jobs that only wait or download are cancelled.
+- G31, G41 done. An adoption asks nobody. The second check, familylinks and the nil branches are gone; the arrow repository gets `ParentOf` from the graph's links, which are built first.
+- G32 done. A name in a shell default is no reason for `missing_variable`. A port named there still counts as used, and for an extension the name still has to be plain.
+- G33, G35, G38, G39, G40 done. `manifold.NewerReleases` leaves out what is known to be older. An install looks at the newest releases each time. A refused plan puts the link back and hasn't moved the row. An update asked for while an install concludes gets a job of its own behind it.
+- G34 done: place, mark, queue.
+- G43 done. An adoption with a commit that differs from the row, or on a new row, stamps `InstalledAt`, and the size is measured again. The same version again changes nothing.
 
-Faults found on the way, fixed with tests:
-- An update asked for right after an install ended was answered with the job of the install and never ran (5 of 48 runs of TestLifecycle_UpdateMethod under load, 0 of 48 on 3313fd10). Now 64 of 64 pass under the same load.
-- An update asked for while an install job adds what an installed arrow misses is refused with `download_already_installing` in place of being answered with that job.
+Faults found on the way, fixed:
+- After an adoption, an extension that already didn't fit would have held back every update of the parent. Only one that fits now and would stop fitting does.
+- TestShared_WhatWasInstalledMeanwhile_IsNotWaitedFor failed once: it took for granted that one job installs before the next one downloads. Both begin at the same time, and the test takes them in either order now.
 
 Checks on that commit:
-- gofmt, build, vet for linux, windows and darwin: clean (windows and darwin one commit earlier, after which only a test changed). golangci-lint from 3313fd10: 0 findings. Swagger generated again without a difference; asyncapi valid.
-- go test ./...: 293 packages pass, one fails: engine/netbridge with TestIsListenedOn and TestIsAnswered, because this machine has no IPv6.
-- go test -race on the changed packages: 72 pass. tests/integration with -race: all 21 pass.
-- Three readers that wrote nothing went through the changes since c0ed0941, one after another; what they found is fixed. The last two commits, which answer the third one, were only read by me.
+- gofmt, build, vet for linux, windows and darwin: clean. golangci-lint from 3313fd10: 0 findings. Swagger generated again without a difference; asyncapi valid.
+- go test ./...: 294 packages pass, one fails: engine/netbridge with TestIsListenedOn and TestIsAnswered, because this machine has no IPv6.
+- go test -race on the changed packages: 78 pass. tests/integration with -race: all 21 pass.
+- The CI job's tests in `golang:1.26-alpine`, as root, with -race, four packages at a time in place of one: 294 pass, and only the same two IPv6 tests fail. tests/integration wasn't run in that image.
+- One reader that wrote nothing went through 229e6b35..7ec0f795 and found four things (a port in a shell default, a sentence in the docs, a client that leaves during the plan, the order of cancelling). They are fixed in the last commit, which only I have read.
 
 Choices:
-- A request to install an extension while its parent updates stays open until that update is settled.
-- An adoption that would strand an extension is refused, although the version is there already.
+- A waiting job says `queued`; the API has no stage `waiting`, and I added none.
+- The pause and resume of the queue also take the job that downloads, because it isn't always the first one now.
+- A download that runs is put back in the queue when its family becomes busy. Its files stay.
+- An arrow without extensions can be uninstalled while another version of it updates.
+- A second request to uninstall the same parent is refused while the first one runs; before, it waited.
+- A manifest adopted without a commit (seeded, or from a collection) doesn't stamp `InstalledAt`. Neither does an adoption of the very version the row already names, also when nothing was ever installed from that row.
 
 Not certain:
-- TestCrash_MidStop_Recovery ran into its 120 seconds once, in one of five full runs, with other suites running beside it. 96 runs under load, half of them on 3313fd10, passed. I didn't find why.
-- While a parent updates and an extension of it that was downloaded has to be chosen again, other downloads wait with it.
-- In single quotes and behind a backslash a dependency's name shows as `${QUIVER_TEXT_n}`; in a second shell inside double quotes it is an error. A shell form such as `${REF%.*}` alone gets nothing from Quiver.
-- Folders that had more than 15 files before still have: api/v0/dto, app/models, domain, ruleset/arrow, tests/kit. The rules half added files to app/models and domain.
-- Nothing was run on Windows or macOS, only vet and the text that is built for them.
+- Stopping an arrow whose program outlived a crash of Core (`detached`) sets it to `ready`, but the program goes on. I saw it in TestCrash_Detached_StopTerminatesProcess, which only looks at the state. It has nothing to do with extensions, so I left it.
+- In single quotes and behind a backslash a dependency's name shows as `${QUIVER_TEXT_n}`; in a second shell inside double quotes it is an error.
+- Folders that had more than 15 files before still have: api/v0/dto, app/models, domain, ruleset/arrow, tests/kit.
+- Nothing was run on Windows or macOS, only vet.
