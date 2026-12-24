@@ -43,3 +43,37 @@ Points on 0c9c32bb.
 8. `unwritten` in jobrunner/ledger.go:25 no longer fits what it holds; docs/spec/usecases.md:414 is only true for the step of the job's own arrow.
 Merge claude/atlantis-output when its STATUS.md names a hash after f1d160b9; one small fix is on its way there.
 Every fault that is found gets fixed, with a test, also a rare one. Nothing goes on a list of things known and left, except what the points here say to leave.
+
+## 18:31Z
+Checked 3789edd6. Functions changed in these two commits still carry the old form (their comments go, one parameter a line, tests at most 3 deep):
+
+- arrow/clone_only_host_test.go:76 SIGNATURE TestAdvance_CloneOnlyHost_FetchesTheTargetRef: signature
+- lifecycle/internal/settle/settler_test.go:125 SIGNATURE TestRuntimeOnUpdateEnded_AdvanceFails_BadgeStays: signature
+- lifecycle/internal/settle/settler_test.go:733 DEPTH 4 in TestRecordAndTheSettling_AdvanceWithTheKeptManifest
+- arrow/arrow_test.go:1314 SIGNATURE TestAdvance_MovesTheSameRowToTheTarget: signature
+- arrow/internal/advance/advance_test.go:23 SIGNATURE TestAdvance_MissingRow_ReturnsNotFound: signature
+- arrow/internal/advance/advance_test.go:89 SIGNATURE TestAdvance_EmptyCommit_IsRejectedBeforeAnyFetch: signature
+- arrow/internal/advance/advance_test.go:103 SIGNATURE TestAdvance_AsynxFailures_AreMapped: signature
+- arrow/internal/advance/advance_test.go:146 DEPTH 4 in TestAdvance_AsynxFailures_AreMapped
+- lifecycle/internal/bracket/advancer_test.go:28 SIGNATURE newPatchFixture: signature
+- lifecycle/internal/bracket/advancer_test.go:121 SIGNATURE TestArrowUpdate_BareNamespaceResolvesToCataloguedRow: signature
+- lifecycle/internal/bracket/advancer_test.go:144 SIGNATURE TestArrowUpdate_Failures: signature
+- lifecycle/internal/deps/deps_test.go:370 SIGNATURE TestRuntimeOnUninstallEnded_DepAbsent_NoAction: signature
+- lifecycle/internal/deps/deps_test.go:401 SIGNATURE TestRuntimeOnUninstallEnded_DepRunning_Stops: signature
+- lifecycle/internal/deps/deps_test.go:441 SIGNATURE TestRuntimeOnUninstallEnded_DepReady_Uninstalls: signature
+- lifecycle/internal/deps/deps_test.go:487 SIGNATURE TestRuntimeOnUninstallEnded_DepOutdated_Uninstalls: signature
+- lifecycle/internal/deps/deps_test.go:481 COMMENT in changed TestRuntimeOnUninstallEnded_DepOutdated_Uninstalls
+- lifecycle/internal/deps/deps_test.go:527 SIGNATURE TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction: signature
+- lifecycle/internal/deps/deps_test.go:546 COMMENT in changed TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction
+- lifecycle/internal/deps/deps_test.go:860 SIGNATURE TestRuntimeOnUninstallEnded_GetDependentsError_Continues: signature
+- lifecycle/internal/deps/deps_test.go:1346 SIGNATURE TestRuntimeOnUninstallEnded_GraphResolveError_NoOp: signature
+- lifecycle/internal/deps/deps_test.go:1366 SIGNATURE TestRuntimeOnUninstallEnded_GetStateError_Skips: signature
+- lifecycle/internal/bracket/advancer.go:84 COMMENT in changed advanceCatalogued
+- lifecycle/internal/deps/orphan_test.go:87 SIGNATURE TestRuntimeOrphanChecks_UncataloguedDep_RetireNothing: signature
+- lifecycle/internal/deps/orphan_test.go:106 DEPTH 4 in TestRuntimeOrphanChecks_UncataloguedDep_RetireNothing
+- lifecycle/internal/deps/orphan_test.go:86 COMMENT in changed TestRuntimeOrphanChecks_UncataloguedDep_RetireNothing
+- arrow/internal/advance/write_retry_test.go:20 SIGNATURE TestWrites_VersionConflict_AreSentAgain: signature
+- arrow/internal/advance/write_retry_test.go:98 DEPTH 4 in TestWrites_VersionConflict_AreSentAgain
+- arrow/internal/advance/write_retry_test.go:17 COMMENT in changed TestWrites_VersionConflict_AreSentAgain
+
+Paths are under `internal/app/repositories/`.
