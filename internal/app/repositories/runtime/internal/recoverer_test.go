@@ -16,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/later"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -709,9 +710,10 @@ func TestRecover_AWriteThatIsDoneAgain_DoesNotWaitForWhoHearsIt(
 	_, err := store.SendWait(t.Context(), seededRow{row: row})
 	require.NoError(t, err)
 	_, err = store.Subscribe("runtime.ended."+testNs().String(), func(
-		context.Context,
-		asynxModels.Event[domainRuntime.ArrowRuntime],
+		ctx context.Context,
+		_ asynxModels.Event[domainRuntime.ArrowRuntime],
 	) {
+		assert.False(t, later.HoldsTurn(ctx), "who hears it holds nothing")
 		close(heard)
 		<-goOn
 	})

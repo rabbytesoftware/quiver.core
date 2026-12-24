@@ -255,5 +255,8 @@ func ranThrough(
 	rt *domainRuntime.ArrowRuntime,
 	jobID string,
 ) bool {
-	return rt != nil && rt.Execution == nil && rt.LastReturn.Succeeded() && rt.LastReturn.JobID == jobID
+	if rt == nil || rt.Execution != nil && rt.Execution.JobID == jobID {
+		return false
+	}
+	return rt.LastReturn.Succeeded() && rt.LastReturn.JobID == jobID
 }

@@ -408,8 +408,9 @@ func TestRecovery_ARunThatWentThrough_IsDoneWhateverElseCannotBeRead(
 	unreadable := func(ns string) error {
 		return apperrors.NewAffectedArrows(apperrors.ErrStateUnreadable, []domain.Namespace{nsOf(ns)})
 	}
-	stillRunning := succeeded("a")
-	stillRunning.Execution = &domainRuntime.Execution{ID: "next"}
+	startedSince, stillRunning := succeeded("a"), succeeded("a")
+	startedSince.Execution = &domainRuntime.Execution{ID: "start"}
+	stillRunning.Execution = &domainRuntime.Execution{ID: "next", JobID: "a"}
 	tests := map[string]struct {
 		verb     downloadjob.Verb
 		row      *domainRuntime.ArrowRuntime
@@ -422,6 +423,7 @@ func TestRecovery_ARunThatWentThrough_IsDoneWhateverElseCannotBeRead(
 		"an update, a need can't be read":      {downloadjob.VerbUpdate, succeeded("a"), unreadable("library"), downloadjob.StageDone, 0},
 		"an update, a stranger can't be read":  {downloadjob.VerbUpdate, succeeded("a"), unreadable("stranger"), downloadjob.StageDone, 0},
 		"an update that was another job's":     {downloadjob.VerbUpdate, succeeded("z"), unreadable("library"), downloadjob.StageFailed, 1},
+		"an update that was started since":     {downloadjob.VerbUpdate, startedSince, unreadable("library"), downloadjob.StageDone, 0},
 		"an update while a run is on its row":  {downloadjob.VerbUpdate, stillRunning, unreadable("library"), downloadjob.StageFailed, 1},
 	}
 	for name, tc := range tests {
