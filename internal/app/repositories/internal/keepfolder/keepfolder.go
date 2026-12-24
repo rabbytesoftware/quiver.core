@@ -53,7 +53,10 @@ func unreadable(
 	versions []models.VersionView,
 	rows []domain.Namespace,
 ) []domain.Namespace {
-	return slices.DeleteFunc(slices.Clone(rows), func(row domain.Namespace) bool {
-		return slices.ContainsFunc(versions, func(version models.VersionView) bool { return version.Namespace == row })
-	})
+	readable := make([]domain.Namespace, len(versions))
+	for i, version := range versions {
+		readable[i] = version.Namespace
+	}
+	isReadable := func(row domain.Namespace) bool { return slices.Contains(readable, row) }
+	return slices.DeleteFunc(slices.Clone(rows), isReadable)
 }

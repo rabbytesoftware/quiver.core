@@ -124,15 +124,22 @@ func (s *store) dropOrders(
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
 	err := s.folders.Change(ctx, func(folders *folderrecord.Folders) (bool, error) {
-		isGone := func(removal folderrecord.Removal) bool { return !slices.Contains(catalog, removal.Row) }
-		listed := slices.DeleteFunc(slices.Clone(folders.Removals), isGone)
-		for _, removal := range listed {
-			folders.Drop(removal)
-		}
-		return len(listed) > 0, nil
+		return dropListed(folders, catalog), nil
 	})
 	if err != nil {
 		return fmt.Errorf("vault: %w", err)
 	}
 	return nil
+}
+
+func dropListed(
+	folders *folderrecord.Folders,
+	catalog []domain.Namespace,
+) (isChanged bool) {
+	isGone := func(removal folderrecord.Removal) bool { return !slices.Contains(catalog, removal.Row) }
+	listed := slices.DeleteFunc(slices.Clone(folders.Removals), isGone)
+	for _, removal := range listed {
+		folders.Drop(removal)
+	}
+	return len(listed) > 0
 }

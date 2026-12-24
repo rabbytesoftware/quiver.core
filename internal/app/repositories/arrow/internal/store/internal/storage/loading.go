@@ -57,14 +57,24 @@ func readableVersions(
 ) map[string][]VersionRef {
 	grouped := make(map[string][]VersionRef, len(rows))
 	for _, row := range rows {
-		version, err := versionOf(row)
-		if err != nil {
-			slog.WarnContext(ctx, "storage: a row of the catalog can't be read, it is left out", "ns", rowName(row), "err", err)
+		version, isReadable := readableVersion(ctx, row)
+		if !isReadable {
 			continue
 		}
 		grouped[row.Namespace] = append(grouped[row.Namespace], version)
 	}
 	return grouped
+}
+
+func readableVersion(
+	ctx context.Context,
+	row arrowVersionRow,
+) (version VersionRef, isReadable bool) {
+	version, err := versionOf(row)
+	if err != nil {
+		slog.WarnContext(ctx, "storage: a row of the catalog can't be read, it is left out", "ns", rowName(row), "err", err)
+	}
+	return version, err == nil
 }
 
 func loadRowNames(

@@ -104,6 +104,15 @@ func TestKeepFolder_Failures(
 	}
 }
 
+func listing(
+	rows []domain.Namespace,
+	err error,
+) func(
+	ctx context.Context,
+) ([]domain.Namespace, error) {
+	return func(context.Context) ([]domain.Namespace, error) { return rows, err }
+}
+
 func TestKeepFolder_RowsThatCannotBeRead(
 	t *testing.T,
 ) {
@@ -125,7 +134,7 @@ func TestKeepFolder_RowsThatCannotBeRead(
 		t.Run(tt.name, func(t *testing.T) {
 			folders := askedFolders{}
 			catalog := catalogOf(nil, models.VersionView{Namespace: game})
-			catalog.ListRowsFn = func(context.Context) ([]domain.Namespace, error) { return tt.rows, tt.rowsErr }
+			catalog.ListRowsFn = listing(tt.rows, tt.rowsErr)
 
 			err := keepfolder.KeepFolder(context.Background(), catalog, runsOf(nil), &folders)
 

@@ -158,14 +158,22 @@ func TestStopIdleDaemon_NothingRuns_RemovesTheLeftOver(
 	assert.True(t, isAlive(t, stranger))
 }
 
-func TestStopIdleDaemon_CoreDoesNotAnswer_SaysSo(
+func runHere(
 	t *testing.T,
+	mgr *daemon.Manager,
 ) {
-	mgr := newTestManager(t)
+	t.Helper()
 	held, err := filelock.TryHold(mgr.HomeLock)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = held.Close() })
 	require.NoError(t, mgr.RecordPID(os.Getpid()))
+}
+
+func TestStopIdleDaemon_CoreDoesNotAnswer_SaysSo(
+	t *testing.T,
+) {
+	mgr := newTestManager(t)
+	runHere(t, mgr)
 
 	require.ErrorIs(t, stopIdleDaemon(t.Context(), mgr), daemon.ErrNotAnswering)
 
@@ -238,10 +246,7 @@ func TestStopIdleDaemon_OnlyWhenNothingGoesOn(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			mgr := newTestManager(t)
-			held, err := filelock.TryHold(mgr.HomeLock)
-			require.NoError(t, err)
-			defer func() { _ = held.Close() }()
-			require.NoError(t, mgr.RecordPID(os.Getpid()))
+			runHere(t, mgr)
 			serveDaemon(t, mgr.Socket, map[string]string{
 				"/v0/runtime": tc.runtimes, "/v0/download": tc.downloads, "/v0/system/shutdown": "{}",
 			})

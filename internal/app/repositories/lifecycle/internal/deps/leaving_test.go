@@ -25,6 +25,26 @@ type twoVersions struct {
 	states map[domain.Namespace]domain.ArrowState
 }
 
+func bothReady() *twoVersions {
+	return &twoVersions{states: map[domain.Namespace]domain.ArrowState{
+		javaOld: domain.ArrowStateReady,
+		javaNew: domain.ArrowStateReady,
+	}}
+}
+
+func bothAtOnce(
+	d Deps,
+	first leaving,
+	second leaving,
+) []error {
+	errs := make([]error, 2)
+	both := sync.WaitGroup{}
+	both.Go(func() { errs[0] = first(d, javaOld) })
+	both.Go(func() { errs[1] = second(d, javaNew) })
+	both.Wait()
+	return errs
+}
+
 func (v *twoVersions) setState(
 	ns domain.Namespace,
 	state domain.ArrowState,
@@ -83,17 +103,7 @@ func TestLeaving_TheLastTwoVersionsAtOnce_OneStays(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			versions := &twoVersions{states: map[domain.Namespace]domain.ArrowState{
-				javaOld: domain.ArrowStateReady,
-				javaNew: domain.ArrowStateReady,
-			}}
-			d := versions.deps()
-			errs := make([]error, 2)
-			both := sync.WaitGroup{}
-			both.Go(func() { errs[0] = tt.first(d, javaOld) })
-			both.Go(func() { errs[1] = tt.second(d, javaNew) })
-
-			both.Wait()
+			errs := bothAtOnce(bothReady().deps(), tt.first, tt.second)
 
 			assert.True(t, (errs[0] == nil) != (errs[1] == nil))
 			assert.ErrorIs(t, errors.Join(errs...), apperrors.ErrDependentsExist)
@@ -101,56 +111,61 @@ func TestLeaving_TheLastTwoVersionsAtOnce_OneStays(
 	}
 }
 
+type removal struct {
+	catalogErr error
+	readErr    error
+	row        *domainRuntime.ArrowRuntime
+	dependents []domain.Namespace
+	removed    []domain.Namespace
+}
+
+func (r *removal) deps() Deps {
+	arrow := &mocks.MockArrow{
+		ResolveCataloguedFn: func(context.Context, domain.Namespace) (domain.Namespace, error) {
+			return javaOld, r.catalogErr
+		},
+		RemoveFn: func(_ context.Context, ns domain.Namespace) error {
+			r.removed = append(r.removed, ns)
+			return nil
+		},
+	}
+	runtime := &mocks.MockRuntime{
+		GetRuntimeFn: func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+			return r.row, r.readErr
+		},
+	}
+	graph := &mocks.MockGraph{
+		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) { return r.dependents, nil },
+	}
+	return New(arrow, runtime, graph, nil, nil, withdrawNothing, nil)
+}
+
 func TestRemove(
 	t *testing.T,
 ) {
 	broken := errors.New("disk full")
 	rest := &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}
+	running := &domainRuntime.ArrowRuntime{State: domain.ArrowStateRunning}
+	beside := &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady, SideRun: &domainRuntime.Execution{Method: "backup"}}
 	tests := []struct {
-		name       string
-		catalogErr error
-		readErr    error
-		row        *domainRuntime.ArrowRuntime
-		dependents []domain.Namespace
-		wantErr    error
+		name  string
+		given removal
+		want  error
 	}{
 		{name: "only in the catalog"},
-		{name: "installed and at rest", row: rest},
-		{name: "running", row: &domainRuntime.ArrowRuntime{State: domain.ArrowStateRunning}, wantErr: apperrors.ErrStateViolation},
-		{
-			name:    "a method still runs beside it",
-			row:     &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady, SideRun: &domainRuntime.Execution{Method: "backup"}},
-			wantErr: apperrors.ErrMethodRunning,
-		},
-		{name: "needed", row: rest, dependents: []domain.Namespace{stableRow}, wantErr: apperrors.ErrDependentsExist},
-		{name: "not in the catalog", catalogErr: apperrors.ErrNotFound, wantErr: apperrors.ErrNotFound},
-		{name: "a runtime that can't be read", readErr: broken, wantErr: broken},
+		{name: "installed and at rest", given: removal{row: rest}},
+		{name: "running", given: removal{row: running}, want: apperrors.ErrStateViolation},
+		{name: "a method still runs beside it", given: removal{row: beside}, want: apperrors.ErrMethodRunning},
+		{name: "needed", given: removal{row: rest, dependents: []domain.Namespace{stableRow}}, want: apperrors.ErrDependentsExist},
+		{name: "not in the catalog", given: removal{catalogErr: apperrors.ErrNotFound}, want: apperrors.ErrNotFound},
+		{name: "a runtime that can't be read", given: removal{readErr: broken}, want: broken},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			removed := []domain.Namespace{}
-			arrow := &mocks.MockArrow{
-				ResolveCataloguedFn: func(context.Context, domain.Namespace) (domain.Namespace, error) {
-					return javaOld, tt.catalogErr
-				},
-				RemoveFn: func(_ context.Context, ns domain.Namespace) error {
-					removed = append(removed, ns)
-					return nil
-				},
-			}
-			runtime := &mocks.MockRuntime{
-				GetRuntimeFn: func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-					return tt.row, tt.readErr
-				},
-			}
-			graph := &mocks.MockGraph{
-				GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) { return tt.dependents, nil },
-			}
+			err := tt.given.deps().Remove(context.Background(), javaOld.BareNamespace())
 
-			err := New(arrow, runtime, graph, nil, nil, withdrawNothing, nil).Remove(context.Background(), javaOld.BareNamespace())
-
-			require.ErrorIs(t, err, tt.wantErr)
-			assert.Equal(t, tt.wantErr == nil, len(removed) == 1)
+			require.ErrorIs(t, err, tt.want)
+			assert.Equal(t, tt.want == nil, len(tt.given.removed) == 1)
 		})
 	}
 }

@@ -1,6 +1,7 @@
 package folderrecord
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 )
@@ -8,9 +9,11 @@ import (
 type heldLocks []io.Closer
 
 func (h heldLocks) release() {
-	for _, lock := range h {
-		if err := lock.Close(); err != nil {
-			slog.Warn("folder record: let go of a lock", "err", err)
-		}
+	failures := make([]error, len(h))
+	for i, lock := range h {
+		failures[i] = lock.Close()
+	}
+	if err := errors.Join(failures...); err != nil {
+		slog.Warn("folder record: let go of the locks", "err", err)
 	}
 }

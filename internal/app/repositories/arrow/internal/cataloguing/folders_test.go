@@ -41,13 +41,22 @@ func TestRemove_OrdersTheRemovalOfTheFolderFirst(
 
 			err = cat.Remove(context.Background(), testNs())
 
-			for _, wantErr := range tt.wantErrs {
-				assert.ErrorIs(t, err, wantErr)
-			}
+			requireEach(t, err, tt.wantErrs)
 			assert.Equal(t, tt.isRemoved, err == nil)
 			exists, err := axArrow.Exists(context.Background(), testNs().String())
 			require.NoError(t, err)
 			assert.Equal(t, tt.isRemoved, !exists)
 		})
+	}
+}
+
+func requireEach(
+	t *testing.T,
+	err error,
+	wanted []error,
+) {
+	t.Helper()
+	for _, want := range wanted {
+		require.ErrorIs(t, err, want)
 	}
 }

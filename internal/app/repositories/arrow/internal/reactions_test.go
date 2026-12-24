@@ -396,6 +396,15 @@ func forgetFrom(
 	return v
 }
 
+func listing(
+	rows []domain.Namespace,
+	err error,
+) func(
+	ctx context.Context,
+) ([]domain.Namespace, error) {
+	return func(context.Context) ([]domain.Namespace, error) { return rows, err }
+}
+
 func TestProjectForgotten_NamesTheRowsThatMayOwnTheWorkDir(
 	t *testing.T,
 ) {
@@ -412,11 +421,7 @@ func TestProjectForgotten_NamesTheRowsThatMayOwnTheWorkDir(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rows := &arrowStoreMocks.MockCQRS{
-				ListRowsFn: func(context.Context) ([]domain.Namespace, error) { return tt.want, tt.listErr },
-			}
-
-			v := forgetFrom(t, rows)
+			v := forgetFrom(t, &arrowStoreMocks.MockCQRS{ListRowsFn: listing(tt.want, tt.listErr)})
 
 			assert.Equal(t, []domain.Namespace{testNs()}, v.released())
 			assert.Equal(t, tt.want, v.others)
