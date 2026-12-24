@@ -85,6 +85,11 @@ func TestPlanInstall_Refused(
 		{"the run could not start", domain.ArrowStateAbsent, func(l *library) {
 			l.runtime.PrepareFn = func(context.Context, domainRuntime.RunOrder) error { return apperrors.ErrMissingVariable }
 		}, apperrors.ErrMissingVariable},
+		{"the arrow it extends is not installed", domain.ArrowStateAbsent, func(l *library) {
+			l.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+				return &domain.Arrow{Namespace: ns, Extends: &domain.Extends{Arrow: "github.com/acme/server", Type: "map"}}, nil
+			}
+		}, apperrors.ErrExtensionParentMissing},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

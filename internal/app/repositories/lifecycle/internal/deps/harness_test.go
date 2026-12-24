@@ -36,7 +36,8 @@ func newUC(
 	g *mocks.MockGraph,
 ) *harness {
 	h := &harness{arrow: a}
-	h.deps = New(a, rt, g, bracket.NewTargets(), service.New(a, rt, g), extension.New(rt, g, h.withdraw), h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
+	extensions := extension.New(a, rt, g, h.withdraw, domain.CurrentOS())
+	h.deps = New(a, rt, g, bracket.NewTargets(), service.New(a, rt, g), extensions, h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
 		h.updatesEnded = append(h.updatesEnded, rt)
 	}).(*deps)
 	return h

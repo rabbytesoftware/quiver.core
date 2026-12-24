@@ -7,6 +7,10 @@ import (
 )
 
 type Extensions interface {
+	JoinParent(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	RemoveWithParent(
 		ctx context.Context,
 		parent domain.Namespace,

@@ -7,6 +7,15 @@ import (
 )
 
 type Extension interface {
+	JoinParent(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	RequireNoneStranded(
+		ctx context.Context,
+		parent domain.Namespace,
+		target *domain.Arrow,
+	) error
 	RemoveWithParent(
 		ctx context.Context,
 		parent domain.Namespace,
@@ -19,13 +28,19 @@ type Extension interface {
 }
 
 type extension struct {
+	*admission
 	*removal
 }
 
 func New(
+	arrow Arrow,
 	runtime Runtime,
 	graph Graph,
 	withdraw func(ctx context.Context, ns domain.Namespace) error,
+	platform domain.OS,
 ) Extension {
-	return &extension{removal: newRemoval(runtime, graph, withdraw)}
+	return &extension{
+		admission: &admission{arrow: arrow, runtime: runtime, graph: graph, platform: platform},
+		removal:   newRemoval(runtime, graph, withdraw),
+	}
 }

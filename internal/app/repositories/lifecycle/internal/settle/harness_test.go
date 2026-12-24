@@ -50,8 +50,9 @@ func newDetachedUC(
 		runtime: &beginning{MockRuntime: rt, begun: make(chan struct{}, 1)},
 	}
 	h.settler = New(a, rt, h.targets, h.commits, &mocks.Manifests{})
-	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), extension.New(rt, g, withdrawNothing), withdrawNothing, h.onUpdateEnded)
-	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, &mocks.Manifests{})
+	extensions := extension.New(a, rt, g, withdrawNothing, domain.CurrentOS())
+	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), extensions, withdrawNothing, h.onUpdateEnded)
+	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, extensions, &mocks.Manifests{})
 	return h
 }
 

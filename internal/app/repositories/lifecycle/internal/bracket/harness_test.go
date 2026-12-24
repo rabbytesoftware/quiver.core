@@ -29,8 +29,9 @@ func newUC(
 ) *harness {
 	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits(), kept: &mocks.Manifests{}}
 	h.settler = settle.New(a, rt, h.targets, h.commits, h.kept)
-	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), extension.New(rt, g, withdrawNothing), withdrawNothing, h.onUpdateEnded)
-	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, h.kept)
+	extensions := extension.New(a, rt, g, withdrawNothing, domain.CurrentOS())
+	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), extensions, withdrawNothing, h.onUpdateEnded)
+	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, extensions, h.kept)
 	return h
 }
 

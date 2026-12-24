@@ -11,6 +11,8 @@ import (
 )
 
 type MockArrow struct {
+	MockArrowList
+
 	ResolveCataloguedFn func(
 		ctx context.Context,
 		ns domain.Namespace,

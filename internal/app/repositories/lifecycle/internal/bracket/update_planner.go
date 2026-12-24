@@ -25,7 +25,8 @@ type updatePlanner struct {
 	settler Settler
 	deps    Deps
 
-	manifests Manifests
+	extensions Extensions
+	manifests  Manifests
 }
 
 func (p *updatePlanner) PlanUpdate(
@@ -57,6 +58,9 @@ func (p *updatePlanner) prepared(
 	target, err := p.fetchTarget(ctx, job)
 	if err != nil {
 		return manifest.Fetched{}, err
+	}
+	if err := p.extensions.RequireNoneStranded(ctx, job.Namespace, target.Arrow); err != nil {
+		return manifest.Fetched{}, fmt.Errorf("update: %w", err)
 	}
 	if err := p.runtime.Prepare(ctx, orderAt(job, target)); err != nil {
 		return manifest.Fetched{}, fmt.Errorf("update: %w", err)

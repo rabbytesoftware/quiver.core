@@ -105,6 +105,7 @@ func New(
 		installPlanner: &installPlanner{
 			installOrders: &installOrders{arrow: arrow, runtime: runtime, graph: graph},
 			brackets:      brackets,
+			extensions:    extensions,
 		},
 		installAwaiter: &installAwaiter{runtime: runtime},
 		Services:       services,

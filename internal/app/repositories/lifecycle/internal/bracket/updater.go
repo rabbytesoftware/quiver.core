@@ -66,11 +66,13 @@ func NewUpdater(
 	settler Settler,
 	deps Deps,
 	services Services,
+	extensions Extensions,
 	manifests Manifests,
 ) Updater {
 	return &updater{
 		updatePlanner: &updatePlanner{
-			arrow: arrow, runtime: runtime, graph: graph, settler: settler, deps: deps, manifests: manifests,
+			arrow: arrow, runtime: runtime, graph: graph, settler: settler, deps: deps,
+			extensions: extensions, manifests: manifests,
 		},
 		targets:  targets,
 		services: services,

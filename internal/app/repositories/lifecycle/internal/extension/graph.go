@@ -7,6 +7,15 @@ import (
 )
 
 type Graph interface {
+	LinkExtension(
+		ctx context.Context,
+		extension domain.Namespace,
+		parent domain.Namespace,
+	) error
+	UnlinkExtension(
+		ctx context.Context,
+		extension domain.Namespace,
+	) error
 	ExtensionsOf(
 		ctx context.Context,
 		parent domain.Namespace,

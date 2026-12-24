@@ -15,7 +15,8 @@ import (
 type installPlanner struct {
 	*installOrders
 
-	brackets Brackets
+	brackets   Brackets
+	extensions Extensions
 }
 
 func (p *installPlanner) MarkWanted(
@@ -46,6 +47,9 @@ func (p *installPlanner) PlanInstall(
 	}
 	if !needed {
 		return p.planMissing(ctx, ns)
+	}
+	if err := p.extensions.JoinParent(ctx, ns); err != nil {
+		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
 	if _, err := p.graph.Resolve(ctx, ns); err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: resolve deps: %w", err)

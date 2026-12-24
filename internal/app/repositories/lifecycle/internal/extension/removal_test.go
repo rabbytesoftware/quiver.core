@@ -94,7 +94,7 @@ func TestRemoveWithParent_Order(
 			family := newFamily()
 			tc.change(family)
 
-			err := family.remove(t.Context(), New(family, family, family.withdraw))
+			err := family.remove(t.Context(), family.extensions())
 
 			assert.Equal(t, tc.want, err)
 			assert.Equal(t, tc.wantCalls, family.recorded())
@@ -110,7 +110,7 @@ func TestRemoveWithParent_WhatCannotBeReadKeepsTheParent(
 			family := newFamily()
 			family.errors[unreadable] = assert.AnError
 
-			err := family.remove(t.Context(), New(family, family, family.withdraw))
+			err := family.remove(t.Context(), family.extensions())
 
 			assert.ErrorIs(t, err, assert.AnError)
 			assert.NotContains(t, family.recorded(), "leave")
@@ -124,7 +124,7 @@ func TestRemoveWithParent_GoesOnWithoutTheClient(
 	family := newFamily()
 	finish := make(chan struct{})
 	family.finishes[maps] = finish
-	extensions := New(family, family, family.withdraw)
+	extensions := family.extensions()
 	ctx, goAway := context.WithCancel(t.Context())
 	answer := make(chan error, 1)
 	go func() { answer <- family.remove(ctx, extensions) }()
@@ -145,7 +145,7 @@ func TestRemoveWithParent_ASecondRequestWaitsForTheFirst(
 		family := newFamily()
 		finish := make(chan struct{})
 		family.finishes[maps] = finish
-		extensions := New(family, family, family.withdraw)
+		extensions := family.extensions()
 		answers := make(chan error, 2)
 		go func() { answers <- family.remove(t.Context(), extensions) }()
 		go func() { answers <- family.remove(t.Context(), extensions) }()
@@ -166,7 +166,7 @@ func TestDrain_StopsARemovalThatTakesTooLongAndStartsNoOther(
 	synctest.Test(t, func(t *testing.T) {
 		family := newFamily()
 		family.finishes[maps] = make(chan struct{})
-		extensions := New(family, family, family.withdraw)
+		extensions := family.extensions()
 		answer := make(chan error, 1)
 		go func() { answer <- family.remove(t.Context(), extensions) }()
 		<-family.awaited
@@ -187,7 +187,7 @@ func TestDrain_ReportsARemovalThatDoesNotEnd(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		family := newFamily()
-		extensions := New(family, family, family.withdraw)
+		extensions := family.extensions()
 		deaf := make(chan struct{})
 		leaving := make(chan struct{})
 		answer := make(chan error, 1)

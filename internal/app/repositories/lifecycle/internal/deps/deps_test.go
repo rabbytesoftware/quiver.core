@@ -1626,3 +1626,43 @@ func TestUninstall_DependentsUnreadable(
 	assert.ErrorIs(t, err, broken)
 	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
 }
+
+func TestUninstall_AParentThatStaysKeepsItsExtensions(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		needed  bool
+		prepare error
+		want    error
+	}{
+		{"it is needed", true, nil, apperrors.ErrDependentsExist},
+		{"it runs", false, apperrors.NewStateViolation("uninstall", "running"), apperrors.ErrStateViolation},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &mocks.MockGraph{HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
+				return tc.needed, nil
+			}}
+			g.ExtensionsOfFn = func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+				return []domain.Namespace{"github.com/acme/maps@stable"}, nil
+			}
+			var uninstalled []domain.Namespace
+			rt := &mocks.MockRuntime{
+				GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) { return domain.ArrowStateReady, nil },
+				PrepareFn:  func(context.Context, domainRuntime.RunOrder) error { return tc.prepare },
+				BeginUninstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
+					uninstalled = append(uninstalled, ns)
+					return nil
+				},
+			}
+			h := newUC(&mocks.MockArrow{}, rt, g)
+
+			err := h.Uninstall(t.Context(), rollingRow, nil)
+
+			require.ErrorIs(t, err, tc.want)
+			assert.Empty(t, uninstalled)
+			assert.Empty(t, h.withdrawn)
+		})
+	}
+}

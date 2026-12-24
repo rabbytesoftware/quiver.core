@@ -5,20 +5,23 @@ import (
 	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 const (
-	server = domain.Namespace("github.com/acme/server@stable")
-	maps   = domain.Namespace("github.com/acme/maps@stable")
-	skins  = domain.Namespace("github.com/acme/skins@stable")
-	idle   = domain.Namespace("github.com/acme/idle@stable")
+	server      = domain.Namespace("github.com/acme/server@stable")
+	maps        = domain.Namespace("github.com/acme/maps@stable")
+	skins       = domain.Namespace("github.com/acme/skins@stable")
+	olderServer = domain.Namespace("github.com/acme/server@v1.*")
+	idle        = domain.Namespace("github.com/acme/idle@stable")
 )
 
 type family struct {
 	mu       sync.Mutex
 	states   map[domain.Namespace]domain.ArrowState
+	rows     map[domain.Namespace]domain.Arrow
 	linked   []domain.Namespace
 	reasons  map[domain.Namespace]string
 	errors   map[string]error
@@ -35,12 +38,62 @@ func newFamily() *family {
 			skins:  domain.ArrowStateOutdated,
 			idle:   domain.ArrowStateAbsent,
 		},
+		rows:     map[domain.Namespace]domain.Arrow{},
 		linked:   []domain.Namespace{idle, maps, skins},
 		reasons:  map[domain.Namespace]string{},
 		errors:   map[string]error{},
 		awaited:  make(chan domain.Namespace, 4),
 		finishes: map[domain.Namespace]chan struct{}{},
 	}
+}
+
+func (f *family) extensions() Extension {
+	return New(f, f, f, f.withdraw, domain.OSLinuxAMD64)
+}
+
+func (f *family) Get(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	row, found := f.rows[ns]
+	if !found {
+		return nil, apperrors.ErrNotFound
+	}
+	return &row, nil
+}
+
+func (f *family) List(
+	context.Context,
+	*bool,
+) ([]models.ArrowView, error) {
+	view := models.ArrowView{Namespace: server.BareNamespace()}
+	for _, ns := range []domain.Namespace{server, olderServer} {
+		view.Versions = append(view.Versions, models.VersionView{Namespace: ns})
+	}
+	other := models.ArrowView{Namespace: "github.com/acme/other"}
+	return []models.ArrowView{other, view}, f.errors["list"]
+}
+
+func (f *family) MarkUserInstalled(
+	_ context.Context,
+	ns domain.Namespace,
+) error {
+	return f.record("want " + ns.String())
+}
+
+func (f *family) LinkExtension(
+	_ context.Context,
+	extension domain.Namespace,
+	parent domain.Namespace,
+) error {
+	return f.record("link " + extension.String() + " to " + parent.String())
+}
+
+func (f *family) UnlinkExtension(
+	_ context.Context,
+	extension domain.Namespace,
+) error {
+	return f.record("unlink " + extension.String())
 }
 
 func (f *family) record(
