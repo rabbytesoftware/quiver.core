@@ -6,6 +6,15 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func readAll(
+	r *reader,
+) (read string) {
+	for !r.isAtEnd() {
+		read += r.take()
+	}
+	return read
+}
+
 func TestReader_KnowsWhereEachPartStands(
 	t *testing.T,
 ) {
@@ -31,13 +40,9 @@ func TestReader_KnowsWhereEachPartStands(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newReader(tc.text)
-			read := ""
-			for !r.isAtEnd() {
-				read += r.take()
-			}
 
+			assert.Equal(t, tc.text, readAll(r))
 			assert.Equal(t, tc.want, r.kind())
-			assert.Equal(t, tc.text, read)
 		})
 	}
 }
