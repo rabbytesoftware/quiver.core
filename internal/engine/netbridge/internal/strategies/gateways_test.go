@@ -3,6 +3,7 @@ package strategies
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -115,7 +116,7 @@ func TestGateways_AReplacedOneIsFoundWhenTheOldOneIsSilent(
 	assert.Equal(t, internetGateway{upnpIGD: replacement, network: network{client: ownIP, gateway: "192.168.1.254"}}, found)
 }
 
-func onTwoCards() (first internetGateway, second internetGateway) {
+func onTwoCards() (first, second internetGateway) {
 	first = internetGateway{upnpIGD: &mockUPnPIGD{}, network: home}
 	second = internetGateway{upnpIGD: &mockUPnPIGD{}, network: network{client: "10.0.0.4", gateway: "10.0.0.1"}}
 	return first, second
@@ -133,14 +134,16 @@ func TestGateways_OfSeveralTheOneThatIsAsked(
 	}{
 		{name: "the first at the beginning", then: func(*surroundings, *gateways) {}, want: first},
 		{name: "the one the mapping was made at", then: func(*surroundings, *gateways) {}, madeAt: second.network, want: second},
-		{name: "the one from before, though another answers first now", then: silentThenLater(second, first), want: first},
-		{name: "the one the mapping was made at, though another was kept", then: silentThenLater(second, first), madeAt: second.network, want: second},
+		{name: "the one from before, though another answers first now", then: lookedForAgain(second, first), want: first},
+		{name: "the one the mapping was made at, though another was kept", then: lookedForAgain(second, first), madeAt: second.network, want: second},
+		{name: "another when the one from before is found but was silent", then: silentThenLater(first, second), want: second},
+		{name: "the silent one when the mapping was made at it", then: silentThenLater(first, second), madeAt: first.network, want: first},
+		{name: "the silent one when no other is found", then: silentThenLater(first), want: first},
 		{name: "another when the one from before is gone", then: silentThenLater(second), want: second},
 		{name: "another when the one the mapping was made at is gone", then: silentThenLater(second), madeAt: first.network, want: second},
 		{name: "whichever answers first when the one from before refused to open", want: second, then: func(around *surroundings, g *gateways) {
 			g.letGo(first)
-			around.found = []internetGateway{second, first}
-			_ = g.again(context.Background())
+			lookedForAgain(second, first)(around, g)
 		}},
 	}
 	for _, tc := range testCases {
@@ -160,6 +163,15 @@ func TestGateways_OfSeveralTheOneThatIsAsked(
 	}
 }
 
+func lookedForAgain(
+	found ...internetGateway,
+) func(around *surroundings, g *gateways) {
+	return func(around *surroundings, g *gateways) {
+		around.found = found
+		_ = g.again(context.Background())
+	}
+}
+
 func silentThenLater(
 	found ...internetGateway,
 ) func(around *surroundings, g *gateways) {
@@ -167,6 +179,91 @@ func silentThenLater(
 		g.doubt(around.found[0])
 		around.found = found
 	}
+}
+
+type slowSearch struct {
+	*surroundings
+	answer chan struct{}
+}
+
+func (s slowSearch) search(
+	ctx context.Context,
+) ([]internetGateway, error) {
+	<-s.answer
+	return s.surroundings.search(ctx)
+}
+
+func TestGateways_WhoeverComesMeanwhileWaitsForTheSearch(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		around *surroundings
+		want   error
+	}{
+		{name: "that finds one", around: athome(&mockUPnPIGD{})},
+		{name: "that finds none", around: athome(), want: ErrNoIGD},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			first, second := askedAtOnce(t, tc.around)
+
+			require.ErrorIs(t, first, tc.want)
+			require.ErrorIs(t, second, tc.want)
+			assert.Equal(t, 1, tc.around.searches)
+		})
+	}
+}
+
+func askedAtOnce(
+	t *testing.T,
+	around *surroundings,
+) (first, second error) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		slow := slowSearch{surroundings: around, answer: make(chan struct{})}
+		g, answered := newGateways(slow.search, around.addresses), make(chan error, 2)
+		ask := func() {
+			_, err := g.known(t.Context(), network{})
+			answered <- err
+		}
+		go ask()
+		go ask()
+		synctest.Wait()
+		close(slow.answer)
+		first, second = <-answered, <-answered
+	})
+	return first, second
+}
+
+func TestGateways_ASearchThatWasCutShortIsNoAnswerForOthers(
+	t *testing.T,
+) {
+	asking, giveUp := context.WithCancel(t.Context())
+	g := newGateways(func(context.Context) ([]internetGateway, error) {
+		giveUp()
+		return nil, nil
+	}, athome().addresses)
+	require.ErrorIs(t, g.again(asking), ErrNoIGD)
+
+	searches, failure := g.lastSearch()
+
+	assert.Zero(t, searches)
+	assert.NoError(t, failure)
+}
+
+func TestGateways_ASilentOneIsDoubtedOnce(
+	t *testing.T,
+) {
+	around := athome(&mockUPnPIGD{})
+	g := newGateways(around.search, around.addresses)
+	known, err := g.known(t.Context(), network{})
+	require.NoError(t, err)
+
+	g.doubt(known)
+	g.doubt(known)
+
+	assert.Equal(t, []network{home}, g.doubted)
 }
 
 func TestGateways_OneThatDoesNotSayWhichAddressItSees(
