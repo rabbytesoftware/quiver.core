@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"slices"
-	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
@@ -171,23 +169,6 @@ func (l *lifecycle) use(
 	return l.pass(ctx, op, ns, l.UseName)
 }
 
-func (l *lifecycle) passTo(
-	ctx context.Context,
-	method string,
-	ns domain.Namespace,
-) (row domain.Namespace, leave func(), err error) {
-	if changesTheArrow(method) {
-		return l.enter(ctx, strings.TrimPrefix(method, "_"), ns)
-	}
-	return l.use(ctx, "execute", ns)
-}
-
-func changesTheArrow(
-	method string,
-) bool {
-	return slices.Contains([]string{domain.MethodInstall, domain.MethodUpdate, domain.MethodUninstall}, method)
-}
-
 func (l *lifecycle) pass(
 	ctx context.Context,
 	op string,
@@ -284,11 +265,17 @@ func (l *lifecycle) Execute(
 	method string,
 	vars map[string]string,
 ) error {
-	if method == domain.MethodUpdate {
+	switch method {
+	case domain.MethodInstall:
+		_, _, err := l.Install(ctx, ns, vars)
+		return err
+	case domain.MethodUpdate:
 		_, _, err := l.Update(ctx, ns, vars)
 		return err
+	case domain.MethodUninstall:
+		return l.Uninstall(ctx, ns, vars)
 	}
-	row, leave, err := l.passTo(ctx, method, ns)
+	row, leave, err := l.use(ctx, "execute", ns)
 	if err != nil {
 		return err
 	}

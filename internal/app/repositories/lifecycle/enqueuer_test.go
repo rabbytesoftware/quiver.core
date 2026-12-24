@@ -272,3 +272,27 @@ func TestEnqueue_AQueueThatCannotBeWritten(
 	assert.Equal(t, downloadjob.Job{}, job)
 	require.ErrorIs(t, lc.Start(), assert.AnError)
 }
+
+func TestExecute_AnInstallIsTheOrdinaryOne(
+	t *testing.T,
+) {
+	tests := map[domain.ArrowState][]downloadjob.Verb{
+		domain.ArrowStateReady:  {},
+		domain.ArrowStateAbsent: {downloadjob.VerbInstall},
+	}
+	for state, want := range tests {
+		t.Run(string(state), func(t *testing.T) {
+			h := newLifecycle(t, cataloguedArrow(), runtimeIn(&arrowState{state: state}), &mocks.MockGraph{})
+
+			require.NoError(t, h.lc.Execute(t.Context(), row, domain.MethodInstall, nil))
+
+			queue, err := h.queue.Queue(t.Context())
+			require.NoError(t, err)
+			verbs := make([]downloadjob.Verb, 0, len(queue.Jobs))
+			for _, job := range queue.Jobs {
+				verbs = append(verbs, job.Verb)
+			}
+			assert.Equal(t, want, verbs)
+		})
+	}
+}
