@@ -150,6 +150,7 @@ Whoever asks stops waiting as soon as its context ends. What a context ended bef
   - This computer no longer has the address the gateway was found from.
 
   So a replaced router is found at the first question after one that stayed unanswered. It takes up to a lease when it was replaced while the old one was silent already, or when it has the old one's address and refuses.
+- Several gateways can answer: a computer with two network cards may have two routers. The gateway asked is, among those found, the one this process opened that port at while the lease it granted runs; else the one kept from before; else the first that answered. So a close goes to the router that has the mapping, and not to one that knows nothing of it. A gateway that refuses to open a port is no longer kept from before, so the next search may take another. After a restart Quiver doesn't know at which of two gateways a port was opened.
 - **Open** asks each protocol in order and stops at the first that says yes. It remembers until when the router said the port stays open, counted from the moment before it asked, on the wall clock: a computer that slept has lost its leases too.
 - **Close** asks every protocol, because the one that opened the port may have been another process, and each of them has to say yes.
 - One try, over all protocols, has 20 seconds.

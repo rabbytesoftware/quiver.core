@@ -272,6 +272,47 @@ func TestUPnP_Reverse_OnAnotherNetworkNothingIsItsOwn(
 	}
 }
 
+func TestUPnP_Reverse_AsksTheRouterThatOpenedThePort(
+	t *testing.T,
+) {
+	first, second := onTwoCards()
+	opener, other := &mockUPnPIGD{entry: upnpEntry{client: ownIP, description: "quiver"}}, &mockUPnPIGD{entry: upnpEntry{err: fault(noSuchEntry)}}
+	first.upnpIGD, second.upnpIGD = opener, other
+	around := athome()
+	around.found = []internetGateway{first, second}
+	s := upnpIn(around)
+	_, err := s.Forward(t.Context(), 8080, netbridge.ProtocolTCP, time.Hour)
+	require.NoError(t, err)
+	opener.asked = nil
+	around.found = []internetGateway{second, first}
+	require.True(t, s.Available(t.Context()))
+
+	require.NoError(t, s.Reverse(t.Context(), 8080, netbridge.ProtocolTCP))
+
+	assert.Equal(t, []upnpAsked{{action: "delete", port: 8080, protocol: "TCP"}}, opener.asked)
+	assert.Empty(t, other.asked)
+}
+
+func TestUPnP_Forward_AfterARefusalTheFirstToAnswerIsAsked(
+	t *testing.T,
+) {
+	first, second := onTwoCards()
+	refusing, other := &mockUPnPIGD{addErrs: []error{fault(501)}}, &mockUPnPIGD{}
+	first.upnpIGD, second.upnpIGD = refusing, other
+	around := athome()
+	around.found = []internetGateway{first, second}
+	s := upnpIn(around)
+	_, err := s.Forward(t.Context(), 8080, netbridge.ProtocolTCP, time.Hour)
+	require.Error(t, err)
+	around.found = []internetGateway{second, first}
+	require.True(t, s.Available(t.Context()))
+
+	_, err = s.Forward(t.Context(), 8080, netbridge.ProtocolTCP, time.Hour)
+
+	require.NoError(t, err)
+	assert.Equal(t, []upnpAsked{{"add", 8080, "TCP", "10.0.0.4", "quiver", 3600}}, other.asked)
+}
+
 func TestUPnP_SearchesOnceForWhatItAsksOften(
 	t *testing.T,
 ) {

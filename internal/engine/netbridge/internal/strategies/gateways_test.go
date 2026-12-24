@@ -65,7 +65,7 @@ func TestGateways_AreSearchedForOnlyWhenNoneIsKnown(
 		{name: "one found where it was that still doesn't answer", searches: 2, then: silentTwice},
 		{name: "a new look at one that doesn't answer", searches: 4, then: func(around *surroundings, g *gateways, known internetGateway) {
 			silentTwice(around, g, known)
-			_, _ = g.again(context.Background())
+			_ = g.again(context.Background())
 			g.doubt(known)
 		}},
 		{name: "another address of this computer", searches: 2, then: func(around *surroundings, _ *gateways, _ internetGateway) {
@@ -76,11 +76,11 @@ func TestGateways_AreSearchedForOnlyWhenNoneIsKnown(
 		t.Run(tc.name, func(t *testing.T) {
 			around := athome(first)
 			g := newGateways(around.search, around.addresses)
-			known, err := g.known(t.Context())
+			known, err := g.known(t.Context(), network{})
 			require.NoError(t, err)
 
 			tc.then(around, g, known)
-			_, err = g.known(t.Context())
+			_, err = g.known(t.Context(), network{})
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.searches, around.searches)
@@ -94,7 +94,7 @@ func silentTwice(
 	known internetGateway,
 ) {
 	g.doubt(known)
-	_, _ = g.known(context.Background())
+	_, _ = g.known(context.Background(), network{})
 	g.doubt(known)
 }
 
@@ -104,15 +104,69 @@ func TestGateways_AReplacedOneIsFoundWhenTheOldOneIsSilent(
 	old, replacement := &mockUPnPIGD{}, &mockUPnPIGD{}
 	around := athome(old)
 	g := newGateways(around.search, around.addresses)
-	known, err := g.known(t.Context())
+	known, err := g.known(t.Context(), network{})
 	require.NoError(t, err)
 	around.reach("192.168.1.254", replacement)
 	g.doubt(known)
 
-	found, err := g.known(t.Context())
+	found, err := g.known(t.Context(), network{})
 
 	require.NoError(t, err)
 	assert.Equal(t, internetGateway{upnpIGD: replacement, network: network{client: ownIP, gateway: "192.168.1.254"}}, found)
+}
+
+func onTwoCards() (first internetGateway, second internetGateway) {
+	first = internetGateway{upnpIGD: &mockUPnPIGD{}, network: home}
+	second = internetGateway{upnpIGD: &mockUPnPIGD{}, network: network{client: "10.0.0.4", gateway: "10.0.0.1"}}
+	return first, second
+}
+
+func TestGateways_OfSeveralTheOneThatIsAsked(
+	t *testing.T,
+) {
+	first, second := onTwoCards()
+	testCases := []struct {
+		name   string
+		then   func(around *surroundings, g *gateways)
+		madeAt network
+		want   internetGateway
+	}{
+		{name: "the first at the beginning", then: func(*surroundings, *gateways) {}, want: first},
+		{name: "the one the mapping was made at", then: func(*surroundings, *gateways) {}, madeAt: second.network, want: second},
+		{name: "the one from before, though another answers first now", then: silentThenLater(second, first), want: first},
+		{name: "the one the mapping was made at, though another was kept", then: silentThenLater(second, first), madeAt: second.network, want: second},
+		{name: "another when the one from before is gone", then: silentThenLater(second), want: second},
+		{name: "another when the one the mapping was made at is gone", then: silentThenLater(second), madeAt: first.network, want: second},
+		{name: "whichever answers first when the one from before refused to open", want: second, then: func(around *surroundings, g *gateways) {
+			g.letGo(first)
+			around.found = []internetGateway{second, first}
+			_ = g.again(context.Background())
+		}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			around := athome()
+			around.found = []internetGateway{first, second}
+			g := newGateways(around.search, around.addresses)
+			_, err := g.known(t.Context(), network{})
+			require.NoError(t, err)
+
+			tc.then(around, g)
+			asked, err := g.known(t.Context(), tc.madeAt)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want.network, asked.network)
+		})
+	}
+}
+
+func silentThenLater(
+	found ...internetGateway,
+) func(around *surroundings, g *gateways) {
+	return func(around *surroundings, g *gateways) {
+		g.doubt(around.found[0])
+		around.found = found
+	}
 }
 
 func TestGateways_OneThatDoesNotSayWhichAddressItSees(
@@ -121,7 +175,7 @@ func TestGateways_OneThatDoesNotSayWhichAddressItSees(
 	igd := &mockUPnPIGD{}
 	around := &surroundings{ips: []string{ownIP}, found: []internetGateway{{upnpIGD: igd, network: network{client: "<nil>", gateway: homeRouter}}}}
 
-	found, err := newGateways(around.search, around.addresses).known(t.Context())
+	found, err := newGateways(around.search, around.addresses).known(t.Context(), network{})
 
 	require.NoError(t, err)
 	assert.Equal(t, internetGateway{upnpIGD: igd, network: home}, found)
@@ -142,8 +196,8 @@ func TestGateways_NoneToBeHad(
 		t.Run(tc.name, func(t *testing.T) {
 			g := newGateways(tc.around.search, tc.around.addresses)
 
-			_, known := g.known(t.Context())
-			_, again := g.again(t.Context())
+			_, known := g.known(t.Context(), network{})
+			again := g.again(t.Context())
 
 			require.ErrorIs(t, known, tc.want)
 			require.ErrorIs(t, again, tc.want)

@@ -31,6 +31,21 @@ func (g *grants) drop(
 	delete(g.kept, added)
 }
 
+func (g *grants) madeAt(
+	wanted []mapping,
+	now time.Time,
+) network {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, added := range wanted {
+		granted, isKept := g.kept[added]
+		if isKept && now.Before(granted.until) {
+			return granted.network
+		}
+	}
+	return network{}
+}
+
 func (g *grants) runs(
 	added mapping,
 	now time.Time,
