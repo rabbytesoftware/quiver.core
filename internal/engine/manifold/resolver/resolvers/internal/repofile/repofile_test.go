@@ -19,6 +19,7 @@ import (
 
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
 	"github.com/go-git/go-git/v5/plumbing/transport"
@@ -61,15 +62,15 @@ func repository(
 	require.NoError(t, err)
 	_, err = repo.CreateTag("light", released, nil)
 	require.NoError(t, err)
-	link(t, dir, "ARROW.md", "tools/deep.yaml")
-	link(t, dir, "folder", "tools")
-	link(t, dir, "tools/up.yaml", "../arrow.yaml")
-	link(t, dir, "tools/through.yaml", "../folder/up.yaml")
-	link(t, dir, "circle", "circle")
-	link(t, dir, "out", "../../etc/passwd")
-	link(t, dir, "absolute", "/etc/passwd")
-	link(t, dir, "nowhere", "gone")
-	link(t, dir, "itself", ".")
+	link(t, repo, "ARROW.md", "tools/deep.yaml")
+	link(t, repo, "folder", "tools")
+	link(t, repo, "tools/up.yaml", "../arrow.yaml")
+	link(t, repo, "tools/through.yaml", "../folder/up.yaml")
+	link(t, repo, "circle", "circle")
+	link(t, repo, "out", "../../etc/passwd")
+	link(t, repo, "absolute", "/etc/passwd")
+	link(t, repo, "nowhere", "gone")
+	link(t, repo, "itself", ".")
 	commit(t, repo, dir, map[string]string{"arrow.yaml": "newest"})
 	return serve(t, dir, config == refusesOne)
 }
@@ -86,14 +87,26 @@ func noise(
 
 func link(
 	t *testing.T,
-	dir string,
+	repo *gogit.Repository,
 	name string,
 	target string,
 ) {
 	t.Helper()
-	if err := os.Symlink(target, filepath.Join(dir, filepath.FromSlash(name))); err != nil {
-		t.Skipf("no symbolic links here: %v", err)
-	}
+	blob := repo.Storer.NewEncodedObject()
+	blob.SetType(plumbing.BlobObject)
+	writer, err := blob.Writer()
+	require.NoError(t, err)
+	_, err = io.WriteString(writer, target)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	hash, err := repo.Storer.SetEncodedObject(blob)
+	require.NoError(t, err)
+
+	staged, err := repo.Storer.Index()
+	require.NoError(t, err)
+	entry := staged.Add(name)
+	entry.Hash, entry.Mode = hash, filemode.Symlink
+	require.NoError(t, repo.Storer.SetIndex(staged))
 }
 
 func serve(
@@ -153,8 +166,9 @@ func commit(
 		path := filepath.Join(dir, filepath.FromSlash(name))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		_, err := tree.Add(name)
+		require.NoError(t, err)
 	}
-	require.NoError(t, tree.AddWithOptions(&gogit.AddOptions{All: true}))
 	made, err := tree.Commit("change", &gogit.CommitOptions{Author: signature})
 	require.NoError(t, err)
 	return made

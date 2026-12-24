@@ -1,11 +1,15 @@
 package repofile
 
 import (
+	"errors"
+	"fmt"
+	"net/url"
 	"testing"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp/capability"
+	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,6 +55,28 @@ func TestCommitOf(
 
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestIsHostFailure(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "a status", err: plumbing.NewUnexpectedError(errors.New("429")), want: true},
+		{name: "the network", err: &url.Error{Op: "Post", Err: errors.New("reset")}, want: true},
+		{name: "a denial", err: transport.ErrAuthorizationFailed, want: true},
+		{name: "an answer of git", err: errors.New("not our ref")},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			assert.Equal(t, tc.want, isHostFailure(fmt.Errorf("fetch: %w", tc.err)))
 		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
@@ -59,6 +60,15 @@ func (r *remote) fetch(
 	}
 	defer func() { err = errors.Join(err, answer.Close()) }()
 	return into.Take(unwrapped(request.Capabilities, answer))
+}
+
+func isHostFailure(
+	err error,
+) bool {
+	var status *plumbing.UnexpectedError
+	var network net.Error
+	isDenied := errors.Is(err, transport.ErrAuthorizationFailed) || errors.Is(err, transport.ErrAuthenticationRequired)
+	return isDenied || errors.As(err, &status) || errors.As(err, &network)
 }
 
 func unwrapped(
