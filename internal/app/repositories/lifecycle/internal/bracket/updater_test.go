@@ -1081,7 +1081,12 @@ func TestRecord_StampsTheTargetOfTheJob(
 	target := rollingTarget()
 	f := availableFixture(domain.ArrowStateReady)
 	var advanced []domain.Available
-	f.arrow.AdvanceFn = func(_ context.Context, ns domain.Namespace, to domain.Available) error {
+	f.arrow.AdvanceFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+		to domain.Available,
+		_ *manifest.Fetched,
+	) error {
 		assert.Equal(t, rollingRow, ns)
 		advanced = append(advanced, to)
 		return nil

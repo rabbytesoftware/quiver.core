@@ -79,7 +79,7 @@ func TestAdvance_CloneOnlyHost_FetchesTheTargetRef(t *testing.T) {
 			host, installed, target := cloneOnlyTarget("v1.2.0")
 			cat, row := newCloneOnlyCatalog(t, host, tc.ns, tc.kind, installed)
 
-			require.NoError(t, cat.Advance(context.Background(), tc.ns, target))
+			require.NoError(t, cat.Advance(context.Background(), tc.ns, target, nil))
 
 			got := row()
 			assert.Equal(t, tc.ns, got.Namespace)

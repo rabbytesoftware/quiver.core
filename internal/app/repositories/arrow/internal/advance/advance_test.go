@@ -24,7 +24,7 @@ func TestAdvance_MissingRow_ReturnsNotFound(t *testing.T) {
 	m := failOnNetworkManifold(t, nil)
 	cat := newTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), &mocks.Vault{}, m)
 
-	err := cat.Advance(context.Background(), rollingNs(), domain.Available{Ref: "nightly-latest", Commit: "c1"})
+	err := cat.Advance(context.Background(), rollingNs(), domain.Available{Ref: "nightly-latest", Commit: "c1"}, nil)
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrNotFound)
@@ -76,7 +76,7 @@ func TestAdvance_FetchOrCacheFailure_LeavesTheRowUnchanged(
 			}
 			cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, tc.vault, m)
 
-			err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "new222"})
+			err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "new222"}, nil)
 
 			require.ErrorIs(t, err, tc.wantErrIs)
 			got, err := axArrow.Get(context.Background(), ns.String())
@@ -93,7 +93,7 @@ func TestAdvance_EmptyCommit_IsRejectedBeforeAnyFetch(t *testing.T) {
 	v := &mocks.Vault{}
 	cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, v, failOnNetworkManifold(t, nil))
 
-	err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest"})
+	err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest"}, nil)
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrInvalidNamespace)
@@ -139,7 +139,7 @@ func TestAdvance_AsynxFailures_AreMapped(t *testing.T) {
 			m := &mocks.Manifold{ResolveArrowAtCommitResult: &domain.Arrow{Namespace: ns}}
 			cat := newTestable(&arrowStoreMocks.MockCQRS{}, tc.ax, &mocks.Vault{}, m)
 
-			err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "c1"})
+			err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "c1"}, nil)
 
 			require.Error(t, err)
 			if tc.wantErrIs != nil {

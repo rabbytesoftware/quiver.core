@@ -245,7 +245,7 @@ func (s *settler) commitUpdate(
 		return fmt.Errorf("update of %s to %s: %w", ns, target.Ref, apperrors.ErrReleaseMoved)
 	}
 
-	if err := s.arrow.Advance(ctx, ns, target); err != nil {
+	if err := s.arrow.Advance(ctx, ns, target, s.manifests.Target(ns, target)); err != nil {
 		slog.ErrorContext(ctx, "update: advance", "ns", ns, "err", err)
 		return fmt.Errorf("update: advance %s: %w", ns, err)
 	}
@@ -276,7 +276,7 @@ func (s *settler) Record(
 		return fmt.Errorf("update: read %s to record its version: %w", ns, err)
 	}
 	if row.Resolved.Commit != target.Commit {
-		err = s.arrow.Advance(ctx, ns, target)
+		err = s.arrow.Advance(ctx, ns, target, s.manifests.Target(ns, target))
 	}
 	if err != nil {
 		return fmt.Errorf("update: advance %s: %w", ns, err)

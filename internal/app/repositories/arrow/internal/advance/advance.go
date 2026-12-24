@@ -25,6 +25,7 @@ type Advancer interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
 	) error
 	Adopt(
 		ctx context.Context,
@@ -115,6 +116,7 @@ func (a *advancer) Advance(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
+	known *manifest.Fetched,
 ) error {
 	if target.Commit == "" {
 		return fmt.Errorf("advance %s: target has no commit: %w", ns, apperrors.ErrInvalidNamespace)
@@ -128,16 +130,16 @@ func (a *advancer) Advance(
 		return fmt.Errorf("advance %s: %w", ns, apperrors.ErrNotFound)
 	}
 
-	m, raw, filename, err := a.manifestAt(ctx, ns, target, true)
+	read, err := a.targetOnce(ctx, ns, target, known)
 	if err != nil {
-		return fmt.Errorf("advance %s: %w", ns, MapResolveErr(err))
-	}
-
-	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, raw, filename, target)); err != nil {
 		return fmt.Errorf("advance %s: %w", ns, err)
 	}
 
-	return a.sendAdvance(ctx, ns, m, domain.Resolved{
+	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(read.Arrow, read.Raw, read.Filename, target)); err != nil {
+		return fmt.Errorf("advance %s: %w", ns, err)
+	}
+
+	return a.sendAdvance(ctx, ns, read.Arrow, domain.Resolved{
 		Ref:         target.Ref,
 		Commit:      target.Commit,
 		Fingerprint: target.Commit,
@@ -373,21 +375,11 @@ func cacheableAt(
 	return file
 }
 
-// manifestAt is ns's manifest at target's commit. reuse takes the copy the
-// vault holds for that exact commit when there is one; a refresh that must
-// see what the host serves now passes false. A definitive absence is
-// recorded so a version check stops offering the target.
 func (a *advancer) manifestAt(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
-	reuse bool,
 ) (*domain.Arrow, []byte, string, error) {
-	if reuse {
-		if m, file, ok := a.store.CachedAtCommit(ctx, ns, target); ok {
-			return m, file.Content, file.Filename, nil
-		}
-	}
 	m, raw, filename, err := a.manifold.ResolveArrowAtCommit(ctx, ns, target.Ref, target.Commit)
 	if err == nil {
 		return m, raw, filename, nil

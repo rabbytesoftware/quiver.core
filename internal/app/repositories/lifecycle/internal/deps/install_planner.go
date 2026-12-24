@@ -134,7 +134,7 @@ func (p *installPlanner) advanceToAvailable(
 		return nil
 	}
 
-	err = p.arrow.Advance(ctx, ns, *target)
+	err = p.arrow.Advance(ctx, ns, *target, nil)
 	if err == nil {
 		return nil
 	}

@@ -1358,7 +1358,7 @@ func TestAdvance_MovesTheSameRowToTheTarget(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "new222"}))
+	require.NoError(t, cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "new222"}, nil))
 
 	got, err := axArrow.Get(context.Background(), ns.String())
 	require.NoError(t, err)

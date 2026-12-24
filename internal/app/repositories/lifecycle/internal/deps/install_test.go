@@ -10,6 +10,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -211,7 +212,12 @@ func checkFreshTarget(
 			calls = append(calls, "check available")
 			return tc.fresh, tc.checkErr
 		},
-		AdvanceFn: func(_ context.Context, _ domain.Namespace, target domain.Available) error {
+		AdvanceFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			target domain.Available,
+			_ *manifest.Fetched,
+		) error {
 			calls = append(calls, "advance to "+target.Ref)
 			return tc.advanceErr
 		},

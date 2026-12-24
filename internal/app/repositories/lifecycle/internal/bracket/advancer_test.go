@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -36,7 +37,12 @@ func newPatchFixture(state domain.ArrowState, available *domain.Available) *patc
 		CheckAvailableFn: func(context.Context, domain.Namespace) (*domain.Available, error) {
 			return available, nil
 		},
-		AdvanceFn: func(_ context.Context, _ domain.Namespace, target domain.Available) error {
+		AdvanceFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			target domain.Available,
+			_ *manifest.Fetched,
+		) error {
 			f.advanced = append(f.advanced, target)
 			return nil
 		},
@@ -119,7 +125,12 @@ func TestArrowUpdate_BareNamespaceResolvesToCataloguedRow(t *testing.T) {
 	f.arrow.ResolveCataloguedFn = func(context.Context, domain.Namespace) (domain.Namespace, error) {
 		return rollingRow, nil
 	}
-	f.arrow.AdvanceFn = func(_ context.Context, ns domain.Namespace, _ domain.Available) error {
+	f.arrow.AdvanceFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+		_ domain.Available,
+		_ *manifest.Fetched,
+	) error {
 		advancedOn = ns
 		return nil
 	}
@@ -170,7 +181,14 @@ func TestArrowUpdate_Failures(t *testing.T) {
 		{
 			name: "advance fails",
 			arrange: func(f *patchFixture) {
-				f.arrow.AdvanceFn = func(context.Context, domain.Namespace, domain.Available) error { return boom }
+				f.arrow.AdvanceFn = func(
+					context.Context,
+					domain.Namespace,
+					domain.Available,
+					*manifest.Fetched,
+				) error {
+					return boom
+				}
 			},
 		},
 		{
@@ -218,7 +236,12 @@ func newRaceFixture() *raceFixture {
 	f := &raceFixture{log: &callLog{}, state: domain.ArrowStateAbsent, waiting: make(chan struct{})}
 	f.patch = newPatchFixture(domain.ArrowStateAbsent, &target)
 	f.patch.arrow.ExistsFn = func(context.Context, domain.Namespace) (bool, error) { return true, nil }
-	f.patch.arrow.AdvanceFn = func(context.Context, domain.Namespace, domain.Available) error {
+	f.patch.arrow.AdvanceFn = func(
+		context.Context,
+		domain.Namespace,
+		domain.Available,
+		*manifest.Fetched,
+	) error {
 		f.log.add("advance")
 		return nil
 	}
@@ -272,9 +295,14 @@ func TestArrowUpdate_InstallDuringAdvance_WaitsForTheAdvance(
 	entered := make(chan struct{})
 	wait, release := block(entered)
 	advance := f.patch.arrow.AdvanceFn
-	f.patch.arrow.AdvanceFn = func(ctx context.Context, ns domain.Namespace, target domain.Available) error {
+	f.patch.arrow.AdvanceFn = func(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+		known *manifest.Fetched,
+	) error {
 		wait()
-		return advance(ctx, ns, target)
+		return advance(ctx, ns, target, known)
 	}
 
 	patchErr := make(chan error, 1)

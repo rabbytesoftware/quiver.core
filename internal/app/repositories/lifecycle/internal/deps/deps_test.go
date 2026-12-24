@@ -10,6 +10,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -390,7 +391,7 @@ func TestRuntimeOnUninstallEnded_DepAbsent_NoAction(t *testing.T) {
 	uc := newUC(&mocks.MockArrow{}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if stopCalled {
 		t.Fatal("expected no Stop for absent dep")
@@ -430,7 +431,7 @@ func TestRuntimeOnUninstallEnded_DepRunning_Stops(t *testing.T) {
 	}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if !stopCalled {
 		t.Fatal("expected Stop to be called for running dep")
@@ -470,7 +471,7 @@ func TestRuntimeOnUninstallEnded_DepReady_Uninstalls(t *testing.T) {
 	}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if !beginCalled {
 		t.Fatal("expected BeginUninstall for ready dep")
@@ -516,7 +517,7 @@ func TestRuntimeOnUninstallEnded_DepOutdated_Uninstalls(t *testing.T) {
 	}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if !beginCalled {
 		t.Fatal("expected BeginUninstall for outdated dep")
@@ -554,7 +555,7 @@ func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(t *testing.T)
 	uc := newUC(&mocks.MockArrow{}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if stopCalled {
 		t.Fatal("expected no Stop when dep still has other running parents")
@@ -883,7 +884,7 @@ func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(t *testing.T) {
 	uc := newUC(&mocks.MockArrow{}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if stopCalled {
 		t.Fatal("expected no Stop when GetDependents fails")
@@ -1355,7 +1356,7 @@ func TestRuntimeOnUninstallEnded_GraphResolveError_NoOp(t *testing.T) {
 	uc := newUC(&mocks.MockArrow{}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if stopCalled {
 		t.Fatal("expected no Stop when Resolve fails")
@@ -1380,7 +1381,7 @@ func TestRuntimeOnUninstallEnded_GetStateError_Skips(t *testing.T) {
 	uc := newUC(&mocks.MockArrow{}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if stopCalled {
 		t.Fatal("expected no Stop when GetState fails")
@@ -1401,7 +1402,12 @@ func TestRuntimeInstall_OutdatedRow_InstallsItsOwnIdentity(
 			return &domain.Arrow{Namespace: ns, Available: ahead}, nil
 		},
 		CheckAvailableFn: func(context.Context, domain.Namespace) (*domain.Available, error) { return ahead, nil },
-		AdvanceFn: func(_ context.Context, advanced domain.Namespace, target domain.Available) error {
+		AdvanceFn: func(
+			_ context.Context,
+			advanced domain.Namespace,
+			target domain.Available,
+			_ *manifest.Fetched,
+		) error {
 			assert.Equal(t, ns, advanced)
 			advancedTo = append(advancedTo, target)
 			return nil

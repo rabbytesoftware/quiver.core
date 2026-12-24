@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	queuemocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
@@ -273,7 +274,12 @@ func TestLifecycle_Recheck_AdvancesARowNothingIsInstalledFrom(
 			return &domain.Arrow{Namespace: ns}, nil
 		},
 		CheckAvailableFn: func(context.Context, domain.Namespace) (*domain.Available, error) { return &target, nil },
-		AdvanceFn: func(_ context.Context, _ domain.Namespace, got domain.Available) error {
+		AdvanceFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			got domain.Available,
+			_ *manifest.Fetched,
+		) error {
 			advanced = append(advanced, got)
 			return nil
 		},

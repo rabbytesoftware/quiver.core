@@ -101,7 +101,7 @@ func (a *advancer) advanceCatalogued(
 		return models.UpdateResult{Available: &target}, err
 	}
 
-	if err := a.arrow.Advance(ctx, ns, target); err != nil {
+	if err := a.arrow.Advance(ctx, ns, target, nil); err != nil {
 		return models.UpdateResult{}, fmt.Errorf("update: %w", err)
 	}
 	advanced, err := a.arrow.Get(ctx, ns)

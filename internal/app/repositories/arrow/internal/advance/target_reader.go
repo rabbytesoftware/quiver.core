@@ -37,6 +37,21 @@ func (a *advancer) readTarget(
 	return *known, nil
 }
 
+func (a *advancer) targetOnce(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+	known *manifest.Fetched,
+) (manifest.Fetched, error) {
+	if cached := a.cachedTarget(ctx, ns, target); cached != nil {
+		return *cached, nil
+	}
+	if known != nil {
+		return *known, nil
+	}
+	return a.askTarget(ctx, ns, target)
+}
+
 func (a *advancer) cachedTarget(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -54,7 +69,7 @@ func (a *advancer) askTarget(
 	ns domain.Namespace,
 	target domain.Available,
 ) (manifest.Fetched, error) {
-	m, raw, filename, err := a.manifestAt(ctx, ns, target, false)
+	m, raw, filename, err := a.manifestAt(ctx, ns, target)
 	if err != nil {
 		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, MapResolveErr(err))
 	}

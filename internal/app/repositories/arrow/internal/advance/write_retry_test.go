@@ -33,7 +33,7 @@ func TestWrites_VersionConflict_AreSentAgain(t *testing.T) {
 			name:      "advance: a conflict the retry wins",
 			conflicts: 1,
 			write: func(ctx context.Context, cat advance.Advancer, ns domain.Namespace) error {
-				return cat.Advance(ctx, ns, target)
+				return cat.Advance(ctx, ns, target, nil)
 			},
 			wantSends: 2,
 			want: func(t *testing.T, row domain.Arrow) {
@@ -45,7 +45,7 @@ func TestWrites_VersionConflict_AreSentAgain(t *testing.T) {
 			name:      "advance: conflicts that never stop",
 			conflicts: 99,
 			write: func(ctx context.Context, cat advance.Advancer, ns domain.Namespace) error {
-				return cat.Advance(ctx, ns, target)
+				return cat.Advance(ctx, ns, target, nil)
 			},
 			wantSends: 3,
 			wantErr:   apperrors.ErrStateViolation,

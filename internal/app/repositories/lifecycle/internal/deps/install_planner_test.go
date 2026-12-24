@@ -9,6 +9,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -152,7 +153,12 @@ func checkInstallJudge(
 		return tc.unmoved, tc.unmovedErr
 	}
 	l.arrow.CheckAvailableFn = func(context.Context, domain.Namespace) (*domain.Available, error) { return &newer, tc.checkErr }
-	l.arrow.AdvanceFn = func(_ context.Context, _ domain.Namespace, target domain.Available) error {
+	l.arrow.AdvanceFn = func(
+		_ context.Context,
+		_ domain.Namespace,
+		target domain.Available,
+		_ *manifest.Fetched,
+	) error {
 		row.Resolved = domain.Resolved{Ref: target.Ref, Commit: target.Commit}
 		return nil
 	}
