@@ -2,20 +2,17 @@ package settle
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 const (
-	// commitTimeout bounds closing an update bracket: one live ref listing
-	// and one manifest fetch, each already bounded by the manifold's own
-	// fetch timeout.
-	commitTimeout = 2 * time.Minute
-	// restoreTimeout bounds putting the installed manifest back after a
-	// bracket failed, which must happen even when the caller gave up.
+	commitTimeout  = 2 * time.Minute
 	restoreTimeout = 30 * time.Second
 )
 
@@ -26,6 +23,9 @@ type Settler interface {
 	HoldBadge(
 		ns domain.Namespace,
 	) bool
+	Outcome(
+		ns domain.Namespace,
+	) (<-chan error, func())
 	OnUpdateEnded(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -34,6 +34,15 @@ type Settler interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	)
+	RestoreInterrupted(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	Record(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+	) error
 	RetireLeft(
 		ctx context.Context,
 	)
@@ -45,7 +54,9 @@ type settler struct {
 	targets       Targets
 	commits       Commits
 	deps          TargetDeps
+	manifests     Manifests
 	holds         *badgeHolds
+	results       *outcomes
 	commitTimeout time.Duration
 }
 
@@ -55,6 +66,7 @@ func New(
 	targets Targets,
 	commits Commits,
 	deps TargetDeps,
+	manifests Manifests,
 	opts ...Option,
 ) Settler {
 	s := &settler{
@@ -63,7 +75,9 @@ func New(
 		targets:       targets,
 		commits:       commits,
 		deps:          deps,
+		manifests:     manifests,
 		holds:         &badgeHolds{dirty: map[domain.Namespace]bool{}},
+		results:       &outcomes{listeners: map[domain.Namespace]chan error{}},
 		commitTimeout: commitTimeout,
 	}
 	for _, o := range opts {
@@ -103,6 +117,26 @@ func (s *settler) RestoreAbandoned(
 	s.restoreAndRetire(restoreCtx, ns)
 }
 
+func (s *settler) RestoreInterrupted(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	isRestored, err := s.stageInstalled(ctx, ns)
+	if err != nil {
+		return err
+	}
+	if isRestored {
+		s.retireAfterRestore(ctx, ns)
+	}
+	return s.reconciled(ctx, ns)
+}
+
+func (s *settler) Outcome(
+	ns domain.Namespace,
+) (<-chan error, func()) {
+	return s.results.listen(ns)
+}
+
 func (s *settler) OnUpdateEnded(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
@@ -114,12 +148,20 @@ func (s *settler) OnUpdateEnded(
 		return
 	}
 
-	go func() {
-		settleCtx, cancel := s.commits.Bound(context.WithoutCancel(ctx), s.commitTimeout)
-		defer cancel()
-		defer s.releaseSettled(settleCtx, rt.Ref)
-		s.settleUpdate(settleCtx, rt, target, recorded)
-	}()
+	go s.settle(context.WithoutCancel(ctx), rt, target, recorded)
+}
+
+func (s *settler) settle(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+	target domain.Available,
+	recorded bool,
+) {
+	settleCtx, cancel := s.commits.Bound(ctx, s.commitTimeout)
+	defer cancel()
+	outcome := s.settleUpdate(settleCtx, rt, target, recorded)
+	s.releaseSettled(settleCtx, rt.Ref)
+	s.results.publish(rt.Ref, outcome)
 }
 
 // releaseSettled re-derives ns's badge from the row and lets the row go. A
@@ -153,33 +195,49 @@ func (s *settler) settleUpdate(
 	rt domainRuntime.ArrowRuntime,
 	target domain.Available,
 	recorded bool,
-) {
-	succeeded := rt.LastReturn != nil && rt.LastReturn.Outcome == domainRuntime.ExecutionOutcomeSuccess
+) error {
+	failure := runFailure(rt)
 	if !recorded {
-		slog.WarnContext(ctx, "update: no target recorded for a finished update", "ns", rt.Ref, "succeeded", succeeded)
-		return
+		slog.WarnContext(ctx, "update: no target recorded for a finished update", "ns", rt.Ref, "failure", failure)
+		return failure
 	}
-	committed := succeeded && s.commitUpdate(ctx, rt.Ref, target)
+	if failure == nil {
+		failure = s.commitUpdate(ctx, rt.Ref, target)
+	}
 	closingCtx, cancel, ok := s.afterSettle(ctx)
 	if !ok {
-		return
+		return failure
 	}
 	defer cancel()
-	if !committed {
+	if failure != nil {
 		s.restoreAndRetire(closingCtx, rt.Ref)
-		return
+		return failure
 	}
 	s.retireAfterCommit(closingCtx, rt.Ref)
+	return nil
 }
 
 func (s *settler) restoreAndRetire(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {
-	if !s.restoreInstalled(ctx, ns) {
+	isRestored, err := s.stageInstalled(ctx, ns)
+	if err != nil {
+		slog.WarnContext(ctx, "update: restore the installed manifest", "ns", ns, "err", err)
+	}
+	if !isRestored {
 		return
 	}
 	s.retireAfterRestore(ctx, ns)
+}
+
+func runFailure(
+	rt domainRuntime.ArrowRuntime,
+) error {
+	if rt.LastReturn.Succeeded() {
+		return nil
+	}
+	return fmt.Errorf("update of %s: %w", rt.Ref, apperrors.ErrStepFailed)
 }
 
 // afterSettle gives the writes that close a settling their own context once
@@ -200,32 +258,69 @@ func (s *settler) afterSettle(
 	return fresh, cancel, true
 }
 
-// commitUpdate stamps target as installed only if it is still what its ref
-// names: when the target moved while its update ran, the installed bits are
-// not the target's, so nothing is stamped and the row stays outdated. The
-// worst case is an extra update, never a missed one. It reports whether the
-// row advanced.
 func (s *settler) commitUpdate(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+) error {
+	moved := s.targetMoved(ctx, ns, target)
+	if ctx.Err() != nil {
+		return fmt.Errorf("update: record the target of %s: %w", ns, ctx.Err())
+	}
+	if moved {
+		slog.WarnContext(ctx, "update: target moved during update",
+			"ns", ns, "ref", target.Ref, "commit", target.Commit)
+		return fmt.Errorf("update of %s to %s: %w", ns, target.Ref, apperrors.ErrReleaseMoved)
+	}
+
+	if err := s.arrow.Advance(ctx, ns, target); err != nil {
+		slog.ErrorContext(ctx, "update: advance", "ns", ns, "err", err)
+		return fmt.Errorf("update: advance %s: %w", ns, err)
+	}
+	return nil
+}
+
+func (s *settler) targetMoved(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
 ) bool {
 	unmoved, err := s.arrow.TargetUnmoved(ctx, ns, target)
 	if err != nil {
-		slog.WarnContext(ctx, "update: re-resolve target", "ns", ns, "err", err)
+		slog.WarnContext(ctx, "update: is the target still the same, recording the one that ran",
+			"ns", ns, "ref", target.Ref, "commit", target.Commit, "err", err)
 		return false
 	}
-	if !unmoved {
-		slog.WarnContext(ctx, "update: target moved during update",
-			"ns", ns, "ref", target.Ref, "commit", target.Commit)
-		return false
-	}
+	return !unmoved
+}
 
-	if err := s.arrow.Advance(ctx, ns, target); err != nil {
-		slog.ErrorContext(ctx, "update: advance", "ns", ns, "err", err)
-		return false
+func (s *settler) Record(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+) error {
+	row, err := s.arrow.Get(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("update: read %s to record its version: %w", ns, err)
 	}
-	return true
+	if row.Resolved.Commit != target.Commit {
+		err = s.arrow.Advance(ctx, ns, target)
+	}
+	if err != nil {
+		return fmt.Errorf("update: advance %s: %w", ns, err)
+	}
+	s.retireAfterCommit(ctx, ns)
+	return s.reconciled(ctx, ns)
+}
+
+func (s *settler) reconciled(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if err := s.runtime.ReconcileVersionBadge(ctx, ns); err != nil {
+		return fmt.Errorf("update: reconcile the badge of %s: %w", ns, err)
+	}
+	return nil
 }
 
 // reconcileBadge lands the runtime badge on the row as the settled update
@@ -246,22 +341,20 @@ func (s *settler) reconcileBadge(
 	}
 }
 
-func (s *settler) restoreInstalled(
+func (s *settler) stageInstalled(
 	ctx context.Context,
 	ns domain.Namespace,
-) bool {
+) (isRestored bool, err error) {
 	row, err := s.arrow.Get(ctx, ns)
 	if err != nil {
-		slog.WarnContext(ctx, "update: read row to restore its installed manifest", "ns", ns, "err", err)
-		return false
+		return false, fmt.Errorf("read %s to restore its installed manifest: %w", ns, err)
 	}
-	if row == nil || row.Resolved.Commit == "" {
-		return false
+	installed := s.manifests.Installed(ns, domain.Available{Ref: row.Resolved.Ref, Commit: row.Resolved.Commit})
+	if installed == nil {
+		return false, nil
 	}
-	installed := domain.Available{Ref: row.Resolved.Ref, Commit: row.Resolved.Commit}
-	if _, err := s.arrow.RefreshToTarget(ctx, ns, installed); err != nil {
-		slog.WarnContext(ctx, "update: restore the installed manifest", "ns", ns, "err", err)
-		return false
+	if _, err := s.arrow.StageTarget(ctx, ns, *installed); err != nil {
+		return false, fmt.Errorf("restore the installed manifest of %s: %w", ns, err)
 	}
-	return true
+	return true, nil
 }

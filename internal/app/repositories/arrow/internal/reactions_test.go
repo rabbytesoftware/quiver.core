@@ -46,6 +46,11 @@ func (h *recordingHub) BroadcastCollection(
 ) {
 }
 
+func (h *recordingHub) BroadcastDownloads(
+	apphub.DownloadEvent,
+) {
+}
+
 func (h *recordingHub) count() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()

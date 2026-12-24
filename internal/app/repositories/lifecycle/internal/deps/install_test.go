@@ -28,40 +28,55 @@ func (b refusedBrackets) Open(
 	return nil, b.err
 }
 
+type refusedBracketCase struct {
+	name string
+	plan models.Plan
+}
+
 func TestRuntimeInstall_BracketRefused_BeginsNothing(
 	t *testing.T,
 ) {
 	boom := errors.New("boom")
 	dep := domain.Namespace("github.com/user/dep@stable")
 
-	testCases := []struct {
-		name string
-		plan models.Plan
-	}{
+	testCases := []refusedBracketCase{
 		{name: "the row's own bracket"},
 		{name: "a dependency's bracket", plan: models.Plan{{Namespace: dep, Type: domain.ToolDep}}},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			began := false
-			a := &mocks.MockArrow{ExistsFn: func(context.Context, domain.Namespace) (bool, error) { return true, nil }}
-			rt := &mocks.MockRuntime{
-				BeginInstallFn: func(context.Context, domain.Namespace, map[string]string) error {
-					began = true
-					return nil
-				},
-			}
-			g := &mocks.MockGraph{ResolveFn: func(context.Context, domain.Namespace) (models.Plan, error) { return tc.plan, nil }}
-			uc := newUC(a, rt, g)
-			uc.deps.brackets = refusedBrackets{err: boom}
-
-			_, err := uc.Install(context.Background(), rollingRow, nil)
-
-			require.ErrorIs(t, err, boom)
-			assert.False(t, began)
-		})
+		t.Run(tc.name, func(t *testing.T) { checkRefusedBracket(t, tc, boom) })
 	}
+}
+
+func checkRefusedBracket(
+	t *testing.T,
+	tc refusedBracketCase,
+	boom error,
+) {
+	began := false
+	a := &mocks.MockArrow{ExistsFn: func(context.Context, domain.Namespace) (bool, error) { return true, nil }}
+	rt := &mocks.MockRuntime{
+		BeginInstallFn: func(context.Context, domainRuntime.RunOrder) error {
+			began = true
+			return nil
+		},
+	}
+	g := &mocks.MockGraph{ResolveFn: func(context.Context, domain.Namespace) (models.Plan, error) { return tc.plan, nil }}
+	uc := newUC(a, rt, g)
+	uc.deps.brackets = refusedBrackets{err: boom}
+
+	_, err := uc.Install(context.Background(), rollingRow, nil)
+
+	require.ErrorIs(t, err, boom)
+	assert.False(t, began)
+}
+
+type bracketStateCase struct {
+	name     string
+	second   domain.ArrowState
+	stateErr error
+	wantErr  error
 }
 
 func TestInstallOneDep_StateUnderTheBracket(
@@ -69,54 +84,52 @@ func TestInstallOneDep_StateUnderTheBracket(
 ) {
 	boom := errors.New("boom")
 
-	testCases := []struct {
-		name     string
-		second   domain.ArrowState
-		stateErr error
-		wantErr  error
-	}{
+	testCases := []bracketStateCase{
 		{name: "installed meanwhile", second: domain.ArrowStateReady},
 		{name: "unreadable", stateErr: boom, wantErr: boom},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			reads := 0
-			began := false
-			rt := &mocks.MockRuntime{
-				GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
-					reads++
-					if reads == 1 {
-						return domain.ArrowStateAbsent, nil
-					}
-					return tc.second, tc.stateErr
-				},
-				ListenEndedFn: func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-					ch := make(chan domainRuntime.ArrowRuntime, 1)
-					ch <- domainRuntime.ArrowRuntime{}
-					return ch, func() {}, nil
-				},
-				BeginInstallFn: func(context.Context, domain.Namespace, map[string]string) error {
-					began = true
-					return nil
-				},
-			}
-
-			err := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).installOneDep(context.Background(), "github.com/user/dep@stable")
-
-			if tc.wantErr != nil {
-				require.ErrorIs(t, err, tc.wantErr)
-			} else {
-				require.NoError(t, err)
-			}
-			assert.False(t, began)
-		})
+		t.Run(tc.name, func(t *testing.T) { checkStateUnderTheBracket(t, tc) })
 	}
 }
 
-func TestRuntimeVerbs_UnresolvedNamespace_BeginNothing(
+func checkStateUnderTheBracket(
 	t *testing.T,
+	tc bracketStateCase,
 ) {
+	reads := 0
+	began := false
+	rt := &mocks.MockRuntime{
+		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
+			reads++
+			if reads == 1 {
+				return domain.ArrowStateAbsent, nil
+			}
+			return tc.second, tc.stateErr
+		},
+		ListenEndedFn: func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+			ch := make(chan domainRuntime.ArrowRuntime, 1)
+			ch <- domainRuntime.ArrowRuntime{}
+			return ch, func() {}, nil
+		},
+		BeginInstallFn: func(context.Context, domainRuntime.RunOrder) error {
+			began = true
+			return nil
+		},
+	}
+
+	err := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).installOneDep(context.Background(), "github.com/user/dep@stable")
+
+	if tc.wantErr != nil {
+		require.ErrorIs(t, err, tc.wantErr)
+	} else {
+		require.NoError(t, err)
+	}
+	assert.False(t, began)
+}
+
+func TestRuntimeVerbs_UnresolvedNamespace_BeginNothing(t *testing.T) {
 	a := &mocks.MockArrow{
 		ResolveCataloguedFn: func(context.Context, domain.Namespace) (domain.Namespace, error) {
 			return "", assert.AnError
@@ -154,23 +167,25 @@ func TestRuntimeOnEnded_Update_HandsOverToTheSettling(
 	assert.Equal(t, []domainRuntime.ArrowRuntime{ended}, uc.updatesEnded)
 }
 
+type freshTargetCase struct {
+	name        string
+	state       domain.ArrowState
+	available   *domain.Available
+	fresh       *domain.Available
+	checkErr    error
+	advanceErr  error
+	getErr      error
+	wantAdvance string
+	wantErr     error
+}
+
 func TestRuntimeInstall_AbsentRowWithAvailable_InstallsTheTarget(
 	t *testing.T,
 ) {
 	recorded := &domain.Available{Ref: "v1.1.0", Commit: "c2"}
 	fresher := &domain.Available{Ref: "v1.2.0", Commit: "c3"}
 	boom := errors.New("boom")
-	testCases := []struct {
-		name        string
-		state       domain.ArrowState
-		available   *domain.Available
-		fresh       *domain.Available
-		checkErr    error
-		advanceErr  error
-		getErr      error
-		wantAdvance string
-		wantErr     error
-	}{
+	testCases := []freshTargetCase{
 		{name: "absent with a release ahead", state: domain.ArrowStateAbsent, available: recorded, fresh: recorded, wantAdvance: "v1.1.0"},
 		{name: "a newer release cut since the check", state: domain.ArrowStateAbsent, available: recorded, fresh: fresher, wantAdvance: "v1.2.0"},
 		{name: "never installed with a release ahead", available: recorded, fresh: recorded, wantAdvance: "v1.1.0"},
@@ -183,51 +198,56 @@ func TestRuntimeInstall_AbsentRowWithAvailable_InstallsTheTarget(
 		{name: "row unreadable", state: domain.ArrowStateAbsent, getErr: boom, wantErr: boom},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			var calls []string
-			a := &mocks.MockArrow{
-				ExistsFn: func(context.Context, domain.Namespace) (bool, error) { return true, nil },
-				GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-					return &domain.Arrow{Namespace: ns, Available: tc.available}, tc.getErr
-				},
-				CheckAvailableFn: func(context.Context, domain.Namespace) (*domain.Available, error) {
-					calls = append(calls, "check available")
-					return tc.fresh, tc.checkErr
-				},
-				AdvanceFn: func(_ context.Context, _ domain.Namespace, target domain.Available) error {
-					calls = append(calls, "advance to "+target.Ref)
-					return tc.advanceErr
-				},
-			}
-			rt := &mocks.MockRuntime{
-				GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) { return tc.state, nil },
-				BeginInstallFn: func(context.Context, domain.Namespace, map[string]string) error {
-					calls = append(calls, "begin install")
-					return nil
-				},
-			}
-			g := &mocks.MockGraph{ResolveFn: func(context.Context, domain.Namespace) (models.Plan, error) {
-				calls = append(calls, "resolve deps")
-				return nil, nil
-			}}
-
-			began, err := newUC(a, rt, g).Install(context.Background(), rollingRow, nil)
-
-			var want []string
-			if tc.available != nil {
-				want = append(want, "check available")
-			}
-			if tc.wantAdvance != "" {
-				want = append(want, "advance to "+tc.wantAdvance)
-			}
-			if tc.wantErr != nil {
-				require.ErrorIs(t, err, tc.wantErr)
-				assert.Equal(t, want, calls)
-				return
-			}
-			require.NoError(t, err)
-			assert.True(t, began)
-			assert.Equal(t, append(want, "resolve deps", "begin install"), calls)
-		})
+		t.Run(tc.name, func(t *testing.T) { checkFreshTarget(t, tc) })
 	}
+}
+
+func checkFreshTarget(
+	t *testing.T,
+	tc freshTargetCase,
+) {
+	var calls []string
+	a := &mocks.MockArrow{
+		ExistsFn: func(context.Context, domain.Namespace) (bool, error) { return true, nil },
+		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+			return &domain.Arrow{Namespace: ns, Available: tc.available}, tc.getErr
+		},
+		CheckAvailableFn: func(context.Context, domain.Namespace) (*domain.Available, error) {
+			calls = append(calls, "check available")
+			return tc.fresh, tc.checkErr
+		},
+		AdvanceFn: func(_ context.Context, _ domain.Namespace, target domain.Available) error {
+			calls = append(calls, "advance to "+target.Ref)
+			return tc.advanceErr
+		},
+	}
+	rt := &mocks.MockRuntime{
+		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) { return tc.state, nil },
+		BeginInstallFn: func(context.Context, domainRuntime.RunOrder) error {
+			calls = append(calls, "begin install")
+			return nil
+		},
+	}
+	g := &mocks.MockGraph{ResolveFn: func(context.Context, domain.Namespace) (models.Plan, error) {
+		calls = append(calls, "resolve deps")
+		return nil, nil
+	}}
+
+	began, err := newUC(a, rt, g).Install(context.Background(), rollingRow, nil)
+
+	var want []string
+	if tc.available != nil {
+		want = append(want, "check available")
+	}
+	if tc.wantAdvance != "" {
+		want = append(want, "advance to "+tc.wantAdvance)
+	}
+	if tc.wantErr != nil {
+		require.ErrorIs(t, err, tc.wantErr)
+		assert.Equal(t, want, calls)
+		return
+	}
+	require.NoError(t, err)
+	assert.True(t, began)
+	assert.Equal(t, append(want, "resolve deps", "resolve deps", "begin install"), calls)
 }

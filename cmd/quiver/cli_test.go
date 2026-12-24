@@ -99,22 +99,6 @@ func TestShouldManageDaemon(t *testing.T) {
 	}
 }
 
-// serveRuntimeSocket answers GET /v0/runtime on a Unix socket.
-func serveRuntimeSocket(t *testing.T, socket, runtimesJSON string) {
-	t.Helper()
-	listener, err := net.Listen("unix", socket)
-	require.NoError(t, err)
-
-	srv := &http.Server{
-		ReadHeaderTimeout: time.Second,
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte(`{"success":true,"data":` + runtimesJSON + `}`))
-		}),
-	}
-	go func() { _ = srv.Serve(listener) }()
-	t.Cleanup(func() { _ = srv.Close() })
-}
-
 // sleepProcess spawns a short-lived child whose PID can be signalled safely.
 func sleepProcess(t *testing.T) int {
 	t.Helper()
@@ -153,19 +137,6 @@ func TestStopIdleDaemon_DeadSocketIsNoop(t *testing.T) {
 	assert.NoError(t, err, "pid file must survive when the socket is dead")
 }
 
-func TestStopIdleDaemon_ActiveRuntimeKeepsDaemon(t *testing.T) {
-	mgr := newTestManager(t)
-	pid := sleepProcess(t)
-	require.NoError(t, os.WriteFile(mgr.PIDFile, []byte(strconv.Itoa(pid)), 0o600))
-	serveRuntimeSocket(t, mgr.Socket,
-		`[{"namespace":"github.com/u/r","state":"running"}]`)
-
-	stopIdleDaemon(context.Background(), mgr)
-
-	_, err := os.Stat(mgr.PIDFile)
-	assert.NoError(t, err, "active runtime must keep the daemon alive")
-}
-
 func TestStopIdleDaemon_ProbeFailureKeepsDaemon(t *testing.T) {
 	mgr := newTestManager(t)
 	pid := sleepProcess(t)
@@ -188,32 +159,57 @@ func TestStopIdleDaemon_ProbeFailureKeepsDaemon(t *testing.T) {
 	assert.NoError(t, statErr, "unprobeable daemon must be left alone")
 }
 
-func TestStopIdleDaemon_IdleDaemonIsStopped(t *testing.T) {
-	mgr := newTestManager(t)
-	pid := sleepProcess(t)
-	require.NoError(t, os.WriteFile(mgr.PIDFile, []byte(strconv.Itoa(pid)), 0o600))
-	serveRuntimeSocket(t, mgr.Socket,
-		`[{"namespace":"github.com/u/r","state":"ready"}]`)
-
-	stopIdleDaemon(context.Background(), mgr)
-
-	_, err := os.Stat(mgr.PIDFile)
-	assert.True(t, os.IsNotExist(err), "idle daemon must be stopped and pid file removed")
+func serveDaemon(
+	t *testing.T,
+	socket string,
+	answers map[string]string,
+) {
+	t.Helper()
+	listener, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	srv := &http.Server{
+		ReadHeaderTimeout: time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"success":true,"data":` + answers[r.URL.Path] + `}`))
+		}),
+	}
+	go func() { _ = srv.Serve(listener) }()
+	t.Cleanup(func() { _ = srv.Close() })
 }
 
-// An update whose steps ended reads ready or outdated while its commit is
-// still advancing the row: stopping the daemon then would lose the commit.
-func TestStopIdleDaemon_SettlingUpdateKeepsDaemon(t *testing.T) {
-	mgr := newTestManager(t)
-	pid := sleepProcess(t)
-	require.NoError(t, os.WriteFile(mgr.PIDFile, []byte(strconv.Itoa(pid)), 0o600))
-	serveRuntimeSocket(t, mgr.Socket,
-		`[{"namespace":"github.com/u/r@nightly","state":"outdated","settling":true}]`)
+func TestStopIdleDaemon_OnlyWhenNothingGoesOn(
+	t *testing.T,
+) {
+	idle := `[{"namespace":"github.com/u/r","state":"ready"}]`
+	empty := `{"paused":false,"jobs":[]}`
+	testCases := []struct {
+		name      string
+		runtimes  string
+		downloads string
+		stopped   bool
+	}{
+		{"nothing", idle, empty, true},
+		{"an arrow runs", `[{"namespace":"github.com/u/r","state":"running"}]`, empty, false},
+		{"an update settles", `[{"namespace":"github.com/u/r","state":"outdated","settling":true}]`, empty, false},
+		{"a job waits", idle, `{"paused":false,"jobs":[{"id":"a","stage":"queued"}]}`, false},
+		{"a job downloads", idle, `{"paused":false,"jobs":[{"id":"a","stage":"downloading"}]}`, false},
+		{"the queue is paused", idle, `{"paused":true,"jobs":[{"id":"a","stage":"downloading"}]}`, true},
+		{"a job installs while the queue is paused", idle, `{"paused":true,"jobs":[{"id":"a","stage":"installing"}]}`, false},
+		{"only finished jobs", idle, `{"paused":false,"jobs":[{"id":"a","stage":"failed"}]}`, true},
+		{"the queue cannot be read", idle, `"?"`, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr := newTestManager(t)
+			require.NoError(t, os.WriteFile(mgr.PIDFile, []byte(strconv.Itoa(sleepProcess(t))), 0o600))
+			serveDaemon(t, mgr.Socket, map[string]string{"/v0/runtime": tc.runtimes, "/v0/download": tc.downloads})
 
-	stopIdleDaemon(context.Background(), mgr)
+			stopIdleDaemon(t.Context(), mgr)
 
-	_, err := os.Stat(mgr.PIDFile)
-	assert.NoError(t, err, "a settling update must keep the daemon alive")
+			_, err := os.Stat(mgr.PIDFile)
+			assert.Equal(t, tc.stopped, os.IsNotExist(err))
+		})
+	}
 }
 
 func TestRootCommand_HasCLICommands(t *testing.T) {

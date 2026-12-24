@@ -39,6 +39,7 @@ func (c EndExecution) EmitEvent(
 		Steps:        exec.Steps,
 		StepsSkipped: exec.StepsSkipped,
 		Variables:    exec.Variables,
+		JobID:        exec.JobID,
 	}
 
 	newState := stateAfterEnd(exec.Method, c.Outcome)

@@ -9,6 +9,7 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
@@ -66,43 +67,58 @@ func Wait(
 	}
 }
 
+func ResultOf(
+	runtime apidto.ArrowRuntimeDTO,
+	method string,
+	previous *apidto.ReturnDTO,
+) (res Result, ran bool) {
+	return (&waiter{method: method, previous: previous}).resultOf(runtime)
+}
+
 type waiter struct {
 	method   string
 	previous *apidto.ReturnDTO
-	// began records an event showing a run of method active. It tells this
-	// run's return apart from the previous one on a daemon whose returns
-	// carry no execution ID.
-	began bool
+	began    bool
 }
 
-// terminal checks whether an event carries this run's return.
-func (w *waiter) terminal(evt apidto.ArrowRuntimeDTO) (Result, bool) {
-	if evt.ActiveRun != nil {
-		w.began = w.began || MatchesMethod(evt.ActiveRun.Method, w.method)
+func (w *waiter) terminal(
+	event apidto.ArrowRuntimeDTO,
+) (Result, bool) {
+	if event.ActiveRun != nil {
+		w.began = w.began || MatchesMethod(event.ActiveRun.Method, w.method)
 		return Result{}, false
 	}
-	if evt.LastReturn == nil || !MatchesMethod(evt.LastReturn.Method, w.method) {
-		return Result{}, false
-	}
-	if !w.isNew(evt.LastReturn) {
-		return Result{}, false
-	}
-
-	res := Result{
-		Outcome: evt.LastReturn.Outcome,
-		State:   evt.State,
-		Steps:   evt.LastReturn.Steps,
-	}
-	for i := range evt.LastReturn.Steps {
-		if evt.LastReturn.Steps[i].Status == "failed" {
-			res.FailedStep = &evt.LastReturn.Steps[i]
-			break
-		}
-	}
-	return res, true
+	return w.resultOf(event)
 }
 
-func (w *waiter) isNew(ret *apidto.ReturnDTO) bool {
+func (w *waiter) resultOf(
+	event apidto.ArrowRuntimeDTO,
+) (Result, bool) {
+	ended := event.LastReturn
+	if ended == nil || !MatchesMethod(ended.Method, w.method) || !w.isNew(ended) {
+		return Result{}, false
+	}
+	return Result{
+		Outcome:    ended.Outcome,
+		State:      event.State,
+		Steps:      ended.Steps,
+		FailedStep: failedStepOf(ended.Steps),
+	}, true
+}
+
+func failedStepOf(
+	steps []apidto.StepProgressDTO,
+) *apidto.StepProgressDTO {
+	failed := slices.IndexFunc(steps, func(step apidto.StepProgressDTO) bool { return step.Status == "failed" })
+	if failed < 0 {
+		return nil
+	}
+	return &steps[failed]
+}
+
+func (w *waiter) isNew(
+	ret *apidto.ReturnDTO,
+) bool {
 	if w.previous == nil {
 		return true
 	}

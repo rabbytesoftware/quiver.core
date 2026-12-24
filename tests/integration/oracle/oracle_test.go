@@ -43,10 +43,10 @@ func (s *OracleSuite) TestOracle_ConsistencyAfterUninstall() {
 	s.Equal(http.StatusCreated, tc.Add(ns))
 	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 60*time.Second)
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, 60*time.Second)
 
-	// After uninstall: state=absent, list still shows it, vault entry preserved.
 	kit.AssertConsistency(s.T(), env, tc, ns, domain.ArrowStateAbsent, true, true)
 }
 
@@ -58,11 +58,11 @@ func (s *OracleSuite) TestOracle_ConsistencyAfterRemove() {
 	s.Equal(http.StatusCreated, tc.Add(ns))
 	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 60*time.Second)
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, 60*time.Second)
 	s.Equal(http.StatusOK, tc.Remove(ns))
 
-	// After remove: resolves live as absent, not in list, vault entry preserved (cache).
 	kit.AssertConsistency(s.T(), env, tc, ns, domain.ArrowStateAbsent, false, true)
 }
 
@@ -99,15 +99,14 @@ func (s *OracleSuite) TestOracle_PhantomDepEdges() {
 	s.Equal(http.StatusCreated, tc.Add(nsA))
 	s.Equal(http.StatusAccepted, tc.Install(nsA, nil))
 	env.WaitForState(s.T(), nsA, domain.ArrowStateReady, 120*time.Second)
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusAccepted, tc.Uninstall(nsA, nil))
 	env.WaitForState(s.T(), nsA, domain.ArrowStateAbsent, 60*time.Second)
 	s.Equal(http.StatusOK, tc.Remove(nsA))
 
-	// Vault entry is preserved after remove (manifest cache).
 	_, vaultErr := env.Vault.GetArrow(context.Background(), domain.Namespace(nsA))
 	s.NoError(vaultErr, "vault entry must be preserved after remove")
 
-	// Re-add with no deps — old dep edges must be gone so this succeeds.
 	content := kit.ReadFixture(s.T(), "tool-a/arrow.yaml")
 	s.Equal(http.StatusCreated, tc.Seed(nsA, content))
 	env.WaitForArrow(s.T(), nsA, 120*time.Second)

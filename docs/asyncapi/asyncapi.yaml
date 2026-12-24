@@ -80,6 +80,19 @@ channels:
       runtime:
         $ref: '#/components/messages/ArrowRuntimeMessage'
 
+  download:
+    address: /v0/download
+    description: >
+      The download queue. The whole queue is sent when a client connects and on
+      every change. Progress is sent only for the job that is downloading, at
+      most four times a second. A client that falls behind is disconnected and
+      gets the whole queue again when it reconnects.
+    messages:
+      downloadQueue:
+        $ref: '#/components/messages/DownloadQueueMessage'
+      downloadProgress:
+        $ref: '#/components/messages/DownloadProgressMessage'
+
   consoleLogs:
     address: /v0/console/logs
     description: >
@@ -97,6 +110,12 @@ operations:
     channel:
       $ref: '#/channels/consoleLogs'
     summary: Daemon log records, replay then live
+
+  receiveDownload:
+    action: receive
+    channel:
+      $ref: '#/channels/download'
+    summary: The download queue and the progress of its current download
 
   receiveArrow:
     action: receive
@@ -154,6 +173,18 @@ components:
       payload:
         $ref: '#/components/schemas/CollectionEvent'
 
+    DownloadQueueMessage:
+      name: DownloadQueue
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/DownloadQueueEvent'
+
+    DownloadProgressMessage:
+      name: DownloadProgress
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/DownloadProgressEvent'
+
     ConsoleLogMessage:
       name: ConsoleLog
       contentType: application/json
@@ -194,6 +225,90 @@ components:
         reset:
           type: boolean
           description: On ready, set when since is newer than the daemon's newest record, which means it restarted.
+
+    DownloadQueueEvent:
+      type: object
+      required: [event, paused, jobs]
+      properties:
+        event:
+          type: string
+          const: queue
+        paused:
+          type: boolean
+          description: Belongs to the queue. While it is true nothing downloads.
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/DownloadJob'
+
+    DownloadJob:
+      type: object
+      required: [id, namespace, verb, target_ref, stage, position, files, received, total, queued_at]
+      properties:
+        id:
+          type: string
+        namespace:
+          type: string
+        verb:
+          type: string
+          enum: [install, update, switch]
+        target_ref:
+          type: string
+        switch_to:
+          type: string
+          description: Only on a switch, the namespace the row will have.
+        stage:
+          type: string
+          enum: [queued, downloading, installing, done, failed, cancelled]
+        position:
+          type: [integer, 'null']
+          description: 0 is the front. Null once the steps started.
+        files:
+          type: integer
+        received:
+          type: integer
+          description: Bytes of this job that are on the disk now.
+        total:
+          type: [integer, 'null']
+          description: Null until the sizes were asked, or when a server doesn't tell.
+        queued_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+          description: Only on finished jobs.
+        failure:
+          type: object
+          description: Only on failed jobs.
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            detail:
+              type: object
+              additionalProperties: true
+
+    DownloadProgressEvent:
+      type: object
+      required: [event, job_id, received, total, rate, eta_seconds]
+      properties:
+        event:
+          type: string
+          const: progress
+        job_id:
+          type: string
+        received:
+          type: integer
+        total:
+          type: [integer, 'null']
+        rate:
+          type: integer
+          description: Bytes a second.
+        eta_seconds:
+          type: [integer, 'null']
 
     ArrowEvent:
       type: object

@@ -387,7 +387,7 @@ func TestHandlers_Commands_ListsOnlyTheRunnableAllowedCommands(
 	for _, command := range resp.Data.Commands {
 		paths = append(paths, strings.Join(command.Path, " "))
 	}
-	assert.Len(t, paths, 20)
+	assert.Len(t, paths, 25)
 	assert.Contains(t, paths, "arrow add")
 	assert.NotContains(t, paths, "arrow", "a group is not runnable")
 	assert.Contains(t, rec.Body.String(), `"usage":"install `)

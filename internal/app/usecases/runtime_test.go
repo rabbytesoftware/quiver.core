@@ -2,7 +2,6 @@ package usecases
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,13 +12,16 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// newUC wires the usecase to a real lifecycle over the same mocks, so a test
-// observes what reaches the repositories.
-func newUC(a *ucmocks.MockArrow, rt *ucmocks.MockRuntime, g *ucmocks.MockGraph) RuntimeUsecase {
-	return NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, g))
+func newUC(
+	a *ucmocks.MockArrow,
+	rt *ucmocks.MockRuntime,
+	g *ucmocks.MockGraph,
+) RuntimeUsecase {
+	return NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, ""))
 }
 
 func TestRuntimeNewUsecase_DoesNotPanic(t *testing.T) {
@@ -57,12 +59,12 @@ func TestRuntimeStart_StopsUnneededServicesOnceRowsAreRecovered(
 	assert.Equal(t, []string{"recover", "stop unneeded services"}, calls)
 }
 
-// Every built-in is a fact about the execution, so a request that sets one is
-// asking for something Quiver cannot honour and must be told so.
-func TestRuntimeUsecase_ReservedVariable_RejectedOnEveryEntryPoint(t *testing.T) {
+func TestRuntimeUsecase_ReservedVariable_RejectedOnEveryEntryPoint(
+	t *testing.T,
+) {
 	entryPoints := map[string]func(uc RuntimeUsecase, vars map[string]string) error{
 		"install": func(uc RuntimeUsecase, vars map[string]string) error {
-			_, err := uc.Install(context.Background(), "github.com/user/repo@v1", vars)
+			_, _, err := uc.Install(context.Background(), "github.com/user/repo@v1", vars)
 			return err
 		},
 		"uninstall": func(uc RuntimeUsecase, vars map[string]string) error {
@@ -72,49 +74,51 @@ func TestRuntimeUsecase_ReservedVariable_RejectedOnEveryEntryPoint(t *testing.T)
 			return uc.Execute(context.Background(), "github.com/user/repo@v1", domain.MethodExecute, vars)
 		},
 		"update": func(uc RuntimeUsecase, vars map[string]string) error {
-			_, err := uc.Update(context.Background(), "github.com/user/repo@v1", vars)
+			_, _, err := uc.Update(context.Background(), "github.com/user/repo@v1", vars)
 			return err
 		},
 	}
 
 	for entry, call := range entryPoints {
-		for _, name := range domain.ReservedVariableNames() {
-			t.Run(entry+"/"+name, func(t *testing.T) {
-				reached := false
-				rt := &ucmocks.MockRuntime{
-					BeginInstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
-						reached = true
-						return nil
-					},
-					BeginUninstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
-						reached = true
-						return nil
-					},
-					BeginExecutionFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) error {
-						reached = true
-						return nil
-					},
-					BeginUpdateFn: func(context.Context, domain.Namespace, map[string]string, string) error {
-						reached = true
-						return nil
-					},
-				}
-				uc := newUC(&ucmocks.MockArrow{}, rt, &ucmocks.MockGraph{})
-
-				err := call(uc, map[string]string{name: "hijacked"})
-
-				if !errors.Is(err, apperrors.ErrReservedVariable) {
-					t.Fatalf("expected ErrReservedVariable, got %v", err)
-				}
-				if reached {
-					t.Fatal("request reached the runtime repository instead of being rejected")
-				}
-			})
-		}
+		t.Run(entry, func(t *testing.T) { requireRefusedReserved(t, call) })
 	}
 }
 
-func TestRuntimeUsecase_SeveralReservedVariables_RejectsDeterministically(t *testing.T) {
+func requireRefusedReserved(
+	t *testing.T,
+	call func(uc RuntimeUsecase, vars map[string]string) error,
+) {
+	t.Helper()
+	for _, name := range domain.ReservedVariableNames() {
+		var reached []string
+		uc := newUC(&ucmocks.MockArrow{}, runtimeNoting(&reached), &ucmocks.MockGraph{})
+
+		err := call(uc, map[string]string{name: "hijacked"})
+
+		require.ErrorIs(t, err, apperrors.ErrReservedVariable, name)
+		require.Empty(t, reached, name)
+	}
+}
+
+func runtimeNoting(
+	reached *[]string,
+) *ucmocks.MockRuntime {
+	note := func(name string) error {
+		*reached = append(*reached, name)
+		return nil
+	}
+	return &ucmocks.MockRuntime{
+		MockRuntimeOrders: ucmocks.MockRuntimeOrders{
+			PrepareFn: func(context.Context, domainRuntime.RunOrder) error { return note("prepare") },
+		},
+		BeginUninstallFn: func(context.Context, domain.Namespace, map[string]string) error { return note("uninstall") },
+		BeginExecutionFn: func(context.Context, domain.Namespace, string, map[string]string) error { return note("execute") },
+	}
+}
+
+func TestRuntimeUsecase_SeveralReservedVariables_RejectsDeterministically(
+	t *testing.T,
+) {
 	uc := newUC(&ucmocks.MockArrow{}, &ucmocks.MockRuntime{}, &ucmocks.MockGraph{})
 
 	vars := map[string]string{}
@@ -122,23 +126,28 @@ func TestRuntimeUsecase_SeveralReservedVariables_RejectsDeterministically(t *tes
 		vars[name] = "hijacked"
 	}
 
-	_, first := uc.Install(context.Background(), "github.com/user/repo@v1", vars)
+	_, _, first := uc.Install(context.Background(), "github.com/user/repo@v1", vars)
 	require.ErrorIs(t, first, apperrors.ErrReservedVariable)
 	for range 20 {
-		_, err := uc.Install(context.Background(), "github.com/user/repo@v1", vars)
+		_, _, err := uc.Install(context.Background(), "github.com/user/repo@v1", vars)
 		assert.Equal(t, first, err)
 	}
 }
 
-func TestRuntimeUsecase_NonReservedVariable_ReachesTheRepository(t *testing.T) {
+func TestRuntimeUsecase_NonReservedVariable_ReachesTheRepository(
+	t *testing.T,
+) {
 	var gotInstall, gotUninstall, gotExecute map[string]string
 	rt := &ucmocks.MockRuntime{
 		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
 			return domain.ArrowStateAbsent, nil
 		},
-		BeginInstallFn: func(_ context.Context, _ domain.Namespace, vars map[string]string) error {
-			gotInstall = vars
-			return nil
+		MockRuntimeOrders: ucmocks.MockRuntimeOrders{
+			PrepareFn: func(_ context.Context, order domainRuntime.RunOrder) error {
+				vars := order.Variables
+				gotInstall = vars
+				return nil
+			},
 		},
 		BeginUninstallFn: func(_ context.Context, _ domain.Namespace, vars map[string]string) error {
 			gotUninstall = vars
@@ -163,7 +172,7 @@ func TestRuntimeUsecase_NonReservedVariable_ReachesTheRepository(t *testing.T) {
 	vars := map[string]string{"PORT": "8080"}
 	ns := domain.Namespace("github.com/user/repo@v1")
 
-	if _, err := uc.Install(context.Background(), ns, vars); err != nil {
+	if _, _, err := uc.Install(context.Background(), ns, vars); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	if err := uc.Uninstall(context.Background(), ns, vars); err != nil {
@@ -348,13 +357,17 @@ func TestRuntimeGetRuntime_ResolvesBareNamespace(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-func TestRuntimeUsecase_ThinVerbs_ReachTheLifecycle(t *testing.T) {
+func TestRuntimeUsecase_ThinVerbs_ReachTheLifecycle(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/app@stable")
 	var calls []string
 	lc := &ucmocks.MockLifecycle{
-		UpdateFn: func(context.Context, domain.Namespace, map[string]string) (bool, error) {
-			calls = append(calls, "update")
-			return true, nil
+		MockLifecycleJobs: ucmocks.MockLifecycleJobs{
+			UpdateFn: func(context.Context, domain.Namespace, map[string]string) (downloadjob.Job, bool, error) {
+				calls = append(calls, "update")
+				return downloadjob.Job{ID: "job-1"}, true, nil
+			},
 		},
 		StopFn: func(context.Context, domain.Namespace) error {
 			calls = append(calls, "stop")
@@ -376,9 +389,10 @@ func TestRuntimeUsecase_ThinVerbs_ReachTheLifecycle(t *testing.T) {
 	uc := NewRuntimeUsecase(&ucmocks.MockArrow{}, &ucmocks.MockRuntime{}, lc)
 	ctx := context.Background()
 
-	started, err := uc.Update(ctx, ns, nil)
+	job, queued, err := uc.Update(ctx, ns, nil)
 	require.NoError(t, err)
-	assert.True(t, started)
+	assert.True(t, queued)
+	assert.Equal(t, downloadjob.Job{ID: "job-1"}, job)
 	require.NoError(t, uc.Stop(ctx, ns))
 	require.NoError(t, uc.Reset(ctx, ns))
 	assert.True(t, uc.Settling(ns))

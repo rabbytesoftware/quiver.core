@@ -251,6 +251,23 @@ func TestWorkDir_CreatesAndReturnsPath(t *testing.T) {
 	assert.NoError(t, statErr, "workdir should exist on disk after WorkDir call")
 }
 
+func TestWorkDirPath_NamesTheFolderWithoutMakingIt(
+	t *testing.T,
+) {
+	v := newTestVault(t)
+
+	path, err := v.WorkDirPath(mocks.Namespace())
+	require.NoError(t, err)
+	assert.NoDirExists(t, path)
+
+	dir, err := v.WorkDir(t.Context(), mocks.Namespace())
+	require.NoError(t, err)
+	assert.Equal(t, path, dir)
+
+	_, err = v.WorkDirPath("../../../etc/passwd")
+	assert.ErrorIs(t, err, ErrInvalidNamespace)
+}
+
 func TestWorkDir_Idempotent(t *testing.T) {
 	v := newTestVault(t)
 	ns := mocks.Namespace()

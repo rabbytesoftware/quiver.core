@@ -47,13 +47,14 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 | `GetArrow(ctx, ns) (ManifestFile, error)` | Read cached raw manifest. Returns `ErrNotCached` if absent. Returns `ErrStale` *with* the file content when TTL expired. Returns `ErrConfirmedAbsent` for a fresh not-found marker, with only the marker's `Commit` set. |
 | `PutArrowNotFound(ctx, ns, commit) error` | Record that `ns` definitively has no manifest (at `commit`, when known), for one TTL. Only for a fetch that reached the repository and found none: recording a network failure would turn it into a false "not found" for a whole TTL. |
 | `PutArrow(ctx, ns, file) error` | Write raw manifest verbatim, and the meta sidecar. Makes no workdir. |
-| `DeleteArrow(ctx, ns) error` | Idempotent delete of the manifest + meta files. Staging a manifest (`arrow.StageTarget`: an update's target; `arrow.RefreshToTarget`, which fetches it first: a restore, or the one-shot retry after a fetch checksum mismatch) deletes before it writes, so the next read never serves the replaced copy. |
+| `DeleteArrow(ctx, ns) error` | Idempotent delete of the manifest + meta files. Staging a manifest (`arrow.StageTarget`: an update's target; `arrow.RefreshToTarget`, which fetches it first: the one-shot retry after a fetch checksum mismatch; the installed manifest a failed update puts back) deletes before it writes, so the next read never serves the replaced copy: `PutArrow` alone only replaces a file of the same name, and an `ARROW.md` would stay beside a new `arrow.yaml`. A manifest whose file isn't known only deletes. |
 | `ListVersions(ctx, ns) ([]string, error)` | List all `@ref` suffixes (catalog selectors) cached under the same bare namespace. |
 | `GetCollection(ctx, ns) (*CollectionVaultEntry, string, error)` | Read cached `Collection` aggregate JSON. Same `ErrStale` / `ErrNotCached` semantics. Returns the on-disk path. |
 | `PutCollection(ctx, ns, collection) (string, error)` | Write a collection envelope as `collection.json` inside the namespace workdir. Returns the path written. |
 | `DeleteCollection(ctx, ns) error` | Idempotent delete of `collection.json`. |
 | `ListCachedCollections(ctx) ([]Namespace, error)` | List every cached collection (§6.3). A list of folders that can't be read is an error, not a shorter list. |
 | `WorkDir(ctx, ns) (string, error)` | Return the namespace workdir path, creating it on first call. Single source of truth — callers must not compute paths themselves. |
+| `WorkDirPath(ns) (string, error)` | The path `WorkDir` will answer, without making the folder: a download is prepared before its run begins. It goes through the same claim, so a name that has to be recorded (§7.1, §7.3) is recorded here, and the run that follows gets this very folder. |
 | `Usage(ctx, ns) (diskusage.Usage, error)` | The bytes and files in `ns`'s own workdir right now, with the time the count began. Never creates the workdir: one that doesn't exist takes no space. A link counts as itself, a workdir that is itself a link is measured where it points, and what disappears or can't be read while counting is skipped. A workdir that can't be read itself, or that is a link to nothing, is an error and never 0. The walk is `fns.Footprint`, and it ends with `ctx`. The recorded folder of another row inside it isn't counted (§7.3). |
 | `OrderRemoval(ctx, ns) error` | Write down that the folder of `ns` has to go, before the catalog forgets the row (§7.4). Nothing is deleted. |
 | `DeleteWorkDir(ctx, ns, catalog) error` | Remove the workdir tree of a row that left the catalog. `catalog` answers the rows that are in it now, and is asked only when there is something to remove. The removal is written down first and then carried out; what another row could own stays (§7.4). The cache (manifest + meta) is preserved. Prunes empty parent directories up to (but not including) `namespacesPath`, clearing macOS Finder metadata as needed. When the folder can't be deleted (a file open on Windows) or `catalog` fails, the error is returned and the next start tries again. A row that owns no folder deletes nothing. |
@@ -122,7 +123,15 @@ The engine accepts `engine.WithHomeDir(dir)` for tests and isolated environments
           collection.json                                    ← collection envelope
           cs2/                                               ← arrow workdir under collection
             cs2_ds
+  downloads/                                                 ← not Vault's: one folder per download job
+    github.com%2Fvalve%2Fsteamcmd@stable/
+      3b7e…                                                  ← a whole file, named by its address and checksum
+      9f02….part                                             ← a partial one
+      target.json                                            ← an update's: the manifest of its target
+      installed.json                                         ← an update's: the manifest of what is installed
 ```
+
+`downloads/` is beside Vault's two trees and belongs to `lifecycle/internal/holding`. Vault only gives it the folder's name: `vault.FolderName(ns)`, the same encoding as a cache file. `paths.Downloads()` is its root. The two manifests are written before the steps that may need them and deleted when the job is over, also a failed one whose files stay ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). A folder is deleted when its job is done or cancelled, when a failed one is cleared from the list, and when the arrow is uninstalled or removed. At a start, folders no job owns are deleted too: only names `vault.FolderName` can have made, and never through a link.
 
 Two distinct keying strategies coexist:
 

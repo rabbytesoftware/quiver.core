@@ -20,7 +20,7 @@ func TestNew_CommitTimeout(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s, isSettler := New(nil, nil, nil, nil, nil, tt.opts...).(*settler)
+			s, isSettler := New(nil, nil, nil, nil, nil, nil, tt.opts...).(*settler)
 
 			assert.True(t, isSettler)
 			assert.Equal(t, tt.want, s.commitTimeout)

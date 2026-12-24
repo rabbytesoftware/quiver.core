@@ -6,16 +6,52 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
+type beginning struct {
+	*mocks.MockRuntime
+	begun chan struct{}
+}
+
+func (b *beginning) BeginUpdate(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	err := b.MockRuntime.BeginUpdate(ctx, order)
+	if err == nil {
+		b.begun <- struct{}{}
+	}
+	return err
+}
+
 type harness struct {
 	targets bracket.Targets
-	commits *mocks.WatchedCommits
+	commits *mocks.Commits
 	settler *settler
 	deps    deps.Deps
 	updater bracket.Updater
+	runtime *beginning
+	waits   bool
+}
+
+func newDetachedUC(
+	a *mocks.MockArrow,
+	rt *mocks.MockRuntime,
+	g *mocks.MockGraph,
+) *harness {
+	h := &harness{
+		targets: bracket.NewTargets(),
+		commits: mocks.NewCommits(),
+		runtime: &beginning{MockRuntime: rt, begun: make(chan struct{}, 1)},
+	}
+	h.settler = New(a, rt, h.targets, h.commits, deps.NewTargetDeps(a, rt, g, withdrawNothing), &mocks.Manifests{}).(*settler)
+	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
+	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, &mocks.Manifests{})
+	return h
 }
 
 func newUC(
@@ -23,13 +59,8 @@ func newUC(
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) *harness {
-	h := &harness{
-		targets: bracket.NewTargets(),
-		commits: mocks.NewWatchedCommits(),
-	}
-	h.settler = New(a, rt, h.targets, h.commits, deps.NewTargetDeps(a, rt, g)).(*settler)
-	h.deps = deps.New(a, rt, g, h.targets, h.settler.OnUpdateEnded)
-	h.updater = bracket.NewUpdater(a, rt, h.targets, h.settler, h.deps, h.deps)
+	h := newDetachedUC(a, rt, g)
+	h.waits = true
 	return h
 }
 
@@ -39,7 +70,45 @@ func (h *harness) Execute(
 	method string,
 	vars map[string]string,
 ) error {
-	return h.updater.Execute(ctx, ns, method, vars)
+	if method != domain.MethodUpdate {
+		return h.updater.Execute(ctx, ns, method, vars)
+	}
+	_, err := h.Update(ctx, ns, vars)
+	return err
+}
+
+func withdrawNothing(
+	context.Context,
+	domain.Namespace,
+) error {
+	return nil
+}
+
+func updateJob(
+	ns domain.Namespace,
+	target domain.Available,
+	vars map[string]string,
+) downloadjob.Job {
+	return downloadjob.Job{ID: "job-1", Namespace: ns, Verb: downloadjob.VerbUpdate, Target: target, Variables: vars, Holding: "/held"}
+}
+
+func (h *harness) Update(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) (bool, error) {
+	target, ahead, err := h.updater.PlanUpdate(ctx, ns, vars)
+	if err != nil || !ahead {
+		return false, err
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- h.updater.CarryOut(ctx, updateJob(ns, target, vars)) }()
+	select {
+	case <-h.runtime.begun:
+		return true, nil
+	case err := <-ended:
+		return false, err
+	}
 }
 
 func (h *harness) Reset(
@@ -71,24 +140,15 @@ func (h *harness) onRuntimeEnded(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 ) {
-	isAdmitted := !h.commits.IsDraining()
-	settled := h.commits.NextDone()
 	h.deps.OnRuntimeEnded(ctx, rt)
-	if !isAdmitted {
-		return
-	}
-	<-settled
 }
 
 func (h *harness) onUpdateEnded(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 ) {
-	isAdmitted := !h.commits.IsDraining()
-	settled := h.commits.NextDone()
 	h.settler.OnUpdateEnded(ctx, rt)
-	if !isAdmitted {
-		return
+	if h.waits {
+		h.commits.Wait()
 	}
-	<-settled
 }

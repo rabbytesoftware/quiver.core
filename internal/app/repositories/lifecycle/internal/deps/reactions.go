@@ -78,10 +78,11 @@ func (d *deps) cascadeBesides(
 	ended domain.Namespace,
 ) *unneeded {
 	return &unneeded{
-		arrow:   d.arrow,
-		runtime: d.runtime,
-		keepers: &keepers{arrow: d.arrow, runtime: d.runtime},
-		besides: ended,
+		arrow:    d.arrow,
+		runtime:  d.runtime,
+		keepers:  &keepers{arrow: d.arrow, runtime: d.runtime},
+		withdraw: d.withdraw,
+		besides:  ended,
 		isNeeded: func(ctx context.Context, row domain.Namespace) (bool, error) {
 			return d.hasInstalledDependent(ctx, ended, row)
 		},

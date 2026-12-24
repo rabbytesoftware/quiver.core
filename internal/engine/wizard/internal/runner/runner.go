@@ -138,7 +138,7 @@ func (r *runner) Execute(
 		return models.ErrUnknownStepType
 	}
 
-	sr := stepRequest(req, emit)
+	sr := StepRequest(req, emit)
 	if err := r.provisionApp(ctx, &sr, s); err != nil {
 		return err
 	}
@@ -167,7 +167,7 @@ func (r *runner) provisionApp(
 	return nil
 }
 
-func stepRequest(
+func StepRequest(
 	req models.RunRequest,
 	emit func(models.Event),
 ) wizstep.Request {
@@ -178,6 +178,7 @@ func stepRequest(
 		OSArch:  domain.CurrentOS(),
 		PID:     req.PID,
 		Emit:    emit,
+		Holding: req.Holding,
 	}
 }
 
@@ -211,7 +212,7 @@ func (r *runner) expose(
 	batch []domainstep.ExposeStep,
 	exec *models.ExecutionImpl,
 ) {
-	results := r.exposer.Expose(ctx, stepRequest(req, exec.Emit), batch)
+	results := r.exposer.Expose(ctx, StepRequest(req, exec.Emit), batch)
 	for k, res := range results {
 		reportExposed(ctx, req, first+k, res, exec)
 	}

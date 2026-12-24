@@ -202,3 +202,28 @@ func TestRunAt_CreatesDir(t *testing.T) {
 	require.NoError(t, statErr)
 	assert.True(t, info.IsDir())
 }
+
+func TestDownloads_CreatesDir(
+	t *testing.T,
+) {
+	home := t.TempDir()
+	t.Setenv("QUIVER_HOME", home)
+
+	got, err := paths.Downloads()
+
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, "downloads"), got)
+	assert.DirExists(t, got)
+}
+
+func TestDownloadsAt_CreatesDir(
+	t *testing.T,
+) {
+	home := t.TempDir()
+
+	got, err := paths.DownloadsAt(home)
+
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, "downloads"), got)
+	assert.DirExists(t, got)
+}

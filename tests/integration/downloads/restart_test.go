@@ -1,0 +1,128 @@
+//go:build integration
+
+package downloads_test
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/tests/kit"
+)
+
+func (s *DownloadsSuite) manifestFolder(
+	manifests map[string]string,
+) string {
+	folder := s.T().TempDir()
+	for name, manifest := range manifests {
+		s.Require().NoError(os.WriteFile(filepath.Join(folder, name+".yaml"), []byte(manifest), 0o600))
+	}
+	return folder
+}
+
+func (s *DownloadsSuite) TestRestart_AKilledDownloadContinuesWhereItStopped() {
+	files := kit.NewFileServer(s.T())
+	library, app := contentOf("library"), contentOf("app")
+	appURL, release := files.ServeHalf("app.bin", app)
+	libraryNS, appNS := kit.NSFor("quiver-test/library", "v1"), kit.NSFor("quiver-test/app", "v1")
+	arrows := s.manifestFolder(map[string]string{
+		"library": installing(fetchStep(files.Serve("library.bin", library), "library.bin")),
+		"app":     dependingOn(libraryNS, fetchStep(appURL, "app.bin")),
+	})
+	home := s.T().TempDir()
+	daemon := kit.StartDaemon(s.T(), home, arrows)
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), appNS))
+	jobID := kit.Begin(s.T(), daemon.Client, appNS, "install")
+	kit.WaitReceived(s.T(), daemon.Client, jobID, int64(len(library)+len(app)/2))
+
+	daemon.Kill()
+	release()
+	restarted := kit.StartDaemon(s.T(), home, arrows)
+
+	job := kit.WaitForJob(s.T(), restarted.Client, jobID, kit.Finished)
+	s.Equal("done", job.Stage, "%+v", job.Failure)
+	s.Equal([]string{""}, files.RangesAsked("library.bin"), "a whole file is not downloaded again")
+	s.Equal([]string{"", "bytes=" + strconv.Itoa(len(app)/2) + "-"}, files.RangesAsked("app.bin"))
+	installed, _ := s.installedFile(home, "app.bin")
+	s.Equal(kit.DigestOf(app), kit.DigestOf(installed))
+}
+
+func (s *DownloadsSuite) TestRestart_KilledWhileInstalling_TheJobWasInterrupted() {
+	files := kit.NewFileServer(s.T())
+	url, release := files.ServeHalf("held", contentOf("held"))
+	ns := kit.NSFor("quiver-test/slow", "v1")
+	arrows := s.manifestFolder(map[string]string{
+		"slow": installing(runStep(`curl -sf -o held "` + url + `"`)),
+	})
+	home := s.T().TempDir()
+	daemon := kit.StartDaemon(s.T(), home, arrows)
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), ns))
+	jobID := kit.Begin(s.T(), daemon.Client, ns, "install")
+	kit.WaitForJob(s.T(), daemon.Client, jobID, kit.InStage("installing"))
+
+	daemon.Kill()
+	release()
+	restarted := kit.StartDaemon(s.T(), home, arrows)
+
+	job := kit.WaitForJob(s.T(), restarted.Client, jobID, kit.Finished)
+	s.Require().NotNil(job.Failure)
+	s.Equal("interrupted", job.Failure.Code)
+	runtime, err := restarted.GetRuntime(s.T().Context(), ns)
+	s.Require().NoError(err)
+	s.Equal(string(domain.ArrowStateAbsent), runtime.State)
+
+	again := kit.Begin(s.T(), restarted.Client, ns, "install")
+	s.NotEqual(jobID, again)
+	s.Equal("done", kit.WaitForJob(s.T(), restarted.Client, again, kit.Finished).Stage)
+}
+
+func versioned(
+	name string,
+	uninstallURL string,
+	update string,
+) string {
+	uninstall := `'curl -sf -o gone "` + uninstallURL + `"'`
+	return strings.NewReplacer("quiver-test.downloads", name, "echo uninstalled", uninstall).Replace(updating(update))
+}
+
+func (s *DownloadsSuite) TestRestart_KilledWhileUpdating_TheInstalledVersionIsThereAsItWas() {
+	files, host := kit.NewFileServer(s.T()), &quietHost{}
+	url, release := files.ServeHalf("held", contentOf("held"))
+	before := s.manifestFolder(map[string]string{
+		"cut": versioned("before", files.Serve("before", nil), runStep("echo updated")),
+	})
+	after := s.manifestFolder(map[string]string{
+		"cut": versioned("after", files.Serve("after", nil), runStep(`curl -sf -o held "`+url+`"`)),
+	})
+	ns, home := kit.NSFor("quiver-test/cut", "v1"), s.T().TempDir()
+	daemon := kit.StartDaemon(s.T(), home, before)
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), ns))
+	kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, ns, "install"), kit.Finished)
+	installed, err := daemon.GetArrow(s.T().Context(), ns)
+	s.Require().NoError(err)
+	daemon.Kill()
+	daemon = kit.StartDaemon(s.T(), home, after)
+	jobID := kit.Begin(s.T(), daemon.Client, ns, "update")
+	kit.WaitForRuntime(s.T(), daemon.Client, ns, domain.ArrowStateUpdating)
+
+	daemon.Kill()
+	release()
+	host.quiet.Store(true)
+	env := kit.BuildEnv(s.T(), s.Repos, s.CollectionRepos, home, kit.WithManifoldWrapper(host.wrap))
+
+	job := kit.WaitForJob(s.T(), env.CLIClient(s.T()), jobID, kit.Finished)
+	s.Require().NotNil(job.Failure)
+	s.Equal("interrupted", job.Failure.Code)
+	detail, status := env.TypedClient(s.T()).GetDetail(ns)
+	s.Equal(http.StatusOK, status)
+	s.Equal(string(domain.ArrowStateOutdated), detail.State, "installed, with the new version still ahead")
+	s.Equal("before", detail.Name)
+	s.Equal(installed.InstalledCommit, detail.InstalledCommit)
+	s.Require().Equal(http.StatusAccepted, env.TypedClient(s.T()).Uninstall(ns, nil))
+	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, stateDeadline)
+	s.Len(files.RangesAsked("before"), 1, "the steps of the installed version take it away")
+	s.Empty(files.RangesAsked("after"))
+}

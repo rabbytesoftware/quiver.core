@@ -19,7 +19,7 @@ const (
 	LongestName = 255
 	CutMark     = "~"
 
-	longestWritten = 96
+	LongestWritten = 96
 	digestLen      = 32
 )
 
@@ -92,10 +92,10 @@ func cut(
 	name string,
 	ns domain.Namespace,
 ) string {
-	if len(name) <= longestWritten {
+	if len(name) <= LongestWritten {
 		return name
 	}
-	end := longestWritten - len(CutMark) - digestLen
+	end := LongestWritten - len(CutMark) - digestLen
 	if i := strings.LastIndexByte(name[:end], '%'); i >= end-2 {
 		end = i
 	}

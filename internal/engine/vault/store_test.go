@@ -287,3 +287,35 @@ func TestPutArrow_LongSelectorIsCachable(
 	err := v.PutArrow(context.Background(), ns, ManifestFile{Content: []byte("# m"), Filename: "ARROW.md"})
 	assert.NoError(t, err, "a 248-character tag is a legal git ref")
 }
+
+func TestWorkDirPath_NamesTheFolderTheRunWillHave(
+	t *testing.T,
+) {
+	tests := []struct {
+		name string
+		row  domain.Namespace
+		want string
+	}{
+		{name: "its usual one", row: betaRow, want: "r@beta"},
+		{name: "another arrow has the usual one", row: stableRow, want: "r@stable~2"},
+		{name: "a branch with a slash", row: innerRow, want: "r@release%2F1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			nsDir := t.TempDir()
+			v := openVault(t, nsDir)
+			workDirWithSave(t, v, stableRow)
+			require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow, rowsOf()))
+
+			named, err := v.WorkDirPath(tt.row)
+			require.NoError(t, err)
+			assert.NoDirExists(t, named)
+			made, err := openVault(t, nsDir).WorkDir(ctx, tt.row)
+
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(nsDir, "github.com", "u", tt.want), named)
+			assert.Equal(t, named, made)
+		})
+	}
+}

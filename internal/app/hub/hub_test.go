@@ -4,8 +4,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -14,6 +17,7 @@ type mockSubscriber struct {
 	arrows      []hub.ArrowEvent
 	runtimes    []domainRuntime.ArrowRuntime
 	collections []hub.CollectionEvent
+	downloads   []hub.DownloadEvent
 }
 
 func (m *mockSubscriber) PushArrow(e hub.ArrowEvent) {
@@ -175,4 +179,29 @@ func TestHub_MultipleSubscribers_AllReceiveArrowEvent(t *testing.T) {
 func TestHub_ImplementsWebSocketHub(t *testing.T) {
 	h := hub.NewHub()
 	var _ hub.WebSocketHub = h
+}
+
+func (m *mockSubscriber) PushDownloads(
+	e hub.DownloadEvent,
+) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.downloads = append(m.downloads, e)
+}
+
+func TestHub_BroadcastDownloads_ReachesEverySubscriber(
+	t *testing.T,
+) {
+	h := hub.NewHub()
+	first, second := &mockSubscriber{}, &mockSubscriber{}
+	h.Register(first)
+	h.Register(second)
+	changed := hub.DownloadEvent{Queue: downloadjob.Queue{Paused: true}}
+	progressed := hub.DownloadEvent{JobID: "job-1", Progress: &downloadjob.Progress{Received: 5}}
+
+	h.BroadcastDownloads(changed)
+	h.BroadcastDownloads(progressed)
+
+	assert.Equal(t, []hub.DownloadEvent{changed, progressed}, first.downloads)
+	assert.Equal(t, []hub.DownloadEvent{changed, progressed}, second.downloads)
 }

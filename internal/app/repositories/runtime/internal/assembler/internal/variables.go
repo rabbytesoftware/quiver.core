@@ -31,12 +31,14 @@ type Variables interface {
 		steps []domainStep.Step,
 		userVars map[string]string,
 	) (map[string]string, error)
-	Check(
+	Preview(
 		ctx context.Context,
+		ns domain.Namespace,
 		arrow *domain.Arrow,
+		method string,
 		steps []domainStep.Step,
 		userVars map[string]string,
-	) error
+	) (map[string]string, error)
 }
 
 type variables struct {

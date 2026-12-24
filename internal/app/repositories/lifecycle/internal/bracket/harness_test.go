@@ -5,17 +5,20 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type harness struct {
 	targets *targets
-	commits *mocks.WatchedCommits
+	commits *mocks.Commits
 	settler settle.Settler
 	deps    deps.Deps
 	updater Updater
+	kept    *mocks.Manifests
 }
 
 func newUC(
@@ -23,13 +26,10 @@ func newUC(
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) *harness {
-	h := &harness{
-		targets: NewTargets().(*targets),
-		commits: mocks.NewWatchedCommits(),
-	}
-	h.settler = settle.New(a, rt, h.targets, h.commits, deps.NewTargetDeps(a, rt, g))
-	h.deps = deps.New(a, rt, g, h.targets, h.settler.OnUpdateEnded)
-	h.updater = NewUpdater(a, rt, h.targets, h.settler, h.deps, h.deps)
+	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits(), kept: &mocks.Manifests{}}
+	h.settler = settle.New(a, rt, h.targets, h.commits, deps.NewTargetDeps(a, rt, g, withdrawNothing), h.kept)
+	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
+	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, h.kept)
 	return h
 }
 
@@ -38,7 +38,18 @@ func (h *harness) Install(
 	ns domain.Namespace,
 	vars map[string]string,
 ) (bool, error) {
-	return h.deps.Install(ctx, ns, vars)
+	if err := h.deps.MarkWanted(ctx, ns); err != nil {
+		return false, err
+	}
+	target, needed, err := h.deps.PlanInstall(ctx, ns, vars)
+	if err != nil || !needed {
+		return false, err
+	}
+	job := downloadjob.Job{Namespace: ns, Verb: downloadjob.VerbInstall, Target: target, Variables: vars}
+	if err := h.deps.CarryOut(ctx, job); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (h *harness) Execute(
@@ -47,7 +58,26 @@ func (h *harness) Execute(
 	method string,
 	vars map[string]string,
 ) error {
-	return h.updater.Execute(ctx, ns, method, vars)
+	if method != domain.MethodUpdate {
+		return h.updater.Execute(ctx, ns, method, vars)
+	}
+	_, err := h.Update(ctx, ns, vars)
+	return err
+}
+
+func withdrawNothing(
+	context.Context,
+	domain.Namespace,
+) error {
+	return nil
+}
+
+func updateJob(
+	ns domain.Namespace,
+	target domain.Available,
+	vars map[string]string,
+) downloadjob.Job {
+	return downloadjob.Job{ID: "job-1", Namespace: ns, Verb: downloadjob.VerbUpdate, Target: target, Variables: vars, Holding: "/held"}
 }
 
 func (h *harness) Update(
@@ -55,7 +85,14 @@ func (h *harness) Update(
 	ns domain.Namespace,
 	vars map[string]string,
 ) (bool, error) {
-	return h.updater.Update(ctx, ns, vars)
+	target, ahead, err := h.updater.PlanUpdate(ctx, ns, vars)
+	if err != nil || !ahead {
+		return false, err
+	}
+	if err := h.updater.(*updater).begin(ctx, updateJob(ns, target, vars)); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (h *harness) Reset(
@@ -75,11 +112,6 @@ func (h *harness) onUpdateEnded(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 ) {
-	isAdmitted := !h.commits.IsDraining()
-	settled := h.commits.NextDone()
 	h.settler.OnUpdateEnded(ctx, rt)
-	if !isAdmitted {
-		return
-	}
-	<-settled
+	h.commits.Wait()
 }

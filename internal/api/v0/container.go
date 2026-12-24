@@ -16,6 +16,7 @@ import (
 type Container struct {
 	arrowSvc      usecases.ArrowUsecase
 	runtimeSvc    usecases.RuntimeUsecase
+	downloadSvc   usecases.DownloadUsecase
 	surfaceSvc    usecases.SurfaceUsecase
 	collectionSvc usecases.CollectionUsecase
 	searchSvc     usecases.SearchUsecase
@@ -28,18 +29,10 @@ type Container struct {
 	wsHandler     *wshandler.Handler
 	rateLimiter   *middleware.RateLimiter
 
-	// AuthGate is exported so internal.Container.Start can flip it once the
-	// daemon's listener scheme is resolved — see the type's own doc comment
-	// for why a later SetRequired call still reaches every route already
-	// built into the router.
 	AuthGate *middleware.AuthGate
 
-	// ConsoleLogs is the ring the console's log stream reads. The console
-	// routes are mounted only when it is set, which internal.New does before
-	// the router is built.
 	ConsoleLogs logring.Ring
 
-	// ConsoleVersion is what the console's CLI reports as its own version.
 	ConsoleVersion string
 }
 
@@ -50,15 +43,12 @@ func New(
 		return nil, fmt.Errorf("v0: app container is required")
 	}
 
-	var wsOpts []wshandler.Option
+	wsOpts := []wshandler.Option{wshandler.WithDownloads(appContainer.Download)}
 	if appContainer.Discovery != nil {
 		wsOpts = append(wsOpts, wshandler.WithDiscoveryJobs(appContainer.Discovery))
 	}
 	wsHandler := wshandler.NewHandler(wsOpts...)
 
-	// Discovery results are not domain aggregates and have no projection behind
-	// them, so they reach clients straight from the usecase rather than through
-	// the domain hub.
 	if appContainer.Discovery != nil {
 		appContainer.Discovery.OnResult(wsHandler.PushDiscovery)
 	}
@@ -73,6 +63,7 @@ func New(
 	return &Container{
 		arrowSvc:      appContainer.Arrow,
 		runtimeSvc:    appContainer.Runtime,
+		downloadSvc:   appContainer.Download,
 		surfaceSvc:    appContainer.Surface,
 		collectionSvc: appContainer.Collection,
 		searchSvc:     appContainer.Search,

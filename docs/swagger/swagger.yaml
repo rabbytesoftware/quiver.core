@@ -50,6 +50,14 @@ definitions:
       redeem_rate_window:
         type: string
     type: object
+  config.Downloads:
+    properties:
+      history:
+        minimum: 1
+        type: integer
+      progress_interval:
+        type: string
+    type: object
   config.Logger:
     properties:
       enabled:
@@ -398,6 +406,77 @@ definitions:
     - VariableTypeNumber
     - VariableTypeBoolean
     - VariableTypeSelect
+  download.AcceptedJobDTO:
+    properties:
+      job_id:
+        type: string
+    type: object
+  download.FailureDTO:
+    properties:
+      code:
+        type: string
+      detail:
+        additionalProperties: {}
+        type: object
+      message:
+        type: string
+    type: object
+  download.JobDTO:
+    properties:
+      failure:
+        $ref: '#/definitions/download.FailureDTO'
+      files:
+        type: integer
+      finished_at:
+        type: string
+      id:
+        type: string
+      namespace:
+        type: string
+      position:
+        type: integer
+        x-nullable: true
+      queued_at:
+        type: string
+      received:
+        type: integer
+      stage:
+        enum:
+        - queued
+        - downloading
+        - installing
+        - done
+        - failed
+        - cancelled
+        type: string
+      switch_to:
+        type: string
+      target_ref:
+        type: string
+      total:
+        type: integer
+        x-nullable: true
+      verb:
+        enum:
+        - install
+        - update
+        - switch
+        type: string
+    type: object
+  download.MoveRequestDTO:
+    properties:
+      position:
+        type: integer
+    type: object
+  download.QueueDTO:
+    properties:
+      jobs:
+        items:
+          $ref: '#/definitions/download.JobDTO'
+        type: array
+      paused:
+        type: boolean
+    type: object
   dto.AdoptRequestDTO:
     properties:
       resolved_ref:
@@ -1126,6 +1205,8 @@ definitions:
         $ref: '#/definitions/config.Arrows'
       auth:
         $ref: '#/definitions/config.Auth'
+      downloads:
+        $ref: '#/definitions/config.Downloads'
       logger:
         $ref: '#/definitions/config.Logger'
       manifold:
@@ -1256,11 +1337,6 @@ definitions:
           type: string
         type: array
     type: object
-  stopping.Result:
-    properties:
-      steps_skipped:
-        type: boolean
-    type: object
   usecases.Config:
     properties:
       api:
@@ -1269,6 +1345,8 @@ definitions:
         $ref: '#/definitions/config.Arrows'
       auth:
         $ref: '#/definitions/config.Auth'
+      downloads:
+        $ref: '#/definitions/config.Downloads'
       logger:
         $ref: '#/definitions/config.Logger'
       manifold:
@@ -1337,6 +1415,11 @@ paths:
             $ref: '#/definitions/libs.MutationResponse'
         "404":
           description: Arrow not found
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: 'State violation, other arrows depend on it, or download_already_installing:
+            a download job still installs or records it'
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "500":
@@ -2337,6 +2420,177 @@ paths:
       summary: Stream the daemon's logs
       tags:
       - console
+  /download:
+    delete:
+      description: Forgets the jobs that are done, failed or cancelled, and deletes
+        the files a failed one kept.
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Clear the finished downloads
+      tags:
+      - downloads
+    get:
+      description: 'Returns the jobs of the queue: the ones installing first, then
+        the ones waiting in the order they will download, then the last finished ones.
+        Use the WebSocket upgrade on the same route to follow the queue instead.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/download.QueueDTO'
+              type: object
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Read the download queue
+      tags:
+      - downloads
+  /download/{job}:
+    delete:
+      description: Takes a waiting job out of the queue and deletes its files. A job
+        whose steps have started can no longer be cancelled.
+      parameters:
+      - description: Job id
+        in: path
+        name: job
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "404":
+          description: No such job
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The job is installing already, or is finished
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Cancel a download
+      tags:
+      - downloads
+  /download/{job}/move:
+    post:
+      consumes:
+      - application/json
+      description: Puts a waiting job at another place of the queue. Position 0 downloads
+        it now, and also ends a pause. A position past the end means last.
+      parameters:
+      - description: Job id
+        in: path
+        name: job
+        required: true
+        type: string
+      - description: The new place
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/download.MoveRequestDTO'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "400":
+          description: No position, or a negative one
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "404":
+          description: No such job
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The job is installing already, or is finished
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Move a download
+      tags:
+      - downloads
+  /download/{job}/pause:
+    post:
+      description: Stops the current download and keeps what it had. Only the job
+        at the front of the queue can be paused.
+      parameters:
+      - description: Job id
+        in: path
+        name: job
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "404":
+          description: No such job
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The job is not at the front, is installing already, or is finished
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Pause the download queue
+      tags:
+      - downloads
+  /download/{job}/resume:
+    post:
+      description: Lets a paused queue go on from where it was. Only the job at the
+        front of the queue can be resumed.
+      parameters:
+      - description: Job id
+        in: path
+        name: job
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "404":
+          description: No such job
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The job is not at the front, is installing already, or is finished
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Resume the download queue
+      tags:
+      - downloads
   /health:
     get:
       description: Returns {"status":"ok"} when the daemon is running.
@@ -2467,9 +2721,11 @@ paths:
       - application/json
       description: 'Triggers a lifecycle method on an arrow (install, uninstall, execute,
         stop, update, or any custom method defined in the manifest). Returns 202 Accepted
-        immediately when work started; progress is streamed via WebSocket. Returns
-        200 when there was nothing to do (install of an installed arrow, update of
-        an arrow with nothing newer): no runtime event follows.'
+        immediately when work started; progress is streamed via WebSocket. An install
+        or an update becomes a job of the download queue: the 202 carries data.job_id,
+        and asking again before that job ends answers with the same one. Returns 200
+        when there was nothing to do (install of an installed arrow, update of an
+        arrow with nothing newer): no runtime event follows.'
       parameters:
       - description: Arrow namespace
         in: path
@@ -2493,15 +2749,16 @@ paths:
           schema:
             $ref: '#/definitions/libs.MutationResponse'
         "202":
-          description: 'Method accepted. Only a stop answers with data: whether its
-            stop steps were skipped, because neither the arrow''s folder nor what
-            the run recorded of it could be used'
+          description: 'Method accepted. An install and an update answer with their
+            job. A stop answers with data.steps_skipped instead: whether its stop
+            steps were skipped, because neither the arrow''s folder nor what the run
+            recorded of it could be used'
           schema:
             allOf:
             - $ref: '#/definitions/libs.MutationResultResponse'
             - properties:
                 data:
-                  $ref: '#/definitions/stopping.Result'
+                  $ref: '#/definitions/download.AcceptedJobDTO'
               type: object
         "400":
           description: Invalid request, or a reserved variable was set
@@ -2517,9 +2774,9 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "422":
-          description: State violation, e.g. an update while the previous one is still
-            settling, a service of the arrow could not be started, or a port number
-            that was asked for is already in use
+          description: 'State violation, a service of the arrow could not be started,
+            a port number that was asked for is already in use, or download_already_installing:
+            an uninstall while a download job still installs or records the arrow'
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "500":

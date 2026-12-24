@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Runtime interface {
@@ -11,15 +12,14 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.ArrowState, error)
+	Prepare(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error
 	BeginExecution(
 		ctx context.Context,
 		ns domain.Namespace,
 		method string,
-		vars map[string]string,
-	) error
-	CheckUpdate(
-		ctx context.Context,
-		arrow *domain.Arrow,
 		vars map[string]string,
 	) error
 	SettlePorts(
@@ -28,9 +28,7 @@ type Runtime interface {
 	) error
 	BeginUpdate(
 		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-		targetRef string,
+		order domainRuntime.RunOrder,
 	) error
 	Forget(
 		ctx context.Context,

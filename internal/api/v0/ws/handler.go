@@ -10,6 +10,7 @@ import (
 	apiws "github.com/rabbytesoftware/quiver.core/internal/api/ws"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -17,27 +18,30 @@ type Handler struct {
 	Arrow      *apiws.Broadcaster[apphub.ArrowEvent]
 	Runtime    *apiws.Broadcaster[domainRuntime.ArrowRuntime]
 	Collection *apiws.Broadcaster[apphub.CollectionEvent]
-	// Discovery carries verified search results and nothing else. Counts and
-	// provider failures are read from the job resource, never streamed: a
-	// stream is one payload type.
-	Discovery *apiws.Broadcaster[usecases.StreamItem]
+	Discovery  *apiws.Broadcaster[usecases.StreamItem]
+	Downloads  *apiws.Broadcaster[apphub.DownloadEvent]
 }
 
-// Option configures a Handler.
 type Option func(*options)
 
 type options struct {
-	jobs usecases.DiscoveryUsecase
+	jobs      usecases.DiscoveryUsecase
+	downloads usecases.DownloadUsecase
 }
 
-// WithDiscoveryJobs gives the discovery stream the job registry it replays
-// from and learns completion from. Without it the stream is live-only and never
-// closes on its own.
 func WithDiscoveryJobs(
 	jobs usecases.DiscoveryUsecase,
 ) Option {
 	return func(o *options) {
 		o.jobs = jobs
+	}
+}
+
+func WithDownloads(
+	downloads usecases.DownloadUsecase,
+) Option {
+	return func(o *options) {
+		o.downloads = downloads
 	}
 }
 
@@ -69,10 +73,7 @@ func NewHandler(
 			},
 		}),
 		Runtime: apiws.NewBroadcaster(apiws.StreamDef[domainRuntime.ArrowRuntime]{
-			// Runtime events carry the catalogued namespace, which always has a
-			// ref, while a client subscribes with the namespace a user typed.
-			// NamespaceMatch is what lets a refless subscription see them.
-			KeyMatch: apiws.NamespaceMatch,
+			KeyMatch: selectsNamespace,
 			Namespace: func(rt domainRuntime.ArrowRuntime) string {
 				return rt.Ref.String()
 			},
@@ -89,6 +90,7 @@ func NewHandler(
 			},
 		}),
 		Discovery: apiws.NewBroadcaster(discoveryDef(cfg.jobs)),
+		Downloads: apiws.NewBroadcaster(downloadsDef(cfg.downloads)),
 	}
 }
 
@@ -171,4 +173,17 @@ func (h *Handler) PushCollection(e apphub.CollectionEvent) {
 // projection behind it.
 func (h *Handler) PushDiscovery(item usecases.StreamItem) {
 	h.Discovery.Push(item)
+}
+
+func (h *Handler) PushDownloads(
+	e apphub.DownloadEvent,
+) {
+	h.Downloads.Push(e)
+}
+
+func selectsNamespace(
+	pattern string,
+	value string,
+) bool {
+	return domain.Namespace(value).IsSelectedBy(pattern)
 }

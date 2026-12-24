@@ -83,10 +83,30 @@ func release(content []byte, tag string) []byte {
 	return []byte(string(content) + "\n# " + tag + "\n")
 }
 
-func (s *AdvanceSuite) install(env *kit.Env, tc *kit.TypedClient, ns string) {
+func (s *AdvanceSuite) install(
+	env *kit.Env,
+	tc *kit.TypedClient,
+	ns string,
+) {
 	s.Require().Equal(http.StatusCreated, tc.Add(ns))
 	s.Require().Equal(http.StatusAccepted, tc.Install(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, wait)
+	env.WaitForIdleQueue(s.T())
+}
+
+func (s *AdvanceSuite) unfinishedJob(
+	env *kit.Env,
+) (id string) {
+	queue, err := env.CLIClient(s.T()).Downloads(s.T().Context())
+	s.Require().NoError(err)
+	unfinished := []string{}
+	for _, job := range queue.Jobs {
+		if job.FinishedAt == nil {
+			unfinished = append(unfinished, job.ID)
+		}
+	}
+	s.Require().Len(unfinished, 1)
+	return unfinished[0]
 }
 
 func (s *AdvanceSuite) detail(tc *kit.TypedClient, ns string) dto.ArrowDetailDTO {

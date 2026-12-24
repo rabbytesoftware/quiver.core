@@ -16,6 +16,7 @@ import (
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -24,7 +25,7 @@ func newArrowUC(
 	g *ucmocks.MockGraph,
 	rt *ucmocks.MockRuntime,
 ) ArrowUsecase {
-	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g))
+	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, ""))
 }
 
 // --- tests ---
@@ -837,6 +838,48 @@ func TestArrowRemove_DependentsUnreadable(
 
 	assert.ErrorIs(t, err, broken)
 	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
+}
+
+type removalCase struct {
+	name        string
+	cancelled   error
+	wantRemoved bool
+}
+
+func TestArrowRemove_CancelsAWaitingDownloadFirst(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/app@v1")
+	testCases := []removalCase{
+		{"cancelled", nil, true},
+		{"the queue cannot be written", assert.AnError, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) { checkRemoval(t, tc, ns) })
+	}
+}
+
+func checkRemoval(
+	t *testing.T,
+	tc removalCase,
+	ns domain.Namespace,
+) {
+	removed := false
+	a := &ucmocks.MockArrow{RemoveFn: func(context.Context, domain.Namespace) error {
+		removed = true
+		return nil
+	}}
+	queue := &ucmocks.MockDownloadQueue{
+		Current: downloadjob.Queue{Jobs: []downloadjob.Job{{ID: "a", Namespace: ns, Stage: downloadjob.StageDownloading}}},
+		Err:     tc.cancelled,
+	}
+	g, rt := &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}
+
+	err := NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, queue, "")).Remove(t.Context(), ns)
+
+	require.ErrorIs(t, err, tc.cancelled)
+	assert.Equal(t, []string{"cancel a"}, queue.Calls)
+	assert.Equal(t, tc.wantRemoved, removed)
 }
 
 type measuredArrow struct {

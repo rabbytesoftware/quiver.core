@@ -210,6 +210,7 @@ func (s *AdvanceSuite) TestAdvance_MovedMidUpdate_StaysOutdated() {
 	s.Require().NotNil(rechecked)
 	s.Equal(second, rechecked.Commit, "the next check records where the tag moved to")
 
+	env.WaitForIdleQueue(s.T())
 	s.update(tc, ns)
 	s.waitAdvanced(tc, ns, second)
 	s.Equal([]string{"nightly", "nightly"}, s.updateRuns(env, ns))
@@ -283,10 +284,6 @@ func (m *liveReads) waitOne(t *testing.T) {
 	}
 }
 
-// TestAdvance_EndToEndBracket_SecondUpdateIsANoOp walks the whole bracket
-// through the API: the update itself re-resolves the moved tag, runs the
-// steps, advances the row, clears the badge, and a second update finds
-// nothing ahead and runs nothing.
 func (s *AdvanceSuite) TestAdvance_EndToEndBracket_SecondUpdateIsANoOp() {
 	f := s.rollingFixture()
 	env := s.NewEnv()
@@ -304,6 +301,7 @@ func (s *AdvanceSuite) TestAdvance_EndToEndBracket_SecondUpdateIsANoOp() {
 	s.Equal("success", advanced.LastReturn.Outcome)
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, wait)
 
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusOK, tc.Execute(ns, domain.MethodUpdate, nil),
 		"nothing newer is an idempotent no-op: no runtime event will follow")
 
@@ -427,8 +425,6 @@ func (s *AdvanceSuite) TestAdvance_TwoSelectorsOneRef_AreIndependentRows() {
 	s.Equal(map[string]string{"stable": "v1.4.0", "v1.3.0": "v1.3.0"}, resolved)
 }
 
-// A seeded row is the shape data written before selector kinds existed has:
-// no stored kind and no resolved commit. It must act as a pin of its own ref.
 func (s *AdvanceSuite) TestAdvance_LegacyZeroKindRow_ActsAsPin() {
 	manifest := s.stableManifest()
 	f := s.newFixture("stable-tool", "v1.2.0", manifest)
@@ -450,6 +446,7 @@ func (s *AdvanceSuite) TestAdvance_LegacyZeroKindRow_ActsAsPin() {
 	s.Equal("pin", legacy.SelectorKind)
 	s.Empty(legacy.InstalledCommit)
 
+	env.WaitForIdleQueue(s.T())
 	s.update(tc, ns)
 	s.waitAdvanced(tc, ns, tagged)
 	s.Nil(s.checkAvailable(tc, ns), "once its commit is known, an unmoved pin is current")
@@ -459,6 +456,7 @@ func (s *AdvanceSuite) TestAdvance_LegacyZeroKindRow_ActsAsPin() {
 	s.Require().NotNil(available)
 	s.Equal(dto.AvailableDTO{Ref: "v1.2.0", Commit: moved}, *available)
 
+	env.WaitForIdleQueue(s.T())
 	s.Require().Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, wait)
 	s.Require().Equal(http.StatusOK, tc.Remove(ns))
@@ -468,7 +466,7 @@ func (s *AdvanceSuite) TestAdvance_LegacyZeroKindRow_ActsAsPin() {
 	s.Empty(items)
 }
 
-func (s *AdvanceSuite) TestAdvance_SecondUpdateWhileFirstRuns_IsRejected() {
+func (s *AdvanceSuite) TestAdvance_SecondUpdateWhileFirstRuns_IsTheSameJob() {
 	f := s.rollingFixture()
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
@@ -478,11 +476,10 @@ func (s *AdvanceSuite) TestAdvance_SecondUpdateWhileFirstRuns_IsRejected() {
 	moved := s.moveTag(f, "nightly")
 
 	s.touchWorkFile(env, ns, holdFile)
-	s.update(tc, ns)
+	first := kit.Begin(s.T(), env.CLIClient(s.T()), ns, domain.MethodUpdate)
 	env.WaitForState(s.T(), ns, domain.ArrowStateUpdating, wait)
 
-	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, nil),
-		"one row runs one update bracket at a time")
+	s.Equal(first, kit.Begin(s.T(), env.CLIClient(s.T()), ns, domain.MethodUpdate))
 
 	s.touchWorkFile(env, ns, releaseFile)
 	s.waitAdvanced(tc, ns, moved)

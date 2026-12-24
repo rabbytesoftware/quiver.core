@@ -35,14 +35,6 @@ func (m *MockRuntime) SettlePorts(
 	return nil
 }
 
-func (m *MockRuntime) CheckUpdate(
-	_ context.Context,
-	_ *domain.Arrow,
-	_ map[string]string,
-) error {
-	return nil
-}
-
 func (m *MockRuntime) BeginService(
 	ctx context.Context,
 	ns domain.Namespace,

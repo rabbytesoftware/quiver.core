@@ -131,6 +131,7 @@ func (h *Handlers) Update(
 // @Param        ns   path  string  true  "Arrow namespace (bare or versioned, e.g. github.com/user/repo@v1.0.0)"
 // @Success      200  {object}  libs.MutationResponse  "Arrow removed"
 // @Failure      404  {object}  libs.ErrResponse       "Arrow not found"
+// @Failure      422  {object}  libs.ErrResponse       "State violation, other arrows depend on it, or download_already_installing: a download job still installs or records it"
 // @Failure      500  {object}  libs.ErrResponse       "Internal error"
 // @Router       /arrow/{ns} [delete]
 func (h *Handlers) Remove(

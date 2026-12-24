@@ -3,13 +3,17 @@ package main
 import (
 	"context"
 	"os"
+	"slices"
 
 	"github.com/charmbracelet/x/term"
 
+	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/daemon"
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
 // newCLIDeps wires the command tree to the real process environment.
@@ -54,31 +58,57 @@ func shouldManageDaemon(args []string) bool {
 	return true
 }
 
-// stopIdleDaemon terminates a CLI-booted local daemon once nothing is
-// active, honoring the promise that the daemon shuts down on its own. An
-// update still settling counts as active: its steps ended, but the commit
-// that advances its row has not landed yet.
-// Every step is best-effort: a daemon that cannot be probed is left alone.
-func stopIdleDaemon(ctx context.Context, mgr *daemon.Manager) {
+func stopIdleDaemon(
+	ctx context.Context,
+	mgr *daemon.Manager,
+) {
 	if _, err := mgr.ReadPID(); err != nil {
 		return
 	}
 	if !mgr.IsLive() {
 		return
 	}
-
 	cli, err := client.New(gateway.LocalURI(mgr.Socket))
 	if err != nil {
 		return
 	}
-	runtimes, err := cli.ListRuntimes(ctx)
-	if err != nil {
+	idle, err := isIdle(ctx, cli)
+	if err != nil || !idle {
 		return
 	}
-	for _, rt := range runtimes {
-		if commands.IsActiveState(rt.State) || rt.Settling {
-			return
-		}
-	}
 	_ = mgr.Stop()
+}
+
+func isIdle(
+	ctx context.Context,
+	cli *client.Client,
+) (bool, error) {
+	runtimes, err := cli.ListRuntimes(ctx)
+	if err != nil {
+		return false, err
+	}
+	if slices.ContainsFunc(runtimes, isBusy) {
+		return false, nil
+	}
+	queue, err := cli.Downloads(ctx)
+	if err != nil {
+		return false, err
+	}
+	return !hasWork(queue), nil
+}
+
+func isBusy(
+	rt apidto.ArrowRuntimeDTO,
+) bool {
+	return commands.IsActiveState(rt.State) || rt.Settling
+}
+
+func hasWork(
+	queue download.QueueDTO,
+) bool {
+	return slices.ContainsFunc(queue.Jobs, func(job download.JobDTO) bool {
+		stage := downloadjob.Stage(job.Stage)
+		goesOn := stage.Waiting() && !queue.Paused
+		return goesOn || stage == downloadjob.StageInstalling
+	})
 }

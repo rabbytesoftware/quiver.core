@@ -4,128 +4,34 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func (d *deps) installDeps(
+func (d *deps) CarryOut(
 	ctx context.Context,
-	ns domain.Namespace,
+	job downloadjob.Job,
 ) error {
-	plan, err := d.graph.Resolve(ctx, ns)
+	plan, err := d.graph.Resolve(ctx, job.Namespace)
 	if err != nil {
 		return fmt.Errorf("install: resolve deps: %w", err)
 	}
-	if err := d.installPlan(ctx, plan); err != nil {
+	if err := d.installPlan(ctx, job, plan); err != nil {
+		return fmt.Errorf("install: %w", err)
+	}
+	if err := d.installAwaited(ctx, orderFor(job, job.Namespace, job.Variables)); err != nil {
 		return fmt.Errorf("install: %w", err)
 	}
 	return nil
 }
 
-func needsInstall(
-	state domain.ArrowState,
-) bool {
-	return state == "" ||
-		state == domain.ArrowStateAbsent ||
-		state == domain.ArrowStateInstalling ||
-		state == domain.ArrowStateRemoved
-}
-
-// advanceToAvailable moves a row nothing is installed from, and that a check
-// found behind its selector, onto the freshest target of that selector: it is
-// judged again against the remote, so a release cut since the check is the
-// one installed, and ${REF} names it. A re-check that cannot answer falls
-// back to the recorded target, and a target whose manifest cannot be read
-// never blocks the install of what the row records.
-func (d *deps) advanceToAvailable(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	state, err := d.runtime.GetState(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("get state: %w", err)
-	}
-	if state != "" && state != domain.ArrowStateAbsent && state != domain.ArrowStateRemoved {
-		return nil
-	}
-	row, err := d.arrow.Get(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("get row: %w", err)
-	}
-	if row == nil || row.Available == nil {
-		return nil
-	}
-	target, err := d.arrow.CheckAvailable(ctx, ns)
-	if err != nil {
-		slog.WarnContext(ctx, "install: re-check the release ahead, acting on the recorded one",
-			"ns", ns, "ahead", row.Available.Ref, "err", err)
-		target = row.Available
-	}
-	if target == nil {
-		return nil
-	}
-
-	err = d.arrow.Advance(ctx, ns, *target)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, apperrors.ErrNotFound) && !errors.Is(err, apperrors.ErrFetchFailed) {
-		return fmt.Errorf("advance to %s: %w", target.Ref, err)
-	}
-	slog.WarnContext(ctx, "install: the release ahead cannot be read, installing the recorded one",
-		"ns", ns, "ahead", target.Ref, "err", err)
-	return nil
-}
-
-// beginInstall begins ns's install unless its runtime already has one, and
-// reports whether it tried. Only a row that still needs an install takes its
-// bracket, so an update installing its dependencies never waits on the
-// bracket of an installed row, which may be its own or another update's.
-func (d *deps) beginInstall(
-	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-) (bool, error) {
-	state, err := d.runtime.GetState(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("get state: %w", err)
-	}
-	if !needsInstall(state) {
-		return false, nil
-	}
-
-	closeBracket, err := d.brackets.Open(ctx, ns)
-	if err != nil {
-		return false, err
-	}
-	defer closeBracket()
-	return d.beginInstallHeld(ctx, ns, vars)
-}
-
-// beginInstallHeld reads the state again under ns's bracket, so a catalog
-// advance of ns cannot land while the install is assembled from the row it
-// is leaving.
-func (d *deps) beginInstallHeld(
-	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-) (bool, error) {
-	state, err := d.runtime.GetState(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("get state: %w", err)
-	}
-	if !needsInstall(state) {
-		return false, nil
-	}
-	return true, d.runtime.BeginInstall(ctx, ns, vars)
-}
-
 func (d *deps) installPlan(
 	ctx context.Context,
+	job downloadjob.Job,
 	plan models.Plan,
 ) error {
 	identities := make([]domain.Namespace, len(plan))
@@ -137,22 +43,18 @@ func (d *deps) installPlan(
 		identities[i] = identity
 	}
 	for _, identity := range identities {
-		err := d.installOneDep(ctx, identity)
-		if err != nil {
+		if err := d.installOneDep(ctx, job, identity); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// ensureDependency returns the catalogued row a dependency declaration
-// installs, adding it when missing. A declaration with a selector is its own
-// identity; a bare one is decided when it is first added.
 func (d *deps) ensureDependency(
 	ctx context.Context,
 	declared domain.Namespace,
 ) (domain.Namespace, error) {
-	catalogued, err := d.isCatalogued(ctx, declared)
+	catalogued, err := isCatalogued(ctx, d.arrow, declared)
 	if err != nil {
 		return "", err
 	}
@@ -169,46 +71,54 @@ func (d *deps) ensureDependency(
 
 func (d *deps) installOneDep(
 	ctx context.Context,
+	job downloadjob.Job,
 	depNs domain.Namespace,
 ) error {
-	ch, unsub, err := d.runtime.ListenEnded(ctx, depNs)
-	if err != nil {
-		return fmt.Errorf("install dep %s: listen: %w", depNs, err)
+	err := d.installAwaited(ctx, orderFor(job, depNs, nil))
+	if err == nil || ctx.Err() != nil {
+		return err
 	}
-	defer unsub()
-
-	tried, beErr := d.beginInstall(ctx, depNs, nil)
-	if beErr != nil && !errors.Is(beErr, apperrors.ErrStateViolation) {
-		return fmt.Errorf("install dep %s: %w", depNs, beErr)
-	}
-	if !tried {
-		return nil
-	}
-
-	select {
-	case rt := <-ch:
-		if rt.LastReturn != nil && rt.LastReturn.Outcome != domainRuntime.ExecutionOutcomeSuccess {
-			return fmt.Errorf("install dep %s: install failed", depNs)
-		}
-		return nil
-	case <-ctx.Done():
-		slog.ErrorContext(ctx, "install dep: timeout waiting for install", "dep", depNs)
-		return ctx.Err()
-	}
+	failed := apperrors.NewAffectedArrows(apperrors.ErrDependencyFailed, []domain.Namespace{depNs})
+	return fmt.Errorf("%w: %w", failed, err)
 }
 
-// isCatalogued reports whether declared is already a row; a bare
-// declaration never is, since no row is keyed without a selector.
-func (d *deps) isCatalogued(
+func (d *deps) installAwaited(
 	ctx context.Context,
-	declared domain.Namespace,
-) (bool, error) {
-	if declared.Ref() == "" {
-		return false, nil
-	}
-	exists, err := d.arrow.Exists(ctx, declared)
+	order domainRuntime.RunOrder,
+) error {
+	ended, stop, err := d.runtime.ListenEnded(ctx, order.Namespace)
 	if err != nil {
-		return false, fmt.Errorf("check dep %s: %w", declared, err)
+		return fmt.Errorf("listen to %s: %w", order.Namespace, err)
 	}
-	return exists, nil
+	defer stop()
+
+	begun, err := d.beginInstall(ctx, order)
+	if errors.Is(err, apperrors.ErrStateViolation) {
+		return d.awaitOther(ctx, order.Namespace, ended, err)
+	}
+	if err != nil || !begun {
+		return err
+	}
+	return d.awaitEnd(ctx, order.Namespace, order.JobID, ended)
+}
+
+func (d *deps) beginInstall(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) (bool, error) {
+	needed, err := stateNeedsInstall(ctx, d.runtime, order.Namespace)
+	if err != nil || !needed {
+		return false, err
+	}
+
+	closeBracket, err := d.brackets.Open(ctx, order.Namespace)
+	if err != nil {
+		return false, err
+	}
+	defer closeBracket()
+	needed, err = stateNeedsInstall(ctx, d.runtime, order.Namespace)
+	if err != nil || !needed {
+		return false, err
+	}
+	return true, d.runtime.BeginInstall(ctx, order)
 }

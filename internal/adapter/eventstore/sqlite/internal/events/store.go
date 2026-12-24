@@ -21,20 +21,16 @@ func (s *Store) ReadFrom(
 	aggregateID string,
 	fromVersion int64,
 ) ([][]byte, error) {
-	var entries []entries.Event
+	var rows []entries.Event
 	err := s.db.WithContext(ctx).
 		Where("aggregate_id = ? AND version >= ?", aggregateID, fromVersion).
 		Order("version ASC").
-		Find(&entries).Error
+		Find(&rows).Error
 	if err != nil {
-		return nil, fmt.Errorf("eventstore: read from: %w", err)
+		return nil, fmt.Errorf("eventstore: read from: %w", entries.ReadFailure(err))
 	}
 
-	result := make([][]byte, len(entries))
-	for i, e := range entries {
-		result[i] = e.Data
-	}
-	return result, nil
+	return dataOf(rows), nil
 }
 
 func (s *Store) ReadRange(
@@ -43,21 +39,27 @@ func (s *Store) ReadRange(
 	fromVersion int64,
 	count int64,
 ) ([][]byte, error) {
-	var entries []entries.Event
+	var rows []entries.Event
 	err := s.db.WithContext(ctx).
 		Where("aggregate_id = ? AND version >= ?", aggregateID, fromVersion).
 		Order("version ASC").
 		Limit(int(count)).
-		Find(&entries).Error
+		Find(&rows).Error
 	if err != nil {
-		return nil, fmt.Errorf("eventstore: read range: %w", err)
+		return nil, fmt.Errorf("eventstore: read range: %w", entries.ReadFailure(err))
 	}
 
-	result := make([][]byte, len(entries))
-	for i, e := range entries {
-		result[i] = e.Data
+	return dataOf(rows), nil
+}
+
+func dataOf(
+	rows []entries.Event,
+) [][]byte {
+	data := make([][]byte, 0, len(rows))
+	for _, row := range rows {
+		data = append(data, row.Data)
 	}
-	return result, nil
+	return data
 }
 
 // Close closes the underlying database connection, releasing its file handle.

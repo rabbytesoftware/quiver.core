@@ -178,20 +178,21 @@ func releaseServer(t *testing.T, asset string) *httptest.Server {
 	return srv
 }
 
-// startSupervisedFixture runs a long-lived process under the old daemon and
-// returns its pid.
-func startSupervisedFixture(t *testing.T, d *daemon) int {
+func startSupervisedFixture(
+	t *testing.T,
+	d *daemon,
+) int {
 	t.Helper()
 	ctx := context.Background()
 	c := d.client()
 	require.NoError(t, c.SeedArrowManifest(ctx, fixtureNS, kit.ReadFixture(t, "self-update-fixture/arrow.yaml")))
-	_, err := c.ExecuteMethod(ctx, fixtureNS, "install", nil)
+	_, _, err := c.ExecuteMethod(ctx, fixtureNS, "install", nil)
 	require.NoError(t, err)
 	d.waitFor(60*time.Second, "the fixture to install", func(c *client.Client) bool {
 		rt, err := c.GetRuntime(ctx, fixtureNS)
 		return err == nil && rt.State == "ready"
 	})
-	_, err = c.ExecuteMethod(ctx, fixtureNS, "execute", nil)
+	_, _, err = c.ExecuteMethod(ctx, fixtureNS, "execute", nil)
 	require.NoError(t, err)
 
 	var pid int
@@ -232,9 +233,11 @@ func updateAsMethod(t *testing.T, srv *httptest.Server) []byte {
 		"    methods:\n      selfupdate:\n        available_in: [ready]\n        steps:\n" + indented.String() + fence)
 }
 
-// triggerUpdate points core's update at the release server and runs it, as a
-// client does.
-func triggerUpdate(t *testing.T, d *daemon, srv *httptest.Server) {
+func triggerUpdate(
+	t *testing.T,
+	d *daemon,
+	srv *httptest.Server,
+) {
 	t.Helper()
 	ctx := context.Background()
 	d.waitFor(60*time.Second, "the daemon to register itself", func(c *client.Client) bool {
@@ -243,7 +246,7 @@ func triggerUpdate(t *testing.T, d *daemon, srv *httptest.Server) {
 	})
 	require.NoError(t, d.client().SeedArrowManifest(ctx, coreNS, updateAsMethod(t, srv)))
 
-	started, err := d.client().ExecuteMethod(ctx, coreNS, "selfupdate", nil)
+	_, started, err := d.client().ExecuteMethod(ctx, coreNS, "selfupdate", nil)
 	require.NoError(t, err)
 	require.True(t, started, "the update run must start")
 }

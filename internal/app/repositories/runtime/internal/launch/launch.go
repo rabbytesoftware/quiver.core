@@ -24,10 +24,13 @@ import (
 const stopAttempts = 5
 
 type Launch interface {
+	Prepare(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error
 	BeginInstall(
 		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
+		order domainRuntime.RunOrder,
 	) error
 	BeginExecution(
 		ctx context.Context,
@@ -39,11 +42,6 @@ type Launch interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		method string,
-		vars map[string]string,
-	) error
-	CheckUpdate(
-		ctx context.Context,
-		arrow *domain.Arrow,
 		vars map[string]string,
 	) error
 	BeginService(
@@ -61,9 +59,7 @@ type Launch interface {
 	) error
 	BeginUpdate(
 		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-		targetRef string,
+		order domainRuntime.RunOrder,
 	) error
 	Reassemble(
 		ctx context.Context,
@@ -108,31 +104,65 @@ func (l *launch) inTurn(
 	return begin()
 }
 
+func (l *launch) Prepare(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	return l.inTurn(ctx, order.Namespace, "prepare "+methodOp(order.Method), func() error { return l.prepare(ctx, order) })
+}
+
+func (l *launch) prepare(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	op := methodOp(order.Method)
+	state, err := l.state(ctx, order.Namespace)
+	if err != nil {
+		return fmt.Errorf("prepare %s: %w", op, err)
+	}
+	if !state.CanBegin(order.Method) {
+		return apperrors.NewStateViolation(op, string(state))
+	}
+	if _, err := l.assemble(ctx, order, assembler.ClaimingNothing()); err != nil {
+		return fmt.Errorf("prepare %s: %w", op, err)
+	}
+	return nil
+}
+
+func (l *launch) assemble(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+	opts ...assembler.AssembleOption,
+) (assembler.ResolvedExecution, error) {
+	opts = append(opts, assembler.WithManifest(order.Manifest), assembler.WithTargetRef(order.TargetRef))
+	return l.assembler.Assemble(ctx, order.Namespace, order.Method, order.Variables, opts...)
+}
+
 func (l *launch) BeginInstall(
 	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
+	order domainRuntime.RunOrder,
 ) error {
-	return l.inTurn(ctx, ns, "begin install", func() error { return l.install(ctx, ns, vars) })
+	return l.inTurn(ctx, order.Namespace, "begin install", func() error { return l.install(ctx, order) })
 }
 
 func (l *launch) install(
 	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
+	order domainRuntime.RunOrder,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodInstall, vars)
+	resolved, err := l.assemble(ctx, order)
 	if err != nil {
 		return fmt.Errorf("begin install: %w", err)
 	}
 	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginInstall{
-		Namespace:   ns,
+		Namespace:   order.Namespace,
 		ExecutionID: uuid.NewString(),
 		Steps:       resolved.Steps,
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
+		JobID:       order.JobID,
+		Holding:     order.Holding,
 	})
-	return l.answerSendError(ctx, ns, "begin install", "install", err)
+	return l.answerSendError(ctx, order.Namespace, "begin install", "install", err)
 }
 
 func (l *launch) BeginExecution(
@@ -178,14 +208,6 @@ func (l *launch) checkExecution(
 		return fmt.Errorf("check execution: %w", err)
 	}
 	return nil
-}
-
-func (l *launch) CheckUpdate(
-	ctx context.Context,
-	arrow *domain.Arrow,
-	vars map[string]string,
-) error {
-	return l.inTurn(ctx, arrow.Namespace, "check update", func() error { return l.assembler.CheckUpdate(ctx, arrow, vars) })
 }
 
 func (l *launch) BeginService(
@@ -332,31 +354,29 @@ func (l *launch) uninstall(
 
 func (l *launch) BeginUpdate(
 	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-	targetRef string,
+	order domainRuntime.RunOrder,
 ) error {
-	return l.inTurn(ctx, ns, "begin update", func() error { return l.update(ctx, ns, vars, targetRef) })
+	return l.inTurn(ctx, order.Namespace, "begin update", func() error { return l.update(ctx, order) })
 }
 
 func (l *launch) update(
 	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-	targetRef string,
+	order domainRuntime.RunOrder,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUpdate, vars, assembler.WithTargetRef(targetRef))
+	resolved, err := l.assemble(ctx, order)
 	if err != nil {
 		return fmt.Errorf("begin update: %w", err)
 	}
 	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginUpdate{
-		Namespace:   ns,
+		Namespace:   order.Namespace,
 		ExecutionID: uuid.NewString(),
 		Steps:       resolved.Steps,
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
+		JobID:       order.JobID,
+		Holding:     order.Holding,
 	})
-	return l.answerSendError(ctx, ns, "begin update", "update", err)
+	return l.answerSendError(ctx, order.Namespace, "begin update", "update", err)
 }
 
 func (l *launch) Reassemble(

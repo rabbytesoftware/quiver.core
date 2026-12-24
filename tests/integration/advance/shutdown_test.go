@@ -5,6 +5,7 @@ package advance_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"sync"
 	"time"
@@ -14,7 +15,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
 
-var errDaemonDied = errors.New("the daemon died mid-commit")
+var errNoAnswer = errors.New("the host does not answer")
 
 // commitGate holds the first live ref listing made once it is armed, the
 // re-resolve an update's commit opens with, until the test lets it go or
@@ -134,31 +135,45 @@ func (s *AdvanceSuite) TestAdvance_GracefulShutdownMidCommit_LandsBeforeCloseRet
 	s.Equal([]string{"nightly"}, s.updateRuns(restarted, ns), "no update step runs again")
 }
 
-// Nothing survives a daemon that dies mid-commit, so nothing can be waited
-// for. The row stays consistently outdated at what it had installed, and the
-// next update runs the update steps again and advances it: the documented
-// worst case is an extra update, never a missed one.
-func (s *AdvanceSuite) TestAdvance_DaemonDiesMidCommit_NextUpdateRunsAgain() {
+func (s *AdvanceSuite) TestAdvance_DaemonDiesMidCommit_TheRestartRecordsWhatRan() {
 	f := s.rollingFixture()
-	installed := s.tagCommit(f, "nightly")
 	gate := newCommitGate()
 	home := s.T().TempDir()
 	env := kit.BuildEnv(s.T(), s.Repos, s.CollectionRepos, home, kit.WithManifoldWrapper(gate.wrap))
 	ns := f.ns("nightly")
 	moved := s.updateHeldInCommit(env, gate, f)
+	jobID := s.unfinishedJob(env)
 
 	env.CloseCrashing()
-	gate.release <- errDaemonDied
+	gate.release <- errNoAnswer
 
 	restarted := kit.BuildEnv(s.T(), s.Repos, s.CollectionRepos, home)
+	job := kit.WaitForJob(s.T(), restarted.CLIClient(s.T()), jobID, kit.Finished)
+	s.Equal("done", job.Stage, "%+v", job.Failure)
 	tc := restarted.TypedClient(s.T())
-	stale := s.detail(tc, ns)
-	s.Equal(installed, stale.InstalledCommit, "nothing was stamped")
-	s.Require().NotNil(stale.Available, "the row stays outdated")
-	s.Equal(moved, stale.Available.Commit)
-	s.True(stale.Outdated)
+	detail := s.waitAdvanced(tc, ns, moved)
+	s.False(detail.Outdated)
+	s.Equal(http.StatusOK, tc.Execute(ns, domain.MethodUpdate, nil), "a finished update is not offered again")
+	s.Equal([]string{"nightly"}, s.updateRuns(restarted, ns))
+}
 
-	s.update(tc, ns)
-	s.waitAdvanced(tc, ns, moved)
-	s.Equal([]string{"nightly", "nightly"}, s.updateRuns(restarted, ns), "the update steps ran again")
+func (s *AdvanceSuite) TestAdvance_AHostThatDoesNotAnswer_RecordsWhatRanAndTheNextCheckFindsTheRest() {
+	f := s.rollingFixture()
+	gate := newCommitGate()
+	env := s.NewEnv(kit.WithManifoldWrapper(gate.wrap))
+	tc := env.TypedClient(s.T())
+	ns := f.ns("nightly")
+	first := s.updateHeldInCommit(env, gate, f)
+	jobID := s.unfinishedJob(env)
+	second := s.moveTag(f, "nightly")
+
+	gate.release <- errNoAnswer
+
+	job := kit.WaitForJob(s.T(), env.CLIClient(s.T()), jobID, kit.Finished)
+	s.Equal("done", job.Stage, "%+v", job.Failure)
+	s.waitAdvanced(tc, ns, first)
+	available := s.checkAvailable(tc, ns)
+	s.Require().NotNil(available)
+	s.Equal(second, available.Commit)
+	s.True(s.detail(tc, ns).Outdated)
 }

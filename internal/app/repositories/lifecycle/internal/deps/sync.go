@@ -8,17 +8,18 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
 func (d *deps) SyncTargetDeps(
 	ctx context.Context,
-	ns domain.Namespace,
+	job downloadjob.Job,
 	current *domain.Arrow,
 	target *domain.Arrow,
 ) error {
-	rt, err := d.runtime.GetRuntime(ctx, ns)
+	rt, err := d.runtime.GetRuntime(ctx, job.Namespace)
 	if err != nil {
 		return fmt.Errorf("sync deps: %w", err)
 	}
@@ -26,10 +27,10 @@ func (d *deps) SyncTargetDeps(
 	if len(change.Added) == 0 && len(change.Retired) == 0 {
 		return nil
 	}
-	if err := d.runtime.MarkOutdated(ctx, ns, change.Added, change.Retired); err != nil {
+	if err := d.runtime.MarkOutdated(ctx, job.Namespace, change.Added, change.Retired); err != nil {
 		return fmt.Errorf("mark outdated: %w", err)
 	}
-	return d.installAdded(ctx, ns, change.Added)
+	return d.installAdded(ctx, job, change.Added)
 }
 
 func (d *deps) changeOf(
@@ -57,17 +58,17 @@ func joined(
 
 func (d *deps) installAdded(
 	ctx context.Context,
-	ns domain.Namespace,
+	job downloadjob.Job,
 	added []domain.Namespace,
 ) error {
 	if len(added) == 0 {
 		return nil
 	}
-	identities, err := d.ensureAddedDeps(ctx, ns, added)
+	identities, err := d.ensureAddedDeps(ctx, job.Namespace, added)
 	if err != nil {
 		return err
 	}
-	_, err = d.graph.Resolve(ctx, ns)
+	_, err = d.graph.Resolve(ctx, job.Namespace)
 	if errors.Is(err, deptree.ErrCyclicDependency) {
 		return fmt.Errorf("sync deps: %w: %w", apperrors.ErrInvalidManifest, err)
 	}
@@ -75,7 +76,7 @@ func (d *deps) installAdded(
 		return fmt.Errorf("sync deps: %w", err)
 	}
 	for _, name := range added {
-		if err := d.installWithOwnDeps(ctx, identities[name]); err != nil {
+		if err := d.installWithOwnDeps(ctx, job, identities[name]); err != nil {
 			return fmt.Errorf("sync deps: %w", err)
 		}
 	}
@@ -84,19 +85,24 @@ func (d *deps) installAdded(
 
 func (d *deps) installWithOwnDeps(
 	ctx context.Context,
+	job downloadjob.Job,
 	ns domain.Namespace,
 ) error {
-	state, err := d.runtime.GetState(ctx, ns)
+	needed, err := stateNeedsInstall(ctx, d.runtime, ns)
 	if err != nil {
-		return fmt.Errorf("get state of %s: %w", ns, err)
+		return fmt.Errorf("%s: %w", ns, err)
 	}
-	if !needsInstall(state) {
+	if !needed {
 		return nil
 	}
-	if err := d.installDeps(ctx, ns); err != nil {
+	plan, err := d.graph.Resolve(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("resolve deps of %s: %w", ns, err)
+	}
+	if err := d.installPlan(ctx, job, plan); err != nil {
 		return err
 	}
-	return d.installOneDep(ctx, ns)
+	return d.installOneDep(ctx, job, ns)
 }
 
 func (d *deps) ensureAddedDeps(

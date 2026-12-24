@@ -6,6 +6,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -42,6 +43,7 @@ type MockArrow struct {
 		ns domain.Namespace,
 		target domain.Available,
 	) (bool, error)
+	ResolveManifestFn func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
 	RefreshToTargetFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -51,6 +53,11 @@ type MockArrow struct {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
+	) (manifest.Fetched, error)
+	InstalledManifestFn func(
+		ctx context.Context,
+		ns domain.Namespace,
 	) (manifest.Fetched, error)
 	StageTargetFn func(
 		ctx context.Context,
@@ -103,7 +110,7 @@ func (m *MockArrow) Get(
 	if m.GetFn != nil {
 		return m.GetFn(ctx, ns)
 	}
-	return nil, nil
+	return &domain.Arrow{Namespace: ns}, nil
 }
 
 func (m *MockArrow) ListRepository(
@@ -157,6 +164,16 @@ func (m *MockArrow) TargetUnmoved(
 	return true, nil
 }
 
+func (m *MockArrow) ResolveManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	if m.ResolveManifestFn != nil {
+		return m.ResolveManifestFn(ctx, ns)
+	}
+	return &domain.Arrow{Namespace: ns}, nil
+}
+
 func (m *MockArrow) RefreshToTarget(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -172,11 +189,22 @@ func (m *MockArrow) FetchTarget(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
+	known *manifest.Fetched,
 ) (manifest.Fetched, error) {
 	if m.FetchTargetFn != nil {
-		return m.FetchTargetFn(ctx, ns, target)
+		return m.FetchTargetFn(ctx, ns, target, known)
 	}
 	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}, Release: target}, nil
+}
+
+func (m *MockArrow) InstalledManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (manifest.Fetched, error) {
+	if m.InstalledManifestFn != nil {
+		return m.InstalledManifestFn(ctx, ns)
+	}
+	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}}, nil
 }
 
 func (m *MockArrow) StageTarget(
@@ -222,11 +250,8 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
-	BeginInstallFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) error
+	PrepareFn        func(ctx context.Context, order domainRuntime.RunOrder) error
+	BeginInstallFn   func(ctx context.Context, order domainRuntime.RunOrder) error
 	BeginExecutionFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -242,12 +267,7 @@ type MockRuntime struct {
 		ns domain.Namespace,
 		vars map[string]string,
 	) error
-	BeginUpdateFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-		targetRef string,
-	) error
+	BeginUpdateFn    func(ctx context.Context, order domainRuntime.RunOrder) error
 	OnRuntimeEndedFn func(fn func(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -286,7 +306,6 @@ type MockRuntime struct {
 	AwaitStoppedFn      func(ctx context.Context, ns domain.Namespace) error
 	SettlePortsFn       func(ctx context.Context, ns domain.Namespace) error
 	CheckExecutionFn    func(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error
-	CheckUpdateFn       func(ctx context.Context, arrow *domain.Arrow, vars map[string]string) error
 	BeginServiceFn      func(ctx context.Context, ns domain.Namespace) error
 	ServiceRunsFn       func(ctx context.Context) ([]domain.Namespace, error)
 	MethodsFn           func(arrow domain.Arrow) []domain.MethodEntry
@@ -294,9 +313,37 @@ type MockRuntime struct {
 	ForgetErr           error
 }
 
-func (m *MockRuntime) BeginInstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {
+func (m *MockRuntime) Prepare(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	if m.PrepareFn != nil {
+		return m.PrepareFn(ctx, order)
+	}
+	return nil
+}
+
+func (m *MockRuntime) Fetch(
+	context.Context,
+	domainRuntime.RunOrder,
+	func(progress downloadjob.Progress),
+) error {
+	return nil
+}
+
+func (m *MockRuntime) FetchSize(
+	context.Context,
+	domainRuntime.RunOrder,
+) (downloadjob.Size, error) {
+	return downloadjob.Size{}, nil
+}
+
+func (m *MockRuntime) BeginInstall(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
 	if m.BeginInstallFn != nil {
-		return m.BeginInstallFn(ctx, ns, vars)
+		return m.BeginInstallFn(ctx, order)
 	}
 	return nil
 }
@@ -327,9 +374,12 @@ func (m *MockRuntime) BeginUninstall(ctx context.Context, ns domain.Namespace, v
 	return nil
 }
 
-func (m *MockRuntime) BeginUpdate(ctx context.Context, ns domain.Namespace, vars map[string]string, targetRef string) error {
+func (m *MockRuntime) BeginUpdate(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
 	if m.BeginUpdateFn != nil {
-		return m.BeginUpdateFn(ctx, ns, vars, targetRef)
+		return m.BeginUpdateFn(ctx, order)
 	}
 	return nil
 }
@@ -374,6 +424,7 @@ func (m *MockRuntime) ListenEnded(
 		return m.ListenEndedFn(ctx, ns)
 	}
 	ch := make(chan domainRuntime.ArrowRuntime, 1)
+	ch <- domainRuntime.ArrowRuntime{Ref: ns}
 	return ch, func() {}, nil
 }
 

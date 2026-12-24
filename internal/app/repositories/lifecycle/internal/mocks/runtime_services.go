@@ -38,17 +38,6 @@ func (m *MockRuntime) SettlePorts(
 	return nil
 }
 
-func (m *MockRuntime) CheckUpdate(
-	ctx context.Context,
-	arrow *domain.Arrow,
-	vars map[string]string,
-) error {
-	if m.CheckUpdateFn != nil {
-		return m.CheckUpdateFn(ctx, arrow, vars)
-	}
-	return nil
-}
-
 func (m *MockRuntime) BeginService(
 	ctx context.Context,
 	ns domain.Namespace,

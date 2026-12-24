@@ -235,7 +235,7 @@ func newRaceFixture() *raceFixture {
 		defer f.stateMu.Unlock()
 		return f.state, nil
 	}
-	f.patch.runtime.BeginInstallFn = func(context.Context, domain.Namespace, map[string]string) error {
+	f.patch.runtime.BeginInstallFn = func(context.Context, domainRuntime.RunOrder) error {
 		f.log.add("begin install")
 		f.setState(domain.ArrowStateInstalling)
 		return nil
@@ -273,10 +273,9 @@ func block(entered chan<- struct{}) (wait, release func()) {
 	return wait, func() { close(unblock) }
 }
 
-// An install that starts while PATCH is advancing a never-installed row
-// waits for the advance, so it plans the dependencies of the advanced
-// manifest and assembles it with the advanced ref.
-func TestArrowUpdate_InstallDuringAdvance_WaitsForTheAdvance(t *testing.T) {
+func TestArrowUpdate_InstallDuringAdvance_WaitsForTheAdvance(
+	t *testing.T,
+) {
 	f := newRaceFixture()
 	entered := make(chan struct{})
 	wait, release := block(entered)
@@ -306,16 +305,16 @@ func TestArrowUpdate_InstallDuringAdvance_WaitsForTheAdvance(t *testing.T) {
 
 	require.NoError(t, <-patchErr)
 	require.NoError(t, <-installErr)
-	assert.Equal(t, []string{"advance", "plan", "begin install"}, f.log.all())
+	assert.Equal(t, []string{"advance", "plan", "plan", "begin install"}, f.log.all())
 }
 
-// PATCH that reaches a row while its install is being assembled waits for
-// it, then finds the row installed and advances nothing.
-func TestArrowUpdate_AdvanceDuringInstall_AdvancesNothing(t *testing.T) {
+func TestArrowUpdate_AdvanceDuringInstall_AdvancesNothing(
+	t *testing.T,
+) {
 	f := newRaceFixture()
 	entered := make(chan struct{})
 	wait, release := block(entered)
-	f.patch.runtime.BeginInstallFn = func(context.Context, domain.Namespace, map[string]string) error {
+	f.patch.runtime.BeginInstallFn = func(context.Context, domainRuntime.RunOrder) error {
 		wait()
 		f.log.add("begin install")
 		f.setState(domain.ArrowStateInstalling)
@@ -342,7 +341,7 @@ func TestArrowUpdate_AdvanceDuringInstall_AdvancesNothing(t *testing.T) {
 
 	require.NoError(t, <-installErr)
 	require.NoError(t, <-patchErr)
-	assert.Equal(t, []string{"plan", "begin install"}, f.log.all())
+	assert.Equal(t, []string{"plan", "plan", "begin install"}, f.log.all())
 }
 
 // A PATCH whose caller gives up while an install holds the row advances
@@ -409,15 +408,15 @@ func TestRuntimeInstall_RowInstalledWhileWaiting_BeginsNothing(t *testing.T) {
 	assert.Equal(t, []string{"plan"}, f.log.all())
 }
 
-// A state read that fails under the row's bracket begins nothing.
-func TestRuntimeInstall_StateReadFailsUnderTheBracket(t *testing.T) {
+func TestRuntimeInstall_StateReadFailsUnderTheBracket(
+	t *testing.T,
+) {
 	f := newRaceFixture()
+	const readBeginningTheInstall = 5
 	reads := 0
 	f.patch.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) {
 		reads++
-		// The first read under the bracket decides whether the row advances
-		// to a release ahead; the second is the one that begins the install.
-		if reads > 2 {
+		if reads == readBeginningTheInstall {
 			return "", assert.AnError
 		}
 		return domain.ArrowStateAbsent, nil
@@ -426,7 +425,7 @@ func TestRuntimeInstall_StateReadFailsUnderTheBracket(t *testing.T) {
 	_, err := f.install.Install(context.Background(), rollingRow, nil)
 
 	require.ErrorIs(t, err, assert.AnError)
-	assert.Equal(t, []string{"plan"}, f.log.all())
+	assert.Equal(t, []string{"plan", "plan"}, f.log.all())
 }
 
 // A dependency install whose caller gives up while another holds the

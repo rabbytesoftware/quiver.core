@@ -441,7 +441,9 @@ func TestRecoverInterrupted_Installing_SetsAbsent(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateAbsent, got.State)
 }
 
-func TestRecoverInterrupted_Uninstalling_SetsAbsent(t *testing.T) {
+func TestRecoverInterrupted_Uninstalling_SetsReady(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
@@ -454,10 +456,12 @@ func TestRecoverInterrupted_Uninstalling_SetsAbsent(t *testing.T) {
 
 	got, err := ax.Get(context.Background(), ns.String())
 	require.NoError(t, err)
-	assert.Equal(t, domain.ArrowStateAbsent, got.State)
+	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-func TestRecoverInterrupted_Updating_SetsAbsent(t *testing.T) {
+func TestRecoverInterrupted_Updating_SetsReady(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/recover-updating@v1.0.0")
 	seedOutdatedRuntime(t, ax, ns)
@@ -470,7 +474,7 @@ func TestRecoverInterrupted_Updating_SetsAbsent(t *testing.T) {
 
 	got, err := ax.Get(context.Background(), ns.String())
 	require.NoError(t, err)
-	assert.Equal(t, domain.ArrowStateAbsent, got.State)
+	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
 func TestRecoverInterrupted_Running_SetsReady(t *testing.T) {

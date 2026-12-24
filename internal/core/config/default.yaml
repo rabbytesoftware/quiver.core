@@ -56,6 +56,10 @@ config:
     # ? step may write, so a hostile or corrupt archive cannot fill the disk.
     extract_max_bytes: 8589934592
 
+  downloads:
+    history: 50
+    progress_interval: 250ms
+
   # ? Pairing codes authenticate quiver.desktop when the daemon is reachable
   # ? over tcp://. Unix socket connections are already trusted and never use
   # ? this. redeem_rate_limit/window throttle the redeem endpoint globally,

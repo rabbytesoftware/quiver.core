@@ -25,17 +25,19 @@ type TargetDeps interface {
 }
 
 type targetDeps struct {
-	arrow   Arrow
-	runtime Runtime
-	graph   Graph
+	arrow    Arrow
+	runtime  Runtime
+	graph    Graph
+	withdraw WithdrawFn
 }
 
 func NewTargetDeps(
 	arrow Arrow,
 	runtime Runtime,
 	graph Graph,
+	withdraw WithdrawFn,
 ) TargetDeps {
-	return &targetDeps{arrow: arrow, runtime: runtime, graph: graph}
+	return &targetDeps{arrow: arrow, runtime: runtime, graph: graph, withdraw: withdraw}
 }
 
 func (t *targetDeps) Compare(
@@ -102,10 +104,11 @@ func (t *targetDeps) cascadeOf(
 	staying []domain.Namespace,
 ) *unneeded {
 	return &unneeded{
-		arrow:   t.arrow,
-		runtime: t.runtime,
-		keepers: &keepers{arrow: t.arrow, runtime: t.runtime},
-		besides: owner,
+		arrow:    t.arrow,
+		runtime:  t.runtime,
+		keepers:  &keepers{arrow: t.arrow, runtime: t.runtime},
+		withdraw: t.withdraw,
+		besides:  owner,
 		isNeeded: func(ctx context.Context, row domain.Namespace) (bool, error) {
 			if anyNamesRow(staying, row) {
 				return true, nil

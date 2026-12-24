@@ -335,7 +335,7 @@ func TestAssemble_WithRecorded_UsesWhatTheRunRecorded(
 	assert.ErrorIs(t, missing, apperrors.ErrMissingVariable)
 }
 
-func TestCheckUpdate_OfTheArrowItIsGiven(
+func TestAssemble_ClaimingNothing_OfTheArrowItIsGiven(
 	t *testing.T,
 ) {
 	unread := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, errors.New("read the row") }
@@ -357,8 +357,9 @@ func TestCheckUpdate_OfTheArrowItIsGiven(
 			nb := &mocks.Netbridge{Taken: []int{25565}}
 			asm := assembler.New(unread, unread, newTestAsynxRuntime(t), nil, nb, nil, testOs())
 
-			require.ErrorIs(t, asm.CheckUpdate(t.Context(), tc.next, tc.user), tc.want)
+			_, err := asm.Assemble(t.Context(), testNs(), domain.MethodUpdate, tc.user, assembler.WithManifest(tc.next), assembler.ClaimingNothing())
 
+			require.ErrorIs(t, err, tc.want)
 			assert.Empty(t, nb.Requests(), "nothing is reserved")
 		})
 	}

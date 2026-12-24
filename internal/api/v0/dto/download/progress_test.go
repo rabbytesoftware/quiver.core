@@ -3,8 +3,11 @@ package download_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
 func TestProgressDTO_KnownSize_MatchesContract(
@@ -23,4 +26,18 @@ func TestProgressDTO_UnknownSize_MatchesContract(
 		Event: "progress", JobID: "77af2c19-e05b-4d86-8f3a-61b9c4d20e7f",
 		Received: 1048576, Total: nil, Rate: 524288, ETASeconds: nil,
 	})
+}
+
+func TestProgressDTOFrom_NamesTheJob(
+	t *testing.T,
+) {
+	total, eta := int64(100), int64(6)
+
+	got := download.ProgressDTOFrom("a", downloadjob.Progress{
+		Files: 2, Received: 40, Total: &total, Rate: 10, ETASeconds: &eta,
+	})
+
+	assert.Equal(t, download.ProgressDTO{
+		Event: "progress", JobID: "a", Received: 40, Total: &total, Rate: 10, ETASeconds: &eta,
+	}, got)
 }

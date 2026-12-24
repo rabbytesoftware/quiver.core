@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
@@ -28,7 +29,6 @@ type syncing struct {
 	resolveErr  error
 	stateErr    error
 	installErr  error
-	startErr    error
 	resolvedErr error
 
 	marked []domainRuntime.DepSyncInfo
@@ -65,14 +65,10 @@ func (s *syncing) deps() *deps {
 			ended <- domainRuntime.ArrowRuntime{}
 			return ended, func() {}, nil
 		},
-		BeginInstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
-			s.log = append(s.log, "install "+ns.String())
-			s.installed = append(s.installed, ns)
+		BeginInstallFn: func(_ context.Context, order domainRuntime.RunOrder) error {
+			s.log = append(s.log, "install "+order.Namespace.String())
+			s.installed = append(s.installed, order.Namespace)
 			return s.installErr
-		},
-		BeginExecutionFn: func(_ context.Context, ns domain.Namespace, _ string, _ map[string]string) error {
-			s.log = append(s.log, "start "+ns.String())
-			return s.startErr
 		},
 		BeginUninstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
 			s.log = append(s.log, "uninstall "+ns.String())
@@ -167,7 +163,7 @@ func TestSyncTargetDeps(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.given.deps().SyncTargetDeps(context.Background(), rollingRow, &domain.Arrow{}, &domain.Arrow{})
+			err := tt.given.deps().SyncTargetDeps(context.Background(), downloadjob.Job{Namespace: rollingRow}, &domain.Arrow{}, &domain.Arrow{})
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.marked, tt.given.marked)
@@ -206,7 +202,7 @@ func TestSyncTargetDeps_Failures(
 			tt.given.diff.Added = []domain.Namespace{tt.added}
 			tt.given.declared = []domain.Namespace{tt.added}
 
-			err := tt.given.deps().SyncTargetDeps(context.Background(), rollingRow, &domain.Arrow{}, &domain.Arrow{})
+			err := tt.given.deps().SyncTargetDeps(context.Background(), downloadjob.Job{Namespace: rollingRow}, &domain.Arrow{}, &domain.Arrow{})
 
 			require.ErrorIs(t, err, tt.wantErr)
 		})

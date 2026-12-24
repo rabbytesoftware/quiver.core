@@ -24,12 +24,32 @@ const (
 func (s *store) claimFolder(
 	ns domain.Namespace,
 ) (string, error) {
+	isMade := func(found place) bool { return exists(found.path) }
+	return s.claimUnless(ns, isMade, s.makeFolder)
+}
+
+func (s *store) claimName(
+	ns domain.Namespace,
+) (string, error) {
+	isNamed := func(place) bool { return true }
+	return s.claimUnless(ns, isNamed, s.claimPath)
+}
+
+func (s *store) claimUnless(
+	ns domain.Namespace,
+	isEnough func(
+		found place,
+	) bool,
+	claim func(
+		ns domain.Namespace,
+	) (string, error),
+) (string, error) {
 	lock := s.folderLock(ns)
 	lock.Lock()
 	defer lock.Unlock()
 	found, err := s.find(ns)
-	isInUse := err == nil && !mustRecord(ns, found) && exists(found.path)
-	if err != nil || isInUse {
+	isClaimed := err == nil && !mustRecord(ns, found) && isEnough(found)
+	if err != nil || isClaimed {
 		return found.path, err
 	}
 	release, err := s.folders.Hold(ns)
@@ -37,6 +57,12 @@ func (s *store) claimFolder(
 		return "", fmt.Errorf("vault: %w", err)
 	}
 	defer release()
+	return claim(ns)
+}
+
+func (s *store) makeFolder(
+	ns domain.Namespace,
+) (string, error) {
 	dir, err := s.claimPath(ns)
 	if err != nil {
 		return "", err

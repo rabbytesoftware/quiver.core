@@ -216,6 +216,15 @@ func (s *store) cachedNamespace(
 	return domain.Namespace(decoded), err == nil
 }
 
+func (s *store) WorkDirPath(
+	ns domain.Namespace,
+) (string, error) {
+	if err := ns.Validate(); err != nil {
+		return "", ErrInvalidNamespace
+	}
+	return s.claimName(ns)
+}
+
 func (s *store) WorkDir(
 	_ context.Context,
 	ns domain.Namespace,

@@ -12,7 +12,6 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -76,7 +75,8 @@ func serving(
 }
 
 type server struct {
-	lifecycle.Lifecycle
+	*harness
+
 	runtime runtime.Runtime
 	program *engineMocks.LiveExecution
 	arrow   atomic.Pointer[domain.Arrow]
@@ -95,7 +95,7 @@ func servingBehind(
 	s := &server{program: engineMocks.NewLiveExecution()}
 	s.arrow.Store(serving(netbridge.ProtocolTCP))
 	s.runtime, err = runtime.New(
-		s.current, s.current, runtimes, &engineMocks.Wizard{StartFn: s.start}, nil, router, nil,
+		s.current, s.current, runtimes, &engineMocks.Wizard{StartFn: s.run}, nil, router, nil,
 		func(context.Context, domain.Namespace, time.Time) error { return nil },
 		func(context.Context, domain.Namespace) error { return nil },
 		func(context.Context, domain.Namespace, time.Time) error { return nil },
@@ -106,7 +106,7 @@ func servingBehind(
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.runtime.Shutdown(context.WithoutCancel(t.Context())) })
-	s.Lifecycle = lifecycle.New(s.catalogue(), s.runtime, &mocks.MockGraph{})
+	s.harness = newLifecycle(t, s.catalogue(), s.runtime, &mocks.MockGraph{})
 	require.NoError(t, s.runtime.MarkReady(t.Context(), row))
 	require.NoError(t, s.runtime.BeginExecution(t.Context(), row, domain.MethodExecute, nil))
 	return s
@@ -125,7 +125,7 @@ func (s *server) catalogue() *mocks.MockArrow {
 		CheckAvailableFn: func(context.Context, domain.Namespace) (*domain.Available, error) {
 			return &domain.Available{Ref: "v2", Commit: "c2"}, nil
 		},
-		FetchTargetFn: func(_ context.Context, _ domain.Namespace, release domain.Available) (manifest.Fetched, error) {
+		FetchTargetFn: func(_ context.Context, _ domain.Namespace, release domain.Available, _ *manifest.Fetched) (manifest.Fetched, error) {
 			return manifest.Fetched{Arrow: serving(netbridge.ProtocolUDP), Release: release}, nil
 		},
 		StageTargetFn: func(_ context.Context, _ domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
@@ -135,7 +135,7 @@ func (s *server) catalogue() *mocks.MockArrow {
 	}
 }
 
-func (s *server) start(
+func (s *server) run(
 	_ context.Context,
 	asked wizard.RunRequest,
 ) wizard.Execution {

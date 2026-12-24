@@ -2,6 +2,7 @@ package errors
 
 import (
 	"errors"
+	"io/fs"
 	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
@@ -40,7 +41,7 @@ func namedErrors() []namedError {
 		{ErrDownloadAlreadyInstalling, CodeDownloadAlreadyInstalling, nil},
 		{ErrDownloadFinished, CodeDownloadFinished, nil},
 		{ErrDownloadNotFront, CodeDownloadNotFront, nil},
-		{ErrDownloadFailed, CodeDownloadFailed, nil},
+		{ErrDownloadFailed, CodeDownloadFailed, downloadFailedSentence},
 		{ErrChecksumMismatch, CodeChecksumMismatch, nil},
 		{ErrReleaseMoved, CodeReleaseMoved, nil},
 		{ErrStepFailed, CodeStepFailed, nil},
@@ -96,6 +97,15 @@ func stateViolationSentence(
 		return violation.Error()
 	}
 	return ErrStateViolation.Error()
+}
+
+func downloadFailedSentence(
+	err error,
+) string {
+	if refused, ok := errors.AsType[*fs.PathError](err); ok {
+		return ErrDownloadFailed.Error() + ": " + refused.Err.Error()
+	}
+	return ErrDownloadFailed.Error()
 }
 
 func portTakenSentence(

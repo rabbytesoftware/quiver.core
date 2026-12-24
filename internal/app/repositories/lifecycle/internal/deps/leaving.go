@@ -6,6 +6,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func (d *deps) Uninstall(
@@ -20,6 +21,13 @@ func (d *deps) Uninstall(
 	d.leaving.Lock()
 	defer d.leaving.Unlock()
 	if err := d.refuseNeeded(ctx, ns); err != nil {
+		return fmt.Errorf("uninstall: %w", err)
+	}
+	order := domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodUninstall, Variables: vars}
+	if err := d.runtime.Prepare(ctx, order); err != nil {
+		return fmt.Errorf("uninstall: %w", err)
+	}
+	if err := d.withdraw(ctx, ns); err != nil {
 		return fmt.Errorf("uninstall: %w", err)
 	}
 	return d.runtime.BeginUninstall(ctx, ns, vars)
@@ -43,6 +51,9 @@ func (d *deps) Remove(
 		return fmt.Errorf("remove: %w", apperrors.ErrStateViolation)
 	}
 	if err := d.refuseNeeded(ctx, ns); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
+	if err := d.withdraw(ctx, ns); err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
 	return d.arrow.Remove(ctx, ns)

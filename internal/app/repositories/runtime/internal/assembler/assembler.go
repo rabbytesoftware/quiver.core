@@ -1,6 +1,7 @@
 package assembler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,17 +25,11 @@ type Assembler interface {
 		userVars map[string]string,
 		opts ...AssembleOption,
 	) (ResolvedExecution, error)
-	CheckUpdate(
-		ctx context.Context,
-		arrow *domain.Arrow,
-		userVars map[string]string,
-	) error
 }
 
 type assemblerService struct {
 	getArrow  GetArrowFn
 	variables assemblerinternal.Variables
-	vault     vault.Vault
 	os        domain.OS
 }
 
@@ -50,7 +45,6 @@ func New(
 	return &assemblerService{
 		getArrow:  getArrow,
 		variables: assemblerinternal.NewVariables(getDepArrow, axRuntime, v, nb, surfaces, os),
-		vault:     v,
 		os:        os,
 	}
 }
@@ -62,31 +56,31 @@ func (a *assemblerService) Assemble(
 	userVars map[string]string,
 	opts ...AssembleOption,
 ) (ResolvedExecution, error) {
-	var o assembleOptions
-	for _, apply := range opts {
-		apply(&o)
-	}
-	arrow, err := a.getArrow(ctx, ns)
+	options := assembleOptionsOf(opts)
+	arrow, err := options.arrowOf(ctx, ns, a.getArrow)
 	if errors.Is(err, asynxModels.ErrNotFound) {
 		return ResolvedExecution{}, fmt.Errorf("assemble: %w", apperrors.ErrNotFound)
 	}
 	if err != nil {
 		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
-	steps, availableIn, err := a.stepsOf(arrow, method)
+	target, err := assemblerinternal.ResolveTarget(arrow, a.os)
 	if err != nil {
 		return ResolvedExecution{}, err
 	}
-	if o.recorded != nil {
-		return resolveRecorded(arrow, steps, availableIn, *o.recorded)
-	}
-	vars, err := a.variables.Resolve(ctx, ns, arrow, method, steps, userVars)
+	steps, availableIn, err := assemblerinternal.StepsForMethod(target, method)
 	if err != nil {
 		return ResolvedExecution{}, err
 	}
-	if o.targetRef != "" {
-		vars[domain.VarRef] = o.targetRef
+	if options.recorded != nil {
+		return resolveRecorded(arrow, steps, availableIn, *options.recorded)
 	}
+	resolve := options.resolverOf(a.variables)
+	vars, err := resolve(ctx, ns, arrow, method, steps, userVars)
+	if err != nil {
+		return ResolvedExecution{}, err
+	}
+	vars[domain.VarRef] = cmp.Or(options.targetRef, vars[domain.VarRef])
 	return ResolvedExecution{
 		Steps:       steps,
 		Variables:   vars,
@@ -106,27 +100,4 @@ func resolveRecorded(
 		return ResolvedExecution{}, err
 	}
 	return ResolvedExecution{Steps: steps, Variables: vars, AvailableIn: availableIn, WorkDir: run.WorkDir}, nil
-}
-
-func (a *assemblerService) stepsOf(
-	arrow *domain.Arrow,
-	method string,
-) ([]domainStep.Step, []domain.ArrowState, error) {
-	target, err := assemblerinternal.ResolveTarget(arrow, a.os)
-	if err != nil {
-		return nil, nil, err
-	}
-	return assemblerinternal.StepsForMethod(target, method)
-}
-
-func (a *assemblerService) CheckUpdate(
-	ctx context.Context,
-	arrow *domain.Arrow,
-	userVars map[string]string,
-) error {
-	steps, _, err := a.stepsOf(arrow, domain.MethodUpdate)
-	if err != nil {
-		return err
-	}
-	return a.variables.Check(ctx, arrow, steps, userVars)
 }

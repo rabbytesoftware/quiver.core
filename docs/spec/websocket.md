@@ -47,6 +47,7 @@ The `{namespace}` placeholder in all endpoint definitions below refers to the **
 | `ws://host/v0/arrow/{namespace}` | `arrowEventDTO` | Single arrow (or glob) — catalog changes |
 | `ws://host/v0/runtime` | `ArrowRuntimeDTO` | All arrows — runtime/execution events |
 | `ws://host/v0/runtime/{namespace}` | `ArrowRuntimeDTO` | Single arrow (or glob) — runtime/execution events |
+| `ws://host/v0/download` | `QueueEventDTO`, `ProgressDTO` | The download queue |
 | `ws://host/v0/collection` | `collectionEventDTO` | All collections — follow/unfollow events |
 | `ws://host/v0/collection/{namespace}` | `collectionEventDTO` | Single collection (or glob) — follow/unfollow events |
 | `ws://host/v0/search/discover/{job}` | `SearchResultDTO` | One discovery job — verified search results |
@@ -54,13 +55,15 @@ The `{namespace}` placeholder in all endpoint definitions below refers to the **
 
 Every arrow and collection message carries an `event` field (`"upserted"` or `"removed"`) so clients can act without re-fetching. Runtime messages carry no `event` field — the `state` field already communicates what happened.
 
+The download channel is not about one arrow, so it has no namespace form. See § 3.5.
+
 The Arrow channel additionally honours a `user_installed` query filter (see § 4.1). Other channels expose no filters today.
 
 ---
 
 ### 3.1 Arrow Channel — `/v0/arrow` and `/v0/arrow/{namespace}`
 
-Pushes an `ArrowDTO` whenever the catalog mutates: an arrow is added, takes over from another version of itself, is advanced to a new version, has its manifest refreshed, is marked installed or uninstalled, has a version check recorded, learns another number of stars, has its folder measured after an install or an update, is promoted to user-installed, is used, or is forgotten. Routes are registered in `internal/api/v0/endpoints/arrows/routes.go` via the `dispatch` helper, which forwards to the WS broadcaster when the request carries `Upgrade: websocket`.
+Pushes an `ArrowDTO` whenever the catalog mutates: an arrow is added, takes over from another version of itself, is advanced to a new version, has its manifest refreshed, is marked installed or uninstalled, has a version check recorded, learns another number of stars, has its folder measured after an install or an update, is promoted to user-installed, is used, or is forgotten. Routes are registered in `internal/api/v0/endpoints/arrows/routes.go` via `ws.Dispatch`, which forwards to the WS broadcaster when the request carries `Upgrade: websocket`.
 
 **Triggers:** `arrow.added.*`, `arrow.retargeted.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.stars_checked.*`, `arrow.measured.*`, `arrow.user_installed.*`, `arrow.last_used.*`, plus the asynx `OnForget` hook when an arrow is deleted.
 
@@ -152,6 +155,15 @@ Streams the verified results of one discovery pass (`POST /v0/search/discover` r
 **Backpressure.** Each subscriber has a 64-frame send buffer. Results are delivered once and cannot be recovered from the wire, so a subscriber that lets the buffer fill is disconnected with close code `1013` (`slow consumer`) instead of silently losing frames; reconnecting replays what it missed. (Replay itself waits for buffer space, so a backlog longer than the buffer is delivered whole.)
 
 **Lifetime.** The pass keeps running while at least one subscriber is attached. After the last subscriber disconnects it is cancelled following a 5-second grace, which lets a dropped client reconnect and resume. A pass that never had a subscriber runs to completion.
+
+### 3.5 Download Channel — `/v0/download`
+
+Two messages, told apart by `event`:
+
+- **`queue`**: `{"event": "queue", "paused": bool, "jobs": [...]}`, the whole queue with the finished jobs. It is sent when a client connects and on every `download.*.local` event. The jobs are the ones `GET /v0/download` answers ([http-api.md §6.8](http-api.md)).
+- **`progress`**: `{"event": "progress", "job_id", "received", "total", "rate", "eta_seconds"}`, only for the job that is downloading, at most once every `downloads.progress_interval` (250 ms). `rate` is in bytes a second. `total` and `eta_seconds` are `null` when the server doesn't tell the size.
+
+Progress comes from memory and not from an event: the bytes on the disk already hold it. A client that lets its buffer fill is disconnected with `1013`, and gets the whole queue again when it reconnects.
 
 ---
 
@@ -269,6 +281,13 @@ The broadcast is gated on the read-model write — if it fails, no broadcast fir
 | `runtime.step_advanced.*` | `OnRuntimeStepAdvanced` | `ArrowRuntimeDTO` |
 
 `runtime.step_advanced` is the highest-frequency event — fires twice per wizard step (pending → running, running → completed/failed).
+
+### Download feed — `Asynx[downloadjob.Queue]`
+
+| Source | Repository hook | Push | `event` field |
+|---|---|---|---|
+| `download.*.local` | `OnChanged` | `QueueEventDTO` | `"queue"` |
+| the bytes of the current download, no event | `OnProgress` | `ProgressDTO` | `"progress"` |
 
 ### Collection feed — `Asynx[Collection]`
 
@@ -392,12 +411,12 @@ The Arrow broadcaster is `Broadcaster[apphub.ArrowEvent]` and the Collection bro
 
 Each client has a `send chan []byte` of capacity 64. `Push` performs a non-blocking send, and what a full buffer does is set per stream by `StreamDef.Overflow`:
 
-| Channel state | `OverflowDrop` (arrow, runtime, collection) | `OverflowDisconnect` (discovery) |
+| Channel state | `OverflowDrop` (arrow, runtime, collection) | `OverflowDisconnect` (discovery, downloads) |
 |---|---|---|
 | Buffer space available | Frame queued for `writePump`. | Frame queued for `writePump`. |
 | Buffer full | Frame dropped and logged at warn level. | Client closed with `1013`; reconnect replays. |
 
-The broadcaster never blocks on a slow client. Drop suits streams whose next event supersedes the lost one and whose clients reconcile via REST. Disconnect suits streams that carry each item once and can replay.
+The broadcaster never blocks on a slow client. Drop suits streams whose next event supersedes the lost one and whose clients reconcile via REST. Disconnect suits streams that can replay what a client missed.
 
 `StreamDef` also carries three optional hooks for such streams: `Replay(key)` (what the key already emitted), `Seq(event)` (per-key ordering, used to stitch replay to live frames) and `Done(key)` (a channel that, once closed, flushes the subscriber and closes with `1000`).
 

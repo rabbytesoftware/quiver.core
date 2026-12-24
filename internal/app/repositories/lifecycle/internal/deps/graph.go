@@ -8,7 +8,6 @@ import (
 )
 
 type Graph interface {
-	ServiceGraph
 	Resolve(
 		ctx context.Context,
 		ns domain.Namespace,

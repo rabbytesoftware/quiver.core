@@ -65,6 +65,19 @@ func testNs() domain.Namespace {
 	return domain.Namespace("github.com/user/repo@v1.0.0")
 }
 
+func installOrder(
+	ns domain.Namespace,
+) domainRuntime.RunOrder {
+	return domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodInstall}
+}
+
+func updateOrder(
+	ns domain.Namespace,
+	targetRef string,
+) domainRuntime.RunOrder {
+	return domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodUpdate, TargetRef: targetRef}
+}
+
 func seedRunningRuntime(
 	t *testing.T,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
@@ -141,7 +154,7 @@ func TestBeginInstall_Success(
 
 	repo := launch.New(axRuntime, successAssembler(), absent)
 
-	err := repo.BeginInstall(context.Background(), ns, nil)
+	err := repo.BeginInstall(context.Background(), installOrder(ns))
 	require.NoError(t, err)
 }
 
@@ -152,7 +165,7 @@ func TestBeginInstall_AssemblerError(
 
 	repo := launch.New(axRuntime, errorAssembler(apperrors.ErrNotFound), absent)
 
-	err := repo.BeginInstall(context.Background(), testNs(), nil)
+	err := repo.BeginInstall(context.Background(), installOrder(testNs()))
 	require.Error(t, err)
 }
 
@@ -164,10 +177,10 @@ func TestBeginInstall_StateViolation(
 
 	repo := launch.New(axRuntime, successAssembler(), absent)
 
-	err := repo.BeginInstall(context.Background(), ns, nil)
+	err := repo.BeginInstall(context.Background(), installOrder(ns))
 	require.NoError(t, err)
 
-	err = repo.BeginInstall(context.Background(), ns, nil)
+	err = repo.BeginInstall(context.Background(), installOrder(ns))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
@@ -247,7 +260,7 @@ func TestBeginInstall_SendError_Generic(
 
 	_ = axRuntime.Shutdown(context.Background())
 
-	err := repo.BeginInstall(context.Background(), testNs(), nil)
+	err := repo.BeginInstall(context.Background(), installOrder(testNs()))
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, apperrors.ErrStateViolation)
 }
@@ -479,7 +492,7 @@ func TestBeginUpdate_Success(
 	repo := launch.New(axRuntime, successAssembler(), absent)
 	seedReadyRuntime(t, axRuntime, ns)
 
-	require.NoError(t, repo.BeginUpdate(context.Background(), ns, nil, ""))
+	require.NoError(t, repo.BeginUpdate(context.Background(), updateOrder(ns, "")))
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
 	require.NoError(t, err)
@@ -506,9 +519,9 @@ func TestBeginUpdate_StoresResolvedVariables(
 	repo := launch.New(axRuntime, asm, absent)
 	seedReadyRuntime(t, axRuntime, ns)
 
-	require.NoError(t, repo.BeginUpdate(context.Background(), ns, map[string]string{
-		"QUIVER_RELEASE_ASSET_URL": "http://example.invalid/asset",
-	}, ""))
+	order := updateOrder(ns, "")
+	order.Variables = map[string]string{"QUIVER_RELEASE_ASSET_URL": "http://example.invalid/asset"}
+	require.NoError(t, repo.BeginUpdate(context.Background(), order))
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
 	require.NoError(t, err)
@@ -523,7 +536,7 @@ func TestBeginUpdate_AssemblerError(
 	axRuntime := newTestAsynxRuntime(t)
 	repo := launch.New(axRuntime, errorAssembler(apperrors.ErrMethodNotFound), absent)
 
-	err := repo.BeginUpdate(context.Background(), testNs(), nil, "")
+	err := repo.BeginUpdate(context.Background(), updateOrder(testNs(), ""))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrMethodNotFound)
 }
@@ -534,7 +547,7 @@ func TestBeginUpdate_Absent_StateViolation(
 	axRuntime := newTestAsynxRuntime(t)
 	repo := launch.New(axRuntime, successAssembler(), absent)
 
-	err := repo.BeginUpdate(context.Background(), testNs(), nil, "")
+	err := repo.BeginUpdate(context.Background(), updateOrder(testNs(), ""))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
@@ -550,7 +563,7 @@ func TestBeginUpdate_SendError_Generic(
 	}
 	repo := launch.New(ax, successAssembler(), absent)
 
-	err := repo.BeginUpdate(context.Background(), testNs(), nil, "")
+	err := repo.BeginUpdate(context.Background(), updateOrder(testNs(), ""))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, sendErr)
 }
@@ -611,7 +624,7 @@ func TestBeginUpdate_RefVariable(
 			repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64), absent)
 			seedReadyRuntime(t, ax, ns)
 
-			require.NoError(t, repo.BeginUpdate(context.Background(), ns, nil, tc.target))
+			require.NoError(t, repo.BeginUpdate(context.Background(), updateOrder(ns, tc.target)))
 
 			got, err := ax.Get(context.Background(), ns.String())
 			require.NoError(t, err)
@@ -636,7 +649,7 @@ func TestBeginUpdate_CatalogReadFails_ReturnsError(
 	repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64), absent)
 	seedReadyRuntime(t, ax, ns)
 
-	require.ErrorIs(t, repo.BeginUpdate(context.Background(), ns, nil, "v1.3.0"), assert.AnError)
+	require.ErrorIs(t, repo.BeginUpdate(context.Background(), updateOrder(ns, "v1.3.0")), assert.AnError)
 }
 
 func absent(
@@ -693,6 +706,100 @@ func TestStateViolation_NamesTheOperationAndTheCurrentState(
 			err := repo.BeginExecution(context.Background(), testNs(), method, nil)
 
 			assert.Equal(t, apperrors.NewStateViolation(operation, string(domain.ArrowStateRunning)), err)
+		})
+	}
+}
+
+func TestPrepare_ByTheStateOfTheArrow(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		order   domainRuntime.RunOrder
+		state   domain.ArrowState
+		wantErr error
+	}{
+		{"install an absent arrow", installOrder(testNs()), domain.ArrowStateAbsent, nil},
+		{"install a removed arrow", installOrder(testNs()), domain.ArrowStateRemoved, nil},
+		{"install an installed arrow", installOrder(testNs()), domain.ArrowStateReady, apperrors.NewStateViolation("install", "ready")},
+		{"update an outdated arrow", updateOrder(testNs(), "v2"), domain.ArrowStateOutdated, nil},
+		{"update an arrow that is up to date", updateOrder(testNs(), "v2"), domain.ArrowStateReady, nil},
+		{"update a running arrow", updateOrder(testNs(), "v2"), domain.ArrowStateRunning, nil},
+		{"update an absent arrow", updateOrder(testNs(), "v2"), domain.ArrowStateAbsent, apperrors.NewStateViolation("update", "absent")},
+		{"update an arrow that updates", updateOrder(testNs(), "v2"), domain.ArrowStateUpdating, apperrors.NewStateViolation("update", "updating")},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ax := newTestAsynxRuntime(t)
+
+			err := launch.New(ax, successAssembler(), always(tc.state)).Prepare(t.Context(), tc.order)
+
+			assert.Equal(t, tc.wantErr, err)
+			exists, existsErr := ax.Exists(t.Context(), testNs().String())
+			require.NoError(t, existsErr)
+			assert.False(t, exists, "preparing begins nothing")
+		})
+	}
+}
+
+func always(
+	state domain.ArrowState,
+) func(context.Context, domain.Namespace) (domain.ArrowState, error) {
+	return func(context.Context, domain.Namespace) (domain.ArrowState, error) { return state, nil }
+}
+
+func TestPrepare_Fails(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntime(t)
+
+	err := launch.New(ax, errorAssembler(apperrors.ErrMissingVariable), absent).Prepare(t.Context(), installOrder(testNs()))
+	require.ErrorIs(t, err, apperrors.ErrMissingVariable)
+
+	unknown := func(context.Context, domain.Namespace) (domain.ArrowState, error) { return "", assert.AnError }
+	err = launch.New(ax, successAssembler(), unknown).Prepare(t.Context(), installOrder(testNs()))
+	require.ErrorIs(t, err, assert.AnError)
+}
+
+func TestBegin_KeepsTheJobAndItsHoldingFolder(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		begin func(repo launch.Launch, order domainRuntime.RunOrder) error
+		order domainRuntime.RunOrder
+		seed  func(t *testing.T, ax asynx.Asynx[domainRuntime.ArrowRuntime], ns domain.Namespace)
+	}{
+		{
+			"install",
+			func(repo launch.Launch, order domainRuntime.RunOrder) error {
+				return repo.BeginInstall(t.Context(), order)
+			},
+			installOrder(testNs()),
+			func(*testing.T, asynx.Asynx[domainRuntime.ArrowRuntime], domain.Namespace) {},
+		},
+		{
+			"update",
+			func(repo launch.Launch, order domainRuntime.RunOrder) error {
+				return repo.BeginUpdate(t.Context(), order)
+			},
+			updateOrder(testNs(), "v2"),
+			seedReadyRuntime,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ax := newTestAsynxRuntime(t)
+			tc.seed(t, ax, testNs())
+			order := tc.order
+			order.JobID, order.Holding = "job-1", "/held"
+
+			require.NoError(t, tc.begin(launch.New(ax, successAssembler(), absent), order))
+
+			got, err := ax.Get(t.Context(), testNs().String())
+			require.NoError(t, err)
+			assert.Equal(t, "job-1", got.Execution.JobID)
+			assert.Equal(t, "/held", got.Execution.Holding)
 		})
 	}
 }
@@ -780,22 +887,6 @@ func TestCheckExecution_SaysWhetherItCanBeginAndBeginsNothing(
 	}
 }
 
-func TestCheckUpdate_AsksTheAssembler(
-	t *testing.T,
-) {
-	chosen, taken := map[string]string{"GAME_PORT": "25565"}, apperrors.NewPortTaken("GAME_PORT", 25565)
-	var asked []map[string]string
-	asm := &runtimeMocks.MockAssembler{CheckUpdateFn: func(_ context.Context, _ *domain.Arrow, vars map[string]string) error {
-		asked = append(asked, vars)
-		return taken
-	}}
-
-	err := launch.New(newTestAsynxRuntime(t), asm, absent).CheckUpdate(t.Context(), &domain.Arrow{Namespace: testNs()}, chosen)
-
-	require.ErrorIs(t, err, taken)
-	assert.Equal(t, []map[string]string{chosen}, asked)
-}
-
 func TestBegin_OneRunIsAssembledAndBegunBeforeTheNext(
 	t *testing.T,
 ) {
@@ -832,14 +923,14 @@ func TestBegin_GivesUpWithItsCallerBeforeItsTurn(
 	cancel()
 	repo := launch.New(newTestAsynxRuntime(t), errorAssembler(errors.New("assembled")), absent)
 	testCases := map[string]func() error{
-		"install":   func() error { return repo.BeginInstall(over, testNs(), nil) },
+		"install":   func() error { return repo.BeginInstall(over, installOrder(testNs())) },
 		"execution": func() error { return repo.BeginExecution(over, testNs(), domain.MethodExecute, nil) },
 		"check":     func() error { return repo.CheckExecution(over, testNs(), domain.MethodExecute, nil) },
-		"target":    func() error { return repo.CheckUpdate(over, &domain.Arrow{Namespace: testNs()}, nil) },
+		"prepare":   func() error { return repo.Prepare(over, installOrder(testNs())) },
 		"service":   func() error { return repo.BeginService(over, testNs()) },
 		"stop":      func() error { return repo.BeginStop(over, testNs()) },
 		"uninstall": func() error { return repo.BeginUninstall(over, testNs(), nil) },
-		"update":    func() error { return repo.BeginUpdate(over, testNs(), nil, "") },
+		"update":    func() error { return repo.BeginUpdate(over, updateOrder(testNs(), "")) },
 	}
 	for name, begin := range testCases {
 		t.Run(name, func(t *testing.T) { require.ErrorIs(t, begin(), context.Canceled) })

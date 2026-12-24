@@ -1,0 +1,154 @@
+package jobrunner
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+)
+
+const stopShare = 2
+
+type JobRunner interface {
+	Start(
+		ctx context.Context,
+	)
+	Stop(
+		ctx context.Context,
+	) error
+	Wake()
+	Abandon(
+		ns domain.Namespace,
+	)
+}
+
+type jobRunner struct {
+	queue    Queue
+	holding  Holding
+	crew     *crew
+	ledger   *ledger
+	recovery *recovery
+	sizer    *sizer
+	fetcher  *fetcher
+	carrier  *carrier
+}
+
+func New(
+	queue Queue,
+	runtime Runtime,
+	performers map[downloadjob.Verb]Performer,
+	holding Holding,
+) JobRunner {
+	crew := newCrew()
+	ledger := newLedger(queue, crew.wake)
+	carrier := newCarrier(crew, ledger, queue, runtime, performers)
+	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier)
+	return &jobRunner{
+		queue:    queue,
+		holding:  holding,
+		crew:     crew,
+		ledger:   ledger,
+		recovery: newRecovery(ledger, queue, runtime, performers),
+		sizer:    sizer,
+		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier),
+		carrier:  carrier,
+	}
+}
+
+func (r *jobRunner) Start(
+	ctx context.Context,
+) {
+	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
+	if err == nil {
+		r.recovery.recover(ctx, queue)
+	}
+	r.crew.running.Go(ctx, r.run)
+}
+
+func (r *jobRunner) Stop(
+	ctx context.Context,
+) error {
+	defer r.ledger.close()
+	waiting, cancel := shutdown.Share(ctx, stopShare)
+	defer cancel()
+	if err := r.crew.running.Stop(waiting); err != nil {
+		return fmt.Errorf("job runner: stop: %w", err)
+	}
+	return nil
+}
+
+func (r *jobRunner) Wake() {
+	r.crew.wake()
+}
+
+func (r *jobRunner) Abandon(
+	ns domain.Namespace,
+) {
+	r.carrier.abandon(ns)
+}
+
+func (r *jobRunner) run(
+	ctx context.Context,
+) {
+	for ctx.Err() == nil {
+		r.goOn(ctx)
+		select {
+		case <-r.crew.signal:
+		case <-ctx.Done():
+		}
+	}
+}
+
+func (r *jobRunner) goOn(
+	ctx context.Context,
+) {
+	err := r.step(ctx)
+	if err == nil || isRefusal(err) {
+		r.ledger.settled()
+		return
+	}
+	slog.ErrorContext(ctx, "job runner: the queue did not go on, trying again later", "err", err)
+	r.ledger.later()
+}
+
+func (r *jobRunner) step(
+	ctx context.Context,
+) error {
+	r.ledger.retry(ctx)
+	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
+	if err != nil {
+		return err
+	}
+	if !r.recovery.done {
+		r.recovery.recover(ctx, queue)
+		r.Wake()
+		return nil
+	}
+	r.forgetGone(queue)
+	if r.fetcher.stopReplaced(queue) {
+		return nil
+	}
+	if err := r.holding.Sweep(queue); err != nil {
+		slog.WarnContext(ctx, "job runner: delete the folders no job needs", "err", err)
+	}
+	if err := r.fetcher.requeueReplaced(ctx, queue); err != nil {
+		return err
+	}
+	r.sizer.start(ctx, queue)
+	return r.fetcher.start(ctx, queue)
+}
+
+func (r *jobRunner) forgetGone(
+	queue downloadjob.Queue,
+) {
+	isGone := func(jobID string) bool {
+		job, found := queue.Find(jobID)
+		return !found || !job.Stage.Waiting()
+	}
+	r.sizer.forget(isGone)
+	r.fetcher.forget(isGone)
+	r.carrier.forget(isGone)
+}

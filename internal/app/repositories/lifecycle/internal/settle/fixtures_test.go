@@ -58,15 +58,8 @@ func newBracketFixture(
 			f.log.add("check available")
 			return f.available, nil
 		},
-		RefreshToTargetFn: func(_ context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error) {
-			f.log.add("restore " + target.Commit)
-			return &domain.Arrow{Namespace: ns}, nil
-		},
-		StageTargetFn: func(_ context.Context, _ domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
-			f.log.add("stage " + target.Release.Commit)
-			return target.Arrow, nil
-		},
 	}
+	f.arrow.StageTargetFn = f.stage
 	f.runtime = &mocks.MockRuntime{
 		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
 			return f.currentState(), nil
@@ -84,13 +77,26 @@ func newBracketFixture(
 			f.setState(domain.ArrowStateReady)
 			return nil
 		},
-		BeginUpdateFn: func(context.Context, domain.Namespace, map[string]string, string) error {
+		BeginUpdateFn: func(context.Context, domainRuntime.RunOrder) error {
 			f.log.add("begin update")
 			return nil
 		},
 	}
 	f.graph = &mocks.MockGraph{}
 	return f
+}
+
+func (f *bracketFixture) stage(
+	_ context.Context,
+	_ domain.Namespace,
+	target manifest.Fetched,
+) (*domain.Arrow, error) {
+	if target.Filename != mocks.InstalledFilename {
+		f.log.add("stage " + target.Release.Commit)
+		return target.Arrow, nil
+	}
+	f.log.add("restore " + target.Release.Commit)
+	return target.Arrow, nil
 }
 
 func (f *bracketFixture) currentState() domain.ArrowState {
@@ -116,9 +122,10 @@ func updateEnded(ns domain.Namespace, outcome domainRuntime.ExecutionOutcome) do
 	}
 }
 
-// commitFixture logs every step onUpdateEnded may take. The row has c1
-// installed.
-func commitFixture(unmoved bool, unmovedErr error) (*mocks.MockArrow, *mocks.MockRuntime, *callLog) {
+func commitFixture(
+	unmoved bool,
+	unmovedErr error,
+) (*mocks.MockArrow, *mocks.MockRuntime, *callLog) {
 	log := &callLog{}
 	a := &mocks.MockArrow{
 		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -132,9 +139,9 @@ func commitFixture(unmoved bool, unmovedErr error) (*mocks.MockArrow, *mocks.Moc
 			log.add("advance " + target.Commit)
 			return nil
 		},
-		RefreshToTargetFn: func(_ context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error) {
-			log.add("restore " + target.Commit)
-			return &domain.Arrow{Namespace: ns}, nil
+		StageTargetFn: func(_ context.Context, _ domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
+			log.add("restore " + target.Release.Commit)
+			return target.Arrow, nil
 		},
 	}
 	rt := &mocks.MockRuntime{

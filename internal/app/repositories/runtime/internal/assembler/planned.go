@@ -52,7 +52,7 @@ func (a plannedAssembler) Assemble(
 	if err != nil {
 		return resolved, err
 	}
-	arrow, err := a.getArrow(ctx, ns)
+	arrow, err := assembleOptionsOf(opts).arrowOf(ctx, ns, a.getArrow)
 	if err != nil {
 		return ResolvedExecution{}, fmt.Errorf("plan: %w", err)
 	}

@@ -224,22 +224,6 @@ type MockAssembler struct {
 		method string,
 		userVars map[string]string,
 	) (assembler.ResolvedExecution, error)
-	CheckUpdateFn func(
-		ctx context.Context,
-		arrow *domain.Arrow,
-		userVars map[string]string,
-	) error
-}
-
-func (m *MockAssembler) CheckUpdate(
-	ctx context.Context,
-	arrow *domain.Arrow,
-	userVars map[string]string,
-) error {
-	if m.CheckUpdateFn != nil {
-		return m.CheckUpdateFn(ctx, arrow, userVars)
-	}
-	return nil
 }
 
 func (m *MockAssembler) Assemble(

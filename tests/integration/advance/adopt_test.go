@@ -10,10 +10,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
 
-// A client that installed itself declares the build it runs rather than
-// whatever its channel points at now, so the row offers the update that
-// build actually needs; installing the row acts on that release, and a later
-// update moves that same row.
 func (s *AdvanceSuite) TestAdopt_OlderStableMember_OffersTheUpdateAndAdvancesInPlace() {
 	manifest := s.stableManifest()
 	f := s.newFixture("stable-tool", "v1.2.0", manifest)
@@ -51,8 +47,6 @@ func (s *AdvanceSuite) TestAdopt_OlderStableMember_OffersTheUpdateAndAdvancesInP
 	s.Require().Len(library[0].Versions, 1)
 	s.Equal("stable", library[0].Versions[0].Ref)
 
-	// The runtime was left alone, so nothing is installed from the adopted row
-	// yet: an install acts on the release ahead of it.
 	s.Require().Equal(http.StatusAccepted, tc.Install(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, wait)
 	installed := s.detail(tc, ns)
@@ -62,6 +56,7 @@ func (s *AdvanceSuite) TestAdopt_OlderStableMember_OffersTheUpdateAndAdvancesInP
 
 	v140 := s.publish(f, "v1.4.0", manifest)
 	s.Require().NotNil(s.checkAvailable(tc, ns))
+	env.WaitForIdleQueue(s.T())
 	s.update(tc, ns)
 	advanced := s.waitAdvanced(tc, ns, v140)
 

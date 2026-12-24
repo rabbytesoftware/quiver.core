@@ -138,7 +138,7 @@ func TestCacheName_CutsLongNames(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := CacheName(tc.ns)
-			assert.LessOrEqual(t, len(got), longestWritten)
+			assert.LessOrEqual(t, len(got), LongestWritten)
 			assert.True(t, IsCut(got))
 			prefix, _, _ := strings.Cut(got, CutMark)
 			_, err := url.PathUnescape(prefix)

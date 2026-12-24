@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -26,9 +27,9 @@ type Arrow interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) error
-	RefreshToTarget(
+	StageTarget(
 		ctx context.Context,
 		ns domain.Namespace,
-		target domain.Available,
+		target manifest.Fetched,
 	) (*domain.Arrow, error)
 }

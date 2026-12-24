@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -30,7 +32,7 @@ func newDroppingFixture(
 	pending domainRuntime.DepSyncInfo,
 	broken map[string]error,
 ) *droppingFixture {
-	arrow, runtime, log := commitFixture(true, broken["moved"])
+	arrow, runtime, log := commitFixture(broken["moved"] == nil, nil)
 	f := &droppingFixture{arrow: arrow, runtime: runtime, log: log}
 	get := arrow.GetFn
 	arrow.GetFn = func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -85,7 +87,7 @@ func TestSettleUpdate_WhatHappensToItsDependencies(
 			settled: []domainRuntime.DepSyncInfo{{LeftDeps: none}},
 		},
 		{
-			name:    "its files are in place and only its commit failed",
+			name:    "its files are in place and its target moved meanwhile",
 			outcome: domainRuntime.ExecutionOutcomeSuccess,
 			pending: inPlace,
 			broken:  map[string]error{"moved": broken},
@@ -165,4 +167,42 @@ func TestRestoreAbandoned_RetiresWhatTheUpdateTouched(
 		"reconcile badge",
 	}, f.log.all())
 	assert.Equal(t, []domainRuntime.DepSyncInfo{{LeftDeps: []domain.Namespace{}}}, f.settled)
+}
+
+func TestSettler_UpdateThatCoreCutOff_RetiresWhatItTouched(
+	t *testing.T,
+) {
+	uninstalls := []string{"uninstall " + gained.String(), "uninstall " + dropped.String()}
+	restore := func(s *settler) error { return s.RestoreInterrupted(context.Background(), rollingRow) }
+	record := func(s *settler) error { return s.Record(context.Background(), rollingRow, rollingTarget()) }
+	tests := []struct {
+		name      string
+		conclude  func(s *settler) error
+		manifests Manifests
+		want      [][]string
+	}{
+		{name: "its steps didn't end well", conclude: restore, manifests: &mocks.Manifests{}, want: [][]string{{"restore c1"}, uninstalls}},
+		{name: "nothing was put aside, so nothing is known to be back", conclude: restore, manifests: noManifests{}},
+		{name: "its steps ended well", conclude: record, manifests: &mocks.Manifests{}, want: [][]string{{"advance c2"}, uninstalls}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newDroppingFixture(domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{gained, dropped}}, nil)
+			uc := newUC(f.arrow, f.runtime, &mocks.MockGraph{})
+			uc.settler.manifests = tt.manifests
+
+			require.NoError(t, tt.conclude(uc.settler))
+
+			assert.Equal(t, append(slices.Concat(tt.want...), "reconcile badge"), f.log.all())
+		})
+	}
+}
+
+type noManifests struct{}
+
+func (noManifests) Installed(
+	domain.Namespace,
+	domain.Available,
+) *manifest.Fetched {
+	return nil
 }

@@ -300,7 +300,7 @@ flowchart TD
 `recoverRunning` reads `rt.Execution.PID`, asks `wizard.ProcessAlive(pid)`, and:
 
 - **Alive** → sends `RecordDetached`. The arrow transitions to `ArrowStateDetached` — the OS process is still running but Quiver no longer holds a `Process` handle. The user must `stop` and restart it to regain full lifecycle control.
-- **Dead** (or `pid == 0`) → sends `RecoverInterrupted`. `stableStateFor` maps the transient state to a safe stable one (`installing/uninstalling/updating → absent`; `running/stopping/draining → ready`).
+- **Dead** (or `pid == 0`) → sends `RecoverInterrupted`. `stableStateFor` maps the transient state to a safe stable one (`installing → absent`, everything else → `ready`).
 
 Other transient states (`installing`, `uninstalling`, `updating`, `stopping`, `draining`) skip the PID check and go straight to `RecoverInterrupted` — no useful recovery is possible mid-step.
 

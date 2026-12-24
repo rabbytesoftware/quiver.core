@@ -62,6 +62,7 @@ func onBegun(
 		Variables: rt.Execution.Variables,
 		WorkDir:   rt.Execution.WorkDir,
 		PID:       rt.Execution.PID,
+		Holding:   rt.Execution.Holding,
 	}
 	exec := w.Start(context.WithoutCancel(ctx), request)
 	hooks.FollowPorts(ctx, rt.Ref)

@@ -117,6 +117,12 @@ func (m *Vault) OrderRemoval(
 	return m.OrderRemovalErr
 }
 
+func (m *Vault) WorkDirPath(
+	_ domain.Namespace,
+) (string, error) {
+	return m.WorkDirValue, m.WorkDirErr
+}
+
 func (m *Vault) DeleteWorkDir(
 	_ context.Context,
 	_ domain.Namespace,

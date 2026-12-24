@@ -14,6 +14,7 @@ type unneeded struct {
 	arrow    Arrow
 	runtime  Runtime
 	keepers  *keepers
+	withdraw WithdrawFn
 	besides  domain.Namespace
 	isNeeded func(
 		ctx context.Context,
@@ -29,7 +30,7 @@ func (u *unneeded) uninstall(
 	if err != nil || !free {
 		return err
 	}
-	return u.runtime.BeginUninstall(ctx, row, nil)
+	return u.beginUninstall(ctx, row)
 }
 
 func (u *unneeded) remove(
@@ -46,7 +47,7 @@ func (u *unneeded) remove(
 	}
 	switch state {
 	case domain.ArrowStateReady, domain.ArrowStateOutdated:
-		return u.runtime.BeginUninstall(ctx, row, nil)
+		return u.beginUninstall(ctx, row)
 	case domain.ArrowStateRunning:
 		return u.runtime.BeginStop(ctx, row)
 	case domain.ArrowStateInstalling,
@@ -60,6 +61,16 @@ func (u *unneeded) remove(
 		domain.ArrowStateRemoved:
 	}
 	return nil
+}
+
+func (u *unneeded) beginUninstall(
+	ctx context.Context,
+	row domain.Namespace,
+) error {
+	if err := u.withdraw(ctx, row); err != nil {
+		return fmt.Errorf("withdraw its job: %w", err)
+	}
+	return u.runtime.BeginUninstall(ctx, row, nil)
 }
 
 func (u *unneeded) isFree(

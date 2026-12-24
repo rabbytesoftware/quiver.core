@@ -55,7 +55,7 @@ func TestTargetDeps_Compare(
 		t.Run(tt.name, func(t *testing.T) {
 			declared := map[domain.Namespace][]domain.Namespace{stableRow: tt.current, nightlyRow: tt.target}
 
-			got, err := NewTargetDeps(&mocks.MockArrow{}, &mocks.MockRuntime{}, graphOf(declared)).Compare(
+			got, err := NewTargetDeps(&mocks.MockArrow{}, &mocks.MockRuntime{}, graphOf(declared), withdrawNothing).Compare(
 				&domain.Arrow{Namespace: stableRow},
 				&domain.Arrow{Namespace: nightlyRow},
 			)
@@ -239,7 +239,7 @@ func TestTargetDeps_Retire_OwnerWithoutARow(
 			arrow := given.arrow()
 			arrow.GetFn = missingRow(stableRow, tt.ownerErr)
 
-			left, err := NewTargetDeps(arrow, given.runtime(), given.graph()).Retire(
+			left, err := NewTargetDeps(arrow, given.runtime(), given.graph(), withdrawNothing).Retire(
 				context.Background(), stableRow, []domain.Namespace{javaOld}, nil,
 			)
 
@@ -266,7 +266,7 @@ func missingRow(
 }
 
 func (r *retiring) targetDeps() TargetDeps {
-	return NewTargetDeps(r.arrow(), r.runtime(), r.graph())
+	return NewTargetDeps(r.arrow(), r.runtime(), r.graph(), withdrawNothing)
 }
 
 func TestTargetDeps_Retire_OneFailureHoldsNoOtherUp(
@@ -282,7 +282,7 @@ func TestTargetDeps_Retire_OneFailureHoldsNoOtherUp(
 		return ns, nil
 	}
 
-	left, err := NewTargetDeps(arrow, given.runtime(), given.graph()).Retire(
+	left, err := NewTargetDeps(arrow, given.runtime(), given.graph(), withdrawNothing).Retire(
 		context.Background(), stableRow, []domain.Namespace{javaOld, redis}, nil,
 	)
 

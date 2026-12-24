@@ -60,7 +60,7 @@ func (n *needing) deps() Deps {
 			return n.pinned, n.neededErr
 		},
 	}
-	return New(arrow, runtime, graph, nil, nil)
+	return New(arrow, runtime, graph, nil, nil, withdrawNothing, nil)
 }
 
 func inState(

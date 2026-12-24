@@ -118,6 +118,11 @@ type MockArrow struct {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
+	) (manifest.Fetched, error)
+	InstalledManifestFn func(
+		ctx context.Context,
+		ns domain.Namespace,
 	) (manifest.Fetched, error)
 	StageTargetFn func(
 		ctx context.Context,
@@ -422,11 +427,22 @@ func (m *MockArrow) FetchTarget(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
+	known *manifest.Fetched,
 ) (manifest.Fetched, error) {
 	if m.FetchTargetFn != nil {
-		return m.FetchTargetFn(ctx, ns, target)
+		return m.FetchTargetFn(ctx, ns, target, known)
 	}
 	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}, Release: target}, nil
+}
+
+func (m *MockArrow) InstalledManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (manifest.Fetched, error) {
+	if m.InstalledManifestFn != nil {
+		return m.InstalledManifestFn(ctx, ns)
+	}
+	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}}, nil
 }
 
 func (m *MockArrow) StageTarget(
@@ -521,11 +537,8 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
-	BeginInstallFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) error
+	MockRuntimeOrders
+
 	BeginExecutionFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -540,12 +553,6 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 		vars map[string]string,
-	) error
-	BeginUpdateFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-		targetRef string,
 	) error
 	RuntimeExistsFn func(
 		ctx context.Context,
@@ -648,13 +655,6 @@ type MockRuntime struct {
 	ForgetErr           error
 }
 
-func (m *MockRuntime) BeginInstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {
-	if m.BeginInstallFn != nil {
-		return m.BeginInstallFn(ctx, ns, vars)
-	}
-	return nil
-}
-
 func (m *MockRuntime) BeginExecution(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -677,13 +677,6 @@ func (m *MockRuntime) BeginStop(ctx context.Context, ns domain.Namespace) error 
 func (m *MockRuntime) BeginUninstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {
 	if m.BeginUninstallFn != nil {
 		return m.BeginUninstallFn(ctx, ns, vars)
-	}
-	return nil
-}
-
-func (m *MockRuntime) BeginUpdate(ctx context.Context, ns domain.Namespace, vars map[string]string, targetRef string) error {
-	if m.BeginUpdateFn != nil {
-		return m.BeginUpdateFn(ctx, ns, vars, targetRef)
 	}
 	return nil
 }
@@ -1349,11 +1342,8 @@ type MockLifecycle struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
-	InstallFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) (bool, error)
+	MockLifecycleJobs
+
 	UninstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -1365,11 +1355,6 @@ type MockLifecycle struct {
 		method string,
 		vars map[string]string,
 	) error
-	UpdateFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) (bool, error)
 	StopFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -1391,13 +1376,6 @@ type MockLifecycle struct {
 	StopUnneededFn func(ctx context.Context)
 }
 
-func (m *MockLifecycle) Install(ctx context.Context, ns domain.Namespace, vars map[string]string) (bool, error) {
-	if m.InstallFn != nil {
-		return m.InstallFn(ctx, ns, vars)
-	}
-	return false, nil
-}
-
 func (m *MockLifecycle) Uninstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {
 	if m.UninstallFn != nil {
 		return m.UninstallFn(ctx, ns, vars)
@@ -1410,13 +1388,6 @@ func (m *MockLifecycle) Execute(ctx context.Context, ns domain.Namespace, method
 		return m.ExecuteFn(ctx, ns, method, vars)
 	}
 	return nil
-}
-
-func (m *MockLifecycle) Update(ctx context.Context, ns domain.Namespace, vars map[string]string) (bool, error) {
-	if m.UpdateFn != nil {
-		return m.UpdateFn(ctx, ns, vars)
-	}
-	return false, nil
 }
 
 func (m *MockLifecycle) Stop(ctx context.Context, ns domain.Namespace) error {

@@ -64,7 +64,7 @@ func (v *twoVersions) deps() Deps {
 			return []domain.Namespace{stableRow}, nil
 		},
 	}
-	return New(arrow, runtime, graph, nil, nil)
+	return New(arrow, runtime, graph, nil, nil, withdrawNothing, nil)
 }
 
 func TestLeaving_TheLastTwoVersionsAtOnce_OneStays(
@@ -137,7 +137,7 @@ func TestRemove(
 				GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) { return tt.dependents, nil },
 			}
 
-			err := New(arrow, runtime, graph, nil, nil).Remove(context.Background(), javaOld.BareNamespace())
+			err := New(arrow, runtime, graph, nil, nil, withdrawNothing, nil).Remove(context.Background(), javaOld.BareNamespace())
 
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.wantErr == nil, len(removed) == 1)

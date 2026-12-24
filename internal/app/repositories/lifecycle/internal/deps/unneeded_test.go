@@ -87,10 +87,11 @@ func (r *retiring) cascadeBesides(
 	owner domain.Namespace,
 ) *unneeded {
 	return &unneeded{
-		arrow:   r.arrow(),
-		runtime: r.runtime(),
-		keepers: &keepers{arrow: r.arrow(), runtime: r.runtime()},
-		besides: owner,
+		arrow:    r.arrow(),
+		runtime:  r.runtime(),
+		keepers:  &keepers{arrow: r.arrow(), runtime: r.runtime()},
+		besides:  owner,
+		withdraw: withdrawNothing,
 		isNeeded: func(_ context.Context, row domain.Namespace) (bool, error) {
 			return len(r.needed[row]) > 0, r.neededErr
 		},

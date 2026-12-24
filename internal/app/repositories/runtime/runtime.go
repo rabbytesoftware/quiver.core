@@ -17,10 +17,12 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/methodlist"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/prefetch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/servicerun"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/stopping"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -28,10 +30,22 @@ import (
 )
 
 type Runtime interface {
+	Prepare(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error
+	Fetch(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+		report func(progress downloadjob.Progress),
+	) error
+	FetchSize(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) (downloadjob.Size, error)
 	BeginInstall(
 		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
+		order domainRuntime.RunOrder,
 	) error
 	BeginExecution(
 		ctx context.Context,
@@ -43,11 +57,6 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		method string,
-		vars map[string]string,
-	) error
-	CheckUpdate(
-		ctx context.Context,
-		arrow *domain.Arrow,
 		vars map[string]string,
 	) error
 	BeginService(
@@ -65,9 +74,7 @@ type Runtime interface {
 	) error
 	BeginUpdate(
 		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-		targetRef string,
+		order domainRuntime.RunOrder,
 	) error
 
 	RuntimeExists(
@@ -208,6 +215,7 @@ type Runtime interface {
 
 type runtimeRepository struct {
 	launch.Launch
+	prefetch.Prefetch
 	runtimeinternal.Hooks
 
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
@@ -270,6 +278,7 @@ func New(
 	}
 	repo.exposure = exposure.New(nb, repo.GetRuntime)
 	repo.Launch = launch.New(axRuntime, planned, repo.GetState)
+	repo.Prefetch = prefetch.New(planned, w)
 	repo.stopping = stopping.New(repo.GetState)
 
 	hooks := runtimeinternal.CatalogHooks{

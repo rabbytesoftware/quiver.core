@@ -156,7 +156,9 @@ Lifecycle methods are constants in the `domain` package: `MethodInstall`, `Metho
 
 ### `BeginInstall` (`runtime.begun`)
 
-Starts the install lifecycle. Sent by the use case layer after the assembler resolved variables, expanded steps from the manifest, and produced a work directory. Validation accepts a fresh aggregate (first install) or an existing one whose state is `absent` or `removed` and which has no in-flight execution. The emitted aggregate sets `State = installing` and seeds `Execution` with method `_install`, the pre-resolved steps marked `pending`, the variable map, and the work directory.
+`BeginInstall` and `BeginUpdate` carry the id and the holding folder of the download job they belong to; `EndExecution` keeps the id on `LastReturn`, which is how a restart knows whether a job's run ended.
+
+Starts the install lifecycle. Sent by the lifecycle repository after the assembler resolved variables, expanded steps from the manifest, and produced a work directory. Validation accepts a fresh aggregate (first install) or an existing one whose state is `absent` or `removed` and which has no in-flight execution. The emitted aggregate sets `State = installing` and seeds `Execution` with method `_install`, the pre-resolved steps marked `pending`, the variable map, and the work directory.
 
 ### `BeginUninstall` (`runtime.begun`)
 
@@ -198,7 +200,7 @@ Transitions an arrow whose process survived a Quiver restart into the `detached`
 
 ### `RecoverInterrupted` (`runtime.recovered`)
 
-Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted); `running`/`stopping`/`draining` → `ready` (the process is gone — the alive-PID branch uses `RecordDetached` instead). Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
+Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing` → `absent`, since nothing was installed before it; everything else → `ready`. An update or an uninstall that was cut off is `ready` as a failed one is: the files and the person's data are still there, and `absent` would offer to install over them or to remove them. For `running`/`stopping`/`draining` the process is gone — the alive-PID branch uses `RecordDetached` instead. Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
 
 ### `MarkOutdated` (`runtime.outdated`)
 
@@ -238,6 +240,28 @@ Every other runtime command keeps `PendingDepSync` as it is, so a crash, a stop 
 ### `FollowCollection` (`collection.followed`)
 
 Triggered when the user follows a collection through the API. The use case layer fetches and parses the markdown manifest, attempts to install each declared arrow (recording failures in `failedArrows`), and then sends this command. Validation rejects already-followed namespaces with `ErrAlreadyExists`. The emitted aggregate stamps the current time as `FollowedAt`. The event name carries no namespace suffix — the kernel routes by `AggregateID` and projections subscribe with the bare event name.
+
+---
+
+## Download Queue Commands
+
+`downloadjob.Queue` is one aggregate, named `local`, in its own database. It holds the waiting jobs in order, the one whose files are downloading, the ones whose steps run, and the finished ones. "One download at a time" is a check inside a command, so two requests at once can't break it. A command that loses a write race is sent again.
+
+| Command | Event Name | Snapshot | Refused when |
+|---|---|---|---|
+| `Enqueue` | `download.enqueued.local` | yes | that arrow has a job that isn't finished |
+| `AdvanceStage` | `download.advanced.local` | yes | the change isn't one a job can make. `downloading` is also refused while another job downloads or the queue is paused, and `installing` while the job that downloads is paused |
+| `Replan` | `download.replanned.local` | yes | its steps started |
+| `Pause` / `Resume` | `download.paused.local` / `download.resumed.local` | yes | the job isn't at the front, or its steps started |
+| `Move` | `download.moved.local` | yes | its steps started |
+| `Cancel` | `download.cancelled.local` | yes | its steps started |
+| `Finish` | `download.finished.local` | yes | it is finished already |
+| `ClearFinished` | `download.cleared.local` | yes | never |
+
+- **Pause belongs to the queue.** It stays when the paused job is cancelled or another one is moved ahead of it, and ends when no job is waiting. Moving a job to position 0 is "Download now", and ends it too.
+- **Finished jobs** are kept up to `downloads.history` (50).
+- **What is stored.** The queue is stored as `paused`, `line` (the ids of the jobs that haven't ended, in their order) and `jobs` by id. An event holds only the difference between two states, so a job that ends stores itself and its place, and nothing of the others. The finished ones are ordered by when they ended. asynx never folds old events, so this is what keeps the file small.
+- **Bytes** aren't facts. The repository keeps them in memory (`internal/meter`) and lays them over the queue it answers.
 
 ---
 

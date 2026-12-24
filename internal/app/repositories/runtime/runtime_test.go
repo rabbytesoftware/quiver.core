@@ -210,14 +210,14 @@ func TestShutdown_WizardError_StillDrainsAggregate(
 	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	require.NoError(t, lc.BeginInstall(context.Background(), testNs(), nil),
+	require.NoError(t, lc.BeginInstall(context.Background(), installOrder(testNs())),
 		"the aggregate must accept commands before shutdown")
 
 	err = lc.Shutdown(context.Background())
 	require.Error(t, err)
 	assert.ErrorIs(t, err, wizardErr, "the wizard failure must still surface")
 
-	assert.Error(t, lc.BeginInstall(context.Background(), domain.Namespace("github.com/user/other@v1.0.0"), nil),
+	assert.Error(t, lc.BeginInstall(context.Background(), installOrder(domain.Namespace("github.com/user/other@v1.0.0"))),
 		"the aggregate must be drained even though the wizard failed to stop")
 }
 
@@ -281,7 +281,7 @@ func TestShutdown_SlowWizard_StillDrainsAggregate(
 	lc, err := runtime.NewTestable(axRuntime, slowWizard(), successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	require.NoError(t, lc.BeginInstall(context.Background(), testNs(), nil),
+	require.NoError(t, lc.BeginInstall(context.Background(), installOrder(testNs())),
 		"the aggregate must accept commands before shutdown")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 900*time.Millisecond)
@@ -293,7 +293,7 @@ func TestShutdown_SlowWizard_StillDrainsAggregate(
 	assert.Len(t, shutdownFailures(t, err), 1,
 		"only the wizard may overrun: the drain gate and the aggregate keep their own shares")
 
-	assert.Error(t, lc.BeginInstall(context.Background(), domain.Namespace("github.com/user/other@v1.0.0"), nil),
+	assert.Error(t, lc.BeginInstall(context.Background(), installOrder(domain.Namespace("github.com/user/other@v1.0.0"))),
 		"the aggregate must be drained even though the wizard never stopped")
 }
 
@@ -334,7 +334,7 @@ func TestShutdown_StuckDrain_ReturnsWhenContextExpires(
 	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	require.NoError(t, lc.BeginInstall(context.Background(), testNs(), nil))
+	require.NoError(t, lc.BeginInstall(context.Background(), installOrder(testNs())))
 	axRuntime.WaitPublish()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -746,6 +746,12 @@ func plannedArrow(
 	}
 }
 
+func installOrder(
+	ns domain.Namespace,
+) domainRuntime.RunOrder {
+	return domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodInstall}
+}
+
 func newPlanningRuntime(
 	t *testing.T,
 	getArrow runtime.GetArrowFn,
@@ -761,7 +767,9 @@ func newPlanningRuntime(
 	return lc
 }
 
-func TestBeginInstall_RunsAndRecordsTheStepsTheWizardPlans(t *testing.T) {
+func TestBeginInstall_RunsAndRecordsTheStepsTheWizardPlans(
+	t *testing.T,
+) {
 	ns := testNs()
 	arrow := plannedArrow(ns)
 	started := make(chan wizardPkg.RunRequest, 1)
@@ -777,7 +785,7 @@ func TestBeginInstall_RunsAndRecordsTheStepsTheWizardPlans(t *testing.T) {
 	want := domainStep.NewExposeStep(string(domain.ExposeKindCLI), "tool", "bin/tool")
 	want.MediaIcon = "icon.png"
 
-	require.NoError(t, lc.BeginInstall(context.Background(), ns, nil))
+	require.NoError(t, lc.BeginInstall(context.Background(), installOrder(ns)))
 
 	req := <-started
 	assert.Equal(t, domainStep.Step(want), req.Steps[2])
@@ -791,7 +799,9 @@ func TestBeginInstall_RunsAndRecordsTheStepsTheWizardPlans(t *testing.T) {
 	}
 }
 
-func TestBeginInstall_ArrowUnreadableWhilePlanning_Fails(t *testing.T) {
+func TestBeginInstall_ArrowUnreadableWhilePlanning_Fails(
+	t *testing.T,
+) {
 	ns := testNs()
 	boom := errors.New("catalog closed")
 	reads := 0
@@ -803,7 +813,7 @@ func TestBeginInstall_ArrowUnreadableWhilePlanning_Fails(t *testing.T) {
 		return plannedArrow(ns), nil
 	}, &mocks.Wizard{})
 
-	require.ErrorIs(t, lc.BeginInstall(context.Background(), ns, nil), boom)
+	require.ErrorIs(t, lc.BeginInstall(context.Background(), installOrder(ns)), boom)
 }
 
 func TestOnRuntimePreinstalled_FiresOnMarkReady(
@@ -1096,7 +1106,7 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(
 	require.NoError(t, err)
 	defer unsub()
 
-	require.NoError(t, lc.BeginInstall(context.Background(), ns, nil))
+	require.NoError(t, lc.BeginInstall(context.Background(), installOrder(ns)))
 
 	select {
 	case rt := <-ended:
@@ -1149,7 +1159,7 @@ func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutR
 	require.NoError(t, err)
 	defer unsub()
 
-	require.NoError(t, lc.BeginInstall(context.Background(), ns, nil))
+	require.NoError(t, lc.BeginInstall(context.Background(), installOrder(ns)))
 
 	select {
 	case rt := <-ended:
@@ -1251,9 +1261,9 @@ func (h *serverHost) begin(
 	t.Helper()
 	switch method {
 	case domain.MethodInstall:
-		return h.repo.BeginInstall(t.Context(), gameServer, nil)
+		return h.repo.BeginInstall(t.Context(), domainRuntime.RunOrder{Namespace: gameServer, Method: method})
 	case domain.MethodUpdate:
-		return h.repo.BeginUpdate(t.Context(), gameServer, nil, "")
+		return h.repo.BeginUpdate(t.Context(), domainRuntime.RunOrder{Namespace: gameServer, Method: method})
 	case domain.MethodStop:
 		return h.repo.BeginStop(t.Context(), gameServer)
 	case domain.MethodUninstall:
