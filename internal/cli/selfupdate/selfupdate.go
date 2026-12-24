@@ -34,23 +34,15 @@ const (
 	pollInterval    = 200 * time.Millisecond
 )
 
-// Updater holds what a swap needs from the machine, so a test can replace the
-// processes with fakes.
 type Updater struct {
-	// Self is the path the daemon is started from.
-	Self string
-	// Shutdown asks the running daemon to stop and names it.
-	Shutdown func(ctx context.Context) (dto.ShutdownDTO, error)
-	// Alive reports whether a process exists.
-	Alive func(pid int) bool
-	// Listening reports whether anything accepts connections on the socket.
+	Self      string
+	Shutdown  func(ctx context.Context) (dto.ShutdownDTO, error)
+	Alive     func(pid int) bool
 	Listening func(ctx context.Context) bool
 	Health    func(ctx context.Context) error
 	Start     func(exe string, args []string) (Daemon, error)
-	// Started, when set, is told the pid of every daemon left running.
-	Started func(pid int)
-	// Socket names the socket Shutdown talks to, for error messages.
-	Socket string
+	Started   func(pid int)
+	Socket    string
 
 	StopTimeout     time.Duration
 	HealthTimeout   time.Duration
@@ -58,8 +50,6 @@ type Updater struct {
 	Poll            time.Duration
 }
 
-// New builds an Updater for the daemon listening on socket and started from
-// self.
 func New(
 	socket string,
 	self string,
@@ -169,14 +159,23 @@ func (u *Updater) awaitHealth(
 		if err == nil {
 			return nil
 		}
-		if client.IsStarting(err) && time.Now().Before(latest) {
-			deadline = time.Now().Add(u.HealthTimeout)
-		}
+		deadline = u.extended(deadline, latest, err)
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			return err
 		}
 		time.Sleep(u.Poll)
 	}
+}
+
+func (u *Updater) extended(
+	deadline time.Time,
+	latest time.Time,
+	silence error,
+) time.Time {
+	if !client.IsStarting(silence) || !time.Now().Before(latest) {
+		return deadline
+	}
+	return time.Now().Add(u.HealthTimeout)
 }
 
 // poll reports whether cond became true before timeout.

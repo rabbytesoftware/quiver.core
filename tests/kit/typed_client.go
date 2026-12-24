@@ -19,9 +19,6 @@ type apiEnvelope[T any] struct {
 	Data    T       `json:"data,omitempty"`
 }
 
-// TypedClient wraps Client and decodes responses into dto.* structs.
-// Use this in happy-path tests. Use Client directly only for error-path tests
-// that need to inspect raw status codes without a valid body to decode.
 type TypedClient struct {
 	raw    *Client
 	t      *testing.T

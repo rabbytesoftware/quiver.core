@@ -35,12 +35,15 @@ func (l *Lender) Accept() (net.Conn, error) {
 
 func (l *Lender) Close() error {
 	var err error
-	l.end.Do(func() {
-		close(l.closing)
-		err = l.Listener.Close()
-		l.begin.Do(func() { close(l.over) })
-		<-l.over
-	})
+	l.end.Do(func() { err = l.shut() })
+	return err
+}
+
+func (l *Lender) shut() error {
+	close(l.closing)
+	err := l.Listener.Close()
+	l.begin.Do(func() { close(l.over) })
+	<-l.over
 	return err
 }
 
@@ -72,9 +75,16 @@ func (l *Lender) pass(
 	case l.arrivals <- arrival{conn: conn, err: err}:
 		return true
 	case <-l.closing:
-		if conn != nil {
-			_ = conn.Close()
-		}
+		refuse(conn)
 		return false
 	}
+}
+
+func refuse(
+	conn net.Conn,
+) {
+	if conn == nil {
+		return
+	}
+	_ = conn.Close()
 }

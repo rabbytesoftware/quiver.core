@@ -11,7 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestLaunch_FallsBackToTheNextAttemptWhenOneIsRefused(t *testing.T) {
+func TestLaunch_FallsBackToTheNextAttemptWhenOneIsRefused(
+	t *testing.T,
+) {
 	t.Setenv(helperEnvInternal, "exit")
 	refused := &syscall.SysProcAttr{Chroot: "/nonexistent-dir-for-test"}
 

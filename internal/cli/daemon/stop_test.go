@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -66,6 +67,12 @@ func answerShutdown(
 	return asked
 }
 
+func nobody(
+	*testing.T,
+	*daemon.Manager,
+) {
+}
+
 func TestStop_AsksOnlyTheCoreTheCLIStarted(
 	t *testing.T,
 ) {
@@ -73,18 +80,21 @@ func TestStop_AsksOnlyTheCoreTheCLIStarted(
 	shutdown := []string{"POST /v0/system/shutdown"}
 	tests := map[string]struct {
 		recorded string
-		holds    bool
-		status   int
-		body     string
-		asked    []string
-		stays    bool
-		fails    string
+		home     func(
+			t *testing.T,
+			m *daemon.Manager,
+		)
+		status int
+		body   string
+		asked  []string
+		stays  bool
+		says   string
 	}{
-		"started by the CLI":      {recorded: own, holds: true, status: http.StatusOK, body: accepted, asked: shutdown},
-		"somebody else's":         {recorded: "1", holds: true, status: http.StatusOK, body: accepted, asked: []string{}},
-		"no number":               {recorded: "what", holds: true, status: http.StatusOK, body: accepted, asked: []string{}},
-		"nobody knows whose":      {recorded: own, status: http.StatusOK, body: accepted, asked: []string{}, stays: true},
-		"it refuses to shut down": {recorded: own, holds: true, status: http.StatusUnprocessableEntity, body: refused, asked: shutdown, stays: true, fails: "no stop function"},
+		"started by the CLI":      {recorded: own, home: hold, status: http.StatusOK, body: accepted, asked: shutdown, says: "<nil>"},
+		"somebody else's":         {recorded: "1", home: hold, status: http.StatusOK, body: accepted, asked: []string{}, says: "<nil>"},
+		"no number":               {recorded: "what", home: hold, status: http.StatusOK, body: accepted, asked: []string{}, says: "<nil>"},
+		"nobody knows whose":      {recorded: own, home: nobody, status: http.StatusOK, body: accepted, asked: []string{}, stays: true, says: "<nil>"},
+		"it refuses to shut down": {recorded: own, home: hold, status: http.StatusUnprocessableEntity, body: refused, asked: shutdown, stays: true, says: "no stop function"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(
@@ -92,16 +102,11 @@ func TestStop_AsksOnlyTheCoreTheCLIStarted(
 		) {
 			m := newStopping(t, tc.recorded)
 			asked := answerShutdown(t, m.Socket, tc.status, tc.body)
-			if tc.holds {
-				hold(t, m)
-			}
+			tc.home(t, m)
 
 			err := m.Stop(t.Context())
 
-			assert.Equal(t, tc.fails == "", err == nil)
-			if tc.fails != "" {
-				assert.ErrorContains(t, err, tc.fails)
-			}
+			assert.Contains(t, fmt.Sprint(err), tc.says)
 			assert.Equal(t, tc.asked, *asked)
 			assert.Equal(t, tc.stays, m.HasStarted())
 		})

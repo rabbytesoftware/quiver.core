@@ -494,12 +494,13 @@ func TestRecoverInterrupted_Running_SetsReady(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-func TestRecoverInterrupted_Stopping_SetsReady(t *testing.T) {
+func TestRecoverInterrupted_Stopping_SetsReady(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/recover-stopping@v1.0.0")
 	seedReadyRuntime(t, ax, ns)
 
-	// Execute first
 	_, err := ax.Send(context.Background(), commands.BeginExecution{
 		Namespace:   ns,
 		Method:      domain.MethodExecute,
@@ -507,7 +508,6 @@ func TestRecoverInterrupted_Stopping_SetsReady(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Stop via dedicated command
 	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.NoError(t, err)
 
@@ -1118,7 +1118,9 @@ func TestBeginUninstall_PreservesLastReturn(t *testing.T) {
 
 // ─── BeginStop ───────────────────────────────────────────────────────────────
 
-func TestBeginStop_FromRunning_SetsStopping(t *testing.T) {
+func TestBeginStop_FromRunning_SetsStopping(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/stop-running@v1")
 	seedReadyRuntime(t, ax, ns)
@@ -1161,7 +1163,9 @@ func TestBeginStop_CarriesPIDFromRunning(
 	assert.Equal(t, 42, got.Execution.PID, "PID must be carried into stop execution")
 }
 
-func TestBeginStop_FromDetached_SetsStopping(t *testing.T) {
+func TestBeginStop_FromDetached_SetsStopping(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/stop-detached@v1")
 	seedReadyRuntime(t, ax, ns)
@@ -1181,7 +1185,9 @@ func TestBeginStop_FromDetached_SetsStopping(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateStopping, got.State)
 }
 
-func TestBeginStop_NotFromRunning_Fails(t *testing.T) {
+func TestBeginStop_NotFromRunning_Fails(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/stop-ready@v1")
 	seedReadyRuntime(t, ax, ns)
@@ -1191,7 +1197,9 @@ func TestBeginStop_NotFromRunning_Fails(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-func TestBeginStop_AlreadyStopping_Fails(t *testing.T) {
+func TestBeginStop_AlreadyStopping_Fails(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/stop-stopping@v1")
 	seedReadyRuntime(t, ax, ns)
@@ -1203,7 +1211,6 @@ func TestBeginStop_AlreadyStopping_Fails(t *testing.T) {
 	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.NoError(t, err)
 
-	// Double-stop must fail
 	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
@@ -1461,7 +1468,9 @@ func TestEndExecution_NoRuntime_IsNotSuperseded(t *testing.T) {
 	assert.NotErrorIs(t, err, apperrors.ErrExecutionSuperseded)
 }
 
-func TestBeginCommands_CarryTheExecutionID(t *testing.T) {
+func TestBeginCommands_CarryTheExecutionID(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/begin-ids@v1")
 
@@ -1584,7 +1593,9 @@ func TestBeginInstall_WhileExecuting_Fails(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-func TestBeginStop_NoRuntime_Fails(t *testing.T) {
+func TestBeginStop_NoRuntime_Fails(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/stop-missing@v1")
 

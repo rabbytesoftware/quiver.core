@@ -119,7 +119,9 @@ func TestSurface_DroppedByRestartExecution(t *testing.T) {
 	assert.Nil(t, got.Execution.Surface, "a restarted run has a new process and must reopen its surface")
 }
 
-func TestSurface_DroppedByBeginStop(t *testing.T) {
+func TestSurface_DroppedByBeginStop(
+	t *testing.T,
+) {
 	ax, ns := runningWithSurface(t)
 	_, err := ax.Send(context.Background(), stop.Begin{Namespace: ns, ExecutionID: "stop-1"})
 	require.NoError(t, err)

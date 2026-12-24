@@ -66,32 +66,16 @@ func (b *boundedBuffer) String() string {
 	return string(b.buf)
 }
 
-// Manager supervises the local daemon process.
 type Manager struct {
-	// Socket is the daemon's Unix socket path, or its named pipe on Windows.
-	Socket string
-	// PIDFile records the booted daemon's PID; PIDFile+".lock" serialises
-	// concurrent boot attempts.
-	PIDFile string
-	// Start launches the daemon and returns its PID.
-	Start func() (int, error)
-	// HomeLock is the file whoever runs Core in this home holds.
-	HomeLock string
-	// BootTimeout caps how long Ensure waits for the socket to come up.
-	BootTimeout time.Duration
-	// CaptureStderr returns whatever the booted daemon wrote to stderr.
-	// It is set by startSelf and read by Ensure when the boot times out, so
-	// a bind failure reaches the user instead of a bare timeout.
+	Socket        string
+	PIDFile       string
+	Start         func() (int, error)
+	HomeLock      string
+	BootTimeout   time.Duration
 	CaptureStderr func() string
 
-	// stderrPath is the temp file startSelf gave the child as fd 2. Ensure
-	// removes it once bootFailure has had its chance to read it.
 	stderrPath string
 
-	// stderrDir overrides where the stderr capture file is created. Empty
-	// means the OS default (os.TempDir()); tests set this to force
-	// buildDaemonCmd's os.CreateTemp to fail, portably across every OS —
-	// unlike overriding $TMPDIR, which os.TempDir() only consults on Unix.
 	stderrDir string
 }
 
@@ -287,8 +271,6 @@ func (m *Manager) Ensure(
 	if err != nil {
 		return fmt.Errorf("daemon: boot: %w", err)
 	}
-	// bootFailure (inside waitLive) is the last reader of the stderr capture
-	// file, so cleanup runs after it, not before.
 	defer m.cleanupStderrFile()
 
 	if err := m.RecordPID(pid); err != nil {
@@ -298,8 +280,9 @@ func (m *Manager) Ensure(
 	return m.waitLive(ctx)
 }
 
-// RecordPID writes pid as the daemon the CLI started.
-func (m *Manager) RecordPID(pid int) error {
+func (m *Manager) RecordPID(
+	pid int,
+) error {
 	if err := os.WriteFile(m.PIDFile, []byte(strconv.Itoa(pid)), 0o600); err != nil {
 		return fmt.Errorf("daemon: write pid file: %w", err)
 	}

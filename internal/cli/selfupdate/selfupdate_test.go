@@ -63,11 +63,13 @@ type world struct {
 	updater *selfupdate.Updater
 }
 
-func newWorld(t *testing.T) *world {
+func newWorld(
+	t *testing.T,
+) *world {
 	t.Helper()
 	dir := t.TempDir()
 	w := &world{t: t, dir: dir, self: filepath.Join(dir, "quiver"), newBin: filepath.Join(dir, "download")}
-	require.NoError(t, os.WriteFile(w.self, []byte("old"), 0o755)) // #nosec G306 -- a fake executable in a temp dir
+	require.NoError(t, os.WriteFile(w.self, []byte("old"), 0o755))
 	require.NoError(t, os.WriteFile(w.newBin, []byte("new"), 0o644))
 	w.healthy = func(int) bool { return true }
 	w.updater = &selfupdate.Updater{
@@ -85,7 +87,7 @@ func newWorld(t *testing.T) *world {
 			return nil
 		},
 		Start: func(exe string, args []string) (selfupdate.Daemon, error) {
-			content, _ := os.ReadFile(exe) // #nosec G304 -- a temp file this test owns
+			content, _ := os.ReadFile(exe)
 			w.starts = append(w.starts, start{exe: exe, content: string(content), args: args})
 			if w.startFn != nil {
 				if err := w.startFn(len(w.starts)); err != nil {
@@ -103,7 +105,7 @@ func newWorld(t *testing.T) *world {
 
 func (w *world) content() string {
 	w.t.Helper()
-	got, err := os.ReadFile(w.self) // #nosec G304 -- a temp file this test owns
+	got, err := os.ReadFile(w.self)
 	require.NoError(w.t, err)
 	return string(got)
 }
@@ -119,10 +121,12 @@ func (w *world) entries() []string {
 	return names
 }
 
-func TestUpdater_Run_SwapsAndStartsTheNewDaemon(t *testing.T) {
+func TestUpdater_Run_SwapsAndStartsTheNewDaemon(
+	t *testing.T,
+) {
 	w := newWorld(t)
-	require.NoError(t, os.WriteFile(filepath.Join(w.dir, "quiver.old-1"), []byte("stale"), 0o755)) // #nosec G306 -- a fake leftover
-	require.NoError(t, os.WriteFile(filepath.Join(w.dir, "quiver.old-9"), []byte("stale"), 0o755)) // #nosec G306 -- a fake leftover
+	require.NoError(t, os.WriteFile(filepath.Join(w.dir, "quiver.old-1"), []byte("stale"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(w.dir, "quiver.old-9"), []byte("stale"), 0o755))
 
 	require.NoError(t, w.updater.Run(context.Background(), w.newBin))
 
@@ -315,7 +319,9 @@ func TestUpdater_Run_UnreadableNewBinaryRestartsTheOldDaemon(t *testing.T) {
 	assert.Equal(t, w.self, w.starts[0].exe)
 }
 
-func TestUpdater_Run_AsideStaysUntilTheNewDaemonIsHealthy(t *testing.T) {
+func TestUpdater_Run_AsideStaysUntilTheNewDaemonIsHealthy(
+	t *testing.T,
+) {
 	w := newWorld(t)
 	var asideDuringHealth bool
 	w.updater.Health = func(context.Context) error {

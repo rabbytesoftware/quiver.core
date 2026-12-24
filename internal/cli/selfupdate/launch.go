@@ -37,13 +37,24 @@ func launch(
 ) (*os.Process, error) {
 	var errs []error
 	for _, attrs := range attempts {
-		cmd := exec.Command(exe, args...) // #nosec G204 G702 -- this binary's own path, or the daemon's own recorded command line
-		cmd.SysProcAttr = attrs
-		if err := cmd.Start(); err != nil {
-			errs = append(errs, err)
-			continue
+		started, err := launchWith(exe, args, attrs)
+		if err == nil {
+			return started, nil
 		}
-		return cmd.Process, nil
+		errs = append(errs, err)
 	}
 	return nil, fmt.Errorf("selfupdate: start %s: %w", exe, errors.Join(errs...))
+}
+
+func launchWith(
+	exe string,
+	args []string,
+	attrs *syscall.SysProcAttr,
+) (*os.Process, error) {
+	cmd := exec.Command(exe, args...) // #nosec G204 G702 -- this binary's own path, or the daemon's own recorded command line
+	cmd.SysProcAttr = attrs
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return cmd.Process, nil
 }

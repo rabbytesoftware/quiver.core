@@ -29,7 +29,9 @@ func (c RestartExecution) ShouldSnapshot() bool {
 	return true
 }
 
-func (c RestartExecution) Validate(current *domainRuntime.ArrowRuntime) error {
+func (c RestartExecution) Validate(
+	current *domainRuntime.ArrowRuntime,
+) error {
 	return row.RequireCurrent("restart execution", current, c.ExecutionID)
 }
 

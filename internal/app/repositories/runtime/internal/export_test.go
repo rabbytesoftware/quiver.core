@@ -36,7 +36,6 @@ func DrainExecution(
 	d.execution(ctx, exec)
 }
 
-// SuperviseExecution exposes superviseExecution for tests.
 func SuperviseExecution(
 	ctx context.Context,
 	exec wizardPkg.Execution,

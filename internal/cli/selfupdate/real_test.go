@@ -72,7 +72,9 @@ func newUpdater(t *testing.T, socket string) *selfupdate.Updater {
 	return u
 }
 
-func TestNew_TalksToTheDaemonOnTheSocket(t *testing.T) {
+func TestNew_TalksToTheDaemonOnTheSocket(
+	t *testing.T,
+) {
 	socket := daemonOnSocket(t, true)
 	u := newUpdater(t, socket)
 	ctx := context.Background()
@@ -88,7 +90,9 @@ func TestNew_TalksToTheDaemonOnTheSocket(t *testing.T) {
 	assert.Equal(t, "/q/quiver", u.Self)
 }
 
-func TestNew_UnhealthyDaemonIsNotHealthy(t *testing.T) {
+func TestNew_UnhealthyDaemonIsNotHealthy(
+	t *testing.T,
+) {
 	u := newUpdater(t, daemonOnSocket(t, false))
 
 	assert.Error(t, u.Health(context.Background()))
@@ -113,7 +117,9 @@ func TestNew_BuildsAClientForTheDefaultLocalEndpoint(t *testing.T) {
 	}
 }
 
-func TestNew_NothingOnTheSocket(t *testing.T) {
+func TestNew_NothingOnTheSocket(
+	t *testing.T,
+) {
 	socket := gateway.PipePath("quiver-selfupdate-test-absent")
 	if runtime.GOOS != "windows" {
 		socket = filepath.Join(t.TempDir(), "gone.sock")
@@ -153,7 +159,9 @@ func TestNew_WhatItStartedIsEndedAndGone(
 	assert.False(t, u.Alive(started.PID()))
 }
 
-func TestNew_StartLaunchesADetachedProcess(t *testing.T) {
+func TestNew_StartLaunchesADetachedProcess(
+	t *testing.T,
+) {
 	t.Setenv(helperEnv, "exit")
 	u := newUpdater(t, "unused")
 

@@ -210,7 +210,9 @@ func TestContainer_Start_UnixHost_DoesNotRequireAuth(t *testing.T) {
 	assert.False(t, c.authGate.Required())
 }
 
-func TestWithGateway_SetsOption(t *testing.T) {
+func TestWithGateway_SetsOption(
+	t *testing.T,
+) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer ln.Close()

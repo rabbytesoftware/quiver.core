@@ -140,7 +140,9 @@ func isAlive(
 	return runtime.GOOS == "windows" || process.Signal(syscall.Signal(0)) == nil
 }
 
-func newTestManager(t *testing.T) *daemon.Manager {
+func newTestManager(
+	t *testing.T,
+) *daemon.Manager {
 	t.Helper()
 	dir := testutil.SocketDir(t)
 	return &daemon.Manager{
@@ -151,7 +153,9 @@ func newTestManager(t *testing.T) *daemon.Manager {
 	}
 }
 
-func TestStopIdleDaemon_NoPIDFileIsNoop(t *testing.T) {
+func TestStopIdleDaemon_NoPIDFileIsNoop(
+	t *testing.T,
+) {
 	mgr := newTestManager(t)
 	require.NoError(t, stopIdleDaemon(context.Background(), mgr))
 }
@@ -183,7 +187,9 @@ func TestStopIdleDaemon_CoreDoesNotAnswer_SaysSo(
 	assert.True(t, mgr.HasStarted())
 }
 
-func TestStopIdleDaemon_ActiveRuntimeKeepsDaemon(t *testing.T) {
+func TestStopIdleDaemon_ActiveRuntimeKeepsDaemon(
+	t *testing.T,
+) {
 	mgr := newTestManager(t)
 	pid := sleepProcess(t)
 	require.NoError(t, os.WriteFile(mgr.PIDFile, []byte(strconv.Itoa(pid)), 0o600))
@@ -196,7 +202,9 @@ func TestStopIdleDaemon_ActiveRuntimeKeepsDaemon(t *testing.T) {
 	assert.NoError(t, err, "active runtime must keep the daemon alive")
 }
 
-func TestStopIdleDaemon_ProbeFailureKeepsDaemon(t *testing.T) {
+func TestStopIdleDaemon_ProbeFailureKeepsDaemon(
+	t *testing.T,
+) {
 	mgr := newTestManager(t)
 	pid := sleepProcess(t)
 	require.NoError(t, os.WriteFile(mgr.PIDFile, []byte(strconv.Itoa(pid)), 0o600))
@@ -218,9 +226,9 @@ func TestStopIdleDaemon_ProbeFailureKeepsDaemon(t *testing.T) {
 	assert.NoError(t, statErr, "unprobeable daemon must be left alone")
 }
 
-// An update whose steps ended reads ready or outdated while its commit is
-// still advancing the row: stopping the daemon then would lose the commit.
-func TestStopIdleDaemon_SettlingUpdateKeepsDaemon(t *testing.T) {
+func TestStopIdleDaemon_SettlingUpdateKeepsDaemon(
+	t *testing.T,
+) {
 	mgr := newTestManager(t)
 	pid := sleepProcess(t)
 	require.NoError(t, os.WriteFile(mgr.PIDFile, []byte(strconv.Itoa(pid)), 0o600))

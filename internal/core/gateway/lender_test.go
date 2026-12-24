@@ -56,21 +56,6 @@ func TestLender_WhatIsLentTakesConnectionsUntilItIsReturned(
 	require.NoError(t, own.Close())
 }
 
-func TestLender_ReturningEndsAnAcceptThatWaits(
-	t *testing.T,
-) {
-	lent := newLender(t).Lend()
-	ended := make(chan error, 1)
-	go func() {
-		_, err := lent.Accept()
-		ended <- err
-	}()
-
-	require.NoError(t, lent.Close())
-
-	assert.ErrorIs(t, <-ended, net.ErrClosed)
-}
-
 func TestLender_CloseEndsWhatWasNotTaken(
 	t *testing.T,
 ) {

@@ -158,7 +158,9 @@ func TestRuntimeExists_False(t *testing.T) {
 	assert.False(t, exists)
 }
 
-func TestStart_DoesNotPanic(t *testing.T) {
+func TestStart_DoesNotPanic(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{
 		ListFn: func(_ context.Context, _ *bool) ([]models.ArrowView, error) {
@@ -170,7 +172,6 @@ func TestStart_DoesNotPanic(t *testing.T) {
 	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	// Start is async — just check it doesn't panic
 	lc.Start(context.Background(), nothingEnded)
 }
 
@@ -530,8 +531,9 @@ func TestRuntimeExists_ExplicitErrNotFound(t *testing.T) {
 
 // ─── Start tests ───────────────────────────────────────────────────────────────
 
-// TestStart_WithCatalogListError tests Start when catalog.List fails
-func TestStart_WithCatalogListError(t *testing.T) {
+func TestStart_WithCatalogListError(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{
 		ListFn: func(_ context.Context, _ *bool) ([]models.ArrowView, error) {
@@ -543,7 +545,6 @@ func TestStart_WithCatalogListError(t *testing.T) {
 	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	// Start is async and logs errors; just verify no panic
 	lc.Start(context.Background(), nothingEnded)
 }
 

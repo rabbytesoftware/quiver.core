@@ -78,9 +78,11 @@ func homeEnv(
 	return append(os.Environ(), "QUIVER_HOME="+filepath.Join(user, ".quiver"), "HOME="+user)
 }
 
-func startOldDaemon(t *testing.T, bins binaries) *daemon {
+func startOldDaemon(
+	t *testing.T,
+	bins binaries,
+) *daemon {
 	t.Helper()
-	// A short path: a unix socket's path is limited to about 100 bytes.
 	user, err := os.MkdirTemp("", "qe")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(user) })

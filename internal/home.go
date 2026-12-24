@@ -62,12 +62,17 @@ func giveNotice(
 		return func() {}
 	}
 	notice := noticeOn(cfg)
-	return func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), apiDrainTimeout)
-		defer cancel()
-		if err := notice.End(ctx); err != nil {
-			slog.WarnContext(ctx, "internal: end the notice of a start", "err", err)
-		}
+	return func() { endNotice(context.WithoutCancel(ctx), notice) }
+}
+
+func endNotice(
+	ctx context.Context,
+	notice *starting.Notice,
+) {
+	ctx, cancel := context.WithTimeout(ctx, apiDrainTimeout)
+	defer cancel()
+	if err := notice.End(ctx); err != nil {
+		slog.WarnContext(ctx, "internal: end the notice of a start", "err", err)
 	}
 }
 

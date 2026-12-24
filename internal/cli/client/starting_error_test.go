@@ -11,6 +11,25 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 )
 
+func coreThatSays(
+	t *testing.T,
+	status int,
+	body string,
+) *client.Client {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		_ *http.Request,
+	) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	c, err := client.New(server.URL)
+	require.NoError(t, err)
+	return c
+}
+
 func TestHealth_TellsACoreThatIsStartingFromOneThatFails(
 	t *testing.T,
 ) {
@@ -29,18 +48,7 @@ func TestHealth_TellsACoreThatIsStartingFromOneThatFails(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			server := httptest.NewServer(http.HandlerFunc(func(
-				w http.ResponseWriter,
-				_ *http.Request,
-			) {
-				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(tc.body))
-			}))
-			t.Cleanup(server.Close)
-			c, err := client.New(server.URL)
-			require.NoError(t, err)
-
-			err = c.Health(t.Context())
+			err := coreThatSays(t, tc.status, tc.body).Health(t.Context())
 
 			assert.Equal(t, tc.starting, client.IsStarting(err))
 			assert.ErrorContains(t, err, tc.want)

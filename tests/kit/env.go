@@ -190,8 +190,9 @@ func (e *Env) HTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
-// TypedClient returns a typed HTTP client pointed at this Env.
-func (e *Env) TypedClient(t *testing.T) *TypedClient {
+func (e *Env) TypedClient(
+	t *testing.T,
+) *TypedClient {
 	return newTypedClient(t, e.URL, e.socketPath, e.states)
 }
 
@@ -419,16 +420,11 @@ type activeRunFields struct {
 	PID int `json:"pid"`
 }
 
-// stateWatcher subscribes to GET /v0/arrow.runtime (global) and tracks the current
-// state per namespace. WaitFor checks the current state before waiting so it never
-// misses an event that arrived before the call — but only matches the LATEST state,
-// not any historical state. This prevents false-positive matches when a namespace
-// cycles through the same state multiple times (e.g. ready → running → ready).
 type stateWatcher struct {
 	mu         sync.Mutex
-	current    map[string]string // latest state per namespace
+	current    map[string]string
 	history    map[string][]string
-	currentPID map[string]int // latest active PID per namespace
+	currentPID map[string]int
 	subs       []chan struct{}
 	done       chan struct{}
 	gone       chan struct{}
@@ -475,36 +471,47 @@ func unixWSDialer(socketPath string) *websocket.Dialer {
 	}
 }
 
-func (w *stateWatcher) readLoop(conn *websocket.Conn) {
+func (w *stateWatcher) readLoop(
+	conn *websocket.Conn,
+) {
 	defer close(w.gone)
 	defer conn.Close()
-	for {
-		select {
-		case <-w.done:
-			return
-		default:
-		}
+	for !w.isClosed() {
 		_, msg, err := conn.ReadMessage()
 		if err != nil {
 			return
 		}
 		var evt runtimeEvent
-		if json.Unmarshal(msg, &evt) == nil && evt.State != "" {
-			w.mu.Lock()
-			w.current[evt.Namespace] = evt.State
-			w.history[evt.Namespace] = append(w.history[evt.Namespace], evt.State)
-			if evt.ActiveRun != nil && evt.ActiveRun.PID > 0 {
-				w.currentPID[evt.Namespace] = evt.ActiveRun.PID
-			}
-			subs := make([]chan struct{}, len(w.subs))
-			copy(subs, w.subs)
-			w.mu.Unlock()
-			for _, ch := range subs {
-				select {
-				case ch <- struct{}{}:
-				default:
-				}
-			}
+		if json.Unmarshal(msg, &evt) != nil || evt.State == "" {
+			continue
+		}
+		w.record(evt)
+	}
+}
+
+func (w *stateWatcher) isClosed() bool {
+	select {
+	case <-w.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (w *stateWatcher) record(
+	evt runtimeEvent,
+) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.current[evt.Namespace] = evt.State
+	w.history[evt.Namespace] = append(w.history[evt.Namespace], evt.State)
+	if evt.ActiveRun != nil && evt.ActiveRun.PID > 0 {
+		w.currentPID[evt.Namespace] = evt.ActiveRun.PID
+	}
+	for _, ch := range w.subs {
+		select {
+		case ch <- struct{}{}:
+		default:
 		}
 	}
 }

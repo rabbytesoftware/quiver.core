@@ -31,13 +31,13 @@ func (d *daemon) recordPID(
 }
 
 func (d *daemon) recordedPID() string {
-	recorded, _ := os.ReadFile(d.pidFile()) // #nosec G304 -- a temp home this test owns
+	recorded, _ := os.ReadFile(d.pidFile())
 	return string(recorded)
 }
 
 func (d *daemon) holder() string {
 	d.t.Helper()
-	holder, err := os.ReadFile(filepath.Join(d.home, "state", "store", "core.lock")) // #nosec G304 -- a temp home this test owns
+	holder, err := os.ReadFile(filepath.Join(d.home, "state", "store", "core.lock"))
 	require.NoError(d.t, err)
 	return string(holder)
 }
@@ -46,7 +46,7 @@ func (d *daemon) runCLI(
 	args ...string,
 ) string {
 	d.t.Helper()
-	cmd := exec.CommandContext(d.t.Context(), d.self, args...) // #nosec G204 -- a build this test made
+	cmd := exec.CommandContext(d.t.Context(), d.self, args...)
 	cmd.Env = homeEnv(filepath.Dir(d.home))
 	output, err := cmd.CombinedOutput()
 	require.NoError(d.t, err, string(output))

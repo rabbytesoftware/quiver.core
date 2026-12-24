@@ -61,7 +61,7 @@ func TestSign_ItCannotBeWritten_IsLogged(
 	log := recordLog(t)
 	path := filepath.Join(t.TempDir(), "core.lock")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
-	file, err := os.Open(path) // #nosec G304 -- a temp file this test owns
+	file, err := os.Open(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = file.Close() })
 

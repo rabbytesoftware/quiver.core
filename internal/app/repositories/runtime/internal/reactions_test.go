@@ -177,6 +177,30 @@ func TestOnBegun_ThePortsAreFollowedAtTheStartAndAtTheEnd(
 	}
 }
 
+func (p *prints) countAtTheEnd(
+	t *testing.T,
+	ax asynx.Asynx[domainRuntime.ArrowRuntime],
+) <-chan int {
+	t.Helper()
+	ended := make(chan int, 1)
+	_, err := ax.Subscribe(asynx.Topic("runtime.ended.*"), func(
+		context.Context,
+		asynxModels.Event[domainRuntime.ArrowRuntime],
+	) {
+		ended <- len(p.calls)
+	})
+	require.NoError(t, err)
+	return ended
+}
+
+func (p *prints) all() (calls []string) {
+	close(p.calls)
+	for call := range p.calls {
+		calls = append(calls, call)
+	}
+	return calls
+}
+
 func TestOnBegun_TheRunEnds_ItsOutputIsClosedFirst(
 	t *testing.T,
 ) {
@@ -193,27 +217,16 @@ func TestOnBegun_TheRunEnds_ItsOutputIsClosedFirst(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			out, ended := &prints{calls: make(chan string, 3)}, make(chan int, 1)
+			out := &prints{calls: make(chan string, 3)}
 			run := newFakeExecution(tt.outcome)
 			ax := begun(t, runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup(), Printout: out, MarkUninstalled: noopMarkUninstalled},
 				startsOnly(run), tt.method, plainSteps())
-			_, err := ax.Subscribe(asynx.Topic("runtime.ended.*"), func(
-				context.Context,
-				asynxModels.Event[domainRuntime.ArrowRuntime],
-			) {
-				ended <- len(out.calls)
-			})
-			require.NoError(t, err)
+			ended := out.countAtTheEnd(t, ax)
 
 			run.close()
 
 			require.Equal(t, len(tt.want), <-ended)
-			close(out.calls)
-			var calls []string
-			for call := range out.calls {
-				calls = append(calls, call)
-			}
-			assert.Equal(t, tt.want, calls)
+			assert.Equal(t, tt.want, out.all())
 		})
 	}
 }
@@ -229,12 +242,7 @@ func TestOnBegun_CoreIsAlreadyStopping_ClosesThePrintoutOnly(
 
 	begun(t, runtimeinternal.CatalogHooks{Drains: drains, Printout: out}, startsOnly(run), domain.MethodInstall, plainSteps())
 
-	close(out.calls)
-	var calls []string
-	for call := range out.calls {
-		calls = append(calls, call)
-	}
-	assert.Equal(t, []string{"open _install run-1", "close _install run-1"}, calls)
+	assert.Equal(t, []string{"open _install run-1", "close _install run-1"}, out.all())
 }
 
 func TestOnBegun_CoreStops_WaitsForARunThatEndsWithIt(

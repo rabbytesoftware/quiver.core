@@ -138,15 +138,28 @@ func (p *baseProcess) Wait(
 	),
 ) error {
 	for {
-		select {
-		case <-p.done:
-			return nil
-		case process := <-p.moved:
-			moved(process)
-		case <-ctx.Done():
-			p.awaitKilled()
-			return ctx.Err()
+		isOver, err := p.next(ctx, moved)
+		if isOver {
+			return err
 		}
+	}
+}
+
+func (p *baseProcess) next(
+	ctx context.Context,
+	moved func(
+		process domainRuntime.Process,
+	),
+) (isOver bool, err error) {
+	select {
+	case <-p.done:
+		return true, nil
+	case process := <-p.moved:
+		moved(process)
+		return false, nil
+	case <-ctx.Done():
+		p.awaitKilled()
+		return true, ctx.Err()
 	}
 }
 

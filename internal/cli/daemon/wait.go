@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
+	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 )
 
 const bootPoll = 100 * time.Millisecond
@@ -22,19 +24,24 @@ func (m *Manager) waitLive(
 		if starting == nil && ctx.Err() == nil && m.IsLive() {
 			return nil
 		}
-		if starting != nil {
-			reason = starting
-			deadline = time.Now().Add(m.BootTimeout)
-		}
+		reason, deadline = cmp.Or(starting, reason), m.extended(deadline, starting)
 		if time.Now().After(deadline) {
 			return fmt.Errorf("daemon: %s", m.bootFailure())
 		}
-		select {
-		case <-ctx.Done():
+		if !tick.Pause(ctx, bootPoll) {
 			return fmt.Errorf("daemon: waiting for socket: %w", errors.Join(ctx.Err(), reason))
-		case <-time.After(bootPoll):
 		}
 	}
+}
+
+func (m *Manager) extended(
+	deadline time.Time,
+	starting error,
+) time.Time {
+	if starting == nil {
+		return deadline
+	}
+	return time.Now().Add(m.BootTimeout)
 }
 
 func (m *Manager) whyStarting(

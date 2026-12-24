@@ -104,21 +104,46 @@ func (p *program) await(
 
 	rounds := max(1, int(lookEvery/every))
 	for round := 1; !p.isOver(); round++ {
-		if p.move() {
-			moved(p.process)
-		}
-		select {
-		case <-ticks:
-		case <-expired:
-			return p.isOver()
-		case <-ctx.Done():
+		p.name(moved)
+		if !isNext(ctx, ticks, expired) {
 			return p.isOver()
 		}
-		if round%rounds == 0 {
-			p.look()
-		}
+		p.lookIn(round % rounds)
 	}
 	return true
+}
+
+func (p *program) name(
+	moved func(
+		process domainRuntime.Process,
+	),
+) {
+	if p.move() {
+		moved(p.process)
+	}
+}
+
+func (p *program) lookIn(
+	rounds int,
+) {
+	if rounds == 0 {
+		p.look()
+	}
+}
+
+func isNext(
+	ctx context.Context,
+	ticks <-chan time.Time,
+	expired <-chan time.Time,
+) bool {
+	select {
+	case <-ticks:
+		return true
+	case <-expired:
+		return false
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (p *program) Left() *domainRuntime.Process {
