@@ -45,8 +45,12 @@ func (d *discovery) DiscoverExtensions(
 func acceptedExtension(
 	q ExtensionQuery,
 	parents []domain.Arrow,
-) func(domain.Arrow) bool {
-	return func(arrow domain.Arrow) bool {
+) func(
+	arrow domain.Arrow,
+) bool {
+	return func(
+		arrow domain.Arrow,
+	) bool {
 		problems := extensionfit.ClosestFit(parents, arrow, domain.CurrentOS())
 		return q.asksFor(arrow.Extends) && len(problems) == 0
 	}

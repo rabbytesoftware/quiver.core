@@ -10,8 +10,6 @@ const (
 	RuleExtensionsNotAllowed   = "extensions_not_allowed"
 	RuleMethodNotAllowed       = "method_not_allowed"
 	RuleStepNotAllowed         = "step_not_allowed"
-	RuleFetchNotAllowed        = "fetch_not_allowed"
-	RuleRunNotAllowed          = "run_not_allowed"
 	RuleElevatedNotAllowed     = "elevated_not_allowed"
 	RuleUINotAllowed           = "ui_not_allowed"
 	RuleOutsideFolder          = "outside_folder"

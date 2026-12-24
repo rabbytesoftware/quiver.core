@@ -85,7 +85,7 @@ func TestAcceptance_Check(
 	t *testing.T,
 ) {
 	refusedStep := func(index int, text string) extensionfit.Problem {
-		return extensionfit.Problem{Rule: extensionfit.RuleRunNotAllowed, Method: "install", Step: &index, Text: text}
+		return extensionfit.Problem{Rule: extensionfit.RuleStepNotAllowed, Method: "install", Step: &index, Text: text}
 	}
 	testCases := []struct {
 		name    string
@@ -167,7 +167,7 @@ func TestAcceptance_Check_Manifests(
 		{name: "an extension", written: jiraWith("", "", fetch+", "+jiraRuns)},
 		{name: "a port", written: jiraWith("netbridge: [{name: PORT, protocol: tcp}]\n", "", fetch), want: []string{extensionfit.RulePortsNotAllowed}},
 		{name: "a tool", written: jiraWith("", "tools: [github.com/acme/tool], ", fetch), want: []string{extensionfit.RuleDependenciesNotAllowed}},
-		{name: "a command after the command", written: jiraWith("", "", `{type: run, command: "${PARENT_PATH}/crowbar ext install ./jira.crowbar-ext; id"}`), want: []string{extensionfit.RuleRunNotAllowed}},
+		{name: "a command after the command", written: jiraWith("", "", `{type: run, command: "${PARENT_PATH}/crowbar ext install ./jira.crowbar-ext; id"}`), want: []string{extensionfit.RuleStepNotAllowed}},
 	}
 	parent := parsed(t, crowbarManifest)
 	parent.Namespace = crowbar + "@stable"

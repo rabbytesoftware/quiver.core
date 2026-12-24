@@ -180,7 +180,7 @@ func TestExtensionFit(
 			},
 			want: []extensionfit.Problem{
 				{Rule: extensionfit.RulePortsNotAllowed},
-				about(extensionfit.RuleRunNotAllowed, "execute", 0, "${PARENT_PATH}/crowbar serve ${x}; id; ${y}"),
+				about(extensionfit.RuleStepNotAllowed, "execute", 0, "${PARENT_PATH}/crowbar serve ${x}; id; ${y}"),
 			},
 		},
 		{
@@ -227,7 +227,7 @@ func TestExtensionFit(
 			change: func(_ *domain.Arrow, target *domain.Target) {
 				target.Lifecycle.Update = step.StepList{runOf(addJira), runOf(dropJira)}
 			},
-			want: []extensionfit.Problem{about(extensionfit.RuleRunNotAllowed, "update", 1, dropJira)},
+			want: []extensionfit.Problem{about(extensionfit.RuleStepNotAllowed, "update", 1, dropJira)},
 		},
 		{
 			name:   "an update with an entry of its own does not follow the install",
@@ -236,7 +236,7 @@ func TestExtensionFit(
 			change: func(_ *domain.Arrow, target *domain.Target) {
 				target.Lifecycle.Update = step.StepList{runOf(addJira)}
 			},
-			want: []extensionfit.Problem{about(extensionfit.RuleRunNotAllowed, "update", 0, addJira)},
+			want: []extensionfit.Problem{about(extensionfit.RuleStepNotAllowed, "update", 0, addJira)},
 		},
 		{
 			name:   "steps without a text for their kind",
@@ -250,7 +250,7 @@ func TestExtensionFit(
 					step.NewSignalStep("", step.SignalKindGraceful, "", true),
 				}
 			},
-			want: []extensionfit.Problem{about(extensionfit.RuleFetchNotAllowed, "uninstall", 0, jiraDownload)},
+			want: []extensionfit.Problem{about(extensionfit.RuleStepNotAllowed, "uninstall", 0, jiraDownload)},
 		},
 		{
 			name:   "every problem of a step",
@@ -266,8 +266,8 @@ func TestExtensionFit(
 				about(extensionfit.RuleOutsideFolder, "install", 0, "../jira"),
 				about(extensionfit.RuleElevatedNotAllowed, "install", 1, "id"),
 				about(extensionfit.RuleUINotAllowed, "install", 1, "id"),
-				about(extensionfit.RuleFetchNotAllowed, "install", 0, "https://example.com/jira"),
-				about(extensionfit.RuleRunNotAllowed, "install", 1, "id"),
+				about(extensionfit.RuleStepNotAllowed, "install", 0, "https://example.com/jira"),
+				about(extensionfit.RuleStepNotAllowed, "install", 1, "id"),
 			},
 		},
 		{
@@ -279,7 +279,7 @@ func TestExtensionFit(
 				run.Command.OSArch = map[string]string{"linux/amd64": "id"}
 				target.Lifecycle.Install = step.StepList{run}
 			},
-			want: []extensionfit.Problem{about(extensionfit.RuleRunNotAllowed, "install", 0, "id")},
+			want: []extensionfit.Problem{about(extensionfit.RuleStepNotAllowed, "install", 0, "id")},
 		},
 		{
 			name:   "a text for another platform does not count",

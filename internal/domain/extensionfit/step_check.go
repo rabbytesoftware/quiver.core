@@ -9,7 +9,9 @@ import (
 
 func neverAllowed(
 	s step.Step,
-	isInside func(path string) bool,
+	isInside func(
+		path string,
+	) bool,
 ) []Problem {
 	switch written := s.(type) {
 	case step.RunStep:
@@ -40,7 +42,9 @@ func neverInRun(
 }
 
 func outside(
-	isInside func(path string) bool,
+	isInside func(
+		path string,
+	) bool,
 	paths ...string,
 ) (problems []Problem) {
 	for _, path := range paths {
@@ -62,16 +66,15 @@ func withoutText(
 ) []Problem {
 	switch written := s.(type) {
 	case step.RunStep:
-		return unlisted(RuleRunNotAllowed, rule.Run, written.Command.Default, fits)
+		return unlisted(rule.Run, written.Command.Default, fits)
 	case step.FetchStep:
-		return unlisted(RuleFetchNotAllowed, rule.Fetch, written.URL.Default, fits)
+		return unlisted(rule.Fetch, written.URL.Default, fits)
 	default:
 		return nil
 	}
 }
 
 func unlisted(
-	refusal string,
 	texts []string,
 	written string,
 	fits func(
@@ -79,8 +82,12 @@ func unlisted(
 		written string,
 	) bool,
 ) []Problem {
-	if slices.ContainsFunc(texts, func(text string) bool { return fits(text, written) }) {
+	if slices.ContainsFunc(texts, func(
+		text string,
+	) bool {
+		return fits(text, written)
+	}) {
 		return nil
 	}
-	return []Problem{{Rule: refusal, Text: written}}
+	return []Problem{{Rule: RuleStepNotAllowed, Text: written}}
 }
