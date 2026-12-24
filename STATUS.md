@@ -1,5 +1,5 @@
-WORKING startable done f2c9a06e
-2026-12-24T17:49:23Z
+WORKING windows fixes of #284, #285 and #286
+2026-12-24T18:43:21Z
 
 Report, code only.
 
