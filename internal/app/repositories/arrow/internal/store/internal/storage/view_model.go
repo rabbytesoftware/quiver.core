@@ -1,6 +1,10 @@
 package storage
 
-import "github.com/rabbytesoftware/quiver.core/internal/domain"
+import (
+	"slices"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+)
 
 // Provenance records why an arrow is in the catalog.
 const (
@@ -22,4 +26,14 @@ type ViewModel struct {
 	Metadata   domain.Arrow
 	Versions   []VersionRef
 	Provenance string
+}
+
+func (vm *ViewModel) Version(
+	ns domain.Namespace,
+) (VersionRef, bool) {
+	i := slices.IndexFunc(vm.Versions, func(v VersionRef) bool { return v.answersTo(ns) })
+	if i < 0 {
+		return VersionRef{}, false
+	}
+	return vm.Versions[i], true
 }
