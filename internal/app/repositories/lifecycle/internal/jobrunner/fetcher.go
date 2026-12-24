@@ -95,6 +95,10 @@ func (f *fetcher) start(
 	if !sized || f.isTaken(front.ID) {
 		return nil
 	}
+	isStill, err := f.isStillInFront(ctx, front)
+	if err != nil || !isStill {
+		return err
+	}
 	if err := f.enterDownloading(ctx, front); err != nil {
 		return err
 	}
@@ -106,6 +110,18 @@ func (f *fetcher) start(
 		f.ended()
 	}
 	return nil
+}
+
+func (f *fetcher) isStillInFront(
+	ctx context.Context,
+	job downloadjob.Job,
+) (bool, error) {
+	queue, err := f.queue.Queue(context.WithoutCancel(ctx))
+	if err != nil {
+		return false, err
+	}
+	front, waiting := queue.Front()
+	return waiting && !queue.Paused && front.ID == job.ID && front.Stage == job.Stage, nil
 }
 
 func (f *fetcher) isTaken(

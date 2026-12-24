@@ -217,6 +217,26 @@ type brittleQueue struct {
 	unwritable atomic.Bool
 	unreadable atomic.Bool
 	refused    chan string
+	slow       atomic.Pointer[slowRead]
+}
+
+type slowRead struct {
+	taken chan struct{}
+	letOn chan struct{}
+}
+
+func (r *slowRead) wait() {
+	if r == nil {
+		return
+	}
+	close(r.taken)
+	<-r.letOn
+}
+
+func (q *brittleQueue) slowDown() *slowRead {
+	next := &slowRead{taken: make(chan struct{}), letOn: make(chan struct{})}
+	q.slow.Store(next)
+	return next
 }
 
 func (q *brittleQueue) Queue(
@@ -226,7 +246,9 @@ func (q *brittleQueue) Queue(
 		q.refused <- "read"
 		return downloadjob.Queue{}, assert.AnError
 	}
-	return q.DownloadQueue.Queue(ctx)
+	queue, err := q.DownloadQueue.Queue(ctx)
+	q.slow.Swap(nil).wait()
+	return queue, err
 }
 
 func (q *brittleQueue) Finish(

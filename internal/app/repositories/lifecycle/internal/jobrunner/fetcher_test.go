@@ -224,3 +224,22 @@ func TestFetcher_AFolderThatCannotBeMade_FailsTheJob(
 	assert.Equal(t, "download_failed", h.reach("a", downloadjob.StageFailed).Ending.Code)
 	assert.Empty(t, h.core.works)
 }
+
+func TestFetcher_AJobThatFailedSinceTheQueueWasRead_IsNotFetchedAgain(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.enqueue("a")
+	h.start()
+	failing := h.next("fetch v1", "a")
+	read := h.queue.slowDown()
+	h.runner.Wake()
+	<-read.taken
+
+	failing.end <- apperrors.ErrDownloadFailed
+	h.reach("a", downloadjob.StageFailed)
+	close(read.letOn)
+	h.enqueue("b")
+
+	h.next("fetch v1", "b")
+}
