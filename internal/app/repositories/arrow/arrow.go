@@ -5,20 +5,19 @@ import (
 	"fmt"
 	"time"
 
-	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/validation"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
-
 	"github.com/char2cs/asynx"
 	gormdb "gorm.io/gorm"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/validation"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/watch"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
@@ -151,9 +150,6 @@ type Arrow interface {
 		ns domain.Namespace,
 		at time.Time,
 	) error
-	// CheckVersionNow launches an immediate version-drift check for ns,
-	// bypassing the TTL GetDetail's passive check otherwise
-	// enforces, detached from the caller.
 	CheckVersionNow(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -233,21 +229,29 @@ func New(
 	hub apphub.WebSocketHub,
 	opts ...Option,
 ) (Arrow, error) {
-	r, err := arrowstore.New(db, v, m, arrowstore.WithRefreshed(func(arrow domain.Arrow) {
-		if hub != nil {
-			hub.BroadcastArrow(apphub.ArrowEvent{Kind: apphub.CatalogUpserted, Arrow: arrow})
-		}
-	}))
+	r, err := arrowstore.New(db, v, m, arrowstore.WithRefreshed(broadcastRefreshed(hub)))
 	if err != nil {
 		return nil, fmt.Errorf("catalog: store: %w", err)
 	}
 
 	s := newService(r, axArrow, v, m, resolveOptions(opts))
-	if err := arrowinternal.RegisterReactions(axArrow, r, v, hub, &s.Hooks); err != nil {
+	s.Hooks, err = arrowinternal.RegisterReactions(axArrow, r, v, hub)
+	if err != nil {
 		return nil, err
 	}
 
 	return s, nil
+}
+
+func broadcastRefreshed(
+	hub apphub.WebSocketHub,
+) func(arrow domain.Arrow) {
+	if hub == nil {
+		return func(domain.Arrow) {}
+	}
+	return func(arrow domain.Arrow) {
+		hub.BroadcastArrow(apphub.ArrowEvent{Kind: apphub.CatalogUpserted, Arrow: arrow})
+	}
 }
 
 func newService(

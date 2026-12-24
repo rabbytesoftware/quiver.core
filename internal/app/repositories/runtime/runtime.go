@@ -62,16 +62,6 @@ type Runtime interface {
 	Start(
 		ctx context.Context,
 	)
-	// Shutdown stops the wizard, waits for the one-shot-method drain goroutines
-	// to finish, then drains the runtime aggregate. It does not
-	// wait for the drain goroutine of an _execute or custom-method execution —
-	// those are supervised processes meant to outlive the daemon's own shutdown,
-	// so waiting for them here would defeat that. Every phase runs even when an
-	// earlier one fails, and each gets its own share of ctx rather than all
-	// three sharing it: a process that refuses to stop makes the wizard spend a
-	// whole shared budget, and the aggregate would then drain on a dead context
-	// — returning at once, leaving its remaining writes to land on an
-	// already-closing store.
 	Shutdown(
 		ctx context.Context,
 	) error
@@ -169,7 +159,7 @@ type Runtime interface {
 
 type runtimeRepository struct {
 	launch.Launch
-	*runtimeinternal.Hooks
+	runtimeinternal.Hooks
 
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
@@ -215,6 +205,7 @@ func New(
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
 		closeSurface:          closeSurface,
+		draining:              draining.New(),
 	}
 	repo.Launch = launch.New(axRuntime, planned, repo.GetState)
 
@@ -258,7 +249,9 @@ func (s *runtimeRepository) Start(ctx context.Context) {
 	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, opts...)
 }
 
-func (s *runtimeRepository) Shutdown(ctx context.Context) error {
+func (s *runtimeRepository) Shutdown(
+	ctx context.Context,
+) error {
 	return shutdown.Split(ctx, "runtime shutdown", []shutdown.Phase{
 		{Name: "wizard", Run: s.shutdownWizard},
 		{Name: "drain", Run: s.draining.Wait},

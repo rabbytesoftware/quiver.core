@@ -19,7 +19,7 @@ type reactions struct {
 	store arrowstore.Store
 	vault vault.Vault
 	hub   apphub.WebSocketHub
-	hooks *Hooks
+	hooks *hooks
 }
 
 func RegisterReactions(
@@ -27,9 +27,8 @@ func RegisterReactions(
 	store arrowstore.Store,
 	v vault.Vault,
 	hub apphub.WebSocketHub,
-	hooks *Hooks,
-) error {
-	r := &reactions{store: store, vault: v, hub: hub, hooks: hooks}
+) (Hooks, error) {
+	r := &reactions{store: store, vault: v, hub: hub, hooks: &hooks{}}
 	topics := []struct {
 		topic   string
 		project asynxModels.DurableHandler[domain.Arrow]
@@ -44,16 +43,29 @@ func RegisterReactions(
 		{"arrow.last_used.*", r.projectUsage},
 	}
 
-	for _, t := range topics {
-		if err := bind.OnEvent(axArrow, asynx.Topic(t.topic), t.project); err != nil {
-			return fmt.Errorf("catalog projection: subscribe %s: %w", t.topic, err)
-		}
+	var err error
+	for i := 0; i < len(topics) && err == nil; i++ {
+		err = subscribe(axArrow, topics[i].topic, topics[i].project)
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	if _, err := axArrow.OnForget(r.projectForgotten); err != nil {
-		return fmt.Errorf("catalog projection: subscribe arrow forget: %w", err)
+		return nil, fmt.Errorf("catalog projection: subscribe arrow forget: %w", err)
 	}
 
+	return r.hooks, nil
+}
+
+func subscribe(
+	axArrow asynx.Asynx[domain.Arrow],
+	topic string,
+	project asynxModels.DurableHandler[domain.Arrow],
+) error {
+	if err := bind.OnEvent(axArrow, asynx.Topic(topic), project); err != nil {
+		return fmt.Errorf("catalog projection: subscribe %s: %w", topic, err)
+	}
 	return nil
 }
 

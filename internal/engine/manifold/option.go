@@ -10,16 +10,21 @@ type Option func(*manifold)
 func WithFletcher(
 	enabled bool,
 ) Option {
-	return func(m *manifold) {
-		if !enabled {
-			m.fl = nil
-			return
-		}
-		releases := published.New(m.snapshots)
-		m.fl = fletcher.New(m.hosts, fletcher.Releases{
-			LatestStable:  releases.LatestStable,
-			Channels:      m.ListChannels,
-			DefaultBranch: releases.DefaultBranch,
-		}, m.timeout)
+	if !enabled {
+		return (*manifold).dropFletcher
 	}
+	return (*manifold).buildFletcher
+}
+
+func (m *manifold) dropFletcher() {
+	m.fl = nil
+}
+
+func (m *manifold) buildFletcher() {
+	releases := published.New(m.snapshots)
+	m.fl = fletcher.New(m.hosts, fletcher.Releases{
+		LatestStable:  releases.LatestStable,
+		Channels:      m.ListChannels,
+		DefaultBranch: releases.DefaultBranch,
+	}, m.timeout)
 }

@@ -8,6 +8,7 @@ import (
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/draining"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -37,6 +38,7 @@ func NewTestable(
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
+		draining:              draining.New(),
 	}
 	repo.Launch = launch.New(axRuntime, asm, repo.GetState)
 

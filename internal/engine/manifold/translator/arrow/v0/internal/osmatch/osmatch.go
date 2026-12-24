@@ -36,31 +36,17 @@ func Value[T any](
 	o step.Overrideable[T],
 	os domain.OS,
 ) (T, error) {
-	bestRank := -1
-	bestKey := ""
-	tieKey := ""
-	var bestVal T
-
-	for key, val := range o.OSArch {
-		if !Matches(key, os) {
-			continue
-		}
-		rank := Specificity(key)
-		if rank == bestRank {
-			tieKey = key
-		}
-		if rank <= bestRank {
-			continue
-		}
-		bestRank, bestKey, tieKey, bestVal = rank, key, "", val
+	var best winner
+	for key := range o.OSArch {
+		best = best.against(key, os)
 	}
 
-	if tieKey != "" {
+	if best.tie != "" {
 		var zero T
-		return zero, &models.AmbiguousTargetError{Key1: bestKey, Key2: tieKey, OS: string(os)}
+		return zero, &models.AmbiguousTargetError{Key1: best.key, Key2: best.tie, OS: string(os)}
 	}
-	if bestRank >= 0 {
-		return bestVal, nil
+	if best.rank > 0 {
+		return o.OSArch[best.key], nil
 	}
 	return o.Default, nil
 }

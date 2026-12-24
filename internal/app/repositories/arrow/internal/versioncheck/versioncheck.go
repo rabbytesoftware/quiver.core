@@ -5,10 +5,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-
 	"github.com/char2cs/asynx"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -17,10 +16,6 @@ import (
 const versionCheckTimeout = 30 * time.Second
 
 type VersionCheck interface {
-	Check(
-		ctx context.Context,
-		arrow domain.Arrow,
-	)
 	CheckStale(
 		ctx context.Context,
 		arrow domain.Arrow,
@@ -56,7 +51,7 @@ func New(
 	}
 }
 
-func (c *versionCheck) Check(
+func (c *versionCheck) check(
 	ctx context.Context,
 	arrow domain.Arrow,
 ) {
@@ -87,7 +82,7 @@ func (c *versionCheck) CheckStale(
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), versionCheckTimeout)
 	go func() {
 		defer cancel()
-		c.Check(checkCtx, arrow)
+		c.check(checkCtx, arrow)
 	}()
 }
 
@@ -103,7 +98,7 @@ func (c *versionCheck) CheckVersionNow(
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), versionCheckTimeout)
 	go func() {
 		defer cancel()
-		c.Check(checkCtx, arrow)
+		c.check(checkCtx, arrow)
 	}()
 }
 
@@ -125,14 +120,18 @@ func (c *versionCheck) checkInstalled(
 	versions []models.VersionView,
 ) {
 	for _, version := range versions {
-		if ctx.Err() != nil {
-			return
-		}
-		if version.Metadata.InstalledAt.IsZero() {
-			continue
-		}
-		c.checkClaimed(ctx, version.Namespace)
+		c.checkVersion(ctx, version)
 	}
+}
+
+func (c *versionCheck) checkVersion(
+	ctx context.Context,
+	version models.VersionView,
+) {
+	if ctx.Err() != nil || version.Metadata.InstalledAt.IsZero() {
+		return
+	}
+	c.checkClaimed(ctx, version.Namespace)
 }
 
 func (c *versionCheck) checkClaimed(
@@ -149,5 +148,5 @@ func (c *versionCheck) checkClaimed(
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, versionCheckTimeout)
 	defer cancel()
-	c.Check(checkCtx, arrow)
+	c.check(checkCtx, arrow)
 }

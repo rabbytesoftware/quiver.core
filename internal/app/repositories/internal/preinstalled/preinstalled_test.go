@@ -5,12 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rabbytesoftware/quiver.core/internal/mocks"
-
+	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/char2cs/asynx"
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
@@ -19,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 type probingWizard struct {

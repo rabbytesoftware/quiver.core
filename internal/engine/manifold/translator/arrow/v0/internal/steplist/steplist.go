@@ -16,12 +16,24 @@ func StepList(
 		return nil, nil
 	}
 	resolved := make(step.StepList, len(steps))
-	for i, s := range steps {
-		r, err := resolveStep(s, os)
-		if err != nil {
-			return nil, fmt.Errorf("step %d %q: %w", i, s.Title(), err)
-		}
-		resolved[i] = r
+	var err error
+	for i := 0; i < len(steps) && err == nil; i++ {
+		resolved[i], err = resolveAt(i, steps[i], os)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return resolved, nil
+}
+
+func resolveAt(
+	i int,
+	s step.Step,
+	os domain.OS,
+) (step.Step, error) {
+	resolved, err := resolveStep(s, os)
+	if err != nil {
+		return nil, fmt.Errorf("step %d %q: %w", i, s.Title(), err)
 	}
 	return resolved, nil
 }

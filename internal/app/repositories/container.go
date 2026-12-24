@@ -90,7 +90,7 @@ func New(
 		return nil, fmt.Errorf("repositories: quiver: %w", err)
 	}
 
-	targets := &manifestrefresh.UpdateTargets{}
+	targets := manifestrefresh.NewUpdateTargets()
 	rt, err := newRuntime(cat, axArrow, axRuntime, w, surfaces, nb, v, g, os, listRuntimeAggregates, targets.Lookup)
 	if err != nil {
 		discardCollection(coll)

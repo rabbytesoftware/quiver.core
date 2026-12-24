@@ -667,19 +667,19 @@ func TestHooks_CallBackWithTheRuntimeOfTheirEvent(t *testing.T) {
 	testCases := []struct {
 		name     string
 		topic    string
-		register func(h *runtimeinternal.Hooks, fn func(ctx context.Context, rt domainRuntime.ArrowRuntime)) error
+		register func(h runtimeinternal.Hooks, fn func(ctx context.Context, rt domainRuntime.ArrowRuntime)) error
 	}{
-		{name: "OnRuntimeEnded", topic: "runtime.ended.", register: (*runtimeinternal.Hooks).OnRuntimeEnded},
-		{name: "OnRuntimeEndedDurable", topic: "runtime.ended.", register: (*runtimeinternal.Hooks).OnRuntimeEndedDurable},
-		{name: "OnRuntimeBegun", topic: "runtime.begun.", register: (*runtimeinternal.Hooks).OnRuntimeBegun},
-		{name: "OnRuntimeRecovered", topic: "runtime.recovered.", register: (*runtimeinternal.Hooks).OnRuntimeRecovered},
-		{name: "OnRuntimeDetached", topic: "runtime.detached.", register: (*runtimeinternal.Hooks).OnRuntimeDetached},
-		{name: "OnRuntimePIDRecorded", topic: "runtime.pid_recorded.", register: (*runtimeinternal.Hooks).OnRuntimePIDRecorded},
-		{name: "OnRuntimeSurfaceSet", topic: "runtime.surface_set.", register: (*runtimeinternal.Hooks).OnRuntimeSurfaceSet},
-		{name: "OnRuntimeOutdated", topic: "runtime.outdated.", register: (*runtimeinternal.Hooks).OnRuntimeOutdated},
-		{name: "OnRuntimeOutdatedCleared", topic: "runtime.outdated_cleared.", register: (*runtimeinternal.Hooks).OnRuntimeOutdatedCleared},
-		{name: "OnRuntimeStepAdvanced", topic: "runtime.step_advanced.", register: (*runtimeinternal.Hooks).OnRuntimeStepAdvanced},
-		{name: "OnRuntimePreinstalled", topic: "runtime.preinstalled.", register: (*runtimeinternal.Hooks).OnRuntimePreinstalled},
+		{name: "OnRuntimeEnded", topic: "runtime.ended.", register: runtimeinternal.Hooks.OnRuntimeEnded},
+		{name: "OnRuntimeEndedDurable", topic: "runtime.ended.", register: runtimeinternal.Hooks.OnRuntimeEndedDurable},
+		{name: "OnRuntimeBegun", topic: "runtime.begun.", register: runtimeinternal.Hooks.OnRuntimeBegun},
+		{name: "OnRuntimeRecovered", topic: "runtime.recovered.", register: runtimeinternal.Hooks.OnRuntimeRecovered},
+		{name: "OnRuntimeDetached", topic: "runtime.detached.", register: runtimeinternal.Hooks.OnRuntimeDetached},
+		{name: "OnRuntimePIDRecorded", topic: "runtime.pid_recorded.", register: runtimeinternal.Hooks.OnRuntimePIDRecorded},
+		{name: "OnRuntimeSurfaceSet", topic: "runtime.surface_set.", register: runtimeinternal.Hooks.OnRuntimeSurfaceSet},
+		{name: "OnRuntimeOutdated", topic: "runtime.outdated.", register: runtimeinternal.Hooks.OnRuntimeOutdated},
+		{name: "OnRuntimeOutdatedCleared", topic: "runtime.outdated_cleared.", register: runtimeinternal.Hooks.OnRuntimeOutdatedCleared},
+		{name: "OnRuntimeStepAdvanced", topic: "runtime.step_advanced.", register: runtimeinternal.Hooks.OnRuntimeStepAdvanced},
+		{name: "OnRuntimePreinstalled", topic: "runtime.preinstalled.", register: runtimeinternal.Hooks.OnRuntimePreinstalled},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

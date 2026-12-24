@@ -7,13 +7,26 @@ import (
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-type Draining struct {
+type Draining interface {
+	Add(
+		method string,
+	) (func(), bool)
+	Wait(
+		ctx context.Context,
+	) error
+}
+
+type draining struct {
 	mu     sync.Mutex
 	closed bool
 	active sync.WaitGroup
 }
 
-func (d *Draining) Add(
+func New() Draining {
+	return &draining{}
+}
+
+func (d *draining) Add(
 	method string,
 ) (func(), bool) {
 	d.mu.Lock()
@@ -28,7 +41,7 @@ func (d *Draining) Add(
 	return d.active.Done, true
 }
 
-func (d *Draining) Wait(
+func (d *draining) Wait(
 	ctx context.Context,
 ) error {
 	d.mu.Lock()

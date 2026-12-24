@@ -99,7 +99,9 @@ func (c *Container) promoteRunningBinary(ctx context.Context) {
 	}
 }
 
-func (c *Container) Shutdown(ctx context.Context) error {
+func (c *Container) Shutdown(
+	ctx context.Context,
+) error {
 	var errs []error
 
 	c.stopWatchingVersions()
@@ -149,7 +151,11 @@ func (c *Container) shutdownRepos(ctx context.Context) error {
 	return c.repos.Shutdown(ctx)
 }
 
-func discardRepos(repos *repositories.Container, arrowsDB, deviceDB *gormdb.DB) {
+func discardRepos(
+	repos *repositories.Container,
+	arrowsDB *gormdb.DB,
+	deviceDB *gormdb.DB,
+) {
 	ctx, cancel := context.WithTimeout(context.Background(), shutdown.DiscardTimeout)
 	defer cancel()
 
@@ -338,27 +344,6 @@ func newAuthStores(
 	return axPairingCode, axDevice, deviceDB, nil
 }
 
-// newAsynx builds an asynx instance wired to s's paired event and snapshot
-// stores.
-//
-// WorkersPerShard is left at the asynx default. Pinning it to 1 deadlocks arrow
-// deletion: newAsynx is called once per aggregate, so arrow and runtime each get
-// their own processor and shard pool, and the deadlock is a circular wait across
-// those two instances, not within one shard. An arrow worker running the
-// synchronous OnArrowRemoved cascade (repositories/container.go) blocks inside
-// PublishSync on a send into axRuntime, while a runtime worker is already
-// blocked on a send of its own. With one worker per shard there is nobody left
-// to make progress.
-//
-// The cost of reverting is real, not zero. Per asynx's ShardingOpts docs,
-// WorkersPerShard 1 serializes load-validate-write per shard so same-aggregate
-// commands cannot conflict; above 1 the loser of a race returns
-// ErrPipelineFailed. Every call site in the two repositories maps that to
-// apperrors.ErrStateViolation, and BeginStop is the only one that retries.
-//
-// This revert widens the deadlock window rather than closing it: the circular
-// wait still exists, it now just needs all 8 workers blocked instead of 1. The
-// actual fix is to make the forget-cascade non-blocking.
 func newAsynx[T any](
 	s adapter.Stores,
 ) (bind.Bound[T], error) {

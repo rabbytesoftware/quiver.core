@@ -75,19 +75,26 @@ func (c *cataloguing) addArrowCommand(
 	ns domain.Namespace,
 	arrow *domain.Arrow,
 ) error {
-	existing, getErr := c.axArrow.Get(ctx, ns.String())
-	if getErr == nil {
-		if existing.UserInstalled {
-			return nil
-		}
-		_, sendErr := c.axArrow.SendWait(ctx, arrowcmds.SetUserInstalled{Namespace: ns})
-		return sendErr
+	existing, err := c.axArrow.Get(ctx, ns.String())
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return c.create(ctx, ns, arrow)
 	}
-	if !errors.Is(getErr, asynxModels.ErrNotFound) {
-		return fmt.Errorf("add arrow command: %w", getErr)
+	if err != nil {
+		return fmt.Errorf("add arrow command: %w", err)
 	}
+	if existing.UserInstalled {
+		return nil
+	}
+	_, err = c.axArrow.SendWait(ctx, arrowcmds.SetUserInstalled{Namespace: ns})
+	return err
+}
 
-	cmd := arrowcmds.AddArrow{
+func (c *cataloguing) create(
+	ctx context.Context,
+	ns domain.Namespace,
+	arrow *domain.Arrow,
+) error {
+	_, err := c.axArrow.SendWait(ctx, arrowcmds.AddArrow{
 		Namespace:     ns,
 		ArrowMeta:     arrow.ArrowMeta,
 		Variables:     arrow.Variables,
@@ -97,16 +104,15 @@ func (c *cataloguing) addArrowCommand(
 		DirectInstall: arrow.UserInstalled,
 		SelectorKind:  arrow.SelectorKind,
 		Resolved:      arrow.Resolved,
-	}
-	_, sendErr := c.axArrow.SendWait(ctx, cmd)
-	if sendErr == nil {
+	})
+	if err == nil {
 		return nil
 	}
-	if errors.Is(sendErr, asynxModels.ErrValidation) ||
-		errors.Is(sendErr, asynxModels.ErrPipelineFailed) {
+	if errors.Is(err, asynxModels.ErrValidation) ||
+		errors.Is(err, asynxModels.ErrPipelineFailed) {
 		return fmt.Errorf("add arrow: %w", apperrors.ErrAlreadyExists)
 	}
-	return fmt.Errorf("add arrow: %w", sendErr)
+	return fmt.Errorf("add arrow: %w", err)
 }
 
 func (c *cataloguing) Remove(
