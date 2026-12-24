@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -19,7 +20,7 @@ type carrier struct {
 	queue      Queue
 	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
-	conclusion *conclusion
+	conclusion conclusion.Conclusion
 
 	mu        sync.Mutex
 	carried   map[string]*task
@@ -32,6 +33,7 @@ func newCarrier(
 	queue Queue,
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
+	concluding conclusion.Conclusion,
 ) *carrier {
 	return &carrier{
 		crew:       crew,
@@ -39,7 +41,7 @@ func newCarrier(
 		queue:      queue,
 		runtime:    runtime,
 		performers: performers,
-		conclusion: &conclusion{queue: queue, performers: performers},
+		conclusion: concluding,
 		carried:    map[string]*task{},
 		replanned:  map[string]bool{},
 	}
@@ -162,7 +164,7 @@ func (c *carrier) carryOut(
 	awaited map[domain.Namespace]<-chan struct{},
 ) {
 	defer c.ended(job.ID)
-	conclude := func(ctx context.Context) error { return c.conclusion.done(ctx, job) }
+	conclude := func(ctx context.Context) error { return c.conclusion.Done(ctx, job) }
 	err := c.awaitOthers(carrying, awaited)
 	if err == nil {
 		err = c.performers[job.Verb].CarryOut(carrying, job)

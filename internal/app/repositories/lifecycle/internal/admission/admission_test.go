@@ -286,3 +286,54 @@ func TestJoinAndLeave_AnError(
 	require.ErrorIs(t, notLinked, assert.AnError)
 	assert.ErrorIs(t, unwritten.admission().Leave(t.Context(), maps), assert.AnError)
 }
+
+func TestStands(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		change func(family *family)
+		want   bool
+	}{
+		{"its parent takes it", func(*family) {}, true},
+		{"it has no parent yet", func(family *family) { family.parents = nil }, false},
+		{"its parent is gone", func(family *family) { family.states[server] = domain.ArrowStateAbsent }, false},
+		{
+			"only another version takes it",
+			func(family *family) {
+				family.states[olderServer] = domain.ArrowStateReady
+				family.rows[server] = serverTaking("./other", time.Time{})
+			},
+			false,
+		},
+		{"it is no extension any more", func(family *family) { family.rows[maps] = domain.Arrow{Namespace: maps} }, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			family := newAdmissionFamily()
+			family.parents = map[domain.Namespace]domain.Namespace{maps: server}
+			tc.change(family)
+
+			stands, err := family.admission().Stands(t.Context(), maps)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, stands)
+		})
+	}
+}
+
+func TestStands_WhatCannotBeReadIsAnError(
+	t *testing.T,
+) {
+	for _, unreadable := range []string{"parent", "versions", "state"} {
+		family := newAdmissionFamily()
+		family.parents, family.errors[unreadable] = map[domain.Namespace]domain.Namespace{maps: server}, assert.AnError
+
+		_, err := family.admission().Stands(t.Context(), maps)
+
+		require.ErrorIs(t, err, assert.AnError)
+	}
+	gone := newFamily()
+	_, err := gone.admission().Stands(t.Context(), maps)
+	assert.ErrorIs(t, err, apperrors.ErrNotFound)
+}

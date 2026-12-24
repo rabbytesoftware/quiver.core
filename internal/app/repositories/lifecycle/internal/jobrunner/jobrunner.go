@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -48,18 +49,33 @@ func New(
 ) JobRunner {
 	crew := newCrew()
 	ledger := newLedger(queue, crew.wake)
-	carrier := newCarrier(crew, ledger, queue, runtime, performers)
+	concluding := conclusion.New(queue, finishersOf(performers))
+	carrier := newCarrier(crew, ledger, queue, runtime, performers, concluding)
 	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier)
 	return &jobRunner{
 		queue:    queue,
 		holding:  holding,
 		crew:     crew,
 		ledger:   ledger,
-		recovery: newRecovery(ledger, queue, runtime, performers),
+		recovery: newRecovery(ledger, queue, runtime, performers, concluding),
 		sizer:    sizer,
 		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier),
 		carrier:  carrier,
 	}
+}
+
+func finishersOf(
+	performers map[downloadjob.Verb]Performer,
+) map[downloadjob.Verb]conclusion.Finisher {
+	finishers := make(map[downloadjob.Verb]conclusion.Finisher, len(performers))
+	for verb, performer := range performers {
+		finisher, finishes := performer.(conclusion.Finisher)
+		if !finishes {
+			continue
+		}
+		finishers[verb] = finisher
+	}
+	return finishers
 }
 
 func (r *jobRunner) Start(

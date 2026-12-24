@@ -34,12 +34,14 @@ func newUC(
 	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits(), kept: &mocks.Manifests{}}
 	h.settler = settle.New(a, rt, h.targets, h.commits, h.kept)
 	turns := parentturn.New()
+	accepting := admission.New(a, rt, g, domain.CurrentOS())
 	h.deps = deps.New(a, rt, g, service.New(a, rt, g), deps.Family{
-		Brackets:  h.targets,
-		Turns:     turns,
-		Admission: admission.New(a, rt, g, domain.CurrentOS()),
-		Keeping:   keeping.New(a, rt, g, noJob),
-		Removal:   removal.New(rt, g, turns, withdrawNothing),
+		Brackets: h.targets,
+		Turns:    turns,
+		Choosing: accepting,
+		Joining:  accepting,
+		Keeping:  keeping.New(a, rt, g, noJob),
+		Removal:  removal.New(rt, g, turns, withdrawNothing),
 	}, withdrawNothing, h.onUpdateEnded)
 	h.turns = turns
 	stranding := admission.NewStranding(a, rt, g, domain.CurrentOS())

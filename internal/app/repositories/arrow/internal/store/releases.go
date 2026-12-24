@@ -70,7 +70,7 @@ func newerThan(
 ) []domain.Available {
 	at := slices.IndexFunc(releases, func(release domain.Available) bool { return release.Ref == installed.Ref })
 	if at < 0 {
-		return releases
+		return releases[:1]
 	}
 	if releases[at].Commit != installed.Commit {
 		at++

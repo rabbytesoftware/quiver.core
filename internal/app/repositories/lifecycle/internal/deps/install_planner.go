@@ -91,7 +91,7 @@ func (p *installPlanner) settleParent(
 		return err
 	}
 	if extended == "" {
-		return p.family.Admission.Leave(ctx, ns)
+		return p.family.Joining.Leave(ctx, ns)
 	}
 	return p.place(ctx, ns, vars)
 }
@@ -211,37 +211,52 @@ func (p *installPlanner) recheck(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	if err := p.recheckTarget(ctx, job); err != nil {
-		return err
-	}
 	extended, err := extendedBy(ctx, p.arrow, job.Namespace)
-	if err != nil || extended == "" {
+	if err != nil {
 		return err
 	}
-	return p.place(ctx, job.Namespace, job.Variables)
-}
-
-func (p *installPlanner) recheckTarget(
-	ctx context.Context,
-	job downloadjob.Job,
-) error {
-	unmoved, err := p.arrow.TargetUnmoved(ctx, job.Namespace, job.Target)
+	unmoved := p.isUnmoved(ctx, job)
+	if !unmoved {
+		_, err = p.arrow.CheckAvailable(ctx, job.Namespace)
+	}
 	if err != nil {
-		slog.WarnContext(ctx, "install: is the version still the same, installing the recorded one",
-			"ns", job.Namespace, "ref", job.Target.Ref, "err", err)
-		return nil
+		return err
+	}
+	if extended != "" {
+		return p.placeAgain(ctx, job, unmoved)
 	}
 	if unmoved {
 		return nil
 	}
-	if _, err := p.arrow.CheckAvailable(ctx, job.Namespace); err != nil {
-		return err
-	}
-	extended, err := extendedBy(ctx, p.arrow, job.Namespace)
-	if err != nil || extended != "" {
-		return err
-	}
 	return p.advanceToAvailable(ctx, job.Namespace)
+}
+
+func (p *installPlanner) placeAgain(
+	ctx context.Context,
+	job downloadjob.Job,
+	unmoved bool,
+) error {
+	stands, err := p.family.Choosing.Stands(ctx, job.Namespace)
+	if err != nil {
+		return err
+	}
+	if stands && unmoved {
+		return nil
+	}
+	return p.place(ctx, job.Namespace, job.Variables)
+}
+
+func (p *installPlanner) isUnmoved(
+	ctx context.Context,
+	job downloadjob.Job,
+) bool {
+	unmoved, err := p.arrow.TargetUnmoved(ctx, job.Namespace, job.Target)
+	if err != nil {
+		slog.WarnContext(ctx, "install: is the version still the same, installing the recorded one",
+			"ns", job.Namespace, "ref", job.Target.Ref, "err", err)
+		return true
+	}
+	return unmoved
 }
 
 func (p *installPlanner) Refresh(

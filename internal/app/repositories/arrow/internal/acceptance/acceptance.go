@@ -114,12 +114,16 @@ func (a *acceptance) problemsWith(
 	ns domain.Namespace,
 	parent domain.Arrow,
 ) ([]extensionfit.Problem, error) {
+	stays, err := a.links.StaysInstalled(ctx, ns)
+	if err != nil || !stays {
+		return nil, err
+	}
 	versions, err := a.rows.Versions(ctx, ns.BareNamespace())
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", ns, err)
 	}
 	at := slices.IndexFunc(versions, func(version domain.Arrow) bool { return version.Namespace == ns })
-	if at < 0 || versions[at].InstalledAt.IsZero() || versions[at].Extends == nil {
+	if at < 0 || versions[at].Extends == nil {
 		return nil, nil
 	}
 	parent.Namespace = versions[at].Extends.Arrow

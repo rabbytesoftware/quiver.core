@@ -198,7 +198,16 @@ func rulesOf(
 type family struct {
 	parent     domain.Namespace
 	extensions []domain.Namespace
+	isAbsent   bool
 	err        error
+	stateErr   error
+}
+
+func (f family) StaysInstalled(
+	context.Context,
+	domain.Namespace,
+) (bool, error) {
+	return !f.isAbsent, f.stateErr
 }
 
 func (f family) ParentOf(
@@ -249,9 +258,8 @@ func TestAcceptance_Check_AnInstalledExtensionIsAskedAboutItsParent(
 func TestAcceptance_CheckStranded(
 	t *testing.T,
 ) {
-	installed, added := *extensionThatRuns("add x"), *extensionThatRuns("add x")
-	installed.Namespace, installed.InstalledAt = jira, time.Unix(1, 0)
-	added.Namespace = jira
+	installed := *extensionThatRuns("add x")
+	installed.Namespace = jira
 	linked := family{parent: crowbar + "@stable", extensions: []domain.Namespace{jira}}
 	accepting, refusing := parentThatRuns("", "add *"), parentThatRuns("")
 	testCases := []struct {
@@ -263,11 +271,12 @@ func TestAcceptance_CheckStranded(
 	}{
 		{"it goes on fitting", library{rows: []domain.Arrow{installed}}, linked, accepting, nil},
 		{"it would stop fitting", library{rows: []domain.Arrow{installed}}, linked, refusing, apperrors.ErrExtensionNotAccepted},
-		{"it isn't installed", library{rows: []domain.Arrow{added}}, linked, refusing, nil},
+		{"it isn't installed", library{rows: []domain.Arrow{installed}}, family{extensions: linked.extensions, isAbsent: true}, refusing, nil},
 		{"it left the library", library{}, linked, refusing, nil},
 		{"there is none", library{}, family{}, refusing, nil},
 		{"nobody knows the links", library{}, nil, refusing, nil},
 		{"the links cannot be read", library{}, family{err: assert.AnError}, refusing, assert.AnError},
+		{"its state cannot be read", library{}, family{extensions: linked.extensions, stateErr: assert.AnError}, refusing, assert.AnError},
 		{"the library cannot be read", library{err: assert.AnError}, linked, refusing, assert.AnError},
 	}
 	for _, tc := range testCases {

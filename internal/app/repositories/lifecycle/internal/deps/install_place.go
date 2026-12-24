@@ -50,6 +50,21 @@ func (p *installPlanner) openInTurn(
 	}, nil
 }
 
+func (p *installPlanner) openDependency(
+	ctx context.Context,
+	ns domain.Namespace,
+) (done func(), err error) {
+	done, err = p.family.Brackets.Open(ctx, ns)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.requireNoExtension(ctx, orderFor(downloadjob.Job{}, ns, nil)); err != nil {
+		done()
+		return nil, err
+	}
+	return done, nil
+}
+
 func (p *installPlanner) place(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -64,11 +79,11 @@ func (p *installPlanner) place(
 	if err != nil || !waits {
 		return err
 	}
-	release, parent, err := p.family.Admission.Choose(ctx, ns)
+	release, parent, err := p.family.Choosing.Choose(ctx, ns)
 	if err != nil {
 		return err
 	}
-	undo, err := p.family.Admission.Join(ctx, ns, parent)
+	undo, err := p.family.Joining.Join(ctx, ns, parent)
 	if err != nil {
 		return err
 	}

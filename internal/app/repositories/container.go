@@ -92,7 +92,6 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("repositories: graph: %w", err)
 	}
-	links.Set(g)
 
 	coll, err := collection.NewFromDBPath(axCollection, collectionDBPath, v, m)
 	if err != nil {
@@ -105,6 +104,7 @@ func New(
 		discardCollection(coll)
 		return nil, fmt.Errorf("repositories: runtime: %w", err)
 	}
+	links.Set(g, rt)
 
 	fc, err := cascade.New(db, rt.Forget)
 	if err != nil {

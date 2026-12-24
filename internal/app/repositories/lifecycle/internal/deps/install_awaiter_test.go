@@ -93,7 +93,7 @@ func TestInstallAwaited_AnotherJobInstallsIt(
 			l.reading(tc.reading...)
 			l.ending(tc.ending...)
 
-			require.ErrorIs(t, l.deps().installAwaited(t.Context(), orderFor(installJob(), knownDep, nil)), tc.want)
+			require.ErrorIs(t, l.awaitDependency(t.Context()), tc.want)
 		})
 	}
 }
@@ -113,7 +113,7 @@ func TestInstallAwaited_StopsWithItsContext(
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	require.ErrorIs(t, l.deps().installAwaited(ctx, orderFor(installJob(), knownDep, nil)), context.Canceled)
+	require.ErrorIs(t, l.awaitDependency(ctx), context.Canceled)
 }
 
 func TestAwaitNextEnd_Unreadable(
@@ -131,4 +131,11 @@ func TestAwaitNextEnd_Unreadable(
 		return nil, nil, assert.AnError
 	}
 	require.ErrorIs(t, l.deps().awaitNextEnd(t.Context(), knownDep, "job-1"), assert.AnError)
+}
+
+func (l *library) awaitDependency(
+	ctx context.Context,
+) error {
+	d := l.deps()
+	return d.installAwaited(ctx, orderFor(installJob(), knownDep, nil), d.openDependency)
 }

@@ -64,7 +64,7 @@ func (e *enqueuer) enqueue(
 ) (enqueued downloadjob.Job, queued bool, err error) {
 	current, found, err := e.queue.Find(ctx, job.Namespace)
 	if err == nil && found && current.Verb != job.Verb {
-		current, found, err = e.open.findUnlessOver(ctx, job.Namespace)
+		current, found, err = e.open.awaitConcluded(ctx, current)
 	}
 	if err != nil || found {
 		return current, found, err

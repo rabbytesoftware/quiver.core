@@ -27,6 +27,16 @@ func (oneFamily) ExtensionsOf(
 	return []domain.Namespace{"github.com/acme/maps@stable"}, nil
 }
 
+func (oneFamily) GetState(
+	_ context.Context,
+	ns domain.Namespace,
+) (domain.ArrowState, error) {
+	if ns == "" {
+		return "", assert.AnError
+	}
+	return domain.ArrowStateInstalling, nil
+}
+
 func TestFamilyLinks_AnswersOnceItIsSet(
 	t *testing.T,
 ) {
@@ -39,7 +49,11 @@ func TestFamilyLinks_AnswersOnceItIsSet(
 	require.NoError(t, err)
 	assert.Empty(t, none)
 
-	links.Set(oneFamily{})
+	stays, err := links.StaysInstalled(t.Context(), "github.com/acme/maps@stable")
+	require.NoError(t, err)
+	assert.False(t, stays)
+
+	links.Set(oneFamily{}, oneFamily{})
 
 	parent, linked, err := links.ParentOf(t.Context(), "github.com/acme/maps@stable")
 	require.NoError(t, err)
@@ -48,4 +62,9 @@ func TestFamilyLinks_AnswersOnceItIsSet(
 	extensions, err := links.ExtensionsOf(t.Context(), "github.com/acme/server@stable")
 	require.NoError(t, err)
 	assert.Equal(t, []domain.Namespace{"github.com/acme/maps@stable"}, extensions)
+	stays, err = links.StaysInstalled(t.Context(), "github.com/acme/maps@stable")
+	require.NoError(t, err)
+	assert.True(t, stays)
+	_, err = links.StaysInstalled(t.Context(), "")
+	assert.ErrorIs(t, err, assert.AnError)
 }

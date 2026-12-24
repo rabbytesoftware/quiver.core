@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -110,4 +111,17 @@ func TestUpdate_ARuntimeThatCannotBeRead(
 	_, _, err := c.lc.Update(t.Context(), row, nil)
 
 	require.ErrorIs(t, err, assert.AnError)
+}
+
+func TestUpdate_AskedForWhileAnInstallAddsWhatIsMissing_IsRefused(
+	t *testing.T,
+) {
+	h := newLifecycle(t, cataloguedArrow(), runtimeIn(&arrowState{state: domain.ArrowStateReady}), &mocks.MockGraph{})
+	missing := downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbInstall, Stage: downloadjob.StageQueued}
+	require.NoError(t, h.queue.Enqueue(t.Context(), missing))
+
+	_, queued, err := h.lc.Update(t.Context(), row, nil)
+
+	require.ErrorIs(t, err, apperrors.ErrDownloadAlreadyInstalling)
+	assert.False(t, queued)
 }

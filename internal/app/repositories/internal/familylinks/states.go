@@ -1,4 +1,4 @@
-package usecases
+package familylinks
 
 import (
 	"context"
@@ -6,9 +6,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type RowRemover interface {
-	Remove(
+type States interface {
+	GetState(
 		ctx context.Context,
 		ns domain.Namespace,
-	) error
+	) (domain.ArrowState, error)
 }

@@ -78,6 +78,13 @@ type Lifecycle interface {
 	StopJobs(
 		ctx context.Context,
 	) error
+	ChangeParent(
+		ctx context.Context,
+		ns domain.Namespace,
+		change func(
+			ctx context.Context,
+		) error,
+	) error
 	Methods(
 		ctx context.Context,
 		arrow domain.Arrow,
@@ -94,6 +101,7 @@ type lifecycle struct {
 	runtime  Runtime
 	queue    Queue
 	removal  removal.Removal
+	turns    parentturn.ParentTurn
 	targets  bracket.Targets
 	commits  commits.Commits
 	settler  settle.Settler
@@ -117,13 +125,15 @@ func New(
 	withdrawing := &withdrawer{queue: queue, holding: held}
 	services := service.New(arrow, runtime, graph)
 	turns := parentturn.New()
+	accepting := admission.New(arrow, runtime, graph, domain.CurrentOS())
 	leaving := removal.New(runtime, graph, turns, withdrawing.Withdraw)
 	dependencies := deps.New(arrow, runtime, graph, services, deps.Family{
-		Brackets:  targets,
-		Admission: admission.New(arrow, runtime, graph, domain.CurrentOS()),
-		Keeping:   keeping.New(arrow, runtime, graph, withdrawing.hasJob),
-		Removal:   leaving,
-		Turns:     turns,
+		Brackets: targets,
+		Choosing: accepting,
+		Joining:  accepting,
+		Keeping:  keeping.New(arrow, runtime, graph, withdrawing.hasJob),
+		Removal:  leaving,
+		Turns:    turns,
 	}, withdrawing.Withdraw, settler.OnUpdateEnded)
 	stranding := admission.NewStranding(arrow, runtime, graph, domain.CurrentOS())
 	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, stranding, turns, held)
@@ -139,6 +149,7 @@ func New(
 		runtime:    runtime,
 		queue:      queue,
 		removal:    leaving,
+		turns:      turns,
 		targets:    targets,
 		commits:    inFlight,
 		settler:    settler,
@@ -217,6 +228,21 @@ func (l *lifecycle) Drain(
 	ctx context.Context,
 ) error {
 	return errors.Join(l.removal.Drain(ctx), l.commits.Drain(ctx))
+}
+
+func (l *lifecycle) ChangeParent(
+	ctx context.Context,
+	ns domain.Namespace,
+	change func(
+		ctx context.Context,
+	) error,
+) error {
+	done, err := l.turns.Take(ctx, ns)
+	if err != nil {
+		return err
+	}
+	defer done()
+	return change(ctx)
 }
 
 func (l *lifecycle) Methods(

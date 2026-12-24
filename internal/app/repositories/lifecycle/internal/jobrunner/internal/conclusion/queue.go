@@ -1,4 +1,4 @@
-package jobrunner
+package conclusion
 
 import (
 	"context"
@@ -6,9 +6,10 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
-type Finisher interface {
+type Queue interface {
 	Finish(
 		ctx context.Context,
-		job downloadjob.Job,
+		id string,
+		ending downloadjob.Ending,
 	) error
 }

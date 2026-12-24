@@ -9,6 +9,7 @@ import (
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -58,7 +59,7 @@ func (l *ledger) write(
 func isRefusal(
 	err error,
 ) bool {
-	if _, isPostponed := errors.AsType[*postponedError](err); isPostponed {
+	if _, isPostponed := errors.AsType[*conclusion.PostponedError](err); isPostponed {
 		return false
 	}
 	return errors.Is(err, apperrors.ErrDownloadNotFound) ||

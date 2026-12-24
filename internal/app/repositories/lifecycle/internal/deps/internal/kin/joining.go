@@ -6,11 +6,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type Admission interface {
-	Choose(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (release domain.Arrow, parent domain.Namespace, err error)
+type Joining interface {
 	Join(
 		ctx context.Context,
 		ns domain.Namespace,

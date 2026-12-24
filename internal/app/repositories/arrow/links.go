@@ -15,4 +15,8 @@ type Links interface {
 		ctx context.Context,
 		parent domain.Namespace,
 	) ([]domain.Namespace, error)
+	StaysInstalled(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (bool, error)
 }

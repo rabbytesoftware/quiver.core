@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -16,7 +17,7 @@ type recovery struct {
 	queue      Queue
 	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
-	conclusion *conclusion
+	conclusion conclusion.Conclusion
 	done       bool
 }
 
@@ -25,8 +26,9 @@ func newRecovery(
 	queue Queue,
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
+	concluding conclusion.Conclusion,
 ) *recovery {
-	return &recovery{ledger: ledger, queue: queue, runtime: runtime, performers: performers, conclusion: &conclusion{queue: queue, performers: performers}}
+	return &recovery{ledger: ledger, queue: queue, runtime: runtime, performers: performers, conclusion: concluding}
 }
 
 func (r *recovery) recover(
@@ -93,7 +95,7 @@ func (r *recovery) conclude(
 		slog.WarnContext(ctx, "job runner: a finished run could not be recorded", "job", job.ID, "ns", job.Namespace, "err", err)
 		return r.finish(ctx, job, failureOf(err))
 	}
-	return r.conclusion.done(ctx, job)
+	return r.conclusion.Done(ctx, job)
 }
 
 func (r *recovery) interrupt(

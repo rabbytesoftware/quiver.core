@@ -12,21 +12,8 @@ import (
 )
 
 type Admission interface {
-	Choose(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (release domain.Arrow, parent domain.Namespace, err error)
-	Join(
-		ctx context.Context,
-		ns domain.Namespace,
-		parent domain.Namespace,
-	) (undo func(
-		ctx context.Context,
-	) error, err error)
-	Leave(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
+	Choosing
+	Joining
 }
 
 type admission struct {
@@ -65,6 +52,26 @@ func (a *admission) Choose(
 		return domain.Arrow{}, "", err
 	}
 	return release, installed[a.accepting(installed, release)].Namespace, nil
+}
+
+func (a *admission) Stands(
+	ctx context.Context,
+	ns domain.Namespace,
+) (bool, error) {
+	row, err := a.rows.Get(ctx, ns)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", ns, err)
+	}
+	parent, linked, err := a.links.ParentOf(ctx, ns)
+	if err != nil || !linked || row.Extends == nil {
+		return false, err
+	}
+	installed, err := a.installedParents(ctx, row.Extends.Arrow)
+	if err != nil {
+		return false, err
+	}
+	recorded := slices.DeleteFunc(installed, func(version domain.Arrow) bool { return version.Namespace != parent })
+	return a.accepting(recorded, *row) >= 0, nil
 }
 
 func (a *admission) releaseFor(

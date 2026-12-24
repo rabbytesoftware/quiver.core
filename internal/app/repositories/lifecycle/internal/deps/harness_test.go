@@ -60,12 +60,14 @@ func (h *harness) family(
 	g *mocks.MockGraph,
 ) Family {
 	turns := parentturn.New()
+	accepting := admission.New(a, rt, g, domain.CurrentOS())
 	return Family{
-		Brackets:  h.targets,
-		Turns:     turns,
-		Admission: admission.New(a, rt, g, domain.CurrentOS()),
-		Keeping:   keeping.New(a, rt, g, noJob),
-		Removal:   atOnce{removal.New(rt, g, turns, h.withdraw)},
+		Brackets: h.targets,
+		Turns:    turns,
+		Choosing: accepting,
+		Joining:  accepting,
+		Keeping:  keeping.New(a, rt, g, noJob),
+		Removal:  atOnce{removal.New(rt, g, turns, h.withdraw)},
 	}
 }
 

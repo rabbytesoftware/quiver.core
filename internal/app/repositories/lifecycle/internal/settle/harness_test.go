@@ -55,12 +55,14 @@ func newDetachedUC(
 	}
 	h.settler = New(a, rt, h.targets, h.commits, &mocks.Manifests{})
 	turns := parentturn.New()
+	accepting := admission.New(a, rt, g, domain.CurrentOS())
 	h.deps = deps.New(a, rt, g, service.New(a, rt, g), deps.Family{
-		Brackets:  h.targets,
-		Turns:     turns,
-		Admission: admission.New(a, rt, g, domain.CurrentOS()),
-		Keeping:   keeping.New(a, rt, g, noJob),
-		Removal:   removal.New(rt, g, turns, withdrawNothing),
+		Brackets: h.targets,
+		Turns:    turns,
+		Choosing: accepting,
+		Joining:  accepting,
+		Keeping:  keeping.New(a, rt, g, noJob),
+		Removal:  removal.New(rt, g, turns, withdrawNothing),
 	}, withdrawNothing, h.onUpdateEnded)
 	stranding := admission.NewStranding(a, rt, g, domain.CurrentOS())
 	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, stranding, turns, &mocks.Manifests{})

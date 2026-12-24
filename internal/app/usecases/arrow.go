@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/port"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 )
@@ -99,13 +100,13 @@ type ArrowUsecase interface {
 }
 
 type arrowUsecase struct {
-	RowRemover
+	port.RowRemover
 
 	arrow     arrowrepo.Arrow
 	graph     graph.Graph
 	runtime   runtimerepo.Runtime
 	lifecycle lifecycle.Lifecycle
-	parents   ParentReader
+	parents   port.ParentReader
 }
 
 func NewArrowUsecase(
@@ -113,8 +114,8 @@ func NewArrowUsecase(
 	graph graph.Graph,
 	runtime runtimerepo.Runtime,
 	lc lifecycle.Lifecycle,
-	rows RowRemover,
-	parents ParentReader,
+	rows port.RowRemover,
+	parents port.ParentReader,
 ) ArrowUsecase {
 	return &arrowUsecase{
 		RowRemover: rows,
@@ -139,7 +140,9 @@ func (u *arrowUsecase) AdoptInstalled(
 	ns domain.Namespace,
 	resolvedRef string,
 ) error {
-	return u.arrow.AdoptInstalled(ctx, ns, resolvedRef)
+	return u.lifecycle.ChangeParent(ctx, ns, func(ctx context.Context) error {
+		return u.arrow.AdoptInstalled(ctx, ns, resolvedRef)
+	})
 }
 
 func (u *arrowUsecase) Update(
@@ -273,13 +276,14 @@ func (u *arrowUsecase) GetDependencies(
 // seededFilename is what a manifest posted to the seed endpoint is cached as.
 const seededFilename = "ARROW.md"
 
-// Seed registers posted manifest bytes as a pin of ns's own ref.
 func (u *arrowUsecase) Seed(
 	ctx context.Context,
 	ns domain.Namespace,
 	data []byte,
 ) error {
-	return u.arrow.Adopt(ctx, ns, domain.SelectorPin, domain.Resolved{Ref: ns.Ref()}, data, seededFilename)
+	return u.lifecycle.ChangeParent(ctx, ns, func(ctx context.Context) error {
+		return u.arrow.Adopt(ctx, ns, domain.SelectorPin, domain.Resolved{Ref: ns.Ref()}, data, seededFilename)
+	})
 }
 
 func (u *arrowUsecase) ValidateManifest(

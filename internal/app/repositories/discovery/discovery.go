@@ -313,18 +313,25 @@ func (d *discovery) verifyInto(
 	var counted counting.Counters
 	var wg sync.WaitGroup
 
-	verifying := func(candidate provider.Candidate) func() {
-		return func() { d.countInSlot(ctx, candidate, stream, &counted, slots) }
-	}
 	for _, candidate := range candidates {
 		if !takesAnother(ctx, &counted, goal, slots) {
 			break
 		}
-		wg.Go(verifying(candidate))
+		wg.Go(d.inSlot(ctx, candidate, stream, &counted, slots))
 	}
 
 	wg.Wait()
 	return counted.Read()
+}
+
+func (d *discovery) inSlot(
+	ctx context.Context,
+	candidate provider.Candidate,
+	stream *stream,
+	counted *counting.Counters,
+	slots chan struct{},
+) func() {
+	return func() { d.countInSlot(ctx, candidate, stream, counted, slots) }
 }
 
 func takesAnother(

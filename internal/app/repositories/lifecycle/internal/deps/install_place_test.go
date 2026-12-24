@@ -132,11 +132,11 @@ func TestInstall_AnExtensionBeginsInTheTurnOfItsParent(
 	gone, leave := context.WithCancel(t.Context())
 	leave()
 
-	_, waited := d.beginInstall(gone, orderFor(installJob(), rollingRow, nil))
+	_, waited := d.beginInstall(gone, orderFor(installJob(), rollingRow, nil), d.openInTurn)
 	require.ErrorIs(t, waited, context.Canceled)
 	assert.Empty(t, began)
 	done()
-	begun, err := d.beginInstall(t.Context(), orderFor(installJob(), rollingRow, nil))
+	begun, err := d.beginInstall(t.Context(), orderFor(installJob(), rollingRow, nil), d.openInTurn)
 
 	require.NoError(t, err)
 	assert.True(t, begun)
@@ -157,4 +157,49 @@ func TestOpenInTurn_ABracketThatIsRefusedGivesTheTurnBack(
 	done, err := d.family.Turns.Take(t.Context(), "github.com/acme/server")
 	require.NoError(t, err)
 	done()
+}
+
+func TestInstallOneDep_AnExtensionOfTheArrowThatHoldsTheTurn(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		state domain.ArrowState
+		want  error
+	}{
+		{"it isn't installed", domain.ArrowStateAbsent, apperrors.ErrExtensionParentMissing},
+		{"its own job installs it", domain.ArrowStateInstalling, apperrors.ErrStateViolation},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			l, record := newLibrary(), &kinRecord{}
+			l.extending(record)
+			l.states[rollingRow] = tc.state
+			l.runtime.BeginInstallFn = refusingWith(apperrors.ErrStateViolation)
+			d := l.depsWith(record)
+			done, err := d.family.Turns.Take(t.Context(), "github.com/acme/server@stable")
+			require.NoError(t, err)
+			defer done()
+
+			assert.ErrorIs(t, d.installOneDep(t.Context(), installJob(), rollingRow), tc.want)
+		})
+	}
+}
+
+func TestRecheck_AnExtensionThatStillStandsTakesNoTurn(
+	t *testing.T,
+) {
+	l, record := newLibrary(), &kinRecord{stands: true}
+	l.extending(record)
+	l.arrow.TargetUnmovedFn = answeringUnmoved(true)
+	d := l.depsWith(record)
+	done, err := d.family.Turns.Take(t.Context(), "github.com/acme/server@stable")
+	require.NoError(t, err)
+	defer done()
+
+	_, moved, err := d.Judge(t.Context(), installJob())
+
+	require.NoError(t, err)
+	assert.False(t, moved)
+	assert.Empty(t, record.calls)
 }

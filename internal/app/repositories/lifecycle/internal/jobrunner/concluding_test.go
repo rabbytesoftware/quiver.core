@@ -52,7 +52,7 @@ func finishingHarness(
 	return h, core
 }
 
-func TestConclusion_OfARunThatEndedBeforeARestart(
+func TestJobRunner_ConcludesOfARunThatEndedBeforeARestart(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -77,7 +77,7 @@ func TestConclusion_OfARunThatEndedBeforeARestart(
 	}
 }
 
-func TestConclusion_OfARunThatWasCarriedOut(
+func TestJobRunner_ConcludesOfARunThatWasCarriedOut(
 	t *testing.T,
 ) {
 	h, core := finishingHarness(t, assert.AnError, nil)
@@ -92,7 +92,7 @@ func TestConclusion_OfARunThatWasCarriedOut(
 	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, h.reach("a", downloadjob.StageDone).Ending)
 }
 
-func TestAwaitOver(
+func TestJobRunner_AwaitOver(
 	t *testing.T,
 ) {
 	h, _ := finishingHarness(t, nil)

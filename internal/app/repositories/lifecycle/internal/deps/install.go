@@ -7,6 +7,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/kin"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -23,7 +24,7 @@ func (d *deps) CarryOut(
 	if err := d.installPlan(ctx, job, plan); err != nil {
 		return fmt.Errorf("install: %w", err)
 	}
-	if err := d.installAwaited(ctx, orderFor(job, job.Namespace, job.Variables)); err != nil {
+	if err := d.installAwaited(ctx, orderFor(job, job.Namespace, job.Variables), d.openInTurn); err != nil {
 		return fmt.Errorf("install: %w", err)
 	}
 	return nil
@@ -74,7 +75,7 @@ func (d *deps) installOneDep(
 	job downloadjob.Job,
 	depNs domain.Namespace,
 ) error {
-	err := d.installAwaited(ctx, orderFor(job, depNs, nil))
+	err := d.installAwaited(ctx, orderFor(job, depNs, nil), d.openDependency)
 	if err == nil || ctx.Err() != nil || isRefusedByParent(err) {
 		return err
 	}
@@ -91,6 +92,7 @@ func isRefusedByParent(
 func (d *deps) installAwaited(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
+	open kin.OpenFn,
 ) error {
 	ended, stop, err := d.runtime.ListenEnded(ctx, order.Namespace)
 	if err != nil {
@@ -98,7 +100,7 @@ func (d *deps) installAwaited(
 	}
 	defer stop()
 
-	begun, err := d.beginInstall(ctx, order)
+	begun, err := d.beginInstall(ctx, order, open)
 	if errors.Is(err, apperrors.ErrStateViolation) {
 		return d.awaitOther(ctx, order.Namespace, ended, err)
 	}
@@ -111,13 +113,14 @@ func (d *deps) installAwaited(
 func (d *deps) beginInstall(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
+	open kin.OpenFn,
 ) (bool, error) {
 	needed, err := stateNeedsInstall(ctx, d.runtime, order.Namespace)
 	if err != nil || !needed {
 		return false, err
 	}
 
-	done, err := d.openInTurn(ctx, order.Namespace)
+	done, err := open(ctx, order.Namespace)
 	if err != nil {
 		return false, err
 	}
