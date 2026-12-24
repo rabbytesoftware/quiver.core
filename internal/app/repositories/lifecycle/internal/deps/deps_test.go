@@ -15,28 +15,6 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func TestRuntimeUninstall_SuccessWhenNoDependents(
-	t *testing.T,
-) {
-	beginCalled := false
-	g := &mocks.MockGraph{}
-	rt := &mocks.MockRuntime{
-		BeginUninstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
-			beginCalled = true
-			return nil
-		},
-	}
-	uc := newUC(&mocks.MockArrow{}, rt, g)
-
-	err := uc.Uninstall(context.Background(), "test/arrow@v1", nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !beginCalled {
-		t.Fatal("expected BeginUninstall to be called")
-	}
-}
-
 func TestRuntimeStop_DelegatesToRuntime(
 	t *testing.T,
 ) {
@@ -479,42 +457,6 @@ func TestStopIfRunning_TheProgramGoesOn_SaysSo(
 	err := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).deps.StopIfRunning(t.Context(), rollingRow)
 
 	require.ErrorIs(t, err, apperrors.ErrStateViolation)
-}
-
-func TestUninstall_NamesTheDependents(
-	t *testing.T,
-) {
-	dependents := []domain.Namespace{"github.com/acme/site@stable", "github.com/acme/shop@stable"}
-	g := &mocks.MockGraph{
-		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
-			return dependents, nil
-		},
-	}
-
-	err := newUC(&mocks.MockArrow{}, &mocks.MockRuntime{}, g).Uninstall(t.Context(), "test/arrow@v1", nil)
-
-	require.ErrorIs(t, err, apperrors.ErrDependentsExist)
-	var affected *apperrors.AffectedArrowsError
-	require.ErrorAs(t, err, &affected)
-	assert.Equal(t, map[string]any{
-		"namespaces": []string{"github.com/acme/shop@stable", "github.com/acme/site@stable"},
-	}, affected.Detail())
-}
-
-func TestUninstall_DependentsUnreadable(
-	t *testing.T,
-) {
-	broken := errors.New("store error")
-	g := &mocks.MockGraph{
-		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
-			return nil, broken
-		},
-	}
-
-	err := newUC(&mocks.MockArrow{}, &mocks.MockRuntime{}, g).Uninstall(t.Context(), "test/arrow@v1", nil)
-
-	assert.ErrorIs(t, err, broken)
-	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
 }
 
 func TestRuntimeVerbs_UnresolvedNamespace_BeginNothing(

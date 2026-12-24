@@ -246,7 +246,7 @@ Cross-repository reactions wire in `repositories/container.go` via a `wireCallba
 
 ### 5.5 Hub broadcast registration
 
-WebSocket broadcasts are registered in `repositories/container.go → RegisterHubProjections`. Pattern: subscribe to an `OnRuntimeXxx` callback (durable, see §4.3.2), call `hub.BroadcastXxx(data)` inside. Never call broadcasts from usecases.
+WebSocket broadcasts are registered in `repositories/hub_projections.go → RegisterHubProjections`. Pattern: subscribe to an `OnRuntimeXxx` callback (durable, see §4.3.2), call `hub.BroadcastXxx(data)` inside. Never call broadcasts from usecases.
 
 ### 5.6 Container struct pattern
 
@@ -587,7 +587,7 @@ Services start with the arrow that needs them and stop when nothing running need
 
 ### 15.15 WebSocket broadcasts — `app/hub`
 
-Injected into repositories. Fire-and-forget. Four broadcast methods, each accepting a typed event wrapper. `CatalogUpserted` = add/update, `CatalogRemoved` = delete/unfollow. Registered in `repositories/container.go → RegisterHubProjections`.
+Injected into repositories. Fire-and-forget. Four broadcast methods, each accepting a typed event wrapper. `CatalogUpserted` = add/update, `CatalogRemoved` = delete/unfollow. Registered in `repositories/hub_projections.go → RegisterHubProjections`.
 
 **Do NOT:** write to WS connections directly from repositories or usecases, call broadcasts from usecases.
 

@@ -446,36 +446,6 @@ func (s *runtimeRepository) SettlePorts(
 	return s.exposure.Settle(ctx, ns)
 }
 
-func (s *runtimeRepository) MarkOutdated(
-	ctx context.Context,
-	ns domain.Namespace,
-	addedDeps []domain.Namespace,
-	removedDeps []domain.Namespace,
-) error {
-	_, err := s.axRuntime.Send(ctx, runtimecmds.MarkOutdated{
-		Namespace:   ns,
-		AddedDeps:   addedDeps,
-		RemovedDeps: removedDeps,
-	})
-	if err != nil {
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return apperrors.ErrStateViolation
-		}
-		return err
-	}
-	return nil
-}
-
-func (s *runtimeRepository) ClearVersionBadge(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	if err := SetVersionOutdated(s.axRuntime)(ctx, ns, false); err != nil {
-		return fmt.Errorf("clear version badge: %w", err)
-	}
-	return nil
-}
-
 func (s *runtimeRepository) ReconcileVersionBadge(
 	ctx context.Context,
 	ns domain.Namespace,

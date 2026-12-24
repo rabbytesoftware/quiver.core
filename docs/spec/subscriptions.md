@@ -32,7 +32,7 @@ Subscriptions fall into four categories, each with a distinct purpose and regist
 | **Internal reactions** | In-process side effects on top of the same aggregate (e.g. drain wizard events back into Asynx) | Repository constructors |
 | **Read-model projections** | Maintain SQLite tables that answer cross-aggregate queries | Repository constructors |
 | **Use-case wiring** | Cross-aggregate orchestration (cascading uninstalls, closing the update bracket) | `app/usecases/container.go` and `app/repositories/container.go::wireCallbacks()` |
-| **Hub broadcasts** | Push the full domain aggregate to the WebSocket fan-out hub | `app/repositories/container.go::RegisterHubProjections()` |
+| **Hub broadcasts** | Push the full domain aggregate to the WebSocket fan-out hub | `app/repositories/hub_projections.go::RegisterHubProjections()` |
 
 The repository layer registers internal reactions and read-model projections in its constructors. The app/repositories container wires cross-repository callbacks (`Arrow → Graph`, `Arrow → Runtime`) and exposes a separate `RegisterHubProjections` step that the app container calls after the WebSocket hub is built. The usecase layer subscribes to the public callback API (`OnRuntimeEnded`) for cross-aggregate workflows that span more than one repository.
 
