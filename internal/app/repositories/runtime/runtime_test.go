@@ -1494,10 +1494,20 @@ func TestPorts_ARunThatEndsAtOnceLeavesNoneOpen(
 func TestStart_LeavesClosingWhatNoRunNeedsToTheRenewal(
 	t *testing.T,
 ) {
-	h := hostServer(t, &mocks.Netbridge{OnExpose: func(string, []string) { t.Error("a port was asked for") }})
+	begun := make(chan struct{})
+	h := hostServer(t, &mocks.Netbridge{
+		OnExpose: func(
+			string,
+			[]string,
+		) {
+			t.Error("a port was asked for")
+		},
+		OnStartRenewal: func() { close(begun) },
+	})
 	h.be(t, domain.ArrowStateRunning, &domainRuntime.Execution{Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}})
 
 	h.repo.Start(t.Context(), nothingEnded)
+	<-begun
 	require.NoError(t, h.repo.Shutdown(t.Context()))
 
 	assert.Equal(t, []string{"start renewal"}, h.nb.Calls())
