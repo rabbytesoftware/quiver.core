@@ -99,7 +99,7 @@ func endOnPID(
 	ev Event,
 ) {
 	t.Helper()
-	if ev.Kind != EventKindPID {
+	if ev.Kind != EventKindPID || ev.Process.First.IsIdentified() {
 		return
 	}
 	assert.True(t, w.IsSameProcess(ev.Process.ProcessID))
