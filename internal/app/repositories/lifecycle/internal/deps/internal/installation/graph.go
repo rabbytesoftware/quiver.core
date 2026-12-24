@@ -1,15 +1,7 @@
 package installation
 
-import (
-	"context"
-
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
-)
+import "github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order"
 
 type Graph interface {
-	Resolve(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (models.Plan, error)
+	order.Graph
 }

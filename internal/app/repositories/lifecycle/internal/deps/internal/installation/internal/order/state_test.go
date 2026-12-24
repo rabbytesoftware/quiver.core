@@ -1,4 +1,4 @@
-package installation
+package order
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestStateNeedsInstall(
+func TestNeedsInstall(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -33,7 +33,7 @@ func TestStateNeedsInstall(
 	}
 	for _, tc := range testCases {
 		t.Run(string(tc.state), func(t *testing.T) {
-			got, err := stateNeedsInstall(t.Context(), runtimeAt(tc.state, tc.err), "github.com/u/dep@v1")
+			got, err := NeedsInstall(t.Context(), runtimeAt(tc.state, tc.err), "github.com/u/dep@v1")
 
 			assert.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.want, got)

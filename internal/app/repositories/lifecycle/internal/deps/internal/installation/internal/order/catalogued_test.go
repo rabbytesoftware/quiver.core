@@ -1,4 +1,4 @@
-package installation
+package order
 
 import (
 	"context"
@@ -30,7 +30,7 @@ func TestIsCatalogued(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := isCatalogued(t.Context(), catalogOf(tc.exists, tc.err), tc.declared)
+			got, err := IsCatalogued(t.Context(), catalogOf(tc.exists, tc.err), tc.declared)
 
 			assert.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.want, got)

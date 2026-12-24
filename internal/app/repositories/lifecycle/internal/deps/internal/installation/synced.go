@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
@@ -43,7 +44,7 @@ func (i *installation) installWithOwnDeps(
 	job downloadjob.Job,
 	ns domain.Namespace,
 ) error {
-	needed, err := stateNeedsInstall(ctx, i.runtime, ns)
+	needed, err := order.NeedsInstall(ctx, i.runtime, ns)
 	if err != nil {
 		return fmt.Errorf("%s: %w", ns, err)
 	}

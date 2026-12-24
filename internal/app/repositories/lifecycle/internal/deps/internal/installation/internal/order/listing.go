@@ -1,4 +1,4 @@
-package installation
+package order
 
 import (
 	"context"
@@ -10,51 +10,88 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type orders struct {
+type Listing interface {
+	Orders(
+		ctx context.Context,
+		job downloadjob.Job,
+	) ([]domainRuntime.RunOrder, error)
+	OrdersOf(
+		ctx context.Context,
+		job downloadjob.Job,
+		declared []domain.Namespace,
+	) ([]domainRuntime.RunOrder, error)
+	Missing(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domainRuntime.RunOrder, error)
+}
+
+type listing struct {
 	arrow   Arrow
 	runtime Runtime
 	graph   Graph
 }
 
-func (o *orders) Orders(
+func NewListing(
+	arrow Arrow,
+	runtime Runtime,
+	graph Graph,
+) Listing {
+	return &listing{arrow: arrow, runtime: runtime, graph: graph}
+}
+
+func (l *listing) Orders(
 	ctx context.Context,
 	job downloadjob.Job,
 ) ([]domainRuntime.RunOrder, error) {
-	plan, err := o.graph.Resolve(ctx, job.Namespace)
+	plan, err := l.graph.Resolve(ctx, job.Namespace)
 	if err != nil {
 		return nil, fmt.Errorf("install: resolve deps: %w", err)
 	}
-	orders, err := o.OrdersOf(ctx, job, namespacesOf(plan))
+	orders, err := l.OrdersOf(ctx, job, namespacesOf(plan))
 	if err != nil {
 		return nil, fmt.Errorf("install: %w", err)
 	}
-	missing, err := stateIs(ctx, o.runtime, job.Namespace, needsFiles)
+	missing, err := stateIs(ctx, l.runtime, job.Namespace, needsFiles)
 	if err != nil {
 		return nil, fmt.Errorf("install: %w", err)
 	}
 	if missing {
-		orders = append(orders, orderFor(job, job.Namespace, job.Variables))
+		orders = append(orders, For(job, job.Namespace, job.Variables))
 	}
 	return orders, nil
 }
 
-func (o *orders) OrdersOf(
+func (l *listing) OrdersOf(
 	ctx context.Context,
 	job downloadjob.Job,
 	declared []domain.Namespace,
 ) ([]domainRuntime.RunOrder, error) {
-	return o.ordersOfThose(ctx, job, declared, needsFiles)
+	return l.ordersOfThose(ctx, job, declared, needsFiles)
 }
 
-func (o *orders) ordersOfThose(
+func (l *listing) Missing(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domainRuntime.RunOrder, error) {
+	plan, err := l.graph.Resolve(ctx, ns)
+	if err != nil {
+		return nil, fmt.Errorf("resolve deps: %w", err)
+	}
+	return l.ordersOfThose(ctx, downloadjob.Job{}, namespacesOf(plan), needsInstall)
+}
+
+func (l *listing) ordersOfThose(
 	ctx context.Context,
 	job downloadjob.Job,
 	declared []domain.Namespace,
-	wanted func(state domain.ArrowState) bool,
+	wanted func(
+		state domain.ArrowState,
+	) bool,
 ) ([]domainRuntime.RunOrder, error) {
 	orders := make([]domainRuntime.RunOrder, 0, len(declared))
 	for _, ns := range declared {
-		found, err := o.orderIf(ctx, job, ns, wanted)
+		found, err := l.orderIf(ctx, job, ns, wanted)
 		if err != nil {
 			return nil, err
 		}
@@ -63,34 +100,36 @@ func (o *orders) ordersOfThose(
 	return orders, nil
 }
 
-func (o *orders) orderIf(
+func (l *listing) orderIf(
 	ctx context.Context,
 	job downloadjob.Job,
 	declared domain.Namespace,
-	wanted func(state domain.ArrowState) bool,
+	wanted func(
+		state domain.ArrowState,
+	) bool,
 ) ([]domainRuntime.RunOrder, error) {
-	order, err := o.depOrder(ctx, job, declared)
+	order, err := l.depOrder(ctx, job, declared)
 	if err != nil {
 		return nil, err
 	}
-	holds, err := stateIs(ctx, o.runtime, order.Namespace, wanted)
+	holds, err := stateIs(ctx, l.runtime, order.Namespace, wanted)
 	if err != nil || !holds {
 		return nil, err
 	}
 	return []domainRuntime.RunOrder{order}, nil
 }
 
-func (o *orders) depOrder(
+func (l *listing) depOrder(
 	ctx context.Context,
 	job downloadjob.Job,
 	declared domain.Namespace,
 ) (domainRuntime.RunOrder, error) {
-	order := orderFor(job, declared, nil)
-	catalogued, err := isCatalogued(ctx, o.arrow, declared)
+	order := For(job, declared, nil)
+	catalogued, err := IsCatalogued(ctx, l.arrow, declared)
 	if err != nil || catalogued {
 		return order, err
 	}
-	manifest, err := o.arrow.ResolveManifest(ctx, declared)
+	manifest, err := l.arrow.ResolveManifest(ctx, declared)
 	if err != nil {
 		return order, fmt.Errorf("read dep %s: %w", declared, err)
 	}
@@ -99,7 +138,7 @@ func (o *orders) depOrder(
 	return order, nil
 }
 
-func orderFor(
+func For(
 	job downloadjob.Job,
 	ns domain.Namespace,
 	vars map[string]string,

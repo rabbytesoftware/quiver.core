@@ -6,10 +6,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/awaiting"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 const (
@@ -19,6 +23,82 @@ const (
 	javaNew    = domain.Namespace("github.com/u/java@v21")
 	redis      = domain.Namespace("github.com/u/redis@stable")
 )
+
+const (
+	knownDep   = domain.Namespace("github.com/user/known@v1")
+	readyDep   = domain.Namespace("github.com/user/ready@v1")
+	unknownDep = domain.Namespace("github.com/user/unknown")
+)
+
+var (
+	recordedAt     = domain.Resolved{Ref: "nightly-latest", Commit: "c1"}
+	recordedTarget = domain.Available{Ref: "nightly-latest", Commit: "c1"}
+)
+
+type library struct {
+	arrow   *mocks.MockArrow
+	runtime *mocks.MockRuntime
+	graph   *mocks.MockGraph
+	states  map[domain.Namespace]domain.ArrowState
+}
+
+func newLibrary() *library {
+	l := &library{states: map[domain.Namespace]domain.ArrowState{readyDep: domain.ArrowStateReady}}
+	l.arrow = &mocks.MockArrow{
+		ExistsFn: func(_ context.Context, ns domain.Namespace) (bool, error) { return ns != unknownDep, nil },
+		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+			return &domain.Arrow{Namespace: ns, Resolved: recordedAt}, nil
+		},
+		ResolveManifestFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+			return &domain.Arrow{Namespace: ns + "@stable"}, nil
+		},
+	}
+	l.runtime = &mocks.MockRuntime{
+		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) { return l.states[ns], nil },
+	}
+	l.graph = &mocks.MockGraph{ResolveFn: func(context.Context, domain.Namespace) (models.Plan, error) {
+		return models.Plan{{Namespace: knownDep}, {Namespace: readyDep}, {Namespace: unknownDep}}, nil
+	}}
+	return l
+}
+
+func (l *library) installation() *installation {
+	return newUC(l.arrow, l.runtime, l.graph).installation
+}
+
+func installJob() downloadjob.Job {
+	return downloadjob.Job{
+		ID: "job-1", Namespace: rollingRow, Verb: downloadjob.VerbInstall, Holding: "/held",
+		Target: recordedTarget, Variables: map[string]string{"PORT": "1"},
+	}
+}
+
+func failingFor(
+	unreadable domain.Namespace,
+) func(
+	context.Context,
+	domain.Namespace,
+) (domain.ArrowState, error) {
+	return func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
+		if ns == unreadable {
+			return "", assert.AnError
+		}
+		return domain.ArrowStateAbsent, nil
+	}
+}
+
+func endedWith(
+	outcome domainRuntime.ExecutionOutcome,
+) func(
+	context.Context,
+	domain.Namespace,
+) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+	return func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+		ch := make(chan domainRuntime.ArrowRuntime, 1)
+		ch <- domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Outcome: outcome}}
+		return ch, func() {}, nil
+	}
+}
 
 type harness struct {
 	*installation
@@ -59,8 +139,10 @@ func TestNew_EveryPartReadsTheSameRepositories(
 	got := New(arrow, runtime, graph, brackets)
 
 	assert.Equal(t, &installation{
-		planner: &planner{orders: &orders{arrow: arrow, runtime: runtime, graph: graph}, brackets: brackets},
-		awaiter: &awaiter{runtime: runtime},
+		planner: &planner{
+			Listing: order.NewListing(arrow, runtime, graph), arrow: arrow, runtime: runtime, graph: graph, brackets: brackets,
+		},
+		Awaiter: awaiting.NewAwaiter(runtime),
 		arrow:   arrow,
 		runtime: runtime,
 		graph:   graph,

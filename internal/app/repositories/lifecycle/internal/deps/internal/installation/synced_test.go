@@ -54,3 +54,20 @@ func TestInstallSynced(
 		})
 	}
 }
+
+func TestInstallSynced_OneThatIsInstalled_IsLeftAsItIs(
+	t *testing.T,
+) {
+	l := newLibrary()
+
+	assert.NoError(t, l.installation().InstallSynced(t.Context(), installJob(), []domain.Namespace{readyDep}))
+}
+
+func TestInstallSynced_ItsStateCannotBeRead(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.runtime.GetStateFn = failingFor(knownDep)
+
+	assert.ErrorIs(t, l.installation().InstallSynced(t.Context(), installJob(), []domain.Namespace{knownDep}), assert.AnError)
+}

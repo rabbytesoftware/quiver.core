@@ -3,65 +3,31 @@ package installation
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/awaiting"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Installation interface {
-	MarkWanted(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
-	PlanInstall(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) (target domain.Available, needed bool, err error)
-	Orders(
-		ctx context.Context,
-		job downloadjob.Job,
-	) ([]domainRuntime.RunOrder, error)
-	OrdersOf(
-		ctx context.Context,
-		job downloadjob.Job,
-		declared []domain.Namespace,
-	) ([]domainRuntime.RunOrder, error)
-	Judge(
-		ctx context.Context,
-		job downloadjob.Job,
-	) (target domain.Available, moved bool, err error)
-	Refresh(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	CarryOut(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	InstallAdded(
-		ctx context.Context,
-		job downloadjob.Job,
-		added []domain.Namespace,
-	) error
+	Planning
+	Performing
+	Adding
+
 	InstallSynced(
 		ctx context.Context,
 		job downloadjob.Job,
 		added []domain.Namespace,
 	) error
-	RunAwaited(
+	Refresh(
 		ctx context.Context,
-		order domainRuntime.RunOrder,
-		begin func(
-			ctx context.Context,
-			order domainRuntime.RunOrder,
-		) error,
+		job downloadjob.Job,
 	) error
 }
 
 type installation struct {
 	*planner
-	*awaiter
+	awaiting.Awaiter
 
 	arrow   Arrow
 	runtime Runtime
@@ -76,10 +42,13 @@ func New(
 ) Installation {
 	return &installation{
 		planner: &planner{
-			orders:   &orders{arrow: arrow, runtime: runtime, graph: graph},
+			Listing:  order.NewListing(arrow, runtime, graph),
+			arrow:    arrow,
+			runtime:  runtime,
+			graph:    graph,
 			brackets: brackets,
 		},
-		awaiter: &awaiter{runtime: runtime},
+		Awaiter: awaiting.NewAwaiter(runtime),
 		arrow:   arrow,
 		runtime: runtime,
 		graph:   graph,

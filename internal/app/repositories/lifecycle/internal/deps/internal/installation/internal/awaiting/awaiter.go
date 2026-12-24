@@ -1,4 +1,4 @@
-package installation
+package awaiting
 
 import (
 	"context"
@@ -9,8 +9,37 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
+type Awaiter interface {
+	RunAwaited(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+		begin func(
+			ctx context.Context,
+			order domainRuntime.RunOrder,
+		) error,
+	) error
+	AwaitOther(
+		ctx context.Context,
+		ns domain.Namespace,
+		ended <-chan domainRuntime.ArrowRuntime,
+		refused error,
+	) error
+	AwaitEnd(
+		ctx context.Context,
+		ns domain.Namespace,
+		jobID string,
+		ended <-chan domainRuntime.ArrowRuntime,
+	) error
+}
+
 type awaiter struct {
 	runtime Runtime
+}
+
+func NewAwaiter(
+	runtime Runtime,
+) Awaiter {
+	return &awaiter{runtime: runtime}
 }
 
 func (a *awaiter) RunAwaited(
@@ -32,10 +61,10 @@ func (a *awaiter) RunAwaited(
 	if err := begin(context.WithoutCancel(ctx), order); err != nil {
 		return err
 	}
-	return a.awaitEnd(ctx, order.Namespace, order.JobID, ended)
+	return a.AwaitEnd(ctx, order.Namespace, order.JobID, ended)
 }
 
-func (a *awaiter) awaitOther(
+func (a *awaiter) AwaitOther(
 	ctx context.Context,
 	ns domain.Namespace,
 	ended <-chan domainRuntime.ArrowRuntime,
@@ -46,15 +75,15 @@ func (a *awaiter) awaitOther(
 		return fmt.Errorf("get runtime of %s: %w", ns, err)
 	}
 	if rt != nil && rt.Execution != nil {
-		return a.awaitEnd(ctx, ns, rt.Execution.JobID, ended)
+		return a.AwaitEnd(ctx, ns, rt.Execution.JobID, ended)
 	}
-	if rt == nil || needsInstall(rt.State) {
+	if rt == nil || !rt.State.IsInstalled() {
 		return refused
 	}
 	return nil
 }
 
-func (a *awaiter) awaitEnd(
+func (a *awaiter) AwaitEnd(
 	ctx context.Context,
 	ns domain.Namespace,
 	jobID string,
@@ -102,7 +131,7 @@ func (a *awaiter) awaitNextEnd(
 	if rt.Execution == nil {
 		return installFailure(*rt)
 	}
-	return a.awaitEnd(ctx, ns, jobID, ended)
+	return a.AwaitEnd(ctx, ns, jobID, ended)
 }
 
 func isInstallOf(

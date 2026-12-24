@@ -16,6 +16,8 @@ import (
 )
 
 type AppWatch interface {
+	Leaving
+
 	WatchApps(
 		ctx context.Context,
 	)
@@ -25,10 +27,6 @@ type AppWatch interface {
 	LookForApps(
 		ctx context.Context,
 	)
-	LeaveApps(
-		ctx context.Context,
-		names ...domain.Namespace,
-	) (letBack func())
 }
 
 type appWatch struct {

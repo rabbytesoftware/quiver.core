@@ -1,4 +1,4 @@
-package installation
+package order
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func isCatalogued(
+func IsCatalogued(
 	ctx context.Context,
 	arrow Arrow,
 	declared domain.Namespace,

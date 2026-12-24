@@ -1,4 +1,4 @@
-package installation
+package awaiting
 
 import (
 	"context"
@@ -8,9 +8,24 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
+
+const knownDep = domain.Namespace("github.com/user/known@v1")
+
+type library struct {
+	runtime *mocks.MockRuntime
+}
+
+func newLibrary() *library {
+	return &library{runtime: &mocks.MockRuntime{}}
+}
+
+func (l *library) awaiter() *awaiter {
+	return NewAwaiter(l.runtime).(*awaiter)
+}
 
 func installEnded(
 	jobID string,
@@ -32,7 +47,7 @@ func installingFor(
 
 func (l *library) ending(
 	runs ...domainRuntime.ArrowRuntime,
-) {
+) <-chan domainRuntime.ArrowRuntime {
 	ended := make(chan domainRuntime.ArrowRuntime, len(runs))
 	for _, run := range runs {
 		ended <- run
@@ -40,6 +55,7 @@ func (l *library) ending(
 	l.runtime.ListenEndedFn = func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
 		return ended, func() {}, nil
 	}
+	return ended
 }
 
 func (l *library) reading(
@@ -52,7 +68,7 @@ func (l *library) reading(
 	}
 }
 
-func TestInstallAwaited_AnotherJobInstallsIt(
+func TestAwaitOther(
 	t *testing.T,
 ) {
 	ready := installEnded("job-2", domainRuntime.ExecutionOutcomeSuccess)
@@ -89,31 +105,12 @@ func TestInstallAwaited_AnotherJobInstallsIt(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			l := newLibrary()
-			l.runtime.BeginInstallFn = refusingInstall
 			l.reading(tc.reading...)
-			l.ending(tc.ending...)
+			ended := l.ending(tc.ending...)
 
-			require.ErrorIs(t, l.installation().installAwaited(t.Context(), orderFor(installJob(), knownDep, nil)), tc.want)
+			require.ErrorIs(t, l.awaiter().AwaitOther(t.Context(), knownDep, ended, apperrors.ErrStateViolation), tc.want)
 		})
 	}
-}
-
-func refusingInstall(
-	context.Context,
-	domainRuntime.RunOrder,
-) error {
-	return apperrors.ErrStateViolation
-}
-
-func TestInstallAwaited_StopsWithItsContext(
-	t *testing.T,
-) {
-	l := newLibrary()
-	l.ending()
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	require.ErrorIs(t, l.installation().installAwaited(ctx, orderFor(installJob(), knownDep, nil)), context.Canceled)
 }
 
 func TestAwaitNextEnd_Unreadable(
@@ -124,13 +121,13 @@ func TestAwaitNextEnd_Unreadable(
 	l.runtime.GetRuntimeFn = func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
 		return nil, assert.AnError
 	}
-	require.ErrorIs(t, l.installation().awaitNextEnd(t.Context(), knownDep, "job-1"), assert.AnError)
-	require.ErrorIs(t, l.installation().awaitOther(t.Context(), knownDep, nil, nil), assert.AnError)
+	require.ErrorIs(t, l.awaiter().awaitNextEnd(t.Context(), knownDep, "job-1"), assert.AnError)
+	require.ErrorIs(t, l.awaiter().AwaitOther(t.Context(), knownDep, nil, nil), assert.AnError)
 
 	l.runtime.ListenEndedFn = func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
 		return nil, nil, assert.AnError
 	}
-	require.ErrorIs(t, l.installation().awaitNextEnd(t.Context(), knownDep, "job-1"), assert.AnError)
+	require.ErrorIs(t, l.awaiter().awaitNextEnd(t.Context(), knownDep, "job-1"), assert.AnError)
 }
 
 func noting(
@@ -152,7 +149,7 @@ func noting(
 func TestRunAwaited(
 	t *testing.T,
 ) {
-	order := orderFor(installJob(), knownDep, nil)
+	order := domainRuntime.RunOrder{Namespace: knownDep, JobID: "job-1"}
 	tests := []struct {
 		name     string
 		ended    domainRuntime.ArrowRuntime
@@ -169,7 +166,7 @@ func TestRunAwaited(
 			l.ending(tt.ended)
 			begun := []domainRuntime.RunOrder{}
 
-			err := l.installation().RunAwaited(t.Context(), order, noting(&begun, tt.beginErr))
+			err := l.awaiter().RunAwaited(t.Context(), order, noting(&begun, tt.beginErr))
 
 			require.ErrorIs(t, err, tt.want)
 			assert.Equal(t, []domainRuntime.RunOrder{order}, begun)
@@ -185,20 +182,7 @@ func TestRunAwaited_ItsEndCannotBeHeard(
 		return nil, nil, assert.AnError
 	}
 
-	assert.ErrorIs(t, l.installation().RunAwaited(t.Context(), domainRuntime.RunOrder{}, nil), assert.AnError)
-}
-
-func endedWith(
-	outcome domainRuntime.ExecutionOutcome,
-) func(
-	context.Context,
-	domain.Namespace,
-) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-	return func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-		ch := make(chan domainRuntime.ArrowRuntime, 1)
-		ch <- domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Outcome: outcome}}
-		return ch, func() {}, nil
-	}
+	assert.ErrorIs(t, l.awaiter().RunAwaited(t.Context(), domainRuntime.RunOrder{}, nil), assert.AnError)
 }
 
 func TestRunAwaited_CancelledBeforeItBegins_BeginsNothing(
@@ -208,8 +192,17 @@ func TestRunAwaited_CancelledBeforeItBegins_BeginsNothing(
 	cancel()
 	begun := []domainRuntime.RunOrder{}
 
-	err := newLibrary().installation().RunAwaited(ctx, domainRuntime.RunOrder{}, noting(&begun, nil))
+	err := newLibrary().awaiter().RunAwaited(ctx, domainRuntime.RunOrder{}, noting(&begun, nil))
 
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Empty(t, begun)
+}
+
+func TestAwaitEnd_StopsWithItsContext(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.ErrorIs(t, newLibrary().awaiter().AwaitEnd(ctx, knownDep, "job-1", nil), context.Canceled)
 }

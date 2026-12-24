@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
@@ -20,7 +21,7 @@ func (i *installation) CarryOut(
 	if err := i.installPlan(ctx, job, plan); err != nil {
 		return fmt.Errorf("install: %w", err)
 	}
-	if err := i.installAwaited(ctx, orderFor(job, job.Namespace, job.Variables)); err != nil {
+	if err := i.installAwaited(ctx, order.For(job, job.Namespace, job.Variables)); err != nil {
 		return fmt.Errorf("install: %w", err)
 	}
 	return nil
@@ -51,7 +52,7 @@ func (i *installation) ensureDependency(
 	ctx context.Context,
 	declared domain.Namespace,
 ) (domain.Namespace, error) {
-	catalogued, err := isCatalogued(ctx, i.arrow, declared)
+	catalogued, err := order.IsCatalogued(ctx, i.arrow, declared)
 	if err != nil {
 		return "", err
 	}

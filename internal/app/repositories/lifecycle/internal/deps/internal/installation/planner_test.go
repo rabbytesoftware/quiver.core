@@ -448,3 +448,12 @@ func TestRuntimeInstall_MarkUserInstalledError(
 		t.Fatalf("expected %v, got %v", expected, err)
 	}
 }
+
+func TestRefresh_WhatIsMissingCannotBeTold(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.graph.ResolveFn = func(context.Context, domain.Namespace) (models.Plan, error) { return nil, assert.AnError }
+
+	assert.ErrorIs(t, l.installation().Refresh(t.Context(), installJob()), assert.AnError)
+}

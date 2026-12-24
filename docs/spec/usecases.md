@@ -117,7 +117,7 @@ Four methods watch the versions of installed rows:
 
 Public methods: `Prepare`, `Fetch`, `FetchSize`, `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `RuntimeExists`, `GetState`, `GetRuntime`, `ListenEnded`, `MarkOutdated`, `SettleDepSync`, `Inherit`, `EndRuns`, `Forget`, `Start`, `Shutdown`, plus `WatchApps`, `StopWatchingApps`, `LookForApps`, `ReadOutput`, `FollowOutput`, `RenameOutput`, `OnSideChanged` and the `OnRuntime*` callbacks (`Begun`, `Ended`, `Inherited`, `Recovered`, `Detached`, `PIDRecorded`, `Outdated`, `OutdatedCleared`, `StepAdvanced`).
 
-Commands (one file each in `internal/commands/`; what stops a run is in `commands/stop`, what runs beside an arrow in `commands/side`, and what they share about a row in `commands/internal/row`):
+Commands (one file each in `internal/commands/`; what stops a run is in `commands/stop`, what runs beside an arrow in `commands/side`, what is known about a newer version and pending dependencies in `commands/badge`, the interface it serves in `commands/surface`, and what they share about a row in `commands/internal/row`):
 
 | Command | Event | Emits state | Validate guard |
 |---------|-------|-------------|----------------|
@@ -637,7 +637,7 @@ An update never creates a new aggregate. `PATCH /v0/arrow/{ns}` (`ArrowUsecase.U
 
 `POST /v0/arrow/{ns}/switch` (`ArrowUsecase.Switch` → `lifecycle.Switch`) makes an installed arrow another version of itself. It is a job like an update, carried out by `lifecycle/internal/retarget`.
 
-**What refuses it** (`admission.go`): the arrow runs or is busy, a method runs beside it, another arrow names this version or keeps it for its files, or the new name is in the library. An arrow that names the repository without a version doesn't refuse it, since the new version satisfies it too. A missing value, a port that is taken and a platform the new version doesn't cover refuse it as they do an update. All of it is asked at the request, and again when the job's turn comes. The job then fails with the code of that rule, and nothing was touched.
+**What refuses it** (`retarget/internal/admission`): the arrow runs or is busy, a method runs beside it, another arrow names this version or keeps it for its files, or the new name is in the library. An arrow that names the repository without a version doesn't refuse it, since the new version satisfies it too. A missing value, a port that is taken and a platform the new version doesn't cover refuse it as they do an update. All of it is asked at the request, and again when the job's turn comes. The job then fails with the code of that rule, and nothing was touched.
 
 **What runs.** The files are downloaded while the arrow stays as it is. Then the job:
 

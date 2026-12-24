@@ -7,14 +7,18 @@ import (
 	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type planner struct {
-	*orders
+	order.Listing
 
+	arrow    Arrow
+	runtime  Runtime
+	graph    Graph
 	brackets Brackets
 }
 
@@ -50,7 +54,7 @@ func (p *planner) PlanInstall(
 	if _, err := p.graph.Resolve(ctx, ns); err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: resolve deps: %w", err)
 	}
-	if err := p.runtime.Prepare(ctx, orderFor(downloadjob.Job{}, ns, vars)); err != nil {
+	if err := p.runtime.Prepare(ctx, order.For(downloadjob.Job{}, ns, vars)); err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
 	target, err = p.recordedTarget(ctx, ns)
@@ -61,25 +65,21 @@ func (p *planner) advancedNeedsInstall(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (bool, error) {
-	needed, err := stateNeedsInstall(ctx, p.runtime, ns)
+	needed, err := order.NeedsInstall(ctx, p.runtime, ns)
 	if err != nil || !needed {
 		return false, err
 	}
 	if err := p.advanceToAvailable(ctx, ns); err != nil {
 		return false, err
 	}
-	return stateNeedsInstall(ctx, p.runtime, ns)
+	return order.NeedsInstall(ctx, p.runtime, ns)
 }
 
 func (p *planner) planMissing(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (target domain.Available, needed bool, err error) {
-	plan, err := p.graph.Resolve(ctx, ns)
-	if err != nil {
-		return domain.Available{}, false, fmt.Errorf("install: resolve deps: %w", err)
-	}
-	missing, err := p.ordersOfThose(ctx, downloadjob.Job{}, namespacesOf(plan), needsInstall)
+	missing, err := p.Missing(ctx, ns)
 	if err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
@@ -114,7 +114,7 @@ func (p *planner) advanceToAvailable(
 	if err != nil {
 		return fmt.Errorf("get state: %w", err)
 	}
-	if state == domain.ArrowStateInstalling || !needsInstall(state) {
+	if state == domain.ArrowStateInstalling || state.IsInstalled() {
 		return nil
 	}
 	row, err := p.arrow.Get(ctx, ns)
@@ -150,7 +150,7 @@ func (p *planner) Judge(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (target domain.Available, moved bool, err error) {
-	needed, err := stateNeedsInstall(ctx, p.runtime, job.Namespace)
+	needed, err := order.NeedsInstall(ctx, p.runtime, job.Namespace)
 	if err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
@@ -191,8 +191,8 @@ func (p *planner) Refresh(
 	if err != nil {
 		return err
 	}
-	for _, order := range orders {
-		if err := p.refreshRow(ctx, order); err != nil {
+	for _, wanted := range orders {
+		if err := p.refreshRow(ctx, wanted); err != nil {
 			return fmt.Errorf("install: %w", err)
 		}
 	}
@@ -201,15 +201,15 @@ func (p *planner) Refresh(
 
 func (p *planner) refreshRow(
 	ctx context.Context,
-	order domainRuntime.RunOrder,
+	wanted domainRuntime.RunOrder,
 ) error {
-	if order.Manifest != nil {
+	if wanted.Manifest != nil {
 		return nil
 	}
-	target, err := p.recordedTarget(ctx, order.Namespace)
+	target, err := p.recordedTarget(ctx, wanted.Namespace)
 	if err != nil || target.Commit == "" {
 		return err
 	}
-	_, err = p.arrow.RefreshToTarget(ctx, order.Namespace, target)
+	_, err = p.arrow.RefreshToTarget(ctx, wanted.Namespace, target)
 	return err
 }

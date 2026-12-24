@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -202,4 +203,33 @@ func TestInstallOneDep_BeginExecutionNonStateViolation_ReturnsError(
 	if err := uc.installOneDep(context.Background(), downloadjob.Job{}, "test/dep@v1"); !errors.Is(err, beErr) {
 		t.Fatalf("expected beErr, got %v", err)
 	}
+}
+
+func TestInstallAwaited_AnotherJobInstallsIt(
+	t *testing.T,
+) {
+	l := newLibrary()
+	ended := make(chan domainRuntime.ArrowRuntime, 1)
+	ended <- domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: "job-2", Outcome: domainRuntime.ExecutionOutcomeSuccess}}
+	l.runtime.ListenEndedFn = func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+		return ended, func() {}, nil
+	}
+	l.runtime.BeginInstallFn = func(context.Context, domainRuntime.RunOrder) error { return apperrors.ErrStateViolation }
+	l.runtime.GetRuntimeFn = func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+		return &domainRuntime.ArrowRuntime{State: domain.ArrowStateInstalling, Execution: &domainRuntime.Execution{JobID: "job-2"}}, nil
+	}
+
+	assert.NoError(t, l.installation().installAwaited(t.Context(), domainRuntime.RunOrder{Namespace: knownDep, JobID: "job-1"}))
+	assert.Empty(t, ended)
+}
+
+func TestInstallAwaited_ItsEndCannotBeHeard(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.runtime.ListenEndedFn = func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+		return nil, nil, assert.AnError
+	}
+
+	assert.ErrorIs(t, l.installation().installAwaited(t.Context(), domainRuntime.RunOrder{Namespace: knownDep}), assert.AnError)
 }

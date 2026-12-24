@@ -1,4 +1,4 @@
-package installation
+package order
 
 import (
 	"context"
@@ -16,13 +16,9 @@ import (
 
 const (
 	knownDep   = domain.Namespace("github.com/user/known@v1")
+	rollingRow = domain.Namespace("github.com/char2cs/crowbar@nightly-latest")
 	readyDep   = domain.Namespace("github.com/user/ready@v1")
 	unknownDep = domain.Namespace("github.com/user/unknown")
-)
-
-var (
-	recordedAt     = domain.Resolved{Ref: "nightly-latest", Commit: "c1"}
-	recordedTarget = domain.Available{Ref: "nightly-latest", Commit: "c1"}
 )
 
 type library struct {
@@ -36,9 +32,6 @@ func newLibrary() *library {
 	l := &library{states: map[domain.Namespace]domain.ArrowState{readyDep: domain.ArrowStateReady}}
 	l.arrow = &mocks.MockArrow{
 		ExistsFn: func(_ context.Context, ns domain.Namespace) (bool, error) { return ns != unknownDep, nil },
-		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-			return &domain.Arrow{Namespace: ns, Resolved: recordedAt}, nil
-		},
 		ResolveManifestFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 			return &domain.Arrow{Namespace: ns + "@stable"}, nil
 		},
@@ -52,18 +45,18 @@ func newLibrary() *library {
 	return l
 }
 
-func (l *library) installation() *installation {
-	return newUC(l.arrow, l.runtime, l.graph).installation
+func (l *library) listing() Listing {
+	return NewListing(l.arrow, l.runtime, l.graph)
 }
 
 func installJob() downloadjob.Job {
 	return downloadjob.Job{
 		ID: "job-1", Namespace: rollingRow, Verb: downloadjob.VerbInstall, Holding: "/held",
-		Target: recordedTarget, Variables: map[string]string{"PORT": "1"},
+		Variables: map[string]string{"PORT": "1"},
 	}
 }
 
-func TestOrders_EachMissingArrowInOrder_ThenTheArrowItself(
+func TestListing_Orders_EachMissingArrowInOrder_ThenTheArrowItself(
 	t *testing.T,
 ) {
 	l := newLibrary()
@@ -74,17 +67,17 @@ func TestOrders_EachMissingArrowInOrder_ThenTheArrowItself(
 	unknown.Manifest = &domain.Arrow{Namespace: unknownDep + "@stable"}
 	own.Variables = map[string]string{"PORT": "1"}
 
-	orders, err := l.installation().Orders(t.Context(), installJob())
+	orders, err := l.listing().Orders(t.Context(), installJob())
 	require.NoError(t, err)
 	assert.Equal(t, []domainRuntime.RunOrder{order(knownDep), unknown, own}, orders)
 
 	l.states[rollingRow] = domain.ArrowStateReady
-	orders, err = l.installation().Orders(t.Context(), installJob())
+	orders, err = l.listing().Orders(t.Context(), installJob())
 	require.NoError(t, err)
 	assert.Equal(t, []domainRuntime.RunOrder{order(knownDep), unknown}, orders)
 }
 
-func TestOrders_WhatAnotherJobIsInstalling_IsNotFetchedAgain(
+func TestListing_Orders_WhatAnotherJobIsInstalling_IsNotFetchedAgain(
 	t *testing.T,
 ) {
 	l := newLibrary()
@@ -93,22 +86,24 @@ func TestOrders_WhatAnotherJobIsInstalling_IsNotFetchedAgain(
 	}
 	l.states[knownDep] = domain.ArrowStateInstalling
 
-	orders, err := l.installation().Orders(t.Context(), installJob())
+	orders, err := l.listing().Orders(t.Context(), installJob())
 
 	require.NoError(t, err)
-	assert.Equal(t, []domainRuntime.RunOrder{orderFor(installJob(), rollingRow, installJob().Variables)}, orders)
+	assert.Equal(t, []domainRuntime.RunOrder{For(installJob(), rollingRow, installJob().Variables)}, orders)
 	l.states[rollingRow] = domain.ArrowStateInstalling
-	orders, err = l.installation().Orders(t.Context(), installJob())
+	orders, err = l.listing().Orders(t.Context(), installJob())
 	require.NoError(t, err)
 	assert.Empty(t, orders)
 }
 
-func TestOrders_Unreadable(
+func TestListing_Orders_Unreadable(
 	t *testing.T,
 ) {
 	testCases := []struct {
 		name    string
-		arrange func(l *library)
+		arrange func(
+			l *library,
+		)
 	}{
 		{"the dependencies", func(l *library) {
 			l.graph.ResolveFn = func(context.Context, domain.Namespace) (models.Plan, error) { return nil, assert.AnError }
@@ -127,11 +122,10 @@ func TestOrders_Unreadable(
 			l := newLibrary()
 			tc.arrange(l)
 
-			orders, err := l.installation().Orders(t.Context(), installJob())
+			orders, err := l.listing().Orders(t.Context(), installJob())
 
 			require.ErrorIs(t, err, assert.AnError)
 			assert.Empty(t, orders)
-			require.ErrorIs(t, l.installation().Refresh(t.Context(), installJob()), assert.AnError)
 		})
 	}
 }
@@ -148,4 +142,30 @@ func failingFor(
 		}
 		return domain.ArrowStateAbsent, nil
 	}
+}
+
+func TestListing_Missing_WhatInstallsCountsToo(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.graph.ResolveFn = func(context.Context, domain.Namespace) (models.Plan, error) {
+		return models.Plan{{Namespace: knownDep}, {Namespace: readyDep}}, nil
+	}
+	l.states[knownDep] = domain.ArrowStateInstalling
+
+	orders, err := l.listing().Missing(t.Context(), rollingRow)
+
+	require.NoError(t, err)
+	assert.Equal(t, []domainRuntime.RunOrder{{Namespace: knownDep, Method: domain.MethodInstall}}, orders)
+}
+
+func TestListing_Missing_TheDependenciesCannotBeTold(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.graph.ResolveFn = func(context.Context, domain.Namespace) (models.Plan, error) { return nil, assert.AnError }
+
+	_, err := l.listing().Missing(t.Context(), rollingRow)
+
+	assert.ErrorIs(t, err, assert.AnError)
 }
