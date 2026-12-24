@@ -10,7 +10,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Lifecycle interface {
@@ -67,29 +66,6 @@ type Lifecycle interface {
 		ctx context.Context,
 	)
 	Start() error
-}
-
-type Arrow interface {
-	bracket.Arrow
-	settle.Arrow
-	deps.Arrow
-}
-
-type Runtime interface {
-	bracket.Runtime
-	settle.Runtime
-	deps.Runtime
-	OnRuntimeEnded(
-		fn func(
-			ctx context.Context,
-			rt domainRuntime.ArrowRuntime,
-		),
-	) error
-}
-
-type Graph interface {
-	bracket.Graph
-	deps.Graph
 }
 
 type lifecycle struct {
