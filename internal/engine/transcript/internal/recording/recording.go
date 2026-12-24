@@ -17,6 +17,7 @@ const (
 )
 
 type Recording interface {
+	Run() string
 	Kept() (Kept, error)
 	Read(
 		from int64,
@@ -130,6 +131,10 @@ func (r *recording) create(
 		return nil, fmt.Errorf("recording: create: %w", err)
 	}
 	return file, nil
+}
+
+func (r *recording) Run() string {
+	return r.label.Run
 }
 
 func (r *recording) Kept() (Kept, error) {

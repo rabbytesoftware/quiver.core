@@ -251,6 +251,37 @@ func TestWatch_AfterARestart_KeepsTheLimitAgain(
 	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: "23456789ab", Truncated: true}, got)
 }
 
+func TestWatch_AnotherRunWasRecorded_LeavesItAlone(
+	t *testing.T,
+) {
+	b := newBench(t, t.TempDir(), 20)
+	b.open(t, key)
+
+	other := key
+	other.Run = "run-2"
+
+	require.ErrorIs(t, b.Watch(t.Context(), other), transcript.ErrNotRecorded)
+}
+
+func TestClose_OfAnEarlierRun_LeavesTheNewOneGoing(
+	t *testing.T,
+) {
+	b := newBench(t, t.TempDir(), 100)
+	b.open(t, key)
+	later := key
+	later.Run = "run-2"
+	file := b.open(t, later)
+	parts, err := b.Follow(t.Context(), later)
+	require.NoError(t, err)
+	require.Empty(t, <-parts)
+
+	require.NoError(t, b.Close(t.Context(), key))
+	write(t, file, "still here")
+	b.tick()
+
+	assert.Equal(t, "still here", <-parts)
+}
+
 func TestRename_Version_TakesItsOutputAlong(
 	t *testing.T,
 ) {

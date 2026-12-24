@@ -81,7 +81,7 @@ func (t *transcript) Open(
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	t.finish(key)
+	t.finish(key.slot())
 	rec, file, err := recording.Create(t.ownerFolder(key.Owner), key.Method, key.Run, t.half)
 	if err != nil {
 		return nil, fmt.Errorf("transcript: open: %w", err)
@@ -134,7 +134,10 @@ func (t *transcript) Watch(
 	if err != nil {
 		return fmt.Errorf("transcript: watch: %w", err)
 	}
-	t.finish(key)
+	if rec.Run() != key.Run {
+		return fmt.Errorf("transcript: watch: %w", ErrNotRecorded)
+	}
+	t.finish(key.slot())
 	t.recordings[key.slot()] = rec
 	return nil
 }
@@ -259,7 +262,8 @@ func (t *transcript) load(
 func (t *transcript) finish(
 	key Key,
 ) {
-	if rec, ok := t.recordings[key.slot()]; ok {
+	rec, ok := t.recordings[key.slot()]
+	if ok && (key.Run == "" || key.Run == rec.Run()) {
 		rec.Finish()
 	}
 }
