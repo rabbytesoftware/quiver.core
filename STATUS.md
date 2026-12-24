@@ -1,5 +1,5 @@
-QUESTION
-2026-12-24T18:11:15Z
+WORKING output of a switch that is repeated
+2026-12-24T18:12:25Z
 
 ## Question: quiver.core's own row
 internal/app/repositories/lifecycle/internal/retarget/admission.go (admit) and internal/app/selfarrow/selfarrow.go (EnsureRegistered).
