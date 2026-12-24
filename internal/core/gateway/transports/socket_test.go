@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -233,7 +234,9 @@ func TestSocketTransport_Listen_SecondWhileTheFirstHasBoundAndDoesNotListenYet(
 		<-goOn
 		return listenOnOwnFile(network, address)
 	}
-	first := listenAsync(transports.NewHeldSocket(path, listen, os.Remove))
+	seams := transports.UsualSeams()
+	seams.Listen = listen
+	first := listenAsync(transports.NewSocketWith(path, seams))
 	<-bound
 
 	second, err := transports.NewSocket(path).Listen()
@@ -261,7 +264,9 @@ func TestSocketTransport_Listen_TwoStartersOnALeftoverFile(
 		<-goOn
 		return os.Remove(path)
 	}
-	first := listenAsync(transports.NewHeldSocket(path, net.Listen, remove))
+	seams := transports.UsualSeams()
+	seams.Remove = remove
+	first := listenAsync(transports.NewSocketWith(path, seams))
 	<-aboutToRemove
 
 	second, err := transports.NewSocket(path).Listen()
@@ -309,4 +314,50 @@ func assertAnswers(
 	conn, err := net.Dial("unix", path)
 	require.NoError(t, err)
 	assert.NoError(t, conn.Close())
+}
+
+func TestSocketTransport_Listen_OnlyARefusalMakesAFileALeftover(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		err  error
+		want error
+	}{
+		{name: "its backlog is full", err: transports.BacklogFull, want: transports.ErrDaemonRunning},
+		{name: "this process has no file left", err: syscall.EMFILE, want: syscall.EMFILE},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			path := tempSocketPath(t)
+			leaveUnansweredSocket(t, path)
+			before, err := os.Stat(path)
+			require.NoError(t, err)
+			seams := transports.UsualSeams()
+			seams.Dial = failingDial(tc.err)
+
+			_, err = transports.NewSocketWith(path, seams).Listen()
+
+			require.ErrorIs(t, err, tc.want)
+			after, err := os.Stat(path)
+			require.NoError(t, err)
+			assert.True(t, os.SameFile(before, after))
+		})
+	}
+}
+
+func failingDial(
+	err error,
+) func(
+	network string,
+	address string,
+) (net.Conn, error) {
+	return func(
+		network string,
+		_ string,
+	) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: network, Err: os.NewSyscallError("connect", err)}
+	}
 }

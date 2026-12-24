@@ -21,7 +21,11 @@ var chmod = os.Chmod
 var ErrDaemonRunning = errors.New("gateway: daemon already running")
 
 type socketTransport struct {
-	path   string
+	path string
+	dial func(
+		network string,
+		address string,
+	) (net.Conn, error)
 	listen func(
 		network string,
 		address string,
@@ -34,7 +38,7 @@ type socketTransport struct {
 func NewSocket(
 	path string,
 ) Transport {
-	return &socketTransport{path: path, listen: net.Listen, remove: os.Remove}
+	return &socketTransport{path: path, dial: net.Dial, listen: net.Listen, remove: os.Remove}
 }
 
 func (s *socketTransport) Listen() (net.Listener, error) {
@@ -111,11 +115,15 @@ func (s *socketTransport) handleStale() error {
 		return nil
 	}
 
-	conn, err := net.Dial("unix", s.path)
-	if err != nil {
+	conn, err := s.dial("unix", s.path)
+	if err == nil {
+		return errors.Join(ErrDaemonRunning, conn.Close())
+	}
+	if errors.Is(err, connectionRefused) {
 		return s.remove(s.path)
 	}
-
-	_ = conn.Close()
-	return ErrDaemonRunning
+	if errors.Is(err, backlogFull) {
+		return ErrDaemonRunning
+	}
+	return fmt.Errorf("gateway: socket: whether somebody listens on %s: %w", s.path, err)
 }
