@@ -1,5 +1,8 @@
-WORKING output at 6ea4305c merged as ffc822eb on claude/atlantis-corejoin, checks wait for the downloads' run
-2026-12-24T23:36:35Z
+WORKING checks of ffc822eb (claude/atlantis-corejoin); preparing the switching
+2026-12-24T23:43:41Z
+
+Open question
+- On which branch does the switching go? I'd make claude/atlantis-corejoin-switch from claude/atlantis-corejoin-downloads, as the downloads got one of their own on top of the output, so that each is a pull request by itself. Until this is answered the join stays on this machine. A first try of 0d4b9d51 on 526aa11d has about 100 files in conflict, because the switching stands on the downloads of 3313fd10.
 
 Report, code only.
 
