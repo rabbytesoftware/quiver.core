@@ -62,6 +62,7 @@ func TestFailureOf_Statuses(
 		{apperrors.ErrExecutionSuperseded, http.StatusInternalServerError, "execution_superseded"},
 		{deptree.ErrCyclicDependency, http.StatusConflict, "cyclic_dependency"},
 		{vault.ErrFoldersUnreadable, http.StatusInternalServerError, "folders_unreadable"},
+		{vault.ErrWorkDirTaken, http.StatusConflict, "work_dir_taken"},
 		{apperrors.ErrWorkDirUnavailable, http.StatusInternalServerError, "work_dir_unavailable"},
 		{errors.New("unexpected"), http.StatusInternalServerError, "internal"},
 	}

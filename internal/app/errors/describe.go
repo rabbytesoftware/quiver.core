@@ -52,6 +52,7 @@ func namedErrors() []namedError {
 		{ErrAlreadyExists, CodeAlreadyExists, nil},
 		{vault.ErrFoldersUnreadable, CodeFoldersUnreadable, nil},
 		{ErrWorkDirUnavailable, CodeWorkDirUnavailable, nil},
+		{vault.ErrWorkDirTaken, CodeWorkDirTaken, constantSentence("that version already has a folder with files of its own")},
 		{ErrStateViolation, CodeStateViolation, stateViolationSentence},
 		{ErrMethodNotFound, CodeMethodNotFound, nil},
 		{ErrFetchFailed, CodeFetchFailed, nil},

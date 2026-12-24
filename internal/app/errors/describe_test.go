@@ -170,6 +170,11 @@ func TestDescribe_WrappedErrors(
 			description{code: "folders_unreadable", sentence: "the list of arrow folders can't be read"},
 		},
 		{
+			"a folder with files of another version",
+			fmt.Errorf("switch: %w", vault.ErrWorkDirTaken),
+			description{code: "work_dir_taken", sentence: "that version already has a folder with files of its own"},
+		},
+		{
 			"context stays out of the sentence",
 			fmt.Errorf("catalog: %w", apperrors.ErrNotFound),
 			description{code: "not_found", sentence: "not found"},

@@ -124,6 +124,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrSearchWordsRequired` | 400 | `search_words_required` | `"searching inside an arrow needs words"` |
 | `vault.ErrFoldersUnreadable` | 500 | `folders_unreadable` | `"the list of arrow folders can't be read"` |
 | `ErrWorkDirUnavailable` | 500 | `work_dir_unavailable` | `"the folder of the arrow can't be used"` |
+| `vault.ErrWorkDirTaken` | 409 | `work_dir_taken` | `"that version already has a folder with files of its own"` |
 | anything else | 500 | `internal` | `"internal error"` |
 
 "In the job" means the code is in a download job's `failure` and not in an answer. They have no HTTP status of their own, so they would be 500.

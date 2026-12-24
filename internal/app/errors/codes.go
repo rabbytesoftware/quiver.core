@@ -22,6 +22,7 @@ const (
 	CodeSearchWordsRequired       = "search_words_required"
 	CodeFoldersUnreadable         = "folders_unreadable"
 	CodeWorkDirUnavailable        = "work_dir_unavailable"
+	CodeWorkDirTaken              = "work_dir_taken"
 	CodeNotFound                  = "not_found"
 	CodeAlreadyExists             = "already_exists"
 	CodeStateViolation            = "state_violation"

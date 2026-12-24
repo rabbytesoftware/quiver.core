@@ -58,5 +58,6 @@ func statuses() map[string]int {
 		apperrors.CodeNoSurface:                 http.StatusServiceUnavailable,
 		apperrors.CodeFoldersUnreadable:         http.StatusInternalServerError,
 		apperrors.CodeWorkDirUnavailable:        http.StatusInternalServerError,
+		apperrors.CodeWorkDirTaken:              http.StatusConflict,
 	}
 }
