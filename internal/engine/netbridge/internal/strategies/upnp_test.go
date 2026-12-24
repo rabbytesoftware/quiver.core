@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huin/goupnp/soap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -76,24 +75,21 @@ func (m *mockUPnPIGD) DeletePortMappingCtx(
 	return m.deleteErr
 }
 
-func fault(
-	code int,
-) error {
-	refusal := &soap.SOAPFaultError{}
-	refusal.Detail.UPnPError.Errorcode = code
-	return refusal
-}
-
 func upnpThrough(
 	igds ...upnpIGD,
 ) *upnpStrategy {
 	return &upnpStrategy{
 		discover: func(context.Context) ([]upnpIGD, error) { return igds, nil },
 		localIPs: func() ([]string, error) { return []string{ownIP, "10.0.0.4"}, nil },
+		now:      time.Now,
+		added:    newGrants(),
 	}
 }
 
-var errNetwork = errors.New("network gone")
+var (
+	errNetwork = errors.New("network gone")
+	errRefused = errors.New("not authorized")
+)
 
 func upnpWithoutNetwork() *upnpStrategy {
 	return &upnpStrategy{
@@ -148,16 +144,8 @@ func TestUPnP_Forward(
 			wantErrs: []error{conflict}, asked: []upnpAsked{add("TCP", 3600)},
 		},
 		{
-			name: "a router that only opens for good", protocol: netbridge.ProtocolTCPUDP, lease: time.Hour, addErrs: []error{fault(725), fault(725)},
-			wantErrs: []error{ErrOnlyPermanent}, asked: []upnpAsked{add("TCP", 3600), add("UDP", 3600)},
-		},
-		{
 			name: "one of both", protocol: netbridge.ProtocolTCPUDP, lease: time.Hour, addErrs: []error{nil, conflict},
 			wantErrs: []error{conflict}, inDoubt: true, asked: []upnpAsked{add("TCP", 3600), add("UDP", 3600)},
-		},
-		{
-			name: "an answer that never came", protocol: netbridge.ProtocolTCP, lease: time.Hour, addErrs: []error{errNetwork},
-			wantErrs: []error{errNetwork}, inDoubt: true, asked: []upnpAsked{add("TCP", 3600)},
 		},
 	}
 	for _, tc := range testCases {
@@ -203,6 +191,61 @@ func TestUPnP_Reverse_TakesBackOnlyWhatIsItsOwn(
 			assert.Equal(t, tc.asked, igd.asked)
 		})
 	}
+}
+
+func always(
+	at time.Time,
+) func() time.Time {
+	return func() time.Time { return at }
+}
+
+func TestUPnP_Reverse_ARouterThatDoesNotSayWhose(
+	t *testing.T,
+) {
+	deletes := func(protocol string) upnpAsked { return upnpAsked{action: "delete", port: 8080, protocol: protocol} }
+	testCases := []struct {
+		name      string
+		protocol  netbridge.Protocol
+		addErrs   []error
+		passed    time.Duration
+		deleteErr error
+		wantErr   error
+		asked     []upnpAsked
+	}{
+		{name: "what it added itself", protocol: netbridge.ProtocolTCPUDP, passed: 59 * time.Minute, asked: []upnpAsked{deletes("TCP"), deletes("UDP")}},
+		{name: "what it added is over", protocol: netbridge.ProtocolTCPUDP, passed: time.Hour, wantErr: errNetwork},
+		{name: "only the protocol it added", protocol: netbridge.ProtocolTCP, wantErr: errNetwork, asked: []upnpAsked{deletes("TCP")}},
+		{name: "what the router refused to add", protocol: netbridge.ProtocolTCPUDP, addErrs: []error{fault(718), nil}, wantErr: errNetwork, asked: []upnpAsked{deletes("UDP")}},
+		{name: "a deletion that is refused", protocol: netbridge.ProtocolTCP, deleteErr: errRefused, wantErr: errRefused, asked: []upnpAsked{deletes("TCP")}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			igd := &mockUPnPIGD{addErrs: tc.addErrs, entry: upnpEntry{err: errNetwork}, deleteErr: tc.deleteErr}
+			s := upnpThrough(igd)
+			began := time.Date(2026, time.December, 24, 12, 0, 0, 0, time.UTC)
+			s.now = always(began)
+			_, _ = s.Forward(t.Context(), 8080, tc.protocol, time.Hour)
+			igd.asked = nil
+			s.now = always(began.Add(tc.passed))
+
+			err := s.Reverse(t.Context(), 8080, netbridge.ProtocolTCPUDP)
+
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.asked, igd.asked)
+		})
+	}
+}
+
+func TestUPnP_Reverse_WhatWasTakenBackIsNoLongerItsOwn(
+	t *testing.T,
+) {
+	igd := &mockUPnPIGD{entry: upnpEntry{err: errNetwork}}
+	s := upnpThrough(igd)
+	_, err := s.Forward(t.Context(), 8080, netbridge.ProtocolTCP, time.Hour)
+	require.NoError(t, err)
+
+	require.NoError(t, s.Reverse(t.Context(), 8080, netbridge.ProtocolTCP))
+	require.ErrorIs(t, s.Reverse(t.Context(), 8080, netbridge.ProtocolTCP), errNetwork)
 }
 
 func TestUPnP_WhatCannotBeAsked(

@@ -23,12 +23,16 @@ const (
 type upnpStrategy struct {
 	discover func(ctx context.Context) ([]upnpIGD, error)
 	localIPs func() ([]string, error)
+	now      func() time.Time
+	added    *grants
 }
 
 func NewUPnP() Strategy {
 	return &upnpStrategy{
 		discover: discoverIGDs,
 		localIPs: getLocalIPs,
+		now:      time.Now,
+		added:    newGrants(),
 	}
 }
 
@@ -69,13 +73,31 @@ func (s *upnpStrategy) Forward(
 	protocols := upnpProtocols(protocol)
 	refused := make([]error, len(protocols))
 	for i, proto := range protocols {
-		refused[i] = igd.AddPortMappingCtx(ctx, "", number, proto, number, ips[0], true, mappingDescription, granted)
+		refused[i] = s.add(ctx, igd, mapping{number: number, protocol: proto}, ips[0], granted)
 	}
 	err = explain(refused)
 	if err != nil {
 		return 0, err
 	}
 	return time.Duration(granted) * time.Second, nil
+}
+
+func (s *upnpStrategy) add(
+	ctx context.Context,
+	igd upnpIGD,
+	wanted mapping,
+	client string,
+	seconds uint32,
+) error {
+	began := s.now().Round(0)
+	err := igd.AddPortMappingCtx(
+		ctx, "", wanted.number, wanted.protocol, wanted.number, client, true, mappingDescription, seconds,
+	)
+	if err != nil {
+		return err
+	}
+	s.added.keep(wanted, began.Add(time.Duration(seconds)*time.Second))
+	return nil
 }
 
 func (s *upnpStrategy) Reverse(
@@ -92,7 +114,7 @@ func (s *upnpStrategy) Reverse(
 		return err
 	}
 	for _, proto := range upnpProtocols(protocol) {
-		err = errors.Join(err, s.takeBack(ctx, igd, number, proto))
+		err = errors.Join(err, s.takeBack(ctx, igd, mapping{number: number, protocol: proto}))
 	}
 	return err
 }
@@ -100,32 +122,34 @@ func (s *upnpStrategy) Reverse(
 func (s *upnpStrategy) takeBack(
 	ctx context.Context,
 	igd upnpIGD,
-	number uint16,
-	proto string,
+	open mapping,
 ) error {
-	own, err := s.isOwn(ctx, igd, number, proto)
+	own, err := s.isOwn(ctx, igd, open)
 	if err != nil {
-		return fmt.Errorf("upnp: read who opened port %d: %w", number, err)
+		return fmt.Errorf("upnp: read who opened port %d: %w", open.number, err)
 	}
 	if !own {
 		return nil
 	}
-	err = igd.DeletePortMappingCtx(ctx, "", number, proto)
-	if faultCode(err) == noSuchEntry {
-		return nil
+	err = igd.DeletePortMappingCtx(ctx, "", open.number, open.protocol)
+	if err != nil && faultCode(err) != noSuchEntry {
+		return err
 	}
-	return err
+	s.added.drop(open)
+	return nil
 }
 
 func (s *upnpStrategy) isOwn(
 	ctx context.Context,
 	igd upnpIGD,
-	number uint16,
-	proto string,
+	open mapping,
 ) (bool, error) {
-	_, client, _, description, _, err := igd.GetSpecificPortMappingEntryCtx(ctx, "", number, proto)
+	_, client, _, description, _, err := igd.GetSpecificPortMappingEntryCtx(ctx, "", open.number, open.protocol)
 	if faultCode(err) == noSuchEntry {
 		return false, nil
+	}
+	if err != nil && s.added.runs(open, s.now().Round(0)) {
+		return true, nil
 	}
 	if err != nil {
 		return false, err

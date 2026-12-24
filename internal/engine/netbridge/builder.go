@@ -3,7 +3,6 @@ package netbridge
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/char2cs/asynx"
@@ -161,7 +160,7 @@ func (b *Builder) assemble(
 	nb := &netbridgeService{
 		ax:            ax,
 		readModel:     rm,
-		router:        router.New(b.discoverStrategies, lease, b.resolveClock()),
+		router:        router.New(candidates(b.resolveStrategies()).answering, lease, b.resolveClock()),
 		forwards:      b.resolveForwarding(),
 		ownsReadModel: owned,
 		portStart:     portStart,
@@ -198,25 +197,11 @@ func (b *Builder) buildAggregate(
 	return ax, err
 }
 
-func (b *Builder) discoverStrategies(
-	ctx context.Context,
-) []strategies.Strategy {
-	known := b.strategies
-	if known == nil {
-		known = []strategies.Strategy{strategies.NewUPnP(), strategies.NewNATPMP()}
+func (b *Builder) resolveStrategies() []strategies.Strategy {
+	if b.strategies != nil {
+		return b.strategies
 	}
-	return slices.DeleteFunc(slices.Clone(known), func(s strategies.Strategy) bool {
-		return !probeStrategy(ctx, s)
-	})
-}
-
-func probeStrategy(
-	ctx context.Context,
-	s strategies.Strategy,
-) bool {
-	ctx, cancel := context.WithTimeout(ctx, strategyProbeTimeout)
-	defer cancel()
-	return s.Available(ctx)
+	return []strategies.Strategy{strategies.NewUPnP(), strategies.NewNATPMP()}
 }
 
 func (b *Builder) resolveLease() time.Duration {

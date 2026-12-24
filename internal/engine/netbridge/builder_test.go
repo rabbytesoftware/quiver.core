@@ -15,7 +15,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/mocks"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/strategies"
 )
 
 func inMemory() *Builder {
@@ -58,6 +57,7 @@ func TestBuild_Defaults(
 	assert.Equal(t, config.GetNetbridge().EphemeralPortEnd, end)
 	assert.Equal(t, config.GetNetbridge().Enabled, b.resolveForwarding())
 	assert.Equal(t, time.Hour, b.resolveLease())
+	assert.Len(t, b.resolveStrategies(), 2)
 }
 
 func TestBuild_WithStore_IsNotClosedByShutdown(
@@ -102,28 +102,6 @@ func TestBuild_WithEphemeralPortRange(
 	require.Len(t, reserved, 1)
 	assert.GreaterOrEqual(t, reserved[0].Number, 50200)
 	assert.LessOrEqual(t, reserved[0].Number, 50300)
-}
-
-type silentRouter struct {
-	mocks.Router
-}
-
-func (*silentRouter) Available(
-	ctx context.Context,
-) bool {
-	<-ctx.Done()
-	return false
-}
-
-func TestDiscoverStrategies_LeavesOutOneThatNeverAnswers(
-	t *testing.T,
-) {
-	synctest.Test(t, func(t *testing.T) {
-		answering := &mocks.Router{}
-		b := New().WithStrategies([]strategies.Strategy{&silentRouter{}, answering})
-
-		assert.Equal(t, []strategies.Strategy{answering}, b.discoverStrategies(context.Background()))
-	})
 }
 
 func TestOpenTicker(
