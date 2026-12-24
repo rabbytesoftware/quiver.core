@@ -14,6 +14,7 @@ const (
 	EventKindStepFailed    EventKind = "step.failed"
 	EventKindPID           EventKind = "pid"
 	EventKindLeft          EventKind = "left"
+	EventKindUnended       EventKind = "unended"
 	EventKindEnded         EventKind = "ended"
 	EventKindSurface       EventKind = "surface"
 	EventKindSurfaceClosed EventKind = "surface.closed"

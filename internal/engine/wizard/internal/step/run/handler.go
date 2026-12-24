@@ -69,21 +69,35 @@ func (h *handler) Execute(
 	if err != nil {
 		return err
 	}
+	latest := proc.Started()
 	err = proc.Wait(stepCtx, func(
 		process domainRuntime.Process,
 	) {
+		latest = process
 		emit(req, models.Event{Kind: models.EventKindPID, Process: process})
 	})
 	if left := proc.Left(); len(left) > 0 {
 		emit(req, models.Event{Kind: models.EventKindLeft, Left: left})
 	}
 	if err != nil {
+		h.tellUnended(req, latest)
 		return err
 	}
 	if proc.ExitCode() != 0 {
 		return fmt.Errorf("%w: %d", ErrNonZeroExit, proc.ExitCode())
 	}
 	return nil
+}
+
+func (h *handler) tellUnended(
+	req wizstep.Request,
+	process domainRuntime.Process,
+) {
+	living := h.rt.Living(process)
+	if living == nil {
+		return
+	}
+	emit(req, models.Event{Kind: models.EventKindUnended, Process: *living})
 }
 
 func record(

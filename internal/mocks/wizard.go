@@ -20,6 +20,9 @@ type Wizard struct {
 	IsSameFn     func(
 		process domainRuntime.ProcessID,
 	) bool
+	LivingFn func(
+		process domainRuntime.Process,
+	) *domainRuntime.Process
 	RecogniseFn func(
 		ctx context.Context,
 		request wizard.RecogniseRequest,
@@ -96,6 +99,18 @@ func (m *Wizard) IsSameProcess(
 		return m.IsSameFn(process)
 	}
 	return false
+}
+
+func (m *Wizard) Living(
+	process domainRuntime.Process,
+) *domainRuntime.Process {
+	if m.LivingFn != nil {
+		return m.LivingFn(process)
+	}
+	if m.IsSameProcess(process.ProcessID) {
+		return &process
+	}
+	return nil
 }
 
 func (m *Wizard) Recognise(

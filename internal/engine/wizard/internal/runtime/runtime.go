@@ -41,6 +41,9 @@ type Runtime interface {
 		process domainRuntime.Process,
 		patience time.Duration,
 	) error
+	Living(
+		process domainRuntime.Process,
+	) *domainRuntime.Process
 	IsRunning(
 		process domainRuntime.ProcessID,
 	) bool
@@ -138,6 +141,17 @@ func signalled(
 		return err
 	}
 	return running.AwaitEnd(ctx, patience)
+}
+
+func (r *runtime) Living(
+	process domainRuntime.Process,
+) *domainRuntime.Process {
+	if !process.IsIdentified() {
+		return nil
+	}
+	running := r.Program(process)
+	running.Look()
+	return running.Left()
 }
 
 func (r *runtime) IsRunning(

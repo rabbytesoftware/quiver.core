@@ -528,3 +528,78 @@ func TestHandler_Execute_HandsOnWhatIsTheArrowsOwn(
 	assert.False(t, rt.got.IsApart(runtime.Entry{Path: filepath.Join(t.TempDir(), filepath.Base(self))}))
 	assert.Equal(t, 1, asked)
 }
+
+type undyingProcess struct {
+	runtime.Process
+}
+
+func (undyingProcess) Started() domainRuntime.Process {
+	return domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 1, Birth: "1"}}}
+}
+
+func (undyingProcess) Wait(
+	_ context.Context,
+	moved func(
+		process domainRuntime.Process,
+	),
+) error {
+	moved(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 2, Birth: "1"}}})
+	return context.DeadlineExceeded
+}
+
+func (undyingProcess) Left() []domainRuntime.ProcessID {
+	return nil
+}
+
+type undyingRuntime struct {
+	runtime.Runtime
+	living bool
+}
+
+func (undyingRuntime) Start(
+	context.Context,
+	*runtime.Config,
+) (runtime.Process, error) {
+	return undyingProcess{}, nil
+}
+
+func (r undyingRuntime) Living(
+	process domainRuntime.Process,
+) *domainRuntime.Process {
+	if !r.living {
+		return nil
+	}
+	return &process
+}
+
+func recordedReq() (wizstep.Request, *[]models.Event) {
+	req, told := testReq(), &[]models.Event{}
+	req.Emit = func(ev models.Event) { *told = append(*told, ev) }
+	return req, told
+}
+
+func TestHandler_Execute_WhatOutlivesItsKill_IsTold(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		living bool
+		want   []models.EventKind
+	}{
+		"it lives": {true, []models.EventKind{models.EventKindPID, models.EventKindUnended}},
+		"it ended": {false, []models.EventKind{models.EventKindPID}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			req, told := recordedReq()
+			handler, stuck := steprun.NewHandler(undyingRuntime{living: tc.living}), domainstep.NewRunStep("stuck", "stuck", false, "", true)
+
+			err := handler.Execute(t.Context(), req, stuck)
+
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.Equal(t, tc.want, kinds(*told))
+			assert.Equal(t, 2, (*told)[len(*told)-1].Process.PID)
+		})
+	}
+}

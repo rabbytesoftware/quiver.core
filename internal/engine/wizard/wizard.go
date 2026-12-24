@@ -47,6 +47,7 @@ const (
 	EventKindStepFailed    = models.EventKindStepFailed
 	EventKindPID           = models.EventKindPID
 	EventKindLeft          = models.EventKindLeft
+	EventKindUnended       = models.EventKindUnended
 	EventKindEnded         = models.EventKindEnded
 	EventKindSurface       = models.EventKindSurface
 	EventKindSurfaceClosed = models.EventKindSurfaceClosed
@@ -102,6 +103,10 @@ type Wizard interface {
 	IsSameProcess(
 		process domainRuntime.ProcessID,
 	) bool
+
+	Living(
+		process domainRuntime.Process,
+	) *domainRuntime.Process
 
 	Recognise(
 		ctx context.Context,
@@ -287,6 +292,12 @@ func (w *wizard) IsSameProcess(
 	process domainRuntime.ProcessID,
 ) bool {
 	return w.runtime.IsRunning(process)
+}
+
+func (w *wizard) Living(
+	process domainRuntime.Process,
+) *domainRuntime.Process {
+	return w.runtime.Living(process)
 }
 
 func (w *wizard) Recognise(
