@@ -180,7 +180,11 @@ func TestFollowing_TheListCloses_CoreIsAskedAgain(
 		},
 		"it doesn't answer":         {&fakeReturningCore{silentFor: 1000}, nil, output.Run{}, "install github.com/user/app: the connection to Core was lost: how it went is unknown, and it may have gone on"},
 		"the runtime can't be read": {&fakeReturningCore{queues: listed(queuesOf(ended("done", nil)))}, assert.AnError, output.Run{}, assert.AnError.Error()},
-		"its version can't be read": {&fakeReturningCore{queues: listed(queuesOf(ended("done", nil))), versionErr: assert.AnError}, nil, output.Run{}, "which version github.com/user/app is at: " + assert.AnError.Error()},
+		"its version can't be read": {
+			&fakeReturningCore{queues: listed(queuesOf(ended("done", nil))), versionErr: assert.AnError}, nil,
+			output.Run{Outcome: "success"},
+			"",
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(

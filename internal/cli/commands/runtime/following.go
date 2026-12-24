@@ -8,6 +8,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
 )
 
@@ -85,7 +86,10 @@ func (f following) resultOfReturned(
 		return lifecycle.Result{}, err
 	}
 	res.Version, err = lost.version(ctx)
-	return res, err
+	if err != nil {
+		show(err.Error(), component.StepFailed)
+	}
+	return res, nil
 }
 
 func (f following) runResult(
