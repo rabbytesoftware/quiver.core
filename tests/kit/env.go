@@ -352,6 +352,7 @@ func BuildEnv(
 	catalog := newCatalogWatcher(t, baseURL, socketPath)
 	collections := newCollectionWatcher(t, baseURL, socketPath)
 	appContainer.Start(ctx)
+	appContainer.GoOnWithJobs(ctx)
 	closeHTTP := func() {
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer shutdownCancel()

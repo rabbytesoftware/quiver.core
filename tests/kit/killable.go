@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -114,4 +115,13 @@ func (k *Killable) WaitForState(
 ) {
 	t.Helper()
 	k.states.WaitFor(t, ns, want, timeout)
+}
+
+func (k *Killable) CLIClient(
+	t *testing.T,
+) *client.Client {
+	t.Helper()
+	connected, err := client.New("unix://" + k.socketPath)
+	require.NoError(t, err)
+	return connected
 }
