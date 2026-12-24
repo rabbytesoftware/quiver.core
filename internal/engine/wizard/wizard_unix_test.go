@@ -31,17 +31,25 @@ func patienceIs(
 ) Option {
 	return func(o *options) {
 		o.patience = watchedPatience
-		o.ticker = func(every time.Duration) (<-chan time.Time, func()) {
-			if every != watchedPatience {
-				return wizrt.NewTicker(every)
-			}
-			if !isOver {
-				return nil, func() {}
-			}
-			expired := make(chan time.Time)
-			close(expired)
-			return expired, func() {}
+		o.ticker = tickerWithPatience(isOver)
+	}
+}
+
+func tickerWithPatience(
+	isOver bool,
+) wizrt.Ticker {
+	return func(
+		every time.Duration,
+	) (<-chan time.Time, func()) {
+		if every != watchedPatience {
+			return wizrt.NewTicker(every)
 		}
+		if !isOver {
+			return nil, func() {}
+		}
+		expired := make(chan time.Time)
+		close(expired)
+		return expired, func() {}
 	}
 }
 
