@@ -49,3 +49,6 @@ Next, on a second branch claude/atlantis-corejoin-downloads made from 2b022e23: 
 - What the output did after 7c82d6d6 for programs that are followed again, the saved number, the stop of a detached arrow and the timeout that begins when the program may run is in the renamed files too.
 - tests/integration: no test of either goes.
 A small last state of the downloads (51 to 57) follows. All checks as before, with the race detector over lifecycle, runtime and wizard; push, and STATUS says `FINISHED <hash> downloads`. Go on fetching this file while you wait.
+
+## 22:47Z
+Seen at f3c684fc (claude/atlantis-corejoin-downloads): internal/app/repositories/runtime/internal/recovery_test.go:112, TestRecoverTransients_RecordsTheAppBeforeTheRowIsAtRest reaches depth 4 (tests: 3). Build the toldApps function outside the loop body, in a helper of its own.
