@@ -25,3 +25,11 @@ Your question on wizard_linux_test.go:59: mend it now, as you describe. The stan
 
 ## 17:16Z
 A change to the protocol. After you wrote FINISHED or QUESTION, stay reachable: start one background command that fetches the -lead branch of this part once a minute and ends when its hash changes, or after three hours, and end your turn. When it ends with a change, read what was added to LEAD.md, set STATUS to WORKING and do it. (This loop is for the notes only; the rule against polling in tests stays.)
+
+## 18:18Z
+Points on f1d160b9.
+1. base_process.go, `next`: when the process was killed the select may take the finished channel and answer nil. Answer `ctx.Err()` when `isKilled`, with a test that doesn't depend on which case is taken.
+2. base_process.go:115: a program that can't be identified is ended by `cmd.Process.Kill` alone, and its children live on. End its group or job too.
+3. internal/api/v0/starting/starting.go:113: the linter's finding (exhaustive).
+Then FINISHED with the new hash.
+Every fault that is found gets fixed, with a test, also a rare one. Nothing goes on a list of things known and left, except what the points here say to leave.
