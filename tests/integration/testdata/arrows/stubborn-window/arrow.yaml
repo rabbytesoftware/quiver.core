@@ -1,0 +1,26 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.stubborn-window
+  description: Arrow with an interface whose program goes on when it is asked to quit
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          command: echo installed
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+      execute:
+        - type: run
+          command: trap '' TERM; echo "${ARROW_UI_LISTEN}"; exec sleep 3600
+          title: Serve
+          ui:
+            title: Window
+      stop:
+        - type: signal
+          signal: graceful
+          timeout: 200ms
+          title: Ask

@@ -184,6 +184,21 @@ func (s *KilledSuite) TestRunningWithAWindow_IsEnded() {
 	s.False(env.ProcessAlive(pid))
 }
 
+func (s *KilledSuite) TestRunningWithAWindow_IgnoresTheQuestion_CoreServesAndTheRowIsHeld() {
+	sc := s.scene("stubborn-window").installed()
+	pid := sc.starts("execute")
+	kit.WaitForOutput(s.T(), sc.client, sc.ns, "execute", ".sock", patience)
+
+	env, client := sc.killed()
+
+	s.Equal(pid, sc.processOf(client, "execute"))
+	s.Equal(http.StatusUnprocessableEntity, client.Execute(sc.ns, "execute", nil))
+	s.True(env.ProcessAlive(pid))
+
+	kit.KillGroup(pid)
+	env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
+}
+
 func (s *KilledSuite) TestStopping_IsTakenBack_AndTheStopStepIsLeftAlone() {
 	sc := s.scene("killed-service").installed()
 	pid := sc.starts("execute")
