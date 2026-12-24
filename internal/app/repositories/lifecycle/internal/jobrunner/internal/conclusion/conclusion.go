@@ -22,6 +22,10 @@ type Conclusion interface {
 		ctx context.Context,
 		job downloadjob.Job,
 	) (bool, error)
+	RecordSteps(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error
 }
 
 type conclusion struct {
@@ -53,7 +57,10 @@ func (c *conclusion) Conclude(
 	if !isOver {
 		return c.interrupt(ctx, job, reason)
 	}
-	if err := c.recordSteps(ctx, job); err != nil {
+	if job.SwitchTo != "" {
+		err = c.RecordSteps(ctx, job)
+	}
+	if err != nil {
 		return err
 	}
 	err = c.record(ctx, job)
@@ -67,18 +74,24 @@ func (c *conclusion) Conclude(
 	return c.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
 }
 
-func (c *conclusion) recordSteps(
+func (c *conclusion) RecordSteps(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	if job.SwitchTo == "" {
-		return nil
-	}
+	c.remember(job.ID)
 	stored, err := c.stored(ctx, job.ID)
 	if err != nil || stored.Stepped {
 		return err
 	}
 	return c.queue.RecordSteps(context.WithoutCancel(ctx), job.ID)
+}
+
+func (c *conclusion) remember(
+	jobID string,
+) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ended[jobID] = true
 }
 
 func (c *conclusion) interrupt(
@@ -200,9 +213,7 @@ func (c *conclusion) EndedWell(
 	if err != nil || !isOver {
 		return false, err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.ended[job.ID] = true
+	c.remember(job.ID)
 	return true, nil
 }
 

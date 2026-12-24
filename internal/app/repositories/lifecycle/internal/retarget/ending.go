@@ -99,14 +99,29 @@ func (r *retarget) takeBack(
 	ctx context.Context,
 	job downloadjob.Job,
 ) {
-	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
+	names, kept, err := r.addedOnlyForIt(ctx, job)
 	if err == nil {
-		pending := rt.PendingDeps()
-		err = r.moving.TakeAway(ctx, job.Namespace, pending.Unkept(), pending.KeptDeps)
+		err = r.moving.TakeAway(ctx, job.Namespace, names, kept)
 	}
 	if err != nil {
 		slog.WarnContext(ctx, "switch: take away what was installed only for it", "ns", job.Namespace, "err", err)
 	}
+}
+
+func (r *retarget) addedOnlyForIt(
+	ctx context.Context,
+	job downloadjob.Job,
+) (names, kept []domain.Namespace, err error) {
+	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
+	if err != nil {
+		return nil, nil, fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
+	}
+	if rt != nil {
+		pending := rt.PendingDeps()
+		return pending.Unkept(), pending.KeptDeps, nil
+	}
+	_, names, _, err = r.compare(ctx, job)
+	return names, nil, err
 }
 
 func (r *retarget) Record(
@@ -138,12 +153,31 @@ func (r *retarget) move(
 	job downloadjob.Job,
 ) error {
 	return r.moving.GoOn(ctx, job, func(ctx context.Context) (models.Release, error) {
+		if err := r.requireState(ctx, job); err != nil {
+			return models.Release{}, err
+		}
 		target, err := r.versions.Of(ctx, job)
 		if err != nil {
 			return models.Release{}, err
 		}
 		return releaseOf(target), nil
 	})
+}
+
+func (r *retarget) requireState(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	for _, ns := range job.Names() {
+		rt, err := r.runtime.GetRuntime(ctx, ns)
+		if err != nil {
+			return fmt.Errorf("get runtime of %s: %w", ns, err)
+		}
+		if rt != nil && rt.State.IsInstalled() {
+			return nil
+		}
+	}
+	return fmt.Errorf("nothing says any more what is installed of %s: %w", job.Namespace, apperrors.ErrNotFound)
 }
 
 func (r *retarget) letGo(

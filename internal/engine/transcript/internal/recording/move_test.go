@@ -117,6 +117,27 @@ func TestMove_NeitherLinkedNorRenamed_StaysWhereItWas(
 	assert.Empty(t, contentOf(t, to))
 }
 
+func TestMove_ACopyThatBreaksOff_LeavesNothingBehind(
+	t *testing.T,
+) {
+	from, to := t.TempDir(), t.TempDir()
+	rec, file := create(t, from, "one")
+	write(t, file, "0123456789a")
+	require.NoError(t, rec.Tick())
+	require.NoError(t, file.Close())
+	recording.WithoutLinks(rec, os.Rename)
+	label := filepath.Join(from, "one.json")
+	require.NoError(t, os.RemoveAll(label))
+	require.NoError(t, os.Mkdir(label, 0o700), "a folder opens like a file and can't be read like one")
+
+	require.Error(t, rec.Move(to))
+
+	left, err := os.ReadDir(to)
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	assert.Equal(t, from, rec.Folder())
+}
+
 func TestRemove_TakesEveryFile(
 	t *testing.T,
 ) {

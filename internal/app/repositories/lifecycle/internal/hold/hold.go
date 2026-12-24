@@ -11,8 +11,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-const switching = "switching to another version"
-
 type Hold interface {
 	Entering
 	Taking
@@ -41,7 +39,7 @@ func (h *hold) Enter(
 	op string,
 	names ...domain.Namespace,
 ) (leave func(), err error) {
-	return h.enterUnless(op, names, possession.isTaken)
+	return h.enterUnless(op, names, possession.isShut)
 }
 
 func (h *hold) Use(
@@ -61,8 +59,9 @@ func (h *hold) enterUnless(
 	names = keysOf(names)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if slices.ContainsFunc(names, func(ns domain.Namespace) bool { return isShut(h.taken[ns]) }) {
-		return nil, apperrors.NewStateViolation(op, switching)
+	at := slices.IndexFunc(names, func(ns domain.Namespace) bool { return isShut(h.taken[ns]) })
+	if at >= 0 {
+		return nil, apperrors.NewStateViolation(op, h.taken[names[at]].String())
 	}
 	for _, ns := range names {
 		h.inside[ns]++
@@ -103,7 +102,7 @@ func (h *hold) Take(
 ) (letGo func(), err error) {
 	names = keysOf(names)
 	if !h.reserve(names) {
-		return nil, apperrors.NewStateViolation("switch", switching)
+		return nil, apperrors.NewStateViolation("switch", closed.String())
 	}
 	letGo = sync.OnceFunc(func() { h.free(names) })
 	if !h.emptied(ctx, names) {
@@ -116,43 +115,33 @@ func (h *hold) Take(
 func (h *hold) Lend(
 	ns domain.Namespace,
 ) {
-	h.pass(ns, closed, lent)
+	key := keysOf([]domain.Namespace{ns})[0]
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.taken[key] == closed {
+		h.taken[key] = lent
+	}
 }
 
 func (h *hold) Reclaim(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	h.pass(ns, lent, closed)
 	if h.emptied(ctx, keysOf([]domain.Namespace{ns})) {
 		return nil
 	}
-	h.pass(ns, closed, lent)
 	return fmt.Errorf("wait for the requests of %s: %w", ns, ctx.Err())
-}
-
-func (h *hold) pass(
-	ns domain.Namespace,
-	from possession,
-	to possession,
-) {
-	key := keysOf([]domain.Namespace{ns})[0]
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.taken[key] == from {
-		h.taken[key] = to
-	}
 }
 
 func (h *hold) emptied(
 	ctx context.Context,
 	names []domain.Namespace,
 ) bool {
-	isEmpty, changed := h.look(names)
-	for !isEmpty && waited(ctx, changed) {
-		isEmpty, changed = h.look(names)
+	isClosed, changed := h.closeEmpty(names)
+	for !isClosed && waited(ctx, changed) {
+		isClosed, changed = h.closeEmpty(names)
 	}
-	return isEmpty
+	return isClosed
 }
 
 func waited(
@@ -176,18 +165,23 @@ func (h *hold) reserve(
 		return false
 	}
 	for _, ns := range names {
-		h.taken[ns] = closed
+		h.taken[ns] = awaited
 	}
 	return true
 }
 
-func (h *hold) look(
+func (h *hold) closeEmpty(
 	names []domain.Namespace,
-) (isEmpty bool, changed <-chan struct{}) {
+) (isClosed bool, changed <-chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	hasRequest := func(ns domain.Namespace) bool { return h.inside[ns] > 0 }
-	return !slices.ContainsFunc(names, hasRequest), h.changed
+	if slices.ContainsFunc(names, func(ns domain.Namespace) bool { return h.inside[ns] > 0 }) {
+		return false, h.changed
+	}
+	for _, ns := range names {
+		h.taken[ns] = closed
+	}
+	return true, h.changed
 }
 
 func (h *hold) free(

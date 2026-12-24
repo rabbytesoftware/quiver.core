@@ -150,5 +150,6 @@ func TestNew_EveryPartReadsTheSameRepositories(
 		arrow:   arrow,
 		runtime: runtime,
 		graph:   graph,
+		gate:    entered,
 	}, got)
 }

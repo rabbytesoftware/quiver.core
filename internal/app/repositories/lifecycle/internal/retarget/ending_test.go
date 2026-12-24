@@ -460,3 +460,40 @@ func TestRecord_TheStateIsRefused_TheMovesAreTakenBackAndTriedAgain(
 	require.NoError(t, r.Record(t.Context(), job))
 	assert.Equal(t, afterTheSwitch(), w.result())
 }
+
+func TestRecord_TheStateIsGone_MovesNothingAndTakesBackWhatItAdded(
+	t *testing.T,
+) {
+	w := droppingRedis()
+	job := switchJob()
+	job.Retired = w.retired
+	r := w.retarget()
+	require.NoError(t, r.CarryOut(t.Context(), job))
+	require.Contains(t, w.installs, java)
+	delete(w.runtimes, stable)
+
+	err := r.Record(t.Context(), job)
+
+	require.ErrorIs(t, err, apperrors.ErrNotFound)
+	assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
+	assert.NotNil(t, w.rows[stable])
+	assert.Nil(t, w.rows[nightly])
+	assert.Equal(t, []domain.Namespace{redis}, w.installs)
+	assert.True(t, w.names.areFree())
+}
+
+func TestRecord_WhetherAStateIsLeftCannotBeTold_IsTriedAgain(
+	t *testing.T,
+) {
+	w := droppingRedis()
+	r := w.retarget()
+	require.NoError(t, r.CarryOut(t.Context(), switchJob()))
+	w.failing["runtime"] = assert.AnError
+
+	require.ErrorIs(t, r.Record(t.Context(), switchJob()), assert.AnError)
+
+	assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
+	assert.True(t, w.names.holds(stable))
+	delete(w.failing, "runtime")
+	require.NoError(t, r.Record(t.Context(), switchJob()))
+}

@@ -56,7 +56,7 @@ func TestEnterNeeds_WhatAnArrowNames(
 	})
 
 	_, err := entered.EnterNeeds("add", &domain.Arrow{Namespace: single}, &domain.Arrow{Namespace: needy})
-	require.EqualError(t, err, "cannot add: arrow is switching to another version")
+	require.EqualError(t, err, "cannot add: arrow is waiting for its app to be closed, to switch to another version")
 
 	leave, err := entered.EnterNeeds("add", &domain.Arrow{Namespace: single})
 	require.NoError(t, err)

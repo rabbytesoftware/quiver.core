@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/steering"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -14,19 +15,15 @@ import (
 const stopShare = 2
 
 type JobRunner interface {
+	steering.Steering
+
 	Start(
-		ctx context.Context,
-	)
-	GoOn(
 		ctx context.Context,
 	)
 	Stop(
 		ctx context.Context,
 	) error
 	Wake()
-	Cancel(
-		jobID string,
-	) (isCancelled bool)
 	Abandon(
 		ns domain.Namespace,
 	)

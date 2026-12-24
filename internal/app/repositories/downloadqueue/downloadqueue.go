@@ -22,6 +22,8 @@ import (
 const sendAttempts = 100
 
 type DownloadQueue interface {
+	Recording
+
 	Enqueue(
 		ctx context.Context,
 		job downloadjob.Job,
@@ -36,15 +38,6 @@ type DownloadQueue interface {
 		id string,
 		target domain.Available,
 		retired []domain.Namespace,
-	) error
-	RecordSteps(
-		ctx context.Context,
-		id string,
-	) error
-	RecordFailure(
-		ctx context.Context,
-		id string,
-		reason error,
 	) error
 	Finish(
 		ctx context.Context,

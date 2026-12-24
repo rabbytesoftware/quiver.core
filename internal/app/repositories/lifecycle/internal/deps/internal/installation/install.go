@@ -32,13 +32,9 @@ func (i *installation) installPlan(
 	job downloadjob.Job,
 	plan models.Plan,
 ) error {
-	identities := make([]domain.Namespace, len(plan))
-	for at, entry := range plan {
-		identity, err := i.ensureDependency(ctx, entry.Namespace)
-		if err != nil {
-			return err
-		}
-		identities[at] = identity
+	identities, err := i.ensurePlan(ctx, plan)
+	if err != nil {
+		return err
 	}
 	for _, identity := range identities {
 		if err := i.installOneDep(ctx, job, identity); err != nil {
@@ -46,6 +42,29 @@ func (i *installation) installPlan(
 		}
 	}
 	return nil
+}
+
+func (i *installation) ensurePlan(
+	ctx context.Context,
+	plan models.Plan,
+) ([]domain.Namespace, error) {
+	names := make([]domain.Namespace, len(plan))
+	for at, entry := range plan {
+		names[at] = entry.Namespace
+	}
+	leave, err := i.gate.EnterNames("install", names...)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	identities := make([]domain.Namespace, len(plan))
+	for at, name := range names {
+		identities[at], err = i.ensureDependency(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return identities, nil
 }
 
 func (i *installation) ensureDependency(

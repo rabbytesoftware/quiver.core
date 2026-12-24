@@ -12,6 +12,8 @@ import (
 )
 
 type Hooks interface {
+	Inheriting
+
 	OnRuntimeEnded(
 		fn func(
 			ctx context.Context,
@@ -73,12 +75,6 @@ type Hooks interface {
 		),
 	) error
 	OnRuntimePreinstalled(
-		fn func(
-			ctx context.Context,
-			rt domainRuntime.ArrowRuntime,
-		),
-	) error
-	OnRuntimeInherited(
 		fn func(
 			ctx context.Context,
 			rt domainRuntime.ArrowRuntime,

@@ -9,6 +9,18 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
 )
 
+type Moving interface {
+	MovedFolders() (map[domain.Namespace]domain.Namespace, error)
+	Rehome(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+		catalog func(
+			ctx context.Context,
+		) ([]domain.Namespace, error),
+	) error
+}
+
 func (s *store) Rehome(
 	ctx context.Context,
 	from domain.Namespace,

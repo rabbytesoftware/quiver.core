@@ -13,6 +13,22 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/pathsafe"
 )
 
+type Keeping interface {
+	OrderRemoval(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	KeepFolders(
+		ctx context.Context,
+		used []domain.Namespace,
+		unknown []domain.Namespace,
+	) error
+	FinishRemovals(
+		ctx context.Context,
+		catalog []domain.Namespace,
+	) error
+}
+
 func (s *store) KeepFolders(
 	ctx context.Context,
 	used []domain.Namespace,

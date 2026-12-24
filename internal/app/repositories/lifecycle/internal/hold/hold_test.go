@@ -192,3 +192,44 @@ func TestTake_ANameWrittenInCapitals_IsTheSame(
 	require.ErrorIs(t, err, apperrors.ErrStateViolation)
 	assert.True(t, names.IsTaken("github.com/user/app@STABLE"))
 }
+
+type noticed struct {
+	context.Context
+
+	asked chan struct{}
+}
+
+func (n *noticed) Done() <-chan struct{} {
+	select {
+	case n.asked <- struct{}{}:
+	default:
+	}
+	return n.Context.Done()
+}
+
+func TestTake_WhoIsInside_CanStillGoFurther(
+	t *testing.T,
+) {
+	names := hold.New()
+	leave, err := names.Enter("update", stable)
+	require.NoError(t, err)
+	waits := &noticed{Context: t.Context(), asked: make(chan struct{}, 1)}
+	taken := make(chan error, 1)
+	go func() {
+		_, err := names.Take(waits, stable)
+		taken <- err
+	}()
+	<-waits.asked
+
+	further, err := names.Enter("put back", stable)
+	require.NoError(t, err, "a switch that waits shuts nobody out who is inside")
+	further()
+	assert.False(t, names.IsTaken(stable))
+	_, err = names.Take(t.Context(), stable)
+	require.ErrorIs(t, err, apperrors.ErrStateViolation, "another switch comes too late")
+	leave()
+
+	require.NoError(t, <-taken)
+	_, err = names.Enter("update", stable)
+	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
+}

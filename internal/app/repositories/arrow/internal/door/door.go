@@ -8,10 +8,7 @@ import (
 
 type Door interface {
 	Passing
-
-	GuardNames(
-		guard Guard,
-	)
+	Guarded
 }
 
 type door struct {

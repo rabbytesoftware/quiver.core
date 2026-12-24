@@ -236,6 +236,17 @@ func TestSwitch_ThatItsStepsEndedIsWrittenLate_TheAppRanMeanwhile(
 			steps.end <- assert.AnError
 			return h
 		},
+		"all went well": func(t *testing.T) *harness {
+			h := newHarness(t)
+			h.enqueueSwitch("a")
+			h.start()
+			h.next("fetch v2", "a").end <- nil
+			steps := h.next("install", "a")
+			h.runSince(succeeded("a"))
+			h.queue.unwritable.Store(true)
+			steps.end <- nil
+			return h
+		},
 		"at a start": func(t *testing.T) *harness {
 			h := interruptedSwitch(t)
 			h.runSince(succeeded("a"))

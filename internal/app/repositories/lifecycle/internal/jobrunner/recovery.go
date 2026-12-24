@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -40,8 +41,13 @@ func (r *recovery) recover(
 	queue downloadjob.Queue,
 ) {
 	r.done = true
-	for _, job := range queue.Jobs {
-		if job.Stage.Finished() {
+	holdsNames := func(job downloadjob.Job) bool { return job.SwitchTo != "" }
+	unfinished := slices.DeleteFunc(slices.Clone(queue.Jobs), func(job downloadjob.Job) bool { return job.Stage.Finished() })
+	for _, job := range slices.DeleteFunc(slices.Clone(unfinished), holdsNames) {
+		r.recoverJob(ctx, job)
+	}
+	for _, job := range unfinished {
+		if !holdsNames(job) {
 			continue
 		}
 		r.recoverJob(ctx, job)
@@ -145,7 +151,7 @@ func (r *recovery) recordSteps(
 	if err != nil || !isOver {
 		return err
 	}
-	return r.queue.RecordSteps(context.WithoutCancel(ctx), job.ID)
+	return r.conclusion.RecordSteps(ctx, job)
 }
 
 func (r *recovery) concludeApart(

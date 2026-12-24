@@ -21,6 +21,8 @@ import (
 )
 
 type Advancer interface {
+	Versions
+
 	Advance(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -58,15 +60,6 @@ type Advancer interface {
 		ns domain.Namespace,
 		target domain.Available,
 		known *manifest.Fetched,
-	) (manifest.Fetched, error)
-	RefetchVersion(
-		ctx context.Context,
-		ns domain.Namespace,
-		release domain.Available,
-	) (manifest.Fetched, error)
-	FetchVersion(
-		ctx context.Context,
-		ns domain.Namespace,
 	) (manifest.Fetched, error)
 	InstalledManifest(
 		ctx context.Context,
@@ -191,6 +184,9 @@ func (a *advancer) Adopt(
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
 	defer leave()
+	if err := ReleaseName(ctx, a.store.ListRepository, a.axArrow, ns); err != nil {
+		return fmt.Errorf("adopt %s: %w", ns, err)
+	}
 	cache := cacheableAt(m, raw, filename, domain.Available{Ref: resolved.Ref, Commit: resolved.Commit})
 
 	exists, err := a.axArrow.Exists(ctx, ns.String())

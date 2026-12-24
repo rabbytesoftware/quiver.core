@@ -42,12 +42,12 @@ func (r *recording) copyAndRename(
 	folder string,
 ) error {
 	beside := []string{olderSuffix, labelSuffix}
-	copied, err := r.each(beside, copyFile, r.folder, folder)
+	_, err := r.each(beside, copyFile, r.folder, folder)
 	if err == nil {
 		err = r.rename(r.pathIn(r.folder), r.pathIn(folder))
 	}
 	if err != nil {
-		return errors.Join(err, r.unlink(copied, folder))
+		return errors.Join(err, r.unlink(beside, folder))
 	}
 	r.leaveNames(beside)
 	return nil

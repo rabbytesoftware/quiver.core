@@ -215,7 +215,7 @@ func (c *carrier) over(
 		return
 	}
 	c.apart(ctx, job.ID, func(ctx context.Context) error {
-		if err := c.queue.RecordSteps(context.WithoutCancel(ctx), job.ID); err != nil {
+		if err := c.conclusion.RecordSteps(ctx, job); err != nil {
 			return err
 		}
 		return c.conclusion.Conclude(ctx, job, apperrors.ErrInterrupted)

@@ -35,6 +35,9 @@ import (
 )
 
 type Runtime interface {
+	Handover
+	runtimeinternal.Inheriting
+
 	Prepare(
 		ctx context.Context,
 		order domainRuntime.RunOrder,
@@ -165,12 +168,6 @@ type Runtime interface {
 			rt domainRuntime.ArrowRuntime,
 		),
 	) error
-	OnRuntimeInherited(
-		fn func(
-			ctx context.Context,
-			rt domainRuntime.ArrowRuntime,
-		),
-	) error
 	OnSideChanged(
 		fn func(
 			ctx context.Context,
@@ -221,15 +218,6 @@ type Runtime interface {
 		ns domain.Namespace,
 	) error
 	Rest
-	EndRuns(
-		ctx context.Context,
-		jobID string,
-	) error
-	Inherit(
-		ctx context.Context,
-		from domain.Namespace,
-		to domain.Namespace,
-	) error
 	Forget(
 		ctx context.Context,
 		ns domain.Namespace,

@@ -233,3 +233,17 @@ func TestInstallAwaited_ItsEndCannotBeHeard(
 
 	assert.ErrorIs(t, l.installation().installAwaited(t.Context(), domainRuntime.RunOrder{Namespace: knownDep}), assert.AnError)
 }
+
+func TestCarryOut_WhatItNeedsIsHeldByNow_ListsNothing(
+	t *testing.T,
+) {
+	l := newLibrary()
+	i := l.installation()
+	i.gate = shutGate{}
+	l.arrow.AddDependencyFn = func(context.Context, domain.Namespace) (domain.Namespace, error) {
+		t.Error("a row was written")
+		return "", nil
+	}
+
+	assert.ErrorIs(t, i.CarryOut(t.Context(), installJob()), apperrors.ErrStateViolation)
+}

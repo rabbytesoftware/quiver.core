@@ -12,6 +12,10 @@ import (
 type Entrance interface {
 	Naming
 
+	EnterNames(
+		op string,
+		names ...domain.Namespace,
+	) (leave func(), err error)
 	RefuseHeld(
 		ctx context.Context,
 		op string,
@@ -36,6 +40,13 @@ func (e *entrance) EnterName(
 	ns domain.Namespace,
 ) (leave func(), err error) {
 	return e.names.Enter(op, ns)
+}
+
+func (e *entrance) EnterNames(
+	op string,
+	names ...domain.Namespace,
+) (leave func(), err error) {
+	return e.names.Enter(op, names...)
 }
 
 func (e *entrance) UseName(

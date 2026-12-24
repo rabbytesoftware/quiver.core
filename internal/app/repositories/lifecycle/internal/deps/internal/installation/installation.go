@@ -35,6 +35,7 @@ type installation struct {
 	arrow   Arrow
 	runtime Runtime
 	graph   Graph
+	gate    Entrance
 }
 
 func New(
@@ -57,5 +58,6 @@ func New(
 		arrow:   arrow,
 		runtime: runtime,
 		graph:   graph,
+		gate:    entrance,
 	}
 }

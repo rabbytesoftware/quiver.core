@@ -450,6 +450,7 @@ func TestSwitch_WhileItsAppIsOpen_OnlyUsingItIsFree(
 	for verb, err := range verbs {
 		assert.Equal(t, !free[verb], errors.Is(err, apperrors.ErrStateViolation), "%s: %v", verb, err)
 	}
+	require.EqualError(t, verbs["reset"], "cannot reset: arrow is waiting for its app to be closed, to switch to another version")
 	_, err = s.lc.EnterNeeds("add", &domain.Arrow{})
 	require.NoError(t, err)
 	s.graph.DeclaredFn = func(*domain.Arrow) []domain.Namespace { return []domain.Namespace{row} }

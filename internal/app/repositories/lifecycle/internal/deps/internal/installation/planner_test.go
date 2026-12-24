@@ -460,6 +460,13 @@ func TestRefresh_WhatIsMissingCannotBeTold(
 
 type shutGate struct{}
 
+func (shutGate) EnterNames(
+	string,
+	...domain.Namespace,
+) (leave func(), err error) {
+	return nil, apperrors.ErrStateViolation
+}
+
 func (shutGate) RefuseHeld(
 	context.Context,
 	string,

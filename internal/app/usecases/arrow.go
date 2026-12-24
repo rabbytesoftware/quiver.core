@@ -11,12 +11,15 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/switching"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
 type ArrowUsecase interface {
+	switching.Switching
+
 	Add(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -35,12 +38,6 @@ type ArrowUsecase interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.UpdateResult, error)
-	Switch(
-		ctx context.Context,
-		ns domain.Namespace,
-		selector string,
-		userVars map[string]string,
-	) (job downloadjob.Job, queued bool, err error)
 
 	List(
 		ctx context.Context,

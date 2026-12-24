@@ -31,6 +31,10 @@ import (
 )
 
 type Arrow interface {
+	advance.Versions
+	cataloguing.Renaming
+	door.Guarded
+
 	List(
 		ctx context.Context,
 		userInstalled *bool,
@@ -79,12 +83,6 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	Retarget(
-		ctx context.Context,
-		from domain.Namespace,
-		to domain.Namespace,
-		release models.Release,
-	) error
 	Advance(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -109,15 +107,6 @@ type Arrow interface {
 		ns domain.Namespace,
 		target domain.Available,
 		known *manifest.Fetched,
-	) (manifest.Fetched, error)
-	RefetchVersion(
-		ctx context.Context,
-		ns domain.Namespace,
-		release domain.Available,
-	) (manifest.Fetched, error)
-	FetchVersion(
-		ctx context.Context,
-		ns domain.Namespace,
 	) (manifest.Fetched, error)
 	InstalledManifest(
 		ctx context.Context,
@@ -162,10 +151,6 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	ReleaseName(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
 	MarkLastUsed(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -185,9 +170,6 @@ type Arrow interface {
 	)
 	HoldBadgeWhile(
 		settling func(ns domain.Namespace) bool,
-	)
-	GuardNames(
-		guard door.Guard,
 	)
 	CheckInstalledVersions(
 		ctx context.Context,

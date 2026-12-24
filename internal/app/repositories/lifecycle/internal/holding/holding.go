@@ -16,6 +16,8 @@ import (
 
 type Holding interface {
 	Manifests
+	Preparing
+
 	Folder(
 		ns domain.Namespace,
 	) string
@@ -25,7 +27,6 @@ type Holding interface {
 	Drop(
 		ns domain.Namespace,
 	) error
-	Prepare() (done func())
 	Sweep(
 		queueOf func() (downloadjob.Queue, error),
 	) error
