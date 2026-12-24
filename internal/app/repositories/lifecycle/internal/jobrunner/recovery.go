@@ -64,10 +64,7 @@ func (r *recovery) restoreOnce(
 ) {
 	rt, err := r.runtime.GetRuntime(ctx, ns)
 	if err == nil && isUpdating(rt) {
-		r.ledger.await(ns.String(), func(ctx context.Context) error {
-			r.restoreOnce(ctx, ns)
-			return nil
-		})
+		r.ledger.await(ns.String(), r.restoring(ns))
 		return
 	}
 	if err == nil {
@@ -76,6 +73,15 @@ func (r *recovery) restoreOnce(
 	if err != nil {
 		slog.WarnContext(ctx, "job runner: what was installed could not be restored, trying again at the next start",
 			"ns", ns, "err", err)
+	}
+}
+
+func (r *recovery) restoring(
+	ns domain.Namespace,
+) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		r.restoreOnce(ctx, ns)
+		return nil
 	}
 }
 
@@ -120,7 +126,7 @@ func (r *recovery) conclude(
 		return fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
 	}
 	if isCarrying(rt, job.ID) {
-		r.ledger.await(job.ID, func(ctx context.Context) error { return r.conclude(ctx, job) })
+		r.ledger.await(job.ID, r.concluding(job))
 		return nil
 	}
 	if !endedWell(rt, job.ID) {
@@ -135,6 +141,12 @@ func (r *recovery) conclude(
 		return r.finish(ctx, job, failureOf(err))
 	}
 	return r.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
+}
+
+func (r *recovery) concluding(
+	job downloadjob.Job,
+) func(ctx context.Context) error {
+	return func(ctx context.Context) error { return r.conclude(ctx, job) }
 }
 
 func (r *recovery) interrupt(

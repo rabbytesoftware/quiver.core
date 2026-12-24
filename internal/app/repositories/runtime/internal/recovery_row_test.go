@@ -646,15 +646,20 @@ func TestRecover_ACutOffUninstall_GoesByWhoWantedTheArrow(
 			_, err := ax.SendWait(t.Context(), seededRow{row: row})
 			require.NoError(t, err)
 			catalog := &mockCatalog{listResult: tc.catalogued}
-			stored := func(context.Context) ([]domain.Namespace, error) { return []domain.Namespace{testNs()}, nil }
 
-			runtimeinternal.RecoverTransients(t.Context(), catalog.listFn(), stored, ax, (&machine{}).wizard())
+			runtimeinternal.RecoverTransients(t.Context(), catalog.listFn(), onlyTestNs, ax, (&machine{}).wizard())
 
 			got, err := ax.Get(t.Context(), testNs().String())
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got.State)
 		})
 	}
+}
+
+func onlyTestNs(
+	context.Context,
+) ([]domain.Namespace, error) {
+	return []domain.Namespace{testNs()}, nil
 }
 
 func catalogueOf(
