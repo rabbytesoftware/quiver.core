@@ -16,6 +16,7 @@ import (
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
@@ -642,11 +643,7 @@ func TestAdd_Extension(
 		t.Run(tc.name, func(t *testing.T) {
 			axArrow, probed := newTestAsynxArrow(t), false
 			sendAll(t, axArrow, tc.before)
-			cat := cataloguing.New(r, axArrow,
-				func(context.Context, domain.Namespace, *domain.Arrow) error { probed = true; return nil },
-				func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
-				func(context.Context, domain.Namespace, *domain.Arrow, *domain.Arrow) error { return tc.fit },
-			)
+			cat := cataloguing.New(r, axArrow, markingProbe(&probed), starsNeverLearned, answering(tc.fit))
 
 			require.ErrorIs(t, cat.Add(t.Context(), testNs()), tc.wantErr)
 
@@ -655,6 +652,30 @@ func TestAdd_Extension(
 			assert.Equal(t, tc.wantErr != nil, err != nil)
 			assert.Equal(t, tc.want, row)
 		})
+	}
+}
+
+func markingProbe(
+	probed *bool,
+) func(context.Context, domain.Namespace, *domain.Arrow) error {
+	return func(context.Context, domain.Namespace, *domain.Arrow) error {
+		*probed = true
+		return nil
+	}
+}
+
+func starsNeverLearned(
+	context.Context,
+	domain.Namespace,
+) (*int, time.Time) {
+	return nil, time.Time{}
+}
+
+func answering(
+	err error,
+) advance.FitCheck {
+	return func(context.Context, domain.Namespace, *domain.Arrow, *domain.Arrow) error {
+		return err
 	}
 }
 

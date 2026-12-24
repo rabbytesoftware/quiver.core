@@ -148,14 +148,22 @@ func TestParents(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			hosted := &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Crowbar"}}
-			cat := &ucmocks.MockArrow{}
-			cat.ResolveManifestFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return hosted, tc.resolveErr }
-			cat.ParentVersionsFn = func(context.Context, domain.Namespace) ([]domain.Arrow, error) { return tc.kept, tc.keptErr }
+			cat := &ucmocks.MockArrow{ResolveManifestFn: always(hosted, tc.resolveErr)}
+			cat.ParentVersionsFn = always(tc.kept, tc.keptErr)
 
 			got, err := lookup.Parents(cat)(t.Context(), crowbar)
 
 			require.ErrorIs(t, err, tc.wantErr)
 			assert.Equal(t, tc.want, got)
 		})
+	}
+}
+
+func always[T any](
+	answer T,
+	err error,
+) func(context.Context, domain.Namespace) (T, error) {
+	return func(context.Context, domain.Namespace) (T, error) {
+		return answer, err
 	}
 }
