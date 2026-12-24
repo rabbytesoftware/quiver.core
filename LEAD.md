@@ -72,3 +72,14 @@ At 40c918ac (atlantis-pr-misc-runaway) and 4f2162a4, layout the rules don't allo
 ## 22:57Z
 Your open question (app/usecases/collection.go:82 and :122): yes to both. The members of a collection are resolved with `ResolveFoundArrow`, since the person named the collection and not each member, and the immediate repeats go: what a host refuses with a wait is asked again after that wait, everything else at the next look. One member that fails doesn't fail the others, and the answer says which couldn't be read, as today. Tests: a host that asks to wait is asked once; a member that fails leaves the rest. It goes on the misc branch with the others.
 A new rule of the owner, for everybody: never bring external libraries into Quiver's own code (no vendor folder, no copied or patched module).
+
+## 23:46Z
+From the owner's review of pull request #284. These go on claude/atlantis-pr-misc-runaway too, after what you are doing now, as commits of their own.
+28. No `internal` folder of a whole layer. `internal/app/internal` is an antipattern, and develop has none of its kind; a package's own `internal` (repositories/arrow/internal) stays as it is. In this pull request that is internal/app/internal, internal/app/repositories/internal and internal/api/internal.
+- app/internal/readmodel: gone. `sqlite.CloseDB` takes nil, and what closes and logs after a failed construction is a small function in internal/app/container.go, its only user.
+- app/internal/legacydevice: gone, see 29.
+- app/repositories/internal/{lookup, manifestrefresh, preinstalled, shelfconfig}: each to the package it serves (the preinstalled arrows to arrow, the shelves to recommendation, for example), or back into the container when it is only wiring. No new folder that collects helpers under another name.
+- api/internal/contractexample: a package beside its users in internal/api, unless only tests need it; then where the tests' helpers are.
+Behaviour, tests and coverage stay; 500 lines a file and 15 files a folder hold where things arrive.
+29. The devices of an earlier release come over the way the collections do: the device store gets the path of device_store.db and calls `sqlite.ImportLegacyFile`, so the container opens no second database, carries no `deviceDB` and has nothing to retire. What must stay: people who paired a device with the last stable release keep it, a second start imports nothing again, a file that can't be renamed is no error. A test from a file of that release's shape to a device that authenticates. Look whether `ImportLegacyDB` and `SetAsideLegacyFile` still need to be public.
+STATUS says where each folder went and why.
