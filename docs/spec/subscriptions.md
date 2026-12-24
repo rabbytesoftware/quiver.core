@@ -141,12 +141,11 @@ The repository container's `wireCallbacks()` registers cross-repository handlers
 | `Arrow.OnArrowUpdated` | `Graph.SyncDependencies(ctx, ns, arrow)` |
 | `Arrow.OnArrowRemoved` | `Graph.RemoveDependencies(ctx, ns)` then `Runtime.Forget(ctx, ns)` |
 
-The lifecycle repository (`app/repositories/lifecycle`) registers three further callbacks when the repositories container wires it (`wireLifecycle` → `lifecycle.Start`); no use case subscribes to anything:
+The lifecycle repository (`app/repositories/lifecycle`) registers two further callbacks when the repositories container wires it (`wireLifecycle` → `lifecycle.Start`); no use case subscribes to anything:
 
 | Source callback | Reaction |
 |---|---|
 | `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — stops the services that nothing needs any more, uninstalls orphaned dependencies, and hands an update's end to the settling (see [usecases.md § Services](usecases.md)) |
-| `Runtime.OnRuntimeRecovered` | lifecycle `onRuntimeRecovered` — an arrow that a restart left `absent` has nothing to restore, so the manifest kept for that is deleted, unless its row has moved on meanwhile |
 | `Downloads.OnChanged` | wakes the lifecycle's job runner |
 | `Runtime.OnRuntimeEnded` | `keepusage` (`container.go::wireUsage`) — after an `_install` or `_update` that succeeded, has the arrow's folder measured and recorded (`Arrow.RecordUsage`). It runs in the background: a walk of a big folder inside the subscriber would hold every later event of that runtime, and waiting there for the arrow aggregate could close a circle between the two aggregates' workers. The container's shutdown ends and waits for it after the runtime drained and before the arrow store closes |
 

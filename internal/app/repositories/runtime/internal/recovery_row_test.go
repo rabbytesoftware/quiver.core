@@ -2,7 +2,6 @@ package runtimeinternal_test
 
 import (
 	"context"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -256,14 +255,6 @@ func TestRecover_CoreIsAlreadyStopping_LeavesTheRow(
 	assert.Equal(t, row, got)
 }
 
-func stoppingOf(
-	stopped *domainRuntime.Execution,
-) domainRuntime.ArrowRuntime {
-	row := rowOf(domain.ArrowStateStopping, domain.MethodStop, 0, plainSteps())
-	row.Execution.Stops = stopped
-	return row
-}
-
 func TestRecover_TakenBack_KeepsItsRunAndOutput(
 	t *testing.T,
 ) {
@@ -373,32 +364,19 @@ func TestRecover_ACutOffUninstall_GoesByWhoWantedTheArrow(
 			row := rowOf(domain.ArrowStateUninstalling, domain.MethodUninstall, 0, plainSteps())
 			_, err := ax.SendWait(t.Context(), seededRow{row: row})
 			require.NoError(t, err)
-			var marked []domain.Namespace
+			var marked, takenAway []domain.Namespace
 			catalog := &mockCatalog{listResult: tc.catalogued}
 
 			runtimeinternal.RecoverTransients(t.Context(), catalog.listFn(), onlyTestNs, ax, (&machine{}).wizard(),
-				runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{MarkUninstalled: marking(&marked)}))
+				runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{MarkUninstalled: marking(&marked)}),
+				runtimeinternal.WithTakenAway(noting(&takenAway)))
 
 			got, err := ax.Get(t.Context(), testNs().String())
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got.State)
 			assert.Equal(t, tc.marked, marked)
+			assert.Equal(t, tc.marked, takenAway)
 		})
-	}
-}
-
-func marking(
-	marked *[]domain.Namespace,
-) func(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	return func(
-		_ context.Context,
-		ns domain.Namespace,
-	) error {
-		*marked = append(*marked, ns)
-		return assert.AnError
 	}
 }
 
@@ -484,19 +462,4 @@ func TestRecover_AMethodBesideThatCannotBeEnded_FailsWithTheReason(
 			Steps:       failedAtTheSecond("process 6000 was left behind when Core ended and can't be ended: permission denied"),
 		},
 	}, got)
-}
-
-func twoSteps() []domainRuntime.StepProgress {
-	steps := slices.Concat(plainSteps(), plainSteps())
-	steps[0].Status = domainRuntime.StepStatusCompleted
-	steps[1].Index, steps[1].Status = 1, domainRuntime.StepStatusRunning
-	return steps
-}
-
-func failedAtTheSecond(
-	message string,
-) []domainRuntime.StepProgress {
-	steps := twoSteps()
-	steps[1].Status, steps[1].Error = domainRuntime.StepStatusFailed, &message
-	return steps
 }

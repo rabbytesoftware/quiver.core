@@ -228,7 +228,7 @@ func TestRecovery_AJobOfALaterVersion_FailsAloneAndQuietly(
 ) {
 	h := newHarness(t)
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
-	h.runner = jobrunner.New(laterVersionQueue{jobQueue: h.queue}, h.core, performers, h.held)
+	h.runner = jobrunner.New(laterVersionQueue{jobQueue: h.queue}, h.core, performers, h.held, h.core.Lives)
 	h.enqueue("stage", "known")
 	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "verb", Namespace: nsOf("verb"), Verb: "teleport"}))
 
@@ -250,7 +250,7 @@ func TestRecovery_AVerbWithNothingToRecord_IsDoneWithItsRun(
 	h := newHarness(t)
 	h.core.runtimes[nsOf("a")] = succeeded("a")
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: plainPerformer{Performer: h.core}}
-	h.runner = jobrunner.New(h.queue, h.core, performers, h.held)
+	h.runner = jobrunner.New(h.queue, h.core, performers, h.held, h.core.Lives)
 	h.enqueue("a")
 	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
 
@@ -343,4 +343,42 @@ func TestRecovery_WhatIsLeftToRestore_WaitsUntilNoStepChangesItsArrow(
 			assert.Equal(t, []domain.Namespace{nsOf("gone")}, h.core.restoredOnes())
 		})
 	}
+}
+
+func TestRecovery_AStateNobodyCanRead_EndsTheJobAndRestoresAnyway(
+	t *testing.T,
+) {
+	for name, restErr := range map[string]error{"restored": nil, "its badge can't be written": assert.AnError} {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			h := newHarness(t)
+			h.core.listErr = apperrors.NewAffectedArrows(apperrors.ErrStateUnreadable, []domain.Namespace{nsOf("a")})
+			h.core.restErr = restErr
+			h.enqueue("a")
+			require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+			h.start()
+
+			assert.Equal(t, &downloadjob.Ending{
+				Outcome: downloadjob.StageFailed,
+				Code:    apperrors.CodeStateUnreadable,
+				Message: apperrors.ErrStateUnreadable.Error(),
+				Detail:  map[string]any{"namespaces": []any{nsOf("a").String()}},
+			}, h.reach("a", downloadjob.StageFailed).Ending)
+			assert.Equal(t, []domain.Namespace{nsOf("a")}, h.core.restoredOnes())
+		})
+	}
+}
+
+func TestRecovery_WhatIsLeftToRestore_IsRestoredThoughItsStateCannotBeRead(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.keepInstalled("gone")
+	h.core.readErr = apperrors.ErrStateUnreadable
+
+	h.start()
+
+	assert.Equal(t, []domain.Namespace{nsOf("gone")}, h.core.restoredOnes())
 }

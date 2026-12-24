@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/char2cs/asynx"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
@@ -442,4 +444,56 @@ func noopMarkLastUsed(
 	at time.Time,
 ) error {
 	return nil
+}
+
+func stoppingOf(
+	stopped *domainRuntime.Execution,
+) domainRuntime.ArrowRuntime {
+	row := rowOf(domain.ArrowStateStopping, domain.MethodStop, 0, plainSteps())
+	row.Execution.Stops = stopped
+	return row
+}
+
+func twoSteps() []domainRuntime.StepProgress {
+	steps := slices.Concat(plainSteps(), plainSteps())
+	steps[0].Status = domainRuntime.StepStatusCompleted
+	steps[1].Index, steps[1].Status = 1, domainRuntime.StepStatusRunning
+	return steps
+}
+
+func failedAtTheSecond(
+	message string,
+) []domainRuntime.StepProgress {
+	steps := twoSteps()
+	steps[1].Status, steps[1].Error = domainRuntime.StepStatusFailed, &message
+	return steps
+}
+
+func noting(
+	noted *[]domain.Namespace,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) {
+		*noted = append(*noted, ns)
+	}
+}
+
+func marking(
+	marked *[]domain.Namespace,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		*marked = append(*marked, ns)
+		return assert.AnError
+	}
 }

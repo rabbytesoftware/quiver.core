@@ -57,20 +57,30 @@ func TestRuntimeStart_TellsTheLifecycleOfTheRowsAndOfEachLateEnd(
 		endedLate func(
 			ctx context.Context,
 		),
+		takenAway func(
+			ctx context.Context,
+			ns domain.Namespace,
+		),
 	) {
 		calls = append(calls, "recover")
+		takenAway(ctx, "github.com/user/dep@v1")
 		endedLate(ctx)
 	}}
 	lc := &ucmocks.MockLifecycle{
 		StopUnneededFn: func(context.Context) { calls = append(calls, "stop unneeded services") },
 		MockLifecycleLateEnds: ucmocks.MockLifecycleLateEnds{OnEndedLateFn: func(context.Context) {
 			calls = append(calls, "ended late")
+		}, OnTakenAwayFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) {
+			calls = append(calls, "taken away "+ns.String())
 		}},
 	}
 
 	NewRuntimeUsecase(&ucmocks.MockArrow{}, rt, lc).Start(t.Context())
 
-	assert.Equal(t, []string{"recover", "ended late", "stop unneeded services"}, calls)
+	assert.Equal(t, []string{"recover", "taken away github.com/user/dep@v1", "ended late", "stop unneeded services"}, calls)
 }
 
 func TestRuntimeUsecase_ReservedVariable_RejectedOnEveryEntryPoint(

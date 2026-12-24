@@ -2,6 +2,7 @@ package usecases
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -145,15 +146,8 @@ func (u *arrowUsecase) Remove(
 		return fmt.Errorf("remove: %w", err)
 	}
 
-	state, err := u.runtime.GetState(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("remove: get state: %w", err)
-	}
-
-	if state.IsActive() {
-		return fmt.Errorf("remove: %w", apperrors.ErrStateViolation)
-	}
-	if err := u.refuseBeside(ctx, ns); err != nil {
+	err = u.requireAtRest(ctx, ns)
+	if err != nil && !errors.Is(err, apperrors.ErrStateUnreadable) {
 		return fmt.Errorf("remove: %w", err)
 	}
 
@@ -169,6 +163,20 @@ func (u *arrowUsecase) Remove(
 	}
 
 	return u.arrow.Remove(ctx, ns)
+}
+
+func (u *arrowUsecase) requireAtRest(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	state, err := u.runtime.GetState(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get state: %w", err)
+	}
+	if state.IsActive() {
+		return apperrors.ErrStateViolation
+	}
+	return u.refuseBeside(ctx, ns)
 }
 
 func (u *arrowUsecase) refuseBeside(

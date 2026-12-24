@@ -18,7 +18,11 @@ type recovery struct {
 	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
 	holding    Holding
-	done       bool
+	lives      func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) (bool, error)
+	done bool
 }
 
 func newRecovery(
@@ -27,8 +31,14 @@ func newRecovery(
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
 	holding Holding,
+	lives func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) (bool, error),
 ) *recovery {
-	return &recovery{ledger: ledger, queue: queue, runtime: runtime, performers: performers, holding: holding}
+	return &recovery{
+		ledger: ledger, queue: queue, runtime: runtime, performers: performers, holding: holding, lives: lives,
+	}
 }
 
 func (r *recovery) recover(
@@ -67,7 +77,7 @@ func (r *recovery) restoreOnce(
 		r.ledger.await(ns.String(), r.restoring(ns))
 		return
 	}
-	if err == nil {
+	if err == nil || errors.Is(err, apperrors.ErrStateUnreadable) {
 		err = r.restore(ctx, downloadjob.Job{Namespace: ns, Verb: downloadjob.VerbUpdate})
 	}
 	if err != nil {
@@ -121,11 +131,14 @@ func (r *recovery) conclude(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	living, err := r.runtime.JobRuns(ctx, job.ID)
-	if err != nil {
-		return fmt.Errorf("find the runs of %s: %w", job.ID, err)
+	lives, err := r.lives(ctx, job)
+	if errors.Is(err, apperrors.ErrStateUnreadable) {
+		return r.giveUp(ctx, job, err)
 	}
-	if len(living) > 0 {
+	if err != nil {
+		return err
+	}
+	if lives {
 		r.ledger.await(job.ID, r.concluding(job))
 		return nil
 	}
@@ -165,6 +178,19 @@ func (r *recovery) interrupt(
 		slog.WarnContext(ctx, "job runner: what was installed could not be restored", "job", job.ID, "ns", job.Namespace, "err", err)
 	}
 	return r.finish(ctx, job, failureOf(apperrors.ErrInterrupted))
+}
+
+func (r *recovery) giveUp(
+	ctx context.Context,
+	job downloadjob.Job,
+	reason error,
+) error {
+	slog.ErrorContext(ctx, "job runner: how a job went can't be read", "job", job.ID, "ns", job.Namespace, "err", reason)
+	if err := r.restore(ctx, job); err != nil {
+		slog.WarnContext(ctx, "job runner: what was installed is restored without its badge, or at the next start",
+			"job", job.ID, "ns", job.Namespace, "err", err)
+	}
+	return r.finish(ctx, job, failureOf(reason))
 }
 
 func (r *recovery) restore(

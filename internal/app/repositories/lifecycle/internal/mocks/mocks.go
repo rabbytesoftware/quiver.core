@@ -268,13 +268,7 @@ type MockRuntime struct {
 	JobRunsFn        func(
 		ctx context.Context,
 		jobID string,
-	) ([]domain.Namespace, error)
-	OnRuntimeRecoveredFn func(
-		fn func(
-			ctx context.Context,
-			rt domainRuntime.ArrowRuntime,
-		),
-	) error
+	) (living, unread []domain.Namespace, err error)
 	MethodsFn           func(arrow domain.Arrow) []domain.MethodEntry
 	ForgottenNamespaces []domain.Namespace
 	ForgetErr           error
@@ -347,15 +341,6 @@ func (m *MockRuntime) BeginUpdate(
 ) error {
 	if m.BeginUpdateFn != nil {
 		return m.BeginUpdateFn(ctx, order)
-	}
-	return nil
-}
-
-func (m *MockRuntime) OnRuntimeEnded(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
-) error {
-	if m.OnRuntimeEndedFn != nil {
-		return m.OnRuntimeEndedFn(fn)
 	}
 	return nil
 }

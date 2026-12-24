@@ -9,6 +9,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/goodbye"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -29,6 +30,11 @@ type recovery struct {
 	endedLate func(
 		ctx context.Context,
 	)
+	takenAway func(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
+	goodbyes     goodbye.List
 	dependencies map[domain.Namespace]bool
 }
 
@@ -54,6 +60,19 @@ func WithLateEnds(
 	}
 }
 
+func WithTakenAway(
+	takenAway func(
+		ctx context.Context,
+		ns domain.Namespace,
+	),
+) RecoveryOption {
+	return func(
+		r *recovery,
+	) {
+		r.takenAway = takenAway
+	}
+}
+
 func RecoverTransients(
 	ctx context.Context,
 	listArrows func(ctx context.Context) ([]models.ArrowView, error),
@@ -69,10 +88,10 @@ func RecoverTransients(
 		attacher:  w,
 		recovered: make(chan struct{}),
 		endedLate: func(context.Context) {},
+		takenAway: func(context.Context, domain.Namespace) {},
 
 		dependencies: dependenciesIn(catalogued),
 	}
-	defer close(r.recovered)
 	for _, opt := range opts {
 		opt(r)
 	}
@@ -83,6 +102,8 @@ func RecoverTransients(
 		rows.Go(r.recovering(ctx, ns))
 	}
 	_ = rows.Wait()
+	close(r.recovered)
+	r.tellTakenAway(ctx)
 }
 
 func (r *recovery) recovering(

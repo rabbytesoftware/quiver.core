@@ -21,6 +21,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/prefetch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/runlist"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/siderun"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/stopping"
@@ -95,6 +96,10 @@ type Runtime interface {
 		ctx context.Context,
 		endedLate func(
 			ctx context.Context,
+		),
+		takenAway func(
+			ctx context.Context,
+			ns domain.Namespace,
 		),
 	)
 	Shutdown(
@@ -348,9 +353,14 @@ func (s *runtimeRepository) Start(
 	endedLate func(
 		ctx context.Context,
 	),
+	takenAway func(
+		ctx context.Context,
+		ns domain.Namespace,
+	),
 ) {
 	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard,
-		runtimeinternal.WithHooks(s.reactions), runtimeinternal.WithLateEnds(endedLate))
+		runtimeinternal.WithHooks(s.reactions), runtimeinternal.WithLateEnds(endedLate),
+		runtimeinternal.WithTakenAway(takenAway))
 	s.exposure.StartRenewal(ctx)
 }
 
@@ -381,7 +391,7 @@ func (s *runtimeRepository) GetState(
 		if errors.Is(err, asynxModels.ErrNotFound) {
 			return domain.ArrowStateAbsent, nil
 		}
-		return "", err
+		return "", readfault.Of(ns, err)
 	}
 	return got.State, nil
 }
@@ -395,7 +405,7 @@ func (s *runtimeRepository) GetRuntime(
 		if errors.Is(err, asynxModels.ErrNotFound) {
 			return nil, nil
 		}
-		return nil, err
+		return nil, readfault.Of(ns, err)
 	}
 	return &got, nil
 }

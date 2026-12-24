@@ -9,6 +9,6 @@ import (
 func (m *MockRuntime) JobRuns(
 	_ context.Context,
 	_ string,
-) ([]domain.Namespace, error) {
-	return nil, nil
+) (living, unread []domain.Namespace, err error) {
+	return nil, nil, nil
 }

@@ -19,6 +19,7 @@ func (r *recovery) row(
 	ns domain.Namespace,
 ) {
 	if err := r.axRuntime.Preload(ctx, ns.String()); err != nil {
+		slog.ErrorContext(ctx, "crash recovery: a row can't be read and stays as it is", "ns", ns, "err", err)
 		return
 	}
 	rt, err := r.axRuntime.Get(ctx, ns.String())
@@ -240,6 +241,7 @@ func (r *recovery) interrupt(
 	r.closeSurface(ns, rt)
 	if r.dependencies[ns] && rt.State == domain.ArrowStateUninstalling {
 		r.markUninstalled(ctx, ns)
+		r.goodbyes.Add(ns)
 	}
 }
 
@@ -262,6 +264,14 @@ func (r *recovery) markUninstalled(
 	}
 	if err := r.hooks.MarkUninstalled(ctx, ns); err != nil {
 		slog.WarnContext(ctx, "crash recovery: stamping the catalog failed", "ns", ns, "err", err)
+	}
+}
+
+func (r *recovery) tellTakenAway(
+	ctx context.Context,
+) {
+	for _, ns := range r.goodbyes.Take() {
+		r.takenAway(ctx, ns)
 	}
 }
 
@@ -315,6 +325,7 @@ func (r *recovery) tellEnded(
 	if ctx.Err() != nil {
 		return
 	}
+	r.tellTakenAway(context.WithoutCancel(ctx))
 	r.endedLate(context.WithoutCancel(ctx))
 }
 

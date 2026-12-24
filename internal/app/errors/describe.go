@@ -43,6 +43,7 @@ func namedErrors() []namedError {
 		{ErrDownloadFailed, CodeDownloadFailed, downloadFailedSentence},
 		{ErrChecksumMismatch, CodeChecksumMismatch, nil},
 		{ErrReleaseMoved, CodeReleaseMoved, nil},
+		{ErrStateUnreadable, CodeStateUnreadable, nil},
 		{ErrStepFailed, CodeStepFailed, nil},
 		{ErrInterrupted, CodeInterrupted, nil},
 		{ErrOutputNotFound, CodeOutputNotFound, outputNotFoundSentence},

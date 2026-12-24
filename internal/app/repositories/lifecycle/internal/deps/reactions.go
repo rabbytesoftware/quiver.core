@@ -52,12 +52,19 @@ func (d *deps) onUninstallEnded(
 	if !rt.LastReturn.Succeeded() {
 		return
 	}
-	plan, err := d.graph.Resolve(ctx, rt.Ref)
+	d.RetireNeedsOf(ctx, rt.Ref)
+}
+
+func (d *deps) RetireNeedsOf(
+	ctx context.Context,
+	gone domain.Namespace,
+) {
+	plan, err := d.graph.Resolve(ctx, gone)
 	if err != nil {
 		return
 	}
 	for _, entry := range plan {
-		d.retireWithout(ctx, entry.Namespace, rt.Ref)
+		d.retireWithout(ctx, entry.Namespace, gone)
 	}
 }
 

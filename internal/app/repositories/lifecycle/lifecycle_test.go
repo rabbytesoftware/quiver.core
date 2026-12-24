@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	queuemocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/mocks"
@@ -160,67 +161,48 @@ func TestLifecycle_WhatWasInstalledIsKeptUntilItIsUninstalled(
 	assert.NoFileExists(t, kept)
 }
 
-type recoveredCase struct {
-	name    string
-	left    domain.ArrowState
-	now     domain.ArrowState
-	readErr error
-	isGone  bool
-}
-
-func TestLifecycle_AnArrowThatIsGoneAfterARestart_KeepsNoManifest(
+func TestLifecycle_ADependencyWhoseUninstallWasCutOff_TakesItsNeedsWithIt(
 	t *testing.T,
 ) {
-	testCases := []recoveredCase{
-		{name: "its uninstall was cut off", left: domain.ArrowStateAbsent, now: domain.ArrowStateAbsent, isGone: true},
-		{name: "it is still installed", left: domain.ArrowStateReady, now: domain.ArrowStateReady},
-		{name: "it is updated again meanwhile", left: domain.ArrowStateAbsent, now: domain.ArrowStateUpdating},
-		{name: "its row can't be read", left: domain.ArrowStateAbsent, readErr: assert.AnError},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(
-			t *testing.T,
-		) {
-			checkRecovered(t, tc)
-		})
-	}
-}
-
-func checkRecovered(
-	t *testing.T,
-	tc recoveredCase,
-) {
-	recovered := make(chan func(
-		context.Context,
-		domainRuntime.ArrowRuntime,
-	), 1)
+	needed := domain.Namespace("github.com/user/needed@v1")
+	var uninstalled []domain.Namespace
 	rt := &mocks.MockRuntime{
-		OnRuntimeRecoveredFn: func(
-			fn func(
-				context.Context,
-				domainRuntime.ArrowRuntime,
-			),
-		) error {
-			recovered <- fn
-			return nil
-		},
 		GetStateFn: func(
 			context.Context,
 			domain.Namespace,
 		) (domain.ArrowState, error) {
-			return tc.now, tc.readErr
+			return domain.ArrowStateReady, nil
+		},
+		BeginUninstallFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+			_ map[string]string,
+		) error {
+			uninstalled = append(uninstalled, ns)
+			return nil
 		},
 	}
-	h := newLifecycle(t, &mocks.MockArrow{}, rt, &mocks.MockGraph{})
-	require.NoError(t, h.lc.Start())
+	arrow := &mocks.MockArrow{GetFn: func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, error) {
+		return &domain.Arrow{}, nil
+	}}
+	graph := &mocks.MockGraph{ResolveFn: func(
+		context.Context,
+		domain.Namespace,
+	) (models.Plan, error) {
+		return models.Plan{{Namespace: needed, Type: domain.ToolDep}}, nil
+	}}
+	h := newLifecycle(t, arrow, rt, graph)
 	kept := filepath.Join(h.root, vault.FolderName(row), "installed.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(kept), 0o750))
 	require.NoError(t, os.WriteFile(kept, []byte("{}"), 0o600))
 
-	(<-recovered)(t.Context(), domainRuntime.ArrowRuntime{Ref: row, State: tc.left})
+	h.lc.OnTakenAway(t.Context(), row)
 
-	_, err := os.Stat(kept)
-	assert.Equal(t, tc.isGone, os.IsNotExist(err))
+	assert.NoFileExists(t, kept)
+	assert.Equal(t, []domain.Namespace{needed}, uninstalled)
 }
 
 func TestLifecycle_StopUnneededServices(

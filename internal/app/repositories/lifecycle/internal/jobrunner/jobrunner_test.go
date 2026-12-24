@@ -133,7 +133,7 @@ func TestJobRunner_StopLeavesTimeForWhatStopsAfterIt(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		queue := deafQueue{asked: make(chan struct{}, 1), answer: make(chan struct{})}
-		runner := jobrunner.New(queue, nil, nil, holding.New(t.TempDir()))
+		runner := jobrunner.New(queue, nil, nil, holding.New(t.TempDir()), nil)
 		runner.Start(t.Context())
 		synctest.Wait()
 		began := time.Now()

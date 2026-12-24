@@ -2,9 +2,9 @@ package runlist
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -17,7 +17,7 @@ type RunList interface {
 	JobRuns(
 		ctx context.Context,
 		jobID string,
-	) ([]domain.Namespace, error)
+	) (living, unread []domain.Namespace, err error)
 }
 
 type runList struct {
@@ -45,13 +45,9 @@ func New(
 func (l *runList) ServiceRuns(
 	ctx context.Context,
 ) ([]domain.Namespace, error) {
-	known, err := l.known(ctx)
+	found, _, err := l.matching(ctx, isServiceRun)
 	if err != nil {
 		return nil, fmt.Errorf("service runs: %w", err)
-	}
-	found, unreadable := l.matching(ctx, known, isServiceRun)
-	if unreadable != nil {
-		slog.WarnContext(ctx, "runtime: state unreadable, not counted as a service", "err", unreadable)
 	}
 	return found, nil
 }
@@ -59,50 +55,67 @@ func (l *runList) ServiceRuns(
 func (l *runList) JobRuns(
 	ctx context.Context,
 	jobID string,
-) ([]domain.Namespace, error) {
-	known, err := l.known(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("job runs: %w", err)
-	}
-	found, unreadable := l.matching(ctx, known, func(
+) (living, unread []domain.Namespace, err error) {
+	living, unread, err = l.matching(ctx, func(
 		rt domainRuntime.ArrowRuntime,
 	) bool {
 		return rt.Execution != nil && rt.Execution.JobID == jobID
 	})
-	if unreadable != nil {
-		return nil, fmt.Errorf("job runs: %w", unreadable)
+	if err != nil {
+		return nil, nil, fmt.Errorf("job runs: %w", err)
 	}
-	return found, nil
+	return living, unread, nil
 }
 
 func (l *runList) matching(
 	ctx context.Context,
-	known []domain.Namespace,
 	isWanted func(
 		rt domainRuntime.ArrowRuntime,
 	) bool,
-) (found []domain.Namespace, unreadable error) {
-	for _, ns := range known {
-		rt, err := l.read(ctx, ns)
-		unreadable = errors.Join(unreadable, err)
-		isFound := rt != nil && isWanted(*rt)
-		if !isFound {
-			continue
-		}
-		found = append(found, ns)
+) (found, unread []domain.Namespace, err error) {
+	known, err := l.known(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
-	return found, unreadable
+	read := l.readAll(ctx, known)
+	unread = slices.DeleteFunc(slices.Clone(known), func(
+		ns domain.Namespace,
+	) bool {
+		_, isRead := read[ns]
+		return isRead
+	})
+	found = slices.DeleteFunc(known, func(
+		ns domain.Namespace,
+	) bool {
+		return read[ns] == nil || !isWanted(*read[ns])
+	})
+	return found, unread, nil
 }
 
-func (l *runList) read(
+func (l *runList) readAll(
+	ctx context.Context,
+	known []domain.Namespace,
+) map[domain.Namespace]*domainRuntime.ArrowRuntime {
+	read := make(map[domain.Namespace]*domainRuntime.ArrowRuntime, len(known))
+	for _, ns := range known {
+		rt, err := l.current(ctx, ns)
+		logUnreadable(ctx, ns, err)
+		if err != nil {
+			continue
+		}
+		read[ns] = rt
+	}
+	return read
+}
+
+func logUnreadable(
 	ctx context.Context,
 	ns domain.Namespace,
-) (*domainRuntime.ArrowRuntime, error) {
-	rt, err := l.current(ctx, ns)
+	err error,
+) {
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", ns, err)
+		slog.WarnContext(ctx, "runtime: state unreadable, its run is not counted", "ns", ns, "err", err)
 	}
-	return rt, nil
 }
 
 func isServiceRun(

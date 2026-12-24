@@ -41,6 +41,10 @@ func New(
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
 	holding Holding,
+	lives func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) (bool, error),
 ) JobRunner {
 	crew := newCrew()
 	ledger := newLedger(queue, crew.wake)
@@ -51,7 +55,7 @@ func New(
 		holding:  holding,
 		crew:     crew,
 		ledger:   ledger,
-		recovery: newRecovery(ledger, queue, runtime, performers, holding),
+		recovery: newRecovery(ledger, queue, runtime, performers, holding, lives),
 		sizer:    sizer,
 		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier),
 		carrier:  carrier,

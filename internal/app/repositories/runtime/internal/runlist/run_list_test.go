@@ -60,16 +60,17 @@ func TestJobRuns_AreTheOnesOfThatJobAlone(
 	testCases := map[string][]domain.Namespace{
 		"job-1": {"g/library@v1", "h/app@v1"},
 		"job-2": {"i/other@v1"},
-		"job-3": nil,
+		"job-3": {},
 	}
 	for jobID, want := range testCases {
 		t.Run(jobID, func(
 			t *testing.T,
 		) {
-			runs, err := fakeRuns("").JobRuns(t.Context(), jobID)
+			living, unread, err := fakeRuns("").JobRuns(t.Context(), jobID)
 
 			require.NoError(t, err)
-			assert.Equal(t, want, runs)
+			assert.Equal(t, want, living)
+			assert.Empty(t, unread)
 		})
 	}
 }
@@ -84,17 +85,18 @@ func TestRuns_AnUnreadableListIsAnError(
 	}, nil)
 
 	_, serviceErr := unreadable.ServiceRuns(t.Context())
-	_, jobErr := unreadable.JobRuns(t.Context(), "job-1")
+	_, _, jobErr := unreadable.JobRuns(t.Context(), "job-1")
 
 	require.ErrorIs(t, serviceErr, assert.AnError)
 	require.ErrorIs(t, jobErr, assert.AnError)
 }
 
-func TestJobRuns_ARowThatCannotBeRead_IsAnError(
+func TestJobRuns_ARowThatCannotBeRead_IsNamed(
 	t *testing.T,
 ) {
-	runs, err := fakeRuns("f/other@v1").JobRuns(t.Context(), "job-1")
+	living, unread, err := fakeRuns("f/other@v1").JobRuns(t.Context(), "job-1")
 
-	require.ErrorIs(t, err, assert.AnError)
-	assert.Empty(t, runs)
+	require.NoError(t, err)
+	assert.Equal(t, []domain.Namespace{"g/library@v1", "h/app@v1"}, living)
+	assert.Equal(t, []domain.Namespace{"f/other@v1"}, unread)
 }

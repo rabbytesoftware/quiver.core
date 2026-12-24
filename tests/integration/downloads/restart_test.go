@@ -131,6 +131,7 @@ func (s *DownloadsSuite) TestRestart_KilledWhileUpdating_TheInstalledVersionIsTh
 	}{
 		{"the vault has its manifest", s.keepVaultFiles},
 		{"the vault has lost its manifest", s.loseVaultFiles},
+		{"the state of another arrow can't be read", s.spoilAnother},
 	}
 	for _, tc := range testCases {
 		s.Run(tc.name, func() { s.checkKilledWhileUpdating(tc.vault) })
@@ -141,6 +142,13 @@ func (s *DownloadsSuite) keepVaultFiles(
 	_ string,
 	_ string,
 ) {
+}
+
+func (s *DownloadsSuite) spoilAnother(
+	home string,
+	_ string,
+) {
+	kit.SpoilRuntime(s.T(), home, kit.NSFor("quiver-test/another", "v1"))
 }
 
 func (s *DownloadsSuite) loseVaultFiles(
@@ -199,4 +207,63 @@ func (s *DownloadsSuite) checkKilledWhileUpdating(
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, stateDeadline)
 	s.Len(files.RangesAsked("before"), 1, "the steps of the installed version take it away")
 	s.Empty(files.RangesAsked("after"))
+}
+
+func (s *DownloadsSuite) TestRestart_AStateNobodyCanRead_IsSaidAndTheArrowCanBeAddedAgain() {
+	files := kit.NewFileServer(s.T())
+	url, release := files.ServeHalf("held", contentOf("held"))
+	defer release()
+	gone := files.Serve("gone", nil)
+	before := s.manifestFolder(map[string]string{"cut": versioned("before", gone, runStep("echo updated"))})
+	after := s.manifestFolder(map[string]string{"cut": versioned("after", gone, runStep(`curl -sf -o held "`+url+`"`))})
+	ns, home := kit.NSFor("quiver-test/cut", "v1"), s.T().TempDir()
+	daemon := kit.StartDaemon(s.T(), home, before)
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), ns))
+	kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, ns, "install"), kit.Finished)
+	daemon.Kill()
+	daemon = kit.StartDaemon(s.T(), home, after)
+	jobID := kit.Begin(s.T(), daemon.Client, ns, "update")
+	kit.WaitForStep(s.T(), daemon.Client, ns)
+	daemon.Kill()
+	kit.SpoilRuntime(s.T(), home, ns)
+
+	daemon = kit.StartDaemon(s.T(), home, after)
+
+	job := kit.WaitForJob(s.T(), daemon.Client, jobID, kit.Finished)
+	s.Require().NotNil(job.Failure)
+	s.Equal("state_unreadable", job.Failure.Code)
+	s.Equal(map[string]any{"namespaces": []any{ns}}, job.Failure.Detail)
+	s.Require().NoError(daemon.RemoveArrow(s.T().Context(), ns))
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), ns))
+	again := kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, ns, "install"), kit.Finished)
+	s.Equal("done", again.Stage, "%+v", again.Failure)
+	kit.WaitForArrowState(s.T(), daemon.Client, ns, domain.ArrowStateReady)
+}
+
+func (s *DownloadsSuite) TestRestart_KilledWhileTakingADependencyAway_WhatItNeededGoesToo() {
+	files := kit.NewFileServer(s.T())
+	url, release := files.ServeHalf("held", contentOf("held"))
+	defer release()
+	baseNS, libraryNS, appNS := kit.NSFor("quiver-test/base", "v1"), kit.NSFor("quiver-test/library", "v1"), kit.NSFor("quiver-test/app", "v1")
+	library := dependingOn(baseNS, runStep("echo installed"))
+	arrows := s.manifestFolder(map[string]string{
+		"base":    installing(runStep("echo installed")),
+		"library": strings.Replace(library, "echo uninstalled", `'curl -sf -o gone "`+url+`"'`, 1),
+		"app":     dependingOn(libraryNS, runStep("echo installed")),
+	})
+	home := s.T().TempDir()
+	daemon := kit.StartDaemon(s.T(), home, arrows)
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), appNS))
+	kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, appNS, "install"), kit.Finished)
+	_, _, err := daemon.ExecuteMethod(s.T().Context(), appNS, "uninstall", nil)
+	s.Require().NoError(err)
+	kit.WaitForStep(s.T(), daemon.Client, libraryNS)
+	files.WaitHeld()
+
+	daemon.Kill()
+	restarted := kit.StartDaemon(s.T(), home, arrows)
+
+	kit.WaitForArrowState(s.T(), restarted.Client, libraryNS, domain.ArrowStateAbsent)
+	files.WaitDropped()
+	kit.WaitForArrowState(s.T(), restarted.Client, baseNS, domain.ArrowStateAbsent)
 }

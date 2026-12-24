@@ -1,10 +1,18 @@
 package mocks
 
-import "context"
+import (
+	"context"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+)
 
 type MockLifecycleLateEnds struct {
 	OnEndedLateFn func(
 		ctx context.Context,
+	)
+	OnTakenAwayFn func(
+		ctx context.Context,
+		ns domain.Namespace,
 	)
 }
 
@@ -13,5 +21,14 @@ func (m *MockLifecycleLateEnds) OnEndedLate(
 ) {
 	if m.OnEndedLateFn != nil {
 		m.OnEndedLateFn(ctx)
+	}
+}
+
+func (m *MockLifecycleLateEnds) OnTakenAway(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if m.OnTakenAwayFn != nil {
+		m.OnTakenAwayFn(ctx, ns)
 	}
 }

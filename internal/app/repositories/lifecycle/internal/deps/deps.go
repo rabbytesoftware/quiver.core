@@ -76,6 +76,14 @@ type Deps interface {
 	StopUnneeded(
 		ctx context.Context,
 	)
+	Needs(
+		ctx context.Context,
+		ns domain.Namespace,
+	) []domain.Namespace
+	RetireNeedsOf(
+		ctx context.Context,
+		gone domain.Namespace,
+	)
 }
 
 type deps struct {

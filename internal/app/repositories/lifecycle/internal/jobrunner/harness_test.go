@@ -169,20 +169,18 @@ func (f *fakeCore) GetRuntime(
 	return f.runtimes[ns], f.readErr
 }
 
-func (f *fakeCore) JobRuns(
+func (f *fakeCore) Lives(
 	_ context.Context,
-	jobID string,
-) ([]domain.Namespace, error) {
+	job downloadjob.Job,
+) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	runs := make([]domain.Namespace, 0, len(f.runtimes))
-	for ns, rt := range f.runtimes {
-		if rt == nil || rt.Execution == nil || rt.Execution.JobID != jobID {
-			continue
+	for _, rt := range f.runtimes {
+		if rt != nil && rt.Execution != nil && rt.Execution.JobID == job.ID {
+			return true, f.listErr
 		}
-		runs = append(runs, ns)
 	}
-	return runs, f.listErr
+	return false, f.listErr
 }
 
 func (f *fakeCore) becomes(
@@ -310,7 +308,7 @@ func newHarness(
 		},
 	}
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core}
-	h.runner = jobrunner.New(queue, h.core, performers, h.held)
+	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.core.Lives)
 	require.NoError(t, queue.OnChanged(h.changed))
 	stored.Ready()
 	t.Cleanup(func() { require.NoError(t, h.runner.Stop(context.Background())) })

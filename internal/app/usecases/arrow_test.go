@@ -262,6 +262,30 @@ func TestArrowAdd_PropagatesError(t *testing.T) {
 	}
 }
 
+func TestArrowRemove_AStateNobodyCanRead_DoesNotKeepTheArrow(
+	t *testing.T,
+) {
+	unreadable := apperrors.NewAffectedArrows(apperrors.ErrStateUnreadable, []domain.Namespace{"test/arrow@v1"})
+	rt := &ucmocks.MockRuntime{GetStateFn: func(
+		context.Context,
+		domain.Namespace,
+	) (domain.ArrowState, error) {
+		return "", unreadable
+	}}
+	var removed []domain.Namespace
+	a := &ucmocks.MockArrow{RemoveFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		removed = append(removed, ns)
+		return nil
+	}}
+
+	require.NoError(t, newArrowUC(a, &ucmocks.MockGraph{}, rt).Remove(t.Context(), "test/arrow@v1"))
+
+	assert.Equal(t, []domain.Namespace{"test/arrow@v1"}, removed)
+}
+
 func TestArrowRemove_GetStateError(t *testing.T) {
 	expected := errors.New("state error")
 	rt := &ucmocks.MockRuntime{

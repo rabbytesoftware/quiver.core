@@ -548,7 +548,16 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (bool, error)
-	StartFn          func(ctx context.Context, endedLate func(ctx context.Context))
+	StartFn func(
+		ctx context.Context,
+		endedLate func(
+			ctx context.Context,
+		),
+		takenAway func(
+			ctx context.Context,
+			ns domain.Namespace,
+		),
+	)
 	ShutdownFn       func(ctx context.Context) error
 	OnRuntimeEndedFn func(fn func(
 		ctx context.Context,
@@ -686,9 +695,13 @@ func (m *MockRuntime) Start(
 	endedLate func(
 		ctx context.Context,
 	),
+	takenAway func(
+		ctx context.Context,
+		ns domain.Namespace,
+	),
 ) {
 	if m.StartFn != nil {
-		m.StartFn(ctx, endedLate)
+		m.StartFn(ctx, endedLate, takenAway)
 	}
 }
 

@@ -39,6 +39,12 @@ type catFuncs struct {
 	listArrows      func(ctx context.Context) ([]models.ArrowView, error)
 }
 
+func nothingTakenAway(
+	context.Context,
+	domain.Namespace,
+) {
+}
+
 func nothingEnded(
 	context.Context,
 ) {
@@ -177,7 +183,7 @@ func TestStart_DoesNotPanic(
 	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	lc.Start(context.Background(), nothingEnded)
+	lc.Start(context.Background(), nothingEnded, nothingTakenAway)
 }
 
 func TestShutdown_NilWizard(t *testing.T) {
@@ -554,7 +560,7 @@ func TestStart_WithCatalogListError(
 	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	lc.Start(context.Background(), nothingEnded)
+	lc.Start(context.Background(), nothingEnded, nothingTakenAway)
 }
 
 // ─── emitNamedCmd — helper for subscription tests ────────────────────────────
@@ -1459,7 +1465,7 @@ func TestStart_AServiceThatIsTakenBackKeepsItsPortsBeforeTheRenewal(
 		ID: "run", Method: domain.MethodExecute, Family: domainRuntime.Family{ProcessID: server}, Ports: []string{"GAME_PORT"}, Service: true,
 	})
 
-	h.repo.Start(t.Context(), nothingEnded)
+	h.repo.Start(t.Context(), nothingEnded, nothingTakenAway)
 
 	assert.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
 	assert.Empty(t, renewingWhenTold)
@@ -1516,7 +1522,7 @@ func TestStart_LeavesClosingWhatNoRunNeedsToTheRenewal(
 	h := hostServer(t, &mocks.Netbridge{OnExpose: func(string, []string) { t.Error("a port was asked for") }})
 	h.be(t, domain.ArrowStateRunning, &domainRuntime.Execution{Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}})
 
-	h.repo.Start(t.Context(), nothingEnded)
+	h.repo.Start(t.Context(), nothingEnded, nothingTakenAway)
 	require.NoError(t, h.repo.Shutdown(t.Context()))
 
 	assert.Equal(t, []string{"start renewal"}, h.nb.Calls())
@@ -1542,7 +1548,7 @@ func TestAwaitStopped_EndsWithTheStopHoweverItEnds(
 	}{
 		{name: "by itself", end: func(t *testing.T, h *serverHost) { (<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess) }},
 		{name: "by a reset", end: func(t *testing.T, h *serverHost) { require.NoError(t, h.repo.Forget(t.Context(), gameServer)) }},
-		{name: "by recovery", end: func(t *testing.T, h *serverHost) { h.repo.Start(t.Context(), nothingEnded) }},
+		{name: "by recovery", end: func(t *testing.T, h *serverHost) { h.repo.Start(t.Context(), nothingEnded, nothingTakenAway) }},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

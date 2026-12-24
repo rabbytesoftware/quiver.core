@@ -242,7 +242,7 @@ func (u *runtimeUsecase) runtimeOrAbsent(
 func (u *runtimeUsecase) Start(
 	ctx context.Context,
 ) {
-	u.runtime.Start(ctx, u.lifecycle.OnEndedLate)
+	u.runtime.Start(ctx, u.lifecycle.OnEndedLate, u.lifecycle.OnTakenAway)
 	u.lifecycle.StopUnneededServices(ctx)
 }
 

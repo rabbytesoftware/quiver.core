@@ -39,5 +39,6 @@ const (
 	CodeUnauthorized              = "unauthorized"
 	CodeNoSurface                 = "no_surface"
 	CodeExecutionSuperseded       = "execution_superseded"
+	CodeStateUnreadable           = "state_unreadable"
 	CodeInternal                  = "internal"
 )
