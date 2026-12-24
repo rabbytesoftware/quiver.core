@@ -481,3 +481,18 @@ func TestStore_ListsAndNamesWhatItProjected(
 	require.NoError(t, err)
 	assert.Equal(t, arrow.Namespace, identity)
 }
+
+func TestGetDetail_UncataloguedPreview_ClassifiesThroughTheManifold(
+	t *testing.T,
+) {
+	v := &mocks.Vault{GetArrowFile: vault.ManifestFile{Content: []byte("raw")}}
+	m := &mocks.Manifold{
+		ParseArrowResult: &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "crowbar"}},
+		SnapshotResult:   selectorSnapshot(),
+	}
+
+	got, err := newTestReaderWithVaultManifold(t, v, m).GetDetail(context.Background(), selectorBare.WithRef("nightly"))
+
+	require.NoError(t, err)
+	assert.Equal(t, domain.SelectorPointerChannel, got.Metadata.SelectorKind)
+}

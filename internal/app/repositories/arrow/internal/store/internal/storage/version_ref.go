@@ -8,11 +8,8 @@ import (
 )
 
 type VersionRef struct {
-	Namespace domain.Namespace
-	Metadata  domain.Arrow
-	// LastVersionCheckAt lives outside Metadata's JSON blob — see
-	// arrowVersionRow — so a caller already holding a VersionRef from a plain
-	// read can decide version-check staleness without a second query.
+	Namespace          domain.Namespace
+	Metadata           domain.Arrow
 	LastVersionCheckAt time.Time
 }
 

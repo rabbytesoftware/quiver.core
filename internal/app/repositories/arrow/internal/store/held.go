@@ -30,17 +30,6 @@ func (r *storeService) resolveRefless(
 	return arrow, nil
 }
 
-func (r *storeService) resolveAtTarget(
-	ctx context.Context,
-	ns domain.Namespace,
-) (*domain.Arrow, bool) {
-	if r.manifold == nil {
-		return nil, false
-	}
-	_, arrow, err := r.ResolveInstall(ctx, ns, Preview())
-	return arrow, err == nil
-}
-
 // heldPreview serves a refless ns from what the vault already holds for its
 // repository, whatever the age, so neither a restart nor an arrow search has
 // already shown makes a view wait on the host. The host is asked behind the
