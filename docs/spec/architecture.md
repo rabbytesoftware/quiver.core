@@ -78,11 +78,13 @@ Engines that need event sourcing (`netbridge`) hold their own private Asynx aggr
 | `latest.json` | Which run is the newest one. It is written aside and renamed over the old one, so it is always whole |
 | `<run>.log` | What the run printed last. The program itself writes to it, opened for appending |
 | `<run>.old` | The older half |
-| `<run>.json` | Whether text before the older half was removed, so a first line that was cut can be left out after a restart too |
+| `<run>.json` | Whether text before the older half was removed, so a first line that was cut can be left out after a restart too, and who may still print into the run: the processes of its program, by number and birth |
 
 When `<run>.log` holds half of `output.max_bytes` (10 MB by default), its text is copied to the older half and the file is emptied, because the program goes on writing to the same one. Reading joins both.
 
 **A run owns its files.** A new run of the method gets files of its own and becomes the newest one. The files of the run before it are removed when its last reader is done, so somebody who still reads it reads it to its end, and Windows, which refuses to remove a file that is open, has nothing to refuse. What couldn't be removed is tried again with every tick, and a start of a method removes every run that `latest.json` doesn't name.
+
+**A run whose program still prints stays until it stops.** A program that a step left behind, or a browser that is left alone, goes on writing to the file of its run. Unlinking that file wouldn't stop it, and on macOS and Linux it would fill the disk where nobody sees it. So the runtime repository notes the processes of a run with the engine as they become known (`NoteWriters`), and a run that was replaced or whose arrow was removed is only leaving while one of them still runs: every tick keeps it to `output.max_bytes`, and it is deleted once its last reader is done and its last writer has ended. The note is in the run's own `<run>.json`, so this goes on after a restart of Core too.
 
 A line written in the instant between the copy and the emptying can be lost. Only a program that prints more than half the limit in one run can meet this. While Core is away nothing keeps the limit; it is kept again from the moment the run is followed.
 
@@ -262,6 +264,7 @@ For the full type catalog see [domain.md](domain.md). For namespaces and `namesp
 | `core/paths` | Concrete on-disk path resolution with per-path mutex on `MkdirAll`. Bridges metadata templates to absolute paths (`Events()`, `Store()`, `Namespaces()`, `Logs()`, plus `*At(homeDir)` variants for tests). |
 | `core/logger` | `slog` initialization. Stderr-only when disabled; rotating file under `logs/Quiver.log` plus stdout when enabled. |
 | `core/shutdown` | Bounded release of what a process holds: `Sequence` and `Split` run ordered phases, `Share` is a part of the time a context has left, and `Group` owns background work, so a stop refuses more of it, cancels what runs and waits for it. Work started with `Linger` gets half of the time a stop has before it is cancelled. `Wait` refuses more too, but lets what runs finish. |
+| `core/starter` | Who started this Core: reads the id out of `QUIVER_STARTED_BY`, takes the variable out of the environment at once, and makes the environment that hands it on to the Core an update starts. |
 | `core/tick` | Waiting for the next tick or for a length of time, until a context ends. |
 | `core/filelock` | An exclusive lock on a file that the system lets go of when its process ends. The file names who held it last. |
 | `core/turn` | `Turn[K]` lets work on one key wait for the work before it on the same key, for as long as its context allows. Work on two keys never waits for each other. |

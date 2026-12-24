@@ -338,7 +338,15 @@ Two Cores on one folder would each follow, end and record the same programs. So 
 
 A file system without locks (some network shares) refuses the lock itself. Core then starts without it and says so in the log, since a second Core in that folder would stay unnoticed.
 
-A second Core waits as long as the phases above can take, because after a self-update the new Core starts while the old one still ends. If the folder isn't free by then it says which folder is in use and exits without having opened a store. It listens before it waits, so that of two Cores started at once one loses the socket and ends before it touches a store. While it waits, a small server on a loan of that listener (`gateway.Lender`, `api/v0/starting`) answers `starting` and takes a shutdown over the local socket. It then gives the loan back, and no connection is lost in between.
+A second Core waits as long as the phases above can take, because after a self-update the new Core starts while the old one still ends. If the folder isn't free by then it says which folder is in use and exits without having opened a store. It listens before it waits, so that of two Cores started at once one loses the socket and ends before it touches a store.
+
+### What a starting Core says
+
+From the moment the socket is bound until the API serves, a small server on a loan of that listener (`gateway.Lender`, `api/v0/starting`, given by `internal/notice.go`) answers `starting` with the reason of the moment, and takes a shutdown over the local socket. So a client can tell a Core that migrates a big store from one that hangs, and the updater waits for the first as long as it says so.
+
+A shutdown that comes this early ends the wait for the folder at once. Data that is being opened or migrated is finished first: the engines get a context without that cancellation, and Core leaves when it has everything open, through the phases above, without having begun its work. When it comes before anything was opened, nothing is.
+
+The server then takes no more connections and answers every one it has already accepted, for 2 seconds at most. The ones after that go to the API itself, so no request, and above all no request to stop, is lost in between. `http.Server.Shutdown` isn't used for this: it drops a request that it reads after it was called.
 
 ### Who ends an idle Core
 

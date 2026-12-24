@@ -132,7 +132,7 @@ The handle returned from `Start` and `Attach`.
 
 ## Events
 
-Seven event kinds, all carried in a single `Event` struct.
+Eight event kinds, all carried in a single `Event` struct.
 
 | Kind | Fields populated | When emitted |
 |------|------------------|--------------|
@@ -140,6 +140,7 @@ Seven event kinds, all carried in a single `Event` struct.
 | `step.completed` | `StepIndex` | After a step's handler returns `nil` |
 | `step.failed` | `StepIndex`, `Err`, `Printed` | After a step's handler returns a non-nil error and the context is not yet cancelled. `Printed` is the part of the output this step wrote |
 | `pid` | `Process` | Emitted by the run handler immediately after `runtime.Start` returns a process; carries its number and birth |
+| `left` | `Left` | Emitted by the `run` handler, and by the follower of an attached process, when a program is over and some of its processes go on: the ones a step left behind and the ones that never counted. `Event.Writers()` is everybody known to print into the run's file |
 | `surface` | `Surface` | Emitted by the `run` handler before it starts a process whose step has a `ui` node, with the interface it opens (`title`, `mode`, `path`, and `dir` for static) |
 | `surface.closed` | none | Emitted by the same `run` handler when that process ends, whatever the outcome (exit code, signal, failure to start, timeout, cancel). The socket is released then |
 | `ended` | `Outcome` | The last event, before the channel closes |
@@ -151,7 +152,8 @@ The app layer subscribes to these via `drain` in `internal/app/repositories/runt
 | `step.started` | `AdvanceStep{ToStatus: running}` |
 | `step.completed` | `AdvanceStep{ToStatus: completed}` |
 | `step.failed` | `AdvanceStep{ToStatus: failed, Error: …, Output: …}`, with the last lines of what that step printed |
-| `pid` | `RecordPID{Process: …}` |
+| `pid` | `RecordPID{Process: …}`, and the transcript notes who prints |
+| `left` | None. The transcript notes who still prints ([architecture.md](architecture.md#where-output-lives)) |
 | `surface` | `SetSurface{Namespace, ExecutionID, Surface}`, then a readiness probe records `ready` (see [surface.md](surface.md)) |
 | `surface.closed` | `ClearSurface{Namespace, ExecutionID}`, then `CloseSurface` releases the socket. Dropped, with nothing released, when the execution has been superseded; sent through the same version-conflict retry as the other commands |
 | `ended` | (loop exits; `EndExecution{Outcome, Left}` follows, or `stop.EndRun` when a `_stop` has taken the row over by then) |
@@ -168,7 +170,7 @@ The dispatch table is fixed at construction time. Eight step types map to eight 
 
 | Step type | Handler | Description |
 |-----------|---------|-------------|
-| `run` | `internal/step/run` | Spawns a shell-wrapped command; emits `EventKindPID` after start, and again when another process of the program has to be named; blocks on `Wait` until the program is over, which in `_execute` is when nobody of it is left, and in every other method 30 seconds after its first process has ended at the latest ([runtime.md § Process](runtime.md#process)); non-zero exit returns `ErrNonZeroExit`. When the step has a `ui` node, the handler validates it and emits `EventKindSurface` before starting the process, and defers `EventKindSurfaceClosed` so every way out closes it; it serves nothing. A listening ui requires `ARROW_UI_LISTEN` in `req.Vars` (else `run.ErrNoSocket`, and nothing starts); a `static` ui resolves its directory inside the workdir with symlinks followed, refusing an escape or a non-directory (`run.ErrBadStaticDir`), and is reported ready |
+| `run` | `internal/step/run` | Spawns a shell-wrapped command; emits `EventKindPID` after start, and again when another process of the program has to be named; blocks on `Wait` until the program is over, which in `_execute` is when nobody of it is left, and in every other method 30 seconds after its first process has ended at the latest (`stepPatience` in `wizard.go`, handed to the runner) ([runtime.md § Process](runtime.md#process)); non-zero exit returns `ErrNonZeroExit`. When the step has a `ui` node, the handler validates it and emits `EventKindSurface` before starting the process, and defers `EventKindSurfaceClosed` so every way out closes it; it serves nothing. A listening ui requires `ARROW_UI_LISTEN` in `req.Vars` (else `run.ErrNoSocket`, and nothing starts); a `static` ui resolves its directory inside the workdir with symlinks followed, refusing an escape or a non-directory (`run.ErrBadStaticDir`), and is reported ready |
 | `fetch` | `internal/step/download` | Downloads URL → `WorkDir`-relative or absolute destination via `internal/core/fns`; expands `${VAR}` references using `req.Vars` |
 | `signal` | `internal/step/signal` | Signals the target of the run with a `SignalKind` (graceful/kill/interrupt). In a `_stop` it then waits for the program to end, for its `timeout` at most. Without a target it returns `ErrNoProcess` |
 | `dependencies` | `internal/step/dependencies` | Calls the `Executor` injected at `New`; if `nil`, a no-op |

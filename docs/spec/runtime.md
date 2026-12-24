@@ -89,10 +89,10 @@ There is no `Shutdown`. The Wizard owns it and ends work through contexts.
 
 One goroutine waits for all of it, sets the exit code and closes `Done`. It waits for the first process without taking its exit status away, so the number can't be used again while the family is read for the first time (`awaitFirst`, one file for each system). After that it looks every 100 milliseconds whether a process it knows still runs, and asks the system for the family once a second, or as soon as none of them runs.
 
-**Every other method waits for what a step left behind, but not without an end.** An uninstaller often hands over to a copy of itself, so ending with the first process would be too early. An installer may leave a service running for good, so waiting for all of them would never end. `Config.Patience` is the time a step waits after its first process has ended: 30 seconds, one constant in `runner/step_request.go`, and zero, which is no limit, for `_execute`. The step's own `timeout` still counts, so it never waits longer than that.
+**Every other method waits for what a step left behind, but not without an end.** An uninstaller often hands over to a copy of itself, so ending with the first process would be too early. An installer may leave a service running for good, so waiting for all of them would never end. `Config.Patience` is the time a step waits after its first process has ended: 30 seconds, one constant in `wizard.go` that is handed down to the runner, and zero, which is no limit, for `_execute`. The step's own `timeout` still counts, so it never waits longer than that.
 
 - What still runs after that is left alone. It isn't ended, it doesn't count, the log names its number and its name, and the method goes on with the exit code of the first process. That is so too when the `timeout` runs out during this wait. A `timeout` that runs out while the first process still runs is a failure and ends the program, as before.
-- When the run is cancelled during this wait, all of the program is ended.
+- A person who cancels the run during this wait ends all of the program. Core that ends or updates itself leaves it alone, as the 30 seconds would have. The two are told apart by the cause of the context: `shutdown.Group` cancels with `shutdown.ErrEnding`.
 - An app the arrow has on the machine, and what that app started, doesn't hold the step at all (`Config.IsApart`). The shelf names it (`Expected`): the app it placed before, and each declared desktop entry whose program is there by then. An entry with `path: auto` is known only after it was placed, so the first install of such an arrow waits the 30 seconds when its installer opens the app. The app is found as a running one afterwards ([wizard.md](wizard.md)).
 
 When the context of a process ends, `os/exec` calls the process's own `kill`, which ends the whole program through the same `Program` that a stop uses. A signal step says how a program is asked to quit; a context that ends is not a question.
@@ -103,19 +103,21 @@ When the context of a process ends, `os/exec` calls the process's own `kill`, wh
 
 A program is a process and what it started. `Program` answers for all of it.
 
-- `Signal(kind)` signals what is left of the program, and says `ErrNotRunning` when nothing is.
+- `Look()` reads the family anew. It is the only one that changes what is known: who belongs to the program, who is spared, whether it is the browser. Everything below only answers from the last look.
+- `Signal(ctx, kind)` signals what is left of the program, and says `ErrNotRunning` when nothing is. The context bounds it.
 - `AwaitEnd(ctx, patience)` waits until nothing is left. It says `ErrStillRunning` when the patience is over and the error of the context when that ended first.
 - `Left()` is what is left: the process itself, or one of those that belong to it, and nil when the program is gone.
 - `Linger(ctx, every, patience, moved)` follows the program like `Follow`, for `patience` at most.
+- `Present()` is everybody who still runs, those that don't count too.
 - `Rest()` describes who is left, and `Without(isApart)` is the same program without those processes and what they started.
 
-The row keeps who the program is, not only which process runs (`domain/runtime.Family`): the group, the first process (`First`, set as soon as another one is named), what is the arrow's own (`Own`, its folder and the app it placed elsewhere) and whether the arrow is the person's browser itself (`IsBrowser`). A stop and a Core that was restarted open the program from the row, so they need all of it.
+The row keeps who the program is, not only which process runs (`domain/runtime.Family`): the group, the first process (`First`, set as soon as another one is named), what is the arrow's own (`Own`, its folder and the app it placed elsewhere), whether the arrow is the person's browser itself (`IsBrowser`) and which processes are left alone (`Spared`). A stop and a Core that was restarted open the program from the row, so they need all of it.
 
 ### macOS and Linux
 
 A process Core starts leads a group of its own, and what it starts is in that group. Its first process can be gone while others of the group still run, so the group is what counts as the program.
 
-A group's number can be used again as well, so it is signalled only under one rule: **a process of the group that Core has verified still runs and is still in it.** While one member lives, the system gives the group's number to nobody else. The list of verified members is read again before each signal and with every look while waiting, so a program that hands over from one process to the next stays known. When no verified member is left, nothing is signalled, also when a group with that number exists.
+A group's number can be used again as well, so it is signalled only under one rule: **a process of the group that Core has verified still runs and is still in it.** While one member lives, the system gives the group's number to nobody else. The list of verified members is read again before each signal and with every look while waiting, so a program that hands over from one process to the next stays known. When no verified member is left, nothing is signalled, also when a group with that number exists. Each process is known once, by number and birth, however often Core looks and also when the group isn't known, so each is signalled once.
 
 An app the system opened may not lead a group. Then only the process itself is signalled.
 
@@ -123,11 +125,13 @@ A process that leaves the group on purpose, with `setsid` for example as a daemo
 
 ### The person's browser
 
-An app that opens a web page starts the browser below itself when the browser wasn't running. Then the browser is in the app's group or job, and it would keep the arrow running and be ended with it. So **the person's default browser and everything it started don't count, and are never signalled**: not by a stop, not by recovery, not when Core ends. The others of the group are then signalled one by one, and Core looks again until nobody new is there.
+An app that opens a web page starts the browser below itself when the browser wasn't running. Then the browser is in the app's group or job, and it would keep the arrow running and be ended with it. So **the person's default browser and everything it started don't count, and are never signalled**: not by a stop, not by recovery, not when Core ends. The others of the group are then signalled one by one, and Core looks again until nobody new is there. A program that starts others faster than that is not chased for ever: the rounds end with the patience of the stop or the step, 30 seconds unless the manifest says otherwise. What is left then counts as still running, and `End` goes on to `kill`, which has a limit of its own.
 
-`internal/browser` owns the question and has one interface: `Is` this process the person's browser, and who `Among` these belongs to it. Two exceptions keep an arrow whole:
+**Once left alone, always left alone.** Whoever was found to be the browser, and everybody seen below it, is kept with number and birth as `Spared` on the row. A person who changes their default browser meanwhile, or a viewer that outlives the browser that opened it, changes nothing about that, and neither does a restart of Core. A process that is new counts by what it is when it is first seen.
 
-- **The arrow is that browser.** It is decided when the run starts, from the program its command names, or when the first process turns into it, and stays on the row.
+`internal/browser` owns the question and has one interface: `Is` this process the person's browser, is its program named in a command (`IsNamedIn`), and who `Among` these belongs to it. The system is asked for the default browser when a run starts and then at most once a minute, and all runs share the answer. Two exceptions keep an arrow whole:
+
+- **The arrow is that browser.** It is decided when the run starts, from its command, or when the first process turns into it, and stays on the row. Any word of the command that names the browser's program counts, also behind an assignment, `cd x &&`, `start ""` or a variable, and in a command handed to another shell. A page that is only opened, with `xdg-open` or `start https://…`, names no program and doesn't make the arrow the browser.
 - **It is the arrow's own.** A program in the arrow's folder, or the app the arrow placed, always counts, whatever it is called.
 
 | System | How the browser is found |
@@ -145,6 +149,8 @@ On Linux the lists are read in the order of the specification: `$XDG_CURRENT_DES
 | Its program is the one `Exec` names, links followed, or lies in the same folder, unless that folder is on `PATH` or one of the system's own (`/usr/lib`, `/usr/libexec`) | Browsers whose `Exec` or link leads to the program itself |
 | `Exec` names a script, and its program has the same file name as the script. The name a process gives itself isn't asked | Distributions that start the browser through a script of the same name |
 
+A shell or an interpreter (`sh`, `python3`, `cmd.exe`, `rundll32.exe` and the like) is never taken for the browser by its path or its name, on any system, when the browser's entry starts with one. Then only the two certain signs count.
+
 The last sign is a guess, so the log names the number and the path once. `xdg-open` counts as part of the browser while the browser is all it started, unless it is the arrow's own command.
 
 **What isn't covered on Linux:** a script that stays as the browser's parent, or that starts a program of another name; another helper that stays and waits for the browser (`kde-open`, `gio`); a browser that isn't the default. Those count as part of the arrow. **Without a desktop's lists, on a server or in a container, nobody can tell, and everything counts.**
@@ -153,7 +159,7 @@ The last sign is a guess, so the log names the number and the path once. `xdg-op
 
 Windows has no groups. The program is the process, its descendants, and whoever is in its Job Object. The job is named after the first process and holds what that process starts, so a process stays known when the one between it and the first has ended. The row keeps the first process for this: whoever opens the program later finds the same job, also when the row names another process by then. A program can start something outside the job, and then it is found as a descendant. If the job can't be made, the log says so and descendants are all there is.
 
-Three kinds aren't seen. A program that leaves the job (`CREATE_BREAKAWAY_FROM_JOB`) and whose parent has ended; one that a service, the task scheduler or Explorer starts on request, because it was never below the arrow; and, after a crash of Core, the siblings of the process on the row, because the job's name goes with the last handle on it, and Core held that.
+Three kinds aren't seen. A program that leaves the job (`CREATE_BREAKAWAY_FROM_JOB`) and whose parent has ended; one that a service, the task scheduler or Explorer starts on request, because it was never below the arrow; and, after any restart of Core, a crash or an ordinary one, the siblings of the process on the row, because the job's name goes with the last handle on it, and Core held that. The process on the row itself, and what is below it, is followed as before.
 
 Each one is verified: a process counts as a child only if it is younger than its parent, because Windows leaves the parent's number on a process after the parent has ended. Core opens a handle on each one, verifies it again through the list, ends it and waits for it. While a handle is held its number can't be used again. It then looks for what was started in the meantime, until there is nothing new.
 
@@ -204,7 +210,7 @@ On Windows a wrapped step hands its command line over whole (`SysProcAttr.CmdLin
 | `Describe` | The parent, the name, the start and the path of the processes it is given | The same | The same |
 | `Family` | `kern.proc.pgrp` | The group in `stat` | The parents in the snapshot, with births compared, and the members of the job |
 
-`List` skips a program whose path can't be read. On macOS it also skips one whose path isn't absolute, because a program can write what it likes there. `Describe` skips neither. `Entry.StartedAt` is only for choosing the oldest of several, and for not taking a process for the child of a younger one; it follows the clock and identifies nobody.
+`List` skips a program whose path can't be read. On macOS it also skips one whose path isn't absolute, because a program can write what it likes there. `Describe` skips neither, and a program asks it only about processes it hasn't settled: on Windows about each one once, on macOS and Linux with the first 60 looks at each, because a process there can turn into another program (`exec`). `Entry.StartedAt` is only for choosing the oldest of several, and for not taking a process for the child of a younger one; it follows the clock and identifies nobody.
 
 ---
 
@@ -220,6 +226,8 @@ A process gets one file for both kinds of output, opened for appending. It is th
 |---------|-----------------|---------|
 | `process/` | `unix.go`; `darwin.go` and `linux.go` for `awaitFirst` | `windows.go` |
 | `job/` | — | `job_windows.go` |
+| `browser/` | `darwin.go`; `linux.go`, `defaults_linux.go`, `key_file_linux.go`, `launcher_linux.go` | `windows.go` |
+| `command/` | `unix.go` | `windows.go` |
 | `program/` | `unix.go` | `windows.go`, `tree_windows.go` |
 | `proclist/` | `darwin.go`; `linux.go`, `linux_stat.go` | `windows.go`, `family_windows.go` |
 
