@@ -215,3 +215,9 @@ Then the full checks and FINISHED. That hash is joined.
 58. The rest of 56: the target was recorded before Core was asked to stop, the swap is rolled back afterwards, and the job already says done. A job never says done for what is undone. Either the job is finished only when nothing can roll the swap back any more, or the rollback itself takes the job's end back to what happened (failed, with the end of Core as its reason), also when that is only seen at the next start, in the same step that puts the row right. Choose the one that has one owner and no second write that Core's end can lose. Test: Core ends exactly between the record and the end of the swap, then starts again; the job, the row and the files say the same.
 59. `quiver update` that can't tell a Core that left from a network that broke both streams within five seconds: it says only what it knows. When Core answers again it asks which version runs and tells that; when it doesn't, it says that the connection was lost and that the update may have gone on, with a failing exit code. Test both.
 The shutdown case of 56 against a whole Core belongs to 58's test if that can be done without a wait on time.
+
+## 22:54Z
+From the review of 432e2fdb..030ee638 (rules agree), into the same small state as 58 and 59:
+60. `turnedRuntime.turns` gets a channel for each job and never drops it, so it grows as long as Core runs. A turn goes when nobody holds it or waits for it; a begin, a cancel and an end that come together still share one. Test: after many jobs none is left; a waiter that gives up leaves none.
+61. No test covers that `ledger.close()` keeps a late pause from waking the runner (`isClosed`).
+62. One parameter a line, in tests too: `AdvanceFn` and `TargetUnmovedFn` (`holdSettling`) in lifecycle_test.go, the func type of `checkBeginDuringTheTurn` in turned_runtime_test.go.
