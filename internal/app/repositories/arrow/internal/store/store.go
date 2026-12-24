@@ -50,53 +50,31 @@ type Store interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
-	// ResolveInstall settles the identity a namespace is installed under and
-	// what that identity resolves to right now: a refless namespace follows
-	// its repository's default channel, any other keeps its ref as the
-	// selector. The manifest is the one at the resolved commit; it is cached
-	// only when CacheWhenAbsent is given and the identity has no row yet.
 	ResolveInstall(
 		ctx context.Context,
 		ns domain.Namespace,
 		opts ...InstallOption,
 	) (identity domain.Namespace, arrow *domain.Arrow, err error)
-	// ResolveAdoption settles the identity ns is catalogued under exactly as
-	// ResolveInstall does, then resolves resolvedRef, against a live
-	// snapshot, as state that identity already has installed: a ref the
-	// remote does not hold is not found, and one the selector could never
-	// resolve to is an invalid namespace. The manifest is the one at
-	// resolvedRef's commit; nothing is cached.
 	ResolveAdoption(
 		ctx context.Context,
 		ns domain.Namespace,
 		resolvedRef string,
 	) (Adoption, error)
-	// CachedAtCommit is the manifest the vault holds for identity at
-	// target's exact commit, under the identity or at target's ref.
 	CachedAtCommit(
 		ctx context.Context,
 		identity domain.Namespace,
 		target domain.Available,
 	) (*domain.Arrow, vault.ManifestFile, bool)
-	// KnownAbsent reports whether a fetch already found no manifest at
-	// target's commit: a local read, no request.
 	KnownAbsent(
 		ctx context.Context,
 		identity domain.Namespace,
 		target domain.Available,
 	) bool
-	// RecordAbsent marks target's ref as holding no manifest at target's
-	// commit, so a version check stops offering it.
 	RecordAbsent(
 		ctx context.Context,
 		identity domain.Namespace,
 		target domain.Available,
 	)
-	// CheckDrift reports what arrow's selector points at when that differs
-	// from what arrow has installed, nil when it is current. ok is false
-	// whenever the remote could not answer, and the caller must then record
-	// nothing. It reads the remote live, bypassing the snapshot cache: its
-	// callers are already rate-limited to one check per version-check TTL.
 	CheckDrift(
 		ctx context.Context,
 		arrow domain.Arrow,
@@ -110,48 +88,28 @@ type Store interface {
 		q models.SearchQuery,
 	) ([]models.CatalogHit, error)
 
-	// Project makes an arrow readable. The caller decides when, because the
-	// order against the reactions that run alongside it is what keeps the read
-	// model honest.
 	Project(
 		ctx context.Context,
 		arrow domain.Arrow,
 	) error
-	// ProjectForget is Project's mirror: it takes the arrow back out of the
-	// read model.
 	ProjectForget(
 		ctx context.Context,
 		arrow domain.Arrow,
 	) error
 
-	// NeedsVersionCheck claims the TTL slot for a passive version-drift check
-	// on ns, atomically, given the last-checked timestamp the caller already
-	// has in hand from the same GetDetail read. Staleness is decided in
-	// memory first: only when lastCheckedAt already looks due does this fall
-	// through to the atomic claim, so the overwhelming majority of calls —
-	// well within the TTL — never touch the database at all. It reports false
-	// with no error when there is nothing to do: no catalog row for ns, or one
-	// checked more recently than the configured TTL — never an error for
-	// "nothing to do".
 	NeedsVersionCheck(
 		ctx context.Context,
 		ns domain.Namespace,
 		lastCheckedAt time.Time,
 	) (bool, error)
 
-	// Wait blocks until the background rechecks started by earlier views have
-	// finished, so a shutdown does not leave one writing to the vault.
 	Wait()
 
-	// HeldChannels answers ns's channel list from what the vault filed with
-	// its default manifest, whatever the age, and asks the host behind it.
 	HeldChannels(
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]manifold.ChannelInfo, bool)
 
-	// Stop cancels the background rechecks and waits for them, so a shutdown
-	// neither lingers on a slow git host nor leaves one writing to the vault.
 	Stop()
 }
 

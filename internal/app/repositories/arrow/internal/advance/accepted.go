@@ -24,7 +24,7 @@ func NewestFitting(
 	if !errors.Is(refusal, apperrors.ErrExtensionNotAccepted) {
 		return nil, refusal
 	}
-	older, err := releases.NewestAccepted(ctx, identity, newest.SelectorKind, fitting(check, identity))
+	older, err := releases.NewestAccepted(ctx, identity, newest.SelectorKind, fitting(check, identity, newest))
 	if err != nil {
 		return nil, MapResolveErr(err)
 	}
@@ -40,12 +40,13 @@ func NewestFitting(
 func fitting(
 	check FitCheck,
 	identity domain.Namespace,
+	newest *domain.Arrow,
 ) arrowstore.AcceptFunc {
 	return func(
 		ctx context.Context,
 		arrow *domain.Arrow,
 	) (bool, error) {
-		err := check(ctx, identity, nil, arrow)
+		err := check(ctx, identity, newest, arrow)
 		if errors.Is(err, apperrors.ErrExtensionNotAccepted) {
 			return false, nil
 		}

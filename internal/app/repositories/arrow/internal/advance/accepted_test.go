@@ -2,12 +2,14 @@ package advance_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/acceptance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
@@ -132,6 +134,49 @@ func TestNewestFitting_AReleaseThatCannotBeReadIsAnError(
 	}
 }
 
+func isOld(
+	extension domain.Arrow,
+) bool {
+	return extension.Name == "Old"
+}
+
+type parentRows map[domain.Namespace][]domain.Arrow
+
+func (r parentRows) Versions(
+	_ context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	return r[ns], nil
+}
+
+func TestNewestFitting_AnOlderReleaseExtendsTheSameArrow(
+	t *testing.T,
+) {
+	const crowbar = domain.Namespace("github.com/char2cs/crowbar")
+	rows := parentRows{crowbar: {{Namespace: crowbar + "@stable", Extensions: []domain.ExtensionType{{Key: "theme"}}}}}
+	check := acceptance.New(rows, domain.CurrentOS()).Check
+	newest := &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "New"}, Extends: &domain.Extends{Arrow: crowbar, Type: "gone"}}
+	testCases := []struct {
+		name    string
+		extends *domain.Extends
+		fits    bool
+	}{
+		{"the same", &domain.Extends{Arrow: crowbar, Type: "theme"}, true},
+		{"nothing", nil, false},
+		{"another one that isn't in the library", &domain.Extends{Arrow: "github.com/acme/other", Type: "theme"}, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			older := &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Old"}, Extends: tc.extends}
+
+			_, err := advance.NewestFitting(t.Context(), releasing(newest, older), check, rollingNs(), newest)
+
+			assert.Equal(t, tc.fits, err == nil)
+			assert.Equal(t, tc.fits, !errors.Is(err, apperrors.ErrExtensionNotAccepted))
+		})
+	}
+}
+
 func TestAdvanceToAccepted(
 	t *testing.T,
 ) {
@@ -154,7 +199,7 @@ func TestAdvanceToAccepted(
 			r := &arrowStoreMocks.MockCQRS{MockReleases: releasing(tc.listed...).MockReleases}
 			cat := newTestable(r, axArrow, &mocks.Vault{}, manifoldThatServes("Old"))
 
-			found, err := cat.AdvanceToAccepted(t.Context(), rollingNs(), func(extension domain.Arrow) bool { return extension.Name == "Old" })
+			found, err := cat.AdvanceToAccepted(t.Context(), rollingNs(), isOld)
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantFound, found)
