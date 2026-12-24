@@ -2,10 +2,13 @@ package reading
 
 import (
 	"context"
+	"errors"
 	"unicode/utf8"
 )
 
 const partBytes = 64 << 10
+
+var ErrStopped = errors.New("following was stopped")
 
 type Source interface {
 	Read(
@@ -18,18 +21,20 @@ type Source interface {
 
 type follower struct {
 	source   Source
+	stopped  <-chan struct{}
 	position int64
 	parts    chan<- string
 }
 
 func Follow(
 	ctx context.Context,
+	stopped <-chan struct{},
 	source Source,
 	kept []byte,
 	next int64,
 	parts chan<- string,
 ) error {
-	f := &follower{source: source, position: next, parts: parts}
+	f := &follower{source: source, stopped: stopped, position: next, parts: parts}
 	whole := wholeRunes(kept)
 	f.position -= int64(len(kept) - whole)
 
@@ -64,6 +69,8 @@ func (f *follower) step(
 	select {
 	case <-ctx.Done():
 		return false, ctx.Err()
+	case <-f.stopped:
+		return false, ErrStopped
 	case <-changed:
 		return false, nil
 	}
@@ -101,6 +108,8 @@ func (f *follower) send(
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-f.stopped:
+		return ErrStopped
 	case f.parts <- string(text):
 		return nil
 	}

@@ -84,7 +84,7 @@ func followed(
 	ended := make(chan error, 1)
 	go func() {
 		defer close(parts)
-		ended <- reading.Follow(ctx, src, kept, next, parts)
+		ended <- reading.Follow(ctx, nil, src, kept, next, parts)
 	}()
 	return parts, ended
 }
@@ -180,4 +180,32 @@ func TestFollow_ReadingFailsLater_Ends(
 	close(src.changed)
 
 	assert.Empty(t, collect(parts))
+}
+
+func TestFollow_Stopped_SaysSo(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		kept string
+		take int
+	}{
+		"while nobody takes the text": {kept: "ab"},
+		"while waiting for more":      {kept: "ab", take: 1},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			stopped, parts, ended := make(chan struct{}), make(chan string), make(chan error, 1)
+			go func() {
+				ended <- reading.Follow(t.Context(), stopped, &source{text: "ab"}, []byte(tc.kept), 2, parts)
+			}()
+			take(parts, tc.take)
+
+			close(stopped)
+
+			assert.ErrorIs(t, <-ended, reading.ErrStopped)
+		})
+	}
 }

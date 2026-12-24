@@ -62,8 +62,8 @@ type transcript struct {
 	mu         sync.Mutex
 	recordings map[Key]recording.Recording
 
-	stopped context.Context
-	stop    context.CancelFunc
+	stopped chan struct{}
+	stop    func()
 	working sync.WaitGroup
 }
 
@@ -76,8 +76,9 @@ func New(
 		folder:     folder,
 		half:       max(limit/2, 1),
 		recordings: make(map[Key]recording.Recording),
+		stopped:    make(chan struct{}),
 	}
-	t.stopped, t.stop = context.WithCancel(context.Background())
+	t.stop = sync.OnceFunc(func() { close(t.stopped) })
 	t.working.Go(func() {
 		t.keepLimit(ticks)
 	})
@@ -146,20 +147,25 @@ func (t *transcript) follow(
 ) Feed {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
 	f := &feed{parts: make(chan string)}
-	if t.stopped.Err() != nil {
-		f.end(t.stopped.Err())
+	if t.isStopped() {
+		f.end(reading.ErrStopped)
 		return f
 	}
-
-	ctx, cancel := context.WithCancel(ctx)
-	release := context.AfterFunc(t.stopped, cancel)
 	t.working.Go(func() {
-		defer cancel()
-		defer release()
-		f.end(reading.Follow(ctx, rec, []byte(first), next, f.parts))
+		f.end(reading.Follow(ctx, t.stopped, rec, []byte(first), next, f.parts))
 	})
 	return f
+}
+
+func (t *transcript) isStopped() bool {
+	select {
+	case <-t.stopped:
+		return true
+	default:
+		return false
+	}
 }
 
 func (t *transcript) Watch(
@@ -263,7 +269,7 @@ func (t *transcript) awaitTick(
 	ticks <-chan time.Time,
 ) bool {
 	select {
-	case <-t.stopped.Done():
+	case <-t.stopped:
 		return false
 	case <-ticks:
 		return true
