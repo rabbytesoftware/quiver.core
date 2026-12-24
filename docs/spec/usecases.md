@@ -546,7 +546,7 @@ sequenceDiagram
     JR->>Q: Finish(done or failed)
 ```
 
-- **Nothing to download:** the version is checked and the job goes straight to `installing`. It doesn't wait for its place in the queue, a pause doesn't hold it, and it doesn't wait while the sizes of other jobs are asked.
+- **Nothing to download:** the version is checked and the job goes straight to `installing`. It doesn't wait for its place in the queue, a pause doesn't hold it unless it had to wait for another arrow of its family (§8.1), and it doesn't wait while the sizes of other jobs are asked.
 - **When a job is done.** An update is done only when the arrow's row is recorded. An install of an extension is done only when its parent is marked as wanted; a mark that can't be written is tried again, also after a restart. Until then asking again answers with the same job, and uninstalling or removing the arrow is refused with `download_already_installing`.
 - **An arrow has one job of a verb, and one that waits at most.** An update that is asked for when the steps of an install have ended, or while an install job adds what an installed arrow misses, gets a job of its own (`open_jobs.go`). It waits in the queue until the install job is over (`Queue.IsBehindAnother`), and the jobs behind it go on. While such an install job itself still waits, the update is refused with `download_already_installing`.
 - **What an install leaves when it is asked for.** First the release and the link are settled, then the arrow is marked as asked for, then the job is queued. What refuses, refuses before the mark. Once the link of an extension is written, or another arrow is known to be able to run, a client that leaves stops nothing.

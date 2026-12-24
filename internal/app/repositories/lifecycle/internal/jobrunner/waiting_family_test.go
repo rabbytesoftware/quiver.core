@@ -179,6 +179,23 @@ func (w *watchedCore) Fetch(
 	return w.fakeCore.Fetch(ctx, order, report)
 }
 
+type watchedQueue struct {
+	*brittleQueue
+	afterNextRead chan func()
+}
+
+func (w *watchedQueue) Queue(
+	ctx context.Context,
+) (downloadjob.Queue, error) {
+	queue, err := w.brittleQueue.Queue(ctx)
+	select {
+	case act := <-w.afterNextRead:
+		act()
+	default:
+	}
+	return queue, err
+}
+
 type watchedHolding struct {
 	jobrunner.Holding
 	atNextSweep chan func()
@@ -218,6 +235,28 @@ func TestFamilies_ADownloadThatEndsWhileTheRunnerDecidesIsNotFetchedAgain(
 	h.enqueue("other")
 
 	h.next("fetch v1", "other")
+}
+
+func TestFamilies_ADownloadThatFailsWhileTheRunnerReadsTheQueueIsNotFetchedAgain(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	core := &watchedCore{fakeCore: h.core, fetches: make(chan context.Context, 10)}
+	queue := &watchedQueue{brittleQueue: h.queue, afterNextRead: make(chan func(), 1)}
+	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
+	h.runner = jobrunner.New(queue, core, performers, h.held, h.turns)
+	h.enqueue("maps")
+	h.start()
+	fetching, ended := h.next("fetch v1", "maps"), (<-core.fetches).Done()
+
+	queue.afterNextRead <- func() {
+		fetching.end <- apperrors.ErrDownloadFailed
+		<-ended
+	}
+	h.enqueue("other")
+
+	h.next("fetch v1", "other")
+	assert.Equal(t, downloadjob.StageFailed, h.stages()["maps"])
 }
 
 func TestFamilies_OneThatGotFreeDuringAPauseIsTakenWhenItIsMovedToTheFront(

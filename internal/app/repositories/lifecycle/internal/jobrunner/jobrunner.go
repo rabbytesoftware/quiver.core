@@ -141,6 +141,7 @@ func (r *jobRunner) step(
 	ctx context.Context,
 ) error {
 	r.ledger.retry(ctx)
+	running := r.fetcher.running()
 	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
 	if err != nil {
 		return err
@@ -153,7 +154,6 @@ func (r *jobRunner) step(
 	r.recovery.goOn(ctx)
 	r.forgetGone(queue)
 	r.takeBack(ctx, queue)
-	running := r.fetcher.running()
 	next, waits := r.gate.Next(ctx, queue, running)
 	if r.fetcher.stopReplaced(queue, next) {
 		return nil
