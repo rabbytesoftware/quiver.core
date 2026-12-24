@@ -12,13 +12,13 @@ const (
 	ProvenanceSeen       = "seen"
 )
 
-// SearchQuery selects arrows by free text, optionally constrained to a
-// platform. It crosses the repository boundary, so it repeats the storage
-// query shape rather than exposing the storage package.
 type SearchQuery struct {
 	Text  string
 	OS    domain.OS
 	Limit int
+
+	Extends       domain.Namespace
+	ExtensionType string
 }
 
 // CatalogHit is one catalog search match: the preferred manifest for a bare

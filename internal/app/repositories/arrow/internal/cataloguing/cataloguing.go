@@ -36,6 +36,7 @@ type cataloguing struct {
 	axArrow            asynx.Asynx[domain.Arrow]
 	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error
 	knownStars         func(ctx context.Context, ns domain.Namespace) (*int, time.Time)
+	checkFit           advance.FitCheck
 }
 
 func New(
@@ -43,12 +44,14 @@ func New(
 	axArrow asynx.Asynx[domain.Arrow],
 	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
 	knownStars func(ctx context.Context, ns domain.Namespace) (*int, time.Time),
+	checkFit advance.FitCheck,
 ) Cataloguing {
 	return &cataloguing{
 		store:              store,
 		axArrow:            axArrow,
 		markIfPreinstalled: markIfPreinstalled,
 		knownStars:         knownStars,
+		checkFit:           checkFit,
 	}
 }
 
@@ -60,11 +63,29 @@ func (c *cataloguing) Add(
 	if err != nil {
 		return fmt.Errorf("add: %w", advance.MapResolveErr(err))
 	}
+	if err := c.checkAdded(ctx, identity, arrow); err != nil {
+		return fmt.Errorf("add: %w", err)
+	}
 	arrow.UserInstalled = true
 	if err := c.markIfPreinstalled(ctx, identity, arrow); err != nil {
 		return err
 	}
 	return c.addArrowCommand(ctx, identity, arrow)
+}
+
+func (c *cataloguing) checkAdded(
+	ctx context.Context,
+	identity domain.Namespace,
+	arrow *domain.Arrow,
+) error {
+	exists, err := c.identityExists(ctx, identity)
+	if err != nil {
+		return fmt.Errorf("look for %s: %w", identity, err)
+	}
+	if exists {
+		return nil
+	}
+	return c.checkFit(ctx, identity, nil, arrow)
 }
 
 func (c *cataloguing) identityExists(
@@ -105,6 +126,8 @@ func (c *cataloguing) create(
 		Variables:      arrow.Variables,
 		Netbridge:      arrow.Netbridge,
 		Targets:        arrow.Targets,
+		Extends:        arrow.Extends,
+		Extensions:     arrow.Extensions,
 		Readme:         arrow.Readme,
 		DirectInstall:  arrow.UserInstalled,
 		SelectorKind:   arrow.SelectorKind,

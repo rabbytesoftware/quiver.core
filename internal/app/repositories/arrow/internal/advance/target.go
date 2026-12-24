@@ -100,7 +100,14 @@ func (a *advancer) FetchTarget(
 	if !exists {
 		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, apperrors.ErrNotFound)
 	}
-	return a.readTarget(ctx, ns, target, known)
+	fetched, err := a.readTarget(ctx, ns, target, known)
+	if err != nil {
+		return manifest.Fetched{}, err
+	}
+	if err := a.checkBrought(ctx, ns, fetched.Arrow); err != nil {
+		return manifest.Fetched{}, fmt.Errorf("fetch target: %w", err)
+	}
+	return fetched, nil
 }
 
 func (a *advancer) StageTarget(
@@ -108,18 +115,24 @@ func (a *advancer) StageTarget(
 	ns domain.Namespace,
 	target manifest.Fetched,
 ) (*domain.Arrow, error) {
+	err := a.checkStaged(ctx, ns, target)
+	if err != nil {
+		return nil, fmt.Errorf("stage target: %w", err)
+	}
 	m := target.Arrow
-	err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, target.Raw, target.Filename, target.Release))
+	err = a.replaceCachedManifest(ctx, ns, cacheableAt(m, target.Raw, target.Filename, target.Release))
 	if err != nil {
 		return nil, fmt.Errorf("stage target %s: %w", ns, err)
 	}
 	err = a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
-		Namespace: ns,
-		ArrowMeta: m.ArrowMeta,
-		Variables: m.Variables,
-		Netbridge: m.Netbridge,
-		Targets:   m.Targets,
-		Readme:    m.Readme,
+		Namespace:  ns,
+		ArrowMeta:  m.ArrowMeta,
+		Variables:  m.Variables,
+		Netbridge:  m.Netbridge,
+		Targets:    m.Targets,
+		Extends:    m.Extends,
+		Extensions: m.Extensions,
+		Readme:     m.Readme,
 	})
 	if err != nil {
 		return nil, mapSendErr("stage target", ns, err)
@@ -127,10 +140,6 @@ func (a *advancer) StageTarget(
 	return m, nil
 }
 
-// AddDependency catalogues the row a dependency declaration installs and
-// returns its identity. A declaration resolves the same way an install does,
-// so a bare one lands on its repository's default channel. A row that
-// already exists is left exactly as it is.
 func (a *advancer) AddDependency(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -147,6 +156,9 @@ func (a *advancer) AddDependency(
 	if exists {
 		return identity, nil
 	}
+	if err := a.checkFit(ctx, identity, nil, arrow); err != nil {
+		return "", fmt.Errorf("add dependency: %w", err)
+	}
 
 	_, err = a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
 		Namespace:    identity,
@@ -154,6 +166,8 @@ func (a *advancer) AddDependency(
 		Variables:    arrow.Variables,
 		Netbridge:    arrow.Netbridge,
 		Targets:      arrow.Targets,
+		Extends:      arrow.Extends,
+		Extensions:   arrow.Extensions,
 		Readme:       arrow.Readme,
 		SelectorKind: arrow.SelectorKind,
 		Resolved:     arrow.Resolved,

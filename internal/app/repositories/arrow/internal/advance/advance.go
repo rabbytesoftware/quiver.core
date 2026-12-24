@@ -86,6 +86,7 @@ type advancer struct {
 	manifold manifold.Manifold
 
 	syncBadge func(ctx context.Context, ns domain.Namespace)
+	checkFit  FitCheck
 }
 
 func New(
@@ -94,6 +95,7 @@ func New(
 	v vault.Vault,
 	m manifold.Manifold,
 	syncBadge func(ctx context.Context, ns domain.Namespace),
+	checkFit FitCheck,
 ) Advancer {
 	return &advancer{
 		store:     store,
@@ -101,6 +103,7 @@ func New(
 		vault:     v,
 		manifold:  m,
 		syncBadge: syncBadge,
+		checkFit:  checkFit,
 	}
 }
 
@@ -131,6 +134,9 @@ func (a *advancer) Advance(
 	m, raw, filename, err := a.manifestAt(ctx, ns, target, true)
 	if err != nil {
 		return fmt.Errorf("advance %s: %w", ns, MapResolveErr(err))
+	}
+	if err := a.checkBrought(ctx, ns, m); err != nil {
+		return fmt.Errorf("advance: %w", err)
 	}
 
 	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, raw, filename, target)); err != nil {
@@ -170,10 +176,7 @@ func (a *advancer) Adopt(
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
 	if !exists {
-		if err := a.replaceCachedManifest(ctx, ns, cache); err != nil {
-			return fmt.Errorf("adopt %s: %w", ns, err)
-		}
-		return a.sendAdopted(ctx, ns, m, kind, resolved)
+		return a.adoptNew(ctx, ns, m, kind, resolved, cache)
 	}
 
 	current, err := a.axArrow.Get(ctx, ns.String())
@@ -190,6 +193,23 @@ func (a *advancer) Adopt(
 	return mapSendErr("adopt", ns, err)
 }
 
+func (a *advancer) adoptNew(
+	ctx context.Context,
+	ns domain.Namespace,
+	m *domain.Arrow,
+	kind domain.SelectorKind,
+	resolved domain.Resolved,
+	cache vault.ManifestFile,
+) error {
+	if err := a.checkFit(ctx, ns, nil, m); err != nil {
+		return fmt.Errorf("adopt: %w", err)
+	}
+	if err := a.replaceCachedManifest(ctx, ns, cache); err != nil {
+		return fmt.Errorf("adopt %s: %w", ns, err)
+	}
+	return a.sendAdopted(ctx, ns, m, kind, resolved)
+}
+
 // AdoptInstalled leaves the runtime alone, as the core's own adoption does:
 // whether anything is installed stays the runtime's to report.
 func (a *advancer) AdoptInstalled(
@@ -204,10 +224,6 @@ func (a *advancer) AdoptInstalled(
 	return a.Adopt(ctx, adoption.Identity, adoption.Kind, adoption.Resolved, adoption.Manifest, adoption.Filename)
 }
 
-// adoptOnto writes m and resolved onto the existing row current, replacing
-// the cache first, or writes nothing when the row already holds both. A
-// resolved with no commit naming the row's own ref is no advance: the row
-// keeps the commit it learned.
 func (a *advancer) adoptOnto(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -223,6 +239,9 @@ func (a *advancer) adoptOnto(
 	if !advance && sameManifest(&current, m) {
 		return nil
 	}
+	if err := a.checkBrought(ctx, ns, m); err != nil {
+		return fmt.Errorf("adopt: %w", err)
+	}
 	if err := a.replaceCachedManifest(ctx, ns, cache); err != nil {
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
@@ -230,12 +249,14 @@ func (a *advancer) adoptOnto(
 		return a.sendAdvance(ctx, ns, m, resolved, false)
 	}
 	err := a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
-		Namespace: ns,
-		ArrowMeta: m.ArrowMeta,
-		Variables: m.Variables,
-		Netbridge: m.Netbridge,
-		Targets:   m.Targets,
-		Readme:    m.Readme,
+		Namespace:  ns,
+		ArrowMeta:  m.ArrowMeta,
+		Variables:  m.Variables,
+		Netbridge:  m.Netbridge,
+		Targets:    m.Targets,
+		Extends:    m.Extends,
+		Extensions: m.Extensions,
+		Readme:     m.Readme,
 	})
 	return mapSendErr("adopt", ns, err)
 }
@@ -256,11 +277,13 @@ func manifestOf(
 	a *domain.Arrow,
 ) domain.Arrow {
 	return domain.Arrow{
-		ArrowMeta: a.ArrowMeta,
-		Variables: a.Variables,
-		Netbridge: a.Netbridge,
-		Targets:   a.Targets,
-		Readme:    a.Readme,
+		ArrowMeta:  a.ArrowMeta,
+		Variables:  a.Variables,
+		Netbridge:  a.Netbridge,
+		Targets:    a.Targets,
+		Extends:    a.Extends,
+		Extensions: a.Extensions,
+		Readme:     a.Readme,
 	}
 }
 
@@ -281,11 +304,6 @@ func (a *advancer) replaceCachedManifest(
 	return nil
 }
 
-// sendAdvance waits for the projections: an advance can change the
-// dependency edges, and the caller reads them back. keepNewer keeps an
-// Available that names something other than resolved, for an advance onto a
-// target a check judged; an adoption declares state nobody judged, and clears
-// it for the next check to judge.
 func (a *advancer) sendAdvance(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -299,6 +317,8 @@ func (a *advancer) sendAdvance(
 		Variables:          m.Variables,
 		Netbridge:          m.Netbridge,
 		Targets:            m.Targets,
+		Extends:            m.Extends,
+		Extensions:         m.Extensions,
 		Readme:             m.Readme,
 		Resolved:           resolved,
 		KeepNewerAvailable: keepNewer,
@@ -335,6 +355,8 @@ func (a *advancer) sendAdopted(
 		Variables:     m.Variables,
 		Netbridge:     m.Netbridge,
 		Targets:       m.Targets,
+		Extends:       m.Extends,
+		Extensions:    m.Extensions,
 		Readme:        m.Readme,
 		DirectInstall: true,
 		SelectorKind:  kind,

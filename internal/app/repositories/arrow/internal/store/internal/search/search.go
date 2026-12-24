@@ -17,6 +17,9 @@ func Search(
 		Text:  q.Text,
 		OS:    q.OS,
 		Limit: q.Limit,
+
+		Extends:       q.Extends,
+		ExtensionType: q.ExtensionType,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("reader search: %w", err)

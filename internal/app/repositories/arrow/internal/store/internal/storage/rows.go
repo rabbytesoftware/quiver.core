@@ -2,16 +2,14 @@ package storage
 
 import "github.com/rabbytesoftware/quiver.core/internal/domain"
 
-// arrowRow is the parent row for a bare namespace. Every column is derived from
-// the preferred version row, so the catalog can be matched, ranked and rendered
-// without opening a manifest blob. The embedded ArrowMeta supplies name,
-// description, license, url, icon and banner.
 type arrowRow struct {
 	Namespace string `gorm:"primaryKey;column:namespace"`
 	domain.ArrowMeta
 	Provenance    string `gorm:"column:provenance"`
 	UserInstalled bool   `gorm:"column:user_installed"`
 	UpdatedAt     int64  `gorm:"column:updated_at"`
+	Extends       string `gorm:"column:extends;not null;default:'';index"`
+	ExtensionType string `gorm:"column:extension_type;not null;default:''"`
 }
 
 func (arrowRow) TableName() string { return "catalog_arrows" }

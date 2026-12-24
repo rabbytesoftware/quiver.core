@@ -13,6 +13,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/acceptance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
@@ -254,11 +255,12 @@ func newService(
 		preinstalled: o.preinstalled,
 	}
 	s.Badge = versioncheck.NewBadge(axArrow, o.versionOutdatedSync)
-	s.Advancer = advance.New(r, axArrow, v, m, s.Sync)
+	checkFit := acceptance.New(r, domain.CurrentOS()).Check
+	s.Advancer = advance.New(r, axArrow, v, m, s.Sync, checkFit)
 	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge)
 	s.StarCheck = starcheck.New(r, axArrow, v, m, time.Now)
 	s.Measuring = measuring.New(r, axArrow, v)
-	s.Cataloguing = cataloguing.New(r, axArrow, s.markIfPreinstalled, s.KnownStars)
+	s.Cataloguing = cataloguing.New(r, axArrow, s.markIfPreinstalled, s.KnownStars, checkFit)
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s
 }

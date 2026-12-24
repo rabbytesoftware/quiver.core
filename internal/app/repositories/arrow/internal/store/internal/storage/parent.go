@@ -74,6 +74,10 @@ func writeParent(
 		UserInstalled: preferred.UserInstalled,
 		UpdatedAt:     updatedAt,
 	}
+	if preferred.Extends != nil {
+		parent.Extends = preferred.Extends.Arrow.String()
+		parent.ExtensionType = preferred.Extends.Type
+	}
 	if err := tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "namespace"}},
 		UpdateAll: true,

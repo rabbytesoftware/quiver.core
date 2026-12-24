@@ -6,4 +6,7 @@ type Query struct {
 	Text  string
 	OS    domain.OS
 	Limit int
+
+	Extends       domain.Namespace
+	ExtensionType string
 }
