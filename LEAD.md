@@ -30,3 +30,11 @@ At 6b86510b, files split out without a _test.go beside them:
 
 ## 18:12Z
 At cd15a986: internal/engine/transcript/internal/archive/leaving.go, Rename does not survive being repeated. After some methods moved and one failed (or Core ended), the next call still finds slots under `from`, so a.remove(next) deletes everything under `to`, including the outputs already moved there. A move of a switch must do nothing for what is already done: clear under `to` only the slot of a method that is about to move there, and test a repeat after a half-done rename.
+
+## 18:18Z
+1. Quiver's own row: there is a way already, so no refusal and no second way. `arrows.self_update_channel` says which channel it follows, selfarrow.EnsureRegistered moves the row, and the self-update replaces the program (docs/spec/manifests/v0/versioning.md, 10.2 and 10.3). Asking to switch that row to a channel goes that way: it writes the setting and lets the existing path do the rest, without the moves of an ordinary switch. Test that the row, the setting and the next start agree. If a part of this can't be had with what exists, ask with file and line.
+2. A move that can never succeed isn't retried without end. Tell what can pass later (a folder in use) from what can't (ErrWorkDirTaken): the second ends the job as failed with its error, the names are given back, and the arrow stays usable under the name that holds its files.
+3. The Rename of 18:12Z stays a point.
+4. The limits in your report are faults to fix too: a switch whose step hangs can be ended by the person; when Core ends between writing the new row and removing the old one, the switch goes on at the next start; a wrong checksum in the middle of the steps gets the one retry an update gets; a dependency left because its name was held goes later; TestFollow_AnotherOneCarriesTheProgramOn that failed once: find the cause.
+5. The finding of the linter in internal/api/v0/starting/starting.go:113 is handled where it came from.
+Every fault that is found gets fixed, with a test, also a rare one. Nothing goes on a list of things known and left, except what the points here say to leave.
