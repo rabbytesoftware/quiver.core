@@ -24,10 +24,6 @@ type Resolver interface {
 		namespace domain.Namespace,
 	) ([]byte, string, error)
 
-	// ResolveArrowAt fetches a manifest at an explicit path within the
-	// namespace's repository (markdown tried before YAML), for a
-	// quiver-hosted arrow whose location was already looked up in its
-	// owning collection.
 	ResolveArrowAt(
 		ctx context.Context,
 		namespace domain.Namespace,
@@ -38,6 +34,12 @@ type Resolver interface {
 		ctx context.Context,
 		namespace domain.Namespace,
 	) ([]byte, error)
+}
+
+func RemoveLeftClones(
+	folder string,
+) error {
+	return resolvers.RemoveLeftClones(folder)
 }
 
 type resolver struct {
@@ -124,6 +126,9 @@ func (r *resolver) fetchManifest(
 		}
 		if errors.Is(err, resolvers.ErrAbsentAtRef) {
 			return nil, "", missing(namespace, err)
+		}
+		if errors.Is(err, resolvers.ErrManifestTooLarge) {
+			return nil, "", err
 		}
 		failure, absence = classifyFailure(failure, absence, err)
 	}

@@ -339,6 +339,14 @@ func (m *manifold) FreshSnapshot(
 	return m.snapshots.FreshSnapshot(ctx, ns)
 }
 
+func isFinal(
+	err error,
+) bool {
+	var busy *resolver.HostBusyError
+	tooLarge := errors.Is(err, resolver.ErrRepositoryTooLarge) || errors.Is(err, resolver.ErrManifestTooLarge)
+	return tooLarge || errors.Is(err, ErrInvalidManifest) || errors.As(err, &busy)
+}
+
 func (m *manifold) ResolveArrowAtCommit(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -346,8 +354,7 @@ func (m *manifold) ResolveArrowAtCommit(
 	commit string,
 ) (*domain.Arrow, []byte, string, error) {
 	arrow, raw, filename, err := m.ResolveArrow(ctx, ns.WithRef(commit))
-	fallBack := ref != "" && ref != commit && !errors.Is(err, ErrInvalidManifest)
-	if err != nil && fallBack {
+	if err != nil && ref != "" && ref != commit && !isFinal(err) {
 		arrow, raw, filename, err = m.ResolveArrow(ctx, ns.WithRef(ref))
 	}
 	if err != nil {

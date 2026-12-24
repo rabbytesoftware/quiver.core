@@ -495,7 +495,7 @@ func TestHTTPFetcher_Fetch_ClassifiesCandidateStatuses(t *testing.T) {
 		{name: "server error then not found", statuses: both(http.StatusInternalServerError, http.StatusNotFound), wantErr: ErrFetchFailed, notWantErr: ErrNotFound},
 		{name: "rate limited then not found", statuses: both(http.StatusTooManyRequests, http.StatusNotFound), wantErr: ErrFetchFailed, notWantErr: ErrNotFound},
 		{name: "not found then server error", statuses: both(http.StatusNotFound, http.StatusBadGateway), wantErr: ErrFetchFailed},
-		{name: "server error then found", statuses: both(http.StatusInternalServerError, http.StatusOK), wantPath: "arrow.yaml"},
+		{name: "server error, nobody asks for the other name", statuses: both(http.StatusInternalServerError, http.StatusOK), wantErr: ErrFetchFailed},
 		{name: "both absent", statuses: both(http.StatusNotFound, http.StatusNotFound), wantErr: ErrNotFound},
 		{name: "pinned both absent", namespace: "example.com/user/repo@v1.0.0", statuses: both(http.StatusNotFound, http.StatusNotFound), wantErr: ErrNotFound, wantAbsent: true},
 		{name: "pinned rate limited then not found", namespace: "example.com/user/repo@v1.0.0", statuses: both(http.StatusTooManyRequests, http.StatusNotFound), wantErr: ErrFetchFailed},

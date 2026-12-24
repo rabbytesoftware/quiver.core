@@ -27,6 +27,12 @@ func WithCloneFolder(
 	}
 }
 
+func RemoveLeftClones(
+	folder string,
+) error {
+	return resolver.RemoveLeftClones(folder)
+}
+
 func (m *manifold) dropFletcher() {
 	m.fl = nil
 }

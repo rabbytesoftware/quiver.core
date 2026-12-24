@@ -11,7 +11,6 @@ import (
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
-	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
@@ -120,7 +119,9 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 		return nil, fmt.Errorf("engine container: %w", err)
 	}
 
-	removeLeftClones(ctx, dirs.clones)
+	if err := manifold.RemoveLeftClones(dirs.clones); err != nil {
+		slog.WarnContext(ctx, "engine container: remove the clones an earlier Core left", "err", err)
+	}
 
 	es, err := sqlite.NewEventStore(filepath.Join(
 		dirs.events,
@@ -228,7 +229,6 @@ func abandonNetbridge(
 	shutdown.CloseAll(es, ss)
 }
 
-// engineDirs are the directories the engines keep their state in.
 type engineDirs struct {
 	events string
 	store  string
@@ -263,21 +263,6 @@ func resolveDirs(
 	}
 
 	return dirs, nil
-}
-
-func removeLeftClones(
-	ctx context.Context,
-	folder string,
-) {
-	left, err := fns.List(ctx, folder)
-	if err != nil {
-		slog.WarnContext(ctx, "engine container: list the clones a Core left", "err", err)
-	}
-	for _, clone := range left {
-		if err := fns.RemoveAll(ctx, filepath.Join(folder, filepath.Base(clone))); err != nil {
-			slog.WarnContext(ctx, "engine container: remove a clone a Core left", "err", err)
-		}
-	}
 }
 
 func wizardOptions(

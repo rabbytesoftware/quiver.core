@@ -18,3 +18,5 @@ var ErrAbsentAtRef = fmt.Errorf("%w: absent at the pinned ref", ErrNotFound)
 var ErrFetchFailed = errors.New("resolver: fetch failed")
 
 var ErrRepositoryTooLarge = fmt.Errorf("%w: the repository is too large", ErrFetchFailed)
+
+var ErrManifestTooLarge = fmt.Errorf("%w: the manifest is too large", ErrFetchFailed)
