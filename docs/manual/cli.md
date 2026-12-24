@@ -247,7 +247,9 @@ Anything that is not a terminal counts as piped: a file, a pipe, or `/dev/null`.
 
 ## Troubleshooting
 
-**"cannot reach the daemon" (exit code 3)** — the CLI normally boots the daemon automatically. If it can't, check for a stale socket or PID file under `~/.quiver/` (`quiver.sock`, `quiver.pid`) and remove them if no quiver process is running.
+**"cannot reach the daemon" (exit code 3)** — the CLI normally boots the daemon automatically. If it can't, check for a stale socket under `~/.quiver/` (`quiver.sock`) and remove it if no quiver process is running.
+
+**"Core is running but doesn't answer (process N)"**: a Core holds your Quiver folder, but the CLI got no answer from it. It may still be starting or ending. If it stays like that, end process N yourself: the CLI never does.
 
 **A background operation seems stuck** — `quiver status <ns>` shows the current step; `quiver watch <ns>` streams events live. Failed operations report the failing step and its error in `status`.
 

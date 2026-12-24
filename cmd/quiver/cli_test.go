@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/cli/daemon"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/testutil"
+	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
 )
 
 func TestNewCLIDeps_Populated(t *testing.T) {
@@ -127,30 +130,57 @@ func sleepProcess(t *testing.T) int {
 	return cmd.Process.Pid
 }
 
+func isAlive(
+	t *testing.T,
+	pid int,
+) bool {
+	t.Helper()
+	process, err := os.FindProcess(pid)
+	require.NoError(t, err)
+	return runtime.GOOS == "windows" || process.Signal(syscall.Signal(0)) == nil
+}
+
 func newTestManager(t *testing.T) *daemon.Manager {
 	t.Helper()
 	dir := testutil.SocketDir(t)
 	return &daemon.Manager{
 		Socket:      filepath.Join(dir, "quiver.sock"),
 		PIDFile:     filepath.Join(dir, "quiver.pid"),
+		HomeLock:    filepath.Join(dir, "core.lock"),
 		BootTimeout: time.Second,
 	}
 }
 
 func TestStopIdleDaemon_NoPIDFileIsNoop(t *testing.T) {
 	mgr := newTestManager(t)
-	stopIdleDaemon(context.Background(), mgr)
+	require.NoError(t, stopIdleDaemon(context.Background(), mgr))
 }
 
-func TestStopIdleDaemon_DeadSocketIsNoop(t *testing.T) {
+func TestStopIdleDaemon_NothingRuns_RemovesTheLeftOver(
+	t *testing.T,
+) {
 	mgr := newTestManager(t)
-	pid := sleepProcess(t)
-	require.NoError(t, os.WriteFile(mgr.PIDFile, []byte(strconv.Itoa(pid)), 0o600))
+	stranger := sleepProcess(t)
+	require.NoError(t, mgr.RecordPID(stranger))
 
-	stopIdleDaemon(context.Background(), mgr)
+	require.NoError(t, stopIdleDaemon(t.Context(), mgr))
 
-	_, err := os.Stat(mgr.PIDFile)
-	assert.NoError(t, err, "pid file must survive when the socket is dead")
+	assert.False(t, mgr.HasStarted())
+	assert.True(t, isAlive(t, stranger))
+}
+
+func TestStopIdleDaemon_CoreDoesNotAnswer_SaysSo(
+	t *testing.T,
+) {
+	mgr := newTestManager(t)
+	held, err := filelock.TryHold(mgr.HomeLock)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = held.Close() })
+	require.NoError(t, mgr.RecordPID(os.Getpid()))
+
+	require.ErrorIs(t, stopIdleDaemon(t.Context(), mgr), daemon.ErrNotAnswering)
+
+	assert.True(t, mgr.HasStarted())
 }
 
 func TestStopIdleDaemon_ActiveRuntimeKeepsDaemon(t *testing.T) {
@@ -160,7 +190,7 @@ func TestStopIdleDaemon_ActiveRuntimeKeepsDaemon(t *testing.T) {
 	serveRuntimeSocket(t, mgr.Socket,
 		`[{"namespace":"github.com/u/r","state":"running"}]`)
 
-	stopIdleDaemon(context.Background(), mgr)
+	require.NoError(t, stopIdleDaemon(context.Background(), mgr))
 
 	_, err := os.Stat(mgr.PIDFile)
 	assert.NoError(t, err, "active runtime must keep the daemon alive")
@@ -182,23 +212,10 @@ func TestStopIdleDaemon_ProbeFailureKeepsDaemon(t *testing.T) {
 	go func() { _ = srv.Serve(listener) }()
 	t.Cleanup(func() { _ = srv.Close() })
 
-	stopIdleDaemon(context.Background(), mgr)
+	require.NoError(t, stopIdleDaemon(context.Background(), mgr))
 
 	_, statErr := os.Stat(mgr.PIDFile)
 	assert.NoError(t, statErr, "unprobeable daemon must be left alone")
-}
-
-func TestStopIdleDaemon_IdleDaemonIsStopped(t *testing.T) {
-	mgr := newTestManager(t)
-	pid := sleepProcess(t)
-	require.NoError(t, os.WriteFile(mgr.PIDFile, []byte(strconv.Itoa(pid)), 0o600))
-	serveRuntimeSocket(t, mgr.Socket,
-		`[{"namespace":"github.com/u/r","state":"ready"}]`)
-
-	stopIdleDaemon(context.Background(), mgr)
-
-	_, err := os.Stat(mgr.PIDFile)
-	assert.True(t, os.IsNotExist(err), "idle daemon must be stopped and pid file removed")
 }
 
 // An update whose steps ended reads ready or outdated while its commit is
@@ -210,7 +227,7 @@ func TestStopIdleDaemon_SettlingUpdateKeepsDaemon(t *testing.T) {
 	serveRuntimeSocket(t, mgr.Socket,
 		`[{"namespace":"github.com/u/r@nightly","state":"outdated","settling":true}]`)
 
-	stopIdleDaemon(context.Background(), mgr)
+	require.NoError(t, stopIdleDaemon(context.Background(), mgr))
 
 	_, err := os.Stat(mgr.PIDFile)
 	assert.NoError(t, err, "a settling update must keep the daemon alive")

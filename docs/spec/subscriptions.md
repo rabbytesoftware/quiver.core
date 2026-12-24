@@ -334,9 +334,26 @@ See [wizard.md § Shutdown](wizard.md#shutdown) and [runtime.md § Shutdown](run
 
 ### One Core for a folder
 
-Two Cores on one folder would each follow, end and record the same programs. So a Core holds its folder from before it opens anything in it until its stores are closed: an exclusive lock on `store/core.lock` (`internal/home.go`, over `core/filelock`). The system lets go of it when the process ends, however it ends, so a crash leaves nothing to clean up. The file itself stays and means nothing.
+Two Cores on one folder would each follow, end and record the same programs. So a Core holds its folder from before it opens anything in it until its stores are closed: an exclusive lock on `store/core.lock` (`internal/home.go`, over `core/filelock`). The system lets go of it when the process ends, however it ends, so a crash leaves nothing to clean up. The file stays, and holds the number of whoever held it last. That number is only true while somebody holds the lock, and nothing is ever signalled by it.
 
-A second Core waits as long as the phases above can take, because after a self-update the new Core starts while the old one still ends. If the folder isn't free by then it says which folder is in use and exits without having opened a store.
+A file system without locks (some network shares) refuses the lock itself. Core then starts without it and says so in the log, since a second Core in that folder would stay unnoticed.
+
+A second Core waits as long as the phases above can take, because after a self-update the new Core starts while the old one still ends. If the folder isn't free by then it says which folder is in use and exits without having opened a store. It listens before it waits, so that of two Cores started at once one loses the socket and ends before it touches a store. While it waits, a small server on a loan of that listener (`gateway.Lender`, `api/v0/starting`) answers `starting` and takes a shutdown over the local socket. It then gives the loan back, and no connection is lost in between.
+
+### Who ends an idle Core
+
+The CLI starts a Core when none answers, and ends it after a command once nothing runs. `quiver.pid` says: the CLI started the Core with this number, and may end it when it is idle. A Core the desktop app or a service manager started has no such file, and lives on.
+
+The CLI never signals a process. It compares the number in `quiver.pid` with the one in `core.lock`, and only when they are the same it asks for `POST /system/shutdown` over the local socket.
+
+| What the CLI finds | What it does |
+|---|---|
+| A Core that answers and holds the lock with the number of `quiver.pid` | Asks it to shut down, if nothing runs, and removes `quiver.pid` |
+| A Core that answers and has another number | `quiver.pid` is a left-over: it goes, the Core stays |
+| A Core that answers, and a lock without a number (an older Core) | Nothing |
+| A Core that is starting | Nothing |
+| No answer, and nobody holds the lock | Removes `quiver.pid` |
+| No answer, and the lock is held | Says on stderr that Core is running but doesn't answer, with its number. The exit code of the command stays |
 
 ---
 

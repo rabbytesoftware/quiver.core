@@ -1,0 +1,179 @@
+package daemon_test
+
+import (
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/rabbytesoftware/quiver.core/internal/cli/daemon"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/testutil"
+	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
+)
+
+const (
+	accepted = `{"success":true,"data":{"pid":1,"exe":"/q/quiver"}}`
+	refused  = `{"success":false,"error":"no stop function"}`
+)
+
+func newStopping(
+	t *testing.T,
+	recorded string,
+) *daemon.Manager {
+	t.Helper()
+	m, _ := newManager(t, nil)
+	m.HomeLock = filepath.Join(filepath.Dir(m.PIDFile), "core.lock")
+	require.NoError(t, os.WriteFile(m.PIDFile, []byte(recorded), 0o600))
+	return m
+}
+
+func hold(
+	t *testing.T,
+	m *daemon.Manager,
+) {
+	t.Helper()
+	held, err := filelock.TryHold(m.HomeLock)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = held.Close() })
+}
+
+func answerShutdown(
+	t *testing.T,
+	socket string,
+	status int,
+	body string,
+) *[]string {
+	t.Helper()
+	asked := &[]string{}
+	listener, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		*asked = append(*asked, r.Method+" "+r.URL.Path)
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	return asked
+}
+
+func TestStop_AsksOnlyTheCoreTheCLIStarted(
+	t *testing.T,
+) {
+	own := strconv.Itoa(os.Getpid())
+	shutdown := []string{"POST /v0/system/shutdown"}
+	tests := map[string]struct {
+		recorded string
+		holds    bool
+		status   int
+		body     string
+		asked    []string
+		stays    bool
+		fails    string
+	}{
+		"started by the CLI":      {recorded: own, holds: true, status: http.StatusOK, body: accepted, asked: shutdown},
+		"somebody else's":         {recorded: "1", holds: true, status: http.StatusOK, body: accepted, asked: []string{}},
+		"no number":               {recorded: "what", holds: true, status: http.StatusOK, body: accepted, asked: []string{}},
+		"nobody knows whose":      {recorded: own, status: http.StatusOK, body: accepted, asked: []string{}, stays: true},
+		"it refuses to shut down": {recorded: own, holds: true, status: http.StatusUnprocessableEntity, body: refused, asked: shutdown, stays: true, fails: "no stop function"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			m := newStopping(t, tc.recorded)
+			asked := answerShutdown(t, m.Socket, tc.status, tc.body)
+			if tc.holds {
+				hold(t, m)
+			}
+
+			err := m.Stop(t.Context())
+
+			assert.Equal(t, tc.fails == "", err == nil)
+			if tc.fails != "" {
+				assert.ErrorContains(t, err, tc.fails)
+			}
+			assert.Equal(t, tc.asked, *asked)
+			assert.Equal(t, tc.stays, m.HasStarted())
+		})
+	}
+}
+
+func TestStop_NothingListens_KeepsTheNumber(
+	t *testing.T,
+) {
+	m := newStopping(t, strconv.Itoa(os.Getpid()))
+	hold(t, m)
+
+	assert.ErrorContains(t, m.Stop(t.Context()), "daemon: stop: ")
+	assert.True(t, m.HasStarted())
+}
+
+func TestCheckSilence_NobodyRunsCore_RemovesTheLeftOver(
+	t *testing.T,
+) {
+	m := newStopping(t, "1")
+	require.NoError(t, m.CheckSilence())
+	assert.False(t, m.HasStarted())
+
+	m = newStopping(t, "1")
+	m.HomeLock = filepath.Join(t.TempDir(), "missing", "core.lock")
+	require.NoError(t, m.CheckSilence())
+	assert.False(t, m.HasStarted())
+}
+
+func TestCheckSilence_CoreHoldsItsHome_NamesItAndChangesNothing(
+	t *testing.T,
+) {
+	m := newStopping(t, "1")
+	hold(t, m)
+
+	err := m.CheckSilence()
+
+	require.ErrorIs(t, err, daemon.ErrNotAnswering)
+	assert.ErrorContains(t, err, "(process "+strconv.Itoa(os.Getpid())+")")
+	assert.True(t, m.HasStarted())
+}
+
+func TestCheckSilence_TheHolderIsNotNamed(
+	t *testing.T,
+) {
+	m := newStopping(t, "1")
+	hold(t, m)
+	require.NoError(t, os.Truncate(m.HomeLock, 0))
+
+	assert.Equal(t, daemon.ErrNotAnswering, m.CheckSilence())
+}
+
+func TestCheckSilence_TheLockCannotBeOpened_Fails(
+	t *testing.T,
+) {
+	m := newStopping(t, "1")
+	m.HomeLock = t.TempDir()
+
+	assert.ErrorContains(t, m.CheckSilence(), "daemon: who runs Core: ")
+	assert.True(t, m.HasStarted())
+}
+
+func TestCheckSilence_TheNumberCannotBeRemoved_Fails(
+	t *testing.T,
+) {
+	testutil.RequireUnprivileged(t)
+	m := newStopping(t, "1")
+	folder := filepath.Dir(m.PIDFile)
+	hold(t, m)
+	m.HomeLock = filepath.Join(t.TempDir(), "core.lock")
+	require.NoError(t, os.Chmod(folder, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
+
+	assert.ErrorContains(t, m.CheckSilence(), "daemon: remove pid file: ")
+}

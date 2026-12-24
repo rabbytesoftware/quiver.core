@@ -72,12 +72,19 @@ type daemon struct {
 	done   chan struct{}
 }
 
+func homeEnv(
+	user string,
+) []string {
+	return append(os.Environ(), "QUIVER_HOME="+filepath.Join(user, ".quiver"), "HOME="+user)
+}
+
 func startOldDaemon(t *testing.T, bins binaries) *daemon {
 	t.Helper()
 	// A short path: a unix socket's path is limited to about 100 bytes.
-	home, err := os.MkdirTemp("", "qe")
+	user, err := os.MkdirTemp("", "qe")
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	t.Cleanup(func() { _ = os.RemoveAll(user) })
+	home := filepath.Join(user, ".quiver")
 
 	self := filepath.Join(home, "self", "quiver")
 	require.NoError(t, os.MkdirAll(filepath.Dir(self), 0o755))
@@ -88,7 +95,7 @@ func startOldDaemon(t *testing.T, bins binaries) *daemon {
 	t.Cleanup(func() { _ = logFile.Close() })
 
 	cmd := exec.Command(self, "daemon")
-	cmd.Env = append(os.Environ(), "QUIVER_HOME="+home, "HOME="+home)
+	cmd.Env = homeEnv(user)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	require.NoError(t, cmd.Start())
 

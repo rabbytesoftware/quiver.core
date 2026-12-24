@@ -2,10 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"os"
+	"slices"
 
 	"github.com/charmbracelet/x/term"
 
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/daemon"
@@ -54,31 +59,42 @@ func shouldManageDaemon(args []string) bool {
 	return true
 }
 
-// stopIdleDaemon terminates a CLI-booted local daemon once nothing is
-// active, honoring the promise that the daemon shuts down on its own. An
-// update still settling counts as active: its steps ended, but the commit
-// that advances its row has not landed yet.
-// Every step is best-effort: a daemon that cannot be probed is left alone.
-func stopIdleDaemon(ctx context.Context, mgr *daemon.Manager) {
-	if _, err := mgr.ReadPID(); err != nil {
+func tidyDaemon(
+	ctx context.Context,
+	stderr io.Writer,
+) {
+	mgr, err := daemon.NewManager()
+	if err != nil {
 		return
 	}
-	if !mgr.IsLive() {
-		return
+	if err := stopIdleDaemon(ctx, mgr); err != nil {
+		_, _ = fmt.Fprintln(stderr, "quiver:", err)
 	}
+}
 
-	cli, err := client.New(gateway.LocalURI(mgr.Socket))
+func stopIdleDaemon(
+	ctx context.Context,
+	mgr *daemon.Manager,
+) error {
+	if !mgr.HasStarted() {
+		return nil
+	}
+	core, err := client.New(gateway.LocalURI(mgr.Socket))
 	if err != nil {
-		return
+		return err
 	}
-	runtimes, err := cli.ListRuntimes(ctx)
-	if err != nil {
-		return
+	runtimes, err := core.ListRuntimes(ctx)
+	if _, isSilent := errors.AsType[*client.ConnError](err); isSilent {
+		return mgr.CheckSilence()
 	}
-	for _, rt := range runtimes {
-		if commands.IsActiveState(rt.State) || rt.Settling {
-			return
-		}
+	if err != nil || slices.ContainsFunc(runtimes, isActive) {
+		return nil
 	}
-	_ = mgr.Stop()
+	return mgr.Stop(ctx)
+}
+
+func isActive(
+	runtime dto.ArrowRuntimeDTO,
+) bool {
+	return commands.IsActiveState(runtime.State) || runtime.Settling
 }
