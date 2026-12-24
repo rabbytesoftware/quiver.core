@@ -51,6 +51,11 @@ type Runtime interface {
 		startedAt time.Time,
 	) bool
 
+	Watch(
+		pid int,
+		startedAt time.Time,
+	) func() bool
+
 	Programs(
 		ctx context.Context,
 	) ([]Program, error)
@@ -147,6 +152,29 @@ func (r *runtime) IsSame(
 	}
 	started, err := r.list.StartedAt(pid)
 	return err == nil && r.list.SameStart(started, startedAt)
+}
+
+func (r *runtime) Watch(
+	pid int,
+	startedAt time.Time,
+) func() bool {
+	mark, err := r.list.Mark(pid)
+	if err != nil || !r.IsSame(pid, startedAt) {
+		return alreadyGone
+	}
+	return func() bool { return r.hasMark(pid, mark) }
+}
+
+func alreadyGone() bool {
+	return false
+}
+
+func (r *runtime) hasMark(
+	pid int,
+	mark int64,
+) bool {
+	now, err := r.list.Mark(pid)
+	return err == nil && now == mark
 }
 
 func (r *runtime) Programs(

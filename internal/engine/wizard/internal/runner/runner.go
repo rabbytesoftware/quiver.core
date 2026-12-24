@@ -177,6 +177,7 @@ func stepRequest(
 		Vars:    req.Variables,
 		OSArch:  domain.CurrentOS(),
 		PID:     req.PID,
+		Output:  req.Output,
 		Emit:    emit,
 	}
 }

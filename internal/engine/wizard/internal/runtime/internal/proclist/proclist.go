@@ -12,6 +12,9 @@ type Proclist interface {
 	StartedAt(
 		pid int,
 	) (time.Time, error)
+	Mark(
+		pid int,
+	) (int64, error)
 	SameStart(
 		a time.Time,
 		b time.Time,

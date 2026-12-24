@@ -2,12 +2,12 @@ package mocks
 
 import (
 	"context"
+	"time"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-// Wizard is a test double for wizard.Wizard.
 type Wizard struct {
 	StartFn        func(ctx context.Context, req wizard.RunRequest) wizard.Execution
 	ProbeFn        func(ctx context.Context, req wizard.RunRequest) error
@@ -15,8 +15,11 @@ type Wizard struct {
 	ProcessAliveFn func(pid int) bool
 	PathStatusFn   func(ctx context.Context) (wizard.PathStatus, error)
 	SetupPathFn    func(ctx context.Context) (wizard.PathStatus, error)
-	// BlockStart, when non-nil, blocks Start until the channel is closed.
-	BlockStart chan struct{}
+	IsSameFn       func(pid int, startedAt time.Time) bool
+	AttachFn       func(ctx context.Context, pid int, startedAt time.Time) wizard.Execution
+	DetectFn       func(ctx context.Context, requests []wizard.DetectRequest) ([]wizard.Detection, error)
+	EndProcessFn   func(ctx context.Context, pid int) error
+	BlockStart     chan struct{}
 }
 
 func (m *Wizard) Start(
@@ -56,6 +59,47 @@ func (m *Wizard) ProcessAlive(pid int) bool {
 		return m.ProcessAliveFn(pid)
 	}
 	return false
+}
+
+func (m *Wizard) IsSameProcess(
+	pid int,
+	startedAt time.Time,
+) bool {
+	if m.IsSameFn != nil {
+		return m.IsSameFn(pid, startedAt)
+	}
+	return false
+}
+
+func (m *Wizard) Attach(
+	ctx context.Context,
+	pid int,
+	startedAt time.Time,
+) wizard.Execution {
+	if m.AttachFn != nil {
+		return m.AttachFn(ctx, pid, startedAt)
+	}
+	return NewDoneExecution(domainRuntime.ExecutionOutcomeUnknown)
+}
+
+func (m *Wizard) Detect(
+	ctx context.Context,
+	requests []wizard.DetectRequest,
+) ([]wizard.Detection, error) {
+	if m.DetectFn != nil {
+		return m.DetectFn(ctx, requests)
+	}
+	return nil, nil
+}
+
+func (m *Wizard) EndProcess(
+	ctx context.Context,
+	pid int,
+) error {
+	if m.EndProcessFn != nil {
+		return m.EndProcessFn(ctx, pid)
+	}
+	return nil
 }
 
 func (m *Wizard) PathStatus(

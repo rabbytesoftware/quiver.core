@@ -51,6 +51,16 @@ func (darwin) StartedAt(
 	return startOf(proc), nil
 }
 
+func (d darwin) Mark(
+	pid int,
+) (int64, error) {
+	started, err := d.StartedAt(pid)
+	if err != nil {
+		return 0, err
+	}
+	return started.UnixNano(), nil
+}
+
 func (darwin) SameStart(
 	a time.Time,
 	b time.Time,

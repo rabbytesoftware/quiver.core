@@ -238,11 +238,16 @@ func TestRuntime_KnowsTheProcessItStarted(
 	assert.False(t, rt.IsSame(pid, started.Add(-time.Hour)))
 	assert.False(t, rt.IsSame(pid, time.Time{}))
 	assert.False(t, rt.IsSame(0, started))
+	running := rt.Watch(pid, started)
+	assert.True(t, running())
+	assert.False(t, rt.Watch(pid, started.Add(-time.Hour))())
 
 	require.NoError(t, rt.End(t.Context(), pid, time.Minute))
 	<-proc.Done()
 	assert.False(t, rt.IsSame(pid, started))
 	assert.True(t, rt.StartedAt(pid).IsZero())
+	assert.False(t, running())
+	assert.False(t, rt.Watch(pid, started)())
 }
 
 func TestNewConfig_Defaults(t *testing.T) {

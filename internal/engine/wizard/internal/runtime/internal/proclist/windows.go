@@ -52,6 +52,16 @@ func (system) StartedAt(
 	return startOf(process)
 }
 
+func (s system) Mark(
+	pid int,
+) (int64, error) {
+	started, err := s.StartedAt(pid)
+	if err != nil {
+		return 0, err
+	}
+	return started.UnixNano(), nil
+}
+
 func (system) SameStart(
 	a time.Time,
 	b time.Time,

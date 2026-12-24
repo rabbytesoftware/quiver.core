@@ -1,6 +1,10 @@
 package models
 
-import domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+import (
+	"time"
+
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
 
 type EventKind string
 
@@ -19,9 +23,9 @@ type Event struct {
 	Kind      EventKind
 	StepIndex int
 	PID       int
+	StartedAt time.Time
 	Err       error
 	Note      string
 	Outcome   domainRuntime.ExecutionOutcome
-	// Surface is set on EventKindSurface: the interface the execution opened.
-	Surface *domainRuntime.Surface
+	Surface   *domainRuntime.Surface
 }

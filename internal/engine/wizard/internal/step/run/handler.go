@@ -36,18 +36,11 @@ func (h *handler) Execute(
 	if req.WorkDir == "" {
 		return ErrNoWorkDir
 	}
-	stepCtx := ctx
-	var cancel context.CancelFunc
-	if ts := s.Timeout.Resolve(req.OSArch.String()); ts != "" {
-		d, err := time.ParseDuration(ts)
-		if err != nil {
-			return fmt.Errorf("invalid timeout %q: %w", ts, err)
-		}
-		stepCtx, cancel = context.WithTimeout(ctx, d)
-		defer cancel()
+	stepCtx, cancel, err := withTimeout(ctx, s.Timeout.Resolve(req.OSArch.String()))
+	if err != nil {
+		return err
 	}
-
-	command := req.Expand(s.Command.Resolve(req.OSArch.String()))
+	defer cancel()
 
 	closeSurface, err := openSurface(req, s.UI)
 	if err != nil {
@@ -55,24 +48,37 @@ func (h *handler) Execute(
 	}
 	defer closeSurface()
 
-	config := runtime.NewConfig([]string{command})
+	config := runtime.NewConfig([]string{req.Expand(s.Command.Resolve(req.OSArch.String()))})
 	config.ShellWrap = true
 	config.WorkDir = req.WorkDir
+	config.Output = req.Output
 
 	proc, err := h.rt.Start(stepCtx, config)
 	if err != nil {
 		return err
 	}
-
-	emit(req, models.Event{Kind: models.EventKindPID, PID: proc.PID()})
+	emit(req, models.Event{Kind: models.EventKindPID, PID: proc.PID(), StartedAt: h.rt.StartedAt(proc.PID())})
 
 	if err := proc.Wait(stepCtx); err != nil {
 		return err
 	}
-
 	if proc.ExitCode() != 0 {
 		return fmt.Errorf("%w: %d", ErrNonZeroExit, proc.ExitCode())
 	}
-
 	return nil
+}
+
+func withTimeout(
+	ctx context.Context,
+	timeout string,
+) (context.Context, context.CancelFunc, error) {
+	if timeout == "" {
+		return ctx, func() {}, nil
+	}
+	d, err := time.ParseDuration(timeout)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid timeout %q: %w", timeout, err)
+	}
+	stepCtx, cancel := context.WithTimeout(ctx, d)
+	return stepCtx, cancel, nil
 }

@@ -2,28 +2,35 @@ package wizard
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/attachment"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/probe"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runner"
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/sighting"
 	stepdeps "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/dependencies"
 	stepdownload "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/download"
 	stepexpose "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/expose"
 )
 
-// Re-exports from internal/models — public API of the wizard package.
 type (
 	Event      = models.Event
 	EventKind  = models.EventKind
 	Execution  = models.Execution
 	RunRequest = models.RunRequest
 	PathStatus = shelf.PathStatus
+
+	DetectRequest = models.DetectRequest
+	Detection     = models.Detection
 )
 
 const (
@@ -46,45 +53,48 @@ var (
 	ErrChecksumMismatch = stepdownload.ErrChecksumMismatch
 )
 
+const (
+	attachPoll  = time.Second
+	endPatience = 30 * time.Second
+)
+
 type Wizard interface {
-	// Start executes req.Steps in a background goroutine and returns immediately.
-	// Events are delivered on the returned Execution; the goroutine exits when all
-	// steps finish or ctx is cancelled.
 	Start(
 		ctx context.Context,
 		req RunRequest,
 	) Execution
 
-	// Probe runs req.Steps on the calling goroutine and returns nil only when
-	// every one of them succeeded. It is the ask-a-question counterpart to
-	// Start: no goroutine, no Execution, no events, no PID reporting and no
-	// supervision — the answer is the return value, and the first failing step
-	// is the answer. req.Method is ignored; a probe is not a lifecycle method
-	// and can never be invoked as one.
-	//
-	// It is shutdown-aware exactly as the one-shot lifecycle methods are: a
-	// probe that arrives once Shutdown has begun is refused with
-	// ErrShuttingDown, and one already running is cancelled and waited for.
-	// That is the whole reason this is not simply a helper over Start —
-	// IsOneShotMethod would classify a probe as a supervised process and leave
-	// it running past the daemon's own shutdown.
 	Probe(
 		ctx context.Context,
 		req RunRequest,
 	) error
 
-	// Shutdown cancels every active one-shot execution (_install, _uninstall,
-	// _update, _stop) and waits for those goroutines to exit. It neither
-	// cancels nor waits for an _execute or custom-method execution — those
-	// are supervised processes meant to outlive the daemon's own shutdown.
-	// If ctx expires before every one-shot goroutine finishes, Shutdown
-	// returns ctx.Err() but cleanup continues in the background.
 	Shutdown(
 		ctx context.Context,
 	) error
 
-	// ProcessAlive reports whether the process with the given PID is still running.
 	ProcessAlive(pid int) bool
+
+	IsSameProcess(
+		pid int,
+		startedAt time.Time,
+	) bool
+
+	Attach(
+		ctx context.Context,
+		pid int,
+		startedAt time.Time,
+	) Execution
+
+	Detect(
+		ctx context.Context,
+		requests []DetectRequest,
+	) ([]Detection, error)
+
+	EndProcess(
+		ctx context.Context,
+		pid int,
+	) error
 
 	PathStatus(
 		ctx context.Context,
@@ -98,6 +108,7 @@ type wizard struct {
 	runner       runner.Runner
 	runtime      wizrt.Runtime
 	shelf        shelf.Shelf
+	ticker       wizrt.Ticker
 	shutdownCtx  context.Context
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup
@@ -108,7 +119,8 @@ type wizard struct {
 }
 
 type options struct {
-	shelf []shelf.Option
+	shelf  []shelf.Option
+	ticker wizrt.Ticker
 }
 
 type Option func(*options)
@@ -121,19 +133,29 @@ func WithSandboxHome(
 	return func(o *options) { o.shelf = append(o.shelf, shelf.WithSandboxHome(home)) }
 }
 
+func WithTicker(
+	ticker func(every time.Duration) (<-chan time.Time, func()),
+) Option {
+	return func(
+		o *options,
+	) {
+		o.ticker = ticker
+	}
+}
+
 func New(
 	depExec stepdeps.Executor,
 	extractMaxBytes int64,
 	opts ...Option,
 ) (Wizard, error) {
-	rt, err := wizrt.New(wizrt.NewTicker)
-	if err != nil {
-		return nil, err
-	}
-
-	cfg := options{}
+	cfg := options{ticker: wizrt.NewTicker}
 	for _, opt := range opts {
 		opt(&cfg)
+	}
+
+	rt, err := wizrt.New(cfg.ticker)
+	if err != nil {
+		return nil, err
 	}
 	sh := shelf.New(cfg.shelf...)
 
@@ -143,6 +165,7 @@ func New(
 		runner:      runner.New(rt, sh, depExec, extractMaxBytes),
 		runtime:     rt,
 		shelf:       sh,
+		ticker:      cfg.ticker,
 		shutdownCtx: shutdownCtx,
 		cancel:      cancel,
 		done:        make(chan struct{}),
@@ -154,7 +177,7 @@ func (w *wizard) Start(
 	req RunRequest,
 ) Execution {
 	exec := models.NewExecution()
-	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps)
+	oneShot := req.Beside || IsOneShotMethod(req.Method) || slices.ContainsFunc(req.Steps, domainstep.OpensSurface)
 	if !w.enter(oneShot) {
 		exec.Finish(domainRuntime.ExecutionOutcomeCancelled)
 		return exec
@@ -231,16 +254,6 @@ func (w *wizard) Probe(
 	return probe.Probe(runCtx, req, w.runner.Execute)
 }
 
-// opensSurface reports whether any of steps gives its run an interface.
-func opensSurface(steps []domainstep.Step) bool {
-	for _, s := range steps {
-		if run, ok := s.(domainstep.RunStep); ok && run.UI != nil {
-			return true
-		}
-	}
-	return false
-}
-
 // IsOneShotMethod reports whether method is one of the four one-shot
 // lifecycle methods the wizard cancels on shutdown and waits for in
 // Shutdown. Every other method name — including _execute and any
@@ -272,6 +285,79 @@ func Plan(
 
 func (w *wizard) ProcessAlive(pid int) bool {
 	return w.runtime.ProcessAlive(pid)
+}
+
+func (w *wizard) IsSameProcess(
+	pid int,
+	startedAt time.Time,
+) bool {
+	return w.runtime.IsSame(pid, startedAt)
+}
+
+func (w *wizard) EndProcess(
+	ctx context.Context,
+	pid int,
+) error {
+	return w.runtime.End(ctx, pid, endPatience)
+}
+
+func (w *wizard) Attach(
+	ctx context.Context,
+	pid int,
+	startedAt time.Time,
+) Execution {
+	exec := models.NewExecution()
+	go w.follow(ctx, w.runtime.Watch(pid, startedAt), exec)
+	return exec
+}
+
+func (w *wizard) follow(
+	ctx context.Context,
+	running func() bool,
+	exec *models.ExecutionImpl,
+) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(w.shutdownCtx, cancel)
+	defer stop()
+	ticks, stopTicks := w.ticker(attachPoll)
+	defer stopTicks()
+
+	if attachment.Attachment(ctx, running, ticks) {
+		exec.Finish(domainRuntime.ExecutionOutcomeUnknown)
+	}
+}
+
+func (w *wizard) Detect(
+	ctx context.Context,
+	requests []DetectRequest,
+) ([]Detection, error) {
+	if len(requests) == 0 {
+		return nil, nil
+	}
+	running, err := w.runtime.Programs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("wizard: detect: %w", err)
+	}
+
+	var found []Detection
+	for _, request := range requests {
+		found = w.appendDetection(ctx, found, running, request)
+	}
+	return found, nil
+}
+
+func (w *wizard) appendDetection(
+	ctx context.Context,
+	found []Detection,
+	running []wizrt.Program,
+	request DetectRequest,
+) []Detection {
+	program, ok := sighting.Sighting(running, w.shelf.Programs(ctx, request.WorkDir, request.Desktop))
+	if !ok {
+		return found
+	}
+	return append(found, Detection{Namespace: request.Namespace, PID: program.PID, StartedAt: program.StartedAt})
 }
 
 func (w *wizard) PathStatus(

@@ -86,3 +86,16 @@ func TestLinux_SameStart_ForgivesTheRoundedBootTime(
 	assert.True(t, linux{}.SameStart(at.Add(time.Second), at))
 	assert.False(t, linux{}.SameStart(at, at.Add(1500*time.Millisecond)))
 }
+
+func TestLinux_Mark_StaysTheSameWhenTheClockIsSet(
+	t *testing.T,
+) {
+	before, err := table(t, bootLine, runningStat).Mark(7)
+	require.NoError(t, err)
+
+	after, err := table(t, "btime 1800000000\n", runningStat).Mark(7)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(250), before)
+	assert.Equal(t, before, after)
+}

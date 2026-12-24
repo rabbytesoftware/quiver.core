@@ -43,12 +43,15 @@ type Shelf interface {
 	SetupPath(
 		ctx context.Context,
 	) (PathStatus, error)
-	// AppEntry returns the executable that starts the app the arrow's last
-	// install or update exposed as a desktop entry, or ErrNoApp.
 	AppEntry(
 		ctx context.Context,
 		workdir string,
 	) (string, error)
+	Programs(
+		ctx context.Context,
+		workdir string,
+		desktop []domain.ExposeEntry,
+	) []string
 }
 
 type shelf struct {

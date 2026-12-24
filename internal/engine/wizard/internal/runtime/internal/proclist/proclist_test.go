@@ -109,12 +109,20 @@ func TestStartedAt_RunningThenEnded_IsKnownOnlyWhileItRuns(
 	assert.True(t, list.SameStart(started, again))
 	assert.False(t, list.SameStart(started, started.Add(time.Hour)))
 
+	mark, err := list.Mark(pid)
+	require.NoError(t, err)
+	markAgain, err := list.Mark(pid)
+	require.NoError(t, err)
+	assert.Equal(t, mark, markAgain)
+
 	entries, err := list.List(t.Context())
 	require.NoError(t, err)
 	assert.Contains(t, entries, proclist.Entry{PID: pid, StartedAt: again, Path: child.Path})
 
 	end()
 	_, err = list.StartedAt(pid)
+	require.ErrorIs(t, err, proclist.ErrNotRunning)
+	_, err = list.Mark(pid)
 	require.ErrorIs(t, err, proclist.ErrNotRunning)
 }
 

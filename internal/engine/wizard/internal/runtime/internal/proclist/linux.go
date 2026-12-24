@@ -60,6 +60,12 @@ func (l linux) StartedAt(
 	return l.startOf(strconv.Itoa(pid), boot)
 }
 
+func (l linux) Mark(
+	pid int,
+) (int64, error) {
+	return l.ticksOf(strconv.Itoa(pid))
+}
+
 func (linux) SameStart(
 	a time.Time,
 	b time.Time,
@@ -91,21 +97,31 @@ func (l linux) startOf(
 	name string,
 	boot time.Time,
 ) (time.Time, error) {
+	ticks, err := l.ticksOf(name)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return boot.Add(time.Duration(ticks) * time.Second / ticksPerSecond), nil
+}
+
+func (l linux) ticksOf(
+	name string,
+) (int64, error) {
 	raw, err := fs.ReadFile(l.table, path.Join(name, "stat"))
 	if err != nil {
-		return time.Time{}, fmt.Errorf("%w: %s", ErrNotRunning, name)
+		return 0, fmt.Errorf("%w: %s", ErrNotRunning, name)
 	}
 
 	fields := strings.Fields(string(raw[bytes.LastIndexByte(raw, ')')+1:]))
 	if len(fields) <= startField || fields[stateField] == "Z" || fields[stateField] == "X" {
-		return time.Time{}, fmt.Errorf("%w: %s", ErrNotRunning, name)
+		return 0, fmt.Errorf("%w: %s", ErrNotRunning, name)
 	}
 
 	ticks, err := strconv.ParseInt(fields[startField], 10, 64)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("proclist: start of %s: %w", name, err)
+		return 0, fmt.Errorf("proclist: start of %s: %w", name, err)
 	}
-	return boot.Add(time.Duration(ticks) * time.Second / ticksPerSecond), nil
+	return ticks, nil
 }
 
 func (l linux) bootTime() (time.Time, error) {
