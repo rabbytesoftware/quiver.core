@@ -2,6 +2,7 @@ package appwatch
 
 import (
 	"context"
+	"io/fs"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,6 +49,13 @@ func TestLookForApps_NobodyToLookFor_AsksNothing(
 			s.views = []models.ArrowView{viewOf(blender, desktop())}
 			return s
 		},
+		"its folder is gone": func(
+			t *testing.T,
+		) *shop {
+			s := newShop(t, resting(blender, domain.ArrowStateReady))
+			s.folder = fs.ErrNotExist
+			return s
+		},
 		"no folder": func(
 			t *testing.T,
 		) *shop {
@@ -81,28 +89,12 @@ func TestLookForApps_ProgramsCannotBeListed_LeavesTheRow(
 	assert.Equal(t, resting(blender, domain.ArrowStateReady), s.row(t, blender))
 }
 
-func TestLookForApps_JustStoppedApp_IsLeftOnePassToQuit(
-	t *testing.T,
-) {
-	row := resting(blender, domain.ArrowStateReady)
-	row.Process = &domainRuntime.Process{PID: appPID, StartedAt: openedAt}
-	s := newShop(t, row)
-	s.found = []wizardPkg.Detection{opened(blender)}
-
-	s.LookForApps(t.Context())
-	first := s.row(t, blender).State
-	s.LookForApps(t.Context())
-
-	assert.Equal(t, domain.ArrowStateReady, first)
-	assert.Equal(t, domain.ArrowStateRunning, s.row(t, blender).State)
-}
-
 func TestLookForApps_AnotherVersionRunsIt_LeavesThisOne(
 	t *testing.T,
 ) {
 	running := resting(blender, domain.ArrowStateRunning)
 	byStep := running
-	byStep.Process = &domainRuntime.Process{PID: appPID, StartedAt: openedAt}
+	byStep.Process = &domainRuntime.Process{ProcessID: app}
 	tests := map[string]struct {
 		running domainRuntime.ArrowRuntime
 		found   []wizardPkg.Detection

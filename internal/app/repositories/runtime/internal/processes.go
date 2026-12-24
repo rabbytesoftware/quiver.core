@@ -1,14 +1,13 @@
 package runtimeinternal
 
-import "time"
+import domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 
 type processes interface {
-	ProcessAlive(
+	ender
+	IsTaken(
 		pid int,
 	) bool
 	IsSameProcess(
-		pid int,
-		startedAt time.Time,
+		process domainRuntime.ProcessID,
 	) bool
-	ender
 }

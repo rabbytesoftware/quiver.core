@@ -9,9 +9,6 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// RecordDetached transitions a running arrow to detached when its OS process
-// survived a crash. The arrow is alive but Quiver cannot monitor it — the user
-// must stop and restart it through Quiver to restore monitoring.
 type RecordDetached struct {
 	Namespace domain.Namespace
 }

@@ -2,7 +2,6 @@ package commands_test
 
 import (
 	"testing"
-	"time"
 
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
@@ -16,7 +15,7 @@ import (
 func TestAdoptProcess_RestingArrow_RunsWithIt(
 	t *testing.T,
 ) {
-	cmd := commands.AdoptProcess{Namespace: testNs(), ExecutionID: "adopted", PID: 7710, StartedAt: opened}
+	cmd := commands.AdoptProcess{Namespace: testNs(), ExecutionID: "adopted", Process: program(7710)}
 
 	for _, state := range []domain.ArrowState{domain.ArrowStateReady, domain.ArrowStateOutdated, domain.ArrowStateDetached} {
 		row := busyRow(state, "")
@@ -26,8 +25,8 @@ func TestAdoptProcess_RestingArrow_RunsWithIt(
 
 		want := row
 		want.State = domain.ArrowStateRunning
-		want.Execution = &domainRuntime.Execution{ID: "adopted", Method: domain.MethodExecute, PID: 7710, StartedAt: opened}
-		want.Process = &domainRuntime.Process{PID: 7710, StartedAt: opened}
+		want.Execution = &domainRuntime.Execution{ID: "adopted", Method: domain.MethodExecute, ProcessID: program(7710)}
+		want.Process = &domainRuntime.Process{ProcessID: program(7710)}
 		assert.Equal(t, want, got, state)
 	}
 	assert.Equal(t, "runtime.begun."+testNs().String(), cmd.EventName())
@@ -45,22 +44,21 @@ func TestAdoptProcess_Refused(
 	incomplete.PendingDepSync = &domainRuntime.DepSyncInfo{}
 	tests := map[string]struct {
 		row     *domainRuntime.ArrowRuntime
-		pid     int
-		started time.Time
+		process domainRuntime.ProcessID
 	}{
-		"nothing there":        {nil, 7710, opened},
-		"already running":      {&busy, 7710, opened},
-		"not installed":        {&absent, 7710, opened},
-		"dependencies missing": {&incomplete, 7710, opened},
-		"no number":            {&ready, 0, opened},
-		"no start time":        {&ready, 7710, time.Time{}},
+		"nothing there":        {nil, program(7710)},
+		"already running":      {&busy, program(7710)},
+		"not installed":        {&absent, program(7710)},
+		"dependencies missing": {&incomplete, program(7710)},
+		"no number":            {&ready, domainRuntime.ProcessID{Birth: "1"}},
+		"no start time":        {&ready, domainRuntime.ProcessID{PID: 7710}},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			err := commands.AdoptProcess{PID: tc.pid, StartedAt: tc.started}.Validate(tc.row)
+			err := commands.AdoptProcess{Process: tc.process}.Validate(tc.row)
 
 			require.ErrorIs(t, err, asynxModels.ErrValidation)
 		})

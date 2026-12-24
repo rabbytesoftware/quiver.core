@@ -5,8 +5,6 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// SetSurface records the interface the current execution opened, or updates
-// it (for example when the readiness probe flips Ready).
 type SetSurface struct {
 	Namespace   domain.Namespace
 	ExecutionID string
@@ -21,7 +19,6 @@ func (c SetSurface) EventName() string {
 	return "runtime.surface_set." + c.Namespace.String()
 }
 
-// ShouldSnapshot: the snapshot is a single upserted row under asynx v1.
 func (c SetSurface) ShouldSnapshot() bool {
 	return true
 }
@@ -29,16 +26,13 @@ func (c SetSurface) ShouldSnapshot() bool {
 func (c SetSurface) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
-	return requireCurrentExecution("set surface", current, c.ExecutionID)
+	return requireRun("set surface", current, c.ExecutionID)
 }
 
 func (c SetSurface) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	run := *current.Execution
+	run := *current.Run(c.ExecutionID)
 	run.Surface = &c.Surface
-
-	next := *current
-	next.Execution = &run
-	return next
+	return withRun(current, run)
 }

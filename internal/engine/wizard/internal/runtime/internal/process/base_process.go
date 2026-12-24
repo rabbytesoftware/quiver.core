@@ -2,72 +2,106 @@ package process
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
 
-// cancelGrace bounds how long Wait waits for a cancelled process to be gone.
-const cancelGrace = 5 * time.Second
+const (
+	cancelGrace = 5 * time.Second
+	stillGoing  = -1
+)
 
 type baseProcess struct {
-	id       string
 	cmd      *exec.Cmd
-	config   *models.Config
-	status   models.Status
-	exitCode int
+	open     Open
+	identity domainRuntime.ProcessID
+	known    chan struct{}
 	done     chan struct{}
+
 	mu       sync.RWMutex
+	exitCode int
 }
 
-func newBaseProcess(
+func New(
 	ctx context.Context,
 	config *models.Config,
-) (*baseProcess, error) {
+	identify Identify,
+	open Open,
+) (Process, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
 
-	cmd := exec.CommandContext(ctx, config.Command[0], config.Command[1:]...)
-	cmd.Dir = config.WorkDir
+	p := &baseProcess{
+		cmd:      commandOf(ctx, config),
+		open:     open,
+		known:    make(chan struct{}),
+		done:     make(chan struct{}),
+		exitCode: stillGoing,
+	}
+	p.cmd.Cancel = p.kill
+	if err := p.start(identify); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
 
+func commandOf(
+	ctx context.Context,
+	config *models.Config,
+) *exec.Cmd {
+	args := argsOf(config)
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd.Dir = config.WorkDir
+	cmd.SysProcAttr = attributesOf(config)
 	if len(config.Env) > 0 {
 		cmd.Env = append(cmd.Environ(), envMapToSlice(config.Env)...)
 	}
-
 	if config.Output != nil {
 		cmd.Stdout = config.Output
 		cmd.Stderr = config.Output
 	}
-
-	return &baseProcess{
-		id:       uuid.New().String(),
-		cmd:      cmd,
-		config:   config,
-		status:   models.StatusPrepared,
-		exitCode: -1,
-		done:     make(chan struct{}),
-	}, nil
+	return cmd
 }
 
-func (p *baseProcess) ID() string { return p.id }
-
-func (p *baseProcess) PID() int {
-	if p.cmd.Process == nil {
-		return 0
+func (p *baseProcess) start(
+	identify Identify,
+) error {
+	defer close(p.known)
+	if err := p.cmd.Start(); err != nil {
+		return fmt.Errorf("process: start: %w", err)
 	}
-	return p.cmd.Process.Pid
+
+	identity, err := identify(p.cmd.Process.Pid)
+	if err != nil {
+		err = errors.Join(fmt.Errorf("process: identify: %w", err), p.cmd.Process.Kill())
+		_ = p.cmd.Wait()
+		return err
+	}
+	p.identity = identity
+	go p.watchExit()
+	return nil
 }
 
-func (p *baseProcess) Status() models.Status {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return p.status
+func (p *baseProcess) kill() error {
+	<-p.known
+	err := p.open(domainRuntime.Process{ProcessID: p.identity}).Signal(domainstep.SignalKindKill)
+	if errors.Is(err, program.ErrNotRunning) {
+		return nil
+	}
+	return err
+}
+
+func (p *baseProcess) Identity() domainRuntime.ProcessID {
+	return p.identity
 }
 
 func (p *baseProcess) ExitCode() int {
@@ -76,21 +110,8 @@ func (p *baseProcess) ExitCode() int {
 	return p.exitCode
 }
 
-func (p *baseProcess) Done() <-chan struct{} { return p.done }
-
-// setStatus records a transition, except out of Finished: the exit watcher sets
-// it as soon as the process is gone, which can happen between a stop signal being
-// sent and the stop marking the process Stopping. Letting that late write win left
-// an exited process reported as stopping for good.
-func (p *baseProcess) setStatus(
-	status models.Status,
-) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.status.IsFinished() {
-		return
-	}
-	p.status = status
+func (p *baseProcess) Done() <-chan struct{} {
+	return p.done
 }
 
 func (p *baseProcess) Wait(
@@ -105,11 +126,6 @@ func (p *baseProcess) Wait(
 	}
 }
 
-// awaitKilled gives a process whose context was cancelled the time its kill
-// needs. exec.CommandContext starts the kill when the context ends, but only
-// in its own goroutine: returning at once lets the caller go on, and a daemon
-// shutting down exit, before a tree kill that is still running (taskkill on
-// Windows) has reached the arrow's children, which are then left orphaned.
 func (p *baseProcess) awaitKilled() {
 	timer := time.NewTimer(cancelGrace)
 	defer timer.Stop()
@@ -119,58 +135,13 @@ func (p *baseProcess) awaitKilled() {
 	}
 }
 
-func (p *baseProcess) startCommon() error {
-	if p.Status() != models.StatusPrepared {
-		return models.ErrInvalidState
-	}
-
-	if err := p.cmd.Start(); err != nil {
-		return fmt.Errorf("failed to start: %w", err)
-	}
-
-	p.setStatus(models.StatusRunning)
-	go p.watchExit()
-	return nil
-}
-
 func (p *baseProcess) watchExit() {
 	_ = p.cmd.Wait()
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.exitCode = p.cmd.ProcessState.ExitCode()
-	p.status = models.StatusFinished
 	close(p.done)
-}
-
-func (p *baseProcess) stopWithTimeout(
-	ctx context.Context,
-	timeout time.Duration,
-	send func() error,
-	transitioning models.Status,
-) error {
-	if err := send(); err != nil {
-		return err
-	}
-
-	p.setStatus(transitioning)
-
-	timeoutCtx := ctx
-	var cancel context.CancelFunc
-	if timeout > 0 {
-		timeoutCtx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
-	}
-
-	select {
-	case <-p.done:
-		return nil
-	case <-timeoutCtx.Done():
-		if timeout > 0 && timeoutCtx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("timeout after %v: %w", timeout, models.ErrKillTimeout)
-		}
-		return timeoutCtx.Err()
-	}
 }
 
 func envMapToSlice(

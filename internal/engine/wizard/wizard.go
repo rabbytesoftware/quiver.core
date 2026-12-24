@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
@@ -13,6 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/attachment"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/probe"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/reach"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runner"
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf"
@@ -20,6 +22,7 @@ import (
 	stepdeps "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/dependencies"
 	stepdownload "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/download"
 	stepexpose "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/expose"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/stopping"
 )
 
 type (
@@ -27,6 +30,8 @@ type (
 	EventKind  = models.EventKind
 	Execution  = models.Execution
 	RunRequest = models.RunRequest
+	Output     = models.Output
+	Passage    = models.Passage
 	PathStatus = shelf.PathStatus
 
 	DetectRequest = models.DetectRequest
@@ -73,19 +78,17 @@ type Wizard interface {
 		ctx context.Context,
 	) error
 
-	ProcessAlive(
+	IsTaken(
 		pid int,
 	) bool
 
 	IsSameProcess(
-		pid int,
-		startedAt time.Time,
+		process domainRuntime.ProcessID,
 	) bool
 
 	Attach(
 		ctx context.Context,
-		pid int,
-		startedAt time.Time,
+		process domainRuntime.ProcessID,
 	) Execution
 
 	Detect(
@@ -95,7 +98,7 @@ type Wizard interface {
 
 	EndProcess(
 		ctx context.Context,
-		pid int,
+		process domainRuntime.Process,
 	) error
 
 	PathStatus(
@@ -112,6 +115,9 @@ type wizard struct {
 	shelf   shelf.Shelf
 	ticker  wizrt.Ticker
 	work    shutdown.Group
+	running sync.Map
+
+	stopping stopping.Stopping
 }
 
 type options struct {
@@ -145,12 +151,15 @@ func New(
 	}
 	sh := shelf.New(cfg.shelf...)
 
+	steps := runner.New(rt, sh, depExec, extractMaxBytes)
 	return &wizard{
-		runner:  runner.New(rt, sh, depExec, extractMaxBytes),
+		runner:  steps,
 		runtime: rt,
 		shelf:   sh,
 		ticker:  cfg.ticker,
 		work:    shutdown.NewGroup(),
+
+		stopping: stopping.New(steps, rt),
 	}, nil
 }
 
@@ -158,12 +167,77 @@ func (w *wizard) Start(
 	ctx context.Context,
 	req RunRequest,
 ) Execution {
-	exec := models.NewExecution()
-	run := func(ctx context.Context) { exec.Finish(w.runner.Run(ctx, req, exec)) }
-	if !w.work.Go(ctx, admitted(ctx, req, run)) {
-		exec.Finish(domainRuntime.ExecutionOutcomeCancelled)
+	exec := models.NewExecution(len(req.Steps))
+	w.note(req, exec)
+	run := func(ctx context.Context) { w.perform(ctx, req, exec) }
+	if !w.starterOf(req)(ctx, admitted(ctx, req, run)) {
+		w.finish(req, exec, domainRuntime.ExecutionOutcomeCancelled)
 	}
 	return exec
+}
+
+func (w *wizard) starterOf(
+	req RunRequest,
+) func(
+	ctx context.Context,
+	run func(
+		ctx context.Context,
+	),
+) bool {
+	if req.Method == domain.MethodStop {
+		return w.work.Linger
+	}
+	return w.work.Go
+}
+
+func (w *wizard) perform(
+	ctx context.Context,
+	req RunRequest,
+	exec *models.ExecutionImpl,
+) {
+	if req.Method == domain.MethodStop {
+		w.finish(req, exec, w.stop(ctx, req, exec))
+		return
+	}
+	w.finish(req, exec, w.runner.Run(ctx, req, w.targetOf(req.Process), exec))
+}
+
+func (w *wizard) finish(
+	req RunRequest,
+	exec *models.ExecutionImpl,
+	outcome domainRuntime.ExecutionOutcome,
+) {
+	exec.Finish(outcome)
+	w.running.CompareAndDelete(req.ID, exec)
+}
+
+func (w *wizard) note(
+	req RunRequest,
+	exec *models.ExecutionImpl,
+) {
+	if req.ID == "" {
+		return
+	}
+	w.running.Store(req.ID, exec)
+}
+
+func (w *wizard) targetOf(
+	process domainRuntime.Process,
+) models.Target {
+	if !process.IsIdentified() {
+		return nil
+	}
+	return reach.New(w.runtime.Program(process))
+}
+
+func (w *wizard) stop(
+	ctx context.Context,
+	req RunRequest,
+	exec *models.ExecutionImpl,
+) domainRuntime.ExecutionOutcome {
+	found, _ := w.running.Load(req.Stops)
+	stopped, _ := found.(*models.ExecutionImpl)
+	return w.stopping.Stop(ctx, req, stopped, exec)
 }
 
 func admitted(
@@ -239,31 +313,31 @@ func Plan(
 	return stepexpose.Plan(method, arrow.Targets[os].Expose, arrow.Media.Icon, steps)
 }
 
-func (w *wizard) ProcessAlive(pid int) bool {
-	return w.runtime.ProcessAlive(pid)
+func (w *wizard) IsTaken(
+	pid int,
+) bool {
+	return w.runtime.IsTaken(pid)
 }
 
 func (w *wizard) IsSameProcess(
-	pid int,
-	startedAt time.Time,
+	process domainRuntime.ProcessID,
 ) bool {
-	return w.runtime.IsSame(pid, startedAt)
+	return w.runtime.IsRunning(process)
 }
 
 func (w *wizard) EndProcess(
 	ctx context.Context,
-	pid int,
+	process domainRuntime.Process,
 ) error {
-	return w.runtime.End(ctx, pid, endPatience)
+	return w.runtime.End(ctx, process, endPatience)
 }
 
 func (w *wizard) Attach(
 	ctx context.Context,
-	pid int,
-	startedAt time.Time,
+	process domainRuntime.ProcessID,
 ) Execution {
-	exec := models.NewExecution()
-	running := w.runtime.Watch(pid, startedAt)
+	exec := models.NewExecution(0)
+	running := func() bool { return w.runtime.IsRunning(process) }
 	if !w.work.Go(ctx, func(ctx context.Context) { w.follow(ctx, running, exec) }) {
 		exec.Release()
 	}
@@ -292,7 +366,7 @@ func (w *wizard) Detect(
 	if len(requests) == 0 {
 		return nil, nil
 	}
-	running, err := w.runtime.Programs(ctx)
+	running, err := w.runtime.Running(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("wizard: detect: %w", err)
 	}
@@ -307,14 +381,14 @@ func (w *wizard) Detect(
 func (w *wizard) appendDetection(
 	ctx context.Context,
 	found []Detection,
-	running []wizrt.Program,
+	running []wizrt.Entry,
 	request DetectRequest,
 ) []Detection {
 	program, ok := sighting.Sighting(running, w.shelf.Programs(ctx, request.WorkDir, request.Desktop))
 	if !ok {
 		return found
 	}
-	return append(found, Detection{Namespace: request.Namespace, PID: program.PID, StartedAt: program.StartedAt})
+	return append(found, Detection{Namespace: request.Namespace, Process: program.ProcessID})
 }
 
 func (w *wizard) PathStatus(

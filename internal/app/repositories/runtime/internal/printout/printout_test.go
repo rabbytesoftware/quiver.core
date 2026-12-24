@@ -66,11 +66,11 @@ func (d *desk) prints(
 	text string,
 ) {
 	t.Helper()
-	file := d.Open(t.Context(), ns, method, executionID)
-	require.NotNil(t, file)
-	_, err := file.WriteString(text)
+	sheet := d.Open(t.Context(), ns, method, executionID)
+	require.NotNil(t, sheet.File)
+	_, err := sheet.File.WriteString(text)
 	require.NoError(t, err)
-	require.NoError(t, file.Close())
+	require.NoError(t, sheet.File.Close())
 }
 
 func numbered(
@@ -175,23 +175,6 @@ func TestFollowOutput_ReaderLeaves_StopsReading(
 	assert.ErrorIs(t, feed.Err(), context.Canceled)
 }
 
-func TestFollowOutput_AnotherRunBeganMeanwhile_IsNotFound(
-	t *testing.T,
-) {
-	kept := &mocks.Transcript{TailFn: func(
-		context.Context,
-		transcript.Key,
-		int,
-	) (transcript.Excerpt, error) {
-		return transcript.Excerpt{Run: "run-1"}, nil
-	}}
-	p := printout.New(kept, (&desk{}).read)
-
-	_, err := p.FollowOutput(t.Context(), ns, "backup", 1)
-
-	require.ErrorIs(t, err, apperrors.ErrOutputNotFound)
-}
-
 func TestLastLines_AreTwentyAndFourKilobytesAtMost(
 	t *testing.T,
 ) {
@@ -202,6 +185,7 @@ func TestLastLines_AreTwentyAndFourKilobytesAtMost(
 		"few lines":       {"one\ntwo\n", "one\ntwo\n"},
 		"many lines":      {numbered(1, 50), numbered(31, 50)},
 		"no newline":      {strings.Repeat("x", 9000), strings.Repeat("x", 4096)},
+		"last long line":  {"one\n" + strings.Repeat("x", 9000) + "\n", strings.Repeat("x", 4095) + "\n"},
 		"half a letter":   {"a" + strings.Repeat("é", 3000), strings.Repeat("é", 2048)},
 		"cut in a letter": {strings.Repeat("é", 3000) + "a", strings.Repeat("é", 2047) + "a"},
 	}
@@ -213,9 +197,35 @@ func TestLastLines_AreTwentyAndFourKilobytesAtMost(
 			d := newDesk(t)
 			d.prints(t, "_execute", "run-1", tc.text)
 
-			assert.Equal(t, tc.want, d.LastLines(t.Context(), ns, "_execute", "run-1"))
-			assert.Empty(t, d.LastLines(t.Context(), ns, "_execute", "run-2"))
-			assert.Empty(t, d.LastLines(t.Context(), ns, "backup", "run-1"))
+			all := transcript.Part{To: int64(len(tc.text))}
+
+			assert.Equal(t, tc.want, d.LastLines(t.Context(), ns, "_execute", "run-1", all))
+			assert.Empty(t, d.LastLines(t.Context(), ns, "_execute", "run-2", all))
+			assert.Empty(t, d.LastLines(t.Context(), ns, "backup", "run-1", all))
+		})
+	}
+}
+
+func TestLastLines_AreThoseOfTheStepAlone(
+	t *testing.T,
+) {
+	d := newDesk(t)
+	d.prints(t, "_execute", "run-1", "first step\nsecond step\nthird step\n")
+	tests := map[string]struct {
+		step transcript.Part
+		want string
+	}{
+		"the first":           {transcript.Part{To: 11}, "first step\n"},
+		"one in the middle":   {transcript.Part{From: 11, To: 23}, "second step\n"},
+		"one without a word":  {transcript.Part{From: 23, To: 23}, ""},
+		"more than was given": {transcript.Part{From: 23, To: 90}, "third step\n"},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			assert.Equal(t, tc.want, d.LastLines(t.Context(), ns, "_execute", "run-1", tc.step))
 		})
 	}
 }
@@ -227,7 +237,7 @@ func TestOpen_FolderCannotBeMade_DropsTheOutput(
 	d.folder = filepath.Join(d.folder, "file")
 	require.NoError(t, os.WriteFile(d.folder, nil, 0o600))
 
-	assert.Nil(t, d.over(t).Open(t.Context(), ns, "_execute", "run-1"))
+	assert.Zero(t, d.over(t).Open(t.Context(), ns, "_execute", "run-1"))
 }
 
 func TestClose_ArrowWasUninstalled_RemovesAllItPrinted(
@@ -261,17 +271,26 @@ func TestClose_ArrowWasUninstalled_RemovesAllItPrinted(
 	}
 }
 
-func TestResume_FindsTheRunAgain(
+func TestFollowOutput_OfAnUninstall_GivesItsLastLinesThenEnds(
 	t *testing.T,
 ) {
 	d := newDesk(t)
-	d.prints(t, "_execute", "run-1", "hello\n")
-	later := d.over(t)
+	sheet := d.Open(t.Context(), ns, domain.MethodUninstall, "run-1")
+	feed, err := d.FollowOutput(t.Context(), ns, domain.MethodUninstall, 1)
+	require.NoError(t, err)
+	require.Empty(t, <-feed.Text)
 
-	assert.Equal(t, "run-1", later.Resume(t.Context(), ns, "_execute", ""))
-	assert.Equal(t, "run-1", later.Resume(t.Context(), ns, "_execute", "run-1"))
-	assert.Equal(t, "run-9", later.Resume(t.Context(), ns, "_execute", "run-9"))
-	assert.Empty(t, later.Resume(t.Context(), other, "_execute", ""))
+	_, err = sheet.File.WriteString("all is gone\n")
+	require.NoError(t, err)
+	require.NoError(t, sheet.File.Close())
+	d.Close(t.Context(), ns, domain.MethodUninstall, "run-1")
+
+	assert.Equal(t, "all is gone\n", <-feed.Text)
+	_, more := <-feed.Text
+	assert.False(t, more)
+	require.NoError(t, feed.Err())
+	_, err = d.ReadOutput(t.Context(), ns, domain.MethodUninstall, 1)
+	assert.ErrorIs(t, err, apperrors.ErrOutputNotFound)
 }
 
 func TestRenameOutput_TakesItAlong(
@@ -294,13 +313,7 @@ func TestPrintout_DiskFails_NeverStopsTheArrow(
 ) {
 	broken := errors.New("disk is broken")
 	kept := &mocks.Transcript{
-		CloseFn: func(
-			context.Context,
-			transcript.Key,
-		) error {
-			return broken
-		},
-		WatchFn: func(
+		ResumeFn: func(
 			context.Context,
 			transcript.Key,
 		) error {
@@ -319,6 +332,13 @@ func TestPrintout_DiskFails_NeverStopsTheArrow(
 		) error {
 			return broken
 		},
+		ExcerptFn: func(
+			context.Context,
+			transcript.Key,
+			transcript.Part,
+		) (transcript.Excerpt, error) {
+			return transcript.Excerpt{}, broken
+		},
 		TailFn: func(
 			context.Context,
 			transcript.Key,
@@ -330,9 +350,8 @@ func TestPrintout_DiskFails_NeverStopsTheArrow(
 	p := printout.New(kept, (&desk{}).read)
 
 	p.Close(t.Context(), ns, domain.MethodUninstall, "run-1")
-	assert.Equal(t, "run-1", p.Resume(t.Context(), ns, "_execute", "run-1"))
-	assert.Empty(t, p.Resume(t.Context(), ns, "_execute", ""))
-	assert.Empty(t, p.LastLines(t.Context(), ns, "_execute", "run-1"))
+	p.Resume(t.Context(), ns, "_execute", "run-1")
+	assert.Empty(t, p.LastLines(t.Context(), ns, "_execute", "run-1", transcript.Part{To: 9}))
 	require.ErrorIs(t, p.RenameOutput(t.Context(), ns, other), broken)
 	_, err := p.ReadOutput(t.Context(), ns, "_execute", 1)
 	require.ErrorIs(t, err, broken)

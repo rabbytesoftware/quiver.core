@@ -77,6 +77,9 @@ func (f *follower) next(
 		return nil, err
 	}
 
+	if finished {
+		text = text[:min(int64(len(text)), max(end-at, 0))]
+	}
 	whole := wholeRunes(text)
 	if finished && whole == 0 {
 		whole = len(text)

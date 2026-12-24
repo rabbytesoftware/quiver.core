@@ -14,6 +14,7 @@ import (
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -25,6 +26,7 @@ type fakeExecution struct {
 	events  chan wizard.Event
 	done    chan struct{}
 	outcome domainRuntime.ExecutionOutcome
+	left    *domainRuntime.Process
 }
 
 func newFakeExecution(
@@ -40,6 +42,7 @@ func newFakeExecution(
 func (e *fakeExecution) Events() <-chan wizard.Event             { return e.events }
 func (e *fakeExecution) Done() <-chan struct{}                   { return e.done }
 func (e *fakeExecution) Outcome() domainRuntime.ExecutionOutcome { return e.outcome }
+func (e *fakeExecution) Left() *domainRuntime.Process            { return e.left }
 
 func (e *fakeExecution) emit(
 	evt wizard.Event,
@@ -185,7 +188,7 @@ func TestDrainExecution_PIDEvent_SendsRecordPID(
 	seedRunningRuntimeForHooks(t, axRuntime, ns)
 
 	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
-	exec.emit(wizard.Event{Kind: wizard.EventKindPID, PID: 42})
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: program(42)})
 	exec.close()
 
 	runtimeinternal.DrainExecution(context.Background(), exec, ns.String(), testExecutionID, domain.MethodExecute, noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, axRuntime)
@@ -434,7 +437,7 @@ func TestSendPID_SendError_NoopAndLogged(
 	_ = axRuntime.Shutdown(context.Background())
 
 	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
-	exec.emit(wizard.Event{Kind: wizard.EventKindPID, PID: 42})
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: program(42)})
 	exec.close()
 
 	runtimeinternal.DrainExecution(context.Background(), exec, ns.String(), testExecutionID, domain.MethodExecute, noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, axRuntime)
@@ -730,72 +733,84 @@ func emitAll(
 	exec.close()
 }
 
-func endsInto(
-	ended *[]int,
-	err error,
-) *mocks.Wizard {
-	return &mocks.Wizard{EndProcessFn: func(
-		_ context.Context,
-		pid int,
-	) error {
-		*ended = append(*ended, pid)
-		return err
-	}}
+func stoppedAndGoingOn(
+	t *testing.T,
+	ax asynx.Asynx[domainRuntime.ArrowRuntime],
+	stopID string,
+	left *domainRuntime.Process,
+	hooks runtimeinternal.CatalogHooks,
+	w wizard.Wizard,
+) domainRuntime.ArrowRuntime {
+	t.Helper()
+	stop := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	stop.left = left
+	stop.emit(wizard.Event{Kind: wizard.EventKindStepFailed, Err: assert.AnError})
+	stop.close()
+	runtimeinternal.SuperviseExecution(t.Context(), stop,
+		wizard.RunRequest{Namespace: testNs(), Method: domain.MethodStop}, stopID, hooks, w, ax)
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	return got
 }
 
-func TestDrain_ProgramStartsAfterItsRunIsOver_IsEnded(
+func TestDrain_TheStopLeavesTheProgram_ItsRunGoesOn(
 	t *testing.T,
 ) {
-	stopEnds := func(
-		ax asynx.Asynx[domainRuntime.ArrowRuntime],
-	) error {
-		_, err := ax.SendWait(t.Context(), commands.EndExecution{
-			Namespace: testNs(), ExecutionID: "stop", Outcome: domainRuntime.ExecutionOutcomeSuccess,
-		})
-		return err
-	}
-	tests := map[string]struct {
-		before func(
-			ax asynx.Asynx[domainRuntime.ArrowRuntime],
-		) error
-		events []wizard.Event
-		fails  error
-	}{
-		"while the stop goes on": {
-			before: func(asynx.Asynx[domainRuntime.ArrowRuntime]) error { return nil },
-			events: []wizard.Event{{Kind: wizard.EventKindPID, PID: 4821}},
-		},
-		"after the stop has ended": {before: stopEnds, events: []wizard.Event{{Kind: wizard.EventKindPID, PID: 4821}}},
-		"after the row was forgotten": {
-			before: func(ax asynx.Asynx[domainRuntime.ArrowRuntime]) error {
-				return ax.Forget(t.Context(), testNs().String())
-			},
-			events: []wizard.Event{{Kind: wizard.EventKindPID, PID: 4821}},
-		},
-		"in a later step": {before: stopEnds, events: []wizard.Event{
-			{Kind: wizard.EventKindStepStarted}, {Kind: wizard.EventKindPID, PID: 4821},
-		}},
-		"and it can't be ended": {before: stopEnds, events: []wizard.Event{{Kind: wizard.EventKindPID, PID: 4821}}, fails: assert.AnError},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(
-			t *testing.T,
-		) {
-			ax := newTestAsynxRuntime(t)
-			runID, _ := seedStoppedOverRun(t, ax, testNs())
-			require.NoError(t, tt.before(ax))
-			before, _ := ax.Get(t.Context(), testNs().String())
-			exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
-			emitAll(exec, tt.events)
-			var ended []int
-			w := endsInto(&ended, tt.fails)
+	ax := newTestAsynxRuntime(t)
+	runID, stopID := seedStoppedOverRun(t, ax, testNs())
+	closed := 0
+	hooks := runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup(), CloseSurface: func(domain.Namespace) { closed++ }}
+	left := &domainRuntime.Process{ProcessID: program(4822), Group: 4821}
 
-			runtimeinternal.SuperviseExecution(t.Context(), exec,
-				wizard.RunRequest{Namespace: testNs(), Method: domain.MethodExecute}, runID, runtimeinternal.CatalogHooks{}, w, ax)
+	got := stoppedAndGoingOn(t, ax, stopID, left, hooks, &mocks.Wizard{})
 
-			assert.Equal(t, []int{4821}, ended)
-			after, _ := ax.Get(t.Context(), testNs().String())
-			assert.Equal(t, before, after)
-		})
-	}
+	assert.Equal(t, domain.ArrowStateRunning, got.State)
+	assert.Equal(t, runID, got.Execution.ID)
+	assert.Equal(t, left, got.Process)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, got.LastReturn.Outcome)
+	assert.Equal(t, assert.AnError.Error(), *got.LastReturn.Steps[0].Error)
+	assert.Zero(t, closed)
+
+	run := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	run.close()
+	hooks.MarkLastUsed = noopMarkLastUsed
+	runtimeinternal.DrainExecutionWithHooks(t.Context(), run, testNs().String(), runID, domain.MethodExecute, hooks, ax)
+
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateReady, got.State)
+	assert.Equal(t, runID, got.LastReturn.ExecutionID)
+	assert.Equal(t, 1, closed)
+}
+
+func TestDrain_TheStopLeavesAProgramNobodyRuns_FollowsIt(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntime(t)
+	runID, stopID := seedStoppedOverRun(t, ax, testNs())
+	over := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	over.close()
+	drains, out := shutdown.NewGroup(), &prints{calls: make(chan string, 2)}
+	hooks := runtimeinternal.CatalogHooks{Drains: drains, Printout: out}
+	runtimeinternal.DrainExecutionWithHooks(t.Context(), over, testNs().String(), runID, domain.MethodExecute, hooks, ax)
+	followed := newFakeExecution(domainRuntime.ExecutionOutcomeUnknown)
+	left := &domainRuntime.Process{ProcessID: program(4822), Group: 4821}
+	w := &mocks.Wizard{AttachFn: func(
+		_ context.Context,
+		process domainRuntime.ProcessID,
+	) wizard.Execution {
+		assert.Equal(t, left.ProcessID, process)
+		return followed
+	}}
+
+	got := stoppedAndGoingOn(t, ax, stopID, left, hooks, w)
+	assert.Equal(t, domain.ArrowStateRunning, got.State)
+	followed.close()
+
+	assert.Equal(t, "resume _execute "+runID, <-out.calls)
+	assert.Equal(t, "close _execute "+runID, <-out.calls)
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateReady, got.State)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, got.LastReturn.Outcome)
 }

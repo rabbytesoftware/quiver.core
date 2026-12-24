@@ -2,16 +2,14 @@ package runtimeinternal
 
 import (
 	"context"
-	"time"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
 type attacher interface {
-	ender
 	Attach(
 		ctx context.Context,
-		pid int,
-		startedAt time.Time,
+		process domainRuntime.ProcessID,
 	) wizardPkg.Execution
 }

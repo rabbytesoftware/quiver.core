@@ -18,7 +18,7 @@ import (
 
 // seedStoppedOverRun reproduces the stop takeover: the arrow is running an
 // execution ("run") when a stop begins, replacing it with a stop execution
-// ("stop") that keeps the same PID. It returns both execution ids.
+// ("stop") that keeps the run. It returns both execution ids.
 func seedStoppedOverRun(
 	t *testing.T,
 	ax asynx.Asynx[domainRuntime.ArrowRuntime],
@@ -61,6 +61,22 @@ func seedStoppedOverRun(
 	return "run", "stop"
 }
 
+func seedReplacedRun(
+	t *testing.T,
+	ax asynx.Asynx[domainRuntime.ArrowRuntime],
+	ns domain.Namespace,
+) (runID, laterID string) {
+	t.Helper()
+	runID, stopID := seedStoppedOverRun(t, ax, ns)
+	_, err := ax.Send(t.Context(), commands.EndExecution{
+		Namespace: ns, ExecutionID: stopID, Outcome: domainRuntime.ExecutionOutcomeSuccess,
+	})
+	require.NoError(t, err)
+	_, err = ax.Send(t.Context(), commands.BeginExecution{Namespace: ns, ExecutionID: "later", Method: domain.MethodExecute})
+	require.NoError(t, err)
+	return runID, "later"
+}
+
 func TestDrainExecution_Superseded_LeavesTakeoverExecutionUntouched(t *testing.T) {
 	ns := domain.Namespace("github.com/user/superseded@v1.0.0")
 	axRuntime := newTestAsynxRuntimeForHooks(t)
@@ -87,13 +103,15 @@ func TestDrainExecution_Superseded_LeavesTakeoverExecutionUntouched(t *testing.T
 	assert.Nil(t, got.Execution.Steps[0].Error)
 }
 
-func TestDrainExecution_Superseded_StopsSendingAfterTakeover(t *testing.T) {
+func TestDrainExecution_Superseded_StopsSendingAfterTakeover(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/superseded-pid@v1.0.0")
 	axRuntime := newTestAsynxRuntimeForHooks(t)
 	runID, _ := seedStoppedOverRun(t, axRuntime, ns)
 
 	exec := newFakeExecution(domainRuntime.ExecutionOutcomeCancelled)
-	exec.emit(wizard.Event{Kind: wizard.EventKindPID, PID: 4242})
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: program(4242)})
 	exec.emit(wizard.Event{Kind: wizard.EventKindStepCompleted, StepIndex: 0})
 	exec.close()
 
@@ -105,7 +123,7 @@ func TestDrainExecution_Superseded_StopsSendingAfterTakeover(t *testing.T) {
 	got, err := axRuntime.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	require.NotNil(t, got.Execution)
-	assert.Equal(t, 0, got.Execution.PID, "the superseded run must not record its PID on the stop execution")
+	assert.False(t, got.Execution.IsIdentified(), "the superseded run must not record its PID on the stop execution")
 	assert.Equal(t, domainRuntime.StepStatusPending, got.Execution.Steps[0].Status)
 }
 

@@ -8,8 +8,11 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func (d *deps) OnRuntimeEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
-	if rt.LastReturn == nil {
+func (d *deps) OnRuntimeEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
+	if rt.LastReturn == nil || rt.State == domain.ArrowStateRunning {
 		return
 	}
 

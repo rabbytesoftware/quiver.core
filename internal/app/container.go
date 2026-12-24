@@ -55,10 +55,6 @@ type Container struct {
 	commit   string
 	channel  string
 	homeDir  string
-
-	stopOutput func(
-		ctx context.Context,
-	) error
 }
 
 func (c *Container) Start(
@@ -101,10 +97,6 @@ func (c *Container) Shutdown(
 	var errs []error
 
 	c.stopWatching(ctx)
-	if c.stopOutput != nil {
-		errs = append(errs, c.stopOutput(ctx))
-	}
-
 	if err := c.DrainUpdates(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("app container: %w", err))
 	}
@@ -262,7 +254,6 @@ func New(
 	axDevice.Ready()
 
 	container := assemble(cfg, uc, h, repos, db, deviceDB)
-	container.stopOutput = engines.StopOutput
 	container.Surface = usecases.NewSurfaceUsecase(uc.Runtime, engines.Surface)
 	return container, nil
 }

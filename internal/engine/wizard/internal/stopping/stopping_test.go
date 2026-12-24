@@ -1,0 +1,206 @@
+package stopping
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
+)
+
+var recorded = domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 42, Birth: "1"}, Group: 42}
+
+func signalling(
+	patience time.Duration,
+	outcome domainRuntime.ExecutionOutcome,
+) fakeRunner {
+	return fakeRunner{run: func(
+		ctx context.Context,
+		target models.Target,
+	) domainRuntime.ExecutionOutcome {
+		_ = target.Signal(ctx, domainstep.SignalKindGraceful, patience)
+		return outcome
+	}}
+}
+
+func onlySteps(
+	_ context.Context,
+	_ models.Target,
+) domainRuntime.ExecutionOutcome {
+	return domainRuntime.ExecutionOutcomeSuccess
+}
+
+func requestOf(
+	process domainRuntime.Process,
+) models.RunRequest {
+	return models.RunRequest{
+		Process: process,
+		Steps:   []domainstep.Step{domainstep.NewSignalStep("stop", domainstep.SignalKindGraceful, "", true)},
+	}
+}
+
+func failuresOf(
+	exec *models.ExecutionImpl,
+) []models.Event {
+	exec.Release()
+	var failed []models.Event
+	for ev := range exec.Events() {
+		failed = append(failed, ev)
+	}
+	return failed
+}
+
+func TestStop_EndsOnlyOnceTheProgramIsGone(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		program *fakeProgram
+		runner  fakeRunner
+		waited  time.Duration
+		outcome domainRuntime.ExecutionOutcome
+	}{
+		"it ends in the manifest's time": {
+			program: &fakeProgram{isRunning: true, endsOn: domainstep.SignalKindGraceful},
+			runner:  signalling(time.Second, domainRuntime.ExecutionOutcomeSuccess),
+			waited:  time.Second,
+			outcome: domainRuntime.ExecutionOutcomeSuccess,
+		},
+		"it goes on after the manifest's time": {
+			program: &fakeProgram{isRunning: true, awaitErr: runtime.ErrStillRunning},
+			runner:  signalling(time.Second, domainRuntime.ExecutionOutcomeSuccess),
+			waited:  time.Second,
+			outcome: domainRuntime.ExecutionOutcomeFailed,
+		},
+		"the manifest names no time": {
+			program: &fakeProgram{isRunning: true, awaitErr: runtime.ErrStillRunning},
+			runner:  signalling(0, domainRuntime.ExecutionOutcomeSuccess),
+			waited:  defaultPatience,
+			outcome: domainRuntime.ExecutionOutcomeFailed,
+		},
+		"the manifest signals nothing": {
+			program: &fakeProgram{isRunning: true, awaitErr: runtime.ErrStillRunning},
+			runner:  fakeRunner{run: onlySteps},
+			waited:  defaultPatience,
+			outcome: domainRuntime.ExecutionOutcomeFailed,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			exec := models.NewExecution(2)
+
+			outcome := New(tc.runner, &fakeRuntime{program: tc.program}).Stop(t.Context(), requestOf(recorded), nil, exec)
+
+			assert.Equal(t, tc.outcome, outcome)
+			assert.Equal(t, []time.Duration{tc.waited}, tc.program.patiences)
+			assert.Equal(t, tc.program.Left(), exec.Left())
+			failed := failuresOf(exec)
+			require.Len(t, failed, map[domainRuntime.ExecutionOutcome]int{domainRuntime.ExecutionOutcomeFailed: 1}[outcome])
+			assert.False(t, slices.ContainsFunc(failed, isOtherThanStillRunning))
+		})
+	}
+}
+
+func TestStop_NothingIsRunning_OnlyRunsItsSteps(
+	t *testing.T,
+) {
+	given := models.Target(&target{})
+	steps := fakeRunner{run: func(
+		_ context.Context,
+		target models.Target,
+	) domainRuntime.ExecutionOutcome {
+		given = target
+		return domainRuntime.ExecutionOutcomeSuccess
+	}}
+
+	outcome := New(steps, nil).Stop(t.Context(), requestOf(domainRuntime.Process{}), nil, models.NewExecution(2))
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, outcome)
+	assert.Nil(t, given)
+}
+
+func TestStop_TheRunStartsItsProgramOnlyNow_StopsThatOne(
+	t *testing.T,
+) {
+	late := domainRuntime.ProcessID{PID: 43, Birth: "2"}
+	stopped := models.NewExecution(2)
+	go func() {
+		<-stopped.Halted()
+		stopped.Emit(models.Event{Kind: models.EventKindPID, Process: late})
+	}()
+	programs := &fakeRuntime{program: &fakeProgram{isRunning: true, endsOn: domainstep.SignalKindGraceful}}
+
+	outcome := New(signalling(0, domainRuntime.ExecutionOutcomeSuccess), programs).
+		Stop(t.Context(), requestOf(domainRuntime.Process{}), stopped, models.NewExecution(2))
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, outcome)
+	assert.Equal(t, late, programs.program.process.ProcessID)
+	assert.Empty(t, programs.ended)
+}
+
+func TestStop_TheRunKnowsTheRecordedProgram_KeepsItsGroup(
+	t *testing.T,
+) {
+	stopped := models.NewExecution(2)
+	stopped.Emit(models.Event{Kind: models.EventKindPID, Process: recorded.ProcessID})
+	programs := &fakeRuntime{program: &fakeProgram{isRunning: true, endsOn: domainstep.SignalKindGraceful}}
+
+	New(signalling(0, domainRuntime.ExecutionOutcomeSuccess), programs).
+		Stop(t.Context(), requestOf(recorded), stopped, models.NewExecution(2))
+
+	assert.Equal(t, recorded, programs.program.process)
+}
+
+func runningUnrecorded() *models.ExecutionImpl {
+	exec := models.NewExecution(2)
+	exec.Emit(models.Event{Kind: models.EventKindPID, Process: domainRuntime.ProcessID{PID: 43, Birth: "2"}})
+	return exec
+}
+
+func isOtherThanStillRunning(
+	ev models.Event,
+) bool {
+	return !errors.Is(ev.Err, runtime.ErrStillRunning)
+}
+
+func TestStop_CoreShutsDownMeanwhile(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		stopped *models.ExecutionImpl
+		endErr  error
+		ended   int
+		isLeft  bool
+	}{
+		"the recorded program is taken up at the next start": {isLeft: true},
+		"one nobody recorded is ended for good":              {stopped: runningUnrecorded(), ended: 1},
+		"one that can't be ended is said":                    {stopped: runningUnrecorded(), ended: 1, endErr: errors.New("refused"), isLeft: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			programs := &fakeRuntime{program: &fakeProgram{isRunning: true, awaitErr: context.Canceled}, endErr: tc.endErr}
+			exec := models.NewExecution(2)
+
+			outcome := New(signalling(0, domainRuntime.ExecutionOutcomeCancelled), programs).
+				Stop(ctx, requestOf(recorded), tc.stopped, exec)
+
+			assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, outcome)
+			assert.Len(t, programs.ended, tc.ended)
+			assert.Equal(t, tc.isLeft, exec.Left() != nil)
+			assert.Empty(t, failuresOf(exec))
+		})
+	}
+}

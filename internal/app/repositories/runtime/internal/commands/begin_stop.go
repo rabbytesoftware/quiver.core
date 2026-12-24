@@ -5,6 +5,7 @@ import (
 
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -48,35 +49,31 @@ func (c BeginStop) EmitEvent(
 	next.Execution = &domainRuntime.Execution{
 		ID:        c.ExecutionID,
 		Method:    domain.MethodStop,
-		Steps:     initialSteps(c.stepsFor(current)),
+		Steps:     progress.Initial(c.stepsFor(next)),
 		Variables: c.Variables,
-		PID:       pidToStop(current),
 		WorkDir:   c.WorkDir,
+		Stops:     next.Execution,
+		ProcessID: idOf(next.Process),
 	}
 	next.PendingDepSync = nil
 	return next
 }
 
 func (c BeginStop) stepsFor(
-	current *domainRuntime.ArrowRuntime,
+	current domainRuntime.ArrowRuntime,
 ) []domainStep.Step {
-	if len(c.Steps) > 0 || current == nil || current.Process == nil {
+	hasProgram := current.Process != nil || current.Execution != nil
+	if len(c.Steps) > 0 || !hasProgram {
 		return c.Steps
 	}
 	return []domainStep.Step{domainStep.NewSignalStep(quitTitle, domainStep.SignalKindGraceful, "", true)}
 }
 
-func pidToStop(
-	current *domainRuntime.ArrowRuntime,
-) int {
-	if current == nil {
-		return 0
+func idOf(
+	process *domainRuntime.Process,
+) domainRuntime.ProcessID {
+	if process == nil {
+		return domainRuntime.ProcessID{}
 	}
-	if current.Process != nil {
-		return current.Process.PID
-	}
-	if current.Execution != nil {
-		return current.Execution.PID
-	}
-	return 0
+	return process.ProcessID
 }

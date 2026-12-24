@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"slices"
-	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
@@ -21,10 +20,19 @@ type Execution struct {
 	Method    string            `json:"method"`
 	Steps     []StepProgress    `json:"steps"`
 	Variables map[string]string `json:"variables"`
-	PID       int               `json:"pid,omitempty"`
-	StartedAt time.Time         `json:"startedAt,omitzero"`
 	WorkDir   string            `json:"workDir,omitempty"`
 	Surface   *Surface          `json:"surface,omitempty"`
+	Stops     *Execution        `json:"stops,omitempty"`
+	IsOver    bool              `json:"isOver,omitempty"`
+	ProcessID
+}
+
+func (e Execution) PlannedSteps() []step.Step {
+	steps := make([]step.Step, len(e.Steps))
+	for i, progress := range e.Steps {
+		steps[i] = progress.Step
+	}
+	return steps
 }
 
 func (e Execution) HasInterface() bool {

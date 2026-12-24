@@ -59,7 +59,6 @@ func seedRunningRuntime(
 	pid int,
 ) {
 	t.Helper()
-	// Install to reach Ready, then begin a custom execute
 	_, err := ax.Send(context.Background(), commands.BeginInstall{Namespace: ns})
 	require.NoError(t, err)
 	_, err = ax.Send(context.Background(), commands.EndExecution{
@@ -76,7 +75,7 @@ func seedRunningRuntime(
 	if pid > 0 {
 		_, err = ax.Send(context.Background(), commands.RecordPID{
 			Namespace: ns,
-			PID:       pid,
+			Process:   domainRuntime.ProcessID{PID: pid},
 		})
 		require.NoError(t, err)
 	}
@@ -165,14 +164,16 @@ func TestRecoverTransients_InstallingState_RecoverInterrupted(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateAbsent, got.State)
 }
 
-func TestRecoverTransients_RunningWithLivePID_Detach(t *testing.T) {
+func TestRecoverTransients_RunningWithLivePID_Detach(
+	t *testing.T,
+) {
 	ns := testNs()
 	axRuntime := newTestAsynxRuntime(t)
 	seedRunningRuntime(t, axRuntime, ns, 99999)
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return true },
+		IsTakenFn: func(pid int) bool { return true },
 	}
 
 	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
@@ -183,14 +184,16 @@ func TestRecoverTransients_RunningWithLivePID_Detach(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateDetached, got.State)
 }
 
-func TestRecoverTransients_RunningWithDeadPID_RecoverInterrupted(t *testing.T) {
+func TestRecoverTransients_RunningWithDeadPID_RecoverInterrupted(
+	t *testing.T,
+) {
 	ns := testNs()
 	axRuntime := newTestAsynxRuntime(t)
 	seedRunningRuntime(t, axRuntime, ns, 99999)
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return false },
+		IsTakenFn: func(pid int) bool { return false },
 	}
 
 	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
@@ -265,16 +268,16 @@ func TestRecoverTransients_AsynxGetNotFound_SkipsItem(t *testing.T) {
 
 // ─── a live process always recovers Detached ──
 
-// TestRecoverTransients_LivePID_Detaches pins that a live PID recovers via
-// RecordDetached, ending Detached with Execution nil, for every namespace.
-func TestRecoverTransients_LivePID_Detaches(t *testing.T) {
+func TestRecoverTransients_LivePID_Detaches(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/otherarrow@v1.0.0")
 	axRuntime := newTestAsynxRuntime(t)
 	seedRunningRuntime(t, axRuntime, ns, 66666)
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return true },
+		IsTakenFn: func(pid int) bool { return true },
 	}
 
 	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
@@ -364,7 +367,7 @@ func recoverWithCloseSurface(
 	t.Helper()
 	var closed []domain.Namespace
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
-	w := &mocks.Wizard{ProcessAliveFn: func(
+	w := &mocks.Wizard{IsTakenFn: func(
 		int,
 	) bool {
 		return alive

@@ -10,16 +10,3 @@ func carried(
 	}
 	return *current
 }
-
-func returnOf(
-	run domainRuntime.Execution,
-	outcome domainRuntime.ExecutionOutcome,
-) *domainRuntime.Return {
-	return &domainRuntime.Return{
-		ExecutionID: run.ID,
-		Method:      run.Method,
-		Outcome:     outcome,
-		Steps:       run.Steps,
-		Variables:   run.Variables,
-	}
-}

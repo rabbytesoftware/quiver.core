@@ -178,8 +178,10 @@ func (e *Env) TypedClient(t *testing.T) *TypedClient {
 	return NewTypedClient(t, e.URL, e.socketPath)
 }
 
-func (e *Env) ProcessAlive(pid int) bool {
-	return e.wizard.ProcessAlive(pid)
+func (e *Env) ProcessAlive(
+	pid int,
+) bool {
+	return e.wizard.IsTaken(pid)
 }
 
 // WaitForState blocks until ns reaches want state or timeout elapses.

@@ -2,7 +2,6 @@ package mocks
 
 import (
 	"context"
-	"os"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
@@ -12,25 +11,30 @@ type Transcript struct {
 	OpenFn func(
 		ctx context.Context,
 		key transcript.Key,
-	) (*os.File, error)
+	) (transcript.Sheet, error)
 	TailFn func(
 		ctx context.Context,
 		key transcript.Key,
 		lines int,
+	) (transcript.Excerpt, error)
+	ExcerptFn func(
+		ctx context.Context,
+		key transcript.Key,
+		part transcript.Part,
 	) (transcript.Excerpt, error)
 	FollowFn func(
 		ctx context.Context,
 		key transcript.Key,
 		lines int,
 	) (transcript.Feed, error)
-	WatchFn func(
+	ResumeFn func(
 		ctx context.Context,
 		key transcript.Key,
 	) error
 	CloseFn func(
 		ctx context.Context,
 		key transcript.Key,
-	) error
+	)
 	RenameFn func(
 		ctx context.Context,
 		from domain.Namespace,
@@ -45,11 +49,11 @@ type Transcript struct {
 func (m *Transcript) Open(
 	ctx context.Context,
 	key transcript.Key,
-) (*os.File, error) {
+) (transcript.Sheet, error) {
 	if m.OpenFn != nil {
 		return m.OpenFn(ctx, key)
 	}
-	return nil, nil
+	return transcript.Sheet{}, nil
 }
 
 func (m *Transcript) Tail(
@@ -59,6 +63,17 @@ func (m *Transcript) Tail(
 ) (transcript.Excerpt, error) {
 	if m.TailFn != nil {
 		return m.TailFn(ctx, key, lines)
+	}
+	return transcript.Excerpt{}, transcript.ErrNotRecorded
+}
+
+func (m *Transcript) Excerpt(
+	ctx context.Context,
+	key transcript.Key,
+	part transcript.Part,
+) (transcript.Excerpt, error) {
+	if m.ExcerptFn != nil {
+		return m.ExcerptFn(ctx, key, part)
 	}
 	return transcript.Excerpt{}, transcript.ErrNotRecorded
 }
@@ -74,12 +89,12 @@ func (m *Transcript) Follow(
 	return nil, transcript.ErrNotRecorded
 }
 
-func (m *Transcript) Watch(
+func (m *Transcript) Resume(
 	ctx context.Context,
 	key transcript.Key,
 ) error {
-	if m.WatchFn != nil {
-		return m.WatchFn(ctx, key)
+	if m.ResumeFn != nil {
+		return m.ResumeFn(ctx, key)
 	}
 	return transcript.ErrNotRecorded
 }
@@ -87,11 +102,10 @@ func (m *Transcript) Watch(
 func (m *Transcript) Close(
 	ctx context.Context,
 	key transcript.Key,
-) error {
+) {
 	if m.CloseFn != nil {
-		return m.CloseFn(ctx, key)
+		m.CloseFn(ctx, key)
 	}
-	return nil
 }
 
 func (m *Transcript) Rename(

@@ -33,6 +33,18 @@ type testRecord struct {
 	Outcome        domainRuntime.ExecutionOutcome
 }
 
+func (r *testRecord) note(
+	e Event,
+) {
+	if e.Note == "" {
+		return
+	}
+	if r.Notes == nil {
+		r.Notes = map[int]string{}
+	}
+	r.Notes[e.StepIndex] = e.Note
+}
+
 func collectEvents(
 	exec Execution,
 ) testRecord {
@@ -43,16 +55,11 @@ func collectEvents(
 			rec.Started = append(rec.Started, e.StepIndex)
 		case EventKindStepCompleted:
 			rec.Completed = append(rec.Completed, e.StepIndex)
-			if e.Note != "" {
-				if rec.Notes == nil {
-					rec.Notes = map[int]string{}
-				}
-				rec.Notes[e.StepIndex] = e.Note
-			}
+			rec.note(e)
 		case EventKindStepFailed:
 			rec.Failed = append(rec.Failed, e.StepIndex)
 		case EventKindPID:
-			rec.PIDs = append(rec.PIDs, e.PID)
+			rec.PIDs = append(rec.PIDs, e.Process.PID)
 		case EventKindSurface:
 			rec.Surfaces = append(rec.Surfaces, e.Surface)
 		case EventKindSurfaceClosed:
@@ -269,14 +276,13 @@ func TestWizard_Shutdown_DoesNotWaitForSurvivingExecution(t *testing.T) {
 	require.NoError(t, w.Shutdown(ctx))
 }
 
-func TestWizard_ProcessAlive_ZeroPID(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
+func TestWizard_IsTaken_AnyProgramThatHasTheNumber(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
 
-	// PID 0 is never a valid process; ProcessAlive should return false.
-	if w.ProcessAlive(0) {
-		t.Error("ProcessAlive(0) should return false")
-	}
+	assert.True(t, w.IsTaken(os.Getpid()))
+	assert.False(t, w.IsTaken(0))
 }
 
 func TestWizard_New_CreatesNonNilWizard(t *testing.T) {
@@ -458,16 +464,16 @@ func TestWizard_Attach_ProcessEnds_OutcomeIsUnknown(
 	w, err := New(nil, testExtractMaxBytes, ticker.set)
 	require.NoError(t, err)
 	child := startWaiter(t, os.Args[0])
-	require.True(t, w.IsSameProcess(child.pid, child.startedAt))
+	require.True(t, w.IsSameProcess(child.process))
 
-	attached := w.Attach(t.Context(), child.pid, child.startedAt)
+	attached := w.Attach(t.Context(), child.process)
 	ticker.ticks <- time.Time{}
 	child.quit()
 	ticker.ticks <- time.Time{}
 
 	<-attached.Done()
 	assert.Equal(t, testRecord{Outcome: domainRuntime.ExecutionOutcomeUnknown}, collectEvents(attached))
-	assert.False(t, w.IsSameProcess(child.pid, child.startedAt))
+	assert.False(t, w.IsSameProcess(child.process))
 }
 
 func TestWizard_Attach_AnotherProcessHasTheNumber_EndsAtOnce(
@@ -476,11 +482,11 @@ func TestWizard_Attach_AnotherProcessHasTheNumber_EndsAtOnce(
 	w := newTestWizard(t)
 	child := startWaiter(t, os.Args[0])
 
-	attached := w.Attach(t.Context(), child.pid, child.startedAt.Add(-time.Hour))
+	attached := w.Attach(t.Context(), domainRuntime.ProcessID{PID: child.process.PID, Birth: "another"})
 
 	<-attached.Done()
 	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, attached.Outcome())
-	assert.True(t, w.IsSameProcess(child.pid, child.startedAt))
+	assert.True(t, w.IsSameProcess(child.process))
 }
 
 func TestWizard_Shutdown_StopsFollowingWithoutSayingItEnded(
@@ -490,7 +496,7 @@ func TestWizard_Shutdown_StopsFollowingWithoutSayingItEnded(
 	w, err := New(nil, testExtractMaxBytes, ticker.set)
 	require.NoError(t, err)
 	child := startWaiter(t, os.Args[0])
-	attached := w.Attach(t.Context(), child.pid, child.startedAt)
+	attached := w.Attach(t.Context(), child.process)
 	ticker.ticks <- time.Time{}
 
 	require.NoError(t, w.Shutdown(t.Context()))
@@ -500,10 +506,10 @@ func TestWizard_Shutdown_StopsFollowingWithoutSayingItEnded(
 	_, more := <-attached.Events()
 	assert.False(t, more)
 	assert.Empty(t, attached.Outcome())
-	late := w.Attach(t.Context(), child.pid, child.startedAt)
+	late := w.Attach(t.Context(), child.process)
 	<-late.Done()
 	assert.Empty(t, late.Outcome())
-	assert.True(t, w.IsSameProcess(child.pid, child.startedAt))
+	assert.True(t, w.IsSameProcess(child.process))
 }
 
 func TestWizard_EndProcess_EndsIt(
@@ -553,7 +559,7 @@ func TestWizard_Start_EveryRunStepPrintsToTheFile(
 		domainstep.NewRunStep("one", "echo one", false, "5s", true),
 		domainstep.NewRunStep("two", "echo two", false, "5s", true),
 	)
-	req.Output = file
+	req.Output = Output{File: file}
 
 	rec := runSync(t.Context(), newTestWizard(t), req)
 
@@ -582,7 +588,7 @@ func TestWizard_Detect_FindsTheAppQuiverPlaced(
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, []Detection{{Namespace: opened, PID: child.pid, StartedAt: child.startedAt}}, found)
+	assert.Equal(t, []Detection{{Namespace: opened, Process: child.process}}, found)
 
 	child.quit()
 	found, err = w.Detect(t.Context(), []DetectRequest{{Namespace: opened, WorkDir: openedDir, Desktop: desktop}})

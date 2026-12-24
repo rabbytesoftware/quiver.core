@@ -2,9 +2,9 @@ package runtimeinternal
 
 import (
 	"context"
-	"os"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 )
 
 type Printout interface {
@@ -13,14 +13,21 @@ type Printout interface {
 		ns domain.Namespace,
 		method string,
 		executionID string,
-	) *os.File
+	) transcript.Sheet
 	LastLines(
 		ctx context.Context,
 		ns domain.Namespace,
 		method string,
 		executionID string,
+		within transcript.Part,
 	) string
 	Close(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		executionID string,
+	)
+	Resume(
 		ctx context.Context,
 		ns domain.Namespace,
 		method string,

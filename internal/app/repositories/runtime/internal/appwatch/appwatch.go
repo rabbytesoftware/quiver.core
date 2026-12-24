@@ -4,12 +4,12 @@ import (
 	"context"
 	"log/slog"
 	"sync"
-	"time"
 
 	"github.com/char2cs/asynx"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -38,8 +38,7 @@ type appWatch struct {
 	watching shutdown.Group
 	once     sync.Once
 
-	mu      sync.Mutex
-	leaving map[domain.Namespace]domainRuntime.Process
+	mu sync.Mutex
 }
 
 func New(
@@ -94,10 +93,9 @@ func (w *appWatch) LookForApps(
 		slog.WarnContext(ctx, "app watch: list arrows", "err", err)
 		return
 	}
-	p := newPass(w, w.leaving)
+	p := newPass(w)
 	p.collect(ctx, views)
 	p.adopt(ctx)
-	w.leaving = p.leaving
 }
 
 func (w *appWatch) run(
@@ -107,19 +105,7 @@ func (w *appWatch) run(
 	defer stop()
 
 	w.LookForApps(ctx)
-	for ticked(ctx, ticks) {
+	for tick.Await(ctx, ticks) {
 		w.LookForApps(ctx)
-	}
-}
-
-func ticked(
-	ctx context.Context,
-	ticks <-chan time.Time,
-) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-ticks:
-		return ctx.Err() == nil
 	}
 }

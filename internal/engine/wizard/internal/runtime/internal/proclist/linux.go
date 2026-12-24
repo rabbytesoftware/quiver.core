@@ -5,22 +5,20 @@ package proclist
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"strconv"
 	"strings"
-	"time"
+
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 const (
-	procFolder     = "/proc"
-	ticksPerSecond = 100
-	bootTimeSlack  = time.Second
-	stateField     = 0
-	startField     = 19
-	bootTimeLine   = "\nbtime "
+	procFolder = "/proc"
+	bootFile   = "sys/kernel/random/boot_id"
 )
 
 type linux struct {
@@ -34,107 +32,114 @@ func newSystem() Proclist {
 func (l linux) List(
 	_ context.Context,
 ) ([]Entry, error) {
-	folders, err := fs.ReadDir(l.table, ".")
+	boot, names, err := l.processes()
 	if err != nil {
 		return nil, fmt.Errorf("proclist: list: %w", err)
 	}
-	boot, err := l.bootTime()
-	if err != nil {
-		return nil, err
-	}
 
-	entries := make([]Entry, 0, len(folders))
-	for _, folder := range folders {
-		entries = l.appendRunning(entries, folder.Name(), boot)
+	entries := make([]Entry, 0, len(names))
+	for _, name := range names {
+		entries = l.appendRunning(entries, name, boot)
 	}
 	return entries, nil
 }
 
-func (l linux) StartedAt(
+func (l linux) Identify(
 	pid int,
-) (time.Time, error) {
-	boot, err := l.bootTime()
+) (domainRuntime.ProcessID, error) {
+	boot, err := l.boot()
 	if err != nil {
-		return time.Time{}, err
+		return domainRuntime.ProcessID{}, err
 	}
-	return l.startOf(strconv.Itoa(pid), boot)
+	found, err := l.statOf(strconv.Itoa(pid))
+	if err != nil {
+		return domainRuntime.ProcessID{}, err
+	}
+	return found.identity(boot), nil
 }
 
-func (l linux) Mark(
-	pid int,
-) (int64, error) {
-	return l.ticksOf(strconv.Itoa(pid))
-}
-
-func (linux) SameStart(
-	a time.Time,
-	b time.Time,
+func (l linux) IsRunning(
+	process domainRuntime.ProcessID,
 ) bool {
-	return a.Sub(b).Abs() <= bootTimeSlack
+	boot, bootErr := l.boot()
+	found, err := l.statOf(strconv.Itoa(process.PID))
+	return errors.Join(bootErr, err) == nil && !found.hasEnded && found.identity(boot) == process
+}
+
+func (l linux) Family(
+	process domainRuntime.Process,
+) ([]domainRuntime.ProcessID, error) {
+	boot, names, err := l.processes()
+	if err != nil {
+		return nil, fmt.Errorf("proclist: group %d: %w", process.Group, err)
+	}
+
+	var members []domainRuntime.ProcessID
+	for _, name := range names {
+		found, err := l.statOf(name)
+		if err != nil || found.hasEnded || found.group != process.Group {
+			continue
+		}
+		members = append(members, found.identity(boot))
+	}
+	return members, nil
+}
+
+func (l linux) processes() (string, []string, error) {
+	boot, err := l.boot()
+	if err != nil {
+		return "", nil, err
+	}
+	folders, err := fs.ReadDir(l.table, ".")
+	if err != nil {
+		return "", nil, err
+	}
+
+	names := make([]string, 0, len(folders))
+	for _, folder := range folders {
+		if _, err := strconv.Atoi(folder.Name()); err != nil {
+			continue
+		}
+		names = append(names, folder.Name())
+	}
+	return boot, names, nil
 }
 
 func (l linux) appendRunning(
 	entries []Entry,
 	name string,
-	boot time.Time,
+	boot string,
 ) []Entry {
-	pid, err := strconv.Atoi(name)
-	if err != nil {
-		return entries
-	}
 	program, err := fs.ReadLink(l.table, path.Join(name, "exe"))
 	if err != nil {
 		return entries
 	}
-	started, err := l.startOf(name, boot)
-	if err != nil {
+	found, err := l.statOf(name)
+	if err != nil || found.hasEnded {
 		return entries
 	}
-	return append(entries, Entry{PID: pid, StartedAt: started, Path: program})
+	return append(entries, Entry{ProcessID: found.identity(boot), StartedAt: found.startedAt(), Path: program})
 }
 
-func (l linux) startOf(
-	name string,
-	boot time.Time,
-) (time.Time, error) {
-	ticks, err := l.ticksOf(name)
+func (l linux) boot() (string, error) {
+	raw, err := fs.ReadFile(l.table, bootFile)
 	if err != nil {
-		return time.Time{}, err
+		return "", fmt.Errorf("proclist: which start of the machine this is: %w", err)
 	}
-	return boot.Add(time.Duration(ticks) * time.Second / ticksPerSecond), nil
+	return strings.TrimSpace(string(raw)), nil
 }
 
-func (l linux) ticksOf(
+func (l linux) statOf(
 	name string,
-) (int64, error) {
+) (stat, error) {
 	raw, err := fs.ReadFile(l.table, path.Join(name, "stat"))
 	if err != nil {
-		return 0, fmt.Errorf("%w: %s", ErrNotRunning, name)
+		return stat{}, fmt.Errorf("%w: %s", ErrNotRunning, name)
 	}
 
 	fields := strings.Fields(string(raw[bytes.LastIndexByte(raw, ')')+1:]))
-	if len(fields) <= startField || fields[stateField] == "Z" || fields[stateField] == "X" {
-		return 0, fmt.Errorf("%w: %s", ErrNotRunning, name)
+	if len(fields) <= startField {
+		return stat{}, fmt.Errorf("%w: %s", ErrNotRunning, name)
 	}
-
-	ticks, err := strconv.ParseInt(fields[startField], 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("proclist: start of %s: %w", name, err)
-	}
-	return ticks, nil
-}
-
-func (l linux) bootTime() (time.Time, error) {
-	raw, err := fs.ReadFile(l.table, "stat")
-	if err != nil {
-		return time.Time{}, fmt.Errorf("proclist: boot time: %w", err)
-	}
-
-	_, after, _ := strings.Cut("\n"+string(raw), bootTimeLine)
-	line, _, _ := strings.Cut(after, "\n")
-	seconds, err := strconv.ParseInt(strings.TrimSpace(line), 10, 64)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("proclist: boot time: %w", err)
-	}
-	return time.Unix(seconds, 0).UTC(), nil
+	return newStat(name, fields)
 }

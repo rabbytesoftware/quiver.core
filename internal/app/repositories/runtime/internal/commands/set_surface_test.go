@@ -15,7 +15,9 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-func runningWithSurface(t *testing.T) (asynx.Asynx[domainRuntime.ArrowRuntime], domain.Namespace) {
+func runningWithSurface(
+	t *testing.T,
+) (asynx.Asynx[domainRuntime.ArrowRuntime], domain.Namespace) {
 	t.Helper()
 	ax := buildAsynx(t)
 	ns := testNs()
@@ -28,7 +30,7 @@ func runningWithSurface(t *testing.T) (asynx.Asynx[domainRuntime.ArrowRuntime], 
 		Steps:       domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
 	})
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "e1", PID: 42})
+	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "e1", Process: program(42)})
 	require.NoError(t, err)
 	_, err = ax.Send(context.Background(), commands.SetSurface{
 		Namespace:   ns,
@@ -67,9 +69,11 @@ func TestSetSurface_RejectsSupersededExecution(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrExecutionSuperseded)
 }
 
-func TestSurface_SurvivesRecordPID(t *testing.T) {
+func TestSurface_SurvivesRecordPID(
+	t *testing.T,
+) {
 	ax, ns := runningWithSurface(t)
-	_, err := ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "e1", PID: 7})
+	_, err := ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "e1", Process: program(7)})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())

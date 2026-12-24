@@ -57,7 +57,7 @@ func (h *handler) Execute(
 	if err != nil {
 		return err
 	}
-	emit(req, models.Event{Kind: models.EventKindPID, PID: proc.PID(), StartedAt: h.rt.StartedAt(proc.PID())})
+	emit(req, models.Event{Kind: models.EventKindPID, Process: proc.Identity()})
 
 	if err := proc.Wait(stepCtx); err != nil {
 		return err

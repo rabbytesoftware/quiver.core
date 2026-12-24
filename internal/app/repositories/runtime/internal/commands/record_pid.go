@@ -1,8 +1,6 @@
 package commands
 
 import (
-	"time"
-
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -10,8 +8,7 @@ import (
 type RecordPID struct {
 	Namespace   domain.Namespace
 	ExecutionID string
-	PID         int
-	StartedAt   time.Time
+	Process     domainRuntime.ProcessID
 }
 
 func (c RecordPID) AggregateID() string {
@@ -22,30 +19,26 @@ func (c RecordPID) EventName() string {
 	return "runtime.pid_recorded." + c.Namespace.String()
 }
 
-// ShouldSnapshot is true even though this is a high-frequency command. Under
-// asynx v1 a snapshot is a single upserted row, not an appended one, so
-// snapshotting every PID record costs O(1) per write instead of making every
-// future read slower.
 func (c RecordPID) ShouldSnapshot() bool {
 	return true
 }
 
-func (c RecordPID) Validate(current *domainRuntime.ArrowRuntime) error {
-	return requireCurrentExecution("record pid", current, c.ExecutionID)
+func (c RecordPID) Validate(
+	current *domainRuntime.ArrowRuntime,
+) error {
+	return requireRun("record pid", current, c.ExecutionID)
 }
 
 func (c RecordPID) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	run := *current.Execution
-	run.PID = c.PID
-	run.StartedAt = c.StartedAt
+	run := *current.Run(c.ExecutionID)
+	run.ProcessID = c.Process
 
-	next := *current
-	next.Execution = &run
-	if current.State != domain.ArrowStateRunning {
-		return next
+	next := withRun(current, run)
+	isStopped := current.Execution.ID != run.ID
+	if isStopped || current.State == domain.ArrowStateRunning {
+		next.Process = &domainRuntime.Process{ProcessID: c.Process, HasInterface: run.HasInterface()}
 	}
-	next.Process = &domainRuntime.Process{PID: c.PID, StartedAt: c.StartedAt, HasInterface: run.HasInterface()}
 	return next
 }

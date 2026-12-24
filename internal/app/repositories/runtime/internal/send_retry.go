@@ -9,6 +9,7 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	eventstoreSqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
+	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -25,25 +26,13 @@ func SendRetryingConflicts(
 	wait := conflictRetryBackoff
 	for range conflictRetryAttempts - 1 {
 		_, err := axRuntime.Send(ctx, cmd)
-		if !lostWriteRace(err) || !waited(ctx, wait) {
+		if !lostWriteRace(err) || !tick.Pause(ctx, wait) {
 			return err
 		}
 		wait *= 2
 	}
 	_, err := axRuntime.Send(ctx, cmd)
 	return err
-}
-
-func waited(
-	ctx context.Context,
-	wait time.Duration,
-) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-time.After(wait):
-		return true
-	}
 }
 
 // lostWriteRace still rules out ErrDispatcherClosed, which asynx reports only

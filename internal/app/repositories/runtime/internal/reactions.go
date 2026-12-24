@@ -7,8 +7,8 @@ import (
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
@@ -40,19 +40,22 @@ func onBegun(
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
-	if !rt.Execution.StartedAt.IsZero() {
-		follow(ctx, rt, hooks, axRuntime, w)
+	run := *rt.Execution
+	if run.IsIdentified() && run.Method != domain.MethodStop {
+		follow(ctx, rt, run.ProcessID, hooks, axRuntime, w)
 		return
 	}
 
-	run := *rt.Execution
 	request := wizardPkg.RunRequest{
+		ID:        run.ID,
 		Namespace: rt.Ref,
 		Method:    run.Method,
-		Steps:     stepsFromProgress(run.Steps),
+		Steps:     run.PlannedSteps(),
 		Variables: run.Variables,
 		WorkDir:   run.WorkDir,
-		PID:       run.PID,
+	}
+	if run.Method == domain.MethodStop {
+		request.Process, request.Stops = toStop(rt)
 	}
 	release := openPrintout(ctx, hooks, run.ID, &request)
 	exec := w.Start(ctx, request)
@@ -66,6 +69,18 @@ func onBegun(
 	if !hooks.Drains.Go(ctx, drainRun) && isOver(exec) {
 		release()
 	}
+}
+
+func toStop(
+	rt domainRuntime.ArrowRuntime,
+) (process domainRuntime.Process, executionID string) {
+	if rt.Process != nil {
+		process = *rt.Process
+	}
+	if rt.Execution.Stops != nil {
+		executionID = rt.Execution.Stops.ID
+	}
+	return process, executionID
 }
 
 func supervise(
@@ -114,10 +129,10 @@ func openPrintout(
 	if hooks.Printout == nil {
 		return func() {}
 	}
-	file := hooks.Printout.Open(ctx, request.Namespace, request.Method, executionID)
-	request.Output = file
+	sheet := hooks.Printout.Open(ctx, request.Namespace, request.Method, executionID)
+	request.Output = wizardPkg.Output(sheet)
 	return func() {
-		_ = file.Close()
+		_ = sheet.File.Close()
 		hooks.Printout.Close(ctx, request.Namespace, request.Method, executionID)
 	}
 }
@@ -125,28 +140,23 @@ func openPrintout(
 func follow(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
+	process domainRuntime.ProcessID,
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w attacher,
 ) {
-	exec := w.Attach(ctx, rt.Execution.PID, rt.Execution.StartedAt)
+	run := *rt.Execution
+	if hooks.Printout != nil {
+		hooks.Printout.Resume(ctx, rt.Ref, run.Method, run.ID)
+	}
+	exec := w.Attach(ctx, process)
 	d := drain{
 		axRuntime:   axRuntime,
 		hooks:       hooks,
 		ns:          rt.Ref,
-		executionID: rt.Execution.ID,
-		method:      rt.Execution.Method,
-		processes:   w,
+		executionID: run.ID,
+		method:      run.Method,
+		attacher:    w,
 	}
 	hooks.Drains.Go(ctx, func(context.Context) { d.adopted(ctx, exec) })
-}
-
-func stepsFromProgress(
-	steps []domainRuntime.StepProgress,
-) []domainStep.Step {
-	result := make([]domainStep.Step, len(steps))
-	for i, sp := range steps {
-		result[i] = sp.Step
-	}
-	return result
 }

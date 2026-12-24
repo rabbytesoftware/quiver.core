@@ -1,16 +1,16 @@
-package commands
+package side
 
 import (
 	"fmt"
-	"time"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type AdvanceSideStep struct {
+type Advance struct {
 	Namespace   domain.Namespace
 	ExecutionID string
 	StepIndex   int
@@ -18,26 +18,25 @@ type AdvanceSideStep struct {
 	Error       *string
 	Note        *string
 	Output      string
-	PID         int
-	StartedAt   time.Time
+	Process     domainRuntime.ProcessID
 }
 
-func (c AdvanceSideStep) AggregateID() string {
+func (c Advance) AggregateID() string {
 	return c.Namespace.String()
 }
 
-func (c AdvanceSideStep) EventName() string {
+func (c Advance) EventName() string {
 	return "runtime.side_advanced." + c.Namespace.String()
 }
 
-func (c AdvanceSideStep) ShouldSnapshot() bool {
+func (c Advance) ShouldSnapshot() bool {
 	return true
 }
 
-func (c AdvanceSideStep) Validate(
+func (c Advance) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
-	if err := requireCurrentSide("advance side step", current, c.ExecutionID); err != nil {
+	if err := requireCurrent("advance side step", current, c.ExecutionID); err != nil {
 		return err
 	}
 	if c.StepIndex < 0 || c.StepIndex >= len(current.SideRun.Steps) {
@@ -46,17 +45,17 @@ func (c AdvanceSideStep) Validate(
 	return nil
 }
 
-func (c AdvanceSideStep) EmitEvent(
+func (c Advance) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	run := advanced(*current.SideRun, c.StepIndex, stepChange{
-		status: c.ToStatus,
-		err:    c.Error,
-		note:   c.Note,
-		output: c.Output,
-	})
-	run.PID = c.PID
-	run.StartedAt = c.StartedAt
+	run := *current.SideRun
+	run.Steps = progress.Change{
+		Status: c.ToStatus,
+		Error:  c.Error,
+		Note:   c.Note,
+		Output: c.Output,
+	}.At(run.Steps, c.StepIndex)
+	run.ProcessID = c.Process
 
 	next := *current
 	next.SideRun = &run

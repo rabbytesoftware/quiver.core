@@ -6,6 +6,8 @@ import (
 
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/beside"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -49,7 +51,7 @@ func (c BeginExecution) Validate(
 	if c.Method == domain.MethodExecute {
 		return nil
 	}
-	return requireNothingBeside("begin execution", current)
+	return beside.RequireNothing("begin execution", current)
 }
 
 func (c BeginExecution) availableFrom(
@@ -83,22 +85,11 @@ func (c BeginExecution) EmitEvent(
 	next.Execution = &domainRuntime.Execution{
 		ID:        c.ExecutionID,
 		Method:    c.Method,
-		Steps:     initialSteps(c.Steps),
+		Steps:     progress.Initial(c.Steps),
 		Variables: c.Variables,
 		WorkDir:   c.WorkDir,
 	}
 	next.PendingDepSync = nil
+	next.Process = nil
 	return next
-}
-
-func initialSteps(steps []domainStep.Step) []domainRuntime.StepProgress {
-	result := make([]domainRuntime.StepProgress, len(steps))
-	for i, s := range steps {
-		result[i] = domainRuntime.StepProgress{
-			Index:  i,
-			Status: domainRuntime.StepStatusPending,
-			Step:   s,
-		}
-	}
-	return result
 }

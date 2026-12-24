@@ -2,7 +2,6 @@ package commands
 
 import (
 	"fmt"
-	"time"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
@@ -11,11 +10,9 @@ import (
 )
 
 type AdoptProcess struct {
-	Namespace    domain.Namespace
-	ExecutionID  string
-	PID          int
-	StartedAt    time.Time
-	HasInterface bool
+	Namespace   domain.Namespace
+	ExecutionID string
+	Process     domainRuntime.ProcessID
 }
 
 func (c AdoptProcess) AggregateID() string {
@@ -33,7 +30,7 @@ func (c AdoptProcess) ShouldSnapshot() bool {
 func (c AdoptProcess) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
-	if current == nil || current.Execution != nil || c.PID <= 0 || c.StartedAt.IsZero() {
+	if current == nil || current.Execution != nil || !c.Process.IsIdentified() {
 		return fmt.Errorf("adopt process: %w", asynxModels.ErrValidation)
 	}
 	resting := current.State == domain.ArrowStateReady || current.State == domain.ArrowStateDetached
@@ -51,9 +48,8 @@ func (c AdoptProcess) EmitEvent(
 	next.Execution = &domainRuntime.Execution{
 		ID:        c.ExecutionID,
 		Method:    domain.MethodExecute,
-		PID:       c.PID,
-		StartedAt: c.StartedAt,
+		ProcessID: c.Process,
 	}
-	next.Process = &domainRuntime.Process{PID: c.PID, StartedAt: c.StartedAt, HasInterface: c.HasInterface}
+	next.Process = &domainRuntime.Process{ProcessID: c.Process}
 	return next
 }

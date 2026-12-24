@@ -2,23 +2,23 @@ package proclist
 
 import (
 	"context"
-	"time"
+
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Proclist interface {
 	List(
 		ctx context.Context,
 	) ([]Entry, error)
-	StartedAt(
+	Identify(
 		pid int,
-	) (time.Time, error)
-	Mark(
-		pid int,
-	) (int64, error)
-	SameStart(
-		a time.Time,
-		b time.Time,
+	) (domainRuntime.ProcessID, error)
+	IsRunning(
+		process domainRuntime.ProcessID,
 	) bool
+	Family(
+		process domainRuntime.Process,
+	) ([]domainRuntime.ProcessID, error)
 }
 
 func New() Proclist {

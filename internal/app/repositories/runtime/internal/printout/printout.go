@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -27,12 +26,13 @@ type Printout interface {
 		ns domain.Namespace,
 		method string,
 		executionID string,
-	) *os.File
+	) transcript.Sheet
 	LastLines(
 		ctx context.Context,
 		ns domain.Namespace,
 		method string,
 		executionID string,
+		within transcript.Part,
 	) string
 	Close(
 		ctx context.Context,
@@ -45,7 +45,7 @@ type Printout interface {
 		ns domain.Namespace,
 		method string,
 		executionID string,
-	) string
+	)
 	Remove(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -61,13 +61,13 @@ type printout struct {
 }
 
 func New(
-	kept transcript.Transcript,
+	transcript transcript.Transcript,
 	runtimeOf func(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domainRuntime.ArrowRuntime, error),
 ) Printout {
-	return &printout{transcript: kept, runtimeOf: runtimeOf}
+	return &printout{transcript: transcript, runtimeOf: runtimeOf}
 }
 
 func (p *printout) Open(
@@ -75,13 +75,12 @@ func (p *printout) Open(
 	ns domain.Namespace,
 	method string,
 	executionID string,
-) *os.File {
-	file, err := p.transcript.Open(ctx, transcript.Key{Owner: ns, Method: method, Run: executionID})
+) transcript.Sheet {
+	sheet, err := p.transcript.Open(ctx, transcript.Key{Owner: ns, Method: method, Run: executionID})
 	if err != nil {
 		slog.WarnContext(ctx, "runtime: output is dropped, its file can't be opened", "ns", ns, "method", method, "err", err)
-		return nil
 	}
-	return file
+	return sheet
 }
 
 func (p *printout) LastLines(
@@ -89,12 +88,17 @@ func (p *printout) LastLines(
 	ns domain.Namespace,
 	method string,
 	executionID string,
+	within transcript.Part,
 ) string {
-	last, err := p.transcript.Tail(ctx, transcript.Key{Owner: ns, Method: method}, lastLines)
-	if err != nil || last.Run != executionID {
+	if within.From == within.To {
 		return ""
 	}
-	return lastPart(last.Text)
+	within.Lines, within.Bytes = lastLines, lastBytes
+	last, err := p.transcript.Excerpt(ctx, transcript.Key{Owner: ns, Method: method, Run: executionID}, within)
+	if err != nil && !errors.Is(err, transcript.ErrNotRecorded) {
+		slog.WarnContext(ctx, "runtime: the last lines can't be read", "ns", ns, "method", method, "err", err)
+	}
+	return strings.ToValidUTF8(last.Text, "")
 }
 
 func (p *printout) Close(
@@ -103,9 +107,7 @@ func (p *printout) Close(
 	method string,
 	executionID string,
 ) {
-	if err := p.transcript.Close(ctx, transcript.Key{Owner: ns, Method: method, Run: executionID}); err != nil {
-		slog.WarnContext(ctx, "runtime: closing the output failed", "ns", ns, "method", method, "err", err)
-	}
+	p.transcript.Close(ctx, transcript.Key{Owner: ns, Method: method, Run: executionID})
 	if method == domain.MethodUninstall && p.isAbsent(ctx, ns) {
 		p.Remove(ctx, ns)
 	}
@@ -116,27 +118,11 @@ func (p *printout) Resume(
 	ns domain.Namespace,
 	method string,
 	executionID string,
-) string {
-	key, err := p.latest(ctx, transcript.Key{Owner: ns, Method: method, Run: executionID})
-	if err == nil {
-		err = p.transcript.Watch(ctx, key)
-	}
+) {
+	err := p.transcript.Resume(ctx, transcript.Key{Owner: ns, Method: method, Run: executionID})
 	if err != nil && !errors.Is(err, transcript.ErrNotRecorded) {
 		slog.WarnContext(ctx, "runtime: keeping the output's limit again failed", "ns", ns, "method", method, "err", err)
 	}
-	return key.Run
-}
-
-func (p *printout) latest(
-	ctx context.Context,
-	key transcript.Key,
-) (transcript.Key, error) {
-	if key.Run != "" {
-		return key, nil
-	}
-	last, err := p.transcript.Tail(ctx, key, 0)
-	key.Run = last.Run
-	return key, err
 }
 
 func (p *printout) Remove(
@@ -177,17 +163,11 @@ func (p *printout) FollowOutput(
 	method string,
 	lines int,
 ) (models.OutputFeed, error) {
-	key := transcript.Key{Owner: ns, Method: method}
-	last, err := p.transcript.Tail(ctx, key, 0)
+	feed, err := p.transcript.Follow(ctx, transcript.Key{Owner: ns, Method: method}, lines)
 	if err != nil {
 		return models.OutputFeed{}, fmt.Errorf("follow output: %w", notFound(err))
 	}
-	key.Run = last.Run
-	feed, err := p.transcript.Follow(ctx, key, lines)
-	if err != nil {
-		return models.OutputFeed{}, fmt.Errorf("follow output: %w", notFound(err))
-	}
-	return models.OutputFeed{Method: method, ExecutionID: last.Run, Text: feed.Parts(), Err: feed.Err}, nil
+	return models.OutputFeed{Method: method, ExecutionID: feed.Run(), Text: feed.Parts(), Err: feed.Err}, nil
 }
 
 func (p *printout) RenameOutput(
@@ -216,18 +196,11 @@ func isGoing(
 	if rt == nil {
 		return false
 	}
-	isMain := rt.Execution != nil && rt.Execution.ID == executionID
-	isBeside := rt.SideRun != nil && rt.SideRun.ID == executionID
-	return isMain || isBeside
-}
-
-func lastPart(
-	text string,
-) string {
-	if len(text) <= lastBytes {
-		return text
+	if rt.SideRun != nil && rt.SideRun.ID == executionID {
+		return true
 	}
-	return strings.ToValidUTF8(text[len(text)-lastBytes:], "")
+	run := rt.Run(executionID)
+	return run != nil && !run.IsOver
 }
 
 func notFound(

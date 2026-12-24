@@ -7,9 +7,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strconv"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 const (
@@ -17,6 +21,7 @@ const (
 	argcSize      = 4
 	ownProcesses  = "kern.proc.uid"
 	oneProcess    = "kern.proc.pid"
+	oneGroup      = "kern.proc.pgrp"
 	processString = "kern.procargs2"
 )
 
@@ -41,31 +46,49 @@ func (darwin) List(
 	return entries, nil
 }
 
-func (darwin) StartedAt(
+func (darwin) Identify(
 	pid int,
-) (time.Time, error) {
-	proc, err := unix.SysctlKinfoProc(oneProcess, pid)
-	if err != nil || proc.Proc.P_stat == zombie {
-		return time.Time{}, fmt.Errorf("%w: %d", ErrNotRunning, pid)
-	}
-	return startOf(proc), nil
-}
-
-func (d darwin) Mark(
-	pid int,
-) (int64, error) {
-	started, err := d.StartedAt(pid)
+) (domainRuntime.ProcessID, error) {
+	proc, err := find(pid)
 	if err != nil {
-		return 0, err
+		return domainRuntime.ProcessID{}, err
 	}
-	return started.UnixNano(), nil
+	return identityOf(proc), nil
 }
 
-func (darwin) SameStart(
-	a time.Time,
-	b time.Time,
+func (darwin) IsRunning(
+	process domainRuntime.ProcessID,
 ) bool {
-	return a.Equal(b)
+	proc, err := find(process.PID)
+	return err == nil && proc.Proc.P_stat != zombie && identityOf(proc) == process
+}
+
+func (darwin) Family(
+	process domainRuntime.Process,
+) ([]domainRuntime.ProcessID, error) {
+	procs, err := unix.SysctlKinfoProcSlice(oneGroup, process.Group)
+	if err != nil {
+		return nil, fmt.Errorf("proclist: group %d: %w", process.Group, err)
+	}
+
+	members := make([]domainRuntime.ProcessID, 0, len(procs))
+	for i := range procs {
+		if procs[i].Proc.P_stat == zombie {
+			continue
+		}
+		members = append(members, identityOf(&procs[i]))
+	}
+	return members, nil
+}
+
+func find(
+	pid int,
+) (*unix.KinfoProc, error) {
+	proc, err := unix.SysctlKinfoProc(oneProcess, pid)
+	if err != nil || pid <= 0 {
+		return nil, fmt.Errorf("%w: %d", ErrNotRunning, pid)
+	}
+	return proc, nil
 }
 
 func appendRunning(
@@ -76,18 +99,26 @@ func appendRunning(
 		return entries
 	}
 
-	pid := int(proc.Proc.P_pid)
-	path, err := pathOf(pid)
-	if err != nil {
+	path, err := pathOf(int(proc.Proc.P_pid))
+	if err != nil || !filepath.IsAbs(path) {
 		return entries
 	}
-	return append(entries, Entry{PID: pid, StartedAt: startOf(proc), Path: path})
+	return append(entries, Entry{ProcessID: identityOf(proc), StartedAt: startOf(proc), Path: path})
+}
+
+func identityOf(
+	proc *unix.KinfoProc,
+) domainRuntime.ProcessID {
+	return domainRuntime.ProcessID{
+		PID:   int(proc.Proc.P_pid),
+		Birth: strconv.FormatInt(startOf(proc).UnixMicro(), 10),
+	}
 }
 
 func startOf(
 	proc *unix.KinfoProc,
 ) time.Time {
-	return time.Unix(proc.Proc.P_starttime.Unix()).UTC()
+	return time.Unix(proc.Proc.P_starttime.Unix())
 }
 
 func pathOf(

@@ -25,12 +25,6 @@ type recovery struct {
 	processes processes
 	attacher  attacher
 	hooks     CatalogHooks
-	resume    func(
-		ctx context.Context,
-		ns domain.Namespace,
-		method string,
-		executionID string,
-	) string
 }
 
 func WithHooks(
@@ -40,21 +34,6 @@ func WithHooks(
 		r *recovery,
 	) {
 		r.hooks = hooks
-	}
-}
-
-func WithResume(
-	resume func(
-		ctx context.Context,
-		ns domain.Namespace,
-		method string,
-		executionID string,
-	) string,
-) RecoveryOption {
-	return func(
-		r *recovery,
-	) {
-		r.resume = resume
 	}
 }
 

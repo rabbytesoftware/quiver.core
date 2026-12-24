@@ -10,41 +10,48 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
 type pidRegistry struct {
 	mu   sync.Mutex
-	pids map[string]int
-	all  []int
+	pids map[string]domainRuntime.ProcessID
+	all  []domainRuntime.ProcessID
+
+	recorded chan struct{}
 }
 
 func newPIDRegistry() *pidRegistry {
-	return &pidRegistry{pids: make(map[string]int)}
+	return &pidRegistry{pids: make(map[string]domainRuntime.ProcessID), recorded: make(chan struct{}, 1)}
 }
 
 func (r *pidRegistry) record(
 	ns string,
-	pid int,
+	process domainRuntime.ProcessID,
 ) {
-	if pid <= 0 {
+	if !process.IsIdentified() {
 		return
 	}
 	r.mu.Lock()
-	r.pids[ns] = pid
-	r.all = append(r.all, pid)
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	r.pids[ns] = process
+	r.all = append(r.all, process)
+	select {
+	case r.recorded <- struct{}{}:
+	default:
+	}
 }
 
-// get returns the most recently recorded PID for ns, if any.
-func (r *pidRegistry) get(ns string) (int, bool) {
+func (r *pidRegistry) get(
+	ns string,
+) domainRuntime.ProcessID {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	pid, ok := r.pids[ns]
-	return pid, ok
+	return r.pids[ns]
 }
 
-func (r *pidRegistry) snapshot() []int {
+func (r *pidRegistry) snapshot() []domainRuntime.ProcessID {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.all)
@@ -90,18 +97,12 @@ func isWatched(
 
 func (w *pidCapturingWizard) Attach(
 	ctx context.Context,
-	pid int,
-	startedAt time.Time,
+	process domainRuntime.ProcessID,
 ) wizard.Execution {
-	w.pids.record(strconv.Itoa(pid), pid)
-	return w.Wizard.Attach(ctx, pid, startedAt)
+	w.pids.record(strconv.Itoa(process.PID), process)
+	return w.Wizard.Attach(ctx, process)
 }
 
-// pidSniffingExecution proxies Execution.Events() through a forwarding
-// goroutine that records EventKindPID synchronously before passing every
-// event on untouched, so the real consumer (the runtime repository's
-// drainExecution) sees exactly the stream it always did — this is purely an
-// observer, never a filter.
 type pidSniffingExecution struct {
 	wizard.Execution
 	ns   string
@@ -114,17 +115,25 @@ type pidSniffingExecution struct {
 func (e *pidSniffingExecution) Events() <-chan wizard.Event {
 	e.once.Do(func() {
 		e.teed = make(chan wizard.Event, 16)
-		go func() {
-			defer close(e.teed)
-			for ev := range e.Execution.Events() {
-				if ev.Kind == wizard.EventKindPID {
-					e.pids.record(e.ns, ev.PID)
-				}
-				e.teed <- ev
-			}
-		}()
+		go e.forward()
 	})
 	return e.teed
+}
+
+func (e *pidSniffingExecution) forward() {
+	defer close(e.teed)
+	for ev := range e.Execution.Events() {
+		e.observe(ev)
+		e.teed <- ev
+	}
+}
+
+func (e *pidSniffingExecution) observe(
+	ev wizard.Event,
+) {
+	if ev.Kind == wizard.EventKindPID {
+		e.pids.record(e.ns, ev.Process)
+	}
 }
 
 // pidWaitTimeout bounds how long killSurvivingProcesses waits for a Running
@@ -138,31 +147,43 @@ func killSurvivingProcesses(
 ) {
 	waitForPendingPIDs(states, pids, wiz, pidWaitTimeout)
 
-	for _, pid := range pids.snapshot() {
-		if !wiz.ProcessAlive(pid) {
+	for _, process := range pids.snapshot() {
+		if !wiz.IsSameProcess(process) {
 			continue
 		}
-		KillGroup(pid)
+		KillGroup(process.PID)
 	}
 }
 
-// waitForPendingPIDs blocks, up to timeout, until every Running namespace
-// has an alive PID recorded — checking liveness, not just presence, since a
-// re-executed namespace keeps a stale PID entry until the newer one lands.
-func waitForPendingPIDs(states *stateWatcher, pids *pidRegistry, wiz wizard.Wizard, timeout time.Duration) {
-	deadline := time.Now().Add(timeout)
-	for {
-		pending := false
-		for _, ns := range states.namespacesInState(domain.ArrowStateRunning) {
-			pid, ok := pids.get(ns)
-			if !ok || !wiz.ProcessAlive(pid) {
-				pending = true
-				break
-			}
-		}
-		if !pending || time.Now().After(deadline) {
+func waitForPendingPIDs(
+	states *stateWatcher,
+	pids *pidRegistry,
+	wiz wizard.Wizard,
+	timeout time.Duration,
+) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	isUnknown := func(ns string) bool { return !wiz.IsSameProcess(pids.get(ns)) }
+	changed, leave := states.subscribe()
+	defer leave()
+	for slices.ContainsFunc(states.namespacesInState(domain.ArrowStateRunning), isUnknown) {
+		if !isTold(ctx, changed, pids.recorded) {
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func isTold(
+	ctx context.Context,
+	changed <-chan struct{},
+	recorded <-chan struct{},
+) bool {
+	select {
+	case <-changed:
+		return true
+	case <-recorded:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }

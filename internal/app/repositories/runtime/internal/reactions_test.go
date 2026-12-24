@@ -33,9 +33,7 @@ func begun(
 	steps []domainRuntime.StepProgress,
 ) asynx.Asynx[domainRuntime.ArrowRuntime] {
 	t.Helper()
-	row := rowOf(domain.ArrowStateRunning, method, 0, steps)
-	row.Execution.StartedAt = time.Time{}
-	return begunWith(t, hooks, w, row)
+	return begunWith(t, hooks, w, rowOf(domain.ArrowStateRunning, method, 0, steps))
 }
 
 func begunWith(
@@ -201,14 +199,14 @@ func TestOnBegun_CoreStops_RecordsWhatHasAlreadyHappened(
 	t *testing.T,
 ) {
 	drains, run := shutdown.NewGroup(), newFakeExecution("")
-	run.emit(wizard.Event{Kind: wizard.EventKindPID, PID: 4821, StartedAt: startedAt})
+	run.emit(wizard.Event{Kind: wizard.EventKindPID, Process: program(4821)})
 	ax := begun(t, runtimeinternal.CatalogHooks{Drains: drains}, startsOnly(run), domain.MethodExecute, plainSteps())
 
 	require.NoError(t, drains.Stop(t.Context()))
 
 	got, err := ax.Get(t.Context(), testNs().String())
 	require.NoError(t, err)
-	assert.Equal(t, &domainRuntime.Process{PID: 4821, StartedAt: startedAt}, got.Process)
+	assert.Equal(t, &domainRuntime.Process{ProcessID: program(4821)}, got.Process)
 }
 
 func TestOnBegun_CoreStops_LeavesARunThatOutlivesIt(
@@ -220,7 +218,7 @@ func TestOnBegun_CoreStops_LeavesARunThatOutlivesIt(
 	require.NoError(t, err)
 
 	require.NoError(t, drains.Stop(t.Context()))
-	run.emit(wizard.Event{Kind: wizard.EventKindPID, PID: 4821})
+	run.emit(wizard.Event{Kind: wizard.EventKindPID, Process: program(4821)})
 	run.close()
 
 	ax.WaitPublish()

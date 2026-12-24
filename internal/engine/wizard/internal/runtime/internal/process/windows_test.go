@@ -3,15 +3,11 @@
 package process
 
 import (
-	"context"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
@@ -121,98 +117,25 @@ func TestWindowsProcess_ShellWrap_UnquotedCommandsStillRun(
 	}
 }
 
-func TestWindowsProcess_ShellWrap_SetsCmdLine(
+func TestAttributesOf_OnlyAWrappedCommandWritesItsOwnLine(
 	t *testing.T,
 ) {
 	config := models.NewConfig([]string{desktopProbe})
+	require.Empty(t, attributesOf(config).CmdLine)
+
 	config.ShellWrap = true
-
-	proc, err := newProcess(context.Background(), config)
-	if err != nil {
-		t.Fatalf("newProcess() error = %v", err)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := proc.Wait(ctx); err != nil {
-		t.Fatalf("Wait() error = %v", err)
-	}
-
-	wp, ok := proc.(*windowsProcess)
-	if !ok {
-		t.Fatalf("newProcess() returned %T, want *windowsProcess", proc)
-	}
-	if wp.cmd.SysProcAttr == nil {
-		t.Fatal("SysProcAttr is nil, so go's own escaping built the command line")
-	}
-	if got, want := wp.cmd.SysProcAttr.CmdLine, windowsShellCommandLine([]string{desktopProbe}); got != want {
-		t.Errorf("CmdLine =\n\t%s\nwant\n\t%s", got, want)
-	}
+	require.Equal(t, windowsShellCommandLine([]string{desktopProbe}), attributesOf(config).CmdLine)
 }
 
-func TestWindowsProcess_WithoutShellWrap_LeavesCmdLineEmpty(
+func TestAttributesOf_EveryStep_OpensNoConsoleWindow(
 	t *testing.T,
 ) {
-	config := models.NewConfig([]string{"cmd.exe", "/C", "exit 0"})
+	config := models.NewConfig([]string{"app.exe"})
+	attributes := attributesOf(config)
 
-	proc, err := newProcess(context.Background(), config)
-	if err != nil {
-		t.Fatalf("newProcess() error = %v", err)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := proc.Wait(ctx); err != nil {
-		t.Fatalf("Wait() error = %v", err)
-	}
-
-	wp, ok := proc.(*windowsProcess)
-	if !ok {
-		t.Fatalf("newProcess() returned %T, want *windowsProcess", proc)
-	}
-	if wp.cmd.SysProcAttr != nil && wp.cmd.SysProcAttr.CmdLine != "" {
-		t.Errorf("CmdLine = %s, want empty so go escapes the arguments", wp.cmd.SysProcAttr.CmdLine)
-	}
-	if got := proc.ExitCode(); got != 0 {
-		t.Errorf("ExitCode = %d, want 0", got)
-	}
-}
-
-func TestWindowsProcess_StepsAreCreatedWithoutAConsoleWindow(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name      string
-		shellWrap bool
-		command   []string
-	}{
-		{name: "shell wrapped", shellWrap: true, command: []string{"exit 0"}},
-		{name: "direct", command: []string{"cmd.exe", "/C", "exit 0"}},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(
-			t *testing.T,
-		) {
-			config := models.NewConfig(tc.command)
-			config.ShellWrap = tc.shellWrap
-
-			proc, err := newProcess(t.Context(), config)
-			require.NoError(t, err)
-			require.NoError(t, proc.Wait(t.Context()))
-
-			attrs := proc.(*windowsProcess).cmd.SysProcAttr
-			require.NotNil(t, attrs)
-			require.NotZero(t, attrs.CreationFlags&windows.CREATE_NO_WINDOW)
-			require.False(t, attrs.HideWindow, "it would hide the window of a program with one")
-		})
-	}
-}
-
-func TestNoWindowAttrs_AreNeverShared(t *testing.T) {
-	if noWindowAttrs() == noWindowAttrs() {
-		t.Fatal("two calls returned the same *SysProcAttr, so one step could change another's")
-	}
+	require.NotZero(t, attributes.CreationFlags&windows.CREATE_NO_WINDOW)
+	require.False(t, attributes.HideWindow, "it would hide the window of a program with one")
+	require.NotSame(t, attributes, attributesOf(config))
 }
 
 // Pinned against the real escaper rather than a copy of it: this is the
@@ -226,88 +149,5 @@ func TestWindowsShellCommandLine_GoEscapingWouldMangleTheProbe(t *testing.T) {
 	}
 	if got := windowsShellCommandLine([]string{desktopProbe}); strings.Contains(got, `\"`) {
 		t.Errorf("windowsShellCommandLine() = %s, want the command's own quotes left alone", got)
-	}
-}
-
-func startTree(
-	t *testing.T,
-) (Process, io.Reader) {
-	t.Helper()
-	reader, writer, err := os.Pipe()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = reader.Close() })
-
-	config := shell("ping -n 120 127.0.0.1")
-	config.Output = writer
-	proc, err := newProcess(t.Context(), config)
-	require.NoError(t, err)
-	require.NoError(t, writer.Close())
-	_, err = reader.Read(make([]byte, 1))
-	require.NoError(t, err)
-	return proc, reader
-}
-
-func TestWindowsProcess_EveryWayToEndIt_ReachesTheChildToo(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name string
-		end  func(
-			Process,
-		) error
-	}{
-		{"stop", func(
-			proc Process,
-		) error {
-			return proc.Stop(context.Background())
-		}},
-		{"end", func(
-			proc Process,
-		) error {
-			return End(context.Background(), proc.PID(), time.Minute, time.Tick(time.Millisecond))
-		}},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(
-			t *testing.T,
-		) {
-			proc, reader := startTree(t)
-
-			require.NoError(t, tc.end(proc))
-
-			_, err := io.Copy(io.Discard, reader)
-			require.NoError(t, err)
-			require.False(t, isAlive(proc.PID()))
-		})
-	}
-}
-
-func TestEnd_NothingThere_IsDone(
-	t *testing.T,
-) {
-	proc, err := newProcess(t.Context(), shell("exit 0"))
-	require.NoError(t, err)
-	<-proc.Done()
-
-	require.NoError(t, End(t.Context(), proc.PID(), time.Minute, nil))
-}
-
-func TestIsAlive_FollowsTheProcess(t *testing.T) {
-	cmd := exec.Command("ping", "-n", "120", "127.0.0.1")
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	pid := cmd.Process.Pid
-	if !isAlive(pid) {
-		t.Errorf("isAlive(%d) = false for a running process", pid)
-	}
-	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
-	if isAlive(pid) {
-		t.Errorf("isAlive(%d) = true after the process ended", pid)
-	}
-	if isAlive(0) || isAlive(-1) {
-		t.Error("isAlive must refuse a non positive pid")
 	}
 }

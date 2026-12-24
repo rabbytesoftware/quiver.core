@@ -1,13 +1,11 @@
 package models
 
 import (
-	"time"
-
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Detection struct {
 	Namespace domain.Namespace
-	PID       int
-	StartedAt time.Time
+	Process   domainRuntime.ProcessID
 }

@@ -11,15 +11,6 @@ import (
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-type noProcesses struct{}
-
-func (noProcesses) EndProcess(
-	context.Context,
-	int,
-) error {
-	return nil
-}
-
 func DrainExecution(
 	ctx context.Context,
 	exec wizardPkg.Execution,
@@ -41,7 +32,7 @@ func DrainExecution(
 		hooks.ReconcileVersionBadge = reconcileVersionBadge[0]
 	}
 
-	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method, processes: noProcesses{}}
+	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method}
 	d.execution(ctx, exec)
 }
 
@@ -67,7 +58,7 @@ func DrainExecutionWithHooks(
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) {
-	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method, processes: noProcesses{}}
+	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method}
 	d.execution(ctx, exec)
 }
 
@@ -79,31 +70,32 @@ func DrainEvents(
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) bool {
-	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, processes: noProcesses{}}
+	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID}
 	d.events(ctx, exec)
 	return d.report.superseded
 }
 
-// ProbeSurface exposes probeSurface for tests.
 func ProbeSurface(
 	ctx context.Context,
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	ns string,
+	ns domain.Namespace,
 	executionID string,
-	s domainRuntime.Surface,
-	interval time.Duration,
-	maxInterval time.Duration,
+	surface domainRuntime.Surface,
+	pause func(
+		ctx context.Context,
+		length time.Duration,
+	) bool,
 ) {
-	probeSurface(ctx, hooks, axRuntime, ns, executionID, s, interval, maxInterval)
-}
-
-// NextProbeInterval exposes nextProbeInterval for tests.
-func NextProbeInterval(
-	current time.Duration,
-	ceiling time.Duration,
-) time.Duration {
-	return nextProbeInterval(current, ceiling)
+	probe := &surfaceProbe{
+		axRuntime:   axRuntime,
+		ns:          ns,
+		executionID: executionID,
+		surface:     surface,
+		isReady:     hooks.SurfaceReady,
+		pause:       pause,
+	}
+	probe.run(ctx)
 }
 
 // ConflictRetryAttempts exposes conflictRetryAttempts for tests.

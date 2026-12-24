@@ -12,37 +12,37 @@ import (
 )
 
 func Sighting(
-	running []runtime.Program,
+	running []runtime.Entry,
 	placed []string,
-) (runtime.Program, bool) {
-	var found []runtime.Program
+) (runtime.Entry, bool) {
+	var found []runtime.Entry
 	for _, path := range placed {
 		found = append(found, runningFrom(running, path)...)
 	}
 	if len(found) == 0 {
-		return runtime.Program{}, false
+		return runtime.Entry{}, false
 	}
 	return slices.MinFunc(found, oldestFirst), true
 }
 
 func oldestFirst(
-	a runtime.Program,
-	b runtime.Program,
+	a runtime.Entry,
+	b runtime.Entry,
 ) int {
 	return cmp.Or(a.StartedAt.Compare(b.StartedAt), cmp.Compare(a.PID, b.PID))
 }
 
 func runningFrom(
-	running []runtime.Program,
+	running []runtime.Entry,
 	placed string,
-) []runtime.Program {
+) []runtime.Entry {
 	info, err := os.Stat(placed)
 	resolved, linkErr := filepath.EvalSymlinks(placed)
 	if errors.Join(err, linkErr) != nil {
 		return nil
 	}
 	return slices.DeleteFunc(slices.Clone(running), func(
-		program runtime.Program,
+		program runtime.Entry,
 	) bool {
 		return !isFile(program.Path, filepath.Base(resolved), info)
 	})

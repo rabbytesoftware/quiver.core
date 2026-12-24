@@ -14,6 +14,7 @@ import (
 type source struct {
 	changed  chan struct{}
 	text     string
+	oldest   int64
 	finished bool
 	end      int64
 	err      error
@@ -33,7 +34,7 @@ func (s *source) Read(
 	default:
 	}
 	size := int64(len(s.text))
-	from = min(from, size)
+	from = min(max(from, s.oldest), size)
 	return []byte(s.text[from:min(from+limit, size)]), from, nil
 }
 
@@ -104,6 +105,7 @@ func TestFollow_FinishedSource_GivesWhatIsKeptThenTheRest(
 		{"a child that outlives the run is left out", &source{text: "abcdef", finished: true, end: 4}, "ab", []string{"ab", "cd"}},
 		{"a letter cut in two is given whole", &source{text: "aéb", finished: true, end: 4}, "a\xc3", []string{"a", "éb"}},
 		{"a letter that never ends is given as it is", &source{text: "a\xe2\x82", finished: true, end: 3}, "a", []string{"a", "\xe2\x82"}},
+		{"what is kept begins after the end", &source{text: "abcdef", oldest: 4, finished: true, end: 2}, "", []string{""}},
 		{"text that is not letters", &source{text: "\x80\x80\x80\x80", finished: true, end: 4}, "", []string{"", "\x80\x80\x80\x80"}},
 	}
 

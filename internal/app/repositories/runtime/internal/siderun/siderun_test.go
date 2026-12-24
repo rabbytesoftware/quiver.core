@@ -2,10 +2,10 @@ package siderun_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
@@ -13,18 +13,24 @@ import (
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/siderun"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 const ns = domain.Namespace("github.com/user/repo@stable")
 
-var startedAt = time.Date(2026, 12, 23, 14, 2, 11, 0, time.UTC)
+func program(
+	pid int,
+) domainRuntime.ProcessID {
+	return domainRuntime.ProcessID{PID: pid, Birth: "1"}
+}
 
 type printed struct {
 	file   *os.File
@@ -36,8 +42,8 @@ func (p *printed) Open(
 	domain.Namespace,
 	string,
 	string,
-) *os.File {
-	return p.file
+) transcript.Sheet {
+	return transcript.Sheet{File: p.file}
 }
 
 func (p *printed) LastLines(
@@ -45,8 +51,9 @@ func (p *printed) LastLines(
 	_ domain.Namespace,
 	method string,
 	executionID string,
+	within transcript.Part,
 ) string {
-	return method + " " + executionID + " failed\n"
+	return fmt.Sprintf("%s %s failed from %d to %d\n", method, executionID, within.From, within.To)
 }
 
 func (p *printed) Close(
@@ -56,6 +63,14 @@ func (p *printed) Close(
 	executionID string,
 ) {
 	p.closed = append(p.closed, method+" "+executionID)
+}
+
+func (p *printed) Resume(
+	context.Context,
+	domain.Namespace,
+	string,
+	string,
+) {
 }
 
 type finished struct {
@@ -73,6 +88,10 @@ func (f *finished) Done() <-chan struct{} {
 
 func (f *finished) Outcome() domainRuntime.ExecutionOutcome {
 	return f.outcome
+}
+
+func (f *finished) Left() *domainRuntime.Process {
+	return nil
 }
 
 func playing(
@@ -126,7 +145,7 @@ func runningArrow(
 
 	_, err = ax.SendWait(t.Context(), commands.RecordPreinstalled{Namespace: ns})
 	require.NoError(t, err)
-	_, err = ax.SendWait(t.Context(), commands.AdoptProcess{Namespace: ns, ExecutionID: "main", PID: 4821, StartedAt: startedAt})
+	_, err = ax.SendWait(t.Context(), commands.AdoptProcess{Namespace: ns, ExecutionID: "main", Process: program(4821)})
 	require.NoError(t, err)
 	return ax
 }
@@ -137,7 +156,7 @@ func beginBackup(
 	steps ...domainStep.Step,
 ) {
 	t.Helper()
-	_, err := ax.SendWait(t.Context(), commands.BeginSide{
+	_, err := ax.SendWait(t.Context(), side.Begin{
 		Namespace:   ns,
 		ExecutionID: "side",
 		Method:      "backup",
@@ -171,8 +190,8 @@ func TestSideRun_Begun_StartsTheMethodAndKeepsItsOutput(
 	<-drains.ended
 
 	assert.Equal(t, wizard.RunRequest{
-		Namespace: ns, Method: "backup", Steps: []domainStep.Step{step},
-		Variables: map[string]string{"TO": "/tmp"}, WorkDir: "/work", PID: 4821, Beside: true, Output: file,
+		ID: "side", Namespace: ns, Method: "backup", Steps: []domainStep.Step{step},
+		Variables: map[string]string{"TO": "/tmp"}, WorkDir: "/work", Process: domainRuntime.Process{ProcessID: program(4821)}, Beside: true, Output: wizard.Output{File: file},
 	}, asked)
 	assert.Equal(t, []string{"backup side"}, out.closed)
 	_, err = file.Stat()
@@ -236,7 +255,7 @@ func TestSideRun_NothingCanBeRecorded_StillEnds(
 	beginBackup(t, ax)
 	<-drains.ended
 
-	assert.Zero(t, asked.PID)
+	assert.Zero(t, asked.Process)
 	assert.Equal(t, []string{"backup side"}, out.closed)
 }
 

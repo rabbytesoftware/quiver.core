@@ -1,12 +1,10 @@
 package runtimeinternal_test
 
 import (
-	"cmp"
 	"context"
 	"os"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
@@ -18,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -28,7 +27,14 @@ const (
 	sidePID  = 6000
 )
 
-var startedAt = time.Date(2026, 12, 23, 14, 2, 11, 0, time.UTC)
+func program(
+	pid int,
+) domainRuntime.ProcessID {
+	if pid == 0 {
+		return domainRuntime.ProcessID{}
+	}
+	return domainRuntime.ProcessID{PID: pid, Birth: "1"}
+}
 
 type seededRow struct {
 	row domainRuntime.ArrowRuntime
@@ -59,21 +65,38 @@ func (c seededRow) EmitEvent(
 }
 
 type machine struct {
-	mu     sync.Mutex
-	alive  map[int]bool
-	stuck  bool
-	ended  []int
-	closed []domain.Namespace
-	runs   map[int]*fakeExecution
-	drains shutdown.Group
-	prints *prints
-	resume func(
-		ctx context.Context,
-		ns domain.Namespace,
-		method string,
-		executionID string,
-	) string
+	mu      sync.Mutex
+	alive   map[int]bool
+	stuck   bool
+	ended   []int
+	closed  []domain.Namespace
+	runs    map[int]*fakeExecution
+	drains  lingering
+	prints  *prints
+	asked   chan struct{}
 	closing bool
+}
+
+type lingering struct {
+	shutdown.Group
+	left *sync.WaitGroup
+}
+
+func (l lingering) Linger(
+	ctx context.Context,
+	run func(
+		ctx context.Context,
+	),
+) bool {
+	l.left.Add(1)
+	isStarted := l.Group.Linger(ctx, func(ctx context.Context) {
+		defer l.left.Done()
+		run(ctx)
+	})
+	if !isStarted {
+		l.left.Done()
+	}
+	return isStarted
 }
 
 type prints struct {
@@ -85,9 +108,9 @@ func (p *prints) Open(
 	_ domain.Namespace,
 	method string,
 	executionID string,
-) *os.File {
+) transcript.Sheet {
 	p.calls <- "open " + method + " " + executionID
-	return nil
+	return transcript.Sheet{}
 }
 
 func (p *prints) LastLines(
@@ -95,6 +118,7 @@ func (p *prints) LastLines(
 	_ domain.Namespace,
 	method string,
 	executionID string,
+	_ transcript.Part,
 ) string {
 	return "last lines of " + method + " " + executionID
 }
@@ -108,43 +132,48 @@ func (p *prints) Close(
 	p.calls <- "close " + method + " " + executionID
 }
 
+func (p *prints) Resume(
+	_ context.Context,
+	_ domain.Namespace,
+	method string,
+	executionID string,
+) {
+	p.calls <- "resume " + method + " " + executionID
+}
+
 func (m *machine) wizard() *mocks.Wizard {
 	return &mocks.Wizard{
-		ProcessAliveFn: func(
-			pid int,
-		) bool {
-			return m.alive[pid]
-		},
 		IsSameFn: func(
-			pid int,
-			at time.Time,
+			process domainRuntime.ProcessID,
 		) bool {
-			return m.alive[pid] && at.Equal(startedAt)
+			return m.alive[process.PID] && process == program(process.PID)
 		},
 		EndProcessFn: m.end,
 		AttachFn: func(
 			_ context.Context,
-			pid int,
-			_ time.Time,
+			process domainRuntime.ProcessID,
 		) wizard.Execution {
 			m.mu.Lock()
 			defer m.mu.Unlock()
-			m.runs[pid] = newFakeExecution(domainRuntime.ExecutionOutcomeUnknown)
-			return m.runs[pid]
+			m.runs[process.PID] = newFakeExecution(domainRuntime.ExecutionOutcomeUnknown)
+			return m.runs[process.PID]
 		},
 	}
 }
 
 func (m *machine) end(
 	_ context.Context,
-	pid int,
+	process domainRuntime.Process,
 ) error {
+	if m.asked != nil {
+		<-m.asked
+	}
 	if m.stuck {
 		return os.ErrPermission
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.ended = append(m.ended, pid)
+	m.ended = append(m.ended, process.PID)
 	return nil
 }
 
@@ -166,7 +195,7 @@ func rowOf(
 	return domainRuntime.ArrowRuntime{
 		Ref:       testNs(),
 		State:     state,
-		Execution: &domainRuntime.Execution{ID: "run-1", Method: method, Steps: steps, PID: pid, StartedAt: startedAt},
+		Execution: &domainRuntime.Execution{ID: "run-1", Method: method, Steps: steps, ProcessID: program(pid)},
 	}
 }
 
@@ -174,14 +203,14 @@ func withProcess(
 	rt domainRuntime.ArrowRuntime,
 	hasInterface bool,
 ) domainRuntime.ArrowRuntime {
-	rt.Process = &domainRuntime.Process{PID: arrowPID, StartedAt: startedAt, HasInterface: hasInterface}
+	rt.Process = &domainRuntime.Process{ProcessID: program(arrowPID), HasInterface: hasInterface}
 	return rt
 }
 
 func withSide(
 	rt domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	rt.SideRun = &domainRuntime.Execution{ID: "side-1", Method: "backup", PID: sidePID, StartedAt: startedAt}
+	rt.SideRun = &domainRuntime.Execution{ID: "side-1", Method: "backup", ProcessID: program(sidePID)}
 	return rt
 }
 
@@ -193,7 +222,7 @@ func recoverRow(
 	t.Helper()
 	ax := newTestAsynxRuntime(t)
 	m.runs = map[int]*fakeExecution{}
-	m.drains = shutdown.NewGroup()
+	m.drains = lingering{Group: shutdown.NewGroup(), left: &sync.WaitGroup{}}
 	if m.closing {
 		require.NoError(t, m.drains.Stop(t.Context()))
 	}
@@ -224,8 +253,11 @@ func recoverRow(
 		) ([]domain.Namespace, error) {
 			return []domain.Namespace{testNs()}, nil
 		},
-		ax, w, runtimeinternal.WithHooks(hooks), runtimeinternal.WithResume(m.resume),
+		ax, w, runtimeinternal.WithHooks(hooks),
 	)
+	if m.asked == nil {
+		m.drains.left.Wait()
+	}
 	ax.WaitPublish()
 	got, err := ax.Get(t.Context(), testNs().String())
 	require.NoError(t, err)
@@ -314,7 +346,6 @@ func TestRecover_EveryRowOfTheTable(
 func TestRecover_ProcessGoneOrAnother_EndsNothing(
 	t *testing.T,
 ) {
-	reused := startedAt.Add(-time.Hour)
 	tests := map[string]struct {
 		state domain.ArrowState
 		alive bool
@@ -331,7 +362,7 @@ func TestRecover_ProcessGoneOrAnother_EndsNothing(
 		) {
 			m := &machine{alive: map[int]bool{arrowPID: tc.alive}}
 			row := withProcess(rowOf(tc.state, domain.MethodExecute, arrowPID, windowSteps()), true)
-			row.Process.StartedAt = reused
+			row.Process.Birth = "an earlier one"
 
 			_, got := recoverRow(t, m, row)
 
@@ -447,48 +478,58 @@ func TestRecover_CoreIsAlreadyStopping_LeavesTheRow(
 	assert.Equal(t, row, got)
 }
 
-type askedOutput struct {
-	previous string
-	runs     []string
+func stoppingOf(
+	stopped *domainRuntime.Execution,
+) domainRuntime.ArrowRuntime {
+	row := rowOf(domain.ArrowStateStopping, domain.MethodStop, 0, plainSteps())
+	row.Execution.Stops = stopped
+	return row
 }
 
-func (a *askedOutput) resume(
-	_ context.Context,
-	_ domain.Namespace,
-	method string,
-	executionID string,
-) string {
-	a.runs = append(a.runs, method+" "+executionID)
-	return cmp.Or(executionID, a.previous)
-}
-
-func TestRecover_TakenBack_KeepsItsOutput(
+func TestRecover_TakenBack_KeepsItsRunAndOutput(
 	t *testing.T,
 ) {
 	tests := map[string]struct {
-		state    domain.ArrowState
-		method   string
-		previous string
-		want     string
+		row domainRuntime.ArrowRuntime
+		run string
 	}{
-		"while it was running":  {domain.ArrowStateRunning, "start", "", "start run-1"},
-		"while it was stopping": {domain.ArrowStateStopping, domain.MethodStop, "run-0", "_execute "},
+		"while it was running":       {rowOf(domain.ArrowStateRunning, "start", arrowPID, plainSteps()), "start run-1"},
+		"while it was stopping":      {stoppingOf(&domainRuntime.Execution{ID: "run-0", Method: "start"}), "start run-0"},
+		"stopping, nobody's program": {stoppingOf(nil), "_execute run-1"},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			asked := &askedOutput{previous: tc.previous}
-			m := &machine{alive: map[int]bool{arrowPID: true}, prints: &prints{calls: make(chan string, 1)}}
-			m.resume = asked.resume
+			m := &machine{alive: map[int]bool{arrowPID: true}, prints: &prints{calls: make(chan string, 2)}}
 
-			_, got := recoverRow(t, m, withProcess(rowOf(tc.state, tc.method, arrowPID, plainSteps()), false))
+			_, got := recoverRow(t, m, withProcess(tc.row, false))
 			m.runs[arrowPID].close()
 
-			assert.Equal(t, []string{tc.want}, asked.runs)
-			assert.Equal(t, cmp.Or(tc.previous, "run-1"), got.Execution.ID)
-			assert.Equal(t, "close "+got.Execution.Method+" "+got.Execution.ID, <-m.prints.calls)
+			assert.Equal(t, tc.run, got.Execution.Method+" "+got.Execution.ID)
+			assert.Equal(t, program(arrowPID), got.Execution.ProcessID)
+			assert.Equal(t, "resume "+tc.run, <-m.prints.calls)
+			assert.Equal(t, "close "+tc.run, <-m.prints.calls)
 		})
 	}
+}
+
+func TestRecover_LeftBehindProgramTakesLong_TheStartDoesNotWait(
+	t *testing.T,
+) {
+	row := withSide(withProcess(rowOf(domain.ArrowStateRunning, domain.MethodExecute, arrowPID, windowSteps()), true))
+	m := &machine{alive: map[int]bool{arrowPID: true, sidePID: true}, asked: make(chan struct{})}
+
+	ax, during := recoverRow(t, m, row)
+	assert.Equal(t, row, during)
+
+	close(m.asked)
+	m.drains.left.Wait()
+	after, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateReady, after.State)
+	assert.Nil(t, after.Process)
+	assert.Nil(t, after.SideRun)
+	assert.ElementsMatch(t, []int{arrowPID, sidePID}, m.ended)
 }

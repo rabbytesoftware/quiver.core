@@ -14,7 +14,9 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-func TestRestartExecution_CurrentExecution_ResetsStepsKeepsRun(t *testing.T) {
+func TestRestartExecution_CurrentExecution_ResetsStepsKeepsRun(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	old := []domainStep.Step{
@@ -37,7 +39,7 @@ func TestRestartExecution_CurrentExecution_ResetsStepsKeepsRun(t *testing.T) {
 		Error:       new(string),
 	})
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "exec-1", PID: 42})
+	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "exec-1", Process: program(42)})
 	require.NoError(t, err)
 
 	fresh := []domainStep.Step{domainStep.NewFetchStep("new", "https://x/a", "a", "sha256:bb", "1m", true)}

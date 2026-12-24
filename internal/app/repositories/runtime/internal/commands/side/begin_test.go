@@ -1,4 +1,4 @@
-package commands_test
+package side_test
 
 import (
 	"testing"
@@ -7,19 +7,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-func TestBeginSide_RunningArrow_StandsBesideIt(
+func TestBegin_RunningArrow_StandsBesideIt(
 	t *testing.T,
 ) {
 	row := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
 	row.SideRun = nil
 	step := domainStep.NewRunStep("Back up", "backup.sh", false, "", true)
-	cmd := commands.BeginSide{
+	cmd := side.Begin{
 		Namespace:   testNs(),
 		ExecutionID: "side",
 		Method:      "backup",
@@ -45,7 +45,7 @@ func TestBeginSide_RunningArrow_StandsBesideIt(
 	assert.True(t, cmd.ShouldSnapshot())
 }
 
-func TestBeginSide_Refused(
+func TestBegin_Refused(
 	t *testing.T,
 ) {
 	free := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
@@ -69,7 +69,7 @@ func TestBeginSide_Refused(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			err := commands.BeginSide{Method: "check", Steps: tc.steps}.Validate(tc.row)
+			err := side.Begin{Method: "check", Steps: tc.steps}.Validate(tc.row)
 
 			require.ErrorIs(t, err, asynxModels.ErrValidation)
 			assert.Equal(t, tc.method, isMethodRunning(err, "backup"))

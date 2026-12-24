@@ -1,8 +1,6 @@
 package models
 
 import (
-	"time"
-
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -22,9 +20,9 @@ const (
 type Event struct {
 	Kind      EventKind
 	StepIndex int
-	PID       int
-	StartedAt time.Time
+	Process   domainRuntime.ProcessID
 	Err       error
+	Printed   Passage
 	Note      string
 	Outcome   domainRuntime.ExecutionOutcome
 	Surface   *domainRuntime.Surface

@@ -3,6 +3,8 @@ package attachment
 import (
 	"context"
 	"time"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 )
 
 func Attachment(
@@ -11,20 +13,8 @@ func Attachment(
 	ticks <-chan time.Time,
 ) bool {
 	alive := running()
-	for alive && awaitTick(ctx, ticks) {
+	for alive && tick.Await(ctx, ticks) {
 		alive = running()
 	}
 	return !alive
-}
-
-func awaitTick(
-	ctx context.Context,
-	ticks <-chan time.Time,
-) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-ticks:
-		return true
-	}
 }

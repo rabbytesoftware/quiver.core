@@ -1,39 +1,40 @@
-package commands
+package side
 
 import (
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type EndSide struct {
+type End struct {
 	Namespace   domain.Namespace
 	ExecutionID string
 	Outcome     domainRuntime.ExecutionOutcome
 }
 
-func (c EndSide) AggregateID() string {
+func (c End) AggregateID() string {
 	return c.Namespace.String()
 }
 
-func (c EndSide) EventName() string {
+func (c End) EventName() string {
 	return "runtime.side_ended." + c.Namespace.String()
 }
 
-func (c EndSide) ShouldSnapshot() bool {
+func (c End) ShouldSnapshot() bool {
 	return true
 }
 
-func (c EndSide) Validate(
+func (c End) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
-	return requireCurrentSide("end side", current, c.ExecutionID)
+	return requireCurrent("end side", current, c.ExecutionID)
 }
 
-func (c EndSide) EmitEvent(
+func (c End) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
 	next := *current
 	next.SideRun = nil
-	next.LastSideReturn = returnOf(*current.SideRun, c.Outcome)
+	next.LastSideReturn = progress.Return(*current.SideRun, c.Outcome)
 	return next
 }

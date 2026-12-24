@@ -28,8 +28,8 @@ func TestProgress_StepsOfTheMethod_AreRecordedToItsEnd(
 			wizard.Event{Kind: wizard.EventKindStepStarted},
 			wizard.Event{Kind: wizard.EventKindStepCompleted, Note: "nothing to do"},
 			wizard.Event{Kind: wizard.EventKindStepStarted, StepIndex: 1},
-			wizard.Event{Kind: wizard.EventKindPID, PID: 91, StartedAt: startedAt},
-			wizard.Event{Kind: wizard.EventKindStepFailed, StepIndex: 1, Err: os.ErrPermission},
+			wizard.Event{Kind: wizard.EventKindPID, Process: program(91)},
+			wizard.Event{Kind: wizard.EventKindStepFailed, StepIndex: 1, Err: os.ErrPermission, Printed: wizard.Passage{From: 5, To: 9}},
 			wizard.Event{Kind: wizard.EventKindEnded},
 		)
 	}}
@@ -50,7 +50,7 @@ func TestProgress_StepsOfTheMethod_AreRecordedToItsEnd(
 		Variables: map[string]string{"TO": "/tmp"},
 		Steps: []domainRuntime.StepProgress{
 			{Step: first, Status: domainRuntime.StepStatusCompleted, Note: new("nothing to do")},
-			{Index: 1, Step: second, Status: domainRuntime.StepStatusFailed, Error: new("permission denied"), Output: "backup side failed\n"},
+			{Index: 1, Step: second, Status: domainRuntime.StepStatusFailed, Error: new("permission denied"), Output: "backup side failed from 5 to 9\n"},
 		},
 	}, got.LastSideReturn)
 }

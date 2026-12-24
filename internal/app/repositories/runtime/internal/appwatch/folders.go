@@ -7,7 +7,7 @@ import (
 )
 
 type folders interface {
-	WorkDir(
+	FindWorkDir(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (string, error)

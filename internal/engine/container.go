@@ -42,7 +42,7 @@ type Container struct {
 const (
 	defaultProviderTimeout = 10 * time.Second
 	outputLimitInterval    = 500 * time.Millisecond
-	outputStopTimeout      = 500 * time.Millisecond
+	transcriptShare        = 2
 )
 
 // closeTimeout bounds one handle release. Nothing is in flight by the time the
@@ -65,24 +65,24 @@ func (c *Container) Start(ctx context.Context) {
 	c.Vault.Start(ctx)
 }
 
-func (c *Container) StopOutput(
-	ctx context.Context,
-) error {
-	ctx, cancel := context.WithTimeout(ctx, outputStopTimeout)
-	defer cancel()
-
-	c.outputTicker.Stop()
-	if err := c.Transcript.Shutdown(ctx); err != nil {
-		return fmt.Errorf("engine container: %w", err)
-	}
-	return nil
-}
-
 func (c *Container) Shutdown(
 	ctx context.Context,
 ) error {
-	drainErr := errors.Join(c.StopOutput(ctx), c.drain(ctx))
+	drainErr := errors.Join(c.endTranscript(ctx), c.drain(ctx))
 	return errors.Join(drainErr, c.release())
+}
+
+func (c *Container) endTranscript(
+	ctx context.Context,
+) error {
+	part, cancel := shutdown.Share(ctx, transcriptShare)
+	defer cancel()
+
+	c.outputTicker.Stop()
+	if err := c.Transcript.Shutdown(part); err != nil {
+		return fmt.Errorf("engine container: %w", err)
+	}
+	return nil
 }
 
 // drain flushes the netbridge aggregate under the caller's whole budget: it is

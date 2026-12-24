@@ -2,6 +2,8 @@ package appwatch
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"slices"
 
@@ -15,24 +17,19 @@ import (
 )
 
 type pass struct {
-	watch      *appWatch
-	wasLeaving map[domain.Namespace]domainRuntime.Process
-	leaving    map[domain.Namespace]domainRuntime.Process
-	resting    map[domain.Namespace]*domainRuntime.Process
-	taken      map[int]bool
-	requests   []wizardPkg.DetectRequest
+	watch    *appWatch
+	resting  map[domain.Namespace]bool
+	taken    map[domainRuntime.ProcessID]bool
+	requests []wizardPkg.DetectRequest
 }
 
 func newPass(
 	w *appWatch,
-	wasLeaving map[domain.Namespace]domainRuntime.Process,
 ) *pass {
 	return &pass{
-		watch:      w,
-		wasLeaving: wasLeaving,
-		leaving:    make(map[domain.Namespace]domainRuntime.Process),
-		resting:    make(map[domain.Namespace]*domainRuntime.Process),
-		taken:      make(map[int]bool),
+		watch:   w,
+		resting: make(map[domain.Namespace]bool),
+		taken:   make(map[domainRuntime.ProcessID]bool),
 	}
 }
 
@@ -70,7 +67,10 @@ func (p *pass) version(
 	if !isInstalled(rt.State) {
 		return
 	}
-	workDir, err := p.watch.folders.WorkDir(ctx, ns)
+	workDir, err := p.watch.folders.FindWorkDir(ctx, ns)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
 	if err != nil {
 		slog.WarnContext(ctx, "app watch: folder of the arrow", "ns", ns, "err", err)
 		return
@@ -83,11 +83,11 @@ func (p *pass) note(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	if isResting(rt) {
-		p.resting[rt.Ref] = rt.Process
+		p.resting[rt.Ref] = true
 		return
 	}
 	if rt.Process != nil {
-		p.taken[rt.Process.PID] = true
+		p.taken[rt.Process.ProcessID] = true
 	}
 }
 
@@ -111,13 +111,12 @@ func (p *pass) free(
 	found []wizardPkg.Detection,
 ) []wizardPkg.Detection {
 	for _, detection := range found {
-		_, resting := p.resting[detection.Namespace]
-		p.taken[detection.PID] = p.taken[detection.PID] || !resting
+		p.taken[detection.Process] = p.taken[detection.Process] || !p.resting[detection.Namespace]
 	}
 	return slices.DeleteFunc(found, func(
 		detection wizardPkg.Detection,
 	) bool {
-		return p.taken[detection.PID]
+		return p.taken[detection.Process]
 	})
 }
 
@@ -125,35 +124,20 @@ func (p *pass) one(
 	ctx context.Context,
 	found wizardPkg.Detection,
 ) {
-	if p.taken[found.PID] || p.isLeaving(found) {
+	if p.taken[found.Process] {
 		return
 	}
-	p.taken[found.PID] = true
+	p.taken[found.Process] = true
 	_, err := p.watch.axRuntime.SendWait(ctx, runtimecmds.AdoptProcess{
 		Namespace:   found.Namespace,
 		ExecutionID: uuid.NewString(),
-		PID:         found.PID,
-		StartedAt:   found.StartedAt,
+		Process:     found.Process,
 	})
 	if err != nil {
-		slog.DebugContext(ctx, "app watch: the arrow moved on", "ns", found.Namespace, "pid", found.PID, "err", err)
+		slog.DebugContext(ctx, "app watch: the arrow moved on", "ns", found.Namespace, "pid", found.Process.PID, "err", err)
 		return
 	}
-	slog.InfoContext(ctx, "app watch: following an app opened outside Quiver", "ns", found.Namespace, "pid", found.PID)
-}
-
-func (p *pass) isLeaving(
-	found wizardPkg.Detection,
-) bool {
-	last := p.resting[found.Namespace]
-	if last == nil || last.PID != found.PID || !last.StartedAt.Equal(found.StartedAt) {
-		return false
-	}
-	if before, ok := p.wasLeaving[found.Namespace]; ok && before.PID == last.PID {
-		return false
-	}
-	p.leaving[found.Namespace] = *last
-	return true
+	slog.InfoContext(ctx, "app watch: following an app opened outside Quiver", "ns", found.Namespace, "pid", found.Process.PID)
 }
 
 func isInstalled(

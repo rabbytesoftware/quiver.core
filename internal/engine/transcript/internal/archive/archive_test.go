@@ -1,0 +1,163 @@
+package archive_test
+
+import (
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/archive"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"
+)
+
+const (
+	half  = 10
+	owner = "arrow"
+)
+
+var serve = archive.NewSlot(owner, "_execute")
+
+func begin(
+	t *testing.T,
+	a archive.Archive,
+	slot archive.Slot,
+	run string,
+	text string,
+) {
+	t.Helper()
+	_, file, err := a.Begin(slot, run)
+	require.NoError(t, err)
+	_, err = file.WriteString(text)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+}
+
+func read(
+	t *testing.T,
+	a archive.Archive,
+	slot archive.Slot,
+) (string, string) {
+	t.Helper()
+	run, release, err := a.Hold(slot)
+	require.NoError(t, err)
+	defer release()
+	kept, err := run.Last(recording.Part{To: math.MaxInt64, Lines: 100, Bytes: 100})
+	require.NoError(t, err)
+	return run.ID, string(kept.Text)
+}
+
+func names(
+	t *testing.T,
+	folder string,
+) []string {
+	t.Helper()
+	entries, err := os.ReadDir(folder)
+	require.NoError(t, err)
+	found := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		found = append(found, entry.Name())
+	}
+	return found
+}
+
+func TestBegin_NextRun_TakesNothingFromWhoStillReads(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	a := archive.New(folder, half)
+	begin(t, a, serve, "one", "first")
+	run, release, err := a.Hold(serve)
+	require.NoError(t, err)
+
+	begin(t, a, serve, "two", "second")
+	require.NoError(t, a.Tick())
+
+	_, isOver := run.End()
+	assert.True(t, isOver)
+	text, _, err := run.Read(0, 100)
+	require.NoError(t, err)
+	assert.Equal(t, "first", string(text))
+	id, now := read(t, a, serve)
+	assert.Equal(t, []string{"two", "second"}, []string{id, now})
+	release()
+	assert.Equal(t, []string{"latest.json", "two.log"}, names(t, filepath.Join(folder, owner, "_execute")))
+}
+
+func TestBegin_CannotBeKept_Fails(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		taken string
+		want  string
+	}{
+		"a file where the folder belongs": {owner, "archive: folder"},
+		"the run was already begun":       {filepath.Join(owner, "_execute", "one.log"), "recording: create"},
+		"it can't be named":               {filepath.Join(owner, "_execute", "latest.json.new", "inside"), "note: write"},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			folder := t.TempDir()
+			a := archive.New(folder, half)
+			take(t, folder, tc.taken)
+
+			_, file, err := a.Begin(serve, "one")
+
+			require.ErrorContains(t, err, tc.want)
+			assert.Nil(t, file)
+			_, _, err = a.Hold(serve)
+			assert.ErrorIs(t, err, archive.ErrNoRun)
+		})
+	}
+}
+
+func take(
+	t *testing.T,
+	folder string,
+	name string,
+) {
+	t.Helper()
+	path := filepath.Join(folder, name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+}
+
+func TestFinish_OnlyTheRunThatIsMeant(
+	t *testing.T,
+) {
+	a := archive.New(t.TempDir(), half)
+	begin(t, a, serve, "one", "")
+	run, release, err := a.Hold(serve)
+	require.NoError(t, err)
+	defer release()
+
+	a.Finish(serve, "another")
+	a.Finish(archive.NewSlot("nobody", "_execute"), "one")
+	_, isOver := run.End()
+	assert.False(t, isOver)
+
+	a.Finish(serve, "one")
+	_, isOver = run.End()
+	assert.True(t, isOver)
+
+	require.NoError(t, a.Resume(serve, "one"))
+	_, isOver = run.End()
+	assert.False(t, isOver)
+	assert.ErrorIs(t, a.Resume(serve, "another"), archive.ErrNoRun)
+}
+
+func TestTick_LimitCannotBeKept_SaysSo(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	a := archive.New(folder, half)
+	begin(t, a, serve, "one", "0123456789ab")
+	take(t, folder, filepath.Join(owner, "_execute", "one.tmp", "inside"))
+
+	assert.ErrorContains(t, a.Tick(), "recording: older half")
+}

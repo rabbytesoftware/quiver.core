@@ -1,13 +1,19 @@
 package transcript
 
 type Feed interface {
+	Run() string
 	Parts() <-chan string
 	Err() error
 }
 
 type feed struct {
+	run   string
 	parts chan string
 	err   error
+}
+
+func (f *feed) Run() string {
+	return f.run
 }
 
 func (f *feed) Parts() <-chan string {

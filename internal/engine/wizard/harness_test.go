@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 )
 
@@ -31,9 +33,8 @@ func TestMain(
 }
 
 type waiter struct {
-	pid       int
-	startedAt time.Time
-	quit      func()
+	process domainRuntime.ProcessID
+	quit    func()
 }
 
 func startWaiter(
@@ -54,7 +55,15 @@ func startWaiter(
 
 	rt, err := wizrt.New(wizrt.NewTicker)
 	require.NoError(t, err)
-	return waiter{pid: cmd.Process.Pid, startedAt: rt.StartedAt(cmd.Process.Pid), quit: quit}
+	running, err := rt.Running(t.Context())
+	require.NoError(t, err)
+	at := slices.IndexFunc(running, func(
+		entry wizrt.Entry,
+	) bool {
+		return entry.PID == cmd.Process.Pid
+	})
+	require.GreaterOrEqual(t, at, 0)
+	return waiter{process: running[at].ProcessID, quit: quit}
 }
 
 type pushedTicker struct {
@@ -87,8 +96,8 @@ func endOnPID(
 	if ev.Kind != EventKindPID {
 		return
 	}
-	assert.True(t, w.IsSameProcess(ev.PID, ev.StartedAt))
-	require.NoError(t, w.EndProcess(context.Background(), ev.PID))
+	assert.True(t, w.IsSameProcess(ev.Process))
+	require.NoError(t, w.EndProcess(context.Background(), domainRuntime.Process{ProcessID: ev.Process}))
 }
 
 func installApp(

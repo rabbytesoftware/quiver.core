@@ -1,4 +1,4 @@
-package recording_test
+package filename_test
 
 import (
 	"strings"
@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/filename"
 )
 
 func TestFilename_Name_IsOneSafeComponent(
@@ -30,7 +30,7 @@ func TestFilename_Name_IsOneSafeComponent(
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
-			assert.Equal(t, tc.want, recording.Filename(tc.name))
+			assert.Equal(t, tc.want, filename.Filename(tc.name))
 		})
 	}
 }
@@ -38,11 +38,11 @@ func TestFilename_Name_IsOneSafeComponent(
 func TestFilename_LongNames_StayShortAndApart(
 	t *testing.T,
 ) {
-	first := recording.Filename(strings.Repeat("a", 400) + "1")
-	second := recording.Filename(strings.Repeat("a", 400) + "2")
+	first := filename.Filename(strings.Repeat("a", 400) + "1")
+	second := filename.Filename(strings.Repeat("a", 400) + "2")
 
 	assert.Len(t, first, 128)
 	assert.Len(t, second, 128)
 	assert.NotEqual(t, first, second)
-	assert.Equal(t, first, recording.Filename(strings.Repeat("a", 400)+"1"))
+	assert.Equal(t, first, filename.Filename(strings.Repeat("a", 400)+"1"))
 }

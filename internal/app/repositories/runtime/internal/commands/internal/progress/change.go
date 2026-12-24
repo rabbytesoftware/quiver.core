@@ -1,4 +1,4 @@
-package commands
+package progress
 
 import (
 	"slices"
@@ -7,33 +7,32 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-type stepChange struct {
-	status domainRuntime.StepStatus
-	err    *string
-	note   *string
-	output string
+type Change struct {
+	Status domainRuntime.StepStatus
+	Error  *string
+	Note   *string
+	Output string
 }
 
-func advanced(
-	run domainRuntime.Execution,
+func (c Change) At(
+	steps []domainRuntime.StepProgress,
 	index int,
-	change stepChange,
-) domainRuntime.Execution {
-	run.Steps = slices.Clone(run.Steps)
-	progress := &run.Steps[index]
-	progress.Status = change.status
-	progress.Error = change.err
-	progress.Note = change.note
-	progress.Output = change.outputOf(progress.Step)
-	return run
+) []domainRuntime.StepProgress {
+	steps = slices.Clone(steps)
+	step := &steps[index]
+	step.Status = c.Status
+	step.Error = c.Error
+	step.Note = c.Note
+	step.Output = c.outputOf(step.Step)
+	return steps
 }
 
-func (c stepChange) outputOf(
+func (c Change) outputOf(
 	step domainStep.Step,
 ) string {
-	failedRun := c.status == domainRuntime.StepStatusFailed && step != nil && step.Type() == domainStep.StepTypeRun
+	failedRun := c.Status == domainRuntime.StepStatusFailed && step != nil && step.Type() == domainStep.StepTypeRun
 	if !failedRun {
 		return ""
 	}
-	return c.output
+	return c.Output
 }

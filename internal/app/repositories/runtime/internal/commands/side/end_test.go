@@ -1,4 +1,4 @@
-package commands_test
+package side_test
 
 import (
 	"testing"
@@ -6,16 +6,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func TestEndSide_ArrowHadStopped_RecordsHowItEnded(
+func TestEnd_ArrowHadStopped_RecordsHowItEnded(
 	t *testing.T,
 ) {
 	row := busyRow(domain.ArrowStateReady, "")
-	cmd := commands.EndSide{Namespace: testNs(), ExecutionID: "side", Outcome: domainRuntime.ExecutionOutcomeCancelled}
+	cmd := side.End{Namespace: testNs(), ExecutionID: "side", Outcome: domainRuntime.ExecutionOutcomeCancelled}
 
 	require.NoError(t, cmd.Validate(&row))
 	got := cmd.EmitEvent(&row)

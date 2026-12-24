@@ -19,10 +19,9 @@ import (
 const (
 	blender = domain.Namespace("github.com/user/blender@stable")
 	nightly = domain.Namespace("github.com/user/blender@nightly")
-	appPID  = 7710
 )
 
-var openedAt = time.Date(2026, 12, 23, 14, 2, 11, 0, time.UTC)
+var app = domainRuntime.ProcessID{PID: 7710, Birth: "1"}
 
 type seededRow struct {
 	row domainRuntime.ArrowRuntime
@@ -74,7 +73,7 @@ func (s *shop) Detect(
 	return found, s.failed
 }
 
-func (s *shop) WorkDir(
+func (s *shop) FindWorkDir(
 	_ context.Context,
 	ns domain.Namespace,
 ) (string, error) {
@@ -154,7 +153,7 @@ func (s *shop) row(
 func opened(
 	ns domain.Namespace,
 ) wizardPkg.Detection {
-	return wizardPkg.Detection{Namespace: ns, PID: appPID, StartedAt: openedAt}
+	return wizardPkg.Detection{Namespace: ns, Process: app}
 }
 
 func TestLookForApps_AppIsOpen_TheArrowRunsWithIt(
@@ -171,8 +170,8 @@ func TestLookForApps_AppIsOpen_TheArrowRunsWithIt(
 
 			got := s.row(t, blender)
 			assert.Equal(t, domain.ArrowStateRunning, got.State)
-			assert.Equal(t, &domainRuntime.Process{PID: appPID, StartedAt: openedAt}, got.Process)
-			assert.Equal(t, appPID, got.Execution.PID)
+			assert.Equal(t, &domainRuntime.Process{ProcessID: app}, got.Process)
+			assert.Equal(t, app, got.Execution.ProcessID)
 			assert.Equal(t, [][]wizardPkg.DetectRequest{{{
 				Namespace: blender, WorkDir: "/work/stable", Desktop: desktop(),
 			}}}, s.asked)
@@ -217,8 +216,8 @@ func TestWatchApps_LooksAtOnceAndOnEveryTick(
 
 	s.WatchApps(t.Context())
 	s.WatchApps(t.Context())
-	s.ticking <- openedAt
-	s.ticking <- openedAt
+	s.ticking <- time.Time{}
+	s.ticking <- time.Time{}
 	s.StopWatchingApps(t.Context())
 
 	assert.GreaterOrEqual(t, len(s.asked), 2)

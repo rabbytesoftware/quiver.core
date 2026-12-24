@@ -7,12 +7,13 @@ import (
 	"time"
 
 	"github.com/char2cs/asynx"
-	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
@@ -22,7 +23,7 @@ type drain struct {
 	ns          domain.Namespace
 	executionID string
 	method      string
-	processes   ender
+	attacher    attacher
 	report      drainReport
 }
 
@@ -86,7 +87,7 @@ func (d *drain) apply(
 	ctx context.Context,
 	evt wizardPkg.Event,
 ) {
-	if d.report.superseded && evt.Kind != wizardPkg.EventKindPID {
+	if d.report.superseded {
 		return
 	}
 	d.report.observe(evt)
@@ -102,7 +103,7 @@ func (d *drain) apply(
 	case wizardPkg.EventKindSurface:
 		d.openedSurface(ctx, evt)
 	case wizardPkg.EventKindSurfaceClosed:
-		d.report.superseded = closeSurface(ctx, d.hooks, d.axRuntime, d.ns.String(), d.executionID)
+		d.report.superseded = closeSurface(ctx, d.hooks, d.axRuntime, d.ns, d.executionID)
 		d.report.surfaceReleased = !d.report.superseded
 	case wizardPkg.EventKindEnded:
 	}
@@ -120,7 +121,7 @@ func (d *drain) step(
 		ToStatus:    status,
 	}
 	if status == domainRuntime.StepStatusFailed {
-		cmd.Output = d.lastLines(ctx)
+		cmd.Output = d.lastLines(ctx, evt.Printed)
 	}
 	if evt.Err != nil {
 		cmd.Error = new(evt.Err.Error())
@@ -133,37 +134,26 @@ func (d *drain) step(
 
 func (d *drain) lastLines(
 	ctx context.Context,
+	printed wizardPkg.Passage,
 ) string {
 	if d.hooks.Printout == nil {
 		return ""
 	}
-	return d.hooks.Printout.LastLines(ctx, d.ns, d.method, d.executionID)
+	return d.hooks.Printout.LastLines(ctx, d.ns, d.method, d.executionID, transcript.Part{
+		From: printed.From,
+		To:   printed.To,
+	})
 }
 
 func (d *drain) pid(
 	ctx context.Context,
 	evt wizardPkg.Event,
 ) {
-	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordPID{
+	d.dropped(ctx, "pid", SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordPID{
 		Namespace:   d.ns,
 		ExecutionID: d.executionID,
-		PID:         evt.PID,
-		StartedAt:   evt.StartedAt,
-	})
-	d.dropped(ctx, "pid", err)
-	if errors.Is(err, asynxModels.ErrValidation) {
-		d.endLate(ctx, evt.PID)
-	}
-}
-
-func (d *drain) endLate(
-	ctx context.Context,
-	pid int,
-) {
-	slog.InfoContext(ctx, "runtime: ending a program that started after its run was over", "ns", d.ns, "pid", pid)
-	if err := d.processes.EndProcess(ctx, pid); err != nil {
-		slog.ErrorContext(ctx, "runtime: that program could not be ended", "ns", d.ns, "pid", pid, "err", err)
-	}
+		Process:     evt.Process,
+	}))
 }
 
 func (d *drain) openedSurface(
@@ -173,13 +163,20 @@ func (d *drain) openedSurface(
 	if evt.Surface == nil {
 		return
 	}
-	d.report.superseded = sendSurface(ctx, d.axRuntime, d.ns.String(), d.executionID, *evt.Surface)
+	d.report.superseded = sendSurface(ctx, d.axRuntime, d.ns, d.executionID, *evt.Surface)
 	d.report.surfaceReleased = false
-	if d.report.superseded {
+	if d.report.superseded || evt.Surface.Ready || d.hooks.SurfaceReady == nil {
 		return
 	}
-	go probeSurface(ctx, d.hooks, d.axRuntime, d.ns.String(), d.executionID, *evt.Surface,
-		surfaceProbeInterval, surfaceProbeMaxInterval)
+	probe := &surfaceProbe{
+		axRuntime:   d.axRuntime,
+		ns:          d.ns,
+		executionID: d.executionID,
+		surface:     *evt.Surface,
+		isReady:     d.hooks.SurfaceReady,
+		pause:       tick.Pause,
+	}
+	d.hooks.Drains.Go(ctx, probe.run)
 }
 
 func (d *drain) dropped(
@@ -214,7 +211,12 @@ func (d *drain) finish(
 	if outcome == domainRuntime.ExecutionOutcomeSuccess {
 		d.stampCatalog(ctx)
 	}
-	if !d.end(ctx, outcome) {
+	left := exec.Left()
+	if !d.end(ctx, outcome, left) {
+		return
+	}
+	if left != nil {
+		d.followLeft(ctx)
 		return
 	}
 	if d.hooks.CloseSurface != nil && !d.report.surfaceReleased {
@@ -228,14 +230,40 @@ func (d *drain) finish(
 func (d *drain) end(
 	ctx context.Context,
 	outcome domainRuntime.ExecutionOutcome,
+	left *domainRuntime.Process,
 ) bool {
-	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.EndExecution{
-		Namespace:   d.ns,
-		ExecutionID: d.executionID,
-		Outcome:     outcome,
-	})
+	end := runtimecmds.EndExecution{Namespace: d.ns, ExecutionID: d.executionID, Outcome: outcome, Left: left}
+	err := SendRetryingConflicts(ctx, d.axRuntime, end)
+	isSuperseded := errors.Is(err, apperrors.ErrExecutionSuperseded)
+	if isSuperseded && d.isLeftToTheStop(ctx) {
+		return false
+	}
+	if isSuperseded {
+		err = SendRetryingConflicts(ctx, d.axRuntime, end)
+	}
 	d.dropped(ctx, "end", err)
 	return err == nil
+}
+
+func (d *drain) isLeftToTheStop(
+	ctx context.Context,
+) bool {
+	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.EndStopped{Namespace: d.ns, ExecutionID: d.executionID})
+	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
+		return false
+	}
+	d.dropped(ctx, "end", err)
+	return true
+}
+
+func (d *drain) followLeft(
+	ctx context.Context,
+) {
+	rt, err := d.axRuntime.Get(ctx, d.ns.String())
+	if err != nil || rt.State != domain.ArrowStateRunning || rt.Execution == nil || !rt.Execution.IsOver {
+		return
+	}
+	follow(ctx, rt, rt.Process.ProcessID, d.hooks, d.axRuntime, d.attacher)
 }
 
 func (d *drain) stampCatalog(

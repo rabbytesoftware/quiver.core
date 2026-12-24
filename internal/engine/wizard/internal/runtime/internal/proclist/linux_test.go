@@ -5,18 +5,23 @@ package proclist
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 const (
-	bootLine    = "cpu 1 2\nbtime 1700000000\nprocesses 9\n"
-	statTail    = " 1 1 1 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 250 0 0"
+	thisBoot    = "0d2f5a1c-boot"
+	statTail    = " 1 5 1 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 250 0 0"
 	runningStat = "7 (a (odd) name) S" + statTail
 )
+
+var seven = domainRuntime.ProcessID{PID: 7, Birth: thisBoot + "/250"}
 
 func table(
 	t *testing.T,
@@ -25,35 +30,34 @@ func table(
 ) linux {
 	t.Helper()
 	folder := t.TempDir()
+	bootFolder := filepath.Join(folder, filepath.Dir(bootFile))
+	require.NoError(t, os.MkdirAll(bootFolder, 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(folder, "7"), 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(folder, "8"), 0o700))
-	require.NoError(t, os.MkdirAll(filepath.Join(folder, "bus"), 0o700))
 	require.NoError(t, os.Symlink("/opt/app/app", filepath.Join(folder, "7", "exe")))
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "7", "stat"), []byte(stat), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(folder, "stat"), []byte(boot), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, bootFile), []byte(boot+"\n"), 0o600))
 	return linux{table: os.DirFS(folder)}
 }
 
 func TestLinux_List_ReadsTheTable(
 	t *testing.T,
 ) {
-	started := time.Unix(1700000002, 500_000_000).UTC()
-	testCases := []struct {
-		name string
+	entry := Entry{ProcessID: seven, StartedAt: time.Unix(2, 500_000_000), Path: "/opt/app/app"}
+	tests := map[string]struct {
 		stat string
 		want []Entry
 	}{
-		{"running", runningStat, []Entry{{PID: 7, StartedAt: started, Path: "/opt/app/app"}}},
-		{"ended and not collected", "7 (a) Z" + statTail, []Entry{}},
-		{"cut short", "7 (a) S 1", []Entry{}},
-		{"start isn't a number", "7 (a) S 1 1 1 0 -1 1 1 0 0 0 0 0 0 0 20 0 1 0 soon 0", []Entry{}},
+		"running":                 {runningStat, []Entry{entry}},
+		"ended and not collected": {"7 (a) Z" + statTail, []Entry{}},
+		"cut short":               {"7 (a) S 1", []Entry{}},
+		"start isn't a number":    {strings.Replace(runningStat, "250", "soon", 1), []Entry{}},
 	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(
+	for name, tc := range tests {
+		t.Run(name, func(
 			t *testing.T,
 		) {
-			got, err := table(t, bootLine, tc.stat).List(t.Context())
+			got, err := table(t, thisBoot, tc.stat).List(t.Context())
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
@@ -61,41 +65,44 @@ func TestLinux_List_ReadsTheTable(
 	}
 }
 
-func TestLinux_BootTimeUnknown_Fails(
+func TestLinux_IsRunning_KnowsItsOwnStartOfTheMachine(
 	t *testing.T,
 ) {
-	list := table(t, "cpu 1 2\n", runningStat)
+	assert.True(t, table(t, thisBoot, runningStat).IsRunning(seven))
+	assert.False(t, table(t, "after a restart", runningStat).IsRunning(seven))
+	assert.False(t, table(t, thisBoot, strings.Replace(runningStat, "250", "251", 1)).IsRunning(seven))
+
+	ended := table(t, thisBoot, "7 (a) Z"+statTail)
+	assert.False(t, ended.IsRunning(seven))
+	same, err := ended.Identify(7)
+	require.NoError(t, err)
+	assert.Equal(t, seven, same)
+}
+
+func TestLinux_Family_IsTheGroup(
+	t *testing.T,
+) {
+	list := table(t, thisBoot, runningStat)
+
+	members, err := list.Family(domainRuntime.Process{Group: 5})
+	require.NoError(t, err)
+	assert.Equal(t, []domainRuntime.ProcessID{seven}, members)
+
+	members, err = list.Family(domainRuntime.Process{Group: 6})
+	require.NoError(t, err)
+	assert.Empty(t, members)
+}
+
+func TestLinux_NoTable_SaysSo(
+	t *testing.T,
+) {
+	list := linux{table: os.DirFS(t.TempDir())}
 
 	_, err := list.List(t.Context())
-	require.ErrorContains(t, err, "boot time")
-	_, err = list.StartedAt(7)
-	require.ErrorContains(t, err, "boot time")
-
-	_, err = linux{table: os.DirFS(filepath.Join(t.TempDir(), "missing"))}.List(t.Context())
-	require.ErrorContains(t, err, "proclist: list")
-	_, err = linux{table: os.DirFS(t.TempDir())}.List(t.Context())
-	require.ErrorContains(t, err, "boot time")
-}
-
-func TestLinux_SameStart_ForgivesTheRoundedBootTime(
-	t *testing.T,
-) {
-	at := time.Unix(1700000002, 0)
-
-	assert.True(t, linux{}.SameStart(at, at.Add(time.Second)))
-	assert.True(t, linux{}.SameStart(at.Add(time.Second), at))
-	assert.False(t, linux{}.SameStart(at, at.Add(1500*time.Millisecond)))
-}
-
-func TestLinux_Mark_StaysTheSameWhenTheClockIsSet(
-	t *testing.T,
-) {
-	before, err := table(t, bootLine, runningStat).Mark(7)
-	require.NoError(t, err)
-
-	after, err := table(t, "btime 1800000000\n", runningStat).Mark(7)
-
-	require.NoError(t, err)
-	assert.Equal(t, int64(250), before)
-	assert.Equal(t, before, after)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = list.Identify(7)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = list.Family(domainRuntime.Process{Group: 5})
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.False(t, list.IsRunning(seven))
 }

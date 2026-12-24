@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -51,8 +52,8 @@ func TestEveryMethod_InEveryState(
 		"stop":              commands.BeginStop{},
 		"custom":            commands.BeginExecution{Method: "check"},
 		"custom, running":   commands.BeginExecution{Method: "backup", AvailableIn: running},
-		"beside, running":   commands.BeginSide{Method: "backup"},
-		"opened outside it": commands.AdoptProcess{PID: 7710, StartedAt: opened},
+		"beside, running":   side.Begin{Method: "backup"},
+		"opened outside it": commands.AdoptProcess{Process: program(7710)},
 	}
 	atRest := []string{"update", "uninstall", "execute", "custom", "opened outside it"}
 	tests := map[string]struct {

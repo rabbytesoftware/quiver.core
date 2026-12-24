@@ -2010,6 +2010,25 @@ func TestStopIfRunning(t *testing.T) {
 	}
 }
 
+func TestStopIfRunning_TheProgramGoesOn_SaysSo(
+	t *testing.T,
+) {
+	told := make(chan domainRuntime.ArrowRuntime, 1)
+	told <- domainRuntime.ArrowRuntime{State: domain.ArrowStateRunning}
+	rt := &mocks.MockRuntime{
+		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
+			return domain.ArrowStateRunning, nil
+		},
+		ListenEndedFn: func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+			return told, func() {}, nil
+		},
+	}
+
+	err := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).deps.StopIfRunning(t.Context(), rollingRow)
+
+	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+}
+
 func TestRuntimeInstall_MarksTheArrowUserInstalledFirst(t *testing.T) {
 	var marked domain.Namespace
 	a := &mocks.MockArrow{

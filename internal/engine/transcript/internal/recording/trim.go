@@ -1,0 +1,70 @@
+package recording
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/note"
+)
+
+func (r *recording) Tick() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	defer r.announce()
+	return r.trim()
+}
+
+func (r *recording) trim() error {
+	size, err := r.currentSize()
+	if err != nil || size <= r.half {
+		return ignoreMissing(err)
+	}
+
+	root, err := os.OpenRoot(r.folder)
+	if err != nil {
+		return fmt.Errorf("recording: folder: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	copied, copyErr := r.replaceOlder(root, size)
+	if err := empty(root, r.name+currentSuffix); err != nil {
+		return errors.Join(copyErr, err)
+	}
+
+	r.base += size
+	r.oldest = r.base - copied
+	return errors.Join(copyErr, r.noteDropped(root))
+}
+
+func (r *recording) replaceOlder(
+	root *os.Root,
+	size int64,
+) (int64, error) {
+	start, err := r.readable(r.base+size-r.half, r.base+size)
+	length := r.base + size - start
+	if err == nil {
+		err = copyEnd(root, r.name+currentSuffix, r.name+copySuffix, size, length)
+	}
+	if err == nil {
+		err = root.Rename(r.name+copySuffix, r.name+olderSuffix)
+	}
+	if err != nil {
+		return 0, errors.Join(
+			fmt.Errorf("recording: older half: %w", err),
+			removeIfPresent(root, r.name+copySuffix),
+			removeIfPresent(root, r.name+olderSuffix),
+		)
+	}
+	return length, nil
+}
+
+func (r *recording) noteDropped(
+	root *os.Root,
+) error {
+	if r.dropped {
+		return nil
+	}
+	r.dropped = true
+	return note.Write(root, r.name+labelSuffix, label{Dropped: true})
+}

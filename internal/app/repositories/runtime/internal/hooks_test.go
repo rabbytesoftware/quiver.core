@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -41,13 +41,13 @@ func TestOnSideChanged_HearsTheRunBesideAndNobodyElseDoes(
 	require.NoError(t, err)
 	step := domainStep.NewRunStep("Back up", "backup.sh", false, "", true)
 
-	_, begun := ax.SendWait(t.Context(), commands.BeginSide{
+	_, begun := ax.SendWait(t.Context(), side.Begin{
 		Namespace: testNs(), ExecutionID: "side-1", Method: "backup", Steps: []domainStep.Step{step},
 	})
-	_, advanced := ax.SendWait(t.Context(), commands.AdvanceSideStep{
+	_, advanced := ax.SendWait(t.Context(), side.Advance{
 		Namespace: testNs(), ExecutionID: "side-1", ToStatus: domainRuntime.StepStatusCompleted,
 	})
-	_, ended := ax.SendWait(t.Context(), commands.EndSide{
+	_, ended := ax.SendWait(t.Context(), side.End{
 		Namespace: testNs(), ExecutionID: "side-1", Outcome: domainRuntime.ExecutionOutcomeSuccess,
 	})
 	require.NoError(t, begun)

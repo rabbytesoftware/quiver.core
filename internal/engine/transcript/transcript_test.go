@@ -3,13 +3,16 @@ package transcript_test
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,15 +78,27 @@ func (b *bench) tick() {
 	b.ticks <- time.Time{}
 }
 
+func (b *bench) follow(
+	t *testing.T,
+	file *os.File,
+	feed transcript.Feed,
+	text string,
+) string {
+	t.Helper()
+	write(t, file, text)
+	b.tick()
+	return <-feed.Parts()
+}
+
 func (b *bench) open(
 	t *testing.T,
 	k transcript.Key,
 ) *os.File {
 	t.Helper()
-	file, err := b.Open(t.Context(), k)
+	sheet, err := b.Open(t.Context(), k)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = file.Close() })
-	return file
+	t.Cleanup(func() { _ = sheet.File.Close() })
+	return sheet.File
 }
 
 func write(
@@ -125,7 +140,7 @@ func TestTail_WhileAndAfterARun_JoinsTheHalves(
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 
-	require.NoError(t, b.Close(t.Context(), key))
+	b.Close(t.Context(), key)
 	got, err = newBench(t, b.folder, 20).Tail(t.Context(), key, 2)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
@@ -158,8 +173,8 @@ func TestNotRecorded_EveryRead_SaysSo(
 	_, err = b.Follow(t.Context(), key, 1000)
 	require.ErrorIs(t, err, transcript.ErrNotRecorded)
 
-	require.ErrorIs(t, b.Watch(t.Context(), key), transcript.ErrNotRecorded)
-	require.NoError(t, b.Close(t.Context(), key))
+	require.ErrorIs(t, b.Resume(t.Context(), key), transcript.ErrNotRecorded)
+	b.Close(t.Context(), key)
 }
 
 func TestOpen_FolderCannotBeMade_Fails(
@@ -168,10 +183,10 @@ func TestOpen_FolderCannotBeMade_Fails(
 	b := newBench(t, t.TempDir(), 20)
 	require.NoError(t, os.WriteFile(filepath.Join(b.folder, folder), nil, 0o600))
 
-	file, err := b.Open(t.Context(), key)
+	sheet, err := b.Open(t.Context(), key)
 
 	require.ErrorContains(t, err, "transcript: open")
-	assert.Nil(t, file)
+	assert.Zero(t, sheet)
 }
 
 func TestFollow_AcrossNewHalves_MissesNothing(
@@ -196,7 +211,7 @@ func TestFollow_AcrossNewHalves_MissesNothing(
 	assert.Equal(t, printed.String(), got.String())
 
 	write(t, file, "last\n")
-	require.NoError(t, b.Close(t.Context(), key))
+	b.Close(t.Context(), key)
 	assert.Equal(t, "last\n", receive(t, feed.Parts(), 5))
 	_, open := <-feed.Parts()
 	assert.False(t, open)
@@ -230,12 +245,172 @@ func TestFollow_MethodRunsAgain_EndsTheOldOne(
 
 	_, open := <-feed.Parts()
 	assert.False(t, open)
-	got, err := b.Tail(t.Context(), key, 5)
+	got, err := b.Tail(t.Context(), transcript.Key{Owner: arrow, Method: "_execute"}, 5)
 	require.NoError(t, err)
 	assert.Equal(t, transcript.Excerpt{Run: "run-2"}, got)
+	_, err = b.Tail(t.Context(), key, 5)
+	assert.ErrorIs(t, err, transcript.ErrNotRecorded)
 }
 
-func TestWatch_AfterARestart_KeepsTheLimitAgain(
+func TestFollow_LetterOfSeveralBytesAcrossTheHalves_GoesOn(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		cut  string
+		rest string
+	}{
+		"a letter":               {"\xe2\x82", "\xac done\n"},
+		"it never becomes one":   {"\xe2\x82", "done\n"},
+		"bytes that aren't text": {"\xff\xfe\xe2", "\x00\x01\n"},
+		"a colour":               {"\x1b[3", "1mred\x1b[0m\n"},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			b := newBench(t, t.TempDir(), 2000)
+			file := b.open(t, key)
+			feed, err := b.Follow(t.Context(), key, 1000)
+			require.NoError(t, err)
+			require.Empty(t, <-feed.Parts())
+			half := strings.Repeat("a", 600)
+
+			got := b.follow(t, file, feed, half)
+			got += b.follow(t, file, feed, half+tc.cut)
+			got += b.follow(t, file, feed, tc.rest)
+
+			assert.Equal(t, half+half+tc.cut+tc.rest, got)
+		})
+	}
+}
+
+func TestFollow_LagsWhileTheMethodRunsAgain_GetsItsOwnRunToTheEnd(
+	t *testing.T,
+) {
+	b := newBench(t, t.TempDir(), 1000)
+	file := b.open(t, key)
+	feed, err := b.Follow(t.Context(), key, 1000)
+	require.NoError(t, err)
+	later := key
+	later.Run = "run-2"
+
+	write(t, file, "the last words\n")
+	next := b.open(t, later)
+	write(t, next, strings.Repeat("another run\n", 40))
+	b.tick()
+
+	assert.Equal(t, "run-1", feed.Run())
+	assert.Equal(t, "the last words\n", receive(t, feed.Parts(), 15))
+	_, more := <-feed.Parts()
+	assert.False(t, more)
+	require.NoError(t, feed.Err())
+	got, err := b.Tail(t.Context(), later, 1000)
+	require.NoError(t, err)
+	assert.Equal(t, transcript.Excerpt{Run: "run-2", Text: strings.Repeat("another run\n", 40)}, got)
+	assert.NoFileExists(t, filepath.Join(b.folder, folder, "_execute", "run-1.log"))
+}
+
+func TestFollow_ArrowIsRemoved_GetsTheLastLinesFirst(
+	t *testing.T,
+) {
+	b := newBench(t, t.TempDir(), 1000)
+	file := b.open(t, key)
+	feed, err := b.Follow(t.Context(), key, 1000)
+	require.NoError(t, err)
+	require.Empty(t, <-feed.Parts())
+
+	write(t, file, "gone\n")
+	require.NoError(t, file.Close())
+	require.NoError(t, b.Remove(t.Context(), arrow))
+
+	_, err = b.Tail(t.Context(), key, 5)
+	require.ErrorIs(t, err, transcript.ErrNotRecorded)
+	assert.Equal(t, "gone\n", <-feed.Parts())
+	_, more := <-feed.Parts()
+	assert.False(t, more)
+	require.NoError(t, feed.Err())
+	assert.NoDirExists(t, filepath.Join(b.folder, folder))
+}
+
+func TestOpen_SeveralArrowsAtOnce_KeepsThemApart(
+	t *testing.T,
+) {
+	const arrows = 20
+	b := newBench(t, t.TempDir(), 200)
+	var work sync.WaitGroup
+	for i := range arrows {
+		work.Go(func() {
+			k := transcript.Key{Owner: domain.Namespace(fmt.Sprintf("github.com/user/repo%d@stable", i)), Method: "_execute", Run: "run"}
+			sheet, err := b.Open(t.Context(), k)
+			assert.NoError(t, err)
+			_, err = fmt.Fprintf(sheet.File, "arrow %d\n", i)
+			assert.NoError(t, errors.Join(err, sheet.File.Close()))
+		})
+	}
+	b.tick()
+	work.Wait()
+
+	for i := range arrows {
+		k := transcript.Key{Owner: domain.Namespace(fmt.Sprintf("github.com/user/repo%d@stable", i)), Method: "_execute"}
+		got, err := b.Tail(t.Context(), k, 5)
+		require.NoError(t, err)
+		assert.Equal(t, transcript.Excerpt{Run: "run", Text: fmt.Sprintf("arrow %d\n", i)}, got)
+	}
+}
+
+func TestOpen_FilesAreForTheirOwnerAlone(
+	t *testing.T,
+) {
+	if runtime.GOOS == "windows" {
+		t.Skip("rights come from the folder's owner there")
+	}
+	b := newBench(t, t.TempDir(), 20)
+	write(t, b.open(t, key), "0123456789ab")
+	b.tick()
+
+	modes := map[string]os.FileMode{}
+	root := filepath.Join(b.folder, folder)
+	require.NoError(t, filepath.WalkDir(root, func(
+		path string,
+		entry os.DirEntry,
+		err error,
+	) error {
+		info, infoErr := entry.Info()
+		modes[strings.TrimPrefix(path, root)] = info.Mode().Perm()
+		return errors.Join(err, infoErr)
+	}))
+
+	assert.Equal(t, map[string]os.FileMode{
+		"":                      0o700,
+		"/_execute":             0o700,
+		"/_execute/latest.json": 0o600,
+		"/_execute/run-1.json":  0o600,
+		"/_execute/run-1.log":   0o600,
+		"/_execute/run-1.old":   0o600,
+	}, modes)
+}
+
+func TestExcerpt_PartOfARun_IsOnlyThatPart(
+	t *testing.T,
+) {
+	b := newBench(t, t.TempDir(), 1000)
+	sheet, err := b.Open(t.Context(), key)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sheet.File.Close() })
+	write(t, sheet.File, "before\n")
+	from := sheet.Position()
+	write(t, sheet.File, "one\ntwo\n")
+	to := sheet.Position()
+	write(t, sheet.File, "after\n")
+
+	got, err := b.Excerpt(t.Context(), key, transcript.Part{From: from, To: to, Lines: 9, Bytes: 100})
+
+	require.NoError(t, err)
+	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: "one\ntwo\n", Truncated: true}, got)
+}
+
+func TestResume_AfterARestart_KeepsTheLimitAgain(
 	t *testing.T,
 ) {
 	before := newBench(t, t.TempDir(), 20)
@@ -243,7 +418,7 @@ func TestWatch_AfterARestart_KeepsTheLimitAgain(
 	write(t, file, "0123456789ab")
 
 	after := newBench(t, before.folder, 20)
-	require.NoError(t, after.Watch(t.Context(), key))
+	require.NoError(t, after.Resume(t.Context(), key))
 	after.tick()
 
 	info, err := file.Stat()
@@ -254,7 +429,7 @@ func TestWatch_AfterARestart_KeepsTheLimitAgain(
 	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: "23456789ab", Truncated: true}, got)
 }
 
-func TestWatch_AnotherRunWasRecorded_LeavesItAlone(
+func TestResume_AnotherRunWasRecorded_LeavesItAlone(
 	t *testing.T,
 ) {
 	b := newBench(t, t.TempDir(), 20)
@@ -263,7 +438,7 @@ func TestWatch_AnotherRunWasRecorded_LeavesItAlone(
 	other := key
 	other.Run = "run-2"
 
-	require.ErrorIs(t, b.Watch(t.Context(), other), transcript.ErrNotRecorded)
+	require.ErrorIs(t, b.Resume(t.Context(), other), transcript.ErrNotRecorded)
 }
 
 func TestClose_OfAnEarlierRun_LeavesTheNewOneGoing(
@@ -278,7 +453,7 @@ func TestClose_OfAnEarlierRun_LeavesTheNewOneGoing(
 	require.NoError(t, err)
 	require.Empty(t, <-feed.Parts())
 
-	require.NoError(t, b.Close(t.Context(), key))
+	b.Close(t.Context(), key)
 	write(t, file, "still here")
 	b.tick()
 
@@ -357,23 +532,23 @@ func TestLimit_AnotherProgramWrites_FileIsSmallAfterwards(
 	require.NoError(t, requests.Close())
 	require.NoError(t, program.Wait())
 
-	raw, err := os.ReadFile(filepath.Join(b.folder, folder, "_execute.log"))
+	raw, err := os.ReadFile(filepath.Join(b.folder, folder, "_execute", "run-1.log"))
 	require.NoError(t, err)
 	assert.Equal(t, strings.Repeat("x", 300), string(raw))
 }
 
-func TestReads_FileWasDeletedByHand_Fail(
+func TestReads_FileWasDeletedByHand_FindNothing(
 	t *testing.T,
 ) {
 	b := newBench(t, t.TempDir(), 20)
 	require.NoError(t, b.open(t, key).Close())
-	require.NoError(t, os.Remove(filepath.Join(b.folder, folder, "_execute.log")))
+	require.NoError(t, os.Remove(filepath.Join(b.folder, folder, "_execute", "run-1.log")))
 
 	_, err := b.Tail(t.Context(), key, 1)
-	require.ErrorContains(t, err, "transcript: tail")
+	require.ErrorIs(t, err, transcript.ErrNotRecorded)
 
 	_, err = b.Follow(t.Context(), key, 1000)
-	require.ErrorContains(t, err, "transcript: follow")
+	require.ErrorIs(t, err, transcript.ErrNotRecorded)
 }
 
 func TestLimit_OlderHalfCannotBeKept_StillHolds(
@@ -381,7 +556,7 @@ func TestLimit_OlderHalfCannotBeKept_StillHolds(
 ) {
 	b := newBench(t, t.TempDir(), 20)
 	file := b.open(t, key)
-	require.NoError(t, os.MkdirAll(filepath.Join(b.folder, folder, "_execute.tmp", "inside"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(b.folder, folder, "_execute", "run-1.tmp", "inside"), 0o700))
 	write(t, file, "0123456789ab")
 
 	b.tick()

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/sighting"
 )
@@ -30,25 +31,25 @@ func TestSighting_ByTheFileItWasPlacedAs(
 	other := program(t, "other")
 	morning := time.Date(2026, time.December, 23, 9, 0, 0, 0, time.UTC)
 	noon := morning.Add(3 * time.Hour)
-	first := runtime.Program{PID: 40, StartedAt: morning, Path: placed}
-	second := runtime.Program{PID: 12, StartedAt: noon, Path: placed}
-	twin := runtime.Program{PID: 41, StartedAt: morning, Path: placed}
-	elsewhere := runtime.Program{PID: 7, StartedAt: morning, Path: sameName}
-	gone := runtime.Program{PID: 8, StartedAt: morning, Path: filepath.Join(t.TempDir(), "blender")}
+	first := runtime.Entry{ProcessID: domainRuntime.ProcessID{PID: 40}, StartedAt: morning, Path: placed}
+	second := runtime.Entry{ProcessID: domainRuntime.ProcessID{PID: 12}, StartedAt: noon, Path: placed}
+	twin := runtime.Entry{ProcessID: domainRuntime.ProcessID{PID: 41}, StartedAt: morning, Path: placed}
+	elsewhere := runtime.Entry{ProcessID: domainRuntime.ProcessID{PID: 7}, StartedAt: morning, Path: sameName}
+	gone := runtime.Entry{ProcessID: domainRuntime.ProcessID{PID: 8}, StartedAt: morning, Path: filepath.Join(t.TempDir(), "blender")}
 	testCases := []struct {
 		name    string
-		running []runtime.Program
+		running []runtime.Entry
 		placed  []string
-		want    runtime.Program
+		want    runtime.Entry
 		ok      bool
 	}{
-		{"only an app of the same name in another folder", []runtime.Program{elsewhere, gone}, []string{placed}, runtime.Program{}, false},
-		{"the one that was placed", []runtime.Program{elsewhere, first}, []string{placed}, first, true},
-		{"the oldest of two", []runtime.Program{second, first}, []string{placed}, first, true},
-		{"the lowest number of two as old", []runtime.Program{twin, first}, []string{placed}, first, true},
-		{"any of the arrow's programs", []runtime.Program{second}, []string{other, placed}, second, true},
-		{"a program that isn't installed any more", []runtime.Program{gone}, []string{gone.Path}, runtime.Program{}, false},
-		{"nothing to look for", []runtime.Program{first}, nil, runtime.Program{}, false},
+		{"only an app of the same name in another folder", []runtime.Entry{elsewhere, gone}, []string{placed}, runtime.Entry{}, false},
+		{"the one that was placed", []runtime.Entry{elsewhere, first}, []string{placed}, first, true},
+		{"the oldest of two", []runtime.Entry{second, first}, []string{placed}, first, true},
+		{"the lowest number of two as old", []runtime.Entry{twin, first}, []string{placed}, first, true},
+		{"any of the arrow's programs", []runtime.Entry{second}, []string{other, placed}, second, true},
+		{"a program that isn't installed any more", []runtime.Entry{gone}, []string{gone.Path}, runtime.Entry{}, false},
+		{"nothing to look for", []runtime.Entry{first}, nil, runtime.Entry{}, false},
 	}
 
 	for _, tc := range testCases {
@@ -71,9 +72,9 @@ func TestSighting_ThroughALink_IsTheSameProgram(
 	if err := os.Symlink(placed, link); err != nil {
 		t.Skipf("this system doesn't let the test make a link: %v", err)
 	}
-	running := runtime.Program{PID: 40, Path: placed}
+	running := runtime.Entry{ProcessID: domainRuntime.ProcessID{PID: 40}, Path: placed}
 
-	got, ok := sighting.Sighting([]runtime.Program{running}, []string{link})
+	got, ok := sighting.Sighting([]runtime.Entry{running}, []string{link})
 
 	assert.True(t, ok)
 	assert.Equal(t, running, got)

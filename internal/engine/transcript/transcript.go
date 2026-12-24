@@ -4,17 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
-	"maps"
-	"os"
-	"path/filepath"
-	"slices"
-	"sync"
+	"math"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/archive"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/reading"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"
 )
@@ -23,25 +20,30 @@ type Transcript interface {
 	Open(
 		ctx context.Context,
 		key Key,
-	) (*os.File, error)
+	) (Sheet, error)
 	Tail(
 		ctx context.Context,
 		key Key,
 		lines int,
+	) (Excerpt, error)
+	Excerpt(
+		ctx context.Context,
+		key Key,
+		part Part,
 	) (Excerpt, error)
 	Follow(
 		ctx context.Context,
 		key Key,
 		lines int,
 	) (Feed, error)
-	Watch(
+	Resume(
 		ctx context.Context,
 		key Key,
 	) error
 	Close(
 		ctx context.Context,
 		key Key,
-	) error
+	)
 	Rename(
 		ctx context.Context,
 		from domain.Namespace,
@@ -57,13 +59,9 @@ type Transcript interface {
 }
 
 type transcript struct {
-	folder string
-	half   int64
-
-	mu         sync.Mutex
-	recordings map[Key]recording.Recording
-
-	work shutdown.Group
+	limit   int64
+	archive archive.Archive
+	work    shutdown.Group
 }
 
 func New(
@@ -71,11 +69,11 @@ func New(
 	limit int64,
 	ticks <-chan time.Time,
 ) Transcript {
+	half := max(limit/2, 1)
 	t := &transcript{
-		folder:     folder,
-		half:       max(limit/2, 1),
-		recordings: make(map[Key]recording.Recording),
-		work:       shutdown.NewGroup(),
+		limit:   2 * half,
+		archive: archive.New(folder, half),
+		work:    shutdown.NewGroup(),
 	}
 	t.work.Go(context.Background(), func(ctx context.Context) { t.keepLimit(ctx, ticks) })
 	return t
@@ -84,34 +82,38 @@ func New(
 func (t *transcript) Open(
 	_ context.Context,
 	key Key,
-) (*os.File, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	t.finish(key.slot())
-	rec, file, err := recording.Create(t.ownerFolder(key.Owner), key.Method, key.Run, t.half)
+) (Sheet, error) {
+	run, file, err := t.archive.Begin(key.slot(), key.Run)
 	if err != nil {
-		return nil, fmt.Errorf("transcript: open: %w", err)
+		return Sheet{}, fmt.Errorf("transcript: open: %w", err)
 	}
-	t.recordings[key.slot()] = rec
-	return file, nil
+	return Sheet{File: file, Position: run.Position}, nil
 }
 
 func (t *transcript) Tail(
-	_ context.Context,
+	ctx context.Context,
 	key Key,
 	lines int,
 ) (Excerpt, error) {
-	rec, err := t.find(key)
-	if err != nil {
-		return Excerpt{}, fmt.Errorf("transcript: tail: %w", err)
-	}
+	return t.Excerpt(ctx, key, t.tail(lines))
+}
 
-	kept, err := rec.Kept()
+func (t *transcript) Excerpt(
+	_ context.Context,
+	key Key,
+	part Part,
+) (Excerpt, error) {
+	run, release, err := t.hold(key)
 	if err != nil {
-		return Excerpt{}, fmt.Errorf("transcript: tail: %w", err)
+		return Excerpt{}, fmt.Errorf("transcript: excerpt: %w", err)
 	}
-	return Excerpt{Run: kept.Run, Text: string(kept.Text), Truncated: kept.Dropped}.Last(lines), nil
+	defer release()
+
+	kept, err := run.Last(part)
+	if err != nil {
+		return Excerpt{}, fmt.Errorf("transcript: excerpt: %w", notRecorded(err))
+	}
+	return Excerpt{Run: run.ID, Text: string(kept.Text), Truncated: kept.Truncated}, nil
 }
 
 func (t *transcript) Follow(
@@ -119,66 +121,53 @@ func (t *transcript) Follow(
 	key Key,
 	lines int,
 ) (Feed, error) {
-	rec, err := t.find(key)
+	run, release, err := t.hold(key)
 	if err != nil {
 		return nil, fmt.Errorf("transcript: follow: %w", err)
 	}
 
-	kept, err := rec.Kept()
+	kept, err := run.Last(t.tail(lines))
 	if err != nil {
-		return nil, fmt.Errorf("transcript: follow: %w", err)
+		release()
+		return nil, fmt.Errorf("transcript: follow: %w", notRecorded(err))
 	}
-	if key.Run != "" && key.Run != kept.Run {
-		return nil, fmt.Errorf("transcript: follow: %w", ErrNotRecorded)
-	}
-	first := Excerpt{Text: string(kept.Text)}.Last(lines)
-	return t.follow(ctx, rec, first.Text, kept.Next), nil
+	return t.follow(ctx, run, kept, release), nil
 }
 
 func (t *transcript) follow(
 	ctx context.Context,
-	rec recording.Recording,
-	first string,
-	next int64,
+	run archive.Run,
+	kept recording.Kept,
+	release func(),
 ) Feed {
-	f := &feed{parts: make(chan string)}
+	f := &feed{run: run.ID, parts: make(chan string)}
 	started := t.work.Go(ctx, func(ctx context.Context) {
-		f.end(reading.Follow(ctx, rec, []byte(first), next, f.parts))
+		err := reading.Follow(ctx, run, kept.Text, kept.Next, f.parts)
+		release()
+		f.end(err)
 	})
 	if !started {
+		release()
 		f.end(ErrStopped)
 	}
 	return f
 }
 
-func (t *transcript) Watch(
+func (t *transcript) Resume(
 	_ context.Context,
 	key Key,
 ) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	rec, err := t.load(key)
-	if err != nil {
-		return fmt.Errorf("transcript: watch: %w", err)
+	if err := t.archive.Resume(key.slot(), key.Run); err != nil {
+		return fmt.Errorf("transcript: resume: %w", notRecorded(err))
 	}
-	if rec.Run() != key.Run {
-		return fmt.Errorf("transcript: watch: %w", ErrNotRecorded)
-	}
-	t.finish(key.slot())
-	t.recordings[key.slot()] = rec
 	return nil
 }
 
 func (t *transcript) Close(
 	_ context.Context,
 	key Key,
-) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	t.finish(key)
-	return nil
+) {
+	t.archive.Finish(key.slot(), key.Run)
 }
 
 func (t *transcript) Rename(
@@ -186,20 +175,7 @@ func (t *transcript) Rename(
 	from domain.Namespace,
 	to domain.Namespace,
 ) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	old := t.ownerFolder(from)
-	if _, err := os.Stat(old); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-
-	t.forget(from)
-	t.forget(to)
-	if err := os.RemoveAll(t.ownerFolder(to)); err != nil {
-		return fmt.Errorf("transcript: rename: %w", err)
-	}
-	if err := os.Rename(old, t.ownerFolder(to)); err != nil {
+	if err := t.archive.Rename(from.String(), to.String()); err != nil {
 		return fmt.Errorf("transcript: rename: %w", err)
 	}
 	return nil
@@ -209,11 +185,7 @@ func (t *transcript) Remove(
 	_ context.Context,
 	owner domain.Namespace,
 ) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	t.forget(owner)
-	if err := os.RemoveAll(t.ownerFolder(owner)); err != nil {
+	if err := t.archive.Remove(owner.String()); err != nil {
 		return fmt.Errorf("transcript: remove: %w", err)
 	}
 	return nil
@@ -232,101 +204,44 @@ func (t *transcript) keepLimit(
 	ctx context.Context,
 	ticks <-chan time.Time,
 ) {
-	for ticked(ctx, ticks) {
-		t.tick()
+	for tick.Await(ctx, ticks) {
+		t.cutToLimit(ctx)
 	}
 }
 
-func ticked(
+func (t *transcript) cutToLimit(
 	ctx context.Context,
-	ticks <-chan time.Time,
-) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-ticks:
-		return true
+) {
+	if err := t.archive.Tick(); err != nil {
+		slog.WarnContext(ctx, "transcript: keeping the limit failed", "err", err)
 	}
 }
 
-func (t *transcript) tick() {
-	for _, rec := range t.all() {
-		warn(rec.Tick())
-	}
+func (t *transcript) tail(
+	lines int,
+) Part {
+	return Part{To: math.MaxInt64, Lines: lines, Bytes: t.limit}
 }
 
-func warn(
+func (t *transcript) hold(
+	key Key,
+) (archive.Run, func(), error) {
+	run, release, err := t.archive.Hold(key.slot())
+	if err != nil {
+		return archive.Run{}, nil, notRecorded(err)
+	}
+	if key.Run != "" && key.Run != run.ID {
+		release()
+		return archive.Run{}, nil, ErrNotRecorded
+	}
+	return run, release, nil
+}
+
+func notRecorded(
 	err error,
-) {
-	if err != nil {
-		slog.Warn("transcript: keeping the limit failed", "err", err)
+) error {
+	if errors.Is(err, archive.ErrNoRun) || errors.Is(err, recording.ErrNoFile) {
+		return fmt.Errorf("%w: %w", ErrNotRecorded, err)
 	}
-}
-
-func (t *transcript) all() []recording.Recording {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return slices.Collect(maps.Values(t.recordings))
-}
-
-func (t *transcript) find(
-	key Key,
-) (recording.Recording, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	if rec, ok := t.recordings[key.slot()]; ok {
-		return rec, nil
-	}
-	rec, err := t.load(key)
-	if err != nil {
-		return nil, err
-	}
-	rec.Finish()
-	return rec, nil
-}
-
-func (t *transcript) load(
-	key Key,
-) (recording.Recording, error) {
-	rec, err := recording.Load(t.ownerFolder(key.Owner), key.Method, t.half)
-	if errors.Is(err, recording.ErrNoFile) {
-		return nil, ErrNotRecorded
-	}
-	return rec, err
-}
-
-func (t *transcript) finish(
-	key Key,
-) {
-	rec, ok := t.recordings[key.slot()]
-	if ok && (key.Run == "" || key.Run == rec.Run()) {
-		rec.Finish()
-	}
-}
-
-func (t *transcript) forget(
-	owner domain.Namespace,
-) {
-	for key, rec := range t.recordings {
-		t.release(key, rec, owner)
-	}
-}
-
-func (t *transcript) release(
-	key Key,
-	rec recording.Recording,
-	owner domain.Namespace,
-) {
-	if key.Owner != owner {
-		return
-	}
-	rec.Finish()
-	delete(t.recordings, key)
-}
-
-func (t *transcript) ownerFolder(
-	owner domain.Namespace,
-) string {
-	return filepath.Join(t.folder, recording.Filename(owner.String()))
+	return err
 }

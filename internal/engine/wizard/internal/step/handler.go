@@ -13,7 +13,7 @@ type Request struct {
 	WorkDir string
 	Vars    map[string]string
 	OSArch  domain.OS
-	PID     int
+	Target  models.Target
 	Output  *os.File
 	Emit    func(
 		models.Event,

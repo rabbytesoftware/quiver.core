@@ -7,6 +7,7 @@ import (
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -97,6 +98,9 @@ func (u *updater) Reset(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
+	if err := u.requireNothingBeside(ctx, ns); err != nil {
+		return fmt.Errorf("reset: %w", err)
+	}
 	if err := u.runtime.Forget(ctx, ns); err != nil {
 		return fmt.Errorf("reset: %w", err)
 	}
@@ -156,18 +160,28 @@ func (u *updater) stateToUpdate(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (domain.ArrowState, error) {
-	rt, err := u.runtime.GetRuntime(ctx, ns)
-	if err != nil {
-		return "", fmt.Errorf("get runtime: %w", err)
-	}
-	if rt != nil && rt.SideRun != nil {
-		return "", apperrors.NewMethodRunning(rt.SideRun.Method)
+	if err := u.requireNothingBeside(ctx, ns); err != nil {
+		return "", err
 	}
 	state, err := u.runtime.GetState(ctx, ns)
 	if err != nil {
 		return "", fmt.Errorf("get state: %w", err)
 	}
 	return state, nil
+}
+
+func (u *updater) requireNothingBeside(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	rt, err := u.runtime.GetRuntime(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get runtime: %w", err)
+	}
+	if rt != nil && rt.SideRun != nil {
+		return apperrors.NewMethodRunning(rt.SideRun.Method)
+	}
+	return nil
 }
 
 // stageAndBegin stages the target's manifest, syncs the dependencies it
@@ -250,24 +264,10 @@ func (u *updater) awaitSettled(
 	}
 	graceCtx, cancel := context.WithTimeout(ctx, settleGrace)
 	defer cancel()
-	tick := time.NewTicker(settlePoll)
-	defer tick.Stop()
 
 	waiting := true
 	for waiting && u.settler.Settling(ns) {
-		waiting = awaitTick(graceCtx, tick.C)
+		waiting = tick.Pause(graceCtx, settlePoll)
 	}
 	return !u.settler.Settling(ns)
-}
-
-func awaitTick(
-	ctx context.Context,
-	tick <-chan time.Time,
-) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-tick:
-		return true
-	}
 }

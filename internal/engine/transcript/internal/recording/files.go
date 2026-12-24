@@ -20,7 +20,7 @@ func noFile(
 func ignoreMissing(
 	err error,
 ) error {
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrNoFile) {
 		return nil
 	}
 	return err
@@ -67,18 +67,19 @@ func copyEnd(
 	to string,
 	size int64,
 	length int64,
-) (copied int64, err error) {
+) (err error) {
 	src, err := root.Open(from)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer func() { _ = src.Close() }()
 
 	dst, err := root.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer func() { err = errors.Join(err, dst.Close()) }()
 
-	return io.Copy(dst, io.NewSectionReader(src, size-length, length))
+	_, err = io.Copy(dst, io.NewSectionReader(src, size-length, length))
+	return err
 }

@@ -295,6 +295,10 @@ type stalledExecution struct {
 func (e *stalledExecution) Events() <-chan wizardPkg.Event { return e.events }
 func (e *stalledExecution) Done() <-chan struct{}          { return e.done }
 
+func (e *stalledExecution) Left() *domainRuntime.Process {
+	return nil
+}
+
 func (e *stalledExecution) Outcome() domainRuntime.ExecutionOutcome {
 	return domainRuntime.ExecutionOutcomeSuccess
 }
@@ -991,6 +995,58 @@ func TestForget_ExistsError_Propagates(t *testing.T) {
 	assert.ErrorIs(t, err, existsErr)
 }
 
+func forgetting(
+	exists bool,
+	err error,
+) *appMocks.AsynxRuntime {
+	return &appMocks.AsynxRuntime{
+		ExistsFn: func(context.Context, string) (bool, error) { return exists, nil },
+		ForgetFn: func(context.Context, string) error { return err },
+	}
+}
+
+type removals struct {
+	mocks.Transcript
+	owners []domain.Namespace
+}
+
+func (r *removals) Remove(
+	_ context.Context,
+	owner domain.Namespace,
+) error {
+	r.owners = append(r.owners, owner)
+	return nil
+}
+
+func TestForget_WhatTheArrowPrintedGoesOnlyWithIt(
+	t *testing.T,
+) {
+	refused := errors.New("refused")
+	tests := map[string]struct {
+		exists bool
+		err    error
+		want   []domain.Namespace
+	}{
+		"with its runtime":        {true, nil, []domain.Namespace{testNs()}},
+		"without a runtime":       {false, nil, []domain.Namespace{testNs()}},
+		"not while the row stays": {true, refused, nil},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			ax := forgetting(tc.exists, tc.err)
+			kept := &removals{}
+			repo := runtime.WithTranscript(newRepoWithAssembler(t, ax, successAssembler()), kept)
+
+			err := repo.Forget(t.Context(), testNs())
+
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, tc.want, kept.owners)
+		})
+	}
+}
+
 // ─── Read paths ───────────────────────────────────────────────────────────────
 
 func TestGetState_GetError_Propagates(t *testing.T) {
@@ -1061,6 +1117,7 @@ func newScriptedExecution(
 }
 
 func (e *scriptedExecution) Events() <-chan wizardPkg.Event          { return e.events }
+func (e *scriptedExecution) Left() *domainRuntime.Process            { return nil }
 func (e *scriptedExecution) Done() <-chan struct{}                   { return e.done }
 func (e *scriptedExecution) Outcome() domainRuntime.ExecutionOutcome { return e.outcome }
 

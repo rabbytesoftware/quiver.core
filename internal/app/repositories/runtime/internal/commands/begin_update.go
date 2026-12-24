@@ -5,6 +5,8 @@ import (
 
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/beside"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -31,7 +33,7 @@ func (c BeginUpdate) Validate(
 	if current.State != domain.ArrowStateOutdated && current.State != domain.ArrowStateReady {
 		return fmt.Errorf("begin update: %w", asynxModels.ErrValidation)
 	}
-	return requireNothingBeside("begin update", current)
+	return beside.RequireNothing("begin update", current)
 }
 
 func (c BeginUpdate) EmitEvent(
@@ -43,10 +45,11 @@ func (c BeginUpdate) EmitEvent(
 	next.Execution = &domainRuntime.Execution{
 		ID:        c.ExecutionID,
 		Method:    domain.MethodUpdate,
-		Steps:     initialSteps(c.Steps),
+		Steps:     progress.Initial(c.Steps),
 		Variables: c.Variables,
 		WorkDir:   c.WorkDir,
 	}
 	next.PendingDepSync = nil
+	next.Process = nil
 	return next
 }

@@ -70,14 +70,12 @@ func TestNew_WithHomeDir_ScopesConfigAndLoggingToo(t *testing.T) {
 	assert.NoError(t, statErr, "expected Quiver.log under the container's own home, not ~/.quiver")
 }
 
-func TestNew_UnusableHome_SaysSo(t *testing.T) {
+func TestNew_UnusableHome_SaysSo(
+	t *testing.T,
+) {
 	prev := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	// A regular file where a directory must be created makes os.MkdirAll fail
-	// with ENOTDIR from its portable fast path, so this is unusable on every
-	// platform. Sabotaging HOME instead would be a no-op on Windows, which
-	// resolves the home directory from USERPROFILE.
 	home := filepath.Join(t.TempDir(), "home")
 	require.NoError(t, os.WriteFile(home, []byte("not a directory"), 0o600))
 
@@ -86,7 +84,9 @@ func TestNew_UnusableHome_SaysSo(t *testing.T) {
 	assert.Contains(t, err.Error(), "internal: home")
 }
 
-func TestContainer_ShutdownPhases_ClosesStoresAfterEveryDrain(t *testing.T) {
+func TestContainer_ShutdownPhases_ClosesStoresAfterEveryDrain(
+	t *testing.T,
+) {
 	c := newTestContainer(t)
 	t.Cleanup(func() { _ = c.Shutdown() })
 

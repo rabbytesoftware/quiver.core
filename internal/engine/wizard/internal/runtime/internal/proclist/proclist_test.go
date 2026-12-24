@@ -5,12 +5,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 )
 
@@ -92,44 +93,65 @@ func TestList_SameNameInTwoFolders_AreToldApartByPath(
 		pathsOf(entries, one.Process.Pid, two.Process.Pid))
 }
 
-func TestStartedAt_RunningThenEnded_IsKnownOnlyWhileItRuns(
+func TestIdentify_TheSameProcess_IsAlwaysTheSame(
 	t *testing.T,
 ) {
 	list := proclist.New()
-	before := time.Now().Add(-2 * time.Second)
 	child, end := startWaiter(t, copyOfThisProgram(t, t.TempDir()))
-	pid := child.Process.Pid
 
-	started, err := list.StartedAt(pid)
+	process, err := list.Identify(child.Process.Pid)
 	require.NoError(t, err)
-	assert.WithinRange(t, started, before, time.Now().Add(2*time.Second))
+	again, err := list.Identify(child.Process.Pid)
+	require.NoError(t, err)
 
-	again, err := list.StartedAt(pid)
-	require.NoError(t, err)
-	assert.True(t, list.SameStart(started, again))
-	assert.False(t, list.SameStart(started, started.Add(time.Hour)))
-
-	mark, err := list.Mark(pid)
-	require.NoError(t, err)
-	markAgain, err := list.Mark(pid)
-	require.NoError(t, err)
-	assert.Equal(t, mark, markAgain)
+	assert.True(t, process.IsIdentified())
+	assert.Equal(t, process, again)
+	assert.True(t, list.IsRunning(process))
+	assert.False(t, list.IsRunning(domainRuntime.ProcessID{PID: process.PID, Birth: "another"}))
+	assert.False(t, list.IsRunning(domainRuntime.ProcessID{PID: process.PID}))
 
 	entries, err := list.List(t.Context())
 	require.NoError(t, err)
-	assert.Contains(t, entries, proclist.Entry{PID: pid, StartedAt: again, Path: child.Path})
+	at := slices.IndexFunc(entries, func(
+		entry proclist.Entry,
+	) bool {
+		return entry.ProcessID == process
+	})
+	require.GreaterOrEqual(t, at, 0)
+	assert.Equal(t, child.Path, entries[at].Path)
+	assert.False(t, entries[at].StartedAt.IsZero())
 
 	end()
-	_, err = list.StartedAt(pid)
-	require.ErrorIs(t, err, proclist.ErrNotRunning)
-	_, err = list.Mark(pid)
-	require.ErrorIs(t, err, proclist.ErrNotRunning)
+	assert.False(t, list.IsRunning(process))
+	_, err = list.Identify(process.PID)
+	assert.ErrorIs(t, err, proclist.ErrNotRunning)
 }
 
-func TestStartedAt_NoSuchProcess_SaysSo(
+func TestIdentify_StartedLater_IsAnotherEvenWithTheSameProgram(
 	t *testing.T,
 ) {
-	_, err := proclist.New().StartedAt(1 << 30)
+	list := proclist.New()
+	program := copyOfThisProgram(t, t.TempDir())
+	one, endOne := startWaiter(t, program)
+	two, endTwo := startWaiter(t, program)
+	defer endOne()
+	defer endTwo()
 
-	assert.ErrorIs(t, err, proclist.ErrNotRunning)
+	first, err := list.Identify(one.Process.Pid)
+	require.NoError(t, err)
+	second, err := list.Identify(two.Process.Pid)
+	require.NoError(t, err)
+
+	assert.NotEqual(t, first, second)
+}
+
+func TestIdentify_NoSuchProcess_SaysSo(
+	t *testing.T,
+) {
+	for _, pid := range []int{-1, 0, 1 << 30} {
+		_, err := proclist.New().Identify(pid)
+
+		assert.ErrorIs(t, err, proclist.ErrNotRunning)
+		assert.False(t, proclist.New().IsRunning(domainRuntime.ProcessID{PID: pid, Birth: "1"}))
+	}
 }

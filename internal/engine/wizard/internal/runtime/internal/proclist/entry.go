@@ -1,9 +1,13 @@
 package proclist
 
-import "time"
+import (
+	"time"
+
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
 
 type Entry struct {
-	PID       int
+	domainRuntime.ProcessID
 	StartedAt time.Time
 	Path      string
 }

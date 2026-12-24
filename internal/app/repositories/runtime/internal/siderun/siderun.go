@@ -13,7 +13,6 @@ import (
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
@@ -50,19 +49,20 @@ func (s *sideRun) run(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	run := *rt.SideRun
-	file := s.printout.Open(ctx, rt.Ref, run.Method, run.ID)
+	sheet := s.printout.Open(ctx, rt.Ref, run.Method, run.ID)
 	defer s.printout.Close(ctx, rt.Ref, run.Method, run.ID)
-	defer func() { _ = file.Close() }()
+	defer func() { _ = sheet.File.Close() }()
 
 	exec := s.starter.Start(ctx, wizardPkg.RunRequest{
+		ID:        run.ID,
 		Namespace: rt.Ref,
 		Method:    run.Method,
-		Steps:     stepsOf(run),
+		Steps:     run.PlannedSteps(),
 		Variables: run.Variables,
 		WorkDir:   run.WorkDir,
-		PID:       pidOf(rt.Process),
+		Process:   processOf(rt),
 		Beside:    true,
-		Output:    file,
+		Output:    wizardPkg.Output(sheet),
 	})
 	p := &progress{owner: s, ns: rt.Ref, run: run}
 	p.follow(ctx, exec)
@@ -83,21 +83,11 @@ func (s *sideRun) send(
 	slog.ErrorContext(ctx, "side run: recording an event failed", "ns", cmd.AggregateID(), "err", err)
 }
 
-func stepsOf(
-	run domainRuntime.Execution,
-) []domainStep.Step {
-	steps := make([]domainStep.Step, len(run.Steps))
-	for i, progress := range run.Steps {
-		steps[i] = progress.Step
+func processOf(
+	rt domainRuntime.ArrowRuntime,
+) domainRuntime.Process {
+	if rt.Process == nil {
+		return domainRuntime.Process{}
 	}
-	return steps
-}
-
-func pidOf(
-	process *domainRuntime.Process,
-) int {
-	if process == nil {
-		return 0
-	}
-	return process.PID
+	return *rt.Process
 }

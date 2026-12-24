@@ -1192,3 +1192,22 @@ func notesRestores(
 		return refresh(ctx, ns, target)
 	}
 }
+
+func TestRuntimeReset_MethodRunsBeside_IsRefused(
+	t *testing.T,
+) {
+	const ns = domain.Namespace("github.com/user/repo@v1.0.0")
+	rt := &mocks.MockRuntime{GetRuntimeFn: func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return &domainRuntime.ArrowRuntime{
+			Ref: ns, State: domain.ArrowStateRunning, SideRun: &domainRuntime.Execution{Method: "backup"},
+		}, nil
+	}}
+
+	err := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).Reset(t.Context(), ns)
+
+	require.ErrorIs(t, err, apperrors.ErrMethodRunning)
+	assert.Empty(t, rt.ForgottenNamespaces)
+}

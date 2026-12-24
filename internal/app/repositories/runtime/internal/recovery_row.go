@@ -5,9 +5,9 @@ import (
 	"log/slog"
 
 	asynxModels "github.com/char2cs/asynx/models"
-	"github.com/google/uuid"
 
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -24,7 +24,7 @@ func (r *recovery) row(
 		return
 	}
 
-	r.beside(ctx, ns, rt)
+	r.endBeside(ctx, ns, rt)
 	switch rt.State {
 	case domain.ArrowStateRunning:
 		r.running(ctx, ns, rt)
@@ -43,7 +43,7 @@ func (r *recovery) row(
 	}
 }
 
-func (r *recovery) beside(
+func (r *recovery) endBeside(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
@@ -51,12 +51,16 @@ func (r *recovery) beside(
 	if rt.SideRun == nil {
 		return
 	}
-	r.end(ctx, ns, processOf(rt.SideRun))
-	r.record(ctx, rt, runtimecmds.EndSide{
-		Namespace:   ns,
-		ExecutionID: rt.SideRun.ID,
-		Outcome:     domainRuntime.ExecutionOutcomeCancelled,
-	})
+	cancel := func(
+		ctx context.Context,
+	) {
+		r.record(ctx, rt, side.End{
+			Namespace:   ns,
+			ExecutionID: rt.SideRun.ID,
+			Outcome:     domainRuntime.ExecutionOutcomeCancelled,
+		})
+	}
+	r.end(ctx, ns, processOf(rt.SideRun), cancel, cancel)
 }
 
 func (r *recovery) running(
@@ -68,26 +72,23 @@ func (r *recovery) running(
 	if process == nil {
 		process = processOf(rt.Execution)
 	}
-	if process.StartedAt.IsZero() && process.PID > 0 && r.processes.ProcessAlive(process.PID) {
+	if !process.IsIdentified() && process.PID > 0 && r.processes.IsTaken(process.PID) {
 		r.record(ctx, rt, runtimecmds.RecordDetached{Namespace: ns})
 		return
 	}
-	if rt.Execution == nil || !r.isSame(process) {
+	if rt.Execution == nil || !r.processes.IsSameProcess(process.ProcessID) {
 		r.interrupt(ctx, ns, rt)
 		return
 	}
-	if process.HasInterface && r.end(ctx, ns, process) {
-		r.interrupt(ctx, ns, rt)
+	if !process.HasInterface {
+		r.follow(ctx, rt, *process)
 		return
 	}
-
-	r.resumeOutput(ctx, ns, rt.Execution.Method, rt.Execution.ID)
-	taken := rt
-	run := *rt.Execution
-	run.PID, run.StartedAt = process.PID, process.StartedAt
-	taken.Execution = &run
-	follow(context.WithoutCancel(ctx), taken, r.hooks, r.axRuntime, r.attacher)
-	slog.InfoContext(ctx, "crash recovery: following the process again", "ns", ns, "pid", process.PID)
+	r.end(ctx, ns, process, r.interruption(ns, rt), func(
+		ctx context.Context,
+	) {
+		r.follow(ctx, rt, *process)
+	})
 }
 
 func (r *recovery) stopping(
@@ -96,23 +97,41 @@ func (r *recovery) stopping(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	process := rt.Process
-	if !r.isSame(process) || (process.HasInterface && r.end(ctx, ns, process)) {
+	if process == nil || !r.processes.IsSameProcess(process.ProcessID) {
 		r.interrupt(ctx, ns, rt)
 		return
 	}
-
-	executionID := r.resumeOutput(ctx, ns, domain.MethodExecute, "")
-	if executionID == "" {
-		executionID = uuid.NewString()
+	if !process.HasInterface {
+		r.takeBack(ctx, ns, rt)
+		return
 	}
-	r.record(ctx, rt, runtimecmds.RecoverInterrupted{Namespace: ns})
-	r.record(ctx, rt, runtimecmds.AdoptProcess{
-		Namespace:    ns,
-		ExecutionID:  executionID,
-		PID:          process.PID,
-		StartedAt:    process.StartedAt,
-		HasInterface: process.HasInterface,
+	r.end(ctx, ns, process, r.interruption(ns, rt), func(
+		ctx context.Context,
+	) {
+		r.takeBack(ctx, ns, rt)
 	})
+}
+
+func (r *recovery) takeBack(
+	ctx context.Context,
+	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
+) {
+	r.record(ctx, rt, runtimecmds.TakeBack{Namespace: ns})
+	taken, err := r.axRuntime.Get(ctx, ns.String())
+	if err != nil || taken.State != domain.ArrowStateRunning {
+		return
+	}
+	r.follow(ctx, taken, *taken.Process)
+}
+
+func (r *recovery) follow(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+	process domainRuntime.Process,
+) {
+	follow(context.WithoutCancel(ctx), rt, process.ProcessID, r.hooks, r.axRuntime, r.attacher)
+	slog.InfoContext(ctx, "crash recovery: following the process again", "ns", rt.Ref, "pid", process.PID)
 }
 
 func (r *recovery) lifecycle(
@@ -121,10 +140,23 @@ func (r *recovery) lifecycle(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	process := processOf(rt.Execution)
-	if process.HasInterface {
-		r.end(ctx, ns, process)
+	if !process.HasInterface {
+		r.interrupt(ctx, ns, rt)
+		return
 	}
-	r.interrupt(ctx, ns, rt)
+	interrupt := r.interruption(ns, rt)
+	r.end(ctx, ns, process, interrupt, interrupt)
+}
+
+func (r *recovery) interruption(
+	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
+) func(ctx context.Context) {
+	return func(
+		ctx context.Context,
+	) {
+		r.interrupt(ctx, ns, rt)
+	}
 }
 
 func (r *recovery) interrupt(
@@ -142,36 +174,35 @@ func (r *recovery) end(
 	ctx context.Context,
 	ns domain.Namespace,
 	process *domainRuntime.Process,
-) bool {
-	if !r.isSame(process) {
-		return true
+	gone func(ctx context.Context),
+	goesOn func(ctx context.Context),
+) {
+	if !r.processes.IsSameProcess(process.ProcessID) {
+		gone(ctx)
+		return
 	}
-	if err := r.processes.EndProcess(ctx, process.PID); err != nil {
-		slog.WarnContext(ctx, "crash recovery: a process that was left behind can't be ended",
-			"ns", ns, "pid", process.PID, "err", err)
-		return false
-	}
-	slog.InfoContext(ctx, "crash recovery: ended a process that was left behind", "ns", ns, "pid", process.PID)
-	return true
+	r.hooks.Drains.Linger(context.WithoutCancel(ctx), func(
+		ctx context.Context,
+	) {
+		then := r.ended(ctx, ns, *process, gone, goesOn)
+		then(context.WithoutCancel(ctx))
+	})
 }
 
-func (r *recovery) isSame(
-	process *domainRuntime.Process,
-) bool {
-	known := process != nil && process.PID > 0 && !process.StartedAt.IsZero()
-	return known && r.processes.IsSameProcess(process.PID, process.StartedAt)
-}
-
-func (r *recovery) resumeOutput(
+func (r *recovery) ended(
 	ctx context.Context,
 	ns domain.Namespace,
-	method string,
-	executionID string,
-) string {
-	if r.resume == nil {
-		return executionID
+	process domainRuntime.Process,
+	gone func(ctx context.Context),
+	goesOn func(ctx context.Context),
+) func(ctx context.Context) {
+	if err := r.processes.EndProcess(ctx, process); err != nil {
+		slog.WarnContext(ctx, "crash recovery: a process that was left behind can't be ended",
+			"ns", ns, "pid", process.PID, "err", err)
+		return goesOn
 	}
-	return r.resume(ctx, ns, method, executionID)
+	slog.InfoContext(ctx, "crash recovery: ended a process that was left behind", "ns", ns, "pid", process.PID)
+	return gone
 }
 
 func (r *recovery) record(
@@ -201,5 +232,5 @@ func processOf(
 	if run == nil {
 		return &domainRuntime.Process{}
 	}
-	return &domainRuntime.Process{PID: run.PID, StartedAt: run.StartedAt, HasInterface: run.HasInterface()}
+	return &domainRuntime.Process{ProcessID: run.ProcessID, HasInterface: run.HasInterface()}
 }

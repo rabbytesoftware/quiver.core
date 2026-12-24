@@ -15,6 +15,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -139,7 +140,7 @@ func (l *launch) beginSide(
 	method string,
 	resolved assembler.ResolvedExecution,
 ) error {
-	err := l.sendAgain(ctx, runtimecmds.BeginSide{
+	err := l.sendAgain(ctx, side.Begin{
 		Namespace:   ns,
 		ExecutionID: uuid.NewString(),
 		Method:      method,

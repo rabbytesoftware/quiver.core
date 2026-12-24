@@ -12,8 +12,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
+
+func start(
+	ctx context.Context,
+	config *models.Config,
+) (Process, error) {
+	return New(ctx, config, proclist.New().Identify, open)
+}
+
+func open(
+	process domainRuntime.Process,
+) program.Program {
+	return program.New(proclist.New(), nil, process)
+}
 
 func printedBy(
 	t *testing.T,
@@ -25,7 +42,7 @@ func printedBy(
 	require.NoError(t, err)
 	config.Output = file
 
-	proc, err := newProcess(t.Context(), config)
+	proc, err := start(t.Context(), config)
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
 	require.NoError(t, proc.Wait(t.Context()))
@@ -63,17 +80,16 @@ func TestOutput_ParentClosesItsHandle_ProgramKeepsWriting(
 	config := models.NewConfig([]string{os.Args[0], "-test.run=^TestEcho$"})
 	config.Output = file
 	config.Env[echoEnv] = "1"
-	base, err := newBaseProcess(t.Context(), config)
-	require.NoError(t, err)
-	base.cmd.Stdin = said
-	require.NoError(t, base.startCommon())
+	proc := &baseProcess{cmd: commandOf(t.Context(), config), known: make(chan struct{}), done: make(chan struct{})}
+	proc.cmd.Stdin = said
+	require.NoError(t, proc.start(proclist.New().Identify))
 
 	require.NoError(t, file.Close())
 	require.NoError(t, said.Close())
 	_, err = io.WriteString(say, "after the handle was closed")
 	require.NoError(t, err)
 	require.NoError(t, say.Close())
-	require.NoError(t, base.Wait(context.Background()))
+	require.NoError(t, proc.Wait(context.Background()))
 
 	printed, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -83,7 +99,7 @@ func TestOutput_ParentClosesItsHandle_ProgramKeepsWriting(
 func TestOutput_NoFile_RunsAllTheSame(
 	t *testing.T,
 ) {
-	proc, err := newProcess(t.Context(), shell("echo dropped"))
+	proc, err := start(t.Context(), shell("echo dropped"))
 	require.NoError(t, err)
 
 	require.NoError(t, proc.Wait(t.Context()))
@@ -103,47 +119,97 @@ func TestEcho(
 	require.NoError(t, err)
 }
 
-func TestPID_NotStarted_IsZero(
-	t *testing.T,
-) {
-	base, err := newBaseProcess(t.Context(), models.NewConfig([]string{"app"}))
-
-	require.NoError(t, err)
-	assert.Zero(t, base.PID())
+func longRunning() *models.Config {
+	if runtime.GOOS == "windows" {
+		return shell("ping -n 300 127.0.0.1 > nul")
+	}
+	return shell("sleep 300")
 }
 
-func longRunning() string {
-	if runtime.GOOS == "windows" {
-		return "ping -n 60 127.0.0.1 > nul"
-	}
-	return "sleep 60"
+func TestIdentity_IsTheProcessThatWasStarted(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(t.Context())
+	proc, err := start(ctx, longRunning())
+	require.NoError(t, err)
+
+	assert.Equal(t, stillGoing, proc.ExitCode())
+	assert.True(t, proclist.New().IsRunning(proc.Identity()))
+
+	cancel()
+	<-proc.Done()
+	assert.False(t, proclist.New().IsRunning(proc.Identity()))
 }
 
 func TestWait_CancelledContextReturnsOnlyOnceTheProcessIsGone(
 	t *testing.T,
 ) {
-	config := models.NewConfig([]string{longRunning()})
-	config.ShellWrap = true
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	proc, err := newProcess(ctx, config)
-	if err != nil {
-		t.Fatalf("newProcess() error = %v", err)
-	}
-	pid := proc.PID()
+	ctx, cancel := context.WithCancel(t.Context())
+	proc, err := start(ctx, longRunning())
+	require.NoError(t, err)
 
 	cancel()
-	if err := proc.Wait(ctx); err != context.Canceled {
-		t.Fatalf("Wait() error = %v, want context.Canceled", err)
+	require.ErrorIs(t, proc.Wait(ctx), context.Canceled)
+
+	assert.False(t, proclist.New().IsRunning(proc.Identity()))
+}
+
+func TestNew_WhatCannotStart_SaysSo(
+	t *testing.T,
+) {
+	_, err := start(t.Context(), &models.Config{})
+	require.ErrorIs(t, err, models.ErrEmptyCommand)
+
+	_, err = start(t.Context(), models.NewConfig([]string{filepath.Join(t.TempDir(), "missing")}))
+	assert.ErrorContains(t, err, "process: start")
+}
+
+func TestNew_CannotBeRecognised_DoesNotStayRunning(
+	t *testing.T,
+) {
+	list := proclist.New()
+	var started domainRuntime.ProcessID
+	blind := func(
+		pid int,
+	) (domainRuntime.ProcessID, error) {
+		started, _ = list.Identify(pid)
+		return domainRuntime.ProcessID{}, os.ErrPermission
 	}
 
-	select {
-	case <-proc.Done():
-	default:
-		t.Fatal("Wait() returned while the process was still running")
-	}
-	if isAlive(pid) {
-		t.Fatalf("process %d still alive after Wait() returned", pid)
-	}
+	_, err := New(t.Context(), longRunning(), blind, open)
+
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.True(t, started.IsIdentified())
+	assert.False(t, list.IsRunning(started))
+}
+
+func TestKill_CannotBeSignalled_SaysSo(
+	t *testing.T,
+) {
+	known := make(chan struct{})
+	close(known)
+	refusing := &baseProcess{known: known, open: func(
+		domainRuntime.Process,
+	) program.Program {
+		return refused{}
+	}}
+
+	assert.ErrorIs(t, refusing.kill(), os.ErrPermission)
+}
+
+type refused struct {
+	program.Program
+}
+
+func (refused) Signal(
+	domainstep.SignalKind,
+) error {
+	return os.ErrPermission
+}
+
+func TestEnvMapToSlice_NamesEveryVariable(
+	t *testing.T,
+) {
+	assert.ElementsMatch(t, []string{"A=1", "B=two words"}, envMapToSlice(map[string]string{"A": "1", "B": "two words"}))
+	assert.Empty(t, envMapToSlice(nil))
 }

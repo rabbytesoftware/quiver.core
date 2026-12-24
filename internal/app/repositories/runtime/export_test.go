@@ -14,6 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -68,4 +69,14 @@ func NewTestable(
 func WithNetbridge(rt Runtime, nb netbridge.Netbridge) Runtime {
 	rt.(*runtimeRepository).netbridge = nb
 	return rt
+}
+
+func WithTranscript(
+	rt Runtime,
+	kept transcript.Transcript,
+) Runtime {
+	repo := rt.(*runtimeRepository)
+	repo.printout = printout.New(kept, repo.GetRuntime)
+	repo.Output = repo.printout
+	return repo
 }

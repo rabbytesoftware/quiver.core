@@ -6,17 +6,32 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
+const (
+	eventsOfAStep  = 5
+	eventsOfTheEnd = 2
+)
+
 type ExecutionImpl struct {
 	events  chan Event
 	done    chan struct{}
-	outcome domainRuntime.ExecutionOutcome
-	mu      sync.RWMutex
+	halted  chan struct{}
+	halting sync.Once
+
+	mu       sync.RWMutex
+	outcome  domainRuntime.ExecutionOutcome
+	left     *domainRuntime.Process
+	process  domainRuntime.ProcessID
+	recorded chan struct{}
 }
 
-func NewExecution() *ExecutionImpl {
+func NewExecution(
+	steps int,
+) *ExecutionImpl {
 	return &ExecutionImpl{
-		events: make(chan Event, 16),
-		done:   make(chan struct{}),
+		events:   make(chan Event, steps*eventsOfAStep+eventsOfTheEnd),
+		done:     make(chan struct{}),
+		halted:   make(chan struct{}),
+		recorded: make(chan struct{}),
 	}
 }
 
@@ -34,34 +49,87 @@ func (e *ExecutionImpl) Outcome() domainRuntime.ExecutionOutcome {
 	return e.outcome
 }
 
+func (e *ExecutionImpl) Left() *domainRuntime.Process {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.left
+}
+
 func (e *ExecutionImpl) Emit(
 	ev Event,
 ) {
-	select {
-	case e.events <- ev:
-	default:
-	}
+	e.note(ev)
+	e.events <- ev
 }
 
-// Finish sets the outcome, emits EventKindEnded (best-effort), then closes
-// the Events and Done channels. Outcome() is always valid after Finish returns
-// regardless of whether EventKindEnded was delivered — use it as the authoritative
-// completion signal if the events channel may have been full.
+func (e *ExecutionImpl) note(
+	ev Event,
+) {
+	if ev.Kind != EventKindPID && ev.Kind != EventKindStepCompleted && ev.Kind != EventKindStepFailed {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.process = ev.Process
+	close(e.recorded)
+	e.recorded = make(chan struct{})
+}
+
+func (e *ExecutionImpl) Leave(
+	process *domainRuntime.Process,
+) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.left = process
+}
+
 func (e *ExecutionImpl) Finish(
 	outcome domainRuntime.ExecutionOutcome,
 ) {
+	e.finish(outcome)
+	e.events <- Event{Kind: EventKindEnded, Outcome: outcome}
+	e.Release()
+}
+
+func (e *ExecutionImpl) finish(
+	outcome domainRuntime.ExecutionOutcome,
+) {
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.outcome = outcome
-	e.mu.Unlock()
-	select {
-	case e.events <- Event{Kind: EventKindEnded, Outcome: outcome}:
-	default:
-	}
-	close(e.events)
-	close(e.done)
 }
 
 func (e *ExecutionImpl) Release() {
 	close(e.events)
 	close(e.done)
+}
+
+func (e *ExecutionImpl) Halted() <-chan struct{} {
+	return e.halted
+}
+
+func (e *ExecutionImpl) Halt() domainRuntime.ProcessID {
+	e.halting.Do(func() { close(e.halted) })
+	process, recorded := e.current()
+	for !process.IsIdentified() && e.awaits(recorded) {
+		process, recorded = e.current()
+	}
+	return process
+}
+
+func (e *ExecutionImpl) current() (domainRuntime.ProcessID, <-chan struct{}) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.process, e.recorded
+}
+
+func (e *ExecutionImpl) awaits(
+	recorded <-chan struct{},
+) bool {
+	select {
+	case <-e.done:
+		return false
+	case <-recorded:
+		return true
+	}
 }

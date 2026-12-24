@@ -1,9 +1,7 @@
 package runtime
 
-import "time"
-
 type Process struct {
-	PID          int       `json:"pid"`
-	StartedAt    time.Time `json:"startedAt"`
-	HasInterface bool      `json:"hasInterface,omitempty"`
+	ProcessID
+	Group        int  `json:"group,omitempty"`
+	HasInterface bool `json:"hasInterface,omitempty"`
 }

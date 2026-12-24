@@ -1,44 +1,46 @@
-package commands_test
+package progress_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-func TestAdvanceStep_OnlyAFailedRunStep_KeepsItsLastLines(
+var (
+	runs    = domainStep.NewRunStep("Go", "go", false, "", true)
+	fetches = domainStep.NewFetchStep("Get", "https://example.com/a", "a", "", "", true)
+)
+
+func TestAt_OnlyAFailedRunStep_KeepsItsLastLines(
 	t *testing.T,
 ) {
-	fetch := []domainRuntime.StepProgress{{Step: domainStep.NewFetchStep("Get", "https://example.com/a", "a", "", "", true)}}
+	message, note := "exit status 2", "skipped"
 	tests := map[string]struct {
-		steps  []domainRuntime.StepProgress
+		step   domainStep.Step
 		status domainRuntime.StepStatus
 		want   string
 	}{
-		"failed run step":    {shellSteps(), domainRuntime.StepStatusFailed, "no such file\n"},
-		"succeeded run step": {shellSteps(), domainRuntime.StepStatusCompleted, ""},
-		"failed fetch step":  {fetch, domainRuntime.StepStatusFailed, ""},
+		"failed run step":    {runs, domainRuntime.StepStatusFailed, "no such file\n"},
+		"succeeded run step": {runs, domainRuntime.StepStatusCompleted, ""},
+		"failed fetch step":  {fetches, domainRuntime.StepStatusFailed, ""},
+		"unknown step":       {nil, domainRuntime.StepStatusFailed, ""},
 	}
-
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			row := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
-			row.Execution.Steps = tc.steps
+			before := progress.Initial([]domainStep.Step{runs, tc.step})
+			change := progress.Change{Status: tc.status, Error: &message, Note: &note, Output: "no such file\n"}
 
-			got := commands.AdvanceStep{ExecutionID: "main", ToStatus: tc.status, Output: "no such file\n"}.EmitEvent(&row)
+			got := change.At(before, 1)
 
-			require.Len(t, got.Execution.Steps, 1)
-			assert.Equal(t, tc.want, got.Execution.Steps[0].Output)
-			assert.Equal(t, tc.status, got.Execution.Steps[0].Status)
-			assert.Empty(t, tc.steps[0].Output)
+			want := domainRuntime.StepProgress{Index: 1, Step: tc.step, Status: tc.status, Error: &message, Note: &note, Output: tc.want}
+			assert.Equal(t, []domainRuntime.StepProgress{before[0], want}, got)
+			assert.Equal(t, domainRuntime.StepStatusPending, before[1].Status)
 		})
 	}
 }

@@ -97,16 +97,29 @@ func appAllowed(
 	if workfs.Inside(workdir, target) {
 		return true
 	}
-	for _, dir := range l.External {
-		if _, ok := fsguard.ResolveInside(dir, target); ok && fsguard.HasSuffixFold(target, ".exe") {
-			return true
-		}
+	if isExternal(l, target) {
+		return true
 	}
 	if !strings.EqualFold(filepath.Ext(target), models.BundleExt) {
 		return false
 	}
 	for _, apps := range l.Apps {
 		if filepath.Dir(target) == filepath.Clean(apps) {
+			return true
+		}
+	}
+	return false
+}
+
+func isExternal(
+	l models.Layout,
+	target string,
+) bool {
+	if !fsguard.HasSuffixFold(target, ".exe") {
+		return false
+	}
+	for _, dir := range l.External {
+		if _, ok := fsguard.ResolveInside(dir, target); ok {
 			return true
 		}
 	}

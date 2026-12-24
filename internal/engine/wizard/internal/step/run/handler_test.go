@@ -67,7 +67,9 @@ func TestHandler_Execute_Timeout(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestHandler_Execute_EmitsPIDEvent(t *testing.T) {
+func TestHandler_Execute_EmitsPIDEvent(
+	t *testing.T,
+) {
 	h := newTestHandler(t)
 	var emitted []models.Event
 	req := wizstep.Request{
@@ -83,7 +85,7 @@ func TestHandler_Execute_EmitsPIDEvent(t *testing.T) {
 
 	require.Len(t, emitted, 1)
 	assert.Equal(t, models.EventKindPID, emitted[0].Kind)
-	assert.Greater(t, emitted[0].PID, 0)
+	assert.True(t, emitted[0].Process.IsIdentified())
 }
 
 func TestHandler_Execute_ContextCancelled(t *testing.T) {

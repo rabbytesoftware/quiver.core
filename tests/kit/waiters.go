@@ -18,6 +18,8 @@ package kit
 import (
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,6 +155,28 @@ func WaitForRuntime(
 	return rt
 }
 
+func WaitForOutput(
+	t *testing.T,
+	tc *TypedClient,
+	ns string,
+	method string,
+	want string,
+	timeout time.Duration,
+) {
+	t.Helper()
+
+	ticker := time.NewTicker(pollTick)
+	defer ticker.Stop()
+	expired := time.After(timeout)
+
+	got, _ := tc.Output(ns, method)
+	for !strings.Contains(got.Text, want) {
+		require.True(t, tickedBefore(expired, ticker.C),
+			"WaitForOutput(%s %s): timeout after %s waiting for %q (last: %q)", ns, method, timeout, want, got.Text)
+		got, _ = tc.Output(ns, method)
+	}
+}
+
 func tickedBefore(
 	expired <-chan time.Time,
 	ticks <-chan time.Time,
@@ -163,4 +187,20 @@ func tickedBefore(
 	case <-expired:
 		return false
 	}
+}
+
+func (w *stateWatcher) subscribe() (<-chan struct{}, func()) {
+	changed := make(chan struct{}, 1)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.subs = append(w.subs, changed)
+	return changed, func() { w.unsubscribe(changed) }
+}
+
+func (w *stateWatcher) unsubscribe(
+	changed chan struct{},
+) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.subs = slices.DeleteFunc(w.subs, func(other chan struct{}) bool { return other == changed })
 }

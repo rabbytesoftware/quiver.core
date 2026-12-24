@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,6 +30,7 @@ type testRecord struct {
 	Started        []int
 	Completed      []int
 	Failed         []int
+	Printed        []models.Passage
 	PIDs           []int
 	Surfaces       []*domainRuntime.Surface
 	SurfacesClosed int
@@ -47,8 +49,9 @@ func (r *testRecord) add(
 		r.note(e)
 	case models.EventKindStepFailed:
 		r.Failed = append(r.Failed, e.StepIndex)
+		r.Printed = append(r.Printed, e.Printed)
 	case models.EventKindPID:
-		r.PIDs = append(r.PIDs, e.PID)
+		r.PIDs = append(r.PIDs, e.Process.PID)
 	case models.EventKindSurface:
 		r.Surfaces = append(r.Surfaces, e.Surface)
 	case models.EventKindSurfaceClosed:
@@ -85,8 +88,8 @@ func runSync(
 	r runner.Runner,
 	req models.RunRequest,
 ) testRecord {
-	exec := models.NewExecution()
-	go func() { exec.Finish(r.Run(ctx, req, exec)) }()
+	exec := models.NewExecution(len(req.Steps))
+	go func() { exec.Finish(r.Run(ctx, req, nil, exec)) }()
 	return collectEvents(exec)
 }
 
@@ -250,6 +253,27 @@ func TestRun_StepFailure_ContinueOnFailure(
 	assert.Equal(t, []int{0, 1}, rec.Started)
 	assert.Equal(t, []int{0}, rec.Failed)
 	assert.Equal(t, []int{1}, rec.Completed)
+}
+
+func TestRun_StepsFail_EachSaysWhatItPrinted(
+	t *testing.T,
+) {
+	file, err := os.OpenFile(filepath.Join(t.TempDir(), "printed.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+	req := newTestReq(
+		domainstep.NewRunStep("first", "sh -c 'printf one; exit 1'", false, "5s", false),
+		domainstep.NewRunStep("second", "sh -c 'printf three; exit 1'", false, "5s", true),
+	)
+	req.Output = models.Output{File: file, Position: func() int64 {
+		info, err := file.Stat()
+		require.NoError(t, err)
+		return info.Size()
+	}}
+
+	rec := runSync(t.Context(), newRunner(t, t.TempDir(), nil, testExtractMaxBytes), req)
+
+	assert.Equal(t, []models.Passage{{To: 3}, {From: 3, To: 8}}, rec.Printed)
 }
 
 func TestRun_ContextCancelled_StepsAbort(
@@ -568,4 +592,56 @@ func TestRun_ExposeStepsOnBothSidesOfARun_AreAllReported(
 
 	assert.Equal(t, []int{0, 1, 2, 3}, rec.Started)
 	assert.FileExists(t, marker, "the run step between the entries runs")
+}
+
+func TestRun_Halted_NoFurtherStepBegins(
+	t *testing.T,
+) {
+	exec := models.NewExecution(2)
+	executed := 0
+	r := newRunner(t, t.TempDir(), func(
+		ctx context.Context,
+		_ wizstep.Request,
+		_ domainstep.DependenciesStep,
+	) error {
+		executed++
+		go exec.Halt()
+		<-ctx.Done()
+		return ctx.Err()
+	}, testExtractMaxBytes)
+	req := newTestReq(domainstep.NewDependenciesStep("a"), domainstep.NewDependenciesStep("b"))
+
+	outcome := r.Run(t.Context(), req, nil, exec)
+	exec.Finish(outcome)
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, outcome)
+	assert.Equal(t, 1, executed)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, r.Run(t.Context(), req, nil, exec))
+	assert.Equal(t, 1, executed)
+}
+
+func TestRun_SignalStep_ReachesTheTarget(
+	t *testing.T,
+) {
+	exec := models.NewExecution(2)
+	reached := &recordingTarget{}
+	stop := domainstep.NewSignalStep("stop", domainstep.SignalKindGraceful, "", true)
+
+	outcome := newRunner(t, t.TempDir(), nil, testExtractMaxBytes).Run(t.Context(), newTestReq(stop), reached, exec)
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, outcome)
+	assert.Equal(t, domainstep.SignalKindGraceful, reached.kind)
+}
+
+type recordingTarget struct {
+	kind domainstep.SignalKind
+}
+
+func (r *recordingTarget) Signal(
+	_ context.Context,
+	kind domainstep.SignalKind,
+	_ time.Duration,
+) error {
+	r.kind = kind
+	return nil
 }

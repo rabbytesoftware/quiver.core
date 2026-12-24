@@ -68,7 +68,7 @@ func New(
 	w wizardPkg.Wizard,
 	surfaces surface.Surface,
 	nb netbridge.Netbridge,
-	kept transcript.Transcript,
+	transcript transcript.Transcript,
 	os domain.OS,
 	hub apphub.WebSocketHub,
 	providers []provider.Provider,
@@ -96,7 +96,7 @@ func New(
 
 	targets := manifestrefresh.NewUpdateTargets()
 	rt, err := newRuntime(
-		cat, axArrow, axRuntime, w, surfaces, nb, kept, v, g, os, listRuntimeAggregates, targets.Lookup,
+		cat, axArrow, axRuntime, w, surfaces, nb, transcript, v, g, os, listRuntimeAggregates, targets.Lookup,
 		cfg.appWatchInterval,
 	)
 	if err != nil {
@@ -166,7 +166,7 @@ func newRuntime(
 	w wizardPkg.Wizard,
 	surfaces surface.Surface,
 	nb netbridge.Netbridge,
-	kept transcript.Transcript,
+	transcript transcript.Transcript,
 	v vault.Vault,
 	g graph.Graph,
 	os domain.OS,
@@ -190,7 +190,7 @@ func newRuntime(
 		os,
 		listRuntimeAggregates,
 		manifestrefresh.ManifestRefresh(cat, updateTarget),
-		kept,
+		transcript,
 		appWatchInterval,
 	)
 }

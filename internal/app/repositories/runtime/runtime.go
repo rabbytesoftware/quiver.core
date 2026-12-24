@@ -212,7 +212,7 @@ func New(
 	os domain.OS,
 	listRuntimeAggregates ListRuntimeAggregatesFn,
 	refreshManifest RefreshManifestFn,
-	kept transcript.Transcript,
+	transcript transcript.Transcript,
 	appWatchInterval *time.Duration,
 ) (Runtime, error) {
 	planned := assembler.NewPlanned(
@@ -236,7 +236,7 @@ func New(
 		),
 	}
 	repo.Launch = launch.New(axRuntime, planned, repo.GetRuntime)
-	repo.printout = printout.New(kept, repo.GetRuntime)
+	repo.printout = printout.New(transcript, repo.GetRuntime)
 	repo.Output = repo.printout
 	repo.reactions = runtimeinternal.CatalogHooks{
 		MarkInstalled:         markInstalled,
@@ -283,7 +283,7 @@ func (s *runtimeRepository) Start(
 	ctx context.Context,
 ) {
 	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard,
-		runtimeinternal.WithHooks(s.reactions), runtimeinternal.WithResume(s.printout.Resume))
+		runtimeinternal.WithHooks(s.reactions))
 }
 
 func (s *runtimeRepository) Shutdown(
@@ -407,7 +407,6 @@ func (s *runtimeRepository) Forget(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	s.printout.Remove(ctx, ns)
 	if s.netbridge != nil {
 		if err := s.netbridge.DeallocateByOwner(ctx, ns.String()); err != nil {
 			return fmt.Errorf("forget runtime: release ports: %w", err)
@@ -417,8 +416,12 @@ func (s *runtimeRepository) Forget(
 	if err != nil {
 		return fmt.Errorf("forget runtime: %w", err)
 	}
-	if !exists {
-		return nil
+	if exists {
+		err = s.axRuntime.Forget(ctx, ns.String())
 	}
-	return apperrors.FromForget(s.axRuntime.Forget(ctx, ns.String()))
+	if err != nil {
+		return apperrors.FromForget(err)
+	}
+	s.printout.Remove(ctx, ns)
+	return nil
 }

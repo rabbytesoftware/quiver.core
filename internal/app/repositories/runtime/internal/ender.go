@@ -1,10 +1,14 @@
 package runtimeinternal
 
-import "context"
+import (
+	"context"
+
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
 
 type ender interface {
 	EndProcess(
 		ctx context.Context,
-		pid int,
+		process domainRuntime.Process,
 	) error
 }

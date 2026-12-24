@@ -380,20 +380,19 @@ func TestAbandonNetbridge_ShutsItDownAndClosesTheStores(t *testing.T) {
 	assert.Equal(t, 1, ss.calls)
 }
 
-func TestContainer_StopOutput_EndsWhoFollows(
+func TestContainer_Shutdown_EndsWhoFollows(
 	t *testing.T,
 ) {
 	c, err := New(t.Context(), WithHomeDir(t.TempDir()))
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, c.Shutdown(context.Background())) })
 	key := transcript.Key{Owner: "github.com/user/repo@stable", Method: "_execute", Run: "run-1"}
-	file, err := c.Transcript.Open(t.Context(), key)
+	sheet, err := c.Transcript.Open(t.Context(), key)
 	require.NoError(t, err)
-	require.NoError(t, file.Close())
+	require.NoError(t, sheet.File.Close())
 	feed, err := c.Transcript.Follow(t.Context(), key, 1)
 	require.NoError(t, err)
 
-	require.NoError(t, c.StopOutput(t.Context()))
+	require.NoError(t, c.Shutdown(t.Context()))
 
 	_, more := <-feed.Parts()
 	assert.False(t, more)

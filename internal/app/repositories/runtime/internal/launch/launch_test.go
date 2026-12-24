@@ -789,7 +789,7 @@ func TestBeginExecution_SecondMethodBeside_NamesTheFirst(
 	assert.Equal(t, "backup", got.SideRun.Method)
 }
 
-func TestBeginStop_WithoutSteps_AsksTheKnownProcessToQuit(
+func TestBeginStop_WithoutSteps_AsksTheProgramToQuit(
 	t *testing.T,
 ) {
 	quit := []domainRuntime.StepProgress{{
@@ -802,10 +802,10 @@ func TestBeginStop_WithoutSteps_AsksTheKnownProcessToQuit(
 		steps   []domainStep.Step
 		want    []domainRuntime.StepProgress
 	}{
-		"a known process":  {&domainRuntime.Process{PID: 7710}, nil, quit},
-		"no known process": {nil, nil, []domainRuntime.StepProgress{}},
+		"a known process":   {&domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 7710, Birth: "1"}}, nil, quit},
+		"one not known yet": {nil, nil, quit},
 		"the arrow has its steps": {
-			&domainRuntime.Process{PID: 7710},
+			&domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 7710, Birth: "1"}},
 			[]domainStep.Step{declared},
 			[]domainRuntime.StepProgress{{Step: declared, Status: domainRuntime.StepStatusPending}},
 		},

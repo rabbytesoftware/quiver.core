@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -9,6 +10,7 @@ type EndExecution struct {
 	Namespace   domain.Namespace
 	ExecutionID string
 	Outcome     domainRuntime.ExecutionOutcome
+	Left        *domainRuntime.Process
 }
 
 func (c EndExecution) AggregateID() string {
@@ -23,39 +25,34 @@ func (c EndExecution) ShouldSnapshot() bool {
 	return true
 }
 
-func (c EndExecution) Validate(current *domainRuntime.ArrowRuntime) error {
+func (c EndExecution) Validate(
+	current *domainRuntime.ArrowRuntime,
+) error {
 	return requireCurrentExecution("end execution", current, c.ExecutionID)
 }
 
 func (c EndExecution) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	run := current.Execution
-
+	run := *current.Execution
 	next := *current
 	next.State = stateAfterEnd(run.Method, c.Outcome)
 	next.Execution = nil
-	next.LastReturn = returnOf(*run, c.Outcome)
-	if run.Method == domain.MethodStop {
-		return next
-	}
 	next.Process = nil
+	if c.Left != nil {
+		next = takenBack(current, *c.Left)
+	}
+	next.LastReturn = progress.Return(run, c.Outcome)
 	return next
 }
 
-func stateAfterEnd(method string, outcome domainRuntime.ExecutionOutcome) domain.ArrowState {
-	switch method {
-	case domain.MethodInstall:
-		if outcome == domainRuntime.ExecutionOutcomeSuccess {
-			return domain.ArrowStateReady
-		}
+func stateAfterEnd(
+	method string,
+	outcome domainRuntime.ExecutionOutcome,
+) domain.ArrowState {
+	isDone := outcome == domainRuntime.ExecutionOutcomeSuccess
+	if (method == domain.MethodInstall && !isDone) || (method == domain.MethodUninstall && isDone) {
 		return domain.ArrowStateAbsent
-	case domain.MethodUninstall:
-		if outcome == domainRuntime.ExecutionOutcomeSuccess {
-			return domain.ArrowStateAbsent
-		}
-		return domain.ArrowStateReady
-	default:
-		return domain.ArrowStateReady
 	}
+	return domain.ArrowStateReady
 }

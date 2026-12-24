@@ -3,7 +3,6 @@ package runtime
 import (
 	"encoding/json"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,13 +24,17 @@ func TestExecution_HasInterface_WhenAnyStepOpensOne(
 func TestArrowRuntime_RoundTrip_KeepsTheProcessAndTheRunBesideIt(
 	t *testing.T,
 ) {
-	started := time.Date(2026, time.December, 23, 21, 0, 0, 7000, time.UTC)
+	process := ProcessID{PID: 71, Birth: "9f/250"}
 	want := ArrowRuntime{
-		Ref:            "github.com/acme/tool@v1",
-		Execution:      &Execution{ID: "one", PID: 71, StartedAt: started},
-		SideRun:        &Execution{ID: "two", Method: "backup", PID: 72, StartedAt: started},
+		Ref: "github.com/acme/tool@v1",
+		Execution: &Execution{
+			ID:        "stop",
+			Stops:     &Execution{ID: "one", IsOver: true, ProcessID: process},
+			ProcessID: process,
+		},
+		SideRun:        &Execution{ID: "two", Method: "backup", ProcessID: ProcessID{PID: 72, Birth: "9f/300"}},
 		LastSideReturn: &Return{ExecutionID: "zero", Method: "backup", Outcome: ExecutionOutcomeCancelled},
-		Process:        &Process{PID: 71, StartedAt: started, HasInterface: true},
+		Process:        &Process{ProcessID: process, Group: 71, HasInterface: true},
 	}
 
 	raw, err := json.Marshal(want)
@@ -42,7 +45,7 @@ func TestArrowRuntime_RoundTrip_KeepsTheProcessAndTheRunBesideIt(
 	assert.Equal(t, want, got)
 }
 
-func TestArrowRuntime_SavedBeforeStartTimes_StillLoads(
+func TestArrowRuntime_SavedByAnOlderVersion_StillLoads(
 	t *testing.T,
 ) {
 	var got ArrowRuntime
@@ -51,6 +54,16 @@ func TestArrowRuntime_SavedBeforeStartTimes_StillLoads(
 	assert.Equal(t, ArrowRuntime{
 		Ref:       "a",
 		State:     "running",
-		Execution: &Execution{ID: "one", Method: "_execute", PID: 71},
+		Execution: &Execution{ID: "one", Method: "_execute", ProcessID: ProcessID{PID: 71}},
 	}, got)
+}
+
+func TestExecution_PlannedSteps_InTheirOrder(
+	t *testing.T,
+) {
+	first := step.NewRunStep("prepare", "./prepare", false, "", true)
+	second := step.NewRunStep("serve", "./serve", false, "", true)
+
+	assert.Equal(t, []step.Step{first, second}, Execution{Steps: []StepProgress{{Step: first}, {Step: second}}}.PlannedSteps())
+	assert.Empty(t, Execution{}.PlannedSteps())
 }
