@@ -839,8 +839,10 @@ and does at once what the next boot would do: the row becomes `quiver.core@<chan
 one before is removed. Then the row is updated like any other (§10.3). So the row, the setting
 and the next start agree at every moment. Only a channel can be followed, because that is what
 the setting holds; anything else is `channel_not_found`. The switch is refused while an update
-of the row waits or runs, and in a build without a version. When the row can't be moved, the
-setting goes back to what it was. When the update fails, or is cancelled, the row still follows
+of the row waits or runs, and in a build without a version. What would refuse the update, such as a
+missing value, is asked before anything is written. When the row can't be moved, or the update can't
+be put in the queue after all, the setting and the row go back to what they were. When the update
+itself fails later, or is cancelled, the row still follows
 the new channel and stays outdated, and updating it tries again.
 
 ### 10.3 How core updates itself

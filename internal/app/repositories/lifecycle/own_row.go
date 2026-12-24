@@ -13,5 +13,7 @@ type OwnRow interface {
 	Follow(
 		ctx context.Context,
 		channel string,
-	) error
+	) (goBack func(
+		ctx context.Context,
+	) error, err error)
 }

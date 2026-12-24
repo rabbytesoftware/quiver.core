@@ -81,8 +81,20 @@ func TestUntilItEnds_ShowsEveryStage(
 		{
 			"a failed download",
 			[]download.JobDTO{waitingAt("downloading", 0), ended("failed", &download.FailureDTO{Code: "download_failed", Message: "no answer"})},
-			[]component.Step{{Name: downloadStep, State: component.StepRunning}},
+			[]component.Step{{Name: downloadStep, State: component.StepRunning}, {Name: downloadStep, State: component.StepFailed}},
 			jobError{subject: subject, message: "no answer"},
+		},
+		{
+			"cancelled while it waited",
+			[]download.JobDTO{waitingAt("queued", 1), ended("cancelled", nil)},
+			[]component.Step{{Name: waitStep, State: component.StepRunning}, {Name: waitStep, State: component.StepCancelled}},
+			jobError{subject: subject, message: "cancelled"},
+		},
+		{
+			"done before anybody saw it install",
+			[]download.JobDTO{waitingAt("downloading", 0), ended("done", nil)},
+			[]component.Step{{Name: downloadStep, State: component.StepRunning}, {Name: downloadStep, State: component.StepDone}},
+			nil,
 		},
 		{"a failed step is the run's to tell", []download.JobDTO{ended("failed", &download.FailureDTO{Code: "step_failed"})}, nil, nil},
 		{"cancelled", []download.JobDTO{ended("cancelled", nil)}, nil, jobError{subject: subject, message: "cancelled"}},

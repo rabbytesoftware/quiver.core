@@ -106,3 +106,10 @@ func (w *world) RecordUsage(
 ) error {
 	return w.call("measure " + ns.Ref())
 }
+
+func (w *world) ReleaseName(
+	context.Context,
+	domain.Namespace,
+) error {
+	return w.failing["release"]
+}

@@ -44,6 +44,7 @@ func RegisterReactions(
 		{"arrow.measured.*", r.projectMeasured},
 		{"arrow.user_installed.*", r.projectUsage},
 		{"arrow.last_used.*", r.projectUsage},
+		{"arrow.switch_forgotten.*", r.projectUsage},
 	}
 
 	for _, t := range topics {

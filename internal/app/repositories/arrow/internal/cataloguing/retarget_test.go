@@ -353,3 +353,44 @@ func TestANameThatCannotBeReleased_GetsNoRow(
 	require.NoError(t, err)
 	assert.False(t, isListed)
 }
+
+func asItIsNamed(
+	_ context.Context,
+	ns domain.Namespace,
+) (domain.Namespace, *domain.Arrow, error) {
+	return ns, &domain.Arrow{Namespace: ns}, nil
+}
+
+func bothRows(
+	context.Context,
+	domain.Namespace,
+) ([]domain.Arrow, error) {
+	return []domain.Arrow{{Namespace: stableRow}, {Namespace: nightlyRow}}, nil
+}
+
+func TestARowThatIsListed_AddedOrInstalledAgain_BelongsToThePerson(
+	t *testing.T,
+) {
+	for name, again := range map[string]func(
+		catalog cataloguing.Cataloguing,
+	) error{
+		"added":     func(catalog cataloguing.Cataloguing) error { return catalog.Add(t.Context(), stableRow) },
+		"installed": func(catalog cataloguing.Cataloguing) error { return catalog.MarkUserInstalled(t.Context(), stableRow) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rows := newTestAsynxArrow(t)
+			seedInstalled(t, rows, stableRow, time.Now())
+			store := storeWithNightly()
+			store.ResolveInstallFn = asItIsNamed
+			catalog := newCataloguing(store, rows)
+			require.NoError(t, catalog.Retarget(t.Context(), stableRow, nightlyRow, releaseAt(nightlyTarget)))
+			store.ListRepositoryFn = bothRows
+
+			require.NoError(t, again(catalog))
+
+			got, err := rows.Get(t.Context(), nightlyRow.String())
+			require.NoError(t, err)
+			assert.Empty(t, got.SwitchedFrom)
+		})
+	}
+}

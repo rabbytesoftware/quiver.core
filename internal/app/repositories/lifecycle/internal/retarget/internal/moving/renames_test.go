@@ -56,7 +56,7 @@ func TestFinishRenames_WhatCannotBeRead_StopsNoOther(
 func TestFinishRenames_Failures_ChangeNothing(
 	t *testing.T,
 ) {
-	for _, failing := range []string{"list", "moved folders", "hold", "folder to nightly", "remove"} {
+	for _, failing := range []string{"list", "moved folders", "hold", "folder to nightly", "remove", "state of stable"} {
 		t.Run(failing, func(t *testing.T) {
 			l := newLibrary()
 			l.rows[nightly] = stable
@@ -91,4 +91,21 @@ func TestFinishRenames_WhatWasFinishedMeanwhile_StaysAsItIs(
 	l.moving().FinishRenames(t.Context(), l.hold)
 
 	assert.Equal(t, nightly, l.places["folder"])
+}
+
+func TestFinishRenames_TheOldArrowIsInstalledAgain_BelongsToThePerson(
+	t *testing.T,
+) {
+	for _, state := range []domain.ArrowState{domain.ArrowStateReady, domain.ArrowStateInstalling, domain.ArrowStateRunning} {
+		l := newLibrary()
+		l.rows[nightly] = stable
+		l.states = map[domain.Namespace]domain.ArrowState{stable: state}
+
+		l.moving().FinishRenames(t.Context(), l.hold)
+		l.states = nil
+		l.moving().FinishRenames(t.Context(), l.hold)
+
+		assert.Equal(t, map[domain.Namespace]domain.Namespace{stable: "", nightly: ""}, l.rows, state)
+		assert.Empty(t, l.calls)
+	}
 }

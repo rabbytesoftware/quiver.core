@@ -57,6 +57,7 @@ func TestRetarget_EmitEvent(
 	want.LastUsedAt = stableArrow().LastUsedAt
 	want.Stars = new(120)
 	want.StarsCheckedAt = stableArrow().StarsCheckedAt
+	want.Usage = stableArrow().Usage
 	want.SwitchedFrom = "github.com/u/r@stable"
 	next := nightlyArrow()
 	next.Available = &domain.Available{Ref: "nightly", Commit: "c10"}
@@ -88,7 +89,7 @@ func TestRetarget_DecidesEveryFieldOfARow(
 		"Stars":          "carried over",
 		"StarsCheckedAt": "carried over",
 		"Available":      "none",
-		"Usage":          "none",
+		"Usage":          "carried over",
 		"SwitchedFrom":   "the old row",
 	}
 	row := reflect.TypeFor[domain.Arrow]()

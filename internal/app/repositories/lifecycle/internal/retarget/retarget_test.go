@@ -34,6 +34,7 @@ type world struct {
 	kept     map[domain.Namespace]manifest.Fetched
 	names    *takenNames
 	left     []domain.Namespace
+	waiting  map[domain.Namespace]downloadjob.Job
 
 	newest     manifest.Fetched
 	needing    []domain.Namespace
@@ -67,7 +68,7 @@ func newWorld() *world {
 }
 
 func (w *world) retarget() *retarget {
-	return New(w, w, w, w, w, w, w, w.names, w, func(domain.Namespace) bool { return w.isSettling }).(*retarget)
+	return New(w, w, w, w, w, w, w, w, w.names, w, func(domain.Namespace) bool { return w.isSettling }).(*retarget)
 }
 
 func switchOver(
@@ -448,6 +449,7 @@ func TestFinishRenames_NamesOfAJob_AreLeftToIt(
 	for stage, want := range map[downloadjob.Stage]bool{downloadjob.StageInstalling: true, downloadjob.StageDone: false} {
 		w := newWorld()
 		w.rows[nightly] = &domain.Arrow{Namespace: nightly, SwitchedFrom: stable}
+		w.runtimes = map[domain.Namespace]*domainRuntime.ArrowRuntime{}
 		job := switchJob()
 		job.Stage = stage
 

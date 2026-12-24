@@ -141,15 +141,15 @@ func (a *advancer) AddDependency(
 	}
 	defer leave()
 
+	if err := ReleaseName(ctx, a.store.ListRepository, a.axArrow, identity); err != nil {
+		return "", fmt.Errorf("add dependency %s: %w", identity, err)
+	}
 	exists, err := a.axArrow.Exists(ctx, identity.String())
 	if err != nil {
 		return "", fmt.Errorf("add dependency %s: %w", identity, err)
 	}
 	if exists {
 		return identity, nil
-	}
-	if err := ReleaseName(ctx, a.store.ListRepository, a.axArrow, identity); err != nil {
-		return "", fmt.Errorf("add dependency %s: %w", identity, err)
 	}
 
 	_, err = a.axArrow.SendWait(ctx, arrowcmds.AddArrow{

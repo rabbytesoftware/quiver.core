@@ -136,3 +136,13 @@ func (w *world) AwaitRest(
 	w.runtimes[ns].State = domain.ArrowStateReady
 	return nil
 }
+
+func (w *world) GetState(
+	_ context.Context,
+	ns domain.Namespace,
+) (domain.ArrowState, error) {
+	if w.runtimes[ns] == nil {
+		return domain.ArrowStateAbsent, w.failing["runtime"]
+	}
+	return w.runtimes[ns].State, w.failing["runtime"]
+}

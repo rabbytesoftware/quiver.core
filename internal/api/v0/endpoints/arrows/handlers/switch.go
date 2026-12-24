@@ -1,6 +1,7 @@
 package arrows
 
 import (
+	"cmp"
 	"net/http"
 	"strings"
 
@@ -51,7 +52,7 @@ func (h *Handlers) Switch(
 		return
 	}
 	if !queued {
-		libs.WriteMutationOK(c, http.StatusOK, string(ns.BareNamespace().WithRef(selector)))
+		libs.WriteMutationOK(c, http.StatusOK, string(cmp.Or(job.SwitchTo, job.Namespace)))
 		return
 	}
 	libs.WriteMutationResult(c, http.StatusAccepted, string(ns), download.AcceptedJobDTO{JobID: job.ID})

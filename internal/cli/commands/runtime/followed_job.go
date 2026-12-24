@@ -52,6 +52,7 @@ func (f followedJob) untilItEnds(
 	if err != nil {
 		return download.JobDTO{}, err
 	}
+	closeStep(current, endOf(job), show)
 	return job, f.refusalOf(job)
 }
 
@@ -112,6 +113,29 @@ func stepOf(
 	return ""
 }
 
+func endOf(
+	job download.JobDTO,
+) component.StepState {
+	switch job.Stage {
+	case string(downloadjob.StageFailed):
+		return component.StepFailed
+	case string(downloadjob.StageCancelled):
+		return component.StepCancelled
+	}
+	return component.StepDone
+}
+
+func closeStep(
+	current string,
+	state component.StepState,
+	show progress.Show,
+) {
+	if current == "" {
+		return
+	}
+	show(current, state)
+}
+
 func changeStep(
 	current string,
 	next string,
@@ -120,9 +144,7 @@ func changeStep(
 	if current == next {
 		return current
 	}
-	if current != "" {
-		show(current, component.StepDone)
-	}
+	closeStep(current, component.StepDone, show)
 	if next != "" {
 		show(next, component.StepRunning)
 	}

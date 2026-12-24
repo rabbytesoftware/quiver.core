@@ -157,7 +157,7 @@ func New(
 	dependencies := deps.New(arrow, entered, graph, targets, services, withdrawing.Withdraw, ends.OnUpdateEnded)
 	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, held)
 	switching := retarget.New(
-		arrow, runtime, folders, ports, dependencies, targetDeps, held, names, needs, settler.Settling,
+		arrow, runtime, folders, ports, dependencies, targetDeps, held, queue, names, needs, settler.Settling,
 	)
 	ends.switching = switching
 	performers := map[downloadjob.Verb]jobrunner.Performer{

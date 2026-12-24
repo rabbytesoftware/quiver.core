@@ -21,6 +21,10 @@ type Arrow interface {
 		to domain.Namespace,
 		release models.Release,
 	) error
+	ReleaseName(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	Remove(
 		ctx context.Context,
 		ns domain.Namespace,

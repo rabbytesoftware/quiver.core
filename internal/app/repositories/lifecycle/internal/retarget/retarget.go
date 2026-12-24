@@ -87,6 +87,7 @@ type retarget struct {
 	grip      grip.Grip
 	stepping  stepping.Stepping
 	names     grip.Names
+	jobs      Jobs
 
 	mu    sync.Mutex
 	begun map[string]bool
@@ -100,6 +101,7 @@ func New(
 	deps Deps,
 	targetDeps TargetDeps,
 	manifests Manifests,
+	jobs Jobs,
 	names grip.Names,
 	needs Needs,
 	settling func(
@@ -118,6 +120,7 @@ func New(
 		grip:      grip.New(names),
 		stepping:  stepping.New(),
 		names:     names,
+		jobs:      jobs,
 		begun:     map[string]bool{},
 	}
 }
@@ -152,6 +155,13 @@ func (r *retarget) Rename(
 		return fmt.Errorf("switch: %w", err)
 	}
 	defer r.grip.Release(job.ID)
+	other, isWaiting, err := r.jobs.Find(ctx, job.Namespace)
+	if err != nil {
+		return fmt.Errorf("switch: %w", err)
+	}
+	if isWaiting {
+		return fmt.Errorf("switch: %w", apperrors.NewStateViolation("switch", "waiting for its "+string(other.Verb)))
+	}
 	target, err := r.targets.of(ctx, job)
 	if err != nil {
 		return fmt.Errorf("switch: %w", err)

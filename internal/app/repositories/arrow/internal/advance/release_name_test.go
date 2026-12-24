@@ -96,3 +96,26 @@ func TestReleaseName_ARowThatCannotBeRead_IsAFailure(
 
 	assert.ErrorIs(t, err, assert.AnError)
 }
+
+func TestAddDependency_ARowThatIsListedAlready_EndsTheSwitchAwayFromIt(
+	t *testing.T,
+) {
+	const beta = domain.Namespace("github.com/u/app@beta")
+	rows := newTestAsynxArrow(t)
+	for _, cmd := range []asynxModels.Command[domain.Arrow]{
+		arrowcmds.AddArrow{Namespace: nightlyApp},
+		arrowcmds.Retarget{Previous: domain.Arrow{Namespace: nightlyApp}, Next: domain.Arrow{Namespace: beta}},
+	} {
+		_, err := rows.SendWait(t.Context(), cmd)
+		require.NoError(t, err)
+	}
+	store := storeWithNightly(nil, nil)
+	store.ListRepositoryFn = listing(nil, nightlyApp, beta)
+
+	_, err := newTestable(store, rows, &mocks.Vault{}, &mocks.Manifold{}).AddDependency(t.Context(), nightlyApp)
+
+	require.NoError(t, err)
+	row, err := rows.Get(t.Context(), beta.String())
+	require.NoError(t, err)
+	assert.Empty(t, row.SwitchedFrom)
+}

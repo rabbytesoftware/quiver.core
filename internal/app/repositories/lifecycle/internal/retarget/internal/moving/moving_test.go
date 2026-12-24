@@ -32,6 +32,7 @@ type library struct {
 	pending *domainRuntime.DepSyncInfo
 	calls   []string
 	held    []domain.Namespace
+	states  map[domain.Namespace]domain.ArrowState
 	onHold  func()
 }
 
@@ -132,6 +133,25 @@ func (l *library) ListRows(
 		rows = append(rows, ns)
 	}
 	return rows, l.failing["list"]
+}
+
+func (l *library) GetState(
+	_ context.Context,
+	ns domain.Namespace,
+) (domain.ArrowState, error) {
+	return l.states[ns], l.failing["state of "+ns.Ref()]
+}
+
+func (l *library) ReleaseName(
+	_ context.Context,
+	ns domain.Namespace,
+) error {
+	for to, from := range l.rows {
+		if from == ns {
+			l.rows[to] = ""
+		}
+	}
+	return nil
 }
 
 func (l *library) Retarget(

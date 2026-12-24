@@ -10,6 +10,7 @@ type MockOwnRow struct {
 	Own       domain.Namespace
 	FollowErr error
 	Followed  []string
+	WentBack  int
 }
 
 func (m *MockOwnRow) IsOwn(
@@ -21,7 +22,13 @@ func (m *MockOwnRow) IsOwn(
 func (m *MockOwnRow) Follow(
 	_ context.Context,
 	channel string,
-) error {
+) (goBack func(
+	ctx context.Context,
+) error, err error,
+) {
 	m.Followed = append(m.Followed, channel)
-	return m.FollowErr
+	return func(context.Context) error {
+		m.WentBack++
+		return nil
+	}, m.FollowErr
 }

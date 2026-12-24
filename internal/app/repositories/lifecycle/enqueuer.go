@@ -81,12 +81,23 @@ func (e *enqueuer) enqueue(
 	job.QueuedAt = time.Now().UTC()
 	err = e.queue.Enqueue(ctx, job)
 	if errors.Is(err, apperrors.ErrAlreadyExists) {
-		return e.queue.Find(ctx, job.Namespace)
+		return e.answerWithTheOther(ctx, job)
 	}
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("%s: %w", job.Verb, err)
 	}
 	return job, true, nil
+}
+
+func (e *enqueuer) answerWithTheOther(
+	ctx context.Context,
+	asked downloadjob.Job,
+) (job downloadjob.Job, queued bool, err error) {
+	current, found, err := e.queue.Find(ctx, asked.Namespace)
+	if err != nil || !found {
+		return downloadjob.Job{}, false, errors.Join(err, apperrors.NewStateViolation(string(asked.Verb), "busy with another job"))
+	}
+	return answerWith(current, asked)
 }
 
 func answerWith(

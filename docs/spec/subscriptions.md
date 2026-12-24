@@ -61,6 +61,7 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 | `arrow.measured.*` | `projectMeasured` | — | Read-model write (`Usage`) + broadcast |
 | `arrow.user_installed.*` | `projectUsage` | — | Read-model write (`UserInstalled`) + broadcast |
 | `arrow.last_used.*` | `projectUsage` | — | Read-model write (`LastUsedAt`) + broadcast |
+| `arrow.switch_forgotten.*` | `projectUsage` | — | Read-model write (`SwitchedFrom`) + broadcast |
 | `OnForget` | `projectForgotten` | — | Read-model delete, then `OnArrowRemoved` callbacks, vault `DeleteWorkDir`, broadcast (removed) |
 
 - **A callback that fails** is logged and the arrow is still written. Nothing rebuilds the catalog from the event stream, so refusing the write would hide the arrow for good, with no way left to remove it. The next event of the same arrow runs the callback again.

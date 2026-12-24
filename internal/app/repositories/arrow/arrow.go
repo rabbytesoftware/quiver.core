@@ -162,6 +162,10 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	ReleaseName(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	MarkLastUsed(
 		ctx context.Context,
 		ns domain.Namespace,

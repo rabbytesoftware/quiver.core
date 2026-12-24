@@ -32,3 +32,10 @@ func (m *MockArrow) RefetchVersion(
 ) (manifest.Fetched, error) {
 	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}, Release: release}, nil
 }
+
+func (m *MockArrow) ReleaseName(
+	context.Context,
+	domain.Namespace,
+) error {
+	return nil
+}

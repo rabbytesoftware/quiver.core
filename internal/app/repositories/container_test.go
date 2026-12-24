@@ -1542,3 +1542,45 @@ func TestWireUsage_PropagatesRegistrationErrors(
 
 	require.ErrorIs(t, c.WireUsage(), boom)
 }
+
+func TestGoOnWithJobs_ARenameThatWasCutOff(
+	t *testing.T,
+) {
+	const stable, nightly = domain.Namespace("github.com/u/app@v1"), domain.Namespace("github.com/u/app@v2")
+	testCases := []struct {
+		name  string
+		again func(
+			c *repositories.Container,
+		) error
+		want []domain.Namespace
+	}{
+		{"is finished", func(*repositories.Container) error { return nil }, []domain.Namespace{nightly}},
+		{
+			"leaves the arrow alone that was asked for again",
+			func(c *repositories.Container) error { return c.Arrow.MarkUserInstalled(t.Context(), stable) },
+			[]domain.Namespace{stable, nightly},
+		},
+		{
+			"leaves the arrow alone that was installed again without files",
+			func(c *repositories.Container) error { return c.Runtime.MarkReady(t.Context(), stable) },
+			[]domain.Namespace{stable, nightly},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := newAdoptingContainer(t, &domain.Arrow{})
+			require.NoError(t, adoptPin(c, stable))
+			require.NoError(t, c.Arrow.Retarget(t.Context(), stable, nightly, models.Release{
+				SelectorKind: domain.SelectorTagPin, Target: domain.Available{Ref: "v2", Commit: "c2"}, Manifest: []byte("v2"), Filename: "ARROW.md",
+			}))
+			require.NoError(t, tc.again(c))
+
+			c.Lifecycle.GoOnWithJobs(t.Context())
+			c.Lifecycle.GoOnWithJobs(t.Context())
+
+			rows, err := c.Arrow.ListRows(t.Context())
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.want, rows)
+		})
+	}
+}

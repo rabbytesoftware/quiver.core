@@ -83,8 +83,8 @@ Writes the row of another version of an arrow that is already in the library. `A
 | `SelectorKind` | `release.SelectorKind`, classified when the switch was accepted |
 | `UserInstalled`, `InstalledAt`, `LastUsedAt` | The old row |
 | `Stars`, `StarsCheckedAt` | The old row: both versions are of one repository |
+| `Usage` | The old row, until the folder is measured again after the last move |
 | `Available` | Nil: nothing newer was looked for |
-| `Usage` | Nil: the folder is measured again once the new version is in it |
 | `SwitchedFrom` | The old row's namespace |
 
 A `models.Release` holds all that is needed from the host, so whoever runs the switch reads it before the folder is given away and keeps it. Nothing after that needs a network.
@@ -93,7 +93,7 @@ Asking again for a switch that already wrote its row changes nothing and succeed
 
 ### `ForgetSwitch` (`arrow.switch_forgotten`)
 
-Clears `SwitchedFrom`. Before a row is written under a name, every row that was switched away from that name forgets it (`advance.ReleaseName`): the name belongs to a new arrow from then on. So `SwitchedFrom` names a row that is in the library only while a switch between the two isn't finished, and the next start can finish it ([usecases.md §8.2](usecases.md)).
+Clears `SwitchedFrom`. Before a row is written under a name, and when the arrow that has it already is added or installed again, every row that was switched away from that name forgets it (`advance.ReleaseName`): the name belongs to a new arrow from then on. So `SwitchedFrom` names a row that is in the library only while a switch between the two isn't finished, and the next start can finish it ([usecases.md §8.2](usecases.md)).
 
 ### `SetUserInstalled` (`arrow.user_installed`)
 

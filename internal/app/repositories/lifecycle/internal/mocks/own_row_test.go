@@ -16,6 +16,9 @@ func TestMockOwnRow_RemembersWhatItFollows(
 	assert.True(t, own.IsOwn("github.com/u/core@stable"))
 	assert.False(t, own.IsOwn("github.com/u/other@stable"))
 	assert.False(t, (&mocks.MockOwnRow{}).IsOwn(""))
-	assert.ErrorIs(t, own.Follow(t.Context(), "beta"), assert.AnError)
+	goBack, err := own.Follow(t.Context(), "beta")
+	assert.ErrorIs(t, err, assert.AnError)
+	assert.NoError(t, goBack(t.Context()))
+	assert.Equal(t, 1, own.WentBack)
 	assert.Equal(t, []string{"beta"}, own.Followed)
 }

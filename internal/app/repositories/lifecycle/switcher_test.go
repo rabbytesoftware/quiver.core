@@ -10,6 +10,8 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -153,7 +155,7 @@ func TestSwitch_NothingInstalled_RenamesTheRowAtOnce(
 
 	require.NoError(t, err)
 	assert.False(t, queued)
-	assert.Equal(t, downloadjob.Job{}, job)
+	assert.Equal(t, downloadjob.Job{Namespace: row, SwitchTo: switchedRow}, job)
 	assert.Equal(t, []domain.Namespace{switchedRow}, s.arrow.Retargeted)
 	assert.Empty(t, s.runtime.Inherited)
 	_, found, err := s.queue.Find(t.Context(), row)
@@ -434,4 +436,83 @@ func TestGoOnWithJobs_AQueueThatCannotBeRead_LeavesTheRenameToTheNextStart(
 	s.lc.GoOnWithJobs(ctx)
 
 	assert.Empty(t, *removed)
+}
+
+type racedQueue struct {
+	jobQueue
+	first downloadjob.Job
+	asked int
+}
+
+func (q *racedQueue) Find(
+	ctx context.Context,
+	ns domain.Namespace,
+) (job downloadjob.Job, isWaiting bool, err error) {
+	q.asked++
+	if q.asked <= looksBeforeEnqueue {
+		return downloadjob.Job{}, false, nil
+	}
+	return q.jobQueue.Find(ctx, ns)
+}
+
+const looksBeforeEnqueue = 2
+
+func TestSwitch_AnotherJobWasFaster_IsRefusedLikeAnyOther(
+	t *testing.T,
+) {
+	other := waitingSwitch()
+	other.SwitchTo = "github.com/user/app@beta"
+	testCases := map[string]struct {
+		first downloadjob.Job
+		want  error
+	}{
+		"to the same version": {waitingSwitch(), nil},
+		"to another version":  {other, apperrors.ErrStateViolation},
+		"an update":           {downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbUpdate}, apperrors.ErrStateViolation},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			s := switchingFrom(t, domain.ArrowStateReady)
+			require.NoError(t, s.queue.Enqueue(t.Context(), tc.first))
+			raced := &racedQueue{jobQueue: s.queue}
+			lc := lifecycle.New(s.arrow, s.runtime, s.graph, nil, nil, raced, t.TempDir(), &mocks.MockOwnRow{})
+
+			job, queued, err := lc.Switch(t.Context(), row, "nightly", nil)
+
+			require.ErrorIs(t, err, tc.want)
+			assert.Equal(t, tc.want == nil, queued)
+			assert.Equal(t, tc.want == nil, job.ID == "a")
+		})
+	}
+}
+
+func namedInFull(
+	_ context.Context,
+	ns domain.Namespace,
+) (manifest.Fetched, error) {
+	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns.WithRef("c9f1e2d")}, Release: domain.Available{Ref: "c9f1e2d", Commit: "c9f1e2d"}}, nil
+}
+
+func TestSwitch_AShortCommitOrOneInCapitals_AnswersWithTheRowThatIsMade(
+	t *testing.T,
+) {
+	want := row.WithRef("c9f1e2d")
+	for _, selector := range []string{"c9f1", "C9F1E2D"} {
+		renamed := switchingFrom(t, domain.ArrowStateAbsent)
+		renamed.arrow.FetchVersionFn = namedInFull
+		installed := switchingFrom(t, domain.ArrowStateReady)
+		installed.arrow.FetchVersionFn = namedInFull
+
+		once, queued, err := renamed.lc.Switch(t.Context(), row, selector, nil)
+		require.NoError(t, err)
+		assert.False(t, queued)
+		first, _, err := installed.lc.Switch(t.Context(), row, selector, nil)
+		require.NoError(t, err)
+		again, _, err := installed.lc.Switch(t.Context(), row, selector, nil)
+		require.NoError(t, err)
+
+		assert.Equal(t, want, once.SwitchTo, selector)
+		assert.Equal(t, want, first.SwitchTo, selector)
+		assert.Equal(t, first, again, selector)
+	}
 }

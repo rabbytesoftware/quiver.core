@@ -113,8 +113,21 @@ func (m *moving) finishHeld(
 	if !half.isWritten {
 		return m.folder(ctx, half.to, half.from)
 	}
+	state, err := m.runtime.GetState(ctx, half.from)
+	if err != nil {
+		return fmt.Errorf("get state of %s: %w", half.from, err)
+	}
+	if isInstalled(state) {
+		return m.arrow.ReleaseName(ctx, half.from)
+	}
 	if err := m.folder(ctx, half.from, half.to); err != nil {
 		return err
 	}
 	return m.removeOld(ctx, half.from)
+}
+
+func isInstalled(
+	state domain.ArrowState,
+) bool {
+	return state != "" && state != domain.ArrowStateAbsent && state != domain.ArrowStateRemoved
 }

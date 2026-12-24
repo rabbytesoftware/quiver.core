@@ -61,3 +61,10 @@ func (m *MockSwitchedArrow) RefetchVersion(
 	}
 	return m.RefetchVersionFn(ctx, ns, release)
 }
+
+func (m *MockSwitchedArrow) ReleaseName(
+	context.Context,
+	domain.Namespace,
+) error {
+	return nil
+}

@@ -73,10 +73,18 @@ func TestSwitch_Answers(
 			wantAsked:  askedSwitch{ns: "github.com/user/repo@stable", selector: "nightly", vars: map[string]string{"PORT": "80"}},
 		},
 		{
-			name: "renamed at once", body: `{"selector":"nightly"}`,
+			name: "renamed at once", body: `{"selector":"C9"}`,
+			job:        downloadjob.Job{Namespace: "github.com/user/repo@stable", SwitchTo: "github.com/user/repo@c9f1e2d"},
 			wantStatus: http.StatusOK,
-			wantBody:   `{"success":true,"error":null,"namespace":"github.com/user/repo@nightly"}`,
-			wantAsked:  askedSwitch{ns: "github.com/user/repo@stable", selector: "nightly"},
+			wantBody:   `{"success":true,"error":null,"namespace":"github.com/user/repo@c9f1e2d"}`,
+			wantAsked:  askedSwitch{ns: "github.com/user/repo@stable", selector: "C9"},
+		},
+		{
+			name: "quiver's own row follows it, and nothing is ahead", body: `{"selector":"beta"}`,
+			job:        downloadjob.Job{Namespace: "github.com/user/repo@beta"},
+			wantStatus: http.StatusOK,
+			wantBody:   `{"success":true,"error":null,"namespace":"github.com/user/repo@beta"}`,
+			wantAsked:  askedSwitch{ns: "github.com/user/repo@stable", selector: "beta"},
 		},
 	}
 	for _, tc := range testCases {

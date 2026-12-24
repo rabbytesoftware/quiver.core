@@ -56,7 +56,8 @@ func TestFollow_TheRowTheSettingAndTheNextStartAgree(
 	build := stableBuild()
 	require.NoError(t, selfarrow.EnsureRegistered(t.Context(), cat, &mocks.MockRuntime{}, build.Version, build.Commit, build.Channel))
 
-	require.NoError(t, selfarrow.NewFollower(cat, &mocks.MockRuntime{}, settings, build).Follow(t.Context(), "nightly-latest"))
+	goBack, err := selfarrow.NewFollower(cat, &mocks.MockRuntime{}, settings, build).Follow(t.Context(), "nightly-latest")
+	require.NoError(t, err)
 
 	want := selfNs().WithRef("nightly-latest")
 	assert.Equal(t, "nightly-latest", settings.data.Arrows.SelfUpdateChannel)
@@ -70,6 +71,10 @@ func TestFollow_TheRowTheSettingAndTheNextStartAgree(
 	require.NoError(t, err)
 	assert.Equal(t, moved, again)
 	assert.Equal(t, []domain.Namespace{want}, library(t, cat))
+
+	require.NoError(t, goBack(t.Context()))
+	assert.Empty(t, settings.data.Arrows.SelfUpdateChannel)
+	assert.Equal(t, []domain.Namespace{selfNs().WithRef("stable")}, library(t, cat))
 }
 
 func TestFollow_ARowThatCannotMove_TakesTheSettingBack(
@@ -92,7 +97,7 @@ func TestFollow_ARowThatCannotMove_TakesTheSettingBack(
 			var adopted []domain.Namespace
 			arrows := refusing("nightly-latest", &adopted)
 
-			err := selfarrow.NewFollower(arrows, &mocks.MockRuntime{}, settings, stableBuild()).Follow(t.Context(), "nightly-latest")
+			_, err := selfarrow.NewFollower(arrows, &mocks.MockRuntime{}, settings, stableBuild()).Follow(t.Context(), "nightly-latest")
 
 			require.ErrorIs(t, err, assert.AnError)
 			assert.Equal(t, tc.setting, settings.data.Arrows.SelfUpdateChannel)
@@ -126,7 +131,7 @@ func TestFollow_ABuildWithoutAVersion_IsRefused(
 ) {
 	settings := &storedSettings{}
 
-	err := selfarrow.NewFollower(nil, nil, settings, selfarrow.Build{Version: "dev"}).Follow(t.Context(), "beta")
+	_, err := selfarrow.NewFollower(nil, nil, settings, selfarrow.Build{Version: "dev"}).Follow(t.Context(), "beta")
 
 	require.ErrorIs(t, err, apperrors.ErrStateViolation)
 	assert.Zero(t, settings.saves)
@@ -141,7 +146,8 @@ func TestFollow_ACallerThatLeaves_StopsNothingHalfWay(
 	ctx, leave := context.WithCancel(t.Context())
 	leave()
 
-	require.NoError(t, selfarrow.NewFollower(cat, &mocks.MockRuntime{}, &storedSettings{data: config.Defaults()}, build).Follow(ctx, "beta"))
+	_, err := selfarrow.NewFollower(cat, &mocks.MockRuntime{}, &storedSettings{data: config.Defaults()}, build).Follow(ctx, "beta")
+	require.NoError(t, err)
 
 	assert.Equal(t, []domain.Namespace{selfNs().WithRef("beta")}, library(t, cat))
 }

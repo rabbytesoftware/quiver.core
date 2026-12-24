@@ -303,7 +303,7 @@ Body: `{"selector": "nightly", "variables": {"PORT": "8080"}}`. `selector` is wh
 | The arrow is | Answer |
 |---|---|
 | Installed | **202** with `data.job_id`. The switch is a job of the download queue (§6.8). Asking for the same switch again before the job ends answers with the same id |
-| Only in the library | **200**. It has its new name already, in `namespace`, and there is no job |
+| Only in the library | **200**. It has its new name already, and there is no job. `namespace` is the row that was made: a short commit is written out, one in capitals is in small letters |
 
 When the job is done the arrow is `{ns}` with the new selector, and the old name is gone. On `/v0/arrow` the new row's message has `replaces` with the old name ([websocket.md](websocket.md)). What happens in which order is in [usecases.md §8.2](usecases.md).
 
@@ -313,7 +313,7 @@ When the job is done the arrow is `{ns}` with the new selector, and the old name
 | 404 | `not_found` | The arrow isn't in the library, or the version it would go to can't be found |
 | 409 | `already_exists` | The new name is in the library already |
 | 422 | `arrow_running`, `method_running` | It runs, or a method runs beside it |
-| 422 | `state_violation` | It is busy, or another job of it waits |
+| 422 | `state_violation` | It is busy, or another job of it waits, also one that was put in the queue at the same moment |
 | 422 | `version_needed` | Another arrow names this version, or keeps it for its files. `detail.namespaces` says who |
 | 422 | what an update is refused for | A missing value, a port that is taken, no target for this platform |
 | 502 | `fetch_failed` | The repository can't be read |
@@ -321,7 +321,7 @@ When the job is done the arrow is `{ns}` with the new selector, and the old name
 
 Quiver's own arrow follows a channel only (400 `channel_not_found` otherwise). Its switch writes `arrows.self_update_channel`, moves the row at once and answers with the job of an **update**, or 200 when nothing is ahead ([versioning.md §10.2](manifests/v0/versioning.md)).
 
-Every rule is asked again when the job's turn comes. What refuses it then is the job's `failure`, and nothing was changed. While the steps run and the arrow is moved, every other request for the old or the new name answers `state_violation`.
+Every rule is asked again when the job's turn comes. What refuses it then is the job's `failure`, and nothing was changed. While the steps run and the arrow is moved, every other request for the old or the new name answers `state_violation`. When the person has the arrow's app open once the steps have ended, the job stays `installing` and moves nothing. The old name is free meanwhile, so the app can be stopped, and the switch goes on by itself when it has ended.
 
 #### POST /arrow/{ns}/manifest/validate — Validate
 

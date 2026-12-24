@@ -38,6 +38,10 @@ type Cataloguing interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	ReleaseName(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 }
 
 type cataloguing struct {
@@ -119,6 +123,9 @@ func (c *cataloguing) addArrowCommand(
 	ns domain.Namespace,
 	arrow *domain.Arrow,
 ) error {
+	if err := c.ReleaseName(ctx, ns); err != nil {
+		return fmt.Errorf("add arrow: %w", err)
+	}
 	existing, err := c.axArrow.Get(ctx, ns.String())
 	if errors.Is(err, asynxModels.ErrNotFound) {
 		return c.create(ctx, ns, arrow)
@@ -138,9 +145,6 @@ func (c *cataloguing) create(
 	ns domain.Namespace,
 	arrow *domain.Arrow,
 ) error {
-	if err := advance.ReleaseName(ctx, c.store.ListRepository, c.axArrow, ns); err != nil {
-		return fmt.Errorf("add arrow: %w", err)
-	}
 	stars, checkedAt := c.knownStars(ctx, ns)
 	_, err := c.axArrow.SendWait(ctx, arrowcmds.AddArrow{
 		Namespace:      ns,
@@ -196,6 +200,13 @@ func (c *cataloguing) orderRemoval(
 	return fmt.Errorf("order the removal of its folder: %w: %w", apperrors.ErrWorkDirUnavailable, err)
 }
 
+func (c *cataloguing) ReleaseName(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return advance.ReleaseName(ctx, c.store.ListRepository, c.axArrow, ns)
+}
+
 func (c *cataloguing) MarkUserInstalled(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -203,6 +214,9 @@ func (c *cataloguing) MarkUserInstalled(
 	current, err := c.axArrow.Get(ctx, ns.String())
 	if err != nil {
 		return fmt.Errorf("mark user installed %s: %w", ns, advance.MapGetErr(err))
+	}
+	if err := c.ReleaseName(ctx, ns); err != nil {
+		return fmt.Errorf("mark user installed %s: %w", ns, err)
 	}
 	if current.UserInstalled {
 		return nil

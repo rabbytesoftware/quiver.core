@@ -13,6 +13,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func ownRow(
@@ -128,20 +129,56 @@ func lockedSetting(
 	s.own.FollowErr = assert.AnError
 }
 
-func TestSwitch_CoresOwnRowWaitsForItsUpdate(
+func TestSwitch_CoresOwnRowWaitsForItsUpdate_IsRefused(
+	t *testing.T,
+) {
+	for _, selector := range []string{row.Ref(), "nightly"} {
+		s := ownRow(t, domain.ArrowStateReady, domain.SelectorOrderedChannel)
+		require.NoError(t, s.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbUpdate}))
+
+		_, queued, err := s.lc.Switch(t.Context(), row, selector, nil)
+
+		require.ErrorIs(t, err, apperrors.ErrStateViolation, selector)
+		require.ErrorContains(t, err, "waiting for its update")
+		assert.False(t, queued)
+		assert.Empty(t, s.own.Followed)
+	}
+}
+
+func TestSwitch_CoresOwnRowAndItsUpdateIsRefused_NothingIsFollowed(
 	t *testing.T,
 ) {
 	s := ownRow(t, domain.ArrowStateReady, domain.SelectorOrderedChannel)
-	require.NoError(t, s.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbUpdate}))
+	s.runtime.PrepareFn = func(
+		context.Context,
+		domainRuntime.RunOrder,
+	) error {
+		return apperrors.ErrMissingVariable
+	}
 
-	same, queued, err := s.lc.Switch(t.Context(), row, row.Ref(), nil)
-	require.NoError(t, err)
-	assert.True(t, queued)
-	assert.Equal(t, "a", same.ID)
+	_, _, err := s.lc.Switch(t.Context(), row, "nightly", nil)
 
-	_, _, err = s.lc.Switch(t.Context(), row, "nightly", nil)
-	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+	require.ErrorIs(t, err, apperrors.ErrMissingVariable)
 	assert.Empty(t, s.own.Followed)
+}
+
+func TestSwitch_CoresOwnRowAndItsUpdateFailsAfterAll_GoesBack(
+	t *testing.T,
+) {
+	s := ownRow(t, domain.ArrowStateReady, domain.SelectorOrderedChannel)
+	s.arrow.CheckAvailableFn = func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Available, error) {
+		return nil, apperrors.ErrFetchFailed
+	}
+
+	_, queued, err := s.lc.Switch(t.Context(), row, "nightly", nil)
+
+	require.ErrorIs(t, err, apperrors.ErrFetchFailed)
+	assert.False(t, queued)
+	assert.Equal(t, []string{"nightly"}, s.own.Followed)
+	assert.Equal(t, 1, s.own.WentBack)
 }
 
 func TestSwitch_CoresOwnRowIsHeld_IsRefused(

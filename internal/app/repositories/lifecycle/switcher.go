@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget"
@@ -27,6 +28,10 @@ func (s *switcher) Switch(
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("switch: %w", err)
 	}
+	job, err = s.settled(ctx, job)
+	if err != nil {
+		return downloadjob.Job{}, false, fmt.Errorf("switch: %w", err)
+	}
 	renamed := downloadjob.Job{}
 	job, queued, err = s.enqueue(ctx, job, func(
 		ctx context.Context,
@@ -39,7 +44,29 @@ func (s *switcher) Switch(
 	if err != nil || queued {
 		return job, queued, err
 	}
-	return downloadjob.Job{}, false, s.retarget.Rename(ctx, renamed)
+	if err := s.retarget.Rename(ctx, renamed); err != nil {
+		return downloadjob.Job{}, false, err
+	}
+	return downloadjob.Job{Namespace: renamed.Namespace, SwitchTo: renamed.SwitchTo}, false, nil
+}
+
+func (s *switcher) settled(
+	ctx context.Context,
+	job downloadjob.Job,
+) (downloadjob.Job, error) {
+	current, isWaiting, err := s.queue.Find(ctx, job.Namespace)
+	if err != nil {
+		return downloadjob.Job{}, err
+	}
+	if !isWaiting || current.Verb != downloadjob.VerbSwitch || strings.EqualFold(current.SwitchTo.String(), job.SwitchTo.String()) {
+		return job, nil
+	}
+	version, err := s.arrow.FetchVersion(ctx, job.SwitchTo)
+	if err != nil {
+		return downloadjob.Job{}, err
+	}
+	job.SwitchTo = version.Arrow.Namespace
+	return job, nil
 }
 
 func (s *switcher) asked(

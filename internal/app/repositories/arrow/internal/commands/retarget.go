@@ -44,7 +44,7 @@ func (c Retarget) EmitEvent(
 	next.Stars = c.Previous.Stars
 	next.StarsCheckedAt = c.Previous.StarsCheckedAt
 	next.Available = nil
-	next.Usage = nil
+	next.Usage = c.Previous.Usage
 	next.SwitchedFrom = c.Previous.Namespace
 	return next
 }

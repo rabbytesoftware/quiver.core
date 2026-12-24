@@ -19,7 +19,9 @@ type Follower interface {
 	Follow(
 		ctx context.Context,
 		channel string,
-	) error
+	) (goBack func(
+		ctx context.Context,
+	) error, err error)
 }
 
 type follower struct {
@@ -48,19 +50,22 @@ func (f *follower) IsOwn(
 func (f *follower) Follow(
 	ctx context.Context,
 	channel string,
-) error {
+) (goBack func(
+	ctx context.Context,
+) error, err error,
+) {
 	if !f.build.isStamped() {
-		return apperrors.NewStateViolation("switch", "run by a build without a version")
+		return nil, apperrors.NewStateViolation("switch", "run by a build without a version")
 	}
 	ctx = context.WithoutCancel(ctx)
 	previous, err := f.configure(channel)
 	if err != nil {
-		return fmt.Errorf("follow %s: %w", channel, err)
+		return nil, fmt.Errorf("follow %s: %w", channel, err)
 	}
 	if err := f.register(ctx, channel); err != nil {
-		return errors.Join(fmt.Errorf("follow %s: %w", channel, err), f.goBack(ctx, previous))
+		return nil, errors.Join(fmt.Errorf("follow %s: %w", channel, err), f.goBack(ctx, previous))
 	}
-	return nil
+	return func(ctx context.Context) error { return f.goBack(context.WithoutCancel(ctx), previous) }, nil
 }
 
 func (f *follower) configure(
