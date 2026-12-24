@@ -2,7 +2,6 @@ package jobrunner
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -112,20 +111,39 @@ func TestLedger_AnUnrelatedWake_LeavesAnEntryItsOwnTime(
 	})
 }
 
-func TestLedger_WritesOfOneJobAtOnce_LeaveNoTimeWithoutAnEntry(
+func TestLedger_APauseThatLostItsEntry_EndsOnceAndBeginsNoOther(
 	t *testing.T,
 ) {
-	book := newLedger(nil, func() {}, afterwards)
-	defer book.close()
-	var writers sync.WaitGroup
-	for i := range 64 {
-		entry := &writes{fails: i % 2, reason: assert.AnError}
-		writers.Go(func() { book.write(t.Context(), "a", entry.entry) })
+	succeed := func(context.Context) error { return nil }
+	tests := map[string]struct {
+		meanwhile func(book *ledger)
+		wakes     int
+	}{
+		"another write went through": {func(book *ledger) { book.write(t.Context(), "a", succeed) }, 0},
+		"its entry was taken away":   {func(book *ledger) { delete(book.open, "a") }, 1},
 	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) { checkLostPause(t, tc.meanwhile, tc.wakes) })
+	}
+}
 
-	writers.Wait()
+func checkLostPause(
+	t *testing.T,
+	meanwhile func(book *ledger),
+	want int,
+) {
+	t.Helper()
+	wakes, pauses := 0, []func(){}
+	book := newLedger(nil, func() { wakes++ }, func(_ time.Duration, then func()) { pauses = append(pauses, then) })
+	book.write(t.Context(), "a", func(context.Context) error { return assert.AnError })
+	meanwhile(book)
 
-	assert.Equal(t, len(book.open), len(book.paused))
+	pauses[0]()
+	book.retry(t.Context())
+
+	assert.Equal(t, want, wakes)
+	assert.Len(t, pauses, 1)
+	assert.Empty(t, book.paused)
 }
 
 func TestLedger_AFailedQueue_IsTriedOnceForEachPause(
