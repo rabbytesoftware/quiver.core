@@ -204,6 +204,7 @@ func collectEvents(
 ) testRecord {
 	var rec testRecord
 	for e := range exec.Events() {
+		e.Answer(nil)
 		switch e.Kind {
 		case EventKindStepStarted:
 			rec.Started = append(rec.Started, e.StepIndex)
@@ -281,6 +282,7 @@ func awaitProgram(
 	told int,
 ) domainRuntime.Process {
 	for ev := range run.Events() {
+		ev.Answer(nil)
 		if ev.Kind != EventKindPID {
 			continue
 		}

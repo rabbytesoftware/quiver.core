@@ -9,11 +9,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
@@ -136,7 +134,6 @@ func TestAttributesOf_EveryStep_OpensNoConsoleWindow(
 	attributes := attributesOf(config)
 
 	require.NotZero(t, attributes.CreationFlags&windows.CREATE_NO_WINDOW)
-	require.NotZero(t, attributes.CreationFlags&windows.CREATE_SUSPENDED)
 	require.False(t, attributes.HideWindow, "it would hide the window of a program with one")
 	require.NotSame(t, attributes, attributesOf(config))
 }
@@ -153,20 +150,4 @@ func TestWindowsShellCommandLine_GoEscapingWouldMangleTheProbe(t *testing.T) {
 	if got := windowsShellCommandLine([]string{desktopProbe}); strings.Contains(got, `\"`) {
 		t.Errorf("windowsShellCommandLine() = %s, want the command's own quotes left alone", got)
 	}
-}
-
-func TestNew_CannotBeRecognised_NeverRan(
-	t *testing.T,
-) {
-	mark := filepath.Join(t.TempDir(), "mark")
-	blind := func(
-		int,
-	) (domainRuntime.ProcessID, error) {
-		return domainRuntime.ProcessID{}, os.ErrPermission
-	}
-
-	_, err := New(t.Context(), shell("echo ran > "+mark), domainRuntime.Family{}, blind, open, testGrace)
-
-	require.ErrorIs(t, err, os.ErrPermission)
-	assert.NoFileExists(t, mark)
 }

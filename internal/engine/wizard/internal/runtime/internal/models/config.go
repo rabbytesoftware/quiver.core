@@ -4,6 +4,7 @@ import (
 	"os"
 	"time"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 )
 
@@ -19,6 +20,9 @@ type Config struct {
 	IsApart   func(
 		entry proclist.Entry,
 	) bool
+	Record func(
+		process domainRuntime.Process,
+	) error
 }
 
 func NewConfig(
@@ -28,7 +32,14 @@ func NewConfig(
 		Command: command,
 		WorkDir: ".",
 		Env:     make(map[string]string),
+		Record:  forNobody,
 	}
+}
+
+func forNobody(
+	domainRuntime.Process,
+) error {
+	return nil
 }
 
 func (c *Config) Validate() error {

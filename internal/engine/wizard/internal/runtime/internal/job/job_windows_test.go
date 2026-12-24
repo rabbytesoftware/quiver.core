@@ -91,3 +91,30 @@ func TestTake_NobodyHasTheNumber_Fails(
 ) {
 	assert.ErrorContains(t, opened(t, domainRuntime.ProcessID{Birth: t.Name()}).Take(0), "job: open 0")
 }
+
+func TestClose_OnlyWhoMayOutliveItGoesOn(
+	t *testing.T,
+) {
+	kept, endKept := waiting(t)
+	ended, _ := waiting(t)
+	keeping, ending := opened(t, kept), opened(t, ended)
+	require.NoError(t, keeping.Take(kept.PID))
+	require.NoError(t, ending.Take(ended.PID))
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(kept.PID))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = windows.CloseHandle(handle) })
+	gone, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(ended.PID))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = windows.CloseHandle(gone) })
+
+	require.NoError(t, keeping.LetOutlive())
+	keeping.Close()
+	ending.Close()
+
+	_, err = windows.WaitForSingleObject(gone, windows.INFINITE)
+	require.NoError(t, err)
+	state, err := windows.WaitForSingleObject(handle, 0)
+	require.NoError(t, err)
+	assert.Equal(t, uint32(windows.WAIT_TIMEOUT), state)
+	endKept()
+}

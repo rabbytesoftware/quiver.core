@@ -3,6 +3,7 @@ package stopping
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -221,6 +222,16 @@ func signalsAndSays(
 	return domainRuntime.ExecutionOutcomeSuccess
 }
 
+func refusalsOf(
+	exec *models.ExecutionImpl,
+) int {
+	return len(slices.DeleteFunc(failuresOf(exec), func(
+		ev models.Event,
+	) bool {
+		return !errors.Is(ev.Err, ErrNotRecognised)
+	}))
+}
+
 func TestStop_NobodyKnowsWhoseTheNumberIs_NeverSignalsAndSaysStoppedOnlyWhenItIsFree(
 	t *testing.T,
 ) {
@@ -248,11 +259,7 @@ func TestStop_NobodyKnowsWhoseTheNumberIs_NeverSignalsAndSaysStoppedOnlyWhenItIs
 			assert.Equal(t, tc.outcome, outcome)
 			assert.Equal(t, tc.left, exec.Left())
 			assert.Empty(t, tc.program.signals)
-			failed := failuresOf(exec)
-			require.Len(t, failed, tc.failed)
-			for _, ev := range failed {
-				assert.ErrorIs(t, ev.Err, ErrNotRecognised)
-			}
+			assert.Equal(t, tc.failed, refusalsOf(exec))
 		})
 	}
 }
@@ -271,4 +278,18 @@ func TestStop_CoreEndsWhileNobodyKnowsWhoseItIs_KeepsTheOutcome(
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, outcome)
 	assert.Equal(t, &unidentified, exec.Left())
 	assert.Empty(t, failuresOf(exec))
+}
+
+func TestStop_TheNumberIsTakenByOneThatCannotBeRead_IsNotStopped(
+	t *testing.T,
+) {
+	unidentified := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42}}}
+	exec := models.NewExecution(2)
+	programs := &fakeRuntime{program: &fakeProgram{}, unread: os.ErrPermission}
+
+	outcome := New(fakeRunner{run: onlySteps}, programs).Stop(t.Context(), requestOf(unidentified), nil, exec)
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, outcome)
+	assert.Equal(t, &unidentified, exec.Left())
+	assert.Equal(t, 1, refusalsOf(exec))
 }

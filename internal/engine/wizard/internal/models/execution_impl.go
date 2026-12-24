@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"sync"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -60,6 +61,20 @@ func (e *ExecutionImpl) Emit(
 ) {
 	e.note(ev)
 	e.events <- ev
+}
+
+func (e *ExecutionImpl) Record(
+	ctx context.Context,
+	process domainRuntime.Process,
+) error {
+	saved := make(chan error, 1)
+	e.Emit(Event{Kind: EventKindPID, Process: process, Saved: saved})
+	select {
+	case err := <-saved:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (e *ExecutionImpl) note(

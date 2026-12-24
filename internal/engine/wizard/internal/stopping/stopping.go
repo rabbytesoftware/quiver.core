@@ -70,14 +70,13 @@ func (s *stopping) withoutIdentity(
 		return s.runner.Run(ctx, req, nil, exec)
 	}
 
-	program := s.whoeverHas(process.PID)
-	outcome := s.runner.Run(ctx, req, stranger{program: program}, exec)
+	whose := strangerWith(s.runtime, process.PID)
+	outcome := s.runner.Run(ctx, req, whose, exec)
 	var err error
 	if outcome == domainRuntime.ExecutionOutcomeSuccess {
-		err = program.AwaitEnd(ctx, models.SignalPatience)
+		err = whose.await(ctx, models.SignalPatience)
 	}
-	program.Look()
-	if program.Left() == nil {
+	if !whose.isThere() {
 		return outcome
 	}
 	exec.Leave(&process)
@@ -88,16 +87,6 @@ func (s *stopping) withoutIdentity(
 		tellFailed(req, exec, fmt.Errorf("%w: %w", ErrNotRecognised, err))
 	}
 	return domainRuntime.ExecutionOutcomeFailed
-}
-
-func (s *stopping) whoeverHas(
-	pid int,
-) runtime.Program {
-	found, err := s.runtime.Identify(pid)
-	if err != nil {
-		found = domainRuntime.ProcessID{}
-	}
-	return s.runtime.Program(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: found}})
 }
 
 func tellFailed(

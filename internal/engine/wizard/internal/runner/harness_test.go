@@ -71,6 +71,7 @@ func collectEvents(
 ) testRecord {
 	var rec testRecord
 	for e := range exec.Events() {
+		e.Answer(nil)
 		rec.add(e)
 	}
 	rec.Outcome = exec.Outcome()

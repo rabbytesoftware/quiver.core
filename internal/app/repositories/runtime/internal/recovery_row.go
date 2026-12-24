@@ -98,6 +98,10 @@ func (r *recovery) stopping(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	process := rt.Process
+	if process != nil && r.isUnidentified(process) {
+		r.record(ctx, rt, runtimecmds.RecordDetached{Namespace: ns})
+		return
+	}
 	if process == nil && r.isUnidentified(processOf(rt.Execution)) {
 		r.recognise(ctx, ns, rt, rt.Execution.PID)
 		return

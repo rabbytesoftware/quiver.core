@@ -40,7 +40,10 @@ func (p *progress) apply(
 		p.advance(ctx, evt, domainRuntime.StepStatusRunning)
 	case wizardPkg.EventKindPID:
 		p.process = evt.Process
-		p.advance(ctx, evt, domainRuntime.StepStatusRunning)
+		cmd := p.command(ctx, evt, domainRuntime.StepStatusRunning)
+		err := p.owner.try(ctx, cmd)
+		evt.Answer(err)
+		p.owner.tell(ctx, cmd, err)
 	case wizardPkg.EventKindStepCompleted:
 		p.process = domainRuntime.Process{}
 		p.advance(ctx, evt, domainRuntime.StepStatusCompleted)
@@ -56,6 +59,14 @@ func (p *progress) advance(
 	evt wizardPkg.Event,
 	status domainRuntime.StepStatus,
 ) {
+	p.owner.send(ctx, p.command(ctx, evt, status))
+}
+
+func (p *progress) command(
+	ctx context.Context,
+	evt wizardPkg.Event,
+	status domainRuntime.StepStatus,
+) side.Advance {
 	cmd := side.Advance{
 		Namespace:   p.ns,
 		ExecutionID: p.run.ID,
@@ -75,5 +86,5 @@ func (p *progress) advance(
 	if evt.Note != "" {
 		cmd.Note = &evt.Note
 	}
-	p.owner.send(ctx, cmd)
+	return cmd
 }

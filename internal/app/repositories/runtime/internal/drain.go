@@ -88,6 +88,7 @@ func (d *drain) apply(
 ) {
 	d.noteWriters(ctx, evt.Writers())
 	if d.report.superseded {
+		evt.Answer(apperrors.ErrExecutionSuperseded)
 		return
 	}
 	d.report.observe(evt)
@@ -159,11 +160,13 @@ func (d *drain) pid(
 	ctx context.Context,
 	evt wizardPkg.Event,
 ) {
-	d.dropped(ctx, "pid", SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordPID{
+	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordPID{
 		Namespace:   d.ns,
 		ExecutionID: d.executionID,
 		Process:     evt.Process,
-	}))
+	})
+	evt.Answer(err)
+	d.dropped(ctx, "pid", err)
 }
 
 func (d *drain) openedSurface(

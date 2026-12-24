@@ -141,6 +141,7 @@ func TestUninstall_HandsOverToACopyOfItself_IsWaitedFor(
 		runStep("(read line < '"+asked.path+"'; rm '"+program+"') & exit 0"), runStep("test ! -e '"+program+"'")))
 	pids := 0
 	for ev := range run.Events() {
+		ev.Answer(nil)
 		if ev.Kind != EventKindPID {
 			continue
 		}

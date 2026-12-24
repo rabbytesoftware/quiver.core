@@ -220,6 +220,7 @@ func TestStart_FetchChecksumMismatch_FailedEventCarriesSentinel(
 	var failure error
 	exec := newTestWizard(t).Start(context.Background(), req)
 	for e := range exec.Events() {
+		e.Answer(nil)
 		if e.Kind == EventKindStepFailed {
 			failure = e.Err
 		}
@@ -354,6 +355,7 @@ func TestStop_RunHasMoreSteps_NoneOfThemBegins(
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, runSync(t.Context(), w, stopRequest(req)).Outcome)
 
 	for ev := range run.Events() {
+		ev.Answer(nil)
 		assert.NotEqual(t, EventKindStepStarted, ev.Kind)
 		if ev.Kind != EventKindPID {
 			continue

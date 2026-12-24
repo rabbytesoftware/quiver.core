@@ -2,6 +2,7 @@ package runtimeinternal
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 	"time"
@@ -14,6 +15,11 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
+)
+
+const (
+	theFirst = 1
+	theLast  = 0
 )
 
 func (r *recovery) isUnidentified(
@@ -75,13 +81,16 @@ func (r *recovery) writtenAt(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (at time.Time, err error) {
-	err = r.axRuntime.Replay(ctx, ns.String(), 1, 0, func(
+	err = r.axRuntime.Replay(ctx, ns.String(), theFirst, theLast, func(
 		_ context.Context,
 		evt asynxModels.Event[domainRuntime.ArrowRuntime],
 	) {
 		at = evt.OccurredAt
 	})
-	return at, err
+	if err != nil {
+		return time.Time{}, fmt.Errorf("crash recovery: events of %s: %w", ns, err)
+	}
+	return at, nil
 }
 
 func identifying(

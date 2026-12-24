@@ -4,10 +4,11 @@ package process
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -98,39 +99,14 @@ func TestAttributesOf_EveryProgramLeadsAGroupOfItsOwn(
 	assert.Equal(t, &syscall.SysProcAttr{Setpgid: true}, attributesOf(models.NewConfig(nil)))
 }
 
-func TestNew_CannotBeRecognised_EndsWhatItStartedToo(
+func TestNew_WhatTheProgramSees_IsAsIfNothingHadHeldIt(
 	t *testing.T,
 ) {
-	printed, out, err := os.Pipe()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = printed.Close() })
-	config := shell("(echo here; exec tail -f /dev/null) & wait")
-	config.Output = out
-	blind := func(
-		int,
-	) (domainRuntime.ProcessID, error) {
-		_, err := printed.Read(make([]byte, 1))
-		return domainRuntime.ProcessID{}, errors.Join(os.ErrPermission, err)
-	}
+	printed, exit := printedBy(t, shell("(true <&3) 2>/dev/null && echo open; echo $0 $PPID $(ps -o pgid= -p $$) $$"))
+	fields := strings.Fields(printed)
 
-	_, err = New(t.Context(), config, domainRuntime.Family{}, blind, open, testGrace)
-
-	require.ErrorIs(t, err, os.ErrPermission)
-	require.NoError(t, out.Close())
-	_, err = io.Copy(io.Discard, printed)
-	assert.NoError(t, err)
-}
-
-func TestStart_CannotBeRecognisedAndLeftItsGroup_IsEndedAllTheSame(
-	t *testing.T,
-) {
-	proc := newBaseProcess(t.Context(), models.NewConfig([]string{"sleep", "300"}), open, testGrace)
-	proc.cmd.SysProcAttr = nil
-	blind := func(
-		int,
-	) (domainRuntime.ProcessID, error) {
-		return domainRuntime.ProcessID{}, os.ErrPermission
-	}
-
-	assert.ErrorIs(t, proc.start(t.Context(), blind), os.ErrPermission)
+	assert.Equal(t, 0, exit)
+	require.Len(t, fields, 4)
+	assert.Equal(t, []string{"sh", strconv.Itoa(os.Getpid())}, fields[:2])
+	assert.Equal(t, fields[2], fields[3])
 }

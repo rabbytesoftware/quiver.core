@@ -36,10 +36,12 @@ func pendingSteps() []domainRuntime.StepProgress {
 func TestRecover_SavedWithoutABirth_IsTakenBackOnlyWhenItIsRecognised(
 	t *testing.T,
 ) {
+	wasDetached := savedWithoutABirth(domain.ArrowStateStopping, domain.MethodStop, pendingSteps())
 	unknown := &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: arrowPID}}}
 	known := started(arrowPID)
 	withWindow := known
 	withWindow.HasInterface = true
+	wasDetached.Process = unknown
 	tests := map[string]struct {
 		row     domainRuntime.ArrowRuntime
 		knows   bool
@@ -70,6 +72,10 @@ func TestRecover_SavedWithoutABirth_IsTakenBackOnlyWhenItIsRecognised(
 		},
 		"stopping, the number may be a stop step's own": {
 			row: savedWithoutABirth(domain.ArrowStateStopping, domain.MethodStop, startedSteps()), knows: true,
+			state: domain.ArrowStateDetached, process: unknown,
+		},
+		"stopping, it was detached before": {
+			row: wasDetached, knows: true,
 			state: domain.ArrowStateDetached, process: unknown,
 		},
 		"stopping, gone": {

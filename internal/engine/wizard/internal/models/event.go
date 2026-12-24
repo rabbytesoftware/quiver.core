@@ -29,6 +29,15 @@ type Event struct {
 	Note      string
 	Outcome   domainRuntime.ExecutionOutcome
 	Surface   *domainRuntime.Surface
+	Saved     chan<- error
+}
+
+func (e Event) Answer(
+	err error,
+) {
+	if e.Saved != nil {
+		e.Saved <- err
+	}
 }
 
 func (e Event) Writers() []domainRuntime.ProcessID {

@@ -32,6 +32,9 @@ type baseProcess struct {
 	isApart  func(
 		entry proclist.Entry,
 	) bool
+	record func(
+		process domainRuntime.Process,
+	) error
 	started domainRuntime.Process
 	known   chan struct{}
 	moved   chan domainRuntime.Process
@@ -78,6 +81,7 @@ func newBaseProcess(
 		patience: config.Patience,
 		grace:    grace,
 		isApart:  config.IsApart,
+		record:   config.Record,
 		known:    make(chan struct{}),
 		moved:    make(chan domainRuntime.Process, 1),
 		done:     make(chan struct{}),
@@ -109,36 +113,56 @@ func (p *baseProcess) start(
 	ctx context.Context,
 	identify Identify,
 ) error {
-	if err := p.cmd.Start(); err != nil {
+	held, err := newLeash(p.cmd)
+	if err != nil {
 		return fmt.Errorf("process: start: %w", err)
 	}
+	if err := p.cmd.Start(); err != nil {
+		held.release()
+		return fmt.Errorf("process: start: %w", err)
+	}
+	held.listened()
 
-	identity, err := identify(p.cmd.Process.Pid)
-	if err != nil {
-		return p.giveUp(fmt.Errorf("process: identify: %w", err))
-	}
-	p.started.ProcessID, p.started.Group = identity, identity.PID
-	p.current = p.started
-	release, err := hold(p.started)
-	if err != nil {
-		slog.WarnContext(ctx, "wizard: what a program starts can be told only by who started it", "pid", identity.PID, "err", err)
-	}
-	if err := letRun(identity.PID); err != nil {
-		release()
+	if err := p.meet(ctx, identify, held); err != nil {
+		held.release()
 		return p.giveUp(err)
 	}
 	close(p.known)
-	go p.watchExit(ctx, release)
+	go p.watchExit(ctx, held.release)
 	return nil
+}
+
+func (p *baseProcess) meet(
+	ctx context.Context,
+	identify Identify,
+	held *leash,
+) error {
+	identity, err := identify(p.cmd.Process.Pid)
+	if err != nil {
+		return fmt.Errorf("process: identify: %w", err)
+	}
+	p.started.ProcessID, p.started.Group = identity, identity.PID
+	p.current = p.started
+	if err := held.hold(p.started); err != nil {
+		slog.WarnContext(ctx, "wizard: what a program starts can be told only by who started it", "pid", identity.PID, "err", err)
+	}
+	if err := p.record(p.started); err != nil {
+		return fmt.Errorf("process: record %d: %w", identity.PID, err)
+	}
+	return held.letRun(identity.PID)
 }
 
 func (p *baseProcess) giveUp(
 	cause error,
 ) error {
-	err := errors.Join(cause, p.endAll())
+	err := p.endFirst()
 	close(p.known)
+	if err != nil {
+		go func() { _ = p.cmd.Wait() }()
+		return errors.Join(cause, err)
+	}
 	_ = p.cmd.Wait()
-	return err
+	return cause
 }
 
 func (p *baseProcess) kill(
@@ -294,17 +318,70 @@ func (p *baseProcess) watchExit(
 	release func(),
 ) {
 	defer release()
-	if err := awaitFirst(p.started.PID); err != nil {
-		slog.WarnContext(ctx, "wizard: the end of a program is looked for instead of waited for", "pid", p.started.PID, "err", err)
+	defer close(p.done)
+	ended := make(chan error, 1)
+	go func() { ended <- awaitFirst(p.started.PID) }()
+	if !p.isFirstGone(ctx, ended) {
+		p.left = p.stillThere()
+		go p.reap(ended)
+		return
 	}
 	p.noteFirstOver()
 	p.awaitRest(ctx)
 	_ = p.cmd.Wait()
+	p.noteExit(p.cmd.ProcessState.ExitCode())
+}
 
+func (p *baseProcess) isFirstGone(
+	ctx context.Context,
+	ended <-chan error,
+) bool {
+	select {
+	case err := <-ended:
+		return p.saw(ctx, err)
+	case <-ctx.Done():
+	}
+
+	lingering, enough := context.WithCancel(context.WithoutCancel(ctx))
+	defer enough()
+	isOver := make(chan bool, 1)
+	go func() { isOver <- p.open(p.latest()).Linger(lingering, followPoll, p.grace, tellNobody) }()
+	select {
+	case err := <-ended:
+		return p.saw(ctx, err)
+	case isGone := <-isOver:
+		return isGone && p.saw(ctx, <-ended)
+	}
+}
+
+func (p *baseProcess) saw(
+	ctx context.Context,
+	err error,
+) bool {
+	if err != nil {
+		slog.WarnContext(ctx, "wizard: the end of a program is looked for instead of waited for", "pid", p.started.PID, "err", err)
+	}
+	return true
+}
+
+func tellNobody(
+	domainRuntime.Process,
+) {
+}
+
+func (p *baseProcess) reap(
+	ended <-chan error,
+) {
+	<-ended
+	_ = p.cmd.Wait()
+}
+
+func (p *baseProcess) noteExit(
+	code int,
+) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.exitCode = p.cmd.ProcessState.ExitCode()
-	close(p.done)
+	p.exitCode = code
 }
 
 func (p *baseProcess) awaitRest(

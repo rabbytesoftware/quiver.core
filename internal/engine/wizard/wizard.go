@@ -285,7 +285,11 @@ func (w *wizard) Recognise(
 		slog.WarnContext(ctx, "wizard: running programs can't be listed", "err", err)
 		return domainRuntime.Process{}, false
 	}
-	at := slices.IndexFunc(running, func(program wizrt.Entry) bool { return program.PID == request.PID })
+	at := slices.IndexFunc(running, func(
+		program wizrt.Entry,
+	) bool {
+		return program.PID == request.PID
+	})
 	if at < 0 || request.WorkDir == "" || !running[at].StartedAt.Before(request.Before) {
 		return domainRuntime.Process{}, false
 	}
@@ -294,7 +298,11 @@ func (w *wizard) Recognise(
 	process := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: running[at].ProcessID, Own: own}}
 	program := w.runtime.Program(process)
 	program.Look()
-	return process, sighting.Belongs(program.Rest(), w.runtime.FolderOf(request.PID), own)
+	left := program.Left()
+	if left == nil || !sighting.Belongs(program.Rest(), w.runtime.FolderOf(request.PID), own) {
+		return domainRuntime.Process{}, false
+	}
+	return *left, true
 }
 
 func (w *wizard) Attach(

@@ -1,6 +1,7 @@
 package process
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -210,6 +211,96 @@ func TestNew_CannotBeRecognised_DoesNotStayRunning(
 	require.ErrorIs(t, err, os.ErrPermission)
 	require.True(t, started.IsIdentified())
 	assert.False(t, list.IsRunning(started))
+}
+
+func unrecognised(
+	int,
+) (domainRuntime.ProcessID, error) {
+	return domainRuntime.ProcessID{}, os.ErrPermission
+}
+
+func unrecorded(
+	domainRuntime.Process,
+) error {
+	return os.ErrClosed
+}
+
+func TestNew_NotKnownYet_NeverRan(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		identify Identify
+		record   func(
+			process domainRuntime.Process,
+		) error
+		want error
+	}{
+		"it can't be recognised": {unrecognised, unrecorded, os.ErrPermission},
+		"it can't be recorded":   {proclist.New().Identify, unrecorded, os.ErrClosed},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			mark := filepath.Join(t.TempDir(), "mark")
+			config := shell("echo ran > " + mark)
+			config.Record = tc.record
+
+			_, err := New(t.Context(), config, domainRuntime.Family{}, tc.identify, open, testGrace)
+
+			require.ErrorIs(t, err, tc.want)
+			assert.NoFileExists(t, mark)
+		})
+	}
+}
+
+const coreEnv = "QUIVER_PROCESS_CORE"
+
+func TestCore(
+	t *testing.T,
+) {
+	if os.Getenv(coreEnv) == "" {
+		t.Skip("runs only as the child of TestNew_CoreIsKilledBeforeTheNumberIsRecorded_NobodyIsLeft")
+	}
+	config := shell("echo ran")
+	config.Output = os.Stdout
+	config.Record = func(
+		domainRuntime.Process,
+	) error {
+		_, err := os.Stdout.WriteString("held\n")
+		require.NoError(t, err)
+		_, err = io.Copy(io.Discard, os.Stdin)
+		return err
+	}
+	_, err := start(t.Context(), config)
+	require.NoError(t, err)
+}
+
+func TestNew_CoreIsKilledBeforeTheNumberIsRecorded_NobodyIsLeft(
+	t *testing.T,
+) {
+	core := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCore$")
+	core.Env = append(os.Environ(), coreEnv+"=1")
+	_, err := core.StdinPipe()
+	require.NoError(t, err)
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+	core.Stdout = writer
+	require.NoError(t, core.Start())
+	require.NoError(t, writer.Close())
+	printed := bufio.NewReader(reader)
+	line, err := printed.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "held\n", line)
+
+	require.NoError(t, core.Process.Kill())
+	require.Error(t, core.Wait())
+
+	rest, err := io.ReadAll(printed)
+	require.NoError(t, err)
+	assert.Empty(t, string(rest))
 }
 
 func TestNew_CancelledWhileItCannotBeRecognised_Returns(

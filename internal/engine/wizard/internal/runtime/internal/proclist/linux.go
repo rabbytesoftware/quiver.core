@@ -12,6 +12,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"syscall"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -188,8 +189,11 @@ func (l linux) statOf(
 	name string,
 ) (stat, error) {
 	raw, err := fs.ReadFile(l.table, path.Join(name, "stat"))
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 		return stat{}, fmt.Errorf("%w: %s", ErrNotRunning, name)
+	}
+	if err != nil {
+		return stat{}, fmt.Errorf("proclist: read %s: %w", name, err)
 	}
 
 	opened, closed := bytes.IndexByte(raw, '('), bytes.LastIndexByte(raw, ')')

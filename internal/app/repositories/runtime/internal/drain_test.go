@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -288,4 +289,40 @@ func TestDrain_TheStopLeavesAProgramNobodyRuns_FollowsIt(
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, got.LastReturn.Outcome)
+}
+
+func TestDrain_ANumber_IsAnsweredOnceTheRowHasIt(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	tests := map[string]struct {
+		executionID string
+		want        error
+		saved       domainRuntime.ProcessID
+	}{
+		"its own run":                {testExecutionID, nil, program(42)},
+		"another run took its place": {"another", apperrors.ErrExecutionSuperseded, domainRuntime.ProcessID{}},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			ax := newTestAsynxRuntimeForHooks(t)
+			seedRunningRuntimeForHooks(t, ax, ns)
+			exec, saved := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess), make(chan error, 1)
+			again := make(chan error, 1)
+			exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42), Saved: saved})
+			exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42), Saved: again})
+			exec.close()
+
+			runtimeinternal.DrainEvents(t.Context(), exec, ns.String(), tc.executionID, runtimeinternal.CatalogHooks{}, ax)
+
+			require.ErrorIs(t, <-saved, tc.want)
+			require.ErrorIs(t, <-again, tc.want)
+			got, err := ax.Get(t.Context(), ns.String())
+			require.NoError(t, err)
+			assert.Equal(t, tc.saved, got.Execution.ProcessID)
+		})
+	}
 }

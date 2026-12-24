@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func letRun(
+func resumeAll(
 	pid int,
 ) error {
 	threads, err := threadsOf(uint32(pid))
@@ -20,10 +20,7 @@ func letRun(
 	for _, thread := range threads {
 		err = errors.Join(err, resume(thread))
 	}
-	if err != nil {
-		return fmt.Errorf("process: let %d run: %w", pid, err)
-	}
-	return nil
+	return err
 }
 
 func threadsOf(

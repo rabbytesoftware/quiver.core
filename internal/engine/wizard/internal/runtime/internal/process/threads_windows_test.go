@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func TestLetRun_ASuspendedProgram_RunsToItsEnd(
+func TestResumeAll_ASuspendedProgram_RunsToItsEnd(
 	t *testing.T,
 ) {
 	cmd := exec.CommandContext(t.Context(), "cmd.exe", "/C", "exit 3")
@@ -20,14 +20,14 @@ func TestLetRun_ASuspendedProgram_RunsToItsEnd(
 	require.NoError(t, cmd.Start())
 	assert.False(t, hasEnded(cmd.Process.Pid))
 
-	require.NoError(t, letRun(cmd.Process.Pid))
+	require.NoError(t, resumeAll(cmd.Process.Pid))
 
 	assert.Error(t, cmd.Wait())
 	assert.Equal(t, 3, cmd.ProcessState.ExitCode())
 }
 
-func TestLetRun_NobodyHasTheNumber_SaysSo(
+func TestResumeAll_NobodyHasTheNumber_SaysSo(
 	t *testing.T,
 ) {
-	assert.ErrorIs(t, letRun(1), windows.ERROR_NOT_FOUND)
+	assert.ErrorIs(t, resumeAll(1), windows.ERROR_NOT_FOUND)
 }

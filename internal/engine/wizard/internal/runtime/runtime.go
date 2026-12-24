@@ -26,6 +26,8 @@ type (
 
 const killPatience = 5 * time.Second
 
+var ErrNobody = proclist.ErrNotRunning
+
 type Runtime interface {
 	Start(
 		ctx context.Context,
@@ -148,7 +150,10 @@ func (r *runtime) IsTaken(
 	pid int,
 ) bool {
 	process, err := r.list.Identify(pid)
-	return err == nil && r.list.IsRunning(process)
+	if err != nil {
+		return !errors.Is(err, ErrNobody)
+	}
+	return r.list.IsRunning(process)
 }
 
 func (r *runtime) Identify(

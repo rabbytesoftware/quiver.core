@@ -66,6 +66,7 @@ func TestStop_TheAppAndTheBrowserItOpenedBothRun_OnlyTheAppEnds(
 	req := methodRequest(t, domain.MethodExecute,
 		runStep(opener(t, browser, asked, running)+"; read line < '"+newPipe(t).path+"'"))
 	run := w.Start(t.Context(), req)
+	awaitProgram(run, 1)
 	running.hear(t)
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, runSync(t.Context(), w, stopRequest(req)).Outcome)
@@ -100,6 +101,7 @@ func stopWhenFollowed(
 	t.Helper()
 	run := w.Start(t.Context(), req)
 	for ev := range run.Events() {
+		ev.Answer(nil)
 		if ev.Kind != EventKindPID {
 			continue
 		}
