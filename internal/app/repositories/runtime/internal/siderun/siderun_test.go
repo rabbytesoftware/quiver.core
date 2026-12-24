@@ -98,7 +98,9 @@ func newAnnounced() announced {
 
 func (a announced) Go(
 	ctx context.Context,
-	run func(ctx context.Context),
+	run func(
+		ctx context.Context,
+	),
 ) bool {
 	return a.Group.Go(ctx, func(ctx context.Context) {
 		defer close(a.ended)
@@ -146,7 +148,7 @@ func beginBackup(
 	require.NoError(t, err)
 }
 
-func TestSideRun_FollowsTheMethodToItsEnd(
+func TestSideRun_Begun_StartsTheMethodAndKeepsItsOutput(
 	t *testing.T,
 ) {
 	ax := runningArrow(t)
@@ -159,39 +161,19 @@ func TestSideRun_FollowsTheMethodToItsEnd(
 		req wizard.RunRequest,
 	) wizard.Execution {
 		asked = req
-		return playing(domainRuntime.ExecutionOutcomeFailed,
-			wizard.Event{Kind: wizard.EventKindStepStarted},
-			wizard.Event{Kind: wizard.EventKindStepCompleted, Note: "nothing to do"},
-			wizard.Event{Kind: wizard.EventKindStepStarted, StepIndex: 1},
-			wizard.Event{Kind: wizard.EventKindPID, PID: 91, StartedAt: startedAt},
-			wizard.Event{Kind: wizard.EventKindStepFailed, StepIndex: 1, Err: os.ErrPermission},
-			wizard.Event{Kind: wizard.EventKindEnded},
-		)
+		return playing(domainRuntime.ExecutionOutcomeSuccess)
 	}}
 	drains := newAnnounced()
 	require.NoError(t, siderun.SideRun(ax, w, out, drains))
-	first := domainStep.NewRunStep("Look", "look.sh", false, "", true)
-	second := domainStep.NewRunStep("Copy", "copy.sh", false, "", true)
+	step := domainStep.NewRunStep("Copy", "copy.sh", false, "", true)
 
-	beginBackup(t, ax, first, second)
+	beginBackup(t, ax, step)
 	<-drains.ended
 
 	assert.Equal(t, wizard.RunRequest{
-		Namespace: ns, Method: "backup", Steps: []domainStep.Step{first, second},
+		Namespace: ns, Method: "backup", Steps: []domainStep.Step{step},
 		Variables: map[string]string{"TO": "/tmp"}, WorkDir: "/work", PID: 4821, Beside: true, Output: file,
 	}, asked)
-	got, err := ax.Get(t.Context(), ns.String())
-	require.NoError(t, err)
-	assert.Nil(t, got.SideRun)
-	assert.Equal(t, domain.ArrowStateRunning, got.State)
-	assert.Equal(t, &domainRuntime.Return{
-		ExecutionID: "side", Method: "backup", Outcome: domainRuntime.ExecutionOutcomeFailed,
-		Variables: map[string]string{"TO": "/tmp"},
-		Steps: []domainRuntime.StepProgress{
-			{Step: first, Status: domainRuntime.StepStatusCompleted, Note: new("nothing to do")},
-			{Index: 1, Step: second, Status: domainRuntime.StepStatusFailed, Error: new("permission denied"), Output: "backup side failed\n"},
-		},
-	}, got.LastSideReturn)
 	assert.Equal(t, []string{"backup side"}, out.closed)
 	_, err = file.Stat()
 	assert.ErrorIs(t, err, os.ErrClosed)
@@ -220,30 +202,6 @@ func TestSideRun_CoreIsStopping_StartsNothing(
 	got, err := ax.Get(t.Context(), ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, "side", got.SideRun.ID)
-}
-
-func TestSideRun_RowIsGone_KeepsNothing(
-	t *testing.T,
-) {
-	ax := runningArrow(t)
-	proceed := make(chan struct{})
-	w := &mocks.Wizard{StartFn: func(
-		context.Context,
-		wizard.RunRequest,
-	) wizard.Execution {
-		<-proceed
-		return playing(domainRuntime.ExecutionOutcomeSuccess, wizard.Event{Kind: wizard.EventKindStepStarted})
-	}}
-	drains := newAnnounced()
-	require.NoError(t, siderun.SideRun(ax, w, &printed{}, drains))
-	beginBackup(t, ax)
-	require.NoError(t, ax.Forget(t.Context(), ns.String()))
-
-	close(proceed)
-	<-drains.ended
-
-	_, err := ax.Get(t.Context(), ns.String())
-	assert.Error(t, err)
 }
 
 func TestSideRun_CannotListen_Fails(

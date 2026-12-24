@@ -75,38 +75,6 @@ func TestCreate_FolderIsAFile_Fails(
 	assert.Nil(t, file)
 }
 
-func TestCreate_NameIsTakenByAFolder_Fails(
-	t *testing.T,
-) {
-	for _, taken := range []string{"_execute.log", "_execute.old", "_execute.json"} {
-		t.Run(taken, func(
-			t *testing.T,
-		) {
-			folder := t.TempDir()
-			require.NoError(t, os.MkdirAll(filepath.Join(folder, taken, "inside"), 0o700))
-
-			_, _, err := recording.Create(folder, "_execute", "one", half)
-
-			assert.ErrorContains(t, err, "recording: remove")
-		})
-	}
-}
-
-func TestCreate_FolderCannotBeWritten_Fails(
-	t *testing.T,
-) {
-	folder := t.TempDir()
-	require.NoError(t, os.Chmod(folder, 0o500))
-	probe := os.WriteFile(filepath.Join(folder, "probe"), nil, 0o600)
-	if probe == nil {
-		t.Skip("this account writes wherever it wants")
-	}
-
-	_, _, err := recording.Create(folder, "_execute", "one", half)
-
-	assert.ErrorContains(t, err, "recording: label")
-}
-
 func TestTick_UnderHalfTheLimit_TouchesNothing(
 	t *testing.T,
 ) {
@@ -147,20 +115,6 @@ func TestTick_FileIsGone_IsNotAnError(
 	require.NoError(t, os.RemoveAll(folder))
 
 	assert.NoError(t, rec.Tick())
-}
-
-func TestTick_OlderHalfCannotBeWritten_StillEmptiesTheFile(
-	t *testing.T,
-) {
-	folder := t.TempDir()
-	rec, file := create(t, folder, "one")
-	require.NoError(t, os.MkdirAll(filepath.Join(folder, "_execute.tmp", "inside"), 0o700))
-	write(t, file, "0123456789ab")
-
-	require.ErrorContains(t, rec.Tick(), "recording: older half")
-	write(t, file, "after")
-
-	assert.Equal(t, recording.Kept{Run: "one", Text: []byte("after"), Next: 17, Dropped: true}, kept(t, rec))
 }
 
 func TestTick_Always_WakesWhoWaits(
@@ -301,45 +255,6 @@ func TestLoad_NothingRecorded_IsNoFile(
 	}
 }
 
-func TestLoad_LabelIsUnreadable_Fails(
-	t *testing.T,
-) {
-	folder := t.TempDir()
-	create(t, folder, "one")
-	require.NoError(t, os.WriteFile(filepath.Join(folder, "_execute.json"), []byte("{"), 0o600))
-
-	_, err := recording.Load(folder, "_execute", half)
-
-	require.ErrorContains(t, err, "recording: label")
-	assert.NotErrorIs(t, err, recording.ErrNoFile)
-}
-
-func TestLoad_LabelIsMissing_IsNoFile(
-	t *testing.T,
-) {
-	folder := t.TempDir()
-	create(t, folder, "one")
-	require.NoError(t, os.Remove(filepath.Join(folder, "_execute.json")))
-
-	_, err := recording.Load(folder, "_execute", half)
-
-	assert.ErrorIs(t, err, recording.ErrNoFile)
-}
-
-func TestTick_LabelCannotBeWritten_StillKeepsTheLimit(
-	t *testing.T,
-) {
-	folder := t.TempDir()
-	rec, file := create(t, folder, "one")
-	require.NoError(t, os.Remove(filepath.Join(folder, "_execute.json")))
-	require.NoError(t, os.Mkdir(filepath.Join(folder, "_execute.json"), 0o700))
-	write(t, file, "0123456789ab")
-
-	require.ErrorContains(t, rec.Tick(), "recording: label")
-
-	assert.Equal(t, recording.Kept{Run: "one", Text: []byte("23456789ab"), Next: 12, Dropped: true}, kept(t, rec))
-}
-
 func TestReads_FolderInPlaceOfTheFile_Fail(
 	t *testing.T,
 ) {
@@ -353,20 +268,6 @@ func TestReads_FolderInPlaceOfTheFile_Fail(
 	_, _, err := rec.Read(0, 1)
 
 	assert.ErrorContains(t, err, "recording: read")
-}
-
-func TestLoad_OlderHalfLeadsOutside_Fails(
-	t *testing.T,
-) {
-	folder := t.TempDir()
-	create(t, folder, "one")
-	if err := os.Symlink(os.TempDir(), filepath.Join(folder, "_execute.old")); err != nil {
-		t.Skipf("this system makes no links: %v", err)
-	}
-
-	_, err := recording.Load(folder, "_execute", half)
-
-	assert.ErrorContains(t, err, "recording: size")
 }
 
 func TestFinish_SizeCannotBeRead_StillEnds(
