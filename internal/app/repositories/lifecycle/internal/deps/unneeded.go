@@ -106,6 +106,6 @@ func (u *unneeded) isKept(
 	ctx context.Context,
 	row domain.Namespace,
 ) (bool, error) {
-	keeping, err := u.keepers.of(ctx, func(name domain.Namespace) bool { return namesRow(name, row) })
+	keeping, err := u.keepers.of(ctx, func(name domain.Namespace) bool { return name.Names(row) })
 	return slices.ContainsFunc(keeping, func(keeper domain.Namespace) bool { return keeper != u.besides }), err
 }

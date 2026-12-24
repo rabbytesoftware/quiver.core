@@ -1,4 +1,4 @@
-package deps
+package installation
 
 import (
 	"context"
@@ -52,8 +52,8 @@ func newLibrary() *library {
 	return l
 }
 
-func (l *library) deps() *deps {
-	return newUC(l.arrow, l.runtime, l.graph).deps
+func (l *library) installation() *installation {
+	return newUC(l.arrow, l.runtime, l.graph).installation
 }
 
 func installJob() downloadjob.Job {
@@ -74,12 +74,12 @@ func TestOrders_EachMissingArrowInOrder_ThenTheArrowItself(
 	unknown.Manifest = &domain.Arrow{Namespace: unknownDep + "@stable"}
 	own.Variables = map[string]string{"PORT": "1"}
 
-	orders, err := l.deps().Orders(t.Context(), installJob())
+	orders, err := l.installation().Orders(t.Context(), installJob())
 	require.NoError(t, err)
 	assert.Equal(t, []domainRuntime.RunOrder{order(knownDep), unknown, own}, orders)
 
 	l.states[rollingRow] = domain.ArrowStateReady
-	orders, err = l.deps().Orders(t.Context(), installJob())
+	orders, err = l.installation().Orders(t.Context(), installJob())
 	require.NoError(t, err)
 	assert.Equal(t, []domainRuntime.RunOrder{order(knownDep), unknown}, orders)
 }
@@ -93,12 +93,12 @@ func TestOrders_WhatAnotherJobIsInstalling_IsNotFetchedAgain(
 	}
 	l.states[knownDep] = domain.ArrowStateInstalling
 
-	orders, err := l.deps().Orders(t.Context(), installJob())
+	orders, err := l.installation().Orders(t.Context(), installJob())
 
 	require.NoError(t, err)
 	assert.Equal(t, []domainRuntime.RunOrder{orderFor(installJob(), rollingRow, installJob().Variables)}, orders)
 	l.states[rollingRow] = domain.ArrowStateInstalling
-	orders, err = l.deps().Orders(t.Context(), installJob())
+	orders, err = l.installation().Orders(t.Context(), installJob())
 	require.NoError(t, err)
 	assert.Empty(t, orders)
 }
@@ -127,18 +127,21 @@ func TestOrders_Unreadable(
 			l := newLibrary()
 			tc.arrange(l)
 
-			orders, err := l.deps().Orders(t.Context(), installJob())
+			orders, err := l.installation().Orders(t.Context(), installJob())
 
 			require.ErrorIs(t, err, assert.AnError)
 			assert.Empty(t, orders)
-			require.ErrorIs(t, l.deps().Refresh(t.Context(), installJob()), assert.AnError)
+			require.ErrorIs(t, l.installation().Refresh(t.Context(), installJob()), assert.AnError)
 		})
 	}
 }
 
 func failingFor(
 	unreadable domain.Namespace,
-) func(context.Context, domain.Namespace) (domain.ArrowState, error) {
+) func(
+	context.Context,
+	domain.Namespace,
+) (domain.ArrowState, error) {
 	return func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
 		if ns == unreadable {
 			return "", assert.AnError

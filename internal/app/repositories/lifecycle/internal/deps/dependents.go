@@ -24,7 +24,7 @@ func (d *deps) Dependents(
 	if err != nil {
 		return nil, err
 	}
-	return d.withKeepers(ctx, ns, dependents, namesRow)
+	return d.withKeepers(ctx, ns, dependents, domain.Namespace.Names)
 }
 
 func (d *deps) VersionDependents(

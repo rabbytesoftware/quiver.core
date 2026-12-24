@@ -1,4 +1,4 @@
-package deps
+package installation
 
 import (
 	"context"
@@ -10,13 +10,13 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type installOrders struct {
+type orders struct {
 	arrow   Arrow
 	runtime Runtime
 	graph   Graph
 }
 
-func (o *installOrders) Orders(
+func (o *orders) Orders(
 	ctx context.Context,
 	job downloadjob.Job,
 ) ([]domainRuntime.RunOrder, error) {
@@ -38,7 +38,7 @@ func (o *installOrders) Orders(
 	return orders, nil
 }
 
-func (o *installOrders) OrdersOf(
+func (o *orders) OrdersOf(
 	ctx context.Context,
 	job downloadjob.Job,
 	declared []domain.Namespace,
@@ -46,7 +46,7 @@ func (o *installOrders) OrdersOf(
 	return o.ordersOfThose(ctx, job, declared, needsFiles)
 }
 
-func (o *installOrders) ordersOfThose(
+func (o *orders) ordersOfThose(
 	ctx context.Context,
 	job downloadjob.Job,
 	declared []domain.Namespace,
@@ -63,7 +63,7 @@ func (o *installOrders) ordersOfThose(
 	return orders, nil
 }
 
-func (o *installOrders) orderIf(
+func (o *orders) orderIf(
 	ctx context.Context,
 	job downloadjob.Job,
 	declared domain.Namespace,
@@ -80,7 +80,7 @@ func (o *installOrders) orderIf(
 	return []domainRuntime.RunOrder{order}, nil
 }
 
-func (o *installOrders) depOrder(
+func (o *orders) depOrder(
 	ctx context.Context,
 	job downloadjob.Job,
 	declared domain.Namespace,

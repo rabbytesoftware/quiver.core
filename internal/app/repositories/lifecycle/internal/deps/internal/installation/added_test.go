@@ -1,4 +1,4 @@
-package deps
+package installation
 
 import (
 	"context"
@@ -22,7 +22,7 @@ type adding struct {
 	installed  []domain.Namespace
 }
 
-func (a *adding) deps() *deps {
+func (a *adding) installation() *installation {
 	runtime := &mocks.MockRuntime{
 		BeginInstallFn: func(_ context.Context, order domainRuntime.RunOrder) error {
 			a.installed = append(a.installed, order.Namespace)
@@ -37,7 +37,7 @@ func (a *adding) deps() *deps {
 	graph := &mocks.MockGraph{ResolveFn: func(_ context.Context, ns domain.Namespace) (models.Plan, error) {
 		return a.plans[ns], a.resolveErr
 	}}
-	return newUC(&mocks.MockArrow{}, runtime, graph).deps
+	return newUC(&mocks.MockArrow{}, runtime, graph).installation
 }
 
 func planOf(
@@ -70,7 +70,7 @@ func TestInstallAdded(
 		t.Run(tt.name, func(t *testing.T) {
 			job := downloadjob.Job{ID: "a", Namespace: stableRow, SwitchTo: nightlyRow}
 
-			err := tt.given.deps().InstallAdded(t.Context(), job, []domain.Namespace{javaNew})
+			err := tt.given.installation().InstallAdded(t.Context(), job, []domain.Namespace{javaNew})
 
 			require.ErrorIs(t, err, tt.want)
 			assert.Equal(t, tt.installed, tt.given.installed)
@@ -83,7 +83,7 @@ func TestInstallAdded_TheArrowItself(
 ) {
 	job := downloadjob.Job{Namespace: stableRow, SwitchTo: nightlyRow}
 
-	err := (&adding{}).deps().InstallAdded(t.Context(), job, []domain.Namespace{stableRow})
+	err := (&adding{}).installation().InstallAdded(t.Context(), job, []domain.Namespace{stableRow})
 
 	assert.ErrorIs(t, err, apperrors.ErrInvalidManifest)
 }

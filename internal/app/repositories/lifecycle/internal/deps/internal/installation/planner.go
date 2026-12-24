@@ -1,4 +1,4 @@
-package deps
+package installation
 
 import (
 	"context"
@@ -12,13 +12,13 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type installPlanner struct {
-	*installOrders
+type planner struct {
+	*orders
 
 	brackets Brackets
 }
 
-func (p *installPlanner) MarkWanted(
+func (p *planner) MarkWanted(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
@@ -35,7 +35,7 @@ func (p *installPlanner) MarkWanted(
 	return nil
 }
 
-func (p *installPlanner) PlanInstall(
+func (p *planner) PlanInstall(
 	ctx context.Context,
 	ns domain.Namespace,
 	vars map[string]string,
@@ -57,7 +57,7 @@ func (p *installPlanner) PlanInstall(
 	return target, err == nil, err
 }
 
-func (p *installPlanner) advancedNeedsInstall(
+func (p *planner) advancedNeedsInstall(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (bool, error) {
@@ -71,7 +71,7 @@ func (p *installPlanner) advancedNeedsInstall(
 	return stateNeedsInstall(ctx, p.runtime, ns)
 }
 
-func (p *installPlanner) planMissing(
+func (p *planner) planMissing(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (target domain.Available, needed bool, err error) {
@@ -90,7 +90,7 @@ func (p *installPlanner) planMissing(
 	return target, err == nil, err
 }
 
-func (p *installPlanner) recordedTarget(
+func (p *planner) recordedTarget(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (domain.Available, error) {
@@ -101,7 +101,7 @@ func (p *installPlanner) recordedTarget(
 	return domain.Available{Ref: row.Resolved.RefOr(ns.Ref()), Commit: row.Resolved.Commit}, nil
 }
 
-func (p *installPlanner) advanceToAvailable(
+func (p *planner) advanceToAvailable(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
@@ -146,7 +146,7 @@ func (p *installPlanner) advanceToAvailable(
 	return nil
 }
 
-func (p *installPlanner) Judge(
+func (p *planner) Judge(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (target domain.Available, moved bool, err error) {
@@ -164,7 +164,7 @@ func (p *installPlanner) Judge(
 	return target, target.Commit != job.Target.Commit, err
 }
 
-func (p *installPlanner) recheckTarget(
+func (p *planner) recheckTarget(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
@@ -183,7 +183,7 @@ func (p *installPlanner) recheckTarget(
 	return p.advanceToAvailable(ctx, job.Namespace)
 }
 
-func (p *installPlanner) Refresh(
+func (p *planner) Refresh(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
@@ -199,7 +199,7 @@ func (p *installPlanner) Refresh(
 	return nil
 }
 
-func (p *installPlanner) refreshRow(
+func (p *planner) refreshRow(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) error {

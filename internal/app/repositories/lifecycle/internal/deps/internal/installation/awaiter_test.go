@@ -1,4 +1,4 @@
-package deps
+package installation
 
 import (
 	"context"
@@ -93,7 +93,7 @@ func TestInstallAwaited_AnotherJobInstallsIt(
 			l.reading(tc.reading...)
 			l.ending(tc.ending...)
 
-			require.ErrorIs(t, l.deps().installAwaited(t.Context(), orderFor(installJob(), knownDep, nil)), tc.want)
+			require.ErrorIs(t, l.installation().installAwaited(t.Context(), orderFor(installJob(), knownDep, nil)), tc.want)
 		})
 	}
 }
@@ -113,7 +113,7 @@ func TestInstallAwaited_StopsWithItsContext(
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	require.ErrorIs(t, l.deps().installAwaited(ctx, orderFor(installJob(), knownDep, nil)), context.Canceled)
+	require.ErrorIs(t, l.installation().installAwaited(ctx, orderFor(installJob(), knownDep, nil)), context.Canceled)
 }
 
 func TestAwaitNextEnd_Unreadable(
@@ -124,13 +124,13 @@ func TestAwaitNextEnd_Unreadable(
 	l.runtime.GetRuntimeFn = func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
 		return nil, assert.AnError
 	}
-	require.ErrorIs(t, l.deps().awaitNextEnd(t.Context(), knownDep, "job-1"), assert.AnError)
-	require.ErrorIs(t, l.deps().awaitOther(t.Context(), knownDep, nil, nil), assert.AnError)
+	require.ErrorIs(t, l.installation().awaitNextEnd(t.Context(), knownDep, "job-1"), assert.AnError)
+	require.ErrorIs(t, l.installation().awaitOther(t.Context(), knownDep, nil, nil), assert.AnError)
 
 	l.runtime.ListenEndedFn = func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
 		return nil, nil, assert.AnError
 	}
-	require.ErrorIs(t, l.deps().awaitNextEnd(t.Context(), knownDep, "job-1"), assert.AnError)
+	require.ErrorIs(t, l.installation().awaitNextEnd(t.Context(), knownDep, "job-1"), assert.AnError)
 }
 
 func noting(
@@ -169,7 +169,7 @@ func TestRunAwaited(
 			l.ending(tt.ended)
 			begun := []domainRuntime.RunOrder{}
 
-			err := l.deps().RunAwaited(t.Context(), order, noting(&begun, tt.beginErr))
+			err := l.installation().RunAwaited(t.Context(), order, noting(&begun, tt.beginErr))
 
 			require.ErrorIs(t, err, tt.want)
 			assert.Equal(t, []domainRuntime.RunOrder{order}, begun)
@@ -185,5 +185,18 @@ func TestRunAwaited_ItsEndCannotBeHeard(
 		return nil, nil, assert.AnError
 	}
 
-	assert.ErrorIs(t, l.deps().RunAwaited(t.Context(), domainRuntime.RunOrder{}, nil), assert.AnError)
+	assert.ErrorIs(t, l.installation().RunAwaited(t.Context(), domainRuntime.RunOrder{}, nil), assert.AnError)
+}
+
+func endedWith(
+	outcome domainRuntime.ExecutionOutcome,
+) func(
+	context.Context,
+	domain.Namespace,
+) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+	return func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+		ch := make(chan domainRuntime.ArrowRuntime, 1)
+		ch <- domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Outcome: outcome}}
+		return ch, func() {}, nil
+	}
 }

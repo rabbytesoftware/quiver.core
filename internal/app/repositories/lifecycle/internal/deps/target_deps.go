@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -48,20 +47,12 @@ func (t *targetDeps) Compare(
 	target *domain.Arrow,
 ) (added, retired []domain.Namespace, err error) {
 	for _, dep := range t.graph.Declared(target) {
-		if namesRow(dep, current.Namespace) || namesRow(dep, target.Namespace) {
+		if dep.Names(current.Namespace) || dep.Names(target.Namespace) {
 			return nil, nil, fmt.Errorf("%s depends on itself: %w", target.Namespace, apperrors.ErrInvalidManifest)
 		}
 	}
 	added, dropped := changeOf(t.graph, pending, current, target)
 	return added, joined(dropped, undeclared(pending.KeptDeps, t.graph.Declared(target))), nil
-}
-
-func namesRow(
-	dep domain.Namespace,
-	row domain.Namespace,
-) bool {
-	return dep.BareNamespace() == row.BareNamespace() &&
-		(dep.Ref() == "" || strings.EqualFold(dep.Ref(), row.Ref()))
 }
 
 func (t *targetDeps) Retire(
@@ -127,7 +118,7 @@ func anyNamesRow(
 	row domain.Namespace,
 ) bool {
 	return slices.ContainsFunc(names, func(name domain.Namespace) bool {
-		return namesRow(name, row)
+		return name.Names(row)
 	})
 }
 

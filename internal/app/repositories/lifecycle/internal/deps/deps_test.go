@@ -37,7 +37,9 @@ func TestRuntimeUninstall_SuccessWhenNoDependents(
 	}
 }
 
-func TestRuntimeStop_DelegatesToRuntime(t *testing.T) {
+func TestRuntimeStop_DelegatesToRuntime(
+	t *testing.T,
+) {
 	called := false
 	rt := &mocks.MockRuntime{
 		BeginStopFn: func(_ context.Context, _ domain.Namespace) error {
@@ -54,268 +56,9 @@ func TestRuntimeStop_DelegatesToRuntime(t *testing.T) {
 	}
 }
 
-func TestRuntimeInstall_NotExists(t *testing.T) {
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, _ domain.Namespace) (bool, error) { return false, nil },
-	}
-	uc := newUC(a, &mocks.MockRuntime{}, &mocks.MockGraph{})
-	if _, err := uc.Install(context.Background(), "test/arrow@v1", nil); !errors.Is(err, apperrors.ErrNotFound) {
-		t.Fatalf("expected ErrNotFound, got %v", err)
-	}
-}
-
-func TestRuntimeInstall_ExistsError(t *testing.T) {
-	expected := errors.New("exists error")
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, _ domain.Namespace) (bool, error) { return false, expected },
-	}
-	uc := newUC(a, &mocks.MockRuntime{}, &mocks.MockGraph{})
-	if _, err := uc.Install(context.Background(), "test/arrow@v1", nil); !errors.Is(err, expected) {
-		t.Fatalf("expected %v, got %v", expected, err)
-	}
-}
-
-func TestRuntimeInstall_GraphResolveError(t *testing.T) {
-	expected := errors.New("graph error")
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, _ domain.Namespace) (bool, error) { return true, nil },
-		GetFn:    func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) { return &domain.Arrow{}, nil },
-	}
-	g := &mocks.MockGraph{
-		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
-			return nil, expected
-		},
-	}
-	uc := newUC(a, &mocks.MockRuntime{}, g)
-	if _, err := uc.Install(context.Background(), "test/arrow@v1", nil); !errors.Is(err, expected) {
-		t.Fatalf("expected %v, got %v", expected, err)
-	}
-}
-
-func TestRuntimeInstall_NoDeps_Success(
+func TestRuntimeOnEnded_NilLastReturn_NoOp(
 	t *testing.T,
 ) {
-	beginCalled := false
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, _ domain.Namespace) (bool, error) { return true, nil },
-		GetFn:    func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) { return &domain.Arrow{}, nil },
-	}
-	g := &mocks.MockGraph{
-		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
-			return models.Plan{}, nil
-		},
-	}
-	rt := &mocks.MockRuntime{
-		BeginInstallFn: func(_ context.Context, _ domainRuntime.RunOrder) error {
-			beginCalled = true
-			return nil
-		},
-	}
-	uc := newUC(a, rt, g)
-	if _, err := uc.Install(context.Background(), "test/arrow@v1", nil); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !beginCalled {
-		t.Fatal("expected BeginInstall to be called")
-	}
-}
-
-func TestRuntimeInstall_ReadyArrow_IsIdempotent(
-	t *testing.T,
-) {
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, _ domain.Namespace) (bool, error) { return true, nil },
-	}
-	g := &mocks.MockGraph{
-		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
-			return models.Plan{}, nil
-		},
-	}
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateReady, nil
-		},
-		BeginInstallFn: func(_ context.Context, _ domainRuntime.RunOrder) error {
-			t.Fatal("BeginInstall must not be called when arrow is already Ready")
-			return nil
-		},
-	}
-	uc := newUC(a, rt, g)
-	if _, err := uc.Install(context.Background(), "test/arrow@v1", nil); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestRuntimeInstall_NoOpReturnsStartedFalse(t *testing.T) {
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, _ domain.Namespace) (bool, error) { return true, nil },
-	}
-	g := &mocks.MockGraph{
-		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
-			return models.Plan{}, nil
-		},
-	}
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateReady, nil
-		},
-	}
-	uc := newUC(a, rt, g)
-
-	started, err := uc.Install(context.Background(), "test/arrow@v1", nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if started {
-		t.Fatal("expected started=false when arrow is already Ready")
-	}
-}
-
-func TestRuntimeInstall_StartReturnsStartedTrue(t *testing.T) {
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, _ domain.Namespace) (bool, error) { return true, nil },
-		GetFn:    func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) { return &domain.Arrow{}, nil },
-	}
-	g := &mocks.MockGraph{
-		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
-			return models.Plan{}, nil
-		},
-	}
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateAbsent, nil
-		},
-	}
-	uc := newUC(a, rt, g)
-
-	started, err := uc.Install(context.Background(), "test/arrow@v1", nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !started {
-		t.Fatal("expected started=true when a fresh install begins")
-	}
-}
-
-func TestRuntimeInstall_DepAlreadyInstalled(
-	t *testing.T,
-) {
-	mainNs := domain.Namespace("test/main@v1")
-	depNs := domain.Namespace("test/dep@v1")
-	beginCalled := false
-
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, _ domain.Namespace) (bool, error) { return true, nil },
-		GetFn:    func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) { return &domain.Arrow{}, nil },
-	}
-	g := &mocks.MockGraph{
-		ResolveFn: func(_ context.Context, ns domain.Namespace) (models.Plan, error) {
-			if ns == mainNs {
-				return models.Plan{{Namespace: depNs, Type: domain.ToolDep}}, nil
-			}
-			return models.Plan{}, nil
-		},
-	}
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
-			if ns == depNs {
-				return domain.ArrowStateReady, nil
-			}
-			return domain.ArrowStateAbsent, nil
-		},
-		BeginInstallFn: func(_ context.Context, order domainRuntime.RunOrder) error {
-			ns := order.Namespace
-			if ns == mainNs {
-				beginCalled = true
-			}
-			return nil
-		},
-	}
-	uc := newUC(a, rt, g)
-	if _, err := uc.Install(context.Background(), mainNs, nil); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !beginCalled {
-		t.Fatal("expected main BeginInstall to be called")
-	}
-}
-
-func TestInstallOneDep_ReadyDep_NoWait(t *testing.T) {
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateReady, nil
-		},
-	}
-	uc := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{})
-	if err := uc.installOneDep(context.Background(), "test/dep@v1"); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestInstallOneDep_WaitsForSuccess(t *testing.T) {
-	result := domainRuntime.ArrowRuntime{
-		LastReturn: &domainRuntime.Return{
-			Method:  domain.MethodInstall,
-			Outcome: domainRuntime.ExecutionOutcomeSuccess,
-		},
-	}
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateAbsent, nil
-		},
-		ListenEndedFn: func(_ context.Context, _ domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-			ch := make(chan domainRuntime.ArrowRuntime, 1)
-			ch <- result
-			return ch, func() {}, nil
-		},
-	}
-	uc := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{})
-	if err := uc.installOneDep(context.Background(), "test/dep@v1"); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestInstallOneDep_WaitsForFailure(t *testing.T) {
-	result := domainRuntime.ArrowRuntime{
-		LastReturn: &domainRuntime.Return{
-			Method:  domain.MethodInstall,
-			Outcome: domainRuntime.ExecutionOutcomeFailed,
-		},
-	}
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateAbsent, nil
-		},
-		ListenEndedFn: func(_ context.Context, _ domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-			ch := make(chan domainRuntime.ArrowRuntime, 1)
-			ch <- result
-			return ch, func() {}, nil
-		},
-	}
-	uc := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{})
-	if err := uc.installOneDep(context.Background(), "test/dep@v1"); err == nil {
-		t.Fatal("expected error for failed install")
-	}
-}
-
-func TestInstallOneDep_ContextCancelled(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			cancel()
-			return domain.ArrowStateAbsent, nil
-		},
-		ListenEndedFn: func(_ context.Context, _ domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-			return make(chan domainRuntime.ArrowRuntime), func() {}, nil
-		},
-	}
-	uc := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{})
-	if err := uc.installOneDep(ctx, "test/dep@v1"); !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected context.Canceled, got %v", err)
-	}
-}
-
-func TestRuntimeOnEnded_NilLastReturn_NoOp(t *testing.T) {
 	stopCalled := false
 	rt := &mocks.MockRuntime{
 		BeginStopFn: func(_ context.Context, _ domain.Namespace) error {
@@ -330,7 +73,9 @@ func TestRuntimeOnEnded_NilLastReturn_NoOp(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnEnded_MethodInstall_NoOp(t *testing.T) {
+func TestRuntimeOnEnded_MethodInstall_NoOp(
+	t *testing.T,
+) {
 	stopCalled := false
 	rt := &mocks.MockRuntime{
 		BeginStopFn: func(_ context.Context, _ domain.Namespace) error {
@@ -348,7 +93,9 @@ func TestRuntimeOnEnded_MethodInstall_NoOp(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_DepAbsent_NoAction(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepAbsent_NoAction(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	stopCalled := false
 
@@ -379,7 +126,9 @@ func TestRuntimeOnUninstallEnded_DepAbsent_NoAction(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_DepRunning_Stops(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepRunning_Stops(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	stopCalled := false
 
@@ -419,7 +168,9 @@ func TestRuntimeOnUninstallEnded_DepRunning_Stops(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_DepReady_Uninstalls(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepReady_Uninstalls(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	beginCalled := false
 
@@ -459,13 +210,9 @@ func TestRuntimeOnUninstallEnded_DepReady_Uninstalls(t *testing.T) {
 	}
 }
 
-// An orphaned dependency stuck at Outdated (a version-drift badge, not a
-// dependency-sync one) must still get uninstalled — this is the sibling of
-// runtimeUsecase.syncDeps's own dependency-removal switch, which already
-// merges ArrowStateReady and ArrowStateOutdated into the same case.
-// onUninstallEnded's switch previously left ArrowStateOutdated in its
-// explicit no-op list, silently leaking an orphaned, outdated dependency.
-func TestRuntimeOnUninstallEnded_DepOutdated_Uninstalls(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepOutdated_Uninstalls(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	beginCalled := false
 
@@ -505,7 +252,9 @@ func TestRuntimeOnUninstallEnded_DepOutdated_Uninstalls(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	otherParent := domain.Namespace("test/other@v1")
 	stopCalled := false
@@ -543,197 +292,9 @@ func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(t *testing.T)
 	}
 }
 
-func TestRuntimeInstall_DepExistsError_ReturnsError(t *testing.T) {
-	depNs := domain.Namespace("test/dep@v1")
-	mainNs := domain.Namespace("test/main@v1")
-	depErr := errors.New("dep check error")
-
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, ns domain.Namespace) (bool, error) {
-			if ns == mainNs {
-				return true, nil
-			}
-			return false, depErr
-		},
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) { return &domain.Arrow{}, nil },
-	}
-	g := &mocks.MockGraph{
-		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
-			return models.Plan{{Namespace: depNs, Type: domain.ToolDep}}, nil
-		},
-	}
-	uc := newUC(a, &mocks.MockRuntime{}, g)
-	if _, err := uc.Install(context.Background(), mainNs, nil); !errors.Is(err, depErr) {
-		t.Fatalf("expected dep check error, got %v", err)
-	}
-}
-
-func TestRuntimeInstall_AddDependencyError_ReturnsError(
+func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(
 	t *testing.T,
 ) {
-	depNs := domain.Namespace("test/dep@v1")
-	mainNs := domain.Namespace("test/main@v1")
-	resolveErr := errors.New("resolve error")
-
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, ns domain.Namespace) (bool, error) {
-			return ns == mainNs, nil
-		},
-		AddDependencyFn: func(context.Context, domain.Namespace) (domain.Namespace, error) {
-			return "", resolveErr
-		},
-	}
-	g := &mocks.MockGraph{
-		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
-			return models.Plan{{Namespace: depNs, Type: domain.ToolDep}}, nil
-		},
-	}
-	beginCalled := false
-	rt := &mocks.MockRuntime{
-		BeginInstallFn: func(context.Context, domainRuntime.RunOrder) error {
-			beginCalled = true
-			return nil
-		},
-	}
-	uc := newUC(a, rt, g)
-	_, err := uc.Install(context.Background(), mainNs, nil)
-	require.ErrorIs(t, err, resolveErr)
-	assert.False(t, beginCalled, "nothing installs when a dependency cannot be catalogued")
-}
-
-type identityCase struct {
-	name         string
-	declared     domain.Namespace
-	catalogued   bool
-	identity     domain.Namespace
-	wantAddedFor []domain.Namespace
-}
-
-func TestRuntimeInstall_DependencyIdentity_UsedForBeginInstall(
-	t *testing.T,
-) {
-	testCases := []identityCase{
-		{
-			name:         "bare declaration takes the identity it is added as",
-			declared:     "github.com/rabbytesoftware/quiver.essentials/appimage-runtime",
-			identity:     "github.com/rabbytesoftware/quiver.essentials/appimage-runtime@stable",
-			wantAddedFor: []domain.Namespace{"github.com/rabbytesoftware/quiver.essentials/appimage-runtime"},
-		},
-		{
-			name:         "a selector not catalogued yet is added as itself",
-			declared:     "github.com/user/dep@v1.*",
-			identity:     "github.com/user/dep@v1.*",
-			wantAddedFor: []domain.Namespace{"github.com/user/dep@v1.*"},
-		},
-		{
-			name:       "a catalogued selector is its own identity",
-			declared:   "github.com/user/dep@v1.*",
-			catalogued: true,
-			identity:   "github.com/user/dep@v1.*",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) { checkIdentity(t, tc) })
-	}
-}
-
-func checkIdentity(
-	t *testing.T,
-	tc identityCase,
-) {
-	mainNs := domain.Namespace("test/main@v1")
-	var beganOn domain.Namespace
-	var addedFor []domain.Namespace
-
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, ns domain.Namespace) (bool, error) {
-			return ns == mainNs || (tc.catalogued && ns == tc.declared), nil
-		},
-		AddDependencyFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, error) {
-			addedFor = append(addedFor, ns)
-			return tc.identity, nil
-		},
-	}
-	g := &mocks.MockGraph{
-		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
-			return models.Plan{{Namespace: tc.declared, Type: domain.ToolDep}}, nil
-		},
-	}
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateAbsent, nil
-		},
-		BeginInstallFn: func(_ context.Context, order domainRuntime.RunOrder) error {
-			ns := order.Namespace
-			if ns != mainNs {
-				beganOn = ns
-			}
-			return nil
-		},
-		ListenEndedFn: endedWith(domainRuntime.ExecutionOutcomeSuccess),
-	}
-	uc := newUC(a, rt, g)
-
-	_, err := uc.Install(context.Background(), mainNs, nil)
-	require.NoError(t, err)
-	assert.Equal(t, tc.identity, beganOn)
-	assert.Equal(t, tc.wantAddedFor, addedFor)
-}
-
-// endedWith answers ListenEnded with one finished execution of outcome.
-func endedWith(
-	outcome domainRuntime.ExecutionOutcome,
-) func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-	return func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-		ch := make(chan domainRuntime.ArrowRuntime, 1)
-		ch <- domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Outcome: outcome}}
-		return ch, func() {}, nil
-	}
-}
-
-func TestRuntimeInstall_InstallOneDepError_ReturnsError(t *testing.T) {
-	depNs := domain.Namespace("test/dep@v1")
-	mainNs := domain.Namespace("test/main@v1")
-	listenErr := errors.New("listen error")
-
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, _ domain.Namespace) (bool, error) { return true, nil },
-		GetFn:    func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) { return &domain.Arrow{}, nil },
-	}
-	g := &mocks.MockGraph{
-		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
-			return models.Plan{{Namespace: depNs, Type: domain.ToolDep}}, nil
-		},
-	}
-	rt := &mocks.MockRuntime{
-		ListenEndedFn: func(_ context.Context, _ domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-			return nil, nil, listenErr
-		},
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateAbsent, nil
-		},
-	}
-	uc := newUC(a, rt, g)
-	if _, err := uc.Install(context.Background(), mainNs, nil); err == nil {
-		t.Fatal("expected error from installOneDep")
-	}
-}
-
-func TestInstallOneDep_ListenEndedError_ReturnsError(t *testing.T) {
-	listenErr := errors.New("listen error")
-	rt := &mocks.MockRuntime{
-		ListenEndedFn: func(_ context.Context, _ domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-			return nil, nil, listenErr
-		},
-	}
-	uc := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{})
-	if err := uc.installOneDep(context.Background(), "test/dep@v1"); !errors.Is(err, listenErr) {
-		t.Fatalf("expected listen error, got %v", err)
-	}
-}
-
-func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(t *testing.T) {
 	depNs := domain.Namespace("test/dep@v1")
 	stopCalled := false
 
@@ -767,44 +328,9 @@ func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(t *testing.T) {
 	}
 }
 
-func TestInstallOneDep_GetStateError_ReturnsError(t *testing.T) {
-	stateErr := errors.New("state error")
-	rt := &mocks.MockRuntime{
-		ListenEndedFn: func(_ context.Context, _ domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-			return make(chan domainRuntime.ArrowRuntime, 1), func() {}, nil
-		},
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return "", stateErr
-		},
-	}
-	uc := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{})
-	if err := uc.installOneDep(context.Background(), "test/dep@v1"); !errors.Is(err, stateErr) {
-		t.Fatalf("expected stateErr, got %v", err)
-	}
-}
-
-func TestInstallOneDep_BeginExecutionNonStateViolation_ReturnsError(
+func TestRuntimeOnUninstallEnded_GraphResolveError_NoOp(
 	t *testing.T,
 ) {
-	beErr := errors.New("begin execution error")
-	rt := &mocks.MockRuntime{
-		ListenEndedFn: func(_ context.Context, _ domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-			return make(chan domainRuntime.ArrowRuntime, 1), func() {}, nil
-		},
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateAbsent, nil
-		},
-		BeginInstallFn: func(_ context.Context, _ domainRuntime.RunOrder) error {
-			return beErr
-		},
-	}
-	uc := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{})
-	if err := uc.installOneDep(context.Background(), "test/dep@v1"); !errors.Is(err, beErr) {
-		t.Fatalf("expected beErr, got %v", err)
-	}
-}
-
-func TestRuntimeOnUninstallEnded_GraphResolveError_NoOp(t *testing.T) {
 	stopCalled := false
 	g := &mocks.MockGraph{
 		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
@@ -824,7 +350,9 @@ func TestRuntimeOnUninstallEnded_GraphResolveError_NoOp(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_GetStateError_Skips(t *testing.T) {
+func TestRuntimeOnUninstallEnded_GetStateError_Skips(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	stopCalled := false
 	g := &mocks.MockGraph{
@@ -849,50 +377,9 @@ func TestRuntimeOnUninstallEnded_GetStateError_Skips(t *testing.T) {
 	}
 }
 
-func TestRuntimeInstall_OutdatedRow_InstallsItsOwnIdentity(
+func TestRuntimeStop_ResolvesBareNamespace(
 	t *testing.T,
 ) {
-	ns := domain.Namespace("github.com/char2cs/crowbar@nightly")
-	ahead := &domain.Available{Ref: "nightly", Commit: "c2"}
-	var begunOn domain.Namespace
-	var advancedTo []domain.Available
-
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, _ domain.Namespace) (bool, error) { return true, nil },
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-			return &domain.Arrow{Namespace: ns, Available: ahead}, nil
-		},
-		CheckAvailableFn: func(context.Context, domain.Namespace) (*domain.Available, error) { return ahead, nil },
-		AdvanceFn: func(_ context.Context, advanced domain.Namespace, target domain.Available) error {
-			assert.Equal(t, ns, advanced)
-			advancedTo = append(advancedTo, target)
-			return nil
-		},
-	}
-	g := &mocks.MockGraph{
-		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) { return nil, nil },
-	}
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateAbsent, nil
-		},
-		BeginInstallFn: func(_ context.Context, order domainRuntime.RunOrder) error {
-			got := order.Namespace
-			begunOn = got
-			return nil
-		},
-	}
-	uc := newUC(a, rt, g)
-
-	started, err := uc.Install(context.Background(), ns, nil)
-
-	require.NoError(t, err)
-	assert.True(t, started)
-	assert.Equal(t, ns, begunOn)
-	assert.Equal(t, []domain.Available{{Ref: "nightly", Commit: "c2"}}, advancedTo)
-}
-
-func TestRuntimeStop_ResolvesBareNamespace(t *testing.T) {
 	bare := domain.Namespace("github.com/user/app")
 	versioned := domain.Namespace("github.com/user/app@main")
 
@@ -915,50 +402,9 @@ func TestRuntimeStop_ResolvesBareNamespace(t *testing.T) {
 	assert.Equal(t, versioned, stoppedOn)
 }
 
-type runtimeFailureCase struct {
-	name     string
-	stateErr error
-	beginErr error
-}
-
-func TestRuntimeInstall_RuntimeFailures(
+func TestStopIfRunning(
 	t *testing.T,
 ) {
-	boom := errors.New("boom")
-
-	testCases := []runtimeFailureCase{
-		{name: "state cannot be read", stateErr: boom},
-		{name: "install cannot begin", beginErr: boom},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) { checkRuntimeFailure(t, tc, boom) })
-	}
-}
-
-func checkRuntimeFailure(
-	t *testing.T,
-	tc runtimeFailureCase,
-	boom error,
-) {
-	ns := domain.Namespace("github.com/user/app@stable")
-	a := &mocks.MockArrow{
-		ResolveCataloguedFn: func(_ context.Context, got domain.Namespace) (domain.Namespace, error) { return got, nil },
-		ExistsFn:            func(context.Context, domain.Namespace) (bool, error) { return true, nil },
-	}
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateAbsent, tc.stateErr
-		},
-		BeginInstallFn: func(context.Context, domainRuntime.RunOrder) error { return tc.beginErr },
-	}
-
-	_, err := newUC(a, rt, &mocks.MockGraph{}).Install(context.Background(), ns, nil)
-
-	require.ErrorIs(t, err, boom)
-}
-
-func TestStopIfRunning(t *testing.T) {
 	boom := errors.New("boom")
 
 	testCases := []struct {
@@ -1035,37 +481,6 @@ func TestStopIfRunning_TheProgramGoesOn_SaysSo(
 	require.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestRuntimeInstall_MarksTheArrowUserInstalledFirst(t *testing.T) {
-	var marked domain.Namespace
-	a := &mocks.MockArrow{
-		ExistsFn: func(_ context.Context, _ domain.Namespace) (bool, error) { return true, nil },
-		MarkUserInstalledFn: func(_ context.Context, ns domain.Namespace) error {
-			marked = ns
-			return nil
-		},
-	}
-	uc := newUC(a, &mocks.MockRuntime{}, &mocks.MockGraph{})
-
-	_, _ = uc.Install(context.Background(), "test/arrow@v1", nil)
-
-	if marked != "test/arrow@v1" {
-		t.Fatalf("expected test/arrow@v1 to be marked user-installed, got %q", marked)
-	}
-}
-
-func TestRuntimeInstall_MarkUserInstalledError(t *testing.T) {
-	expected := errors.New("mark error")
-	a := &mocks.MockArrow{
-		ExistsFn:            func(_ context.Context, _ domain.Namespace) (bool, error) { return true, nil },
-		MarkUserInstalledFn: func(_ context.Context, _ domain.Namespace) error { return expected },
-	}
-	uc := newUC(a, &mocks.MockRuntime{}, &mocks.MockGraph{})
-
-	if _, err := uc.Install(context.Background(), "test/arrow@v1", nil); !errors.Is(err, expected) {
-		t.Fatalf("expected %v, got %v", expected, err)
-	}
-}
-
 func TestUninstall_NamesTheDependents(
 	t *testing.T,
 ) {
@@ -1100,4 +515,44 @@ func TestUninstall_DependentsUnreadable(
 
 	assert.ErrorIs(t, err, broken)
 	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
+}
+
+func TestRuntimeVerbs_UnresolvedNamespace_BeginNothing(
+	t *testing.T,
+) {
+	a := &mocks.MockArrow{
+		ResolveCataloguedFn: func(context.Context, domain.Namespace) (domain.Namespace, error) {
+			return "", assert.AnError
+		},
+	}
+	began := false
+	rt := &mocks.MockRuntime{
+		BeginStopFn: func(context.Context, domain.Namespace) error {
+			began = true
+			return nil
+		},
+		BeginUninstallFn: func(context.Context, domain.Namespace, map[string]string) error {
+			began = true
+			return nil
+		},
+	}
+	uc := newUC(a, rt, &mocks.MockGraph{})
+
+	require.ErrorIs(t, uc.Stop(context.Background(), "github.com/user/nope"), assert.AnError)
+	require.ErrorIs(t, uc.Uninstall(context.Background(), "github.com/user/nope", nil), assert.AnError)
+	assert.False(t, began)
+}
+
+func TestRuntimeOnEnded_Update_HandsOverToTheSettling(
+	t *testing.T,
+) {
+	uc := newUC(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{})
+	ended := domainRuntime.ArrowRuntime{
+		Ref:        rollingRow,
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUpdate, Outcome: domainRuntime.ExecutionOutcomeSuccess},
+	}
+
+	uc.onRuntimeEnded(context.Background(), ended)
+
+	assert.Equal(t, []domainRuntime.ArrowRuntime{ended}, uc.updatesEnded)
 }

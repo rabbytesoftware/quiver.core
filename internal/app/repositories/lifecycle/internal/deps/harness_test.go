@@ -7,7 +7,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -48,25 +47,6 @@ func newUC(
 	return h
 }
 
-func (h *harness) Install(
-	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-) (bool, error) {
-	if err := h.deps.MarkWanted(ctx, ns); err != nil {
-		return false, err
-	}
-	target, needed, err := h.deps.PlanInstall(ctx, ns, vars)
-	if err != nil || !needed {
-		return false, err
-	}
-	job := downloadjob.Job{Namespace: ns, Verb: downloadjob.VerbInstall, Target: target, Variables: vars}
-	if err := h.deps.CarryOut(ctx, job); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
 func (h *harness) Uninstall(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -96,9 +76,24 @@ func (h *harness) onUninstallEnded(
 	h.deps.onUninstallEnded(ctx, rt)
 }
 
-func (h *harness) installOneDep(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	return h.deps.installOneDep(ctx, downloadjob.Job{}, ns)
+type library struct {
+	arrow   *mocks.MockArrow
+	runtime *mocks.MockRuntime
+	graph   *mocks.MockGraph
+	states  map[domain.Namespace]domain.ArrowState
+}
+
+func newLibrary() *library {
+	l := &library{arrow: &mocks.MockArrow{}, graph: &mocks.MockGraph{}, states: map[domain.Namespace]domain.ArrowState{}}
+	l.runtime = &mocks.MockRuntime{GetStateFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (domain.ArrowState, error) {
+		return l.states[ns], nil
+	}}
+	return l
+}
+
+func (l *library) deps() *deps {
+	return newUC(l.arrow, l.runtime, l.graph).deps
 }

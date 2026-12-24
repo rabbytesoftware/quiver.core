@@ -3,15 +3,15 @@ package deps
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation"
+
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 type Graph interface {
-	Resolve(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (models.Plan, error)
+	installation.Graph
+
 	GetDependents(
 		ctx context.Context,
 		ns domain.Namespace,

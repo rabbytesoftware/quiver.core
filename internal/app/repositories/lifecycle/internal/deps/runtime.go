@@ -3,19 +3,14 @@ package deps
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Runtime interface {
-	GetState(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (domain.ArrowState, error)
-	GetRuntime(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (*domainRuntime.ArrowRuntime, error)
+	installation.Runtime
+
 	BeginStop(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -23,23 +18,11 @@ type Runtime interface {
 	Methods(
 		arrow domain.Arrow,
 	) []domain.MethodEntry
-	Prepare(
-		ctx context.Context,
-		order domainRuntime.RunOrder,
-	) error
-	BeginInstall(
-		ctx context.Context,
-		order domainRuntime.RunOrder,
-	) error
 	BeginUninstall(
 		ctx context.Context,
 		ns domain.Namespace,
 		vars map[string]string,
 	) error
-	ListenEnded(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (<-chan domainRuntime.ArrowRuntime, func(), error)
 	MarkOutdated(
 		ctx context.Context,
 		ns domain.Namespace,

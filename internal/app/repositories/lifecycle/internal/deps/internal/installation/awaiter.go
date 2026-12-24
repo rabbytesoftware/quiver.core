@@ -1,4 +1,4 @@
-package deps
+package installation
 
 import (
 	"context"
@@ -9,11 +9,11 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type installAwaiter struct {
+type awaiter struct {
 	runtime Runtime
 }
 
-func (a *installAwaiter) RunAwaited(
+func (a *awaiter) RunAwaited(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 	begin func(
@@ -32,7 +32,7 @@ func (a *installAwaiter) RunAwaited(
 	return a.awaitEnd(ctx, order.Namespace, order.JobID, ended)
 }
 
-func (a *installAwaiter) awaitOther(
+func (a *awaiter) awaitOther(
 	ctx context.Context,
 	ns domain.Namespace,
 	ended <-chan domainRuntime.ArrowRuntime,
@@ -51,7 +51,7 @@ func (a *installAwaiter) awaitOther(
 	return nil
 }
 
-func (a *installAwaiter) awaitEnd(
+func (a *awaiter) awaitEnd(
 	ctx context.Context,
 	ns domain.Namespace,
 	jobID string,
@@ -79,7 +79,7 @@ func nextOf(
 	}
 }
 
-func (a *installAwaiter) awaitNextEnd(
+func (a *awaiter) awaitNextEnd(
 	ctx context.Context,
 	ns domain.Namespace,
 	jobID string,

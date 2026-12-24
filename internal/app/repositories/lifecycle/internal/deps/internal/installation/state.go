@@ -1,4 +1,4 @@
-package deps
+package installation
 
 import (
 	"context"

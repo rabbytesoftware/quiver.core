@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation"
+
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -12,36 +14,8 @@ import (
 )
 
 type Deps interface {
-	MarkWanted(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
-	PlanInstall(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) (target domain.Available, needed bool, err error)
-	Orders(
-		ctx context.Context,
-		job downloadjob.Job,
-	) ([]domainRuntime.RunOrder, error)
-	OrdersOf(
-		ctx context.Context,
-		job downloadjob.Job,
-		declared []domain.Namespace,
-	) ([]domainRuntime.RunOrder, error)
-	Judge(
-		ctx context.Context,
-		job downloadjob.Job,
-	) (target domain.Available, moved bool, err error)
-	Refresh(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	CarryOut(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
+	installation.Installation
+
 	Uninstall(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -67,19 +41,6 @@ type Deps interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
-	InstallAdded(
-		ctx context.Context,
-		job downloadjob.Job,
-		added []domain.Namespace,
-	) error
-	RunAwaited(
-		ctx context.Context,
-		order domainRuntime.RunOrder,
-		begin func(
-			ctx context.Context,
-			order domainRuntime.RunOrder,
-		) error,
-	) error
 	SyncTargetDeps(
 		ctx context.Context,
 		job downloadjob.Job,
@@ -105,8 +66,7 @@ type Deps interface {
 }
 
 type deps struct {
-	*installPlanner
-	*installAwaiter
+	installation.Installation
 	Services
 
 	arrow       Arrow
@@ -124,7 +84,7 @@ func New(
 	arrow Arrow,
 	runtime Runtime,
 	graph Graph,
-	brackets Brackets,
+	brackets installation.Brackets,
 	services Services,
 	withdraw WithdrawFn,
 	updateEnded func(
@@ -133,17 +93,13 @@ func New(
 	),
 ) Deps {
 	return &deps{
-		installPlanner: &installPlanner{
-			installOrders: &installOrders{arrow: arrow, runtime: runtime, graph: graph},
-			brackets:      brackets,
-		},
-		installAwaiter: &installAwaiter{runtime: runtime},
-		Services:       services,
-		arrow:          arrow,
-		runtime:        runtime,
-		graph:          graph,
-		withdraw:       withdraw,
-		updateEnded:    updateEnded,
+		Installation: installation.New(arrow, runtime, graph, brackets),
+		Services:     services,
+		arrow:        arrow,
+		runtime:      runtime,
+		graph:        graph,
+		withdraw:     withdraw,
+		updateEnded:  updateEnded,
 	}
 }
 

@@ -32,6 +32,12 @@ func (n Namespace) IsGlob() bool {
 	return strings.Contains(n.Ref(), "*")
 }
 
+func (n Namespace) Names(
+	row Namespace,
+) bool {
+	return n.BareNamespace() == row.BareNamespace() && (n.Ref() == "" || strings.EqualFold(n.Ref(), row.Ref()))
+}
+
 func (n Namespace) IsSelectedBy(
 	pattern string,
 ) bool {
