@@ -103,3 +103,9 @@ All reviews are now in: points 9 to 16. The newer process output is named here w
 
 ## 19:08Z
 cb491204: internal/app/repositories/lifecycle/internal/deps/needs_test.go:33, TestNeeds_AreTheRowsAnArrowNeeds nests four levels deep (loop, t.Run function, graph function); tests stop at three. Build the mocks in a helper outside the loop.
+
+## 19:15Z
+653ce6a2, paths under internal/app:
+1. Point 11 is still open through reset. repositories/lifecycle/internal/bracket/updater.go Reset calls runtime.Forget, and repositories/runtime/forget.go doesn't ask RequireEnded, so the row and its Unended go; the next order installs over the program that still writes into the folder, against the new sentence in docs/spec/usecases.md. Refuse the reset (program_left) while that process lives, or keep the memory of it. Test: reset, then a new order.
+2. repositories/lifecycle/internal/deps/install_awaiter.go awaitOther: when the waited-for job's install has already ended at the GetRuntime (Execution == nil), its failed run is judged with this job's id, so a failed step is told as interrupted ("quiver stopped while the steps ran"). The end is on the `ended` channel, or at least don't claim an interruption there.
+3. repositories/runtime/internal/remnant/remnant_test.go:49 nests four levels deep; tests stop at three. In the new shutdown.go:22 and shutdown_test.go (lines 20, 32, 70, 218) put each parameter on its own line.
