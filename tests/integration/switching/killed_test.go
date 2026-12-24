@@ -55,4 +55,3 @@ func (s *SwitchingSuite) TestSwitch_CoreIsKilledInItsSteps_NothingMoved() {
 	s.Equal("killed-switch 1", detail.Name)
 	s.Require().Equal(http.StatusCreated, typed.Add(second), "the name is free again")
 }
-
