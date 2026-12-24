@@ -11,7 +11,7 @@ targets:
           title: Install
       uninstall:
         - type: run
-          command: sleep 3600
+          command: echo removing; sleep 3600
           title: Uninstall
       execute:
         - type: run
@@ -19,7 +19,7 @@ targets:
           title: Serve
       stop:
         - type: run
-          command: sleep 3600
+          command: echo stopping; sleep 3600
           title: Save
     methods:
       backup:

@@ -23,7 +23,7 @@ targets:
           - ready
         steps:
           - type: run
-            command: sleep 3600
+            command: echo started; exec sleep 3600
             title: Start
             timeout: 3700s
             exit_on_failure: false
