@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -232,91 +233,57 @@ func TestRuntimeOnUpdateEnded_SelfNamespace_SettlesLikeAnyRow(t *testing.T) {
 	}
 }
 
-// The commit leaves the runtime aggregate's ordered delivery before it
-// clears that aggregate's badge, which would otherwise wait for itself: the
-// handler must return before the commit does anything.
-func TestRuntimeOnUpdateEnded_CommitsOffTheDeliveringGoroutine(t *testing.T) {
-	a, rt, _ := commitFixture(true, nil)
-	handlerReturned := make(chan struct{})
-	a.TargetUnmovedFn = func(context.Context, domain.Namespace, domain.Available) (bool, error) {
-		<-handlerReturned
-		return true, nil
-	}
-	cleared := make(chan struct{})
-	rt.ReconcileVersionBadgeFn = func(context.Context, domain.Namespace) error {
-		close(cleared)
-		return nil
-	}
-	uc := newDetachedUC(a, rt, &mocks.MockGraph{})
-	uc.targets.Put(rollingRow, rollingTarget())
+func TestRuntimeOnUpdateEnded_CommitsOffTheDeliveringGoroutine(
+	t *testing.T,
+) {
+	b := startBlockedCommit(t)
 
-	returned := make(chan struct{})
-	go func() {
-		uc.onUpdateEnded(context.Background(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
-		close(returned)
-	}()
-	select {
-	case <-returned:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the handler waited for the commit")
-	}
-	close(handlerReturned)
+	assert.Empty(t, b.log.all(), "the handler returned before the commit did anything")
+	close(b.release)
+	b.usecase.commits.Wait()
 
-	select {
-	case <-cleared:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the detached commit never reconciled the badge")
-	}
+	assert.Equal(t, []string{"re-resolve c2", "advance c2", "reconcile badge"}, b.log.all())
 }
 
-// A commit whose remote hangs gives up instead of holding its goroutine
-// forever.
-func TestRuntimeOnUpdateEnded_CommitHasADeadline(t *testing.T) {
-	a, rt, log := commitFixture(true, nil)
-	a.TargetUnmovedFn = func(ctx context.Context, _ domain.Namespace, _ domain.Available) (bool, error) {
-		<-ctx.Done()
-		return false, ctx.Err()
-	}
-	uc := newUC(a, rt, &mocks.MockGraph{})
-	uc.settler.commitTimeout = 20 * time.Millisecond
-	uc.targets.Put(rollingRow, rollingTarget())
+func TestRuntimeOnUpdateEnded_CommitHasADeadline(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		a, rt, log := commitFixture(true, nil)
+		a.TargetUnmovedFn = func(ctx context.Context, _ domain.Namespace, _ domain.Available) (bool, error) {
+			<-ctx.Done()
+			return false, ctx.Err()
+		}
+		uc := newUC(a, rt, &mocks.MockGraph{})
+		uc.targets.Put(rollingRow, rollingTarget())
+		began := time.Now()
 
-	done := make(chan struct{})
-	go func() {
-		uc.onUpdateEnded(context.Background(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the commit never gave up on a hung remote")
-	}
-	assert.Equal(t, []string{"restore c1", "reconcile badge"}, log.all(),
-		"nothing is stamped when the re-check times out, but the row is restored and its badge follows it")
+		uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
+
+		assert.Equal(t, commitTimeout, time.Since(began))
+		assert.Equal(t, []string{"restore c1", "reconcile badge"}, log.all(),
+			"nothing is stamped when the re-check times out, but the row is restored and its badge follows it")
+	})
 }
 
-// blockedCommit is a detached commit held inside its re-resolve until
-// released, so a test can act while the commit is in flight.
 type blockedCommit struct {
-	entered  chan struct{}
-	release  chan struct{}
-	aborted  chan struct{}
-	log      *callLog
-	usecase  *harness
-	returned chan struct{}
+	entered chan struct{}
+	release chan struct{}
+	aborted chan struct{}
+	log     *callLog
+	usecase *harness
 }
 
-// startBlockedCommit ends a successful update whose commit then blocks in
-// its re-resolve until released or aborted.
-func startBlockedCommit(t *testing.T) *blockedCommit {
+func startBlockedCommit(
+	t *testing.T,
+) *blockedCommit {
 	t.Helper()
 	a, rt, log := commitFixture(true, nil)
 	b := &blockedCommit{
-		entered:  make(chan struct{}),
-		release:  make(chan struct{}),
-		aborted:  make(chan struct{}),
-		log:      log,
-		returned: make(chan struct{}),
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+		aborted: make(chan struct{}),
+		log:     log,
 	}
 	a.TargetUnmovedFn = func(ctx context.Context, _ domain.Namespace, target domain.Available) (bool, error) {
 		close(b.entered)
@@ -330,77 +297,54 @@ func startBlockedCommit(t *testing.T) *blockedCommit {
 		}
 	}
 	b.usecase = newDetachedUC(a, rt, &mocks.MockGraph{})
-	b.usecase.detach = func(fn func()) {
-		go func() {
-			defer close(b.returned)
-			fn()
-		}()
-	}
 	b.usecase.targets.Put(rollingRow, rollingTarget())
 
-	b.usecase.onUpdateEnded(context.Background(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
-	waitClosed(t, b.entered, "the commit never started")
+	b.usecase.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
+	<-b.entered
 	return b
 }
 
-func waitClosed(t *testing.T, ch <-chan struct{}, failure string) {
-	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(5 * time.Second):
-		t.Fatal(failure)
-	}
-}
-
-// drainAsync starts Drain and waits until it refuses new commits, the point
-// from which it is waiting for the running ones.
-func drainAsync(t *testing.T, uc *harness, ctx context.Context) <-chan error {
-	t.Helper()
+func drainAsync(
+	ctx context.Context,
+	uc *harness,
+) <-chan error {
 	result := make(chan error, 1)
 	go func() { result <- uc.Drain(ctx) }()
-	require.Eventually(t, uc.commits.IsDraining, 5*time.Second, time.Millisecond,
-		"Drain never began refusing commits")
+	synctest.Wait()
 	return result
 }
 
-func TestRuntimeDrain_CommitInFlight_WaitsUntilItLands(t *testing.T) {
-	b := startBlockedCommit(t)
+func TestRuntimeDrain_CommitInFlight_WaitsUntilItLands(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		b := startBlockedCommit(t)
 
-	drained := drainAsync(t, b.usecase, context.Background())
-	select {
-	case err := <-drained:
-		t.Fatalf("Drain returned (%v) while a commit was still in flight", err)
-	default:
-	}
+		drained := drainAsync(t.Context(), b.usecase)
+		assert.Empty(t, drained, "Drain waits while a commit is in flight")
+		close(b.release)
 
-	close(b.release)
-
-	select {
-	case err := <-drained:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("Drain never returned after the commit landed")
-	}
-	assert.Equal(t, []string{"re-resolve c2", "advance c2", "reconcile badge"}, b.log.all(),
-		"the commit must have landed by the time Drain returns")
+		require.NoError(t, <-drained)
+		assert.Equal(t, []string{"re-resolve c2", "advance c2", "reconcile badge"}, b.log.all(),
+			"the commit must have landed by the time Drain returns")
+	})
 }
 
-func TestRuntimeDrain_Timeout_AbortsTheCommitAndReportsIt(t *testing.T) {
-	b := startBlockedCommit(t)
-	ctx, cancel := context.WithCancel(context.Background())
+func TestRuntimeDrain_Timeout_AbortsTheCommitAndReportsIt(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		b := startBlockedCommit(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		drained := drainAsync(ctx, b.usecase)
 
-	drained := drainAsync(t, b.usecase, ctx)
-	cancel()
+		cancel()
 
-	select {
-	case err := <-drained:
-		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(5 * time.Second):
-		t.Fatal("Drain ignored its deadline")
-	}
-	waitClosed(t, b.aborted, "a drain that gave up must abort the commit it abandoned")
-	waitClosed(t, b.returned, "the aborted commit never returned")
-	assert.Empty(t, b.log.all(), "an aborted commit stamps nothing")
+		require.ErrorIs(t, <-drained, context.Canceled)
+		<-b.aborted
+		b.usecase.commits.Wait()
+		assert.Empty(t, b.log.all(), "an aborted commit stamps nothing")
+	})
 }
 
 func TestRuntimeDrain_NothingInFlight_ReturnsAtOnce(t *testing.T) {
@@ -455,7 +399,9 @@ func TestRuntimeDrain_FailedUpdateAfterwards_CommitsNothing(t *testing.T) {
 	assert.False(t, uc.Settling(rollingRow))
 }
 
-func TestRuntimeSettling_CoversTheWholeUpdateUntilItsCommitLands(t *testing.T) {
+func TestRuntimeSettling_CoversTheWholeUpdateUntilItsCommitLands(
+	t *testing.T,
+) {
 	b := startBlockedCommit(t)
 	other := domain.Namespace("github.com/u/other@v1")
 
@@ -463,7 +409,7 @@ func TestRuntimeSettling_CoversTheWholeUpdateUntilItsCommitLands(t *testing.T) {
 	assert.False(t, b.usecase.Settling(other), "only the committing row is settling")
 
 	close(b.release)
-	waitClosed(t, b.returned, "the commit never returned")
+	b.usecase.commits.Wait()
 
 	assert.False(t, b.usecase.Settling(rollingRow), "a landed commit leaves nothing settling")
 }
@@ -532,36 +478,34 @@ func TestRuntimeReset_ForgetFails_KeepsTheRememberedTarget(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-// A settle whose commit ran out of time restores the row under a context of
-// its own, which a drain that gives up must still be able to abort: no write
-// outlives the stores.
-func TestRuntimeDrain_Abort_CancelsARestoreAfterACommitTimeout(t *testing.T) {
-	a, rt, _ := commitFixture(true, nil)
-	a.TargetUnmovedFn = func(ctx context.Context, _ domain.Namespace, _ domain.Available) (bool, error) {
-		<-ctx.Done()
-		return false, ctx.Err()
-	}
-	restoring := make(chan struct{})
-	a.RefreshToTargetFn = func(ctx context.Context, _ domain.Namespace, _ domain.Available) (*domain.Arrow, error) {
-		close(restoring)
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}
-	uc := newUC(a, rt, &mocks.MockGraph{})
-	uc.settler.commitTimeout = 10 * time.Millisecond
-	uc.targets.Put(rollingRow, rollingTarget())
-	settled := make(chan struct{})
-	go func() {
-		uc.onUpdateEnded(context.Background(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
-		close(settled)
-	}()
-	waitClosed(t, restoring, "the restore never began")
+func TestRuntimeDrain_Abort_CancelsARestoreAfterACommitTimeout(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		a, rt, _ := commitFixture(true, nil)
+		a.TargetUnmovedFn = func(ctx context.Context, _ domain.Namespace, _ domain.Available) (bool, error) {
+			<-ctx.Done()
+			return false, ctx.Err()
+		}
+		restoring := make(chan struct{})
+		a.RefreshToTargetFn = func(ctx context.Context, _ domain.Namespace, _ domain.Available) (*domain.Arrow, error) {
+			close(restoring)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		uc := newDetachedUC(a, rt, &mocks.MockGraph{})
+		uc.targets.Put(rollingRow, rollingTarget())
+		uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
+		<-restoring
+		aborted := time.Now()
+		gone, cancel := context.WithCancel(t.Context())
+		cancel()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	require.ErrorIs(t, uc.Drain(ctx), context.Canceled)
+		require.ErrorIs(t, uc.Drain(gone), context.Canceled)
 
-	waitClosed(t, settled, "the drain's abort never reached the restore")
+		uc.commits.Wait()
+		assert.Zero(t, time.Since(aborted), "the restore ends with the drain and not at its own time limit")
+	})
 }
 
 func TestRuntimeDrain_Begun_BracketRestoreIsRefused(

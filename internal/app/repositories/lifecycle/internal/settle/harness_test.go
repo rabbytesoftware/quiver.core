@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -12,43 +11,35 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// harness wires the lifecycle's parts the way lifecycle.New does.
 type harness struct {
 	targets bracket.Targets
-	commits commits.Commits
-	settler *settler
+	commits *mocks.Commits
+	settler Settler
 	deps    deps.Deps
 	updater bracket.Updater
-	detach  func(fn func())
+	waits   bool
 }
 
-func newHarness(
+func newDetachedUC(
 	a *mocks.MockArrow,
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
-	detach func(fn func()),
 ) *harness {
-	h := &harness{
-		targets: bracket.NewTargets(),
-		commits: commits.New(),
-		detach:  detach,
-	}
-	h.settler = New(a, rt, h.targets, h.commits, WithDetach(func(fn func()) { h.detach(fn) })).(*settler)
-	h.deps = deps.New(a, rt, g, h.targets, withdrawNothing, h.settler.OnUpdateEnded)
+	h := &harness{targets: bracket.NewTargets(), commits: mocks.NewCommits()}
+	h.settler = New(a, rt, h.targets, h.commits)
+	h.deps = deps.New(a, rt, g, h.targets, withdrawNothing, h.onUpdateEnded)
 	h.updater = bracket.NewUpdater(a, rt, g, h.targets, h.settler, h.deps)
 	return h
 }
 
-// newUC runs the settling of an update inline, so a test observes it without
-// waiting on a goroutine.
-func newUC(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph) *harness {
-	return newHarness(a, rt, g, func(fn func()) { fn() })
-}
-
-// newDetachedUC settles an update off the delivering goroutine, as the
-// lifecycle does.
-func newDetachedUC(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph) *harness {
-	return newHarness(a, rt, g, func(fn func()) { go fn() })
+func newUC(
+	a *mocks.MockArrow,
+	rt *mocks.MockRuntime,
+	g *mocks.MockGraph,
+) *harness {
+	h := newDetachedUC(a, rt, g)
+	h.waits = true
+	return h
 }
 
 func (h *harness) Execute(
@@ -114,6 +105,12 @@ func (h *harness) onRuntimeEnded(ctx context.Context, rt domainRuntime.ArrowRunt
 	h.deps.OnRuntimeEnded(ctx, rt)
 }
 
-func (h *harness) onUpdateEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+func (h *harness) onUpdateEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
 	h.settler.OnUpdateEnded(ctx, rt)
+	if h.waits {
+		h.commits.Wait()
+	}
 }

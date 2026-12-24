@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -119,10 +119,9 @@ func TestRuntimeUpdate_NotInstalled_IsRefused(
 	assert.Empty(t, f.log.all(), "only an installed, idle or running row enters the bracket")
 }
 
-// Update reports whether it started anything, so the API can answer a row
-// with nothing newer as an idempotent no-op instead of promising events that
-// never come.
-func TestRuntimeUpdate_ReportsWhetherAnUpdateStarted(t *testing.T) {
+func TestRuntimeUpdate_ReportsWhetherAnUpdateStarted(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	testCases := []struct {
 		name      string
@@ -987,20 +986,24 @@ func TestRuntimeUpdate_TargetsAddEachOther_NeverWaitOnEachOther(t *testing.T) {
 	}
 }
 
-// A settling that lands within the grace period no longer refuses the next
-// update: the client that saw ready a moment early simply waits for it.
-func TestRuntimeExecute_Update_WaitsForASettlingThatLands(t *testing.T) {
-	target := rollingTarget()
-	f := newBracketFixture(domain.ArrowStateReady, &target)
-	uc := f.usecase()
-	require.True(t, uc.commits.Begin(rollingRow))
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		uc.commits.Done(rollingRow)
-	}()
+func TestRuntimeExecute_Update_WaitsForASettlingThatLands(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		target := rollingTarget()
+		f := newBracketFixture(domain.ArrowStateReady, &target)
+		uc := f.usecase()
+		require.True(t, uc.commits.Begin(rollingRow))
+		began := make(chan error, 1)
+		go func() { began <- uc.Execute(t.Context(), rollingRow, domain.MethodUpdate, nil) }()
+		synctest.Wait()
+		assert.NotContains(t, f.log.all(), "begin update")
 
-	require.NoError(t, uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, nil))
-	assert.NotEmpty(t, f.log.all(), "the update ran once the settling landed")
+		uc.commits.Done(rollingRow)
+
+		require.NoError(t, <-began)
+		assert.Contains(t, f.log.all(), "begin update")
+	})
 }
 
 func TestUpdater_AwaitSettled(t *testing.T) {

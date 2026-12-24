@@ -12,18 +12,17 @@ import (
 )
 
 const (
-	// commitTimeout bounds closing an update bracket: one live ref listing
-	// and one manifest fetch, each already bounded by the manifold's own
-	// fetch timeout.
-	commitTimeout = 2 * time.Minute
-	// restoreTimeout bounds putting the installed manifest back after a
-	// bracket failed, which must happen even when the caller gave up.
+	commitTimeout  = 2 * time.Minute
 	restoreTimeout = 30 * time.Second
 )
 
 type Settler interface {
-	Settling(ns domain.Namespace) bool
-	HoldBadge(ns domain.Namespace) bool
+	Settling(
+		ns domain.Namespace,
+	) bool
+	HoldBadge(
+		ns domain.Namespace,
+	) bool
 	Outcome(
 		ns domain.Namespace,
 	) (<-chan error, func())
@@ -44,27 +43,6 @@ type settler struct {
 	commits Commits
 	holds   *badgeHolds
 	results *outcomes
-	detach  func(fn func())
-	// commitTimeout bounds a detached update commit, which has no caller
-	// whose context would end it.
-	commitTimeout time.Duration
-}
-
-// Option configures New.
-type Option func(*settler)
-
-// WithDetach replaces how a settling is run off the delivering goroutine.
-func WithDetach(
-	detach func(fn func()),
-) Option {
-	return func(s *settler) { s.detach = detach }
-}
-
-// WithCommitTimeout replaces the bound of a detached update commit.
-func WithCommitTimeout(
-	timeout time.Duration,
-) Option {
-	return func(s *settler) { s.commitTimeout = timeout }
 }
 
 func New(
@@ -72,32 +50,26 @@ func New(
 	runtime Runtime,
 	targets Targets,
 	commits Commits,
-	opts ...Option,
 ) Settler {
-	s := &settler{
-		arrow:         arrow,
-		runtime:       runtime,
-		targets:       targets,
-		commits:       commits,
-		holds:         &badgeHolds{dirty: map[domain.Namespace]bool{}},
-		results:       &outcomes{listeners: map[domain.Namespace]chan error{}},
-		detach:        func(fn func()) { go fn() },
-		commitTimeout: commitTimeout,
+	return &settler{
+		arrow:   arrow,
+		runtime: runtime,
+		targets: targets,
+		commits: commits,
+		holds:   &badgeHolds{dirty: map[domain.Namespace]bool{}},
+		results: &outcomes{listeners: map[domain.Namespace]chan error{}},
 	}
-	for _, o := range opts {
-		o(s)
-	}
-	return s
 }
 
-// Settling reads the remembered target before the running commits:
-// OnUpdateEnded registers the commit before it releases the target, so in
-// this order no read falls between the two.
-func (s *settler) Settling(ns domain.Namespace) bool {
+func (s *settler) Settling(
+	ns domain.Namespace,
+) bool {
 	return s.targets.Pending(ns) || s.commits.InFlight(ns)
 }
 
-func (s *settler) HoldBadge(ns domain.Namespace) bool {
+func (s *settler) HoldBadge(
+	ns domain.Namespace,
+) bool {
 	s.holds.mu.Lock()
 	defer s.holds.mu.Unlock()
 	if !s.Settling(ns) {
@@ -137,13 +109,20 @@ func (s *settler) OnUpdateEnded(
 		return
 	}
 
-	s.detach(func() {
-		settleCtx, cancel := s.commits.Bound(context.WithoutCancel(ctx), s.commitTimeout)
-		defer cancel()
-		outcome := s.settleUpdate(settleCtx, rt, target, recorded)
-		s.releaseSettled(settleCtx, rt.Ref)
-		s.results.publish(rt.Ref, outcome)
-	})
+	go s.settle(context.WithoutCancel(ctx), rt, target, recorded)
+}
+
+func (s *settler) settle(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+	target domain.Available,
+	recorded bool,
+) {
+	settleCtx, cancel := s.commits.Bound(ctx, commitTimeout)
+	defer cancel()
+	outcome := s.settleUpdate(settleCtx, rt, target, recorded)
+	s.releaseSettled(settleCtx, rt.Ref)
+	s.results.publish(rt.Ref, outcome)
 }
 
 // releaseSettled re-derives ns's badge from the row and lets the row go. A

@@ -3,7 +3,6 @@ package bracket
 import (
 	"context"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
@@ -12,14 +11,12 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// harness wires the lifecycle's parts the way lifecycle.New does.
 type harness struct {
 	targets *targets
-	commits commits.Commits
+	commits *mocks.Commits
 	settler settle.Settler
 	deps    deps.Deps
 	updater Updater
-	detach  func(fn func())
 }
 
 func newUC(
@@ -27,13 +24,9 @@ func newUC(
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) *harness {
-	h := &harness{
-		targets: NewTargets().(*targets),
-		commits: commits.New(),
-		detach:  func(fn func()) { fn() },
-	}
-	h.settler = settle.New(a, rt, h.targets, h.commits, settle.WithDetach(func(fn func()) { h.detach(fn) }))
-	h.deps = deps.New(a, rt, g, h.targets, withdrawNothing, h.settler.OnUpdateEnded)
+	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits()}
+	h.settler = settle.New(a, rt, h.targets, h.commits)
+	h.deps = deps.New(a, rt, g, h.targets, withdrawNothing, h.onUpdateEnded)
 	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps)
 	return h
 }
@@ -108,6 +101,10 @@ func (h *harness) Settling(ns domain.Namespace) bool {
 	return h.settler.Settling(ns)
 }
 
-func (h *harness) onUpdateEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+func (h *harness) onUpdateEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
 	h.settler.OnUpdateEnded(ctx, rt)
+	h.commits.Wait()
 }

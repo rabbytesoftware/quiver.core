@@ -649,7 +649,9 @@ sequenceDiagram
 The commit runs detached from the event handler that observes `runtime.ended`, because
 clearing the badge waits on the same runtime event queue the handler is delivered on.
 
-Detached is not untracked. From `BeginUpdate` until its commit (or its restore, step 8)
+Detached is not untracked. A read of `settling` looks at the remembered target first and at the running
+commits second: the commit is registered before the target is released, so no read falls between the
+two. From `BeginUpdate` until its commit (or its restore, step 8)
 has landed, the row is **settling**: `GET /v0/runtime` reports `settling: true` even once the runtime reads
 `ready` or `outdated`, and the CLI never idle-stops a daemon with a settling row, nor one with a job that waits, downloads or installs (a paused queue may be stopped: it goes on where it was). A graceful
 shutdown drains the commits in flight before any aggregate or store closes, under a budget
