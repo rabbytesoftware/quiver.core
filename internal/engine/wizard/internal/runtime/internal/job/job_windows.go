@@ -16,7 +16,6 @@ import (
 const (
 	namePrefix = `Local\quiver-program-`
 	takeable   = windows.PROCESS_SET_QUOTA | windows.PROCESS_TERMINATE
-	listed     = 1024
 )
 
 var (
@@ -28,12 +27,6 @@ var (
 
 type Job struct {
 	handle windows.Handle
-}
-
-type members struct {
-	assigned uint32
-	count    uint32
-	pids     [listed]uintptr
 }
 
 func Open(
@@ -89,11 +82,7 @@ func (j *Job) Members() ([]int, error) {
 		return nil, fmt.Errorf("job: members: %w", err)
 	}
 
-	pids := make([]int, 0, found.count)
-	for _, pid := range found.pids[:min(found.count, listed)] {
-		pids = append(pids, int(pid))
-	}
-	return pids, nil
+	return found.numbers(), nil
 }
 
 func (j *Job) Has(

@@ -4,7 +4,6 @@ import (
 	"context"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
 
 type Process interface {
@@ -18,11 +17,3 @@ type Process interface {
 	) error
 	ExitCode() int
 }
-
-type Identify func(
-	pid int,
-) (domainRuntime.ProcessID, error)
-
-type Open func(
-	process domainRuntime.Process,
-) program.Program
