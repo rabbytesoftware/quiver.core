@@ -71,3 +71,6 @@ S9. internal/cli/commands/runtime/followed_job.go:42-56: when the job fails or i
 S10. To S7: a commit in capitals is stored in small letters (arrow/internal/store/selector.go:202), so test that name as well as the short one.
 S11. runtime/internal/commands holds 20 source files, and inherit_state.go was added to it; at most 15. Group them by what they are for.
 S12. Interfaces have one to three methods: `Retarget` has 14 and `Installation` 10. Split what this part made by who uses it; interfaces that develop has already stay.
+
+## 19:56Z
+S13. From the arrow page of Desktop: when a dependency that a switch has to install fails, the job is said to end with `step_failed`, "a step of the arrow failed", and with the undo the dependency's row and its run are gone, so nobody can tell what went wrong. http-api.md and usecases.md promise `dependency_failed`, which names the dependency in `detail.namespaces`, as install_one.go:23 makes it. Look whether that reaches the job's failure in a switch, also when the dependency's own step failed (`ErrStepFailed` inside `ErrDependencyFailed`), when it is a dependency of a dependency, and after a restart; mend it where it doesn't. The same test for an install and an update.
