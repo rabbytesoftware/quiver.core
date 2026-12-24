@@ -9,27 +9,17 @@ const (
 	MaxVariableNameLength = 255
 )
 
-// Built-in variable names. Each one is a fact Quiver computes about an
-// execution — where it runs, what it runs as, which revision it came from — so
-// none of them is a preference a caller can supply.
 const (
 	VarWorkdir        = "WORKDIR"
 	VarInstallPath    = "INSTALL_PATH"
 	VarArrowNamespace = "ARROW_NAMESPACE"
 	VarPlatform       = "PLATFORM"
 	VarRef            = "REF"
-
-	// VarArrowUIListen is the unix socket address an arrow serves its
-	// interface on, provisioned only for methods with a run step whose ui listens.
-	VarArrowUIListen = "ARROW_UI_LISTEN"
-
-	// VarArrowApp is the executable that starts the app an install exposed as
-	// a desktop entry, resolved when a run step that names it starts.
-	VarArrowApp = "ARROW_APP"
+	VarArrowUIListen  = "ARROW_UI_LISTEN"
+	VarArrowApp       = "ARROW_APP"
+	VarParentPath     = "PARENT_PATH"
 )
 
-// ReservedVariableNames returns the built-in names. The order is fixed so a
-// request setting several of them is always rejected on the same one.
 func ReservedVariableNames() []string {
 	return []string{
 		VarWorkdir,
@@ -39,6 +29,7 @@ func ReservedVariableNames() []string {
 		VarRef,
 		VarArrowUIListen,
 		VarArrowApp,
+		VarParentPath,
 	}
 }
 

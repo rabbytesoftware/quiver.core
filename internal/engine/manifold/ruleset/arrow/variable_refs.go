@@ -2,7 +2,9 @@ package arrow
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -49,20 +51,10 @@ func buildKnownVars(
 	for _, p := range m.Netbridge {
 		known[p.Name] = true
 	}
+	known[domain.VarParentPath] = m.Extends != nil
 	return known
 }
 
-// buildPreinstalledKnownVars is the strict subset buildKnownVars offers every
-// other lifecycle. A preinstalled probe runs before any aggregate, workdir,
-// execution or netbridge port allocation exists for the namespace — see
-// arrow/preinstalled.go's preinstalledVars, which is the actual variable set
-// a probe is expanded against and this mirrors exactly. WORKDIR/INSTALL_PATH
-// and netbridge port names are never legal here, even though they are legal
-// everywhere else: nothing supplies them at probe time, so a step referencing
-// one would not fail to validate, it would silently expand to empty and
-// change what the step's command actually does. A manifest variable with no
-// default is excluded for the identical reason — preinstalledVars only adds a
-// variable when it has one.
 func buildPreinstalledKnownVars(
 	m *domain.Arrow,
 ) map[string]bool {
@@ -76,7 +68,16 @@ func buildPreinstalledKnownVars(
 			known[v.Name] = true
 		}
 	}
+	known[domain.VarParentPath] = false
 	return known
+}
+
+func outsideCommands(
+	known map[string]bool,
+) map[string]bool {
+	names := maps.Clone(known)
+	delete(names, domain.VarParentPath)
+	return names
 }
 
 func checkCompiledTargetVariableRefs(
@@ -134,19 +135,66 @@ func checkCompiledStepVars(
 	s step.Step,
 	known map[string]bool,
 ) aerrors.RuleErrors {
-	var errs aerrors.RuleErrors
 	switch rs := s.(type) {
 	case step.RunStep:
-		errs = append(errs, checkVarTokens(prefix, "command", overrideableValues(rs.Command), known)...)
+		return checkRunStepVars(prefix, rs, known)
 	case step.FetchStep:
-		errs = append(errs, checkVarTokens(prefix, "url", overrideableValues(rs.URL), known)...)
-		errs = append(errs, checkVarTokens(prefix, "to", overrideableValues(rs.To), known)...)
+		return checkFetchStepVars(prefix, rs, outsideCommands(known))
 	case step.ExtractStep:
-		errs = append(errs, checkVarTokens(prefix, "from", overrideableValues(rs.From), known)...)
-		errs = append(errs, checkVarTokens(prefix, "to", overrideableValues(rs.To), known)...)
+		return checkFromToVars(prefix, rs.From, rs.To, outsideCommands(known))
 	case step.PortableStep:
-		errs = append(errs, checkVarTokens(prefix, "from", overrideableValues(rs.From), known)...)
-		errs = append(errs, checkVarTokens(prefix, "to", overrideableValues(rs.To), known)...)
+		return checkFromToVars(prefix, rs.From, rs.To, outsideCommands(known))
+	default:
+		return nil
+	}
+}
+
+func checkRunStepVars(
+	prefix string,
+	run step.RunStep,
+	known map[string]bool,
+) aerrors.RuleErrors {
+	errs := checkVarTokens(prefix, "command", overrideableValues(run.Command), known)
+	if run.UI == nil {
+		return errs
+	}
+	return append(errs, checkNoParentPath(prefix, "ui.static", []string{run.UI.Static})...)
+}
+
+func checkFetchStepVars(
+	prefix string,
+	fetch step.FetchStep,
+	known map[string]bool,
+) aerrors.RuleErrors {
+	return slices.Concat(
+		checkVarTokens(prefix, "url", overrideableValues(fetch.URL), known),
+		checkVarTokens(prefix, "to", overrideableValues(fetch.To), known),
+		checkNoParentPath(prefix, "checksum", overrideableValues(fetch.Checksum)),
+	)
+}
+
+func checkFromToVars(
+	prefix string,
+	from step.Overrideable[string],
+	to step.Overrideable[string],
+	known map[string]bool,
+) aerrors.RuleErrors {
+	return slices.Concat(
+		checkVarTokens(prefix, "from", overrideableValues(from), known),
+		checkVarTokens(prefix, "to", overrideableValues(to), known),
+	)
+}
+
+func checkNoParentPath(
+	prefix string,
+	field string,
+	values []string,
+) (errs aerrors.RuleErrors) {
+	for _, value := range values {
+		if !slices.Contains(extractVarTokens(value), domain.VarParentPath) {
+			continue
+		}
+		errs = append(errs, unresolvedVariable(prefix, field, domain.VarParentPath))
 	}
 	return errs
 }
@@ -176,14 +224,22 @@ func checkSingleValueTokens(
 			continue
 		}
 		if !known[token] {
-			errs = append(errs, aerrors.RuleError{
-				Field:   fmt.Sprintf("%s.%s", prefix, field),
-				Rule:    "unresolved_variable",
-				Message: fmt.Sprintf("unknown variable ${%s}", token),
-			})
+			errs = append(errs, unresolvedVariable(prefix, field, token))
 		}
 	}
 	return errs
+}
+
+func unresolvedVariable(
+	prefix string,
+	field string,
+	token string,
+) aerrors.RuleError {
+	return aerrors.RuleError{
+		Field:   fmt.Sprintf("%s.%s", prefix, field),
+		Rule:    "unresolved_variable",
+		Message: fmt.Sprintf("unknown variable ${%s}", token),
+	}
 }
 
 func extractVarTokens(
