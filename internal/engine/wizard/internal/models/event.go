@@ -1,6 +1,8 @@
 package models
 
 import (
+	"slices"
+
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -11,6 +13,7 @@ const (
 	EventKindStepCompleted EventKind = "step.completed"
 	EventKindStepFailed    EventKind = "step.failed"
 	EventKindPID           EventKind = "pid"
+	EventKindLeft          EventKind = "left"
 	EventKindEnded         EventKind = "ended"
 	EventKindSurface       EventKind = "surface"
 	// EventKindSurfaceClosed says the run that opened the surface has ended.
@@ -21,9 +24,14 @@ type Event struct {
 	Kind      EventKind
 	StepIndex int
 	Process   domainRuntime.Process
+	Left      []domainRuntime.ProcessID
 	Err       error
 	Printed   Passage
 	Note      string
 	Outcome   domainRuntime.ExecutionOutcome
 	Surface   *domainRuntime.Surface
+}
+
+func (e Event) Writers() []domainRuntime.ProcessID {
+	return slices.Concat(e.Process.Known(), e.Left)
 }

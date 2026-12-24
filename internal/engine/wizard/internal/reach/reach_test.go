@@ -1,6 +1,7 @@
 package reach_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -14,13 +15,16 @@ import (
 
 type program struct {
 	runtime.Program
-	kinds []domainstep.SignalKind
-	err   error
+	kinds   []domainstep.SignalKind
+	isBound bool
+	err     error
 }
 
 func (p *program) Signal(
+	ctx context.Context,
 	kind domainstep.SignalKind,
 ) error {
+	_, p.isBound = ctx.Deadline()
 	p.kinds = append(p.kinds, kind)
 	return p.err
 }
@@ -31,6 +35,7 @@ func TestSignal_OnlySignals(
 	running := &program{}
 	require.NoError(t, reach.New(running).Signal(t.Context(), domainstep.SignalKindInterrupt, time.Minute))
 	assert.Equal(t, []domainstep.SignalKind{domainstep.SignalKindInterrupt}, running.kinds)
+	assert.True(t, running.isBound)
 
 	gone := &program{err: runtime.ErrNotRunning}
 	assert.ErrorIs(t, reach.New(gone).Signal(t.Context(), domainstep.SignalKindKill, time.Minute), runtime.ErrNotRunning)

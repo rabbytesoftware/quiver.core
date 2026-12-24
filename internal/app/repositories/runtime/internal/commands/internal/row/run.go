@@ -22,7 +22,7 @@ func WithoutProgram(
 	run domainRuntime.Execution,
 ) domainRuntime.ArrowRuntime {
 	ended := run.ProcessID
-	run.ProcessID, run.Family = domainRuntime.ProcessID{}, domainRuntime.Family{}
+	run.Family = domainRuntime.Family{}
 
 	next := WithRun(current, run)
 	if next.Process != nil && next.Process.ProcessID == ended {

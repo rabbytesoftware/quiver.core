@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/browser"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
@@ -123,6 +124,8 @@ func TestWait_AStepsPatienceRunsOut_GoesOnAndLeavesTheOther(
 	require.NoError(t, proc.Wait(t.Context(), func(domainRuntime.Process) {}))
 
 	assert.Equal(t, 7, proc.ExitCode())
+	require.Len(t, proc.Left(), 1)
+	assert.True(t, proclist.New().IsRunning(proc.Left()[0]))
 	answers()
 }
 
@@ -178,6 +181,32 @@ func TestWait_CancelledWithinTheStepsPatience_EndsTheOther(
 	nobodyIsLeft(t, proc)
 }
 
+func TestWait_CoreEndsWithinTheStepsPatience_LeavesTheOther(
+	t *testing.T,
+) {
+	config, answers := leavesOneThatAnswers(t)
+	ctx, cancel := context.WithCancelCause(t.Context())
+	proc := startStep(t, ctx, config, neverOutOfPatience)
+
+	require.ErrorIs(t, proc.Wait(ctx, func(domainRuntime.Process) { cancel(shutdown.ErrEnding) }), context.Canceled)
+
+	assert.Len(t, proc.Left(), 1)
+	answers()
+}
+
+func TestWait_CoreEndsBeforeTheFirstHasEnded_EndsAll(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	proc := startStep(t, ctx, longRunning(), neverOutOfPatience)
+
+	cancel(shutdown.ErrEnding)
+
+	require.ErrorIs(t, proc.Wait(ctx, unmoved(t)), context.Canceled)
+	assert.Empty(t, proc.Left())
+	nobodyIsLeft(t, proc)
+}
+
 func TestWait_TheOtherIsApart_HoldsNothing(
 	t *testing.T,
 ) {
@@ -187,5 +216,6 @@ func TestWait_TheOtherIsApart_HoldsNothing(
 
 	require.NoError(t, proc.Wait(t.Context(), unmoved(t)))
 
+	assert.Len(t, proc.Left(), 1, "it still holds the file it prints to")
 	answers()
 }

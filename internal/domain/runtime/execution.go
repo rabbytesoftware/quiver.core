@@ -26,7 +26,6 @@ type Execution struct {
 	Service   bool              `json:"service,omitempty"`
 	Stops     *Execution        `json:"stops,omitempty"`
 	IsOver    bool              `json:"isOver,omitempty"`
-	ProcessID
 	Family
 }
 

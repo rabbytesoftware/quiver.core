@@ -3,14 +3,19 @@ package browser
 import (
 	"log/slog"
 	"slices"
-	"sync"
+	"time"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/command"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 type Browser interface {
+	IsNamedIn(
+		line string,
+		own []string,
+	) bool
 	Is(
 		entry proclist.Entry,
 		own []string,
@@ -22,20 +27,31 @@ type Browser interface {
 }
 
 type browser struct {
-	find func() (person, bool)
-	told sync.Map
+	chosen *chosen
 }
 
 func New() Browser {
-	return &browser{find: findDefault}
+	return &browser{chosen: &chosen{find: findDefault, now: time.Now}}
+}
+
+func (b *browser) IsNamedIn(
+	line string,
+	own []string,
+) bool {
+	theirs := b.chosen.ask()
+	return slices.ContainsFunc(command.Words(line), func(
+		word string,
+	) bool {
+		program, isFound := command.Program(word)
+		return theirs.isNamed(word) || (isFound && isTheirs(theirs, proclist.Entry{Path: program}, own))
+	})
 }
 
 func (b *browser) Is(
 	entry proclist.Entry,
 	own []string,
 ) bool {
-	theirs, isKnown := b.find()
-	return isKnown && (theirs.isIt(entry) || isCalledLike(theirs, entry, own))
+	return isTheirs(b.chosen.recent(), entry, own)
 }
 
 func (b *browser) Among(
@@ -45,46 +61,42 @@ func (b *browser) Among(
 	if process.IsBrowser || len(entries) == 0 {
 		return nil
 	}
-	theirs, isKnown := b.find()
-	if !isKnown {
-		return nil
-	}
 
+	theirs := b.chosen.recent()
 	found := proclist.WithBelow(entries, func(
 		entry proclist.Entry,
 	) bool {
-		return !isOwn(entry, process.Own) && (theirs.isIt(entry) || theirs.isCalledLike(entry))
+		return slices.Contains(process.Spared, entry.ProcessID) ||
+			(!isOwn(entry, process.Own) && isTheirs(theirs, entry, process.Own))
 	})
 	found = slices.DeleteFunc(found, func(
 		entry proclist.Entry,
 	) bool {
 		return isOwn(entry, process.Own)
 	})
-	b.tell(theirs, found)
+	tell(theirs, found, process.Spared)
 	return numbersOf(append(found, openersOf(entries, found, process.FirstOne())...))
 }
 
-func (b *browser) tell(
+func tell(
 	theirs person,
 	found []proclist.Entry,
+	told []domainRuntime.ProcessID,
 ) {
 	for _, entry := range found {
-		if theirs.isIt(entry) || !theirs.isCalledLike(entry) {
-			continue
-		}
-		if _, isTold := b.told.LoadOrStore(entry.ProcessID, true); isTold {
+		if slices.Contains(told, entry.ProcessID) || theirs.isIt(entry) || !theirs.isCalledLike(entry) {
 			continue
 		}
 		slog.Info("wizard: taken for the person's browser by its name, and left alone", "pid", entry.PID, "path", entry.Path)
 	}
 }
 
-func isCalledLike(
+func isTheirs(
 	theirs person,
 	entry proclist.Entry,
 	own []string,
 ) bool {
-	return !isOwn(entry, own) && theirs.isCalledLike(entry)
+	return theirs.isIt(entry) || (!isOwn(entry, own) && theirs.isCalledLike(entry))
 }
 
 func isOwn(

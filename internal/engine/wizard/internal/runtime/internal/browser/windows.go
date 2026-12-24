@@ -28,10 +28,17 @@ type registered struct {
 
 func findDefault() (person, bool) {
 	program, err := programFor(scheme)
-	if err != nil {
+	if err != nil || isInterpreter(program) {
 		return nil, false
 	}
 	return registered{program: filepath.Clean(program)}, true
+}
+
+func (r registered) isNamed(
+	word string,
+) bool {
+	name := filepath.Base(r.program)
+	return strings.EqualFold(word, name) || strings.EqualFold(word+filepath.Ext(name), name)
 }
 
 func (r registered) isIt(

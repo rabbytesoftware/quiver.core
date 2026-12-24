@@ -13,17 +13,11 @@ import (
 func TestPatienceOf_OnlyExecuteWaitsWithoutAnEnd(
 	t *testing.T,
 ) {
-	want := map[string]time.Duration{
-		domain.MethodExecute:   0,
-		domain.MethodInstall:   30 * time.Second,
-		domain.MethodUpdate:    30 * time.Second,
-		domain.MethodUninstall: 30 * time.Second,
-		domain.MethodStop:      30 * time.Second,
-		"backup":               30 * time.Second,
-		"":                     30 * time.Second,
-	}
-	for method, patience := range want {
-		assert.Equal(t, patience, patienceOf(method), method)
+	steps := &runner{patience: time.Minute}
+
+	assert.Zero(t, steps.patienceOf(domain.MethodExecute))
+	for _, method := range []string{domain.MethodInstall, domain.MethodUpdate, domain.MethodUninstall, domain.MethodStop, "backup", ""} {
+		assert.Equal(t, time.Minute, steps.patienceOf(method), method)
 	}
 }
 

@@ -53,7 +53,7 @@ func (c Begin) EmitEvent(
 		Variables: c.Variables,
 		WorkDir:   c.WorkDir,
 		Stops:     next.Execution,
-		ProcessID: idOf(next.Process),
+		Family:    domainRuntime.Family{ProcessID: idOf(next.Process)},
 	}
 	next.PendingDepSync = nil
 	return next

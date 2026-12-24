@@ -99,6 +99,9 @@ func (system) Describe(
 	entries := make([]Entry, 0, len(processes))
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	for _, row := range rows {
+		if !slices.ContainsFunc(processes, isNumbered(int(row.ProcessID))) {
+			continue
+		}
 		entry, err := entryOf(row, buf)
 		if err != nil || !slices.Contains(processes, entry.ProcessID) {
 			continue
@@ -106,6 +109,18 @@ func (system) Describe(
 		entries = append(entries, entry)
 	}
 	return entries
+}
+
+func isNumbered(
+	pid int,
+) func(
+	process domainRuntime.ProcessID,
+) bool {
+	return func(
+		process domainRuntime.ProcessID,
+	) bool {
+		return process.PID == pid
+	}
 }
 
 func table() ([]windows.ProcessEntry32, error) {

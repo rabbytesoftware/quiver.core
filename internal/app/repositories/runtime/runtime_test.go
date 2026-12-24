@@ -1386,7 +1386,7 @@ func TestPorts_StayOpenWhenTheStopDidNotEndTheProgram(
 	require.NoError(t, h.begin(t, domain.MethodStop))
 	require.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
 
-	(<-h.runs).EndLeaving(domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 42, Birth: "1"}})
+	(<-h.runs).EndLeaving(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42, Birth: "1"}}})
 	assert.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
 
 	program.End(domainRuntime.ExecutionOutcomeSuccess)
@@ -1437,7 +1437,7 @@ func TestStart_AServiceThatIsTakenBackKeepsItsPortsBeforeTheRenewal(
 		h.exposed <- names
 	}
 	h.be(t, domain.ArrowStateRunning, &domainRuntime.Execution{
-		ID: "run", Method: domain.MethodExecute, ProcessID: server, Ports: []string{"GAME_PORT"}, Service: true,
+		ID: "run", Method: domain.MethodExecute, Family: domainRuntime.Family{ProcessID: server}, Ports: []string{"GAME_PORT"}, Service: true,
 	})
 
 	h.repo.Start(t.Context(), nothingEnded)

@@ -11,7 +11,6 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/browser"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/command"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
@@ -89,11 +88,10 @@ func (r *runtime) Start(
 func (r *runtime) familyOf(
 	config *Config,
 ) domainRuntime.Family {
-	family := domainRuntime.Family{Own: config.Own}
-	word, _ := command.First(strings.Join(config.Command, " "))
-	program, isFound := command.Program(word)
-	family.IsBrowser = isFound && r.browser.Is(Entry{Path: program}, config.Own)
-	return family
+	return domainRuntime.Family{
+		Own:       config.Own,
+		IsBrowser: r.browser.IsNamedIn(strings.Join(config.Command, " "), config.Own),
+	}
 }
 
 func (r *runtime) Program(
@@ -109,6 +107,7 @@ func (r *runtime) End(
 ) error {
 	running := r.Program(process)
 	err := signalled(ctx, running, domainstep.SignalKindGraceful, patience)
+	running.Look()
 	if running.Left() == nil {
 		return nil
 	}
@@ -125,7 +124,9 @@ func signalled(
 	kind domainstep.SignalKind,
 	patience time.Duration,
 ) error {
-	if err := running.Signal(kind); err != nil {
+	bound, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	if err := running.Signal(bound, kind); err != nil {
 		return err
 	}
 	return running.AwaitEnd(ctx, patience)

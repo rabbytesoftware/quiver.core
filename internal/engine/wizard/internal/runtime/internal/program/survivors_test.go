@@ -19,15 +19,16 @@ func TestSignal_OpenedAnewFromTheOneThatIsLeft_ReachesItsSiblingsToo(
 		) {
 			f := startSiblings(t)
 			going := program.New(f.list, nobodys{}, patiently, f.started())
-			require.NotNil(t, going.Left())
+			require.NotNil(t, left(going))
 			f.leave()
-			left := going.Left()
-			require.NotNil(t, left)
-			assert.Equal(t, f.parent, left.First)
+			others := left(going)
+			require.NotNil(t, others)
+			assert.Equal(t, f.parent, others.First)
 
-			again := program.New(f.list, nobodys{}, patiently, *left)
+			again := program.New(f.list, nobodys{}, patiently, *others)
+			again.Look()
 			assert.Len(t, again.Rest(), 2)
-			require.NoError(t, again.Signal(kind))
+			require.NoError(t, again.Signal(t.Context(), kind))
 
 			require.NoError(t, again.AwaitEnd(t.Context(), patience))
 			assert.False(t, slices.ContainsFunc(f.siblings, f.list.IsRunning))

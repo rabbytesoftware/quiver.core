@@ -44,7 +44,7 @@ func runOf(
 	pid int,
 	title string,
 ) *domainRuntime.Execution {
-	return &domainRuntime.Execution{Method: method, ProcessID: domainRuntime.ProcessID{PID: pid}, Steps: []domainRuntime.StepProgress{
+	return &domainRuntime.Execution{Method: method, Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: pid}}, Steps: []domainRuntime.StepProgress{
 		stepOf(title, domainRuntime.StepStatusRunning),
 	}}
 }

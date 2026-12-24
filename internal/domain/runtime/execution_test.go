@@ -28,13 +28,13 @@ func TestArrowRuntime_RoundTrip_KeepsTheProcessAndTheRunBesideIt(
 	want := ArrowRuntime{
 		Ref: "github.com/acme/tool@v1",
 		Execution: &Execution{
-			ID:        "stop",
-			Stops:     &Execution{ID: "one", IsOver: true, ProcessID: process},
-			ProcessID: process,
+			ID:     "stop",
+			Stops:  &Execution{ID: "one", IsOver: true, Family: Family{ProcessID: process}},
+			Family: Family{ProcessID: process},
 		},
-		SideRun:        &Execution{ID: "two", Method: "backup", ProcessID: ProcessID{PID: 72, Birth: "9f/300"}},
+		SideRun:        &Execution{ID: "two", Method: "backup", Family: Family{ProcessID: ProcessID{PID: 72, Birth: "9f/300"}}},
 		LastSideReturn: &Return{ExecutionID: "zero", Method: "backup", Outcome: ExecutionOutcomeCancelled},
-		Process:        &Process{ProcessID: process, Family: Family{Group: 71}, HasInterface: true},
+		Process:        &Process{Family: Family{ProcessID: process, Group: 71}, HasInterface: true},
 	}
 
 	raw, err := json.Marshal(want)
@@ -54,7 +54,7 @@ func TestArrowRuntime_SavedByAnOlderVersion_StillLoads(
 	assert.Equal(t, ArrowRuntime{
 		Ref:       "a",
 		State:     "running",
-		Execution: &Execution{ID: "one", Method: "_execute", ProcessID: ProcessID{PID: 71}},
+		Execution: &Execution{ID: "one", Method: "_execute", Family: Family{ProcessID: ProcessID{PID: 71}}},
 	}, got)
 }
 

@@ -7,10 +7,9 @@ import (
 	"time"
 
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 )
-
-const defaultPatience = 30 * time.Second
 
 type target struct {
 	program runtime.Program
@@ -23,9 +22,16 @@ func (t *target) Signal(
 	kind domainstep.SignalKind,
 	patience time.Duration,
 ) error {
-	err := t.program.Signal(kind)
+	patience = cmp.Or(patience, models.SignalPatience)
+	bound, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+
+	err := t.program.Signal(bound, kind)
 	if errors.Is(err, runtime.ErrNotRunning) {
 		return nil
+	}
+	if errors.Is(err, runtime.ErrStillRunning) {
+		t.waited, t.verdict = true, err
 	}
 	if err != nil {
 		return err
@@ -37,8 +43,9 @@ func (t *target) settle(
 	ctx context.Context,
 ) error {
 	if !t.waited {
-		return t.await(ctx, defaultPatience)
+		return t.await(ctx, models.SignalPatience)
 	}
+	t.program.Look()
 	if t.program.Left() == nil {
 		return nil
 	}
@@ -50,6 +57,6 @@ func (t *target) await(
 	patience time.Duration,
 ) error {
 	t.waited = true
-	t.verdict = t.program.AwaitEnd(ctx, cmp.Or(patience, defaultPatience))
+	t.verdict = t.program.AwaitEnd(ctx, patience)
 	return t.verdict
 }

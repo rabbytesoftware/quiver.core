@@ -16,4 +16,5 @@ type Process interface {
 		),
 	) error
 	ExitCode() int
+	Left() []domainRuntime.ProcessID
 }

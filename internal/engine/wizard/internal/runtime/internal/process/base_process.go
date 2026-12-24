@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
@@ -34,11 +35,13 @@ type baseProcess struct {
 	known   chan struct{}
 	moved   chan domainRuntime.Process
 	done    chan struct{}
+	left    []domainRuntime.ProcessID
 
 	isFirstOver atomic.Bool
 	isKilled    atomic.Bool
 
 	mu       sync.RWMutex
+	current  domainRuntime.Process
 	exitCode int
 }
 
@@ -114,6 +117,7 @@ func (p *baseProcess) start(
 		return err
 	}
 	p.started.ProcessID, p.started.Group = identity, identity.PID
+	p.current = p.started
 	release, err := hold(p.started)
 	if err != nil {
 		slog.WarnContext(ctx, "wizard: what a program starts can be told only by who started it", "pid", identity.PID, "err", err)
@@ -126,19 +130,42 @@ func (p *baseProcess) kill(
 	ctx context.Context,
 ) error {
 	<-p.known
-	if p.patience > 0 && p.isFirstOver.Load() && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if p.patience > 0 && p.isFirstOver.Load() && isToGoOnWithoutUs(ctx) {
 		return nil
 	}
 	p.isKilled.Store(true)
-	err := p.open(p.started).Signal(domainstep.SignalKindKill)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelGrace)
+	defer cancel()
+	err := p.open(p.latest()).Signal(ctx, domainstep.SignalKindKill)
 	if errors.Is(err, program.ErrNotRunning) {
 		return nil
 	}
 	return err
 }
 
+func isToGoOnWithoutUs(
+	ctx context.Context,
+) bool {
+	return errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(context.Cause(ctx), shutdown.ErrEnding)
+}
+
 func (p *baseProcess) Started() domainRuntime.Process {
 	return p.started
+}
+
+func (p *baseProcess) Left() []domainRuntime.ProcessID {
+	select {
+	case <-p.done:
+		return p.left
+	default:
+		return nil
+	}
+}
+
+func (p *baseProcess) latest() domainRuntime.Process {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.current
 }
 
 func (p *baseProcess) ExitCode() int {
@@ -223,33 +250,48 @@ func (p *baseProcess) watchExit(
 func (p *baseProcess) awaitRest(
 	ctx context.Context,
 ) {
-	all := p.open(p.started)
 	if p.patience <= 0 {
-		all.Follow(context.WithoutCancel(ctx), followPoll, p.move)
+		p.followAll(ctx)
 		return
 	}
 
-	rest := all.Without(p.isApart)
-	if rest.Linger(ctx, followPoll, p.patience, p.move) {
+	rest := p.open(p.started).Without(p.isApart)
+	isOver := rest.Linger(ctx, followPoll, p.patience, p.move)
+	if !isOver && ctx.Err() != nil && !isToGoOnWithoutUs(ctx) {
+		p.followAll(ctx)
 		return
 	}
-	if errors.Is(ctx.Err(), context.Canceled) {
-		all.Follow(context.WithoutCancel(ctx), followPoll, p.move)
-		return
-	}
+	p.left = rest.Present()
 	for _, entry := range rest.Rest() {
 		slog.InfoContext(ctx, "wizard: a step goes on without a program it started", "pid", entry.PID, "name", entry.Name)
 	}
 }
 
+func (p *baseProcess) followAll(
+	ctx context.Context,
+) {
+	all := p.open(p.latest())
+	all.Follow(context.WithoutCancel(ctx), followPoll, p.move)
+	p.left = all.Present()
+}
+
 func (p *baseProcess) move(
 	process domainRuntime.Process,
 ) {
+	p.note(process)
 	select {
 	case <-p.moved:
 	default:
 	}
 	p.moved <- process
+}
+
+func (p *baseProcess) note(
+	process domainRuntime.Process,
+) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.current = process
 }
 
 func envMapToSlice(

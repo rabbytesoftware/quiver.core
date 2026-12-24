@@ -21,7 +21,7 @@ func TestSignal_EveryKindEndsTheProgram(
 		) {
 			f := startFamily(t)
 
-			require.NoError(t, f.open(f.parent).Signal(kind))
+			require.NoError(t, f.open(f.parent).Signal(t.Context(), kind))
 
 			f.requireAllGone(t)
 		})

@@ -17,7 +17,7 @@ func TestBegin_WithoutSteps_AsksWhateverRuns(
 ) {
 	quit := domainStep.NewSignalStep("Quit", domainStep.SignalKindGraceful, "", true)
 	saves := domainStep.NewRunStep("Save", "save.sh", false, "", true)
-	known := domainRuntime.ArrowRuntime{Process: &domainRuntime.Process{ProcessID: program(4821)}}
+	known := domainRuntime.ArrowRuntime{Process: &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(4821)}}}
 	starting := domainRuntime.ArrowRuntime{Execution: &domainRuntime.Execution{ID: "main"}}
 	tests := map[string]struct {
 		row  domainRuntime.ArrowRuntime

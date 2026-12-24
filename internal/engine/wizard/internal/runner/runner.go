@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -40,6 +41,7 @@ type runner struct {
 	dispatch map[domainstep.StepType]dispatchFn
 	shelf    shelf.Shelf
 	exposer  stepexpose.Handler
+	patience time.Duration
 }
 
 func New(
@@ -47,11 +49,13 @@ func New(
 	sh shelf.Shelf,
 	depExec stepdeps.Executor,
 	extractMaxBytes int64,
+	patience time.Duration,
 ) Runner {
 	r := &runner{
 		dispatch: make(map[domainstep.StepType]dispatchFn),
 		shelf:    sh,
 		exposer:  stepexpose.NewHandler(sh),
+		patience: patience,
 	}
 
 	adapt(r.dispatch, domainstep.StepTypeRun, steprun.NewHandler(rt))
@@ -98,6 +102,51 @@ func (r *runner) execute(
 		return err
 	}
 	return fn(ctx, sr, s)
+}
+
+func (r *runner) stepRequest(
+	req models.RunRequest,
+	target models.Target,
+	emit func(
+		models.Event,
+	),
+) wizstep.Request {
+	return wizstep.Request{
+		NSKey:   req.Namespace.String(),
+		WorkDir: req.WorkDir,
+		Vars:    req.Variables,
+		OSArch:  domain.CurrentOS(),
+		Target:  target,
+		Output:  req.Output.File,
+		Emit:    emit,
+		Placed: func(ctx context.Context) []string {
+			return r.shelf.Expected(ctx, req.WorkDir, desktopOf(req.Steps))
+		},
+		Patience: r.patienceOf(req.Method),
+	}
+}
+
+func (r *runner) patienceOf(
+	method string,
+) time.Duration {
+	if method == domain.MethodExecute {
+		return 0
+	}
+	return r.patience
+}
+
+func desktopOf(
+	steps []domainstep.Step,
+) []domain.ExposeEntry {
+	var entries []domain.ExposeEntry
+	for _, s := range steps {
+		expose, isExpose := s.(domainstep.ExposeStep)
+		if !isExpose || expose.Kind != string(domain.ExposeKindDesktop) {
+			continue
+		}
+		entries = append(entries, domain.ExposeEntry{Name: expose.Name, Path: expose.Path})
+	}
+	return entries
 }
 
 func (r *runner) provisionApp(

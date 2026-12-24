@@ -221,6 +221,7 @@ type refused struct {
 }
 
 func (refused) Signal(
+	context.Context,
 	domainstep.SignalKind,
 ) error {
 	return os.ErrPermission

@@ -22,7 +22,7 @@ func program(
 func started(
 	pid int,
 ) domainRuntime.Process {
-	return domainRuntime.Process{ProcessID: program(pid), Family: domainRuntime.Family{Group: pid}}
+	return domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(pid), Group: pid}}
 }
 
 func busyRow(
@@ -33,12 +33,12 @@ func busyRow(
 		Ref:            testNs(),
 		State:          state,
 		LastReturn:     &domainRuntime.Return{ExecutionID: "before", Method: domain.MethodExecute},
-		SideRun:        &domainRuntime.Execution{ID: "side", Method: "backup", Steps: shellSteps(), ProcessID: program(50)},
+		SideRun:        &domainRuntime.Execution{ID: "side", Method: "backup", Steps: shellSteps(), Family: domainRuntime.Family{ProcessID: program(50)}},
 		LastSideReturn: &domainRuntime.Return{ExecutionID: "side-before", Method: "backup"},
-		Process:        &domainRuntime.Process{ProcessID: program(4821)},
+		Process:        &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(4821)}},
 	}
 	if method != "" {
-		row.Execution = &domainRuntime.Execution{ID: "main", Method: method, Steps: shellSteps(), ProcessID: program(4821)}
+		row.Execution = &domainRuntime.Execution{ID: "main", Method: method, Steps: shellSteps(), Family: domainRuntime.Family{ProcessID: program(4821)}}
 	}
 	return row
 }
@@ -51,7 +51,7 @@ func TestEveryCommand_WithARunBeside_CarriesItAndTheProcessUntilItsRunIsOver(
 	t *testing.T,
 ) {
 	ns := testNs()
-	held := &domainRuntime.Process{ProcessID: program(4821)}
+	held := &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(4821)}}
 	tests := map[string]struct {
 		row     domainRuntime.ArrowRuntime
 		cmd     asynxModels.Command[domainRuntime.ArrowRuntime]

@@ -47,6 +47,12 @@ func findIn(
 	return installed{launcher: found, table: table, shared: sharedFolders()}, true
 }
 
+func (i installed) isNamed(
+	word string,
+) bool {
+	return i.launcher.id != "" && filepath.Base(word) == i.launcher.id
+}
+
 func (i installed) isIt(
 	entry proclist.Entry,
 ) bool {

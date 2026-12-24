@@ -22,7 +22,10 @@ type fakeProgram struct {
 	patiences []time.Duration
 }
 
+func (p *fakeProgram) Look() {}
+
 func (p *fakeProgram) Signal(
+	_ context.Context,
 	kind domainstep.SignalKind,
 ) error {
 	p.signals = append(p.signals, kind)

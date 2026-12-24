@@ -98,11 +98,11 @@ func TestRuntime_KnowsTheProcessItStarted(
 	assert.False(t, rt.IsTaken(0))
 	assert.False(t, rt.IsRunning(domainRuntime.ProcessID{PID: process.PID}))
 
-	require.NoError(t, rt.End(t.Context(), domainRuntime.Process{ProcessID: process}, time.Minute))
+	require.NoError(t, rt.End(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: process}}, time.Minute))
 	<-proc.Done()
 	assert.False(t, rt.IsRunning(process))
-	assert.Nil(t, rt.Program(domainRuntime.Process{ProcessID: process}).Left())
-	assert.NoError(t, rt.End(t.Context(), domainRuntime.Process{ProcessID: process}, time.Minute))
+	assert.Nil(t, rt.Program(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: process}}).Left())
+	assert.NoError(t, rt.End(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: process}}, time.Minute))
 }
 
 func TestEnd_ShutdownIsUnderWay_EndsItAllTheSame(

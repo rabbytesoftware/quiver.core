@@ -34,3 +34,15 @@ func TestRegistered_IsThePathWhateverItsCase(
 	assert.False(t, theirs.isIt(proclist.Entry{Path: `C:\Games\browser.exe`}))
 	assert.False(t, theirs.isCalledLike(proclist.Entry{Path: `C:\Games\browser.exe`}))
 }
+
+func TestRegistered_IsNamedByItsFileAlone(
+	t *testing.T,
+) {
+	theirs := registered{program: `C:\Program Files\Browser\browser.exe`}
+
+	assert.True(t, theirs.isNamed("browser"))
+	assert.True(t, theirs.isNamed("Browser.EXE"))
+	assert.False(t, theirs.isNamed("https://browser.example"))
+	assert.False(t, theirs.isNamed(`C:\Games\browser.exe`))
+	assert.False(t, theirs.isNamed(""))
+}

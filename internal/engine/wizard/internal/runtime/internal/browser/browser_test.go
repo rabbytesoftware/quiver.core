@@ -2,12 +2,15 @@ package browser
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
+	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
@@ -16,6 +19,12 @@ import (
 type byPath struct {
 	program string
 	wrapper string
+}
+
+func (b byPath) isNamed(
+	word string,
+) bool {
+	return word == "the-browser"
 }
 
 func (b byPath) isIt(
@@ -33,7 +42,7 @@ func (b byPath) isCalledLike(
 func with(
 	theirs person,
 ) *browser {
-	return &browser{find: func() (person, bool) { return theirs, theirs != nil }}
+	return &browser{chosen: &chosen{find: func() (person, bool) { return theirs, theirs != nil }, now: time.Now}}
 }
 
 func running(
@@ -63,7 +72,17 @@ func pidsOf(
 func started(
 	own ...string,
 ) domainRuntime.Process {
-	return domainRuntime.Process{ProcessID: numbered(1), Family: domainRuntime.Family{Own: own}}
+	return domainRuntime.Process{Family: domainRuntime.Family{ProcessID: numbered(1), Own: own}}
+}
+
+func sparing(
+	process domainRuntime.Process,
+	pids ...int,
+) domainRuntime.Process {
+	for _, pid := range pids {
+		process.Spared = append(process.Spared, numbered(pid))
+	}
+	return process
 }
 
 var (
@@ -90,9 +109,11 @@ func TestAmong_TheBrowserAndAllItStarted(
 		"with who opened it":        {theirs, opened, started(appFolder), []int{3, 4, 2}},
 		"who opened it does more":   {theirs, stillOpening, started(appFolder), []int{3, 4}},
 		"the opener has nobody yet": {theirs, opened[:2], started(appFolder), nil},
-		"the opener is the command": {theirs, opened[1:], domainRuntime.Process{ProcessID: numbered(2)}, []int{3, 4}},
+		"the opener is the command": {theirs, opened[1:], domainRuntime.Process{Family: domainRuntime.Family{ProcessID: numbered(2)}}, []int{3, 4}},
 		"nobody knows the browser":  {nil, opened, started(appFolder), nil},
 		"nobody is there":           {theirs, nil, started(appFolder), nil},
+		"another is chosen since":   {byPath{program: "/opt/new/new"}, opened[2:], sparing(started(appFolder), 3), []int{3, 4}},
+		"nobody is chosen any more": {nil, opened[2:], sparing(started(appFolder), 3), []int{3, 4}},
 		"the arrow brought it":      {theirs, opened, started(filepath.Dir(theBrowser)), nil},
 		"the arrow is the browser":  {theirs, opened, domainRuntime.Process{Family: domainRuntime.Family{IsBrowser: true}}, nil},
 		"the browser started the arrow's": {
@@ -115,18 +136,22 @@ func TestAmong_TakenByItsName_IsSaidOnceWithNumberAndPath(
 ) {
 	printed := &bytes.Buffer{}
 	before := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(printed, nil)))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(printed, nil)))
 	t.Cleanup(func() { slog.SetDefault(before) })
 	theirs := with(byPath{program: theBrowser, wrapper: "browser"})
 	elsewhere := filepath.FromSlash("/opt/vendor/browser")
 	entries := []proclist.Entry{running(1, 0, theApp), running(77, 1, elsewhere), running(78, 1, theBrowser)}
 
 	assert.Len(t, theirs.Among(entries, started(appFolder)), 2)
-	assert.Len(t, theirs.Among(entries, started(appFolder)), 2)
+	assert.Len(t, theirs.Among(entries, sparing(started(appFolder), 77, 78)), 2)
 
-	assert.Equal(t, 1, bytes.Count(printed.Bytes(), []byte("\n")))
-	assert.Contains(t, printed.String(), "pid=77")
-	assert.Contains(t, printed.String(), strconv.Quote(elsewhere)[1:len(elsewhere)])
+	var said struct {
+		PID  int    `json:"pid"`
+		Path string `json:"path"`
+	}
+	require.NoError(t, json.Unmarshal(printed.Bytes(), &said), "one line")
+	assert.Equal(t, 77, said.PID)
+	assert.Equal(t, elsewhere, said.Path)
 }
 
 func TestIs_AnArrowsOwnProgramIsTheBrowserOnlyIfItReallyIs(
@@ -140,4 +165,22 @@ func TestIs_AnArrowsOwnProgramIsTheBrowserOnlyIfItReallyIs(
 	assert.True(t, theirs.Is(alike, nil))
 	assert.False(t, with(nil).Is(alike, nil))
 	assert.NotNil(t, New())
+}
+
+func TestIsNamedIn_AnyWordOfTheCommand(
+	t *testing.T,
+) {
+	self, err := os.Executable()
+	require.NoError(t, err)
+	self, err = filepath.EvalSymlinks(self)
+	require.NoError(t, err)
+	theirs := with(byPath{program: self})
+
+	for _, line := range []string{"the-browser", `"` + self + `" --new`, `cd x && "` + self + `"`, `A=1 start "" the-browser`} {
+		assert.True(t, theirs.IsNamedIn(line, nil), line)
+		assert.False(t, with(nil).IsNamedIn(line, nil), line)
+	}
+	for _, line := range []string{"", "xdg-open https://the-browser.example", "start https://example.com", "./app"} {
+		assert.False(t, theirs.IsNamedIn(line, nil), line)
+	}
 }

@@ -20,6 +20,7 @@ const (
 
 type launcher struct {
 	file    string
+	id      string
 	scope   string
 	program string
 	wrapper string
@@ -30,21 +31,23 @@ func newLauncher(
 ) (launcher, bool) {
 	entry := readKeyFile(file, entryPart)
 	if id := entry["X-Flatpak"]; id != "" {
-		return launcher{file: file, scope: "app-flatpak-" + unitName(id) + "-"}, true
+		return launcher{file: file, id: id, scope: "app-flatpak-" + unitName(id) + "-"}, true
 	}
 	if name := entry["X-SnapInstanceName"]; name != "" {
-		return launcher{file: file, scope: "snap." + name + "."}, true
+		return launcher{file: file, id: name, scope: "snap." + name + "."}, true
 	}
 
 	program, isFound := command.Program(startedBy(entry["Exec"]))
 	if !isFound {
 		return launcher{}, false
 	}
-	found := launcher{file: file, program: program}
-	if isScript(program) {
-		found.wrapper = program
+	if isInterpreter(program) {
+		return launcher{file: file}, true
 	}
-	return found, true
+	if isScript(program) {
+		return launcher{file: file, program: program, wrapper: program}, true
+	}
+	return launcher{file: file, program: program}, true
 }
 
 func startedBy(

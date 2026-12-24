@@ -50,6 +50,7 @@ func (s *stopping) Stop(
 	if ctx.Err() != nil && isAnother(process, req.Process) {
 		s.endLateStart(ctx, req.Namespace, process)
 	}
+	program.Look()
 	exec.Leave(program.Left())
 	if err == nil || ctx.Err() != nil {
 		return outcome
@@ -87,7 +88,7 @@ func (s *stopping) endLateStart(
 	process domainRuntime.Process,
 ) {
 	slog.InfoContext(ctx, "wizard: ending a program that started after its stop", "ns", ns, "pid", process.PID)
-	if err := s.runtime.End(ctx, process, defaultPatience); err != nil {
+	if err := s.runtime.End(ctx, process, models.SignalPatience); err != nil {
 		slog.ErrorContext(ctx, "wizard: that program can't be ended", "ns", ns, "pid", process.PID, "err", err)
 	}
 }

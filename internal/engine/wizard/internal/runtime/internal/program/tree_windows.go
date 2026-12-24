@@ -3,10 +3,12 @@
 package program
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"golang.org/x/sys/windows"
 
@@ -15,9 +17,9 @@ import (
 )
 
 const (
-	endedByQuiver  = 1
-	goneWithinMsec = 5000
-	endable        = windows.PROCESS_TERMINATE | windows.SYNCHRONIZE
+	endedByQuiver = 1
+	goneWithin    = 5 * time.Second
+	endable       = windows.PROCESS_TERMINATE | windows.SYNCHRONIZE
 )
 
 type tree struct {
@@ -38,27 +40,33 @@ func newTree(
 }
 
 func (t *tree) end(
+	ctx context.Context,
 	processes []domainRuntime.ProcessID,
 ) error {
 	var failed []error
 	for len(processes) > 0 {
-		failed = append(failed, t.endEach(processes))
+		if len(t.held) > 0 && ctx.Err() != nil {
+			return errors.Join(append(failed, errOutOfTime(ctx))...)
+		}
+		failed = append(failed, t.endEach(ctx, processes))
 		processes = t.startedMeanwhile()
 	}
 	return errors.Join(failed...)
 }
 
 func (t *tree) endEach(
+	ctx context.Context,
 	processes []domainRuntime.ProcessID,
 ) error {
 	var failed []error
 	for _, process := range processes {
-		failed = append(failed, t.endOne(process))
+		failed = append(failed, t.endOne(ctx, process))
 	}
 	return errors.Join(failed...)
 }
 
 func (t *tree) endOne(
+	ctx context.Context,
 	process domainRuntime.ProcessID,
 ) error {
 	held, err := windows.OpenProcess(endable, false, uint32(process.PID))
@@ -73,10 +81,20 @@ func (t *tree) endOne(
 	if err := windows.TerminateProcess(held, endedByQuiver); err != nil && t.list.IsRunning(process) {
 		return fmt.Errorf("program: end %d: %w", process.PID, err)
 	}
-	if _, err := windows.WaitForSingleObject(held, goneWithinMsec); err != nil {
+	if _, err := windows.WaitForSingleObject(held, uint32(patienceIn(ctx).Milliseconds())); err != nil {
 		return fmt.Errorf("program: wait for %d: %w", process.PID, err)
 	}
 	return nil
+}
+
+func patienceIn(
+	ctx context.Context,
+) time.Duration {
+	deadline, isBound := ctx.Deadline()
+	if !isBound {
+		return goneWithin
+	}
+	return min(max(time.Until(deadline), 0), goneWithin)
 }
 
 func (t *tree) startedMeanwhile() []domainRuntime.ProcessID {

@@ -55,7 +55,7 @@ func (c Advance) EmitEvent(
 		Note:   c.Note,
 		Output: c.Output,
 	}.At(run.Steps, c.StepIndex)
-	run.ProcessID, run.Family = c.Process.ProcessID, c.Process.Family
+	run.Family = c.Process.Family
 
 	next := *current
 	next.SideRun = &run

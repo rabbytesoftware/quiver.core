@@ -56,7 +56,7 @@ func TestEnd_OnesThatAreGone_AreEachVisitedOnce(
 	tr := newTree(list, func([]domainRuntime.ProcessID) []domainRuntime.ProcessID { return list.family })
 	defer tr.release()
 
-	require.NoError(t, tr.end([]domainRuntime.ProcessID{parent}))
+	require.NoError(t, tr.end(t.Context(), []domainRuntime.ProcessID{parent}))
 
 	assert.Len(t, tr.held, 2)
 }

@@ -33,13 +33,24 @@ func installBrowser(
 	return program
 }
 
+func opener(
+	t *testing.T,
+	browser string,
+	asked pipe,
+) string {
+	t.Helper()
+	script := filepath.Join(t.TempDir(), "open.sh")
+	require.NoError(t, os.WriteFile(script, []byte("'"+browser+"' '"+asked.path+"' &\n"), 0o600))
+	return "sh '" + script + "'"
+}
+
 func TestExecute_OpensThePersonsBrowserAndEnds_IsOver(
 	t *testing.T,
 ) {
 	browser, asked := installBrowser(t), newPipe(t)
 	w := newTestWizard(t)
 
-	rec := runSync(t.Context(), w, methodRequest(t, domain.MethodExecute, runStep("'"+browser+"' '"+asked.path+"' & exit 0")))
+	rec := runSync(t.Context(), w, methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked))))
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
 	requireRunningFrom(t, w, browser)
@@ -51,7 +62,7 @@ func TestStop_TheAppAndTheBrowserItOpenedBothRun_OnlyTheAppEnds(
 	browser, asked, ready := installBrowser(t), newPipe(t), newPipe(t)
 	w := newTestWizard(t)
 	req := methodRequest(t, domain.MethodExecute,
-		runStep("'"+browser+"' '"+asked.path+"' & echo ready > '"+ready.path+"'; read line < '"+newPipe(t).path+"'"))
+		runStep(opener(t, browser, asked)+"; echo ready > '"+ready.path+"'; read line < '"+newPipe(t).path+"'"))
 	run := w.Start(t.Context(), req)
 	ready.hear(t)
 
@@ -65,11 +76,27 @@ func TestExecute_TheArrowIsThatBrowser_IsStoppedWithAllOfIt(
 	t *testing.T,
 ) {
 	browser, asked := installBrowser(t), newPipe(t)
-	w := newTestWizard(t)
-	req := methodRequest(t, domain.MethodExecute, runStep("'"+browser+"' '"+asked.path+"' & exit 0"))
-	req.WorkDir = filepath.Dir(browser)
+	named := methodRequest(t, domain.MethodExecute, runStep("cd / && '"+browser+"' '"+asked.path+"' & exit 0"))
+	placed := methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked)))
+	placed.WorkDir = filepath.Dir(browser)
+
+	for name, req := range map[string]RunRequest{"named in its command": named, "placed by it": placed} {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			w := newTestWizard(t)
+			assert.Equal(t, 2, stopWhenFollowed(t, w, req))
+		})
+	}
+}
+
+func stopWhenFollowed(
+	t *testing.T,
+	w Wizard,
+	req RunRequest,
+) (pids int) {
+	t.Helper()
 	run := w.Start(t.Context(), req)
-	pids := 0
 	for ev := range run.Events() {
 		if ev.Kind != EventKindPID {
 			continue
@@ -78,7 +105,6 @@ func TestExecute_TheArrowIsThatBrowser_IsStoppedWithAllOfIt(
 			assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, runSync(t.Context(), w, stopRequest(req)).Outcome)
 		}
 	}
-
 	<-run.Done()
-	assert.Equal(t, 2, pids)
+	return pids
 }

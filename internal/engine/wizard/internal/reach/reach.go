@@ -1,6 +1,7 @@
 package reach
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -20,9 +21,11 @@ func New(
 }
 
 func (r reach) Signal(
-	_ context.Context,
+	ctx context.Context,
 	kind domainstep.SignalKind,
-	_ time.Duration,
+	patience time.Duration,
 ) error {
-	return r.program.Signal(kind)
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(patience, models.SignalPatience))
+	defer cancel()
+	return r.program.Signal(ctx, kind)
 }

@@ -152,9 +152,10 @@ func TestFindIn_FromAStore_IsToldByItsScope(
 	tests := map[string]struct {
 		line  string
 		scope string
+		named string
 	}{
-		"flatpak": {"X-Flatpak=org.some-vendor.Browser", `app-flatpak-org.some\x2dvendor.Browser-412.scope`},
-		"snap":    {"X-SnapInstanceName=browser", "snap.browser.browser-0f3a.scope"},
+		"flatpak": {"X-Flatpak=org.some-vendor.Browser", `app-flatpak-org.some\x2dvendor.Browser-412.scope`, "org.some-vendor.Browser"},
+		"snap":    {"X-SnapInstanceName=browser", "snap.browser.browser-0f3a.scope", "/snap/bin/browser"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(
@@ -174,6 +175,8 @@ func TestFindIn_FromAStore_IsToldByItsScope(
 			assert.False(t, theirs.isIt(entryOf(8)))
 			assert.False(t, theirs.isIt(entryOf(9)))
 			assert.False(t, theirs.isCalledLike(entryOf(9)))
+			assert.True(t, theirs.isNamed(tc.named))
+			assert.False(t, theirs.isNamed("anything"))
 		})
 	}
 }
@@ -189,4 +192,22 @@ func TestFindIn_WhatItStartsIsGone_NobodyKnows(
 	d.install(t, "browser.desktop", "Exec=no-such-browser %u")
 	_, isKnown = findDefault()
 	assert.False(t, isKnown, "no program")
+}
+
+func TestFindIn_StartedByAnInterpreter_OnlyTheCertainSignsCount(
+	t *testing.T,
+) {
+	d := newDesktop(t)
+	python := write(t, filepath.Join(d.data, "lib", "python", "python3.13"), "\x7fELF")
+	require.NoError(t, os.Symlink(python, filepath.Join(d.bin, "python3")))
+	d.prefers(t, "browser.desktop")
+	file := d.install(t, "browser.desktop", "Exec=python3 /opt/browser/browser.py %u")
+	launched := &fstest.MapFile{Data: []byte(launchedFile + file + "\x00" + launchedPID + "7\x00")}
+
+	theirs := theirsIn(t, fstest.MapFS{"7/environ": launched})
+
+	assert.True(t, theirs.isIt(proclist.Entry{ProcessID: numbered(7), Path: python}))
+	assert.False(t, theirs.isIt(proclist.Entry{ProcessID: numbered(8), Path: python}))
+	assert.False(t, theirs.isCalledLike(proclist.Entry{Path: python}))
+	assert.False(t, theirs.isNamed("python3"))
 }

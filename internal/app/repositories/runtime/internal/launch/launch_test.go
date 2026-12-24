@@ -802,10 +802,10 @@ func TestBeginStop_WithoutSteps_AsksTheProgramToQuit(
 		steps   []domainStep.Step
 		want    []domainRuntime.StepProgress
 	}{
-		"a known process":   {&domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 7710, Birth: "1"}}, nil, quit},
+		"a known process":   {&domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 7710, Birth: "1"}}}, nil, quit},
 		"one not known yet": {nil, nil, quit},
 		"the arrow has its steps": {
-			&domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 7710, Birth: "1"}},
+			&domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 7710, Birth: "1"}}},
 			[]domainStep.Step{declared},
 			[]domainRuntime.StepProgress{{Step: declared, Status: domainRuntime.StepStatusPending}},
 		},

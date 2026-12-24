@@ -29,6 +29,10 @@ func TestMain(
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		return
 	}
+	if address := os.Getenv(awaitsEnv); address != "" {
+		awaitRelease(address)
+		return
+	}
 	os.Exit(m.Run())
 }
 

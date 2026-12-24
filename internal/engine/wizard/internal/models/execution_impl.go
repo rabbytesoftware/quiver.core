@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	eventsOfAStep  = 6
+	eventsOfAStep  = 7
 	eventsOfTheEnd = 2
 )
 

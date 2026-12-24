@@ -3,6 +3,7 @@
 package program
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,6 +12,8 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
+
+const settledAfter = 60
 
 func groupOf(
 	process domainRuntime.Process,
@@ -36,24 +39,29 @@ func (p *program) isMember(
 }
 
 func (p *program) send(
+	ctx context.Context,
 	kind domainstep.SignalKind,
 ) error {
 	sig, err := signalOf(kind)
 	if err != nil {
 		return err
 	}
-	if len(p.spared) == 0 && slices.ContainsFunc(p.noted, p.isMember) {
+	if len(p.process.Spared) == 0 && slices.ContainsFunc(p.noted, p.isMember) {
 		return deliver(-p.process.Group, sig)
 	}
-	return p.sendEach(sig)
+	return p.sendEach(ctx, sig)
 }
 
 func (p *program) sendEach(
+	ctx context.Context,
 	sig syscall.Signal,
 ) error {
 	var failed []error
 	var told []domainRuntime.ProcessID
 	for next := p.noted; len(next) > 0; next = p.startedMeanwhile(told) {
+		if len(told) > 0 && ctx.Err() != nil {
+			return errors.Join(append(failed, errOutOfTime(ctx))...)
+		}
 		told = append(told, next...)
 		failed = append(failed, p.sendAll(next, sig))
 	}
@@ -84,7 +92,7 @@ func (p *program) sendOne(
 func (p *program) startedMeanwhile(
 	told []domainRuntime.ProcessID,
 ) []domainRuntime.ProcessID {
-	p.look()
+	p.Look()
 	return slices.DeleteFunc(slices.Clone(p.noted), func(
 		process domainRuntime.ProcessID,
 	) bool {

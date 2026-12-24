@@ -94,7 +94,7 @@ func TestLookForApps_AnotherVersionRunsIt_LeavesThisOne(
 ) {
 	running := resting(blender, domain.ArrowStateRunning)
 	byStep := running
-	byStep.Process = &domainRuntime.Process{ProcessID: app}
+	byStep.Process = &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: app}}
 	tests := map[string]struct {
 		running domainRuntime.ArrowRuntime
 		found   []wizardPkg.Detection

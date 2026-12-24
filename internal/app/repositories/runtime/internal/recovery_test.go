@@ -75,7 +75,7 @@ func seedRunningRuntime(
 	if pid > 0 {
 		_, err = ax.Send(context.Background(), commands.RecordPID{
 			Namespace: ns,
-			Process:   domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: pid}},
+			Process:   domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: pid}}},
 		})
 		require.NoError(t, err)
 	}

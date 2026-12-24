@@ -102,7 +102,7 @@ func newRunner(
 	t.Helper()
 	rt, err := wizrt.New(wizrt.NewTicker)
 	require.NoError(t, err)
-	return runner.New(rt, shelf.New(shelf.WithSandboxHome(home)), depExec, extractMaxBytes)
+	return runner.New(rt, shelf.New(shelf.WithSandboxHome(home)), depExec, extractMaxBytes, time.Minute)
 }
 
 func newTestReq(
@@ -255,6 +255,13 @@ func TestRun_StepFailure_ContinueOnFailure(
 	assert.Equal(t, []int{1}, rec.Completed)
 }
 
+func endOfLine() string {
+	if goruntime.GOOS == "windows" {
+		return "\r\n"
+	}
+	return "\n"
+}
+
 func TestRun_StepsFail_EachSaysWhatItPrinted(
 	t *testing.T,
 ) {
@@ -262,8 +269,8 @@ func TestRun_StepsFail_EachSaysWhatItPrinted(
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = file.Close() })
 	req := newTestReq(
-		domainstep.NewRunStep("first", "sh -c 'printf one; exit 1'", false, "5s", false),
-		domainstep.NewRunStep("second", "sh -c 'printf three; exit 1'", false, "5s", true),
+		domainstep.NewRunStep("first", "echo one&&exit 1", false, "5s", false),
+		domainstep.NewRunStep("second", "echo three&&exit 1", false, "5s", true),
 	)
 	req.Output = models.Output{File: file, Position: func() int64 {
 		info, err := file.Stat()
@@ -273,7 +280,8 @@ func TestRun_StepsFail_EachSaysWhatItPrinted(
 
 	rec := runSync(t.Context(), newRunner(t, t.TempDir(), nil, testExtractMaxBytes), req)
 
-	assert.Equal(t, []models.Passage{{To: 3}, {From: 3, To: 8}}, rec.Printed)
+	first, both := int64(len("one"+endOfLine())), int64(len("one"+endOfLine()+"three"+endOfLine()))
+	assert.Equal(t, []models.Passage{{To: first}, {From: first, To: both}}, rec.Printed)
 }
 
 func TestRun_ContextCancelled_StepsAbort(

@@ -21,14 +21,15 @@ import (
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 )
 
-const stepPatience = 30 * time.Second
+const watchedPatience = 47 * time.Minute
 
 func patienceIs(
 	isOver bool,
 ) Option {
 	return func(o *options) {
+		o.patience = watchedPatience
 		o.ticker = func(every time.Duration) (<-chan time.Time, func()) {
-			if every != stepPatience {
+			if every != watchedPatience {
 				return wizrt.NewTicker(every)
 			}
 			if !isOver {
@@ -120,6 +121,7 @@ func TestInstall_LeavesAServiceBehind_GoesOnWithoutEndingIt(
 				runStep("(read line < '"+asked.path+"'; echo here > '"+answered.path+"') & exit 0"), runStep("exit 0")))
 
 			assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
+			assert.NotEmpty(t, rec.Left)
 			asked.say(t)
 			answered.hear(t)
 		})
@@ -169,6 +171,7 @@ func TestInstall_StartsTheAppItPutThere_IsNotHeldByIt(
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
 	require.NotEmpty(t, rec.PIDs)
+	assert.NotEmpty(t, rec.Left)
 	requireRunningFrom(t, w, program)
 }
 
@@ -184,7 +187,7 @@ func requireRunningFrom(
 	require.NoError(t, err)
 	for _, entry := range running {
 		if entry.Path == program {
-			require.NoError(t, w.EndProcess(t.Context(), domainRuntime.Process{ProcessID: entry.ProcessID}))
+			require.NoError(t, w.EndProcess(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: entry.ProcessID}}))
 			return
 		}
 	}

@@ -13,14 +13,14 @@ import (
 func TestTakenBack_RunsAgainWithTheProcessThatIsLeft(
 	t *testing.T,
 ) {
-	left := domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 5, Birth: "1"}, Family: domainRuntime.Family{Group: 4}}
+	left := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 5, Birth: "1"}, Group: 4}}
 	stopped := &domainRuntime.Execution{ID: "run", Method: "backup", Family: domainRuntime.Family{Group: 4}}
 	tests := map[string]struct {
 		stops *domainRuntime.Execution
 		want  domainRuntime.Execution
 	}{
-		"its run is known": {stopped, domainRuntime.Execution{ID: "run", Method: "backup", ProcessID: left.ProcessID, Family: domainRuntime.Family{Group: 4}}},
-		"nobody ran it":    {nil, domainRuntime.Execution{ID: "stop", Method: domain.MethodExecute, IsOver: true, ProcessID: left.ProcessID, Family: domainRuntime.Family{Group: 4}}},
+		"its run is known": {stopped, domainRuntime.Execution{ID: "run", Method: "backup", Family: domainRuntime.Family{ProcessID: left.ProcessID, Group: 4}}},
+		"nobody ran it":    {nil, domainRuntime.Execution{ID: "stop", Method: domain.MethodExecute, IsOver: true, Family: domainRuntime.Family{ProcessID: left.ProcessID, Group: 4}}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(

@@ -40,7 +40,7 @@ func TestRecordPID_StartedWhileItIsStopped_IsTheOneToStop(
 	require.NoError(t, cmd.Validate(&stopping))
 	got := cmd.EmitEvent(&stopping)
 
-	assert.Equal(t, &domainRuntime.Process{ProcessID: program(77), Family: domainRuntime.Family{Group: 77}, HasInterface: true}, got.Process)
+	assert.Equal(t, &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(77), Group: 77}, HasInterface: true}, got.Process)
 	assert.Equal(t, program(77), got.Execution.Stops.ProcessID)
 	assert.Equal(t, "stop", got.Execution.ID)
 	assert.False(t, stopping.Execution.Stops.IsIdentified())
@@ -50,7 +50,7 @@ func TestRecordPID_AnotherOneCarriesTheProgramOn_KeepsItsGroupAndInterface(
 	t *testing.T,
 ) {
 	row := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
-	after := domainRuntime.Process{ProcessID: program(78), Family: domainRuntime.Family{Group: 77}, HasInterface: true}
+	after := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(78), Group: 77}, HasInterface: true}
 
 	got := commands.RecordPID{ExecutionID: "main", Process: after}.EmitEvent(&row)
 

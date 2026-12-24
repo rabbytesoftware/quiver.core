@@ -16,7 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 )
 
-var recorded = domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 42, Birth: "1"}, Family: domainRuntime.Family{Group: 42}}
+var recorded = domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42, Birth: "1"}, Group: 42}}
 
 func signalling(
 	patience time.Duration,
@@ -82,13 +82,13 @@ func TestStop_EndsOnlyOnceTheProgramIsGone(
 		"the manifest names no time": {
 			program: &fakeProgram{isRunning: true, awaitErr: runtime.ErrStillRunning},
 			runner:  signalling(0, domainRuntime.ExecutionOutcomeSuccess),
-			waited:  defaultPatience,
+			waited:  models.SignalPatience,
 			outcome: domainRuntime.ExecutionOutcomeFailed,
 		},
 		"the manifest signals nothing": {
 			program: &fakeProgram{isRunning: true, awaitErr: runtime.ErrStillRunning},
 			runner:  fakeRunner{run: onlySteps},
-			waited:  defaultPatience,
+			waited:  models.SignalPatience,
 			outcome: domainRuntime.ExecutionOutcomeFailed,
 		},
 	}
@@ -131,7 +131,7 @@ func TestStop_NothingIsRunning_OnlyRunsItsSteps(
 func TestStop_TheRunStartsItsProgramOnlyNow_StopsThatOne(
 	t *testing.T,
 ) {
-	late := domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "2"}, Family: domainRuntime.Family{Group: 43}}
+	late := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "2"}, Group: 43}}
 	stopped := models.NewExecution(2)
 	go func() {
 		<-stopped.Halted()
@@ -150,7 +150,7 @@ func TestStop_TheRunStartsItsProgramOnlyNow_StopsThatOne(
 func TestStop_TheRunFollowsItsProgram_StopsItFromItsFirstOne(
 	t *testing.T,
 ) {
-	first := domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 41, Birth: "1"}, Family: domainRuntime.Family{Group: recorded.Group}}
+	first := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 41, Birth: "1"}, Group: recorded.Group}}
 	stopped := models.NewExecution(2)
 	stopped.Emit(models.Event{Kind: models.EventKindPID, Process: first})
 	stopped.Emit(models.Event{Kind: models.EventKindPID, Process: recorded})
@@ -167,7 +167,7 @@ func runningIn(
 ) *models.ExecutionImpl {
 	exec := models.NewExecution(2)
 	first := domainRuntime.ProcessID{PID: group, Birth: "2"}
-	exec.Emit(models.Event{Kind: models.EventKindPID, Process: domainRuntime.Process{ProcessID: first, Family: domainRuntime.Family{Group: group}}})
+	exec.Emit(models.Event{Kind: models.EventKindPID, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: first, Group: group}}})
 	return exec
 }
 

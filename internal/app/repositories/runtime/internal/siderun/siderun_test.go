@@ -40,8 +40,9 @@ func noPorts(
 }
 
 type printed struct {
-	file   *os.File
-	closed []string
+	file    *os.File
+	closed  []string
+	writers []domainRuntime.ProcessID
 }
 
 func (p *printed) Open(
@@ -61,6 +62,16 @@ func (p *printed) LastLines(
 	within transcript.Part,
 ) string {
 	return fmt.Sprintf("%s %s failed from %d to %d\n", method, executionID, within.From, within.To)
+}
+
+func (p *printed) NoteWriters(
+	_ context.Context,
+	_ domain.Namespace,
+	_ string,
+	_ string,
+	writers []domainRuntime.ProcessID,
+) {
+	p.writers = append(p.writers, writers...)
 }
 
 func (p *printed) Close(
@@ -144,7 +155,7 @@ func runningArrow(
 
 	_, err = ax.SendWait(t.Context(), commands.RecordPreinstalled{Namespace: ns})
 	require.NoError(t, err)
-	_, err = ax.SendWait(t.Context(), commands.AdoptProcess{Namespace: ns, ExecutionID: "main", Process: domainRuntime.Process{ProcessID: program(4821)}})
+	_, err = ax.SendWait(t.Context(), commands.AdoptProcess{Namespace: ns, ExecutionID: "main", Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(4821)}}})
 	require.NoError(t, err)
 	return ax
 }
@@ -205,7 +216,7 @@ func TestSideRun_Begun_StartsTheMethodAndKeepsItsOutput(
 
 	assert.Equal(t, wizard.RunRequest{
 		ID: "side", Namespace: ns, Method: "backup", Steps: []domainStep.Step{step},
-		Variables: map[string]string{"TO": "/tmp"}, WorkDir: "/work", Process: domainRuntime.Process{ProcessID: program(4821)}, Beside: true, Output: wizard.Output{File: file},
+		Variables: map[string]string{"TO": "/tmp"}, WorkDir: "/work", Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(4821)}}, Beside: true, Output: wizard.Output{File: file},
 	}, asked)
 	assert.Equal(t, []bool{true, false}, beside, "its ports are looked at when it begins and when it is over")
 	assert.Equal(t, []string{"backup side"}, out.closed)

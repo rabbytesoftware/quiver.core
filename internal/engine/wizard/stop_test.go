@@ -84,7 +84,7 @@ func TestStart_StepOfAMethodBesideTheArrow_SignalsItsProgram(
 	program := startWaiter(t, os.Args[0])
 	req := newTestReq(domainstep.NewSignalStep("kill", domainstep.SignalKindKill, "", true))
 	req.Method, req.Beside = "restart_hard", true
-	req.Process = domainRuntime.Process{ProcessID: program.process}
+	req.Process = domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program.process}}
 
 	require.Equal(t, domainRuntime.ExecutionOutcomeSuccess, runSync(t.Context(), w, req).Outcome)
 

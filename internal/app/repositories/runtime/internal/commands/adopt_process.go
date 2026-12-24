@@ -46,10 +46,9 @@ func (c AdoptProcess) EmitEvent(
 	next := *current
 	next.State = domain.ArrowStateRunning
 	next.Execution = &domainRuntime.Execution{
-		ID:        c.ExecutionID,
-		Method:    domain.MethodExecute,
-		ProcessID: c.Process.ProcessID,
-		Family:    c.Process.Family,
+		ID:     c.ExecutionID,
+		Method: domain.MethodExecute,
+		Family: c.Process.Family,
 	}
 	next.Process = &c.Process
 	return next

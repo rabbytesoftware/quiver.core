@@ -38,7 +38,7 @@ func TestFamily_NumberBelongsToAnother_IsEmpty(
 ) {
 	stranger := domainRuntime.ProcessID{PID: os.Getpid(), Birth: "another"}
 
-	members, err := newSystem().Family(domainRuntime.Process{ProcessID: stranger}, []domainRuntime.ProcessID{stranger})
+	members, err := newSystem().Family(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: stranger}}, []domainRuntime.ProcessID{stranger})
 
 	require.NoError(t, err)
 	assert.Empty(t, members)

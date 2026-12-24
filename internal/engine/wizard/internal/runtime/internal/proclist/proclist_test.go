@@ -1,6 +1,7 @@
 package proclist_test
 
 import (
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -123,8 +124,9 @@ func TestIdentify_TheSameProcess_IsAlwaysTheSame(
 
 	end()
 	assert.False(t, list.IsRunning(process))
-	_, err = list.Identify(process.PID)
-	assert.ErrorIs(t, err, proclist.ErrNotRunning)
+	late, err := list.Identify(process.PID)
+	isStillHeld := err == nil && late == process
+	assert.True(t, isStillHeld || errors.Is(err, proclist.ErrNotRunning), "whoever has an ended program open on Windows keeps its number")
 }
 
 func TestIdentify_StartedLater_IsAnotherEvenWithTheSameProgram(

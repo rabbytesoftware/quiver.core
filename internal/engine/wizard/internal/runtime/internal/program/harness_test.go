@@ -64,7 +64,19 @@ func startChild() {
 
 func playChild() {
 	_, _ = os.Stdout.WriteString(strconv.Itoa(os.Getpid()) + "\n")
-	select {}
+	never, keep, err := os.Pipe()
+	if err != nil {
+		os.Exit(1)
+	}
+	_, _ = never.Read(make([]byte, 1))
+	_ = keep.Close()
+}
+
+func left(
+	going program.Program,
+) *domainRuntime.Process {
+	going.Look()
+	return going.Left()
 }
 
 type family struct {
@@ -176,13 +188,13 @@ func (f family) requireAllGone(
 func (f family) open(
 	process domainRuntime.ProcessID,
 ) program.Program {
-	return program.New(f.list, nobodys{}, patiently, domainRuntime.Process{ProcessID: process})
+	return program.New(f.list, nobodys{}, patiently, domainRuntime.Process{Family: domainRuntime.Family{ProcessID: process}})
 }
 
 func (f family) openImpatient(
 	process domainRuntime.ProcessID,
 ) program.Program {
-	return program.New(f.list, nobodys{}, impatiently, domainRuntime.Process{ProcessID: process})
+	return program.New(f.list, nobodys{}, impatiently, domainRuntime.Process{Family: domainRuntime.Family{ProcessID: process}})
 }
 
 func patiently(

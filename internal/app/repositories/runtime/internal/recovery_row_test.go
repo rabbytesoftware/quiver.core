@@ -2,6 +2,7 @@ package runtimeinternal_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -39,7 +40,7 @@ func program(
 func started(
 	pid int,
 ) domainRuntime.Process {
-	return domainRuntime.Process{ProcessID: program(pid), Family: domainRuntime.Family{Group: pid}}
+	return domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(pid), Group: pid}}
 }
 
 type seededRow struct {
@@ -131,6 +132,16 @@ func (p *prints) LastLines(
 	return "last lines of " + method + " " + executionID
 }
 
+func (p *prints) NoteWriters(
+	_ context.Context,
+	_ domain.Namespace,
+	method string,
+	executionID string,
+	writers []domainRuntime.ProcessID,
+) {
+	p.calls <- fmt.Sprint("writers ", method, " ", executionID, " ", writers)
+}
+
 func (p *prints) Close(
 	_ context.Context,
 	_ domain.Namespace,
@@ -218,7 +229,7 @@ func rowOf(
 	return domainRuntime.ArrowRuntime{
 		Ref:       testNs(),
 		State:     state,
-		Execution: &domainRuntime.Execution{ID: "run-1", Method: method, Steps: steps, ProcessID: program(pid)},
+		Execution: &domainRuntime.Execution{ID: "run-1", Method: method, Steps: steps, Family: domainRuntime.Family{ProcessID: program(pid)}},
 	}
 }
 
@@ -226,14 +237,14 @@ func withProcess(
 	rt domainRuntime.ArrowRuntime,
 	hasInterface bool,
 ) domainRuntime.ArrowRuntime {
-	rt.Process = &domainRuntime.Process{ProcessID: program(arrowPID), HasInterface: hasInterface}
+	rt.Process = &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(arrowPID)}, HasInterface: hasInterface}
 	return rt
 }
 
 func withSide(
 	rt domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	rt.SideRun = &domainRuntime.Execution{ID: "side-1", Method: "backup", ProcessID: program(sidePID)}
+	rt.SideRun = &domainRuntime.Execution{ID: "side-1", Method: "backup", Family: domainRuntime.Family{ProcessID: program(sidePID)}}
 	return rt
 }
 

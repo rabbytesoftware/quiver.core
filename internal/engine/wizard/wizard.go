@@ -42,6 +42,7 @@ const (
 	EventKindStepCompleted = models.EventKindStepCompleted
 	EventKindStepFailed    = models.EventKindStepFailed
 	EventKindPID           = models.EventKindPID
+	EventKindLeft          = models.EventKindLeft
 	EventKindEnded         = models.EventKindEnded
 	EventKindSurface       = models.EventKindSurface
 	EventKindSurfaceClosed = models.EventKindSurfaceClosed
@@ -58,8 +59,9 @@ var (
 )
 
 const (
-	attachPoll  = time.Second
-	endPatience = 30 * time.Second
+	attachPoll   = time.Second
+	endPatience  = 30 * time.Second
+	stepPatience = 30 * time.Second
 )
 
 type Wizard interface {
@@ -119,8 +121,9 @@ type wizard struct {
 }
 
 type options struct {
-	shelf  []shelf.Option
-	ticker wizrt.Ticker
+	shelf    []shelf.Option
+	ticker   wizrt.Ticker
+	patience time.Duration
 }
 
 type Option func(*options)
@@ -138,7 +141,7 @@ func New(
 	extractMaxBytes int64,
 	opts ...Option,
 ) (Wizard, error) {
-	cfg := options{ticker: wizrt.NewTicker}
+	cfg := options{ticker: wizrt.NewTicker, patience: stepPatience}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -149,7 +152,7 @@ func New(
 	}
 	sh := shelf.New(cfg.shelf...)
 
-	steps := runner.New(rt, sh, depExec, extractMaxBytes)
+	steps := runner.New(rt, sh, depExec, extractMaxBytes, cfg.patience)
 	return &wizard{
 		runner:  steps,
 		runtime: rt,
@@ -353,6 +356,9 @@ func follow(
 		exec.Release()
 		return
 	}
+	if left := program.Present(); len(left) > 0 {
+		exec.Emit(Event{Kind: EventKindLeft, Left: left})
+	}
 	exec.Finish(domainRuntime.ExecutionOutcomeUnknown)
 }
 
@@ -386,8 +392,7 @@ func (w *wizard) appendDetection(
 		return found
 	}
 	return append(found, Detection{Namespace: request.Namespace, Process: domainRuntime.Process{
-		ProcessID: program.ProcessID,
-		Family:    domainRuntime.Family{Own: w.shelf.Own(ctx, request.WorkDir)},
+		Family: domainRuntime.Family{ProcessID: program.ProcessID, Own: w.shelf.Own(ctx, request.WorkDir)},
 	}})
 }
 

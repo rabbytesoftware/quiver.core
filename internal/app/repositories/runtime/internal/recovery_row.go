@@ -254,5 +254,5 @@ func processOf(
 	if run == nil {
 		return &domainRuntime.Process{}
 	}
-	return &domainRuntime.Process{ProcessID: run.ProcessID, Family: run.Family, HasInterface: run.HasInterface()}
+	return &domainRuntime.Process{Family: run.Family, HasInterface: run.HasInterface()}
 }

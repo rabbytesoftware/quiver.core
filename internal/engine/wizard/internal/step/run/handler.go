@@ -67,7 +67,11 @@ func (h *handler) Execute(
 		emit(req, models.Event{Kind: models.EventKindPID, Process: process})
 	}
 	record(proc.Started())
-	if err := proc.Wait(stepCtx, record); err != nil {
+	err = proc.Wait(stepCtx, record)
+	if left := proc.Left(); len(left) > 0 {
+		emit(req, models.Event{Kind: models.EventKindLeft, Left: left})
+	}
+	if err != nil {
 		return err
 	}
 	if proc.ExitCode() != 0 {

@@ -153,7 +153,7 @@ func (s *shop) row(
 func opened(
 	ns domain.Namespace,
 ) wizardPkg.Detection {
-	return wizardPkg.Detection{Namespace: ns, Process: domainRuntime.Process{ProcessID: app}}
+	return wizardPkg.Detection{Namespace: ns, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: app}}}
 }
 
 func TestLookForApps_AppIsOpen_TheArrowRunsWithIt(
@@ -170,7 +170,7 @@ func TestLookForApps_AppIsOpen_TheArrowRunsWithIt(
 
 			got := s.row(t, blender)
 			assert.Equal(t, domain.ArrowStateRunning, got.State)
-			assert.Equal(t, &domainRuntime.Process{ProcessID: app}, got.Process)
+			assert.Equal(t, &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: app}}, got.Process)
 			assert.Equal(t, app, got.Execution.ProcessID)
 			assert.Equal(t, [][]wizardPkg.DetectRequest{{{
 				Namespace: blender, WorkDir: "/work/stable", Desktop: desktop(),
