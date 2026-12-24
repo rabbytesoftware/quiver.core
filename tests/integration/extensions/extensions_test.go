@@ -231,7 +231,7 @@ func (s *ExtensionsSuite) TestExtensions_FromTheSearchToTheUninstallOfTheParent(
 	s.Empty(left)
 }
 
-func (s *ExtensionsSuite) TestExtensions_OneGoesWithoutTheStepWhoseValueTheShellReads() {
+func (s *ExtensionsSuite) TestExtensions_ANameTheShellWouldReadStaysAsWrittenOnUninstall() {
 	server := s.publish("ext-server", parent("v1.0.0", takingMarkedAddOns))
 	library := s.publish("ext-library", libraryOffering("v1.0.0", "mark"))
 	maps := s.publish("ext-marked", markedAddOn(library))
@@ -246,13 +246,62 @@ func (s *ExtensionsSuite) TestExtensions_OneGoesWithoutTheStepWhoseValueTheShell
 
 	s.Require().Equal(http.StatusAccepted, s.typed.Uninstall(maps, nil))
 	s.env.WaitForState(s.T(), maps, domain.ArrowStateAbsent, stateDeadline)
-	s.Equal([]string{"remove the mark: completed", "remove: completed"}, s.stepsOf(maps))
-	s.True(s.isThere(filepath.Join(folder, "mark")))
+	s.Equal([]string{"note the mark: completed", "remove: completed"}, s.stepsOf(maps))
+	noted, err := os.ReadFile(filepath.Join(folder, "noted"))
+	s.Require().NoError(err)
+	s.Equal("${quiver.test/quiver-test/ext-library.MARK}\n", string(noted))
 	s.False(s.isThere(filepath.Join(folder, "maps")))
 
 	s.finish(maps, "install")
 	s.Require().Equal(http.StatusAccepted, s.typed.Uninstall(server, nil))
 	s.Equal(string(domain.ArrowStateAbsent), s.detail(maps).State)
+	s.env.WaitForState(s.T(), server, domain.ArrowStateAbsent, stateDeadline)
+}
+
+func (s *ExtensionsSuite) TestExtensions_OneThatRunsIsStoppedAndGoesWithItsParent() {
+	server := s.publish("ext-server", parent("v1.0.0", takingRunningAddOns))
+	bridge := s.publish("ext-bridge", runningAddOn())
+	s.boot()
+	for _, ns := range []string{server, bridge} {
+		s.add(ns)
+		s.finish(ns, "install")
+	}
+	folder := s.detail(bridge).LastReturn.Variables[domain.VarParentPath]
+	s.Require().Equal(http.StatusAccepted, s.typed.Execute(bridge, "execute", nil))
+	s.env.WaitForState(s.T(), bridge, domain.ArrowStateRunning, stateDeadline)
+
+	s.Require().Equal(http.StatusAccepted, s.typed.Uninstall(server, nil))
+
+	s.Equal(string(domain.ArrowStateAbsent), s.detail(bridge).State)
+	s.False(s.isThere(filepath.Join(folder, "bridge")))
+	s.env.WaitForState(s.T(), server, domain.ArrowStateAbsent, stateDeadline)
+}
+
+func (s *ExtensionsSuite) TestExtensions_ACancelledInstallLeavesOnlyTheRowThatWasAdded() {
+	files := kit.NewFileServer(s.T())
+	url, release := files.ServeHalf("file.bin", []byte("a file that takes long"))
+	defer release()
+	server := s.publish("ext-server", parent("v1.0.0", takingMarkedAddOns))
+	library := s.publish("ext-library", libraryOffering("v1.0.0", "mark"))
+	app := s.publish("ext-app", using(server))
+	slow := s.publish("ext-slow", fetching(url))
+	maps := s.publish("ext-marked", markedAddOn(library))
+	s.boot()
+	for _, ns := range []string{app, slow, maps} {
+		s.add(ns)
+	}
+	s.finish(app, "install")
+	s.Require().False(s.detail(server).UserInstalled)
+	kit.Begin(s.T(), s.quiver, slow, "install")
+	waiting := kit.Begin(s.T(), s.quiver, maps, "install")
+
+	s.Require().NoError(s.quiver.CancelDownload(s.T().Context(), waiting))
+
+	s.False(s.detail(server).UserInstalled)
+	rows, status := s.typed.List()
+	s.Require().Equal(http.StatusOK, status)
+	s.Len(rows, len([]string{server, app, slow, maps}))
+	s.Require().Equal(http.StatusAccepted, s.typed.Uninstall(app, nil))
 	s.env.WaitForState(s.T(), server, domain.ArrowStateAbsent, stateDeadline)
 }
 
@@ -267,18 +316,25 @@ func (s *ExtensionsSuite) stepsOf(
 	return steps
 }
 
-func (s *ExtensionsSuite) TestExtensions_OneNamedAsAToolNeedsItsParentToo() {
+func (s *ExtensionsSuite) TestExtensions_OneNamedAsAToolIsRefusedAlsoWithItsParent() {
+	server := s.publish("ext-server", parent("v1.0.0", takingAddOns))
 	maps := s.publish("ext-tool", addOn("v1.0.0", "maps"))
 	app := s.publish("ext-app", using(maps))
 	s.boot()
+	s.add(server)
 	s.add(app)
 
-	job := kit.WaitForJob(s.T(), s.quiver, kit.Begin(s.T(), s.quiver, app, "install"), kit.Finished)
+	for _, arrange := range []func(){func() {}, func() { s.finish(server, "install") }} {
+		arrange()
+		job := kit.WaitForJob(s.T(), s.quiver, kit.Begin(s.T(), s.quiver, app, "install"), kit.Finished)
 
-	s.Require().NotNil(job.Failure)
-	s.Equal("failed", job.Stage)
-	s.Equal("extension_parent_missing", job.Failure.Code)
-	s.Equal(string(domain.ArrowStateAbsent), s.detail(app).State)
+		s.Require().NotNil(job.Failure)
+		s.Equal("failed", job.Stage)
+		s.Equal("extension_parent_missing", job.Failure.Code)
+		s.Equal(string(domain.ArrowStateAbsent), s.detail(app).State)
+	}
+	s.Require().Equal(http.StatusAccepted, s.typed.Uninstall(server, nil))
+	s.env.WaitForState(s.T(), server, domain.ArrowStateAbsent, stateDeadline)
 }
 
 func (s *ExtensionsSuite) resolved(
@@ -317,23 +373,6 @@ func (s *ExtensionsSuite) TestExtensions_TheNewestReleaseThatFitsIsTaken() {
 	s.publish("ext-odd", addOn("v1.0.0", "a b"))
 	refused := s.refusalOf(s.env.Client(s.T()).Add(kit.NSFor("quiver-test/ext-odd", "stable")))
 	s.Equal("extension_not_accepted", refused.Code)
-}
-
-func (s *ExtensionsSuite) TestExtensions_OneNamedAsAToolJoinsItsInstalledParent() {
-	server := s.publish("ext-server", parent("v1.0.0", takingAddOns))
-	maps := s.publish("ext-tool", addOn("v1.0.0", "maps"))
-	app := s.publish("ext-app", using(maps))
-	s.boot()
-	s.add(server)
-	s.finish(server, "install")
-	s.add(app)
-
-	s.finish(app, "install")
-
-	s.Equal(server, s.detail(maps).Parent)
-	needed := s.refusalOf(s.env.Client(s.T()).Uninstall(server, nil))
-	s.Equal("extension_removal_failed", needed.Code)
-	s.Equal([]any{maps}, needed.Detail["namespaces"])
 }
 
 func (s *ExtensionsSuite) TestExtensions_AFolderTheShellReadsIsNoPartOfACommand() {

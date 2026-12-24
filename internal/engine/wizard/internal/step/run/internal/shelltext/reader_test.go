@@ -1,0 +1,43 @@
+package shelltext
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestReader_KnowsWhereEachPartStands(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		text string
+		want kind
+	}{
+		{"nothing before", "", command},
+		{"open double quotes", `echo "`, double},
+		{"closed double quotes", `echo "x"`, command},
+		{"open single quotes", `echo '"`, single},
+		{"a command in quotes", `echo "$(`, command},
+		{"backticks in quotes", "echo \"`", backtick},
+		{"closed backticks in quotes", "echo \"`x`", double},
+		{"a comment", "echo # it's", comment},
+		{"after a comment", "echo # it's\n", command},
+		{"a document", "cat <<END\n", document},
+		{"a quoted document", "cat <<'END'\n", quotedDocument},
+		{"after a document", "cat <<END\nx\nEND", command},
+		{"an escaped quote", `echo \"`, command},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newReader(tc.text)
+			read := ""
+			for !r.isAtEnd() {
+				read += r.take()
+			}
+
+			assert.Equal(t, tc.want, r.kind())
+			assert.Equal(t, tc.text, read)
+		})
+	}
+}

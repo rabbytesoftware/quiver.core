@@ -1,0 +1,41 @@
+package shelltext
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestWriter_WhatANameBecomesWhereItStands(
+	t *testing.T,
+) {
+	carried := map[string]string{"REF": "${REF}", "QUIVER_TEXT_1": "${REF}"}
+	testCases := []struct {
+		name string
+		at   kind
+		ref  string
+		want string
+		env  map[string]string
+	}{
+		{"a value", command, "FOLDER", "/quiver", map[string]string{}},
+		{"kept in a command", command, "REF", `"${QUIVER_TEXT_1}"`, carried},
+		{"kept in backticks", backtick, "REF", `"${QUIVER_TEXT_1}"`, carried},
+		{"kept in double quotes", double, "REF", "${QUIVER_TEXT_1}", carried},
+		{"kept in a document", document, "REF", "${QUIVER_TEXT_1}", carried},
+		{"kept in single quotes", single, "REF", "${REF}", map[string]string{}},
+		{"without a value", command, "OTHER", `"${QUIVER_TEXT_0}"`, map[string]string{"QUIVER_TEXT_0": "${OTHER}"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &writer{
+				reader: &reader{frames: []frame{{kind: tc.at}}},
+				vars:   map[string]string{"FOLDER": "/quiver", "REF": "v1;reboot"},
+				kept:   []string{"REF"},
+				env:    map[string]string{},
+			}
+
+			assert.Equal(t, tc.want, w.textOf(tc.ref))
+			assert.Equal(t, tc.env, w.env)
+		})
+	}
+}

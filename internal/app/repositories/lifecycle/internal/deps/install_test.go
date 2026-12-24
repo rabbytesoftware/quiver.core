@@ -276,3 +276,31 @@ func TestInstallOneDep_AnExtensionKeepsTheReasonOfItsRefusal(
 		})
 	}
 }
+
+func TestCarryOut_MarksTheParentOnceTheExtensionIsInstalled(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		refused error
+		markErr error
+		want    []domain.Namespace
+	}{
+		{"installed", nil, nil, []domain.Namespace{rollingRow}},
+		{"installed, and the mark fails", nil, assert.AnError, []domain.Namespace{rollingRow}},
+		{"not installed", assert.AnError, nil, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newLibrary()
+			l.runtime.BeginInstallFn = refusingWith(tc.refused)
+			l.graph.ResolveFn = nil
+			record := &extensionRecord{markErr: tc.markErr}
+
+			err := l.depsWith(record).CarryOut(t.Context(), installJob())
+
+			assert.ErrorIs(t, err, tc.refused)
+			assert.Equal(t, tc.want, record.marked)
+		})
+	}
+}

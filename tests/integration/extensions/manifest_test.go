@@ -34,8 +34,17 @@ const takingMarkedAddOns = `extensions:
     install:
       run: ["touch ${PARENT_PATH}/* ${PARENT_PATH}/*"]
     uninstall:
-      run: ["rm ${PARENT_PATH}/*", "rm ${PARENT_PATH}/${quiver.test/quiver-test/ext-library.MARK}"]
+      run: ["rm ${PARENT_PATH}/*", "echo ${quiver.test/quiver-test/ext-library.MARK} > ${PARENT_PATH}/noted"]
     allow: [dependencies]
+`
+
+const takingRunningAddOns = `extensions:
+  add-on:
+    label: Add-on
+    plural: Add-ons
+    install: {run: "touch ${PARENT_PATH}/*"}
+    execute: {run: "sleep *"}
+    uninstall: {run: "rm ${PARENT_PATH}/*"}
 `
 
 func parent(
@@ -130,7 +139,46 @@ targets:
       install:
         - {type: run, title: add, command: "touch ${PARENT_PATH}/maps ${PARENT_PATH}/mark"}
       uninstall:
-        - {type: run, title: remove the mark, command: "rm ${PARENT_PATH}/${quiver.test/quiver-test/ext-library.MARK}"}
+        - {type: run, title: note the mark, command: "echo ${quiver.test/quiver-test/ext-library.MARK} > ${PARENT_PATH}/noted"}
         - {type: run, title: remove, command: "rm ${PARENT_PATH}/maps"}
+`)
+}
+
+func runningAddOn() []byte {
+	return []byte(`schema: arrow@v0
+metadata:
+  name: Bridge
+  description: Runs beside the server
+  license: MIT
+extends:
+  arrow: quiver.test/quiver-test/ext-server
+  type: add-on
+targets:
+  "*":
+    lifecycle:
+      install:
+        - {type: run, title: add, command: "touch ${PARENT_PATH}/bridge"}
+      execute:
+        - {type: run, title: serve, command: "sleep 3600"}
+      uninstall:
+        - {type: run, title: remove, command: "rm ${PARENT_PATH}/bridge"}
+`)
+}
+
+func fetching(
+	url string,
+) []byte {
+	return []byte(`schema: arrow@v0
+metadata:
+  name: Slow
+  description: Downloads a file that takes long
+  license: MIT
+targets:
+  "*":
+    lifecycle:
+      install:
+        - {type: fetch, title: Download, url: "` + url + `", to: file.bin, timeout: 120s}
+      uninstall:
+        - {type: run, title: uninstall, command: "echo gone"}
 `)
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func (h *harness) advance(
@@ -110,4 +111,54 @@ func TestWithdraw_AQueueThatCannotBeRead(
 	lc := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, queue, t.TempDir())
 
 	assert.ErrorIs(t, lc.Withdraw(t.Context(), row), assert.AnError)
+}
+
+func stoppingUnneeded(
+	t *testing.T,
+	queue lifecycle.Queue,
+) []domain.Namespace {
+	t.Helper()
+	var react func(context.Context, domainRuntime.ArrowRuntime)
+	var uninstalled []domain.Namespace
+	rt := &mocks.MockRuntime{
+		OnRuntimeEndedFn: func(fn func(context.Context, domainRuntime.ArrowRuntime)) error {
+			react = fn
+			return nil
+		},
+		BeginUninstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
+			uninstalled = append(uninstalled, ns)
+			return nil
+		},
+	}
+	graph := &mocks.MockGraph{}
+	graph.ExtensionsOfFn = func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+		return []domain.Namespace{row}, nil
+	}
+	arrow := &mocks.MockArrow{GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: ns}, nil
+	}}
+	require.NoError(t, lifecycle.New(arrow, rt, graph, queue, t.TempDir()).Start())
+	react(t.Context(), domainRuntime.ArrowRuntime{Ref: service, LastReturn: &domainRuntime.Return{Method: domain.MethodStop}})
+	return uninstalled
+}
+
+func TestHasJob_AnExtensionThatWaitsKeepsItsParent(
+	t *testing.T,
+) {
+	waiting := openQueue(t)
+	require.NoError(t, waiting.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: row}))
+	testCases := []struct {
+		name  string
+		queue lifecycle.Queue
+		want  []domain.Namespace
+	}{
+		{"no job", openQueue(t), []domain.Namespace{service}},
+		{"a job that waits", waiting, nil},
+		{"a queue that cannot be read", unreadableQueue{jobQueue: openQueue(t)}, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, stoppingUnneeded(t, tc.queue))
+		})
+	}
 }
