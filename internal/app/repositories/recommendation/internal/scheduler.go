@@ -38,7 +38,9 @@ type SchedulerConfig struct {
 	Due      func(ctx context.Context) bool
 	Interval time.Duration
 	Ticker   func(interval time.Duration) (<-chan time.Time, func())
-	After    func(wait time.Duration) <-chan time.Time
+	After    func(
+		wait time.Duration,
+	) <-chan time.Time
 }
 
 type scheduler struct {

@@ -280,7 +280,11 @@ func TestScheduler_HostThatAsksToWait_IsAskedAgainAfterThatTime(
 			runs <- struct{}{}
 			return fmt.Errorf("refresh: %w", errors.Join(answer))
 		},
-		Due:      func(context.Context) bool { return true },
+		Due: func(
+			context.Context,
+		) bool {
+			return true
+		},
 		Interval: time.Hour,
 		After: func(
 			wait time.Duration,

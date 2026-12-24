@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
@@ -278,64 +277,6 @@ func dedupe(
 	return unique
 }
 
-type tally struct {
-	verified int
-	skipped  int
-	waits    map[string]time.Duration
-}
-
-type counters struct {
-	mu    sync.Mutex
-	tally tally
-}
-
-func (c *counters) add(
-	host string,
-	err error,
-) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err == nil {
-		c.tally.verified++
-		return
-	}
-	c.tally.skipped++
-	var busy *manifoldresolver.HostBusyError
-	if !errors.As(err, &busy) {
-		return
-	}
-	c.tally.waits[host] = max(c.tally.waits[host], busy.RetryAfter)
-}
-
-func (c *counters) skipIfBusy(
-	host string,
-) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_, isBusy := c.tally.waits[host]
-	if isBusy {
-		c.tally.skipped++
-	}
-	return isBusy
-}
-
-func (c *counters) reached(
-	goal int,
-) bool {
-	if goal <= 0 {
-		return false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.tally.verified >= goal
-}
-
-func (c *counters) read() tally {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.tally
-}
-
 // verify proves candidates with at most concurrency fetches in flight, emitting
 // each one the moment it is proven so the caller never waits for the slowest.
 func (d *discovery) verify(
@@ -355,7 +296,7 @@ func (d *discovery) verifyUntil(
 	slots := make(chan struct{}, d.concurrency)
 	stream := newStream(emit)
 
-	counted := counters{tally: tally{waits: map[string]time.Duration{}}}
+	counted := newCounters()
 	var wg sync.WaitGroup
 
 	for _, candidate := range candidates {
