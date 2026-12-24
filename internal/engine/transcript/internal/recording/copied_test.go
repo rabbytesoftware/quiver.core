@@ -21,6 +21,10 @@ func TestLoad_CoreEndedWithACopyOfTheOlderHalf_KeepsWhatIsNowhereElse(
 		copied  string
 		want    recording.Kept
 	}{
+		"before anything was copied": {
+			`{"dropped":true}`, "earlier ", "0123", "",
+			recording.Kept{Text: []byte("earlier 0123"), Next: 12, Truncated: true},
+		},
 		"while it was copied": {
 			`{"dropped":true}`, "earlier ", "0123456789ab", "2345",
 			recording.Kept{Text: []byte("earlier 0123456789ab"), Next: 20, Truncated: true},

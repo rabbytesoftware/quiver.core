@@ -13,6 +13,9 @@ func (r *recording) settleCopy(
 	if err != nil {
 		return err
 	}
+	if len(copied) == 0 {
+		return removeIfPresent(root, r.name+copySuffix)
+	}
 	current, err := textOf(root, r.name+currentSuffix)
 	if err != nil {
 		return err
