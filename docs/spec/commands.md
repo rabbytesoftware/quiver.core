@@ -109,7 +109,7 @@ Records whether the arrow has an app that can be started (`AppPlaced`), or that 
 | The run | The app is there | It isn't |
 |---|---|---|
 | An install or update that succeeded | true | false |
-| An update that failed or was cancelled | as it was; true if it was false | false |
+| An update or uninstall that failed or was cancelled | as it was; true if it was false | false |
 | An install that failed, or an install or update that Core's end interrupted | true | not known, nothing is installed |
 | An uninstall that Core's end interrupted | not known | not known |
 | A start that failed because it found no app | | false |

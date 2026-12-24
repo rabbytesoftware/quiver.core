@@ -279,6 +279,7 @@ func (s *arrowService) announceRefreshed(
 		return
 	}
 	arrow.Stars, _ = s.KnownStars(context.Background(), arrow.Namespace)
+	arrow.AppPlaced = s.recordedApp(context.Background(), arrow.Namespace)
 	hub.BroadcastArrow(apphub.ArrowEvent{Kind: apphub.CatalogUpserted, Arrow: arrow})
 }
 

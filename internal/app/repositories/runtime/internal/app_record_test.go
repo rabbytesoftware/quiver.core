@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,6 +40,24 @@ func (p *placedApps) RunInterrupted(
 ) error {
 	p.interrupted = append(p.interrupted, run)
 	return p.err
+}
+
+type toldApps func()
+
+func (tell toldApps) RunEnded(
+	context.Context,
+	placement.Run,
+) error {
+	tell()
+	return nil
+}
+
+func (tell toldApps) RunInterrupted(
+	context.Context,
+	placement.Run,
+) error {
+	tell()
+	return nil
 }
 
 func TestSuperviseExecution_TellsWhatARunDidToTheApp(
@@ -77,6 +96,25 @@ func TestSuperviseExecution_TellsWhatARunDidToTheApp(
 			assert.Nil(t, f.runtime(t).Execution, "the run ends whatever is recorded of its app")
 		})
 	}
+}
+
+func TestSuperviseExecution_TellsAboutTheAppAfterTheStampAndBeforeTheEnd(
+	t *testing.T,
+) {
+	f := newRetryFixture(t)
+	seedInstallingRuntimeForHooks(t, f.ax, f.ns)
+	var order []string
+	f.hooks.MarkInstalled = func(context.Context, domain.Namespace, time.Time) error {
+		order = append(order, "stamp")
+		return nil
+	}
+	f.hooks.Placement = toldApps(func() {
+		order = append(order, "app while "+string(f.runtime(t).State))
+	})
+
+	f.supervise(context.Background(), succeedingExecution(), domain.MethodInstall)
+
+	assert.Equal(t, []string{"stamp", "app while installing"}, order)
 }
 
 func TestSuperviseExecution_SupersededRun_TellsNothing(

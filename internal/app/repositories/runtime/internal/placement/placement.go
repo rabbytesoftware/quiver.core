@@ -52,6 +52,11 @@ func (p *placement) RunEnded(
 			return p.correct(ctx, run)
 		}
 		return p.recordPlaced(ctx, run)
+	case domain.MethodUninstall:
+		if !isDone {
+			return p.correct(ctx, run)
+		}
+		return nil
 	default:
 		return nil
 	}

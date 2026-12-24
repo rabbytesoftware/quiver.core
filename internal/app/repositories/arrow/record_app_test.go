@@ -13,6 +13,7 @@ import (
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
@@ -56,4 +57,40 @@ func TestRecordApp_UnknownArrow_IsRefused(
 	cat, _ := newReadModelCatalog(t)
 
 	require.ErrorIs(t, cat.RecordApp(context.Background(), testNs(), new(true)), asynxModels.ErrValidation)
+}
+
+func TestRefreshedManifest_IsAnnouncedWithWhatIsRecordedOfTheApp(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	testCases := []struct {
+		name string
+		rows []arrowcmds.AddArrow
+		want *bool
+	}{
+		{name: "of a row", rows: []arrowcmds.AddArrow{{Namespace: testNs(), AppPlaced: new(false)}}, want: new(false)},
+		{name: "of an arrow without a row"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := adapterSQLite.OpenDB(":memory:")
+			require.NoError(t, err)
+			axArrow := newTestAsynxArrow(t)
+			for _, row := range tc.rows {
+				_, err = axArrow.SendWait(ctx, row)
+				require.NoError(t, err)
+			}
+			announced := make(announcements, 1)
+			cat, err := arrowRepo.New(db, axArrow, &mocks.Vault{
+				GetArrowErr:  vault.ErrStale,
+				GetArrowFile: vault.ManifestFile{Content: []byte("stale")},
+			}, &mocks.Manifold{ParseArrowResult: &domain.Arrow{}, ResolveArrowResult: &domain.Arrow{}}, announced)
+			require.NoError(t, err)
+
+			_, err = cat.ResolveManifest(ctx, testNs())
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, (<-announced).AppPlaced)
+		})
+	}
 }
