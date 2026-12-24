@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
@@ -18,18 +19,16 @@ type Container struct {
 	PairingCode Stores
 	Device      Stores
 	Download    Stores
+	eventsPath  string
 	closers     []io.Closer
+
+	downloadClosers []io.Closer
 }
 
-// Close closes all event and snapshot store database connections, releasing
-// their file handles. Must be called during shutdown before temp directories
-// or process-level cleanup runs.
 func (c *Container) Close() error {
-	var errs []error
-	for _, cl := range c.closers {
-		if err := cl.Close(); err != nil {
-			errs = append(errs, err)
-		}
+	errs := []error{}
+	for _, cl := range slices.Concat(c.closers, c.downloadClosers) {
+		errs = append(errs, cl.Close())
 	}
 	return errors.Join(errs...)
 }
@@ -94,13 +93,15 @@ func New(
 	}
 	closers = append(closers, deviceClosers...)
 
-	download, downloadClosers, err := openStores(eventsPath, "download", "downloads.db", "downloads_snapshots.db")
+	if err := setDamagedDownloadsAside(eventsPath); err != nil {
+		shutdown.CloseAll(closers...)
+		return nil, err
+	}
+	download, downloadClosers, err := openStores(eventsPath, "download", downloadsFile, downloadsSnapshotsFile)
 	if err != nil {
 		shutdown.CloseAll(closers...)
 		return nil, err
 	}
-	closers = append(closers, downloadClosers...)
-
 	return &Container{
 		Arrow:       arrow,
 		Runtime:     runtime,
@@ -108,7 +109,10 @@ func New(
 		PairingCode: pairingCode,
 		Device:      device,
 		Download:    download,
+		eventsPath:  eventsPath,
 		closers:     closers,
+
+		downloadClosers: downloadClosers,
 	}, nil
 }
 
