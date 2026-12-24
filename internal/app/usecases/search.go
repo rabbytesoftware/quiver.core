@@ -16,10 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
-const (
-	defaultSearchLimit   = 25
-	extensionsReadAtMost = 500
-)
+const defaultSearchLimit = 25
 
 // SearchUsecase answers offline: it reads the catalog and the vault index and
 // never touches the network.
@@ -60,11 +57,7 @@ func (s *searchUsecase) Search(
 		q.Limit = defaultSearchLimit
 	}
 
-	hits, err := s.arrows.Search(ctx, q)
-	if err != nil {
-		return nil, fmt.Errorf("search: catalog: %w", err)
-	}
-	rows, err := s.seenRows(ctx, q, len(hits))
+	hits, rows, err := s.find(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("search: %w", err)
 	}
@@ -89,29 +82,22 @@ func requireWords(
 	return nil
 }
 
-func (s *searchUsecase) seenRows(
+func (s *searchUsecase) find(
 	ctx context.Context,
 	q models.SearchQuery,
-	catalogued int,
-) ([]vault.IndexRow, error) {
-	query := vault.IndexQuery{
-		Text:          q.Text,
-		OS:            q.OS,
-		Limit:         q.Limit + catalogued,
-		Extends:       q.Extends,
-		ExtensionType: q.ExtensionType,
-	}
+) ([]models.CatalogHit, []vault.IndexRow, error) {
 	if q.Extends != "" {
-		query.Limit = extensionsReadAtMost
+		return extension.Find(ctx, s.arrows, s.vault, q)
 	}
-	rows, err := s.vault.SearchArrows(ctx, query)
+	hits, err := s.arrows.Search(ctx, q)
 	if err != nil {
-		return nil, fmt.Errorf("vault: %w", err)
+		return nil, nil, fmt.Errorf("catalog: %w", err)
 	}
-	if q.Extends == "" {
-		return rows, nil
+	rows, err := s.vault.SearchArrows(ctx, vault.IndexQuery{Text: q.Text, OS: q.OS, Limit: q.Limit + len(hits)})
+	if err != nil {
+		return nil, nil, fmt.Errorf("vault: %w", err)
 	}
-	return extension.AcceptedRows(ctx, s.arrows, q.Extends, rows)
+	return hits, rows, nil
 }
 
 // followedArrows collects the bare namespace of every arrow in a followed

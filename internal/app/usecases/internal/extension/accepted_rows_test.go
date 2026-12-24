@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extension"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -56,18 +55,7 @@ func TestAcceptedRows(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := extension.AcceptedRows(t.Context(), kept{parents: tc.parents, held: held}, crowbar, rows)
-
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.want, extension.AcceptedRows(t.Context(), kept(held), tc.parents, rows))
 		})
 	}
-}
-
-func TestAcceptedRows_ParentNotRead(
-	t *testing.T,
-) {
-	_, err := extension.AcceptedRows(t.Context(), kept{err: assert.AnError}, crowbar, nil)
-
-	require.ErrorIs(t, err, assert.AnError)
 }

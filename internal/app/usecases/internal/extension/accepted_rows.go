@@ -2,7 +2,6 @@ package extension
 
 import (
 	"context"
-	"fmt"
 	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -13,27 +12,18 @@ import (
 func AcceptedRows(
 	ctx context.Context,
 	manifests Manifests,
-	parent domain.Namespace,
+	parents []domain.Arrow,
 	rows []vault.IndexRow,
-) ([]vault.IndexRow, error) {
-	parents, err := manifests.ParentVersions(ctx, parent)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", parent, err)
-	}
+) []vault.IndexRow {
 	return slices.DeleteFunc(slices.Clone(rows), func(row vault.IndexRow) bool {
-		return !isAccepted(ctx, manifests, parents, row)
-	}), nil
+		extension, held := manifests.HeldManifest(ctx, row.Namespace.WithRef(row.Ref))
+		return !held || !isAccepted(parents, *extension)
+	})
 }
 
 func isAccepted(
-	ctx context.Context,
-	manifests Manifests,
 	parents []domain.Arrow,
-	row vault.IndexRow,
+	extension domain.Arrow,
 ) bool {
-	extension, held := manifests.HeldManifest(ctx, row.Namespace.WithRef(row.Ref))
-	if !held {
-		return false
-	}
-	return len(extensionfit.ClosestFit(parents, *extension, domain.CurrentOS())) == 0
+	return len(extensionfit.ClosestFit(parents, extension, domain.CurrentOS())) == 0
 }
