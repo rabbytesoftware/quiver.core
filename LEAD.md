@@ -192,3 +192,9 @@ From the review of the processes at 9afe2cad: 50, 51, 53 hold and 57 nearly. Two
 62. (52) P/linux.go:105-115 with `beganAfter`: in a container that is started again "same boot, began after" is true for a stranger's group. As in 51: nobody succeeds a process that began before process 1 did. Test.
 63. (52) P/linux.go:115 and darwin.go:104: the bound is the recorded process, which after a change of the leader isn't the oldest one, so older members that still run are left out and the arrow reads `ready`. The bound is the first process of the run (`FirstOne()`). Test.
 64. (57) P/windows.go:76: a process that ended with 259 reads as running as long as somebody holds a handle. For that code look at the handle, or at the time it ended, too. Test with a program that ends with 259.
+
+## 21:54Z
+The review of the text agrees with 9afe2cad. Three rare ones go in with 61 to 64. Paths under internal/engine/transcript/internal/.
+65. recording/passage.go:49 with view.go:39: when a program empties its file, the older half is shifted up by `seen`, above places that were taken earlier in the run. A step that printed, was looked at, emptied the output and then fails with fewer than 20 lines shows older lines, from before it began, as its own. Where `0 < part.From <= passed` nothing before `passed` is shown. Test.
+66. recording/trim.go:63: at the whole limit the first failed copy drops the text already, for instance after a restart of Core whose program went on printing. One failure isn't enough there either: it is dropped when the next tick fails as well. Test both, and that a full disk still ends within two ticks.
+67. docs/spec/architecture.md:91: the limit is wider than its sentence. Whatever is emptied before anyone looked isn't noticed, also between two looks and while Core is away.
