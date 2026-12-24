@@ -219,7 +219,9 @@ func TestByDependency_NoRows(t *testing.T) {
 	assert.Empty(t, found)
 }
 
-func TestNewDepEdgeStore_ClosedDB_Error(t *testing.T) {
+func TestNewDepEdgeStore_ClosedDB_Error(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 

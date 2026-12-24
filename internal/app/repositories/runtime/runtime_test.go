@@ -1425,29 +1425,33 @@ func TestStop_TheProgramOfTheRunCannotBeEnded_NothingBeginsUntilItIsGone(
 		"the run is over after its stop":  {"runtime.ended.", "runtime.unended_recorded."},
 	}
 	for name, events := range tests {
-		t.Run(name, func(
-			t *testing.T,
-		) {
-			h := hostServer(t, &mocks.Netbridge{})
-			var isGone atomic.Bool
-			h.wizard.IsSameFn = func(domainRuntime.ProcessID) bool { return !isGone.Load() }
-			h.be(t, domain.ArrowStateReady, nil)
-			require.NoError(t, h.begin(t, domain.MethodExecute))
-			run := <-h.runs
-			require.NoError(t, h.begin(t, domain.MethodStop))
-			ends := endsOf(run, <-h.runs)
-
-			for _, event := range events {
-				h.awaiting(t, event, ends[event])
-			}
-
-			require.ErrorIs(t, h.begin(t, domain.MethodUpdate), apperrors.ErrProgramLeft)
-			require.ErrorIs(t, h.begin(t, domain.MethodUninstall), apperrors.ErrProgramLeft)
-			isGone.Store(true)
-			require.NoError(t, h.begin(t, domain.MethodUninstall))
-			(<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess)
-		})
+		t.Run(name, func(t *testing.T) { checkNothingBegins(t, events) })
 	}
+}
+
+func checkNothingBegins(
+	t *testing.T,
+	events []string,
+) {
+	t.Helper()
+	h := hostServer(t, &mocks.Netbridge{})
+	var isGone atomic.Bool
+	h.wizard.IsSameFn = func(domainRuntime.ProcessID) bool { return !isGone.Load() }
+	h.be(t, domain.ArrowStateReady, nil)
+	require.NoError(t, h.begin(t, domain.MethodExecute))
+	run := <-h.runs
+	require.NoError(t, h.begin(t, domain.MethodStop))
+	ends := endsOf(run, <-h.runs)
+
+	for _, event := range events {
+		h.awaiting(t, event, ends[event])
+	}
+
+	require.ErrorIs(t, h.begin(t, domain.MethodUpdate), apperrors.ErrProgramLeft)
+	require.ErrorIs(t, h.begin(t, domain.MethodUninstall), apperrors.ErrProgramLeft)
+	isGone.Store(true)
+	require.NoError(t, h.begin(t, domain.MethodUninstall))
+	(<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess)
 }
 
 func endWithoutItsProgram(
