@@ -50,3 +50,10 @@ Points on 54b909ca, from two reviews. Every fault gets fixed, with a test, also 
 6. Package extension has no extension.go: rename find.go and find_test.go.
 7. docs/spec/manifests/v0/arrow.md:443: a netbridge port without a plain name makes the manifest invalid by itself too.
 Then FINISHED with the new hash.
+
+## 18:43Z
+From the behaviour review of e03ba8b8; the seven points are fixed. Fix each, with a test. All in internal/app/usecases/internal/extension/extension.go.
+8. `isAcceptedRow`, the `isRefused` clause: when every version in the library is refused, a newer seen version that fits is hidden. The live search still streams it and the query after it drops it, against docs/spec/http-api.md ("Stream vs. re-query"). Drop the clause: each seen row is judged by its own manifest. A namespace the library holds is reported as `installed`.
+9. The same place: with E@v1 of type A in the library and E@v2 of type B only seen, `type=B` shows it as seen and not installed. The second half of point 8 covers it; test it.
+10. `fittingVersions`: the `os` filter is matched against any version, and refused versions are taken out afterwards. With E@v1 for Windows (refused) and E@v2 for Linux only, `os=windows/amd64` still answers E. Drop versions whose CompatibleOS lacks the asked system.
+A rules review is still being read; its points may follow. Then FINISHED with the new hash.
