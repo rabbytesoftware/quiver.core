@@ -103,7 +103,7 @@ func (k *Killable) Kill() {
 func (k *Killable) TypedClient(
 	t *testing.T,
 ) *TypedClient {
-	return NewTypedClient(t, "http://localhost", k.socketPath)
+	return newTypedClient(t, "http://localhost", k.socketPath, k.states)
 }
 
 func (k *Killable) WaitForState(

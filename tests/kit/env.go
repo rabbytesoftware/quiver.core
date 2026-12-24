@@ -192,7 +192,7 @@ func (e *Env) HTTPClient(timeout time.Duration) *http.Client {
 
 // TypedClient returns a typed HTTP client pointed at this Env.
 func (e *Env) TypedClient(t *testing.T) *TypedClient {
-	return NewTypedClient(t, e.URL, e.socketPath)
+	return newTypedClient(t, e.URL, e.socketPath, e.states)
 }
 
 func (e *Env) ProcessAlive(
@@ -431,20 +431,37 @@ type stateWatcher struct {
 	currentPID map[string]int // latest active PID per namespace
 	subs       []chan struct{}
 	done       chan struct{}
+	gone       chan struct{}
 }
 
-func newStateWatcher(t *testing.T, baseURL, socketPath string) *stateWatcher {
+func newStateWatcher(
+	t *testing.T,
+	baseURL string,
+	socketPath string,
+) *stateWatcher {
 	t.Helper()
 	w := &stateWatcher{
 		current:    make(map[string]string),
 		history:    make(map[string][]string),
 		currentPID: make(map[string]int),
 		done:       make(chan struct{}),
+		gone:       make(chan struct{}),
 	}
 	wsURL := strings.Replace(baseURL, "http://", "ws://", 1) + "/v0/runtime"
 	conn, _, err := unixWSDialer(socketPath).Dial(wsURL, nil)
 	require.NoError(t, err)
+	listens := make(chan struct{})
+	conn.SetPongHandler(func(string) error {
+		close(listens)
+		return nil
+	})
+	require.NoError(t, conn.WriteControl(websocket.PingMessage, nil, time.Time{}))
 	go w.readLoop(conn)
+	select {
+	case <-listens:
+	case <-w.gone:
+		require.Fail(t, "the stream of the runtimes ended before it began")
+	}
 	return w
 }
 
@@ -459,6 +476,7 @@ func unixWSDialer(socketPath string) *websocket.Dialer {
 }
 
 func (w *stateWatcher) readLoop(conn *websocket.Conn) {
+	defer close(w.gone)
 	defer conn.Close()
 	for {
 		select {

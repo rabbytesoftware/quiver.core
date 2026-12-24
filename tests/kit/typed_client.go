@@ -23,14 +23,19 @@ type apiEnvelope[T any] struct {
 // Use this in happy-path tests. Use Client directly only for error-path tests
 // that need to inspect raw status codes without a valid body to decode.
 type TypedClient struct {
-	raw *Client
-	t   *testing.T
+	raw    *Client
+	t      *testing.T
+	states *stateWatcher
 }
 
-// NewTypedClient creates a TypedClient pointed at baseURL, routing through socketPath.
-func NewTypedClient(t *testing.T, baseURL, socketPath string) *TypedClient {
+func newTypedClient(
+	t *testing.T,
+	baseURL string,
+	socketPath string,
+	states *stateWatcher,
+) *TypedClient {
 	t.Helper()
-	return &TypedClient{raw: NewClient(t, baseURL, socketPath), t: t}
+	return &TypedClient{raw: NewClient(t, baseURL, socketPath), t: t, states: states}
 }
 
 // Add adds the arrow and returns the HTTP status code.

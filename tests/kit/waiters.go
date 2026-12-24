@@ -16,6 +16,7 @@
 package kit
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -26,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	outputdto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 )
 
 // pollTick is the retry cadence of the REST-backed waiters in this file. It is a
@@ -141,14 +143,14 @@ func WaitForRuntime(
 	) bool,
 ) dto.ArrowRuntimeDTO {
 	t.Helper()
-
-	ticker := time.NewTicker(pollTick)
-	defer ticker.Stop()
-	expired := time.After(timeout)
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	changed, leave := tc.states.subscribe()
+	defer leave()
 
 	rt, status := tc.Runtime(ns)
 	for status != http.StatusOK || !cond(rt) {
-		require.True(t, tickedBefore(expired, ticker.C),
+		require.True(t, isTold(ctx, changed, nil),
 			"WaitForRuntime(%s): timeout after %s waiting for %s (last: status=%d %+v)", ns, timeout, want, status, rt)
 		rt, status = tc.Runtime(ns)
 	}
@@ -164,29 +166,42 @@ func WaitForOutput(
 	timeout time.Duration,
 ) {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	changed, leave := tc.states.subscribe()
+	defer leave()
 
-	ticker := time.NewTicker(pollTick)
-	defer ticker.Stop()
-	expired := time.After(timeout)
-
-	got, _ := tc.Output(ns, method)
-	for !strings.Contains(got.Text, want) {
-		require.True(t, tickedBefore(expired, ticker.C),
-			"WaitForOutput(%s %s): timeout after %s waiting for %q (last: %q)", ns, method, timeout, want, got.Text)
-		got, _ = tc.Output(ns, method)
+	for !tc.prints(ctx, ns, method, want) {
+		require.True(t, isTold(ctx, changed, nil),
+			"WaitForOutput(%s %s): timeout after %s waiting for %q", ns, method, timeout, want)
 	}
 }
 
-func tickedBefore(
-	expired <-chan time.Time,
-	ticks <-chan time.Time,
+func (tc *TypedClient) prints(
+	ctx context.Context,
+	ns string,
+	method string,
+	want string,
 ) bool {
-	select {
-	case <-ticks:
-		return true
-	case <-expired:
+	conn, err := tc.raw.DialOutput(ns, method)
+	if err != nil {
 		return false
 	}
+	defer func() { _ = conn.Close() }()
+	expires, _ := ctx.Deadline()
+	if err := conn.SetReadDeadline(expires); err != nil {
+		return false
+	}
+
+	printed := ""
+	for !strings.Contains(printed, want) {
+		var event outputdto.EventDTO
+		if err := conn.ReadJSON(&event); err != nil || event.Text == nil {
+			return false
+		}
+		printed += *event.Text
+	}
+	return true
 }
 
 func (w *stateWatcher) subscribe() (<-chan struct{}, func()) {
