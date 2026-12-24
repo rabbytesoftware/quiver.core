@@ -210,7 +210,7 @@ The call never replaces an uninstall, so it is refused while something would be 
 |---|---|
 | `state_violation` | The arrow runs, or the steps of an install or an update run |
 | `arrow_installed` | The arrow is installed, or an extension of it is or is being installed. `detail.namespaces` names what has to be uninstalled first |
-| `method_running` | A method of the arrow, or of an extension of it, still runs beside it |
+| `method_running` | A method of the arrow still runs beside it |
 | `program_left` | A program that the last run of the arrow, or of an extension of it, left behind is still there. `detail` has its arrow and a process of it |
 | `dependents_exist` | Other arrows depend on it |
 | `download_already_installing` | §6.8 says when |

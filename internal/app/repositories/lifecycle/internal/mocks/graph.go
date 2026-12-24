@@ -23,9 +23,18 @@ type MockGraph struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
-	DiffDepsFn          func(old, new *domain.Arrow) models.DepDiff
-	ServicesFn          func(ctx context.Context, ns domain.Namespace) ([]domain.Namespace, error)
-	ServiceDependentsFn func(ctx context.Context, ns domain.Namespace) ([]domain.Namespace, error)
+	DiffDepsFn func(
+		old *domain.Arrow,
+		new *domain.Arrow,
+	) models.DepDiff
+	ServicesFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+	ServiceDependentsFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
 }
 
 func (m *MockGraph) Services(
