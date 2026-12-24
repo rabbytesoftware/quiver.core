@@ -30,7 +30,10 @@ func TestAdvance_MissingRow_ReturnsNotFound(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrNotFound)
 }
 
-func TestAdvance_FetchOrCacheFailure_LeavesTheRowUnchanged(t *testing.T) {
+func TestAdvance_FetchOrCacheFailure_LeavesTheRowUnchanged(
+	t *testing.T,
+) {
+	busy, diskFull := errors.New("busy"), errors.New("disk full")
 	testCases := []struct {
 		name      string
 		vault     *mocks.Vault
@@ -44,12 +47,14 @@ func TestAdvance_FetchOrCacheFailure_LeavesTheRowUnchanged(t *testing.T) {
 			wantErrIs: apperrors.ErrFetchFailed,
 		},
 		{
-			name:  "the stale cache entry cannot be deleted",
-			vault: &mocks.Vault{DeleteArrowErr: errors.New("busy")},
+			name:      "the stale cache entry cannot be deleted",
+			vault:     &mocks.Vault{DeleteArrowErr: busy},
+			wantErrIs: busy,
 		},
 		{
-			name:  "the vault cache write fails",
-			vault: &mocks.Vault{PutArrowErr: errors.New("disk full")},
+			name:      "the vault cache write fails",
+			vault:     &mocks.Vault{PutArrowErr: diskFull},
+			wantErrIs: diskFull,
 		},
 		{
 			name:      "another identity owns the workdir",
@@ -66,16 +71,14 @@ func TestAdvance_FetchOrCacheFailure_LeavesTheRowUnchanged(t *testing.T) {
 			seedSelectorRow(t, axArrow, ns, domain.SelectorPin, before)
 			m := &mocks.Manifold{
 				ResolveArrowAtCommitResult: &domain.Arrow{Namespace: ns},
+				ResolveArrowAtCommitRaw:    []byte("raw"),
 				ResolveArrowAtCommitErr:    tc.fetchErr,
 			}
 			cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, tc.vault, m)
 
 			err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "new222"})
 
-			require.Error(t, err)
-			if tc.wantErrIs != nil {
-				assert.ErrorIs(t, err, tc.wantErrIs)
-			}
+			require.ErrorIs(t, err, tc.wantErrIs)
 			got, err := axArrow.Get(context.Background(), ns.String())
 			require.NoError(t, err)
 			assert.Equal(t, before, got.Resolved)

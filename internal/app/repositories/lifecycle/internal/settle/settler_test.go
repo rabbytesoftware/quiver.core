@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -135,59 +136,48 @@ func TestRuntimeOnUpdateEnded_AdvanceFails_BadgeStays(t *testing.T) {
 	assert.Equal(t, []string{"re-resolve c2", "advance failed", "restore c1", "reconcile badge"}, log.all())
 }
 
-// A failed update leaves the row reporting what it had installed, and the
-// manifest on the row must be that release's again: an install or execution
-// that follows must never run the failed target's steps for the installed
-// release's ${REF}.
-func TestRuntimeOnUpdateEnded_NothingStamped_RestoresTheInstalledManifest(t *testing.T) {
-	testCases := []struct {
-		name    string
-		row     *domain.Arrow
-		getErr  error
-		restore error
-		wantLog []string
-	}{
-		{
-			name:    "installed release restaged",
-			row:     &domain.Arrow{Resolved: domain.Resolved{Ref: "v1.2.0", Commit: "c120"}},
-			wantLog: []string{"restore v1.2.0@c120"},
-		},
-		{
-			name:    "a row with no recorded commit keeps the staged manifest",
-			row:     &domain.Arrow{Resolved: domain.Resolved{Ref: "v1.2.0"}},
-			wantLog: nil,
-		},
-		{
-			name:    "a row that cannot be read restores nothing",
-			getErr:  errors.New("event store down"),
-			wantLog: nil,
-		},
-		{
-			name:    "a restore that fails is only logged",
-			row:     &domain.Arrow{Resolved: domain.Resolved{Ref: "v1.2.0", Commit: "c120"}},
-			restore: errors.New("fetch failed"),
-			wantLog: []string{"restore v1.2.0@c120"},
-		},
+type restoreCase struct {
+	name    string
+	row     *domain.Arrow
+	getErr  error
+	restore error
+	wantLog []string
+}
+
+func TestRuntimeOnUpdateEnded_NothingStamped_RestoresTheInstalledManifest(
+	t *testing.T,
+) {
+	installed := &domain.Arrow{Resolved: domain.Resolved{Ref: "v1.2.0", Commit: "c120"}}
+	testCases := []restoreCase{
+		{name: "installed release restaged", row: installed, wantLog: []string{"restore v1.2.0@c120"}},
+		{name: "a row nothing was kept for keeps the staged manifest", row: &domain.Arrow{Resolved: domain.Resolved{Ref: "v1.2.0"}}},
+		{name: "a row that cannot be read restores nothing", getErr: assert.AnError},
+		{name: "a restore that fails is only logged", row: installed, restore: assert.AnError, wantLog: []string{"restore v1.2.0@c120"}},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			log := &callLog{}
-			a := &mocks.MockArrow{
-				GetFn: func(context.Context, domain.Namespace) (*domain.Arrow, error) { return tc.row, tc.getErr },
-				RefreshToTargetFn: func(_ context.Context, _ domain.Namespace, target domain.Available) (*domain.Arrow, error) {
-					log.add("restore " + target.Ref + "@" + target.Commit)
-					return nil, tc.restore
-				},
-			}
-			uc := newUC(a, &mocks.MockRuntime{}, &mocks.MockGraph{})
-			uc.targets.Put(rollingRow, rollingTarget())
-
-			uc.onUpdateEnded(context.Background(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeFailed))
-
-			assert.Equal(t, tc.wantLog, log.all())
-		})
+		t.Run(tc.name, func(t *testing.T) { checkRestores(t, tc) })
 	}
+}
+
+func checkRestores(
+	t *testing.T,
+	tc restoreCase,
+) {
+	log := &callLog{}
+	a := &mocks.MockArrow{
+		GetFn: func(context.Context, domain.Namespace) (*domain.Arrow, error) { return tc.row, tc.getErr },
+		StageTargetFn: func(_ context.Context, _ domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
+			log.add("restore " + target.Release.Ref + "@" + target.Release.Commit)
+			return nil, tc.restore
+		},
+	}
+	uc := newUC(a, &mocks.MockRuntime{}, &mocks.MockGraph{})
+	uc.targets.Put(rollingRow, rollingTarget())
+
+	uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeFailed))
+
+	assert.Equal(t, tc.wantLog, log.all())
 }
 
 func TestRuntimeOnUpdateEnded_ReconcileBadgeFails_IsOnlyLogged(t *testing.T) {
@@ -245,24 +235,16 @@ func TestRuntimeOnUpdateEnded_CommitsOffTheDeliveringGoroutine(
 	assert.Equal(t, []string{"re-resolve c2", "advance c2", "reconcile badge"}, b.log.all())
 }
 
-func TestRuntimeOnUpdateEnded_AHostThatDoesNotAnswer_KeepsTheArrowOnlyForTheLimit(
+func TestRuntimeOnUpdateEnded_AHostThatDoesNotAnswer_RecordsWhatRan(
 	t *testing.T,
 ) {
-	synctest.Test(t, func(t *testing.T) {
-		a, rt, log := commitFixture(true, nil)
-		a.TargetUnmovedFn = func(ctx context.Context, _ domain.Namespace, _ domain.Available) (bool, error) {
-			<-ctx.Done()
-			return false, ctx.Err()
-		}
-		uc := newUC(a, rt, &mocks.MockGraph{})
-		uc.targets.Put(rollingRow, rollingTarget())
-		began := time.Now()
+	a, rt, log := commitFixture(false, assert.AnError)
+	uc := newUC(a, rt, &mocks.MockGraph{})
+	uc.targets.Put(rollingRow, rollingTarget())
 
-		uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
+	uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
 
-		assert.Equal(t, questionLimit, time.Since(began))
-		assert.Equal(t, []string{"advance c2", "reconcile badge"}, log.all())
-	})
+	assert.Equal(t, []string{"re-resolve c2", "advance c2", "reconcile badge"}, log.all())
 }
 
 func TestRuntimeOnUpdateEnded_CommitHasADeadline(
@@ -508,7 +490,7 @@ func TestRuntimeDrain_Abort_CancelsARestoreAfterACommitTimeout(
 			return ctx.Err()
 		}
 		restoring := make(chan struct{})
-		a.RefreshToTargetFn = func(ctx context.Context, _ domain.Namespace, _ domain.Available) (*domain.Arrow, error) {
+		a.StageTargetFn = func(ctx context.Context, _ domain.Namespace, _ manifest.Fetched) (*domain.Arrow, error) {
 			close(restoring)
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -601,12 +583,11 @@ func TestRuntimeExecute_Update_RestoreAfterFailure_ReconcilesTheBadge(
 		return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: "c1"}}, nil
 	}
 	uc := f.usecase()
-	refresh := f.arrow.RefreshToTargetFn
-	f.arrow.RefreshToTargetFn = func(ctx context.Context, ns domain.Namespace, a domain.Available) (*domain.Arrow, error) {
-		if a.Commit == "c1" {
+	f.arrow.StageTargetFn = func(ctx context.Context, ns domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
+		if target.Release.Commit == "c1" {
 			assert.True(t, uc.HoldBadge(ns), "a check landing during the restore is held")
 		}
-		return refresh(ctx, ns, a)
+		return f.stage(ctx, ns, target)
 	}
 	f.runtime.BeginUpdateFn = func(context.Context, domainRuntime.RunOrder) error {
 		return errors.New("refused")
@@ -701,4 +682,49 @@ func checkRecord(
 
 	require.ErrorIs(t, err, tc.failsFor)
 	assert.Equal(t, tc.want, log.all())
+}
+
+type interruptedCase struct {
+	name    string
+	getErr  error
+	stage   error
+	badge   error
+	want    error
+	wantLog []string
+}
+
+func TestRestoreInterrupted_PutsBackWhatWasInstalled(
+	t *testing.T,
+) {
+	testCases := []interruptedCase{
+		{name: "restored", wantLog: []string{"restore c1", "reconcile badge"}},
+		{name: "the row cannot be read", getErr: assert.AnError, want: assert.AnError},
+		{name: "the row cannot be written", stage: assert.AnError, want: assert.AnError, wantLog: []string{"restore c1"}},
+		{name: "the badge cannot be written", badge: assert.AnError, want: assert.AnError, wantLog: []string{"restore c1", "reconcile badge"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) { checkInterrupted(t, tc) })
+	}
+}
+
+func checkInterrupted(
+	t *testing.T,
+	tc interruptedCase,
+) {
+	a, rt, log := commitFixture(true, nil)
+	row := &domain.Arrow{Namespace: rollingRow, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: "c1"}}
+	a.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return row, tc.getErr }
+	a.StageTargetFn = func(_ context.Context, _ domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
+		log.add("restore " + target.Release.Commit)
+		return target.Arrow, tc.stage
+	}
+	rt.ReconcileVersionBadgeFn = func(context.Context, domain.Namespace) error {
+		log.add("reconcile badge")
+		return tc.badge
+	}
+
+	err := newUC(a, rt, &mocks.MockGraph{}).settler.RestoreInterrupted(t.Context(), rollingRow)
+
+	require.ErrorIs(t, err, tc.want)
+	assert.Equal(t, tc.wantLog, log.all())
 }

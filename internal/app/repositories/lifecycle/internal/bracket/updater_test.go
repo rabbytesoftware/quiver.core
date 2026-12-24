@@ -306,7 +306,7 @@ func TestRuntimeExecute_Update_Failures(
 		{
 			name: "target manifest cannot be fetched",
 			arrange: func(f *bracketFixture) {
-				f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+				f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available, *manifest.Fetched) (manifest.Fetched, error) {
 					f.log.add("fetch")
 					return manifest.Fetched{}, boom
 				}
@@ -321,7 +321,7 @@ func TestRuntimeExecute_Update_Failures(
 					f.log.add("check available")
 					return check()
 				}
-				f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+				f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available, *manifest.Fetched) (manifest.Fetched, error) {
 					f.log.add("fetch")
 					return manifest.Fetched{}, boom
 				}
@@ -419,8 +419,11 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 		{
 			name: "staging itself fails",
 			arrange: func(f *bracketFixture, _ context.CancelFunc) {
-				f.arrow.StageTargetFn = func(context.Context, domain.Namespace, manifest.Fetched) (*domain.Arrow, error) {
-					return nil, boom
+				f.arrow.StageTargetFn = func(ctx context.Context, ns domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
+					if target.Release == rollingTarget() {
+						return nil, boom
+					}
+					return f.stage(ctx, ns, target)
 				}
 			},
 			wantErr:  boom,
@@ -1158,7 +1161,7 @@ func TestUpdater_Update_ANumberThatCannotBeHad_LeavesTheRunningArrowAlone(
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateRunning, &target)
 	next := &domain.Arrow{Namespace: rollingRow, Netbridge: []netbridge.PortDef{{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP}}}
-	f.arrow.FetchTargetFn = func(_ context.Context, _ domain.Namespace, release domain.Available) (manifest.Fetched, error) {
+	f.arrow.FetchTargetFn = func(_ context.Context, _ domain.Namespace, release domain.Available, _ *manifest.Fetched) (manifest.Fetched, error) {
 		return manifest.Fetched{Arrow: next, Release: release}, nil
 	}
 	var checked *domain.Arrow
@@ -1199,7 +1202,7 @@ func TestUpdater_Update_ATargetThatCannotBeFetched_LeavesTheRunningArrowAlone(
 ) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateRunning, &target)
-	f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+	f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available, *manifest.Fetched) (manifest.Fetched, error) {
 		return manifest.Fetched{}, apperrors.ErrFetchFailed
 	}
 
@@ -1217,7 +1220,7 @@ func TestUpdater_Update_StagesWhatItFetched(
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateRunning, &target)
 	fetched := manifest.Fetched{Arrow: &domain.Arrow{Namespace: rollingRow}, Raw: []byte("raw"), Filename: "arrow.yaml", Release: target}
-	f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+	f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available, *manifest.Fetched) (manifest.Fetched, error) {
 		return fetched, nil
 	}
 	var staged manifest.Fetched
@@ -1232,4 +1235,65 @@ func TestUpdater_Update_StagesWhatItFetched(
 	assert.True(t, started)
 	assert.Equal(t, fetched, staged)
 	assert.Equal(t, []string{"check available", "stop", "settle ports", "begin update"}, f.log.all())
+}
+
+func TestUpdater_CarryOut_WhatIsInstalledIsKeptBeforeTheAppIsStopped(
+	t *testing.T,
+) {
+	f := newBracketFixture(domain.ArrowStateRunning, nil)
+	installed := manifest.Fetched{Raw: []byte("installed"), Release: domain.Available{Ref: "nightly-latest", Commit: "c1"}}
+	f.arrow.InstalledManifestFn = func(context.Context, domain.Namespace) (manifest.Fetched, error) { return installed, nil }
+	uc := f.usecase()
+	uc.kept.KeepInstalledFn = func(_ domain.Namespace, kept manifest.Fetched) error {
+		f.log.add("keep " + string(kept.Raw))
+		return nil
+	}
+
+	require.NoError(t, uc.updater.(*updater).begin(t.Context(), updateJob(rollingRow, rollingTarget(), nil)))
+
+	assert.Equal(t, []string{"keep installed", "stop", "settle ports", "stage c2", "begin update"}, f.log.all())
+}
+
+func TestUpdater_CarryOut_WhatIsInstalledCannotBeKept_LeavesTheRunningArrowAlone(
+	t *testing.T,
+) {
+	unreadable := func(f *bracketFixture, _ *mocks.Manifests) {
+		f.arrow.InstalledManifestFn = func(context.Context, domain.Namespace) (manifest.Fetched, error) {
+			return manifest.Fetched{}, assert.AnError
+		}
+	}
+	unwritable := func(_ *bracketFixture, kept *mocks.Manifests) {
+		kept.KeepInstalledFn = func(domain.Namespace, manifest.Fetched) error { return assert.AnError }
+	}
+	testCases := []struct {
+		name  string
+		spoil func(f *bracketFixture, kept *mocks.Manifests)
+	}{
+		{"it cannot be read", unreadable},
+		{"it cannot be written", unwritable},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBracketFixture(domain.ArrowStateRunning, nil)
+			uc := f.usecase()
+			tc.spoil(f, uc.kept)
+
+			err := uc.updater.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil))
+
+			require.ErrorIs(t, err, assert.AnError)
+			assert.Empty(t, f.log.all())
+			assert.Equal(t, domain.ArrowStateRunning, f.currentState())
+		})
+	}
+}
+
+func TestRestore_PutsBackWhatTheJobReplaced(
+	t *testing.T,
+) {
+	f := newBracketFixture(domain.ArrowStateReady, nil)
+	f.arrow.GetFn = installedAtC1
+
+	require.NoError(t, f.usecase().updater.Restore(t.Context(), updateJob(rollingRow, rollingTarget(), nil)))
+
+	assert.Equal(t, []string{"restore c1"}, f.log.all())
 }

@@ -54,7 +54,7 @@ Each repository owns exactly one Asynx aggregate (or in `Graph`'s case, a derive
 
 ### 2.1 Arrow repository
 
-Public methods (selected): `Add`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `FetchTarget`, `StageTarget`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `MeasureUsage`, `RecordUsage`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
+Public methods (selected): `Add`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `FetchTarget`, `InstalledManifest`, `StageTarget`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `MeasureUsage`, `RecordUsage`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
 
 Commands sent (one file each in `internal/commands/`; see [commands.md](commands.md)):
 
@@ -74,7 +74,7 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 
 `Remove` calls `axArrow.Forget(ns)` — the `OnForget` projection deletes the work-dir from Vault.
 
-`CheckAvailable` re-resolves a row against a fresh snapshot (`manifold.Drift`), records the answer with `RecordAvailable` and reconciles the runtime's version badge from the row. `Advance` and `RefreshToTarget` both fetch the manifest at the target commit (`manifold.ResolveArrowAtCommit`) and replace the vault cache before sending `AdvanceArrow` / `RefreshManifest`. `RefreshToTarget` is `FetchTarget`, which only reads, followed by `StageTarget`: an update calls the two apart, one before it stops the arrow and one after (`models/manifest.Fetched` goes from one to the other). `TargetUnmoved` reports whether a target ref still stands at its commit on the remote. `Adopt` registers manifest bytes the caller holds as already-installed state, offline (see [manifests/v0/versioning.md §10](manifests/v0/versioning.md)). `AdoptInstalled` is its networked front: the store's `ResolveAdoption` settles the identity (sharing `ResolveInstall`'s classification), admits the declared ref against a fresh snapshot (`manifold.Admit`) and fetches the manifest at its commit, then `Adopt` writes it.
+`CheckAvailable` re-resolves a row against a fresh snapshot (`manifold.Drift`), records the answer with `RecordAvailable` and reconciles the runtime's version badge from the row. `Advance` and `RefreshToTarget` both fetch the manifest at the target commit (`manifold.ResolveArrowAtCommit`) and replace the vault cache before sending `AdvanceArrow` / `RefreshManifest`. `RefreshToTarget` is `FetchTarget`, which only reads, followed by `StageTarget`: an update calls the two apart, one before it stops the arrow and one after (`models/manifest.Fetched` goes from one to the other). `FetchTarget` asks the host first and takes the manifest that is known (the one the update kept, or the cached one) when the host doesn't answer within 10 seconds. `InstalledManifest` is the manifest on the row with the file that is cached for it, for an update to keep. `TargetUnmoved` reports whether a target ref still stands at its commit on the remote, and also gives the host 10 seconds. `Adopt` registers manifest bytes the caller holds as already-installed state, offline (see [manifests/v0/versioning.md §10](manifests/v0/versioning.md)). `AdoptInstalled` is its networked front: the store's `ResolveAdoption` settles the identity (sharing `ResolveInstall`'s classification), admits the declared ref against a fresh snapshot (`manifold.Admit`) and fetches the manifest at its commit, then `Adopt` writes it.
 
 `ResolveManifest` answers a catalogued identity (or a refless namespace with a catalogued row) from the row itself: the manifest that row installed, never one refetched at wherever its selector points now. Only an uncatalogued namespace is resolved live, layered: Vault first, then Manifold on `ErrNotCached` / `ErrStale`. Stale entries return cached content if Manifold is unreachable. A selector identity no host serves as a ref (`pkg@stable`, `pkg@v1.*`) falls back to reading the manifest at the selector's current target commit. `ResolveCatalogued` maps a refless namespace onto the catalogued row it names, so every runtime verb accepts a bare namespace.
 
@@ -157,8 +157,8 @@ Invoked from `Start(ctx)` (called by the container's `Start` hook). Walks every 
 |---------------|------------|--------|
 | `running` | yes | `RecordDetached{ns}` — preserves the live process; the user must stop and restart through Quiver to restore monitoring. |
 | `running` | no | `RecoverInterrupted{ns}` (reset to `ready`). |
-| `installing`, `uninstalling`, `updating` | n/a | `RecoverInterrupted{ns}` (reset to `absent` — partial work is unsafe). |
-| `stopping`, `draining` | n/a | `RecoverInterrupted{ns}` (reset to `ready`). |
+| `installing` | n/a | `RecoverInterrupted{ns}` (reset to `absent` — nothing was installed before it). |
+| `updating`, `uninstalling`, `stopping`, `draining` | n/a | `RecoverInterrupted{ns}` (reset to `ready`; an update or an uninstall that was cut off ends as a failed one does). |
 | `absent`, `ready`, `detached`, `removed`, `outdated` | n/a | No-op (already stable). |
 
 #### Shutdown
@@ -378,7 +378,7 @@ The download queue recovers after it (`lifecycle.StartJobs`, `jobrunner/recovery
 |---|---|
 | `queued` | still queued, in the same place |
 | `downloading` | queued at the front, and continues from its partial file |
-| `installing` | If the arrow's `LastReturn` has the job's id and succeeded, an update first records the job's target on the row, without asking the git host, and the job is `done`. Otherwise it is `failed` with `interrupted` |
+| `installing` | If the arrow's `LastReturn` has the job's id and succeeded, an update first records the job's target on the row, without asking the git host, and the job is `done`. Otherwise the manifest of the installed version, which an update keeps in its folder, is put back on the row without asking the git host, the badge is re-derived, and the job is `failed` with `interrupted` |
 | of a verb or a stage this version doesn't know | `failed` |
 
 The runner always starts. What can't be written here is logged for that job, and the others go on.
@@ -524,7 +524,7 @@ sequenceDiagram
 - **One download at a time.** The next one starts while the previous job installs.
 - **The version moved while downloading:** the job is planned once more for the new one (`Replan`). If it moves again it fails with `release_moved`.
 - **A wrong checksum:** first the version is checked. If it moved, the job is planned for the new one. If not, the manifest is read again and the job is planned once more. A second failure is `checksum_mismatch`.
-- **The git host doesn't answer after the download:** the version and the manifest that were read before count, for an install and for an update. The log says so.
+- **The git host doesn't answer after the download:** the version and the manifest that were read before count, for an install and for an update. Each question waits 10 seconds at most. The log says so.
 - **A dependency another job is installing** is neither fetched nor counted by this job. It waits for that install, as it waits for its own steps.
 - **A dependency that fails** ends the job with `dependency_failed`. The ones before it stay installed, and become orphans when the arrow is uninstalled.
 - **The network or the disk fails:** `download_failed`. The files stay, so asking again continues from there.

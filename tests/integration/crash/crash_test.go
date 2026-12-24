@@ -59,16 +59,10 @@ func (s *CrashSuite) TestCrash_MidUninstall_Recovery() {
 	env1.CloseCrashing()
 
 	env2 := s.NewEnvWithHome(home)
-	env2.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a-slow", "v1"), domain.ArrowStateAbsent, 120*time.Second)
+	env2.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a-slow", "v1"), domain.ArrowStateReady, 120*time.Second)
 	env2.Close()
 }
 
-// TestCrash_MidUpdate_Recovery: crash while tool-with-update is updating.
-// tool-with-update has a 1s sleep in its update step. An update only runs when
-// something is ahead of the row, so the fixture's tag is force-moved first.
-// Expected recovery: absent (partial update = unsafe; needs reinstall), and the
-// update target the crashed daemon held in memory must not wedge the row: once
-// reinstalled, it installs the moved commit.
 func (s *CrashSuite) TestCrash_MidUpdate_Recovery() {
 	key := "quiver-test/tool-with-update-crash"
 	storer := kit.BuildUpgradeRepo(s.T(), kit.ReadFixture(s.T(), "tool-with-update/arrow.yaml"))
@@ -92,15 +86,11 @@ func (s *CrashSuite) TestCrash_MidUpdate_Recovery() {
 
 	env2 := s.NewEnvWithHome(home)
 	tc2 := env2.TypedClient(s.T())
-	// WaitForState waits for the runtime.recovered WS event — ensuring recovery used
-	// RecoverInterrupted (not Forget). If Forget were called the runtime would be gone
-	// and no WS event would arrive, causing a timeout here.
-	env2.WaitForState(s.T(), ns, domain.ArrowStateAbsent, 120*time.Second)
+	env2.WaitForState(s.T(), ns, domain.ArrowStateOutdated, 120*time.Second)
 
-	// The crashed update stamped nothing, so the row still names the moved
-	// commit as ahead of it; with nothing installed, the install lands it.
-	s.Equal(http.StatusAccepted, tc2.Install(ns, nil))
-	kit.WaitForDetail(s.T(), tc2, ns, "the reinstalled row installed the moved commit", 120*time.Second,
+	env2.WaitForIdleQueue(s.T())
+	s.Equal(http.StatusAccepted, tc2.Execute(ns, "_update", nil))
+	kit.WaitForDetail(s.T(), tc2, ns, "the next update installed the moved commit", 120*time.Second,
 		func(d dto.ArrowDetailDTO, status int) bool {
 			return status == http.StatusOK &&
 				d.InstalledCommit == moved &&

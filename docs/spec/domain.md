@@ -201,7 +201,6 @@ stateDiagram-v2
     uninstalling --> absent
     uninstalling --> ready
     updating --> ready
-    updating --> absent
     outdated --> ready
     outdated --> running
     outdated --> uninstalling
@@ -229,7 +228,8 @@ tells the two apart on exactly that field.
 ### Update preserves the prior install
 
 `updating` is only reachable from `ready`, and failures fall back to `ready` —
-the previous installation is never destroyed by a failed update. Only a
+the previous installation is never destroyed by a failed update, nor by one the end of
+Core cuts off. Only a
 successful `_uninstall` (via `absent` then `removed`) ever clears an arrow.
 
 ---

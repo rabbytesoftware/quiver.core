@@ -35,6 +35,8 @@ type fakeCore struct {
 	sizes    map[domain.Namespace]downloadjob.Size
 	sizeErr  map[domain.Namespace]error
 	orderErr error
+	restored []string
+	restErr  error
 	readErr  error
 	verdicts []verdict
 	refresh  []string
@@ -91,6 +93,16 @@ func (f *fakeCore) Record(
 	return f.recErr
 }
 
+func (f *fakeCore) Restore(
+	_ context.Context,
+	job downloadjob.Job,
+) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.restored = append(f.restored, job.ID)
+	return f.restErr
+}
+
 func (f *fakeCore) CarryOut(
 	ctx context.Context,
 	job downloadjob.Job,
@@ -141,7 +153,7 @@ func (f *fakeCore) GetRuntime(
 func (f *fakeCore) heal() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.readErr, f.recErr = nil, nil
+	f.readErr, f.recErr, f.restErr = nil, nil, nil
 }
 
 func (f *fakeCore) await(

@@ -405,7 +405,7 @@ flowchart TD
   RA --> CHK{Execution.PID > 0<br/>and<br/>wizard.ProcessAlive PID?}
   CHK -->|yes| DET[RecordDetached command<br/>→ state=Detached]
   CHK -->|no| RI
-  RI --> RST[transient state reset<br/>→ Ready or Absent]
+  RI --> RST[transient state reset<br/>→ Absent after an install, else Ready]
 ```
 
 The wizard itself starts empty; `RecoverTransients` (in `internal/app/repositories/runtime/internal/recovery.go`) walks the persisted aggregates and either:

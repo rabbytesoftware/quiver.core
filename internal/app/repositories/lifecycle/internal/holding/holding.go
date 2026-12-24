@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -15,6 +14,7 @@ import (
 )
 
 type Holding interface {
+	Manifests
 	Folder(
 		ns domain.Namespace,
 	) string
@@ -30,19 +30,22 @@ type Holding interface {
 }
 
 type holding struct {
+	*manifests
+
 	root string
 }
 
 func New(
 	root string,
 ) Holding {
-	return &holding{root: root}
+	folderOf := func(ns domain.Namespace) string { return filepath.Join(root, vault.FolderName(ns)) }
+	return &holding{manifests: &manifests{folderOf: folderOf}, root: root}
 }
 
 func (h *holding) Folder(
 	ns domain.Namespace,
 ) string {
-	return filepath.Join(h.root, vault.FolderName(ns))
+	return h.folderOf(ns)
 }
 
 func (h *holding) Claim(
@@ -54,7 +57,7 @@ func (h *holding) Claim(
 func (h *holding) Drop(
 	ns domain.Namespace,
 ) error {
-	return wizard.ClearHolding(h.Folder(ns))
+	return clearFolder(h.Folder(ns))
 }
 
 func (h *holding) Sweep(
@@ -67,31 +70,47 @@ func (h *holding) Sweep(
 	if err != nil {
 		return fmt.Errorf("read the downloads folder: %w", err)
 	}
-	owned := ownedFolders(queue)
+	latest := latestJobs(queue)
 	failures := make([]error, 0, len(folders))
 	for _, folder := range folders {
-		path := filepath.Join(h.root, folder.Name())
-		if !vault.IsFolderName(folder.Name()) || slices.Contains(owned, path) {
+		if !vault.IsFolderName(folder.Name()) {
 			continue
 		}
-		failures = append(failures, wizard.ClearHolding(path))
+		path := filepath.Join(h.root, folder.Name())
+		failures = append(failures, sweepFolder(path, latest[path].Stage))
 	}
 	return errors.Join(failures...)
 }
 
-func ownedFolders(
+func latestJobs(
 	queue downloadjob.Queue,
-) []string {
-	seen := make(map[domain.Namespace]bool, len(queue.Jobs))
-	owned := make([]string, 0, len(queue.Jobs))
+) map[string]downloadjob.Job {
+	latest := make(map[string]downloadjob.Job, len(queue.Jobs))
 	for _, job := range queue.Jobs {
-		keeps := !job.Stage.Finished() || job.Stage == downloadjob.StageFailed
-		isLatest := !seen[job.Namespace]
-		seen[job.Namespace] = true
-		if !keeps || !isLatest {
+		if _, seen := latest[job.Holding]; seen {
 			continue
 		}
-		owned = append(owned, job.Holding)
+		latest[job.Holding] = job
 	}
-	return owned
+	return latest
+}
+
+func sweepFolder(
+	folder string,
+	stage downloadjob.Stage,
+) error {
+	isNeeded := stage != "" && !stage.Finished()
+	if isNeeded {
+		return nil
+	}
+	if stage == downloadjob.StageFailed {
+		return clearManifests(folder)
+	}
+	return clearFolder(folder)
+}
+
+func clearFolder(
+	folder string,
+) error {
+	return errors.Join(clearManifests(folder), wizard.ClearHolding(folder))
 }

@@ -53,10 +53,6 @@ func (a *advancer) CheckAvailable(
 	return available, nil
 }
 
-// TargetUnmoved reports whether target's ref still stands at target's commit
-// on the remote right now, reading the ref where the row's kind says it
-// lives: an escaped branch pin reads its branch even when a same-name tag
-// exists.
 func (a *advancer) TargetUnmoved(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -66,7 +62,9 @@ func (a *advancer) TargetUnmoved(
 	if err != nil {
 		return false, fmt.Errorf("target unmoved %s: %w", ns, MapGetErr(err))
 	}
-	snap, err := a.manifold.FreshSnapshot(ctx, ns)
+	asking, cancel := context.WithTimeout(ctx, answerLimit)
+	defer cancel()
+	snap, err := a.manifold.FreshSnapshot(asking, ns)
 	if err != nil {
 		return false, fmt.Errorf("target unmoved %s: %w", ns, MapResolveErr(err))
 	}
@@ -79,7 +77,7 @@ func (a *advancer) RefreshToTarget(
 	ns domain.Namespace,
 	target domain.Available,
 ) (*domain.Arrow, error) {
-	fetched, err := a.FetchTarget(ctx, ns, target)
+	fetched, err := a.FetchTarget(ctx, ns, target, nil)
 	if err != nil {
 		return nil, fmt.Errorf("refresh to target: %w", err)
 	}
@@ -90,6 +88,7 @@ func (a *advancer) FetchTarget(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
+	known *manifest.Fetched,
 ) (manifest.Fetched, error) {
 	if target.Commit == "" {
 		return manifest.Fetched{}, fmt.Errorf("fetch target %s: target has no commit: %w", ns, apperrors.ErrInvalidNamespace)
@@ -101,7 +100,7 @@ func (a *advancer) FetchTarget(
 	if !exists {
 		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, apperrors.ErrNotFound)
 	}
-	return a.readTarget(ctx, ns, target)
+	return a.readTarget(ctx, ns, target, known)
 }
 
 func (a *advancer) StageTarget(
@@ -109,7 +108,6 @@ func (a *advancer) StageTarget(
 	ns domain.Namespace,
 	target manifest.Fetched,
 ) (*domain.Arrow, error) {
-	a.keepInstalled(ctx, ns)
 	m := target.Arrow
 	err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, target.Raw, target.Filename, target.Release))
 	if err != nil {

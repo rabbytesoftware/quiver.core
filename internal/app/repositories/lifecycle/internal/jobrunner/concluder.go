@@ -6,8 +6,12 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
-type Recorder interface {
+type Concluder interface {
 	Record(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error
+	Restore(
 		ctx context.Context,
 		job downloadjob.Job,
 	) error

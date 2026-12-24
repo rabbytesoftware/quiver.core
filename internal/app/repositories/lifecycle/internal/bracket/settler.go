@@ -17,6 +17,10 @@ type Settler interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	)
+	RestoreInterrupted(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	Record(
 		ctx context.Context,
 		ns domain.Namespace,

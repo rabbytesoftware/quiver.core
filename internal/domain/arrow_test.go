@@ -59,7 +59,6 @@ func TestArrowState_CanTransitionTo_ValidTransitions(t *testing.T) {
 		{ArrowStateUninstalling, ArrowStateAbsent},
 		{ArrowStateUninstalling, ArrowStateReady},
 		{ArrowStateUpdating, ArrowStateReady},
-		{ArrowStateUpdating, ArrowStateAbsent},
 		{ArrowStateReady, ArrowStateOutdated},
 		{ArrowStateOutdated, ArrowStateReady},
 		{ArrowStateOutdated, ArrowStateUninstalling},

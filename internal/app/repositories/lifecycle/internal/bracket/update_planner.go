@@ -24,6 +24,8 @@ type updatePlanner struct {
 	graph   Graph
 	settler Settler
 	deps    Deps
+
+	manifests Manifests
 }
 
 func (p *updatePlanner) PlanUpdate(
@@ -66,9 +68,24 @@ func (p *updatePlanner) fetchTarget(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (manifest.Fetched, error) {
-	target, err := p.arrow.FetchTarget(ctx, job.Namespace, job.Target)
+	known := p.manifests.Target(job.Namespace, job.Target)
+	target, err := p.arrow.FetchTarget(ctx, job.Namespace, job.Target, known)
 	if err != nil {
 		p.rejudge(ctx, job.Namespace)
+		return manifest.Fetched{}, fmt.Errorf("update: %w", err)
+	}
+	return target, nil
+}
+
+func (p *updatePlanner) keptTarget(
+	ctx context.Context,
+	job downloadjob.Job,
+) (manifest.Fetched, error) {
+	target, err := p.fetchTarget(ctx, job)
+	if err != nil {
+		return manifest.Fetched{}, err
+	}
+	if err := p.manifests.KeepTarget(job.Namespace, target); err != nil {
 		return manifest.Fetched{}, fmt.Errorf("update: %w", err)
 	}
 	return target, nil
@@ -82,7 +99,7 @@ func (p *updatePlanner) Orders(
 	if err != nil {
 		return nil, fmt.Errorf("update: get current: %w", err)
 	}
-	target, err := p.fetchTarget(ctx, job)
+	target, err := p.keptTarget(ctx, job)
 	if err != nil {
 		return nil, err
 	}

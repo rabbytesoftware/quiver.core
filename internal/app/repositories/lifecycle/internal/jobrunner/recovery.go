@@ -82,7 +82,7 @@ func (r *recovery) conclude(
 		return fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
 	}
 	if !endedWell(rt, job.ID) {
-		return r.finish(ctx, job, failureOf(apperrors.ErrInterrupted))
+		return r.interrupt(ctx, job)
 	}
 	err = r.record(ctx, job)
 	if err != nil && !isLasting(err) {
@@ -95,15 +95,40 @@ func (r *recovery) conclude(
 	return r.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
 }
 
+func (r *recovery) interrupt(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	err := r.restore(ctx, job)
+	if err != nil && !isLasting(err) {
+		return err
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "job runner: what was installed could not be restored", "job", job.ID, "ns", job.Namespace, "err", err)
+	}
+	return r.finish(ctx, job, failureOf(apperrors.ErrInterrupted))
+}
+
+func (r *recovery) restore(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	concluder, concludes := r.performers[job.Verb].(Concluder)
+	if !concludes {
+		return nil
+	}
+	return concluder.Restore(ctx, job)
+}
+
 func (r *recovery) record(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	recorder, records := r.performers[job.Verb].(Recorder)
-	if !records {
+	concluder, concludes := r.performers[job.Verb].(Concluder)
+	if !concludes {
 		return nil
 	}
-	return recorder.Record(ctx, job)
+	return concluder.Record(ctx, job)
 }
 
 func (r *recovery) finish(

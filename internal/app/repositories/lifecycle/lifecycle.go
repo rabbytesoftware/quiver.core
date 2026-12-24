@@ -3,7 +3,6 @@ package lifecycle
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
@@ -16,8 +15,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
-
-const questionLimit = 10 * time.Second
 
 type Lifecycle interface {
 	Install(
@@ -109,12 +106,12 @@ func New(
 ) Lifecycle {
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
-	settler := settle.New(arrow, runtime, targets, inFlight, questionLimit)
 	held := holding.New(downloadsRoot)
+	settler := settle.New(arrow, runtime, targets, inFlight, held)
 	withdrawing := &withdrawer{queue: queue, holding: held}
 	services := service.New(arrow, runtime, graph)
 	dependencies := deps.New(arrow, runtime, graph, targets, services, withdrawing.Withdraw, settler.OnUpdateEnded)
-	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services)
+	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, held)
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,

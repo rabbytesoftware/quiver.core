@@ -593,7 +593,7 @@ sequenceDiagram
     alt target ref still at target commit
         U->>A: Advance(ns, target) (arrow.advanced)
     else target moved during the update
-        U->>A: RefreshToTarget(ns, Resolved) (restore the installed manifest)
+        U->>A: StageTarget(ns, installed manifest) (from the job's folder)
     end
     U->>R: ReconcileVersionBadge (from the row as it stands)
 ```
@@ -618,9 +618,11 @@ sequenceDiagram
    doesn't fail the job: it goes on with the version that was downloaded, and the log says so.
 3. **Check once more, then stop.** The job reads the manifest and asks `runtime.Prepare` again:
    a port may have been taken while the files came. When the host doesn't answer within 10
-   seconds, the manifest that was read before for the same commit counts (Core keeps the last
-   two of a row in memory until the row is advanced). An answer that it is gone or wrong still
+   seconds, the manifest that was read before for the same commit counts: the job keeps it in
+   its folder (`target.json`). An answer that it is gone or wrong still
    ends the job. A refusal ends the job, and the arrow runs
+   on. The manifest of what is installed is then written to the same folder
+   (`installed.json`); if it can't be written the update fails here, and the arrow runs
    on. Only then a running arrow is stopped, and the bracket waits for the stop to finish. It
    also waits for the router's answer to closing the arrow's ports (`runtime.SettlePorts`),
    because a port whose protocol the target changes can only be had once it is closed. It waits
@@ -657,14 +659,16 @@ sequenceDiagram
    the row still names the target as available, and reading it then made the runtime go
    `ready → outdated → ready` right after every update.
 8. **Failure** stamps nothing: `Resolved` and `Available` stay as they were, and the
-   manifest of the installed release is staged on the row again (fetched at
-   `Resolved.Commit`, replacing the target manifest step 4 staged), so an install or
+   manifest of the installed release is staged on the row again (the one step 3 kept,
+   replacing the target manifest step 4 staged), so an install or
    execution that follows runs the installed release's own steps for its own `${REF}`. The
    same restore follows a commit that stamps nothing because the target moved (step 7). The
-   manifest of the installed release is kept in memory while the target is staged, so the
-   restore also works when the host doesn't answer. A row with no recorded commit, or a
-   restore whose fetch fails (Core was started again in between), keeps the staged manifest
-   until the next update restages it. The badge is then re-derived from the row, as in
+   host has no part in it, so it also works when the host doesn't answer. When Core ends in
+   the middle of an update, the next start does the same before the job ends with
+   `interrupted`: the arrow is `ready`, or `outdated` by its badge, on the version it had,
+   and Start, Stop and Uninstall run that version's steps. A kept manifest counts only for
+   the version the row says is installed, so a row that moved on meanwhile (§10.2) is left
+   alone. It goes when the job is over. The badge is then re-derived from the row, as in
    step 7. A bracket that fails from step 4 on but before its update began (staging replaced
    the cache and then failed, a dependency the target gained fails to sync, `BeginUpdate` is
    refused, the caller gives up) restores the installed manifest the same way before it
@@ -691,8 +695,8 @@ badge, under a short context of its own, so the badge never stays `ready` on a r
 has something available. Every such restore — including a bracket's own after a failure
 before its update began — is tracked like a commit: a drain waits for it, a drain that
 gives up aborts it, and one that would begin after the drain started is refused. Either way, and when the daemon dies outright,
-nothing is stamped: the row stays outdated at what it had installed, and the next update
-runs the update steps again. That is the same worst case as a target that moved.
+nothing is stamped: the row stays outdated at what it had installed, the next start puts its
+manifest back (step 8), and the next update runs the update steps again. That is the same worst case as a target that moved.
 
 quiver.core's own row is not special: its update run ends before the daemon is replaced
 (§10.3), so step 7 commits the target as for any row. If the swap then rolls back, the old

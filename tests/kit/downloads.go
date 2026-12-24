@@ -12,6 +12,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 const jobDeadline = 120 * time.Second
@@ -108,6 +109,25 @@ func InStage(
 	stage string,
 ) func(job download.JobDTO) bool {
 	return func(job download.JobDTO) bool { return job.Stage == stage }
+}
+
+func WaitForRuntime(
+	t *testing.T,
+	connected *client.Client,
+	ns string,
+	want domain.ArrowState,
+) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), jobDeadline)
+	defer cancel()
+	events, err := connected.SubscribeRuntime(ctx, ns)
+	require.NoError(t, err)
+	for event := range events {
+		if event.State == string(want) {
+			return
+		}
+	}
+	require.FailNow(t, "the arrow never came where it was expected", "%s", want)
 }
 
 func WaitReceived(

@@ -29,7 +29,7 @@ func TestPlanUpdate_AsksWithTheManifestOfTheTarget_AndChangesNothing(
 	f := availableFixture(domain.ArrowStateRunning)
 	newer := &domain.Arrow{Namespace: rollingRow, ArrowMeta: domain.ArrowMeta{Name: "newer"}}
 	var readAt domain.Available
-	f.arrow.FetchTargetFn = func(_ context.Context, _ domain.Namespace, at domain.Available) (manifest.Fetched, error) {
+	f.arrow.FetchTargetFn = func(_ context.Context, _ domain.Namespace, at domain.Available, _ *manifest.Fetched) (manifest.Fetched, error) {
 		readAt = at
 		return manifest.Fetched{Arrow: newer, Release: at}, nil
 	}
@@ -97,7 +97,7 @@ func uncheckable(
 func withoutManifest(
 	f *bracketFixture,
 ) {
-	f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+	f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available, *manifest.Fetched) (manifest.Fetched, error) {
 		return manifest.Fetched{}, apperrors.ErrFetchFailed
 	}
 }
@@ -214,4 +214,47 @@ func checkJudge(
 	require.ErrorIs(t, err, tc.wantErr)
 	assert.Equal(t, tc.wantMoved, moved)
 	assert.Equal(t, tc.want, target)
+}
+
+func TestOrders_TheManifestOfTheTargetIsKeptWithTheJob(
+	t *testing.T,
+) {
+	f := availableFixture(domain.ArrowStateReady)
+	var known []*manifest.Fetched
+	f.arrow.FetchTargetFn = func(
+		_ context.Context,
+		_ domain.Namespace,
+		at domain.Available,
+		before *manifest.Fetched,
+	) (manifest.Fetched, error) {
+		known = append(known, before)
+		return manifest.Fetched{Arrow: &domain.Arrow{Namespace: rollingRow}, Release: at}, nil
+	}
+	uc := f.usecase()
+	var kept *manifest.Fetched
+	uc.kept.KeepTargetFn = func(_ domain.Namespace, target manifest.Fetched) error {
+		kept = &target
+		return nil
+	}
+	uc.kept.TargetFn = func(domain.Namespace, domain.Available) *manifest.Fetched { return kept }
+	job := updateJob(rollingRow, rollingTarget(), nil)
+
+	_, first := uc.updater.Orders(t.Context(), job)
+	_, second := uc.updater.Orders(t.Context(), job)
+
+	require.NoError(t, first)
+	require.NoError(t, second)
+	assert.Nil(t, known[0])
+	assert.Equal(t, rollingTarget(), known[1].Release, "what was read before counts when the host is silent")
+}
+
+func TestOrders_AManifestThatCannotBeKept_IsAFailure(
+	t *testing.T,
+) {
+	uc := availableFixture(domain.ArrowStateReady).usecase()
+	uc.kept.KeepTargetFn = func(domain.Namespace, manifest.Fetched) error { return assert.AnError }
+
+	_, err := uc.updater.Orders(t.Context(), updateJob(rollingRow, rollingTarget(), nil))
+
+	require.ErrorIs(t, err, assert.AnError)
 }

@@ -126,7 +126,7 @@ func (s *server) catalogue() *mocks.MockArrow {
 		CheckAvailableFn: func(context.Context, domain.Namespace) (*domain.Available, error) {
 			return &domain.Available{Ref: "v2", Commit: "c2"}, nil
 		},
-		FetchTargetFn: func(_ context.Context, _ domain.Namespace, release domain.Available) (manifest.Fetched, error) {
+		FetchTargetFn: func(_ context.Context, _ domain.Namespace, release domain.Available, _ *manifest.Fetched) (manifest.Fetched, error) {
 			return manifest.Fetched{Arrow: serving(netbridge.ProtocolUDP), Release: release}, nil
 		},
 		StageTargetFn: func(_ context.Context, _ domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {

@@ -2,7 +2,6 @@ package settle
 
 import (
 	"context"
-	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
@@ -12,8 +11,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
-
-const questionLimit = 10 * time.Second
 
 type beginning struct {
 	*mocks.MockRuntime
@@ -51,9 +48,9 @@ func newDetachedUC(
 		commits: mocks.NewCommits(),
 		runtime: &beginning{MockRuntime: rt, begun: make(chan struct{}, 1)},
 	}
-	h.settler = New(a, rt, h.targets, h.commits, questionLimit)
+	h.settler = New(a, rt, h.targets, h.commits, &mocks.Manifests{})
 	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
-	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps)
+	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, &mocks.Manifests{})
 	return h
 }
 

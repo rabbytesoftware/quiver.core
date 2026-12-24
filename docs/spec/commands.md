@@ -178,7 +178,7 @@ Transitions an arrow whose process survived a Quiver restart into the `detached`
 
 ### `RecoverInterrupted` (`runtime.recovered`)
 
-Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted); `running`/`stopping`/`draining` → `ready` (the process is gone — the alive-PID branch uses `RecordDetached` instead). Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
+Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing` → `absent`, since nothing was installed before it; everything else → `ready`. An update or an uninstall that was cut off is `ready` as a failed one is: the files and the person's data are still there, and `absent` would offer to install over them or to remove them. For `running`/`stopping`/`draining` the process is gone — the alive-PID branch uses `RecordDetached` instead. Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
 
 ### `MarkOutdated` (`runtime.outdated`)
 

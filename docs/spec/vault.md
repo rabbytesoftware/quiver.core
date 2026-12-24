@@ -38,7 +38,7 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 | `GetArrow(ctx, ns) (ManifestFile, error)` | Read cached raw manifest. Returns `ErrNotCached` if absent. Returns `ErrStale` *with* the file content when TTL expired. Returns `ErrConfirmedAbsent` for a fresh not-found marker, with only the marker's `Commit` set. |
 | `PutArrowNotFound(ctx, ns, commit) error` | Record that `ns` definitively has no manifest (at `commit`, when known), for one TTL. Only for a fetch that reached the repository and found none: recording a network failure would turn it into a false "not found" for a whole TTL. |
 | `PutArrow(ctx, ns, file) error` | Write raw manifest verbatim, write meta sidecar, ensure namespace workdir exists. |
-| `DeleteArrow(ctx, ns) error` | Idempotent delete of the manifest + meta files. Staging a manifest (`arrow.StageTarget`: an update's target; `arrow.RefreshToTarget`, which fetches it first: a restore, or the one-shot retry after a fetch checksum mismatch) deletes before it writes, so the next read never serves the replaced copy. |
+| `DeleteArrow(ctx, ns) error` | Idempotent delete of the manifest + meta files. Staging a manifest (`arrow.StageTarget`: an update's target; `arrow.RefreshToTarget`, which fetches it first: the one-shot retry after a fetch checksum mismatch; the installed manifest a failed update puts back) deletes before it writes, so the next read never serves the replaced copy: `PutArrow` alone only replaces a file of the same name, and an `ARROW.md` would stay beside a new `arrow.yaml`. A manifest whose file isn't known only deletes. |
 | `ListVersions(ctx, ns) ([]string, error)` | List all `@ref` suffixes (catalog selectors) cached under the same bare namespace. |
 | `GetCollection(ctx, ns) (*CollectionVaultEntry, string, error)` | Read cached `Collection` aggregate JSON. Same `ErrStale` / `ErrNotCached` semantics. Returns the on-disk path. |
 | `PutCollection(ctx, ns, collection) (string, error)` | Write a collection envelope as `collection.json` inside the namespace workdir. Returns the path written. |
@@ -109,9 +109,11 @@ The engine accepts `engine.WithHomeDir(dir)` for tests and isolated environments
     github.com%2Fvalve%2Fsteamcmd@stable/
       3b7e…                                                  ← a whole file, named by its address and checksum
       9f02….part                                             ← a partial one
+      target.json                                            ← an update's: the manifest of its target
+      installed.json                                         ← an update's: the manifest of what is installed
 ```
 
-`downloads/` is beside Vault's two trees and belongs to `lifecycle/internal/holding`. Vault only gives it the folder's name: `vault.FolderName(ns)`, the same encoding as a cache file. `paths.Downloads()` is its root. A folder is deleted when its job is done or cancelled, when a failed one is cleared from the list, and when the arrow is uninstalled or removed. At a start, folders no job owns are deleted too: only names `vault.FolderName` can have made, and never through a link.
+`downloads/` is beside Vault's two trees and belongs to `lifecycle/internal/holding`. Vault only gives it the folder's name: `vault.FolderName(ns)`, the same encoding as a cache file. `paths.Downloads()` is its root. The two manifests are written before the steps that may need them and deleted when the job is over, also a failed one whose files stay ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). A folder is deleted when its job is done or cancelled, when a failed one is cleared from the list, and when the arrow is uninstalled or removed. At a start, folders no job owns are deleted too: only names `vault.FolderName` can have made, and never through a link.
 
 Two distinct keying strategies coexist:
 

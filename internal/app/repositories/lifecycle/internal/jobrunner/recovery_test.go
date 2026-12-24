@@ -102,6 +102,40 @@ func TestRecovery_WhatCannotBeJudgedYet_DoesNotKeepTheRestWaiting(
 	}
 }
 
+func TestRecovery_ARunThatWasCutOff_IsRestoredBeforeItsJobIsOver(
+	t *testing.T,
+) {
+	for name, restErr := range map[string]error{"restored": nil, "an arrow that is gone": apperrors.ErrNotFound} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.core.restErr = restErr
+			h.enqueue("a")
+			require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+			h.start()
+
+			assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
+			assert.Equal(t, []string{"a"}, h.core.restored)
+		})
+	}
+}
+
+func TestRecovery_WhatCannotBeRestoredYet_IsRestoredLater(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.restErr = assert.AnError
+	h.enqueue("a")
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+	h.start()
+	require.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
+	h.core.heal()
+	h.runner.Wake()
+
+	assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
+}
+
 func TestRecovery_AnEndThatCannotBeWritten_IsWrittenLater(
 	t *testing.T,
 ) {

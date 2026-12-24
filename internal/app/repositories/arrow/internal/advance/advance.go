@@ -57,6 +57,11 @@ type Advancer interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
+	) (manifest.Fetched, error)
+	InstalledManifest(
+		ctx context.Context,
+		ns domain.Namespace,
 	) (manifest.Fetched, error)
 	StageTarget(
 		ctx context.Context,
@@ -79,7 +84,6 @@ type advancer struct {
 	axArrow  asynx.Asynx[domain.Arrow]
 	vault    vault.Vault
 	manifold manifold.Manifold
-	known    *knownManifests
 
 	syncBadge func(ctx context.Context, ns domain.Namespace)
 }
@@ -96,7 +100,6 @@ func New(
 		axArrow:   axArrow,
 		vault:     v,
 		manifold:  m,
-		known:     &knownManifests{byRow: map[domain.Namespace][]manifest.Fetched{}},
 		syncBadge: syncBadge,
 	}
 }
@@ -134,16 +137,11 @@ func (a *advancer) Advance(
 		return fmt.Errorf("advance %s: %w", ns, err)
 	}
 
-	err = a.sendAdvance(ctx, ns, m, domain.Resolved{
+	return a.sendAdvance(ctx, ns, m, domain.Resolved{
 		Ref:         target.Ref,
 		Commit:      target.Commit,
 		Fingerprint: target.Commit,
 	}, true)
-	if err != nil {
-		return err
-	}
-	a.known.forget(ns)
-	return nil
 }
 
 func (a *advancer) Adopt(
@@ -266,9 +264,6 @@ func manifestOf(
 	}
 }
 
-// replaceCachedManifest deletes before writing because PutArrow only
-// overwrites a file of the same name: a manifest cached as ARROW.md would
-// otherwise survive next to a replacement named arrow.yaml.
 func (a *advancer) replaceCachedManifest(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -276,6 +271,9 @@ func (a *advancer) replaceCachedManifest(
 ) error {
 	if err := a.vault.DeleteArrow(ctx, ns); err != nil {
 		return fmt.Errorf("purge cached manifest: %w", err)
+	}
+	if len(file.Content) == 0 {
+		return nil
 	}
 	if err := a.vault.PutArrow(ctx, ns, file); err != nil {
 		return arrowstore.CacheError(err)

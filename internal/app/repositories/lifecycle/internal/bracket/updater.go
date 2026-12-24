@@ -41,6 +41,10 @@ type Updater interface {
 		ctx context.Context,
 		job downloadjob.Job,
 	) error
+	Restore(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error
 	Reset(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -62,11 +66,14 @@ func NewUpdater(
 	settler Settler,
 	deps Deps,
 	services Services,
+	manifests Manifests,
 ) Updater {
 	return &updater{
-		updatePlanner: &updatePlanner{arrow: arrow, runtime: runtime, graph: graph, settler: settler, deps: deps},
-		targets:       targets,
-		services:      services,
+		updatePlanner: &updatePlanner{
+			arrow: arrow, runtime: runtime, graph: graph, settler: settler, deps: deps, manifests: manifests,
+		},
+		targets:  targets,
+		services: services,
 	}
 }
 
@@ -122,6 +129,13 @@ func (u *updater) Record(
 	return u.settler.Record(ctx, job.Namespace, job.Target)
 }
 
+func (u *updater) Restore(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	return u.settler.RestoreInterrupted(ctx, job.Namespace)
+}
+
 func (u *updater) begin(
 	ctx context.Context,
 	job downloadjob.Job,
@@ -142,6 +156,9 @@ func (u *updater) begin(
 	if err != nil {
 		return err
 	}
+	if err := u.keepInstalled(ctx, job.Namespace); err != nil {
+		return err
+	}
 
 	if err := u.deps.StopIfRunning(ctx, job.Namespace); err != nil {
 		return fmt.Errorf("update: stop: %w", err)
@@ -154,6 +171,20 @@ func (u *updater) begin(
 		u.settler.RestoreAbandoned(ctx, job.Namespace)
 	}
 	return err
+}
+
+func (u *updater) keepInstalled(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	installed, err := u.arrow.InstalledManifest(ctx, ns)
+	if err == nil {
+		err = u.manifests.KeepInstalled(ns, installed)
+	}
+	if err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
+	return nil
 }
 
 func (u *updater) stageAndBegin(

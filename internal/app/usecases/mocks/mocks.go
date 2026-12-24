@@ -116,6 +116,11 @@ type MockArrow struct {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
+	) (manifest.Fetched, error)
+	InstalledManifestFn func(
+		ctx context.Context,
+		ns domain.Namespace,
 	) (manifest.Fetched, error)
 	StageTargetFn func(
 		ctx context.Context,
@@ -420,11 +425,22 @@ func (m *MockArrow) FetchTarget(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
+	known *manifest.Fetched,
 ) (manifest.Fetched, error) {
 	if m.FetchTargetFn != nil {
-		return m.FetchTargetFn(ctx, ns, target)
+		return m.FetchTargetFn(ctx, ns, target, known)
 	}
 	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}, Release: target}, nil
+}
+
+func (m *MockArrow) InstalledManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (manifest.Fetched, error) {
+	if m.InstalledManifestFn != nil {
+		return m.InstalledManifestFn(ctx, ns)
+	}
+	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}}, nil
 }
 
 func (m *MockArrow) StageTarget(
