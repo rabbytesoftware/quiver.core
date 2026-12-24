@@ -18,14 +18,12 @@ type Group interface {
 type group struct {
 	mu      sync.Mutex
 	stopped bool
-	ending  context.Context
-	end     context.CancelFunc
+	ending  chan struct{}
 	running sync.WaitGroup
 }
 
 func NewGroup() Group {
-	ending, end := context.WithCancel(context.Background())
-	return &group{ending: ending, end: end}
+	return &group{ending: make(chan struct{})}
 }
 
 func (g *group) Go(
@@ -36,11 +34,10 @@ func (g *group) Go(
 		return false
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	forget := context.AfterFunc(g.ending, cancel)
+	go g.cancelAtStop(runCtx, cancel)
 	go func() {
 		defer g.running.Done()
 		defer cancel()
-		defer forget()
 		run(runCtx)
 	}()
 	return true
@@ -50,7 +47,6 @@ func (g *group) Stop(
 	ctx context.Context,
 ) error {
 	g.refuse()
-	g.end()
 
 	ended := make(chan struct{})
 	go func() {
@@ -63,6 +59,17 @@ func (g *group) Stop(
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+func (g *group) cancelAtStop(
+	run context.Context,
+	cancel context.CancelFunc,
+) {
+	select {
+	case <-g.ending:
+		cancel()
+	case <-run.Done():
 	}
 }
 
@@ -81,5 +88,9 @@ func (g *group) refuse() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	if g.stopped {
+		return
+	}
 	g.stopped = true
+	close(g.ending)
 }

@@ -66,3 +66,26 @@ func TestGroup_StopLeavesWhatDoesNotEndWhenItsTimeIsUp(
 		close(deaf)
 	})
 }
+
+func TestGroup_ASecondStopFindsNothingLeft(
+	t *testing.T,
+) {
+	group := shutdown.NewGroup()
+
+	require.NoError(t, group.Stop(context.Background()))
+	require.NoError(t, group.Stop(context.Background()))
+}
+
+func TestGroup_NothingIsLeftBehindWhenARunEnds(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		group := shutdown.NewGroup()
+		ran := make(chan struct{})
+
+		started := group.Go(context.Background(), func(context.Context) { close(ran) })
+		<-ran
+
+		assert.True(t, started)
+	})
+}
