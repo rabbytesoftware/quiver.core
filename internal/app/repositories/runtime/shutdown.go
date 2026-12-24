@@ -17,7 +17,9 @@ func (s *runtimeRepository) Shutdown(
 	})
 }
 
-func (s *runtimeRepository) shutdownWizard(ctx context.Context) error {
+func (s *runtimeRepository) shutdownWizard(
+	ctx context.Context,
+) error {
 	if s.wizard == nil {
 		return nil
 	}

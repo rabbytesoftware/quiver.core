@@ -17,7 +17,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-func TestShutdown_NilWizard(t *testing.T) {
+func TestShutdown_NilWizard(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
@@ -29,7 +31,9 @@ func TestShutdown_NilWizard(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestShutdown_WizardError(t *testing.T) {
+func TestShutdown_WizardError(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	w := &mocks.Wizard{ShutdownFn: func(_ context.Context) error {
@@ -67,7 +71,9 @@ func TestShutdown_WizardError_StillDrainsAggregate(
 		"the aggregate must be drained even though the wizard failed to stop")
 }
 
-func TestShutdown_SlowWizard_HandsTheAggregateALiveContext(t *testing.T) {
+func TestShutdown_SlowWizard_HandsTheAggregateALiveContext(
+	t *testing.T,
+) {
 	var aggregateCalled bool
 	var aggregateCtxErr error
 
@@ -215,7 +221,9 @@ func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(
 		"must return promptly rather than consuming its phase budget waiting on a drain that will never finish")
 }
 
-func TestShutdown_WizardAndDrainFail_ReturnsBothErrors(t *testing.T) {
+func TestShutdown_WizardAndDrainFail_ReturnsBothErrors(
+	t *testing.T,
+) {
 	wizardErr := errors.New("process refused to stop")
 	drainErr := errors.New("drain failed")
 	axRuntime := &appMocks.AsynxRuntime{

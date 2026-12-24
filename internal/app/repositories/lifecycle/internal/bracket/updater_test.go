@@ -1378,3 +1378,29 @@ func TestRuntimeReset_MethodRunsBeside_IsRefused(
 	require.ErrorIs(t, err, apperrors.ErrMethodRunning)
 	assert.Empty(t, rt.ForgottenNamespaces)
 }
+
+func TestReset_WhatTheLastRunLeftStillRuns_KeepsTheMemoryOfIt(
+	t *testing.T,
+) {
+	forgotten := []domain.Namespace{}
+	rt := &mocks.MockRuntime{
+		MockRemnant: mocks.MockRemnant{RequireEndedFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) error {
+			return apperrors.NewProgramLeft(ns, 5000)
+		}},
+		ForgetFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) error {
+			forgotten = append(forgotten, ns)
+			return nil
+		},
+	}
+
+	err := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).updater.Reset(t.Context(), rollingRow)
+
+	require.ErrorIs(t, err, apperrors.ErrProgramLeft)
+	assert.Empty(t, forgotten)
+}

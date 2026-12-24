@@ -42,14 +42,22 @@ func TestRequireEnded(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			current := func(
-				context.Context,
-				domain.Namespace,
-			) (*domainRuntime.ArrowRuntime, error) {
-				return tc.row, tc.readErr
-			}
-
-			require.ErrorIs(t, remnant.New(current, tc.living).RequireEnded(t.Context(), "a/app@v1"), tc.want)
+			require.ErrorIs(t, remnant.New(reading(tc.row, tc.readErr), tc.living).RequireEnded(t.Context(), "a/app@v1"), tc.want)
 		})
+	}
+}
+
+func reading(
+	row *domainRuntime.ArrowRuntime,
+	err error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return row, err
 	}
 }

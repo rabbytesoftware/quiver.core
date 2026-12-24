@@ -100,6 +100,9 @@ func (u *updater) Reset(
 	if err := u.requireNothingBeside(ctx, ns); err != nil {
 		return fmt.Errorf("reset: %w", err)
 	}
+	if err := u.runtime.RequireEnded(ctx, ns); err != nil {
+		return fmt.Errorf("reset: %w", err)
+	}
 	if err := u.runtime.Forget(ctx, ns); err != nil {
 		return fmt.Errorf("reset: %w", err)
 	}

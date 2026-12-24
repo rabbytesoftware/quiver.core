@@ -71,6 +71,11 @@ func TestInstallAwaited_AnotherJobInstallsIt(
 			[]domainRuntime.ArrowRuntime{{Ref: knownDep, State: domain.ArrowStateAbsent}},
 			nil,
 		},
+		{
+			"its run had failed before it was read",
+			[]*domainRuntime.ArrowRuntime{{Ref: knownDep, State: domain.ArrowStateAbsent, LastReturn: failed.LastReturn}},
+			nil, apperrors.ErrStepFailed,
+		},
 		{"it was installed meanwhile", []*domainRuntime.ArrowRuntime{&ready}, nil, nil},
 		{
 			"what was left of it ended before it was read, and it is installed meanwhile",
@@ -136,7 +141,7 @@ func TestAwaitNextEnd_Unreadable(
 		return nil, assert.AnError
 	}
 	require.ErrorIs(t, l.deps().awaitNextEnd(t.Context(), knownDep, "job-1"), assert.AnError)
-	require.ErrorIs(t, l.deps().awaitOther(t.Context(), knownDep, "job-1", nil, nil), assert.AnError)
+	require.ErrorIs(t, l.deps().awaitOther(t.Context(), knownDep, nil, nil), assert.AnError)
 
 	l.runtime.ListenEndedFn = func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
 		return nil, nil, assert.AnError

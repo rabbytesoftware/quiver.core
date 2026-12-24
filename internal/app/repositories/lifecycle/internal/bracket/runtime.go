@@ -8,6 +8,10 @@ import (
 )
 
 type Runtime interface {
+	RequireEnded(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	GetState(
 		ctx context.Context,
 		ns domain.Namespace,

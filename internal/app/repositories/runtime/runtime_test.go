@@ -1409,6 +1409,7 @@ func TestInstall_TheInstallerOfTheLastCoreCannotBeEnded_NothingBeginsUntilItIsGo
 
 	require.ErrorIs(t, h.repo.Prepare(t.Context(), order), apperrors.ErrProgramLeft)
 	require.ErrorIs(t, h.repo.BeginInstall(t.Context(), order), apperrors.ErrProgramLeft)
+	require.ErrorIs(t, h.repo.RequireEnded(t.Context(), gameServer), apperrors.ErrProgramLeft)
 	isGone.Store(true)
 	require.NoError(t, h.repo.BeginInstall(t.Context(), order))
 

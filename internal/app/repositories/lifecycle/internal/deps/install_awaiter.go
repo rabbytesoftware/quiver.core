@@ -1,6 +1,7 @@
 package deps
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
@@ -16,7 +17,6 @@ type installAwaiter struct {
 func (a *installAwaiter) awaitOther(
 	ctx context.Context,
 	ns domain.Namespace,
-	jobID string,
 	ended <-chan domainRuntime.ArrowRuntime,
 	refused error,
 ) error {
@@ -30,7 +30,10 @@ func (a *installAwaiter) awaitOther(
 	if rt == nil {
 		return refused
 	}
-	return installFailure(*rt, jobID)
+	if !needsInstall(rt.State) {
+		return nil
+	}
+	return installFailure(*rt, cmp.Or(rt.LastReturn, &domainRuntime.Return{}).JobID)
 }
 
 func (a *installAwaiter) awaitEnd(
