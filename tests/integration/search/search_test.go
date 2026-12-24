@@ -110,8 +110,6 @@ func (s *SearchSuite) TestSearch_Query_CatalogWinsTheCollision() {
 	env := s.NewEnv(kit.WithProviders(prov))
 	tc := env.TypedClient(s.T())
 
-	// The same namespace lands in both stores: discovery files it at the
-	// branch, the add files it at the tag.
 	s.runDiscovery(tc, "lumen", 1)
 	ns := kit.NSFor("quiver-test/search-lumen", "v1")
 	s.Require().Equal(http.StatusCreated, tc.Add(ns))

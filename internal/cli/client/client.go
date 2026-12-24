@@ -140,7 +140,6 @@ func encodeNS(ns string) string {
 	return url.PathEscape(ns)
 }
 
-// envelope is the shared v0 response wrapper.
 type envelope struct {
 	Success   bool            `json:"success"`
 	Error     string          `json:"error"`

@@ -73,7 +73,9 @@ func TestSearchHandler_BlankQueryReturns400(t *testing.T) {
 	assert.Zero(t, svc.SearchCalls)
 }
 
-func TestSearchHandler_ReturnsResults(t *testing.T) {
+func TestSearchHandler_ReturnsResults(
+	t *testing.T,
+) {
 	svc := &mocks.SearchService{SearchResult: []models.SearchResult{{
 		Namespace:    domain.Namespace("github.com/user/repo"),
 		Name:         "repo",

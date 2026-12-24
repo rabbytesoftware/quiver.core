@@ -364,7 +364,9 @@ func TestListRuntimes_DecodesSnapshots(t *testing.T) {
 
 // ─── error mapping ───────────────────────────────────────────────────────────
 
-func TestAPIError_NotFoundCarriesMessage(t *testing.T) {
+func TestAPIError_NotFoundCarriesMessage(
+	t *testing.T,
+) {
 	srv, _ := fakeDaemon(t, http.StatusNotFound,
 		`{"success":false,"error":"not found","code":"not_found","namespace":"github.com/user/a"}`)
 	c := newClient(t, srv)
@@ -398,7 +400,9 @@ func TestExitCode_NilIsZero(t *testing.T) {
 	assert.Equal(t, 0, client.ExitCode(nil))
 }
 
-func TestEnvelope_SuccessFalseWithOKStatusErrors(t *testing.T) {
+func TestEnvelope_SuccessFalseWithOKStatusErrors(
+	t *testing.T,
+) {
 	srv, _ := fakeDaemon(t, http.StatusOK, `{"success":false,"error":"drifted","code":"internal"}`)
 	c := newClient(t, srv)
 
