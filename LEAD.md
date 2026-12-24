@@ -9,3 +9,6 @@ Checked af54840c (the merge and the two commits after it). Two things to fix:
 
 1. A test was lost in the merge: `TestOnRuntimeEnded_AStopThatFailedIsNotAskedAgain` (the merged side had it in `lifecycle/internal/deps/services_test.go`). The guard it covered is still in `internal/app/repositories/lifecycle/internal/deps/reactions.go` (`OnRuntimeEnded` returns for a `running` row), and no test in `reactions_test.go` covers it now. It belongs in `reactions_test.go`.
 2. Nesting over the limit: `lifecycle/internal/jobrunner/recovery.go:68` (`restoreOnce`) and `:123` (`conclude`) are at depth 3 outside a loop guard (a closure inside an `if`); `runtime/internal/recovery_row_test.go:641` (`TestRecover_ACutOffUninstall_GoesByWhoWantedTheArrow`) is at depth 4 in a test.
+
+## 16:48Z
+Checked 49a9b490: the two ports are fine. One leftover: `internal/app/repositories/runtime/export_test.go:25` keeps the comment above the `ResolvedExecution` alias, which you changed; comments on changed declarations go.
