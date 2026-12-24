@@ -38,3 +38,15 @@ At b504a7fb, layout breaches in code these commits wrote or changed. Mend them o
 - Deeper than allowed: discovery/browse.go:56 waitsOf; recommendation/internal/refresher.go:64 Refresh; resolver/resolvers/http.go:65 Fetch; resolvers/internal/repofile/repofile.go:114 readInto; engine/container.go:266 removeLeftClones. Tests at 4 levels: discovery/browse_test.go:478, discovery/counters_test.go:48, recommendation/internal/refresher_test.go:363, core/throttle/throttle_test.go:44, resolver/resolvers/host_busy_error_test.go:66, repofile/remote_test.go:50, repofile/internal/scratch/budget_test.go:27, and still resolver/resolver_test.go:541.
 - Signatures not one parameter a line, on functions these commits changed: resolver/resolver_test.go lines 21, 28, 35, 43, 51, 59, 290, 414, 426.
 - Comments: //nolint:errcheck in the changed fetchHTTP (resolvers/http.go:130); the old comment on the type Outcome, which got a field (discovery/outcome.go:25); the comment in the changed interface Resolver (resolver/resolver.go:31).
+
+## 22:01Z
+From the review of the behaviour at b504a7fb: both causes are mended. Rare ones, mend them on both branches (on claude/atlantis-pr-misc-runaway first, then merged back); the review of the code still runs. Paths under internal/, R = engine/manifold/resolver.
+11. R/resolvers/internal/repofile/repofile.go:170: `Mode.IsFile()` is true for a symlink too, so the text of the link is taken for the manifest; the old clone followed it. Follow it within the tree, also a linked folder on the way, never out of it, and not in a circle. Test with `ARROW.md -> docs/ARROW.md`.
+12. repofile.go:177-190 reads the whole file into memory, and the 256 MB are of the packed size, so a manifest of several GB of one byte fits; R/resolvers/http.go:139 has no limit either, and Core reads that one by itself. One limit for the size of a manifest, for both, with an error that says so.
+13. engine/manifold/manifold.go:349-351: `ResolveArrowAtCommit` goes on from the commit to the name of the ref after every error but an invalid manifest, so what is too large is fetched twice and a host that asked to wait is asked again at once. Not after those two.
+14. app/repositories/recommendation/internal/scheduler.go:114 and 174: a host that always says `Retry-After: 1` gets the whole refresh each second. At least a minute.
+15. R/resolvers/host_busy_error.go:37: go-git drops the headers of a 403, so over git only a 429 is seen. Say so in the spec.
+16. core/gateway/transports/socket.go:116 removes the file after any failure to dial, also with a full backlog or too many open files, and an older Core without the claim loses its live socket. Only when the connection is refused.
+17. R/resolvers/http.go:55: after a time-out on `ARROW.md` it waits as long again for `arrow.yaml`, and twice so at a commit. A failure that isn't a 404 ends the loop.
+18. core/logger/tee.go: a reader of stdout that is there but doesn't read stops the log in the file, and Core with it. The file comes first, and stdout never holds anybody up: a small buffer, and what doesn't fit is dropped. Test with a pipe nobody reads.
+The long runs begin once these are in.
