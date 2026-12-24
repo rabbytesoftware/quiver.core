@@ -4,12 +4,14 @@ package edge_test
 
 import (
 	"net/http"
+	"path"
 	"runtime"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
@@ -114,6 +116,32 @@ func (s *EdgeSuite) TestEdge_NoTargetForCurrentOS() {
 	resp := c.Install(ns, nil)
 	defer resp.Body.Close()
 	s.GreaterOrEqual(resp.StatusCode, 400, "install with no target for current OS must fail")
+}
+
+func (s *EdgeSuite) TestEdge_ListSaysWhichArrowsCanBeStartedHere() {
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	want := map[string]bool{
+		"tool-a":                  true,
+		"tool-with-custom-method": false,
+		"no-current-os":           false,
+	}
+	for fixture := range want {
+		s.Require().Equal(http.StatusCreated, tc.Add(kit.NSFor("quiver-test/"+fixture, "v1")))
+	}
+
+	items := kit.WaitForList(
+		s.T(), tc, "every added arrow to reach the catalog list", 120*time.Second,
+		func(items []dto.ArrowListItemDTO, status int) bool {
+			return status == http.StatusOK && len(items) == len(want)
+		},
+	)
+
+	got := map[string]bool{}
+	for _, item := range items {
+		got[path.Base(item.Namespace)] = item.Startable
+	}
+	s.Equal(want, got)
 }
 
 func (s *EdgeSuite) TestEdge_MissingVariablesAllowedCurrently() {

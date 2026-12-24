@@ -192,7 +192,7 @@ func TestArrowListItemDTO_Library_MatchesContract(
 			Namespace: "github.com/char2cs/crowbar", Name: "Crowbar", Description: "Many coding agents, one window",
 			Tags: []string{"developer-tools"}, Media: domain.ArrowMedia{Icon: "https://example.com/crowbar.png", Banner: ""},
 			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", ResolvedRef: "v1.4.0", State: "running", InstalledAt: "2026-12-20T10:00:00Z", LastUsedAt: "2026-12-23T08:00:00Z"}},
-			Origin:   "declared", CompatibleOS: []string{"darwin/arm64", "linux/amd64"}, Stars: new(1240),
+			Origin:   "declared", CompatibleOS: []string{"darwin/arm64", "linux/amd64"}, Stars: new(1240), Startable: true,
 			Accepts: crowbarAccepts(),
 		},
 		{
@@ -207,12 +207,12 @@ func TestArrowListItemDTO_Library_MatchesContract(
 			Tags: []string{"graphics"}, Media: domain.ArrowMedia{},
 			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", State: "absent"}},
 			Origin:   "inferred", Confidence: "medium", HostConfidence: "high",
-			CompatibleOS: []string{"darwin/arm64", "windows/arm64"}, Stars: new(0),
+			CompatibleOS: []string{"darwin/arm64", "windows/arm64"}, Stars: new(0), Startable: true,
 		},
 	})
 }
 
-func TestArrowListItemDTOFrom_PlatformsStarsAndHostConfidence(
+func TestArrowListItemDTOFrom_PlatformsStarsHostConfidenceAndStartable(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -226,12 +226,14 @@ func TestArrowListItemDTOFrom_PlatformsStarsAndHostConfidence(
 				CompatibleOS:   []domain.OS{domain.OSDarwinARM64, domain.OSLinuxAMD64},
 				Stars:          new(1240),
 				HostConfidence: "high",
+				Startable:      true,
 			},
 			want: dto.ArrowListItemDTO{
 				Versions:       []dto.InstalledVersionItemDTO{},
 				CompatibleOS:   []string{"darwin/arm64", "linux/amd64"},
 				Stars:          new(1240),
 				HostConfidence: "high",
+				Startable:      true,
 			},
 		},
 		{

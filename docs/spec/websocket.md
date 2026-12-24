@@ -66,14 +66,14 @@ Pushes an `ArrowDTO` whenever the catalog mutates: an arrow is added, advanced t
 
 It also pushes an `upserted` frame with `user_installed: false` when a cached manifest that had expired is served and then refreshed from its host in the background, or when a view of a refless namespace answered from the vault is re-checked behind the answer and the namespace now stands at another commit, for an arrow that has no catalog row. The frame is the signal to re-read `GET /v0/arrow/{ns}` and any collection that lists it.
 
-The payload carries no version or row state: a client that needs `resolved_ref`, `available` or `usage` re-reads `GET /v0/arrow/{ns}`. `stars` is left out while the number is unknown.
+The payload carries no version or row state: a client that needs `resolved_ref`, `available` or `usage` re-reads `GET /v0/arrow/{ns}`. `stars` is left out while the number is unknown. `startable` is on every `upserted` message and on no `removed` one.
 
 ```json
 // upserted (add, advance, refresh, install, version check, ...)
 { "event": "upserted", "namespace": "github.com/char2cs/gaming.collection/cs2@v1.0.0",
   "name": "CS2 Server", "description": "...", "tags": ["fps"],
   "media": { "icon": "", "banner": "" }, "user_installed": true,
-  "last_used_at": "2026-08-01T09:30:00Z", "stars": 1240 }
+  "last_used_at": "2026-08-01T09:30:00Z", "stars": 1240, "startable": true }
 
 // removed (OnForget)
 { "event": "removed", "namespace": "github.com/char2cs/gaming.collection/cs2@v1.0.0",
@@ -170,6 +170,7 @@ Every arrow channel message is an `arrowEventDTO` — a single struct that wraps
 | Tags | `tags` | `string[]` | From `ArrowMeta.Tags`. Null on `"removed"`. |
 | UserInstalled | `user_installed` | `bool` | True for user-intent arrows; false for deps or on `"removed"`. |
 | LastUsedAt | `last_used_at` | `string` | RFC3339 timestamp, omitted while the arrow has never completed an `_execute` run. Empty on `"removed"`. |
+| Startable | `startable` | `bool` | True when the arrow has an `execute` with steps for the machine the daemon runs on, the same value `GET /v0/arrow` gives. Always present on `"upserted"`, omitted on `"removed"`. |
 
 Clients should branch on `event` first. For `"upserted"`, upsert the payload into the local store. For `"removed"`, remove the entry by `namespace`. The non-namespace fields on a `"removed"` message carry no meaning.
 

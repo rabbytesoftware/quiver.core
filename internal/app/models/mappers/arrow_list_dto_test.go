@@ -10,6 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/mappers"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
 func TestArrowListDTOsFrom_Empty(
@@ -197,4 +198,22 @@ func TestArrowListDTOsFrom_HostConfidence(
 
 	assert.Equal(t, "high", onLinux[0].HostConfidence)
 	assert.Empty(t, onWindows[0].HostConfidence)
+}
+
+func TestArrowListDTOsFrom_Startable(
+	t *testing.T,
+) {
+	start := step.StepList{step.NewRunStep("Start", "true", false, "", true)}
+	views := []models.ArrowView{{Metadata: domain.Arrow{Targets: map[domain.OS]domain.Target{
+		domain.OSLinuxAMD64: {Lifecycle: domain.TargetLifecycle{Execute: start}},
+		domain.OSLinuxARM64: {},
+	}}}}
+
+	onLinux := mappers.ArrowListDTOsFrom(views, domain.OSLinuxAMD64)
+	onLinuxARM := mappers.ArrowListDTOsFrom(views, domain.OSLinuxARM64)
+	onWindows := mappers.ArrowListDTOsFrom(views, domain.OSWindowsAMD64)
+
+	assert.True(t, onLinux[0].Startable)
+	assert.False(t, onLinuxARM[0].Startable)
+	assert.False(t, onWindows[0].Startable)
 }

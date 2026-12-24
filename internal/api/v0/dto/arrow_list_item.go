@@ -29,6 +29,7 @@ type ArrowListItemDTO struct {
 	HostConfidence string                      `json:"host_confidence,omitempty" yaml:"host_confidence,omitempty"`
 	CompatibleOS   []string                    `json:"compatible_os,omitzero" yaml:"compatible_os,omitempty"`
 	Stars          *int                        `json:"stars,omitempty" yaml:"stars,omitempty"`
+	Startable      bool                        `json:"startable" yaml:"startable"`
 	Extends        string                      `json:"extends,omitempty" yaml:"extends,omitempty"`
 	ExtensionType  string                      `json:"extension_type,omitempty" yaml:"extension_type,omitempty"`
 	Accepts        []extension.AcceptedTypeDTO `json:"accepts,omitempty" yaml:"accepts,omitempty"`
@@ -50,6 +51,7 @@ func ArrowListItemDTOFrom(
 		HostConfidence: a.HostConfidence,
 		CompatibleOS:   platformNames(a.CompatibleOS),
 		Stars:          a.Stars,
+		Startable:      a.Startable,
 	}
 }
 

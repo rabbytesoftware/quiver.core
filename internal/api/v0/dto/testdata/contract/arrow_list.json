@@ -25,6 +25,7 @@
       "linux/amd64"
     ],
     "stars": 1240,
+    "startable": true,
     "accepts": [
       {
         "key": "extension",
@@ -62,6 +63,7 @@
       "darwin/arm64",
       "linux/amd64"
     ],
+    "startable": false,
     "extends": "github.com/char2cs/crowbar",
     "extension_type": "extension",
     "parent": "github.com/char2cs/crowbar@stable"
@@ -91,6 +93,7 @@
       "darwin/arm64",
       "windows/arm64"
     ],
-    "stars": 0
+    "stars": 0,
+    "startable": true
   }
 ]

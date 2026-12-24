@@ -14,4 +14,5 @@ type ArrowListDTO struct {
 	HostConfidence string                `json:"host_confidence,omitempty"`
 	CompatibleOS   []domain.OS           `json:"compatible_os"`
 	Stars          *int                  `json:"stars,omitempty"`
+	Startable      bool                  `json:"startable"`
 }

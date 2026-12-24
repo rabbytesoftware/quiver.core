@@ -247,6 +247,9 @@ components:
         stars:
           type: integer
           description: Stars of the repository on its host; omitted while unknown, never 0 in its place.
+        startable:
+          type: boolean
+          description: Whether the arrow has an execute with steps for the machine the daemon runs on; always present on "upserted", omitted on "removed".
 
     Inference:
       type: object

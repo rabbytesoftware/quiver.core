@@ -14,5 +14,6 @@
   "last_used_at": "2026-12-23T08:00:00Z",
   "origin": "declared",
   "stars": 1240,
+  "startable": true,
   "replaces": "github.com/char2cs/crowbar@stable"
 }

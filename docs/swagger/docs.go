@@ -3033,6 +3033,9 @@ const docTemplate = `{
                 "stars": {
                     "type": "integer"
                 },
+                "startable": {
+                    "type": "boolean"
+                },
                 "tags": {
                     "type": "array",
                     "items": {

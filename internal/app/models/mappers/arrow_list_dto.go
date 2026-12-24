@@ -23,6 +23,7 @@ func ArrowListDTOsFrom(
 			HostConfidence: view.Metadata.HostConfidence(host),
 			CompatibleOS:   view.Metadata.CompatibleOS(),
 			Stars:          view.Metadata.Stars,
+			Startable:      view.Metadata.Startable(host),
 		})
 	}
 	return result

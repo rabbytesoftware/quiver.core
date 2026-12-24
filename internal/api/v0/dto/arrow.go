@@ -40,7 +40,8 @@ func ArrowDTOFrom(
 type ArrowEventDTO struct {
 	Event string `json:"event" yaml:"event"`
 	ArrowDTO
-	Replaces string `json:"replaces,omitempty" yaml:"replaces,omitempty"`
+	Startable *bool  `json:"startable,omitempty" yaml:"startable,omitempty"`
+	Replaces  string `json:"replaces,omitempty" yaml:"replaces,omitempty"`
 }
 
 func ArrowEventDTOFrom(
@@ -53,8 +54,9 @@ func ArrowEventDTOFrom(
 		}
 	}
 	return ArrowEventDTO{
-		Event:    "upserted",
-		ArrowDTO: ArrowDTOFrom(evt.Arrow),
+		Event:     "upserted",
+		ArrowDTO:  ArrowDTOFrom(evt.Arrow),
+		Startable: new(evt.Arrow.Startable(domain.CurrentOS())),
 	}
 }
 

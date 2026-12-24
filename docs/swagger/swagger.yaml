@@ -523,6 +523,8 @@ definitions:
         type: string
       stars:
         type: integer
+      startable:
+        type: boolean
       tags:
         items:
           type: string
