@@ -35,27 +35,26 @@ func (n *netbridgeService) refuse(
 	held []ports.PortAllocation,
 	untried []ports.PortAllocation,
 ) error {
+	known := numbers{held: held, leaving: leavingOf(held, requests), untried: untried}
 	var refused []error
-	for i := range requests {
-		refused = append(refused, n.refuseAt(ctx, owner, requests, i, held, untried))
+	for i, request := range requests {
+		refused = append(refused, n.refuseRequest(ctx, owner, request, requests[:i], known))
 	}
 	return errors.Join(refused...)
 }
 
-func (n *netbridgeService) refuseAt(
+func (n *netbridgeService) refuseRequest(
 	ctx context.Context,
 	owner string,
-	requests []netbridge.PortRequest,
-	i int,
-	held []ports.PortAllocation,
-	untried []ports.PortAllocation,
+	request netbridge.PortRequest,
+	before []netbridge.PortRequest,
+	known numbers,
 ) error {
-	request := requests[i]
-	stays := slices.IndexFunc(held, func(port ports.PortAllocation) bool { return isStaying(port, request) })
+	stays := slices.IndexFunc(known.held, func(port ports.PortAllocation) bool { return isStaying(port, request) })
 	if stays >= 0 {
-		return n.refuseToKeep(held[stays], request, untried)
+		return n.refuseToKeep(known.held[stays], request, known.untried)
 	}
-	return n.refuseToMove(ctx, owner, request, requests[:i], leavingOf(held, requests), untried)
+	return n.refuseToMove(ctx, owner, request, before, known)
 }
 
 func leavingOf(
@@ -89,11 +88,17 @@ func (n *netbridgeService) refuseToKeep(
 	if n.needs(held.Port) {
 		return nil
 	}
-	closesFirst := held.Open && held.Protocol != request.Protocol
-	if closesFirst || isListenedOnByAnother(held.Port, request.Protocol, untried) {
+	if n.closesFirst(held, request.Protocol) || isListenedOnByAnother(held.Port, request.Protocol, untried) {
 		return &netbridge.PortTakenError{Name: request.Name, Number: held.Port}
 	}
 	return nil
+}
+
+func (n *netbridgeService) closesFirst(
+	held ports.PortAllocation,
+	protocol netbridge.Protocol,
+) bool {
+	return n.forwards && held.Open && held.Protocol != protocol
 }
 
 func (n *netbridgeService) refuseToMove(
@@ -101,18 +106,17 @@ func (n *netbridgeService) refuseToMove(
 	owner string,
 	request netbridge.PortRequest,
 	before []netbridge.PortRequest,
-	leaving []ports.PortAllocation,
-	untried []ports.PortAllocation,
+	known numbers,
 ) error {
 	if request.Chosen == 0 {
 		return nil
 	}
-	unclaimed, err := n.isUnclaimed(ctx, owner, request, request.Chosen, leaving)
+	unclaimed, err := n.isUnclaimed(ctx, owner, request, request.Chosen, known.leaving)
 	if err != nil {
 		return err
 	}
 	isTwice := slices.ContainsFunc(before, func(other netbridge.PortRequest) bool { return other.Chosen == request.Chosen })
-	if isTwice || !unclaimed || isListenedOnByAnother(request.Chosen, request.Protocol, untried) {
+	if isTwice || !unclaimed || isListenedOnByAnother(request.Chosen, request.Protocol, known.untried) {
 		return &netbridge.PortTakenError{Name: request.Name, Number: request.Chosen}
 	}
 	return nil

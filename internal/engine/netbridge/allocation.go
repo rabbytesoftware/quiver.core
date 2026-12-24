@@ -187,18 +187,17 @@ func (n *netbridgeService) isUnclaimed(
 	if err != nil {
 		return false, err
 	}
-	return known == nil || isAvailable(*known, owner, request, leaving), nil
+	return known == nil || n.isAvailable(*known, owner, request, leaving), nil
 }
 
-func isAvailable(
+func (n *netbridgeService) isAvailable(
 	known ports.PortAllocation,
 	owner string,
 	request netbridge.PortRequest,
 	leaving []ports.PortAllocation,
 ) bool {
-	closesFirst := known.Open && known.Protocol != request.Protocol
 	hasNoOtherUse := known.Name == "" || known.Name == request.Name || slices.Contains(leaving, known)
-	return known.OwnerKey == owner && hasNoOtherUse && !closesFirst
+	return known.OwnerKey == owner && hasNoOtherUse && !n.closesFirst(known, request.Protocol)
 }
 
 func (n *netbridgeService) catchUp(

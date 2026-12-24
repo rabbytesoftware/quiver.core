@@ -210,6 +210,43 @@ func TestReserve_AnotherProtocol_ReservesItAgain(
 	assert.Equal(t, []domainNetbridge.ReservedPort{{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP, Number: free[0]}}, f.ports(t, game))
 }
 
+func withoutForwarding(
+	b *netbridge.Builder,
+) {
+	b.WithForwarding(false)
+}
+
+func TestReserve_ForwardingOff_AnOpenNumberIsHadForAnotherProtocol(
+	t *testing.T,
+) {
+	free := freePorts(t, 2)
+	udp := func(name string, given int) domainNetbridge.PortRequest {
+		return domainNetbridge.PortRequest{Name: name, Protocol: domainNetbridge.ProtocolUDP, Chosen: given}
+	}
+	testCases := []struct {
+		name     string
+		requests []domainNetbridge.PortRequest
+		want     string
+	}{
+		{"by the name that holds it", []domainNetbridge.PortRequest{udp("GAME_PORT", 0)}, "GAME_PORT"},
+		{"by a name that gets it", []domainNetbridge.PortRequest{chosen("GAME_PORT", free[1]), udp("QUERY_PORT", free[0])}, "QUERY_PORT"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			before := newFixture(t, onDisk(t, dir))
+			before.reserve(t, game, tcp("GAME_PORT", free[0]))
+			before.expose(t, game, "GAME_PORT")
+			require.NoError(t, before.Shutdown(context.Background()))
+			off := newFixture(t, onDisk(t, dir), withoutForwarding)
+
+			require.NoError(t, off.Reserve(t.Context(), game, tc.requests))
+
+			assert.Contains(t, off.ports(t, game), domainNetbridge.ReservedPort{Name: tc.want, Protocol: domainNetbridge.ProtocolUDP, Number: free[0]})
+		})
+	}
+}
+
 func TestReserve_WhatTheRouterStillHasOpen(
 	t *testing.T,
 ) {
