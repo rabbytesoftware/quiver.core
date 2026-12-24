@@ -64,3 +64,11 @@ The rules half is ready to merge: claude/atlantis-ext-rules at e03ba8b8. Merge t
 
 ## 18:53Z
 The rules half has moved: merge claude/atlantis-ext-rules at 586b4c22 (not e03ba8b8 or 7dced1b5). Known conflicts: AGENTS.md, docs/spec/http-api.md and dto/arrow_list_item.go; keep what both halves say. `Find` now takes `Library` and `Manifests` separately and returns a `Found`. Run all the tests of both halves after the merge, the integration ones too. Then FINISHED with the new hash.
+
+## 18:59Z
+On d520a99a. Three things must work differently, and one is left; each with a test and the documents.
+G9. An arrow that names an extension under `tools` or `services`: that dependency fails with `extension_parent_missing`, whether the parent is installed or not. Only installing an extension itself records its parent. Take out what joins it to an installed parent (lifecycle/internal/deps/internal/joining), with its tests and docs/spec/usecases.md:553.
+G10. Uninstalling a parent: an extension that runs is stopped first and then uninstalled; it isn't a failure. Only when the stop or the uninstall fails does it end there, and the parent isn't touched. A waiting or downloading job of the parent or of one of its extensions is cancelled first.
+G11. This replaces the end of G8 and what I said on stop and uninstall: these two are never refused and no step of theirs is left out. A name whose value isn't plain, or that has no value, stays as it was written, and the shell must not put anything in its place either: neither a variable of its own (`${REF}` empty in `rm -rf dir/${REF}` would remove dir) nor a part of the value. The program sees the text `${REF}`. Test it through a real shell, with the name bare, in double and in single quotes, on Linux; and the text that is built for Windows. Install, update, start and custom methods stay refused.
+G12. A job of an extension that is cancelled leaves its parent marked as wanted, and the row of a dependency that this job added. The link may stay. Take back the mark if this job set it, and a row that this job added and nothing else needs. An app that the person asked for, or that another extension needs, keeps its mark.
+The rules half gets one more hash after 586b4c22: merge it when claude/atlantis-ext-rules-status says FINISHED with it. Then FINISHED with the new hash.
