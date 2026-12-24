@@ -22,10 +22,13 @@ Package: `internal/engine/vault`
 | `vault.go` | `Vault` interface + `quiverFilename` constant |
 | `store.go` | `store` struct, constructors `New` / `NewWithClock`, all interface dispatch, per-namespace locking, workdir handling |
 | `pathsafe.go` | Identity-safe percent-encoding of identity-derived filenames and directories (§4.1) |
+| `folders.go` | Which folder a row has: the record first, then the usual name, then a free one (§7.1) |
+| `rehome.go` | Giving the folder of one row to another version of it (§7.2) |
+| `internal/folderrecord/` | `folders.json`: read, and replaced in one step |
 | `manifest.go` | Arrow manifest read/write/delete, collection JSON envelope read/write/delete, list versions, list cached collections, atomic write helper, namespace path acquisition |
 | `vault_entry.go` | `ManifestFile`, `CollectionVaultEntry`, `VaultMetadata` |
 | `sweep.go` | TTL sweep over arrow meta files and collection JSON files |
-| `errors.go` | `ErrNotCached`, `ErrStale`, `ErrInvalidNamespace` |
+| `errors.go` | `ErrNotCached`, `ErrStale`, `ErrInvalidNamespace`, `ErrClosed`, `ErrWorkDirCollision`, `ErrWorkDirTaken`, `ErrConfirmedAbsent` |
 
 The engine container (`internal/engine/container.go`) constructs Vault via `vault.New(vaultPath, namespacesPath, 0)` and calls `Container.Start(ctx)` which spawns the sweep goroutine.
 
@@ -36,7 +39,7 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 | Method | Purpose |
 |--------|---------|
 | `GetArrow(ctx, ns) (ManifestFile, error)` | Read cached raw manifest. Returns `ErrNotCached` if absent. Returns `ErrStale` *with* the file content when TTL expired. Returns `ErrConfirmedAbsent` for a fresh not-found marker, with only the marker's `Commit` set. |
-| `PutArrowNotFound(ctx, ns, commit) error` | Record that `ns` definitively has no manifest (at `commit`, when known), for one TTL. |
+| `PutArrowNotFound(ctx, ns, commit) error` | Record that `ns` definitively has no manifest (at `commit`, when known), for one TTL. Only for a fetch that reached the repository and looked at its tree: a passing network failure recorded here would be a false not-found for a whole TTL. |
 | `PutArrow(ctx, ns, file) error` | Write raw manifest verbatim, write meta sidecar, ensure namespace workdir exists. |
 | `DeleteArrow(ctx, ns) error` | Idempotent delete of the manifest + meta files. Staging a manifest (`arrow.RefreshToTarget`: an update's target, a restore, or the one-shot retry after a fetch checksum mismatch) deletes before it writes, so the next read never serves the replaced copy. |
 | `ListVersions(ctx, ns) ([]string, error)` | List all `@ref` suffixes (catalog selectors) cached under the same bare namespace. |
@@ -45,7 +48,11 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 | `DeleteCollection(ctx, ns) error` | Idempotent delete of `collection.json`. |
 | `ListCachedCollections(ctx) ([]Namespace, error)` | Walk `namespacesPath` and list every namespace that contains a `collection.json`. |
 | `WorkDir(ctx, ns) (string, error)` | Return the namespace workdir path, creating it on first call. Single source of truth — callers must not compute paths themselves. |
-| `DeleteWorkDir(ctx, ns) error` | Remove the workdir tree. The cache (manifest + meta) is preserved. Prunes empty parent directories up to (but not including) `namespacesPath`, clearing macOS Finder metadata as needed. |
+| `DeleteWorkDir(ctx, ns) error` | Remove the workdir tree. The cache (manifest + meta) is preserved. Prunes empty parent directories up to (but not including) `namespacesPath`, clearing macOS Finder metadata as needed. The row's record is forgotten once its folder is gone; when the folder can't be deleted (a file open on Windows) the record stays, and the error is returned. A row that owns no folder deletes nothing. |
+| `Rehome(ctx, from, to) error` | Give the folder of `from` to `to`, another version of the same arrow (§7.2). The folder itself isn't touched. |
+| `SearchArrows(ctx, q) ([]IndexRow, error)` | Query the read model built from every cached manifest. Its rows outlive the manifest bytes, so a hit doesn't mean `GetArrow` succeeds. |
+| `ForgetArrow(ctx, ns) error` | Drop every indexed ref under a namespace; the cached manifests stay. |
+| `Close() error` | Release the index database. Later index calls answer `ErrClosed`; closing twice is fine. |
 | `Start(ctx)` | Launch the sweep goroutine. Sweeps every `vault.sweep_interval` (default 5 min); exits when `ctx` is cancelled. |
 
 All method signatures take `context.Context` for cancellation propagation, even for operations that perform purely synchronous filesystem work — this is consistent with the engine's envelope-typed interfaces introduced alongside the manifold port.
@@ -87,6 +94,7 @@ The engine accepts `engine.WithHomeDir(dir)` for tests and isolated environments
     github.com%2Fdiscord%2Fdiscord.md                        ← `ARROW.md` source — extension preserved
     github.com%2Fdiscord%2Fdiscord.meta.json
   namespaces/                                                ← per-namespace tree
+    folders.json                                             ← rows whose folder has another name (§7.1)
     github.com/
       valve/
         steamcmd@stable/                                     ← workdir for steamcmd@stable
@@ -107,7 +115,7 @@ Two distinct keying strategies coexist:
 | Concern | Key | Encoding | Location |
 |---------|-----|----------|----------|
 | Arrow manifest cache | full `Namespace` (bare + `@selector`) | `url.PathEscape` of the bare namespace, a literal `@`, then the selector as one identity segment (see below) — one flat filename | `vaultPath/` |
-| Arrow workdir | full `Namespace` (bare + `@selector`) | `filepath.FromSlash` of the bare namespace; the last directory is `repo@<selector as one identity segment>` (see below) | `namespacesPath/<ns-path>/` |
+| Arrow workdir, unless `folders.json` names another | full `Namespace` (bare + `@selector`) | `filepath.FromSlash` of the bare namespace; the last directory is `repo@<selector as one identity segment>` (see below) | `namespacesPath/<ns-path>/` |
 | Collection envelope | full `Namespace` (collections are unversioned in practice) | `filepath.FromSlash` | `namespacesPath/<ns-path>/collection.json` |
 
 The flat layout for the manifest cache exists because two manifest filenames (`arrow.yaml` vs `ARROW.md`) cannot collide inside the same directory — encoding the namespace into the filename and keeping the original extension solves both ambiguity and case-insensitive filesystems.
@@ -289,7 +297,7 @@ Sweep ignores read errors silently. The sweep goroutine has no retry — the nex
 
 ## 7. Namespace workdir
 
-`WorkDir(ctx, ns)` resolves to `namespacesPath/<filepath.FromSlash(ns)>` and `MkdirAll`s with mode `0o700`. It is called by:
+`WorkDir(ctx, ns)` finds the row's folder (§7.1) and `MkdirAll`s it with mode `0o700`. It is called by:
 
 - `assembler.AssembleExecution` — sets `ResolvedExecution.WorkDir` for the runtime.
 - `assembler/internal/variables.go` — sets the `WORKDIR` and per-dependency workdir variables for execution.
@@ -298,6 +306,57 @@ Sweep ignores read errors silently. The sweep goroutine has no retry — the nex
 `DeleteWorkDir(ctx, ns)` is wired to the arrow `OnForget` projection (`internal/app/repositories/arrow/internal/reactions.go`) so unfollowing an arrow tears down build artifacts. The cache files in `vaultPath` survive — re-installation does not need to re-fetch the manifest if the TTL has not expired.
 
 `acquireNamespace` (used by collection methods) resolves the workdir path through `filepath.Clean` and rejects results that escape `namespacesPath`, returning `ErrInvalidNamespace`. `WorkDir` itself uses the simpler path validation in `Namespace.Validate()` and trusts the namespace format check; the join is still safe because `filepath.FromSlash` does not collapse `..` segments and the validator rejects empty or wrongly-segmented namespaces.
+
+### 7.1 Which folder a row has
+
+A row's folder has the row's own name (§4.1), with exceptions. The exceptions are in
+`namespacesPath/folders.json`, one entry a row:
+
+```json
+{
+  "github.com/u/r@nightly": {
+    "folder": "github.com/u/r@stable",
+    "moved_from": "github.com/u/r@stable"
+  }
+}
+```
+
+A folder is looked for in this order:
+
+1. the one `folders.json` gives the row;
+2. the one with the row's name, or with a name of an earlier layout, unless `folders.json`
+   gives it to another row;
+3. when another row has it: the same name with `~2`, `~3` and so on, the first that no row has
+   and that isn't on disk. It is recorded before the folder is made, so a row never changes
+   folder. git forbids `~` in a ref, so such a name is never another row's own.
+
+Two names are the same folder when the filesystem says so, which covers names that differ only
+in case on macOS and Windows; for two folders that aren't on disk, names that differ only in
+case count as the same.
+
+`folders.json` is written in full beside itself, flushed, and put in place in one step; the
+folder is flushed too where the system can. A stop in the middle leaves the earlier list and at
+most a `folders.json.tmp`, which the next write replaces. A list that can't be read, or that
+names a folder outside `namespacesPath`, is an error for every folder: nothing is handed out,
+made or deleted, because any answer could be the folder of another row.
+
+### 7.2 Giving a folder to another version
+
+`Rehome(from, to)` makes the folder of `from` the folder of `to`. Only `folders.json` changes:
+the folder keeps its place and its name, so open files, a folder on another drive, and paths an
+installer wrote down stay right. From then on `from` owns no folder, and removing it deletes
+nothing.
+
+| State | Answer |
+|---|---|
+| `to` has the folder of `from` already | Done, nothing changes. A stopped switch calls it again. |
+| `to` has no folder, or an empty one | The folder is given; the empty one is removed. |
+| `to` isn't recorded, and a folder with its name has files | The folder is given. The other folder stays as it is: it is what an earlier removal couldn't delete. |
+| `to` keeps files in a recorded folder | `ErrWorkDirTaken`, nothing changes. |
+| A folder or `folders.json` can't be read, or can't be written | An error, nothing changes. |
+
+`Rehome(to, from)` undoes it, for as long as `from` was given no new files. A folder that isn't
+on disk is given all the same, since its drive may only be away.
 
 ---
 
@@ -313,6 +372,8 @@ The previous spec carried `IndirectDependencies` as a field on `VaultEntry` and 
 |------|-------|-------------|
 | `s.mu` (`sync.RWMutex`) | The map of per-namespace mutexes | `namespaceLock` getter/creator |
 | Per-namespace `sync.Mutex` (lazy) | One per namespace key | All Get/Put/Delete operations on that namespace |
+| Per-namespace folder `sync.Mutex` (lazy) | The folder of one row | `DeleteWorkDir`, and `Rehome` for both rows, in the order of their names |
+| `s.foldersMu` | `folders.json` | Every search for a folder and every change of the record; taken last |
 
 Both reads (`GetArrow`, `GetCollection`) and writes (`PutArrow`, `PutCollection`, `DeleteArrow`, `DeleteCollection`) acquire the per-namespace mutex — there is no read/write distinction at the vault level. The shared `s.mu` is only used to serialise lazy creation of new per-namespace mutexes.
 

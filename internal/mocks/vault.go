@@ -120,6 +120,14 @@ func (m *Vault) DeleteWorkDir(
 	return nil
 }
 
+func (m *Vault) Rehome(
+	_ context.Context,
+	_ domain.Namespace,
+	_ domain.Namespace,
+) error {
+	return nil
+}
+
 func (m *Vault) GetCollection(
 	_ context.Context,
 	_ domain.Namespace,

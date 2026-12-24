@@ -14,6 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
 )
 
 const (
@@ -34,6 +35,8 @@ type store struct {
 	closed         bool
 	mu             sync.RWMutex
 	locks          map[string]*sync.Mutex
+	folders        folderrecord.FolderRecord
+	foldersMu      sync.Mutex
 }
 
 func New(
@@ -76,7 +79,6 @@ func newStore(
 	sweepInterval time.Duration,
 	clock func() time.Time,
 ) (Vault, error) {
-	// The vault directory must exist before SQLite can create a file in it.
 	if err := os.MkdirAll(vaultPath, 0o700); err != nil {
 		return nil, fmt.Errorf("vault: create dir: %w", err)
 	}
@@ -95,6 +97,7 @@ func newStore(
 		clock:          clock,
 		idx:            idx,
 		locks:          make(map[string]*sync.Mutex),
+		folders:        folderrecord.New(namespacesPath),
 	}, nil
 }
 
@@ -211,7 +214,7 @@ func (s *store) WorkDir(
 	if err := ns.Validate(); err != nil {
 		return "", ErrInvalidNamespace
 	}
-	dir, err := s.namespacePath(ns)
+	dir, err := s.claimPath(ns)
 	if err != nil {
 		return "", err
 	}
@@ -295,30 +298,38 @@ func (s *store) DeleteWorkDir(
 	if err := ns.Validate(); err != nil {
 		return ErrInvalidNamespace
 	}
-	dir, err := s.namespacePath(ns)
-	if errors.Is(err, ErrWorkDirCollision) {
-		return nil // ns owns no directory; the one at its path is another identity's
+	lock := s.folderLock(ns)
+	lock.Lock()
+	defer lock.Unlock()
+	found, err := s.find(ns)
+	hasNoFolder := found.spare || errors.Is(err, ErrWorkDirCollision)
+	if hasNoFolder {
+		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := os.RemoveAll(found.path); err != nil {
 		return fmt.Errorf("workdir delete %s: %w", ns, err)
 	}
-	// Prune empty parent directories up to (but not including) namespacesPath.
-	// macOS Finder metadata files (.DS_Store, ._*) are removed before the
-	// emptiness check so they don't block pruning on macOS.
-	for parent := filepath.Dir(dir); parent != s.namespacesPath; parent = filepath.Dir(parent) {
-		removeMacOSMetadata(parent)
-		entries, err := os.ReadDir(parent)
-		if err != nil || len(entries) > 0 {
-			break
-		}
-		if err := os.Remove(parent); err != nil {
-			break
-		}
+	s.removeEmptyParents(found.path)
+	return s.forgetFolder(ns)
+}
+
+func (s *store) removeEmptyParents(
+	dir string,
+) {
+	parent := filepath.Dir(dir)
+	for parent != s.namespacesPath && removeIfEmpty(parent) {
+		parent = filepath.Dir(parent)
 	}
-	return nil
+}
+
+func removeIfEmpty(
+	dir string,
+) bool {
+	removeMacOSMetadata(dir)
+	return os.Remove(dir) == nil
 }
 
 func (s *store) DeleteCollection(
@@ -367,17 +378,23 @@ func (s *store) ForgetArrow(
 	return s.withIndex(func(i *index) error { return i.forget(ns) })
 }
 
-// removeMacOSMetadata deletes Finder-created metadata files (.DS_Store, ._*)
-// from dir so they don't block empty-directory detection during pruning.
-func removeMacOSMetadata(dir string) {
+func removeMacOSMetadata(
+	dir string,
+) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
-		name := e.Name()
-		if name == ".DS_Store" || (len(name) > 2 && name[:2] == "._") {
-			_ = os.Remove(filepath.Join(dir, name))
+		if !isFinderFile(e.Name()) {
+			continue
 		}
+		_ = os.Remove(filepath.Join(dir, e.Name()))
 	}
+}
+
+func isFinderFile(
+	name string,
+) bool {
+	return name == ".DS_Store" || (len(name) > 2 && strings.HasPrefix(name, "._"))
 }

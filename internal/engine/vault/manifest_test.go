@@ -16,16 +16,21 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/mocks"
 )
 
-func newTestStore(t *testing.T) *store {
+func newTestStore(
+	t *testing.T,
+) *store {
+	namespacesPath := t.TempDir()
 	return &store{
 		vaultPath:      t.TempDir(),
-		namespacesPath: t.TempDir(),
+		namespacesPath: namespacesPath,
 		ttl:            time.Hour,
 		clock:          time.Now,
 		locks:          make(map[string]*sync.Mutex),
+		folders:        folderrecord.New(namespacesPath),
 	}
 }
 

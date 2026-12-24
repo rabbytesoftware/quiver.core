@@ -5,19 +5,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/mocks"
 )
 
 var testManifestFile = ManifestFile{Content: []byte("# test arrow"), Filename: "ARROW.md"}
 
-func newBenchStore(b *testing.B) *store {
+func newBenchStore(
+	b *testing.B,
+) *store {
 	b.Helper()
+	namespacesPath := b.TempDir()
 	return &store{
 		vaultPath:      b.TempDir(),
-		namespacesPath: b.TempDir(),
+		namespacesPath: namespacesPath,
 		ttl:            time.Hour,
 		clock:          time.Now,
 		locks:          make(map[string]*sync.Mutex),
+		folders:        folderrecord.New(namespacesPath),
 	}
 }
 

@@ -187,34 +187,6 @@ func decodeNSDir(rel string) domain.Namespace {
 	return domain.Namespace(bare + "@" + strings.Join(components, "/"))
 }
 
-// namespacePath resolves ns to its directory under namespacesPath, refusing
-// any namespace whose bare segments would climb out of it. The identity is
-// one directory, so no identity's workdir ever lies inside another's. A
-// workdir an earlier layout created (the selector nested on '/', or not
-// escaped at all) is used where it still exists with exactly that spelling,
-// so an installed arrow never loses its files to a layout change. A path
-// that exists only through case folding belongs to another identity and is
-// refused.
-func (s *store) namespacePath(ns domain.Namespace) (string, error) {
-	current, err := s.underNamespaces(identityDir(ns))
-	if err != nil {
-		return "", err
-	}
-	if hasExactEntry(current) {
-		return current, nil
-	}
-	for _, rel := range legacyIdentityDirs(ns) {
-		legacy, err := s.underNamespaces(rel)
-		if err == nil && s.existsExactly(rel) {
-			return legacy, nil
-		}
-	}
-	if exists(current) {
-		return "", ErrWorkDirCollision
-	}
-	return current, nil
-}
-
 // legacyIdentityDirs lists the directories earlier layouts gave ns that
 // differ from its current one: escaped and nested on '/', then raw.
 func legacyIdentityDirs(ns domain.Namespace) []string {
