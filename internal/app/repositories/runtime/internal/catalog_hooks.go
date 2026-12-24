@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -24,12 +25,5 @@ type CatalogHooks struct {
 	SurfaceReady func(ctx context.Context, ns domain.Namespace, s domainRuntime.Surface) bool
 	CloseSurface func(ns domain.Namespace)
 	Printout     Printout
-	Await        func() (func(), bool)
-}
-
-func (h CatalogHooks) await() (func(), bool) {
-	if h.Await == nil {
-		return func() {}, true
-	}
-	return h.Await()
+	Drains       shutdown.Group
 }

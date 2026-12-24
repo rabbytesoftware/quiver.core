@@ -224,7 +224,7 @@ sequenceDiagram
 
 Every wizard event becomes another Asynx command on the same `ArrowRuntime` aggregate. Those commands emit further events (`runtime.step_advanced.*`, `runtime.pid_recorded.*`, `runtime.ended.*`) that the WebSocket hub picks up. This single subscription closes the loop: a `Begin*` command from the use-case layer eventually produces an `EndExecution` event that triggers the cascade callbacks in the use-case layer.
 
-The drain goroutine is registered through `runtime/internal/draining`. `Runtime.Shutdown` stops the wizard, closes the gate (no new drains accepted), waits for the drains of one-shot methods, and shuts down the Asynx instance last (see [Shutdown](#shutdown)).
+The drain goroutine starts through the repository's `shutdown.Group` (`drains`). `Runtime.Shutdown` stops the wizard, stops the group (no new drains accepted, and the drains of runs that end with Core are waited for), and shuts down the Asynx instance last (see [Shutdown](#shutdown)).
 
 The catalog calls a run makes as it ends (`CatalogHooks`) are handed to the runtime repository as functions, because `runtime.New` is itself built with the arrow repository's functions and neither can be built first. They run on the drain goroutine, which belongs to no Asynx worker pool. That is what makes it safe for them to wait on the arrow aggregate.
 
@@ -303,8 +303,8 @@ There is no SIGTERM/SIGINT signal handler in `cmd/quiver/daemon.go` today. `daem
 `App.Shutdown(ctx)` exists and delegates to `Runtime.Shutdown(ctx)`, which:
 
 1. Calls `wizard.Shutdown(ctx)` — cancels the runs that end with the daemon and waits for them.
-2. Closes the drain gate (`draining.Wait`) so no further drain goroutines spawn from late-arriving `runtime.begun.*` events.
-3. Waits for the in-flight drain goroutines of one-shot methods (`_install`, `_uninstall`, `_update`, `_stop`), of methods beside an arrow and of attached processes, for no longer than this phase's share of the context. The wizard can time out on one of them, and its drain would then never end. The drain of `_execute` or of a custom method is not counted: that process is meant to outlive the daemon, so its events never close here.
+2. Stops the group of drains (`drains.Stop`) so no further drain goroutines spawn from late-arriving `runtime.begun.*` events.
+3. Waits for the in-flight drain goroutines of runs that end with Core (`_install`, `_uninstall`, `_update`, `_stop`, and any run that holds a surface), of methods beside an arrow and of attached processes, for no longer than this phase's share of the context. The wizard can time out on one of them, and its drain would then never end. The drain of a plain `_execute` or custom method is not waited for: that process is meant to outlive the daemon, so its events never close here.
 4. Calls `axRuntime.Shutdown(ctx)` to stop the Asynx instance.
 
 Every phase runs even when an earlier one fails, and each gets its own share of the context. A process that refuses to stop would otherwise spend the whole budget in the wizard, and the aggregate would drain on a dead context: it would return at once and leave its last writes to land on a store that is closing.

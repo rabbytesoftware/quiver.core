@@ -14,6 +14,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -64,7 +65,7 @@ type machine struct {
 	ended   []int
 	closed  []domain.Namespace
 	runs    map[int]*fakeExecution
-	let     chan struct{}
+	drains  shutdown.Group
 	prints  *prints
 	resume  func(ctx context.Context, ns domain.Namespace, method, executionID string) string
 	closing bool
@@ -187,7 +188,10 @@ func recoverRow(
 	t.Helper()
 	ax := newTestAsynxRuntime(t)
 	m.runs = map[int]*fakeExecution{}
-	m.let = make(chan struct{})
+	m.drains = shutdown.NewGroup()
+	if m.closing {
+		require.NoError(t, m.drains.Stop(t.Context()))
+	}
 	w := m.wizard()
 	hooks := runtimeinternal.CatalogHooks{
 		CloseSurface: func(
@@ -195,16 +199,12 @@ func recoverRow(
 		) {
 			m.closed = append(m.closed, ns)
 		},
-		Await: func() (func(), bool) { return func() { close(m.let) }, !m.closing },
+		Drains: m.drains,
 	}
 	if m.prints != nil {
 		hooks.Printout = m.prints
 	}
-	require.NoError(t, runtimeinternal.RegisterReactions(ax, hooks, w, func(
-		string,
-	) (func(), bool) {
-		return func() {}, true
-	}))
+	require.NoError(t, runtimeinternal.RegisterReactions(ax, hooks, w))
 	_, err := ax.SendWait(t.Context(), seededRow{row: rt})
 	require.NoError(t, err)
 
@@ -423,13 +423,13 @@ func TestRecover_CoreStopsWhileFollowing_LeavesTheRowRunning(
 	m.runs[arrowPID].outcome = ""
 	m.runs[arrowPID].close()
 
-	<-m.let
+	require.NoError(t, m.drains.Stop(t.Context()))
 	after, err := ax.Get(t.Context(), testNs().String())
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
 }
 
-func TestRecover_CoreIsAlreadyStopping_FollowsNothing(
+func TestRecover_CoreIsAlreadyStopping_LeavesTheRow(
 	t *testing.T,
 ) {
 	m := &machine{alive: map[int]bool{arrowPID: true}, closing: true}
@@ -437,8 +437,9 @@ func TestRecover_CoreIsAlreadyStopping_FollowsNothing(
 
 	_, got := recoverRow(t, m, row)
 
+	m.runs[arrowPID].close()
+
 	assert.Equal(t, row, got)
-	assert.Empty(t, m.runs)
 }
 
 type askedOutput struct {

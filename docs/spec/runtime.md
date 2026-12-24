@@ -157,6 +157,10 @@ All three share `stopWithTimeout(ctx, timeout, send, transitioning)`:
 
 The Wizard's run-step handler always sets `ShellWrap = true` so that `&&`, redirects, and other shell features in arrow commands work as authored.
 
+On Windows a wrapped step hands its command line over whole (`SysProcAttr.CmdLine`). Without it Go would escape the command a second time, and `cmd` would look for a path with backslashes in it. A step that isn't wrapped starts a program directly, and Go's own escaping is right there. Every step is created without a console window: Core often has no console of its own, and Windows would open a visible one for each step.
+
+A process that has finished stays finished. The exit watcher can mark it so between the signal of a stop and the stop's own note that it is stopping, and that note doesn't undo it.
+
 ---
 
 ## SignalPID — Direct Signal to a PID
@@ -358,7 +362,7 @@ sequenceDiagram
     ProcCtx-->>Wizard: per-step goroutines unwind
     Wizard->>Wizard: wait for all of them
     Wizard-->>RuntimeRepo: nil or ctx.Err()
-    RuntimeRepo->>RuntimeRepo: draining.Wait (one-shot methods and followers)
+    RuntimeRepo->>RuntimeRepo: drains.Stop (runs that end with Core, and followers)
     RuntimeRepo->>RuntimeRepo: axRuntime.Shutdown
 ```
 

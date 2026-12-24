@@ -343,10 +343,6 @@ func TestProbe_UnknownStepType_DoesNotDetect(t *testing.T) {
 	assert.ErrorIs(t, err, ErrUnknownStepType)
 }
 
-// TestProbe_AfterShutdown_Refused is why Probe exists rather than a call to
-// Start with a made-up method name: IsOneShotMethod would classify a probe as a
-// supervised process, and the wizard would neither refuse it here nor cancel it
-// once it had begun.
 func TestProbe_AfterShutdown_Refused(t *testing.T) {
 	w := newTestWizard(t)
 	require.NoError(t, w.Shutdown(context.Background()))
@@ -453,4 +449,147 @@ func TestWizard_PathStatus_StaysInTheSandbox(
 		require.NoError(t, err)
 		assert.NotContains(t, rel, "..")
 	}
+}
+
+func TestWizard_Attach_ProcessEnds_OutcomeIsUnknown(
+	t *testing.T,
+) {
+	ticker := newPushedTicker()
+	w, err := New(nil, testExtractMaxBytes, ticker.set)
+	require.NoError(t, err)
+	child := startWaiter(t, os.Args[0])
+	require.True(t, w.IsSameProcess(child.pid, child.startedAt))
+
+	attached := w.Attach(t.Context(), child.pid, child.startedAt)
+	ticker.ticks <- time.Time{}
+	child.quit()
+	ticker.ticks <- time.Time{}
+
+	<-attached.Done()
+	assert.Equal(t, testRecord{Outcome: domainRuntime.ExecutionOutcomeUnknown}, collectEvents(attached))
+	assert.False(t, w.IsSameProcess(child.pid, child.startedAt))
+}
+
+func TestWizard_Attach_AnotherProcessHasTheNumber_EndsAtOnce(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	child := startWaiter(t, os.Args[0])
+
+	attached := w.Attach(t.Context(), child.pid, child.startedAt.Add(-time.Hour))
+
+	<-attached.Done()
+	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, attached.Outcome())
+	assert.True(t, w.IsSameProcess(child.pid, child.startedAt))
+}
+
+func TestWizard_Shutdown_StopsFollowingWithoutSayingItEnded(
+	t *testing.T,
+) {
+	ticker := newPushedTicker()
+	w, err := New(nil, testExtractMaxBytes, ticker.set)
+	require.NoError(t, err)
+	child := startWaiter(t, os.Args[0])
+	attached := w.Attach(t.Context(), child.pid, child.startedAt)
+	ticker.ticks <- time.Time{}
+
+	require.NoError(t, w.Shutdown(t.Context()))
+
+	<-ticker.stopped
+	<-attached.Done()
+	_, more := <-attached.Events()
+	assert.False(t, more)
+	assert.Empty(t, attached.Outcome())
+	late := w.Attach(t.Context(), child.pid, child.startedAt)
+	<-late.Done()
+	assert.Empty(t, late.Outcome())
+	assert.True(t, w.IsSameProcess(child.pid, child.startedAt))
+}
+
+func TestWizard_EndProcess_EndsIt(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	command := "sleep 300"
+	if goruntime.GOOS == "windows" {
+		command = "ping -n 300 127.0.0.1"
+	}
+	req := newTestReq(domainstep.NewRunStep("wait", command, false, "", true))
+	req.Method = domain.MethodExecute
+	run := w.Start(t.Context(), req)
+
+	for ev := range run.Events() {
+		endOnPID(t, w, ev)
+	}
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, run.Outcome())
+}
+
+func TestWizard_Shutdown_CancelsARunBesideAnArrow(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	req := newTestReq(domainstep.NewRunStep("wait", "sleep 300", false, "", true))
+	req.Method = "backup"
+	req.Beside = true
+	run := w.Start(t.Context(), req)
+
+	for ev := range run.Events() {
+		if ev.Kind == EventKindPID {
+			require.NoError(t, w.Shutdown(context.Background()))
+		}
+	}
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, run.Outcome())
+}
+
+func TestWizard_Start_EveryRunStepPrintsToTheFile(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "printed.log")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	req := newTestReq(
+		domainstep.NewRunStep("one", "echo one", false, "5s", true),
+		domainstep.NewRunStep("two", "echo two", false, "5s", true),
+	)
+	req.Output = file
+
+	rec := runSync(t.Context(), newTestWizard(t), req)
+
+	require.NoError(t, file.Close())
+	require.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
+	printed, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Regexp(t, `^one\r?\ntwo\r?\n$`, string(printed))
+}
+
+func TestWizard_Detect_FindsTheAppQuiverPlaced(
+	t *testing.T,
+) {
+	home := t.TempDir()
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(home))
+	require.NoError(t, err)
+	const opened, closed domain.Namespace = "github.com/acme/opened@v1", "github.com/acme/closed@v1"
+	openedDir, openedProgram := installApp(t, w, home, opened, "Opened")
+	closedDir, _ := installApp(t, w, home, closed, "Closed")
+	child := startWaiter(t, openedProgram)
+	desktop := []domain.ExposeEntry{{Name: "App", Path: "auto"}}
+
+	found, err := w.Detect(t.Context(), []DetectRequest{
+		{Namespace: closed, WorkDir: closedDir, Desktop: desktop},
+		{Namespace: opened, WorkDir: openedDir, Desktop: desktop},
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, []Detection{{Namespace: opened, PID: child.pid, StartedAt: child.startedAt}}, found)
+
+	child.quit()
+	found, err = w.Detect(t.Context(), []DetectRequest{{Namespace: opened, WorkDir: openedDir, Desktop: desktop}})
+	require.NoError(t, err)
+	assert.Empty(t, found)
+
+	found, err = w.Detect(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Empty(t, found)
 }

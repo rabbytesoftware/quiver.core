@@ -127,16 +127,6 @@ func WithSandboxHome(
 	return func(o *options) { o.shelf = append(o.shelf, shelf.WithSandboxHome(home)) }
 }
 
-func WithTicker(
-	ticker func(every time.Duration) (<-chan time.Time, func()),
-) Option {
-	return func(
-		o *options,
-	) {
-		o.ticker = ticker
-	}
-}
-
 func New(
 	depExec stepdeps.Executor,
 	extractMaxBytes int64,
@@ -179,16 +169,27 @@ func admitted(
 	req RunRequest,
 	run func(ctx context.Context),
 ) func(ctx context.Context) {
-	if endsWithCore(req) {
+	if EndsWithCore(req) {
 		return run
 	}
 	return func(context.Context) { go outlive(caller, run) }
 }
 
-func endsWithCore(
+func EndsWithCore(
 	req RunRequest,
 ) bool {
-	return req.Beside || IsOneShotMethod(req.Method) || slices.ContainsFunc(req.Steps, domainstep.OpensSurface)
+	return req.Beside || isOneShotMethod(req.Method) || slices.ContainsFunc(req.Steps, domainstep.OpensSurface)
+}
+
+func isOneShotMethod(
+	method string,
+) bool {
+	switch method {
+	case domain.MethodInstall, domain.MethodUninstall, domain.MethodUpdate, domain.MethodStop:
+		return true
+	default:
+		return false
+	}
 }
 
 func outlive(
@@ -216,23 +217,6 @@ func (w *wizard) Probe(
 		return ErrShuttingDown
 	}
 	return <-answer
-}
-
-// IsOneShotMethod reports whether method is one of the four one-shot
-// lifecycle methods the wizard cancels on shutdown and waits for in
-// Shutdown. Every other method name — including _execute and any
-// manifest-defined custom method — is a supervised process expected to
-// survive the daemon's own shutdown. Exported so a test harness that must
-// distinguish the same two cases (e.g. deciding which spawned processes it
-// is responsible for cleaning up itself) does not need to duplicate this
-// whitelist.
-func IsOneShotMethod(method string) bool {
-	switch method {
-	case domain.MethodInstall, domain.MethodUninstall, domain.MethodUpdate, domain.MethodStop:
-		return true
-	default:
-		return false
-	}
 }
 
 // Plan returns the steps a run of method executes for arrow on os: steps, plus

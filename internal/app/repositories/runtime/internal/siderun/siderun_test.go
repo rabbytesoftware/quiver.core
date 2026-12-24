@@ -14,6 +14,7 @@ import (
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/siderun"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -86,6 +87,25 @@ func playing(
 	return f
 }
 
+type announced struct {
+	shutdown.Group
+	ended chan struct{}
+}
+
+func newAnnounced() announced {
+	return announced{Group: shutdown.NewGroup(), ended: make(chan struct{})}
+}
+
+func (a announced) Go(
+	ctx context.Context,
+	run func(ctx context.Context),
+) bool {
+	return a.Group.Go(ctx, func(ctx context.Context) {
+		defer close(a.ended)
+		run(ctx)
+	})
+}
+
 func runningArrow(
 	t *testing.T,
 ) asynx.Asynx[domainRuntime.ArrowRuntime] {
@@ -148,15 +168,13 @@ func TestSideRun_FollowsTheMethodToItsEnd(
 			wizard.Event{Kind: wizard.EventKindEnded},
 		)
 	}}
-	done := make(chan struct{})
-	require.NoError(t, siderun.SideRun(ax, w, out, func() (func(), bool) {
-		return func() { close(done) }, true
-	}))
+	drains := newAnnounced()
+	require.NoError(t, siderun.SideRun(ax, w, out, drains))
 	first := domainStep.NewRunStep("Look", "look.sh", false, "", true)
 	second := domainStep.NewRunStep("Copy", "copy.sh", false, "", true)
 
 	beginBackup(t, ax, first, second)
-	<-done
+	<-drains.ended
 
 	assert.Equal(t, wizard.RunRequest{
 		Namespace: ns, Method: "backup", Steps: []domainStep.Step{first, second},
@@ -191,9 +209,9 @@ func TestSideRun_CoreIsStopping_StartsNothing(
 		started = true
 		return nil
 	}}
-	require.NoError(t, siderun.SideRun(ax, w, &printed{}, func() (func(), bool) {
-		return nil, false
-	}))
+	drains := shutdown.NewGroup()
+	require.NoError(t, drains.Stop(t.Context()))
+	require.NoError(t, siderun.SideRun(ax, w, &printed{}, drains))
 
 	beginBackup(t, ax)
 	ax.WaitPublish()
@@ -216,15 +234,13 @@ func TestSideRun_RowIsGone_KeepsNothing(
 		<-proceed
 		return playing(domainRuntime.ExecutionOutcomeSuccess, wizard.Event{Kind: wizard.EventKindStepStarted})
 	}}
-	done := make(chan struct{})
-	require.NoError(t, siderun.SideRun(ax, w, &printed{}, func() (func(), bool) {
-		return func() { close(done) }, true
-	}))
+	drains := newAnnounced()
+	require.NoError(t, siderun.SideRun(ax, w, &printed{}, drains))
 	beginBackup(t, ax)
 	require.NoError(t, ax.Forget(t.Context(), ns.String()))
 
 	close(proceed)
-	<-done
+	<-drains.ended
 
 	_, err := ax.Get(t.Context(), ns.String())
 	assert.Error(t, err)
@@ -256,13 +272,11 @@ func TestSideRun_NothingCanBeRecorded_StillEnds(
 		return playing(domainRuntime.ExecutionOutcomeSuccess)
 	}}
 	out := &printed{}
-	done := make(chan struct{})
-	require.NoError(t, siderun.SideRun(ax, w, out, func() (func(), bool) {
-		return func() { close(done) }, true
-	}))
+	drains := newAnnounced()
+	require.NoError(t, siderun.SideRun(ax, w, out, drains))
 
 	beginBackup(t, ax)
-	<-done
+	<-drains.ended
 
 	assert.Zero(t, asked.PID)
 	assert.Equal(t, []string{"backup side"}, out.closed)

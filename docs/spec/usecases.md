@@ -131,7 +131,7 @@ Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, 
 Registered in `internal/reactions.go`:
 
 1. On every `runtime.begun.*` event, the runtime repository opens the file for the run's output and calls `wizard.Start(ctx, RunRequest{...})`, or `wizard.Attach` for a process that was adopted. Both return an `Execution` value with an event channel.
-2. `internal/draining` counts the goroutine when the method is a one-shot one, when it runs beside the arrow, or when it follows a process Core didn't start. If shutdown has already started the goroutine never runs.
+2. The repository's `shutdown.Group` (`drains`) admits the goroutine and, at a shutdown, waits for it when the run ends with Core (`wizard.EndsWithCore`: a one-shot method, a run that holds a surface), when it runs beside the arrow, or when it follows a process Core didn't start. If shutdown has already started the goroutine never runs.
 3. The goroutine in `internal/hooks.go::drainExecution` ranges over `exec.Events()` and translates each wizard event:
    - `EventKindStepStarted/Completed/Failed` → `AdvanceStep`, with the last lines of its output for a `run` step that failed
    - `EventKindPID` → `RecordPID`
@@ -162,7 +162,7 @@ Invoked from `Start(ctx)` (called by the container's `Start` hook). Walks every 
 
 #### Shutdown
 
-`runtime.Shutdown(ctx)` (1) calls `wizard.Shutdown` which cascades to a graceful SIGTERM/SIGKILL on tracked processes, (2) closes the drain gate so no new drain goroutines start, (3) waits for the outstanding drain goroutines of one-shot methods, of methods beside an arrow and of attached processes, within its share of the context, so all in-flight `EndExecution` / `AdvanceStep` events flush, (4) shuts down the Asynx instance.
+`runtime.Shutdown(ctx)` (1) calls `wizard.Shutdown` which cascades to a graceful SIGTERM/SIGKILL on tracked processes, (2) stops the group of drains so no new drain goroutines start, (3) waits for the outstanding drain goroutines of runs that end with Core, of methods beside an arrow and of attached processes, within its share of the context, so all in-flight `EndExecution` / `AdvanceStep` events flush, (4) shuts down the Asynx instance.
 
 ### 2.3 Collection repository
 

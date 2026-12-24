@@ -16,13 +16,12 @@ func RegisterReactions(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	hooks CatalogHooks,
 	w wizardPkg.Wizard,
-	tryAddDrain func(method string) (func(), bool),
 ) error {
 	if _, err := axRuntime.Subscribe(asynx.Topic("runtime.begun.*"), func(
 		ctx context.Context,
 		evt asynxModels.Event[domainRuntime.ArrowRuntime],
 	) {
-		onBegun(ctx, evt.Aggregate, hooks, axRuntime, w, tryAddDrain)
+		onBegun(ctx, evt.Aggregate, hooks, axRuntime, w)
 	}); err != nil {
 		return fmt.Errorf("runtime: runtime.begun subscription: %w", err)
 	}
@@ -36,7 +35,6 @@ func onBegun(
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
-	tryAddDrain func(method string) (func(), bool),
 ) {
 	if rt.Execution == nil || w == nil {
 		return
@@ -59,16 +57,22 @@ func onBegun(
 	release := openPrintout(ctx, hooks, run.ID, &request)
 	exec := w.Start(ctx, request)
 
-	done, ok := tryAddDrain(run.Method)
-	if !ok {
-		release()
-		return
-	}
-	go func() {
-		defer done()
+	supervise := func() {
 		defer release()
 		superviseExecution(ctx, exec, request, run.ID, hooks, w, axRuntime)
-	}()
+	}
+	if !wizardPkg.EndsWithCore(request) {
+		supervise = letGo(supervise)
+	}
+	if !hooks.Drains.Go(ctx, func(context.Context) { supervise() }) {
+		release()
+	}
+}
+
+func letGo(
+	run func(),
+) func() {
+	return func() { go run() }
 }
 
 func openPrintout(
@@ -95,10 +99,6 @@ func follow(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w attacher,
 ) {
-	done, ok := hooks.await()
-	if !ok {
-		return
-	}
 	exec := w.Attach(ctx, rt.Execution.PID, rt.Execution.StartedAt)
 	d := drain{
 		axRuntime:   axRuntime,
@@ -107,7 +107,7 @@ func follow(
 		executionID: rt.Execution.ID,
 		method:      rt.Execution.Method,
 	}
-	go d.adopted(ctx, exec, done)
+	hooks.Drains.Go(ctx, func(context.Context) { d.adopted(ctx, exec) })
 }
 
 func stepsFromProgress(

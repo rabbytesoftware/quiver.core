@@ -11,6 +11,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -20,16 +21,16 @@ type sideRun struct {
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
 	starter   starter
 	printout  runtimeinternal.Printout
-	tryAdd    func() (func(), bool)
+	drains    shutdown.Group
 }
 
 func SideRun(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	starter starter,
 	printout runtimeinternal.Printout,
-	tryAdd func() (func(), bool),
+	drains shutdown.Group,
 ) error {
-	s := &sideRun{axRuntime: axRuntime, starter: starter, printout: printout, tryAdd: tryAdd}
+	s := &sideRun{axRuntime: axRuntime, starter: starter, printout: printout, drains: drains}
 	if _, err := axRuntime.Subscribe(asynx.Topic("runtime.side_begun.*"), s.onBegun); err != nil {
 		return fmt.Errorf("side run: subscribe: %w", err)
 	}
@@ -40,19 +41,14 @@ func (s *sideRun) onBegun(
 	ctx context.Context,
 	evt asynxModels.Event[domainRuntime.ArrowRuntime],
 ) {
-	done, ok := s.tryAdd()
-	if !ok {
-		return
-	}
-	go s.run(context.WithoutCancel(ctx), evt.Aggregate, done)
+	ctx = context.WithoutCancel(ctx)
+	s.drains.Go(ctx, func(context.Context) { s.run(ctx, evt.Aggregate) })
 }
 
 func (s *sideRun) run(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
-	done func(),
 ) {
-	defer done()
 	run := *rt.SideRun
 	file := s.printout.Open(ctx, rt.Ref, run.Method, run.ID)
 	defer s.printout.Close(ctx, rt.Ref, run.Method, run.ID)

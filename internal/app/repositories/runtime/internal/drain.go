@@ -35,9 +35,7 @@ func (d *drain) execution(
 func (d *drain) adopted(
 	ctx context.Context,
 	exec wizardPkg.Execution,
-	done func(),
 ) {
-	defer done()
 	d.execution(ctx, exec)
 	if d.hooks.Printout != nil {
 		d.hooks.Printout.Close(ctx, d.ns, d.method, d.executionID)

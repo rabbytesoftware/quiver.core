@@ -14,7 +14,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/appwatch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/draining"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/siderun"
@@ -168,7 +167,7 @@ type runtimeRepository struct {
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
 	netbridge             netbridge.Netbridge
-	draining              draining.Draining
+	drains                shutdown.Group
 	printout              printout.Printout
 	reactions             runtimeinternal.CatalogHooks
 }
@@ -207,7 +206,7 @@ func New(
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
-		draining:              draining.New(),
+		drains:                shutdown.NewGroup(),
 		AppWatch: appwatch.New(
 			axRuntime, w, v, listArrows, os, appwatch.Every(appwatch.Interval(appWatchInterval)),
 		),
@@ -225,7 +224,7 @@ func New(
 		SurfaceReady:          surfaceReady,
 		CloseSurface:          closeSurface,
 		Printout:              repo.printout,
-		Await:                 repo.draining.AddAwaited,
+		Drains:                repo.drains,
 	}
 
 	if err := repo.react(); err != nil {
@@ -237,8 +236,8 @@ func New(
 
 func (s *runtimeRepository) react() error {
 	return errors.Join(
-		runtimeinternal.RegisterReactions(s.axRuntime, s.reactions, s.wizard, s.draining.Add),
-		siderun.SideRun(s.axRuntime, s.wizard, s.printout, s.draining.AddAwaited),
+		runtimeinternal.RegisterReactions(s.axRuntime, s.reactions, s.wizard),
+		siderun.SideRun(s.axRuntime, s.wizard, s.printout, s.drains),
 	)
 }
 
@@ -268,7 +267,7 @@ func (s *runtimeRepository) Shutdown(
 ) error {
 	return shutdown.Split(ctx, "runtime shutdown", []shutdown.Phase{
 		{Name: "wizard", Run: s.shutdownWizard},
-		{Name: "drain", Run: s.draining.Wait},
+		{Name: "drain", Run: s.drains.Stop},
 		{Name: "aggregate", Run: s.axRuntime.Shutdown},
 	})
 }

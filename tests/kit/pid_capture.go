@@ -66,9 +66,12 @@ func newPIDCapturingWizard(w wizard.Wizard, pids *pidRegistry) wizard.Wizard {
 	return &pidCapturingWizard{Wizard: w, pids: pids}
 }
 
-func (w *pidCapturingWizard) Start(ctx context.Context, req wizard.RunRequest) wizard.Execution {
+func (w *pidCapturingWizard) Start(
+	ctx context.Context,
+	req wizard.RunRequest,
+) wizard.Execution {
 	exec := w.Wizard.Start(ctx, req)
-	if wizard.IsOneShotMethod(req.Method) {
+	if !isWatched(req) {
 		return exec
 	}
 	return &pidSniffingExecution{
@@ -76,6 +79,13 @@ func (w *pidCapturingWizard) Start(ctx context.Context, req wizard.RunRequest) w
 		ns:        req.Namespace.String(),
 		pids:      w.pids,
 	}
+}
+
+func isWatched(
+	req wizard.RunRequest,
+) bool {
+	req.Steps = nil
+	return !wizard.EndsWithCore(req)
 }
 
 func (w *pidCapturingWizard) Attach(

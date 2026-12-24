@@ -8,9 +8,9 @@ import (
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/draining"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
@@ -40,7 +40,7 @@ func NewTestable(
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
-		draining:              draining.New(),
+		drains:                shutdown.NewGroup(),
 	}
 	repo.Launch = launch.New(axRuntime, asm, repo.GetRuntime)
 	repo.printout = printout.New(&mocks.Transcript{}, repo.GetRuntime)
@@ -50,6 +50,7 @@ func NewTestable(
 		MarkInstalled:   markInstalled,
 		MarkUninstalled: markUninstalled,
 		MarkLastUsed:    markLastUsed,
+		Drains:          repo.drains,
 	}
 	if len(reconcileVersionBadge) > 0 {
 		repo.reactions.ReconcileVersionBadge = reconcileVersionBadge[0]
