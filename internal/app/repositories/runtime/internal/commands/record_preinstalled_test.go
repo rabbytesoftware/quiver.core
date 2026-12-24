@@ -12,7 +12,9 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func TestRecordPreinstalled_Metadata(t *testing.T) {
+func TestRecordPreinstalled_Metadata(
+	t *testing.T,
+) {
 	ns := testNs()
 	cmd := commands.RecordPreinstalled{Namespace: ns}
 
@@ -21,10 +23,9 @@ func TestRecordPreinstalled_Metadata(t *testing.T) {
 	assert.True(t, cmd.ShouldSnapshot())
 }
 
-// TestRecordPreinstalled_NoAggregate_CreatesReady is the case the whole feature
-// turns on: a namespace with no runtime at all lands directly at Ready, with no
-// execution ever having happened.
-func TestRecordPreinstalled_NoAggregate_CreatesReady(t *testing.T) {
+func TestRecordPreinstalled_NoAggregate_CreatesReady(
+	t *testing.T,
+) {
 	ns := testNs()
 	cmd := commands.RecordPreinstalled{Namespace: ns}
 
@@ -37,13 +38,17 @@ func TestRecordPreinstalled_NoAggregate_CreatesReady(t *testing.T) {
 	assert.Nil(t, next.LastReturn)
 }
 
-func TestRecordPreinstalled_EmptyRef_TreatedAsNoAggregate(t *testing.T) {
+func TestRecordPreinstalled_EmptyRef_TreatedAsNoAggregate(
+	t *testing.T,
+) {
 	cmd := commands.RecordPreinstalled{Namespace: testNs()}
 
 	require.NoError(t, cmd.Validate(&domainRuntime.ArrowRuntime{}))
 }
 
-func TestRecordPreinstalled_FromAbsent_Ready(t *testing.T) {
+func TestRecordPreinstalled_FromAbsent_Ready(
+	t *testing.T,
+) {
 	ns := testNs()
 	current := &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateAbsent}
 	cmd := commands.RecordPreinstalled{Namespace: ns}
@@ -52,10 +57,9 @@ func TestRecordPreinstalled_FromAbsent_Ready(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateReady, cmd.EmitEvent(current).State)
 }
 
-// TestRecordPreinstalled_FromReady_IsIdempotent: Add writes the runtime before
-// the catalog row, so an Add that fails afterwards leaves a Ready runtime the
-// next Add has to be able to converge on rather than trip over.
-func TestRecordPreinstalled_FromReady_IsIdempotent(t *testing.T) {
+func TestRecordPreinstalled_FromReady_IsIdempotent(
+	t *testing.T,
+) {
 	ns := testNs()
 	ret := &domainRuntime.Return{Method: domain.MethodInstall}
 	current := &domainRuntime.ArrowRuntime{
@@ -75,7 +79,9 @@ func TestRecordPreinstalled_FromReady_IsIdempotent(t *testing.T) {
 	assert.Equal(t, []domain.Namespace{"a/b/c@v1"}, next.PendingDepSync.AddedDeps)
 }
 
-func TestRecordPreinstalled_Validate_RejectsRunningExecution(t *testing.T) {
+func TestRecordPreinstalled_Validate_RejectsRunningExecution(
+	t *testing.T,
+) {
 	ns := testNs()
 	current := &domainRuntime.ArrowRuntime{
 		Ref:       ns,
@@ -89,7 +95,9 @@ func TestRecordPreinstalled_Validate_RejectsRunningExecution(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-func TestRecordPreinstalled_Validate_RejectsOtherStates(t *testing.T) {
+func TestRecordPreinstalled_Validate_RejectsOtherStates(
+	t *testing.T,
+) {
 	ns := testNs()
 	testCases := []struct {
 		name  string
@@ -105,7 +113,9 @@ func TestRecordPreinstalled_Validate_RejectsOtherStates(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			err := commands.RecordPreinstalled{Namespace: ns}.Validate(
 				&domainRuntime.ArrowRuntime{Ref: ns, State: tc.state},
 			)
@@ -116,7 +126,9 @@ func TestRecordPreinstalled_Validate_RejectsOtherStates(t *testing.T) {
 	}
 }
 
-func TestRecordPreinstalled_ThroughAsynx_CreatesReadyAggregate(t *testing.T) {
+func TestRecordPreinstalled_ThroughAsynx_CreatesReadyAggregate(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 
@@ -130,7 +142,9 @@ func TestRecordPreinstalled_ThroughAsynx_CreatesReadyAggregate(t *testing.T) {
 	assert.Nil(t, got.Execution)
 }
 
-func TestRecordPreinstalled_ThroughAsynx_TwiceStaysReady(t *testing.T) {
+func TestRecordPreinstalled_ThroughAsynx_TwiceStaysReady(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 
@@ -144,9 +158,9 @@ func TestRecordPreinstalled_ThroughAsynx_TwiceStaysReady(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-// TestRecordPreinstalled_ThroughAsynx_MidInstall_Rejected: a detection must
-// never be able to overwrite an install that is actually in flight.
-func TestRecordPreinstalled_ThroughAsynx_MidInstall_Rejected(t *testing.T) {
+func TestRecordPreinstalled_ThroughAsynx_MidInstall_Rejected(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	seedRuntime(t, ax, ns, nil)

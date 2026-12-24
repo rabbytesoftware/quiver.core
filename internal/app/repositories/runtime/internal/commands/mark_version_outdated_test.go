@@ -12,7 +12,9 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func TestMarkVersionOutdated_Metadata(t *testing.T) {
+func TestMarkVersionOutdated_Metadata(
+	t *testing.T,
+) {
 	ns := testNs()
 	cmd := commands.MarkVersionOutdated{Namespace: ns}
 
@@ -22,7 +24,9 @@ func TestMarkVersionOutdated_Metadata(t *testing.T) {
 	assert.True(t, cmd.ShouldSnapshot())
 }
 
-func TestMarkVersionOutdated_FromReady_SetsOutdated(t *testing.T) {
+func TestMarkVersionOutdated_FromReady_SetsOutdated(
+	t *testing.T,
+) {
 	ns := testNs()
 	current := &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateReady}
 	cmd := commands.MarkVersionOutdated{Namespace: ns}
@@ -34,10 +38,9 @@ func TestMarkVersionOutdated_FromReady_SetsOutdated(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateOutdated, next.State)
 }
 
-// The whole reason this command exists rather than MarkOutdated: a newer
-// release existing is not a dependency-graph change, so it must never invent a
-// PendingDepSync.
-func TestMarkVersionOutdated_NeverInventsPendingDepSync(t *testing.T) {
+func TestMarkVersionOutdated_NeverInventsPendingDepSync(
+	t *testing.T,
+) {
 	ns := testNs()
 	current := &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateReady}
 
@@ -47,9 +50,9 @@ func TestMarkVersionOutdated_NeverInventsPendingDepSync(t *testing.T) {
 		"version drift must not read downstream as a dependency sync that changed nothing")
 }
 
-// The other half of keeping the two concepts apart: a dep sync that really is
-// pending survives a version check firing on the same arrow.
-func TestMarkVersionOutdated_CarriesPendingDepSyncThrough(t *testing.T) {
+func TestMarkVersionOutdated_CarriesPendingDepSyncThrough(
+	t *testing.T,
+) {
 	ns := testNs()
 	sync := &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{"a/b/c@v1"}}
 	ret := &domainRuntime.Return{Method: domain.MethodInstall}
@@ -66,9 +69,9 @@ func TestMarkVersionOutdated_CarriesPendingDepSyncThrough(t *testing.T) {
 	assert.Equal(t, ret, next.LastReturn, "an existing return history survives")
 }
 
-// Re-marking must converge, not trip: a later check that finds a different
-// recommended ref sends this again while the runtime already sits at Outdated.
-func TestMarkVersionOutdated_FromOutdated_IsIdempotent(t *testing.T) {
+func TestMarkVersionOutdated_FromOutdated_IsIdempotent(
+	t *testing.T,
+) {
 	ns := testNs()
 	current := &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateOutdated}
 	cmd := commands.MarkVersionOutdated{Namespace: ns}
@@ -77,10 +80,9 @@ func TestMarkVersionOutdated_FromOutdated_IsIdempotent(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateOutdated, cmd.EmitEvent(current).State)
 }
 
-// Unlike MarkOutdated, this must refuse to conjure a runtime aggregate out of
-// nothing: a version check runs for any namespace GetDetail is asked about,
-// including ones nobody ever installed.
-func TestMarkVersionOutdated_Validate_RejectsNoAggregate(t *testing.T) {
+func TestMarkVersionOutdated_Validate_RejectsNoAggregate(
+	t *testing.T,
+) {
 	cmd := commands.MarkVersionOutdated{Namespace: testNs()}
 
 	require.Error(t, cmd.Validate(nil))
@@ -91,9 +93,9 @@ func TestMarkVersionOutdated_Validate_RejectsNoAggregate(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-// Validate rejects nil, so asynx never reaches EmitEvent with one. It still
-// must not panic if anything ever calls it directly.
-func TestMarkVersionOutdated_EmitEvent_NilCurrent_NoPanic(t *testing.T) {
+func TestMarkVersionOutdated_EmitEvent_NilCurrent_NoPanic(
+	t *testing.T,
+) {
 	ns := testNs()
 
 	next := commands.MarkVersionOutdated{Namespace: ns}.EmitEvent(nil)
@@ -103,7 +105,9 @@ func TestMarkVersionOutdated_EmitEvent_NilCurrent_NoPanic(t *testing.T) {
 	assert.Nil(t, next.LastReturn)
 }
 
-func TestMarkVersionOutdated_Validate_RejectsInFlightExecution(t *testing.T) {
+func TestMarkVersionOutdated_Validate_RejectsInFlightExecution(
+	t *testing.T,
+) {
 	ns := testNs()
 	current := &domainRuntime.ArrowRuntime{
 		Ref:       ns,
@@ -117,7 +121,9 @@ func TestMarkVersionOutdated_Validate_RejectsInFlightExecution(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-func TestMarkVersionOutdated_Validate_RejectsOtherStates(t *testing.T) {
+func TestMarkVersionOutdated_Validate_RejectsOtherStates(
+	t *testing.T,
+) {
 	ns := testNs()
 	testCases := []struct {
 		name  string
@@ -135,7 +141,9 @@ func TestMarkVersionOutdated_Validate_RejectsOtherStates(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			err := commands.MarkVersionOutdated{Namespace: ns}.Validate(
 				&domainRuntime.ArrowRuntime{Ref: ns, State: tc.state},
 			)
@@ -146,7 +154,9 @@ func TestMarkVersionOutdated_Validate_RejectsOtherStates(t *testing.T) {
 	}
 }
 
-func TestMarkVersionOutdated_ThroughAsynx_ReadyBecomesOutdated(t *testing.T) {
+func TestMarkVersionOutdated_ThroughAsynx_ReadyBecomesOutdated(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
@@ -160,7 +170,9 @@ func TestMarkVersionOutdated_ThroughAsynx_ReadyBecomesOutdated(t *testing.T) {
 	assert.Nil(t, got.PendingDepSync)
 }
 
-func TestMarkVersionOutdated_ThroughAsynx_NoAggregate_Rejected(t *testing.T) {
+func TestMarkVersionOutdated_ThroughAsynx_NoAggregate_Rejected(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 
 	_, err := ax.SendWait(context.Background(), commands.MarkVersionOutdated{Namespace: testNs()})
