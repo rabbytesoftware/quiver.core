@@ -1,10 +1,11 @@
-package commands
+package stop
 
 import (
 	"fmt"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -37,5 +38,5 @@ func (c TakeBack) Validate(
 func (c TakeBack) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	return takenBack(current, *current.Process)
+	return row.TakenBack(current, *current.Process)
 }

@@ -1,7 +1,7 @@
 package commands
 
 import (
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -30,7 +30,7 @@ func (c RestartExecution) ShouldSnapshot() bool {
 }
 
 func (c RestartExecution) Validate(current *domainRuntime.ArrowRuntime) error {
-	return requireCurrentExecution("restart execution", current, c.ExecutionID)
+	return row.RequireCurrent("restart execution", current, c.ExecutionID)
 }
 
 func (c RestartExecution) EmitEvent(
@@ -40,7 +40,7 @@ func (c RestartExecution) EmitEvent(
 	next.Execution = &domainRuntime.Execution{
 		ID:        current.Execution.ID,
 		Method:    current.Execution.Method,
-		Steps:     progress.Initial(c.Steps),
+		Steps:     row.Pending(c.Steps),
 		Variables: current.Execution.Variables,
 		WorkDir:   current.Execution.WorkDir,
 		Ports:     current.Execution.Ports,

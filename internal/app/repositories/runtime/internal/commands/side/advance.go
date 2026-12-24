@@ -5,7 +5,7 @@ import (
 
 	asynxModels "github.com/char2cs/asynx/models"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -49,7 +49,7 @@ func (c Advance) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
 	run := *current.SideRun
-	run.Steps = progress.Change{
+	run.Steps = row.StepChange{
 		Status: c.ToStatus,
 		Error:  c.Error,
 		Note:   c.Note,

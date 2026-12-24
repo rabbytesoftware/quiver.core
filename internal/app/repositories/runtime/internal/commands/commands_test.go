@@ -13,6 +13,7 @@ import (
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -507,7 +508,7 @@ func TestRecoverInterrupted_Stopping_SetsReady(t *testing.T) {
 	require.NoError(t, err)
 
 	// Stop via dedicated command
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.NoError(t, err)
 
 	_, err = ax.SendWait(context.Background(), commands.RecoverInterrupted{Namespace: ns})
@@ -1127,7 +1128,7 @@ func TestBeginStop_FromRunning_SetsStopping(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
@@ -1151,7 +1152,7 @@ func TestBeginStop_CarriesPIDFromRunning(
 	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, Process: started(42)})
 	require.NoError(t, err)
 
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
@@ -1172,7 +1173,7 @@ func TestBeginStop_FromDetached_SetsStopping(t *testing.T) {
 	_, err = ax.SendWait(context.Background(), commands.RecordDetached{Namespace: ns})
 	require.NoError(t, err)
 
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
@@ -1185,7 +1186,7 @@ func TestBeginStop_NotFromRunning_Fails(t *testing.T) {
 	ns := domain.Namespace("github.com/user/stop-ready@v1")
 	seedReadyRuntime(t, ax, ns)
 
-	_, err := ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err := ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 }
@@ -1199,11 +1200,11 @@ func TestBeginStop_AlreadyStopping_Fails(t *testing.T) {
 		Namespace: ns, Method: domain.MethodExecute,
 	})
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.NoError(t, err)
 
 	// Double-stop must fail
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 }
@@ -1487,7 +1488,7 @@ func TestBeginCommands_CarryTheExecutionID(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "run", got.Execution.ID)
 
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns, ExecutionID: "stop"})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns, ExecutionID: "stop"})
 	require.NoError(t, err)
 	got, err = ax.Get(context.Background(), ns.String())
 	require.NoError(t, err)
@@ -1587,7 +1588,7 @@ func TestBeginStop_NoRuntime_Fails(t *testing.T) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/stop-missing@v1")
 
-	_, err := ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err := ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 }

@@ -88,7 +88,7 @@ The graph repository has no subscription of its own: its edges are written by th
 | Pattern | Where registered | Purpose |
 |---|---|---|
 | `runtime.begun.*` | `runtime/internal/reactions.go::RegisterReactions()` | Starts a `wizard.Start()` execution, or follows a process that was adopted with `wizard.Attach()`, and a goroutine that drains its events back into Asynx via `AdvanceStep`, `RecordPID`, and `EndExecution` commands. Once the run has started or is followed, and again once it has ended, it settles the arrow's ports ([netbridge.md §9](netbridge.md)) |
-| `runtime.side_begun.*` | `runtime/internal/siderun/siderun.go::SideRun()` | Runs a method beside a running arrow and records it with `AdvanceSideStep` and `EndSide`. It settles the ports at its start and end too |
+| `runtime.side_begun.*` | `runtime/internal/siderun/siderun.go::SideRun()` | Runs a method beside a running arrow and records it with `side.Advance` and `side.End`. It settles the ports at its start and end too |
 | `runtime.side_*` | `runtime/internal/hooks.go::OnSideChanged()` (callback API) | The run beside the arrow began, moved on or ended — wired to hub and to nothing else |
 | `runtime.*` | `runtime/internal/reactions.go` | Tells `runtime/internal/stopping` that a runtime has changed, so a start that waits for a stopping service looks at its state again |
 | `runtime.begun.*` | `runtime/internal/hooks.go::OnRuntimeBegun()` (callback API) | Public registration shape — wired to hub |
@@ -253,7 +253,7 @@ sequenceDiagram
   User->>UC: Stop(namespace)
   UC->>Repo: BeginStop(ns)
   Repo->>Repo: assemble _stop steps from manifest
-  Repo->>AX: Send(BeginStop)
+  Repo->>AX: Send(stop.Begin)
   Note over AX: precondition: state ∈ {Running, Detached}<br/>retries on ErrPipelineFailed<br/>(a conflict with a second process, or any other pipeline failure)
   AX->>AX: emit runtime.begun.<ns> (state=Stopping, method=_stop, with the run it stops)
   AX-)Reac: dispatch
@@ -268,7 +268,7 @@ sequenceDiagram
 
 Two runs are drained during a stop:
 
-1. The run that is stopped. It starts no further step, and when its process ends its drain finds that the row belongs to the stop. It then sends `EndStopped`, which marks that run as over inside the row (`Execution.Stops`), and its event `runtime.stopped.<ns>` has a name of its own so nothing takes it for the end of the arrow.
+1. The run that is stopped. It starts no further step, and when its process ends its drain finds that the row belongs to the stop. It then sends `stop.EndRun`, which marks that run as over inside the row (`Execution.Stops`), and its event `runtime.stopped.<ns>` has a name of its own so nothing takes it for the end of the arrow.
 2. The `_stop` run. It decides: its end is the only `runtime.ended.<ns>`.
 
 When the stop didn't end the program, `EndExecution` carries what still runs. The row is `running` again with the run that was being stopped, and `LastReturn` is the failed `_stop`. That event is broadcast like every other end, so a client that waits for the stop learns that it failed, and nothing has to ask. Nothing that reacts to a stopped arrow happens then: no dependency is stopped, nothing is uninstalled, and an update that needed the stop is refused with `ErrStateViolation`. If the program ends by itself later, the drain that follows it sends the usual end, and the row is `ready`.
@@ -290,11 +290,11 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 | `Running` | the same one, no interface | none: the wizard follows it again and the run goes on |
 | `Running` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
 | `Running` | gone, or another program | `RecoverInterrupted` (state → Ready) |
-| `Stopping` | the same one, no interface | `TakeBack` → `runtime.recovered.<ns>` (state → Running, with the run that was being stopped) |
+| `Stopping` | the same one, no interface | `stop.TakeBack` → `runtime.recovered.<ns>` (state → Running, with the run that was being stopped) |
 | `Stopping` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
 | `Stopping` | gone | `RecoverInterrupted` (state → Ready) |
 | `Draining` / `Installing` / `Uninstalling` / `Updating` | ended if its step had an interface | `RecoverInterrupted` (state → Ready for draining, Absent for the others) |
-| any state, with a method beside the arrow | ended | `EndSide{cancelled}` → `runtime.side_ended.<ns>`, before the row itself is looked at |
+| any state, with a method beside the arrow | ended | `side.End{cancelled}` → `runtime.side_ended.<ns>`, before the row itself is looked at |
 | `Running`, saved without a birth | its number is in use | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
 | `Ready` / `Absent` / `Detached` / `Removed` / `Outdated` | — | none |
 

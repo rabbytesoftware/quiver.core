@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -59,7 +60,7 @@ func TestEveryCommand_WithARunBeside_CarriesItAndTheProcessUntilItsRunIsOver(
 		"advance_step":           {busyRow(domain.ArrowStateRunning, domain.MethodExecute), commands.AdvanceStep{Namespace: ns, ExecutionID: "main"}, held},
 		"begin_execution":        {busyRow(domain.ArrowStateReady, ""), commands.BeginExecution{Namespace: ns, Method: domain.MethodExecute}, nil},
 		"begin_install":          {busyRow(domain.ArrowStateAbsent, ""), commands.BeginInstall{Namespace: ns}, nil},
-		"begin_stop":             {busyRow(domain.ArrowStateRunning, domain.MethodExecute), commands.BeginStop{Namespace: ns}, held},
+		"begin_stop":             {busyRow(domain.ArrowStateRunning, domain.MethodExecute), stop.Begin{Namespace: ns}, held},
 		"begin_uninstall":        {busyRow(domain.ArrowStateReady, ""), commands.BeginUninstall{Namespace: ns}, nil},
 		"begin_update":           {busyRow(domain.ArrowStateReady, ""), commands.BeginUpdate{Namespace: ns}, nil},
 		"clear_surface":          {withSurface(busyRow(domain.ArrowStateRunning, domain.MethodExecute)), commands.ClearSurface{Namespace: ns, ExecutionID: "main"}, held},

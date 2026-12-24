@@ -1,7 +1,7 @@
 package side
 
 import (
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -35,6 +35,6 @@ func (c End) EmitEvent(
 ) domainRuntime.ArrowRuntime {
 	next := *current
 	next.SideRun = nil
-	next.LastSideReturn = progress.Return(*current.SideRun, c.Outcome)
+	next.LastSideReturn = row.Return(*current.SideRun, c.Outcome)
 	return next
 }

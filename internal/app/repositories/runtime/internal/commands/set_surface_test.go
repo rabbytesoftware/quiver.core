@@ -10,6 +10,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -120,7 +121,7 @@ func TestSurface_DroppedByRestartExecution(t *testing.T) {
 
 func TestSurface_DroppedByBeginStop(t *testing.T) {
 	ax, ns := runningWithSurface(t)
-	_, err := ax.Send(context.Background(), commands.BeginStop{Namespace: ns, ExecutionID: "stop-1"})
+	_, err := ax.Send(context.Background(), stop.Begin{Namespace: ns, ExecutionID: "stop-1"})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())

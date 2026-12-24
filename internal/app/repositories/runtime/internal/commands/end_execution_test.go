@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -13,7 +14,7 @@ import (
 func stoppingRow(
 	from domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	return commands.BeginStop{Namespace: testNs(), ExecutionID: "stop"}.EmitEvent(&from)
+	return stop.Begin{Namespace: testNs(), ExecutionID: "stop"}.EmitEvent(&from)
 }
 
 func TestEndExecution_TheProgramGoesOn_IsRunningAgain(

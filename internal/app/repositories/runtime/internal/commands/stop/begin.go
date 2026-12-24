@@ -1,11 +1,11 @@
-package commands
+package stop
 
 import (
 	"fmt"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -13,7 +13,7 @@ import (
 
 const quitTitle = "Quit"
 
-type BeginStop struct {
+type Begin struct {
 	Namespace   domain.Namespace
 	ExecutionID string
 	Steps       []domainStep.Step
@@ -21,11 +21,11 @@ type BeginStop struct {
 	WorkDir     string
 }
 
-func (c BeginStop) AggregateID() string  { return c.Namespace.String() }
-func (c BeginStop) EventName() string    { return "runtime.begun." + c.Namespace.String() }
-func (c BeginStop) ShouldSnapshot() bool { return true }
+func (c Begin) AggregateID() string  { return c.Namespace.String() }
+func (c Begin) EventName() string    { return "runtime.begun." + c.Namespace.String() }
+func (c Begin) ShouldSnapshot() bool { return true }
 
-func (c BeginStop) Validate(
+func (c Begin) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
 	if current == nil || current.Ref == "" {
@@ -40,16 +40,16 @@ func (c BeginStop) Validate(
 	return nil
 }
 
-func (c BeginStop) EmitEvent(
+func (c Begin) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	next := carried(current)
+	next := row.Carried(current)
 	next.Ref = c.Namespace
 	next.State = domain.ArrowStateStopping
 	next.Execution = &domainRuntime.Execution{
 		ID:        c.ExecutionID,
 		Method:    domain.MethodStop,
-		Steps:     progress.Initial(c.stepsFor(next)),
+		Steps:     row.Pending(c.stepsFor(next)),
 		Variables: c.Variables,
 		WorkDir:   c.WorkDir,
 		Stops:     next.Execution,
@@ -59,7 +59,7 @@ func (c BeginStop) EmitEvent(
 	return next
 }
 
-func (c BeginStop) stepsFor(
+func (c Begin) stepsFor(
 	current domainRuntime.ArrowRuntime,
 ) []domainStep.Step {
 	hasProgram := current.Process != nil || current.Execution != nil
@@ -76,13 +76,4 @@ func idOf(
 		return domainRuntime.ProcessID{}
 	}
 	return process.ProcessID
-}
-
-func executionOf(
-	current *domainRuntime.ArrowRuntime,
-) domainRuntime.Execution {
-	if current == nil || current.Execution == nil {
-		return domainRuntime.Execution{}
-	}
-	return *current.Execution
 }

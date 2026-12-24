@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -47,7 +48,7 @@ func TestAdvanceStep_AStepOfTheStopEnds_KeepsTheProgramToStop(
 ) {
 	row := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
 	saves := domainStep.NewRunStep("Save", "save.sh", false, "", true)
-	stopping := commands.BeginStop{ExecutionID: "stop", Steps: []domainStep.Step{saves}}.EmitEvent(&row)
+	stopping := stop.Begin{ExecutionID: "stop", Steps: []domainStep.Step{saves}}.EmitEvent(&row)
 	saving := commands.RecordPID{ExecutionID: "stop", Process: started(9)}.EmitEvent(&stopping)
 
 	got := commands.AdvanceStep{ExecutionID: "stop", ToStatus: domainRuntime.StepStatusCompleted}.EmitEvent(&saving)

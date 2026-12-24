@@ -1,8 +1,8 @@
-package commands
+package row
 
 import domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 
-func withRun(
+func WithRun(
 	current *domainRuntime.ArrowRuntime,
 	run domainRuntime.Execution,
 ) domainRuntime.ArrowRuntime {
@@ -14,5 +14,19 @@ func withRun(
 	stop := *current.Execution
 	stop.Stops = &run
 	next.Execution = &stop
+	return next
+}
+
+func WithoutProgram(
+	current *domainRuntime.ArrowRuntime,
+	run domainRuntime.Execution,
+) domainRuntime.ArrowRuntime {
+	ended := run.ProcessID
+	run.ProcessID, run.Group = domainRuntime.ProcessID{}, 0
+
+	next := WithRun(current, run)
+	if next.Process != nil && next.Process.ProcessID == ended {
+		next.Process = nil
+	}
 	return next
 }

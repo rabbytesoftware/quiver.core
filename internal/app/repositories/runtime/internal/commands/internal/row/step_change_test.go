@@ -1,11 +1,11 @@
-package progress_test
+package row_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
@@ -33,8 +33,8 @@ func TestAt_OnlyAFailedRunStep_KeepsItsLastLines(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			before := progress.Initial([]domainStep.Step{runs, tc.step})
-			change := progress.Change{Status: tc.status, Error: &message, Note: &note, Output: "no such file\n"}
+			before := row.Pending([]domainStep.Step{runs, tc.step})
+			change := row.StepChange{Status: tc.status, Error: &message, Note: &note, Output: "no such file\n"}
 
 			got := change.At(before, 1)
 

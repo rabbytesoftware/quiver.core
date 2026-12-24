@@ -1,4 +1,4 @@
-package commands_test
+package stop_test
 
 import (
 	"testing"
@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -18,7 +18,7 @@ func TestTakeBack_CoreEndedDuringTheStop_IsRunningAgain(
 	running := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
 	running.Process.Group, running.Execution.Group = 4821, 4821
 	row := stoppingRow(running)
-	cmd := commands.TakeBack{Namespace: testNs()}
+	cmd := stop.TakeBack{Namespace: testNs()}
 
 	require.NoError(t, cmd.Validate(&row))
 
@@ -36,6 +36,6 @@ func TestTakeBack_NothingWasBeingStopped_IsRefused(
 	gone.Process = nil
 
 	for _, row := range []*domainRuntime.ArrowRuntime{nil, &running, &gone} {
-		assert.ErrorIs(t, commands.TakeBack{}.Validate(row), asynxModels.ErrValidation)
+		assert.ErrorIs(t, stop.TakeBack{}.Validate(row), asynxModels.ErrValidation)
 	}
 }

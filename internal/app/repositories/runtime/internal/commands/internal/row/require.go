@@ -1,4 +1,4 @@
-package commands
+package row
 
 import (
 	"fmt"
@@ -9,21 +9,31 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func requireCurrentExecution(
+func RequireAlone(
 	op string,
 	current *domainRuntime.ArrowRuntime,
-	executionID string,
 ) error {
-	if err := requireRun(op, current, executionID); err != nil {
-		return err
-	}
-	if current.Execution.ID != executionID {
-		return superseded(op)
+	if current.SideRun != nil {
+		return fmt.Errorf("%s: %w: %w", op, apperrors.NewMethodRunning(current.SideRun.Method), asynxModels.ErrValidation)
 	}
 	return nil
 }
 
-func requireRun(
+func RequireCurrent(
+	op string,
+	current *domainRuntime.ArrowRuntime,
+	executionID string,
+) error {
+	if err := RequireRun(op, current, executionID); err != nil {
+		return err
+	}
+	if current.Execution.ID != executionID {
+		return Superseded(op)
+	}
+	return nil
+}
+
+func RequireRun(
 	op string,
 	current *domainRuntime.ArrowRuntime,
 	executionID string,
@@ -32,12 +42,12 @@ func requireRun(
 		return fmt.Errorf("%s: %w", op, asynxModels.ErrValidation)
 	}
 	if current.Run(executionID) == nil {
-		return superseded(op)
+		return Superseded(op)
 	}
 	return nil
 }
 
-func superseded(
+func Superseded(
 	op string,
 ) error {
 	return fmt.Errorf("%s: %w: %w", op, apperrors.ErrExecutionSuperseded, asynxModels.ErrValidation)

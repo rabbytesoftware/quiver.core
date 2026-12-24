@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -26,7 +27,7 @@ func (c RecordPID) ShouldSnapshot() bool {
 func (c RecordPID) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
-	return requireRun("record pid", current, c.ExecutionID)
+	return row.RequireRun("record pid", current, c.ExecutionID)
 }
 
 func (c RecordPID) EmitEvent(
@@ -35,7 +36,7 @@ func (c RecordPID) EmitEvent(
 	run := *current.Run(c.ExecutionID)
 	run.ProcessID, run.Group = c.Process.ProcessID, c.Process.Group
 
-	next := withRun(current, run)
+	next := row.WithRun(current, run)
 	isStopped := current.Execution.ID != run.ID
 	if isStopped || current.State == domain.ArrowStateRunning {
 		process := c.Process

@@ -236,7 +236,7 @@ flowchart TD
     Same -->|yes| Follow[follow it again, same run]
     SameStop -->|no| Interrupted
     SameStop -->|yes, with an interface| EndIt
-    SameStop -->|yes| Adopt[TakeBack: running again, with the run that was being stopped]
+    SameStop -->|yes| Adopt[stop.TakeBack: running again, with the run that was being stopped]
     EndIt --> Interrupted
     Lost --> Interrupted
 ```

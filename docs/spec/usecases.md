@@ -96,24 +96,24 @@ Four methods watch the versions of installed rows:
 
 Public methods: `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `RuntimeExists`, `GetState`, `GetRuntime`, `ListenEnded`, `MarkOutdated`, `Forget`, `Start`, `Shutdown`, plus `WatchApps`, `StopWatchingApps`, `LookForApps`, `ReadOutput`, `FollowOutput`, `RenameOutput`, `OnSideChanged` and the `OnRuntime*` callbacks (`Begun`, `Ended`, `Recovered`, `Detached`, `PIDRecorded`, `Outdated`, `OutdatedCleared`, `StepAdvanced`).
 
-Commands (one file each in `internal/commands/`):
+Commands (one file each in `internal/commands/`; what stops a run is in `commands/stop`, what runs beside an arrow in `commands/side`, and what they share about a row in `commands/internal/row`):
 
 | Command | Event | Emits state | Validate guard |
 |---------|-------|-------------|----------------|
 | `BeginInstall` | `runtime.begun.<ns>` | `installing` | Only from `absent`/`removed` (or no aggregate) when `Execution == nil`. |
-| `BeginExecution` | `runtime.begun.<ns>` | `running` | Honours `AvailableIn` from manifest; defaults to requiring `ready`. Rejects if execution already active. A custom method on a running arrow is sent as `BeginSide` instead. |
-| `BeginStop` | `runtime.begun.<ns>` | `stopping` | Allowed from `running` or `detached`. Tried up to 5× on `ErrPipelineFailed`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. |
+| `BeginExecution` | `runtime.begun.<ns>` | `running` | Honours `AvailableIn` from manifest; defaults to requiring `ready`. Rejects if execution already active. A custom method on a running arrow is sent as `side.Begin` instead. |
+| `stop.Begin` | `runtime.begun.<ns>` | `stopping` | Allowed from `running` or `detached`. Tried up to 5× on `ErrPipelineFailed`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. |
 | `BeginUninstall` | `runtime.begun.<ns>` | `uninstalling` | Only from `ready` or `outdated` with no active execution and no method beside the arrow. |
 | `BeginUpdate` | `runtime.begun.<ns>` | `updating` | Allowed from `ready` or `outdated`; clears `PendingDepSync`. |
 | `MarkOutdated` | `runtime.outdated.<ns>` | `outdated` | Only from `ready`; sets `PendingDepSync` for the deferred sync flow. |
 | `AdvanceStep` | `runtime.step_advanced.<ns>` | unchanged | Sent by the drain goroutine for each wizard step event. |
 | `RecordPID` | `runtime.pid_recorded.<ns>` | unchanged | Sent on `EventKindPID` from the wizard, with the identity of the process. |
-| `BeginSide` | `runtime.side_begun.<ns>` | unchanged | Only from `running`, one at a time (`ErrMethodRunning`). |
-| `AdvanceSideStep` | `runtime.side_advanced.<ns>` | unchanged | Sent by the run beside the arrow for each step event and for its PID. |
-| `EndSide` | `runtime.side_ended.<ns>` | unchanged | Sent when that run ends. |
+| `side.Begin` | `runtime.side_begun.<ns>` | unchanged | Only from `running`, one at a time (`ErrMethodRunning`). |
+| `side.Advance` | `runtime.side_advanced.<ns>` | unchanged | Sent by the run beside the arrow for each step event and for its PID. |
+| `side.End` | `runtime.side_ended.<ns>` | unchanged | Sent when that run ends. |
 | `AdoptProcess` | `runtime.begun.<ns>` | `running` | Only from a resting state. Sent for an app opened outside Quiver. |
-| `TakeBack` | `runtime.recovered.<ns>` | `running` | Only from `stopping`. Sent during recovery when the arrow's process still runs. |
-| `EndStopped` | `runtime.stopped.<ns>` | unchanged | The run that a stop ends is over. |
+| `stop.TakeBack` | `runtime.recovered.<ns>` | `running` | Only from `stopping`. Sent during recovery when the arrow's process still runs. |
+| `stop.EndRun` | `runtime.stopped.<ns>` | unchanged | The run that a stop ends is over. |
 | `EndExecution` | `runtime.ended.<ns>` | per-method state machine (`stateAfterEnd`), or `running` again after a stop that failed | Sent after the wizard execution finishes. |
 | `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery for a row that was saved without a birth and whose number is in use. |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (per `stableStateFor`) | Resets transient states after a crash. |
@@ -138,7 +138,7 @@ Registered in `internal/reactions.go`:
    - `EventKindStepStarted/Completed/Failed` → `AdvanceStep`, with the last lines of what that step printed when it failed
    - `EventKindPID` → `RecordPID`
    - `EventKindEnded` → loop exits
-4. After the loop, `onEnd` reads `exec.Outcome()`. For `MethodInstall + Success` it calls the injected `markInstalledFn` (which sends `MarkInstalled` to `Asynx[Arrow]`). Then it sends `EndExecution` with the outcome and what a stop left running, or `EndStopped` when a stop holds the row by then.
+4. After the loop, `onEnd` reads `exec.Outcome()`. For `MethodInstall + Success` it calls the injected `markInstalledFn` (which sends `MarkInstalled` to `Asynx[Arrow]`). Then it sends `EndExecution` with the outcome and what a stop left running, or `stop.EndRun` when a stop holds the row by then.
 
 5. **Checksum retry.** `internal/retry.go` wraps the drain. A run of `_install` or `_update` whose outcome is `failed` and one of whose `step.failed` events carried `wizard.ErrChecksumMismatch` (checked with `errors.Is`, never on the message) is retried once, under the same execution, before `EndExecution` is sent: the injected `RefreshManifest` hook re-reads, from the host, the manifest of the release the run is building — the row's `Resolved` for `_install`; for `_update` the target the update began toward, the same ref and commit its `${REF}` names, which the lifecycle remembers (`Lifecycle.UpdateTarget`) — never the row's `Available`, which a check may have moved to a newer release during the run — and stages it with `arrow.RefreshToTarget`, which replaces the vault copy, the `Reassemble` hook re-runs the assembler and `wizard.Plan` with the values the run was given (the ones Quiver computed are left out, so that they are computed again), and `RestartExecution` swaps the new steps in. The retry only starts when the re-assembled steps differ from the ones that failed: a manifest identical to the failing one describes an asset that is genuinely corrupt, so the run fails with its real error. A failed refresh or reassembly, a cancelled context or outcome, a superseded execution and every failure that is not a checksum mismatch also fail normally, and a second mismatch is never retried. The rolling-tag case this exists for: a host re-publishes an asset after the manifest pinning its digest was cached.
 
@@ -150,13 +150,13 @@ Invoked from `Start(ctx)` (called by the container's `Start` hook). Walks every 
 
 #### A method beside a running arrow
 
-`BeginExecution` with a custom method on a running arrow sends `BeginSide`. `internal/siderun` reacts to it, runs the steps with `RunRequest.Beside` and records them in `SideRun` and `LastSideReturn`. The arrow stays `running`, and its own run, its ports and its `LastReturn` are untouched. One such method runs at a time: a second one is refused with `ErrMethodRunning`, and so is one with an interface, as a state violation. If the arrow stops first, the method is left to finish or fail.
+`BeginExecution` with a custom method on a running arrow sends `side.Begin`. `internal/siderun` reacts to it, runs the steps with `RunRequest.Beside` and records them in `SideRun` and `LastSideReturn`. The arrow stays `running`, and its own run, its ports and its `LastReturn` are untouched. One such method runs at a time: a second one is refused with `ErrMethodRunning`, and so is one with an interface, as a state violation. If the arrow stops first, the method is left to finish or fail.
 
 #### Apps opened outside Quiver
 
 `internal/appwatch` compares the programs that run with the ones installed arrows put on the machine (`wizard.Detect`). `WatchApps` does it at start, after recovery, and then every `arrows.app_watch_interval` (default 5 s; `0s` turns it off). `LookForApps` does it once, and the lifecycle calls it before Execute, Update and Uninstall, so an app that was opened a moment ago isn't started twice or removed while it runs. What it finds is recorded with `AdoptProcess`. Only arrows that are at rest and offer a desktop app are looked for.
 
-`Stop` for an arrow without stop steps gets one step from Core, which asks the program to quit. `BeginStop` itself adds it, so it goes by what the row knows when the stop is recorded.
+`Stop` for an arrow without stop steps gets one step from Core, which asks the program to quit. `stop.Begin` itself adds it, so it goes by what the row knows when the stop is recorded.
 
 #### A stop that doesn't end the arrow
 

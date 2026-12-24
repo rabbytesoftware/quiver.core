@@ -10,6 +10,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -249,7 +250,7 @@ func (d *drain) end(
 func (d *drain) isLeftToTheStop(
 	ctx context.Context,
 ) bool {
-	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.EndStopped{Namespace: d.ns, ExecutionID: d.executionID})
+	err := SendRetryingConflicts(ctx, d.axRuntime, stop.EndRun{Namespace: d.ns, ExecutionID: d.executionID})
 	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
 		return false
 	}

@@ -5,7 +5,7 @@ import (
 
 	asynxModels "github.com/char2cs/asynx/models"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -36,7 +36,7 @@ func (c AdvanceStep) ShouldSnapshot() bool {
 func (c AdvanceStep) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
-	if err := requireRun("advance step", current, c.ExecutionID); err != nil {
+	if err := row.RequireRun("advance step", current, c.ExecutionID); err != nil {
 		return err
 	}
 	if c.StepIndex < 0 || c.StepIndex >= len(current.Run(c.ExecutionID).Steps) {
@@ -49,16 +49,16 @@ func (c AdvanceStep) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
 	run := *current.Run(c.ExecutionID)
-	run.Steps = progress.Change{
+	run.Steps = row.StepChange{
 		Status: c.ToStatus,
 		Error:  c.Error,
 		Note:   c.Note,
 		Output: c.Output,
 	}.At(run.Steps, c.StepIndex)
 	if !c.endsProgram(run.Steps[c.StepIndex].Step) {
-		return withRun(current, run)
+		return row.WithRun(current, run)
 	}
-	return withoutProgram(current, run)
+	return row.WithoutProgram(current, run)
 }
 
 func (c AdvanceStep) endsProgram(

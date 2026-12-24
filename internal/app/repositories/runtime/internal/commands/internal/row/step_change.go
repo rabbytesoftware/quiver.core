@@ -1,4 +1,4 @@
-package progress
+package row
 
 import (
 	"slices"
@@ -7,14 +7,14 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-type Change struct {
+type StepChange struct {
 	Status domainRuntime.StepStatus
 	Error  *string
 	Note   *string
 	Output string
 }
 
-func (c Change) At(
+func (c StepChange) At(
 	steps []domainRuntime.StepProgress,
 	index int,
 ) []domainRuntime.StepProgress {
@@ -27,7 +27,7 @@ func (c Change) At(
 	return steps
 }
 
-func (c Change) outputOf(
+func (c StepChange) outputOf(
 	step domainStep.Step,
 ) string {
 	failedRun := c.Status == domainRuntime.StepStatusFailed && step != nil && step.Type() == domainStep.StepTypeRun

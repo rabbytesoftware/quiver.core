@@ -12,6 +12,7 @@ import (
 	repoRuntime "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -180,7 +181,7 @@ func TestDrainExecution_SupersededEnd_DoesNotReconcileBadge(t *testing.T) {
 
 	// A stop takes the arrow over mid-run; the drained execution's end is no
 	// longer the aggregate's current one.
-	_, err := axRuntime.Send(context.Background(), commands.BeginStop{
+	_, err := axRuntime.Send(context.Background(), stop.Begin{
 		Namespace:   ns,
 		ExecutionID: "exec-2",
 		Steps:       domainStep.StepList{testStep()},

@@ -6,8 +6,7 @@ import (
 
 	asynxModels "github.com/char2cs/asynx/models"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/beside"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/progress"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -49,7 +48,7 @@ func (c BeginExecution) Validate(
 	if c.Method == domain.MethodExecute {
 		return nil
 	}
-	return beside.RequireNothing("begin execution", current)
+	return row.RequireAlone("begin execution", current)
 }
 
 func (c BeginExecution) availableFrom(
@@ -77,13 +76,13 @@ func isVersionDriftOutdated(current *domainRuntime.ArrowRuntime) bool {
 func (c BeginExecution) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	next := carried(current)
+	next := row.Carried(current)
 	next.Ref = c.Namespace
 	next.State = domain.ArrowStateRunning
 	next.Execution = &domainRuntime.Execution{
 		ID:        c.ExecutionID,
 		Method:    c.Method,
-		Steps:     progress.Initial(c.Steps),
+		Steps:     row.Pending(c.Steps),
 		Variables: c.Variables,
 		WorkDir:   c.WorkDir,
 		Ports:     c.Ports,

@@ -1,18 +1,18 @@
-package commands_test
+package stop_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-func TestBeginStop_WithoutSteps_AsksWhateverRuns(
+func TestBegin_WithoutSteps_AsksWhateverRuns(
 	t *testing.T,
 ) {
 	quit := domainStep.NewSignalStep("Quit", domainStep.SignalKindGraceful, "", true)
@@ -21,15 +21,15 @@ func TestBeginStop_WithoutSteps_AsksWhateverRuns(
 	starting := domainRuntime.ArrowRuntime{Execution: &domainRuntime.Execution{ID: "main"}}
 	tests := map[string]struct {
 		row  domainRuntime.ArrowRuntime
-		cmd  commands.BeginStop
+		cmd  stop.Begin
 		want []domainRuntime.StepProgress
 	}{
-		"a known process":            {known, commands.BeginStop{}, []domainRuntime.StepProgress{{Step: quit, Status: domainRuntime.StepStatusPending}}},
-		"a run that is only started": {starting, commands.BeginStop{}, []domainRuntime.StepProgress{{Step: quit, Status: domainRuntime.StepStatusPending}}},
-		"steps of its own": {known, commands.BeginStop{Steps: []domainStep.Step{saves}}, []domainRuntime.StepProgress{
+		"a known process":            {known, stop.Begin{}, []domainRuntime.StepProgress{{Step: quit, Status: domainRuntime.StepStatusPending}}},
+		"a run that is only started": {starting, stop.Begin{}, []domainRuntime.StepProgress{{Step: quit, Status: domainRuntime.StepStatusPending}}},
+		"steps of its own": {known, stop.Begin{Steps: []domainStep.Step{saves}}, []domainRuntime.StepProgress{
 			{Step: saves, Status: domainRuntime.StepStatusPending},
 		}},
-		"nothing runs": {domainRuntime.ArrowRuntime{}, commands.BeginStop{}, []domainRuntime.StepProgress{}},
+		"nothing runs": {domainRuntime.ArrowRuntime{}, stop.Begin{}, []domainRuntime.StepProgress{}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(
@@ -40,50 +40,42 @@ func TestBeginStop_WithoutSteps_AsksWhateverRuns(
 	}
 }
 
-func TestBeginStop_StopsTheProgramThatIsRunningNow(
+func TestBegin_StopsTheProgramThatIsRunningNow(
 	t *testing.T,
 ) {
 	running := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
 	betweenPrograms := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
 	betweenPrograms.Process = nil
 
-	got := commands.BeginStop{ExecutionID: "stop"}.EmitEvent(&running)
+	got := stop.Begin{ExecutionID: "stop"}.EmitEvent(&running)
 	assert.Equal(t, program(4821), got.Execution.ProcessID)
 	assert.Equal(t, running.Execution, got.Execution.Stops)
 	assert.Equal(t, running.Process, got.Process)
 
-	assert.False(t, commands.BeginStop{}.EmitEvent(&betweenPrograms).Execution.IsIdentified())
-	assert.False(t, commands.BeginStop{}.EmitEvent(nil).Execution.IsIdentified())
+	assert.False(t, stop.Begin{}.EmitEvent(&betweenPrograms).Execution.IsIdentified())
+	assert.False(t, stop.Begin{}.EmitEvent(nil).Execution.IsIdentified())
 }
 
-func TestBeginStop_KeepsWhatTheRunItStopsHolds(
+func TestBegin_KeepsWhatTheRunItStopsHolds(
 	t *testing.T,
 ) {
-	ax := buildAsynx(t)
-	seedReadyRuntime(t, ax, testNs())
-	_, err := ax.Send(t.Context(), commands.BeginExecution{
+	ready := domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateReady}
+	begun := commands.BeginExecution{
 		Namespace: testNs(), ExecutionID: "run", Method: domain.MethodExecute,
 		Ports: []string{"GAME_PORT"}, Service: true,
-	})
-	require.NoError(t, err)
-	_, err = ax.Send(t.Context(), commands.RecordPID{Namespace: testNs(), ExecutionID: "run", Process: started(42)})
-	require.NoError(t, err)
+	}.EmitEvent(&ready)
+	running := commands.RecordPID{Namespace: testNs(), ExecutionID: "run", Process: started(42)}.EmitEvent(&begun)
 
-	_, err = ax.Send(t.Context(), commands.BeginStop{Namespace: testNs(), ExecutionID: "stop"})
+	got := stop.Begin{Namespace: testNs(), ExecutionID: "stop"}.EmitEvent(&running)
 
-	require.NoError(t, err)
-	got, err := ax.Get(t.Context(), testNs().String())
-	require.NoError(t, err)
 	assert.Equal(t, []string{"GAME_PORT"}, got.Execution.Stops.Ports)
 	assert.True(t, got.Execution.Stops.Service)
 }
 
-func TestBeginStop_OfAProgramThatSurvivedCore(
+func TestBegin_OfAProgramThatSurvivedCore(
 	t *testing.T,
 ) {
-	stop := commands.BeginStop{Namespace: testNs(), ExecutionID: "stop"}
-
-	got := stop.EmitEvent(&domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateDetached})
+	got := stop.Begin{Namespace: testNs(), ExecutionID: "stop"}.EmitEvent(&domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateDetached})
 
 	assert.Equal(t, domainRuntime.ArrowRuntime{
 		Ref: testNs(), State: domain.ArrowStateStopping,

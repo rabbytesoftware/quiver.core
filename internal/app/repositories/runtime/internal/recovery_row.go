@@ -8,6 +8,7 @@ import (
 
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -117,7 +118,7 @@ func (r *recovery) takeBack(
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
 ) {
-	r.record(ctx, rt, runtimecmds.TakeBack{Namespace: ns})
+	r.record(ctx, rt, stop.TakeBack{Namespace: ns})
 	taken, err := r.axRuntime.Get(ctx, ns.String())
 	if err != nil || taken.State != domain.ArrowStateRunning {
 		return

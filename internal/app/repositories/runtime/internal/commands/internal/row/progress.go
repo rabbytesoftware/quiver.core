@@ -1,11 +1,11 @@
-package progress
+package row
 
 import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-func Initial(
+func Pending(
 	steps []domainStep.Step,
 ) []domainRuntime.StepProgress {
 	result := make([]domainRuntime.StepProgress, len(steps))

@@ -10,6 +10,7 @@ import (
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -48,7 +49,7 @@ func seedStoppedOverRun(
 	})
 	require.NoError(t, err)
 
-	_, err = ax.Send(ctx, commands.BeginStop{
+	_, err = ax.Send(ctx, stop.Begin{
 		Namespace:   ns,
 		ExecutionID: "stop",
 		Steps:       domainStep.StepList{domainStep.NewSignalStep("stop", domainStep.SignalKindGraceful, "10s", false)},

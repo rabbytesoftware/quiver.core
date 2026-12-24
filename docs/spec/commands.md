@@ -124,19 +124,19 @@ Every command builds the next row from the current one (`carried`), so the run b
 | `BeginInstall` | `runtime.begun.<ns>` | yes | `current == nil` OR `Execution == nil` AND state is `absent`/`removed` |
 | `BeginUninstall` | `runtime.begun.<ns>` | yes | state is `ready` or `outdated`, `Execution == nil`, no `SideRun` |
 | `BeginExecution` | `runtime.begun.<ns>` | yes | `Execution == nil`; state matches `AvailableIn` (default `ready` when empty); for a custom method, no `SideRun` |
-| `BeginStop` | `runtime.begun.<ns>` | yes | state is `running` or `detached`; not already stopping |
+| `stop.Begin` | `runtime.begun.<ns>` | yes | state is `running` or `detached`; not already stopping |
 | `BeginUpdate` | `runtime.begun.<ns>` | yes | state is `outdated` or `ready`, no `SideRun` |
 | `EndExecution` | `runtime.ended.<ns>` | yes | `Execution` is the run it names |
-| `EndStopped` | `runtime.stopped.<ns>` | yes | a stop holds the row, and the run it names is the one being stopped |
-| `TakeBack` | `runtime.recovered.<ns>` | yes | state is `stopping`, with an `Execution` and a `Process` |
+| `stop.EndRun` | `runtime.stopped.<ns>` | yes | a stop holds the row, and the run it names is the one being stopped |
+| `stop.TakeBack` | `runtime.recovered.<ns>` | yes | state is `stopping`, with an `Execution` and a `Process` |
 | `AdvanceStep` | `runtime.step_advanced.<ns>` | yes | the run it names is the row's, or the one being stopped |
 | `RestartExecution` | `runtime.step_advanced.<ns>` | yes | `Execution != nil` and its id is the current one |
 | `RecordPID` | `runtime.pid_recorded.<ns>` | yes | the run it names is the row's, or the one being stopped |
 | `RecordDetached` | `runtime.detached.<ns>` | yes | current state has a transition to `detached` |
 | `AdoptProcess` | `runtime.begun.<ns>` | yes | the arrow is at rest: `ready`, `detached`, or `outdated` without a `PendingDepSync` |
-| `BeginSide` | `runtime.side_begun.<ns>` | yes | state is `running`, no `SideRun`, and none of its steps opens an interface |
-| `AdvanceSideStep` | `runtime.side_advanced.<ns>` | yes | `SideRun` is the run it names |
-| `EndSide` | `runtime.side_ended.<ns>` | yes | `SideRun` is the run it names |
+| `side.Begin` | `runtime.side_begun.<ns>` | yes | state is `running`, no `SideRun`, and none of its steps opens an interface |
+| `side.Advance` | `runtime.side_advanced.<ns>` | yes | `SideRun` is the run it names |
+| `side.End` | `runtime.side_ended.<ns>` | yes | `SideRun` is the run it names |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | yes | current state is transient (`installing`, `uninstalling`, `updating`, `running`, `stopping`, `draining`) |
 | `MarkOutdated` | `runtime.outdated.<ns>` | yes | aggregate absent OR state is `ready` |
 
@@ -154,7 +154,7 @@ Starts a custom or built-in `_execute`-style method from `ready` (or another whi
 
 It also records `Ports`, the names of the ports this run opens, and `Service`, which is true only when Quiver started the arrow because another one needs it (`runtime.BeginService`). A stop replaces the execution but carries both along: its ports stay open until the arrow has stopped, and the stop of a service is still the stop of a service.
 
-### `BeginStop` (`runtime.begun`)
+### `stop.Begin` (`runtime.begun`)
 
 Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, and replaces `Execution` with the `_stop` method block, which carries the run it ends in `Stops`. A method that runs beside the arrow is left to finish or fail. The repository tries the send up to five times on `ErrPipelineFailed`, then surfaces `ErrStateViolation`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. The running execution's own `AdvanceStep`/`RecordPID` never conflict with it, because Asynx runs the commands of an aggregate one at a time.
 
@@ -178,11 +178,11 @@ Replaces the active execution's steps with fresh ones, all `pending`, and clears
 
 Records the identity of a process the wizard launched, on the run it names. When the run is the arrow's own it is also the arrow's `Process`; a program that a stop step starts changes only the run. `AdvanceStep` takes it away when that step is over.
 
-### `EndStopped` (`runtime.stopped`)
+### `stop.EndRun` (`runtime.stopped`)
 
 The run that a stop ends is over. It is marked so inside the `_stop` (`Stops.IsOver`), and its process is taken off the row. The state doesn't change: the stop decides how it ends.
 
-### `TakeBack` (`runtime.recovered`)
+### `stop.TakeBack` (`runtime.recovered`)
 
 Core was killed while an arrow was being stopped, and the arrow's process still runs. The row is `running` again with the run that was being stopped, so its output and its id stay the same.
 
@@ -190,7 +190,7 @@ Core was killed while an arrow was being stopped, and the arrow's process still 
 
 Makes a resting arrow `running` with a process Core didn't start: an app that was opened outside Quiver. The run is an `_execute` with no steps. The reaction attaches to the process and starts nothing.
 
-### `BeginSide`, `AdvanceSideStep`, `EndSide` (`runtime.side_*`)
+### `side.Begin`, `side.Advance`, `side.End` (`runtime.side_*`)
 
 The run of a method beside a running arrow, one at a time. They change `SideRun` and `LastSideReturn` and nothing else: not the state, not `Execution`, not `LastReturn`. Their events have names of their own, so what reacts to an arrow starting or ending never hears them.
 

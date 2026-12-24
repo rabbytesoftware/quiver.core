@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -33,7 +34,7 @@ func TestRecordPID_StartedWhileItIsStopped_IsTheOneToStop(
 	row.Execution.Steps = []domainRuntime.StepProgress{{Step: window}}
 	row.Execution.ProcessID = domainRuntime.ProcessID{}
 	row.Process = nil
-	stopping := commands.BeginStop{Namespace: testNs(), ExecutionID: "stop"}.EmitEvent(&row)
+	stopping := stop.Begin{Namespace: testNs(), ExecutionID: "stop"}.EmitEvent(&row)
 	cmd := commands.RecordPID{Namespace: testNs(), ExecutionID: "main", Process: started(77)}
 
 	require.NoError(t, cmd.Validate(&stopping))

@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -26,7 +27,7 @@ func (c SetSurface) ShouldSnapshot() bool {
 func (c SetSurface) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
-	return requireRun("set surface", current, c.ExecutionID)
+	return row.RequireRun("set surface", current, c.ExecutionID)
 }
 
 func (c SetSurface) EmitEvent(
@@ -34,5 +35,5 @@ func (c SetSurface) EmitEvent(
 ) domainRuntime.ArrowRuntime {
 	run := *current.Run(c.ExecutionID)
 	run.Surface = &c.Surface
-	return withRun(current, run)
+	return row.WithRun(current, run)
 }

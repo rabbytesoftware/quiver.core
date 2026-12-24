@@ -1,44 +1,45 @@
-package commands
+package stop
 
 import (
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type EndStopped struct {
+type EndRun struct {
 	Namespace   domain.Namespace
 	ExecutionID string
 }
 
-func (c EndStopped) AggregateID() string {
+func (c EndRun) AggregateID() string {
 	return c.Namespace.String()
 }
 
-func (c EndStopped) EventName() string {
+func (c EndRun) EventName() string {
 	return "runtime.stopped." + c.Namespace.String()
 }
 
-func (c EndStopped) ShouldSnapshot() bool {
+func (c EndRun) ShouldSnapshot() bool {
 	return true
 }
 
-func (c EndStopped) Validate(
+func (c EndRun) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
-	if err := requireRun("end stopped", current, c.ExecutionID); err != nil {
+	if err := row.RequireRun("end stopped", current, c.ExecutionID); err != nil {
 		return err
 	}
 	if current.Execution.ID == c.ExecutionID {
-		return superseded("end stopped")
+		return row.Superseded("end stopped")
 	}
 	return nil
 }
 
-func (c EndStopped) EmitEvent(
+func (c EndRun) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
 	run := *current.Run(c.ExecutionID)
 	run.IsOver = true
 	run.Surface = nil
-	return withoutProgram(current, run)
+	return row.WithoutProgram(current, run)
 }

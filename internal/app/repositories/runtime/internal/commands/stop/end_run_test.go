@@ -1,4 +1,4 @@
-package commands_test
+package stop_test
 
 import (
 	"testing"
@@ -7,18 +7,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func TestEndStopped_TheRunIsOverBeforeItsStop(
+func TestEndRun_TheRunIsOverBeforeItsStop(
 	t *testing.T,
 ) {
 	running := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
 	running.Execution.Surface = &domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen}
 	row := stoppingRow(running)
-	cmd := commands.EndStopped{Namespace: testNs(), ExecutionID: "main"}
+	cmd := stop.EndRun{Namespace: testNs(), ExecutionID: "main"}
 
 	require.NoError(t, cmd.Validate(&row))
 	got := cmd.EmitEvent(&row)
@@ -34,13 +34,13 @@ func TestEndStopped_TheRunIsOverBeforeItsStop(
 	assert.True(t, cmd.ShouldSnapshot())
 }
 
-func TestEndStopped_NothingStopsIt_IsSuperseded(
+func TestEndRun_NothingStopsIt_IsSuperseded(
 	t *testing.T,
 ) {
 	running := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
 	stopping := stoppingRow(running)
 
-	require.ErrorIs(t, commands.EndStopped{ExecutionID: "main"}.Validate(&running), apperrors.ErrExecutionSuperseded)
-	require.ErrorIs(t, commands.EndStopped{ExecutionID: "stop"}.Validate(&stopping), apperrors.ErrExecutionSuperseded)
-	assert.ErrorIs(t, commands.EndStopped{ExecutionID: "gone"}.Validate(&stopping), apperrors.ErrExecutionSuperseded)
+	require.ErrorIs(t, stop.EndRun{ExecutionID: "main"}.Validate(&running), apperrors.ErrExecutionSuperseded)
+	require.ErrorIs(t, stop.EndRun{ExecutionID: "stop"}.Validate(&stopping), apperrors.ErrExecutionSuperseded)
+	assert.ErrorIs(t, stop.EndRun{ExecutionID: "gone"}.Validate(&stopping), apperrors.ErrExecutionSuperseded)
 }

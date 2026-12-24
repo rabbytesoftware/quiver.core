@@ -1,11 +1,7 @@
 package side
 
 import (
-	"fmt"
-
-	asynxModels "github.com/char2cs/asynx/models"
-
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -15,7 +11,7 @@ func requireCurrent(
 	executionID string,
 ) error {
 	if current == nil || current.SideRun == nil || current.SideRun.ID != executionID {
-		return fmt.Errorf("%s: %w: %w", op, apperrors.ErrExecutionSuperseded, asynxModels.ErrValidation)
+		return row.Superseded(op)
 	}
 	return nil
 }

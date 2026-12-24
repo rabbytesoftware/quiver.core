@@ -9,6 +9,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -34,7 +35,7 @@ func TestLifecycle_WithARunBeside_IsRefusedAsMethodRunning(
 		})
 	}
 	running := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
-	assert.NoError(t, commands.BeginStop{}.Validate(&running))
+	assert.NoError(t, stop.Begin{}.Validate(&running))
 	assert.NoError(t, commands.BeginExecution{Method: domain.MethodExecute}.Validate(&row))
 }
 

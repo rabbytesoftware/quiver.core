@@ -1,4 +1,4 @@
-package commands
+package row
 
 import (
 	"cmp"
@@ -7,7 +7,7 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func takenBack(
+func TakenBack(
 	current *domainRuntime.ArrowRuntime,
 	process domainRuntime.Process,
 ) domainRuntime.ArrowRuntime {

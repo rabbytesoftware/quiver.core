@@ -12,6 +12,7 @@ import (
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -103,13 +104,13 @@ func TestProbeSurface_StopsWhenTheRunIsOverDuringItsStop(
 	hooks := runtimeinternal.CatalogHooks{
 		SurfaceReady: func(ctx context.Context, _ domain.Namespace, _ domainRuntime.Surface) bool {
 			if calls.Add(1) == 3 {
-				_, err := ax.Send(ctx, commands.BeginStop{
+				_, err := ax.Send(ctx, stop.Begin{
 					Namespace:   probeNs,
 					ExecutionID: "stop",
 					Steps:       domainStep.StepList{domainStep.NewSignalStep("stop", domainStep.SignalKindGraceful, "10s", false)},
 				})
 				assert.NoError(t, err)
-				_, err = ax.Send(ctx, commands.EndStopped{Namespace: probeNs, ExecutionID: testExecutionID})
+				_, err = ax.Send(ctx, stop.EndRun{Namespace: probeNs, ExecutionID: testExecutionID})
 				assert.NoError(t, err)
 			}
 			return false
@@ -244,7 +245,7 @@ func TestProbeSurface_ReadyWhileItIsStopped_IsKeptWithItsRun(
 	t *testing.T,
 ) {
 	ax := newTestRuntimeWithSurface(t)
-	_, err := ax.Send(t.Context(), commands.BeginStop{Namespace: probeNs, ExecutionID: "stop"})
+	_, err := ax.Send(t.Context(), stop.Begin{Namespace: probeNs, ExecutionID: "stop"})
 	require.NoError(t, err)
 	hooks := runtimeinternal.CatalogHooks{
 		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool { return true },

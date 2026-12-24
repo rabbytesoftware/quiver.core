@@ -8,6 +8,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -49,7 +50,7 @@ func TestEveryMethod_InEveryState(
 		"update":            commands.BeginUpdate{},
 		"uninstall":         commands.BeginUninstall{},
 		"execute":           commands.BeginExecution{Method: domain.MethodExecute},
-		"stop":              commands.BeginStop{},
+		"stop":              stop.Begin{},
 		"custom":            commands.BeginExecution{Method: "check"},
 		"custom, running":   commands.BeginExecution{Method: "backup", AvailableIn: running},
 		"beside, running":   side.Begin{Method: "backup"},

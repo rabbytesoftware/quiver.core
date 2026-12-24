@@ -154,7 +154,7 @@ The app layer subscribes to these via `drain` in `internal/app/repositories/runt
 | `pid` | `RecordPID{Process: …}` |
 | `surface` | `SetSurface{Namespace, ExecutionID, Surface}`, then a readiness probe records `ready` (see [surface.md](surface.md)) |
 | `surface.closed` | `ClearSurface{Namespace, ExecutionID}`, then `CloseSurface` releases the socket. Dropped, with nothing released, when the execution has been superseded; sent through the same version-conflict retry as the other commands |
-| `ended` | (loop exits; `EndExecution{Outcome, Left}` follows, or `EndStopped` when a `_stop` has taken the row over by then) |
+| `ended` | (loop exits; `EndExecution{Outcome, Left}` follows, or `stop.EndRun` when a `_stop` has taken the row over by then) |
 
 The Wizard does not call asynx, never knows about step indexing offsets, and never edits aggregate state — the hook layer owns that translation.
 
