@@ -59,6 +59,7 @@ func namedErrors() []namedError {
 		{ErrPlatformNotSupported, CodePlatformNotSupported, constantSentence("no target for the current platform")},
 		{ErrMissingVariable, CodeMissingVariable, nil},
 		{ErrReservedVariable, CodeReservedVariable, error.Error},
+		{ErrPortTaken, CodePortTaken, portTakenSentence},
 		{ErrInvalidConfig, CodeInvalidConfig, error.Error},
 		{ErrInvalidManifest, CodeInvalidManifest, nil},
 		{ErrChannelNotFound, CodeChannelNotFound, error.Error},
@@ -95,6 +96,15 @@ func stateViolationSentence(
 		return violation.Error()
 	}
 	return ErrStateViolation.Error()
+}
+
+func portTakenSentence(
+	err error,
+) string {
+	if taken, ok := errors.AsType[*PortTakenError](err); ok {
+		return taken.Error()
+	}
+	return ErrPortTaken.Error()
 }
 
 func detailOf(

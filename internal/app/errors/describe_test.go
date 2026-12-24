@@ -72,6 +72,7 @@ func TestDescribe_NamedErrors(
 		"ErrPlatformNotSupported":      {apperrors.ErrPlatformNotSupported, "platform_not_supported", "no target for the current platform"},
 		"ErrMissingVariable":           {apperrors.ErrMissingVariable, "missing_variable", "required variable not provided"},
 		"ErrReservedVariable":          {apperrors.ErrReservedVariable, "reserved_variable", "variable is reserved by quiver and cannot be set"},
+		"ErrPortTaken":                 {apperrors.ErrPortTaken, "port_taken", "port is already in use"},
 		"ErrInvalidConfig":             {apperrors.ErrInvalidConfig, "invalid_config", "invalid config"},
 		"ErrWorkDirUnavailable":        {apperrors.ErrWorkDirUnavailable, "work_dir_unavailable", "the folder of the arrow can't be used"},
 		"ErrInvalidManifest":           {apperrors.ErrInvalidManifest, "invalid_manifest", "invalid manifest"},

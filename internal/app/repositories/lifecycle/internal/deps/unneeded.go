@@ -21,24 +21,6 @@ type unneeded struct {
 	) (bool, error)
 }
 
-func (u *unneeded) stop(
-	ctx context.Context,
-	row domain.Namespace,
-) error {
-	state, err := u.runtime.GetState(ctx, row)
-	if err != nil {
-		return fmt.Errorf("get state: %w", err)
-	}
-	if state != domain.ArrowStateRunning {
-		return nil
-	}
-	used, err := u.isUsed(ctx, row)
-	if err != nil || used {
-		return err
-	}
-	return u.runtime.BeginStop(ctx, row)
-}
-
 func (u *unneeded) uninstall(
 	ctx context.Context,
 	row domain.Namespace,

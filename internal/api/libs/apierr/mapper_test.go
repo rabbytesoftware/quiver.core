@@ -52,6 +52,7 @@ func TestFailureOf_Statuses(
 		{apperrors.ErrPlatformNotSupported, http.StatusUnprocessableEntity, "platform_not_supported"},
 		{apperrors.ErrMissingVariable, http.StatusUnprocessableEntity, "missing_variable"},
 		{apperrors.ErrReservedVariable, http.StatusBadRequest, "reserved_variable"},
+		{apperrors.ErrPortTaken, http.StatusUnprocessableEntity, "port_taken"},
 		{apperrors.ErrInvalidConfig, http.StatusUnprocessableEntity, "invalid_config"},
 		{apperrors.ErrInvalidManifest, http.StatusUnprocessableEntity, "invalid_manifest"},
 		{apperrors.ErrChannelNotFound, http.StatusBadRequest, "channel_not_found"},

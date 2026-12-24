@@ -23,7 +23,6 @@ type orphans struct {
 	state       domain.ArrowState
 	dependents  map[domain.Namespace][]domain.Namespace
 	uninstalled []domain.Namespace
-	stopped     []domain.Namespace
 }
 
 func (o *orphans) deps(
@@ -45,10 +44,6 @@ func (o *orphans) deps(
 		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) { return o.state, nil },
 		BeginUninstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
 			o.uninstalled = append(o.uninstalled, ns)
-			return nil
-		},
-		BeginStopFn: func(_ context.Context, ns domain.Namespace) error {
-			o.stopped = append(o.stopped, ns)
 			return nil
 		},
 	}
@@ -118,51 +113,33 @@ func TestRuntimeOnUninstallEnded_JudgesTheRowTheNameMeans(
 	}
 }
 
-func TestRuntimeOnStopEnded_JudgesTheRowTheNameMeans(
+func TestRuntimeOnStopEnded_UninstallsADependencyNobodyNeeds(
 	t *testing.T,
 ) {
+	catalogued := map[domain.Namespace]domain.Namespace{javaOld: javaOld}
 	tests := []struct {
-		name     string
-		given    orphans
-		declared domain.Namespace
-		want     []domain.Namespace
+		name       string
+		dependents map[domain.Namespace][]domain.Namespace
+		want       []domain.Namespace
 	}{
+		{name: "nobody needs it", want: []domain.Namespace{javaOld}},
 		{
-			name: "another version is needed",
-			given: orphans{
-				catalogued: map[domain.Namespace]domain.Namespace{javaOld: javaOld},
-				dependents: map[domain.Namespace][]domain.Namespace{javaNew: {redis}},
-			},
-			declared: javaOld,
-			want:     []domain.Namespace{javaOld},
+			name:       "another version is needed",
+			dependents: map[domain.Namespace][]domain.Namespace{javaNew: {redis}},
+			want:       []domain.Namespace{javaOld},
 		},
-		{
-			name: "this version is needed",
-			given: orphans{
-				catalogued: map[domain.Namespace]domain.Namespace{javaOld: javaOld},
-				dependents: map[domain.Namespace][]domain.Namespace{javaOld: {rollingRow, redis}},
-			},
-			declared: javaOld,
-		},
-		{
-			name: "named without a version",
-			given: orphans{
-				catalogued: map[domain.Namespace]domain.Namespace{javaOld.BareNamespace(): javaNew},
-				dependents: map[domain.Namespace][]domain.Namespace{javaNew: {rollingRow}},
-			},
-			declared: javaOld.BareNamespace(),
-			want:     []domain.Namespace{javaNew},
-		},
-		{name: "no row", declared: javaOld},
+		{name: "this version is needed", dependents: map[domain.Namespace][]domain.Namespace{javaOld: {redis}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tt.given.state = domain.ArrowStateRunning
-			uc := tt.given.deps(models.Plan{{Namespace: tt.declared, Type: domain.ServiceDep}})
+			given := orphans{catalogued: catalogued, dependents: tt.dependents, state: domain.ArrowStateReady}
 
-			uc.deps.onStopEnded(context.Background(), domainRuntime.ArrowRuntime{Ref: rollingRow})
+			given.deps(nil).onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
+				Ref:        javaOld,
+				LastReturn: &domainRuntime.Return{Method: domain.MethodStop},
+			})
 
-			assert.Equal(t, tt.want, tt.given.stopped)
+			assert.Equal(t, tt.want, given.uninstalled)
 		})
 	}
 }

@@ -399,6 +399,61 @@ func TestArrowGetDetail_WithoutRuntime(t *testing.T) {
 	}
 }
 
+func TestArrowGetDetail_Methods(
+	t *testing.T,
+) {
+	installed := domain.Arrow{Namespace: "test/arrow@v1"}
+	unreadable := errors.New("graph")
+	testCases := []struct {
+		name    string
+		methods []domain.MethodEntry
+		err     error
+	}{
+		{name: "listed", methods: []domain.MethodEntry{{Name: domain.MethodInstall}, {Name: "backup"}}},
+		{name: "unreadable", err: unreadable},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var asked domain.Arrow
+			lc := lifecycleAnswering(&asked, tc.methods, tc.err)
+
+			detail, err := NewArrowUsecase(arrowShowing(installed), &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc).GetDetail(t.Context(), "test/arrow")
+
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, installed, asked)
+			assert.Equal(t, tc.methods, methodsOf(detail))
+		})
+	}
+}
+
+func arrowShowing(
+	arrow domain.Arrow,
+) *ucmocks.MockArrow {
+	return &ucmocks.MockArrow{GetDetailFn: func(context.Context, domain.Namespace) (*models.ArrowDetailView, error) {
+		return &models.ArrowDetailView{Metadata: arrow}, nil
+	}}
+}
+
+func lifecycleAnswering(
+	asked *domain.Arrow,
+	methods []domain.MethodEntry,
+	err error,
+) *ucmocks.MockLifecycle {
+	return &ucmocks.MockLifecycle{MethodsFn: func(_ context.Context, arrow domain.Arrow) ([]domain.MethodEntry, error) {
+		*asked = arrow
+		return methods, err
+	}}
+}
+
+func methodsOf(
+	detail *models.ArrowDetailDTO,
+) []domain.MethodEntry {
+	if detail == nil {
+		return nil
+	}
+	return detail.Methods
+}
+
 func TestArrowGetDetail_GetDetailError(t *testing.T) {
 	expected := errors.New("detail error")
 	a := &ucmocks.MockArrow{

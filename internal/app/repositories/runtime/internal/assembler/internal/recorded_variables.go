@@ -12,7 +12,7 @@ func RecordedVariables(
 	steps []domainStep.Step,
 	recorded map[string]string,
 ) (map[string]string, error) {
-	if err := requireReferenced(arrow, steps, recorded); err != nil {
+	if err := requireReferenced(arrow.Variables, steps, recorded); err != nil {
 		return nil, err
 	}
 	return maps.Clone(recorded), nil

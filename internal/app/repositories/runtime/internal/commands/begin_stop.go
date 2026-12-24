@@ -41,10 +41,7 @@ func (c BeginStop) Validate(current *domainRuntime.ArrowRuntime) error {
 func (c BeginStop) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	stopped := domainRuntime.Execution{}
-	if current != nil && current.Execution != nil {
-		stopped = *current.Execution
-	}
+	stopped := executionOf(current)
 	variables := c.Variables
 	if variables == nil {
 		variables = stopped.Variables
@@ -60,8 +57,19 @@ func (c BeginStop) EmitEvent(
 			Variables:    variables,
 			PID:          stopped.PID,
 			WorkDir:      c.WorkDir,
+			Ports:        stopped.Ports,
+			Service:      stopped.Service,
 		},
 		LastReturn:     preserveLastReturn(current),
 		PendingDepSync: preservePendingDepSync(current),
 	}
+}
+
+func executionOf(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.Execution {
+	if current == nil || current.Execution == nil {
+		return domainRuntime.Execution{}
+	}
+	return *current.Execution
 }

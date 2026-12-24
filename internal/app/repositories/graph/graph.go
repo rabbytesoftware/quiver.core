@@ -46,6 +46,16 @@ type Graph interface {
 	Declared(
 		arrow *domain.Arrow,
 	) []domain.Namespace
+
+	Services(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+
+	ServiceDependents(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
 }
 
 type graphService struct {

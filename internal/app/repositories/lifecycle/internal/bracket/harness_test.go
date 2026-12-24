@@ -29,7 +29,7 @@ func newUC(
 	}
 	h.settler = settle.New(a, rt, h.targets, h.commits, deps.NewTargetDeps(a, rt, g))
 	h.deps = deps.New(a, rt, g, h.targets, h.settler.OnUpdateEnded)
-	h.updater = NewUpdater(a, rt, h.targets, h.settler, h.deps)
+	h.updater = NewUpdater(a, rt, h.targets, h.settler, h.deps, h.deps)
 	return h
 }
 

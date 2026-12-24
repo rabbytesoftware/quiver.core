@@ -7,7 +7,6 @@ import (
 	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -16,10 +15,10 @@ func (d *deps) OnRuntimeEnded(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 ) {
+	d.StopUnneeded(ctx)
 	if rt.LastReturn == nil {
 		return
 	}
-
 	switch rt.LastReturn.Method {
 	case domain.MethodStop:
 		d.onStopEnded(ctx, rt)
@@ -34,28 +33,7 @@ func (d *deps) onStopEnded(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 ) {
-	plan, err := d.graph.Resolve(ctx, rt.Ref)
-	if err != nil {
-		return
-	}
-	cascade := d.cascadeBesides(rt.Ref)
-	for _, service := range servicesOf(plan) {
-		d.take(ctx, service, cascade.stop)
-	}
-	d.take(ctx, rt.Ref, cascade.uninstall)
-}
-
-func servicesOf(
-	plan models.Plan,
-) []domain.Namespace {
-	services := make([]domain.Namespace, 0, len(plan))
-	for _, entry := range plan {
-		if entry.Type != domain.ServiceDep {
-			continue
-		}
-		services = append(services, entry.Namespace)
-	}
-	return services
+	d.take(ctx, rt.Ref, d.cascadeBesides(rt.Ref).uninstall)
 }
 
 func (d *deps) onUninstallEnded(

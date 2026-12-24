@@ -32,6 +32,7 @@ const (
 	CodePlatformNotSupported      = "platform_not_supported"
 	CodeMissingVariable           = "missing_variable"
 	CodeReservedVariable          = "reserved_variable"
+	CodePortTaken                 = "port_taken"
 	CodeInvalidConfig             = "invalid_config"
 	CodeInvalidManifest           = "invalid_manifest"
 	CodeChannelNotFound           = "channel_not_found"

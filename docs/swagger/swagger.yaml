@@ -81,6 +81,8 @@ definitions:
         maximum: 65535
         minimum: 1
         type: integer
+      lease:
+        type: string
     type: object
   config.Recommendation:
     properties:
@@ -323,6 +325,10 @@ definitions:
         $ref: '#/definitions/domain.Expose'
       lifecycle:
         $ref: '#/definitions/domain.TargetLifecycle'
+      method_order:
+        items:
+          type: string
+        type: array
       methods:
         additionalProperties:
           $ref: '#/definitions/domain.Method'
@@ -2512,7 +2518,8 @@ paths:
             $ref: '#/definitions/libs.ErrResponse'
         "422":
           description: State violation, e.g. an update while the previous one is still
-            settling
+            settling, a service of the arrow could not be started, or a port number
+            that was asked for is already in use
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "500":

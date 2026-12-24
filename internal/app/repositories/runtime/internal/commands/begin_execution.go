@@ -18,6 +18,8 @@ type BeginExecution struct {
 	Steps       []domainStep.Step
 	Variables   map[string]string
 	WorkDir     string
+	Ports       []string
+	Service     bool
 }
 
 func (c BeginExecution) AggregateID() string {
@@ -74,6 +76,8 @@ func (c BeginExecution) EmitEvent(
 			Steps:     initialSteps(c.Steps),
 			Variables: c.Variables,
 			WorkDir:   c.WorkDir,
+			Ports:     c.Ports,
+			Service:   c.Service,
 		},
 		LastReturn:     preserveLastReturn(current),
 		PendingDepSync: preservePendingDepSync(current),

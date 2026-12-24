@@ -104,46 +104,6 @@ func keeperOf(
 	return &domainRuntime.ArrowRuntime{State: state, PendingDepSync: &domainRuntime.DepSyncInfo{KeptDeps: kept}}
 }
 
-func TestUnneeded_Stop(
-	t *testing.T,
-) {
-	broken := errors.New("disk full")
-	tests := []struct {
-		name    string
-		given   retiring
-		stopped []domain.Namespace
-		wantErr error
-	}{
-		{name: "running", given: retiring{state: domain.ArrowStateRunning}, stopped: []domain.Namespace{redis}},
-		{name: "not running", given: retiring{state: domain.ArrowStateReady}},
-		{
-			name: "needed",
-			given: retiring{
-				state:  domain.ArrowStateRunning,
-				needed: map[domain.Namespace][]domain.Namespace{redis: {nightlyRow}},
-			},
-		},
-		{
-			name:  "kept for the files of another arrow",
-			given: retiring{state: domain.ArrowStateRunning, keeper: keeperOf(domain.ArrowStateOutdated, redis)},
-		},
-		{name: "a state that can't be read", given: retiring{stateErr: broken}, wantErr: broken},
-		{
-			name:    "dependents that can't be read",
-			given:   retiring{state: domain.ArrowStateRunning, neededErr: broken},
-			wantErr: broken,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := tt.given.cascadeBesides(stableRow).stop(context.Background(), redis)
-
-			require.ErrorIs(t, err, tt.wantErr)
-			assert.Equal(t, tt.stopped, tt.given.stopped)
-		})
-	}
-}
-
 func TestUnneeded_Uninstall(
 	t *testing.T,
 ) {

@@ -47,6 +47,18 @@ type Deps interface {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)
+	Methods(
+		ctx context.Context,
+		arrow domain.Arrow,
+	) ([]domain.MethodEntry, error)
+	RunWithServices(
+		ctx context.Context,
+		ns domain.Namespace,
+		vars map[string]string,
+	) error
+	StopUnneeded(
+		ctx context.Context,
+	)
 }
 
 type deps struct {
@@ -58,7 +70,9 @@ type deps struct {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)
-	leaving sync.Mutex
+	leaving  sync.Mutex
+	deciding sync.Mutex
+	held     map[domain.Namespace]int
 }
 
 func New(
@@ -77,6 +91,7 @@ func New(
 		graph:       graph,
 		brackets:    brackets,
 		updateEnded: updateEnded,
+		held:        make(map[domain.Namespace]int),
 	}
 }
 

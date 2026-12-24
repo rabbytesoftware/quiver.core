@@ -54,6 +54,9 @@ type Lifecycle interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
+	RetireLeft(
+		ctx context.Context,
+	)
 	Settling(
 		ns domain.Namespace,
 	) bool
@@ -66,10 +69,14 @@ type Lifecycle interface {
 	Drain(
 		ctx context.Context,
 	) error
-	Start() error
-	RetireLeft(
+	Methods(
+		ctx context.Context,
+		arrow domain.Arrow,
+	) ([]domain.MethodEntry, error)
+	StopUnneededServices(
 		ctx context.Context,
 	)
+	Start() error
 }
 
 type lifecycle struct {
@@ -98,7 +105,7 @@ func New(
 		commits:  inFlight,
 		settler:  settler,
 		deps:     depsRunner,
-		updater:  bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner),
+		updater:  bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner, depsRunner),
 		advancer: bracket.NewAdvancer(arrow, runtime, graph, targets),
 	}
 }
@@ -199,6 +206,19 @@ func (l *lifecycle) RetireLeft(
 	ctx context.Context,
 ) {
 	l.settler.RetireLeft(ctx)
+}
+
+func (l *lifecycle) Methods(
+	ctx context.Context,
+	arrow domain.Arrow,
+) ([]domain.MethodEntry, error) {
+	return l.deps.Methods(ctx, arrow)
+}
+
+func (l *lifecycle) StopUnneededServices(
+	ctx context.Context,
+) {
+	l.deps.StopUnneeded(ctx)
 }
 
 func (l *lifecycle) Start() error {

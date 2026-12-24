@@ -85,6 +85,14 @@ func TestSurfaceHooks_NoEngineLeavesThemUnset(
 	assert.Nil(t, closeSurface)
 }
 
+func opensGamePort(
+	arrow domain.Arrow,
+	_ domain.Target,
+	method string,
+) []string {
+	return []string{arrow.Namespace.String() + " " + method}
+}
+
 func TestNewPlanned_AddsTheStepsTheWizardPlans(
 	t *testing.T,
 ) {
@@ -103,10 +111,11 @@ func TestNewPlanned_AddsTheStepsTheWizardPlans(
 	}
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
 
-	resolved, err := assembler.NewPlanned(inner, getArrow, domain.OSDarwinARM64).Assemble(t.Context(), ns, domain.MethodInstall, nil)
+	resolved, err := assembler.NewPlanned(inner, getArrow, opensGamePort, domain.OSDarwinARM64).Assemble(t.Context(), ns, domain.MethodInstall, nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, "/work", resolved.WorkDir)
+	assert.Equal(t, []string{"github.com/user/tool@v1.0.0 _install"}, resolved.Opens)
 	assert.Equal(t, wizard.Plan(domain.MethodInstall, arrow, domain.OSDarwinARM64, assembled), resolved.Steps)
 	assert.Greater(t, len(resolved.Steps), len(assembled))
 }
@@ -124,7 +133,7 @@ func TestNewPlanned_ErrorsPassThrough(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			planned := assembler.NewPlanned(assemblingFails(tc.assembleErr), readingFails(tc.arrowErr), domain.OSDarwinARM64)
+			planned := assembler.NewPlanned(assemblingFails(tc.assembleErr), readingFails(tc.arrowErr), opensGamePort, domain.OSDarwinARM64)
 
 			_, err := planned.Assemble(t.Context(), "github.com/user/tool@v1.0.0", domain.MethodInstall, nil)
 

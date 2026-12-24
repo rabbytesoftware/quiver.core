@@ -46,8 +46,8 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 |--------|---------|
 | `GetArrow(ctx, ns) (ManifestFile, error)` | Read cached raw manifest. Returns `ErrNotCached` if absent. Returns `ErrStale` *with* the file content when TTL expired. Returns `ErrConfirmedAbsent` for a fresh not-found marker, with only the marker's `Commit` set. |
 | `PutArrowNotFound(ctx, ns, commit) error` | Record that `ns` definitively has no manifest (at `commit`, when known), for one TTL. Only for a fetch that reached the repository and found none: recording a network failure would turn it into a false "not found" for a whole TTL. |
-| `PutArrow(ctx, ns, file) error` | Write raw manifest verbatim and the meta sidecar. Makes no workdir. |
-| `DeleteArrow(ctx, ns) error` | Idempotent delete of the manifest + meta files. Staging a manifest (`arrow.RefreshToTarget`: an update's target, a restore, or the one-shot retry after a fetch checksum mismatch) deletes before it writes, so the next read never serves the replaced copy. |
+| `PutArrow(ctx, ns, file) error` | Write raw manifest verbatim, and the meta sidecar. Makes no workdir. |
+| `DeleteArrow(ctx, ns) error` | Idempotent delete of the manifest + meta files. Staging a manifest (`arrow.StageTarget`: an update's target; `arrow.RefreshToTarget`, which fetches it first: a restore, or the one-shot retry after a fetch checksum mismatch) deletes before it writes, so the next read never serves the replaced copy. |
 | `ListVersions(ctx, ns) ([]string, error)` | List all `@ref` suffixes (catalog selectors) cached under the same bare namespace. |
 | `GetCollection(ctx, ns) (*CollectionVaultEntry, string, error)` | Read cached `Collection` aggregate JSON. Same `ErrStale` / `ErrNotCached` semantics. Returns the on-disk path. |
 | `PutCollection(ctx, ns, collection) (string, error)` | Write a collection envelope as `collection.json` inside the namespace workdir. Returns the path written. |
@@ -540,7 +540,7 @@ Every `Put*` writes to a temp file in the destination directory and `os.Rename`s
 | Discovery candidate that definitively has no manifest (including one Fletcher refuses to build) | `PutArrowNotFound` | `discovery.verifyOne` |
 | Arrow about to be removed | `OrderRemoval` | `cataloguing.Remove` |
 | Arrow removed (`Forget`) | `DeleteWorkDir` | `OnForget` projection in `arrow/internal/reactions.go` |
-| Update staged / row advanced | `DeleteArrow(ns)` → `PutArrow(ns, manifest at target commit)` under the same identity | `arrow.RefreshToTarget`, `arrow.Advance` |
+| Update staged / row advanced | `DeleteArrow(ns)` → `PutArrow(ns, manifest at target commit)` under the same identity | `arrow.StageTarget`, `arrow.Advance` |
 | Collection followed / fetched | `PutCollection` | `collection.Get` (`fetchAndCache`, `resolveStale`) |
 | Collection unfollowed | `DeleteCollection` | `collection.Unfollow` |
 | Step assembly | `WorkDir` | `runtime/internal/assembler/assembler.go` |

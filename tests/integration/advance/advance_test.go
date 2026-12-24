@@ -11,10 +11,12 @@ package advance_test
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -520,10 +522,92 @@ func (s *AdvanceSuite) TestAdvance_RunningArrowIsStoppedBeforeAdvance() {
 	s.Equal([]string{"nightly"}, s.updateRuns(env, ns))
 }
 
-// The target gains a service: the row lands outdated with the dependency sync
-// pending, the sync installs the new dependency, and only then do the
-// target's own update steps run. Both steps append to one log, so the order
-// they ran in is recorded by the processes themselves.
+func (s *AdvanceSuite) runningStable(
+	manifest []byte,
+) (*kit.Env, *kit.TypedClient, fixture) {
+	f := s.newFixture("stable-tool", "v1.2.0", manifest)
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	s.install(env, tc, f.ns("stable"))
+	s.Require().Equal(http.StatusAccepted, tc.Execute(f.ns("stable"), domain.MethodExecute, nil))
+	env.WaitForState(s.T(), f.ns("stable"), domain.ArrowStateRunning, wait)
+	return env, tc, f
+}
+
+func (s *AdvanceSuite) TestAdvance_ANumberInUseForAPortOfTheTargetLeavesTheRunningArrowAlone() {
+	env, tc, f := s.runningStable(s.stableManifest())
+	ns := f.ns("stable")
+	v130 := s.publish(f, "v1.3.0", []byte(string(s.stableManifest())+"netbridge:\n  - name: QUERY_PORT\n    protocol: tcp\n"))
+	other, err := net.Listen("tcp4", "0.0.0.0:0")
+	s.Require().NoError(err)
+	taken := map[string]string{"QUERY_PORT": strconv.Itoa(other.Addr().(*net.TCPAddr).Port)}
+
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, taken))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+	s.Require().NoError(other.Close())
+	s.Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, taken))
+	s.waitAdvanced(tc, ns, v130)
+}
+
+func (s *AdvanceSuite) TestAdvance_AReleaseWithoutAManifestLeavesTheRunningArrowAlone() {
+	env, tc, f := s.runningStable(s.stableManifest())
+	ns := f.ns("stable")
+	s.Repos.Mutate(func() { kit.AddManifestlessReleaseToRepo(s.T(), f.storer, "v1.3.0") })
+
+	s.Equal(http.StatusNotFound, tc.Execute(ns, domain.MethodUpdate, nil))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+}
+
+func (s *AdvanceSuite) TestAdvance_AMissingValueOfTheTargetLeavesTheRunningArrowAlone() {
+	env, tc, f := s.runningStable(s.stableManifest())
+	ns := f.ns("stable")
+	asking := strings.ReplaceAll(string(s.stableManifest()), "command: echo update-ran", `command: echo "${TOKEN}" >> "${WORKDIR}/tokens"; echo update-ran`)
+	v130 := s.publish(f, "v1.3.0", []byte(asking+"variables:\n  - name: TOKEN\n    type: string\n"))
+
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, nil))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+	s.Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, map[string]string{"TOKEN": "x"}))
+	s.waitAdvanced(tc, ns, v130)
+	tokens, _ := s.workFile(env, ns, "tokens")
+	s.Equal("x\n", tokens)
+}
+
+func (s *AdvanceSuite) TestAdvance_ATargetForAnotherPlatformLeavesTheRunningArrowAlone() {
+	env, tc, f := s.runningStable(s.stableManifest())
+	ns := f.ns("stable")
+	s.publish(f, "v1.3.0", []byte(strings.ReplaceAll(string(s.stableManifest()), `"*":`, "windows/arm64:")))
+
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, nil))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+}
+
+func (s *AdvanceSuite) TestAdvance_ANumberInUseLeavesTheRunningArrowAlone() {
+	manifest := []byte(string(s.stableManifest()) + "netbridge:\n  - name: SERVE_PORT\n    protocol: tcp\n")
+	env, tc, f := s.runningStable(manifest)
+	ns := f.ns("stable")
+	v130 := s.publish(f, "v1.3.0", manifest)
+	other, err := net.Listen("tcp4", "0.0.0.0:0")
+	s.Require().NoError(err)
+	taken := strconv.Itoa(other.Addr().(*net.TCPAddr).Port)
+
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, map[string]string{"SERVE_PORT": taken}))
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, map[string]string{"SERVE_PORT": "minecraft"}))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+	s.Require().NoError(other.Close())
+	s.Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, map[string]string{"SERVE_PORT": taken}))
+	s.waitAdvanced(tc, ns, v130)
+}
+
 func (s *AdvanceSuite) TestAdvance_GainedDependency_SyncedBeforeUpdateSteps() {
 	logPath := filepath.Join(s.T().TempDir(), "events")
 	testName := s.T().Name()
@@ -547,14 +631,15 @@ func (s *AdvanceSuite) TestAdvance_GainedDependency_SyncedBeforeUpdateSteps() {
 
 	s.update(tc, ns)
 	advanced := s.waitAdvanced(tc, ns, v2)
-	env.WaitForState(s.T(), depNS, domain.ArrowStateRunning, wait)
+	env.WaitForState(s.T(), depNS, domain.ArrowStateReady, wait)
 
+	s.NotContains(env.StateHistory(depNS), string(domain.ArrowStateRunning), "an update starts no service")
 	s.Equal("v2", advanced.ResolvedRef)
 	s.Require().NotNil(advanced.LastReturn)
 	s.Equal(domain.MethodUpdate, advanced.LastReturn.Method)
 	s.Equal("success", advanced.LastReturn.Outcome)
 
-	events, err := os.ReadFile(logPath) // #nosec G304 -- a temp file this test owns
+	events, err := os.ReadFile(logPath)
 	s.Require().NoError(err)
 	s.Equal([]string{"dependency-installed", "update-ran"}, strings.Fields(string(events)),
 		"the gained dependency is installed before the update steps run")

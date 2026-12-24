@@ -124,32 +124,21 @@ func (d *deps) beginInstallHeld(
 	return true, d.runtime.BeginInstall(ctx, ns, vars)
 }
 
-// installPlan catalogues every dependency in plan before installing any, so
-// a dependency that cannot be resolved fails the install before anything
-// runs. A plan entry names the declaration; what gets installed is the row
-// that declaration catalogues as.
 func (d *deps) installPlan(
 	ctx context.Context,
 	plan models.Plan,
 ) error {
-	identities := make(map[domain.Namespace]domain.Namespace, len(plan))
-	for _, entry := range plan {
+	identities := make([]domain.Namespace, len(plan))
+	for i, entry := range plan {
 		identity, err := d.ensureDependency(ctx, entry.Namespace)
 		if err != nil {
 			return err
 		}
-		identities[entry.Namespace] = identity
+		identities[i] = identity
 	}
-
-	for _, entry := range plan {
-		depNs := identities[entry.Namespace]
-		if err := d.installOneDep(ctx, depNs); err != nil {
-			return err
-		}
-		if entry.Type != domain.ServiceDep {
-			continue
-		}
-		if err := d.startServiceDep(ctx, depNs); err != nil {
+	for _, identity := range identities {
+		err := d.installOneDep(ctx, identity)
+		if err != nil {
 			return err
 		}
 	}
@@ -206,26 +195,6 @@ func (d *deps) installOneDep(
 		slog.ErrorContext(ctx, "install dep: timeout waiting for install", "dep", depNs)
 		return ctx.Err()
 	}
-}
-
-func (d *deps) startServiceDep(
-	ctx context.Context,
-	depNs domain.Namespace,
-) error {
-	state, err := d.runtime.GetState(ctx, depNs)
-	if err != nil {
-		return fmt.Errorf("start service dep %s: get state: %w", depNs, err)
-	}
-	if state == domain.ArrowStateRunning {
-		return nil
-	}
-
-	if beErr := d.runtime.BeginExecution(ctx, depNs, domain.MethodExecute, nil); beErr != nil {
-		if !errors.Is(beErr, apperrors.ErrStateViolation) {
-			return fmt.Errorf("start service dep %s: %w", depNs, beErr)
-		}
-	}
-	return nil
 }
 
 // isCatalogued reports whether declared is already a row; a bare

@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
@@ -68,7 +67,7 @@ func (d *deps) installAdded(
 	if err != nil {
 		return err
 	}
-	plan, err := d.graph.Resolve(ctx, ns)
+	_, err = d.graph.Resolve(ctx, ns)
 	if errors.Is(err, deptree.ErrCyclicDependency) {
 		return fmt.Errorf("sync deps: %w: %w", apperrors.ErrInvalidManifest, err)
 	}
@@ -80,7 +79,7 @@ func (d *deps) installAdded(
 			return fmt.Errorf("sync deps: %w", err)
 		}
 	}
-	return d.startAdded(ctx, plan, identities)
+	return nil
 }
 
 func (d *deps) installWithOwnDeps(
@@ -98,23 +97,6 @@ func (d *deps) installWithOwnDeps(
 		return err
 	}
 	return d.installOneDep(ctx, ns)
-}
-
-func (d *deps) startAdded(
-	ctx context.Context,
-	plan models.Plan,
-	identities map[domain.Namespace]domain.Namespace,
-) error {
-	for _, entry := range plan {
-		identity, isAdded := identities[entry.Namespace]
-		if !isAdded || entry.Type != domain.ServiceDep {
-			continue
-		}
-		if err := d.startServiceDep(ctx, identity); err != nil {
-			return fmt.Errorf("sync deps: %w", err)
-		}
-	}
-	return nil
 }
 
 func (d *deps) ensureAddedDeps(

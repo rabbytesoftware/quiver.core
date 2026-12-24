@@ -9,11 +9,14 @@ import (
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/draining"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/stopping"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 // Re-export for tests.
@@ -37,13 +40,20 @@ func NewTestable(
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		draining:              draining.New(),
+		nb:                    &mocks.Netbridge{Closed: true},
+		opens:                 openport.NoPorts,
+		os:                    domain.CurrentOS(),
 	}
+	repo.exposure = exposure.New(repo.nb, repo.GetRuntime)
 	repo.Launch = launch.New(axRuntime, asm, repo.GetState)
+	repo.stopping = stopping.New(repo.GetState)
 
 	hooks := runtimeinternal.CatalogHooks{
 		MarkInstalled:   markInstalled,
 		MarkUninstalled: markUninstalled,
 		MarkLastUsed:    markLastUsed,
+		FollowPorts:     repo.exposure.Follow,
+		StateChanged:    repo.stopping.Changed,
 	}
 	if len(reconcileVersionBadge) > 0 {
 		hooks.ReconcileVersionBadge = reconcileVersionBadge[0]
@@ -59,8 +69,10 @@ func NewTestable(
 	return repo, nil
 }
 
-// WithNetbridge hands a test repository the Netbridge New would have been given.
-func WithNetbridge(rt Runtime, nb netbridge.Netbridge) Runtime {
-	rt.(*runtimeRepository).netbridge = nb
+func WithPorts(
+	rt Runtime,
+	nb Ports,
+) Runtime {
+	rt.(*runtimeRepository).nb = nb
 	return rt
 }

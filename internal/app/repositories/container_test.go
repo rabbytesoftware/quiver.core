@@ -113,7 +113,9 @@ func newTestAsynxCollection(t *testing.T) asynx.Asynx[domain.Collection] {
 	return ax
 }
 
-func newTestContainer(t *testing.T) *repositories.Container {
+func newTestContainer(
+	t *testing.T,
+) *repositories.Container {
 	t.Helper()
 
 	db, err := adapterSQLite.OpenDB(":memory:")
@@ -143,7 +145,7 @@ func newTestContainer(t *testing.T) *repositories.Container {
 		nil,
 		nil,
 		nil,
-		nil,
+		&mocks.Netbridge{},
 		domain.OSDarwinARM64,
 		nil,
 		nil,
@@ -200,7 +202,7 @@ func newTestContainerOn(
 		m,
 		nil,
 		nil,
-		nil,
+		&mocks.Netbridge{},
 		domain.OSDarwinARM64,
 		nil,
 		nil,
@@ -226,7 +228,9 @@ func (c testFollowCmd) EmitEvent(_ *domain.Collection) domain.Collection {
 	return domain.Collection{Namespace: c.ns}
 }
 
-func TestNew_RuntimeWiringFails_ReleasesCollectionStore(t *testing.T) {
+func TestNew_RuntimeWiringFails_ReleasesCollectionStore(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -255,7 +259,7 @@ func TestNew_RuntimeWiringFails_ReleasesCollectionStore(t *testing.T) {
 	_, err = repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil, domain.OSDarwinARM64, nil, nil,
+		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 	)
 	require.Error(t, err)
@@ -305,7 +309,7 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(
 		nil,
 		nil,
 		nil,
-		nil,
+		&mocks.Netbridge{},
 		domain.OSDarwinARM64,
 		nil,
 		nil,
@@ -595,7 +599,7 @@ func newDiscoverableContainer(
 		},
 		nil,
 		nil,
-		nil,
+		&mocks.Netbridge{},
 		domain.OSDarwinARM64,
 		nil,
 		providers,
@@ -1154,13 +1158,11 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(t *testing.T) {
 
 // ─── New: construction failures ──────────────────────────────────────────────
 
-func TestNew_GraphFails_ReturnsError(t *testing.T) {
+func TestNew_GraphFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
-	// arrow is constructed before graph, so a globally broken db (e.g. closed)
-	// would surface as an arrow failure instead. A view squatting on graph's
-	// table name leaves arrow's own tables untouched and fails only graph's
-	// migration.
 	require.NoError(t, db.Exec("CREATE VIEW graph_dep_edges AS SELECT 1 as from_namespace").Error)
 
 	axArrow := newTestAsynxArrow(t)
@@ -1175,7 +1177,7 @@ func TestNew_GraphFails_ReturnsError(t *testing.T) {
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil, domain.OSDarwinARM64, nil, nil,
+		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 	)
 	require.Error(t, err)
@@ -1426,7 +1428,9 @@ func TestUninstall_IsRefusedOnlyForTheVersionThatIsNeeded(
 	}
 }
 
-func TestNew_ArrowFails_ReturnsError(t *testing.T) {
+func TestNew_ArrowFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1449,7 +1453,7 @@ func TestNew_ArrowFails_ReturnsError(t *testing.T) {
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil, domain.OSDarwinARM64, nil, nil,
+		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 	)
 	require.Error(t, err)
@@ -1457,7 +1461,9 @@ func TestNew_ArrowFails_ReturnsError(t *testing.T) {
 	assert.Nil(t, c)
 }
 
-func TestNew_CollectionFails_ReturnsError(t *testing.T) {
+func TestNew_CollectionFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1470,18 +1476,19 @@ func TestNew_CollectionFails_ReturnsError(t *testing.T) {
 		_ = axCollection.Shutdown(context.Background())
 	})
 
-	// A directory is not a database file.
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, t.TempDir(),
 		nil, nil, nil, nil,
-		nil, domain.OSDarwinARM64, nil, nil,
+		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
 }
 
-func TestNew_PairingCodeFails_ReturnsError(t *testing.T) {
+func TestNew_PairingCodeFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1497,14 +1504,16 @@ func TestNew_PairingCodeFails_ReturnsError(t *testing.T) {
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil, domain.OSDarwinARM64, nil, nil,
+		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, newTestAsynxDevice(t), db,
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
 }
 
-func TestNew_DeviceFails_ReturnsError(t *testing.T) {
+func TestNew_DeviceFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1520,7 +1529,7 @@ func TestNew_DeviceFails_ReturnsError(t *testing.T) {
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil, domain.OSDarwinARM64, nil, nil,
+		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
 		nil, newTestAsynxPairingCode(t), nil, db,
 	)
 	require.Error(t, err)

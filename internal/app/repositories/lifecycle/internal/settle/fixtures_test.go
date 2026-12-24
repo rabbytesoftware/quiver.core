@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -44,7 +45,10 @@ type bracketFixture struct {
 	stateMu   sync.Mutex
 }
 
-func newBracketFixture(state domain.ArrowState, available *domain.Available) *bracketFixture {
+func newBracketFixture(
+	state domain.ArrowState,
+	available *domain.Available,
+) *bracketFixture {
 	f := &bracketFixture{log: &callLog{}, state: state, available: available}
 	f.arrow = &mocks.MockArrow{
 		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -55,8 +59,12 @@ func newBracketFixture(state domain.ArrowState, available *domain.Available) *br
 			return f.available, nil
 		},
 		RefreshToTargetFn: func(_ context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error) {
-			f.log.add("refresh to " + target.Commit)
+			f.log.add("restore " + target.Commit)
 			return &domain.Arrow{Namespace: ns}, nil
+		},
+		StageTargetFn: func(_ context.Context, _ domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
+			f.log.add("stage " + target.Release.Commit)
+			return target.Arrow, nil
 		},
 	}
 	f.runtime = &mocks.MockRuntime{

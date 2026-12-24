@@ -116,7 +116,7 @@ func TestSyncTargetDeps(
 			log:    []string{"install " + redis.String()},
 		},
 		{
-			name: "a service is started once all are installed",
+			name: "a service is only installed",
 			given: syncing{
 				diff:     models.DepDiff{Added: []domain.Namespace{redis, javaNew}},
 				declared: []domain.Namespace{redis, javaNew, steam},
@@ -127,7 +127,7 @@ func TestSyncTargetDeps(
 				}},
 			},
 			marked: []domainRuntime.DepSyncInfo{{AddedDeps: []domain.Namespace{javaNew, redis}}},
-			log:    []string{"install " + javaNew.String(), "install " + redis.String(), "start " + redis.String()},
+			log:    []string{"install " + javaNew.String(), "install " + redis.String()},
 		},
 		{
 			name: "what the added one needs goes first",
@@ -180,7 +180,6 @@ func TestSyncTargetDeps_Failures(
 	t *testing.T,
 ) {
 	broken := errors.New("disk full")
-	service := map[domain.Namespace]models.Plan{rollingRow: {{Namespace: redis, Type: domain.ServiceDep}}}
 	tests := []struct {
 		name    string
 		given   syncing
@@ -201,7 +200,6 @@ func TestSyncTargetDeps_Failures(
 		{name: "what the added one needs can't be read", given: syncing{resolvedErr: broken}, added: redis, wantErr: broken},
 		{name: "a state that can't be read", given: syncing{stateErr: broken}, added: redis, wantErr: broken},
 		{name: "one can't be installed", given: syncing{installErr: broken}, added: redis, wantErr: broken},
-		{name: "a service can't be started", given: syncing{plans: service, startErr: broken}, added: redis, wantErr: broken},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
