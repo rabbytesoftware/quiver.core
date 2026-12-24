@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
@@ -169,6 +171,23 @@ func (l *lifecycle) use(
 	return l.pass(ctx, op, ns, l.UseName)
 }
 
+func (l *lifecycle) passTo(
+	ctx context.Context,
+	method string,
+	ns domain.Namespace,
+) (row domain.Namespace, leave func(), err error) {
+	if changesTheArrow(method) {
+		return l.enter(ctx, strings.TrimPrefix(method, "_"), ns)
+	}
+	return l.use(ctx, "execute", ns)
+}
+
+func changesTheArrow(
+	method string,
+) bool {
+	return slices.Contains([]string{domain.MethodInstall, domain.MethodUpdate, domain.MethodUninstall}, method)
+}
+
 func (l *lifecycle) pass(
 	ctx context.Context,
 	op string,
@@ -269,7 +288,7 @@ func (l *lifecycle) Execute(
 		_, _, err := l.Update(ctx, ns, vars)
 		return err
 	}
-	row, leave, err := l.use(ctx, "execute", ns)
+	row, leave, err := l.passTo(ctx, method, ns)
 	if err != nil {
 		return err
 	}

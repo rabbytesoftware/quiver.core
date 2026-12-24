@@ -72,6 +72,8 @@ func (s *SwitchingSuite) requireRefused(
 		"it goes to a third version":                   s.statusOfSwitch(o.quiver, o.stable, "v1.0.0"),
 		"it is uninstalled":                            typed.Uninstall(o.stable, nil),
 		"it is removed":                                typed.Remove(o.stable),
+		"its uninstall is asked for as a method":       typed.Execute(o.stable, "_uninstall", nil),
+		"its install is asked for as a method":         typed.Execute(o.stable, "_install", nil),
 	}
 	for name, status := range refusals {
 		s.Equal(http.StatusUnprocessableEntity, status, name)

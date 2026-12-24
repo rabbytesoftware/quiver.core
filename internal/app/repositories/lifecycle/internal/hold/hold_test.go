@@ -107,7 +107,7 @@ func TestLend_OnlyUsingItIsFree(
 	_, err = names.Use("stop", stable)
 	require.ErrorIs(t, err, apperrors.ErrStateViolation)
 
-	names.Lend(stable)
+	names.Lend(stable, nightly)
 
 	leave, err := names.Use("stop", stable)
 	require.NoError(t, err)
@@ -117,8 +117,13 @@ func TestLend_OnlyUsingItIsFree(
 	require.ErrorIs(t, err, apperrors.ErrStateViolation)
 	_, err = names.Take(t.Context(), stable)
 	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+	for _, enter := range []func(string, ...domain.Namespace) (func(), error){names.Enter, names.Need} {
+		_, err = enter("add", nightly)
+		require.EqualError(t, err, "cannot add: arrow is waiting for its app to be closed, to switch to another version")
+	}
 	_, err = names.Use("stop", nightly)
-	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+	require.EqualError(t, err, "cannot stop: arrow is waiting for its app to be closed, to switch to another version")
+	assert.True(t, names.IsTaken(nightly))
 
 	letGo()
 
@@ -132,7 +137,7 @@ func TestLend_ANameNobodyTook_StaysFree(
 ) {
 	names := hold.New()
 
-	names.Lend(stable)
+	names.Lend(stable, nightly)
 
 	leave, err := names.Enter("add", stable)
 	require.NoError(t, err)
@@ -143,22 +148,24 @@ func TestReclaim_WaitsForWhoUsesIt(
 	t *testing.T,
 ) {
 	names := hold.New()
-	_, err := names.Take(t.Context(), stable)
+	_, err := names.Take(t.Context(), stable, nightly)
 	require.NoError(t, err)
-	names.Lend(stable)
+	names.Lend(stable, nightly)
 	leave, err := names.Use("stop", stable)
 	require.NoError(t, err)
 	over, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	require.ErrorIs(t, names.Reclaim(over, stable), context.Canceled)
+	require.ErrorIs(t, names.Reclaim(over, stable, nightly), context.Canceled)
 	assert.False(t, names.IsTaken(stable), "it is lent as before")
 
 	reclaimed := make(chan error, 1)
-	go func() { reclaimed <- names.Reclaim(t.Context(), stable) }()
+	go func() { reclaimed <- names.Reclaim(t.Context(), stable, nightly) }()
 	leave()
 	require.NoError(t, <-reclaimed)
 	assert.True(t, names.IsTaken(stable))
+	_, err = names.Enter("add", nightly)
+	require.EqualError(t, err, "cannot add: arrow is switching to another version")
 }
 
 func TestEnter_SeveralNames_AreInsideTogether(

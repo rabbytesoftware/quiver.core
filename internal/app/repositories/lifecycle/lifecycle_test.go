@@ -12,7 +12,6 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	queuemocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
@@ -27,7 +26,7 @@ const row = domain.Namespace("github.com/user/app@stable")
 type harness struct {
 	own     *mocks.MockOwnRow
 	lc      lifecycle.Lifecycle
-	queue   downloadqueue.DownloadQueue
+	queue   *unendingQueue
 	root    string
 	changes chan downloadjob.Queue
 	ready   func()
@@ -50,8 +49,9 @@ func newLifecycle(
 	g *mocks.MockGraph,
 ) *harness {
 	t.Helper()
-	queue := openQueue(t)
-	h := &harness{own: &mocks.MockOwnRow{}, queue: queue, root: t.TempDir(), changes: make(chan downloadjob.Queue, 100), ready: queue.Ready}
+	stored := openQueue(t)
+	queue := &unendingQueue{DownloadQueue: stored, refused: make(chan struct{}, 1)}
+	h := &harness{own: &mocks.MockOwnRow{}, queue: queue, root: t.TempDir(), changes: make(chan downloadjob.Queue, 100), ready: stored.Ready}
 	h.lc = lifecycle.New(a, rt, g, &enginemocks.Vault{}, &enginemocks.Netbridge{}, queue, h.root, h.own)
 	return h
 }
@@ -354,15 +354,19 @@ func (s *switching) verbs(
 	_, recheck := s.lc.Recheck(ctx, ns)
 	_, add := s.lc.EnterName("add", ns)
 	return map[string]error{
-		"install":   install,
-		"update":    update,
-		"recheck":   recheck,
-		"add":       add,
-		"uninstall": s.lc.Uninstall(ctx, ns, nil),
-		"execute":   s.lc.Execute(ctx, ns, domain.MethodExecute, nil),
-		"remove":    s.lc.Remove(ctx, ns),
-		"stop":      s.lc.Stop(ctx, ns),
-		"reset":     s.lc.Reset(ctx, ns),
+		"install":             install,
+		"update":              update,
+		"recheck":             recheck,
+		"add":                 add,
+		"uninstall":           s.lc.Uninstall(ctx, ns, nil),
+		"execute":             s.lc.Execute(ctx, ns, domain.MethodExecute, nil),
+		"a method of its own": s.lc.Execute(ctx, ns, "backup", nil),
+		"_install":            s.lc.Execute(ctx, ns, domain.MethodInstall, nil),
+		"_update":             s.lc.Execute(ctx, ns, domain.MethodUpdate, nil),
+		"_uninstall":          s.lc.Execute(ctx, ns, domain.MethodUninstall, nil),
+		"remove":              s.lc.Remove(ctx, ns),
+		"stop":                s.lc.Stop(ctx, ns),
+		"reset":               s.lc.Reset(ctx, ns),
 	}
 }
 
@@ -444,13 +448,15 @@ func TestSwitch_WhileItsAppIsOpen_OnlyUsingItIsFree(
 	<-s.began
 	s.end(job.ID, domainRuntime.ExecutionOutcomeSuccess)
 	<-waits
-	free := map[string]bool{"execute": true, "stop": true}
+	free := map[string]bool{"execute": true, "a method of its own": true, "stop": true}
 
 	verbs := s.verbs(t.Context(), row)
 	for verb, err := range verbs {
 		assert.Equal(t, !free[verb], errors.Is(err, apperrors.ErrStateViolation), "%s: %v", verb, err)
 	}
 	require.EqualError(t, verbs["reset"], "cannot reset: arrow is waiting for its app to be closed, to switch to another version")
+	_, err = s.lc.EnterName("add", switchedRow)
+	require.EqualError(t, err, "cannot add: arrow is waiting for its app to be closed, to switch to another version")
 	_, err = s.lc.EnterNeeds("add", &domain.Arrow{})
 	require.NoError(t, err)
 	s.graph.DeclaredFn = func(*domain.Arrow) []domain.Namespace { return []domain.Namespace{row} }

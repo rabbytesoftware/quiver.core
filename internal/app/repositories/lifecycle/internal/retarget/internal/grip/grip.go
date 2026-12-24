@@ -57,7 +57,7 @@ func (g *grip) reclaim(
 	job downloadjob.Job,
 	current held,
 ) error {
-	if err := g.names.Reclaim(ctx, job.Namespace); err != nil {
+	if err := g.names.Reclaim(ctx, job.Names()...); err != nil {
 		return err
 	}
 	g.keep(job.ID, held{letGo: current.letGo})
@@ -89,7 +89,7 @@ func (g *grip) Lend(
 	if !isHeld {
 		return
 	}
-	g.names.Lend(job.Namespace)
+	g.names.Lend(job.Namespace, job.SwitchTo)
 	g.keep(job.ID, held{letGo: current.letGo, isLent: true})
 }
 

@@ -48,13 +48,14 @@ func (n *takenNames) Take(
 
 func (n *takenNames) Lend(
 	ns domain.Namespace,
+	_ domain.Namespace,
 ) {
 	n.lent = append(n.lent, ns)
 }
 
 func (n *takenNames) Reclaim(
 	context.Context,
-	domain.Namespace,
+	...domain.Namespace,
 ) error {
 	n.lent = nil
 	return n.err

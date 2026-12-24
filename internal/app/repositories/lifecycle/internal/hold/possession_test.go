@@ -21,6 +21,7 @@ func TestPossession(
 		{"a switch waits for who is inside", awaited, true, false, false, "switching to another version"},
 		{"a switch works on it", closed, true, true, true, "switching to another version"},
 		{"a switch waits for its app", lent, true, true, false, "waiting for its app to be closed, to switch to another version"},
+		{"a switch waits for the app of the other name", kept, true, true, true, "waiting for its app to be closed, to switch to another version"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

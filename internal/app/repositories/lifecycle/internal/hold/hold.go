@@ -121,23 +121,32 @@ func (h *hold) Take(
 
 func (h *hold) Lend(
 	ns domain.Namespace,
+	beside domain.Namespace,
 ) {
-	key := keysOf([]domain.Namespace{ns})[0]
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.turn(ns, lent)
+	h.turn(beside, kept)
+}
+
+func (h *hold) turn(
+	ns domain.Namespace,
+	next possession,
+) {
+	key := keysOf([]domain.Namespace{ns})[0]
 	if h.taken[key] == closed {
-		h.taken[key] = lent
+		h.taken[key] = next
 	}
 }
 
 func (h *hold) Reclaim(
 	ctx context.Context,
-	ns domain.Namespace,
+	names ...domain.Namespace,
 ) error {
-	if h.emptied(ctx, keysOf([]domain.Namespace{ns})) {
+	if h.emptied(ctx, keysOf(names)) {
 		return nil
 	}
-	return fmt.Errorf("wait for the requests of %s: %w", ns, ctx.Err())
+	return fmt.Errorf("wait for the requests of %s: %w", names, ctx.Err())
 }
 
 func (h *hold) emptied(

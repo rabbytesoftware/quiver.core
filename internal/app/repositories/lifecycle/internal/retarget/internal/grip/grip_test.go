@@ -22,6 +22,8 @@ type names struct {
 	taken      []domain.Namespace
 	lent       []domain.Namespace
 	refused    domain.Namespace
+	beside     domain.Namespace
+	reclaimed  []domain.Namespace
 	reclaimErr error
 }
 
@@ -38,14 +40,17 @@ func (n *names) Take(
 
 func (n *names) Lend(
 	ns domain.Namespace,
+	beside domain.Namespace,
 ) {
 	n.lent = append(n.lent, ns)
+	n.beside = beside
 }
 
 func (n *names) Reclaim(
-	context.Context,
-	domain.Namespace,
+	_ context.Context,
+	names ...domain.Namespace,
 ) error {
+	n.reclaimed = names
 	if n.reclaimErr == nil {
 		n.lent = nil
 	}
@@ -82,12 +87,14 @@ func TestLend_TheOldNameUntilItIsTakenAgain(
 
 	held.Lend(job())
 	assert.Equal(t, []domain.Namespace{stable}, taken.lent)
+	assert.Equal(t, nightly, taken.beside)
 
 	taken.reclaimErr = assert.AnError
 	require.ErrorIs(t, held.Take(t.Context(), job()), assert.AnError)
 	taken.reclaimErr = nil
 	require.NoError(t, held.Take(t.Context(), job()))
 	assert.Empty(t, taken.lent)
+	assert.Equal(t, []domain.Namespace{stable, nightly}, taken.reclaimed)
 	assert.Equal(t, []domain.Namespace{stable, nightly}, taken.taken)
 
 	held.Lend(job())

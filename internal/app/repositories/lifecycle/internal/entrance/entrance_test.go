@@ -30,7 +30,7 @@ func enteredOver(
 	names := hold.New()
 	_, err := names.Take(t.Context(), app)
 	require.NoError(t, err)
-	names.Lend(app)
+	names.Lend(app, tool.WithRef("v9"))
 	return entrance.New(names, graph), names
 }
 

@@ -13,9 +13,10 @@ type Names interface {
 	) (letGo func(), err error)
 	Lend(
 		ns domain.Namespace,
+		beside domain.Namespace,
 	)
 	Reclaim(
 		ctx context.Context,
-		ns domain.Namespace,
+		names ...domain.Namespace,
 	) error
 }

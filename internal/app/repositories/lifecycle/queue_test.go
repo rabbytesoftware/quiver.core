@@ -2,12 +2,38 @@ package lifecycle_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
+
+type unendingQueue struct {
+	downloadqueue.DownloadQueue
+
+	isUnending atomic.Bool
+	refused    chan struct{}
+}
+
+func (q *unendingQueue) EndWait(
+	ctx context.Context,
+	id string,
+) error {
+	if !q.isUnending.Load() {
+		return q.DownloadQueue.EndWait(ctx, id)
+	}
+	select {
+	case q.refused <- struct{}{}:
+	default:
+	}
+	return assert.AnError
+}
 
 func (s *switching) leaveHalfARename() (removed *[]domain.Namespace) {
 	removed = &[]domain.Namespace{}
@@ -54,4 +80,33 @@ func TestGoOnWithJobs_AQueueThatCannotBeRead_LeavesTheRenameToTheNextStart(
 	s.lc.GoOnWithJobs(ctx)
 
 	assert.Empty(t, *removed)
+}
+
+func TestSwitch_ThatItsAppIsClosedCannotBeWritten_NothingChangesTheArrow(
+	t *testing.T,
+) {
+	s := switchingFrom(t, domain.ArrowStateReady)
+	isClosed := atomic.Bool{}
+	s.runtime.IsAtRestFn = func(context.Context, domain.Namespace) (bool, error) { return isClosed.Load(), nil }
+	s.runtime.AwaitRestFn = func(context.Context, domain.Namespace) error {
+		isClosed.Store(true)
+		return nil
+	}
+	began := []string{}
+	s.runtime.BeginExecutionFn = func(_ context.Context, _ domain.Namespace, method string, _ map[string]string) error {
+		began = append(began, method)
+		return nil
+	}
+	s.queue.isUnending.Store(true)
+	s.start(t)
+	job, _, err := s.lc.Switch(t.Context(), row, "nightly", nil)
+	require.NoError(t, err)
+	<-s.began
+	s.end(job.ID, domainRuntime.ExecutionOutcomeSuccess)
+	<-s.queue.refused
+
+	for _, method := range []string{domain.MethodInstall, domain.MethodUpdate, domain.MethodUninstall} {
+		require.ErrorIs(t, s.lc.Execute(t.Context(), row, method, nil), apperrors.ErrStateViolation, method)
+	}
+	assert.Empty(t, began)
 }
