@@ -1,4 +1,4 @@
-package runtime
+package progress
 
 import (
 	"context"
@@ -7,16 +7,16 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
 )
 
-type show func(
+type Show func(
 	name string,
 	state component.StepState,
 )
 
-func showOn[T any](
+func ShowOn[T any](
 	ctx context.Context,
 	out chan<- flow.Event[T],
-) show {
+) Show {
 	return func(name string, state component.StepState) {
-		send(ctx, out, flow.Event[T]{Kind: flow.EventStep, Name: name, State: state})
+		Send(ctx, out, flow.Event[T]{Kind: flow.EventStep, Name: name, State: state})
 	}
 }

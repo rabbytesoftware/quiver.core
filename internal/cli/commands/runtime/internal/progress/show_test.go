@@ -1,4 +1,4 @@
-package runtime
+package progress
 
 import (
 	"testing"
@@ -12,7 +12,7 @@ import (
 
 func recording(
 	shown *[]component.Step,
-) show {
+) Show {
 	return func(name string, state component.StepState) {
 		*shown = append(*shown, component.Step{Name: name, State: state})
 	}
@@ -23,7 +23,7 @@ func TestShowOn_SendsTheStep(
 ) {
 	out := make(chan flow.Event[output.Watch], 1)
 
-	showOn(t.Context(), out)("Unpack", component.StepRunning)
+	ShowOn(t.Context(), out)("Unpack", component.StepRunning)
 
 	assert.Equal(t, flow.Event[output.Watch]{Kind: flow.EventStep, Name: "Unpack", State: component.StepRunning}, <-out)
 }

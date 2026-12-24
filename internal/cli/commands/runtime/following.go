@@ -7,6 +7,7 @@ import (
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runtime/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
@@ -29,7 +30,7 @@ func (f following) stream(
 
 	go func() {
 		defer close(out)
-		send(ctx, out, f.outcome(ctx, showOn(ctx, out)))
+		progress.Send(ctx, out, f.outcome(ctx, progress.ShowOn(ctx, out)))
 	}()
 
 	return out
@@ -37,7 +38,7 @@ func (f following) stream(
 
 func (f following) outcome(
 	ctx context.Context,
-	show show,
+	show progress.Show,
 ) flow.Event[output.Run] {
 	res, err := f.result(ctx, show)
 	if err != nil {
@@ -52,9 +53,9 @@ func (f following) outcome(
 
 func (f following) result(
 	ctx context.Context,
-	show show,
+	show progress.Show,
 ) (lifecycle.Result, error) {
-	steps := stepChanges{}
+	steps := progress.StepChanges{}
 	if f.job.id == "" {
 		return f.runResult(ctx, steps, show)
 	}
@@ -63,24 +64,24 @@ func (f following) result(
 		return lifecycle.Result{}, err
 	}
 	res, err := f.jobResult(ctx, ended)
-	steps.report(res.Steps, show)
+	steps.Report(res.Steps, show)
 	return res, err
 }
 
 func (f following) runResult(
 	ctx context.Context,
-	steps stepChanges,
-	show show,
+	steps progress.StepChanges,
+	show progress.Show,
 ) (lifecycle.Result, error) {
 	return lifecycle.Wait(ctx, f.events, f.method, f.previous, func(event apidto.ArrowRuntimeDTO) {
-		steps.reportRun(lifecycle.RunOf(event, f.method), show)
+		steps.ReportRun(lifecycle.RunOf(event, f.method), show)
 	})
 }
 
 func (f following) followJob(
 	ctx context.Context,
-	steps stepChanges,
-	show show,
+	steps progress.StepChanges,
+	show progress.Show,
 ) (download.JobDTO, error) {
 	showing, stop := context.WithCancel(ctx)
 	shown := sync.WaitGroup{}
@@ -93,13 +94,13 @@ func (f following) followJob(
 
 func (f following) showSteps(
 	ctx context.Context,
-	steps stepChanges,
-	show show,
+	steps progress.StepChanges,
+	show progress.Show,
 ) {
-	event, open := receive(ctx, f.events)
+	event, open := progress.Receive(ctx, f.events)
 	for open {
-		steps.reportRun(lifecycle.RunOf(event, f.method), show)
-		event, open = receive(ctx, f.events)
+		steps.ReportRun(lifecycle.RunOf(event, f.method), show)
+		event, open = progress.Receive(ctx, f.events)
 	}
 }
 
@@ -119,17 +120,4 @@ func (f following) jobResult(
 		return lifecycle.Result{}, jobError{subject: f.job.subject, message: job.Failure.Message}
 	}
 	return lifecycle.Result{Outcome: output.OutcomeSuccess, State: runtime.State}, nil
-}
-
-func send[T any](
-	ctx context.Context,
-	out chan<- flow.Event[T],
-	event flow.Event[T],
-) bool {
-	select {
-	case out <- event:
-		return true
-	case <-ctx.Done():
-		return false
-	}
 }

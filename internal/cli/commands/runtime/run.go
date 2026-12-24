@@ -104,19 +104,6 @@ func runFrom(res lifecycle.Result, ns, op string) output.Run {
 	return run
 }
 
-func stepState(status string) component.StepState {
-	switch status {
-	case "running":
-		return component.StepRunning
-	case "success", "succeeded", "done":
-		return component.StepDone
-	case "failed":
-		return component.StepFailed
-	}
-
-	return component.StepPending
-}
-
 // viewRun renders the steps while the method runs and the outcome once it
 // finishes. The subject is carried in the closure because the steps arrive
 // before any payload does.

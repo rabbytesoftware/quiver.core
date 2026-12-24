@@ -1,8 +1,8 @@
-package runtime
+package progress
 
 import "context"
 
-func receive[T any](
+func Receive[T any](
 	ctx context.Context,
 	from <-chan T,
 ) (value T, open bool) {

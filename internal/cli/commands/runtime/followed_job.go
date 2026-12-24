@@ -7,6 +7,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runtime/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
@@ -40,7 +41,7 @@ func followJob(
 
 func (f followedJob) untilItEnds(
 	ctx context.Context,
-	show show,
+	show progress.Show,
 ) (download.JobDTO, error) {
 	current := ""
 	job, err := f.next(ctx)
@@ -58,7 +59,7 @@ func (f followedJob) next(
 	ctx context.Context,
 ) (download.JobDTO, error) {
 	for {
-		event, open := receive(ctx, f.queues)
+		event, open := progress.Receive(ctx, f.queues)
 		if !open {
 			return download.JobDTO{}, f.lost(ctx)
 		}
@@ -114,7 +115,7 @@ func stepOf(
 func changeStep(
 	current string,
 	next string,
-	show show,
+	show progress.Show,
 ) string {
 	if current == next {
 		return current

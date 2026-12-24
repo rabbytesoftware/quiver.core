@@ -1,4 +1,4 @@
-package runtime
+package progress
 
 import (
 	"testing"
@@ -14,12 +14,12 @@ func TestStepChanges_ShowsAStepWhenItsStatusChanged(
 	t *testing.T,
 ) {
 	shown := []component.Step(nil)
-	steps := stepChanges{}
+	steps := StepChanges{}
 
-	steps.reportRun(nil, recording(&shown))
-	steps.reportRun(&apidto.RunRecordDTO{Steps: []apidto.StepProgressDTO{{Title: "Unpack", Status: "running"}, {Index: 1}}}, recording(&shown))
-	steps.reportRun(&apidto.RunRecordDTO{Steps: []apidto.StepProgressDTO{{Title: "Unpack", Status: "running"}}}, recording(&shown))
-	steps.report([]apidto.StepProgressDTO{{Title: "Unpack", Status: "success"}, {Index: 1, Status: "failed"}}, recording(&shown))
+	steps.ReportRun(nil, recording(&shown))
+	steps.ReportRun(&apidto.RunRecordDTO{Steps: []apidto.StepProgressDTO{{Title: "Unpack", Status: "running"}, {Index: 1}}}, recording(&shown))
+	steps.ReportRun(&apidto.RunRecordDTO{Steps: []apidto.StepProgressDTO{{Title: "Unpack", Status: "running"}}}, recording(&shown))
+	steps.Report([]apidto.StepProgressDTO{{Title: "Unpack", Status: "success"}, {Index: 1, Status: "failed"}}, recording(&shown))
 
 	assert.Equal(t, []component.Step{
 		{Name: "Unpack", State: component.StepRunning},

@@ -8,10 +8,22 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runtime/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 )
 
 const subject = "install github.com/user/app"
+
+func recording(
+	shown *[]component.Step,
+) progress.Show {
+	return func(
+		name string,
+		state component.StepState,
+	) {
+		*shown = append(*shown, component.Step{Name: name, State: state})
+	}
+}
 
 func waitingAt(
 	stage string,

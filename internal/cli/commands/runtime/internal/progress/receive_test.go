@@ -1,4 +1,4 @@
-package runtime
+package progress
 
 import (
 	"context"
@@ -15,16 +15,16 @@ func TestReceive_AValueAClosedChannelOrTheEndOfTheContext(
 	ended, end := context.WithCancel(t.Context())
 	end()
 
-	value, open := receive(t.Context(), values)
+	value, open := Receive(t.Context(), values)
 	assert.Equal(t, 7, value)
 	assert.True(t, open)
 
-	value, open = receive(ended, values)
+	value, open = Receive(ended, values)
 	assert.Zero(t, value)
 	assert.False(t, open)
 
 	close(values)
-	value, open = receive(t.Context(), values)
+	value, open = Receive(t.Context(), values)
 	assert.Zero(t, value)
 	assert.False(t, open)
 }
