@@ -458,19 +458,6 @@ func hangUpOnAll(
 	}
 }
 
-func popularOn(
-	host string,
-	branch string,
-	repositories int,
-) []provider.Candidate {
-	found := make([]provider.Candidate, repositories)
-	for i := range found {
-		ns := domain.Namespace(fmt.Sprintf("%s/popular/repo-%d", host, i))
-		found[i] = provider.Candidate{Namespace: ns, DefaultBranch: branch}
-	}
-	return found
-}
-
 func TestBrowse_ManyRepositoriesWithoutAManifest_ClonesNone(
 	t *testing.T,
 ) {

@@ -64,12 +64,15 @@ func hash(
 func capabilities(
 	t *testing.T,
 	servesCommits bool,
+	others ...capability.Capability,
 ) *capability.List {
 	t.Helper()
 	offered := capability.NewList()
-	if !servesCommits {
-		return offered
+	if servesCommits {
+		others = append(others, capability.AllowReachableSHA1InWant)
 	}
-	require.NoError(t, offered.Set(capability.AllowReachableSHA1InWant))
+	for _, other := range others {
+		require.NoError(t, offered.Set(other))
+	}
 	return offered
 }

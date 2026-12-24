@@ -49,7 +49,7 @@ func leadsOut(
 func firstLinkOrEnd(
 	tree *object.Tree,
 	path string,
-) (at string, rest string, entry *object.TreeEntry, err error) {
+) (at, rest string, entry *object.TreeEntry, err error) {
 	parts := strings.Split(path, "/")
 	for i := range parts {
 		at, rest = strings.Join(parts[:i+1], "/"), strings.Join(parts[i+1:], "/")

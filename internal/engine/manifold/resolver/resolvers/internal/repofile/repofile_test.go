@@ -1,6 +1,7 @@
 package repofile_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -34,7 +35,7 @@ const (
 	much       = 1 << 20
 	fileLimit  = 64 << 10
 	servesAny  = "[uploadpack]\n\tallowFilter = true\n\tallowAnySHA1InWant = true\n"
-	servesTips = "[uploadpack]\n\tallowFilter = true\n\tallowReachableSHA1InWant = true\n"
+	refusesOne = servesAny + "# and refuses a file by its hash\n"
 	servesAll  = ""
 )
 
@@ -70,17 +71,17 @@ func repository(
 	link(t, dir, "nowhere", "gone")
 	link(t, dir, "itself", ".")
 	commit(t, repo, dir, map[string]string{"arrow.yaml": "newest"})
-	return serve(t, dir)
+	return serve(t, dir, config == refusesOne)
 }
 
 func noise(
 	t *testing.T,
 ) string {
 	t.Helper()
-	bytes := make([]byte, much)
-	_, err := rand.NewChaCha8([32]byte{}).Read(bytes)
+	content := make([]byte, much)
+	_, err := rand.NewChaCha8([32]byte{}).Read(content)
 	require.NoError(t, err)
-	return string(bytes)
+	return string(content)
 }
 
 func link(
@@ -98,6 +99,7 @@ func link(
 func serve(
 	t *testing.T,
 	dir string,
+	refusesFiles bool,
 ) string {
 	t.Helper()
 	git, err := exec.LookPath("git")
@@ -110,13 +112,18 @@ func serve(
 		r *http.Request,
 	) {
 		_, _ = io.WriteString(w, "001e# service=git-upload-pack\n0000")
-		uploadPack(w, r, exec.Command(git, "upload-pack", "--stateless-rpc", "--advertise-refs", dir))
+		uploadPack(w, r.Body, exec.Command(git, "upload-pack", "--stateless-rpc", "--advertise-refs", dir))
 	})
 	mux.HandleFunc("POST /git-upload-pack", func(
 		w http.ResponseWriter,
 		r *http.Request,
 	) {
-		uploadPack(w, r, exec.Command(git, "upload-pack", "--stateless-rpc", dir))
+		wanted, err := io.ReadAll(r.Body)
+		if err != nil || refusesFiles && !bytes.Contains(wanted, []byte("deepen")) {
+			_, _ = io.WriteString(w, "0020ERR upload-pack: not our ref")
+			return
+		}
+		uploadPack(w, bytes.NewReader(wanted), exec.Command(git, "upload-pack", "--stateless-rpc", dir))
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -125,10 +132,10 @@ func serve(
 
 func uploadPack(
 	w io.Writer,
-	r *http.Request,
+	wanted io.Reader,
 	serving *exec.Cmd,
 ) {
-	serving.Stdin = r.Body
+	serving.Stdin = wanted
 	serving.Stdout = w
 	_ = serving.Run()
 }
@@ -194,8 +201,8 @@ func TestRepoFile_Read(
 		{name: "the first path there is", limit: plenty, paths: []string{"gone.md", "tools/deep.yaml", "arrow.yaml"}, want: "nested", at: "tools/deep.yaml"},
 		{name: "one file of a large repository", config: servesAny, limit: little, ref: "v1.0.0", paths: []string{"ARROW.md", "arrow.yaml"}, want: "released", at: "arrow.yaml"},
 		{name: "a server that offers no single files", config: servesAll, limit: little, paths: []string{"arrow.yaml"}, err: repofile.ErrTooLarge},
-		{name: "a server that refuses the single file sends all", config: servesTips, limit: plenty, paths: []string{"arrow.yaml"}, want: "newest", at: "arrow.yaml"},
-		{name: "which has its limit too", config: servesTips, limit: little, paths: []string{"arrow.yaml"}, err: repofile.ErrTooLarge},
+		{name: "a server that refuses the single file sends all", config: refusesOne, limit: plenty, paths: []string{"arrow.yaml"}, want: "newest", at: "arrow.yaml"},
+		{name: "which has its limit too", config: refusesOne, limit: little, paths: []string{"arrow.yaml"}, err: repofile.ErrTooLarge},
 		{name: "a file that is small only while it is packed", config: servesAny, limit: plenty, paths: []string{"assets/endless"}, err: repofile.ErrFileTooLarge},
 		{name: "and larger than a repository may be", config: servesAny, limit: little, paths: []string{"assets/endless"}, err: repofile.ErrTooLarge},
 		{name: "a link", config: servesAny, limit: plenty, paths: []string{"ARROW.md", "arrow.yaml"}, want: "nested", at: "ARROW.md"},
@@ -229,10 +236,11 @@ func TestRepoFile_Read_WhoComesWhileAllAreBusyWaits(
 	t *testing.T,
 ) {
 	host := installHeldHost(t)
-	files := repofile.New(t.TempDir(), repofile.Limits{Repository: plenty, File: fileLimit, AtOnce: 2})
+	folder := t.TempDir()
 	synctest.Test(t, func(
 		t *testing.T,
 	) {
+		files := repofile.New(folder, repofile.Limits{Repository: plenty, File: fileLimit, AtOnce: 2})
 		host.asked, host.letGo = make(chan struct{}, 3), make(chan struct{})
 		var reading sync.WaitGroup
 		for range 3 {
