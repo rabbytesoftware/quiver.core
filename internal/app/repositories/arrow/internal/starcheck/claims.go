@@ -1,15 +1,10 @@
 package starcheck
 
-import (
-	"context"
-	"sync"
-)
+import "sync"
 
 type claims struct {
-	mu      sync.Mutex
-	held    map[string]struct{}
-	stopped bool
-	running sync.WaitGroup
+	mu   sync.Mutex
+	held map[string]struct{}
 }
 
 func newClaims() *claims {
@@ -22,12 +17,10 @@ func (c *claims) take(
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	_, held := c.held[repository]
-	if held || c.stopped {
+	if _, held := c.held[repository]; held {
 		return false
 	}
 	c.held[repository] = struct{}{}
-	c.running.Add(1)
 	return true
 }
 
@@ -38,29 +31,4 @@ func (c *claims) release(
 	defer c.mu.Unlock()
 
 	delete(c.held, repository)
-	c.running.Done()
-}
-
-func (c *claims) stop(
-	ctx context.Context,
-) {
-	c.refuse()
-
-	ended := make(chan struct{})
-	go func() {
-		defer close(ended)
-		c.running.Wait()
-	}()
-
-	select {
-	case <-ended:
-	case <-ctx.Done():
-	}
-}
-
-func (c *claims) refuse() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.stopped = true
 }

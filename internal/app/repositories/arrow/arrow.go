@@ -21,6 +21,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/validation"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/watch"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
@@ -404,10 +405,18 @@ func (s *arrowService) Forget(
 func (s *arrowService) Shutdown(
 	ctx context.Context,
 ) error {
-	s.StopCheckingStars(ctx)
+	s.stopChecks(ctx)
 	s.StopMeasuring(ctx)
 	s.store.Stop()
 	return s.axArrow.Shutdown(ctx)
+}
+
+func (s *arrowService) stopChecks(
+	ctx context.Context,
+) {
+	half, cancel := shutdown.Share(ctx, 2)
+	defer cancel()
+	s.StopCheckingStars(half)
 }
 
 func (s *arrowService) ListChannels(

@@ -3,7 +3,10 @@ package starcheck_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/char2cs/asynx"
@@ -11,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/starcheck"
@@ -26,6 +28,52 @@ const (
 )
 
 var now = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+
+type host struct {
+	mocks.Manifold
+	stars *int
+	err   error
+
+	mu       sync.Mutex
+	requests []domain.Namespace
+	gate     chan struct{}
+}
+
+func newHost() *host {
+	gate := make(chan struct{})
+	close(gate)
+	return &host{gate: gate}
+}
+
+func (h *host) RepoMetadata(
+	ctx context.Context,
+	ns domain.Namespace,
+) (domain.RepoMetadata, error) {
+	h.mu.Lock()
+	h.requests = append(h.requests, ns)
+	h.mu.Unlock()
+
+	select {
+	case <-h.gate:
+		return domain.RepoMetadata{Stars: h.stars}, h.err
+	case <-ctx.Done():
+		return domain.RepoMetadata{}, ctx.Err()
+	}
+}
+
+func (h *host) hold() {
+	h.gate = make(chan struct{})
+}
+
+func (h *host) answer() {
+	close(h.gate)
+}
+
+func (h *host) asked() []domain.Namespace {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.requests
+}
 
 type bench struct {
 	t       *testing.T
@@ -43,8 +91,10 @@ func newBench(
 	t.Helper()
 	es, err := sqlite.NewEventStore(":memory:")
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = es.Close() })
 	ss, err := sqlite.NewSnapshotStore(":memory:")
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = ss.Close() })
 	axArrow, err := asynx.New[domain.Arrow]().
 		WithEventStore(es).
 		WithSnapshotStore(ss).
@@ -71,24 +121,23 @@ func (b *bench) add(
 
 func (b *bench) list(
 	ctx context.Context,
-	_ *bool,
-) (views []models.ArrowView, err error) {
+	repository domain.Namespace,
+) (rows []domain.Arrow, err error) {
 	for _, ns := range b.rows {
-		arrow, err := b.axArrow.Get(ctx, ns.String())
+		row, err := b.axArrow.Get(ctx, ns.String())
 		if err != nil {
 			return nil, err
 		}
-		views = append(views, models.ArrowView{
-			Namespace: ns.BareNamespace(),
-			Versions:  []models.VersionView{{Namespace: ns, Metadata: arrow}},
-		})
+		rows = append(rows, row)
 	}
-	return views, nil
+	return slices.DeleteFunc(rows, func(row domain.Arrow) bool {
+		return row.Namespace.GetQUID() != repository.GetQUID()
+	}), nil
 }
 
 func (b *bench) check() starcheck.StarCheck {
 	return starcheck.New(
-		&arrowStoreMocks.MockCQRS{ListFn: b.list},
+		&arrowStoreMocks.MockCQRS{ListRepositoryFn: b.list},
 		b.axArrow,
 		b.vault,
 		b.host,
@@ -111,7 +160,7 @@ func (b *bench) open(
 	b.t.Helper()
 	check := b.check()
 	check.CheckStars(context.Background(), b.row(ns))
-	check.StopCheckingStars(context.Background())
+	synctest.Wait()
 }
 
 func starred(
@@ -125,81 +174,89 @@ func starred(
 func TestCheckStars_OneRequestServesEveryVersionOfTheRepository(
 	t *testing.T,
 ) {
-	b := newBench(
-		t,
-		arrowcmds.AddArrow{Namespace: stable},
-		arrowcmds.AddArrow{Namespace: nightly},
-		arrowcmds.AddArrow{Namespace: fork},
-	)
-	b.host.stars = new(120)
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(
+			t,
+			arrowcmds.AddArrow{Namespace: stable},
+			arrowcmds.AddArrow{Namespace: nightly},
+			arrowcmds.AddArrow{Namespace: fork},
+		)
+		b.host.stars = new(120)
 
-	b.open(stable)
+		b.open(stable)
 
-	assert.Equal(t, []domain.Arrow{
-		starred(stable, new(120), now),
-		starred(nightly, new(120), now),
-		starred(fork, nil, time.Time{}),
-	}, []domain.Arrow{b.row(stable), b.row(nightly), b.row(fork)})
-	assert.Equal(t, []domain.Namespace{"github.com/u/r"}, b.host.asked())
+		assert.Equal(t, []domain.Arrow{
+			starred(stable, new(120), now),
+			starred(nightly, new(120), now),
+			starred(fork, nil, time.Time{}),
+		}, []domain.Arrow{b.row(stable), b.row(nightly), b.row(fork)})
+		assert.Equal(t, []domain.Namespace{"github.com/u/r"}, b.host.asked())
+	})
 }
 
 func TestCheckStars_AHundredReadsAreOneRequest(
 	t *testing.T,
 ) {
-	b := newBench(t, arrowcmds.AddArrow{Namespace: stable})
-	b.host.stars = new(120)
-	check := b.check()
-	read := b.row(stable)
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, arrowcmds.AddArrow{Namespace: stable})
+		b.host.stars = new(120)
+		check := b.check()
+		read := b.row(stable)
 
-	for range 100 {
-		check.CheckStars(context.Background(), read)
-	}
-	check.StopCheckingStars(context.Background())
-	for range 100 {
-		b.open(stable)
-	}
+		for range 100 {
+			check.CheckStars(context.Background(), read)
+		}
+		synctest.Wait()
+		for range 100 {
+			b.open(stable)
+		}
 
-	assert.Len(t, b.host.asked(), 1)
+		assert.Len(t, b.host.asked(), 1)
+	})
 }
 
 func TestCheckStars_TwoPagesOpenedAtOnceShareTheRequest(
 	t *testing.T,
 ) {
-	b := newBench(t, arrowcmds.AddArrow{Namespace: stable}, arrowcmds.AddArrow{Namespace: nightly})
-	b.host.stars = new(120)
-	b.host.hold()
-	check := b.check()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, arrowcmds.AddArrow{Namespace: stable}, arrowcmds.AddArrow{Namespace: nightly})
+		b.host.stars = new(120)
+		b.host.hold()
+		check := b.check()
 
-	check.CheckStars(context.Background(), b.row(stable))
-	b.host.waitAsked()
-	check.CheckStars(context.Background(), b.row(nightly))
-	b.host.answer()
-	check.StopCheckingStars(context.Background())
+		check.CheckStars(context.Background(), b.row(stable))
+		synctest.Wait()
+		check.CheckStars(context.Background(), b.row(nightly))
+		b.host.answer()
+		synctest.Wait()
 
-	assert.Equal(t, []domain.Arrow{
-		starred(stable, new(120), now),
-		starred(nightly, new(120), now),
-	}, []domain.Arrow{b.row(stable), b.row(nightly)})
-	assert.Len(t, b.host.asked(), 1)
+		assert.Equal(t, []domain.Arrow{
+			starred(stable, new(120), now),
+			starred(nightly, new(120), now),
+		}, []domain.Arrow{b.row(stable), b.row(nightly)})
+		assert.Len(t, b.host.asked(), 1)
+	})
 }
 
 func TestCheckStars_IsRepeatedOnceTheNumberIsOld(
 	t *testing.T,
 ) {
-	b := newBench(t, arrowcmds.AddArrow{Namespace: stable, Stars: new(100), StarsCheckedAt: now})
-	b.host.stars = new(120)
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, arrowcmds.AddArrow{Namespace: stable, Stars: new(100), StarsCheckedAt: now})
+		b.host.stars = new(120)
 
-	b.clock = now.Add(24*time.Hour - time.Second)
-	b.open(stable)
-	kept := b.row(stable)
-	b.clock = now.Add(24 * time.Hour)
-	b.open(stable)
+		b.clock = now.Add(24*time.Hour - time.Second)
+		b.open(stable)
+		kept := b.row(stable)
+		b.clock = now.Add(24 * time.Hour)
+		b.open(stable)
 
-	assert.Equal(t, []domain.Arrow{
-		starred(stable, new(100), now),
-		starred(stable, new(120), now.Add(24*time.Hour)),
-	}, []domain.Arrow{kept, b.row(stable)})
-	assert.Len(t, b.host.asked(), 1)
+		assert.Equal(t, []domain.Arrow{
+			starred(stable, new(100), now),
+			starred(stable, new(120), now.Add(24*time.Hour)),
+		}, []domain.Arrow{kept, b.row(stable)})
+		assert.Len(t, b.host.asked(), 1)
+	})
 }
 
 func TestCheckStars_AnUnansweredRequestKeepsTheOldNumberForADay(
@@ -215,95 +272,131 @@ func TestCheckStars_AnUnansweredRequestKeepsTheOldNumberForADay(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			b := newBench(t, arrowcmds.AddArrow{
-				Namespace:      stable,
-				Stars:          new(100),
-				StarsCheckedAt: now.Add(-48 * time.Hour),
-			})
-			b.host.err = tc.err
-
-			b.open(stable)
-			b.open(stable)
-
-			assert.Equal(t, starred(stable, new(100), now), b.row(stable))
-			assert.Len(t, b.host.asked(), 1)
+			synctest.Test(t, keepsTheOldNumberAfter(tc.err))
 		})
+	}
+}
+
+func keepsTheOldNumberAfter(
+	refusal error,
+) func(*testing.T) {
+	return func(t *testing.T) {
+		b := newBench(t, arrowcmds.AddArrow{
+			Namespace:      stable,
+			Stars:          new(100),
+			StarsCheckedAt: now.Add(-48 * time.Hour),
+		})
+		b.host.err = refusal
+
+		b.open(stable)
+		b.open(stable)
+
+		assert.Equal(t, starred(stable, new(100), now), b.row(stable))
+		assert.Len(t, b.host.asked(), 1)
 	}
 }
 
 func TestCheckStars_AnUnansweredFirstRequestTakesWhatASearchFound(
 	t *testing.T,
 ) {
-	b := newBench(t, arrowcmds.AddArrow{Namespace: stable})
-	b.host.err = errors.New("no network")
-	b.vault.FindStarsResult = new(42)
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, arrowcmds.AddArrow{Namespace: stable})
+		b.host.err = errors.New("no network")
+		b.vault.FindStarsResult = new(42)
 
-	b.open(stable)
+		b.open(stable)
 
-	assert.Equal(t, starred(stable, new(42), now), b.row(stable))
+		assert.Equal(t, starred(stable, new(42), now), b.row(stable))
+	})
 }
 
 func TestCheckStars_AVersionAddedLaterCausesNoRequest(
 	t *testing.T,
 ) {
-	checked := now.Add(-time.Hour)
-	b := newBench(
-		t,
-		arrowcmds.AddArrow{Namespace: stable, Stars: new(100), StarsCheckedAt: checked},
-		arrowcmds.AddArrow{Namespace: nightly},
-	)
+	synctest.Test(t, func(t *testing.T) {
+		checked := now.Add(-time.Hour)
+		b := newBench(
+			t,
+			arrowcmds.AddArrow{Namespace: stable, Stars: new(100), StarsCheckedAt: checked},
+			arrowcmds.AddArrow{Namespace: nightly},
+		)
 
-	b.open(nightly)
+		b.open(nightly)
 
-	assert.Equal(t, starred(nightly, new(100), checked), b.row(nightly))
-	assert.Empty(t, b.host.asked())
+		assert.Equal(t, starred(nightly, new(100), checked), b.row(nightly))
+		assert.Empty(t, b.host.asked())
+	})
 }
 
 func TestCheckStars_AnArrowOutsideTheLibraryAsksNothing(
 	t *testing.T,
 ) {
-	b := newBench(t, arrowcmds.AddArrow{Namespace: stable})
-	check := b.check()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, arrowcmds.AddArrow{Namespace: stable})
+		check := b.check()
 
-	check.CheckStars(context.Background(), domain.Arrow{Namespace: "github.com/u/r@v1"})
-	check.StopCheckingStars(context.Background())
+		check.CheckStars(context.Background(), domain.Arrow{Namespace: "github.com/u/r@v1"})
+		synctest.Wait()
 
-	assert.Empty(t, b.host.asked())
-	assert.Equal(t, starred(stable, nil, time.Time{}), b.row(stable))
+		assert.Empty(t, b.host.asked())
+		assert.Equal(t, starred(stable, nil, time.Time{}), b.row(stable))
+	})
 }
 
 func TestCheckStars_AsksNothingWhenTheRowsCannotBeRead(
 	t *testing.T,
 ) {
-	b := newBench(t, arrowcmds.AddArrow{Namespace: stable})
-	read := b.row(stable)
-	b.rows = append(b.rows, "github.com/u/gone@v1")
-	check := b.check()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, arrowcmds.AddArrow{Namespace: stable})
+		read := b.row(stable)
+		b.rows = append(b.rows, "github.com/u/gone@v1")
+		check := b.check()
 
-	check.CheckStars(context.Background(), read)
-	check.StopCheckingStars(context.Background())
+		check.CheckStars(context.Background(), read)
+		synctest.Wait()
 
-	assert.Empty(t, b.host.asked())
+		assert.Empty(t, b.host.asked())
+	})
 }
 
-func TestStopCheckingStars_WaitsForARunningCheck(
+func TestStopCheckingStars_EndsACheckTheHostHolds(
 	t *testing.T,
 ) {
-	b := newBench(t, arrowcmds.AddArrow{Namespace: stable})
-	b.host.stars = new(120)
-	b.host.hold()
-	check := b.check()
-	check.CheckStars(context.Background(), b.row(stable))
-	b.host.waitAsked()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, arrowcmds.AddArrow{Namespace: stable})
+		b.host.hold()
+		check := b.check()
+		check.CheckStars(context.Background(), b.row(stable))
+		synctest.Wait()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
 
-	stopped := make(chan domain.Arrow)
-	go func() {
-		check.StopCheckingStars(context.Background())
-		stopped <- b.row(stable)
-	}()
-	b.host.answer()
+		check.StopCheckingStars(ctx)
+		check.CheckStars(context.Background(), b.row(stable))
+		synctest.Wait()
 
-	assert.Equal(t, starred(stable, new(120), now), <-stopped)
+		require.NoError(t, ctx.Err())
+		assert.Len(t, b.host.asked(), 1)
+		assert.Equal(t, starred(stable, nil, time.Time{}), b.row(stable))
+	})
+}
+
+func TestCheckStars_AHostThatNeverAnswersCountsAsAsked(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, arrowcmds.AddArrow{Namespace: stable, Stars: new(100)})
+		b.host.hold()
+		check := b.check()
+		answered, unsubscribe, err := b.axArrow.Listen("arrow.stars_checked.*", 1)
+		require.NoError(t, err)
+		defer unsubscribe()
+
+		check.CheckStars(context.Background(), b.row(stable))
+		<-answered
+
+		assert.Equal(t, starred(stable, new(100), now), b.row(stable))
+	})
 }
 
 func TestKnownStars(

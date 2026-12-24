@@ -77,7 +77,8 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 - One request serves every row of the repository, and pages opened at the same time share it. A row added later takes the number the others have. A fork is a repository of its own.
 - A repository is asked at most once per `arrows.star_ttl`, whether it answers or not.
 - An arrow without a number of its own shows what the repository's other rows have, or else what a search found (`vault.FindStars`). When neither knows, there is no number: never 0.
-- `Shutdown` starts no new check and waits up to 5 seconds for a running one, so the event store still has half of its budget to drain.
+- The rows of one repository are read by themselves (`store.ListRepository`), so an arrow without a number doesn't cost a read of the whole catalog.
+- `Shutdown` starts no new check and ends the running ones, which then record nothing: the arrow is asked for again the next time its page is opened. It waits for them for at most half of the time it was given, so the event store always has the other half to drain. A host that doesn't answer can't hold it, because a request for a repository's metadata lets its caller leave while the answer is still on its way to the provider's cache.
 
 The graph repository has no subscription of its own: its edges are written by the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks the repositories container wires (see [Use-Case Wiring](#use-case-wiring)).
 
