@@ -36,3 +36,6 @@ Every fault that is found gets fixed, with a test, also a rare one. Nothing goes
 
 ## 18:20Z
 Point 3 of the last note is withdrawn: f1d160b9 already names all five states there. Points 1 and 2 stay.
+
+## 18:27Z
+On 114bc807: internal/engine/wizard/internal/runtime/internal/process/base_process_test.go:285, TestWait_ItsEndIsSeenBeforeItsTime_SaysWhetherWeEndedIt: the `if` inside `t.Run` inside `for` is one level too deep for a test. Cancel without the condition (a nil cause in the table can be its own case outside the loop, or a helper builds the context).
