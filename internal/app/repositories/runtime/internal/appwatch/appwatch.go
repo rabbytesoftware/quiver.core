@@ -9,6 +9,7 @@ import (
 	"github.com/char2cs/asynx"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -17,7 +18,9 @@ type AppWatch interface {
 	WatchApps(
 		ctx context.Context,
 	)
-	StopWatchingApps()
+	StopWatchingApps(
+		ctx context.Context,
+	)
 	LookForApps(
 		ctx context.Context,
 	)
@@ -30,8 +33,8 @@ type appWatch struct {
 	arrows    func(ctx context.Context) ([]models.ArrowView, error)
 	os        domain.OS
 	ticks     Ticks
-	cancel    context.CancelFunc
-	done      chan struct{}
+	watching  shutdown.Group
+	once      sync.Once
 
 	mu      sync.Mutex
 	leaving map[domain.Namespace]domainRuntime.Process
@@ -52,26 +55,25 @@ func New(
 		arrows:    arrows,
 		os:        os,
 		ticks:     ticks,
+		watching:  shutdown.NewGroup(),
 	}
 }
 
 func (w *appWatch) WatchApps(
 	ctx context.Context,
 ) {
-	if w.ticks == nil || w.cancel != nil {
+	if w.ticks == nil {
 		return
 	}
-	ctx, w.cancel = context.WithCancel(ctx)
-	w.done = make(chan struct{})
-	go w.run(ctx)
+	w.once.Do(func() { w.watching.Go(ctx, w.run) })
 }
 
-func (w *appWatch) StopWatchingApps() {
-	if w.cancel == nil {
-		return
+func (w *appWatch) StopWatchingApps(
+	ctx context.Context,
+) {
+	if err := w.watching.Stop(ctx); err != nil {
+		slog.WarnContext(ctx, "app watch: still looking", "err", err)
 	}
-	w.cancel()
-	<-w.done
 }
 
 func (w *appWatch) LookForApps(
@@ -97,7 +99,6 @@ func (w *appWatch) LookForApps(
 func (w *appWatch) run(
 	ctx context.Context,
 ) {
-	defer close(w.done)
 	ticks, stop := w.ticks()
 	defer stop()
 

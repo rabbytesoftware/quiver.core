@@ -347,7 +347,7 @@ func TestWatchApps_LooksAtOnceAndOnEveryTick(
 	s.WatchApps(t.Context())
 	s.ticking <- openedAt
 	s.ticking <- openedAt
-	s.StopWatchingApps()
+	s.StopWatchingApps(t.Context())
 
 	assert.GreaterOrEqual(t, len(s.asked), 2)
 	assert.LessOrEqual(t, len(s.asked), 3)
@@ -361,8 +361,8 @@ func TestWatchApps_TurnedOff_StartsNothing(
 	s.ticks = nil
 
 	s.WatchApps(t.Context())
-	s.StopWatchingApps()
+	s.StopWatchingApps(t.Context())
 
 	assert.Empty(t, s.asked)
-	assert.Nil(t, s.done)
+	assert.False(t, s.stopped)
 }

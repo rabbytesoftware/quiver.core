@@ -30,7 +30,9 @@ func (m *MockRunning) WatchApps(
 ) {
 }
 
-func (m *MockRunning) StopWatchingApps() {
+func (m *MockRunning) StopWatchingApps(
+	_ context.Context,
+) {
 }
 
 func (m *MockRunning) LookForApps(

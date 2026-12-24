@@ -18,7 +18,6 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/reading"
 )
 
 const (
@@ -407,9 +406,10 @@ func TestShutdown_CutsOffWhoFollows(
 
 	late, err := b.Follow(t.Context(), key, 1000)
 	require.NoError(t, err)
-	for _, feed := range []transcript.Feed{waiting, unread, late} {
+	want := map[transcript.Feed]error{waiting: context.Canceled, unread: context.Canceled, late: transcript.ErrStopped}
+	for feed, err := range want {
 		_, more := <-feed.Parts()
 		assert.False(t, more)
-		assert.ErrorIs(t, feed.Err(), reading.ErrStopped)
+		assert.ErrorIs(t, feed.Err(), err)
 	}
 }

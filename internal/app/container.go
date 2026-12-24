@@ -31,6 +31,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 )
 
+const watchShare = 4
+
 type Container struct {
 	Arrow      usecases.ArrowUsecase
 	Runtime    usecases.RuntimeUsecase
@@ -96,7 +98,7 @@ func (c *Container) Shutdown(
 ) error {
 	var errs []error
 
-	c.stopWatching()
+	c.stopWatching(ctx)
 	if c.stopOutput != nil {
 		errs = append(errs, c.stopOutput(ctx))
 	}
@@ -120,11 +122,15 @@ func (c *Container) Shutdown(
 	return errors.Join(errs...)
 }
 
-func (c *Container) stopWatching() {
+func (c *Container) stopWatching(
+	ctx context.Context,
+) {
 	if c.repos == nil {
 		return
 	}
-	c.repos.Runtime.StopWatchingApps()
+	part, cancel := shutdown.Share(ctx, watchShare)
+	defer cancel()
+	c.repos.Runtime.StopWatchingApps(part)
 	c.repos.Arrow.StopWatchingVersions()
 }
 

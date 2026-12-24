@@ -353,10 +353,10 @@ sequenceDiagram
 
     App->>RuntimeRepo: Shutdown(ctx)
     RuntimeRepo->>Wizard: Shutdown(ctx)
-    Wizard->>Wizard: shutdownOnce: cancel shutdownCtx
+    Wizard->>Wizard: work.Stop: cancel what ends with the daemon
     Wizard->>ProcCtx: cancellation propagates
     ProcCtx-->>Wizard: per-step goroutines unwind
-    Wizard->>Wizard: WaitGroup.Wait
+    Wizard->>Wizard: wait for all of them
     Wizard-->>RuntimeRepo: nil or ctx.Err()
     RuntimeRepo->>RuntimeRepo: draining.Wait (one-shot methods and followers)
     RuntimeRepo->>RuntimeRepo: axRuntime.Shutdown

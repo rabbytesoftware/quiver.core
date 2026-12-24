@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sync"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -105,17 +105,11 @@ type Wizard interface {
 }
 
 type wizard struct {
-	runner       runner.Runner
-	runtime      wizrt.Runtime
-	shelf        shelf.Shelf
-	ticker       wizrt.Ticker
-	shutdownCtx  context.Context
-	cancel       context.CancelFunc
-	wg           sync.WaitGroup
-	shutdownOnce sync.Once
-	done         chan struct{}
-	mu           sync.Mutex
-	shutting     bool
+	runner  runner.Runner
+	runtime wizrt.Runtime
+	shelf   shelf.Shelf
+	ticker  wizrt.Ticker
+	work    shutdown.Group
 }
 
 type options struct {
@@ -159,16 +153,12 @@ func New(
 	}
 	sh := shelf.New(cfg.shelf...)
 
-	shutdownCtx, cancel := context.WithCancel(context.Background())
-
 	return &wizard{
-		runner:      runner.New(rt, sh, depExec, extractMaxBytes),
-		runtime:     rt,
-		shelf:       sh,
-		ticker:      cfg.ticker,
-		shutdownCtx: shutdownCtx,
-		cancel:      cancel,
-		done:        make(chan struct{}),
+		runner:  runner.New(rt, sh, depExec, extractMaxBytes),
+		runtime: rt,
+		shelf:   sh,
+		ticker:  cfg.ticker,
+		work:    shutdown.NewGroup(),
 	}, nil
 }
 
@@ -177,60 +167,37 @@ func (w *wizard) Start(
 	req RunRequest,
 ) Execution {
 	exec := models.NewExecution()
-	oneShot := req.Beside || IsOneShotMethod(req.Method) || slices.ContainsFunc(req.Steps, domainstep.OpensSurface)
-	if !w.enter(oneShot) {
+	run := func(ctx context.Context) { exec.Finish(w.runner.Run(ctx, req, exec)) }
+	if !w.work.Go(ctx, admitted(ctx, req, run)) {
 		exec.Finish(domainRuntime.ExecutionOutcomeCancelled)
-		return exec
 	}
-
-	run := w.runSupervised
-	if oneShot {
-		run = w.runOneShot
-	}
-	go run(ctx, req, exec)
-
 	return exec
 }
 
-func (w *wizard) enter(
-	awaited bool,
+func admitted(
+	caller context.Context,
+	req RunRequest,
+	run func(ctx context.Context),
+) func(ctx context.Context) {
+	if endsWithCore(req) {
+		return run
+	}
+	return func(context.Context) { go outlive(caller, run) }
+}
+
+func endsWithCore(
+	req RunRequest,
 ) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	if w.shutting {
-		return false
-	}
-	if awaited {
-		w.wg.Add(1)
-	}
-	return true
+	return req.Beside || IsOneShotMethod(req.Method) || slices.ContainsFunc(req.Steps, domainstep.OpensSurface)
 }
 
-func (w *wizard) runOneShot(
+func outlive(
 	ctx context.Context,
-	req RunRequest,
-	exec *models.ExecutionImpl,
+	run func(ctx context.Context),
 ) {
-	defer w.wg.Done()
-
-	runCtx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stop := context.AfterFunc(w.shutdownCtx, cancel)
-	defer stop()
-
-	exec.Finish(w.runner.Run(runCtx, req, exec))
-}
-
-func (w *wizard) runSupervised(
-	ctx context.Context,
-	req RunRequest,
-	exec *models.ExecutionImpl,
-) {
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	exec.Finish(w.runner.Run(runCtx, req, exec))
+	run(ctx)
 }
 
 func (w *wizard) Probe(
@@ -241,17 +208,14 @@ func (w *wizard) Probe(
 		return err
 	}
 
-	if !w.enter(true) {
+	answer := make(chan error, 1)
+	started := w.work.Go(ctx, func(ctx context.Context) {
+		answer <- probe.Probe(ctx, req, w.runner.Execute)
+	})
+	if !started {
 		return ErrShuttingDown
 	}
-	defer w.wg.Done()
-
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := context.AfterFunc(w.shutdownCtx, cancel)
-	defer stop()
-
-	return probe.Probe(runCtx, req, w.runner.Execute)
+	return <-answer
 }
 
 // IsOneShotMethod reports whether method is one of the four one-shot
@@ -307,11 +271,10 @@ func (w *wizard) Attach(
 	startedAt time.Time,
 ) Execution {
 	exec := models.NewExecution()
-	if !w.enter(true) {
+	running := w.runtime.Watch(pid, startedAt)
+	if !w.work.Go(ctx, func(ctx context.Context) { w.follow(ctx, running, exec) }) {
 		exec.Release()
-		return exec
 	}
-	go w.follow(ctx, w.runtime.Watch(pid, startedAt), exec)
 	return exec
 }
 
@@ -320,11 +283,6 @@ func (w *wizard) follow(
 	running func() bool,
 	exec *models.ExecutionImpl,
 ) {
-	defer w.wg.Done()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := context.AfterFunc(w.shutdownCtx, cancel)
-	defer stop()
 	ticks, stopTicks := w.ticker(attachPoll)
 	defer stopTicks()
 
@@ -382,21 +340,5 @@ func (w *wizard) SetupPath(
 func (w *wizard) Shutdown(
 	ctx context.Context,
 ) error {
-	w.shutdownOnce.Do(func() {
-		w.mu.Lock()
-		w.shutting = true
-		w.cancel()
-		w.mu.Unlock()
-		go func() {
-			w.wg.Wait()
-			close(w.done)
-		}()
-	})
-
-	select {
-	case <-w.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return w.work.Stop(ctx)
 }

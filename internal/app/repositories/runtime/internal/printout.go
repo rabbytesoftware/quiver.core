@@ -3,10 +3,8 @@ package runtimeinternal
 import (
 	"context"
 	"os"
-	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
 type Printout interface {
@@ -28,26 +26,4 @@ type Printout interface {
 		method string,
 		executionID string,
 	)
-}
-
-type processes interface {
-	ProcessAlive(
-		pid int,
-	) bool
-	IsSameProcess(
-		pid int,
-		startedAt time.Time,
-	) bool
-	EndProcess(
-		ctx context.Context,
-		pid int,
-	) error
-}
-
-type attacher interface {
-	Attach(
-		ctx context.Context,
-		pid int,
-		startedAt time.Time,
-	) wizardPkg.Execution
 }

@@ -42,10 +42,7 @@ The Wizard holds no per-namespace state. Concretely, the `wizard` struct contain
 |-------|---------|
 | `runner` | Runs the steps of a request. Holds a read-only `StepType → handler` table, filled when it is built |
 | `runtime` | The shared process sub-engine |
-| `shutdownCtx` / `cancel` | A single root context cancelled by `Shutdown` to abort every active run |
-| `wg` | Tracks the one-shot runs, the runs that hold a surface, the runs beside an arrow, the followers of attached processes and the probes, so `Shutdown` can wait for them |
-| `done` | Closed once `wg` drains, signaling `Shutdown` completion |
-| `mu` / `shutting` / `shutdownOnce` | Guards re-entrant or post-shutdown `Start` calls |
+| `work` | A `shutdown.Group`: admits every run, follower and probe until `Shutdown`. It cancels and waits for the one-shot runs, the runs that hold a surface, the runs beside an arrow, the followers of attached processes and the probes |
 
 There is no map of `namespace → cancel`, no map of `namespace → process`, and no `Cancel(namespace)` method. Every `Start` call is independent — the wizard does not even check for duplicate namespaces.
 
@@ -60,7 +57,7 @@ The wizard exposes no cancel verb. Cancellation is delivered through one of two 
 | Source | Effect |
 |--------|--------|
 | `ctx` passed to `Start(ctx, req)` | When the caller cancels its context, `Start` derives a `runCtx` from it; cancellation propagates through every step handler (timeouts, `proc.Wait`, HTTP download, signal dispatch) |
-| `Shutdown(ctx)` | Cancels the wizard-level `shutdownCtx`; via `context.AfterFunc` this also cancels every active `runCtx`, abandoning all in-flight executions |
+| `Shutdown(ctx)` | Cancels every run the wizard waits for, and admits no new one |
 
 To stop a running `_execute`, the app layer cancels the per-execution context (or invokes `Shutdown` for a wholesale teardown). The actual graceful-stop semantics — sending `SIGTERM`/`SIGKILL` in a sequence — live in the arrow's `_stop` lifecycle steps, which the app layer dispatches as a separate `Start` call with its own `RunRequest` containing `SignalStep`s targeting the previously recorded PID.
 
@@ -73,7 +70,7 @@ To stop a running `_execute`, the app layer cancels the per-execution context (o
 | Method | Behavior |
 |--------|----------|
 | `Start(ctx, req) Execution` | Launches a goroutine to execute `req.Steps` sequentially; returns the `Execution` handle immediately |
-| `Shutdown(ctx) error` | Cancels every active execution's root context, waits (bounded by `ctx`) for goroutines to drain, returns `nil` on success or `ctx.Err()` on timeout |
+| `Shutdown(ctx) error` | Cancels every run that ends with the daemon, waits (bounded by `ctx`) for them, returns `nil` on success or `ctx.Err()` on timeout |
 | `IsSameProcess(pid, startedAt) bool` | Whether the process with that number is the one that started then. What recovery and the app watcher trust, never a number alone |
 | `Attach(ctx, pid, startedAt) Execution` | Follows a process this wizard didn't start, on a ticker, and ends the execution as `unknown` when the process is gone. Awaited by `Shutdown`, which releases it without an outcome |
 | `Detect(ctx, requests) ([]Detection, error)` | Which of the given arrows have their desktop app running, from one list of programs. See [Finding an app opened outside Quiver](#finding-an-app-opened-outside-quiver) |
@@ -82,7 +79,7 @@ To stop a running `_execute`, the app layer cancels the per-execution context (o
 | `PathStatus(ctx) (PathStatus, error)` | Reports whether `~/.quiver/bin` is on `PATH` and which shell files configure it; backs `GET /v0/system/path` |
 | `SetupPath(ctx) (PathStatus, error)` | Appends `~/.quiver/bin` to the user's `PATH` (shell rc files, or the user `Path` on Windows, then broadcasts `WM_SETTINGCHANGE` so Explorer and new terminals see it); runs only on explicit user action (`POST /v0/system/path`), never on its own |
 
-`Shutdown` is idempotent (`sync.Once`). After `Shutdown` is invoked, any further `Start` call returns an `Execution` that is immediately finished with `ExecutionOutcomeCancelled`.
+`Shutdown` can be called again: it waits for the same runs. After `Shutdown` is invoked, any further `Start` call returns an `Execution` that is immediately finished with `ExecutionOutcomeCancelled`.
 
 ### Constructor
 
@@ -279,7 +276,7 @@ sequenceDiagram
 
   App->>Wiz: Start(ctx, req)
   Wiz->>Exec: NewExecution()
-  Wiz->>Wiz: spawn goroutine (runCtx tied to ctx + shutdownCtx)
+  Wiz->>Wiz: spawn goroutine (runCtx tied to ctx, and to Shutdown when the run ends with the daemon)
   Wiz-->>App: Execution
 
   loop for each step in req.Steps
@@ -326,7 +323,7 @@ sequenceDiagram
 
   App->>Wiz: Start(ctx, req)
   Wiz-->>App: Execution
-  Note over Wiz: runCtx = WithCancel(ctx) + AfterFunc(shutdownCtx)
+  Note over Wiz: runCtx = WithCancel(ctx), also cancelled by Shutdown when the run ends with the daemon
   par step is running
     Wiz->>H: handler(runCtx, ...)
   and external cancel
@@ -420,15 +417,15 @@ sequenceDiagram
   participant Exec2 as Active Execution B
 
   App->>Wiz: Shutdown(ctx)
-  Wiz->>Wiz: shutdownOnce: shutting=true; cancel(shutdownCtx)
-  par AfterFunc on Exec A
+  Wiz->>Wiz: work.Stop: admit nothing new, cancel what it holds
+  par Exec A
     Wiz->>Exec1: cancel runCtx
     Exec1-->>Exec1: handlers unwind, Finish(Cancelled)
-  and AfterFunc on Exec B
+  and Exec B
     Wiz->>Exec2: cancel runCtx
     Exec2-->>Exec2: handlers unwind, Finish(Cancelled)
   end
-  Wiz->>Wiz: wg.Wait → close(done)
+  Wiz->>Wiz: wait for all of them
   alt ctx not expired
     Wiz-->>App: nil
   else ctx expired first
@@ -437,9 +434,9 @@ sequenceDiagram
   end
 ```
 
-Not every run ends with it. The four one-shot methods (`_install`, `_uninstall`, `_update`, `_stop`) are cancelled and waited for. Every other method, `_execute` and the custom ones, runs a supervised process that outlives the daemon and is followed again by the next one. Those runs are in neither `wg` nor the reach of `shutdownCtx`. Two kinds of run end like a one-shot method although their method isn't one: a run that holds a ui surface, because its interface is reached only through this daemon's proxy, and a run beside a running arrow (`Beside`), because only the arrow's own run can be taken back. A follower of an attached process is waited for too, and ends without touching the process.
+Not every run ends with it. The four one-shot methods (`_install`, `_uninstall`, `_update`, `_stop`) are cancelled and waited for. Every other method, `_execute` and the custom ones, runs a supervised process that outlives the daemon and is followed again by the next one. The group admits those runs and then lets go of them. Two kinds of run end like a one-shot method although their method isn't one: a run that holds a ui surface, because its interface is reached only through this daemon's proxy, and a run beside a running arrow (`Beside`), because only the arrow's own run can be taken back. A follower of an attached process is waited for too, and ends without touching the process.
 
-After the first `Shutdown`, the `shutting` flag short-circuits new `Start` calls — they receive an `Execution` already finished with `Cancelled`, no goroutine is spawned, and no handler runs.
+After the first `Shutdown`, the group admits no new `Start` call: the caller receives an `Execution` already finished with `Cancelled`, no goroutine is spawned, and no handler runs.
 
 ---
 

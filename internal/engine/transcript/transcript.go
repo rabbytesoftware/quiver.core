@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/reading"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"
@@ -62,9 +63,7 @@ type transcript struct {
 	mu         sync.Mutex
 	recordings map[Key]recording.Recording
 
-	stopped chan struct{}
-	stop    func()
-	working sync.WaitGroup
+	work shutdown.Group
 }
 
 func New(
@@ -76,12 +75,9 @@ func New(
 		folder:     folder,
 		half:       max(limit/2, 1),
 		recordings: make(map[Key]recording.Recording),
-		stopped:    make(chan struct{}),
+		work:       shutdown.NewGroup(),
 	}
-	t.stop = sync.OnceFunc(func() { close(t.stopped) })
-	t.working.Go(func() {
-		t.keepLimit(ticks)
-	})
+	t.work.Go(context.Background(), func(ctx context.Context) { t.keepLimit(ctx, ticks) })
 	return t
 }
 
@@ -145,27 +141,14 @@ func (t *transcript) follow(
 	first string,
 	next int64,
 ) Feed {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
 	f := &feed{parts: make(chan string)}
-	if t.isStopped() {
-		f.end(reading.ErrStopped)
-		return f
-	}
-	t.working.Go(func() {
-		f.end(reading.Follow(ctx, t.stopped, rec, []byte(first), next, f.parts))
+	started := t.work.Go(ctx, func(ctx context.Context) {
+		f.end(reading.Follow(ctx, rec, []byte(first), next, f.parts))
 	})
-	return f
-}
-
-func (t *transcript) isStopped() bool {
-	select {
-	case <-t.stopped:
-		return true
-	default:
-		return false
+	if !started {
+		f.end(ErrStopped)
 	}
+	return f
 }
 
 func (t *transcript) Watch(
@@ -239,37 +222,27 @@ func (t *transcript) Remove(
 func (t *transcript) Shutdown(
 	ctx context.Context,
 ) error {
-	t.mu.Lock()
-	t.stop()
-	t.mu.Unlock()
-
-	done := make(chan struct{})
-	go func() {
-		t.working.Wait()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("transcript: shutdown: %w", ctx.Err())
+	if err := t.work.Stop(ctx); err != nil {
+		return fmt.Errorf("transcript: shutdown: %w", err)
 	}
+	return nil
 }
 
 func (t *transcript) keepLimit(
+	ctx context.Context,
 	ticks <-chan time.Time,
 ) {
-	for t.awaitTick(ticks) {
+	for ticked(ctx, ticks) {
 		t.tick()
 	}
 }
 
-func (t *transcript) awaitTick(
+func ticked(
+	ctx context.Context,
 	ticks <-chan time.Time,
 ) bool {
 	select {
-	case <-t.stopped:
+	case <-ctx.Done():
 		return false
 	case <-ticks:
 		return true

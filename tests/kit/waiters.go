@@ -142,12 +142,22 @@ func WaitForRuntime(
 
 	rt, status := tc.Runtime(ns)
 	for status != http.StatusOK || !cond(rt) {
-		select {
-		case <-ticker.C:
-		case <-expired:
+		if !tickedBefore(expired, ticker.C) {
 			t.Fatalf("WaitForRuntime(%s): timeout after %s waiting for %s (last: status=%d %+v)", ns, timeout, want, status, rt)
 		}
 		rt, status = tc.Runtime(ns)
 	}
 	return rt
+}
+
+func tickedBefore(
+	expired <-chan time.Time,
+	ticks <-chan time.Time,
+) bool {
+	select {
+	case <-ticks:
+		return true
+	case <-expired:
+		return false
+	}
 }
