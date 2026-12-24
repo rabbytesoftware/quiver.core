@@ -63,7 +63,12 @@ func (r *Removal) cancelFamily(
 	if err := r.requireNoneInstalls(ctx, parent, linked, nil); err != nil {
 		return err
 	}
-	withdraw := func(ctx context.Context, row domain.Namespace) error { return r.withdrawFrom(ctx, parent, row) }
+	withdraw := func(
+		ctx context.Context,
+		row domain.Namespace,
+	) error {
+		return r.withdrawFrom(ctx, parent, row)
+	}
 	return r.askFamily(ctx, parent, linked, nil, withdraw)
 }
 

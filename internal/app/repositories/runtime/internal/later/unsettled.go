@@ -61,11 +61,21 @@ func (u *Unsettled) Settle(
 		return fmt.Errorf("wait until %s is settled: %w", ns, ctx.Err())
 	}
 	defer func() { <-row.turn }()
-	settling, work := withTurn(context.WithoutCancel(ctx)), u.take(row)
+	own, work := &turn{}, u.take(row)
+	settling := withTurn(context.WithoutCancel(ctx), own)
 	for _, again := range work {
 		again(settling)
 	}
-	return u.causeOf(row, len(work))
+	return u.causeOf(row, own.hasWritten.Load() || u.isSettled(row, len(work)))
+}
+
+func (u *Unsettled) isSettled(
+	row *row,
+	before int,
+) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return len(row.work) < before
 }
 
 func (u *Unsettled) TakeSettled() (hasSettled bool) {
@@ -105,10 +115,10 @@ func (u *Unsettled) take(
 
 func (u *Unsettled) causeOf(
 	row *row,
-	before int,
+	hasSettled bool,
 ) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.hasSettled = u.hasSettled || len(row.work) < before
+	u.hasSettled = u.hasSettled || hasSettled
 	return row.cause()
 }

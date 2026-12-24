@@ -66,7 +66,7 @@ func (d *deps) syncDeps(
 		}
 	}
 	for _, declared := range rt.PendingDepSync.RemovedDeps {
-		d.LetGo(ctx, declared)
+		d.LetGo(ctx, declared, byNobodyElse)
 	}
 	return nil
 }
@@ -93,12 +93,15 @@ func (d *deps) ensureAddedDeps(
 func (d *deps) LetGo(
 	ctx context.Context,
 	declared domain.Namespace,
+	isNamed func(
+		ctx context.Context,
+	) (bool, error),
 ) {
 	depNs, err := d.arrow.ResolveCatalogued(ctx, declared)
 	if err != nil {
 		return
 	}
-	isDropped := func(ctx context.Context) (bool, error) { return d.isDropped(ctx, depNs) }
+	isDropped := func(ctx context.Context) (bool, error) { return d.isDropped(ctx, depNs, isNamed) }
 	dropped, err := isDropped(ctx)
 	if err != nil || !dropped {
 		return
@@ -115,6 +118,9 @@ func (d *deps) LetGo(
 func (d *deps) isDropped(
 	ctx context.Context,
 	ns domain.Namespace,
+	isNamed func(
+		ctx context.Context,
+	) (bool, error),
 ) (bool, error) {
 	arrow, err := d.arrow.Get(ctx, ns)
 	if err != nil || arrow == nil {
@@ -125,7 +131,16 @@ func (d *deps) isDropped(
 		return false, err
 	}
 	named, err := d.needs.HasDependents(ctx, ns, "")
+	if err == nil && !named {
+		named, err = isNamed(ctx)
+	}
 	return err == nil && !named, err
+}
+
+func byNobodyElse(
+	context.Context,
+) (bool, error) {
+	return false, nil
 }
 
 func edgesToNs(

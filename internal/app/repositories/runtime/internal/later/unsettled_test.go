@@ -118,3 +118,17 @@ func TestUnsettled_SaysOnceThatARowWasSettled(
 	require.NoError(t, u.Settle(t.Context(), "a/app@v1"))
 	assert.False(t, u.TakeSettled(), "there was nothing to settle")
 }
+
+func TestUnsettled_AWriteCountsAlthoughMoreIsLeftToDo(
+	t *testing.T,
+) {
+	u := later.Unsettled{}
+	u.Add("a/app@v1", assert.AnError, func(ctx context.Context) {
+		later.NoteWrite(ctx)
+		u.Add("a/app@v1", assert.AnError, nothing)
+	})
+
+	require.Error(t, u.Settle(t.Context(), "a/app@v1"))
+
+	assert.True(t, u.TakeSettled())
+}

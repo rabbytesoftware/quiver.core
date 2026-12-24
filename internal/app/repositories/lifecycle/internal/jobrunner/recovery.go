@@ -103,12 +103,13 @@ func (r *recovery) restoreOnce(
 
 func (r *recovery) restoreWaiting(
 	ctx context.Context,
-) {
+) (hasRestored bool) {
 	unrestored := r.unrestored
 	r.unrestored = nil
 	for _, ns := range unrestored {
 		r.restoreOnce(ctx, ns)
 	}
+	return len(r.unrestored) < len(unrestored)
 }
 
 func (r *recovery) recoverJob(

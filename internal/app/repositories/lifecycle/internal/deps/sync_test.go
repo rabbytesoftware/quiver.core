@@ -115,12 +115,15 @@ func TestLetGo_ADependencyWhoseFamilyIsBusy(
 		namedBefore bool
 		namedLater  bool
 		state       domain.ArrowState
+		isNamed     func(context.Context) (bool, error)
 		want        []domain.Namespace
 	}{
-		{"goes once its family is free", false, false, domain.ArrowStateReady, []domain.Namespace{neededNoMore}},
-		{"stays when something names it meanwhile", false, true, domain.ArrowStateReady, nil},
-		{"stays when something names it", true, true, domain.ArrowStateReady, nil},
-		{"isn't there", false, false, domain.ArrowStateAbsent, nil},
+		{"goes once its family is free", false, false, domain.ArrowStateReady, byNobodyElse, []domain.Namespace{neededNoMore}},
+		{"stays when something names it meanwhile", false, true, domain.ArrowStateReady, byNobodyElse, nil},
+		{"stays when something names it", true, true, domain.ArrowStateReady, byNobodyElse, nil},
+		{"stays when only a manifest names it", false, false, domain.ArrowStateReady, byAManifest(nil), nil},
+		{"stays when a manifest cannot be read", false, false, domain.ArrowStateReady, byAManifest(assert.AnError), nil},
+		{"isn't there", false, false, domain.ArrowStateAbsent, byNobodyElse, nil},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -131,7 +134,7 @@ func TestLetGo_ADependencyWhoseFamilyIsBusy(
 			free, _, err := uc.turns.Enter(t.Context(), downloadjob.Job{ID: "u", Namespace: neededNoMore, Verb: downloadjob.VerbUpdate})
 			require.NoError(t, err)
 
-			uc.deps.LetGo(t.Context(), neededNoMore)
+			uc.deps.LetGo(t.Context(), neededNoMore, tc.isNamed)
 			require.Empty(t, gone)
 			graph.HasDependentsFn = answeringNamed(tc.namedLater)
 			free()
@@ -139,6 +142,18 @@ func TestLetGo_ADependencyWhoseFamilyIsBusy(
 			require.NoError(t, uc.removal.Drain(t.Context()))
 			assert.Equal(t, tc.want, gone)
 		})
+	}
+}
+
+func byAManifest(
+	unread error,
+) func(
+	ctx context.Context,
+) (bool, error) {
+	return func(
+		context.Context,
+	) (bool, error) {
+		return true, unread
 	}
 }
 

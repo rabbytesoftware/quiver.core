@@ -442,3 +442,23 @@ func checkLateWrite(
 	assert.Equal(t, want, append(asked, step.asked))
 	assert.Equal(t, []downloadjob.Ending{failureOf(apperrors.ErrInterrupted)}, step.finished)
 }
+
+func TestJobRunner_AManifestThatIsPutBackLater_BringsAnotherLook(
+	t *testing.T,
+) {
+	step, row := &leftStep{}, &lateWrite{}
+	turns := parentturn.New(extendingRows{}, extendingRows{})
+	performers := map[downloadjob.Verb]Performer{downloadjob.VerbUpdate: idlePerformer{}}
+	runner := New(step, step, performers, nothingHeld{}, turns, step.lives, row.settle).(*jobRunner)
+	defer runner.ledger.close()
+	runner.recovery.done = true
+	runner.recovery.unrestored = []domain.Namespace{"github.com/acme/app@v1"}
+
+	runner.goOn(t.Context())
+	assert.Len(t, runner.crew.signal, 1)
+	<-runner.crew.signal
+	runner.goOn(t.Context())
+
+	assert.Empty(t, runner.crew.signal)
+	assert.Empty(t, runner.recovery.unrestored)
+}

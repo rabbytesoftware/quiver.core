@@ -63,20 +63,6 @@ func (f *patchFixture) update(ns domain.Namespace) (models.UpdateResult, error) 
 	return NewAdvancer(f.arrow, f.runtime, f.graph, NewTargets()).Recheck(context.Background(), ns)
 }
 
-func adding(
-	edge domain.DependencyEdge,
-) func(
-	current *domain.Arrow,
-	target *domain.Arrow,
-) models.DepDiff {
-	return func(
-		*domain.Arrow,
-		*domain.Arrow,
-	) models.DepDiff {
-		return models.DepDiff{Added: []domain.DependencyEdge{edge}}
-	}
-}
-
 func TestArrowUpdate_NotInstalled_AdvancesTheCatalogRow(
 	t *testing.T,
 ) {

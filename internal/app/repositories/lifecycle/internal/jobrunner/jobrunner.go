@@ -164,7 +164,9 @@ func (r *jobRunner) step(
 	ctx context.Context,
 ) error {
 	r.ledger.retry(ctx)
-	r.recovery.restoreWaiting(ctx)
+	if r.recovery.restoreWaiting(ctx) {
+		r.crew.wake()
+	}
 	running := r.fetcher.running()
 	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
 	if err != nil {

@@ -89,6 +89,9 @@ type Deps interface {
 	LetGo(
 		ctx context.Context,
 		dependency domain.Namespace,
+		isNamed func(
+			ctx context.Context,
+		) (bool, error),
 	)
 	RetireNeedsOf(
 		ctx context.Context,

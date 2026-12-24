@@ -46,11 +46,10 @@ func Normalise(
 	}
 
 	span := highest - lowest
+	if span == 0 {
+		return slices.Repeat([]float64{1}, len(scores))
+	}
 	for i, s := range scores {
-		if span == 0 {
-			out[i] = 1
-			continue
-		}
 		out[i] = (s - lowest) / span
 	}
 	return out
@@ -88,9 +87,6 @@ func Sort(
 		a Scored,
 		b Scored,
 	) int {
-		if c := cmp.Compare(b.Score, a.Score); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Result.Namespace, b.Result.Namespace)
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Result.Namespace, b.Result.Namespace))
 	})
 }
