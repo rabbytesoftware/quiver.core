@@ -8,6 +8,9 @@ type ArrowRuntime struct {
 	Execution      *Execution
 	LastReturn     *Return
 	PendingDepSync *DepSyncInfo
+	SideRun        *Execution `json:",omitempty"`
+	LastSideReturn *Return    `json:",omitempty"`
+	Process        *Process   `json:",omitempty"`
 }
 
 type DepSyncInfo struct {

@@ -99,6 +99,7 @@ type exposeV0 struct {
 type exposeEntryV0 struct {
 	Name       string   `yaml:"name"`
 	Path       string   `yaml:"path"`
+	Process    string   `yaml:"process"`
 	Icon       string   `yaml:"icon"`
 	Categories []string `yaml:"categories"`
 }

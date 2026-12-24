@@ -21,6 +21,7 @@ type StepProgress struct {
 	Status StepStatus
 	Error  *string
 	Note   *string
+	Output string
 	Step   step.Step
 }
 
@@ -29,6 +30,7 @@ type stepProgressJSON struct {
 	Status StepStatus    `json:"Status"`
 	Error  *string       `json:"Error"`
 	Note   *string       `json:"Note,omitempty"`
+	Output string        `json:"Output,omitempty"`
 	Step   step.StepList `json:"Step"`
 }
 
@@ -42,11 +44,14 @@ func (sp StepProgress) MarshalJSON() ([]byte, error) {
 		Status: sp.Status,
 		Error:  sp.Error,
 		Note:   sp.Note,
+		Output: sp.Output,
 		Step:   steps,
 	})
 }
 
-func (sp *StepProgress) UnmarshalJSON(data []byte) error {
+func (sp *StepProgress) UnmarshalJSON(
+	data []byte,
+) error {
 	var raw stepProgressJSON
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return fmt.Errorf("StepProgress: %w", err)
@@ -55,6 +60,7 @@ func (sp *StepProgress) UnmarshalJSON(data []byte) error {
 	sp.Status = raw.Status
 	sp.Error = raw.Error
 	sp.Note = raw.Note
+	sp.Output = raw.Output
 	if len(raw.Step) > 0 {
 		sp.Step = raw.Step[0]
 	}
