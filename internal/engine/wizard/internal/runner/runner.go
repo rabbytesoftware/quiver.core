@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -150,8 +149,7 @@ func (r *runner) provisionApp(
 	sr *wizstep.Request,
 	s domainstep.Step,
 ) error {
-	run, ok := s.(domainstep.RunStep)
-	if !ok || !strings.Contains(run.Command.Resolve(sr.OSArch.String()), "${"+domain.VarArrowApp+"}") {
+	if !domain.OpensApp(s, sr.OSArch) {
 		return nil
 	}
 	app, err := r.shelf.AppEntry(ctx, sr.WorkDir)

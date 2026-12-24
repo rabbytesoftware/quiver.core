@@ -23,6 +23,7 @@ var (
 	ErrUnauthorized         = errors.New("unauthorized")
 	ErrChannelNotFound      = errors.New("channel not found")
 	ErrNoSurface            = errors.New("arrow has no open surface")
+	ErrNoApp                = errors.New("the arrow installed no app that could be started")
 
 	ErrDownloadNotFound          = errors.New("download not found")
 	ErrDownloadAlreadyInstalling = errors.New("download is already installing")

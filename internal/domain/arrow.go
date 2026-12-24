@@ -35,6 +35,7 @@ type Arrow struct {
 	Stars          *int                `json:"stars,omitempty" yaml:"-"`
 	StarsCheckedAt time.Time           `json:"stars_checked_at" yaml:"-"`
 	Usage          *diskusage.Usage    `json:"usage,omitempty" yaml:"-"`
+	AppPlaced      *bool               `json:"app_placed,omitempty" yaml:"-"`
 }
 
 // ArrowMeta carries gorm tags so read models can embed it instead of restating
@@ -92,7 +93,7 @@ func (a Arrow) HostConfidence(
 func (a Arrow) Startable(
 	host OS,
 ) bool {
-	return a.Targets[host].Startable()
+	return a.StartBlock(host) == StartBlockNone
 }
 
 type ArrowMedia struct {

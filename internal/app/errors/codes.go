@@ -37,6 +37,7 @@ const (
 	CodeInvalidPairingCode        = "invalid_pairing_code"
 	CodeUnauthorized              = "unauthorized"
 	CodeNoSurface                 = "no_surface"
+	CodeNoApp                     = "no_app"
 	CodeExecutionSuperseded       = "execution_superseded"
 	CodeInternal                  = "internal"
 )

@@ -9,7 +9,3 @@ type Target struct {
 	Methods      map[string]Method `json:"methods"`
 	Expose       Expose            `json:"expose"`
 }
-
-func (t Target) Startable() bool {
-	return len(t.Lifecycle.Execute) > 0
-}

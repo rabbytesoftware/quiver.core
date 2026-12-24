@@ -115,7 +115,8 @@ func (a *assemblerService) Assemble(
 	}
 
 	steps, availableIn, err := assemblerinternal.StepsForMethod(
-		target,
+		arrow,
+		a.os,
 		method,
 	)
 	if err != nil {

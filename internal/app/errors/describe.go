@@ -63,6 +63,7 @@ func namedErrors() []namedError {
 		{ErrInvalidPairingCode, CodeInvalidPairingCode, nil},
 		{ErrUnauthorized, CodeUnauthorized, nil},
 		{ErrNoSurface, CodeNoSurface, nil},
+		{ErrNoApp, CodeNoApp, nil},
 		{ErrExecutionSuperseded, CodeExecutionSuperseded, constantSentence("internal error")},
 	}
 }

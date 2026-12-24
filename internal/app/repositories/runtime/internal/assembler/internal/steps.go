@@ -9,9 +9,11 @@ import (
 )
 
 func StepsForMethod(
-	target domain.Target,
+	arrow *domain.Arrow,
+	host domain.OS,
 	method string,
 ) ([]domainStep.Step, []domain.ArrowState, error) {
+	target := arrow.Targets[host]
 	switch method {
 	case domain.MethodInstall:
 		return installSteps(target), nil, nil
@@ -20,7 +22,7 @@ func StepsForMethod(
 	case domain.MethodUpdate:
 		return updateSteps(target), nil, nil
 	case domain.MethodExecute:
-		return executeSteps(target)
+		return executeSteps(arrow, host)
 	case domain.MethodStop:
 		return stopSteps(target)
 	default:
@@ -45,12 +47,13 @@ func updateSteps(
 }
 
 func executeSteps(
-	target domain.Target,
+	arrow *domain.Arrow,
+	host domain.OS,
 ) ([]domainStep.Step, []domain.ArrowState, error) {
-	if !target.Startable() {
-		return nil, nil, methodNotFound()
+	if err := refuseStart(arrow, host); err != nil {
+		return nil, nil, err
 	}
-	return target.Lifecycle.Execute, nil, nil
+	return arrow.Targets[host].Lifecycle.Execute, nil, nil
 }
 
 func stopSteps(

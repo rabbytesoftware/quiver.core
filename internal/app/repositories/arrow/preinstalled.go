@@ -147,7 +147,7 @@ func (s *arrowService) runsWithoutInstall(
 	}
 
 	target := arrow.Targets[s.preinstalled.os]
-	return target.Startable() && len(target.Lifecycle.Install) == 0
+	return arrow.Startable(s.preinstalled.os) && len(target.Lifecycle.Install) == 0
 }
 
 // preinstalledSteps returns the steps Add should probe with, or nothing at all

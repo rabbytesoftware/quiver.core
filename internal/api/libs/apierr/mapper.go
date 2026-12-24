@@ -55,5 +55,6 @@ func statuses() map[string]int {
 		apperrors.CodeInvalidPairingCode:        http.StatusBadRequest,
 		apperrors.CodeUnauthorized:              http.StatusUnauthorized,
 		apperrors.CodeNoSurface:                 http.StatusServiceUnavailable,
+		apperrors.CodeNoApp:                     http.StatusUnprocessableEntity,
 	}
 }
