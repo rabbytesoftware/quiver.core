@@ -24,6 +24,7 @@ func changedConfig() ConfigData {
 			AutoRetry:            ArrowAutoRetry{Enabled: false, Retries: 99},
 			VersionCheckTTL:      "1s",
 			VersionCheckInterval: "1s",
+			AppWatchInterval:     "9s",
 			SelfUpdateChannel:    "rc",
 			ExtractMaxBytes:      1,
 		},
@@ -63,6 +64,7 @@ func TestKeys_CoverEveryDocumentedSetting(
 		"arrows.auto_retry.retries",
 		"arrows.version_check_ttl",
 		"arrows.version_check_interval",
+		"arrows.app_watch_interval",
 		"arrows.self_update_channel",
 		"arrows.extract_max_bytes",
 		"search.per_provider_limit",
@@ -114,61 +116,110 @@ func TestValidate_DefaultsAreValid(t *testing.T) {
 	assert.Empty(t, Validate(Defaults()))
 }
 
-func TestSetField_DecodesEveryType(t *testing.T) {
+func TestSetField_DecodesEveryType(
+	t *testing.T,
+) {
 	testCases := []struct {
 		key  string
 		raw  string
 		want func(ConfigData) bool
 	}{
 		{
-			key:  "netbridge.enabled",
-			raw:  "false",
-			want: func(c ConfigData) bool { return !c.Netbridge.Enabled },
+			key: "netbridge.enabled",
+			raw: "false",
+			want: func(
+				c ConfigData,
+			) bool {
+				return !c.Netbridge.Enabled
+			},
 		},
 		{
-			key:  "netbridge.ephemeral_port_start",
-			raw:  "50000",
-			want: func(c ConfigData) bool { return c.Netbridge.EphemeralPortStart == 50000 },
+			key: "netbridge.ephemeral_port_start",
+			raw: "50000",
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Netbridge.EphemeralPortStart == 50000
+			},
 		},
 		{
-			key:  "logger.level",
-			raw:  `"debug"`,
-			want: func(c ConfigData) bool { return c.Logger.Level == "debug" },
+			key: "logger.level",
+			raw: `"debug"`,
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Logger.Level == "debug"
+			},
 		},
 		{
-			key:  "arrows.auto_retry.retries",
-			raw:  "9",
-			want: func(c ConfigData) bool { return c.Arrows.AutoRetry.Retries == 9 },
+			key: "arrows.auto_retry.retries",
+			raw: "9",
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Arrows.AutoRetry.Retries == 9
+			},
 		},
 		{
-			key:  "arrows.version_check_ttl",
-			raw:  `"2h"`,
-			want: func(c ConfigData) bool { return c.Arrows.VersionCheckTTL == "2h" },
+			key: "arrows.version_check_ttl",
+			raw: `"2h"`,
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Arrows.VersionCheckTTL == "2h"
+			},
 		},
 		{
-			key:  "arrows.version_check_interval",
-			raw:  `"0s"`,
-			want: func(c ConfigData) bool { return c.Arrows.VersionCheckInterval == "0s" },
+			key: "arrows.version_check_interval",
+			raw: `"0s"`,
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Arrows.VersionCheckInterval == "0s"
+			},
 		},
 		{
-			key:  "manifold.fletcher.enabled",
-			raw:  "true",
-			want: func(c ConfigData) bool { return c.Manifold.Fletcher.Enabled },
+			key: "arrows.app_watch_interval",
+			raw: `"0s"`,
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Arrows.AppWatchInterval == "0s"
+			},
 		},
 		{
-			key:  "search.unmarked.min_stars",
-			raw:  "0",
-			want: func(c ConfigData) bool { return c.Search.Unmarked.MinStars == 0 },
+			key: "manifold.fletcher.enabled",
+			raw: "true",
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Manifold.Fletcher.Enabled
+			},
 		},
 		{
-			key:  "arrows.extract_max_bytes",
-			raw:  "1073741824",
-			want: func(c ConfigData) bool { return c.Arrows.ExtractMaxBytes == 1073741824 },
+			key: "search.unmarked.min_stars",
+			raw: "0",
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Search.Unmarked.MinStars == 0
+			},
+		},
+		{
+			key: "arrows.extract_max_bytes",
+			raw: "1073741824",
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Arrows.ExtractMaxBytes == 1073741824
+			},
 		},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.key, func(t *testing.T) {
+		t.Run(tc.key, func(
+			t *testing.T,
+		) {
 			data := Defaults()
 			require.NoError(t, SetField(&data, Defaults(), tc.key, json.RawMessage(tc.raw)))
 			assert.True(t, tc.want(data))
@@ -271,6 +322,11 @@ func TestValidate_ReportsOffendingKey(
 		) {
 			c.Arrows.VersionCheckInterval = "often"
 		}, "arrows.version_check_interval"},
+		{"app watch interval", func(
+			c *ConfigData,
+		) {
+			c.Arrows.AppWatchInterval = "-5s"
+		}, "arrows.app_watch_interval"},
 		{"extract max bytes", func(
 			c *ConfigData,
 		) {
