@@ -1,0 +1,138 @@
+package reading_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/reading"
+)
+
+type source struct {
+	changed  chan struct{}
+	text     string
+	finished bool
+	end      int64
+	err      error
+	errLater error
+}
+
+func (s *source) Read(
+	from int64,
+	limit int64,
+) ([]byte, int64, error) {
+	if s.err != nil {
+		return nil, from, s.err
+	}
+	select {
+	case <-s.changed:
+		return nil, from, s.errLater
+	default:
+	}
+	size := int64(len(s.text))
+	from = min(from, size)
+	return []byte(s.text[from:min(from+limit, size)]), from, nil
+}
+
+func (s *source) Changed() <-chan struct{} {
+	return s.changed
+}
+
+func (s *source) End() (int64, bool) {
+	return s.end, s.finished
+}
+
+func collect(
+	parts <-chan string,
+) []string {
+	var got []string
+	for part := range parts {
+		got = append(got, part)
+	}
+	return got
+}
+
+func TestFollow_FinishedSource_GivesWhatIsKeptThenTheRest(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		src  *source
+		kept string
+		want []string
+	}{
+		{"nothing was printed", &source{finished: true}, "", []string{""}},
+		{"nothing after what is kept", &source{text: "ab", finished: true, end: 2}, "ab", []string{"ab"}},
+		{"more after what is kept", &source{text: "abcd", finished: true, end: 4}, "ab", []string{"ab", "cd"}},
+		{"a child that outlives the run is left out", &source{text: "abcdef", finished: true, end: 4}, "ab", []string{"ab", "cd"}},
+		{"a letter cut in two is given whole", &source{text: "aéb", finished: true, end: 4}, "a\xc3", []string{"a", "éb"}},
+		{"a letter that never ends is given as it is", &source{text: "a\xe2\x82", finished: true, end: 3}, "a", []string{"a", "\xe2\x82"}},
+		{"text that is not letters", &source{text: "\x80\x80\x80\x80", finished: true, end: 4}, "", []string{"", "\x80\x80\x80\x80"}},
+		{"reading fails", &source{err: errors.New("gone"), finished: true, end: 9}, "a", []string{"a"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			parts := reading.Follow(t.Context(), tc.src, []byte(tc.kept), int64(len(tc.kept)))
+
+			assert.Equal(t, tc.want, collect(parts))
+		})
+	}
+}
+
+func TestFollow_LongText_ComesInParts(
+	t *testing.T,
+) {
+	text := strings.Repeat("0123456789", 10_000)
+	src := &source{text: text, finished: true, end: int64(len(text))}
+
+	got := collect(reading.Follow(t.Context(), src, nil, 0))
+
+	assert.Len(t, got, 3)
+	assert.Equal(t, text, strings.Join(got, ""))
+}
+
+func TestFollow_ReaderGoesAway_Ends(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		take int
+	}{
+		{"before it takes anything", 0},
+		{"while it waits for more", 1},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			ctx, cancel := context.WithCancel(t.Context())
+			parts := reading.Follow(ctx, &source{changed: make(chan struct{})}, nil, 0)
+			for range tc.take {
+				<-parts
+			}
+
+			cancel()
+
+			collect(parts)
+		})
+	}
+}
+
+func TestFollow_ReadingFailsLater_Ends(
+	t *testing.T,
+) {
+	src := &source{changed: make(chan struct{}), text: "ab", errLater: errors.New("gone")}
+	parts := reading.Follow(t.Context(), src, []byte("ab"), 2)
+	assert.Equal(t, "ab", <-parts)
+
+	close(src.changed)
+
+	assert.Empty(t, collect(parts))
+}
