@@ -630,7 +630,13 @@ sequenceDiagram
    `ready → outdated → ready` right after every update.
    Just before the badge, the dependencies the update touched are taken away if nothing needs
    them in that version ([deptree.md §6.4](../../deptree.md)). One that can't be taken away
-   yet is remembered on the runtime, and the next update or uninstall of the row tries again.
+   yet is remembered on the runtime, and the next start of Core, or the next update or uninstall
+   of the row, tries again.
+   When the steps succeeded and nothing is stamped (the target moved, the refs can't be read, the
+   time ran out), none of them is taken away: the files on disk are the target's, and may need
+   what it added, while the row still names what the installed release needs. They stay in
+   `KeptDeps` ([commands.md](../../commands.md)) until an update of the row commits. Until then
+   no other arrow's stop, uninstall or update takes them away either.
 8. **Failure** stamps nothing: `Resolved` and `Available` stay as they were, and the
    manifest of the installed release is staged on the row again (fetched at
    `Resolved.Commit`, replacing the target manifest step 4 staged), so an install or
@@ -638,7 +644,7 @@ sequenceDiagram
    same restore follows a commit that stamps nothing because the target moved (step 7). A
    row with no recorded commit, or a restore whose fetch fails, keeps the staged manifest
    until the next update restages it, and so keeps its dependencies too. Otherwise what the
-   target had added is taken away as in step 7. The badge is then re-derived from the row. A bracket that fails after step 4 but before its update began (a dependency the
+   target had added is taken away as in step 7, but for what an earlier update kept. The badge is then re-derived from the row. A bracket that fails after step 4 but before its update began (a dependency the
    target gained fails to sync, `BeginUpdate` is refused, the caller gives up) restores the
    installed manifest the same way before it answers, inside the bracket and under a
    context of its own: no run began, so nothing would end to restore it. A caller that gives
@@ -682,7 +688,7 @@ Removing `pkg@v1.*` does not touch `pkg@v2.*`.
 The use-case-layer `ArrowUsecase.Remove` adds two guards on top:
 
 - The runtime must not be in an active state.
-- `graph.HasDependents(ns, "")` must be false — no other catalogued arrow needs this
+- `graph.GetDependents(ns)` must be empty — no other catalogued arrow needs this
   version ([usecases.md §2.4](../../usecases.md)).
 
 `UserInstalled` is informational here; a dependency-only row with no dependents can be

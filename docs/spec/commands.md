@@ -133,7 +133,7 @@ Moves the row to a new version in place: replaces the manifest fields with the m
 
 ## ArrowRuntime Commands
 
-`ArrowRuntime` carries the live execution context for an Arrow: the current `State` (one of `absent`, `installing`, `ready`, `running`, `stopping`, `detached`, `uninstalling`, `updating`, `outdated`, `draining`, `removed`), an optional `Execution` block (method name, step progress array, variables, PID, work directory), the most recent `LastReturn` (method, outcome, completed steps, variables snapshot), and an optional `PendingDepSync`: the dependencies an update adds (`AddedDeps`), and those to look at once it is over (`RemovedDeps`).
+`ArrowRuntime` carries the live execution context for an Arrow: the current `State` (one of `absent`, `installing`, `ready`, `running`, `stopping`, `detached`, `uninstalling`, `updating`, `outdated`, `draining`, `removed`), an optional `Execution` block (method name, step progress array, variables, PID, work directory), the most recent `LastReturn` (method, outcome, completed steps, variables snapshot), and an optional `PendingDepSync`: the dependencies an update touches, until it is settled (see [below](#carrying-pendingdepsync)).
 
 Lifecycle methods are constants in the `domain` package: `MethodInstall`, `MethodUninstall`, `MethodUpdate`, `MethodStop`, plus the user-supplied method name passed to `BeginExecution`. Each `Begin*` command produces the event `runtime.begun.<ns>` so subscribers can observe execution start uniformly regardless of method.
 
@@ -168,15 +168,15 @@ Starts a custom or built-in `_execute`-style method from `ready` (or another whi
 
 ### `BeginStop` (`runtime.begun`)
 
-Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, replaces `Execution` with the `_stop` method block, and preserves the prior PID so the reaction can locate the process. It has the stop's own variables, or those of the run it stops when the stop has none, as one without steps does ([vault.md §7.1](vault.md)). The repository tries the send up to five times on `ErrPipelineFailed`, then surfaces `ErrStateViolation`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. The running execution's own `AdvanceStep`/`RecordPID` never conflict with it, because Asynx runs the commands of an aggregate one at a time.
+Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, replaces `Execution` with the `_stop` method block, and preserves the prior PID so the reaction can locate the process. It has the stop's own variables, or those of the run it stops when the stop has none, as one without steps does. `StepsSkipped` says that the arrow has stop steps and they couldn't be run ([vault.md §7](vault.md)). The repository tries the send up to five times on `ErrPipelineFailed`, then surfaces `ErrStateViolation`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. The running execution's own `AdvanceStep`/`RecordPID` never conflict with it, because Asynx runs the commands of an aggregate one at a time.
 
 ### `BeginUpdate` (`runtime.begun`)
 
-Starts the update lifecycle. Validation requires `State == outdated` or `State == ready` (an opportunistic update is allowed even before `MarkOutdated` fires). The emitted aggregate sets `State = updating`, seeds `Execution` with the `_update` method block, preserves `LastReturn`, and moves every name in `PendingDepSync` to `RemovedDeps`: what had to be installed is, and all of them are looked at once the update is settled.
+Starts the update lifecycle. Validation requires `State == outdated` or `State == ready` (an opportunistic update is allowed even before `MarkOutdated` fires). The emitted aggregate sets `State = updating`, seeds `Execution` with the `_update` method block, preserves `LastReturn`, and moves every name in `PendingDepSync` but the kept ones to `RemovedDeps`: what had to be installed is, and all of them are looked at once the update is settled.
 
 ### `EndExecution` (`runtime.ended`)
 
-Terminates whatever execution is in progress and records its outcome (`success`, `failed`, `cancelled`). Validation requires `Execution != nil`. The emitted aggregate clears `Execution`, packs the just-finished method, outcome, steps, and variable snapshot into `LastReturn`, and chooses the next state via a method-and-outcome lookup: install success → `ready`, install non-success → `absent`, uninstall success → `absent`, uninstall non-success → `ready`, all other methods → `ready`.
+Terminates whatever execution is in progress and records its outcome (`success`, `failed`, `cancelled`). Validation requires `Execution != nil`. The emitted aggregate clears `Execution`, packs the just-finished method, outcome, steps, whether they were skipped, and variable snapshot into `LastReturn`, and chooses the next state via a method-and-outcome lookup: install success → `ready`, install non-success → `absent`, uninstall success → `absent`, uninstall non-success → `ready`, all other methods → `ready`. When an `_update` succeeded, every name in `PendingDepSync` moves to `KeptDeps` in the same event: the files on disk are the target's from then on.
 
 ### `AdvanceStep` (`runtime.step_advanced`)
 
@@ -200,7 +200,7 @@ Resets an arrow caught in a transient state at startup back to a stable state. M
 
 ### `MarkOutdated` (`runtime.outdated`)
 
-Records which dependencies an update changes, before it installs any. Validation accepts a fresh aggregate, `ready` and `outdated`: an arrow a version check already moved to `outdated` is installed and idle too. The emitted aggregate sets `State = outdated` and replaces `PendingDepSync` with the lists it was given, which the caller has joined with what an earlier update left.
+Records which dependencies an update changes, before it installs any. Validation accepts a fresh aggregate, `ready` and `outdated`: an arrow a version check already moved to `outdated` is installed and idle too. The emitted aggregate sets `State = outdated` and replaces `PendingDepSync` with the lists it was given, which the caller has joined with what an earlier update left. `KeptDeps` stay.
 
 ### `ClearVersionOutdated` (`runtime.outdated_cleared`)
 
@@ -208,11 +208,20 @@ Takes the badge away once nothing newer is ahead. It is refused while dependenci
 
 ### `SettleDepSync` (`runtime.deps_settled`)
 
-Sent when an update is over and what it touched was looked at. It clears `PendingDepSync`, or leaves in `RemovedDeps` the ones that couldn't be taken away yet, for the next update or uninstall of this arrow.
+Sent when an update is over and what it touched was looked at. Its `Pending` replaces `PendingDepSync`: empty, which clears it, or with what stays: `LeftDeps` that couldn't be taken away yet, and `KeptDeps` when no release was committed.
 
 ### Carrying `PendingDepSync`
 
-Every other runtime command keeps `PendingDepSync` as it is, so a crash, a stop or a run in between can't lose it. `BeginInstall` does what `BeginUpdate` does with it. A test runs through all of them.
+It has four lists:
+
+| List | What is in it | When it goes |
+|---|---|---|
+| `AddedDeps` | What the target needs and isn't installed yet | When the update begins |
+| `RemovedDeps` | What to look at once the update is over | When it is settled |
+| `LeftDeps` | What nothing needs and couldn't be taken away yet, such as one that is running without Quiver | When it could be: at the next start of Core, or with the next update or uninstall |
+| `KeptDeps` | What the files on disk may need, because the steps of an update succeeded and no release was committed for them | When an update of the arrow commits, or the arrow is installed again |
+
+Every other runtime command keeps `PendingDepSync` as it is, so a crash, a stop or a run in between can't lose it. `BeginInstall` moves all four lists to `RemovedDeps`. A test runs through all of them.
 
 ---
 

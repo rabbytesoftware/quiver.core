@@ -204,9 +204,9 @@ A projection on `collection.followed` mirrors the aggregate into a Bolt store (`
 
 ### 2.4 Graph repository
 
-Public methods: `Resolve`, `HasDependents`, `GetDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`, `Declared`.
+Public methods: `Resolve`, `GetDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`, `Declared`.
 
-Owns the `graph_dep_edges` table, keyed by (from\_namespace, from\_version, to\_namespace, to\_version), with the constraint and the type beside it; both versions are selectors. An arrow may need several versions of one repository, and has an edge to each. An edge without a version is a need for the repository, whichever version is used. `SyncDependencies` upserts an arrow's edges and `RemoveDependencies` deletes them; the repositories container calls them from the arrow repository's `OnArrowAdded` / `OnArrowUpdated` (added and advanced or refreshed rows) and `OnArrowRemoved` callbacks.
+Owns the `graph_dep_edges` table, keyed by (from\_namespace, from\_version, to\_namespace, to\_version), with the constraint and the type beside it; both versions are selectors. An arrow may need several versions of one repository, and has an edge to each. An edge without a version is a need for every version of the repository. `SyncDependencies` upserts an arrow's edges and `RemoveDependencies` deletes them; the repositories container calls them from the arrow repository's `OnArrowAdded` / `OnArrowUpdated` (added and advanced or refreshed rows) and `OnArrowRemoved` callbacks.
 
 `Resolve` walks the `deptree.DepTree` engine using a resolver callback that:
 1. Calls the injected `resolveManifest` (Asynx-first, Manifold fallback) to get the dependency manifest.
@@ -215,11 +215,13 @@ Owns the `graph_dep_edges` table, keyed by (from\_namespace, from\_version, to\_
 
 The result is a `Plan = []PlanEntry{Namespace, Type}` in topological order with the root excluded.
 
-**Whether a version is needed** is one rule, for refusing an uninstall or a removal, for the cascades after a stop or an uninstall, and for what an update dropped: a version is needed when an arrow names it, or names the repository without a version and this is the version it uses (`ResolveCatalogued` of the bare name). `GetDependents` lists who needs it, and `HasDependents` says whether any does besides the excluded one. Asked about a bare name, both answer for every version.
+**Whether a version is needed** is one rule, for refusing an uninstall or a removal, for the cascades after a stop or an uninstall, and for what an update dropped: a version is needed when an arrow names it, or names the repository without a version. Such a name protects every version, because nothing says which one the arrow uses: an unused one may stay, which costs space and no data. `GetDependents` lists who needs a version, and nobody does when the list is empty. Asked about a bare name, it answers for every version.
+
+**What is unused** is decided in one place for all of these, `unused.go` in `repositories/lifecycle/internal/deps`: a dependency nobody asked for (`UserInstalled`), that no other arrow needs, and that isn't in the `KeptDeps` of another installed arrow ([commands.md](commands.md)). A running one is stopped first and uninstalled when its stop ends.
 
 `DiffDeps` compares what two manifests declare by full name, so another version of the same dependency is one added and one removed.
 
-**The table of an earlier build** has a key without `to_version`, and so one version for each repository. `keyByVersion` finds such a key when the store opens, and in one transaction reads the rows, makes the table again and writes them back. Stopped in the middle, the old table is still whole. The second version an arrow needs was never written there, so the container's `KeepEdges` then writes the edges of every row from the manifests in the catalog, which needs no network. It does so at every start and writes only what differs: a database an older Core used in the meantime is completed too, and there is no mark that could be wrong.
+**The table of an earlier build** has a key without `to_version`, and so one version for each repository. `keyByVersion` finds such a key when the store opens, and in one transaction reads the rows, makes the table again and writes them back. Stopped in the middle, the old table is still whole. The second version an arrow needs was never written there, so the container's `KeepEdge` then writes the edges of every row from the manifests in the catalog, which needs no network. It does so at every start and writes only what differs: a database an older Core used in the meantime is completed too, and there is no mark that could be wrong.
 
 ### 2.5 Recommendation repository
 
@@ -247,14 +249,13 @@ Read/write surface over the catalog. Composes `arrow` + `graph` + `runtime` repo
 |--------|-------|-----------|--------|
 | `Add(ctx, ns)` | `arrow.Add` | Resolves the selector (a refless namespace gets the repository's default channel), fetches the manifest at the target commit, writes the row as `UserInstalled = true`. | `ErrInvalidNamespace`, `ErrNotFound`, `ErrAlreadyExists`, `ErrFetchFailed`. |
 | `AdoptInstalled(ctx, ns, resolvedRef)` | `arrow.AdoptInstalled` | Settles `ns`'s identity as `Add` does, admits `resolvedRef` against a fresh snapshot as a ref the selector could resolve to, fetches the manifest at its commit and hands it to `arrow.Adopt`: a new user-installed row, an in-place advance, or nothing. The runtime is not touched. | `ErrInvalidNamespace`, `ErrNotFound`, `ErrInvalidManifest`, `ErrFetchFailed`, `ErrStateViolation`. |
-| `Remove(ctx, ns)` | `runtime.GetState` → `graph.HasDependents` → `arrow.Remove` | Refuses if state is active (`ArrowState.IsActive()`) or any other arrow needs this version (§2.4). | `ErrStateViolation`, `ErrDependentsExist`, `ErrNotFound`. |
+| `Remove(ctx, ns)` | `runtime.GetState` → `graph.GetDependents` → `arrow.Remove` | Refuses if state is active (`ArrowState.IsActive()`) or any other arrow needs this version (§2.4). | `ErrStateViolation`, `ErrDependentsExist`, `ErrNotFound`. |
 | `Update(ctx, ns)` | `lifecycle.Recheck` → `arrow.ResolveCatalogued`, `arrow.Get`, `arrow.CheckAvailable`, `runtime.GetState`, `arrow.Advance`, `graph.DiffDeps` | Re-resolves the selector and records `Available`. Nothing ahead: empty result. An installed row stays where it is and the result carries `Available` — only the runtime update runs update steps. A row nothing is installed from is advanced at once and the result is the dep diff `UpdateResult{AddedDeps, RemovedFromManifest, ConstrainedDeps}`. | `ErrNotFound`, `ErrFetchFailed`, `ErrStateViolation`. |
 | `List(ctx, userInstalled)` | `arrow.List` → `runtime.GetState` per version | Hydrates each version's `State` from the runtime aggregate. Each entry also says which platforms its targets cover, sorted, and the stars its row holds. | — |
 | `Get(ctx, ns)` | `arrow.Get` | Bare metadata fetch of the row `ns` names: exactly that identity when it carries a ref (another row of the same repository is never substituted), the preferred row when it has none. | `ErrNotFound`. |
 | `GetDetail(ctx, ns)` | `arrow.GetDetail` → `runtime.GetRuntime` | Merges runtime state, active execution, last return into the detail view. | `ErrNotFound`. |
 | `MeasureUsage(ctx, ns)` | `arrow.MeasureUsage` | Counts the arrow's folder now. Stores nothing. | `ErrNotFound`, `ErrStateViolation` when nothing is installed. |
 | `GetManifest(ctx, ns)` | `arrow.ResolveManifest` | Returns the manifest as its author wrote it; a refless namespace resolves to the catalogued row, or the way an add would when uncatalogued. | `ErrNotFound`, `ErrFetchFailed`. |
-| `HasDependents(ctx, ns, excludeNs)` | `graph.HasDependents` | Direct passthrough. | — |
 | `Seed(ctx, ns, data)` | `arrow.Adopt` | Adopts the posted manifest as a pin of `ns`'s own ref (`Resolved{Ref: ns.Ref()}`, no commit). Seeding the same identity again replaces its manifest. | `ErrInvalidNamespace`, `ErrInvalidManifest`. |
 | `ValidateManifest(ctx, data)` | `arrow.ValidateManifest` | Returns `ValidationResult` with supported/unsupported platforms. | — |
 
@@ -265,14 +266,21 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 | Method | Engines / repositories | Behaviour | Errors |
 |--------|------------------------|-----------|--------|
 | `Install(ctx, ns, userVars)` | `arrow.ResolveCatalogued`, `arrow.Exists`, `arrow.CheckAvailable`, `arrow.Advance`, `graph.Resolve`, `arrow.AddDependency`, `runtime.BeginInstall` (per dep, then root), `runtime.ListenEnded` (sync wait), `runtime.BeginExecution` for service deps. | A row nothing is installed from whose `Available` is set is first judged again against a fresh snapshot and advanced in place to what stands ahead now (an unreachable re-check falls back to the recorded `Available`; a target that cannot be read is logged and the recorded release installs); then resolves the dep plan; catalogues every declared dependency that has no row yet (as a non-user-installed row keyed by its declared selector) before installing any; installs each dep synchronously by sending `BeginInstall` and waiting on `runtime.ended.<dep>`; auto-starts service deps; finally sends `BeginInstall` for the root. Idempotent — skips deps already in non-absent states. | `ErrNotFound`, `ErrFetchFailed`, plus dep-install failures. |
-| `Uninstall(ctx, ns, userVars)` | `graph.HasDependents`, `runtime.BeginUninstall` | Refuses if any other arrow needs this version of it (§2.4). The `runtime.ended.<ns>` reaction (`onUninstallEnded`) handles cascading orphan cleanup of non-user-installed deps. | `ErrDependentsExist`, `ErrStateViolation`. |
+| `Uninstall(ctx, ns, userVars)` | `graph.GetDependents`, `runtime.BeginUninstall` | Refuses if any other arrow needs this version of it (§2.4). The `runtime.ended.<ns>` reaction (`onUninstallEnded`) handles cascading orphan cleanup of non-user-installed deps. | `ErrDependentsExist`, `ErrStateViolation`. |
 | `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` (default) or the lifecycle's update bracket (when `method == _update`) | For `_update` on a `ready`, `outdated` or `running` row, runs the update bracket: re-resolve and record `Available` (nothing ahead: no-op; `Update` reports it as not started, which the API answers with 200), stop if running, stage the target manifest (`arrow.RefreshToTarget`), record the dependency changes and install the added ones, then `BeginUpdate`, which runs the target's `update:` steps — or, for a target that declares none (every manifest Fletcher drafts), its `install:` steps again, in place. The settling of its end commits it (see below). A second bracket for a row whose previous one is unsettled is refused. For all other methods, plain `BeginExecution`. | `ErrStateViolation`. |
-| `Stop(ctx, ns)` | `arrow.ResolveCatalogued`, `runtime.BeginStop` | The wizard cancellation happens inside the runtime repository's drain machinery. | `ErrStateViolation`. |
+| `Stop(ctx, ns)` | `arrow.ResolveCatalogued`, `runtime.BeginStop` | The wizard cancellation happens inside the runtime repository's drain machinery. When the arrow's folder can't be had, the stop steps run with what the run recorded, or are skipped when it recorded nothing ([vault.md §7](vault.md)). | `ErrStateViolation`. |
 | `RuntimeExists(ctx, ns)` | `runtime.RuntimeExists` | — | — |
 | `Start(ctx)` | `runtime.Start` | Triggers `RecoverTransients`. Called by `app.Container.Start`. | — |
 | `Settling(ns)` | `lifecycle.Settling` | True from the moment an update of `ns` begins until its commit has landed or been given up, including after its steps ended while the runtime already reads `ready`/`outdated`. Surfaced as `settling` on `GET /v0/runtime` reads; the CLI never idle-stops a daemon with a settling row. | — |
 | `Drain(ctx)` | `lifecycle.Drain` | Refuses every later update commit and waits for the ones in flight. When `ctx` ends first it aborts them and returns the context error: those rows stay outdated and their next update runs again. Called by `app.Container.Shutdown` (and `DrainUpdates`) before any aggregate drains. | context error on timeout. |
 | `Shutdown(ctx)` | `runtime.Shutdown` | Drains in-flight executions, then shuts down Asynx. Called by `app.Container.Shutdown`. | — |
+
+What else the lifecycle answers:
+
+- **`Reset`** forgets the runtime aggregate, for one that is stuck in a transient state. The catalog row stays, so the arrow can be installed again.
+- **`HoldBadge`** tells a version check to leave the badge of a row alone while it settles, because the row still names the target that is about to be stamped. The check is remembered, and the settling derives the badge again for it.
+- **`UpdateTarget`** is the target the update in flight began toward: the release its run builds, whatever a check records since.
+- **`Recheck`** resolves again what is ahead of a row. One that isn't installed is advanced in the catalog. An installed one stays, since only an update runs the steps that move it.
 
 #### Reactive callbacks subscribed by the lifecycle
 
@@ -329,7 +337,9 @@ The assembler builds the variable map in six priority layers (later layers win):
 | 5 | Stored vars | `runtime.LastReturn.Variables` from the previous execution — never a built-in or a dependency's `<namespace>.<name>` value, which are computed for each run, and never a declared variable without a default. |
 | 6 | User overrides | `userVars` passed by the API caller. |
 
-After all layers merge, `variables.go` enforces that every manifest variable without a `Default` has been resolved by some later layer; otherwise it returns `ErrMissingVariable`.
+After all layers merge, `variables.go` enforces that every manifest variable without a `Default` that the steps of this method expand has been resolved by some later layer; otherwise it returns `ErrMissingVariable`. One that only another method expands isn't asked for.
+
+A stop whose folder can't be used takes none of the layers. It has the variables and the folder that the run it stops recorded (`assembler.WithRecorded`, `recorded_variables.go`), under the same rule.
 
 The resolved map is attached to the `Begin*` command and flows through to the wizard via the runtime aggregate's `Execution.Variables`.
 
@@ -437,10 +447,12 @@ The lifecycle hooks `Container.Start(ctx)` and `Container.Shutdown(ctx)` delegat
 
 `Container.Start(ctx)` works in this order, and a failure in it is logged, never fatal, because it must not hold up a self-update that already succeeded:
 
-1. Finish the removals a crash left (`RecoverForgetCascade`).
-2. Write the dependency edges of every row from the catalog (`KeepEdges`, §2.4), before anything can ask whether a version is needed.
-3. Start the runtime use case, which recovers interrupted runs.
-4. Copy the running binary to its stable place, and only then register this build in the catalog. After a self-update the process may run out of the folder of a `quiver.core` row, and registering removes the rows of earlier builds with their folders: the other way round there could be nothing left to copy, and the next cold start would be the old version again.
+1. Record the folders an earlier layout put inside one another (`KeepFolder`, [vault.md §7.3](vault.md)), before anything can delete a folder.
+2. Finish the removals a crash left (`RecoverForgetCascade`).
+3. Write the dependency edges of every row from the catalog (`KeepEdge`, §2.4), before anything can ask whether a version is needed.
+4. Start the runtime use case, which recovers interrupted runs.
+5. Try once more to take away the dependencies an update left (`lifecycle.RetireLeft`). It comes after the recovery, since one that was running or installing couldn't go, and after the edges, which say what is needed.
+6. Copy the running binary to its stable place, and only then register this build in the catalog. After a self-update the process may run out of the folder of a `quiver.core` row, and registering removes the rows of earlier builds with their folders: the other way round there could be nothing left to copy, and the next cold start would be the old version again.
 
 ---
 
@@ -506,7 +518,7 @@ sequenceDiagram
     participant AxR as Asynx[ArrowRuntime]
 
     API->>UC: Uninstall(ns, userVars)
-    UC->>Graph: HasDependents(ns, "")
+    UC->>Graph: GetDependents(ns)
     alt dependents exist
         UC-->>API: ErrDependentsExist
     else no dependents

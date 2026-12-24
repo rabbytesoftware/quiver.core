@@ -390,16 +390,20 @@ recovered on process restart.
 | `LastReturn`     | `*Return`       | The most recent finished execution's outcome.                   |
 | `PendingDepSync` | `*DepSyncInfo`  | The dependencies an update touches, until it is settled.        |
 
-`DepSyncInfo` carries `AddedDeps []Namespace`, still to be installed, and
-`RemovedDeps []Namespace`, to be taken away if nothing needs them once the
-update is over. See [commands.md](commands.md).
+`DepSyncInfo` carries four lists of namespaces: `AddedDeps`, still to be
+installed; `RemovedDeps`, to be taken away if nothing needs them once the update
+is over; `LeftDeps`, which couldn't be taken away yet; and `KeptDeps`, which the
+files on disk may need although no release was committed for them. See
+[commands.md](commands.md#carrying-pendingdepsync).
 
 ### `Execution`
 
 | Field       | Type                 | Notes                                                           |
 |-------------|----------------------|-----------------------------------------------------------------|
 | `Method`    | `string`             | Method name (`_install`, `_execute`, `backup`, …).              |
+| `ID`        | `string`             | Names this run. A stop or an update may take over an arrow while an earlier run is still alive, and what that one reports must not land on its successor. |
 | `Steps`     | `[]StepProgress`     | One entry per step in the resolved list.                        |
+| `StepsSkipped` | `bool`            | A stop whose steps couldn't be run ([vault.md §7](vault.md)).   |
 | `Variables` | `map[string]string`  | Values resolved at execution start.                             |
 | `PID`       | `int`                | Process id of the spawned child (for `_execute`).               |
 | `WorkDir`   | `string`             | Working directory of the child.                                 |
@@ -411,9 +415,11 @@ update is over. See [commands.md](commands.md).
 
 | Field       | Type                | Notes                                                  |
 |-------------|---------------------|--------------------------------------------------------|
+| `ExecutionID` | `string`          | The `ID` of the run it ended; empty for one recorded before returns had it. |
 | `Method`    | `string`            | Same as `Execution.Method` of the finished run.        |
 | `Outcome`   | `ExecutionOutcome`  | `success` / `failed` / `cancelled`.                    |
 | `Steps`     | `[]StepProgress`    | Final per-step status.                                 |
+| `StepsSkipped` | `bool`           | As in the run it ended.                                |
 | `Variables` | `map[string]string` | Snapshot of resolved variables.                        |
 
 ### `StepProgress` & `StepStatus`

@@ -256,8 +256,7 @@ a higher-level API to the use cases. Forward queries flow through DepTree:
 | Repo method | Role | Goes through DepTree? |
 |-------------|------|-----------------------|
 | `Resolve(ctx, ns) (Plan, error)` | Builds the install plan: DFS via DepTree, then types each entry (`tool` or `service`) using the side index populated during resolution | Yes |
-| `HasDependents(ctx, ns, excludeNs) (bool, error)` | Whether `GetDependents` has anyone besides `excludeNs` | No — DB query |
-| `GetDependents(ctx, ns) ([]Namespace, error)` | Who needs this version: their edge names it, or names no version and this is the one in use. A commit matches in any case, a bare `ns` stands for every version | No — DB query |
+| `GetDependents(ctx, ns) ([]Namespace, error)` | Who needs this version: their edge names it, or names no version and so stands for all of them. A commit matches in any case, a bare `ns` stands for every version | No — DB query |
 | `SyncDependencies(ctx, ns, arrow)` | Persists the per-arrow direct-dep edges to the `graph_dep_edges` SQLite table when manifests are added/updated | No — DB write |
 | `RemoveDependencies(ctx, ns)` | Deletes both outgoing and incoming edges for a namespace | No — DB write |
 | `DiffDeps(old, new)` | Pure in-memory diff of what two manifests declare, by full name | No |
@@ -298,7 +297,7 @@ topological order (dependencies before dependents); each dep gets its own
 
 ### 6.3 Uninstall Flow
 
-Before `_uninstall` begins, the use case rejects with 422 if `HasDependents` returns true
+Before `_uninstall` begins, the use case rejects with 422 if `GetDependents` lists anyone
 (another arrow still needs this version of the target). When it ended, `reactions.go` in
 `repositories/lifecycle/internal/deps` goes over what `Resolve` lists for the target and over
 what an update of it left (§6.4). A dependency that nobody asked for, and that no installed
@@ -307,7 +306,7 @@ when its stop ends.
 
 ```mermaid
 flowchart TD
-    UStart([POST /v0/runtime/ns/_uninstall]) --> Check{HasDependents?}
+    UStart([POST /v0/runtime/ns/_uninstall]) --> Check{GetDependents lists anyone?}
     Check -->|yes| Reject[422 Reject]
     Check -->|no| BeginU[runtime.Begin _uninstall]
     BeginU --> RunSteps[Wizard runs uninstall steps]
@@ -323,9 +322,9 @@ flowchart TD
 `TargetDeps` in `repositories/lifecycle/internal/deps/target_deps.go` answers what another version of an arrow changes in what it needs.
 
 - `Compare(current, target)` lists what the target adds and what only the current one needs, by full name: `java@v17` against `java@v21` is one added and one retired. A target that needs either of the two rows, or the arrow without a version, is `ErrInvalidManifest`, since that row is the one being replaced.
-- `Retire(names)` takes dependencies away: an installed one is uninstalled, a running one stopped and then uninstalled when the stop ends. One that somebody asked for, or that another row needs in that version, stays. A name without a version stands for every version of it, each judged for itself. One that is gone already is fine, so it can be asked again. The names that couldn't be taken away are returned after the others were tried; one that is installing, updating or running without Quiver is among them.
+- `Retire(owner, names)` takes dependencies of `owner` away: an installed one is uninstalled, a running one stopped and then uninstalled when the stop ends. One that somebody asked for, that another row needs in that version, or that the manifest `owner` has now declares stays, whatever the edges say. When that manifest can't be read, all stay and are returned. A name without a version stands for every version of it, each judged for itself. One that is gone already is fine, so it can be asked again. The names that couldn't be taken away are returned after the others were tried; one that is installing, updating or running without Quiver is among them.
 
-An update takes away what its target dropped through the same `Retire`, but only once it is settled ([versioning.md §8](manifests/v0/versioning.md)): the target is in place, or the installed release is back. In the second case what the target would have added is taken away. An uninstall looks at what an update left in the same way.
+An update takes away what its target dropped through the same `Retire`, but only once it is settled ([versioning.md §8](manifests/v0/versioning.md)): the target is in place, or the installed release is back. In the second case what the target would have added is taken away. An uninstall looks at what an update left in the same way, and the next start tries once more what couldn't be taken away.
 
 ### 6.5 Vault Interaction
 
