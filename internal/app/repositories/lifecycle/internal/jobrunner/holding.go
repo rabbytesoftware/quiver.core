@@ -7,6 +7,6 @@ type Holding interface {
 		job downloadjob.Job,
 	) error
 	Sweep(
-		queue downloadjob.Queue,
+		queueOf func() (downloadjob.Queue, error),
 	) error
 }

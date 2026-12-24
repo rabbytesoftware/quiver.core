@@ -156,7 +156,8 @@ func (r *jobRunner) step(
 	if r.fetcher.stopReplaced(queue) {
 		return nil
 	}
-	if err := r.holding.Sweep(queue); err != nil {
+	err = r.holding.Sweep(func() (downloadjob.Queue, error) { return r.queue.Queue(context.WithoutCancel(ctx)) })
+	if err != nil {
 		slog.WarnContext(ctx, "job runner: delete the folders no job needs", "err", err)
 	}
 	if err := r.fetcher.requeueReplaced(ctx, queue); err != nil {

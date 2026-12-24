@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -24,15 +25,17 @@ type Holding interface {
 	Drop(
 		ns domain.Namespace,
 	) error
+	Prepare() (done func())
 	Sweep(
-		queue downloadjob.Queue,
+		queueOf func() (downloadjob.Queue, error),
 	) error
 }
 
 type holding struct {
 	*manifests
 
-	root string
+	root      string
+	preparing sync.RWMutex
 }
 
 func New(
@@ -60,7 +63,26 @@ func (h *holding) Drop(
 	return clearFolder(h.Folder(ns))
 }
 
+func (h *holding) Prepare() (done func()) {
+	h.preparing.RLock()
+	return sync.OnceFunc(h.preparing.RUnlock)
+}
+
 func (h *holding) Sweep(
+	queueOf func() (downloadjob.Queue, error),
+) error {
+	if !h.preparing.TryLock() {
+		return nil
+	}
+	defer h.preparing.Unlock()
+	queue, err := queueOf()
+	if err != nil {
+		return fmt.Errorf("read which folders are needed: %w", err)
+	}
+	return h.sweep(queue)
+}
+
+func (h *holding) sweep(
 	queue downloadjob.Queue,
 ) error {
 	folders, err := os.ReadDir(h.root)

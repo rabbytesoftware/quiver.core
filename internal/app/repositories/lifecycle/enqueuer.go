@@ -68,6 +68,8 @@ func (e *enqueuer) enqueue(
 	if found {
 		return answerWith(current, job)
 	}
+	done := e.holding.Prepare()
+	defer done()
 	job.ID = uuid.NewString()
 	job.Holding = e.holding.Folder(job.Namespace)
 	job, needed, err := plan(ctx, job)

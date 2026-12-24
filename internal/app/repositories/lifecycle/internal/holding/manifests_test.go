@@ -110,7 +110,7 @@ func sweepingAt(
 	stage downloadjob.Stage,
 ) func(held holding.Holding, folder string) error {
 	return func(held holding.Holding, folder string) error {
-		return held.Sweep(jobsAt(folder, []downloadjob.Stage{stage}))
+		return held.Sweep(queueWith(jobsAt(folder, []downloadjob.Stage{stage})))
 	}
 }
 

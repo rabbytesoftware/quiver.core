@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
@@ -42,14 +43,17 @@ type Manifests interface {
 }
 
 type manifests struct {
-	folderOf func(ns domain.Namespace) string
+	folderOf func(
+		ns domain.Namespace,
+	) string
+	writing sync.Mutex
 }
 
 func (m *manifests) KeepInstalled(
 	ns domain.Namespace,
 	installed manifest.Fetched,
 ) error {
-	return keep(m.folderOf(ns), installedFile, installed)
+	return m.keep(m.folderOf(ns), installedFile, installed)
 }
 
 func (m *manifests) Installed(
@@ -63,7 +67,7 @@ func (m *manifests) KeepTarget(
 	ns domain.Namespace,
 	target manifest.Fetched,
 ) error {
-	return keep(m.folderOf(ns), targetFile, target)
+	return m.keep(m.folderOf(ns), targetFile, target)
 }
 
 func (m *manifests) Target(
@@ -73,7 +77,7 @@ func (m *manifests) Target(
 	return keptAt(filepath.Join(m.folderOf(ns), targetFile), release)
 }
 
-func keep(
+func (m *manifests) keep(
 	folder string,
 	name string,
 	fetched manifest.Fetched,
@@ -82,6 +86,8 @@ func keep(
 	if err != nil {
 		return fmt.Errorf("keep %s: %w", name, err)
 	}
+	m.writing.Lock()
+	defer m.writing.Unlock()
 	path := filepath.Join(folder, name)
 	err = os.MkdirAll(folder, folderMode)
 	if err == nil {
