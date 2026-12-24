@@ -55,3 +55,6 @@ Seen at f3c684fc (claude/atlantis-corejoin-downloads): internal/app/repositories
 
 ## 22:52Z
 The downloads' newest state is 030ee638 (on 432e2fdb: tests that end their own waits, one turn for each job, a settling at shutdown, `quiver update` of Core itself). Join it on claude/atlantis-corejoin-downloads after the checks of f3c684fc and the depth of recovery_test.go:112; then one full run of the checks on the result. A last small state of the downloads (58, 59) and the output's 73 to 80 follow; the output's go to claude/atlantis-corejoin first and from there into this branch.
+
+## 23:32Z
+Extensions: 1bd18357 is built, but don't join it yet. Its behaviour review found a job that can stand still for good, in the part of the ledger you join by hand (G65 in claude/atlantis-ext-lifecycle-lead: an awaited entry is asked only after `Wake()`, and a settling of rows that wrote something doesn't call it). So the rule for that place is: `Wake()` and a settling that wrote a row call the awaited entries; `crew.wake`, a turn that comes back and a timer don't. The next FINISHED of that part has it with its tests. Go on with the downloads and then with switching meanwhile.
