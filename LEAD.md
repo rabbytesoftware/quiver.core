@@ -251,3 +251,9 @@ The rest of the wizard and the process package passed there. The new rule of the
 
 ## 23:08Z
 On 9ac09190: internal/engine/wizard/wizard_linux_test.go, TestExecute_OpensThePersonsBrowserAndEnds_IsOver: `running.hear(t, t.Context().Done())` can wait for ever, since that context ends only after the test function has returned. If the browser never runs, the package hangs, which is what 49b mended. Give it a signal that the program has ended, as the install test does with `endOf(t, rec.Left)`.
+
+## 23:38Z
+6ea4305c is reviewed: the rules agree; the behaviour agrees with everything except 83. Two small points, then this part is through.
+83. recording/anew.go, `addRest`: after the 16th pass it looks once more, sees text that isn't copied (`half.to` < size) and leaves it, and `begin` empties the file. So a program that prints all the time and ends during the last pass still loses its last lines, and a steady one has its followers cut without "ended" at each trim. After the loop, what the last look saw is copied once more when it is at most `r.half`: one bounded pass, so only what is printed between that look and the emptying can be lost. A larger rest is cut as now. A test that adds text in every pass, the 16th included, and finds the text seen last in the older half; one for a rest larger than the half. The spec's sentence on what is lost follows.
+84. process/first_test.go:196, `TestCollectFirst_ItIsStillThere_HoldsNobodyUp` ends while its `go p.reap()` may still run. A test ends only when what it began has ended: give it a signal to wait for (the program collected, or the function that collects given from outside), and let it prove that the program is collected in the end too.
+Checks: the changed packages with -race, the flood test 200 times under load, the full unit tests, vet for the three systems, lint. Then FINISHED with the hash.
