@@ -31,6 +31,7 @@ func statuses() map[string]int {
 		apperrors.CodeExtensionNotAccepted:      http.StatusUnprocessableEntity,
 		apperrors.CodeVersionNeeded:             http.StatusUnprocessableEntity,
 		apperrors.CodeArrowRunning:              http.StatusUnprocessableEntity,
+		apperrors.CodeArrowInstalled:            http.StatusUnprocessableEntity,
 		apperrors.CodeMethodRunning:             http.StatusUnprocessableEntity,
 		apperrors.CodeDownloadNotFound:          http.StatusNotFound,
 		apperrors.CodeDownloadAlreadyInstalling: http.StatusUnprocessableEntity,

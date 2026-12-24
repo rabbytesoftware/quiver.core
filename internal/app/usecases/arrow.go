@@ -99,14 +99,14 @@ type ArrowUsecase interface {
 }
 
 type arrowUsecase struct {
+	*rowRemoval
+
 	arrow     arrowrepo.Arrow
 	graph     graph.Graph
 	runtime   runtimerepo.Runtime
 	lifecycle lifecycle.Lifecycle
 }
 
-// NewArrowUsecase wires arrow, graph, and runtime repositories and the
-// lifecycle into an ArrowUsecase.
 func NewArrowUsecase(
 	arrow arrowrepo.Arrow,
 	graph graph.Graph,
@@ -114,6 +114,8 @@ func NewArrowUsecase(
 	lc lifecycle.Lifecycle,
 ) ArrowUsecase {
 	return &arrowUsecase{
+		rowRemoval: &rowRemoval{arrow: arrow, graph: graph, runtime: runtime, lifecycle: lc},
+
 		arrow:     arrow,
 		graph:     graph,
 		runtime:   runtime,
@@ -134,49 +136,6 @@ func (u *arrowUsecase) AdoptInstalled(
 	resolvedRef string,
 ) error {
 	return u.arrow.AdoptInstalled(ctx, ns, resolvedRef)
-}
-
-func (u *arrowUsecase) Remove(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	ns, err := u.arrow.ResolveCatalogued(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("remove: %w", err)
-	}
-
-	state, err := u.runtime.GetState(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("remove: get state: %w", err)
-	}
-
-	if state.IsActive() {
-		return fmt.Errorf("remove: %w", apperrors.ErrStateViolation)
-	}
-
-	hasDeps, err := u.graph.HasDependents(ctx, ns, "")
-	if err != nil {
-		return fmt.Errorf("remove: check dependents: %w", err)
-	}
-	if hasDeps {
-		return u.refuseRemoval(ctx, ns)
-	}
-	if err := u.lifecycle.Withdraw(ctx, ns); err != nil {
-		return fmt.Errorf("remove: %w", err)
-	}
-
-	return u.arrow.Remove(ctx, ns)
-}
-
-func (u *arrowUsecase) refuseRemoval(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	dependents, err := u.graph.GetDependents(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("remove: name dependents: %w", err)
-	}
-	return fmt.Errorf("remove: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
 }
 
 func (u *arrowUsecase) Update(

@@ -110,6 +110,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrExtensionNotAccepted` | 422 | `extension_not_accepted` | `"the arrow this extends does not accept it"` |
 | `ErrVersionNeeded` | 422 | `version_needed` | `"other arrows need this version"` |
 | `ErrArrowRunning` | 422 | `arrow_running` | `"arrow is running"` |
+| `ErrArrowInstalled` | 422 | `arrow_installed` | names what is installed, as `"still installed, uninstall first: github.com/valve/steamcmd@stable"` |
 | `ErrMethodRunning` | 422 | `method_running` | `"another method is already running beside the arrow"` |
 | `ErrDownloadNotFound` | 404 | `download_not_found` | `"download not found"` |
 | `ErrDownloadAlreadyInstalling` | 422 | `download_already_installing` | `"download is already installing"` |
@@ -126,7 +127,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 
 "In the job" means the code is in a download job's `failure` and not in an answer. They have no HTTP status of their own, so they would be 500.
 
-`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one.
+`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one. `arrow_installed` has the same, with the arrows to uninstall first.
 
 A 5xx is logged with its whole chain, because the answer holds only a constant sentence. `no_surface` is a 503 but its chain isn't logged: an arrow without an open window is an expected state. The request log (§5) still has its line for every request. A 4xx already tells the caller what was wrong and isn't logged.
 
@@ -199,7 +200,20 @@ Returns **200 OK** with the mutation-result envelope (`UpdateResultDTO` under `d
 
 #### DELETE /arrow/{ns} — Remove
 
-Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. The use case layer rejects the call if the runtime is active or if other arrows depend on it. Returns **200 OK** on success. Errors: 404 (not found), 422 (`state_violation`, dependents exist, or `download_already_installing`; §6.8 says when), 500.
+Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. The rows of its extensions go with it, and a job of any of these rows that is still `queued` or `downloading` is cancelled. Returns **200 OK** on success.
+
+The call never replaces an uninstall, so it is refused while something would be left behind:
+
+| Answer | When |
+|---|---|
+| `state_violation` | The arrow runs, or the steps of an install or an update run |
+| `arrow_installed` | The arrow is installed, or an extension of it is or is being installed. `detail.namespaces` names what has to be uninstalled first |
+| `dependents_exist` | Other arrows depend on it |
+| `download_already_installing` | §6.8 says when |
+
+An arrow whose last run is an uninstall that didn't end well can be removed although it is `ready` or `outdated`: that is the way out when its uninstall always fails.
+
+Errors: 404 (not found), 422 (as above), 500.
 
 #### GET /arrow — List
 

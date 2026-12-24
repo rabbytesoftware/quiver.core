@@ -1,0 +1,139 @@
+package usecases
+
+import (
+	"context"
+	"fmt"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
+	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
+
+type rowRemoval struct {
+	arrow     arrowrepo.Arrow
+	graph     graph.Graph
+	runtime   runtimerepo.Runtime
+	lifecycle lifecycle.Lifecycle
+}
+
+func (r *rowRemoval) Remove(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	ns, err := r.arrow.ResolveCatalogued(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
+	extensions, err := r.graph.ExtensionsOf(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
+	if err := r.requireRemovable(ctx, ns, extensions); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
+	return r.removeRows(ctx, append(extensions, ns))
+}
+
+func (r *rowRemoval) requireRemovable(
+	ctx context.Context,
+	ns domain.Namespace,
+	extensions []domain.Namespace,
+) error {
+	if err := r.requireGone(ctx, ns); err != nil {
+		return err
+	}
+	if err := r.requireExtensionsGone(ctx, extensions); err != nil {
+		return err
+	}
+	return r.requireUnneeded(ctx, ns)
+}
+
+func (r *rowRemoval) requireGone(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	state, err := r.runtime.GetState(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get state: %w", err)
+	}
+	if state.IsActive() {
+		return apperrors.ErrStateViolation
+	}
+	if !state.IsInstalled() {
+		return nil
+	}
+	rt, err := r.runtime.GetRuntime(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get last run: %w", err)
+	}
+	if state.CanBegin(domain.MethodUninstall) && uninstallFailed(rt) {
+		return nil
+	}
+	return apperrors.NewAffectedArrows(apperrors.ErrArrowInstalled, []domain.Namespace{ns})
+}
+
+func uninstallFailed(
+	rt *domainRuntime.ArrowRuntime,
+) bool {
+	return rt != nil && rt.LastReturn != nil &&
+		rt.LastReturn.Method == domain.MethodUninstall && !rt.LastReturn.Succeeded()
+}
+
+func (r *rowRemoval) requireExtensionsGone(
+	ctx context.Context,
+	extensions []domain.Namespace,
+) error {
+	installed := make([]domain.Namespace, 0, len(extensions))
+	for _, extension := range extensions {
+		state, err := r.runtime.GetState(ctx, extension)
+		if err != nil {
+			return fmt.Errorf("get state of %s: %w", extension, err)
+		}
+		if state.IsInstalled() || state.IsActive() {
+			installed = append(installed, extension)
+		}
+	}
+	if len(installed) == 0 {
+		return nil
+	}
+	return apperrors.NewAffectedArrows(apperrors.ErrArrowInstalled, installed)
+}
+
+func (r *rowRemoval) requireUnneeded(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	needed, err := r.graph.HasDependents(ctx, ns, "")
+	if err != nil {
+		return fmt.Errorf("check dependents: %w", err)
+	}
+	if !needed {
+		return nil
+	}
+	dependents, err := r.graph.GetDependents(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("name dependents: %w", err)
+	}
+	return apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents)
+}
+
+func (r *rowRemoval) removeRows(
+	ctx context.Context,
+	rows []domain.Namespace,
+) error {
+	for _, ns := range rows {
+		if err := r.lifecycle.Withdraw(ctx, ns); err != nil {
+			return fmt.Errorf("remove %s: %w", ns, err)
+		}
+	}
+	for _, ns := range rows {
+		if err := r.arrow.Remove(ctx, ns); err != nil {
+			return fmt.Errorf("remove %s: %w", ns, err)
+		}
+	}
+	return nil
+}

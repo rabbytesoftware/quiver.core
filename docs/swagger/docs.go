@@ -185,7 +185,7 @@ const docTemplate = `{
                 }
             },
             "delete": {
-                "description": "Deregisters an arrow, addressed by the namespace it was registered under (bare or versioned).",
+                "description": "Deregisters an arrow, addressed by the namespace it was registered under (bare or versioned), and the rows of its extensions. An installed arrow has to be uninstalled first; one whose last run is a failed uninstall may be removed.",
                 "tags": [
                     "arrows"
                 ],
@@ -213,7 +213,7 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-                        "description": "State violation, other arrows depend on it, or download_already_installing: a download job still installs or records it",
+                        "description": "State violation, arrow_installed: it or an extension of it is still installed, other arrows depend on it, or download_already_installing: a download job still installs or records it",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }

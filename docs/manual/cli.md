@@ -180,8 +180,7 @@ quiver arrow validate ./arrow.yaml                # check a manifest before publ
 quiver arrow show github.com/new/arrow@stable     # inspect a catalog entry
 quiver arrow refresh github.com/new/arrow@stable  # check for a newer version now
 quiver arrow list                                 # admin view (includes dependencies)
-quiver arrow remove github.com/old/arrow          # deregister
-quiver arrow remove github.com/old/arrow --cascade  # uninstall first if needed
+quiver arrow remove github.com/old/arrow          # deregister (uninstall it first)
 ```
 
 `quiver arrow show` lists what the entry follows and what it has: **Selector** (`channel`, `constraint`, `pin`, or `commit`), **Resolved** (the installed tag or branch), **Commit**, and — when something newer exists — **Available** with its ref and commit. `quiver arrow list` shows one row per arrow with **REF** (what it follows, e.g. `stable`) and **RESOLVED** (the version it has, e.g. `v1.3.0`).

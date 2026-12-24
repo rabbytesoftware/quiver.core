@@ -667,7 +667,7 @@ func TestArrowUsecase_Remove_BareNamespaceResolvesToCataloguedRef(t *testing.T) 
 	}
 	rt := &ucmocks.MockRuntime{
 		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateReady, nil
+			return domain.ArrowStateAbsent, nil
 		},
 	}
 	gr := &ucmocks.MockGraph{

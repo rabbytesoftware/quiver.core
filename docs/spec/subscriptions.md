@@ -136,7 +136,7 @@ The repository container's `wireCallbacks()` registers cross-repository handlers
 |---|---|
 | `Arrow.OnArrowAdded` | `Graph.SyncDependencies(ctx, ns, &arrow)` |
 | `Arrow.OnArrowUpdated` | `Graph.SyncDependencies(ctx, ns, arrow)` |
-| `Arrow.OnArrowRemoved` | `Graph.RemoveDependencies(ctx, ns)` then `Runtime.Forget(ctx, ns)` |
+| `Arrow.OnArrowRemoved` | `Graph.RemoveDependencies(ctx, ns)`, `Graph.UnlinkExtension(ctx, ns)`, then `Runtime.Forget(ctx, ns)` |
 
 The lifecycle repository (`app/repositories/lifecycle`) registers two further callbacks when the repositories container wires it (`wireLifecycle` → `lifecycle.Start`); no use case subscribes to anything:
 

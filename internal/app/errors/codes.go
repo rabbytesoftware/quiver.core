@@ -8,6 +8,7 @@ const (
 	CodeExtensionNotAccepted      = "extension_not_accepted"
 	CodeVersionNeeded             = "version_needed"
 	CodeArrowRunning              = "arrow_running"
+	CodeArrowInstalled            = "arrow_installed"
 	CodeMethodRunning             = "method_running"
 	CodeDownloadNotFound          = "download_not_found"
 	CodeDownloadAlreadyInstalling = "download_already_installing"

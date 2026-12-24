@@ -40,6 +40,7 @@ var (
 	ErrExtensionRemovalFailed    = errors.New("an extension could not be removed")
 	ErrVersionNeeded             = errors.New("other arrows need this version")
 	ErrArrowRunning              = errors.New("arrow is running")
+	ErrArrowInstalled            = errors.New("still installed, uninstall first")
 	ErrMethodRunning             = errors.New("another method is already running beside the arrow")
 	ErrServiceFailed             = errors.New("a service of the arrow could not be started")
 	ErrOutputNotFound            = errors.New("method has no output")

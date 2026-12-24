@@ -35,6 +35,7 @@ func namedErrors() []namedError {
 		{ErrExtensionNotAccepted, CodeExtensionNotAccepted, nil},
 		{ErrVersionNeeded, CodeVersionNeeded, nil},
 		{ErrArrowRunning, CodeArrowRunning, nil},
+		{ErrArrowInstalled, CodeArrowInstalled, arrowInstalledSentence},
 		{ErrMethodRunning, CodeMethodRunning, nil},
 		{ErrDownloadNotFound, CodeDownloadNotFound, nil},
 		{ErrDownloadAlreadyInstalling, CodeDownloadAlreadyInstalling, nil},
@@ -112,6 +113,15 @@ func portTakenSentence(
 		return taken.Error()
 	}
 	return ErrPortTaken.Error()
+}
+
+func arrowInstalledSentence(
+	err error,
+) string {
+	if affected, ok := errors.AsType[*AffectedArrowsError](err); ok {
+		return affected.Error()
+	}
+	return ErrArrowInstalled.Error()
 }
 
 func detailOf(

@@ -1,0 +1,195 @@
+package usecases
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
+	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
+
+const (
+	serverRow = domain.Namespace("github.com/acme/server@stable")
+	mapsRow   = domain.Namespace("github.com/acme/maps@stable")
+	skinsRow  = domain.Namespace("github.com/acme/skins@stable")
+)
+
+type libraryRow struct {
+	state domain.ArrowState
+	last  *domainRuntime.Return
+}
+
+type library struct {
+	rows       map[domain.Namespace]libraryRow
+	extensions []domain.Namespace
+	queue      ucmocks.MockDownloadQueue
+	removed    []domain.Namespace
+	failing    string
+}
+
+func (l *library) errorIf(
+	call string,
+) error {
+	if l.failing != call {
+		return nil
+	}
+	return assert.AnError
+}
+
+func (l *library) usecase() ArrowUsecase {
+	arrow := &ucmocks.MockArrow{RemoveFn: func(_ context.Context, ns domain.Namespace) error {
+		l.removed = append(l.removed, ns)
+		return l.errorIf("remove")
+	}}
+	runtime := &ucmocks.MockRuntime{
+		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
+			return l.rows[ns].state, l.errorIf("state of " + ns.String())
+		},
+		GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+			row := l.rows[ns]
+			return &domainRuntime.ArrowRuntime{Ref: ns, State: row.state, LastReturn: row.last}, l.errorIf("runtime")
+		},
+	}
+	graph := &ucmocks.MockGraph{MockGraphExtensions: ucmocks.MockGraphExtensions{
+		ExtensionsOfFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return l.extensions, l.errorIf("extensions")
+		},
+	}}
+	return NewArrowUsecase(arrow, graph, runtime, lifecycle.New(arrow, runtime, graph, &l.queue, ""))
+}
+
+func lastRun(
+	method string,
+	outcome domainRuntime.ExecutionOutcome,
+) *domainRuntime.Return {
+	return &domainRuntime.Return{Method: method, Outcome: outcome}
+}
+
+func TestRowRemoval_OnlyOfWhatIsNotInstalled(
+	t *testing.T,
+) {
+	failed := lastRun(domain.MethodUninstall, domainRuntime.ExecutionOutcomeFailed)
+	stillInstalled := apperrors.NewAffectedArrows(apperrors.ErrArrowInstalled, []domain.Namespace{serverRow})
+	testCases := []struct {
+		name string
+		row  libraryRow
+		want error
+	}{
+		{"absent", libraryRow{domain.ArrowStateAbsent, nil}, nil},
+		{"removed", libraryRow{domain.ArrowStateRemoved, nil}, nil},
+		{"never run", libraryRow{}, nil},
+		{"ready", libraryRow{domain.ArrowStateReady, nil}, stillInstalled},
+		{"outdated", libraryRow{domain.ArrowStateOutdated, nil}, stillInstalled},
+		{"detached", libraryRow{domain.ArrowStateDetached, nil}, stillInstalled},
+		{"uninstalling again", libraryRow{domain.ArrowStateUninstalling, failed}, stillInstalled},
+		{"running", libraryRow{domain.ArrowStateRunning, nil}, apperrors.ErrStateViolation},
+		{"installing", libraryRow{domain.ArrowStateInstalling, nil}, apperrors.ErrStateViolation},
+		{"ready after a failed uninstall", libraryRow{domain.ArrowStateReady, failed}, nil},
+		{"outdated after a failed uninstall", libraryRow{domain.ArrowStateOutdated, failed}, nil},
+		{
+			"ready after another failed method",
+			libraryRow{domain.ArrowStateReady, lastRun(domain.MethodExecute, domainRuntime.ExecutionOutcomeFailed)},
+			stillInstalled,
+		},
+		{
+			"ready although its uninstall ended well",
+			libraryRow{domain.ArrowStateReady, lastRun(domain.MethodUninstall, domainRuntime.ExecutionOutcomeSuccess)},
+			stillInstalled,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			library := &library{rows: map[domain.Namespace]libraryRow{serverRow: tc.row}}
+
+			err := library.usecase().Remove(t.Context(), serverRow)
+
+			requireRefusal(t, tc.want, err)
+			assert.Equal(t, tc.want == nil, len(library.removed) == 1)
+		})
+	}
+}
+
+func requireRefusal(
+	t *testing.T,
+	want error,
+	got error,
+) {
+	t.Helper()
+	wantCode, wantSentence, wantDetail := apperrors.Describe(want)
+	code, sentence, detail := apperrors.Describe(got)
+	assert.Equal(t, want == nil, got == nil)
+	assert.Equal(t, wantCode, code)
+	assert.Equal(t, wantSentence, sentence)
+	assert.Equal(t, wantDetail, detail)
+}
+
+func TestRowRemoval_AnInstalledExtensionKeepsTheParent(
+	t *testing.T,
+) {
+	library := &library{
+		rows: map[domain.Namespace]libraryRow{
+			mapsRow:  {domain.ArrowStateReady, lastRun(domain.MethodUninstall, domainRuntime.ExecutionOutcomeFailed)},
+			skinsRow: {domain.ArrowStateInstalling, nil},
+		},
+		extensions: []domain.Namespace{mapsRow, skinsRow, "github.com/acme/idle@stable"},
+	}
+
+	err := library.usecase().Remove(t.Context(), serverRow)
+
+	requireRefusal(t, apperrors.NewAffectedArrows(apperrors.ErrArrowInstalled, []domain.Namespace{mapsRow, skinsRow}), err)
+	assert.Empty(t, library.removed)
+}
+
+func TestRowRemoval_TakesTheRowsOfItsExtensions(
+	t *testing.T,
+) {
+	library := &library{
+		extensions: []domain.Namespace{mapsRow, skinsRow},
+		queue: ucmocks.MockDownloadQueue{Current: downloadjob.Queue{Jobs: []downloadjob.Job{
+			{ID: "a", Namespace: skinsRow, Stage: downloadjob.StageQueued},
+			{ID: "b", Namespace: serverRow, Stage: downloadjob.StageDownloading},
+		}}},
+	}
+
+	err := library.usecase().Remove(t.Context(), serverRow)
+
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"cancel a", "cancel b"}, library.queue.Calls)
+	assert.Equal(t, []domain.Namespace{mapsRow, skinsRow, serverRow}, library.removed)
+}
+
+func TestRowRemoval_StopsAtWhatItCannotReadOrRemove(
+	t *testing.T,
+) {
+	testCases := []struct {
+		failing     string
+		wantRemoved []domain.Namespace
+	}{
+		{"extensions", nil},
+		{"state of " + serverRow.String(), nil},
+		{"state of " + mapsRow.String(), nil},
+		{"runtime", nil},
+		{"remove", []domain.Namespace{mapsRow}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.failing, func(t *testing.T) {
+			failed := lastRun(domain.MethodUninstall, domainRuntime.ExecutionOutcomeFailed)
+			library := &library{
+				rows:       map[domain.Namespace]libraryRow{serverRow: {domain.ArrowStateReady, failed}},
+				extensions: []domain.Namespace{mapsRow},
+				failing:    tc.failing,
+			}
+
+			err := library.usecase().Remove(t.Context(), serverRow)
+
+			assert.ErrorIs(t, err, assert.AnError)
+			assert.Equal(t, tc.wantRemoved, library.removed)
+		})
+	}
+}
