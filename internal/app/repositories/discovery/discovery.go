@@ -293,35 +293,11 @@ func (d *discovery) verifyUntil(
 	emit func(Result),
 	goal int,
 ) tally {
-	slots := make(chan struct{}, d.concurrency)
-	stream := newStream(emit)
-	counted := newCounters()
-	var wg sync.WaitGroup
-
+	v := newVerification(d.verifyOne, emit, d.concurrency, goal)
 	for _, candidate := range candidates {
-		if counted.reached(goal) || !acquire(ctx, slots) {
-			break
-		}
-		if counted.reached(goal) || counted.skipIfBusy(candidate.Namespace.Domain()) {
-			<-slots
-			continue
-		}
-		wg.Go(func() { d.verifyInSlot(ctx, candidate, stream, counted, slots) })
+		v.offer(ctx, candidate)
 	}
-
-	wg.Wait()
-	return counted.read()
-}
-
-func (d *discovery) verifyInSlot(
-	ctx context.Context,
-	candidate provider.Candidate,
-	stream *stream,
-	counted *counters,
-	slots <-chan struct{},
-) {
-	defer func() { <-slots }()
-	counted.add(candidate.Namespace.Domain(), d.verifyOne(ctx, candidate, stream))
+	return v.wait()
 }
 
 // acquire takes a fetch slot, reporting false once the context is done. The
