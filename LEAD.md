@@ -105,3 +105,10 @@ From the third review of f7df2052, of the rules; with 16 to 25 this is all of it
 31. internal/engine/transcript/internal/recording/trim.go, `noteDropped`: a run removed between `kept()` and its `Tick` gets its label written again and stays until the next start. A recording that was removed knows it, and `Tick` leaves it alone.
 32. process/threads_windows.go:31: a named return instead of `var found`.
 When 16 to 22 and 26 to 32 are done, push and write `WORKING 23 to 25 left <hash>`, so that they can be joined before the rest.
+
+## 19:56Z
+On a974d218, to be done:
+- internal/app/repositories/runtime/internal/recorded_at.go:31, `recordedAt`: one level too deep.
+- internal/engine/wizard/internal/stopping/stopping_test.go:327 and runtime/internal/command/document_test.go:29: one level too deep for a test.
+- internal/engine/wizard/internal/stopping/nobody.go has no nobody_test.go.
+- internal/engine/wizard/internal/runtime/runtime.go, `BeganAt`: an empty answer of Describe is read as `ErrNobody`, but Describe also answers empty when the system can't be read (windows.go: `table()` fails). `Recognise` then says nobody has the number and the run is ended as interrupted while the pid may live. Only "no such process" or an ended one means that.
