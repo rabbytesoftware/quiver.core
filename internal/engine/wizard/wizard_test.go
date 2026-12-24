@@ -55,27 +55,6 @@ func TestStart_SingleRunStep(
 	assert.Empty(t, rec.Failed)
 }
 
-func TestWizard_Shutdown_Empty(
-	t *testing.T,
-) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	err = w.Shutdown(context.Background())
-	require.NoError(t, err)
-}
-
-func TestWizard_Shutdown_CancelledContext(
-	t *testing.T,
-) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_ = w.Shutdown(ctx)
-}
-
 func TestWizard_IsTaken_AnyProgramThatHasTheNumber(
 	t *testing.T,
 ) {
@@ -159,19 +138,6 @@ func TestProbe_UnknownStepType_DoesNotDetect(
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrUnknownStepType)
-}
-
-func TestProbe_AfterShutdown_Refused(
-	t *testing.T,
-) {
-	w := newTestWizard(t)
-	require.NoError(t, w.Shutdown(context.Background()))
-
-	err := w.Probe(context.Background(), newTestReq(
-		domainstep.NewRunStep("detect", "exit 0", false, "5s", true),
-	))
-
-	require.ErrorIs(t, err, ErrShuttingDown)
 }
 
 func TestProbe_ShutdownCancelsInFlight(
@@ -457,31 +423,65 @@ func TestWizard_Shutdown_StopsFollowingWithoutSayingItEnded(
 	assert.True(t, w.IsSameProcess(child.process))
 }
 
-func TestWizard_Recognise_OnlyTheArrowsOwnFromBeforeTheRow(
+func TestWizard_Recognise_AnothersIsFreedOnlyWhenTheNumberWasTakenAfterItWasSaved(
 	t *testing.T,
 ) {
-	w := newTestWizard(t)
 	child := startWaiter(t, os.Args[0])
-	own, now := filepath.Dir(os.Args[0]), time.Now().Add(time.Hour)
+	saved := time.Unix(1_000_000, 0)
+	before, later := saved.Add(-time.Hour), saved.Add(time.Hour)
 	tests := map[string]struct {
-		request RecogniseRequest
-		want    bool
+		began time.Time
+		since time.Time
+		want  Recognition
 	}{
-		"its program is the arrow's":    {RecogniseRequest{PID: child.process.PID, WorkDir: own, Before: now}, true},
-		"it began after the row":        {RecogniseRequest{PID: child.process.PID, WorkDir: own}, false},
-		"it is another's":               {RecogniseRequest{PID: child.process.PID, WorkDir: t.TempDir(), Before: now}, false},
-		"the arrow's folder is unknown": {RecogniseRequest{PID: child.process.PID, Before: now}, false},
-		"nobody has the number":         {RecogniseRequest{WorkDir: own, Before: now}, false},
+		"nothing happened":                      {before, before, RecognitionStranger},
+		"the clock was set forward":             {later, before, RecognitionStranger},
+		"the machine was restarted":             {later, later, RecognitionNobody},
+		"it was restarted and the clock is set": {later.Add(time.Hour), later.Add(time.Hour), RecognitionNobody},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			process, isRecognised := w.Recognise(t.Context(), tc.request)
+			w := newTestWizard(t).(*wizard)
+			w.runtime = mocks.Clocked{Runtime: w.runtime, Began: tc.began, Since: tc.since}
 
-			require.Equal(t, tc.want, isRecognised)
-			assert.Equal(t, tc.want, isRecognised && process.ProcessID == child.process)
+			_, got := w.Recognise(t.Context(), RecogniseRequest{PID: child.process.PID, WorkDir: t.TempDir(), Before: saved})
+
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestWizard_Recognise_ByWhenItBeganAndWhatIsItsOwn(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	child := startWaiter(t, os.Args[0])
+	pid := child.process.PID
+	own, other, now := filepath.Dir(os.Args[0]), t.TempDir(), time.Now()
+	earlier := now.Add(-time.Hour)
+	tests := map[string]struct {
+		request RecogniseRequest
+		want    Recognition
+	}{
+		"the arrow's, from before":        {RecogniseRequest{PID: pid, WorkDir: own, Before: now}, RecognitionArrow},
+		"the arrow's, but it began later": {RecogniseRequest{PID: pid, WorkDir: own, Before: earlier}, RecognitionStranger},
+		"another's, from before":          {RecogniseRequest{PID: pid, WorkDir: other, Before: now}, RecognitionStranger},
+		"nobody knows when it was saved":  {RecogniseRequest{PID: pid, WorkDir: own}, RecognitionStranger},
+		"nobody knows the folder":         {RecogniseRequest{PID: pid, Before: now}, RecognitionStranger},
+		"nobody has the number":           {RecogniseRequest{WorkDir: own, Before: now}, RecognitionNobody},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			process, got := w.Recognise(t.Context(), tc.request)
+
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.want == RecognitionArrow, process.ProcessID == child.process)
 		})
 	}
 }

@@ -53,9 +53,15 @@ type Runtime interface {
 	Identify(
 		pid int,
 	) (domainRuntime.ProcessID, error)
-	FolderOf(
+	BeganAt(
 		pid int,
-	) string
+	) (time.Time, error)
+	TakenSince(
+		pid int,
+	) (time.Time, error)
+	PlacesOf(
+		pid int,
+	) []string
 	Running(
 		ctx context.Context,
 	) ([]Entry, error)
@@ -176,10 +182,22 @@ func (r *runtime) Identify(
 	return r.list.Identify(pid)
 }
 
-func (r *runtime) FolderOf(
+func (r *runtime) BeganAt(
 	pid int,
-) string {
-	return proclist.FolderOf(pid)
+) (time.Time, error) {
+	return r.list.BeganAt(pid)
+}
+
+func (r *runtime) TakenSince(
+	pid int,
+) (time.Time, error) {
+	return r.list.TakenSince(pid)
+}
+
+func (r *runtime) PlacesOf(
+	pid int,
+) []string {
+	return proclist.PlacesOf(pid)
 }
 
 func (r *runtime) Running(

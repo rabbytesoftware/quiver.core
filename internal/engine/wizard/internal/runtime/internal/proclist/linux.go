@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -20,6 +21,8 @@ import (
 const (
 	procFolder = "/proc"
 	bootFile   = "sys/kernel/random/boot_id"
+	statFile   = "stat"
+	bootLine   = "\nbtime "
 )
 
 type linux struct {
@@ -57,6 +60,33 @@ func (l linux) Identify(
 		return domainRuntime.ProcessID{}, err
 	}
 	return found.identity(boot), nil
+}
+
+func (l linux) BeganAt(
+	pid int,
+) (time.Time, error) {
+	found, err := l.statOf(strconv.Itoa(pid))
+	if err != nil {
+		return time.Time{}, err
+	}
+	if found.hasEnded {
+		return time.Time{}, fmt.Errorf("%w: %d", ErrNotRunning, pid)
+	}
+	booted, err := l.bootedAt()
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Unix(booted, found.startedAt().UnixNano()), nil
+}
+
+func (l linux) TakenSince(
+	_ int,
+) (time.Time, error) {
+	booted, err := l.bootedAt()
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Unix(booted, 0), nil
 }
 
 func (l linux) IsRunning(
@@ -185,10 +215,24 @@ func (l linux) boot() (string, error) {
 	return strings.TrimSpace(string(raw)), nil
 }
 
+func (l linux) bootedAt() (int64, error) {
+	raw, err := fs.ReadFile(l.table, statFile)
+	if err != nil {
+		return 0, fmt.Errorf("proclist: when the machine started: %w", err)
+	}
+	_, after, _ := bytes.Cut(raw, []byte(bootLine))
+	line, _, _ := bytes.Cut(after, []byte("\n"))
+	booted, err := strconv.ParseInt(string(line), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("proclist: when the machine started: %w", err)
+	}
+	return booted, nil
+}
+
 func (l linux) statOf(
 	name string,
 ) (stat, error) {
-	raw, err := fs.ReadFile(l.table, path.Join(name, "stat"))
+	raw, err := fs.ReadFile(l.table, path.Join(name, statFile))
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 		return stat{}, fmt.Errorf("%w: %s", ErrNotRunning, name)
 	}
@@ -199,7 +243,7 @@ func (l linux) statOf(
 	opened, closed := bytes.IndexByte(raw, '('), bytes.LastIndexByte(raw, ')')
 	fields := strings.Fields(string(raw[closed+1:]))
 	if opened < 0 || closed < opened || len(fields) <= startField {
-		return stat{}, fmt.Errorf("%w: %s", ErrNotRunning, name)
+		return stat{}, fmt.Errorf("%w: %s", errUnreadable, name)
 	}
 	found, err := newStat(name, fields)
 	found.name = string(raw[opened+1 : closed])

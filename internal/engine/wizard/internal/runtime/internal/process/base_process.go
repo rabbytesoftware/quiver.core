@@ -26,6 +26,8 @@ const (
 
 type baseProcess struct {
 	cmd      *exec.Cmd
+	config   *models.Config
+	held     *leash
 	open     Open
 	patience time.Duration
 	grace    time.Duration
@@ -41,7 +43,8 @@ type baseProcess struct {
 	done    chan struct{}
 	left    []domainRuntime.ProcessID
 
-	isKilled atomic.Bool
+	isGivenUp bool
+	isKilled  atomic.Bool
 
 	mu          sync.RWMutex
 	isFirstOver bool
@@ -77,6 +80,7 @@ func newBaseProcess(
 ) *baseProcess {
 	p := &baseProcess{
 		cmd:      commandOf(ctx, config),
+		config:   config,
 		open:     open,
 		patience: config.Patience,
 		grace:    grace,
@@ -117,14 +121,14 @@ func (p *baseProcess) start(
 	if err != nil {
 		return fmt.Errorf("process: start: %w", err)
 	}
-	if err := p.cmd.Start(); err != nil {
+	if err := held.start(ctx, p.cmd); err != nil {
 		held.release()
 		return fmt.Errorf("process: start: %w", err)
 	}
-	held.listened()
 
-	if err := p.meet(ctx, identify, held); err != nil {
-		held.release()
+	p.held = held
+	if err := p.meet(identify, held); err != nil {
+		defer held.release()
 		return p.giveUp(err)
 	}
 	close(p.known)
@@ -133,7 +137,6 @@ func (p *baseProcess) start(
 }
 
 func (p *baseProcess) meet(
-	ctx context.Context,
 	identify Identify,
 	held *leash,
 ) error {
@@ -144,7 +147,7 @@ func (p *baseProcess) meet(
 	p.started.ProcessID, p.started.Group = identity, identity.PID
 	p.current = p.started
 	if err := held.hold(p.started); err != nil {
-		slog.WarnContext(ctx, "wizard: what a program starts can be told only by who started it", "pid", identity.PID, "err", err)
+		return fmt.Errorf("process: hold %d: %w", identity.PID, err)
 	}
 	if err := p.record(p.started); err != nil {
 		return fmt.Errorf("process: record %d: %w", identity.PID, err)
@@ -156,6 +159,7 @@ func (p *baseProcess) giveUp(
 	cause error,
 ) error {
 	err := p.endFirst()
+	p.isGivenUp = true
 	close(p.known)
 	if err != nil {
 		go p.collect()
@@ -166,13 +170,16 @@ func (p *baseProcess) giveUp(
 }
 
 func (p *baseProcess) collect() {
-	_ = p.cmd.Wait()
+	p.held.collect(p.cmd)
 }
 
 func (p *baseProcess) kill(
 	ctx context.Context,
 ) error {
 	<-p.known
+	if p.isGivenUp {
+		return nil
+	}
 	p.noteKilled(ctx)
 	if !p.isKilled.Load() {
 		return nil
@@ -190,9 +197,23 @@ func (p *baseProcess) noteKilled(
 ) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	mayGoOn := p.patience > 0 && isToGoOnWithoutUs(ctx)
 	isFirstOver := p.isFirstOver || hasEnded(p.started.PID)
-	isToGoOn := p.patience > 0 && isFirstOver && isToGoOnWithoutUs(ctx)
-	p.isKilled.Store(!isToGoOn)
+	p.isKilled.Store(!mayGoOn || !isFirstOver)
+	if mayGoOn && !isFirstOver {
+		p.endFirstAlone(ctx)
+	}
+}
+
+func (p *baseProcess) endFirstAlone(
+	ctx context.Context,
+) {
+	first := p.started.PID
+	if err := endAlone(p.cmd.Process); err != nil && !hasEnded(first) {
+		slog.WarnContext(ctx, "wizard: the first process of a program can't be ended alone", "pid", first, "err", err)
+		return
+	}
+	p.isKilled.Store(!endsByItself(first, p.grace))
 }
 
 func (p *baseProcess) noteFirstOver() {
@@ -226,10 +247,6 @@ func isToGoOnWithoutUs(
 	ctx context.Context,
 ) bool {
 	return errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(context.Cause(ctx), shutdown.ErrEnding)
-}
-
-func (p *baseProcess) Started() domainRuntime.Process {
-	return p.started
 }
 
 func (p *baseProcess) Left() []domainRuntime.ProcessID {

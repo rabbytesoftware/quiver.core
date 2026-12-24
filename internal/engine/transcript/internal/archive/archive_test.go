@@ -291,3 +291,32 @@ func TestResume_ItsProgramStillPrints_ItsFilesStayWhenThatEnds(
 
 	assertHeld(t, a, "23456789ab")
 }
+
+func TestTick_ItGoesOnFailing_IsSaidOnceUntilItWorkedAgain(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	inTheWay := filepath.Join(folder, owner, "_execute", "one.tmp", "inside")
+	a := archive.New(folder, half, nobodyRuns)
+	_, file, err := a.Begin(serve, "one")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+	require.NoError(t, os.MkdirAll(inTheWay, 0o700))
+	tooMuch := func() {
+		_, err := file.WriteString("0123456789ab")
+		require.NoError(t, err)
+	}
+
+	tooMuch()
+	require.ErrorContains(t, a.Tick(), "recording: older half")
+	require.NoError(t, a.Tick(), "there is nothing to trim")
+	tooMuch()
+	require.NoError(t, a.Tick(), "it fails again")
+
+	require.NoError(t, os.RemoveAll(filepath.Dir(inTheWay)))
+	tooMuch()
+	require.NoError(t, a.Tick())
+	require.NoError(t, os.MkdirAll(inTheWay, 0o700))
+	tooMuch()
+	assert.ErrorContains(t, a.Tick(), "recording: older half")
+}

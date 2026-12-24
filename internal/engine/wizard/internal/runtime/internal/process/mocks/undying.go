@@ -1,4 +1,4 @@
-package process
+package mocks
 
 import (
 	"context"
@@ -8,24 +8,18 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
 
-type undying struct {
+type Undying struct {
 	program.Program
-	process domainRuntime.ProcessID
+	Process domainRuntime.ProcessID
 }
 
-func openUndying(
-	process domainRuntime.Process,
-) program.Program {
-	return undying{Program: open(process), process: process.ProcessID}
+func (Undying) Look() {}
+
+func (u Undying) Present() []domainRuntime.ProcessID {
+	return []domainRuntime.ProcessID{u.Process}
 }
 
-func (undying) Look() {}
-
-func (u undying) Present() []domainRuntime.ProcessID {
-	return []domainRuntime.ProcessID{u.process}
-}
-
-func (undying) Follow(
+func (Undying) Follow(
 	ctx context.Context,
 	_ time.Duration,
 	_ func(
@@ -36,7 +30,7 @@ func (undying) Follow(
 	return false
 }
 
-func (undying) Linger(
+func (Undying) Linger(
 	context.Context,
 	time.Duration,
 	time.Duration,

@@ -4,81 +4,117 @@ import (
 	"errors"
 	"fmt"
 	"os"
-
-	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/note"
 )
 
-func (r *recording) Tick() error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	defer r.announce()
-	return errors.Join(r.trim(), r.noteDropped())
-}
+func (r *recording) Tick() (hasTrimmed bool, err error) {
+	r.work.Lock()
+	defer r.work.Unlock()
+	defer r.wake()
 
-func (r *recording) trim() error {
 	size, err := r.currentSize()
 	if err != nil || size <= r.half {
-		return ignoreMissing(err)
+		return false, ignoreMissing(err)
 	}
-
 	root, err := os.OpenRoot(r.folder)
 	if err != nil {
-		return fmt.Errorf("recording: folder: %w", err)
+		return false, fmt.Errorf("recording: folder: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-
-	copied, copyErr := r.replaceOlder(root, size)
-	if err := empty(root, r.name+currentSuffix); err != nil {
-		return errors.Join(copyErr, err)
-	}
-
-	r.base += size
-	r.oldest = r.base - copied
-	return copyErr
+	return r.trim(root, size)
 }
 
-func (r *recording) replaceOlder(
+func (r *recording) trim(
 	root *os.Root,
 	size int64,
-) (int64, error) {
-	start, err := r.readable(r.base+size-r.half, r.base+size)
-	length := r.base + size - start
+) (hasTrimmed bool, err error) {
+	if err := r.settleAlone(root); err != nil {
+		return false, err
+	}
+	half, err := r.copyEnd(root, size)
 	if err == nil {
-		err = copyEnd(root, r.name+currentSuffix, r.name+copySuffix, size, length)
+		return r.beginAfter(root, half)
 	}
-	if err == nil {
-		err = root.Rename(r.name+copySuffix, r.name+olderSuffix)
-	}
-	if err != nil {
-		return 0, errors.Join(
-			fmt.Errorf("recording: older half: %w", err),
-			removeIfPresent(root, r.name+copySuffix),
-			removeIfPresent(root, r.name+olderSuffix),
-		)
-	}
-	return length, nil
+	hasTrimmed, dropErr := r.beginAfterNothing(root)
+	return hasTrimmed, errors.Join(fmt.Errorf("recording: older half: %w", err), dropErr)
 }
 
-func (r *recording) noteDropped() error {
-	if r.label.Dropped || !r.hasDropped() {
-		return nil
-	}
-
-	root, err := os.OpenRoot(r.folder)
-	if err != nil {
-		return fmt.Errorf("recording: folder: %w", err)
-	}
-	defer func() { _ = root.Close() }()
-
-	noted := r.label
-	noted.Dropped = true
-	if err := note.Write(root, r.name+labelSuffix, noted); err != nil {
-		return fmt.Errorf("recording: dropped: %w", err)
-	}
-	r.label = noted
-	return nil
+func (r *recording) settleAlone(
+	root *os.Root,
+) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.settle(root)
 }
 
-func (r *recording) hasDropped() bool {
-	return r.label.Dropped || r.oldest > 0
+func (r *recording) copyEnd(
+	root *os.Root,
+	size int64,
+) (copied, error) {
+	end := r.base + size
+	start, err := r.readable(end-r.half, end)
+	if err != nil {
+		return copied{}, err
+	}
+	if err := removeIfPresent(root, r.name+copySuffix); err != nil {
+		return copied{}, err
+	}
+
+	half := copiedFrom(start - r.base)
+	half.to, err = appendTo(root, r.name+copySuffix, r.name+currentSuffix, half.from, size-half.from)
+	if err == nil {
+		err = root.Rename(r.name+copySuffix, r.name+half.suffix)
+	}
+	if err != nil {
+		return copied{}, errors.Join(err, removeIfPresent(root, r.name+copySuffix))
+	}
+	return half, nil
+}
+
+func (r *recording) beginAfter(
+	root *os.Root,
+	half copied,
+) (hasTrimmed bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	size, err := r.currentSize()
+	if err != nil {
+		return false, errors.Join(err, removeIfPresent(root, r.name+half.suffix))
+	}
+	r.stray = half.suffix
+	half.to, err = appendTo(root, r.name+half.suffix, r.name+currentSuffix, half.to, max(size-half.to, r.half))
+	if err != nil {
+		return false, errors.Join(fmt.Errorf("recording: older half: %w", err), r.settle(root))
+	}
+	return r.begin(root, half)
+}
+
+func (r *recording) beginAfterNothing(
+	root *os.Root,
+) (hasTrimmed bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	size, err := r.currentSize()
+	if err != nil {
+		return false, err
+	}
+	nothing := copiedFrom(size)
+	if err := create(root, r.name+nothing.suffix); err != nil {
+		return false, err
+	}
+	r.stray = nothing.suffix
+	return r.begin(root, nothing)
+}
+
+func (r *recording) begin(
+	root *os.Root,
+	half copied,
+) (hasTrimmed bool, err error) {
+	if err := empty(root, r.name+currentSuffix); err != nil {
+		return false, errors.Join(err, r.settle(root))
+	}
+	r.oldest, r.base = r.base+half.from, r.base+half.to
+	r.older, r.stray = half.suffix, ""
+	return true, r.settle(root)
 }

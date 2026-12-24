@@ -2,10 +2,6 @@ package runtimeinternal
 
 import (
 	"context"
-	"fmt"
-	"log/slog"
-	"slices"
-	"time"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
@@ -14,13 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
-)
-
-const (
-	theFirst = 1
-	theLast  = 0
 )
 
 func (r *recoverer) isUnidentified(
@@ -35,12 +25,24 @@ func (r *recoverer) recognise(
 	rt domainRuntime.ArrowRuntime,
 	pid int,
 ) {
-	process, isRecognised := r.recognised(ctx, ns, rt, pid)
-	if !isRecognised {
+	process, recognition := r.whose(ctx, ns, rt, pid)
+	switch recognition {
+	case wizardPkg.RecognitionNobody:
+		r.interrupt(ctx, ns, rt)
+	case wizardPkg.RecognitionStranger:
 		r.detach(ctx, ns, rt)
-		return
+	case wizardPkg.RecognitionArrow:
+		r.takeUp(ctx, ns, rt, process)
 	}
-	again := func(ctx context.Context) { r.recognise(ctx, ns, rt, pid) }
+}
+
+func (r *recoverer) takeUp(
+	ctx context.Context,
+	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
+	process domainRuntime.Process,
+) {
+	again := func(ctx context.Context) { r.takeUp(ctx, ns, rt, process) }
 	if !r.record(ctx, rt, again, identifying(ns, rt, process)) {
 		return
 	}
@@ -52,47 +54,18 @@ func (r *recoverer) recognise(
 	r.running(ctx, ns, known)
 }
 
-func (r *recoverer) recognised(
+func (r *recoverer) detached(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
-	pid int,
-) (domainRuntime.Process, bool) {
-	if rt.Execution == nil || isOfAStopStep(*rt.Execution) {
-		return domainRuntime.Process{}, false
+) {
+	if rt.Process == nil || rt.Process.IsIdentified() {
+		return
 	}
-	written, err := r.writtenAt(ctx, ns)
-	if err != nil {
-		slog.WarnContext(ctx, "crash recovery: when the row was written isn't known", "ns", ns, "err", err)
-		return domainRuntime.Process{}, false
+	_, recognition := r.whose(ctx, ns, rt, rt.Process.PID)
+	if recognition == wizardPkg.RecognitionNobody {
+		r.interrupt(ctx, ns, rt)
 	}
-	return r.processes.Recognise(ctx, wizardPkg.RecogniseRequest{PID: pid, WorkDir: rt.Execution.WorkDir, Before: written})
-}
-
-func isOfAStopStep(
-	run domainRuntime.Execution,
-) bool {
-	return run.Method == domain.MethodStop && slices.ContainsFunc(run.Steps, func(
-		progress domainRuntime.StepProgress,
-	) bool {
-		return progress.Step.Type() == domainStep.StepTypeRun && progress.Status != domainRuntime.StepStatusPending
-	})
-}
-
-func (r *recoverer) writtenAt(
-	ctx context.Context,
-	ns domain.Namespace,
-) (at time.Time, err error) {
-	err = r.axRuntime.Replay(ctx, ns.String(), theFirst, theLast, func(
-		_ context.Context,
-		evt asynxModels.Event[domainRuntime.ArrowRuntime],
-	) {
-		at = evt.OccurredAt
-	})
-	if err != nil {
-		return time.Time{}, fmt.Errorf("crash recovery: events of %s: %w", ns, err)
-	}
-	return at, nil
 }
 
 func identifying(

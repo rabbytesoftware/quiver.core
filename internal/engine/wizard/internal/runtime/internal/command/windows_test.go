@@ -18,3 +18,10 @@ func TestLaunched_TheWayCmdWritesThem(
 	assert.Equal(t, []string{`C:\Browser\browser.exe`}, command.Launched(`"%QUIVER_WORDS_FOLDER%\browser.exe"`))
 	assert.Equal(t, []string{"it's"}, command.Launched("it's a^&b"))
 }
+
+func TestLaunched_CmdHasNoCommentsAndNoDocuments(
+	t *testing.T,
+) {
+	assert.Equal(t, []string{"#app", "firefox"}, command.Launched("#app & firefox # x"))
+	assert.Equal(t, []string{"sort", "firefox"}, command.Launched("sort < a & firefox"))
+}

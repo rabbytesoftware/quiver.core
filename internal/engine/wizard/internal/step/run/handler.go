@@ -59,9 +59,11 @@ func (h *handler) Execute(
 	config.Patience = req.Patience
 	config.IsApart = isPlaced(ctx, req)
 
+	var latest domainRuntime.Process
 	config.Record = func(
 		process domainRuntime.Process,
 	) error {
+		latest = process
 		return record(stepCtx, req, process)
 	}
 
@@ -69,7 +71,6 @@ func (h *handler) Execute(
 	if err != nil {
 		return err
 	}
-	latest := proc.Started()
 	err = proc.Wait(stepCtx, func(
 		process domainRuntime.Process,
 	) {

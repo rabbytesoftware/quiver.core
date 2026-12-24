@@ -39,9 +39,10 @@ func (r *recoverer) row(
 		domain.ArrowStateDraining:
 		r.lifecycle(ctx, ns, rt)
 	case domain.ArrowStateAbsent:
-		r.takeUp(rt)
+		r.noteNeedsLeft(rt)
+	case domain.ArrowStateDetached:
+		r.detached(ctx, ns, rt)
 	case domain.ArrowStateReady,
-		domain.ArrowStateDetached,
 		domain.ArrowStateRemoved,
 		domain.ArrowStateOutdated:
 	}
@@ -78,7 +79,7 @@ func (r *recoverer) lookAgain(
 	r.unsettled.Add(ns, err, func(ctx context.Context) { r.row(ctx, ns) })
 }
 
-func (r *recoverer) takeUp(
+func (r *recoverer) noteNeedsLeft(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	if rt.NeedsLeft {
@@ -174,15 +175,14 @@ func (r *recoverer) stopping(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	process := rt.Process
-	if process != nil && r.isUnidentified(process) {
-		r.detach(ctx, ns, rt)
+	if process == nil {
+		process = processOf(rt.Execution)
+	}
+	if r.isUnidentified(process) {
+		r.recognise(ctx, ns, rt, process.PID)
 		return
 	}
-	if process == nil && r.isUnidentified(processOf(rt.Execution)) {
-		r.recognise(ctx, ns, rt, rt.Execution.PID)
-		return
-	}
-	if process == nil || r.processes.Living(*process) == nil {
+	if rt.Process == nil || r.processes.Living(*process) == nil {
 		r.interrupt(ctx, ns, rt)
 		return
 	}

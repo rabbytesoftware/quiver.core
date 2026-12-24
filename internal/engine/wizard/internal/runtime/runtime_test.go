@@ -34,10 +34,23 @@ func everyTickAtOnce(
 	return ticks, func() {}
 }
 
+func recorded(
+	config *Config,
+) *domainRuntime.Process {
+	started := &domainRuntime.Process{}
+	config.Record = func(
+		process domainRuntime.Process,
+	) error {
+		*started = process
+		return nil
+	}
+	return started
+}
+
 func startWaiting(
 	t *testing.T,
 	rt Runtime,
-) Process {
+) (Process, domainRuntime.Process) {
 	t.Helper()
 	command := "sleep 300"
 	if stdruntime.GOOS == "windows" {
@@ -45,9 +58,10 @@ func startWaiting(
 	}
 	config := NewConfig([]string{command})
 	config.ShellWrap = true
+	started := recorded(config)
 	proc, err := rt.Start(t.Context(), config)
 	require.NoError(t, err)
-	return proc
+	return proc, *started
 }
 
 func TestNewForOS_OnlyWhatQuiverRunsOn(
@@ -82,8 +96,8 @@ func TestRuntime_KnowsTheProcessItStarted(
 	t *testing.T,
 ) {
 	rt := newRuntime(t)
-	proc := startWaiting(t, rt)
-	process := proc.Started().ProcessID
+	proc, started := startWaiting(t, rt)
+	process := started.ProcessID
 
 	running, err := rt.Running(t.Context())
 
@@ -109,11 +123,11 @@ func TestEnd_ShutdownIsUnderWay_EndsItAllTheSame(
 	t *testing.T,
 ) {
 	rt := newRuntime(t)
-	proc := startWaiting(t, rt)
+	proc, started := startWaiting(t, rt)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	require.NoError(t, rt.End(ctx, proc.Started(), time.Minute))
+	require.NoError(t, rt.End(ctx, started, time.Minute))
 
 	<-proc.Done()
 }
@@ -122,8 +136,8 @@ func TestSignalled_UnknownKind_SaysSo(
 	t *testing.T,
 ) {
 	rt := newRuntime(t)
-	proc := startWaiting(t, rt)
-	program := rt.Program(proc.Started())
+	_, started := startWaiting(t, rt)
+	program := rt.Program(started)
 
 	require.ErrorIs(t, signalled(t.Context(), program, "bogus", time.Minute), ErrInvalidSignal)
 

@@ -23,7 +23,7 @@ func installBrowser(
 	t.Setenv("XDG_CONFIG_HOME", config)
 	t.Setenv("XDG_DATA_HOME", data)
 	t.Setenv("XDG_CURRENT_DESKTOP", "")
-	program := copyOf(t, "cat", filepath.Join(root, "browser", "browser"))
+	program := readerAt(t, filepath.Join(root, "browser", "browser"))
 	require.NoError(t, os.MkdirAll(config, 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(data, "applications"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(config, "mimeapps.list"),
@@ -37,12 +37,12 @@ func opener(
 	t *testing.T,
 	browser string,
 	asked pipe,
-	running pipe,
+	running string,
 ) string {
 	t.Helper()
 	script, greeting := filepath.Join(t.TempDir(), "open.sh"), filepath.Join(t.TempDir(), "greeting")
 	require.NoError(t, os.WriteFile(greeting, []byte("the browser runs\n"), 0o600))
-	require.NoError(t, os.WriteFile(script, []byte("'"+browser+"' '"+greeting+"' '"+asked.path+"' > '"+running.path+"' &\n"), 0o600))
+	require.NoError(t, os.WriteFile(script, []byte("'"+browser+"' '"+greeting+"' '"+asked.path+"' > '"+running+"' &\n"), 0o600))
 	return "sh '" + script + "'"
 }
 
@@ -52,7 +52,7 @@ func TestExecute_OpensThePersonsBrowserAndEnds_IsOver(
 	browser, asked := installBrowser(t), newPipe(t)
 	w := newTestWizard(t)
 
-	rec := runSync(t.Context(), w, methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked, newPipe(t)))))
+	rec := runSync(t.Context(), w, methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked, newPipe(t).path))))
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
 	requireRunningFrom(t, w, browser)
@@ -61,13 +61,13 @@ func TestExecute_OpensThePersonsBrowserAndEnds_IsOver(
 func TestStop_TheAppAndTheBrowserItOpenedBothRun_OnlyTheAppEnds(
 	t *testing.T,
 ) {
-	browser, asked, running := installBrowser(t), newPipe(t), newPipe(t)
+	browser, asked, running, seen := installBrowser(t), newPipe(t), newFifo(t), newPipe(t)
 	w := newTestWizard(t)
-	req := methodRequest(t, domain.MethodExecute,
-		runStep(opener(t, browser, asked, running)+"; read line < '"+newPipe(t).path+"'"))
+	req := methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked, running)+
+		"; read line < '"+running+"' || exit 1; echo seen > '"+seen.path+"'; read line < '"+newPipe(t).path+"'"))
 	run := w.Start(t.Context(), req)
 	awaitProgram(run, 1)
-	running.hear(t)
+	seen.hear(t, run.Done())
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, runSync(t.Context(), w, stopRequest(req)).Outcome)
 
@@ -80,7 +80,7 @@ func TestExecute_TheArrowIsThatBrowser_IsStoppedWithAllOfIt(
 ) {
 	browser, asked := installBrowser(t), newPipe(t)
 	named := methodRequest(t, domain.MethodExecute, runStep("cd / && '"+browser+"' '"+asked.path+"' & exit 0"))
-	placed := methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked, newPipe(t))))
+	placed := methodRequest(t, domain.MethodExecute, runStep(opener(t, browser, asked, newPipe(t).path)))
 	placed.WorkDir = filepath.Dir(browser)
 
 	for name, req := range map[string]RunRequest{"named in its command": named, "placed by it": placed} {

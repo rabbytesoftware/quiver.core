@@ -78,7 +78,15 @@ func (sc *scene) starts(
 func (sc *scene) pidOf(
 	method string,
 ) int {
-	return sc.processOf(sc.client, method)
+	pid := sc.processOf(sc.client, method)
+	sc.awaitItPrints(method)
+	return pid
+}
+
+func (sc *scene) awaitItPrints(
+	method string,
+) {
+	kit.WaitForOutput(sc.s.T(), sc.client, sc.ns, method, "\n", patience)
 }
 
 func (sc *scene) stopStepAfter(
@@ -94,6 +102,7 @@ func (sc *scene) stopStepAfter(
 	})
 	pid := pidIn(rt, "stop")
 	t.Cleanup(func() { kit.KillGroup(pid) })
+	sc.awaitItPrints("stop")
 	return pid
 }
 

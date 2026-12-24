@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -42,17 +41,27 @@ func patienceIs(
 	}
 }
 
+const nobodySpeaks = "nobody speaks any more\n"
+
 type pipe struct {
 	path string
 	file *os.File
+}
+
+func newFifo(
+	t *testing.T,
+) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "pipe")
+	require.NoError(t, syscall.Mkfifo(path, 0o600))
+	return path
 }
 
 func newPipe(
 	t *testing.T,
 ) pipe {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "pipe")
-	require.NoError(t, syscall.Mkfifo(path, 0o600))
+	path := newFifo(t)
 	file, err := os.OpenFile(path, os.O_RDWR, 0o600)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = file.Close() })
@@ -69,21 +78,36 @@ func (p pipe) say(
 
 func (p pipe) hear(
 	t *testing.T,
+	isOver <-chan struct{},
 ) {
 	t.Helper()
-	_, err := bufio.NewReader(p.file).ReadString('\n')
+	go func() {
+		<-isOver
+		_, _ = io.WriteString(p.file, nobodySpeaks)
+	}()
+	line, err := bufio.NewReader(p.file).ReadString('\n')
 	require.NoError(t, err)
+	require.NotEqual(t, nobodySpeaks, line)
 }
 
-func copyOf(
+func endOf(
 	t *testing.T,
-	name string,
+	left []domainRuntime.ProcessID,
+) <-chan struct{} {
+	t.Helper()
+	require.NotEmpty(t, left)
+	followed := newTestWizard(t).Attach(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: left[0]}})
+	go collectEvents(followed)
+	return followed.Done()
+}
+
+func readerAt(
+	t *testing.T,
 	path string,
 ) string {
 	t.Helper()
-	program, err := exec.LookPath(name)
-	require.NoError(t, err)
-	raw, err := os.ReadFile(program)
+	t.Setenv(readerEnv, "1")
+	raw, err := os.ReadFile(os.Args[0])
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, raw, 0o700))
@@ -121,9 +145,9 @@ func TestInstall_LeavesAServiceBehind_GoesOnWithoutEndingIt(
 				runStep("(read line < '"+asked.path+"'; echo here > '"+answered.path+"') & exit 0"), runStep("exit 0")))
 
 			assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
-			assert.NotEmpty(t, rec.Left)
+			isOver := endOf(t, rec.Left)
 			asked.say(t)
-			answered.hear(t)
+			answered.hear(t, isOver)
 		})
 	}
 }
@@ -162,7 +186,7 @@ func TestInstall_StartsTheAppItPutThere_IsNotHeldByIt(
 	folder, _ := installApp(t, w, home, "github.com/acme/started@v1", "Started")
 	require.NoError(t, os.Remove(filepath.Join(folder, ".quiver-app")))
 	asked := newPipe(t)
-	program := copyOf(t, "cat", filepath.Join(folder, "bin", "app"))
+	program := readerAt(t, filepath.Join(folder, "bin", "app"))
 	req := methodRequest(t, domain.MethodInstall,
 		runStep("'"+program+"' '"+asked.path+"' & exit 0"),
 		domainstep.NewExposeStep(string(domain.ExposeKindDesktop), "App", "${WORKDIR}/bin/app"))
@@ -211,6 +235,7 @@ func TestShutdown_WhileAStepWaitsForWhatItLeft_TheStepIsCompletedAndNoneFollows(
 	assert.Equal(t, []int{0}, rest.Completed)
 	assert.Empty(t, rest.Started)
 	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, rest.Outcome)
+	isOver := endOf(t, rest.Left)
 	asked.say(t)
-	answered.hear(t)
+	answered.hear(t, isOver)
 }

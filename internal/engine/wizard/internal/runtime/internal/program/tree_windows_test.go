@@ -5,6 +5,7 @@ package program
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +28,18 @@ func (nobodyRuns) Identify(
 	int,
 ) (domainRuntime.ProcessID, error) {
 	return domainRuntime.ProcessID{}, nil
+}
+
+func (nobodyRuns) BeganAt(
+	int,
+) (time.Time, error) {
+	return time.Time{}, proclist.ErrNotRunning
+}
+
+func (n nobodyRuns) TakenSince(
+	pid int,
+) (time.Time, error) {
+	return n.BeganAt(pid)
 }
 
 func (nobodyRuns) IsRunning(

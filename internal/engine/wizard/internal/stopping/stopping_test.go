@@ -19,6 +19,13 @@ import (
 
 var recorded = domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42, Birth: "1"}, Group: 42}}
 
+func unrecognised(
+	context.Context,
+	models.RecogniseRequest,
+) (domainRuntime.Process, models.Recognition) {
+	return domainRuntime.Process{}, models.RecognitionStranger
+}
+
 func signalling(
 	patience time.Duration,
 	outcome domainRuntime.ExecutionOutcome,
@@ -99,7 +106,7 @@ func TestStop_EndsOnlyOnceTheProgramIsGone(
 		) {
 			exec := models.NewExecution(2)
 
-			outcome := New(tc.runner, &fakeRuntime{program: tc.program}).Stop(t.Context(), requestOf(recorded), nil, exec)
+			outcome := New(tc.runner, &fakeRuntime{program: tc.program}, unrecognised).Stop(t.Context(), requestOf(recorded), nil, exec)
 
 			assert.Equal(t, tc.outcome, outcome)
 			assert.Equal(t, []time.Duration{tc.waited}, tc.program.patiences)
@@ -123,7 +130,7 @@ func TestStop_NothingIsRunning_OnlyRunsItsSteps(
 		return domainRuntime.ExecutionOutcomeSuccess
 	}}
 
-	outcome := New(steps, nil).Stop(t.Context(), requestOf(domainRuntime.Process{}), nil, models.NewExecution(2))
+	outcome := New(steps, nil, unrecognised).Stop(t.Context(), requestOf(domainRuntime.Process{}), nil, models.NewExecution(2))
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, outcome)
 	assert.Nil(t, given)
@@ -140,7 +147,7 @@ func TestStop_TheRunStartsItsProgramOnlyNow_StopsThatOne(
 	}()
 	programs := &fakeRuntime{program: &fakeProgram{isRunning: true, endsOn: domainstep.SignalKindGraceful}}
 
-	outcome := New(signalling(0, domainRuntime.ExecutionOutcomeSuccess), programs).
+	outcome := New(signalling(0, domainRuntime.ExecutionOutcomeSuccess), programs, unrecognised).
 		Stop(t.Context(), requestOf(domainRuntime.Process{}), stopped, models.NewExecution(2))
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, outcome)
@@ -157,7 +164,7 @@ func TestStop_TheRunFollowsItsProgram_StopsItFromItsFirstOne(
 	stopped.Emit(models.Event{Kind: models.EventKindPID, Process: recorded})
 	programs := &fakeRuntime{program: &fakeProgram{isRunning: true, endsOn: domainstep.SignalKindGraceful}}
 
-	New(signalling(0, domainRuntime.ExecutionOutcomeSuccess), programs).
+	New(signalling(0, domainRuntime.ExecutionOutcomeSuccess), programs, unrecognised).
 		Stop(t.Context(), requestOf(recorded), stopped, models.NewExecution(2))
 
 	assert.Equal(t, first, programs.program.process)
@@ -201,7 +208,7 @@ func TestStop_CoreShutsDownMeanwhile(
 			programs := &fakeRuntime{program: &fakeProgram{isRunning: true, awaitErr: context.Canceled}, endErr: tc.endErr}
 			exec := models.NewExecution(2)
 
-			outcome := New(signalling(0, domainRuntime.ExecutionOutcomeCancelled), programs).
+			outcome := New(signalling(0, domainRuntime.ExecutionOutcomeCancelled), programs, unrecognised).
 				Stop(ctx, requestOf(recorded), tc.stopped, exec)
 
 			assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, outcome)
@@ -254,7 +261,7 @@ func TestStop_NobodyKnowsWhoseTheNumberIs_NeverSignalsAndSaysStoppedOnlyWhenItIs
 		) {
 			exec := models.NewExecution(2)
 
-			outcome := New(tc.run, &fakeRuntime{program: tc.program}).Stop(t.Context(), requestOf(unidentified), nil, exec)
+			outcome := New(tc.run, &fakeRuntime{program: tc.program}, unrecognised).Stop(t.Context(), requestOf(unidentified), nil, exec)
 
 			assert.Equal(t, tc.outcome, outcome)
 			assert.Equal(t, tc.left, exec.Left())
@@ -273,7 +280,7 @@ func TestStop_CoreEndsWhileNobodyKnowsWhoseItIs_KeepsTheOutcome(
 	program := &fakeProgram{isRunning: true, awaitErr: context.Canceled}
 	unidentified := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42}}}
 
-	outcome := New(fakeRunner{run: onlySteps}, &fakeRuntime{program: program}).Stop(ctx, requestOf(unidentified), nil, exec)
+	outcome := New(fakeRunner{run: onlySteps}, &fakeRuntime{program: program}, unrecognised).Stop(ctx, requestOf(unidentified), nil, exec)
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, outcome)
 	assert.Equal(t, &unidentified, exec.Left())
@@ -287,9 +294,70 @@ func TestStop_TheNumberIsTakenByOneThatCannotBeRead_IsNotStopped(
 	exec := models.NewExecution(2)
 	programs := &fakeRuntime{program: &fakeProgram{}, unread: os.ErrPermission}
 
-	outcome := New(fakeRunner{run: onlySteps}, programs).Stop(t.Context(), requestOf(unidentified), nil, exec)
+	outcome := New(fakeRunner{run: onlySteps}, programs, unrecognised).Stop(t.Context(), requestOf(unidentified), nil, exec)
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, outcome)
 	assert.Equal(t, &unidentified, exec.Left())
 	assert.Equal(t, 1, refusalsOf(exec))
+}
+
+func answering(
+	recognition models.Recognition,
+	asked *models.RecogniseRequest,
+) Recognise {
+	return func(
+		_ context.Context,
+		request models.RecogniseRequest,
+	) (domainRuntime.Process, models.Recognition) {
+		*asked = request
+		return recorded, recognition
+	}
+}
+
+func TestStop_ItIsKnownWhoseTheNumberIs(
+	t *testing.T,
+) {
+	at := time.Unix(100, 0)
+	req := requestOf(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42}}})
+	req.WorkDir, req.Recorded = "/arrow", at
+	tests := map[string]struct {
+		recognition models.Recognition
+		signals     []domainstep.SignalKind
+	}{
+		"it is the arrow's":           {models.RecognitionArrow, []domainstep.SignalKind{domainstep.SignalKindGraceful}},
+		"it was given to another one": {models.RecognitionNobody, nil},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			var asked models.RecogniseRequest
+			programs := &fakeRuntime{program: &fakeProgram{isRunning: true, endsOn: domainstep.SignalKindGraceful}}
+			exec := models.NewExecution(2)
+
+			outcome := New(fakeRunner{run: signalsAndSays}, programs, answering(tc.recognition, &asked)).Stop(t.Context(), req, nil, exec)
+
+			assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, outcome)
+			assert.Equal(t, models.RecogniseRequest{PID: 42, WorkDir: "/arrow", Before: at}, asked)
+			assert.Equal(t, tc.signals, programs.program.signals)
+			assert.Nil(t, exec.Left())
+		})
+	}
+}
+
+func TestStop_ARecognisedProgramAndTheStopIsOver_IsLeftAlone(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var asked models.RecogniseRequest
+	unidentified := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42}}}
+	programs := &fakeRuntime{program: &fakeProgram{isRunning: true}}
+	exec := models.NewExecution(1)
+
+	New(fakeRunner{run: onlySteps}, programs, answering(models.RecognitionArrow, &asked)).Stop(ctx, requestOf(unidentified), nil, exec)
+
+	assert.Empty(t, programs.ended)
+	assert.Equal(t, &recorded, exec.Left())
 }

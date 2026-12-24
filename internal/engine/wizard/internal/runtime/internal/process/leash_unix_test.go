@@ -3,9 +3,10 @@
 package process
 
 import (
-	"os"
+	"bytes"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,39 +15,54 @@ import (
 
 func leashed(
 	t *testing.T,
-	cmd *exec.Cmd,
-) *leash {
+	line string,
+) (*exec.Cmd, *leash) {
 	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", line)
 	held, err := newLeash(cmd)
 	require.NoError(t, err)
-	require.NoError(t, cmd.Start())
-	held.listened()
-	return held
+	return cmd, held
 }
 
-func TestLeash_LetRun_RunsTheCommandItself(
+func begin(
+	t *testing.T,
+	cmd *exec.Cmd,
+	held *leash,
+) {
+	t.Helper()
+	require.NoError(t, held.start(t.Context(), cmd))
+}
+
+func TestLeash_LetRun_GivesTheProgramWhatItHadWithoutIt(
 	t *testing.T,
 ) {
-	folder := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(folder, "run.sh"), []byte("#!/bin/sh\nexit 3\n"), 0o700))
-	cmd := exec.CommandContext(t.Context(), "./run.sh")
-	cmd.Dir = folder
-	held := leashed(t, cmd)
+	const line = "env; echo $0 $# $PPID; (true <&3) 2>/dev/null && echo open; exit 3"
+	t.Setenv("go", "mine")
+	t.Setenv("SHLVL", "3")
+	free, asBefore := exec.CommandContext(t.Context(), "sh", "-c", line), &bytes.Buffer{}
+	free.Stdout = asBefore
+	require.Error(t, free.Run())
+	cmd, held := leashed(t, line)
 	defer held.release()
+	printed := &bytes.Buffer{}
+	cmd.Stdout = printed
+	begin(t, cmd, held)
 
 	require.NoError(t, held.letRun(cmd.Process.Pid))
 
 	require.Error(t, cmd.Wait())
 	assert.Equal(t, 3, cmd.ProcessState.ExitCode())
+	assert.Equal(t, asBefore.String(), printed.String())
 }
 
 func TestLeash_Released_EndsWithoutRunning(
 	t *testing.T,
 ) {
 	mark := filepath.Join(t.TempDir(), "mark")
-	cmd := exec.CommandContext(t.Context(), "touch", mark)
+	cmd, held := leashed(t, "touch '"+mark+"'")
+	begin(t, cmd, held)
 
-	leashed(t, cmd).release()
+	held.release()
 
 	require.Error(t, cmd.Wait())
 	assert.NoFileExists(t, mark)
@@ -55,19 +71,27 @@ func TestLeash_Released_EndsWithoutRunning(
 func TestLeash_ItIsGoneAlready_IsNoFailure(
 	t *testing.T,
 ) {
-	cmd := exec.CommandContext(t.Context(), "true")
-	held := leashed(t, cmd)
+	cmd, held := leashed(t, "true")
 	defer held.release()
-	require.NoError(t, cmd.Process.Kill())
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	begin(t, cmd, held)
+	require.NoError(t, syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL))
 	require.Error(t, cmd.Wait())
 
 	assert.NoError(t, held.letRun(cmd.Process.Pid))
 }
 
-func TestNewLeash_NoSuchProgram_SaysSo(
+func TestLeash_AProgramWithoutAShell_IsNotHeld(
 	t *testing.T,
 ) {
-	_, err := newLeash(exec.CommandContext(t.Context(), "./missing"))
+	cmd := exec.CommandContext(t.Context(), "true")
+	held, err := newLeash(cmd)
+	require.NoError(t, err)
+	begin(t, cmd, held)
 
-	assert.ErrorIs(t, err, os.ErrNotExist)
+	require.NoError(t, held.letRun(cmd.Process.Pid))
+	held.release()
+
+	require.NoError(t, cmd.Wait())
+	assert.Equal(t, []string{"true"}, cmd.Args)
 }

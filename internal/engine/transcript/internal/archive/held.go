@@ -14,6 +14,7 @@ type held struct {
 	readers   int
 	reported  bool
 	isUnnamed bool
+	isFailing bool
 }
 
 func load(
@@ -44,4 +45,19 @@ func (h *held) report(
 	}
 	h.reported = true
 	slog.Warn("archive: a run that is over can't be removed yet", "run", h.ID, "err", err)
+}
+
+func (h *held) unsaid(
+	last outcome,
+) error {
+	isRepeated := h.isFailing
+	if last.err == nil {
+		h.isFailing = isRepeated && !last.hasWorked
+		return nil
+	}
+	h.isFailing = true
+	if isRepeated {
+		return nil
+	}
+	return last.err
 }

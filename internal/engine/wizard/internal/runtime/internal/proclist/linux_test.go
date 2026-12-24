@@ -3,6 +3,7 @@
 package proclist
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,6 +48,7 @@ func fill(
 	require.NoError(t, os.MkdirAll(filepath.Join(folder, "8"), 0o700))
 	require.NoError(t, os.Symlink("/opt/app/app", filepath.Join(folder, "7", "exe")))
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "7", "stat"), []byte(stat), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, statFile), []byte("cpu 1 2\nbtime 1000\nprocesses 9\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(folder, bootFile), []byte(boot+"\n"), 0o600))
 }
 
@@ -141,4 +143,60 @@ func TestLinux_Describe_AlsoWhoseProgramCannotBeRead(
 	require.NoError(t, os.Remove(filepath.Join(folder, "7", "exe")))
 	want.Path = ""
 	assert.Equal(t, []Entry{want}, list.Describe([]domainRuntime.ProcessID{seven}))
+}
+
+func TestLinux_BeganAt_OnlyWhatIsGoneIsNotRunning(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		pid    int
+		stat   string
+		want   time.Time
+		isGone bool
+	}{
+		"running":                 {7, runningStat, time.Unix(1002, 500_000_000), false},
+		"ended and not collected": {7, "7 (a) Z" + statTail, time.Time{}, true},
+		"no such process":         {9, runningStat, time.Time{}, true},
+		"cut short":               {7, "7 (a) S 1", time.Time{}, false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			began, err := table(t, thisBoot, tc.stat).BeganAt(tc.pid)
+
+			assert.Equal(t, tc.want, began)
+			assert.Equal(t, tc.want.IsZero(), err != nil)
+			assert.Equal(t, tc.isGone, errors.Is(err, ErrNotRunning))
+		})
+	}
+}
+
+func TestLinux_BeganAt_NobodyKnowsWhenTheMachineStarted_SaysSo(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	fill(t, folder, thisBoot, runningStat)
+	list := linux{table: os.DirFS(folder)}
+
+	require.NoError(t, os.WriteFile(filepath.Join(folder, statFile), []byte("cpu 1 2\n"), 0o600))
+	_, err := list.BeganAt(7)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrNotRunning)
+	_, err = list.TakenSince(7)
+	require.Error(t, err)
+
+	require.NoError(t, os.Remove(filepath.Join(folder, statFile)))
+	_, err = list.BeganAt(7)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.NotErrorIs(t, err, ErrNotRunning)
+}
+
+func TestLinux_TakenSince_IsWhenTheMachineStarted(
+	t *testing.T,
+) {
+	since, err := table(t, thisBoot, runningStat).TakenSince(7)
+
+	require.NoError(t, err)
+	assert.Equal(t, time.Unix(1000, 0), since)
 }

@@ -533,10 +533,6 @@ type undyingProcess struct {
 	runtime.Process
 }
 
-func (undyingProcess) Started() domainRuntime.Process {
-	return domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 1, Birth: "1"}}}
-}
-
 func (undyingProcess) Wait(
 	_ context.Context,
 	moved func(

@@ -77,10 +77,18 @@ Engines that need event sourcing (`netbridge`) hold their own private Asynx aggr
 |------|------------|
 | `latest.json` | Which run is the newest one. It is written aside and renamed over the old one, so it is always whole |
 | `<run>.log` | What the run printed last. The program itself writes to it, opened for appending |
-| `<run>.old` | The older half |
-| `<run>.json` | Whether text before the older half was removed, so a first line that was cut can be left out after a restart too, and who may still print into the run: the processes of its program, by number and birth |
+| `<run>.old` | The older half. It is there, if empty, as soon as text was removed, so that alone says that the output is cut |
+| `<run>.old-<n>` | The end of `<run>.log` from its byte `<n>` on, copied before the file is emptied |
+| `<run>.tmp` | The beginning of such a copy |
+| `<run>.json` | Who may still print into the run: the processes of its program, by number and birth |
 
-When `<run>.log` holds half of `output.max_bytes` (10 MB by default), its text is copied to the older half and the file is emptied, because the program goes on writing to the same one. Reading joins both.
+When `<run>.log` holds half of `output.max_bytes` (10 MB by default), a new half begins, in one order: the end of it is copied to `<run>.tmp`, that is renamed to `<run>.old-<n>`, what was printed meanwhile is added, the file is emptied, because the program goes on writing to the same one, and `<run>.old-<n>` is renamed to `<run>.old`. What is printed while the end is copied comes on top of the limit until the next half begins. Reading joins the older half and the file. Those who read wait only from the adding on.
+
+The names tell a start how far Core came. A `<run>.tmp` is removed. When `<run>.log` ends before the end of a `<run>.old-<n>`, it was emptied, and that becomes the older half. When it doesn't, nobody can tell whether it was emptied and filled again since, so the file stays as it is and an empty older half says that the output is cut. That is so on the next tick at the latest, because such a file is always over its half.
+
+When the end can't be copied, on a full disk for example, an empty `<run>.old-<n>` takes its place, so that the limit holds and the output says that it is cut. When not even that can be made, or the file can't be emptied, all of it stays and the next tick tries again: text is never removed without a sign of it, but for what is printed in the instant below.
+
+What fails on a tick is tried again on the next, and logged once until a trim or a note has worked in between.
 
 **A run owns its files.** A new run of the method gets files of its own and becomes the newest one. The files of the run before it are removed when its last reader is done, so somebody who still reads it reads it to its end, and Windows, which refuses to remove a file that is open, has nothing to refuse. What couldn't be removed is tried again with every tick, and a start of a method removes every run that `latest.json` doesn't name.
 

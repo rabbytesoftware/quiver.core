@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -47,6 +48,43 @@ func TestIdentify_NumberNoProcessCanHave_SaysSo(
 	t *testing.T,
 ) {
 	_, err := newSystem().Identify(math.MaxUint32 + 1)
+
+	assert.ErrorIs(t, err, ErrNotRunning)
+}
+
+func TestBeganAt_OneWeMayNotWaitFor_IsKnownToo(
+	t *testing.T,
+) {
+	rows, err := table()
+	require.NoError(t, err)
+	at := slices.IndexFunc(rows, func(
+		row windows.ProcessEntry32,
+	) bool {
+		_, openErr := open(int(row.ProcessID))
+		_, askErr := openWith(windows.PROCESS_QUERY_LIMITED_INFORMATION, int(row.ProcessID))
+		return openErr != nil && askErr == nil
+	})
+	if at < 0 {
+		t.Skip("this user may wait for everybody who runs")
+	}
+
+	began, err := newSystem().BeganAt(int(rows[at].ProcessID))
+
+	require.NoError(t, err)
+	assert.False(t, began.IsZero())
+}
+
+func TestBeganAt_EndedButStillHeld_IsNotRunning(
+	t *testing.T,
+) {
+	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
+	require.NoError(t, child.Start())
+	held, err := open(child.Process.Pid)
+	require.NoError(t, err)
+	defer func() { _ = windows.CloseHandle(held) }()
+	require.NoError(t, child.Wait())
+
+	_, err = newSystem().BeganAt(child.Process.Pid)
 
 	assert.ErrorIs(t, err, ErrNotRunning)
 }

@@ -21,7 +21,10 @@ import (
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 )
 
-const waiterEnv = "QUIVER_WIZARD_WAITER"
+const (
+	waiterEnv = "QUIVER_WIZARD_WAITER"
+	readerEnv = "QUIVER_WIZARD_READER"
+)
 
 func TestMain(
 	m *testing.M,
@@ -30,11 +33,28 @@ func TestMain(
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		return
 	}
+	if os.Getenv(readerEnv) != "" {
+		printAll(os.Args[1:])
+		return
+	}
 	if address := os.Getenv(awaitsEnv); address != "" {
 		awaitRelease(address)
 		return
 	}
 	os.Exit(m.Run())
+}
+
+func printAll(
+	files []string,
+) {
+	for _, name := range files {
+		file, err := os.Open(name)
+		if err != nil {
+			os.Exit(1)
+		}
+		_, _ = io.Copy(os.Stdout, file)
+		_ = file.Close()
+	}
 }
 
 type waiter struct {

@@ -21,11 +21,13 @@ func TestRecordDetached_WithARunBeside_CarriesItAndTheProcess(
 func TestRecordDetached_OnlyTheRunHasTheNumber_KeepsIt(
 	t *testing.T,
 ) {
-	run := &domainRuntime.Execution{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 7}}}
+	run := &domainRuntime.Execution{WorkDir: "/arrow", Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 7}}}
 	row := domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateRunning, Execution: run}
 
 	got := commands.RecordDetached{Namespace: testNs()}.EmitEvent(&row)
 
-	want := domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateDetached, Process: &domainRuntime.Process{Family: run.Family}}
+	family := run.Family
+	family.Own = []string{"/arrow"}
+	want := domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateDetached, Process: &domainRuntime.Process{Family: family}}
 	assert.Equal(t, want, got)
 }

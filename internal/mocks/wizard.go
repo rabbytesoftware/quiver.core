@@ -26,7 +26,7 @@ type Wizard struct {
 	RecogniseFn func(
 		ctx context.Context,
 		request wizard.RecogniseRequest,
-	) (domainRuntime.Process, bool)
+	) (domainRuntime.Process, wizard.Recognition)
 	AttachFn func(
 		ctx context.Context,
 		process domainRuntime.Process,
@@ -116,11 +116,11 @@ func (m *Wizard) Living(
 func (m *Wizard) Recognise(
 	ctx context.Context,
 	request wizard.RecogniseRequest,
-) (domainRuntime.Process, bool) {
+) (domainRuntime.Process, wizard.Recognition) {
 	if m.RecogniseFn != nil {
 		return m.RecogniseFn(ctx, request)
 	}
-	return domainRuntime.Process{}, false
+	return domainRuntime.Process{}, wizard.RecognitionStranger
 }
 
 func (m *Wizard) Attach(

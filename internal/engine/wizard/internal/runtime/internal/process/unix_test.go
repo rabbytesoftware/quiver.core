@@ -4,6 +4,7 @@ package process
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -52,8 +53,8 @@ func TestWait_FirstOneLeavesAnother_IsOverWhenBothHaveEnded(
 
 	assert.Equal(t, 7, proc.ExitCode())
 	require.Len(t, after, 1)
-	assert.Equal(t, proc.Started().Group, after[0].Group)
-	assert.NotEqual(t, proc.Started().ProcessID, after[0].ProcessID)
+	assert.Equal(t, startedOf(proc).Group, after[0].Group)
+	assert.NotEqual(t, startedOf(proc).ProcessID, after[0].ProcessID)
 }
 
 func TestWait_CancelledWhileOnlyTheOtherOneRuns_EndsIt(
@@ -99,14 +100,42 @@ func TestAttributesOf_EveryProgramLeadsAGroupOfItsOwn(
 	assert.Equal(t, &syscall.SysProcAttr{Setpgid: true}, attributesOf(models.NewConfig(nil)))
 }
 
+const relativesEnv = "QUIVER_PROCESS_RELATIVES"
+
+func TestTellRelatives(
+	t *testing.T,
+) {
+	if os.Getenv(relativesEnv) == "" {
+		t.Skip("runs only as the child of TestNew_WhatTheProgramSees_IsAsIfNothingHadHeldIt")
+	}
+	fmt.Println(os.Getppid(), syscall.Getpgrp())
+}
+
 func TestNew_WhatTheProgramSees_IsAsIfNothingHadHeldIt(
 	t *testing.T,
 ) {
-	printed, exit := printedBy(t, shell("(true <&3) 2>/dev/null && echo open; echo $0 $PPID $(ps -o pgid= -p $$) $$"))
+	t.Setenv(relativesEnv, "1")
+	printed, exit := printedBy(t, shell("(true <&3) 2>/dev/null && echo open; echo $0 $PPID $$; '"+os.Args[0]+"' -test.run='^TestTellRelatives$'; exit 0"))
 	fields := strings.Fields(printed)
 
 	assert.Equal(t, 0, exit)
-	require.Len(t, fields, 4)
-	assert.Equal(t, []string{"sh", strconv.Itoa(os.Getpid())}, fields[:2])
-	assert.Equal(t, fields[2], fields[3])
+	require.Greater(t, len(fields), 5)
+	itself := fields[2]
+	assert.Equal(t, []string{"sh", strconv.Itoa(os.Getpid()), itself, itself, itself}, fields[:5])
+}
+
+func TestEndsByItself_AnotherSignalThanOurs_IsNotUs(
+	t *testing.T,
+) {
+	tests := map[syscall.Signal]bool{syscall.SIGTERM: true, syscall.SIGINT: true, syscall.SIGKILL: false}
+	for signal, want := range tests {
+		t.Run(signal.String(), func(
+			t *testing.T,
+		) {
+			pid := startEcho(t)
+			require.NoError(t, syscall.Kill(pid, signal))
+
+			assert.Equal(t, want, endsByItself(pid, testGrace))
+		})
+	}
 }
