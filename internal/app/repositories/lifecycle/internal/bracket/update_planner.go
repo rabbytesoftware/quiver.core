@@ -1,0 +1,181 @@
+package bracket
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
+
+const (
+	settleGrace = time.Second
+	settlePoll  = 10 * time.Millisecond
+)
+
+type updatePlanner struct {
+	arrow   Arrow
+	runtime Runtime
+	graph   Graph
+	settler Settler
+	deps    Deps
+}
+
+func (p *updatePlanner) PlanUpdate(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) (target domain.Available, ahead bool, err error) {
+	if err := p.requireSettled(ctx, ns); err != nil {
+		return domain.Available{}, false, err
+	}
+	state, err := p.runtime.GetState(ctx, ns)
+	if err != nil {
+		return domain.Available{}, false, fmt.Errorf("update: get state: %w", err)
+	}
+	if !state.CanBegin(domain.MethodUpdate) {
+		return domain.Available{}, false, fmt.Errorf("update: %w", apperrors.NewStateViolation("update", string(state)))
+	}
+
+	available, err := p.arrow.CheckAvailable(ctx, ns)
+	if err != nil {
+		return domain.Available{}, false, fmt.Errorf("update: %w", err)
+	}
+	if available == nil {
+		return domain.Available{}, false, nil
+	}
+	order, err := p.orderAt(ctx, downloadjob.Job{Namespace: ns, Target: *available, Variables: vars})
+	if err != nil {
+		return domain.Available{}, false, err
+	}
+	if err := p.runtime.Prepare(ctx, order); err != nil {
+		return domain.Available{}, false, fmt.Errorf("update: %w", err)
+	}
+	return *available, true, nil
+}
+
+func (p *updatePlanner) orderAt(
+	ctx context.Context,
+	job downloadjob.Job,
+) (domainRuntime.RunOrder, error) {
+	manifest, err := p.arrow.ManifestAt(ctx, job.Namespace, job.Target)
+	if err != nil {
+		p.rejudge(ctx, job.Namespace)
+		return domainRuntime.RunOrder{}, fmt.Errorf("update: %w", err)
+	}
+	order := orderOf(job)
+	order.Manifest = manifest
+	return order, nil
+}
+
+func (p *updatePlanner) Orders(
+	ctx context.Context,
+	job downloadjob.Job,
+) ([]domainRuntime.RunOrder, error) {
+	current, err := p.arrow.Get(ctx, job.Namespace)
+	if err != nil {
+		return nil, fmt.Errorf("update: get current: %w", err)
+	}
+	own, err := p.orderAt(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+	gained := p.graph.DiffDeps(current, own.Manifest).Added
+	declared := make([]domain.Namespace, 0, len(gained))
+	for _, edge := range gained {
+		declared = append(declared, edge.Namespace)
+	}
+	orders, err := p.deps.OrdersOf(ctx, job, declared)
+	if err != nil {
+		return nil, fmt.Errorf("update: %w", err)
+	}
+	return append(orders, own), nil
+}
+
+func (p *updatePlanner) Judge(
+	ctx context.Context,
+	job downloadjob.Job,
+) (target domain.Available, moved bool, err error) {
+	unmoved, err := p.arrow.TargetUnmoved(ctx, job.Namespace, job.Target)
+	if err != nil {
+		return domain.Available{}, false, fmt.Errorf("update: is %s still the same: %w", job.Target.Ref, err)
+	}
+	if unmoved {
+		return job.Target, false, nil
+	}
+	available, err := p.arrow.CheckAvailable(ctx, job.Namespace)
+	if err != nil {
+		return domain.Available{}, false, fmt.Errorf("update: %w", err)
+	}
+	if available == nil {
+		return domain.Available{}, false, fmt.Errorf("update: %w", apperrors.ErrReleaseMoved)
+	}
+	return *available, available.Commit != job.Target.Commit, nil
+}
+
+func (p *updatePlanner) requireSettled(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if p.awaitSettled(ctx, ns) {
+		return nil
+	}
+	return fmt.Errorf("update: previous update of %s not settled: %w", ns, apperrors.ErrStateViolation)
+}
+
+func orderOf(
+	job downloadjob.Job,
+) domainRuntime.RunOrder {
+	return domainRuntime.RunOrder{
+		Namespace: job.Namespace,
+		Method:    domain.MethodUpdate,
+		Variables: job.Variables,
+		TargetRef: job.Target.Ref,
+		JobID:     job.ID,
+		Holding:   job.Holding,
+	}
+}
+
+func (p *updatePlanner) rejudge(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if _, err := p.arrow.CheckAvailable(ctx, ns); err != nil {
+		slog.WarnContext(ctx, "update: judge the target again", "ns", ns, "err", err)
+	}
+}
+
+func (p *updatePlanner) awaitSettled(
+	ctx context.Context,
+	ns domain.Namespace,
+) bool {
+	if !p.settler.Settling(ns) {
+		return true
+	}
+	graceCtx, cancel := context.WithTimeout(ctx, settleGrace)
+	defer cancel()
+	tick := time.NewTicker(settlePoll)
+	defer tick.Stop()
+
+	waiting := true
+	for waiting && p.settler.Settling(ns) {
+		waiting = awaitTick(graceCtx, tick.C)
+	}
+	return !p.settler.Settling(ns)
+}
+
+func awaitTick(
+	ctx context.Context,
+	tick <-chan time.Time,
+) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-tick:
+		return true
+	}
+}

@@ -29,29 +29,6 @@ func (d *deps) CarryOut(
 	return nil
 }
 
-func orderFor(
-	job downloadjob.Job,
-	ns domain.Namespace,
-	vars map[string]string,
-) domainRuntime.RunOrder {
-	return domainRuntime.RunOrder{
-		Namespace: ns,
-		Method:    domain.MethodInstall,
-		Variables: vars,
-		JobID:     job.ID,
-		Holding:   job.Holding,
-	}
-}
-
-func needsInstall(
-	state domain.ArrowState,
-) bool {
-	return state == "" ||
-		state == domain.ArrowStateAbsent ||
-		state == domain.ArrowStateInstalling ||
-		state == domain.ArrowStateRemoved
-}
-
 func (d *deps) installPlan(
 	ctx context.Context,
 	job downloadjob.Job,
@@ -88,14 +65,11 @@ func (d *deps) installPlanned(
 	return d.startServiceDep(ctx, depNs)
 }
 
-// ensureDependency returns the catalogued row a dependency declaration
-// installs, adding it when missing. A declaration with a selector is its own
-// identity; a bare one is decided when it is first added.
 func (d *deps) ensureDependency(
 	ctx context.Context,
 	declared domain.Namespace,
 ) (domain.Namespace, error) {
-	catalogued, err := d.isCatalogued(ctx, declared)
+	catalogued, err := isCatalogued(ctx, d.arrow, declared)
 	if err != nil {
 		return "", err
 	}
@@ -147,7 +121,7 @@ func (d *deps) beginInstall(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) (bool, error) {
-	needed, err := d.stateNeedsInstall(ctx, order.Namespace)
+	needed, err := stateNeedsInstall(ctx, d.runtime, order.Namespace)
 	if err != nil || !needed {
 		return false, err
 	}
@@ -157,22 +131,11 @@ func (d *deps) beginInstall(
 		return false, err
 	}
 	defer closeBracket()
-	needed, err = d.stateNeedsInstall(ctx, order.Namespace)
+	needed, err = stateNeedsInstall(ctx, d.runtime, order.Namespace)
 	if err != nil || !needed {
 		return false, err
 	}
 	return true, d.runtime.BeginInstall(ctx, order)
-}
-
-func (d *deps) stateNeedsInstall(
-	ctx context.Context,
-	ns domain.Namespace,
-) (bool, error) {
-	state, err := d.runtime.GetState(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("get state: %w", err)
-	}
-	return needsInstall(state), nil
 }
 
 func (d *deps) startServiceDep(ctx context.Context, depNs domain.Namespace) error {
@@ -190,20 +153,4 @@ func (d *deps) startServiceDep(ctx context.Context, depNs domain.Namespace) erro
 		}
 	}
 	return nil
-}
-
-// isCatalogued reports whether declared is already a row; a bare
-// declaration never is, since no row is keyed without a selector.
-func (d *deps) isCatalogued(
-	ctx context.Context,
-	declared domain.Namespace,
-) (bool, error) {
-	if declared.Ref() == "" {
-		return false, nil
-	}
-	exists, err := d.arrow.Exists(ctx, declared)
-	if err != nil {
-		return false, fmt.Errorf("check dep %s: %w", declared, err)
-	}
-	return exists, nil
 }

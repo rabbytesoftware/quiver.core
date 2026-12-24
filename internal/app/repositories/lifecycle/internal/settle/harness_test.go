@@ -2,6 +2,7 @@ package settle
 
 import (
 	"context"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
@@ -11,12 +12,31 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
+const questionLimit = 10 * time.Second
+
+type beginning struct {
+	*mocks.MockRuntime
+	begun chan struct{}
+}
+
+func (b *beginning) BeginUpdate(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	err := b.MockRuntime.BeginUpdate(ctx, order)
+	if err == nil {
+		b.begun <- struct{}{}
+	}
+	return err
+}
+
 type harness struct {
 	targets bracket.Targets
 	commits *mocks.Commits
 	settler Settler
 	deps    deps.Deps
 	updater bracket.Updater
+	runtime *beginning
 	waits   bool
 }
 
@@ -25,10 +45,14 @@ func newDetachedUC(
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) *harness {
-	h := &harness{targets: bracket.NewTargets(), commits: mocks.NewCommits()}
-	h.settler = New(a, rt, h.targets, h.commits)
+	h := &harness{
+		targets: bracket.NewTargets(),
+		commits: mocks.NewCommits(),
+		runtime: &beginning{MockRuntime: rt, begun: make(chan struct{}, 1)},
+	}
+	h.settler = New(a, rt, h.targets, h.commits, questionLimit)
 	h.deps = deps.New(a, rt, g, h.targets, withdrawNothing, h.onUpdateEnded)
-	h.updater = bracket.NewUpdater(a, rt, g, h.targets, h.settler, h.deps)
+	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps)
 	return h
 }
 
@@ -79,10 +103,14 @@ func (h *harness) Update(
 	if err != nil || !ahead {
 		return false, err
 	}
-	if err := h.updater.Begin(ctx, updateJob(ns, target, vars)); err != nil {
+	ended := make(chan error, 1)
+	go func() { ended <- h.updater.CarryOut(ctx, updateJob(ns, target, vars)) }()
+	select {
+	case <-h.runtime.begun:
+		return true, nil
+	case err := <-ended:
 		return false, err
 	}
-	return true, nil
 }
 
 func (h *harness) Reset(ctx context.Context, ns domain.Namespace) error {

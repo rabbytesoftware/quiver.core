@@ -46,19 +46,42 @@ func TestCarrying_AnAbandonedArrowLeavesItsJobInterrupted(
 	assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
 }
 
-func TestConcluded_WaitsForTheJobToBeRecorded(
+func TestCarrying_AJobIsPutAwayOnlyWhenItsEndIsWritten(
 	t *testing.T,
 ) {
 	h, steps := installing(t)
-	gone, cancel := context.WithCancel(t.Context())
-	cancel()
-	require.ErrorIs(t, h.runner.Concluded(gone, "a"), context.Canceled)
+	h.queue.unwritable.Store(true)
 
 	steps.end <- nil
-	require.NoError(t, h.runner.Concluded(t.Context(), "a"))
+	require.Equal(t, "finish a", <-h.queue.refused)
+	h.runner.Wake()
+	require.Equal(t, "finish a", <-h.queue.refused)
+	assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageInstalling}, h.stages())
+	h.queue.heal()
+	h.runner.Wake()
 
-	assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageDone}, h.stages())
-	assert.NoError(t, h.runner.Concluded(t.Context(), "never seen"))
+	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, h.reach("a", downloadjob.StageDone).Ending)
+	assert.Empty(t, h.core.works, "the steps ran once")
+}
+
+func TestCarrying_StepsWaitForTheStageThatCouldNotBeWritten(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.start()
+	h.enqueue("a")
+	fetched := h.next("fetch v1", "a")
+	h.queue.unwritable.Store(true)
+
+	fetched.end <- nil
+	require.Equal(t, "installing a", <-h.queue.refused)
+	h.runner.Wake()
+	require.Equal(t, "installing a", <-h.queue.refused)
+	assert.Empty(t, h.core.works, "neither fetched again nor carried out")
+	h.queue.heal()
+	h.runner.Wake()
+
+	h.next("install", "a")
 }
 
 type stoppingQueue struct {
@@ -93,7 +116,6 @@ func TestCarrying_AStopJustBeforeTheSteps_LeavesNobodyWaiting(
 	require.ErrorIs(t, <-refused, context.Canceled)
 	require.NoError(t, h.runner.Stop(t.Context()))
 
-	require.NoError(t, h.runner.Concluded(t.Context(), "a"))
 	assert.Empty(t, h.core.works)
 	assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageInstalling}, h.stages())
 }

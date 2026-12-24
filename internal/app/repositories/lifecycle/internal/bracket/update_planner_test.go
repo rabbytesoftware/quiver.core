@@ -214,13 +214,3 @@ func checkJudge(
 	assert.Equal(t, tc.wantMoved, moved)
 	assert.Equal(t, tc.want, target)
 }
-
-func TestRefresh_AnUpdateReadsItsManifestEachTime(
-	t *testing.T,
-) {
-	f := availableFixture(domain.ArrowStateReady)
-
-	require.NoError(t, f.usecase().updater.Refresh(t.Context(), updateJob(rollingRow, rollingTarget(), nil)))
-
-	assert.Empty(t, f.log.all())
-}

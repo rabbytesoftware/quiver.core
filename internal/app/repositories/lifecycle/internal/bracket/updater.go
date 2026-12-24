@@ -3,7 +3,6 @@ package bracket
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -12,8 +11,6 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// restoreTimeout bounds reading a row back after its caller gave up, which
-// must happen even then.
 const restoreTimeout = 30 * time.Second
 
 type Updater interface {
@@ -36,15 +33,11 @@ type Updater interface {
 		ctx context.Context,
 		job downloadjob.Job,
 	) (target domain.Available, moved bool, err error)
-	Refresh(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	Begin(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
 	CarryOut(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error
+	Record(
 		ctx context.Context,
 		job downloadjob.Job,
 	) error
@@ -55,9 +48,10 @@ type Updater interface {
 }
 
 type updater struct {
+	*updatePlanner
+
 	arrow   Arrow
 	runtime Runtime
-	graph   Graph
 	targets Targets
 	settler Settler
 	deps    Deps
@@ -72,12 +66,12 @@ func NewUpdater(
 	deps Deps,
 ) Updater {
 	return &updater{
-		arrow:   arrow,
-		runtime: runtime,
-		graph:   graph,
-		targets: targets,
-		settler: settler,
-		deps:    deps,
+		updatePlanner: &updatePlanner{arrow: arrow, runtime: runtime, graph: graph, settler: settler, deps: deps},
+		arrow:         arrow,
+		runtime:       runtime,
+		targets:       targets,
+		settler:       settler,
+		deps:          deps,
 	}
 }
 
@@ -111,7 +105,7 @@ func (u *updater) CarryOut(
 ) error {
 	settled, stop := u.settler.Outcome(job.Namespace)
 	defer stop()
-	if err := u.Begin(ctx, job); err != nil {
+	if err := u.begin(ctx, job); err != nil {
 		return err
 	}
 	select {
@@ -122,7 +116,14 @@ func (u *updater) CarryOut(
 	}
 }
 
-func (u *updater) Begin(
+func (u *updater) Record(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	return u.settler.Record(ctx, job.Namespace, job.Target)
+}
+
+func (u *updater) begin(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
@@ -139,7 +140,7 @@ func (u *updater) Begin(
 	if err != nil {
 		return fmt.Errorf("update: get state: %w", err)
 	}
-	if !updatable(state) {
+	if !state.CanBegin(domain.MethodUpdate) {
 		return fmt.Errorf("update: %w", apperrors.NewStateViolation("update", string(state)))
 	}
 	current, err := u.arrow.Get(ctx, job.Namespace)
@@ -151,22 +152,6 @@ func (u *updater) Begin(
 		return fmt.Errorf("update: stop: %w", err)
 	}
 	return u.stageAndBegin(ctx, job, current)
-}
-
-func updatable(
-	state domain.ArrowState,
-) bool {
-	return state == domain.ArrowStateReady || state == domain.ArrowStateOutdated || state == domain.ArrowStateRunning
-}
-
-func (u *updater) requireSettled(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	if u.awaitSettled(ctx, ns) {
-		return nil
-	}
-	return fmt.Errorf("update: previous update of %s not settled: %w", ns, apperrors.ErrStateViolation)
 }
 
 func (u *updater) stageAndBegin(
@@ -207,34 +192,6 @@ func (u *updater) beginStaged(
 	return false, err
 }
 
-func orderOf(
-	job downloadjob.Job,
-) domainRuntime.RunOrder {
-	return domainRuntime.RunOrder{
-		Namespace: job.Namespace,
-		Method:    domain.MethodUpdate,
-		Variables: job.Variables,
-		TargetRef: job.Target.Ref,
-		JobID:     job.ID,
-		Holding:   job.Holding,
-	}
-}
-
-// rejudge checks ns again after its target could not be staged: a target the
-// fetch found empty is recorded so, and stops being offered.
-func (u *updater) rejudge(
-	ctx context.Context,
-	ns domain.Namespace,
-) {
-	if _, err := u.arrow.CheckAvailable(ctx, ns); err != nil {
-		slog.WarnContext(ctx, "update: judge the target again", "ns", ns, "err", err)
-	}
-}
-
-// updateBegan reports, after the caller gave up during BeginUpdate, whether
-// the update was accepted anyway: the runtime reads updating, or the run
-// already ended and its end took the remembered target. A run that began owns
-// the outcome, and its end settles the row.
 func (u *updater) updateBegan(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -246,40 +203,4 @@ func (u *updater) updateBegan(
 	defer cancel()
 	state, err := u.runtime.GetState(readCtx, ns)
 	return err == nil && state == domain.ArrowStateUpdating
-}
-
-const (
-	settleGrace = time.Second
-	settlePoll  = 10 * time.Millisecond
-)
-
-func (u *updater) awaitSettled(
-	ctx context.Context,
-	ns domain.Namespace,
-) bool {
-	if !u.settler.Settling(ns) {
-		return true
-	}
-	graceCtx, cancel := context.WithTimeout(ctx, settleGrace)
-	defer cancel()
-	tick := time.NewTicker(settlePoll)
-	defer tick.Stop()
-
-	waiting := true
-	for waiting && u.settler.Settling(ns) {
-		waiting = awaitTick(graceCtx, tick.C)
-	}
-	return !u.settler.Settling(ns)
-}
-
-func awaitTick(
-	ctx context.Context,
-	tick <-chan time.Time,
-) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-tick:
-		return true
-	}
 }

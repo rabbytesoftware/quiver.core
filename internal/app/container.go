@@ -27,7 +27,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 )
@@ -66,9 +65,7 @@ func (c *Container) Start(
 	if err := selfarrow.EnsureRegistered(ctx, c.repos.Arrow, c.repos.Runtime, c.version, c.commit, channel); err != nil {
 		slog.WarnContext(ctx, "app: self-registration failed", "err", err)
 	}
-	if err := c.repos.Lifecycle.StartJobs(ctx); err != nil {
-		slog.ErrorContext(ctx, "app: the downloads did not start", "err", err)
-	}
+	c.repos.Lifecycle.StartJobs(ctx)
 	c.repos.Arrow.WatchVersions(ctx)
 }
 
@@ -309,30 +306,6 @@ func resolveStorePath(homeDir string) (string, error) {
 		return paths.StoreAt(homeDir)
 	}
 	return paths.Store()
-}
-
-func newDownloads(
-	adapters *adapter.Container,
-	homeDir string,
-) (ax bind.Bound[downloadjob.Queue], root string, err error) {
-	ax, err = newAsynx[downloadjob.Queue](adapters.Download)
-	if err != nil {
-		return nil, "", fmt.Errorf("asynx download: %w", err)
-	}
-	root, err = resolveDownloadsPath(homeDir)
-	if err != nil {
-		return nil, "", fmt.Errorf("downloads path: %w", err)
-	}
-	return ax, root, nil
-}
-
-func resolveDownloadsPath(
-	homeDir string,
-) (string, error) {
-	if homeDir != "" {
-		return paths.DownloadsAt(homeDir)
-	}
-	return paths.Downloads()
 }
 
 // listRuntimeAggregates returns a ListRuntimeAggregatesFn backed by events,

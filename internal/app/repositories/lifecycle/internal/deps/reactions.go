@@ -3,6 +3,7 @@ package deps
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -65,81 +66,90 @@ func (d *deps) onStopEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
 	d.maybeAutoUninstallStopped(ctx, rt.Ref)
 }
 
-func (d *deps) maybeAutoUninstallStopped(ctx context.Context, ns domain.Namespace) {
+func (d *deps) maybeAutoUninstallStopped(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
 	arrow, err := d.arrow.Get(ctx, ns)
-	if err != nil || arrow == nil {
+	if err != nil || arrow == nil || arrow.UserInstalled {
 		return
 	}
-	if arrow.UserInstalled {
-		return
-	}
-
 	parents, err := d.graph.GetDependents(ctx, ns)
-	if err != nil {
+	if err != nil || countRunning(ctx, parents, d.runtime.GetState) > 0 {
 		return
 	}
-
-	if countRunning(ctx, parents, d.runtime.GetState) > 0 {
-		return
-	}
-
-	_ = d.runtime.BeginUninstall(ctx, ns, nil)
+	d.uninstallUnneeded(ctx, ns)
 }
 
-func (d *deps) onUninstallEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) { //nolint:gocyclo
+func (d *deps) onUninstallEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
 	plan, err := d.graph.Resolve(ctx, rt.Ref)
 	if err != nil {
 		return
 	}
-
 	for _, entry := range plan {
-		depNs, catErr := d.arrow.ResolveCatalogued(ctx, entry.Namespace)
-		if catErr != nil {
-			continue
-		}
-		state, stateErr := d.runtime.GetState(ctx, depNs)
-		if stateErr != nil {
-			continue
-		}
-		if state == domain.ArrowStateAbsent || state == domain.ArrowStateRemoved || state == "" {
-			continue
-		}
+		d.retireWithout(ctx, entry.Namespace, rt.Ref)
+	}
+}
 
-		parents, parentsErr := d.graph.GetDependents(ctx, depNs)
-		if parentsErr != nil {
-			slog.ErrorContext(ctx, "onUninstallEnded: GetDependents failed", "ns", depNs, "err", parentsErr)
-			continue
-		}
+func (d *deps) retireWithout(
+	ctx context.Context,
+	declared domain.Namespace,
+	gone domain.Namespace,
+) {
+	depNs, err := d.arrow.ResolveCatalogued(ctx, declared)
+	if err != nil {
+		return
+	}
+	state, err := d.runtime.GetState(ctx, depNs)
+	if err != nil || needsInstall(state) {
+		return
+	}
+	parents, err := d.graph.GetDependents(ctx, depNs)
+	if err != nil {
+		slog.ErrorContext(ctx, "retire a dependency: who needs it", "ns", depNs, "err", err)
+		return
+	}
+	others := slices.DeleteFunc(slices.Clone(parents), func(parent domain.Namespace) bool { return parent == gone })
+	if countRunning(ctx, others, d.runtime.GetState) > 0 {
+		return
+	}
+	arrow, err := d.arrow.Get(ctx, depNs)
+	if err != nil || arrow == nil || arrow.UserInstalled {
+		return
+	}
+	d.retire(ctx, depNs, state)
+}
 
-		filteredParents := make([]domain.Namespace, 0, len(parents))
-		for _, p := range parents {
-			if p != rt.Ref {
-				filteredParents = append(filteredParents, p)
-			}
-		}
+func (d *deps) retire(
+	ctx context.Context,
+	ns domain.Namespace,
+	state domain.ArrowState,
+) {
+	if state.CanBegin(domain.MethodUninstall) {
+		d.uninstallUnneeded(ctx, ns)
+		return
+	}
+	if state != domain.ArrowStateRunning && state != domain.ArrowStateStopping {
+		return
+	}
+	if err := d.runtime.BeginStop(ctx, ns); err != nil {
+		slog.WarnContext(ctx, "retire a dependency: stop", "ns", ns, "err", err)
+	}
+}
 
-		if countRunning(ctx, filteredParents, d.runtime.GetState) > 0 {
-			continue
-		}
-
-		arrow, getErr := d.arrow.Get(ctx, depNs)
-		if getErr != nil || arrow == nil || arrow.UserInstalled {
-			continue
-		}
-
-		switch state {
-		case domain.ArrowStateRunning, domain.ArrowStateStopping:
-			_ = d.runtime.BeginStop(ctx, depNs)
-		case domain.ArrowStateReady, domain.ArrowStateOutdated:
-			_ = d.runtime.BeginUninstall(ctx, depNs, nil)
-		case domain.ArrowStateAbsent,
-			domain.ArrowStateInstalling,
-			domain.ArrowStateUpdating,
-			domain.ArrowStateDraining,
-			domain.ArrowStateDetached,
-			domain.ArrowStateUninstalling,
-			domain.ArrowStateRemoved:
-		}
+func (d *deps) uninstallUnneeded(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if err := d.withdraw(ctx, ns); err != nil {
+		slog.WarnContext(ctx, "retire a dependency: withdraw its job", "ns", ns, "err", err)
+		return
+	}
+	if err := d.runtime.BeginUninstall(ctx, ns, nil); err != nil {
+		slog.WarnContext(ctx, "retire a dependency: uninstall", "ns", ns, "err", err)
 	}
 }
 

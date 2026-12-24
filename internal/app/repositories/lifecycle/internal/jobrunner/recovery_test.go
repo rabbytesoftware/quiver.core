@@ -1,15 +1,25 @@
 package jobrunner_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
+
+func succeeded(
+	jobID string,
+) *domainRuntime.ArrowRuntime {
+	return &domainRuntime.ArrowRuntime{
+		LastReturn: &domainRuntime.Return{JobID: jobID, Outcome: domainRuntime.ExecutionOutcomeSuccess},
+	}
+}
 
 func TestRecovery_ADownloadContinuesAtTheFront(
 	t *testing.T,
@@ -63,14 +73,129 @@ func TestRecovery_AnInstallIsJudgedByTheArrowsLastRun(
 	}
 }
 
-func TestRecovery_WhatCannotBeReadKeepsTheRunnerFromStarting(
+func TestRecovery_WhatCannotBeJudgedYet_DoesNotKeepTheRestWaiting(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		hurt func(h *harness)
+		want downloadjob.Stage
+	}{
+		{"the runtime cannot be read", func(h *harness) { h.core.readErr = assert.AnError }, downloadjob.StageDone},
+		{"the row cannot be written", func(h *harness) { h.core.recErr = assert.AnError }, downloadjob.StageDone},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			tc.hurt(h)
+			h.core.runtimes[nsOf("a")] = succeeded("a")
+			h.enqueue("a", "b")
+			require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+			h.start()
+			h.next("fetch v1", "b")
+			h.core.heal()
+			h.runner.Wake()
+
+			assert.Equal(t, tc.want, h.reach("a", tc.want).Stage)
+		})
+	}
+}
+
+func TestRecovery_AnEndThatCannotBeWritten_IsWrittenLater(
 	t *testing.T,
 ) {
 	h := newHarness(t)
-	h.core.readErr = assert.AnError
 	h.enqueue("a")
 	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+	h.queue.unwritable.Store(true)
 
-	require.ErrorIs(t, h.runner.Start(t.Context()), assert.AnError)
-	require.ErrorIs(t, jobrunner.New(unreadableQueue{}, h.core, nil, h.held).Start(t.Context()), assert.AnError)
+	h.start()
+	require.Equal(t, "finish a", <-h.queue.refused)
+	h.queue.heal()
+	h.runner.Wake()
+
+	assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
+}
+
+func TestRecovery_ARunThatSucceeded_IsRecordedBeforeItsJobIsDone(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		recErr error
+		want   *downloadjob.Ending
+	}{
+		{"recorded", nil, &downloadjob.Ending{Outcome: downloadjob.StageDone}},
+		{"an arrow that is gone", apperrors.ErrNotFound, &downloadjob.Ending{
+			Outcome: downloadjob.StageFailed, Code: "not_found", Message: "not found",
+		}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.core.recErr = tc.recErr
+			h.core.runtimes[nsOf("a")] = succeeded("a")
+			h.enqueue("a")
+			require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+			h.start()
+
+			assert.Equal(t, tc.want, h.reach("a", tc.want.Outcome).Ending)
+			assert.Equal(t, []string{"a"}, h.core.recorded)
+		})
+	}
+}
+
+type laterVersionQueue struct {
+	jobQueue
+}
+
+func (q laterVersionQueue) Queue(
+	ctx context.Context,
+) (downloadjob.Queue, error) {
+	queue, err := q.jobQueue.Queue(ctx)
+	for i, job := range queue.Jobs {
+		if job.ID == "stage" && !job.Stage.Finished() {
+			queue.Jobs[i].Stage = "unpacking"
+		}
+	}
+	return queue, err
+}
+
+func TestRecovery_AJobOfALaterVersion_FailsAloneAndQuietly(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.enqueue("stage", "known")
+	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "verb", Namespace: nsOf("verb"), Verb: "teleport"}))
+	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
+	h.runner = jobrunner.New(laterVersionQueue{jobQueue: h.queue}, h.core, performers, h.held)
+
+	h.start()
+
+	h.next("fetch v1", "known")
+	assert.Equal(t, map[string]downloadjob.Stage{
+		"stage": downloadjob.StageFailed, "verb": downloadjob.StageFailed, "known": downloadjob.StageDownloading,
+	}, h.stages())
+}
+
+type plainPerformer struct {
+	jobrunner.Performer
+}
+
+func TestRecovery_AVerbWithNothingToRecord_IsDoneWithItsRun(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.runtimes[nsOf("a")] = succeeded("a")
+	h.enqueue("a")
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: plainPerformer{Performer: h.core}}
+	h.runner = jobrunner.New(h.queue, h.core, performers, h.held)
+
+	h.start()
+
+	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, h.reach("a", downloadjob.StageDone).Ending)
+	assert.Empty(t, h.core.recorded)
 }

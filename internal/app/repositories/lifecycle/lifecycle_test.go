@@ -10,6 +10,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
+	queuemocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -27,6 +28,16 @@ type harness struct {
 	ready   func()
 }
 
+func openQueue(
+	t *testing.T,
+) *queuemocks.StoredQueue {
+	t.Helper()
+	queue, err := queuemocks.OpenQueue(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, queue.Close(context.Background())) })
+	return queue
+}
+
 func newLifecycle(
 	t *testing.T,
 	a *mocks.MockArrow,
@@ -34,8 +45,8 @@ func newLifecycle(
 	g *mocks.MockGraph,
 ) *harness {
 	t.Helper()
-	queue, ready := mocks.NewDownloadQueue(t)
-	h := &harness{queue: queue, root: t.TempDir(), changes: make(chan downloadjob.Queue, 100), ready: ready}
+	queue := openQueue(t)
+	h := &harness{queue: queue, root: t.TempDir(), changes: make(chan downloadjob.Queue, 100), ready: queue.Ready}
 	h.lc = lifecycle.New(a, rt, g, queue, h.root)
 	return h
 }
@@ -47,7 +58,7 @@ func (h *harness) start(
 	require.NoError(t, h.lc.Start())
 	require.NoError(t, h.queue.OnChanged(func(_ context.Context, queue downloadjob.Queue) { h.changes <- queue }))
 	h.ready()
-	require.NoError(t, h.lc.StartJobs(context.Background()))
+	h.lc.StartJobs(context.Background())
 	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
 }
 
@@ -149,6 +160,19 @@ func TestLifecycle_VerbsReachTheRuntime(
 	require.NoError(t, lc.Reset(ctx, row))
 
 	assert.Equal(t, []string{"uninstall", domain.MethodExecute, "stop", "forget"}, calls)
+}
+
+func TestLifecycle_Execute_AnUpdateIsAJob(
+	t *testing.T,
+) {
+	unresolved := &mocks.MockArrow{
+		ResolveCataloguedFn: func(context.Context, domain.Namespace) (domain.Namespace, error) { return "", assert.AnError },
+	}
+	lc := newLifecycle(t, unresolved, &mocks.MockRuntime{}, &mocks.MockGraph{}).lc
+
+	err := lc.Execute(t.Context(), row, domain.MethodUpdate, nil)
+
+	assert.ErrorIs(t, err, assert.AnError)
 }
 
 func TestLifecycle_Recheck_AdvancesARowNothingIsInstalledFrom(

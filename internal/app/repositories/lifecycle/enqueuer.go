@@ -9,53 +9,58 @@ import (
 	"github.com/google/uuid"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
-type planJob func(
-	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-) (target domain.Available, needed bool, err error)
+type enqueuer struct {
+	arrow   Arrow
+	queue   Queue
+	holding holding.Holding
+	deps    deps.Deps
+	updater bracket.Updater
+}
 
-func (l *lifecycle) Install(
+func (e *enqueuer) Install(
 	ctx context.Context,
 	ns domain.Namespace,
 	vars map[string]string,
 ) (job downloadjob.Job, queued bool, err error) {
-	ns, err = l.arrow.ResolveCatalogued(ctx, ns)
+	ns, err = e.arrow.ResolveCatalogued(ctx, ns)
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("install: %w", err)
 	}
-	if err := l.deps.MarkWanted(ctx, ns); err != nil {
+	if err := e.deps.MarkWanted(ctx, ns); err != nil {
 		return downloadjob.Job{}, false, err
 	}
-	return l.enqueue(ctx, downloadjob.Job{
+	return e.enqueue(ctx, downloadjob.Job{
 		Namespace: ns, Verb: downloadjob.VerbInstall, Variables: vars,
-	}, l.deps.PlanInstall)
+	}, e.deps.PlanInstall)
 }
 
-func (l *lifecycle) Update(
+func (e *enqueuer) Update(
 	ctx context.Context,
 	ns domain.Namespace,
 	vars map[string]string,
 ) (job downloadjob.Job, queued bool, err error) {
-	ns, err = l.arrow.ResolveCatalogued(ctx, ns)
+	ns, err = e.arrow.ResolveCatalogued(ctx, ns)
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("update: %w", err)
 	}
-	return l.enqueue(ctx, downloadjob.Job{
+	return e.enqueue(ctx, downloadjob.Job{
 		Namespace: ns, Verb: downloadjob.VerbUpdate, Variables: vars,
-	}, l.updater.PlanUpdate)
+	}, e.updater.PlanUpdate)
 }
 
-func (l *lifecycle) enqueue(
+func (e *enqueuer) enqueue(
 	ctx context.Context,
 	job downloadjob.Job,
 	plan planJob,
 ) (enqueued downloadjob.Job, queued bool, err error) {
-	current, found, err := l.unfinished(ctx, job.Namespace)
+	current, found, err := e.queue.Find(ctx, job.Namespace)
 	if err != nil || found {
 		return current, found, err
 	}
@@ -66,12 +71,12 @@ func (l *lifecycle) enqueue(
 
 	job.ID = uuid.NewString()
 	job.Target = target
-	job.Holding = l.holding.Folder(job.Namespace)
+	job.Holding = e.holding.Folder(job.Namespace)
 	job.Stage = downloadjob.StageQueued
 	job.QueuedAt = time.Now().UTC()
-	err = l.queue.Enqueue(ctx, job)
+	err = e.queue.Enqueue(ctx, job)
 	if errors.Is(err, apperrors.ErrAlreadyExists) {
-		return l.queue.Find(ctx, job.Namespace)
+		return e.queue.Find(ctx, job.Namespace)
 	}
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("%s: %w", job.Verb, err)

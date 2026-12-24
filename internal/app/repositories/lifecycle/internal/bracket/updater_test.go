@@ -1090,3 +1090,20 @@ func TestCarryOut_StopsWithItsContextOrWhenItCannotBegin(
 	unreadableState(f)
 	require.ErrorIs(t, f.usecase().updater.CarryOut(t.Context(), job), assert.AnError)
 }
+
+func TestRecord_StampsTheTargetOfTheJob(
+	t *testing.T,
+) {
+	target := rollingTarget()
+	f := availableFixture(domain.ArrowStateReady)
+	var advanced []domain.Available
+	f.arrow.AdvanceFn = func(_ context.Context, ns domain.Namespace, to domain.Available) error {
+		assert.Equal(t, rollingRow, ns)
+		advanced = append(advanced, to)
+		return nil
+	}
+
+	require.NoError(t, f.usecase().updater.Record(t.Context(), updateJob(rollingRow, target, nil)))
+
+	assert.Equal(t, []domain.Available{target}, advanced)
+}

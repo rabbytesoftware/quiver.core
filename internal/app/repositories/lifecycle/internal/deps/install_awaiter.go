@@ -9,18 +9,22 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func (d *deps) awaitOther(
+type installAwaiter struct {
+	runtime Runtime
+}
+
+func (a *installAwaiter) awaitOther(
 	ctx context.Context,
 	ns domain.Namespace,
 	ended <-chan domainRuntime.ArrowRuntime,
 	refused error,
 ) error {
-	rt, err := d.runtime.GetRuntime(ctx, ns)
+	rt, err := a.runtime.GetRuntime(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("get runtime of %s: %w", ns, err)
 	}
 	if rt != nil && rt.Execution != nil {
-		return d.awaitEnd(ctx, ns, rt.Execution.JobID, ended)
+		return a.awaitEnd(ctx, ns, rt.Execution.JobID, ended)
 	}
 	if rt == nil || needsInstall(rt.State) {
 		return refused
@@ -28,7 +32,7 @@ func (d *deps) awaitOther(
 	return nil
 }
 
-func (d *deps) awaitEnd(
+func (a *installAwaiter) awaitEnd(
 	ctx context.Context,
 	ns domain.Namespace,
 	jobID string,
@@ -41,7 +45,7 @@ func (d *deps) awaitEnd(
 	if isInstallOf(rt, jobID) {
 		return installFailure(rt)
 	}
-	return d.awaitNextEnd(ctx, ns, jobID)
+	return a.awaitNextEnd(ctx, ns, jobID)
 }
 
 func nextOf(
@@ -56,17 +60,17 @@ func nextOf(
 	}
 }
 
-func (d *deps) awaitNextEnd(
+func (a *installAwaiter) awaitNextEnd(
 	ctx context.Context,
 	ns domain.Namespace,
 	jobID string,
 ) error {
-	ended, stop, err := d.runtime.ListenEnded(ctx, ns)
+	ended, stop, err := a.runtime.ListenEnded(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("listen to %s: %w", ns, err)
 	}
 	defer stop()
-	rt, err := d.runtime.GetRuntime(ctx, ns)
+	rt, err := a.runtime.GetRuntime(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("get runtime of %s: %w", ns, err)
 	}
@@ -76,7 +80,7 @@ func (d *deps) awaitNextEnd(
 	if rt.Execution == nil {
 		return installFailure(*rt)
 	}
-	return d.awaitEnd(ctx, ns, jobID, ended)
+	return a.awaitEnd(ctx, ns, jobID, ended)
 }
 
 func isInstallOf(
@@ -89,7 +93,7 @@ func isInstallOf(
 func installFailure(
 	rt domainRuntime.ArrowRuntime,
 ) error {
-	if rt.LastReturn == nil || rt.LastReturn.Outcome == domainRuntime.ExecutionOutcomeSuccess {
+	if rt.LastReturn == nil || rt.LastReturn.Succeeded() {
 		return nil
 	}
 	return fmt.Errorf("install of %s: %w", rt.Ref, apperrors.ErrStepFailed)

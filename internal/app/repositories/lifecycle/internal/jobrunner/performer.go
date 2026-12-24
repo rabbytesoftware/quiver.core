@@ -17,10 +17,6 @@ type Performer interface {
 		ctx context.Context,
 		job downloadjob.Job,
 	) (target domain.Available, moved bool, err error)
-	Refresh(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
 	CarryOut(
 		ctx context.Context,
 		job downloadjob.Job,

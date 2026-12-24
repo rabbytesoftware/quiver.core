@@ -67,10 +67,12 @@ type Deps interface {
 }
 
 type deps struct {
+	*installPlanner
+	*installAwaiter
+
 	arrow       Arrow
 	runtime     Runtime
 	graph       Graph
-	brackets    Brackets
 	withdraw    func(ctx context.Context, ns domain.Namespace) error
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
 }
@@ -84,12 +86,16 @@ func New(
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) Deps {
 	return &deps{
-		arrow:       arrow,
-		runtime:     runtime,
-		graph:       graph,
-		brackets:    brackets,
-		withdraw:    withdraw,
-		updateEnded: updateEnded,
+		installPlanner: &installPlanner{
+			installOrders: &installOrders{arrow: arrow, runtime: runtime, graph: graph},
+			brackets:      brackets,
+		},
+		installAwaiter: &installAwaiter{runtime: runtime},
+		arrow:          arrow,
+		runtime:        runtime,
+		graph:          graph,
+		withdraw:       withdraw,
+		updateEnded:    updateEnded,
 	}
 }
 
@@ -109,6 +115,10 @@ func (d *deps) Uninstall(
 	}
 	if hasDeps {
 		return d.refuseUninstall(ctx, ns)
+	}
+	order := domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodUninstall, Variables: vars}
+	if err := d.runtime.Prepare(ctx, order); err != nil {
+		return fmt.Errorf("uninstall: %w", err)
 	}
 	if err := d.withdraw(ctx, ns); err != nil {
 		return fmt.Errorf("uninstall: %w", err)

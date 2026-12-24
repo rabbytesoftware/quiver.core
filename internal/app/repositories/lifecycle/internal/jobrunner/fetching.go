@@ -4,33 +4,69 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
+	"maps"
+	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func (r *jobRunner) stopReplaced(
-	queue downloadjob.Queue,
-) (ending bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	front, waiting := queue.Front()
-	if r.fetching != nil && (queue.Paused || !waiting || !r.fetching.isFor(front.ID)) {
-		r.fetching.stop()
-		ending = true
-	}
-	sizesAnother := r.sizing != nil && !r.sizing.isFor(front.ID)
-	if sizesAnother && (!waiting || r.unsized(front)) {
-		r.sizing.stop()
-		ending = true
-	}
-	return ending
+type fetcher struct {
+	crew       *crew
+	ledger     *ledger
+	queue      Queue
+	runtime    Runtime
+	performers map[downloadjob.Verb]Performer
+	holding    Holding
+	sizer      *sizer
+	carrier    *carrier
+
+	mu        sync.Mutex
+	fetching  *task
+	refreshed map[string]bool
 }
 
-func (r *jobRunner) requeueReplaced(
+func newFetcher(
+	crew *crew,
+	ledger *ledger,
+	queue Queue,
+	runtime Runtime,
+	performers map[downloadjob.Verb]Performer,
+	holding Holding,
+	sizer *sizer,
+	carrier *carrier,
+) *fetcher {
+	return &fetcher{
+		crew:       crew,
+		ledger:     ledger,
+		queue:      queue,
+		runtime:    runtime,
+		performers: performers,
+		holding:    holding,
+		sizer:      sizer,
+		carrier:    carrier,
+		refreshed:  map[string]bool{},
+	}
+}
+
+func (f *fetcher) stopReplaced(
+	queue downloadjob.Queue,
+) (ending bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fetching == nil {
+		return false
+	}
+	front, waiting := queue.Front()
+	if waiting && !queue.Paused && f.fetching.isFor(front.ID) {
+		return false
+	}
+	f.fetching.stop(nil)
+	return true
+}
+
+func (f *fetcher) requeueReplaced(
 	ctx context.Context,
 	queue downloadjob.Queue,
 ) error {
@@ -39,112 +75,151 @@ func (r *jobRunner) requeueReplaced(
 		if job.Stage != downloadjob.StageDownloading || job.ID == front.ID {
 			continue
 		}
-		if err := r.queue.Advance(context.WithoutCancel(ctx), job.ID, downloadjob.StageQueued); err != nil {
+		if err := f.queue.Advance(context.WithoutCancel(ctx), job.ID, downloadjob.StageQueued); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (r *jobRunner) fetchFront(
+func (f *fetcher) start(
 	ctx context.Context,
 	queue downloadjob.Queue,
-) {
+) error {
 	front, waiting := queue.Front()
 	if queue.Paused || !waiting {
-		return
+		return nil
 	}
-	known, ready := r.readyToFetch(front.ID)
-	if !ready {
-		return
+	known, ready := f.sizer.known(front.ID)
+	if !ready || f.isBusy() || f.ledger.holds(front.ID) || f.carrier.carries(front.ID) {
+		return nil
 	}
-	if err := r.enterDownloading(ctx, front); err != nil {
-		slog.WarnContext(ctx, "job runner: start a download", "job", front.ID, "err", err)
-		return
+	if err := f.enterDownloading(ctx, front); err != nil {
+		return err
 	}
-	fetching, stop := context.WithCancel(ctx)
-	r.mu.Lock()
-	r.fetching = &task{jobID: front.ID, stop: stop}
-	r.mu.Unlock()
-	r.spawn(ctx, func() { r.download(ctx, fetching, front, known) })
+	fetching, one := newTask(ctx, front)
+	f.mu.Lock()
+	f.fetching = one
+	f.mu.Unlock()
+	if !f.crew.spawn(ctx, func() { f.download(ctx, fetching, front, known) }) {
+		f.ended()
+	}
+	return nil
 }
 
-func (r *jobRunner) readyToFetch(
-	jobID string,
-) (known sizes, ready bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	known, sized := r.sized[jobID]
-	return known, sized && r.fetching == nil && r.carried[jobID] == nil
+func (f *fetcher) isBusy() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.fetching != nil
 }
 
-func (r *jobRunner) enterDownloading(
+func (f *fetcher) enterDownloading(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
 	if job.Stage == downloadjob.StageDownloading {
 		return nil
 	}
-	return r.queue.Advance(context.WithoutCancel(ctx), job.ID, downloadjob.StageDownloading)
+	return f.queue.Advance(context.WithoutCancel(ctx), job.ID, downloadjob.StageDownloading)
 }
 
-func (r *jobRunner) download(
+func (f *fetcher) download(
 	ctx context.Context,
 	fetching context.Context,
 	job downloadjob.Job,
 	known sizes,
 ) {
-	err := r.fetch(fetching, job, known)
-	stopped := fetching.Err() != nil
-	defer r.fetchingEnded()
-	if stopped {
+	defer f.ended()
+	err := f.fetch(fetching, job, known)
+	if fetching.Err() != nil {
 		return
 	}
 	if err == nil {
-		r.follow(ctx, fetching, job)
+		f.proceed(ctx, fetching, job)
 		return
 	}
-	if errors.Is(err, apperrors.ErrChecksumMismatch) && r.first(r.refreshed, job.ID) {
-		err = r.performers[job.Verb].Refresh(fetching, job)
+	if errors.Is(err, apperrors.ErrChecksumMismatch) {
+		err = f.planAgain(ctx, fetching, job, err)
 	}
 	if err != nil && fetching.Err() == nil {
-		r.fail(ctx, job, err)
+		f.ledger.fail(ctx, job, err)
 	}
 }
 
-func (r *jobRunner) fetchingEnded() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.fetching.stop()
-	r.fetching = nil
+func (f *fetcher) ended() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fetching.stop(nil)
+	f.fetching = nil
 }
 
-func (r *jobRunner) first(
-	times map[string]bool,
+func (f *fetcher) proceed(
+	ctx context.Context,
+	fetching context.Context,
+	job downloadjob.Job,
+) {
+	if f.carrier.proceed(ctx, fetching, job) {
+		f.sizer.askAgain(job.ID)
+	}
+}
+
+func (f *fetcher) planAgain(
+	ctx context.Context,
+	fetching context.Context,
+	job downloadjob.Job,
+	mismatch error,
+) error {
+	moved, err := f.carrier.replanMoved(ctx, fetching, job)
+	if err != nil {
+		return err
+	}
+	if !moved && f.wasRefreshed(job.ID) {
+		return mismatch
+	}
+	if !moved {
+		err = f.refresh(fetching, job)
+	}
+	f.sizer.askAgain(job.ID)
+	return err
+}
+
+func (f *fetcher) wasRefreshed(
 	jobID string,
 ) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if times[jobID] {
-		return false
-	}
-	times[jobID] = true
-	delete(r.sized, jobID)
-	return true
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refreshed[jobID]
 }
 
-func (r *jobRunner) fetch(
+func (f *fetcher) refresh(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	f.mu.Lock()
+	f.refreshed[job.ID] = true
+	f.mu.Unlock()
+	refresher, reads := f.performers[job.Verb].(Refresher)
+	if !reads {
+		return nil
+	}
+	return refresher.Refresh(ctx, job)
+}
+
+func (f *fetcher) fetch(
 	ctx context.Context,
 	job downloadjob.Job,
 	known sizes,
 ) error {
-	orders, err := r.performers[job.Verb].Orders(ctx, job)
+	if err := f.holding.Claim(job); err != nil {
+		return fmt.Errorf("%w: %w", apperrors.ErrDownloadFailed, err)
+	}
+	orders, err := f.performers[job.Verb].Orders(ctx, job)
 	if err != nil {
 		return err
 	}
-	sofar := known.of(orders)
+	counted := known.of(orders)
 	for _, order := range orders {
-		sofar, err = r.fetchOne(ctx, job, order, sofar)
+		counted, err = f.fetchOne(ctx, job, order, counted)
 		if err != nil {
 			return err
 		}
@@ -152,47 +227,23 @@ func (r *jobRunner) fetch(
 	return nil
 }
 
-func (r *jobRunner) fetchOne(
+func (f *fetcher) fetchOne(
 	ctx context.Context,
 	job downloadjob.Job,
 	order domainRuntime.RunOrder,
-	sofar sizes,
+	counted sizes,
 ) (sizes, error) {
-	err := r.runtime.Fetch(ctx, order, func(progress downloadjob.Progress) {
-		sofar = sofar.with(order.Namespace, progress)
-		r.queue.Report(context.WithoutCancel(ctx), job.ID, sofar.progress())
+	err := f.runtime.Fetch(ctx, order, func(progress downloadjob.Progress) {
+		counted = counted.with(order.Namespace, progress)
+		f.queue.Report(context.WithoutCancel(ctx), job.ID, counted.progress())
 	})
-	return sofar, err
+	return counted, err
 }
 
-func (r *jobRunner) follow(
-	ctx context.Context,
-	fetching context.Context,
-	job downloadjob.Job,
+func (f *fetcher) forget(
+	isGone func(jobID string) bool,
 ) {
-	target, moved, err := r.performers[job.Verb].Judge(fetching, job)
-	if fetching.Err() != nil {
-		return
-	}
-	if err == nil && moved {
-		err = r.replan(fetching, job, target)
-	}
-	if err != nil {
-		r.fail(ctx, job, err)
-		return
-	}
-	if !moved {
-		r.install(ctx, job)
-	}
-}
-
-func (r *jobRunner) replan(
-	ctx context.Context,
-	job downloadjob.Job,
-	target domain.Available,
-) error {
-	if !r.first(r.replanned, job.ID) {
-		return fmt.Errorf("download %s: %w", job.Namespace, apperrors.ErrReleaseMoved)
-	}
-	return r.queue.Replan(context.WithoutCancel(ctx), job.ID, target, job.Retired)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	maps.DeleteFunc(f.refreshed, func(jobID string, _ bool) bool { return isGone(jobID) })
 }

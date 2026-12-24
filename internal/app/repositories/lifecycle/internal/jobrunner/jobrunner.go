@@ -4,10 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"maps"
-	"sync"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -18,7 +15,7 @@ const stopShare = 2
 type JobRunner interface {
 	Start(
 		ctx context.Context,
-	) error
+	)
 	Stop(
 		ctx context.Context,
 	) error
@@ -26,27 +23,17 @@ type JobRunner interface {
 	Abandon(
 		ns domain.Namespace,
 	)
-	Concluded(
-		ctx context.Context,
-		jobID string,
-	) error
 }
 
 type jobRunner struct {
-	queue      Queue
-	runtime    Runtime
-	performers map[downloadjob.Verb]Performer
-	holding    Holding
-	signal     chan struct{}
-	running    shutdown.Group
-
-	mu        sync.Mutex
-	fetching  *task
-	sizing    *task
-	sized     map[string]sizes
-	refreshed map[string]bool
-	replanned map[string]bool
-	carried   map[string]*carriage
+	queue    Queue
+	holding  Holding
+	crew     *crew
+	ledger   *ledger
+	recovery *recovery
+	sizer    *sizer
+	fetcher  *fetcher
+	carrier  *carrier
 }
 
 func New(
@@ -55,125 +42,113 @@ func New(
 	performers map[downloadjob.Verb]Performer,
 	holding Holding,
 ) JobRunner {
+	crew := newCrew()
+	ledger := newLedger(queue, crew.wake)
+	carrier := newCarrier(crew, ledger, queue, performers)
+	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier)
 	return &jobRunner{
-		queue:      queue,
-		runtime:    runtime,
-		performers: performers,
-		holding:    holding,
-		signal:     make(chan struct{}, 1),
-		running:    shutdown.NewGroup(),
-		sized:      map[string]sizes{},
-		refreshed:  map[string]bool{},
-		replanned:  map[string]bool{},
-		carried:    map[string]*carriage{},
+		queue:    queue,
+		holding:  holding,
+		crew:     crew,
+		ledger:   ledger,
+		recovery: newRecovery(ledger, queue, runtime, performers),
+		sizer:    sizer,
+		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier),
+		carrier:  carrier,
 	}
 }
 
 func (r *jobRunner) Start(
 	ctx context.Context,
-) error {
-	if err := r.recover(ctx); err != nil {
-		return fmt.Errorf("job runner: %w", err)
+) {
+	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
+	if err == nil {
+		r.recovery.recover(ctx, queue)
 	}
-	r.running.Go(ctx, r.run)
-	return nil
+	r.crew.running.Go(ctx, r.run)
 }
 
 func (r *jobRunner) Stop(
 	ctx context.Context,
 ) error {
+	defer r.ledger.close()
 	waiting, cancel := shutdown.Share(ctx, stopShare)
 	defer cancel()
-	if err := r.running.Stop(waiting); err != nil {
+	if err := r.crew.running.Stop(waiting); err != nil {
 		return fmt.Errorf("job runner: stop: %w", err)
 	}
 	return nil
 }
 
 func (r *jobRunner) Wake() {
-	select {
-	case r.signal <- struct{}{}:
-	default:
-	}
+	r.crew.wake()
+}
+
+func (r *jobRunner) Abandon(
+	ns domain.Namespace,
+) {
+	r.carrier.abandon(ns)
 }
 
 func (r *jobRunner) run(
 	ctx context.Context,
 ) {
 	for ctx.Err() == nil {
-		r.step(ctx)
+		r.goOn(ctx)
 		select {
-		case <-r.signal:
+		case <-r.crew.signal:
 		case <-ctx.Done():
 		}
 	}
 }
 
-func (r *jobRunner) step(
+func (r *jobRunner) goOn(
 	ctx context.Context,
 ) {
-	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
-	if err != nil {
-		slog.ErrorContext(ctx, "job runner: read the queue", "err", err)
+	err := r.step(ctx)
+	if err == nil || isRefusal(err) {
+		r.ledger.settled()
 		return
 	}
-	r.forgetFinished(queue)
-	if r.stopReplaced(queue) {
-		return
+	slog.ErrorContext(ctx, "job runner: the queue did not go on, trying again later", "err", err)
+	r.ledger.later()
+}
+
+func (r *jobRunner) step(
+	ctx context.Context,
+) error {
+	r.ledger.retry(ctx)
+	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
+	if err != nil {
+		return err
+	}
+	if !r.recovery.done {
+		r.recovery.recover(ctx, queue)
+		r.Wake()
+		return nil
+	}
+	r.forgetGone(queue)
+	if r.fetcher.stopReplaced(queue) {
+		return nil
 	}
 	if err := r.holding.Sweep(queue); err != nil {
 		slog.WarnContext(ctx, "job runner: delete the folders no job needs", "err", err)
 	}
-	if err := r.requeueReplaced(ctx, queue); err != nil {
-		slog.ErrorContext(ctx, "job runner: put a replaced download back", "err", err)
-		return
+	if err := r.fetcher.requeueReplaced(ctx, queue); err != nil {
+		return err
 	}
-	r.sizeNext(ctx, queue)
-	r.fetchFront(ctx, queue)
+	r.sizer.start(ctx, queue)
+	return r.fetcher.start(ctx, queue)
 }
 
-func (r *jobRunner) forgetFinished(
+func (r *jobRunner) forgetGone(
 	queue downloadjob.Queue,
 ) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	unknown := func(id string) bool {
-		job, found := queue.Find(id)
-		return !found || job.Stage.Finished()
+	isGone := func(jobID string) bool {
+		job, found := queue.Find(jobID)
+		return !found || !job.Stage.Waiting()
 	}
-	maps.DeleteFunc(r.sized, func(id string, _ sizes) bool { return unknown(id) })
-	maps.DeleteFunc(r.refreshed, func(id string, _ bool) bool { return unknown(id) })
-	maps.DeleteFunc(r.replanned, func(id string, _ bool) bool { return unknown(id) })
-}
-
-func (r *jobRunner) spawn(
-	ctx context.Context,
-	run func(),
-) bool {
-	return r.running.Go(ctx, func(context.Context) {
-		defer r.Wake()
-		run()
-	})
-}
-
-func (r *jobRunner) fail(
-	ctx context.Context,
-	job downloadjob.Job,
-	reason error,
-) {
-	code, sentence, detail := apperrors.Describe(reason)
-	slog.WarnContext(ctx, "job runner: a job failed", "job", job.ID, "ns", job.Namespace, "code", code, "err", reason)
-	r.finish(ctx, job, downloadjob.Ending{
-		Outcome: downloadjob.StageFailed, Code: code, Message: sentence, Detail: detail,
-	})
-}
-
-func (r *jobRunner) finish(
-	ctx context.Context,
-	job downloadjob.Job,
-	ending downloadjob.Ending,
-) {
-	if err := r.queue.Finish(context.WithoutCancel(ctx), job.ID, ending); err != nil {
-		slog.WarnContext(ctx, "job runner: record how a job ended", "job", job.ID, "outcome", ending.Outcome, "err", err)
-	}
+	r.sizer.forget(isGone)
+	r.fetcher.forget(isGone)
+	r.carrier.forget(isGone)
 }

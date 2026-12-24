@@ -300,6 +300,49 @@ func TestDownloadQueue_ALostRaceIsSentAgain(
 	assert.Equal(t, 9, broken.Sent)
 }
 
+func TestDownloadQueue_AQueueThatNeverAccepts_IsGivenUp(
+	t *testing.T,
+) {
+	const attempts = 100
+	broken := &mocks.Asynx{Asynx: openAsynx(t, t.TempDir()), Conflicts: attempts + 1}
+	queue, err := downloadqueue.New(broken)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, queue.Enqueue(t.Context(), job("a")), eventstoreSqlite.ErrVersionConflict)
+
+	assert.Equal(t, attempts, broken.Sent)
+}
+
+func TestDownloadQueue_AFactCarriesOnlyItsChange(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	queue := openQueue(t, folder)
+	for _, id := range []string{"ended-1", "ended-2", "ended-3", "last"} {
+		enqueue(t, queue, id)
+		require.NoError(t, queue.Finish(t.Context(), id, downloadjob.Ending{Outcome: downloadjob.StageDone}))
+	}
+
+	facts := storedFacts(t, folder)
+
+	last := string(facts[len(facts)-1])
+	assert.Contains(t, last, "last")
+	assert.NotContains(t, last, "ended-")
+}
+
+func storedFacts(
+	t *testing.T,
+	folder string,
+) [][]byte {
+	t.Helper()
+	events, err := eventstoreSqlite.NewEventStore(filepath.Join(folder, "downloads.db"))
+	require.NoError(t, err)
+	facts, err := events.ReadFrom(t.Context(), "events:local", 0)
+	require.NoError(t, err)
+	require.NoError(t, events.Close())
+	return facts
+}
+
 func TestDownloadQueue_UnreadableQueue(
 	t *testing.T,
 ) {

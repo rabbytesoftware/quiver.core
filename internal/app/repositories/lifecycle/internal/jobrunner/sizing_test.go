@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -45,21 +46,51 @@ func TestSizing_NothingToFetch_DoesNotWaitForAPauseNorItsTurn(
 	assert.Equal(t, downloadjob.StageDownloading, h.stages()["a"])
 }
 
-func TestSizing_AJobMovedToTheFrontIsAskedFirst(
+func TestSizing_NoJobWaitsBehindTheSizesOfAnother(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.holdSize = true
+	h.core.sizes[nsOf("b")] = downloadjob.Size{Files: 0, Total: new(int64)}
+	h.start()
+	h.enqueue("a", "b")
+	asked := h.nextTwo()
+	require.Contains(t, asked, "size a")
+
+	asked["size b"].end <- nil
+
+	h.next("install", "b").end <- nil
+	h.reach("b", downloadjob.StageDone)
+	assert.Equal(t, downloadjob.StageQueued, h.stages()["a"])
+}
+
+func TestSizing_NothingToFetch_IsJudgedBeforeItsSteps(
+	t *testing.T,
+) {
+	moved := verdict{target: domain.Available{Ref: "v2", Commit: "c2"}, moved: true}
+	h := newHarness(t)
+	h.core.verdicts = []verdict{moved}
+	h.core.sizes[nsOf("a")] = downloadjob.Size{Files: 0, Total: new(int64)}
+	h.start()
+
+	h.enqueue("a")
+
+	h.next("install", "a").end <- nil
+	assert.Equal(t, moved.target, h.reach("a", downloadjob.StageDone).Target)
+}
+
+func TestSizing_AJobThatIsCancelledIsNoLongerAsked(
 	t *testing.T,
 ) {
 	h := newHarness(t)
 	h.core.holdSize = true
 	h.start()
-	h.enqueue("a", "b")
+	h.enqueue("a")
 	h.next("size", "a")
 
-	require.NoError(t, h.queue.Move(t.Context(), "b", 0))
+	require.NoError(t, h.queue.Cancel(t.Context(), "a"))
 
-	h.next("size", "b").end <- nil
-	both := h.nextTwo()
-	assert.Contains(t, both, "fetch v1 b")
-	assert.Contains(t, both, "size a")
+	assert.Equal(t, "size a", <-h.core.stopped)
 }
 
 func TestSizing_AServerThatDoesNotAnswer_LeavesTheAnswerToTheDownload(

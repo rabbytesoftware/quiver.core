@@ -2,6 +2,7 @@ package bracket
 
 import (
 	"context"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
@@ -25,7 +26,7 @@ func newUC(
 	g *mocks.MockGraph,
 ) *harness {
 	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits()}
-	h.settler = settle.New(a, rt, h.targets, h.commits)
+	h.settler = settle.New(a, rt, h.targets, h.commits, time.Minute)
 	h.deps = deps.New(a, rt, g, h.targets, withdrawNothing, h.onUpdateEnded)
 	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps)
 	return h
@@ -87,7 +88,7 @@ func (h *harness) Update(
 	if err != nil || !ahead {
 		return false, err
 	}
-	if err := h.updater.Begin(ctx, updateJob(ns, target, vars)); err != nil {
+	if err := h.updater.(*updater).begin(ctx, updateJob(ns, target, vars)); err != nil {
 		return false, err
 	}
 	return true, nil

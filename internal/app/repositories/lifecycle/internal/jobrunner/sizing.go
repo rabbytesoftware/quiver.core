@@ -3,88 +3,184 @@ package jobrunner
 import (
 	"context"
 	"log/slog"
-	"slices"
+	"maps"
+	"sync"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
-func (r *jobRunner) sizeNext(
+type sizer struct {
+	crew       *crew
+	ledger     *ledger
+	queue      Queue
+	runtime    Runtime
+	performers map[downloadjob.Verb]Performer
+	holding    Holding
+	carrier    *carrier
+
+	mu     sync.Mutex
+	asking map[string]*task
+	sized  map[string]sizes
+}
+
+func newSizer(
+	crew *crew,
+	ledger *ledger,
+	queue Queue,
+	runtime Runtime,
+	performers map[downloadjob.Verb]Performer,
+	holding Holding,
+	carrier *carrier,
+) *sizer {
+	return &sizer{
+		crew:       crew,
+		ledger:     ledger,
+		queue:      queue,
+		runtime:    runtime,
+		performers: performers,
+		holding:    holding,
+		carrier:    carrier,
+		asking:     map[string]*task{},
+		sized:      map[string]sizes{},
+	}
+}
+
+func (s *sizer) start(
 	ctx context.Context,
 	queue downloadjob.Queue,
 ) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.sizing != nil {
-		return
+	for _, job := range queue.Waiting() {
+		if !s.needsSizes(job) {
+			continue
+		}
+		s.ask(ctx, job)
 	}
-	waiting := queue.Waiting()
-	at := slices.IndexFunc(waiting, r.unsized)
-	if at < 0 {
-		return
-	}
-	asking, stop := context.WithCancel(ctx)
-	r.sizing = &task{jobID: waiting[at].ID, stop: stop}
-	r.spawn(ctx, func() { r.size(ctx, asking, waiting[at]) })
 }
 
-func (r *jobRunner) unsized(
+func (s *sizer) needsSizes(
 	job downloadjob.Job,
 ) bool {
-	_, sized := r.sized[job.ID]
-	return !sized && !r.fetching.isFor(job.ID)
+	if s.ledger.holds(job.ID) || s.carrier.carries(job.ID) {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, sized := s.sized[job.ID]
+	return !sized && s.asking[job.ID] == nil
 }
 
-func (r *jobRunner) size(
+func (s *sizer) ask(
+	ctx context.Context,
+	job downloadjob.Job,
+) {
+	asking, one := newTask(ctx, job)
+	s.mu.Lock()
+	s.asking[job.ID] = one
+	s.mu.Unlock()
+	if !s.crew.spawn(ctx, func() { s.size(ctx, asking, job) }) {
+		s.ended(job.ID)
+	}
+}
+
+func (s *sizer) size(
 	ctx context.Context,
 	asking context.Context,
 	job downloadjob.Job,
 ) {
-	found, err := r.askSizes(asking, job)
-	stopped := asking.Err() != nil
-	defer r.sizingEnded(job.ID, found, stopped)
-	if stopped {
+	defer s.ended(job.ID)
+	found, err := s.sizesOf(asking, job)
+	if asking.Err() != nil {
 		return
 	}
+	s.remember(job.ID, found)
 	if err != nil {
 		slog.WarnContext(ctx, "job runner: ask how big a job is", "job", job.ID, "ns", job.Namespace, "err", err)
 		return
 	}
 	progress := found.progress()
 	if progress.Files == 0 {
-		r.install(ctx, job)
+		s.proceed(ctx, asking, job)
 		return
 	}
-	r.queue.Report(context.WithoutCancel(ctx), job.ID, progress)
+	s.queue.Report(context.WithoutCancel(ctx), job.ID, progress)
 }
 
-func (r *jobRunner) sizingEnded(
-	jobID string,
-	found sizes,
-	stopped bool,
+func (s *sizer) proceed(
+	ctx context.Context,
+	asking context.Context,
+	job downloadjob.Job,
 ) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.sizing.stop()
-	r.sizing = nil
-	if !stopped {
-		r.sized[jobID] = found
+	if s.carrier.proceed(ctx, asking, job) {
+		s.askAgain(job.ID)
 	}
 }
 
-func (r *jobRunner) askSizes(
+func (s *sizer) sizesOf(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (sizes, error) {
-	orders, err := r.performers[job.Verb].Orders(ctx, job)
+	if err := s.holding.Claim(job); err != nil {
+		return nil, err
+	}
+	orders, err := s.performers[job.Verb].Orders(ctx, job)
 	if err != nil {
 		return nil, err
 	}
 	found := make(sizes, len(orders))
 	for _, order := range orders {
-		found[order.Namespace], err = r.runtime.FetchSize(ctx, order)
+		found[order.Namespace], err = s.runtime.FetchSize(ctx, order)
 		if err != nil {
 			return nil, err
 		}
 	}
 	return found, nil
+}
+
+func (s *sizer) remember(
+	jobID string,
+	found sizes,
+) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sized[jobID] = found
+}
+
+func (s *sizer) ended(
+	jobID string,
+) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.asking[jobID].stop(nil)
+	delete(s.asking, jobID)
+}
+
+func (s *sizer) known(
+	jobID string,
+) (found sizes, ready bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	found, sized := s.sized[jobID]
+	return found, sized && s.asking[jobID] == nil
+}
+
+func (s *sizer) askAgain(
+	jobID string,
+) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sized, jobID)
+}
+
+func (s *sizer) forget(
+	isGone func(jobID string) bool,
+) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.sized, func(jobID string, _ sizes) bool { return isGone(jobID) })
+	for jobID, one := range s.asking {
+		if !isGone(jobID) {
+			continue
+		}
+		one.stop(nil)
+	}
 }

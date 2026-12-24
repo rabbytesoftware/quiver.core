@@ -1,6 +1,8 @@
 package jobrunner_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -170,4 +172,55 @@ func TestFetching_WhatEndsTheJobAsFailed(
 			assert.Equal(t, tc.code, h.reach("a", downloadjob.StageFailed).Ending.Code)
 		})
 	}
+}
+
+func TestFetching_AnEndThatCannotBeWritten_IsNotFetchedAgain(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.start()
+	h.enqueue("a")
+	fetched := h.next("fetch v1", "a")
+	h.queue.unwritable.Store(true)
+
+	fetched.end <- apperrors.ErrDownloadFailed
+	for range 5 {
+		require.Equal(t, "finish a", <-h.queue.refused)
+		h.runner.Wake()
+	}
+	h.queue.heal()
+	h.runner.Wake()
+
+	assert.Equal(t, "download_failed", h.reach("a", downloadjob.StageFailed).Ending.Code)
+	assert.Empty(t, h.core.works)
+}
+
+func TestFetching_AMismatchOfAVersionThatMoved_IsFetchedOnceAtTheNewOne(
+	t *testing.T,
+) {
+	moved := verdict{target: domain.Available{Ref: "v2", Commit: "c2"}, moved: true}
+	h := newHarness(t)
+	h.core.verdicts = []verdict{moved}
+	h.start()
+	h.enqueue("a")
+
+	h.next("fetch v1", "a").end <- apperrors.NewFileError(apperrors.ErrChecksumMismatch, fileURL, apperrors.ErrChecksumMismatch)
+	h.next("fetch v2", "a").end <- nil
+	h.next("install", "a").end <- nil
+
+	assert.Equal(t, moved.target, h.reach("a", downloadjob.StageDone).Target)
+	assert.Empty(t, h.core.refresh, "what moved is planned again, not read again")
+}
+
+func TestFetching_AFolderThatCannotBeMade_FailsTheJob(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	require.NoError(t, os.WriteFile(filepath.Dir(h.held.Folder(nsOf("a"))), nil, 0o600))
+	h.start()
+
+	h.enqueue("a")
+
+	assert.Equal(t, "download_failed", h.reach("a", downloadjob.StageFailed).Ending.Code)
+	assert.Empty(t, h.core.works)
 }

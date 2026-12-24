@@ -144,7 +144,25 @@ func TestMeter_Overlay_ShowsWhatItKnowsOfUnfinishedJobs(
 	assert.Equal(t, downloadjob.Queue{Paused: true, Jobs: []downloadjob.Job{shown, stored, done}}, got)
 	assert.Equal(t, received(50, &total), m.Of(known))
 	assert.Equal(t, downloadjob.Progress{Files: 3, Received: 7, Total: &total}, m.Of(stored))
-	assert.Equal(t, received(100, &total), m.Of(done), "a finished job is no longer measured")
+}
+
+func TestMeter_Forget_LeavesWhatIsStored(
+	t *testing.T,
+) {
+	m, watch := newMeter()
+	job := downloadjob.Job{ID: "a", Files: 1, Received: 100}
+	m.Record("a", received(40, nil))
+	m.Record("b", received(40, nil))
+	watch.pass(interval)
+
+	m.Forget("a")
+	m.Forget("unknown")
+
+	assert.Equal(t, received(100, nil), m.Of(job))
+	_, due := m.Due("a")
+	assert.False(t, due)
+	_, due = m.Due("b")
+	assert.True(t, due)
 }
 
 func TestMeter_WithoutAnInterval_StillNeedsTimeToPass(

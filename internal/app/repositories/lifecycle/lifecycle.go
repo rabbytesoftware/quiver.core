@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
@@ -13,8 +14,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
+
+const questionLimit = 10 * time.Second
 
 type Lifecycle interface {
 	Install(
@@ -69,36 +71,16 @@ type Lifecycle interface {
 	Start() error
 	StartJobs(
 		ctx context.Context,
-	) error
+	)
 	StopJobs(
 		ctx context.Context,
 	) error
 }
 
-type Arrow interface {
-	bracket.Arrow
-	settle.Arrow
-	deps.Arrow
-}
-
-type Runtime interface {
-	bracket.Runtime
-	settle.Runtime
-	deps.Runtime
-	jobrunner.Runtime
-	OnRuntimeEnded(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
-}
-
-type Graph interface {
-	bracket.Graph
-	deps.Graph
-}
-
 type lifecycle struct {
-	arrow    Arrow
+	*enqueuer
+	*withdrawer
+
 	runtime  Runtime
 	queue    Queue
 	targets  bracket.Targets
@@ -107,7 +89,6 @@ type lifecycle struct {
 	deps     deps.Deps
 	updater  bracket.Updater
 	advancer bracket.Advancer
-	holding  holding.Holding
 	jobs     jobrunner.JobRunner
 }
 
@@ -120,25 +101,28 @@ func New(
 ) Lifecycle {
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
-	settler := settle.New(arrow, runtime, targets, inFlight)
+	settler := settle.New(arrow, runtime, targets, inFlight, questionLimit)
 	held := holding.New(downloadsRoot)
-	l := &lifecycle{
-		arrow:    arrow,
-		runtime:  runtime,
-		queue:    queue,
-		targets:  targets,
-		commits:  inFlight,
-		settler:  settler,
-		advancer: bracket.NewAdvancer(arrow, runtime, graph, targets),
-		holding:  held,
+	withdrawing := &withdrawer{queue: queue, holding: held}
+	dependencies := deps.New(arrow, runtime, graph, targets, withdrawing.Withdraw, settler.OnUpdateEnded)
+	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies)
+	performers := map[downloadjob.Verb]jobrunner.Performer{
+		downloadjob.VerbInstall: dependencies,
+		downloadjob.VerbUpdate:  updater,
 	}
-	l.deps = deps.New(arrow, runtime, graph, targets, l.Withdraw, settler.OnUpdateEnded)
-	l.updater = bracket.NewUpdater(arrow, runtime, graph, targets, settler, l.deps)
-	l.jobs = jobrunner.New(queue, runtime, map[downloadjob.Verb]jobrunner.Performer{
-		downloadjob.VerbInstall: l.deps,
-		downloadjob.VerbUpdate:  l.updater,
-	}, held)
-	return l
+	return &lifecycle{
+		enqueuer:   &enqueuer{arrow: arrow, queue: queue, holding: held, deps: dependencies, updater: updater},
+		withdrawer: withdrawing,
+		runtime:    runtime,
+		queue:      queue,
+		targets:    targets,
+		commits:    inFlight,
+		settler:    settler,
+		deps:       dependencies,
+		updater:    updater,
+		advancer:   bracket.NewAdvancer(arrow, runtime, graph, targets),
+		jobs:       jobrunner.New(queue, runtime, performers, held),
+	}
 }
 
 func (l *lifecycle) Uninstall(
@@ -224,8 +208,8 @@ func (l *lifecycle) Start() error {
 
 func (l *lifecycle) StartJobs(
 	ctx context.Context,
-) error {
-	return l.jobs.Start(ctx)
+) {
+	l.jobs.Start(ctx)
 }
 
 func (l *lifecycle) StopJobs(

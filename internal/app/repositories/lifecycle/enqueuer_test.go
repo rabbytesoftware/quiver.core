@@ -203,7 +203,7 @@ func TestEnqueue_AnotherRequestWasFaster_GivesItsJob(
 	assert.Equal(t, faster, job)
 }
 
-func TestEnqueue_AJobWhoseRunJustEnded_IsNotGivenAgain(
+func TestEnqueue_AskedAgainUntilTheJobIsRecorded_GivesTheSameJob(
 	t *testing.T,
 ) {
 	state := &arrowState{state: domain.ArrowStateAbsent}
@@ -226,17 +226,18 @@ func TestEnqueue_AJobWhoseRunJustEnded_IsNotGivenAgain(
 		Namespace: row, Method: domain.MethodInstall, JobID: first.ID, Holding: first.Holding,
 	}, order)
 	state.set(domain.ArrowStateReady, &domainRuntime.Return{JobID: first.ID, Outcome: domainRuntime.ExecutionOutcomeSuccess})
-	gone, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, _, err = h.lc.Install(gone, row, nil)
-	require.ErrorIs(t, err, context.Canceled)
+	again, queued, err := h.lc.Install(t.Context(), row, nil)
+	require.NoError(t, err)
+	assert.True(t, queued)
+	assert.Equal(t, first.ID, again.ID)
+	require.ErrorIs(t, h.lc.Uninstall(t.Context(), row, nil), apperrors.ErrDownloadAlreadyInstalling)
 
 	ended <- *state.runtime(row)
-	_, queued, err := h.lc.Install(t.Context(), row, nil)
+	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, h.ending(first.ID))
+	_, queued, err = h.lc.Install(t.Context(), row, nil)
 
 	require.NoError(t, err)
 	assert.False(t, queued, "the job is recorded as done and the arrow is installed")
-	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, h.ending(first.ID))
 }
 
 type jobQueue = lifecycle.Queue
@@ -262,8 +263,7 @@ func TestEnqueue_AQueueThatCannotBeWritten(
 	t *testing.T,
 ) {
 	rt := runtimeIn(&arrowState{state: domain.ArrowStateAbsent})
-	queue, _ := mocks.NewDownloadQueue(t)
-	lc := lifecycle.New(cataloguedArrow(), rt, &mocks.MockGraph{}, brokenQueue{jobQueue: queue}, t.TempDir())
+	lc := lifecycle.New(cataloguedArrow(), rt, &mocks.MockGraph{}, brokenQueue{jobQueue: openQueue(t)}, t.TempDir())
 
 	job, queued, err := lc.Install(t.Context(), row, nil)
 

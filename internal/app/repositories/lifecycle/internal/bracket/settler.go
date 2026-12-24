@@ -17,4 +17,9 @@ type Settler interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	)
+	Record(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+	) error
 }

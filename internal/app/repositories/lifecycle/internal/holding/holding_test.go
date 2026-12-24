@@ -14,7 +14,10 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
-const app = domain.Namespace("github.com/acme/app@stable")
+const (
+	app   = domain.Namespace("github.com/acme/app@stable")
+	other = domain.Namespace("github.com/acme/other@stable")
+)
 
 func namesIn(
 	t *testing.T,
@@ -34,6 +37,49 @@ func TestFolder_IsTheArrowsOwn(
 	t *testing.T,
 ) {
 	assert.Equal(t, filepath.Join("/held", vault.FolderName(app)), holding.New("/held").Folder(app))
+}
+
+func TestClaim_AFolderBelongsToOneJobAndOneCommit(
+	t *testing.T,
+) {
+	held := holding.New(t.TempDir())
+	job := downloadjob.Job{ID: "a", Holding: held.Folder(app), Target: domain.Available{Ref: "v1", Commit: "c1"}}
+
+	require.NoError(t, held.Claim(job))
+
+	owner, err := os.ReadFile(filepath.Join(job.Holding, "owner"))
+	require.NoError(t, err)
+	assert.Equal(t, "a c1", string(owner))
+}
+
+func TestDrop_RemovesTheFolderOfOneArrow(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	held := holding.New(root)
+	for _, ns := range []domain.Namespace{app, other} {
+		require.NoError(t, held.Claim(downloadjob.Job{ID: "a", Holding: held.Folder(ns)}))
+	}
+
+	require.NoError(t, held.Drop(app))
+	require.NoError(t, held.Drop(app))
+
+	assert.Equal(t, []string{vault.FolderName(other)}, namesIn(t, root))
+}
+
+func TestSweep_LeavesWhatItCannotHaveMade(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "owner"), nil, 0o600))
+	require.NoError(t, os.Symlink(outside, filepath.Join(root, vault.FolderName(app))))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "holiday pictures"), 0o750))
+
+	require.NoError(t, holding.New(root).Sweep(downloadjob.Queue{}))
+
+	assert.ElementsMatch(t, []string{vault.FolderName(app), "holiday pictures"}, namesIn(t, root))
+	assert.Equal(t, []string{"owner"}, namesIn(t, outside))
 }
 
 func TestSweep_KeepsWhatAJobStillNeeds(
@@ -59,7 +105,7 @@ func TestSweep_KeepsWhatAJobStillNeeds(
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			held := holding.New(root)
-			require.NoError(t, os.MkdirAll(held.Folder(app), 0o750))
+			require.NoError(t, held.Claim(downloadjob.Job{ID: "a", Holding: held.Folder(app)}))
 
 			require.NoError(t, held.Sweep(jobsAt(held.Folder(app), tc.stages)))
 

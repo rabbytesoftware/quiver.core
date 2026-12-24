@@ -34,6 +34,11 @@ type Settler interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	)
+	Record(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+	) error
 }
 
 type settler struct {
@@ -43,6 +48,8 @@ type settler struct {
 	commits Commits
 	holds   *badgeHolds
 	results *outcomes
+
+	questionLimit time.Duration
 }
 
 func New(
@@ -50,6 +57,7 @@ func New(
 	runtime Runtime,
 	targets Targets,
 	commits Commits,
+	questionLimit time.Duration,
 ) Settler {
 	return &settler{
 		arrow:   arrow,
@@ -58,6 +66,8 @@ func New(
 		commits: commits,
 		holds:   &badgeHolds{dirty: map[domain.Namespace]bool{}},
 		results: &outcomes{listeners: map[domain.Namespace]chan error{}},
+
+		questionLimit: questionLimit,
 	}
 }
 
@@ -180,7 +190,7 @@ func (s *settler) settleUpdate(
 func runFailure(
 	rt domainRuntime.ArrowRuntime,
 ) error {
-	if rt.LastReturn != nil && rt.LastReturn.Outcome == domainRuntime.ExecutionOutcomeSuccess {
+	if rt.LastReturn.Succeeded() {
 		return nil
 	}
 	return fmt.Errorf("update of %s: %w", rt.Ref, apperrors.ErrStepFailed)
@@ -209,12 +219,11 @@ func (s *settler) commitUpdate(
 	ns domain.Namespace,
 	target domain.Available,
 ) error {
-	unmoved, err := s.arrow.TargetUnmoved(ctx, ns, target)
-	if err != nil {
-		slog.WarnContext(ctx, "update: re-resolve target", "ns", ns, "err", err)
-		return fmt.Errorf("update: re-resolve the target of %s: %w", ns, err)
+	moved := s.targetMoved(ctx, ns, target)
+	if ctx.Err() != nil {
+		return fmt.Errorf("update: record the target of %s: %w", ns, ctx.Err())
 	}
-	if !unmoved {
+	if moved {
 		slog.WarnContext(ctx, "update: target moved during update",
 			"ns", ns, "ref", target.Ref, "commit", target.Commit)
 		return fmt.Errorf("update of %s to %s: %w", ns, target.Ref, apperrors.ErrReleaseMoved)
@@ -223,6 +232,43 @@ func (s *settler) commitUpdate(
 	if err := s.arrow.Advance(ctx, ns, target); err != nil {
 		slog.ErrorContext(ctx, "update: advance", "ns", ns, "err", err)
 		return fmt.Errorf("update: advance %s: %w", ns, err)
+	}
+	return nil
+}
+
+func (s *settler) targetMoved(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+) bool {
+	asking, cancel := context.WithTimeout(ctx, s.questionLimit)
+	defer cancel()
+	unmoved, err := s.arrow.TargetUnmoved(asking, ns, target)
+	if err != nil {
+		slog.WarnContext(ctx, "update: is the target still the same, recording the one that ran",
+			"ns", ns, "ref", target.Ref, "commit", target.Commit, "err", err)
+		return false
+	}
+	return !unmoved
+}
+
+func (s *settler) Record(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+) error {
+	row, err := s.arrow.Get(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("update: read %s to record its version: %w", ns, err)
+	}
+	if row.Resolved.Commit != target.Commit {
+		err = s.arrow.Advance(ctx, ns, target)
+	}
+	if err != nil {
+		return fmt.Errorf("update: advance %s: %w", ns, err)
+	}
+	if err := s.runtime.ReconcileVersionBadge(ctx, ns); err != nil {
+		return fmt.Errorf("update: reconcile the badge of %s: %w", ns, err)
 	}
 	return nil
 }

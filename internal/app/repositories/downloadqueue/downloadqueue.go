@@ -18,6 +18,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
+const sendAttempts = 100
+
 type DownloadQueue interface {
 	Enqueue(
 		ctx context.Context,
@@ -103,6 +105,20 @@ func New(
 	return queue, nil
 }
 
+func Stored(
+	ctx context.Context,
+	ax asynx.Asynx[downloadjob.Queue],
+) (downloadjob.Queue, error) {
+	queue, err := ax.Get(ctx, commands.LocalQueue)
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return downloadjob.Queue{}, nil
+	}
+	if err != nil {
+		return downloadjob.Queue{}, fmt.Errorf("read the download queue: %w", err)
+	}
+	return queue, nil
+}
+
 func (d *downloadQueue) Enqueue(
 	ctx context.Context,
 	job downloadjob.Job,
@@ -141,9 +157,22 @@ func (d *downloadQueue) Finish(
 	if err != nil {
 		return fmt.Errorf("finish: %w", err)
 	}
-	return d.send(ctx, "finish", commands.Finish{
+	return d.end(ctx, "finish", id, commands.Finish{
 		ID: id, Ending: ending, Progress: progress, At: time.Now().UTC(), History: d.history,
 	})
+}
+
+func (d *downloadQueue) end(
+	ctx context.Context,
+	op string,
+	id string,
+	cmd asynxModels.Command[downloadjob.Queue],
+) error {
+	if err := d.send(ctx, op, cmd); err != nil {
+		return err
+	}
+	d.meter.Forget(id)
+	return nil
 }
 
 func (d *downloadQueue) Pause(
@@ -177,13 +206,25 @@ func (d *downloadQueue) Cancel(
 	if err != nil {
 		return fmt.Errorf("cancel: %w", err)
 	}
-	return d.send(ctx, "cancel", commands.Cancel{ID: id, Progress: progress, At: time.Now().UTC(), History: d.history})
+	return d.end(ctx, "cancel", id, commands.Cancel{
+		ID: id, Progress: progress, At: time.Now().UTC(), History: d.history,
+	})
 }
 
 func (d *downloadQueue) ClearFinished(
 	ctx context.Context,
 ) error {
-	return d.send(ctx, "clear finished", commands.ClearFinished{})
+	queue, err := Stored(ctx, d.ax)
+	if err != nil {
+		return fmt.Errorf("clear finished: %w", err)
+	}
+	if err := d.send(ctx, "clear finished", commands.ClearFinished{}); err != nil {
+		return err
+	}
+	for _, job := range queue.Finished() {
+		d.meter.Forget(job.ID)
+	}
+	return nil
 }
 
 func (d *downloadQueue) Report(
@@ -214,7 +255,7 @@ func (d *downloadQueue) Find(
 func (d *downloadQueue) Queue(
 	ctx context.Context,
 ) (downloadjob.Queue, error) {
-	queue, err := d.stored(ctx)
+	queue, err := Stored(ctx, d.ax)
 	if err != nil {
 		return downloadjob.Queue{}, err
 	}
@@ -227,24 +268,11 @@ func (d *downloadQueue) Shutdown(
 	return d.ax.Shutdown(ctx)
 }
 
-func (d *downloadQueue) stored(
-	ctx context.Context,
-) (downloadjob.Queue, error) {
-	queue, err := d.ax.Get(ctx, commands.LocalQueue)
-	if errors.Is(err, asynxModels.ErrNotFound) {
-		return downloadjob.Queue{}, nil
-	}
-	if err != nil {
-		return downloadjob.Queue{}, fmt.Errorf("read the download queue: %w", err)
-	}
-	return queue, nil
-}
-
 func (d *downloadQueue) progressOf(
 	ctx context.Context,
 	id string,
 ) (downloadjob.Progress, error) {
-	queue, err := d.stored(ctx)
+	queue, err := Stored(ctx, d.ax)
 	if err != nil {
 		return downloadjob.Progress{}, err
 	}
@@ -261,7 +289,7 @@ func (d *downloadQueue) send(
 	cmd asynxModels.Command[downloadjob.Queue],
 ) error {
 	_, err := d.ax.Send(ctx, cmd)
-	for writerace.Lost(err) && ctx.Err() == nil {
+	for attempt := 1; attempt < sendAttempts && writerace.Lost(err) && ctx.Err() == nil; attempt++ {
 		_, err = d.ax.Send(ctx, cmd)
 	}
 	if err != nil {

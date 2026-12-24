@@ -18,6 +18,9 @@ type Meter interface {
 	Rest(
 		id string,
 	)
+	Forget(
+		id string,
+	)
 	Of(
 		job downloadjob.Job,
 	) downloadjob.Progress
@@ -78,6 +81,14 @@ func (m *meter) Rest(
 	}
 }
 
+func (m *meter) Forget(
+	id string,
+) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.readings, id)
+}
+
 func (m *meter) Of(
 	job downloadjob.Job,
 ) downloadjob.Progress {
@@ -112,7 +123,6 @@ func (m *meter) overlaid(
 	job downloadjob.Job,
 ) downloadjob.Job {
 	if job.Stage.Finished() {
-		delete(m.readings, job.ID)
 		return job
 	}
 	progress := m.of(job)
