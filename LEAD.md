@@ -39,3 +39,14 @@ Short closures on one line stay as they are. Then the checks on the packages you
 The behaviour, read at fd2a55d9; these join V1 to V6.
 V7 internal/engine/manifold/ruleset/arrow/internal/extensionrule/shape_rule.go looks only at the shape of `extends` and the keys of a parent's types. A manifest that extends something and has variables, extensions of its own, expose, a preinstalled step, elevated or ui on a step, or a fetch, extract or portable step that writes outside its own folder (`../x`, a full path, the parent's folder) is valid on its own today, and is written on a row when the parent isn't in the library. All that no extension may have, whatever its parent allows, is refused by validation, with the method and the step, for every system the manifest serves. The rule has one owner: extensionfit and the ruleset use the same functions. A manifold case for each forbidden part.
 V8 internal/app/usecases/search.go: with `extends`, arrows of the library come back without the check. They go through the same check as the others, before the limit is applied. Test: an extension added before its parent, whose parent then doesn't accept it.
+
+## 18:20Z
+Points on 54b909ca, from two reviews. Every fault gets fixed, with a test, also a rare one.
+1. domain/extensionfit/step_check.go, withoutText: a step that fits no text is told as `step_not_allowed`, with method and step, instead of `run_not_allowed` and `fetch_not_allowed`. The documents too.
+2. usecases/internal/extension/accepted_hits.go checks only `versions[0]` of a library extension. Check every version of a hit, keep the hit if any fits, and list only those that fit. Test both ways round.
+3. usecases/internal/extension/find.go:31-35: a refused library extension is kept out of the vault's rows only when the library search found it too. Leave it out by its being in the library, not by the search's hits. But a version that fits stays findable, as in 2.
+4. One parameter a line in function declarations: domain/arrow.go:74, extensionfit/method.go:27, extensionfit/extensionfit.go:147 and :149, extensionfit/step_check.go:12, :43, :82, discovery/extension_search.go:48, usecases/internal/extension/{accepted_hits.go:14,accepted_rows.go:18,find.go:40}. Short closures on one line are fine.
+5. AcceptedHits and AcceptedRows are exported only for tests: unexport them and cover their cases through Find.
+6. Package extension has no extension.go: rename find.go and find_test.go.
+7. docs/spec/manifests/v0/arrow.md:443: a netbridge port without a plain name makes the manifest invalid by itself too.
+Then FINISHED with the new hash.
