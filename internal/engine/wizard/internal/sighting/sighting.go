@@ -2,6 +2,7 @@ package sighting
 
 import (
 	"cmp"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,12 +36,9 @@ func runningFrom(
 	running []runtime.Program,
 	placed string,
 ) []runtime.Program {
-	resolved, err := filepath.EvalSymlinks(placed)
-	if err != nil {
-		return nil
-	}
-	info, err := os.Stat(resolved)
-	if err != nil {
+	info, err := os.Stat(placed)
+	resolved, linkErr := filepath.EvalSymlinks(placed)
+	if errors.Join(err, linkErr) != nil {
 		return nil
 	}
 	return slices.DeleteFunc(slices.Clone(running), func(

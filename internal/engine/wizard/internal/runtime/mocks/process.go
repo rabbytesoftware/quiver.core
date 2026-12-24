@@ -7,7 +7,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
-// Process is a test double for runtime.Process.
 type Process struct {
 	id     string
 	status models.Status

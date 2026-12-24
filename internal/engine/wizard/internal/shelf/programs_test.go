@@ -1,6 +1,7 @@
 package shelf
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -97,4 +98,21 @@ func TestShelf_Programs_NothingInstalled_IsEmpty(
 
 	assert.Empty(t, f.shelf.Programs(t.Context(), f.Workdir(t, mocks.NsA), desktop))
 	assert.Empty(t, f.shelf.Programs(t.Context(), t.TempDir(), desktop))
+}
+
+func TestShelf_Programs_NothingToFind(
+	t *testing.T,
+) {
+	mocks.RequireUnixHost(t)
+	f := newFixture(t, "darwin")
+	wd := f.Workdir(t, mocks.NsA)
+	require.NoError(t, os.MkdirAll(filepath.Join(wd, "Empty.app", "Contents", "MacOS"), 0o755))
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	empty := domain.ExposeEntry{Name: "Empty", Path: "${WORKDIR}/Empty.app"}
+	_, err := f.shelf.Apply(t.Context(), mocks.NsA, wd, domain.Expose{Desktop: []domain.ExposeEntry{empty}}, domain.ArrowMedia{})
+	require.NoError(t, err)
+
+	assert.Empty(t, f.shelf.Programs(t.Context(), wd, []domain.ExposeEntry{empty}))
+	assert.Empty(t, homeAt(file).Programs(t.Context(), wd, []domain.ExposeEntry{empty}))
 }

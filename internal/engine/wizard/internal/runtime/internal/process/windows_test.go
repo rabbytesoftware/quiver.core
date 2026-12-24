@@ -121,9 +121,9 @@ func TestWindowsProcess_ShellWrap_UnquotedCommandsStillRun(
 	}
 }
 
-// The wiring, not just the string: a shell-wrapped step must carry CmdLine, or
-// syscall.StartProcess falls back to makeCmdLine and escapes the command again.
-func TestWindowsProcess_ShellWrap_SetsCmdLine(t *testing.T) {
+func TestWindowsProcess_ShellWrap_SetsCmdLine(
+	t *testing.T,
+) {
 	config := models.NewConfig([]string{desktopProbe})
 	config.ShellWrap = true
 
@@ -150,9 +150,9 @@ func TestWindowsProcess_ShellWrap_SetsCmdLine(t *testing.T) {
 	}
 }
 
-// A step that is not shell-wrapped runs an executable directly, where go's
-// escaping is the correct escaping. Nothing may override it there.
-func TestWindowsProcess_WithoutShellWrap_LeavesCmdLineEmpty(t *testing.T) {
+func TestWindowsProcess_WithoutShellWrap_LeavesCmdLineEmpty(
+	t *testing.T,
+) {
 	config := models.NewConfig([]string{"cmd.exe", "/C", "exit 0"})
 
 	proc, err := newProcess(context.Background(), config)
@@ -178,10 +178,9 @@ func TestWindowsProcess_WithoutShellWrap_LeavesCmdLineEmpty(t *testing.T) {
 	}
 }
 
-// A step's shell must not get a console window of its own: with a daemon that
-// has no console (started detached, as self-update starts one) Windows gives
-// every console child a new, visible one.
-func TestWindowsProcess_StepsAreCreatedWithoutAConsoleWindow(t *testing.T) {
+func TestWindowsProcess_StepsAreCreatedWithoutAConsoleWindow(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name      string
 		shellWrap bool
@@ -192,28 +191,20 @@ func TestWindowsProcess_StepsAreCreatedWithoutAConsoleWindow(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			config := models.NewConfig(tc.command)
 			config.ShellWrap = tc.shellWrap
 
-			proc, err := newProcess(context.Background(), config)
-			if err != nil {
-				t.Fatalf("newProcess() error = %v", err)
-			}
-
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if err := proc.Wait(ctx); err != nil {
-				t.Fatalf("Wait() error = %v", err)
-			}
+			proc, err := newProcess(t.Context(), config)
+			require.NoError(t, err)
+			require.NoError(t, proc.Wait(t.Context()))
 
 			attrs := proc.(*windowsProcess).cmd.SysProcAttr
-			if attrs == nil || attrs.CreationFlags&windows.CREATE_NO_WINDOW == 0 {
-				t.Errorf("SysProcAttr = %+v, want CREATE_NO_WINDOW set", attrs)
-			}
-			if attrs != nil && attrs.HideWindow {
-				t.Error("HideWindow is set, which would hide the window of a GUI program a step starts")
-			}
+			require.NotNil(t, attrs)
+			require.NotZero(t, attrs.CreationFlags&windows.CREATE_NO_WINDOW)
+			require.False(t, attrs.HideWindow, "it would hide the window of a program with one")
 		})
 	}
 }

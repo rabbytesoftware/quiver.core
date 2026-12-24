@@ -101,3 +101,12 @@ func TestEcho(
 	_, err := io.Copy(os.Stdout, os.Stdin)
 	require.NoError(t, err)
 }
+
+func TestPID_NotStarted_IsZero(
+	t *testing.T,
+) {
+	base, err := newBaseProcess(t.Context(), models.NewConfig([]string{"app"}))
+
+	require.NoError(t, err)
+	assert.Zero(t, base.PID())
+}

@@ -94,11 +94,8 @@ func pathOf(
 	pid int,
 ) (string, error) {
 	raw, err := unix.SysctlRaw(processString, pid)
-	if err != nil {
-		return "", fmt.Errorf("proclist: path of %d: %w", pid, err)
-	}
-	if len(raw) < argcSize {
-		return "", fmt.Errorf("proclist: path of %d: %w", pid, ErrNotRunning)
+	if err != nil || len(raw) < argcSize {
+		return "", fmt.Errorf("%w: %d", ErrNotRunning, pid)
 	}
 	path, _, _ := bytes.Cut(raw[argcSize:], []byte{0})
 	return string(path), nil
