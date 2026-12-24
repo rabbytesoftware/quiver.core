@@ -26,12 +26,18 @@ func TestBudget_Spend(
 		) {
 			b := &budget{limit: 10, ended: func() error { return tc.ended }}
 
-			var err error
-			for _, bytes := range tc.spend {
-				err = b.spend(bytes)
-			}
-
-			assert.ErrorIs(t, err, tc.want)
+			assert.ErrorIs(t, spendAll(b, tc.spend), tc.want)
 		})
 	}
+}
+
+func spendAll(
+	b *budget,
+	amounts []int,
+) error {
+	var err error
+	for _, bytes := range amounts {
+		err = b.spend(bytes)
+	}
+	return err
 }

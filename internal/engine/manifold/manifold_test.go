@@ -1384,6 +1384,37 @@ func TestResolveArrowAtCommit_NoSeparateRefToFallBackTo_FetchesOnce(t *testing.T
 	}
 }
 
+func TestResolveArrowAtCommit_WhatTheRefCannotChange_IsAskedOnce(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		err  error
+	}{
+		{name: "the repository is too large", err: resolver.ErrRepositoryTooLarge},
+		{name: "the manifest is too large", err: resolver.ErrManifestTooLarge},
+		{name: "the host asks to wait", err: &resolver.HostBusyError{RetryAfter: time.Minute}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			const commit = "9dd0b18"
+			ns := domain.Namespace("git.example.org/u/r@stable")
+			rsv := &stubResolver{arrowErr: tc.err}
+
+			_, _, _, err := commitManifold(rsv, nil).ResolveArrowAtCommit(context.Background(), ns, "v1.0.0", commit)
+
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v, want %v", err, tc.err)
+			}
+			if want := []domain.Namespace{ns.WithRef(commit)}; !slices.Equal(rsv.arrowRequests, want) {
+				t.Errorf("requests = %v, want %v", rsv.arrowRequests, want)
+			}
+		})
+	}
+}
+
 func TestResolveArrowAtCommit_BothFetchesFail_ReturnsTheError(t *testing.T) {
 	rsv := &stubResolver{arrowErr: resolvers.ErrNotFound}
 	m := commitManifold(rsv, nil)

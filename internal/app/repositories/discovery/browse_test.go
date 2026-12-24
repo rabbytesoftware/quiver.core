@@ -444,13 +444,18 @@ func gitHost(
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
 	asked := make(chan struct{}, 1000)
-	go func() {
-		for conn, err := ln.Accept(); err == nil; conn, err = ln.Accept() {
-			asked <- struct{}{}
-			_ = conn.Close()
-		}
-	}()
+	go hangUpOnAll(ln, asked)
 	return ln.Addr().String(), asked
+}
+
+func hangUpOnAll(
+	ln net.Listener,
+	asked chan<- struct{},
+) {
+	for conn, err := ln.Accept(); err == nil; conn, err = ln.Accept() {
+		asked <- struct{}{}
+		_ = conn.Close()
+	}
 }
 
 func TestBrowse_ManyRepositoriesWithoutAManifest_ClonesNone(
@@ -473,11 +478,7 @@ func TestBrowse_ManyRepositoriesWithoutAManifest_ClonesNone(
 			git, asked := gitHost(t)
 			lookup := answerAll(t, tc.status)
 			m := manifold.NewWithResolvers(manifoldresolver.New(time.Minute, lookup, t.TempDir()), &mocks.CloneOnlyHost{}, lookup)
-			p := &stubProvider{host: git}
-			for i := range repositories {
-				ns := domain.Namespace(fmt.Sprintf("%s/popular/repo-%d", git, i))
-				p.unmarkedCandidates = append(p.unmarkedCandidates, provider.Candidate{Namespace: ns, DefaultBranch: tc.branch})
-			}
+			p := &stubProvider{host: git, unmarkedCandidates: popularOn(git, tc.branch, repositories)}
 			d, err := discovery.New([]provider.Provider{p}, m, newVault(t), neverKnown, discovery.Config{})
 			require.NoError(t, err)
 			outcome, err := d.Browse(context.Background(), discovery.BrowseRequest{

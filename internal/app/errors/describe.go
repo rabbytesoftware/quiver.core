@@ -94,6 +94,9 @@ func fetchFailedSentence(
 	if errors.Is(err, resolver.ErrRepositoryTooLarge) {
 		return "fetch failed: the repository is too large"
 	}
+	if errors.Is(err, resolver.ErrManifestTooLarge) {
+		return "fetch failed: the manifest is too large"
+	}
 	return ErrFetchFailed.Error()
 }
 

@@ -345,7 +345,9 @@ A second Core waits as long as the phases above can take, because after a self-u
 
 ### One Core for a socket
 
-A Core binds its socket file a moment before it listens on it. A second Core that dials in between is refused exactly as it is by the file a crash left behind, so an unanswered file says nothing about its owner. Whoever listens on a socket therefore holds an exclusive lock on the file beside it, `quiver.sock.lock` for `quiver.sock` (`core/gateway/transports`, over `core/filelock`), from before it looks at the socket file until it has closed the listener. Who doesn't get the lock says that a daemon is already running and leaves at once. Only the holder may take an unanswered socket file for a leftover and remove it.
+A Core binds its socket file a moment before it listens on it. A second Core that dials in between is refused exactly as it is by the file a crash left behind, so an unanswered file says nothing about its owner. Whoever listens on a socket therefore holds an exclusive lock on the file beside it, `quiver.sock.lock` for `quiver.sock` (`core/gateway/transports`, over `core/filelock`), from before it looks at the socket file until it has closed the listener. Who doesn't get the lock says that a daemon is already running and leaves at once. Only the holder may take a socket file for a leftover and remove it, and only when the connection is refused: a full backlog means that somebody listens, and any other failure to dial says nothing, so the file stays.
+
+Who closes lets go of the lock right after its file is gone. A successor can't lose in between: a self-update starts the new Core only when the old process has ended, and with it every lock it held, and whoever else sees that the socket is gone still has to start a process before that one asks for the lock.
 
 The file of the lock stays, like `core.lock`. A Core of an earlier version holds no such lock, so the holder still dials before it removes anything, and an earlier version started at the same instant can still take the socket file of a newer one. When it closes, it removes the socket file only if that is still the one it bound.
 

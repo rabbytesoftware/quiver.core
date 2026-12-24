@@ -45,10 +45,7 @@ func TestCommitOf(
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
-			offer.Capabilities = capability.NewList()
-			if tc.serves {
-				require.NoError(t, offer.Capabilities.Set(capability.AllowReachableSHA1InWant))
-			}
+			offer.Capabilities = capabilities(t, tc.serves)
 
 			got, err := commitOf(offer, tc.ref)
 
@@ -62,4 +59,20 @@ func hash(
 	digit string,
 ) plumbing.Hash {
 	return plumbing.NewHash(digit + "000000000000000000000000000000000000000")
+}
+
+func capabilities(
+	t *testing.T,
+	servesCommits bool,
+	others ...capability.Capability,
+) *capability.List {
+	t.Helper()
+	offered := capability.NewList()
+	if servesCommits {
+		others = append(others, capability.AllowReachableSHA1InWant)
+	}
+	for _, other := range others {
+		require.NoError(t, offered.Set(other))
+	}
+	return offered
 }

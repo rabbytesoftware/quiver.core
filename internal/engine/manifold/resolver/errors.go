@@ -23,3 +23,5 @@ var ErrFetchFailed = resolvers.ErrFetchFailed
 var ErrRepositoryTooLarge = resolvers.ErrRepositoryTooLarge
 
 type HostBusyError = resolvers.HostBusyError
+
+var ErrManifestTooLarge = resolvers.ErrManifestTooLarge

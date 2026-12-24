@@ -39,15 +39,20 @@ func TestAsked(
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
-			headers := http.Header{}
-			for name, value := range tc.headers {
-				headers.Set(name, value)
-			}
-
-			wait, isAsked := throttle.Asked(tc.status, headers, now)
+			wait, isAsked := throttle.Asked(tc.status, headersOf(tc.headers), now)
 
 			assert.Equal(t, tc.wait, wait)
 			assert.Equal(t, tc.isAsked, isAsked)
 		})
 	}
+}
+
+func headersOf(
+	values map[string]string,
+) http.Header {
+	headers := http.Header{}
+	for name, value := range values {
+		headers.Set(name, value)
+	}
+	return headers
 }

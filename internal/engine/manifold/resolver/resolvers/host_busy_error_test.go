@@ -52,6 +52,59 @@ func serveRefusals(
 	return server.URL, asked
 }
 
+func everyHostIs(
+	url string,
+) hosts.Lookup {
+	return func(
+		domain.Namespace,
+	) (hosts.Host, bool) {
+		return busyHost{url: url}, true
+	}
+}
+
+func TestHTTPFetcher_AnyFailureEndsTheAsking(
+	t *testing.T,
+) {
+	url, asked := serveRefusals(t, http.StatusBadGateway, "")
+
+	_, _, err := NewHTTP(everyHostIs(url)).
+		Fetch(context.Background(), "github.com/user/repo", []string{"ARROW.md", "arrow.yaml"}, time.Minute)
+
+	require.ErrorIs(t, err, ErrFetchFailed)
+	assert.Len(t, asked, 1)
+}
+
+func TestHTTPFetcher_ManifestSize(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		size int
+		want error
+	}{
+		{name: "as large as it may be", size: manifestLimit},
+		{name: "one byte more", size: manifestLimit + 1, want: ErrManifestTooLarge},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			server := httptest.NewServer(http.HandlerFunc(func(
+				w http.ResponseWriter,
+				_ *http.Request,
+			) {
+				_, _ = w.Write(make([]byte, tc.size))
+			}))
+			t.Cleanup(server.Close)
+
+			_, _, err := NewHTTP(everyHostIs(server.URL)).
+				Fetch(context.Background(), "github.com/user/repo", []string{"ARROW.md"}, time.Minute)
+
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
 func TestHTTPFetcher_HostThatAsksToWait_IsAskedOnce(
 	t *testing.T,
 ) {
@@ -60,11 +113,7 @@ func TestHTTPFetcher_HostThatAsksToWait_IsAskedOnce(
 			t *testing.T,
 		) {
 			url, asked := serveRefusals(t, status, "40")
-			fetcher := NewHTTP(func(
-				domain.Namespace,
-			) (hosts.Host, bool) {
-				return busyHost{url: url}, true
-			})
+			fetcher := NewHTTP(everyHostIs(url))
 
 			_, _, err := fetcher.Fetch(context.Background(), "github.com/user/repo", []string{"ARROW.md", "arrow.yaml"}, time.Minute)
 

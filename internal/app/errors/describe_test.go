@@ -175,6 +175,11 @@ func TestDescribe_WrappedErrors(
 			description{code: "fetch_failed", sentence: "fetch failed: the repository is too large"},
 		},
 		{
+			"a manifest too large says so",
+			fmt.Errorf("add: %w: %w", apperrors.ErrFetchFailed, resolver.ErrManifestTooLarge),
+			description{code: "fetch_failed", sentence: "fetch failed: the manifest is too large"},
+		},
+		{
 			"a state violation says why",
 			fmt.Errorf("uninstall: %w", apperrors.NewStateViolation("stop", "ready")),
 			description{code: "state_violation", sentence: "cannot stop: arrow is ready"},

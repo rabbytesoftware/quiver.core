@@ -417,3 +417,18 @@ func TestNew_RemovesTheClonesAnEarlierCoreLeft(
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 }
+
+func TestNew_WhatGoesThroughGitGoesToTheFolderOfCore(
+	t *testing.T,
+) {
+	home := t.TempDir()
+	c, err := New(context.Background(), WithHomeDir(home))
+	require.NoError(t, err)
+	release(t, c)
+	clones := metadata.GetClonesPathAt(home)
+	require.NoError(t, os.RemoveAll(clones))
+
+	_, _, _, err = c.Manifold.ResolveArrow(context.Background(), "127.0.0.1:1/user/repo")
+
+	assert.ErrorContains(t, err, clones)
+}

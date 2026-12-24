@@ -34,7 +34,7 @@ The `Manifold` interface is the only surface the app layer imports.
 
 The parsing itself is `internal/parser`: translate, the rules before compiling, compile, the rules after. Every error `ParseArrow` returns wraps `ErrInvalidManifest`, so a caller can tell bad content from a failed fetch without reading the text. `ResolveArrow` and `ResolveCollection` hand it what they fetched.
 
-`ResolveArrowAtCommit` is how every install, adoption and advance reads a manifest: at the commit the selector points at (`namespace.WithRef(commit)`), which raw-file hosts serve as a ref. `ref` is the ref that commit was resolved from (`Resolved.Ref`, the update's target ref, or the admitted ref of an adoption). When the fetch at the commit fails for any reason other than an invalid manifest — a self-hosted git server usually serves tags and branches only — it falls back to `namespace.WithRef(ref)`: the resolved ref, never the namespace's own selector, which for a channel or constraint (`stable`, `v1.*`) names no git ref at all. No fallback runs when `ref` is empty or is the commit itself. The ref may have moved since it was resolved. Only the update bracket verifies the commit afterwards (its snapshot re-check before it stamps anything); an add or an adoption on such a host records the snapshot's commit, so a tag that moved in between is simply offered as an update by the next check.
+`ResolveArrowAtCommit` is how every install, adoption and advance reads a manifest: at the commit the selector points at (`namespace.WithRef(commit)`), which raw-file hosts serve as a ref. `ref` is the ref that commit was resolved from (`Resolved.Ref`, the update's target ref, or the admitted ref of an adoption). When the fetch at the commit fails for any reason other than an invalid manifest, a repository or a manifest that is too large, or a host that asks to wait — a self-hosted git server usually serves tags and branches only — it falls back to `namespace.WithRef(ref)`: the resolved ref, never the namespace's own selector, which for a channel or constraint (`stable`, `v1.*`) names no git ref at all. No fallback runs when `ref` is empty or is the commit itself. The ref may have moved since it was resolved. Only the update bracket verifies the commit afterwards (its snapshot re-check before it stamps anything); an add or an adoption on such a host records the snapshot's commit, so a tag that moved in between is simply offered as an update by the next check.
 
 `RepoMetadata` asks the host of the namespace and is `ErrNoHost` when none serves it. `Stars` is nil when the host doesn't say, which is not the same as 0. Only GitHub answers: its repository API, one metered request per repository, whose answer the provider keeps for one hour and whose failure for ten minutes. A repository that moved is followed by its redirect. Every other host is `ErrNoRepoMetadata`. The only caller is the arrow repository's star check ([subscriptions.md](./subscriptions.md)); Fletcher never asks it (§4.1).
 
@@ -108,7 +108,8 @@ URL at that exact ref returns 404 for every candidate, the HTTP fetcher reports
 `resolvers.ErrAbsentAtRef` and the resolver returns `ErrManifestNotFound` without cloning. A
 clone could only confirm the absence, and on large repositories (`astral-sh/uv`,
 `torvalds/linux`) it times out first, which would keep Fletcher from ever running. Any non-404
-answer (5xx, 429, transport failure) on any candidate is a failure, not absence, and git is asked
+answer (5xx, 429, transport failure) on any candidate is a failure, not absence. It ends the asking
+over HTTP, so the other names don't each wait as long again, and git is asked
 next: a person whose network blocks a host's raw files can still add, install and update what they
 name. A refless namespace guesses the host's default branches, so a 404 there is not definitive and
 git still runs. A ref naming a branch trusts the raw 404 too: a manifest
@@ -121,12 +122,20 @@ memory: what arrives goes to disk, and memory takes the index and the deltas bei
 whole: 135 MB, one file of Chromium: 135 MB). A server that offers `filter` and `allow-reachable-sha1-in-want` (GitHub and
 GitLab do) is asked for the commit and its trees without any file, and then for the file. Any
 other server sends the whole snapshot of that one commit. Either goes to a folder of its own under
-`~/.quiver/clones`, which is removed however the fetch ends; what a Core that was killed left there
-is removed when the next one starts. Two run at a time in the whole of Core. The next ones wait, and their own time begins when it is their turn.
-Together the files of one fetch may take 256 MB. More ends it with `ErrRepositoryTooLarge`, and the
+`~/.quiver/clones`, which is removed however the fetch ends. Whoever fetches holds a lock beside its
+folder, so the next Core that starts removes what a killed one left, and nothing that another Core with
+the same home still uses. Two run at a time in the whole of Core. The next ones wait, and their own time begins when it is their turn.
+Together the files of one fetch may take 256 MB, and no file in it may be larger once unpacked. More ends it with `ErrRepositoryTooLarge`, and the
 person reads that the repository is too large. Every read and write of these files asks whether the
 fetch is still wanted, because go-git looks at the context only while it downloads: resolving the
 deltas of a large repository went on long after its time was over.
+
+A server may offer `filter` and still refuse the hash of a file; it is asked for the whole snapshot
+then. A symbolic link is followed inside the repository, a linked folder on the way too. One that leads
+out of it, in a circle or to nothing is no file.
+
+**A manifest has 4 MB at most**, over HTTP and through git. A larger one is `ErrManifestTooLarge`, and
+nobody is asked for it a second time.
 
 Filename candidates per call:
 
@@ -188,7 +197,8 @@ Resolver-side errors:
 | `resolver.ErrNotFound` | Manifest file does not exist at any candidate path on the remote (HTTP 404 or missing path in the fetched tree). |
 | `resolver.ErrManifestNotFound` | Wraps `ErrNotFound`; returned only when **every** fetcher definitively reported the file absent, or when HTTP alone reported it absent at a pinned ref (`resolvers.ErrAbsentAtRef`, see above). A transport, timeout or rate-limit failure on any fetcher that ran keeps its own error instead. This is the only error that lets Fletcher run (§4.1). |
 | `resolver.ErrFetchFailed` | Network/transport failure: non-2xx HTTP status, a failed fetch through git, body read error, etc. |
-| `*resolver.HostBusyError` | Wraps `ErrFetchFailed`: the host answered 429, or 403 with a time to wait, which it carries. The other candidate names are not asked for. |
+| `*resolver.HostBusyError` | Wraps `ErrFetchFailed`: the host answered 429, or 403 with a time to wait, which it carries. The other candidate names are not asked for. Over git only a 429 is seen, because go-git drops the headers of a 403. |
+| `resolver.ErrManifestTooLarge` | Wraps `ErrFetchFailed`: the manifest has more than 4 MB. |
 | `resolver.ErrRepositoryTooLarge` | Wraps `ErrFetchFailed`: a fetch through git passed its limit on disk. |
 | `resolver.ErrUnsupportedPlatform` | Reserved for namespaces whose domain neither HTTP nor git can serve (currently unused — git is universal). |
 

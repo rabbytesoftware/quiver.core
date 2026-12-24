@@ -16,9 +16,9 @@ func TestScratch_Remove_ClosesAndRemovesWhatIsLeft(
 	parent := t.TempDir()
 	s, err := New(parent, 1<<20, noEnd)
 	require.NoError(t, err)
-	left, err := s.disk.Create("left")
+	left, err := diskOf(s).Create("left")
 	require.NoError(t, err)
-	closed, err := s.disk.Create("closed")
+	closed, err := diskOf(s).Create("closed")
 	require.NoError(t, err)
 	require.NoError(t, closed.Close())
 
@@ -49,7 +49,7 @@ func TestScratch_NothingGoesOnOnceNobodyWaits(
 	ctx, leave := context.WithCancel(context.Background())
 	s, err := New(t.TempDir(), 1<<20, ctx.Err)
 	require.NoError(t, err)
-	held, err := s.disk.Create("held")
+	held, err := diskOf(s).Create("held")
 	require.NoError(t, err)
 	_, err = held.Write([]byte("before"))
 	require.NoError(t, err)
@@ -61,4 +61,10 @@ func TestScratch_NothingGoesOnOnceNobodyWaits(
 	_, readingAt := held.ReadAt(make([]byte, 1), 0)
 	assert.Equal(t, []error{context.Canceled, context.Canceled, context.Canceled}, []error{writing, reading, readingAt})
 	assert.NoError(t, s.Remove())
+}
+
+func diskOf(
+	s Scratch,
+) *disk {
+	return s.(*scratch).disk
 }

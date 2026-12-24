@@ -13,15 +13,29 @@ func SetChmod(fn func(string, os.FileMode) error) func() {
 	return func() { chmod = prev }
 }
 
-func NewHeldSocket(
-	path string,
-	listen func(
+const BacklogFull = backlogFull
+
+type Seams struct {
+	Dial func(
 		network string,
 		address string,
-	) (net.Listener, error),
-	remove func(
+	) (net.Conn, error)
+	Listen func(
+		network string,
+		address string,
+	) (net.Listener, error)
+	Remove func(
 		path string,
-	) error,
+	) error
+}
+
+func UsualSeams() Seams {
+	return Seams{Dial: net.Dial, Listen: net.Listen, Remove: os.Remove}
+}
+
+func NewSocketWith(
+	path string,
+	seams Seams,
 ) Transport {
-	return &socketTransport{path: path, listen: listen, remove: remove}
+	return &socketTransport{path: path, dial: seams.Dial, listen: seams.Listen, remove: seams.Remove}
 }

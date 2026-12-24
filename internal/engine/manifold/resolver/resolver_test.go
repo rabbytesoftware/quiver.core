@@ -18,21 +18,27 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver/resolvers"
 )
 
-func TestNew_WithZeroTimeout(t *testing.T) {
+func TestNew_WithZeroTimeout(
+	t *testing.T,
+) {
 	r := New(0, nil, "")
 	if r == nil {
 		t.Fatal("New(0) returned nil")
 	}
 }
 
-func TestNew_WithCustomTimeout(t *testing.T) {
+func TestNew_WithCustomTimeout(
+	t *testing.T,
+) {
 	r := New(10*time.Second, nil, "")
 	if r == nil {
 		t.Fatal("New(10s) returned nil")
 	}
 }
 
-func TestResolveArrow_InvalidNamespace_Empty(t *testing.T) {
+func TestResolveArrow_InvalidNamespace_Empty(
+	t *testing.T,
+) {
 	r := New(5*time.Second, nil, "")
 	_, _, err := r.ResolveArrow(context.Background(), domain.Namespace(""))
 	if err == nil {
@@ -40,7 +46,9 @@ func TestResolveArrow_InvalidNamespace_Empty(t *testing.T) {
 	}
 }
 
-func TestResolveArrow_InvalidNamespace_TwoSegments(t *testing.T) {
+func TestResolveArrow_InvalidNamespace_TwoSegments(
+	t *testing.T,
+) {
 	r := New(5*time.Second, nil, "")
 	_, _, err := r.ResolveArrow(context.Background(), domain.Namespace("github.com/user"))
 	if err == nil {
@@ -48,7 +56,9 @@ func TestResolveArrow_InvalidNamespace_TwoSegments(t *testing.T) {
 	}
 }
 
-func TestResolveCollection_InvalidNamespace_Empty(t *testing.T) {
+func TestResolveCollection_InvalidNamespace_Empty(
+	t *testing.T,
+) {
 	r := New(5*time.Second, nil, "")
 	_, err := r.ResolveCollection(context.Background(), domain.Namespace(""))
 	if err == nil {
@@ -56,7 +66,9 @@ func TestResolveCollection_InvalidNamespace_Empty(t *testing.T) {
 	}
 }
 
-func TestResolveCollection_InvalidNamespace_TwoSegments(t *testing.T) {
+func TestResolveCollection_InvalidNamespace_TwoSegments(
+	t *testing.T,
+) {
 	r := New(5*time.Second, nil, "")
 	_, err := r.ResolveCollection(context.Background(), domain.Namespace("github.com/user"))
 	if err == nil {
@@ -128,10 +140,12 @@ func TestFetchManifest_FirstFetcherWithoutTheManifest(
 		name          string
 		firstErr      error
 		wantData      []byte
+		wantErr       error
 		wantSecondRan bool
 	}{
 		{name: "absent there, the second is asked", firstErr: resolvers.ErrNotFound, wantData: []byte("manifest"), wantSecondRan: true},
 		{name: "failed, the second is asked", firstErr: resolvers.ErrFetchFailed, wantData: []byte("manifest"), wantSecondRan: true},
+		{name: "too large there, too large everywhere", firstErr: resolvers.ErrManifestTooLarge, wantErr: resolvers.ErrManifestTooLarge},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(
@@ -145,7 +159,7 @@ func TestFetchManifest_FirstFetcherWithoutTheManifest(
 
 			data, _, err := r.fetchManifest(context.Background(), "github.com/user/repo", []string{"arrow.yaml"})
 
-			require.NoError(t, err)
+			require.ErrorIs(t, err, tc.wantErr)
 			assert.Equal(t, tc.wantData, data)
 			assert.Equal(t, tc.wantSecondRan, second.called)
 		})
@@ -287,7 +301,9 @@ func TestResolveArrow_WithAUID(t *testing.T) {
 	}
 }
 
-func TestResolveArrow_InvalidNamespace_BadFormat(t *testing.T) {
+func TestResolveArrow_InvalidNamespace_BadFormat(
+	t *testing.T,
+) {
 	r := New(5*time.Second, nil, "")
 	_, _, err := r.ResolveArrow(context.Background(), domain.Namespace("invalid"))
 	if err == nil {
@@ -411,7 +427,9 @@ func TestResolveArrowAt_MarkdownFirst(t *testing.T) {
 	}
 }
 
-func TestResolveArrowAt_EmptyPath_ReturnsError(t *testing.T) {
+func TestResolveArrowAt_EmptyPath_ReturnsError(
+	t *testing.T,
+) {
 	r := New(5*time.Second, nil, "")
 	_, _, err := r.ResolveArrowAt(
 		context.Background(),
@@ -423,7 +441,9 @@ func TestResolveArrowAt_EmptyPath_ReturnsError(t *testing.T) {
 	}
 }
 
-func TestResolveArrowAt_InvalidNamespace_ReturnsError(t *testing.T) {
+func TestResolveArrowAt_InvalidNamespace_ReturnsError(
+	t *testing.T,
+) {
 	r := New(5*time.Second, nil, "")
 	_, _, err := r.ResolveArrowAt(context.Background(), domain.Namespace("invalid"), "tools/x")
 	if err == nil {
@@ -502,6 +522,17 @@ func statusServer(
 	}
 }
 
+func requireAll(
+	t *testing.T,
+	err error,
+	wanted []error,
+) {
+	t.Helper()
+	for _, want := range wanted {
+		require.ErrorIs(t, err, want)
+	}
+}
+
 func TestFetchManifest_ClassifiesAbsence(
 	t *testing.T,
 ) {
@@ -537,9 +568,7 @@ func TestFetchManifest_ClassifiesAbsence(
 
 			_, _, err := r.ResolveArrow(context.Background(), tc.namespace)
 
-			for _, want := range tc.wantIs {
-				require.ErrorIs(t, err, want)
-			}
+			requireAll(t, err, tc.wantIs)
 			assert.Equal(t, tc.wantManifestMiss, errors.Is(err, ErrManifestNotFound))
 			assert.Equal(t, tc.wantGitRan, git.called)
 		})

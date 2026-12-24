@@ -41,12 +41,7 @@ func TestBrowse_HostThatAsksToWait_IsNotAskedForTheRest(
 		) {
 			p := browseProvider(tc.found...)
 			p.unmarkedErr = tc.searchErr
-			m := &stubManifold{snapshotErr: tc.snapshotErr, resolve: func(
-				context.Context,
-				domain.Namespace,
-			) (*domain.Arrow, []byte, string, error) {
-				return nil, nil, "", tc.resolveErr
-			}}
+			m := &stubManifold{snapshotErr: tc.snapshotErr, resolve: failsWith(tc.resolveErr)}
 			d := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, oneAtATime)
 
 			outcome, err := d.Browse(context.Background(), discovery.BrowseRequest{
@@ -62,7 +57,34 @@ func TestBrowse_HostThatAsksToWait_IsNotAskedForTheRest(
 	}
 }
 
+func failsWith(
+	err error,
+) func(
+	context.Context,
+	domain.Namespace,
+) (*domain.Arrow, []byte, string, error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, []byte, string, error) {
+		return nil, nil, "", err
+	}
+}
+
 func ignore(
 	_ discovery.Result,
 ) {
+}
+
+func popularOn(
+	host string,
+	branch string,
+	repositories int,
+) []provider.Candidate {
+	found := make([]provider.Candidate, repositories)
+	for i := range found {
+		ns := domain.Namespace(fmt.Sprintf("%s/popular/repo-%d", host, i))
+		found[i] = provider.Candidate{Namespace: ns, DefaultBranch: branch}
+	}
+	return found
 }

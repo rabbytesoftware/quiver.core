@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"sync"
 	"time"
 
@@ -55,32 +54,14 @@ func NewRefresher(
 func (r *refresher) Refresh(
 	ctx context.Context,
 ) error {
-	var errs []error
-	busy := map[string]time.Duration{}
-	replaced := 0
-
+	p := &pass{refresher: r, busy: map[string]time.Duration{}}
 	for _, shelf := range r.cfg.Shelves {
-		if err := ctx.Err(); err != nil {
-			errs = append(errs, fmt.Errorf("recommendation: refresh: %w", err))
-			break
-		}
-		if shelf.asksOneOf(busy) {
-			continue
-		}
-		swapped, err := r.refreshShelf(ctx, shelf, busy)
-		errs = append(errs, err)
-		if swapped {
-			replaced++
-		}
+		p.take(ctx, shelf)
 	}
-
-	if replaced > 0 {
+	if p.replaced > 0 {
 		r.cfg.Hooks.Fire(ctx)
 	}
-	if len(busy) > 0 {
-		errs = append(errs, &HostsBusyError{RetryAfter: slices.Max(slices.Collect(maps.Values(busy)))})
-	}
-	return errors.Join(errs...)
+	return p.outcome(ctx)
 }
 
 func (r *refresher) refreshShelf(

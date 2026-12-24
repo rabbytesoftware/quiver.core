@@ -7,13 +7,13 @@ import (
 	"io"
 
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/go-git/go-git/v5/plumbing/format/packfile"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp/capability"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp/sideband"
-	"github.com/go-git/go-git/v5/plumbing/storer"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/plumbing/transport/client"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver/resolvers/internal/repofile/internal/scratch"
 )
 
 type remote struct {
@@ -34,7 +34,7 @@ func (r *remote) session() (transport.UploadPackSession, error) {
 
 func (r *remote) fetch(
 	ctx context.Context,
-	into storer.Storer,
+	into scratch.Scratch,
 	want func(
 		offer *packp.AdvRefs,
 	) (*packp.UploadPackRequest, error),
@@ -58,7 +58,7 @@ func (r *remote) fetch(
 		return err
 	}
 	defer func() { err = errors.Join(err, answer.Close()) }()
-	return packfile.UpdateObjectStorage(into, unwrapped(request.Capabilities, answer))
+	return into.Take(unwrapped(request.Capabilities, answer))
 }
 
 func unwrapped(

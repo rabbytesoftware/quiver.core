@@ -14,6 +14,7 @@ import (
 
 const (
 	repositoryLimit = 256 << 20
+	manifestLimit   = 4 << 20
 	fetchesAtOnce   = 2
 )
 
@@ -24,7 +25,14 @@ type gitFetcher struct {
 func NewGit(
 	folder string,
 ) Fetcher {
-	return &gitFetcher{files: repofile.New(folder, repositoryLimit, fetchesAtOnce)}
+	limits := repofile.Limits{Repository: repositoryLimit, File: manifestLimit, AtOnce: fetchesAtOnce}
+	return &gitFetcher{files: repofile.New(folder, limits)}
+}
+
+func RemoveLeftClones(
+	folder string,
+) error {
+	return repofile.Sweep(folder)
 }
 
 func (g *gitFetcher) CanResolve(
@@ -53,6 +61,9 @@ func wrapFetchErr(
 ) error {
 	if errors.Is(err, repofile.ErrNoFile) || errors.Is(err, transport.ErrRepositoryNotFound) {
 		return fmt.Errorf("%w: %s: %w", ErrNotFound, url, err)
+	}
+	if errors.Is(err, repofile.ErrFileTooLarge) {
+		return fmt.Errorf("%w: %s: %w", ErrManifestTooLarge, url, err)
 	}
 	if errors.Is(err, repofile.ErrTooLarge) {
 		return fmt.Errorf("%w: %s: %w", ErrRepositoryTooLarge, url, err)

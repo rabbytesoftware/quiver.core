@@ -1,7 +1,9 @@
 package repofile_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"math/rand/v2"
 	"net/http"
@@ -9,12 +11,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
+	"github.com/go-git/go-git/v5/plumbing/transport"
+	"github.com/go-git/go-git/v5/plumbing/transport/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -22,9 +30,13 @@ import (
 )
 
 const (
-	plenty       = 64 << 20
-	little       = 512 << 10
-	otherContent = 1 << 20
+	plenty     = 64 << 20
+	little     = 512 << 10
+	much       = 1 << 20
+	fileLimit  = 64 << 10
+	servesAny  = "[uploadpack]\n\tallowFilter = true\n\tallowAnySHA1InWant = true\n"
+	refusesOne = servesAny + "# and refuses a file by its hash\n"
+	servesAll  = ""
 )
 
 var signature = &object.Signature{Name: "test", Email: "test@example.org"}
@@ -39,26 +51,55 @@ func repository(
 	require.NoError(t, err)
 	appendTo(t, filepath.Join(dir, ".git", "config"), config)
 
-	noise := make([]byte, otherContent)
-	chacha := rand.NewChaCha8([32]byte{})
-	_, err = chacha.Read(noise)
-	require.NoError(t, err)
 	released := commit(t, repo, dir, map[string]string{
 		"arrow.yaml":      "released",
 		"tools/deep.yaml": "nested",
-		"assets/large":    string(noise),
+		"assets/large":    noise(t),
+		"assets/endless":  strings.Repeat("0", much),
 	})
 	_, err = repo.CreateTag("v1.0.0", released, &gogit.CreateTagOptions{Tagger: signature, Message: "annotated"})
 	require.NoError(t, err)
 	_, err = repo.CreateTag("light", released, nil)
 	require.NoError(t, err)
+	link(t, dir, "ARROW.md", "tools/deep.yaml")
+	link(t, dir, "folder", "tools")
+	link(t, dir, "tools/up.yaml", "../arrow.yaml")
+	link(t, dir, "tools/through.yaml", "../folder/up.yaml")
+	link(t, dir, "circle", "circle")
+	link(t, dir, "out", "../../etc/passwd")
+	link(t, dir, "absolute", "/etc/passwd")
+	link(t, dir, "nowhere", "gone")
+	link(t, dir, "itself", ".")
 	commit(t, repo, dir, map[string]string{"arrow.yaml": "newest"})
-	return serve(t, dir)
+	return serve(t, dir, config == refusesOne)
+}
+
+func noise(
+	t *testing.T,
+) string {
+	t.Helper()
+	content := make([]byte, much)
+	_, err := rand.NewChaCha8([32]byte{}).Read(content)
+	require.NoError(t, err)
+	return string(content)
+}
+
+func link(
+	t *testing.T,
+	dir string,
+	name string,
+	target string,
+) {
+	t.Helper()
+	if err := os.Symlink(target, filepath.Join(dir, filepath.FromSlash(name))); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
 }
 
 func serve(
 	t *testing.T,
 	dir string,
+	refusesFiles bool,
 ) string {
 	t.Helper()
 	git, err := exec.LookPath("git")
@@ -71,13 +112,18 @@ func serve(
 		r *http.Request,
 	) {
 		_, _ = io.WriteString(w, "001e# service=git-upload-pack\n0000")
-		uploadPack(w, r, exec.Command(git, "upload-pack", "--stateless-rpc", "--advertise-refs", dir))
+		uploadPack(w, r.Body, exec.Command(git, "upload-pack", "--stateless-rpc", "--advertise-refs", dir))
 	})
 	mux.HandleFunc("POST /git-upload-pack", func(
 		w http.ResponseWriter,
 		r *http.Request,
 	) {
-		uploadPack(w, r, exec.Command(git, "upload-pack", "--stateless-rpc", dir))
+		wanted, err := io.ReadAll(r.Body)
+		if err != nil || refusesFiles && !bytes.Contains(wanted, []byte("deepen")) {
+			_, _ = io.WriteString(w, "0020ERR upload-pack: not our ref")
+			return
+		}
+		uploadPack(w, bytes.NewReader(wanted), exec.Command(git, "upload-pack", "--stateless-rpc", dir))
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -86,10 +132,10 @@ func serve(
 
 func uploadPack(
 	w io.Writer,
-	r *http.Request,
+	wanted io.Reader,
 	serving *exec.Cmd,
 ) {
-	serving.Stdin = r.Body
+	serving.Stdin = wanted
 	serving.Stdout = w
 	_ = serving.Run()
 }
@@ -107,9 +153,8 @@ func commit(
 		path := filepath.Join(dir, filepath.FromSlash(name))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-		_, err = tree.Add(name)
-		require.NoError(t, err)
 	}
+	require.NoError(t, tree.AddWithOptions(&gogit.AddOptions{All: true}))
 	made, err := tree.Commit("change", &gogit.CommitOptions{Author: signature})
 	require.NoError(t, err)
 	return made
@@ -139,35 +184,44 @@ func assertEmpty(
 func TestRepoFile_Read(
 	t *testing.T,
 ) {
-	const servesFiles = "[uploadpack]\n\tallowFilter = true\n\tallowAnySHA1InWant = true\n"
-	const servesAll = ""
 	testCases := []struct {
 		name   string
-		config string
 		limit  int64
 		ref    string
 		paths  []string
 		want   string
 		at     string
 		err    error
+		config string
 	}{
 		{name: "no ref is the head", limit: plenty, paths: []string{"arrow.yaml"}, want: "newest", at: "arrow.yaml"},
 		{name: "a branch", limit: plenty, ref: "master", paths: []string{"arrow.yaml"}, want: "newest", at: "arrow.yaml"},
 		{name: "an annotated tag", limit: plenty, ref: "v1.0.0", paths: []string{"arrow.yaml"}, want: "released", at: "arrow.yaml"},
 		{name: "a light tag", limit: plenty, ref: "light", paths: []string{"arrow.yaml"}, want: "released", at: "arrow.yaml"},
-		{name: "the first path there is", limit: plenty, paths: []string{"ARROW.md", "tools/deep.yaml", "arrow.yaml"}, want: "nested", at: "tools/deep.yaml"},
-		{name: "one file of a large repository", config: servesFiles, limit: little, ref: "v1.0.0", paths: []string{"ARROW.md", "arrow.yaml"}, want: "released", at: "arrow.yaml"},
-		{name: "a server that serves no single files", config: servesAll, limit: little, paths: []string{"arrow.yaml"}, err: repofile.ErrTooLarge},
-		{name: "no such file", config: servesFiles, limit: plenty, paths: []string{"ARROW.md", "tools"}, err: repofile.ErrNoFile},
+		{name: "the first path there is", limit: plenty, paths: []string{"gone.md", "tools/deep.yaml", "arrow.yaml"}, want: "nested", at: "tools/deep.yaml"},
+		{name: "one file of a large repository", config: servesAny, limit: little, ref: "v1.0.0", paths: []string{"ARROW.md", "arrow.yaml"}, want: "released", at: "arrow.yaml"},
+		{name: "a server that offers no single files", config: servesAll, limit: little, paths: []string{"arrow.yaml"}, err: repofile.ErrTooLarge},
+		{name: "a server that refuses the single file sends all", config: refusesOne, limit: plenty, paths: []string{"arrow.yaml"}, want: "newest", at: "arrow.yaml"},
+		{name: "which has its limit too", config: refusesOne, limit: little, paths: []string{"arrow.yaml"}, err: repofile.ErrTooLarge},
+		{name: "a file that is small only while it is packed", config: servesAny, limit: plenty, paths: []string{"assets/endless"}, err: repofile.ErrFileTooLarge},
+		{name: "and larger than a repository may be", config: servesAny, limit: little, paths: []string{"assets/endless"}, err: repofile.ErrTooLarge},
+		{name: "a link", config: servesAny, limit: plenty, paths: []string{"ARROW.md", "arrow.yaml"}, want: "nested", at: "ARROW.md"},
+		{name: "a link on a server that sends all", limit: plenty, paths: []string{"ARROW.md"}, want: "nested", at: "ARROW.md"},
+		{name: "a linked folder", config: servesAny, limit: plenty, paths: []string{"folder/deep.yaml"}, want: "nested", at: "folder/deep.yaml"},
+		{name: "links through links", config: servesAny, limit: plenty, paths: []string{"folder/through.yaml"}, want: "newest", at: "folder/through.yaml"},
+		{name: "links that lead to no file", config: servesAny, limit: plenty, paths: []string{"circle", "out", "absolute", "nowhere", "itself", "folder"}, err: repofile.ErrNoFile},
+		{name: "no such file", config: servesAny, limit: plenty, paths: []string{"gone.md", "tools", "arrow.yaml/deeper"}, err: repofile.ErrNoFile},
 		{name: "no such ref", limit: plenty, ref: "v9", paths: []string{"arrow.yaml"}, err: repofile.ErrNoRef},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
+			t.Parallel()
 			folder := t.TempDir()
+			limits := repofile.Limits{Repository: tc.limit, File: fileLimit, AtOnce: 1}
 
-			content, path, err := repofile.New(folder, tc.limit, 1).
+			content, path, err := repofile.New(folder, limits).
 				Read(context.Background(), repository(t, tc.config), tc.ref, tc.paths, time.Hour)
 
 			require.ErrorIs(t, err, tc.err)
@@ -181,34 +235,40 @@ func TestRepoFile_Read(
 func TestRepoFile_Read_WhoComesWhileAllAreBusyWaits(
 	t *testing.T,
 ) {
-	asked := make(chan struct{}, 10)
-	server := httptest.NewServer(http.HandlerFunc(func(
-		_ http.ResponseWriter,
-		r *http.Request,
-	) {
-		asked <- struct{}{}
-		<-r.Context().Done()
-	}))
-	defer server.Close()
+	host := installHeldHost(t)
 	folder := t.TempDir()
-	files := repofile.New(folder, plenty, 1)
-	working, stop := context.WithCancel(context.Background())
-	first := make(chan error, 1)
-	go func() {
-		_, _, err := files.Read(working, server.URL, "", []string{"arrow.yaml"}, time.Hour)
-		first <- err
-	}()
-	<-asked
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		files := repofile.New(folder, repofile.Limits{Repository: plenty, File: fileLimit, AtOnce: 2})
+		host.asked, host.letGo = make(chan struct{}, 3), make(chan struct{})
+		var reading sync.WaitGroup
+		for range 3 {
+			reading.Go(func() { readFromHeld(t, files) })
+		}
 
+		synctest.Wait()
+		atFirst := len(host.asked)
+		host.letGo <- struct{}{}
+		synctest.Wait()
+		afterOneLeft := len(host.asked)
+		close(host.letGo)
+		reading.Wait()
+
+		assert.Equal(t, []int{2, 3}, []int{atFirst, afterOneLeft})
+	})
+}
+
+func TestRepoFile_Read_WhoLeavesWhileWaitingIsNotServed(
+	t *testing.T,
+) {
 	left, leave := context.WithCancel(context.Background())
 	leave()
-	_, _, err := files.Read(left, server.URL, "", []string{"arrow.yaml"}, time.Hour)
+	files := repofile.New(t.TempDir(), repofile.Limits{})
 
-	require.ErrorIs(t, err, context.Canceled)
-	assert.Empty(t, asked, "the second never reached the host")
-	stop()
-	require.ErrorIs(t, <-first, context.Canceled)
-	assertEmpty(t, folder)
+	_, _, err := files.Read(left, "http://127.0.0.1:1/r", "", nil, time.Hour)
+
+	assert.ErrorIs(t, err, context.Canceled)
 }
 
 func TestRepoFile_Read_NoRoom(
@@ -216,7 +276,8 @@ func TestRepoFile_Read_NoRoom(
 ) {
 	missing := filepath.Join(t.TempDir(), "gone")
 
-	_, _, err := repofile.New(missing, plenty, 1).Read(context.Background(), "http://127.0.0.1:1/r", "", nil, time.Hour)
+	_, _, err := repofile.New(missing, repofile.Limits{AtOnce: 1}).
+		Read(context.Background(), "http://127.0.0.1:1/r", "", nil, time.Hour)
 
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
@@ -233,9 +294,56 @@ func TestRepoFile_Read_EndsWithItsTime(
 	defer server.Close()
 	folder := t.TempDir()
 
-	_, _, err := repofile.New(folder, plenty, 1).
+	_, _, err := repofile.New(folder, repofile.Limits{Repository: plenty, File: fileLimit, AtOnce: 1}).
 		Read(context.Background(), server.URL, "", []string{"arrow.yaml"}, time.Nanosecond)
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assertEmpty(t, folder)
+}
+
+var errHeldHost = errors.New("the held host has nothing")
+
+type heldHost struct {
+	transport.Transport
+	transport.UploadPackSession
+	asked chan struct{}
+	letGo chan struct{}
+}
+
+func installHeldHost(
+	t *testing.T,
+) *heldHost {
+	t.Helper()
+	host := &heldHost{}
+	client.InstallProtocol("held", host)
+	t.Cleanup(func() { client.InstallProtocol("held", nil) })
+	return host
+}
+
+func (h *heldHost) NewUploadPackSession(
+	_ *transport.Endpoint,
+	_ transport.AuthMethod,
+) (transport.UploadPackSession, error) {
+	return h, nil
+}
+
+func (h *heldHost) AdvertisedReferencesContext(
+	_ context.Context,
+) (*packp.AdvRefs, error) {
+	h.asked <- struct{}{}
+	<-h.letGo
+	return nil, errHeldHost
+}
+
+func (h *heldHost) Close() error {
+	return nil
+}
+
+func readFromHeld(
+	t *testing.T,
+	files repofile.RepoFile,
+) {
+	t.Helper()
+	_, _, err := files.Read(context.Background(), "held://host/repo", "", []string{"arrow.yaml"}, time.Hour)
+	assert.ErrorIs(t, err, errHeldHost)
 }
