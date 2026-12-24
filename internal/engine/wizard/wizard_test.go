@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -219,6 +220,7 @@ func TestStart_FetchChecksumMismatch_FailedEventCarriesSentinel(
 	var failure error
 	exec := newTestWizard(t).Start(context.Background(), req)
 	for e := range exec.Events() {
+		e.Answer(nil)
 		if e.Kind == EventKindStepFailed {
 			failure = e.Err
 		}
@@ -265,11 +267,11 @@ func TestWizard_EndProcess_EndsIt(
 	req.Method = domain.MethodExecute
 	run := w.Start(t.Context(), req)
 
-	for ev := range run.Events() {
-		endOnPID(t, w, ev)
-	}
+	process := awaitProgram(run, 1)
+	assert.True(t, w.IsSameProcess(process.ProcessID))
+	require.NoError(t, w.EndProcess(context.Background(), process))
 
-	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, run.Outcome())
+	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, collectEvents(run).Outcome)
 }
 
 func TestWizard_Start_EveryRunStepPrintsToTheFile(
@@ -353,6 +355,7 @@ func TestStop_RunHasMoreSteps_NoneOfThemBegins(
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, runSync(t.Context(), w, stopRequest(req)).Outcome)
 
 	for ev := range run.Events() {
+		ev.Answer(nil)
 		assert.NotEqual(t, EventKindStepStarted, ev.Kind)
 		if ev.Kind != EventKindPID {
 			continue
@@ -384,4 +387,101 @@ func TestStart_StepOfAMethodBesideTheArrow_SignalsItsProgram(
 
 	program.quit()
 	assert.False(t, w.IsSameProcess(program.process))
+}
+
+func TestWizard_Attach_ProcessEnds_OutcomeIsUnknown(
+	t *testing.T,
+) {
+	ticker := newPushedTicker()
+	w, err := New(nil, testExtractMaxBytes, ticker.set)
+	require.NoError(t, err)
+	child := startWaiter(t, os.Args[0])
+	require.True(t, w.IsSameProcess(child.process))
+
+	attached := w.Attach(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: child.process}})
+	ticker.ticks <- time.Time{}
+	child.quit()
+	close(ticker.ticks)
+
+	<-attached.Done()
+	assert.Equal(t, testRecord{Outcome: domainRuntime.ExecutionOutcomeUnknown}, collectEvents(attached))
+	assert.False(t, w.IsSameProcess(child.process))
+}
+
+func TestWizard_Attach_ProgramEnds_NamesTheBrowserThatIsLeft(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	child, browser := startWaiter(t, os.Args[0]), startWaiter(t, os.Args[0])
+	spared := []domainRuntime.ProcessID{browser.process}
+
+	attached := w.Attach(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: child.process, Spared: spared}})
+	child.quit()
+
+	assert.Equal(t, testRecord{Left: spared, Outcome: domainRuntime.ExecutionOutcomeUnknown}, collectEvents(attached))
+}
+
+func TestWizard_Attach_AnotherProcessHasTheNumber_EndsAtOnce(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	child := startWaiter(t, os.Args[0])
+
+	attached := w.Attach(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: child.process.PID, Birth: "another"}}})
+
+	<-attached.Done()
+	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, attached.Outcome())
+	assert.True(t, w.IsSameProcess(child.process))
+}
+
+func TestWizard_Shutdown_StopsFollowingWithoutSayingItEnded(
+	t *testing.T,
+) {
+	ticker := newPushedTicker()
+	w, err := New(nil, testExtractMaxBytes, ticker.set)
+	require.NoError(t, err)
+	child := startWaiter(t, os.Args[0])
+	attached := w.Attach(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: child.process}})
+	ticker.ticks <- time.Time{}
+
+	require.NoError(t, w.Shutdown(t.Context()))
+
+	<-ticker.stopped
+	<-attached.Done()
+	_, more := <-attached.Events()
+	assert.False(t, more)
+	assert.Empty(t, attached.Outcome())
+	late := w.Attach(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: child.process}})
+	<-late.Done()
+	assert.Empty(t, late.Outcome())
+	assert.True(t, w.IsSameProcess(child.process))
+}
+
+func TestWizard_Recognise_OnlyTheArrowsOwnFromBeforeTheRow(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	child := startWaiter(t, os.Args[0])
+	own, now := filepath.Dir(os.Args[0]), time.Now().Add(time.Hour)
+	tests := map[string]struct {
+		request RecogniseRequest
+		want    bool
+	}{
+		"its program is the arrow's":    {RecogniseRequest{PID: child.process.PID, WorkDir: own, Before: now}, true},
+		"it began after the row":        {RecogniseRequest{PID: child.process.PID, WorkDir: own}, false},
+		"it is another's":               {RecogniseRequest{PID: child.process.PID, WorkDir: t.TempDir(), Before: now}, false},
+		"the arrow's folder is unknown": {RecogniseRequest{PID: child.process.PID, Before: now}, false},
+		"nobody has the number":         {RecogniseRequest{WorkDir: own, Before: now}, false},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			process, isRecognised := w.Recognise(t.Context(), tc.request)
+
+			require.Equal(t, tc.want, isRecognised)
+			assert.Equal(t, tc.want, isRecognised && process.ProcessID == child.process)
+		})
+	}
 }

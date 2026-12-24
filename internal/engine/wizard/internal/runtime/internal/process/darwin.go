@@ -9,6 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const zombie = 5
+
 func awaitFirst(
 	pid int,
 ) error {
@@ -39,4 +41,11 @@ func awaitFirst(
 		return nil
 	}
 	return fmt.Errorf("process: wait for %d: %w", pid, err)
+}
+
+func hasEnded(
+	pid int,
+) bool {
+	found, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	return err == nil && found.Proc.P_stat == zombie
 }

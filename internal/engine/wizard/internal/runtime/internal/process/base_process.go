@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"sync"
 	"sync/atomic"
@@ -19,30 +20,33 @@ import (
 )
 
 const (
-	cancelGrace = 5 * time.Second
-	followPoll  = 100 * time.Millisecond
-	stillGoing  = -1
+	followPoll = 100 * time.Millisecond
+	stillGoing = -1
 )
 
 type baseProcess struct {
 	cmd      *exec.Cmd
 	open     Open
 	patience time.Duration
+	grace    time.Duration
 	isApart  func(
 		entry proclist.Entry,
 	) bool
+	record func(
+		process domainRuntime.Process,
+	) error
 	started domainRuntime.Process
 	known   chan struct{}
 	moved   chan domainRuntime.Process
 	done    chan struct{}
 	left    []domainRuntime.ProcessID
 
-	isFirstOver atomic.Bool
-	isKilled    atomic.Bool
+	isKilled atomic.Bool
 
-	mu       sync.RWMutex
-	current  domainRuntime.Process
-	exitCode int
+	mu          sync.RWMutex
+	isFirstOver bool
+	current     domainRuntime.Process
+	exitCode    int
 }
 
 func New(
@@ -51,12 +55,13 @@ func New(
 	family domainRuntime.Family,
 	identify Identify,
 	open Open,
+	grace time.Duration,
 ) (Process, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
 
-	p := newBaseProcess(ctx, config, open)
+	p := newBaseProcess(ctx, config, open, grace)
 	p.started.Family = family
 	if err := p.start(ctx, identify); err != nil {
 		return nil, err
@@ -68,12 +73,15 @@ func newBaseProcess(
 	ctx context.Context,
 	config *models.Config,
 	open Open,
+	grace time.Duration,
 ) *baseProcess {
 	p := &baseProcess{
 		cmd:      commandOf(ctx, config),
 		open:     open,
 		patience: config.Patience,
+		grace:    grace,
 		isApart:  config.IsApart,
+		record:   config.Record,
 		known:    make(chan struct{}),
 		moved:    make(chan domainRuntime.Process, 1),
 		done:     make(chan struct{}),
@@ -105,42 +113,113 @@ func (p *baseProcess) start(
 	ctx context.Context,
 	identify Identify,
 ) error {
-	defer close(p.known)
-	if err := p.cmd.Start(); err != nil {
+	held, err := newLeash(p.cmd)
+	if err != nil {
 		return fmt.Errorf("process: start: %w", err)
 	}
+	if err := p.cmd.Start(); err != nil {
+		held.release()
+		return fmt.Errorf("process: start: %w", err)
+	}
+	held.listened()
 
+	if err := p.meet(ctx, identify, held); err != nil {
+		held.release()
+		return p.giveUp(err)
+	}
+	close(p.known)
+	go p.watchExit(ctx, held.release)
+	return nil
+}
+
+func (p *baseProcess) meet(
+	ctx context.Context,
+	identify Identify,
+	held *leash,
+) error {
 	identity, err := identify(p.cmd.Process.Pid)
 	if err != nil {
-		err = errors.Join(fmt.Errorf("process: identify: %w", err), p.cmd.Process.Kill())
-		_ = p.cmd.Wait()
-		return err
+		return fmt.Errorf("process: identify: %w", err)
 	}
 	p.started.ProcessID, p.started.Group = identity, identity.PID
 	p.current = p.started
-	release, err := hold(p.started)
-	if err != nil {
+	if err := held.hold(p.started); err != nil {
 		slog.WarnContext(ctx, "wizard: what a program starts can be told only by who started it", "pid", identity.PID, "err", err)
 	}
-	go p.watchExit(ctx, release)
-	return nil
+	if err := p.record(p.started); err != nil {
+		return fmt.Errorf("process: record %d: %w", identity.PID, err)
+	}
+	return held.letRun(identity.PID)
+}
+
+func (p *baseProcess) giveUp(
+	cause error,
+) error {
+	err := p.endFirst()
+	close(p.known)
+	if err != nil {
+		go p.collect()
+		return errors.Join(cause, err)
+	}
+	p.collect()
+	return cause
+}
+
+func (p *baseProcess) collect() {
+	_ = p.cmd.Wait()
 }
 
 func (p *baseProcess) kill(
 	ctx context.Context,
 ) error {
 	<-p.known
-	if p.patience > 0 && p.isFirstOver.Load() && isToGoOnWithoutUs(ctx) {
+	p.noteKilled(ctx)
+	if !p.isKilled.Load() {
 		return nil
 	}
-	p.isKilled.Store(true)
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelGrace)
-	defer cancel()
-	err := p.open(p.latest()).Signal(ctx, domainstep.SignalKindKill)
-	if errors.Is(err, program.ErrNotRunning) {
-		return nil
+	process := p.latest()
+	err := p.end(ctx, process)
+	if err != nil {
+		slog.WarnContext(ctx, "wizard: a program can't be ended", "pid", process.PID, "program", p.cmd.Path, "err", err)
 	}
 	return err
+}
+
+func (p *baseProcess) noteKilled(
+	ctx context.Context,
+) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	isFirstOver := p.isFirstOver || hasEnded(p.started.PID)
+	isToGoOn := p.patience > 0 && isFirstOver && isToGoOnWithoutUs(ctx)
+	p.isKilled.Store(!isToGoOn)
+}
+
+func (p *baseProcess) noteFirstOver() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.isFirstOver = true
+}
+
+func (p *baseProcess) end(
+	ctx context.Context,
+	process domainRuntime.Process,
+) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.grace)
+	defer cancel()
+	err := p.open(process).Signal(ctx, domainstep.SignalKindKill)
+	if err == nil || errors.Is(err, program.ErrNotRunning) {
+		return nil
+	}
+	return fmt.Errorf("process: end %d: %w", process.PID, err)
+}
+
+func (p *baseProcess) endFirst() error {
+	err := p.cmd.Process.Kill()
+	if err == nil || errors.Is(err, os.ErrProcessDone) {
+		return nil
+	}
+	return fmt.Errorf("process: end %d: %w", p.cmd.Process.Pid, err)
 }
 
 func isToGoOnWithoutUs(
@@ -158,8 +237,14 @@ func (p *baseProcess) Left() []domainRuntime.ProcessID {
 	case <-p.done:
 		return p.left
 	default:
-		return nil
+		return p.stillThere()
 	}
+}
+
+func (p *baseProcess) stillThere() []domainRuntime.ProcessID {
+	all := p.open(p.latest())
+	all.Look()
+	return all.Present()
 }
 
 func (p *baseProcess) latest() domainRuntime.Process {
@@ -200,18 +285,21 @@ func (p *baseProcess) next(
 ) (isOver bool, err error) {
 	select {
 	case <-p.done:
-		return true, nil
+		return true, p.howItEnded(ctx)
 	case process := <-p.moved:
 		moved(process)
 		return false, nil
 	case <-ctx.Done():
-		return true, p.afterItsTime(ctx)
+		return true, p.howItEnded(ctx)
 	}
 }
 
-func (p *baseProcess) afterItsTime(
+func (p *baseProcess) howItEnded(
 	ctx context.Context,
 ) error {
+	if ctx.Err() == nil {
+		return nil
+	}
 	if p.isOverWithoutUs() && isToGoOnWithoutUs(ctx) {
 		return nil
 	}
@@ -219,7 +307,7 @@ func (p *baseProcess) afterItsTime(
 }
 
 func (p *baseProcess) isOverWithoutUs() bool {
-	timer := time.NewTimer(cancelGrace)
+	timer := time.NewTimer(p.grace)
 	defer timer.Stop()
 	select {
 	case <-p.done:
@@ -234,17 +322,70 @@ func (p *baseProcess) watchExit(
 	release func(),
 ) {
 	defer release()
-	if err := awaitFirst(p.started.PID); err != nil {
+	defer close(p.done)
+	ended := make(chan error, 1)
+	go func() { ended <- awaitFirst(p.started.PID) }()
+	if !p.isFirstGone(ctx, ended) {
+		p.left = p.stillThere()
+		go p.reap(ended)
+		return
+	}
+	p.noteFirstOver()
+	p.awaitRest(ctx)
+	p.collect()
+	p.noteExit(p.cmd.ProcessState.ExitCode())
+}
+
+func (p *baseProcess) isFirstGone(
+	ctx context.Context,
+	ended <-chan error,
+) bool {
+	select {
+	case err := <-ended:
+		return p.saw(ctx, err)
+	case <-ctx.Done():
+	}
+
+	lingering, enough := context.WithCancel(context.WithoutCancel(ctx))
+	defer enough()
+	isOver := make(chan bool, 1)
+	go func() { isOver <- p.open(p.latest()).Linger(lingering, followPoll, p.grace, tellNobody) }()
+	select {
+	case err := <-ended:
+		return p.saw(ctx, err)
+	case isGone := <-isOver:
+		return isGone && hasEnded(p.started.PID) && p.saw(ctx, <-ended)
+	}
+}
+
+func (p *baseProcess) saw(
+	ctx context.Context,
+	err error,
+) bool {
+	if err != nil {
 		slog.WarnContext(ctx, "wizard: the end of a program is looked for instead of waited for", "pid", p.started.PID, "err", err)
 	}
-	p.isFirstOver.Store(true)
-	p.awaitRest(ctx)
-	_ = p.cmd.Wait()
+	return true
+}
 
+func tellNobody(
+	domainRuntime.Process,
+) {
+}
+
+func (p *baseProcess) reap(
+	ended <-chan error,
+) {
+	<-ended
+	p.collect()
+}
+
+func (p *baseProcess) noteExit(
+	code int,
+) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.exitCode = p.cmd.ProcessState.ExitCode()
-	close(p.done)
+	p.exitCode = code
 }
 
 func (p *baseProcess) awaitRest(
@@ -257,8 +398,10 @@ func (p *baseProcess) awaitRest(
 
 	rest := p.open(p.started).Without(p.isApart)
 	isOver := rest.Linger(ctx, followPoll, p.patience, p.move)
-	if !isOver && ctx.Err() != nil && !isToGoOnWithoutUs(ctx) {
-		p.followAll(ctx)
+	isCancelled := ctx.Err() != nil && !isToGoOnWithoutUs(ctx)
+	isNobodyToGoOn := p.isKilled.Load() || (!isOver && isCancelled)
+	if isNobodyToGoOn {
+		p.followToTheEnd(ctx)
 		return
 	}
 	p.left = rest.Present()
@@ -271,7 +414,18 @@ func (p *baseProcess) followAll(
 	ctx context.Context,
 ) {
 	all := p.open(p.latest())
-	all.Follow(context.WithoutCancel(ctx), followPoll, p.move)
+	if !all.Follow(ctx, followPoll, p.move) {
+		p.followToTheEnd(ctx)
+		return
+	}
+	p.left = all.Present()
+}
+
+func (p *baseProcess) followToTheEnd(
+	ctx context.Context,
+) {
+	all := p.open(p.latest())
+	all.Linger(context.WithoutCancel(ctx), followPoll, p.grace, p.move)
 	p.left = all.Present()
 }
 

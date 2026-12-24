@@ -43,11 +43,21 @@ func (c EndExecution) EmitEvent(
 	next.Execution = nil
 	next.Process = nil
 	if c.Left != nil {
-		next = row.TakenBack(current, *c.Left)
+		next = goingOn(current, *c.Left)
 	}
 	next.Unended = cmp.Or(c.Unended, current.Unended)
 	next.LastReturn = row.Return(run, c.Outcome)
 	return next
+}
+
+func goingOn(
+	current *domainRuntime.ArrowRuntime,
+	left domainRuntime.Process,
+) domainRuntime.ArrowRuntime {
+	if !left.IsIdentified() {
+		return row.Detached(current, left)
+	}
+	return row.TakenBack(current, left)
 }
 
 func stateAfterEnd(

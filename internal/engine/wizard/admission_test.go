@@ -21,6 +21,7 @@ func TestWizard_Shutdown_CancelsActiveExecution(
 
 	exec := w.Start(context.Background(), newTestReq(newAwaiting(t).step))
 	for ev := range exec.Events() {
+		ev.Answer(nil)
 		if ev.Kind == EventKindPID {
 			go w.Shutdown(context.Background())
 		}
@@ -45,6 +46,7 @@ func TestWizard_Shutdown_DoesNotCancelExecuteMethodExecution(
 	}
 	exec := w.Start(context.Background(), req)
 	for ev := range exec.Events() {
+		ev.Answer(nil)
 		if ev.Kind == EventKindPID {
 			require.NoError(t, w.Shutdown(context.Background()))
 			long.release(t)
@@ -71,6 +73,7 @@ func TestWizard_Shutdown_CancelsAnExecutionThatHoldsASurface(
 	exec := w.Start(context.Background(), req)
 
 	for ev := range exec.Events() {
+		ev.Answer(nil)
 		if ev.Kind == EventKindPID {
 			require.NoError(t, w.Shutdown(context.Background()))
 		}
@@ -95,6 +98,7 @@ func TestWizard_Shutdown_DoesNotCancelCustomMethodExecution(
 	}
 	exec := w.Start(context.Background(), req)
 	for ev := range exec.Events() {
+		ev.Answer(nil)
 		if ev.Kind == EventKindPID {
 			require.NoError(t, w.Shutdown(context.Background()))
 			long.release(t)
@@ -121,6 +125,7 @@ func TestWizard_Shutdown_DoesNotWaitForSurvivingExecution(
 	exec := w.Start(context.Background(), req)
 
 	for ev := range exec.Events() {
+		ev.Answer(nil)
 		if ev.Kind == EventKindPID {
 			break
 		}
@@ -142,6 +147,7 @@ func TestWizard_Shutdown_CancelsARunBesideAnArrow(
 	run := w.Start(t.Context(), req)
 
 	for ev := range run.Events() {
+		ev.Answer(nil)
 		if ev.Kind == EventKindPID {
 			require.NoError(t, w.Shutdown(context.Background()))
 		}

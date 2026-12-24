@@ -10,85 +10,57 @@ const (
 	betweenWords    = " \t<>"
 	betweenCommands = "\r\n;&|()`"
 	unquoted        = 0
-	flagSign        = "--"
 )
 
 func Launched(
 	line string,
 ) []string {
 	var found []string
-	for _, word := range slices.Concat(launching(split(line))...) {
-		found = append(found, expanded(word))
-		found = append(found, nested(word)...)
+	for _, words := range split(line) {
+		found = append(found, launchedBy(words)...)
 	}
 	return found
 }
 
-func launching(
-	commands [][]string,
-) [][]string {
-	found := make([][]string, 0, len(commands))
-	for _, words := range commands {
-		found = append(found, withoutFlags(untilNothingIsLaunched(words)))
-	}
-	return found
-}
-
-func untilNothingIsLaunched(
-	words []string,
+func launchedBy(
+	words []word,
 ) []string {
-	at := slices.IndexFunc(words, launchesNothing)
+	at := slices.IndexFunc(words, func(
+		w word,
+	) bool {
+		return !w.isAssignment()
+	})
 	if at < 0 {
-		return words
-	}
-	return words[:at]
-}
-
-func launchesNothing(
-	word string,
-) bool {
-	name := strings.TrimSuffix(strings.ToLower(filepath.Base(word)), ".exe")
-	return slices.Contains([]string{"cd", "pkill", "killall", "taskkill"}, name)
-}
-
-func withoutFlags(
-	words []string,
-) []string {
-	found := make([]string, 0, len(words))
-	for at, word := range words {
-		isValue := at > 0 && takesTheNext(words[at-1])
-		if isFlag(word) || isValue {
-			continue
-		}
-		found = append(found, word)
-	}
-	return found
-}
-
-func isFlag(
-	word string,
-) bool {
-	return strings.HasPrefix(word, flagSign)
-}
-
-func takesTheNext(
-	word string,
-) bool {
-	return isFlag(word) && word != flagSign && !strings.Contains(word, "=")
-}
-
-func nested(
-	word string,
-) []string {
-	if !strings.ContainsAny(word, betweenWords+betweenCommands) {
 		return nil
 	}
-	return Launched(word)
+	program, rest := expanded(words[at].text), words[at+1:]
+	return append([]string{program}, handedOver(nameOf(program), rest)...)
+}
+
+func handedOver(
+	name string,
+	rest []word,
+) []string {
+	if isShell(name) {
+		return Launched(lineFor(name, rest))
+	}
+	found, isWrapper := wrappers()[name]
+	if !isWrapper {
+		return nil
+	}
+	return launchedBy(found.launched(rest))
+}
+
+func nameOf(
+	program string,
+) string {
+	name := strings.ToLower(filepath.Base(strings.TrimPrefix(program, "@")))
+	return strings.TrimSuffix(name, ".exe")
 }
 
 func split(
 	line string,
-) [][]string {
+) [][]word {
 	s := &splitter{}
 	for _, r := range line {
 		s.take(r)

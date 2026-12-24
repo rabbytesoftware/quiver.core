@@ -101,8 +101,8 @@ func (r *recovery) running(
 	if process == nil {
 		process = processOf(rt.Execution)
 	}
-	if !process.IsIdentified() && process.PID > 0 && r.processes.IsTaken(process.PID) {
-		r.record(ctx, rt, runtimecmds.RecordDetached{Namespace: ns})
+	if r.isUnidentified(process) {
+		r.recognise(ctx, ns, rt, process.PID)
 		return
 	}
 	if rt.Execution == nil || !r.processes.IsSameProcess(process.ProcessID) {
@@ -127,6 +127,14 @@ func (r *recovery) stopping(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	process := rt.Process
+	if process != nil && r.isUnidentified(process) {
+		r.record(ctx, rt, runtimecmds.RecordDetached{Namespace: ns})
+		return
+	}
+	if process == nil && r.isUnidentified(processOf(rt.Execution)) {
+		r.recognise(ctx, ns, rt, rt.Execution.PID)
+		return
+	}
 	if process == nil || !r.processes.IsSameProcess(process.ProcessID) {
 		r.interrupt(ctx, ns, rt)
 		return

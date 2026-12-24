@@ -2,6 +2,7 @@ package stopping
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -40,7 +41,7 @@ func (s *stopping) Stop(
 ) domainRuntime.ExecutionOutcome {
 	process := processOf(req, stopped)
 	if stopped == nil && !process.IsIdentified() {
-		return s.runner.Run(ctx, req, nil, exec)
+		return s.withoutIdentity(ctx, req, process, exec)
 	}
 
 	program := s.runtime.Program(process)
@@ -55,10 +56,47 @@ func (s *stopping) Stop(
 	if err == nil || ctx.Err() != nil {
 		return outcome
 	}
+	tellFailed(req, exec, err)
+	return domainRuntime.ExecutionOutcomeFailed
+}
+
+func (s *stopping) withoutIdentity(
+	ctx context.Context,
+	req models.RunRequest,
+	process domainRuntime.Process,
+	exec *models.ExecutionImpl,
+) domainRuntime.ExecutionOutcome {
+	if process.PID <= 0 {
+		return s.runner.Run(ctx, req, nil, exec)
+	}
+
+	whose := strangerWith(s.runtime, process.PID)
+	outcome := s.runner.Run(ctx, req, whose, exec)
+	var err error
+	if outcome == domainRuntime.ExecutionOutcomeSuccess {
+		err = whose.await(ctx, models.SignalPatience)
+	}
+	if !whose.isThere() {
+		return outcome
+	}
+	exec.Leave(&process)
+	if ctx.Err() != nil {
+		return outcome
+	}
+	if err != nil {
+		tellFailed(req, exec, fmt.Errorf("%w: %w", ErrNotRecognised, err))
+	}
+	return domainRuntime.ExecutionOutcomeFailed
+}
+
+func tellFailed(
+	req models.RunRequest,
+	exec *models.ExecutionImpl,
+	err error,
+) {
 	if last := len(req.Steps) - 1; last >= 0 {
 		exec.Emit(models.Event{Kind: models.EventKindStepFailed, StepIndex: last, Err: err})
 	}
-	return domainRuntime.ExecutionOutcomeFailed
 }
 
 func processOf(

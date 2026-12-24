@@ -24,8 +24,14 @@ func (m *Manager) HasStarted() bool {
 func (m *Manager) Stop(
 	ctx context.Context,
 ) error {
+	if !m.HasStarted() {
+		return nil
+	}
 	holder, err := m.holder()
-	if err != nil || !m.HasStarted() {
+	if errors.Is(err, errNobodyHolds) && m.IsLive() {
+		return m.earlier()
+	}
+	if err != nil {
 		slog.DebugContext(ctx, "daemon: whose Core this is isn't known, it is left alone", "err", err)
 		return nil
 	}
@@ -41,6 +47,14 @@ func (m *Manager) Stop(
 		return fmt.Errorf("daemon: stop: %w", err)
 	}
 	return m.forget()
+}
+
+func (m *Manager) earlier() error {
+	started, err := m.ReadPID()
+	if err != nil {
+		return ErrEarlierCore
+	}
+	return fmt.Errorf("%w; if process %d is Core, end it, and the next command starts this version", ErrEarlierCore, started)
 }
 
 func (m *Manager) holder() (int, error) {

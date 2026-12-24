@@ -85,7 +85,21 @@ func (s *sideRun) send(
 	ctx context.Context,
 	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
 ) {
-	err := runtimeinternal.SendRetryingConflicts(ctx, s.axRuntime, cmd)
+	s.tell(ctx, cmd, s.try(ctx, cmd))
+}
+
+func (s *sideRun) try(
+	ctx context.Context,
+	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
+) error {
+	return runtimeinternal.SendRetryingConflicts(ctx, s.axRuntime, cmd)
+}
+
+func (s *sideRun) tell(
+	ctx context.Context,
+	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
+	err error,
+) {
 	if err == nil {
 		return
 	}

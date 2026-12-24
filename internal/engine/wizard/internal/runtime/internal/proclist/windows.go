@@ -4,6 +4,7 @@ package proclist
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -195,8 +196,11 @@ func open(
 		return 0, fmt.Errorf("%w: %d", ErrNotRunning, pid)
 	}
 	process, err := windows.OpenProcess(readable, false, uint32(pid))
-	if err != nil {
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return 0, fmt.Errorf("%w: %d: %w", ErrNotRunning, pid, err)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("proclist: open %d: %w", pid, err)
 	}
 	return process, nil
 }

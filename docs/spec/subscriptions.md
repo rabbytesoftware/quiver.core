@@ -317,7 +317,9 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 | `Installing` / `Updating` / `Uninstalling` | gone, or another program | `RecoverInterrupted`, with the same states |
 | `Draining` | ended if its step had an interface | `RecoverInterrupted` (state → Ready) |
 | any state, with a method beside the arrow | ended | `side.End{cancelled}` → `runtime.side_ended.<ns>`, before the row itself is looked at |
-| `Running`, saved without a birth | its number is in use | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
+| `Running`, saved without a birth | its number is in use by a program that is recognised as the arrow's | `RecordPID` → `runtime.pid_recorded.<ns>`, then as above |
+| `Stopping`, saved without a birth | its number is in use by a program that is recognised as the arrow's | `stop.TakeBack` → `runtime.recovered.<ns>`, then as a running one |
+| `Running` or `Stopping`, saved without a birth | its number is in use by one that isn't recognised | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
 | `Ready` / `Absent` / `Detached` / `Removed` / `Outdated` | — | none |
 
 The hub broadcasts these events through the runtime callback wiring, so a client that is connected sees the corrected row at once. A running arrow that is followed again sends no event, because its row didn't change.
@@ -381,7 +383,7 @@ An update runs the new binary as `quiver self-update`, which detaches itself, be
 
 ### Who ends an idle Core
 
-The CLI starts a Core when none answers, and ends it after a command once nothing runs. A Core that says `starting` is waited for as long as it says so, and once that takes longer than 2 seconds the CLI says so too, one line on stderr. `quiver.pid` says: the CLI started the Core with this number, and may end it when it is idle. A Core the desktop app or a service manager started has no such file, and lives on.
+The CLI starts a Core when none answers, and ends it after a command once nothing runs. A Core that says `starting` is waited for as long as it says so, and once that takes longer than 2 seconds the CLI says so too, one line on stderr. `quiver.pid` says: the CLI started the Core with this number, and may end it when it is idle. A Core the desktop app or a service manager started has no such file, and lives on. A Core of an earlier version holds no `core.lock`, so whether that number is its own can't be told: the CLI doesn't stop it and says so on stderr, with the number.
 
 The CLI never signals a process. It compares the number in `quiver.pid` with the one in `core.lock`, and only when the lock is really held and the two are the same it asks for `POST /system/shutdown` over the local socket.
 

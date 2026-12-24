@@ -59,15 +59,21 @@ func (h *handler) Execute(
 	config.Patience = req.Patience
 	config.IsApart = isPlaced(ctx, req)
 
+	config.Record = func(
+		process domainRuntime.Process,
+	) error {
+		return record(stepCtx, req, process)
+	}
+
 	proc, err := h.rt.Start(stepCtx, config)
 	if err != nil {
 		return err
 	}
-	record := func(process domainRuntime.Process) {
+	err = proc.Wait(stepCtx, func(
+		process domainRuntime.Process,
+	) {
 		emit(req, models.Event{Kind: models.EventKindPID, Process: process})
-	}
-	record(proc.Started())
-	err = proc.Wait(stepCtx, record)
+	})
 	if left := proc.Left(); len(left) > 0 {
 		emit(req, models.Event{Kind: models.EventKindLeft, Left: left})
 	}
@@ -77,6 +83,18 @@ func (h *handler) Execute(
 	if proc.ExitCode() != 0 {
 		return fmt.Errorf("%w: %d", ErrNonZeroExit, proc.ExitCode())
 	}
+	return nil
+}
+
+func record(
+	ctx context.Context,
+	req wizstep.Request,
+	process domainRuntime.Process,
+) error {
+	if req.Record != nil {
+		return req.Record(ctx, process)
+	}
+	emit(req, models.Event{Kind: models.EventKindPID, Process: process})
 	return nil
 }
 

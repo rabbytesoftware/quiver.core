@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
@@ -91,19 +90,6 @@ func (p pushedTicker) tick(
 	_ time.Duration,
 ) (<-chan time.Time, func()) {
 	return p.ticks, func() { close(p.stopped) }
-}
-
-func endOnPID(
-	t *testing.T,
-	w Wizard,
-	ev Event,
-) {
-	t.Helper()
-	if ev.Kind != EventKindPID || ev.Process.First.IsIdentified() {
-		return
-	}
-	assert.True(t, w.IsSameProcess(ev.Process.ProcessID))
-	require.NoError(t, w.EndProcess(context.Background(), ev.Process))
 }
 
 func installApp(
@@ -218,6 +204,7 @@ func collectEvents(
 ) testRecord {
 	var rec testRecord
 	for e := range exec.Events() {
+		e.Answer(nil)
 		switch e.Kind {
 		case EventKindStepStarted:
 			rec.Started = append(rec.Started, e.StepIndex)
@@ -295,6 +282,7 @@ func awaitProgram(
 	told int,
 ) domainRuntime.Process {
 	for ev := range run.Events() {
+		ev.Answer(nil)
 		if ev.Kind != EventKindPID {
 			continue
 		}

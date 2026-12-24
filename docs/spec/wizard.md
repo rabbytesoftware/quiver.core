@@ -10,7 +10,7 @@ The package layout under `internal/engine/wizard/`:
 
 | Path | Role |
 |------|------|
-| `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Attach`, `Detect`, `EndProcess`, `Probe`, `Shutdown`, `IsTaken`, `IsSameProcess`, `PathStatus`, `SetupPath`, and the `Plan` function |
+| `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Attach`, `Recognise`, `Detect`, `EndProcess`, `Probe`, `Shutdown`, `IsTaken`, `IsSameProcess`, `PathStatus`, `SetupPath`, and the `Plan` function |
 | `internal/runner/` | The run itself: the dispatch table, running a request's steps in order, one step by itself, and a run's `expose` steps in one pass |
 | `internal/probe/` | Steps run as a yes or no question: what a probe must have to be answerable, its scratch directory and its time limit |
 | `internal/models/` | `RunRequest`, `Output`, `Passage`, `Target`, `Event`, `EventKind`, `Execution`, `ExecutionImpl` |
@@ -79,6 +79,7 @@ Stopping an arrow isn't a cancellation. It is a `_stop` run of its own. See [Sto
 | `Shutdown(ctx) error` | Cancels every run that ends with the daemon, waits (bounded by `ctx`) for them, returns `nil` on success or `ctx.Err()` on timeout |
 | `IsSameProcess(ProcessID) bool` | Whether that very process runs, by its number and its birth ([runtime.md](runtime.md#who-a-process-is)). What recovery and the app watcher trust, never a number alone |
 | `Attach(ctx, ProcessID) Execution` | Follows a process this wizard didn't start, on a ticker, and ends the execution as `unknown` when the process is gone. Awaited by `Shutdown`, which releases it without an outcome |
+| `Recognise(ctx, request) (Process, bool)` | Whether the program with a number an older version saved is the arrow's: it started before the given time, and its folder or one of its programs is the arrow's own |
 | `Detect(ctx, requests) ([]Detection, error)` | Which of the given arrows have their desktop app running, from one list of programs. See [Finding an app opened outside Quiver](#finding-an-app-opened-outside-quiver) |
 | `EndProcess(ctx, Process) error` | Asks a program that was left behind to quit, waits, then ends what is left of it ([runtime.md](runtime.md#ending-a-program)) |
 | `IsTaken(pid) bool` | Whether the number is in use, by whomever. Recovery uses it only for rows an older version saved without a birth |

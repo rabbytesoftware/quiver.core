@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -148,4 +149,65 @@ func TestLeave_SaysWhatIsStillRunning(
 	exec.Leave(left)
 
 	assert.Equal(t, left, exec.Left())
+}
+
+func answering(
+	err error,
+) func(
+	ev Event,
+) {
+	return func(
+		ev Event,
+	) {
+		ev.Answer(err)
+	}
+}
+
+func answerNext(
+	e *ExecutionImpl,
+	answer func(
+		ev Event,
+	),
+) {
+	answer(<-e.Events())
+}
+
+func silent(
+	Event,
+) {
+}
+
+func TestRecord_WaitsForTheAnswerOrTheEnd(
+	t *testing.T,
+) {
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	tests := map[string]struct {
+		ctx    context.Context
+		answer func(
+			ev Event,
+		)
+		want error
+	}{
+		"it is saved":        {t.Context(), answering(nil), nil},
+		"it can't be saved":  {t.Context(), answering(assert.AnError), assert.AnError},
+		"nobody answers any": {over, silent, context.Canceled},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			e := NewExecution(1)
+			go answerNext(e, tc.answer)
+
+			assert.Equal(t, tc.want, e.Record(tc.ctx, domainRuntime.Process{}))
+		})
+	}
+}
+
+func TestAnswer_NobodyAsked_IsNothing(
+	t *testing.T,
+) {
+	assert.NotPanics(t, func() { Event{}.Answer(nil) })
 }

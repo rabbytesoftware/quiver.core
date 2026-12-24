@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 )
 
@@ -22,7 +23,11 @@ type Request struct {
 		ctx context.Context,
 	) []string
 	Patience time.Duration
-	Emit     func(
+	Record   func(
+		ctx context.Context,
+		process domainRuntime.Process,
+	) error
+	Emit func(
 		models.Event,
 	)
 }

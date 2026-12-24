@@ -20,13 +20,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 )
 
-const (
-	arrow    = domain.Namespace("github.com/user/repo@stable")
-	renamed  = domain.Namespace("github.com/user/repo@nightly")
-	folder   = "github.com%2Fuser%2Frepo@stable"
-	printEnv = "QUIVER_TRANSCRIPT_PRINTER"
-)
-
 func TestTail_WhileAndAfterARun_JoinsTheHalves(
 	t *testing.T,
 ) {
@@ -37,15 +30,11 @@ func TestTail_WhileAndAfterARun_JoinsTheHalves(
 	write(t, file, "four\n")
 	want := transcript.Excerpt{Run: "run-1", Text: "three\nfour\n", Truncated: true, Running: true}
 
-	got, err := b.Tail(t.Context(), key, 2)
-	require.NoError(t, err)
-	assert.Equal(t, want, got)
+	assertTail(t, b, key, 2, want)
 
 	b.Close(t.Context(), key)
 	want.Running = false
-	got, err = newBench(t, b.folder, 20).Tail(t.Context(), key, 2)
-	require.NoError(t, err)
-	assert.Equal(t, want, got)
+	assertTail(t, newBench(t, b.folder, 20), key, 2, want)
 }
 
 func TestTail_AskedUntilTheRunIsOver_EndsWithTheLastWord(
@@ -88,17 +77,31 @@ func TestTail_ProgramWithoutNewlines_StaysUnderTheLimit(
 	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: strings.Repeat("x", 500), Truncated: true, Running: true}, got)
 }
 
+func TestExcerpt_PartOfARun_IsOnlyThatPart(
+	t *testing.T,
+) {
+	b := newBench(t, t.TempDir(), 1000)
+	sheet, err := b.Open(t.Context(), key)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sheet.File.Close() })
+	write(t, sheet.File, "before\n")
+	from := sheet.Position()
+	write(t, sheet.File, "one\ntwo\n")
+	to := sheet.Position()
+	write(t, sheet.File, "after\n")
+
+	got, err := b.Excerpt(t.Context(), key, transcript.Part{From: from, To: to, Lines: 9, Bytes: 100})
+
+	require.NoError(t, err)
+	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: "one\ntwo\n", Truncated: true, Running: true}, got)
+}
+
 func TestNotRecorded_EveryRead_SaysSo(
 	t *testing.T,
 ) {
 	b := newBench(t, t.TempDir(), 20)
 
-	_, err := b.Tail(t.Context(), key, 1)
-	require.ErrorIs(t, err, transcript.ErrNotRecorded)
-
-	_, err = b.Follow(t.Context(), key, 1000)
-	require.ErrorIs(t, err, transcript.ErrNotRecorded)
-
+	assertNotRecorded(t, b)
 	require.ErrorIs(t, b.Resume(t.Context(), key), transcript.ErrNotRecorded)
 	b.Close(t.Context(), key)
 }
@@ -135,9 +138,7 @@ func TestOpen_SeveralArrowsAtOnce_KeepsThemApart(
 
 	for i := range arrows {
 		k := transcript.Key{Owner: domain.Namespace(fmt.Sprintf("github.com/user/repo%d@stable", i)), Method: "_execute"}
-		got, err := b.Tail(t.Context(), k, 5)
-		require.NoError(t, err)
-		assert.Equal(t, transcript.Excerpt{Run: "run", Text: fmt.Sprintf("arrow %d\n", i), Running: true}, got)
+		assertTail(t, b, k, 5, transcript.Excerpt{Run: "run", Text: fmt.Sprintf("arrow %d\n", i), Running: true})
 	}
 }
 
@@ -173,23 +174,136 @@ func TestOpen_FilesAreForTheirOwnerAlone(
 	}, modes)
 }
 
-func TestExcerpt_PartOfARun_IsOnlyThatPart(
+func TestFollow_AcrossNewHalves_MissesNothing(
+	t *testing.T,
+) {
+	b := newBench(t, t.TempDir(), 20)
+	file := b.open(t, key)
+	write(t, file, "before\n")
+
+	feed, err := b.Follow(t.Context(), key, 1000)
+	require.NoError(t, err)
+	assert.Equal(t, "before\n", receive(t, feed.Parts(), 7))
+
+	var printed, got strings.Builder
+	for i := range 30 {
+		text := fmt.Sprintf("line %d\n", i)
+		printed.WriteString(text)
+		write(t, file, text)
+		b.tick()
+		got.WriteString(receive(t, feed.Parts(), len(text)))
+	}
+	assert.Equal(t, printed.String(), got.String())
+
+	write(t, file, "last\n")
+	b.Close(t.Context(), key)
+	assert.Equal(t, "last\n", receive(t, feed.Parts(), 5))
+	assertOver(t, feed)
+}
+
+func TestFollow_RunIsOver_GivesItAndEnds(
+	t *testing.T,
+) {
+	b := newBench(t, t.TempDir(), 20)
+	write(t, b.open(t, key), "done\n")
+
+	feed, err := newBench(t, b.folder, 20).Follow(t.Context(), key, 1000)
+
+	require.NoError(t, err)
+	assert.Equal(t, "done\n", <-feed.Parts())
+	assertOver(t, feed)
+}
+
+func TestFollow_MethodRunsAgain_EndsTheOldOne(
+	t *testing.T,
+) {
+	b := newBench(t, t.TempDir(), 20)
+	b.open(t, key)
+	feed, err := b.Follow(t.Context(), key, 1000)
+	require.NoError(t, err)
+	assert.Empty(t, <-feed.Parts())
+
+	b.open(t, transcript.Key{Owner: arrow, Method: "_execute", Run: "run-2"})
+
+	assertOver(t, feed)
+	assertTail(t, b, transcript.Key{Owner: arrow, Method: "_execute"}, 5, transcript.Excerpt{Run: "run-2", Running: true})
+	_, err = b.Tail(t.Context(), key, 5)
+	assert.ErrorIs(t, err, transcript.ErrNotRecorded)
+}
+
+func TestFollow_LetterOfSeveralBytesAcrossTheHalves_GoesOn(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		cut  string
+		rest string
+	}{
+		"a letter":               {"\xe2\x82", "\xac done\n"},
+		"it never becomes one":   {"\xe2\x82", "done\n"},
+		"bytes that aren't text": {"\xff\xfe\xe2", "\x00\x01\n"},
+		"a colour":               {"\x1b[3", "1mred\x1b[0m\n"},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			b := newBench(t, t.TempDir(), 2000)
+			file := b.open(t, key)
+			feed, err := b.Follow(t.Context(), key, 1000)
+			require.NoError(t, err)
+			require.Empty(t, <-feed.Parts())
+			half := strings.Repeat("a", 600)
+
+			got := b.follow(t, file, feed, half)
+			got += b.follow(t, file, feed, half+tc.cut)
+			got += b.follow(t, file, feed, tc.rest)
+
+			assert.Equal(t, half+half+tc.cut+tc.rest, got)
+		})
+	}
+}
+
+func TestFollow_LagsWhileTheMethodRunsAgain_GetsItsOwnRunToTheEnd(
 	t *testing.T,
 ) {
 	b := newBench(t, t.TempDir(), 1000)
-	sheet, err := b.Open(t.Context(), key)
+	file := b.open(t, key)
+	feed, err := b.Follow(t.Context(), key, 1000)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = sheet.File.Close() })
-	write(t, sheet.File, "before\n")
-	from := sheet.Position()
-	write(t, sheet.File, "one\ntwo\n")
-	to := sheet.Position()
-	write(t, sheet.File, "after\n")
+	later := key
+	later.Run = "run-2"
 
-	got, err := b.Excerpt(t.Context(), key, transcript.Part{From: from, To: to, Lines: 9, Bytes: 100})
+	write(t, file, "the last words\n")
+	next := b.open(t, later)
+	write(t, next, strings.Repeat("another run\n", 40))
+	b.tick()
 
+	assert.Equal(t, "run-1", feed.Run())
+	assert.Equal(t, "the last words\n", receive(t, feed.Parts(), 15))
+	assertOver(t, feed)
+	assertTail(t, b, later, 1000, transcript.Excerpt{Run: "run-2", Text: strings.Repeat("another run\n", 40), Running: true})
+	assert.NoFileExists(t, filepath.Join(b.folder, folder, "_execute", "run-1.log"))
+}
+
+func TestFollow_ArrowIsRemoved_GetsTheLastLinesFirst(
+	t *testing.T,
+) {
+	b := newBench(t, t.TempDir(), 1000)
+	file := b.open(t, key)
+	feed, err := b.Follow(t.Context(), key, 1000)
 	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: "one\ntwo\n", Truncated: true, Running: true}, got)
+	require.Empty(t, <-feed.Parts())
+
+	write(t, file, "gone\n")
+	require.NoError(t, file.Close())
+	require.NoError(t, b.Remove(t.Context(), arrow))
+
+	_, err = b.Tail(t.Context(), key, 5)
+	require.ErrorIs(t, err, transcript.ErrNotRecorded)
+	assert.Equal(t, "gone\n", <-feed.Parts())
+	assertOver(t, feed)
+	assert.NoDirExists(t, filepath.Join(b.folder, folder))
 }
 
 func TestResume_AfterARestart_KeepsTheLimitAgain(
@@ -206,9 +320,7 @@ func TestResume_AfterARestart_KeepsTheLimitAgain(
 	info, err := file.Stat()
 	require.NoError(t, err)
 	assert.Zero(t, info.Size())
-	got, err := after.Tail(t.Context(), key, 1)
-	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: "23456789ab", Truncated: true, Running: true}, got)
+	assertTail(t, after, key, 1, transcript.Excerpt{Run: "run-1", Text: "23456789ab", Truncated: true, Running: true})
 }
 
 func TestResume_AnotherRunWasRecorded_LeavesItAlone(
@@ -256,11 +368,9 @@ func TestRename_Version_TakesItsOutputAlong(
 	require.NoError(t, b.Rename(t.Context(), arrow, renamed))
 	require.NoError(t, b.Rename(t.Context(), arrow, renamed))
 
-	got, err := b.Tail(t.Context(), transcript.Key{Owner: renamed, Method: "_execute"}, 5)
-	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "run-1", Text: "run-1", Running: true}, got)
+	assertTail(t, b, transcript.Key{Owner: renamed, Method: "_execute"}, 5, transcript.Excerpt{Run: "run-1", Text: "run-1", Running: true})
 	for _, k := range []transcript.Key{key, stale} {
-		_, err = b.Tail(t.Context(), k, 5)
+		_, err := b.Tail(t.Context(), k, 5)
 		assert.ErrorIs(t, err, transcript.ErrNotRecorded)
 	}
 }
@@ -282,9 +392,7 @@ func TestRemove_Arrow_LeavesOnlyTheOthers(
 	assert.NoDirExists(t, filepath.Join(b.folder, folder))
 	_, err := b.Tail(t.Context(), key, 5)
 	require.ErrorIs(t, err, transcript.ErrNotRecorded)
-	got, err := b.Tail(t.Context(), other, 5)
-	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "other", Running: true}, got)
+	assertTail(t, b, other, 5, transcript.Excerpt{Run: "other", Running: true})
 }
 
 func TestLimit_AProgramOfTheRunBeforeGoesOnPrinting_IsKeptUntilItEnds(
@@ -337,11 +445,7 @@ func TestReads_FileWasDeletedByHand_FindNothing(
 	require.NoError(t, b.open(t, key).Close())
 	require.NoError(t, os.Remove(filepath.Join(b.folder, folder, "_execute", "run-1.log")))
 
-	_, err := b.Tail(t.Context(), key, 1)
-	require.ErrorIs(t, err, transcript.ErrNotRecorded)
-
-	_, err = b.Follow(t.Context(), key, 1000)
-	require.ErrorIs(t, err, transcript.ErrNotRecorded)
+	assertNotRecorded(t, b)
 }
 
 func TestLimit_OlderHalfCannotBeKept_StillHolds(
@@ -354,9 +458,7 @@ func TestLimit_OlderHalfCannotBeKept_StillHolds(
 
 	b.tick()
 
-	got, err := b.Tail(t.Context(), key, 1)
-	require.NoError(t, err)
-	assert.Equal(t, transcript.Excerpt{Run: "run-1", Truncated: true, Running: true}, got)
+	assertTail(t, b, key, 1, transcript.Excerpt{Run: "run-1", Truncated: true, Running: true})
 }
 
 func TestShutdown_CutsOffWhoFollows(

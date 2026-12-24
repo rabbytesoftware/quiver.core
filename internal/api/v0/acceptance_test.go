@@ -641,6 +641,7 @@ func (r *runLifetimeRuntime) drain(
 	exec wizard.Execution,
 ) {
 	for evt := range exec.Events() {
+		evt.Answer(nil)
 		r.mu.Lock()
 		if evt.Kind == wizard.EventKindSurface {
 			r.surface = evt.Surface

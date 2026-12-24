@@ -181,6 +181,7 @@ func (f family) requireAllGone(
 	_, err := io.Copy(io.Discard, f.printed)
 	require.NoError(t, err)
 	require.NoError(t, f.open(f.parent).AwaitEnd(t.Context(), patience))
+	require.NoError(t, f.open(f.child).AwaitEnd(t.Context(), patience))
 	assert.False(t, f.list.IsRunning(f.parent))
 	assert.False(t, f.list.IsRunning(f.child))
 }

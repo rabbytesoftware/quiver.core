@@ -16,5 +16,5 @@ func TestLaunched_TheWayCmdWritesThem(
 	t.Setenv("QUIVER_WORDS_FOLDER", `C:\Browser`)
 
 	assert.Equal(t, []string{`C:\Browser\browser.exe`}, command.Launched(`"%QUIVER_WORDS_FOLDER%\browser.exe"`))
-	assert.Equal(t, []string{"it's", "a&b"}, command.Launched("it's a^&b")[:2])
+	assert.Equal(t, []string{"it's"}, command.Launched("it's a^&b"))
 }

@@ -61,6 +61,7 @@ type fakeRuntime struct {
 	program *fakeProgram
 	ended   []domainRuntime.Process
 	endErr  error
+	unread  error
 }
 
 func (r *fakeRuntime) Program(
@@ -68,6 +69,18 @@ func (r *fakeRuntime) Program(
 ) runtime.Program {
 	r.program.process = process
 	return r.program
+}
+
+func (r *fakeRuntime) Identify(
+	pid int,
+) (domainRuntime.ProcessID, error) {
+	if r.unread != nil {
+		return domainRuntime.ProcessID{}, r.unread
+	}
+	if !r.program.isRunning {
+		return domainRuntime.ProcessID{}, runtime.ErrNobody
+	}
+	return domainRuntime.ProcessID{PID: pid, Birth: "1"}, nil
 }
 
 func (r *fakeRuntime) End(

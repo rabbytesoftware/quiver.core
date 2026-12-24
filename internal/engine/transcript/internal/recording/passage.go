@@ -33,7 +33,7 @@ func (r *recording) Last(
 	if err != nil {
 		return Kept{}, err
 	}
-	return Kept{Text: text, Next: start + int64(len(text)), Truncated: r.label.Dropped || start > r.oldest}, nil
+	return Kept{Text: text, Next: start + int64(len(text)), Truncated: r.hasDropped() || start > r.oldest}, nil
 }
 
 func (r *recording) startOf(

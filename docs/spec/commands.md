@@ -198,7 +198,7 @@ The run of a method beside a running arrow, one at a time. They change `SideRun`
 
 ### `RecordDetached` (`runtime.detached`)
 
-Marks a row that an earlier version saved without births as `detached` when its number is in use. No row saved by this version becomes detached: its process is followed again. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate clears `Execution` (Quiver no longer monitors the process) but keeps `LastReturn` for diagnostics. The user must explicitly stop and restart the arrow to bring it back under Quiver's supervision.
+Marks a row that an earlier version saved without births as `detached` when its number is in use by a program that isn't recognised as the arrow's. No row saved by this version becomes detached: its process is followed again. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate clears `Execution` (Quiver no longer monitors the process) but keeps the number in `Process`, so that a stop never says stopped while it is in use, and `LastReturn` for diagnostics. The user must explicitly stop and restart the arrow to bring it back under Quiver's supervision.
 
 ### `RecoverInterrupted` (`runtime.recovered`)
 

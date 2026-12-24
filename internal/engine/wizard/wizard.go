@@ -3,6 +3,8 @@ package wizard
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,8 +36,9 @@ type (
 	PathStatus = shelf.PathStatus
 	FetchError = stepdownload.FetchError
 
-	DetectRequest = models.DetectRequest
-	Detection     = models.Detection
+	DetectRequest    = models.DetectRequest
+	Detection        = models.Detection
+	RecogniseRequest = models.RecogniseRequest
 )
 
 const (
@@ -53,6 +56,7 @@ var (
 	ErrUnknownStepType = models.ErrUnknownStepType
 	ErrShuttingDown    = models.ErrShuttingDown
 	ErrVacuousProbe    = models.ErrVacuousProbe
+	ErrNotRecognised   = stopping.ErrNotRecognised
 
 	// ErrChecksumMismatch is what a failed fetch step's event carries when the
 	// downloaded content did not match the checksum its manifest declares.
@@ -62,6 +66,7 @@ var (
 const (
 	endPatience  = 30 * time.Second
 	stepPatience = 30 * time.Second
+	attachPoll   = time.Second
 )
 
 type Wizard interface {
@@ -97,6 +102,11 @@ type Wizard interface {
 	IsSameProcess(
 		process domainRuntime.ProcessID,
 	) bool
+
+	Recognise(
+		ctx context.Context,
+		request RecogniseRequest,
+	) (domainRuntime.Process, bool)
 
 	Attach(
 		ctx context.Context,
@@ -277,6 +287,71 @@ func (w *wizard) IsSameProcess(
 	process domainRuntime.ProcessID,
 ) bool {
 	return w.runtime.IsRunning(process)
+}
+
+func (w *wizard) Recognise(
+	ctx context.Context,
+	request RecogniseRequest,
+) (domainRuntime.Process, bool) {
+	running, err := w.runtime.Running(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "wizard: running programs can't be listed", "err", err)
+		return domainRuntime.Process{}, false
+	}
+	at := slices.IndexFunc(running, func(
+		program wizrt.Entry,
+	) bool {
+		return program.PID == request.PID
+	})
+	if at < 0 || request.WorkDir == "" || !running[at].StartedAt.Before(request.Before) {
+		return domainRuntime.Process{}, false
+	}
+
+	own := w.shelf.Own(ctx, request.WorkDir)
+	process := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: running[at].ProcessID, Own: own}}
+	program := w.runtime.Program(process)
+	program.Look()
+	left := program.Left()
+	if left == nil || !sighting.Belongs(program.Rest(), w.runtime.FolderOf(request.PID), own) {
+		return domainRuntime.Process{}, false
+	}
+	return *left, true
+}
+
+func (w *wizard) Attach(
+	ctx context.Context,
+	process domainRuntime.Process,
+) Execution {
+	exec := models.NewExecution(1)
+	program := w.runtime.Program(process)
+	if !w.work.Go(ctx, func(
+		ctx context.Context,
+	) {
+		follow(ctx, program, exec)
+	}) {
+		exec.Release()
+	}
+	return exec
+}
+
+func follow(
+	ctx context.Context,
+	program wizrt.Program,
+	exec *models.ExecutionImpl,
+) {
+	moved := func(
+		process domainRuntime.Process,
+	) {
+		exec.Emit(Event{Kind: EventKindPID, Process: process})
+	}
+	if !program.Follow(ctx, attachPoll, moved) {
+		exec.Release()
+		return
+	}
+	if left := program.Present(); len(left) > 0 {
+		exec.Emit(Event{Kind: EventKindLeft, Left: left})
+	}
+	exec.Finish(domainRuntime.ExecutionOutcomeUnknown)
 }
 
 func (w *wizard) EndProcess(

@@ -26,6 +26,8 @@ type (
 
 const killPatience = 5 * time.Second
 
+var ErrNobody = proclist.ErrNotRunning
+
 type Runtime interface {
 	Start(
 		ctx context.Context,
@@ -45,6 +47,12 @@ type Runtime interface {
 	IsTaken(
 		pid int,
 	) bool
+	Identify(
+		pid int,
+	) (domainRuntime.ProcessID, error)
+	FolderOf(
+		pid int,
+	) string
 	Running(
 		ctx context.Context,
 	) ([]Entry, error)
@@ -82,7 +90,7 @@ func (r *runtime) Start(
 	ctx context.Context,
 	config *Config,
 ) (Process, error) {
-	return process.New(ctx, config, r.familyOf(config), r.list.Identify, r.Program)
+	return process.New(ctx, config, r.familyOf(config), r.list.Identify, r.Program, killPatience)
 }
 
 func (r *runtime) familyOf(
@@ -142,7 +150,22 @@ func (r *runtime) IsTaken(
 	pid int,
 ) bool {
 	process, err := r.list.Identify(pid)
-	return err == nil && r.list.IsRunning(process)
+	if err != nil {
+		return !errors.Is(err, ErrNobody)
+	}
+	return r.list.IsRunning(process)
+}
+
+func (r *runtime) Identify(
+	pid int,
+) (domainRuntime.ProcessID, error) {
+	return r.list.Identify(pid)
+}
+
+func (r *runtime) FolderOf(
+	pid int,
+) string {
+	return proclist.FolderOf(pid)
 }
 
 func (r *runtime) Running(

@@ -33,7 +33,7 @@ func (r *recording) NoteWriters(
 	defer func() { _ = root.Close() }()
 
 	noted := r.label
-	noted.Run, noted.Writers = r.run, writers
+	noted.Run, noted.Writers, noted.Dropped = r.run, writers, r.hasDropped()
 	if err := note.Write(root, r.name+labelSuffix, noted); err != nil {
 		return fmt.Errorf("recording: writers: %w", err)
 	}
