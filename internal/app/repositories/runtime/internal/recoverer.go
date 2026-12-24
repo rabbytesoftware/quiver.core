@@ -187,12 +187,12 @@ func (r *recoverer) Drop(
 
 func (r *recoverer) Resume(
 	ctx context.Context,
-) error {
+) (hasSettled bool, err error) {
 	failures := []error{}
 	for _, ns := range r.unsettled.All() {
 		failures = append(failures, r.Settle(ctx, ns))
 	}
-	return errors.Join(failures...)
+	return r.unsettled.TakeSettled(), errors.Join(failures...)
 }
 
 func (r *recoverer) Settle(

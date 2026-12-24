@@ -16,7 +16,7 @@ type Resumed interface {
 	) error
 	ResumeRecovery(
 		ctx context.Context,
-	) error
+	) (hasSettled bool, err error)
 	TakeNeeds(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -25,7 +25,7 @@ type Resumed interface {
 
 func (s *runtimeRepository) ResumeRecovery(
 	ctx context.Context,
-) error {
+) (hasSettled bool, err error) {
 	return s.recovery.Resume(ctx)
 }
 

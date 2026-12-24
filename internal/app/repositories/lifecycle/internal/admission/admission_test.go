@@ -299,7 +299,7 @@ func (f *family) uninstalling(
 ) {
 	t.Helper()
 	for _, parent := range parents {
-		_, _, err := f.turns.TakeToUninstall(parent, nil)
+		_, _, err := f.turns.TakeToUninstall(parent)
 		require.NoError(t, err)
 	}
 }
@@ -336,7 +336,7 @@ func TestJoin_AParentThatIsLeavingIsNotJoined(
 ) {
 	family := newAdmissionFamily()
 	family.parents = map[domain.Namespace]domain.Namespace{maps: olderServer}
-	_, _, err := family.turns.TakeToUninstall(server, nil)
+	_, _, err := family.turns.TakeToUninstall(server)
 	require.NoError(t, err)
 
 	_, err = family.admission().Join(t.Context(), maps, server)

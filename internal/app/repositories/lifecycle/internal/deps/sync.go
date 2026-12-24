@@ -66,7 +66,7 @@ func (d *deps) syncDeps(
 		}
 	}
 	for _, declared := range rt.PendingDepSync.RemovedDeps {
-		d.retireRemovedDep(ctx, declared, job.Namespace)
+		d.LetGo(ctx, declared)
 	}
 	return nil
 }
@@ -90,34 +90,42 @@ func (d *deps) ensureAddedDeps(
 	return identities, nil
 }
 
-func (d *deps) retireRemovedDep(
+func (d *deps) LetGo(
 	ctx context.Context,
 	declared domain.Namespace,
-	ns domain.Namespace,
 ) {
 	depNs, err := d.arrow.ResolveCatalogued(ctx, declared)
 	if err != nil {
 		return
 	}
-	arrow, getErr := d.arrow.Get(ctx, depNs)
-	if getErr != nil || arrow == nil {
+	isDropped := func(ctx context.Context) (bool, error) { return d.isDropped(ctx, depNs) }
+	dropped, err := isDropped(ctx)
+	if err != nil || !dropped {
 		return
 	}
-	wanted, wantedErr := d.isWanted(ctx, depNs, *arrow)
-	if wantedErr != nil || wanted {
+	state, err := d.runtime.GetState(ctx, depNs)
+	if err != nil || needsInstall(state) {
 		return
 	}
-	hasDeps, depsErr := d.needs.HasDependents(ctx, depNs, "")
-	if depsErr != nil || hasDeps {
-		return
+	if err := d.retire(ctx, depNs, state, isDropped); err != nil {
+		slog.InfoContext(ctx, "retire a dependency nobody names any more", "ns", depNs, "err", err)
 	}
-	depState, stateErr := d.runtime.GetState(ctx, depNs)
-	if stateErr != nil {
-		return
+}
+
+func (d *deps) isDropped(
+	ctx context.Context,
+	ns domain.Namespace,
+) (bool, error) {
+	arrow, err := d.arrow.Get(ctx, ns)
+	if err != nil || arrow == nil {
+		return false, err
 	}
-	if err := d.retire(ctx, depNs, ns, depState); err != nil {
-		slog.InfoContext(ctx, "retire a dependency its parent gave up", "ns", depNs, "err", err)
+	wanted, err := d.isWanted(ctx, ns, *arrow)
+	if err != nil || wanted {
+		return false, err
 	}
+	named, err := d.needs.HasDependents(ctx, ns, "")
+	return err == nil && !named, err
 }
 
 func edgesToNs(

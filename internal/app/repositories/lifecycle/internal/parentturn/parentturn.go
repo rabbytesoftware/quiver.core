@@ -38,26 +38,31 @@ func (p *ParentTurn) OnFree(
 
 func (p *ParentTurn) TakeToUninstall(
 	parent domain.Namespace,
-	extensions []domain.Namespace,
 ) (done func(), holder domain.Namespace, err error) {
-	done, held := p.take(leaving(parent, extensions))
-	if held != nil {
-		return nil, held.Arrow, busyWith("uninstall", *held)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	by := leaving(parent)
+	held := p.leavingLocked(parent)
+	if held == nil {
+		held = p.hindering(by, nil)
 	}
-	return done, "", nil
+	if held != nil {
+		return nil, held.by.Arrow, busyWith("uninstall", held.by)
+	}
+	taken := p.holdLocked(by)
+	return func() { p.free(taken) }, "", nil
 }
 
 func (p *ParentTurn) AwaitToUninstall(
 	ctx context.Context,
 	parent domain.Namespace,
-	extensions []domain.Namespace,
 	prepare func(
 		ctx context.Context,
 	) error,
 ) (done func(), err error) {
-	own, held := p.register(parent, extensions)
-	if held != nil {
-		return nil, busyWith("uninstall", *held)
+	own, err := p.register(parent)
+	if err != nil {
+		return nil, err
 	}
 	err = prepare(ctx)
 	if err == nil {
@@ -72,14 +77,13 @@ func (p *ParentTurn) AwaitToUninstall(
 
 func (p *ParentTurn) register(
 	parent domain.Namespace,
-	extensions []domain.Namespace,
-) (own *hold, held *Holder) {
+) (*hold, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if held := p.leavingLocked(parent); held != nil {
-		return nil, held.copied()
+		return nil, busyWith("uninstall", held.by)
 	}
-	return p.holdLocked(leaving(parent, extensions)), nil
+	return p.holdLocked(leaving(parent)), nil
 }
 
 func (p *ParentTurn) awaitTurn(
@@ -171,9 +175,8 @@ func busyWith(
 
 func leaving(
 	parent domain.Namespace,
-	extensions []domain.Namespace,
 ) Holder {
-	return Holder{Arrow: parent, Doing: domain.ArrowStateUninstalling, Extensions: extensions}
+	return Holder{Arrow: parent, Doing: domain.ArrowStateUninstalling}
 }
 
 func awaitOver(
@@ -199,8 +202,26 @@ func (p *ParentTurn) Enter(
 	if !needsTurn {
 		return leaveNothing, true, nil
 	}
-	done, held := p.take(by)
-	return done, held == nil, nil
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	by, err = p.withParentLocked(ctx, by)
+	if err != nil || p.hindering(by, nil) != nil {
+		return nil, false, err
+	}
+	taken := p.holdLocked(by)
+	return func() { p.free(taken) }, true, nil
+}
+
+func (p *ParentTurn) withParentLocked(
+	ctx context.Context,
+	by Holder,
+) (Holder, error) {
+	if by.Extended == "" {
+		return by, nil
+	}
+	parent, _, err := p.links.ParentOf(ctx, by.Arrow)
+	by.Parent = parent
+	return by, err
 }
 
 func leaveNothing() {}
@@ -215,23 +236,12 @@ func (p *ParentTurn) IsFree(
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	by, err = p.withParentLocked(ctx, by)
+	if err != nil {
+		return false, err
+	}
 	held := p.hindering(by, nil)
 	return held == nil || held.by.JobID == job.ID, nil
-}
-
-func (p *ParentTurn) take(
-	by Holder,
-) (done func(), held *Holder) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if held := p.leavingLocked(by.Arrow); held != nil && by.isLeaving() {
-		return nil, held.copied()
-	}
-	if held := p.hindering(by, nil); held != nil {
-		return nil, held.copied()
-	}
-	taken := p.holdLocked(by)
-	return func() { p.free(taken) }, nil
 }
 
 func (p *ParentTurn) hindering(
@@ -282,8 +292,7 @@ func (p *ParentTurn) holderOf(
 		return by, job.Verb == downloadjob.VerbUpdate, nil
 	}
 	by.Extended = row.Extends.Arrow
-	by.Parent, _, err = p.links.ParentOf(ctx, job.Namespace)
-	return by, err == nil, err
+	return by, true, nil
 }
 
 func stateDuring(

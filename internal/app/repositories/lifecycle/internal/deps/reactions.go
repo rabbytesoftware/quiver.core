@@ -41,7 +41,8 @@ func (d *deps) maybeAutoUninstallStopped(
 	if err != nil || !unneeded {
 		return
 	}
-	if err := d.uninstallUnneeded(ctx, ns, ""); err != nil {
+	stillUnneeded := func(ctx context.Context) (bool, error) { return d.isUnneeded(ctx, ns, "") }
+	if err := d.uninstallOnceFree(ctx, ns, stillUnneeded); err != nil {
 		slog.WarnContext(ctx, "retire a dependency that has stopped", "ns", ns, "err", err)
 	}
 }
@@ -96,11 +97,12 @@ func (d *deps) retireWithout(
 	if needsInstall(state) {
 		return nil
 	}
-	unneeded, err := d.isUnneeded(ctx, depNs, gone)
+	isUnneeded := func(ctx context.Context) (bool, error) { return d.isUnneeded(ctx, depNs, gone) }
+	unneeded, err := isUnneeded(ctx)
 	if err != nil || !unneeded {
 		return err
 	}
-	return d.retire(ctx, depNs, gone, state)
+	return d.retire(ctx, depNs, state, isUnneeded)
 }
 
 func (d *deps) isWanted(
@@ -121,14 +123,16 @@ func (d *deps) isWanted(
 func (d *deps) retire(
 	ctx context.Context,
 	ns domain.Namespace,
-	gone domain.Namespace,
 	state domain.ArrowState,
+	isUnneeded func(
+		ctx context.Context,
+	) (bool, error),
 ) error {
 	if state == domain.ArrowStateUninstalling {
 		return nil
 	}
 	if state.CanBegin(domain.MethodUninstall) {
-		return d.uninstallUnneeded(ctx, ns, gone)
+		return d.uninstallOnceFree(ctx, ns, isUnneeded)
 	}
 	if err := d.stopIfItRuns(ctx, ns, state); err != nil {
 		return err
@@ -150,15 +154,16 @@ func (d *deps) stopIfItRuns(
 	return nil
 }
 
-func (d *deps) uninstallUnneeded(
+func (d *deps) uninstallOnceFree(
 	ctx context.Context,
 	ns domain.Namespace,
-	gone domain.Namespace,
+	isUnneeded func(
+		ctx context.Context,
+	) (bool, error),
 ) error {
 	if err := d.withdraw(ctx, ns); err != nil {
 		return fmt.Errorf("withdraw the job of %s: %w", ns, err)
 	}
-	isUnneeded := func(ctx context.Context) (bool, error) { return d.isUnneeded(ctx, ns, gone) }
 	leave := func(ctx context.Context) error { return d.runtime.BeginUninstall(ctx, ns, nil) }
 	if err := d.family.Removal.RetireUnneeded(ctx, ns, isUnneeded, leave); err != nil {
 		return fmt.Errorf("uninstall %s: %w", ns, err)

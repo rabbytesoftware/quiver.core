@@ -31,13 +31,12 @@ func TestHolder_IsHinderedBy(
 		want  bool
 	}{
 		{"two jobs", updating(maps, server), updating(older, ""), true},
-		{"two uninstalls of one version", leaving(server, nil), leaving(server, nil), true},
-		{"uninstalls of two versions", leaving(server, nil), leaving(older, nil), false},
-		{"an uninstall and the update of its version", leaving(server, nil), updating(server, ""), true},
-		{"an uninstall and the update of another version", leaving(server, nil), updating(older, ""), false},
-		{"an uninstall and a job of its extension", leaving(server, nil), updating(maps, server), true},
-		{"an uninstall and a job of one that joined it meanwhile", leaving(server, []domain.Namespace{maps}), updating(maps, older), true},
-		{"an uninstall and a job of an extension of another version", leaving(server, nil), updating(maps, older), false},
+		{"two uninstalls of one version", leaving(server), leaving(server), true},
+		{"uninstalls of two versions", leaving(server), leaving(older), false},
+		{"an uninstall and the update of its version", leaving(server), updating(server, ""), true},
+		{"an uninstall and the update of another version", leaving(server), updating(older, ""), false},
+		{"an uninstall and a job of its extension", leaving(server), updating(maps, server), true},
+		{"an uninstall and a job of an extension of another version", leaving(server), updating(maps, older), false},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,5 +50,5 @@ func TestHolder_Family(
 	t *testing.T,
 ) {
 	assert.Equal(t, server.BareNamespace(), updating(maps, server).family())
-	assert.Equal(t, server.BareNamespace(), leaving(server, nil).family())
+	assert.Equal(t, server.BareNamespace(), leaving(server).family())
 }

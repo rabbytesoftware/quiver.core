@@ -10,6 +10,7 @@ import (
 )
 
 type MockArrow struct {
+	MockLibrary
 	MockParentVersions
 	MockNewestAccepted
 

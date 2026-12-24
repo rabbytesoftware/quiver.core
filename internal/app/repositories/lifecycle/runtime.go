@@ -25,7 +25,7 @@ type Runtime interface {
 	leftover.Runtime
 	ResumeRecovery(
 		ctx context.Context,
-	) error
+	) (hasSettled bool, err error)
 	OnRuntimeEnded(
 		fn func(
 			ctx context.Context,

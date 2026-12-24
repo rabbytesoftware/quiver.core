@@ -14,18 +14,14 @@ func (r *Removal) turnOf(
 	ctx context.Context,
 	parent domain.Namespace,
 ) (take TakeFn, err error) {
-	linked, err := r.kinship.ExtensionsOf(ctx, parent)
-	if err != nil {
-		return nil, fmt.Errorf("read the extensions of %s: %w", parent, err)
-	}
-	done, holder, busy := r.turns.TakeToUninstall(parent, linked)
+	done, holder, busy := r.turns.TakeToUninstall(parent)
 	if busy == nil {
 		return handOver(done), nil
 	}
 	if isLeaving(busy) || r.mayWait(ctx, holder) != nil {
 		return nil, busy
 	}
-	return r.takingFrom(holder), nil
+	return r.awaitTurn, nil
 }
 
 func handOver(
@@ -46,47 +42,44 @@ func isLeaving(
 	return ok && held.IsLeaving()
 }
 
-func (r *Removal) takingFrom(
-	holder domain.Namespace,
-) TakeFn {
-	return func(
-		ctx context.Context,
-		parent domain.Namespace,
-	) (func(), error) {
-		return r.takeFrom(ctx, parent, holder)
-	}
-}
-
-func (r *Removal) takeFrom(
+func (r *Removal) awaitTurn(
 	ctx context.Context,
 	parent domain.Namespace,
-	holder domain.Namespace,
 ) (done func(), err error) {
-	linked, err := r.kinship.ExtensionsOf(ctx, parent)
-	if err != nil {
-		return nil, fmt.Errorf("remove the extensions of %s: %w", parent, err)
-	}
-	return r.turns.AwaitToUninstall(ctx, parent, linked, func(ctx context.Context) error {
-		return r.cancelFamily(ctx, parent, linked, holder)
-	})
+	return r.turns.AwaitToUninstall(ctx, parent, func(ctx context.Context) error { return r.cancelFamily(ctx, parent) })
 }
 
 func (r *Removal) cancelFamily(
 	ctx context.Context,
 	parent domain.Namespace,
-	linked []domain.Namespace,
-	holder domain.Namespace,
 ) error {
+	linked, err := r.kinship.ExtensionsOf(ctx, parent)
+	if err != nil {
+		return fmt.Errorf("remove the extensions of %s: %w", parent, err)
+	}
 	if _, err := r.removable(ctx, linked, append(slices.Clone(linked), parent), nil); err != nil {
 		return err
 	}
 	if err := r.requireNoneInstalls(ctx, parent, linked, nil); err != nil {
 		return err
 	}
-	if err := r.withdraw(ctx, holder); err != nil {
-		return fmt.Errorf("uninstall: cancel the job of %s: %w", holder, err)
+	withdraw := func(ctx context.Context, row domain.Namespace) error { return r.withdrawFrom(ctx, parent, row) }
+	return r.askFamily(ctx, parent, linked, nil, withdraw)
+}
+
+func (r *Removal) withdrawFrom(
+	ctx context.Context,
+	parent domain.Namespace,
+	row domain.Namespace,
+) error {
+	linked, err := r.kinship.ExtensionsOf(ctx, parent)
+	if err != nil {
+		return fmt.Errorf("read the extensions of %s: %w", parent, err)
 	}
-	return r.cancelJobs(ctx, parent, linked, nil)
+	if row != parent && !slices.Contains(linked, row) {
+		return nil
+	}
+	return r.withdraw(ctx, row)
 }
 
 func (r *Removal) cancelJobs(
@@ -117,13 +110,13 @@ func (r *Removal) askFamily(
 	removed []domain.Namespace,
 	ask RowFn,
 ) error {
-	if err := ask(ctx, parent); err != nil {
-		return fmt.Errorf("uninstall: %w", err)
-	}
 	for _, extension := range linked {
 		if err := ask(ctx, extension); err != nil {
 			return &RemovalError{refused: extension, removed: removed, cause: err}
 		}
+	}
+	if err := ask(ctx, parent); err != nil {
+		return fmt.Errorf("uninstall: %w", err)
 	}
 	return nil
 }

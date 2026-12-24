@@ -16,11 +16,11 @@ func TestResumeRecovery_HasNothingLeftWhenEveryRowIsSettled(
 ) {
 	h := hostServer(t, &mocks.Netbridge{})
 	h.be(t, domain.ArrowStateReady, nil)
-	require.NoError(t, h.repo.ResumeRecovery(t.Context()))
+	require.NoError(t, onlyError(h.repo.ResumeRecovery(t.Context())))
 
 	h.repo.Start(t.Context(), nothingEnded, nothingTakenAway)
 
-	require.NoError(t, h.repo.ResumeRecovery(t.Context()))
+	require.NoError(t, onlyError(h.repo.ResumeRecovery(t.Context())))
 }
 
 func TestTakeNeeds_NothingIsLeft_IsRefused(
@@ -39,9 +39,16 @@ func TestStart_AnOrderAtTheSameMoment_FindsTheRecovery(
 	h.be(t, domain.ArrowStateReady, nil)
 	var both errgroup.Group
 	both.Go(func() error { return h.repo.Settle(t.Context(), gameServer) })
-	both.Go(func() error { return h.repo.ResumeRecovery(t.Context()) })
+	both.Go(func() error { return onlyError(h.repo.ResumeRecovery(t.Context())) })
 
 	h.repo.Start(t.Context(), nothingEnded, nothingTakenAway)
 
 	require.NoError(t, both.Wait())
+}
+
+func onlyError(
+	_ bool,
+	err error,
+) error {
+	return err
 }

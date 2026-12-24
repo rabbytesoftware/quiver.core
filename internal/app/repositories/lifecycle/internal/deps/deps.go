@@ -86,6 +86,10 @@ type Deps interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
+	LetGo(
+		ctx context.Context,
+		dependency domain.Namespace,
+	)
 	RetireNeedsOf(
 		ctx context.Context,
 		gone domain.Namespace,

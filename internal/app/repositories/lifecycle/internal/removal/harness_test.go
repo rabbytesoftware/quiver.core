@@ -35,6 +35,7 @@ type family struct {
 	asked     int
 	waiting   map[domain.Namespace]func()
 	withdrawn []domain.Namespace
+	asking    func(ns domain.Namespace)
 }
 
 func newFamily() *family {
@@ -94,6 +95,9 @@ func (f *family) mayWait(
 	_ context.Context,
 	ns domain.Namespace,
 ) error {
+	if f.asking != nil {
+		f.asking(ns)
+	}
 	return f.errors["may wait "+ns.String()]
 }
 

@@ -108,7 +108,7 @@ func TestJobRunner_AConclusionThatFailsForGoodIsNotTriedWithEveryTurn(
 		synctest.Wait()
 		tried := len(core.tried)
 		assert.Less(t, tried, failures)
-		done, _, err := h.turns.TakeToUninstall(nsOf("server"), nil)
+		done, _, err := h.turns.TakeToUninstall(nsOf("server"))
 		require.NoError(t, err)
 		done()
 		synctest.Wait()

@@ -102,3 +102,19 @@ func TestUnsettled_WhatIsDropped_IsNeverDone(
 	require.NoError(t, u.Settle(t.Context(), "a/app@v1"))
 	assert.Empty(t, u.All())
 }
+
+func TestUnsettled_SaysOnceThatARowWasSettled(
+	t *testing.T,
+) {
+	u := later.Unsettled{}
+	assert.False(t, u.TakeSettled())
+	u.Add("a/app@v1", assert.AnError, func(context.Context) { u.Add("a/app@v1", assert.AnError, nothing) })
+
+	require.Error(t, u.Settle(t.Context(), "a/app@v1"))
+	assert.False(t, u.TakeSettled(), "it failed again")
+	require.NoError(t, u.Settle(t.Context(), "a/app@v1"))
+	assert.True(t, u.TakeSettled())
+	assert.False(t, u.TakeSettled())
+	require.NoError(t, u.Settle(t.Context(), "a/app@v1"))
+	assert.False(t, u.TakeSettled(), "there was nothing to settle")
+}

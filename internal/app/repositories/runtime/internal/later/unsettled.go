@@ -12,6 +12,8 @@ import (
 type Unsettled struct {
 	mu   sync.Mutex
 	rows map[domain.Namespace]*row
+
+	hasSettled bool
 }
 
 func (u *Unsettled) Add(
@@ -59,11 +61,18 @@ func (u *Unsettled) Settle(
 		return fmt.Errorf("wait until %s is settled: %w", ns, ctx.Err())
 	}
 	defer func() { <-row.turn }()
-	settling := withTurn(context.WithoutCancel(ctx))
-	for _, again := range u.take(row) {
+	settling, work := withTurn(context.WithoutCancel(ctx)), u.take(row)
+	for _, again := range work {
 		again(settling)
 	}
-	return u.causeOf(row)
+	return u.causeOf(row, len(work))
+}
+
+func (u *Unsettled) TakeSettled() (hasSettled bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	hasSettled, u.hasSettled = u.hasSettled, false
+	return hasSettled
 }
 
 func (u *Unsettled) Drop(
@@ -96,8 +105,10 @@ func (u *Unsettled) take(
 
 func (u *Unsettled) causeOf(
 	row *row,
+	before int,
 ) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	u.hasSettled = u.hasSettled || len(row.work) < before
 	return row.cause()
 }

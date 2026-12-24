@@ -37,7 +37,7 @@ type Recovery interface {
 	)
 	Resume(
 		ctx context.Context,
-	) error
+	) (hasSettled bool, err error)
 	Settle(
 		ctx context.Context,
 		ns domain.Namespace,

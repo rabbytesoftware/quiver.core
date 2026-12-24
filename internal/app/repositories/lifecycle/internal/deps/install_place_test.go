@@ -333,11 +333,7 @@ func (s *twoServers) uninstallNewest(
 	t *testing.T,
 ) error {
 	t.Helper()
-	extensions := []domain.Namespace{}
-	if s.linked == newestServer {
-		extensions = append(extensions, rollingRow)
-	}
-	_, _, err := s.h.turns.TakeToUninstall(newestServer, extensions)
+	_, _, err := s.h.turns.TakeToUninstall(newestServer)
 	return err
 }
 

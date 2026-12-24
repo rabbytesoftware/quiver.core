@@ -13,6 +13,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -313,9 +314,10 @@ func TestRetireUnneeded(
 func TestRetireUnneeded_WaitsForTheTurnAndLooksThen(
 	t *testing.T,
 ) {
-	family, turns := newFamily(), parentturn.New(nil, nil)
+	family := newFamily()
+	turns := parentturn.New(family, family)
 	removing := family.removalInTurn(turns)
-	done, _, err := turns.TakeToUninstall(server, nil)
+	done, _, err := turns.Enter(t.Context(), downloadjob.Job{ID: "u", Namespace: server, Verb: downloadjob.VerbUpdate})
 	require.NoError(t, err)
 	looked := make(chan struct{})
 	isUnneeded := func(context.Context) (bool, error) {
@@ -336,9 +338,10 @@ func TestRetireUnneeded_WaitsForTheTurnAndLooksThen(
 func TestRetireUnneeded_AShutdownComesFirst(
 	t *testing.T,
 ) {
-	family, turns := newFamily(), parentturn.New(nil, nil)
+	family := newFamily()
+	turns := parentturn.New(family, family)
 	removing := family.removalInTurn(turns)
-	done, _, err := turns.TakeToUninstall(server, nil)
+	done, _, err := turns.Enter(t.Context(), downloadjob.Job{ID: "u", Namespace: server, Verb: downloadjob.VerbUpdate})
 	require.NoError(t, err)
 	defer done()
 	needed := func(context.Context) (bool, error) { return true, nil }

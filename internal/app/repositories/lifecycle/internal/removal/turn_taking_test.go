@@ -129,3 +129,57 @@ func TestRemoveWithParent_AJobThatIsQueuedMeanwhileWaits(
 	assert.False(t, isFree)
 	assert.Contains(t, family.recorded(), "leave")
 }
+
+type movingAway struct {
+	*family
+	turns *parentturn.ParentTurn
+	at    int
+	asked int
+	moved error
+}
+
+func (m *movingAway) asking(
+	ns domain.Namespace,
+) {
+	if ns != maps {
+		return
+	}
+	m.asked++
+	if m.asked != m.at {
+		return
+	}
+	m.moved = m.turns.Join(maps, "github.com/acme/server@v1.*", func() error {
+		m.linked = []domain.Namespace{skins}
+		return nil
+	})
+}
+
+func TestRemoveWithParent_AnExtensionThatMovesAwayMeanwhileKeepsItsJob(
+	t *testing.T,
+) {
+	for name, at := range map[string]int{"before the uninstall has its place": 1, "after the family was read": 2} {
+		t.Run(name, func(t *testing.T) { checkMovedAway(t, at) })
+	}
+}
+
+func checkMovedAway(
+	t *testing.T,
+	at int,
+) {
+	t.Helper()
+	family := newFamily()
+	family.linked = []domain.Namespace{maps, skins}
+	turns := parentturn.New(family, family)
+	leave, _, err := turns.Enter(t.Context(), downloadjob.Job{ID: "i", Namespace: maps, Verb: downloadjob.VerbInstall})
+	require.NoError(t, err)
+	defer leave()
+	moving := &movingAway{family: family, turns: turns, at: at}
+	family.asking = moving.asking
+
+	require.NoError(t, family.remove(t.Context(), family.removalInTurn(turns)))
+
+	require.NoError(t, moving.moved)
+	assert.NotContains(t, family.withdrawn, maps)
+	assert.Contains(t, family.withdrawn, skins)
+	assert.Equal(t, "leave", family.recorded()[len(family.recorded())-1])
+}

@@ -151,7 +151,7 @@ func TestFamilies_ADownloadWhoseFamilyGetsBusyGoesOnAndWaitsThen(
 	h.enqueue("maps")
 	h.start()
 	fetching := h.next("fetch v1", "maps")
-	done, _, err := h.turns.TakeToUninstall(nsOf("server"), nil)
+	done, _, err := h.turns.TakeToUninstall(nsOf("server"))
 	require.NoError(t, err)
 	h.enqueue("other")
 
@@ -224,7 +224,7 @@ func TestFamilies_ADownloadThatEndsWhileTheRunnerDecidesIsNotFetchedAgain(
 	h.enqueue("maps")
 	h.start()
 	fetching, ended := h.next("fetch v1", "maps"), (<-core.fetches).Done()
-	done, _, err := h.turns.TakeToUninstall(nsOf("server"), nil)
+	done, _, err := h.turns.TakeToUninstall(nsOf("server"))
 	require.NoError(t, err)
 	defer done()
 
@@ -267,7 +267,7 @@ func TestFamilies_OneThatGotFreeDuringAPauseIsTakenWhenItIsMovedToTheFront(
 	h.enqueue("maps")
 	h.start()
 	fetching := h.next("fetch v1", "maps")
-	done, _, err := h.turns.TakeToUninstall(nsOf("server"), nil)
+	done, _, err := h.turns.TakeToUninstall(nsOf("server"))
 	require.NoError(t, err)
 	h.enqueue("other")
 	fetching.end <- nil
@@ -345,7 +345,7 @@ func TestFamilies_WhatARestartFoundWaitsForTheFamilyToo(
 	h := newHarness(t)
 	h.enqueueUpdate("server", nsOf("server"))
 	require.NoError(t, h.queue.Advance(t.Context(), "server", downloadjob.StageInstalling))
-	done, _, err := h.turns.TakeToUninstall(nsOf("server"), nil)
+	done, _, err := h.turns.TakeToUninstall(nsOf("server"))
 	require.NoError(t, err)
 
 	h.start()

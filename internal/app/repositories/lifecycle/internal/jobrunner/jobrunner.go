@@ -41,7 +41,7 @@ type jobRunner struct {
 
 	settleRows func(
 		ctx context.Context,
-	) error
+	) (hasSettled bool, err error)
 }
 
 func New(
@@ -56,7 +56,7 @@ func New(
 	) (bool, error),
 	settleRows func(
 		ctx context.Context,
-	) error,
+	) (hasSettled bool, err error),
 ) JobRunner {
 	crew := newCrew()
 	ledger := newLedger(queue, crew.wake)
@@ -143,7 +143,10 @@ func (r *jobRunner) run(
 func (r *jobRunner) goOn(
 	ctx context.Context,
 ) {
-	unsettled := r.settleRows(ctx)
+	hasSettled, unsettled := r.settleRows(ctx)
+	if hasSettled {
+		r.ledger.call()
+	}
 	err := r.step(ctx)
 	if isRefusal(err) {
 		err = nil

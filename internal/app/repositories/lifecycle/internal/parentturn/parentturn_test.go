@@ -138,10 +138,10 @@ func TestTakeToUninstall_NamesWhoIsBusy(
 			leave, _, err := turns.Enter(t.Context(), tc.job)
 			require.NoError(t, err)
 
-			_, holder, busy := turns.TakeToUninstall(server, []domain.Namespace{maps, skins})
+			_, holder, busy := turns.TakeToUninstall(server)
 			leave()
-			done, _, free := turns.TakeToUninstall(server, []domain.Namespace{maps, skins})
-			_, itself, twice := turns.TakeToUninstall(server, []domain.Namespace{maps, skins})
+			done, _, free := turns.TakeToUninstall(server)
+			_, itself, twice := turns.TakeToUninstall(server)
 
 			assert.Equal(t, tc.job.Namespace, holder)
 			assert.Equal(t, apperrors.NewFamilyBusy("uninstall", tc.job.Namespace, tc.doing), busy)
@@ -164,9 +164,9 @@ func TestAwaitToUninstall(
 	giveUp()
 	taken := make(chan func(), 1)
 
-	_, waited := turns.AwaitToUninstall(gone, server, nil, atOnce)
+	_, waited := turns.AwaitToUninstall(gone, server, atOnce)
 	go func() {
-		done, err := turns.AwaitToUninstall(t.Context(), server, nil, atOnce)
+		done, err := turns.AwaitToUninstall(t.Context(), server, atOnce)
 		assert.NoError(t, err)
 		taken <- done
 	}()
@@ -185,19 +185,15 @@ func TestTakeToUninstall_OnlyWhatBelongsToTheVersionHoldsItUp(
 	t *testing.T,
 ) {
 	testCases := []struct {
-		name       string
-		job        domain.Namespace
-		parent     domain.Namespace
-		extensions []domain.Namespace
-		busy       bool
+		name   string
+		job    domain.Namespace
+		parent domain.Namespace
+		busy   bool
 	}{
-		{"its extension", maps, server, []domain.Namespace{maps}, true},
-		{"one that has just joined it", themes, server, []domain.Namespace{themes}, true},
-		{"itself", server, server, nil, true},
-		{"an extension of another version", themes, server, []domain.Namespace{maps}, false},
-		{"an extension of another version, and it has none", themes, server, nil, false},
-		{"another version", olderServer, server, []domain.Namespace{maps}, false},
-		{"another version, and it has none", olderServer, server, nil, false},
+		{"its extension", maps, server, true},
+		{"itself", server, server, true},
+		{"an extension of another version", themes, server, false},
+		{"another version", olderServer, server, false},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -205,10 +201,10 @@ func TestTakeToUninstall_OnlyWhatBelongsToTheVersionHoldsItUp(
 			job := jobOf(tc.job, downloadjob.VerbUpdate)
 			_, _, err := first.Enter(t.Context(), job)
 			require.NoError(t, err)
-			_, _, err = second.TakeToUninstall(tc.parent, tc.extensions)
+			_, _, err = second.TakeToUninstall(tc.parent)
 			require.NoError(t, err)
 
-			_, _, refused := first.TakeToUninstall(tc.parent, tc.extensions)
+			_, _, refused := first.TakeToUninstall(tc.parent)
 			_, entered, err := second.Enter(t.Context(), job)
 
 			require.NoError(t, err)
@@ -226,7 +222,7 @@ func TestAwaitToUninstall_GoesBeforeTheJobsOfItsFamily(
 		leave, _, err := turns.Enter(t.Context(), jobOf(maps, downloadjob.VerbInstall))
 		require.NoError(t, err)
 		go func() {
-			done, _ := turns.AwaitToUninstall(t.Context(), server, []domain.Namespace{maps, skins}, atOnce)
+			done, _ := turns.AwaitToUninstall(t.Context(), server, atOnce)
 			taken <- done
 		}()
 		synctest.Wait()
@@ -276,9 +272,9 @@ func TestAwaitToUninstall_AnotherUninstallIsRefusedWhileOneWaits(
 	defer installingMaps(t, turns)()
 	busy := apperrors.NewFamilyBusy("uninstall", server, domain.ArrowStateUninstalling)
 
-	_, err := turns.AwaitToUninstall(t.Context(), server, nil, func(ctx context.Context) error {
-		_, _, taken := turns.TakeToUninstall(server, nil)
-		_, awaited := turns.AwaitToUninstall(ctx, server, nil, atOnce)
+	_, err := turns.AwaitToUninstall(t.Context(), server, func(ctx context.Context) error {
+		_, _, taken := turns.TakeToUninstall(server)
+		_, awaited := turns.AwaitToUninstall(ctx, server, atOnce)
 		assert.Equal(t, []error{busy, busy}, []error{taken, awaited})
 		assert.True(t, turns.IsLeaving(server))
 		return assert.AnError
@@ -294,7 +290,7 @@ func TestAwaitToUninstall_HasItsPlaceBeforeItPrepares(
 	turns := turnsOf()
 	leave := installingMaps(t, turns)
 
-	done, err := turns.AwaitToUninstall(t.Context(), server, nil, func(ctx context.Context) error {
+	done, err := turns.AwaitToUninstall(t.Context(), server, func(ctx context.Context) error {
 		leave()
 		free, err := turns.IsFree(ctx, jobOf(skins, downloadjob.VerbInstall))
 		assert.False(t, free)
@@ -318,10 +314,10 @@ func TestJoin_TheJobBelongsToItsNewParent(
 	require.NoError(t, turns.Join(maps, olderServer, link))
 
 	assert.Equal(t, []domain.Namespace{olderServer}, linked)
-	_, holder, busy := turns.TakeToUninstall(olderServer, nil)
+	_, holder, busy := turns.TakeToUninstall(olderServer)
 	assert.Equal(t, maps, holder)
 	require.ErrorIs(t, busy, apperrors.ErrStateViolation)
-	_, _, err := turns.TakeToUninstall(server, nil)
+	_, _, err := turns.TakeToUninstall(server)
 	require.NoError(t, err)
 }
 
@@ -332,7 +328,7 @@ func TestJoin_AnUninstallOfTheFormerParentGoesOn(
 		turns, taken := turnsOf(), make(chan func(), 1)
 		defer installingMaps(t, turns)()
 		go func() {
-			done, _ := turns.AwaitToUninstall(t.Context(), server, []domain.Namespace{maps}, atOnce)
+			done, _ := turns.AwaitToUninstall(t.Context(), server, atOnce)
 			taken <- done
 		}()
 		synctest.Wait()
@@ -350,7 +346,7 @@ func TestJoin_AParentThatLeaves(
 	turns := turnsOf()
 	leave := installingMaps(t, turns)
 	defer leave()
-	done, _, err := turns.TakeToUninstall(olderServer, nil)
+	done, _, err := turns.TakeToUninstall(olderServer)
 	require.NoError(t, err)
 	neverLinked := func() error { return assert.AnError }
 
@@ -370,11 +366,10 @@ func TestTakeToUninstall_NamesWhoIsBusyWhileThatOneMoves(
 	const often = 200
 	turns, refused := turnsOf(), make(chan error, often)
 	defer installingMaps(t, turns)()
-	extensions := []domain.Namespace{maps}
 
 	go func() {
 		for range often {
-			_, _, busy := turns.TakeToUninstall(server, extensions)
+			_, _, busy := turns.TakeToUninstall(server)
 			refused <- busy
 		}
 	}()

@@ -22,6 +22,7 @@ type harness struct {
 	deps         *deps
 	targets      bracket.Targets
 	turns        *parentturn.ParentTurn
+	removal      *removal.Removal
 	updatesEnded []domainRuntime.ArrowRuntime
 	withdrawn    []domain.Namespace
 	withdrawErr  error
@@ -68,6 +69,7 @@ func (h *harness) family(
 	g *mocks.MockGraph,
 ) Family {
 	h.turns = parentturn.New(a, g)
+	h.removal = removal.New(rt, rt, rt, g, h.turns, h.withdraw, idle)
 	accepting := admission.New(a, rt, g, h.turns, domain.CurrentOS())
 	return Family{
 		Brackets: h.targets,
@@ -76,7 +78,7 @@ func (h *harness) family(
 		Choosing: accepting,
 		Joining:  accepting,
 		Keeping:  keeping.New(a, rt, g, noJob),
-		Removal:  removal.New(rt, rt, rt, g, h.turns, h.withdraw, idle),
+		Removal:  h.removal,
 	}
 }
 

@@ -1,18 +1,13 @@
 package parentturn
 
-import (
-	"slices"
-
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
-)
+import "github.com/rabbytesoftware/quiver.core/internal/domain"
 
 type Holder struct {
-	Arrow      domain.Namespace
-	Doing      domain.ArrowState
-	JobID      string
-	Extended   domain.Namespace
-	Parent     domain.Namespace
-	Extensions []domain.Namespace
+	Arrow    domain.Namespace
+	Doing    domain.ArrowState
+	JobID    string
+	Extended domain.Namespace
+	Parent   domain.Namespace
 }
 
 func (h Holder) family() domain.Namespace {
@@ -43,5 +38,5 @@ func (h Holder) isHinderedBy(
 func (h Holder) takesAlong(
 	job Holder,
 ) bool {
-	return job.Arrow == h.Arrow || job.Parent == h.Arrow || slices.Contains(h.Extensions, job.Arrow)
+	return job.Arrow == h.Arrow || job.Parent == h.Arrow
 }

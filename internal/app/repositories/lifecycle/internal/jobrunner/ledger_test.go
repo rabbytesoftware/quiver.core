@@ -359,3 +359,86 @@ func checkTurnAfter(
 	assert.Equal(t, book.holds("maps"), !free)
 	assert.Equal(t, isRefusal(unread), free)
 }
+
+func (s *leftStep) Queue(
+	context.Context,
+) (downloadjob.Queue, error) {
+	return downloadjob.Queue{Jobs: []downloadjob.Job{
+		{ID: "maps", Namespace: "github.com/acme/maps@v1", Verb: downloadjob.VerbInstall, Stage: downloadjob.StageInstalling},
+	}}, nil
+}
+
+type nothingHeld struct {
+	Holding
+}
+
+func (nothingHeld) Sweep(
+	downloadjob.Queue,
+) error {
+	return nil
+}
+
+func (nothingHeld) Unrestored() []domain.Namespace {
+	return nil
+}
+
+type idlePerformer struct {
+	Performer
+}
+
+type lateWrite struct {
+	reason     error
+	hasSettled bool
+}
+
+func (w *lateWrite) settle(
+	context.Context,
+) (hasSettled bool, err error) {
+	return w.hasSettled, w.reason
+}
+
+func TestJobRunner_ARowThatIsWrittenLater_CountsAsACall(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		calls int
+		asked []int
+	}{
+		{"its first write after a start failed", 0, []int{1, 1, 1, 2}},
+		{"the call for its late end came before it was written", 1, []int{1, 2, 2, 3}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) { checkLateWrite(t, tc.calls, tc.asked) })
+	}
+}
+
+func checkLateWrite(
+	t *testing.T,
+	calls int,
+	want []int,
+) {
+	t.Helper()
+	step, row := &leftStep{}, &lateWrite{reason: assert.AnError}
+	turns := parentturn.New(extendingRows{}, extendingRows{})
+	performers := map[downloadjob.Verb]Performer{downloadjob.VerbInstall: idlePerformer{}}
+	runner := New(step, step, performers, nothingHeld{}, turns, step.lives, row.settle).(*jobRunner)
+	defer runner.ledger.close()
+	queue, err := step.Queue(t.Context())
+	require.NoError(t, err)
+
+	runner.recovery.recover(t.Context(), queue)
+	asked := []int{step.asked}
+	for range calls {
+		runner.Wake()
+	}
+	for range 2 {
+		runner.goOn(t.Context())
+		asked = append(asked, step.asked)
+	}
+	step.isOver, *row = true, lateWrite{hasSettled: true}
+	runner.goOn(t.Context())
+
+	assert.Equal(t, want, append(asked, step.asked))
+	assert.Equal(t, []downloadjob.Ending{failureOf(apperrors.ErrInterrupted)}, step.finished)
+}

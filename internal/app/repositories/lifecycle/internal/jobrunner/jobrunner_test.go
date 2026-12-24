@@ -136,8 +136,8 @@ func TestJobRunner_StopLeavesTimeForWhatStopsAfterIt(
 		queue := deafQueue{asked: make(chan struct{}, 1), answer: make(chan struct{})}
 		runner := jobrunner.New(queue, nil, nil, holding.New(t.TempDir()), parentturn.New(nil, nil), nil, func(
 			context.Context,
-		) error {
-			return nil
+		) (hasSettled bool, err error) {
+			return false, nil
 		})
 		runner.Start(t.Context())
 		synctest.Wait()

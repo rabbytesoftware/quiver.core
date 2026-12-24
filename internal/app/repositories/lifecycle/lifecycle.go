@@ -8,6 +8,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/admission"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/cleanup"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
@@ -154,7 +155,12 @@ func New(
 		downloadjob.VerbUpdate:  updater,
 	}
 	left := leftover.New(runtime, dependencies)
-	jobs := jobrunner.New(queue, runtime, performers, held, turns, left.Lives, runtime.ResumeRecovery)
+	dropped := cleanup.New(arrow, queue, held, dependencies.LetGo)
+	settleRows := func(ctx context.Context) (hasSettled bool, err error) {
+		hasSettled, err = runtime.ResumeRecovery(ctx)
+		return hasSettled, errors.Join(err, dropped.LookOnce(ctx))
+	}
+	jobs := jobrunner.New(queue, runtime, performers, held, turns, left.Lives, settleRows)
 	withdrawing.abandon, withdrawing.running = jobs.Abandon, left.Running
 	open := &openJobs{queue: queue, runtime: runtime}
 	return &lifecycle{

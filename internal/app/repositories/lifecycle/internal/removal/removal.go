@@ -69,16 +69,12 @@ func (r *Removal) RetireUnneeded(
 		ctx context.Context,
 	) error,
 ) error {
-	linked, err := r.kinship.ExtensionsOf(ctx, ns)
-	if err != nil {
-		return err
-	}
-	err = r.finish(ctx, ns, func(ctx context.Context) error { return r.retireNow(ctx, ns, linked, isUnneeded, leave) })
+	err := r.finish(ctx, ns, func(ctx context.Context) error { return r.retireNow(ctx, ns, isUnneeded, leave) })
 	if _, isBusy := errors.AsType[*apperrors.FamilyBusyError](err); !isBusy {
 		return err
 	}
 	isAdmitted := r.running.Go(context.WithoutCancel(ctx), func(ctx context.Context) {
-		r.retireLater(ctx, ns, linked, isUnneeded, leave)
+		r.retireLater(ctx, ns, isUnneeded, leave)
 	})
 	if !isAdmitted {
 		return fmt.Errorf("retire %s: %w", ns, apperrors.ErrInterrupted)
@@ -89,7 +85,6 @@ func (r *Removal) RetireUnneeded(
 func (r *Removal) retireNow(
 	ctx context.Context,
 	ns domain.Namespace,
-	linked []domain.Namespace,
 	isUnneeded func(
 		ctx context.Context,
 	) (bool, error),
@@ -97,7 +92,7 @@ func (r *Removal) retireNow(
 		ctx context.Context,
 	) error,
 ) error {
-	done, _, err := r.turns.TakeToUninstall(ns, linked)
+	done, _, err := r.turns.TakeToUninstall(ns)
 	if err != nil {
 		return err
 	}
@@ -107,7 +102,6 @@ func (r *Removal) retireNow(
 func (r *Removal) retireLater(
 	ctx context.Context,
 	ns domain.Namespace,
-	linked []domain.Namespace,
 	isUnneeded func(
 		ctx context.Context,
 	) (bool, error),
@@ -115,7 +109,7 @@ func (r *Removal) retireLater(
 		ctx context.Context,
 	) error,
 ) {
-	done, err := r.turns.AwaitToUninstall(ctx, ns, linked, waitOnly)
+	done, err := r.turns.AwaitToUninstall(ctx, ns, waitOnly)
 	if err == nil {
 		err = retireInTurn(ctx, done, isUnneeded, leave)
 	}

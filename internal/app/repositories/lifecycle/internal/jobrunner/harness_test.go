@@ -48,12 +48,14 @@ type fakeCore struct {
 	listErr  error
 	rowErr   error
 	settled  int
-	verdicts []verdict
-	refresh  []string
-	works    chan work
-	stopped  chan string
-	holdSize bool
-	stuck    chan struct{}
+
+	wasUnsettled bool
+	verdicts     []verdict
+	refresh      []string
+	works        chan work
+	stopped      chan string
+	holdSize     bool
+	stuck        chan struct{}
 }
 
 type verdict struct {
@@ -200,11 +202,13 @@ func (f *fakeCore) settledTimes() int {
 
 func (f *fakeCore) SettleRows(
 	context.Context,
-) error {
+) (hasSettled bool, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.settled++
-	return f.rowErr
+	hasSettled = f.wasUnsettled && f.rowErr == nil
+	f.wasUnsettled = f.rowErr != nil
+	return hasSettled, f.rowErr
 }
 
 func (f *fakeCore) becomes(
