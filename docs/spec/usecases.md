@@ -313,6 +313,11 @@ See [subscriptions.md](subscriptions.md) for the broader coordinator/subscriptio
 3. Opens the shared GORM DB at `<store>/arrows.db` and prepares the Bolt path at `<store>/collections.db`.
 4. Creates an in-process `Hub`.
 5. Builds `repositories.Container` (`Arrow`, `Runtime`, `Collection`, `Graph`) and wires their cross-callbacks (`OnArrowAdded` / `OnArrowUpdated` → `Graph.SyncDependencies`; `OnArrowRemoved` → `Graph.RemoveDependencies` + `Runtime.Forget`).
+   - The graph gets `Arrow.ResolveManifest`, the vault-aware resolver every other read goes through, so a manifest fetched once also serves the dependency walk.
+   - `internal/lookup` holds the questions other repositories are handed instead of the repository or aggregate that answers them: read one arrow, list the catalog, whether it has an arrow, whether anything still depends on one. A catalog that can't be read answers with its error, never with "not known".
+   - The arrow and runtime repositories each need something of the other, so each gets functions. `internal/preinstalled` gives the arrow repository its probe and the two runtime marks. It is a call on `Add`'s own goroutine and not a reaction to `arrow.added`, which would have to probe inside an asynx worker and could wait on the other instance in a circle.
+   - `internal/manifestrefresh` gives the runtime its `RefreshManifest` hook. The lifecycle that remembers an update's target is built after the runtime, so `UpdateTargets` answers "none" until it is set.
+   - Discovery needs a manifold to parse with and a vault to write to, and recommendation needs discovery. Without them the field is `nil`, never a half-built one. `internal/shelfconfig` turns the settings into what recommendation takes. Both read their settings once.
 6. Calls `repos.RegisterHubProjections(hub)`.
    It also builds `lifecycle` over the arrow, runtime and graph repositories and wires it (`wireLifecycle`): the arrow repository's version check asks it whether to hold a settling row's badge, and its `OnRuntimeEnded` reaction is subscribed.
 7. Builds `usecases.Container` (`Arrow`, `Runtime`, `Collection`, …) over the repositories, `Lifecycle` included. It wires nothing.
