@@ -31,7 +31,7 @@ func openAsynx(
 	require.NoError(t, err)
 	snapshots, err := eventstoreSqlite.NewSnapshotStore(filepath.Join(folder, "downloads_snapshots.db"))
 	require.NoError(t, err)
-	ax, err := bind.Build(asynx.New[downloadjob.Queue]().WithEventStore(events).WithSnapshotStore(snapshots), events)
+	ax, err := bind.Build(asynx.New[downloadjob.Queue]().WithEventStore(events).WithSnapshotStore(snapshots), events, snapshots)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		ax.Ready()

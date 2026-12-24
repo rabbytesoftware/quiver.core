@@ -33,7 +33,7 @@ func OpenQueue(
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open queue: %w", err), events.Close())
 	}
-	ax, err := bind.Build(asynx.New[downloadjob.Queue]().WithEventStore(events).WithSnapshotStore(snapshots), events)
+	ax, err := bind.Build(asynx.New[downloadjob.Queue]().WithEventStore(events).WithSnapshotStore(snapshots), events, snapshots)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open queue: %w", err), events.Close(), snapshots.Close())
 	}

@@ -1,6 +1,9 @@
 package bound
 
 import (
+	"context"
+	"fmt"
+
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 	"gorm.io/gorm"
@@ -8,22 +11,20 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind/internal/binder"
 )
 
-// Bound is an asynx instance paired with the Binder its builder forwarded to
-// and, when the event store can host read models, the database they live in.
 type Bound[T any] struct {
 	asynx.Asynx[T]
 	binder *binder.Binder[T]
 	db     *gorm.DB
+	eraser Eraser
 }
 
-// New pairs ax with its binder and hosting database (nil when the store cannot
-// host read models).
 func New[T any](
 	ax asynx.Asynx[T],
 	b *binder.Binder[T],
 	db *gorm.DB,
+	eraser Eraser,
 ) *Bound[T] {
-	return &Bound[T]{Asynx: ax, binder: b, db: db}
+	return &Bound[T]{Asynx: ax, binder: b, db: db, eraser: eraser}
 }
 
 // Durable adds a durable route to the binder.
@@ -50,4 +51,18 @@ func (b *Bound[T]) Ready() {
 // Host returns the events database, or nil when the store cannot host one.
 func (b *Bound[T]) Host() *gorm.DB {
 	return b.db
+}
+
+func (b *Bound[T]) Erase(
+	ctx context.Context,
+	aggregateID string,
+) error {
+	if err := b.eraser.Erase(ctx, aggregateID); err != nil {
+		return err
+	}
+	err := b.ResumeDeliveries(ctx)
+	if b.InspectDelivery(aggregateID).Parked {
+		return fmt.Errorf("deliver to %s again: %w", aggregateID, err)
+	}
+	return nil
 }
