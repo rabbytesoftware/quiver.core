@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"os"
 	"time"
 
@@ -23,6 +24,9 @@ type Config struct {
 	Record func(
 		process domainRuntime.Process,
 	) error
+	Within func(
+		ctx context.Context,
+	) context.Context
 }
 
 func NewConfig(
@@ -33,6 +37,7 @@ func NewConfig(
 		WorkDir: ".",
 		Env:     make(map[string]string),
 		Record:  forNobody,
+		Within:  asLongAsItsStart,
 	}
 }
 
@@ -40,6 +45,12 @@ func forNobody(
 	domainRuntime.Process,
 ) error {
 	return nil
+}
+
+func asLongAsItsStart(
+	ctx context.Context,
+) context.Context {
+	return ctx
 }
 
 func (c *Config) Validate() error {

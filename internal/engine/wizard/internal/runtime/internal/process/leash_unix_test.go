@@ -30,7 +30,7 @@ func begin(
 	held *leash,
 ) {
 	t.Helper()
-	require.NoError(t, held.start(t.Context(), cmd))
+	require.NoError(t, held.start(cmd))
 }
 
 func TestLeash_LetRun_GivesTheProgramWhatItHadWithoutIt(
@@ -53,6 +53,23 @@ func TestLeash_LetRun_GivesTheProgramWhatItHadWithoutIt(
 	require.Error(t, cmd.Wait())
 	assert.Equal(t, 3, cmd.ProcessState.ExitCode())
 	assert.Equal(t, asBefore.String(), printed.String())
+}
+
+func TestLeash_LetRun_WordsBehindTheLineStayAsTheyAre(
+	t *testing.T,
+) {
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "echo $0 $1", "name", "first")
+	held, err := newLeash(cmd)
+	require.NoError(t, err)
+	defer held.release()
+	printed := &bytes.Buffer{}
+	cmd.Stdout = printed
+	begin(t, cmd, held)
+
+	require.NoError(t, held.letRun(cmd.Process.Pid))
+
+	require.NoError(t, cmd.Wait())
+	assert.Equal(t, "name first\n", printed.String())
 }
 
 func TestLeash_Released_EndsWithoutRunning(

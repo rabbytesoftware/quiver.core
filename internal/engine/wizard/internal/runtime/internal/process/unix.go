@@ -13,12 +13,14 @@ import (
 const (
 	posixShell  = "sh"
 	lineFollows = "-c"
+
+	lineOfAShell = 2
 )
 
 func isShellLine(
 	args []string,
 ) bool {
-	return len(args) > 2 && args[0] == posixShell && args[1] == lineFollows
+	return len(args) > lineOfAShell && args[0] == posixShell && args[1] == lineFollows
 }
 
 func argsOf(

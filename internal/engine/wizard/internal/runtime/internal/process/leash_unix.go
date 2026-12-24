@@ -3,7 +3,6 @@
 package process
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -33,8 +32,7 @@ func newLeash(
 	if err != nil {
 		return nil, err
 	}
-	line := len(cmd.Args) - 1
-	cmd.Args[line] = waitsForTheWord + cmd.Args[line]
+	cmd.Args[lineOfAShell] = waitsForTheWord + cmd.Args[lineOfAShell]
 	cmd.ExtraFiles = []*os.File{hears}
 	return &leash{hears: hears, says: says}, nil
 }
@@ -59,7 +57,6 @@ func (l *leash) letRun(
 }
 
 func (l *leash) start(
-	_ context.Context,
 	cmd *exec.Cmd,
 ) error {
 	if err := cmd.Start(); err != nil {
@@ -67,12 +64,6 @@ func (l *leash) start(
 	}
 	_ = l.hears.Close()
 	return nil
-}
-
-func (l *leash) collect(
-	cmd *exec.Cmd,
-) {
-	_ = cmd.Wait()
 }
 
 func (l *leash) release() {

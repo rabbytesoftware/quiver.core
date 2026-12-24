@@ -68,6 +68,26 @@ func TestHandler_Execute_Timeout(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestHandler_Execute_SavingItsNumberTakesNothingFromItsTimeout(
+	t *testing.T,
+) {
+	isLimited := true
+	req := testReq()
+	req.Record = func(
+		ctx context.Context,
+		_ domainRuntime.Process,
+	) error {
+		_, isLimited = ctx.Deadline()
+		return nil
+	}
+	s := domainstep.NewRunStep("sleep", "sleep 10", false, "50ms", true)
+
+	err := newTestHandler(t).Execute(t.Context(), req, s)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.False(t, isLimited)
+}
+
 func TestHandler_Execute_EmitsPIDEvent(
 	t *testing.T,
 ) {

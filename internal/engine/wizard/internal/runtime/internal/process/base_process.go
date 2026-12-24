@@ -38,13 +38,16 @@ type baseProcess struct {
 		process domainRuntime.Process,
 	) error
 	started domainRuntime.Process
-	known   chan struct{}
+	within  func(
+		ctx context.Context,
+	) context.Context
+	unwatch func() bool
+	ended   chan struct{}
 	moved   chan domainRuntime.Process
 	done    chan struct{}
 	left    []domainRuntime.ProcessID
 
-	isGivenUp bool
-	isKilled  atomic.Bool
+	isKilled atomic.Bool
 
 	mu          sync.RWMutex
 	isFirstOver bool
@@ -78,7 +81,7 @@ func newBaseProcess(
 	open Open,
 	grace time.Duration,
 ) *baseProcess {
-	p := &baseProcess{
+	return &baseProcess{
 		cmd:      commandOf(ctx, config),
 		config:   config,
 		open:     open,
@@ -86,13 +89,12 @@ func newBaseProcess(
 		grace:    grace,
 		isApart:  config.IsApart,
 		record:   config.Record,
-		known:    make(chan struct{}),
+		within:   config.Within,
+		ended:    make(chan struct{}),
 		moved:    make(chan domainRuntime.Process, 1),
 		done:     make(chan struct{}),
 		exitCode: stillGoing,
 	}
-	p.cmd.Cancel = func() error { return p.kill(ctx) }
-	return p
 }
 
 func commandOf(
@@ -100,7 +102,7 @@ func commandOf(
 	config *models.Config,
 ) *exec.Cmd {
 	args := argsOf(config)
-	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), args[0], args[1:]...)
 	cmd.Dir = config.WorkDir
 	cmd.SysProcAttr = attributesOf(config)
 	if len(config.Env) > 0 {
@@ -117,26 +119,31 @@ func (p *baseProcess) start(
 	ctx context.Context,
 	identify Identify,
 ) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	held, err := newLeash(p.cmd)
 	if err != nil {
 		return fmt.Errorf("process: start: %w", err)
 	}
-	if err := held.start(ctx, p.cmd); err != nil {
+	if err := held.start(p.cmd); err != nil {
 		held.release()
 		return fmt.Errorf("process: start: %w", err)
 	}
 
 	p.held = held
-	if err := p.meet(identify, held); err != nil {
+	if err := p.meet(ctx, identify, held); err != nil {
 		defer held.release()
 		return p.giveUp(err)
 	}
-	close(p.known)
-	go p.watchExit(ctx, held.release)
+	running := p.within(ctx)
+	p.watch(running)
+	go p.watchExit(running, held.release)
 	return nil
 }
 
 func (p *baseProcess) meet(
+	ctx context.Context,
 	identify Identify,
 	held *leash,
 ) error {
@@ -152,6 +159,9 @@ func (p *baseProcess) meet(
 	if err := p.record(p.started); err != nil {
 		return fmt.Errorf("process: record %d: %w", identity.PID, err)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return held.letRun(identity.PID)
 }
 
@@ -159,8 +169,6 @@ func (p *baseProcess) giveUp(
 	cause error,
 ) error {
 	err := p.endFirst()
-	p.isGivenUp = true
-	close(p.known)
 	if err != nil {
 		go p.collect()
 		return errors.Join(cause, err)
@@ -169,27 +177,34 @@ func (p *baseProcess) giveUp(
 	return cause
 }
 
+func (p *baseProcess) watch(
+	ctx context.Context,
+) {
+	p.unwatch = context.AfterFunc(ctx, func() {
+		defer close(p.ended)
+		p.kill(ctx)
+	})
+}
+
 func (p *baseProcess) collect() {
-	p.held.collect(p.cmd)
+	_ = p.cmd.Wait()
+	isBeingKilled := p.unwatch != nil && !p.unwatch()
+	if isBeingKilled {
+		<-p.ended
+	}
 }
 
 func (p *baseProcess) kill(
 	ctx context.Context,
-) error {
-	<-p.known
-	if p.isGivenUp {
-		return nil
-	}
+) {
 	p.noteKilled(ctx)
 	if !p.isKilled.Load() {
-		return nil
+		return
 	}
 	process := p.latest()
-	err := p.end(ctx, process)
-	if err != nil {
+	if err := p.end(ctx, process); err != nil {
 		slog.WarnContext(ctx, "wizard: a program can't be ended", "pid", process.PID, "program", p.cmd.Path, "err", err)
 	}
-	return err
 }
 
 func (p *baseProcess) noteKilled(

@@ -4,13 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -20,81 +19,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/browser"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
-
-const testGrace = time.Hour
-
-func start(
-	ctx context.Context,
-	config *models.Config,
-) (Process, error) {
-	return New(ctx, config, domainRuntime.Family{}, proclist.New().Identify, open, testGrace)
-}
-
-func startedOf(
-	proc Process,
-) domainRuntime.Process {
-	return proc.(*baseProcess).started
-}
-
-func open(
-	process domainRuntime.Process,
-) program.Program {
-	return program.New(proclist.New(), browser.New(), ticked, process)
-}
-
-func ticked(
-	every time.Duration,
-) (<-chan time.Time, func()) {
-	if every == testGrace {
-		return nil, func() {}
-	}
-	ticks := make(chan time.Time)
-	close(ticks)
-	return ticks, func() {}
-}
-
-func unmoved(
-	t *testing.T,
-) func(
-	process domainRuntime.Process,
-) {
-	t.Helper()
-	return func(process domainRuntime.Process) { t.Errorf("the program went on as %d", process.PID) }
-}
-
-func printedBy(
-	t *testing.T,
-	config *models.Config,
-) (string, int) {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "printed.log")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	require.NoError(t, err)
-	config.Output = file
-
-	proc, err := start(t.Context(), config)
-	require.NoError(t, err)
-	require.NoError(t, file.Close())
-	require.NoError(t, proc.Wait(t.Context(), unmoved(t)))
-
-	printed, err := os.ReadFile(path)
-	require.NoError(t, err)
-	return strings.ReplaceAll(string(printed), "\r\n", "\n"), proc.ExitCode()
-}
-
-func shell(
-	command string,
-) *models.Config {
-	config := models.NewConfig([]string{command})
-	config.ShellWrap = true
-	return config
-}
 
 func TestOutput_BothStreams_LandInTheFile(
 	t *testing.T,
@@ -153,13 +82,6 @@ func TestEcho(
 	}
 	_, err := io.Copy(os.Stdout, os.Stdin)
 	require.NoError(t, err)
-}
-
-func longRunning() *models.Config {
-	if runtime.GOOS == "windows" {
-		return shell("ping -n 300 127.0.0.1 > nul")
-	}
-	return shell("sleep 300")
 }
 
 func TestIdentity_IsTheProcessThatWasStarted(
@@ -310,36 +232,65 @@ func TestNew_CoreIsKilledBeforeTheNumberIsRecorded_NobodyIsLeft(
 	assert.Empty(t, string(rest))
 }
 
-func TestNew_CancelledWhileItCannotBeRecognised_Returns(
+func TestNew_TheStartIsGivenUpWhileTheRunEnds_AsksForNobody(
 	t *testing.T,
 ) {
-	ctx, cancel := context.WithCancel(t.Context())
-	asked := make(chan struct{})
-	proc := newBaseProcess(ctx, longRunning(), open, testGrace)
-	kill := proc.cmd.Cancel
-	proc.cmd.Cancel = func() error {
-		close(asked)
-		return kill()
+	refused := errors.New("refused")
+	tests := map[string]struct {
+		identifyErr error
+		recordErr   error
+		want        error
+	}{
+		"it can't be recognised":     {os.ErrPermission, nil, os.ErrPermission},
+		"its number can't be saved":  {nil, refused, refused},
+		"its number was saved still": {nil, nil, context.Canceled},
 	}
-	blind := func(
-		int,
-	) (domainRuntime.ProcessID, error) {
-		cancel()
-		<-asked
-		return domainRuntime.ProcessID{}, os.ErrPermission
-	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			mark := filepath.Join(t.TempDir(), "mark")
+			config := shell("echo ran > " + mark)
+			config.Patience = time.Minute
+			config.Record = func(
+				domainRuntime.Process,
+			) error {
+				cancel(shutdown.ErrEnding)
+				return tc.recordErr
+			}
 
-	assert.ErrorIs(t, proc.start(ctx, blind), os.ErrPermission)
+			_, err := New(ctx, config, domainRuntime.Family{}, failingWith(tc.identifyErr), nil, testGrace)
+
+			require.ErrorIs(t, err, tc.want)
+			assert.NoFileExists(t, mark)
+		})
+	}
 }
 
-func endingWith(
+func TestNew_ItsTimeBeginsOnceItsNumberIsSaved(
 	t *testing.T,
-	cause error,
-) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithCancelCause(t.Context())
-	cancel(cause)
-	return mocks.QuietlyOver{Context: ctx}
+) {
+	var order []string
+	config := shell("exit 0")
+	config.Record = func(
+		domainRuntime.Process,
+	) error {
+		order = append(order, "saved")
+		return nil
+	}
+	config.Within = func(
+		ctx context.Context,
+	) context.Context {
+		order = append(order, "begun")
+		return ctx
+	}
+
+	proc, err := start(t.Context(), config)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"saved", "begun"}, order)
+	assert.NoError(t, proc.Wait(t.Context(), unmoved(t)))
 }
 
 func overAlready() *baseProcess {
@@ -425,9 +376,7 @@ func TestWait_OneCannotBeKilled_IsLeftInTheEnd(
 func TestKill_CannotBeSignalled_SaysSo(
 	t *testing.T,
 ) {
-	known := make(chan struct{})
-	close(known)
-	refusing := &baseProcess{cmd: exec.CommandContext(t.Context(), "app"), known: known, open: func(
+	refusing := &baseProcess{cmd: exec.CommandContext(t.Context(), "app"), open: func(
 		domainRuntime.Process,
 	) program.Program {
 		return refused{}
@@ -437,24 +386,9 @@ func TestKill_CannotBeSignalled_SaysSo(
 	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
 	t.Cleanup(func() { slog.SetDefault(before) })
 
-	assert.ErrorIs(t, refusing.kill(t.Context()), os.ErrPermission)
+	refusing.kill(t.Context())
+
 	assert.Contains(t, logged.String(), `pid=7 program=app err="process: end 7: permission denied"`)
-}
-
-func TestKill_TheStartWasGivenUp_EndsNobodyAndSaysNothing(
-	t *testing.T,
-) {
-	known := make(chan struct{})
-	close(known)
-	logged, before := &bytes.Buffer{}, slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
-	t.Cleanup(func() { slog.SetDefault(before) })
-	process := &baseProcess{isGivenUp: true, known: known, patience: time.Minute}
-
-	require.NoError(t, process.kill(endingWith(t, shutdown.ErrEnding)))
-
-	assert.False(t, process.isKilled.Load())
-	assert.Empty(t, logged.String())
 }
 
 type refused struct {

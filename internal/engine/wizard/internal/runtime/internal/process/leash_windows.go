@@ -3,7 +3,6 @@
 package process
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -15,11 +14,9 @@ import (
 )
 
 type leash struct {
-	ours    *job.Job
-	named   *job.Job
-	thread  windows.Handle
-	over    chan struct{}
-	watched chan struct{}
+	ours   *job.Job
+	named  *job.Job
+	thread windows.Handle
 }
 
 func newLeash(
@@ -29,35 +26,18 @@ func newLeash(
 	if err != nil {
 		return nil, err
 	}
-	return &leash{ours: ours, over: make(chan struct{}), watched: make(chan struct{})}, nil
+	return &leash{ours: ours}, nil
 }
 
 func (l *leash) start(
-	ctx context.Context,
 	cmd *exec.Cmd,
 ) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	begun, err := spawn(cmd, l.ours.Handle())
 	if err != nil {
 		return err
 	}
 	cmd.Process, l.thread = begun.process, begun.thread
-	go l.watch(ctx, cmd)
 	return nil
-}
-
-func (l *leash) watch(
-	ctx context.Context,
-	cmd *exec.Cmd,
-) {
-	defer close(l.watched)
-	select {
-	case <-ctx.Done():
-		_ = cmd.Cancel()
-	case <-l.over:
-	}
 }
 
 func (l *leash) hold(
@@ -80,14 +60,6 @@ func (l *leash) letRun(
 		return fmt.Errorf("process: let %d run: %w", pid, err)
 	}
 	return nil
-}
-
-func (l *leash) collect(
-	cmd *exec.Cmd,
-) {
-	_ = cmd.Wait()
-	close(l.over)
-	<-l.watched
 }
 
 func (l *leash) release() {
