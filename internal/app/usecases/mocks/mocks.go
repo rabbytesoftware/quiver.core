@@ -38,6 +38,11 @@ type MockArrow struct {
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
 
+	ResolveFoundManifestFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
+
 	ResolveCataloguedFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -205,6 +210,16 @@ func (m *MockArrow) ResolveManifest(
 ) (*domain.Arrow, error) {
 	if m.ResolveManifestFn != nil {
 		return m.ResolveManifestFn(ctx, ns)
+	}
+	return nil, nil
+}
+
+func (m *MockArrow) ResolveFoundManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	if m.ResolveFoundManifestFn != nil {
+		return m.ResolveFoundManifestFn(ctx, ns)
 	}
 	return nil, nil
 }

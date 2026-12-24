@@ -46,6 +46,10 @@ type Store interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
+	ResolveFoundManifest(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
 	// ResolveInstall settles the identity a namespace is installed under and
 	// what that identity resolves to right now: a refless namespace follows
 	// its repository's default channel, any other keeps its ref as the
@@ -164,6 +168,7 @@ type storeService struct {
 	manifold        manifold.Manifold
 	clock           func() time.Time
 	versionCheckTTL time.Duration
+	found           *storeService
 }
 
 // Option configures a Store.
@@ -220,7 +225,7 @@ func newStore(
 		return nil, fmt.Errorf("store: storage: %w", err)
 	}
 	recheckStop, stopRechecks := context.WithCancel(context.Background())
-	return &storeService{
+	r := &storeService{
 		recheckStop:     recheckStop,
 		stopRechecks:    stopRechecks,
 		db:              st,
@@ -231,7 +236,25 @@ func newStore(
 		manifold:        m,
 		clock:           clock,
 		versionCheckTTL: resolveVersionCheckTTL(),
-	}, nil
+	}
+	r.found = r.unattended()
+	return r, nil
+}
+
+func (r *storeService) unattended() *storeService {
+	m := r.manifold
+	if m != nil {
+		m = manifold.Found(m)
+	}
+	return &storeService{
+		recheckStop:     r.recheckStop,
+		stopRechecks:    r.stopRechecks,
+		db:              r.db,
+		resolveManifest: newResolver(r.vault, m, r.onRefreshed),
+		onRefreshed:     r.onRefreshed,
+		vault:           r.vault,
+		manifold:        m,
+	}
 }
 
 func resolveVersionCheckTTL() time.Duration {
@@ -244,11 +267,12 @@ func resolveVersionCheckTTL() time.Duration {
 
 func (r *storeService) Stop() {
 	r.stopRechecks()
-	r.rechecking.Wait()
+	r.Wait()
 }
 
 func (r *storeService) Wait() {
 	r.rechecking.Wait()
+	r.found.rechecking.Wait()
 }
 
 func (r *storeService) NeedsVersionCheck(
@@ -484,6 +508,13 @@ func (r *storeService) ResolveManifest(
 	}
 	arrow := *shared.(*domain.Arrow)
 	return &arrow, nil
+}
+
+func (r *storeService) ResolveFoundManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return r.found.ResolveManifest(ctx, ns)
 }
 
 // resolveUncatalogued is what every concurrent resolution of one namespace

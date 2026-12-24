@@ -1358,12 +1358,8 @@ func TestResolveArrowAtCommit_WhatTheRefCannotChange_IsAskedOnce(
 
 			_, _, _, err := commitManifold(rsv, nil).ResolveArrowAtCommit(context.Background(), ns, "v1.0.0", commit)
 
-			if !errors.Is(err, tc.err) {
-				t.Fatalf("err = %v, want %v", err, tc.err)
-			}
-			if want := []domain.Namespace{ns.WithRef(commit)}; !slices.Equal(rsv.arrowRequests, want) {
-				t.Errorf("requests = %v, want %v", rsv.arrowRequests, want)
-			}
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, []domain.Namespace{ns.WithRef(commit)}, rsv.arrowRequests)
 		})
 	}
 }

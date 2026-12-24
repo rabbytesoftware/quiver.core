@@ -50,6 +50,10 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
+	ResolveFoundManifest(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
 	// ResolveCatalogued maps a namespace as the caller typed it onto the one
 	// the catalog holds it under, so a refless namespace reaches the runtime
 	// verbs as the ref they were catalogued with.
@@ -357,6 +361,13 @@ func (s *arrowService) ResolveManifest(
 	ns domain.Namespace,
 ) (*domain.Arrow, error) {
 	return s.store.ResolveManifest(ctx, ns)
+}
+
+func (s *arrowService) ResolveFoundManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return s.store.ResolveFoundManifest(ctx, ns)
 }
 
 func (s *arrowService) ResolveCatalogued(
