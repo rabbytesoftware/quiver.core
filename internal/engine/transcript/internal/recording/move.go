@@ -51,6 +51,7 @@ func (r *recording) Remove() error {
 	}
 	defer func() { _ = root.Close() }()
 
+	r.isRemoved = true
 	return errors.Join(
 		removeIfPresent(root, r.name+copySuffix),
 		removeIfPresent(root, r.name+olderSuffix),

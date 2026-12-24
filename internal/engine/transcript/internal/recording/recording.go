@@ -56,9 +56,11 @@ type recording struct {
 	base     int64
 	isCut    bool
 	trouble  error
-	changed  chan struct{}
-	finished bool
-	end      int64
+
+	isRemoved bool
+	changed   chan struct{}
+	finished  bool
+	end       int64
 }
 
 func Create(

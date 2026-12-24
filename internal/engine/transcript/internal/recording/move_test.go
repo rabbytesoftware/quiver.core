@@ -67,3 +67,21 @@ func TestRemove_TakesEveryFile(
 	require.NoError(t, os.Remove(folder))
 	assert.NoError(t, rec.Remove())
 }
+
+func TestRemove_ATickThatWasUnderWay_WritesNothingAgain(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	inTheWay := filepath.Join(folder, "one.json.new")
+	rec, file := create(t, folder, "one")
+	require.NoError(t, os.Mkdir(inTheWay, 0o700))
+	write(t, file, "0123456789ab")
+	require.Error(t, rec.Tick())
+	require.NoError(t, os.Remove(inTheWay))
+	require.NoError(t, file.Close())
+	require.NoError(t, rec.Remove())
+
+	require.NoError(t, rec.Tick())
+
+	assert.NoFileExists(t, filepath.Join(folder, "one.json"))
+}

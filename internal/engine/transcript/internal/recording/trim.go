@@ -12,6 +12,9 @@ func (r *recording) Tick() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer r.announce()
+	if r.isRemoved {
+		return nil
+	}
 	return errors.Join(r.trim(), r.trouble, r.noteDropped())
 }
 
