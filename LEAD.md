@@ -175,3 +175,15 @@ G52. With G51 `POST /download/{id}/pause` and `/resume` go back to the front job
 G53. lifecycle/internal/removal/removal.go:90-97: uninstalling P@v2 is refused because an extension of P@v1 is being installed. Only what belongs to the version that goes, or needs it, holds it up. Test with two versions, each with and without extensions.
 G54. removal.go:126 with parentturn: whoever waits for a turn has no order, so an update can go before a removal that waits inside its request, and the request then waits for a whole job. A removal that waits goes first.
 Then the full checks, one reader who wrote nothing, and FINISHED with the hash.
+
+## 22:26Z
+5956bc94 is being reviewed. Meanwhile, since you know this code best, merge the downloads part into your branch: claude/atlantis-downloads at 432e2fdb (reviewed; a small last state of it, 51 to 57 in its LEAD.md, is named later). It holds the output part up to 7c82d6d6. L = internal/app/repositories/lifecycle.
+Must hold afterwards:
+- The two parts together would spin: with the downloads an entry that waits for a living step is `await`ed without a time (L/internal/jobrunner/ledger.go:74, recovery.go:151), so every wake runs it; with yours every turn that is given back wakes the runner (parentturn.go:157-169, jobrunner.go:53, recovery.go:106-118). `concludeInTurn` takes the turn, `conclude` awaits, `leave()` wakes, and again. In ledger.go: keep the downloads' `due` and `pauses` for each held entry, take from yours only the flag "a wake from outside" and use it for `await`ed entries; `Wake()` sets it, a turn given back (`crew.wake`) doesn't. Your `hurry` goes for held entries. So there is one way in which a held entry keeps its own time. Test: a job that needs a turn, with a step that lives; count the conclusions after one wake. Your test for G45 stays too.
+- `conclude` has the downloads' body (`ranThrough` on `LastJobReturn`, the error of the first read, the look whether steps live); `recordDone` ends with your `finishWell`.
+- L/open_jobs.go:57 `hasRun` reads `LastJobReturn`, a start overwrites `LastReturn`.
+- `lifecycle.New` gives `turned`, not the plain runtime, to the dependencies and the updater.
+- `isRefusal` keeps your exception for a conclusion that is put off.
+- A stop of a `detached` arrow is the output part's, and a job that waits for its family holds no fetcher.
+- No test of either part goes, and no behaviour: say in STATUS.md for each conflict what you took.
+All checks, then FINISHED with the hash. Notes from the review of 5956bc94 may come in between.
