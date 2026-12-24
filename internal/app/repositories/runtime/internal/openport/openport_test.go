@@ -1,11 +1,11 @@
-package openports_test
+package openport_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openports"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -45,7 +45,7 @@ func TestOpenPorts(
 		t.Run(tc.method, func(t *testing.T) {
 			arrow, target := server()
 
-			assert.Equal(t, tc.want, openports.OpenPorts(arrow, target, tc.method))
+			assert.Equal(t, tc.want, openport.OpenPorts(arrow, target, tc.method))
 		})
 	}
 }
@@ -55,5 +55,5 @@ func TestNoPorts(
 ) {
 	arrow, target := server()
 
-	assert.Empty(t, openports.NoPorts(arrow, target, domain.MethodExecute))
+	assert.Empty(t, openport.NoPorts(arrow, target, domain.MethodExecute))
 }

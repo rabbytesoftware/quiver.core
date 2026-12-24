@@ -1,6 +1,7 @@
 package mocks
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sync"
@@ -18,6 +19,7 @@ type Netbridge struct {
 	ShutdownErr    error
 	Closed         bool
 	HandOut        map[string]int
+	Taken          []int
 	OnExpose       func(owner string, names []string)
 
 	mu       sync.Mutex
@@ -38,6 +40,12 @@ func (m *Netbridge) Reserve(
 	if m.ReserveErr != nil {
 		return m.ReserveErr
 	}
+	taken := slices.IndexFunc(requests, func(request netbridge.PortRequest) bool {
+		return request.Chosen != 0 && slices.Contains(m.Taken, request.Chosen)
+	})
+	if taken >= 0 {
+		return &netbridge.PortTakenError{Name: requests[taken].Name, Number: requests[taken].Chosen}
+	}
 	for _, request := range requests {
 		m.reserve(owner, request)
 	}
@@ -48,13 +56,10 @@ func (m *Netbridge) reserve(
 	owner string,
 	request netbridge.PortRequest,
 ) {
-	held := func(port netbridge.ReservedPort) bool { return port.Name == request.Name }
-	if slices.ContainsFunc(m.reserved[owner], held) {
+	held := slices.IndexFunc(m.reserved[owner], func(port netbridge.ReservedPort) bool { return port.Name == request.Name })
+	if held >= 0 {
+		m.reserved[owner][held].Number = cmp.Or(request.Chosen, m.reserved[owner][held].Number)
 		return
-	}
-	number, chosen := m.HandOut[request.Name]
-	if !chosen {
-		number = request.Preferred
 	}
 	if m.reserved == nil {
 		m.reserved = make(map[string][]netbridge.ReservedPort)
@@ -62,7 +67,7 @@ func (m *Netbridge) reserve(
 	m.reserved[owner] = append(m.reserved[owner], netbridge.ReservedPort{
 		Name:     request.Name,
 		Protocol: request.Protocol,
-		Number:   number,
+		Number:   cmp.Or(request.Chosen, m.HandOut[request.Name], request.Preferred),
 	})
 }
 

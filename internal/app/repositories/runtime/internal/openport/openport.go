@@ -1,4 +1,4 @@
-package openports
+package openport
 
 import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"

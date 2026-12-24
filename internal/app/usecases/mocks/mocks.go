@@ -585,7 +585,9 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	BeginServiceFn func(
+	AwaitStoppedFn   func(ctx context.Context, ns domain.Namespace) error
+	CheckExecutionFn func(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error
+	BeginServiceFn   func(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error

@@ -37,13 +37,13 @@ func New(
 	getDepArrow GetArrowFn,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	v vault.Vault,
-	ports Ports,
+	nb Ports,
 	surfaces SocketProvider,
 	os domain.OS,
 ) Assembler {
 	return &assemblerService{
 		getArrow:  getArrow,
-		variables: assemblerinternal.NewVariables(getDepArrow, axRuntime, v, ports, surfaces, os),
+		variables: assemblerinternal.NewVariables(getDepArrow, axRuntime, v, nb, surfaces, os),
 		vault:     v,
 		os:        os,
 	}

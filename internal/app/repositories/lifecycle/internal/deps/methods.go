@@ -2,12 +2,10 @@ package deps
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/consent"
 )
@@ -28,17 +26,10 @@ func (d *deps) Methods(
 	if needsInstall(state) {
 		return entries, nil
 	}
-	services, err := d.servicesOf(ctx, arrow.Namespace)
-	if errors.Is(err, apperrors.ErrNotFound) || errors.Is(err, apperrors.ErrFetchFailed) {
-		slog.WarnContext(ctx, "methods: a service is missing, so the arrow can't start", "ns", arrow.Namespace, "err", err)
+	opened, err := d.openedByServices(ctx, arrow.Namespace)
+	if err != nil {
+		slog.WarnContext(ctx, "methods: a service is unreadable, so only the arrow's own ports are named", "ns", arrow.Namespace, "err", err)
 		return entries, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("methods: %w", err)
-	}
-	opened, err := d.openedByServices(ctx, services)
-	if err != nil {
-		return nil, fmt.Errorf("methods: %w", err)
 	}
 	entries[starts].Consent = consent.For(append(entries[starts].Consent.Permissions, opened...))
 	return entries, nil
@@ -52,12 +43,16 @@ func isExecute(
 
 func (d *deps) openedByServices(
 	ctx context.Context,
-	services []domain.Namespace,
+	ns domain.Namespace,
 ) (opened []consent.Permission, err error) {
-	for _, ns := range services {
-		service, err := d.arrow.Get(ctx, ns)
+	services, err := d.servicesOf(ctx, ns)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range services {
+		service, err := d.arrow.Get(ctx, name)
 		if err != nil {
-			return nil, fmt.Errorf("service %s: %w", ns, err)
+			return nil, fmt.Errorf("service %s: %w", name, err)
 		}
 		opened = append(opened, permissionsToRun(d.runtime.Methods(*service))...)
 	}

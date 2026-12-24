@@ -399,7 +399,9 @@ func TestShutdown_WizardAndDrainFail_ReturnsBothErrors(t *testing.T) {
 	assert.ErrorIs(t, err, drainErr)
 }
 
-func TestLifecycleNew_Success(t *testing.T) {
+func TestLifecycleNew_Success(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
@@ -407,7 +409,7 @@ func TestLifecycleNew_Success(t *testing.T) {
 	getArrow := func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 		return cat.Get(ctx, ns)
 	}
-	lc, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, nil, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
+	lc, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, &mocks.Netbridge{Closed: true}, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
 	require.NoError(t, err)
 	assert.NotNil(t, lc)
 }
@@ -432,18 +434,19 @@ func TestRuntimeExists_Error(t *testing.T) {
 
 // ─── New() failure path (RegisterReactions fails) ────────────────────────────
 
-func TestLifecycleNew_ShutdownAsynx_Error(t *testing.T) {
+func TestLifecycleNew_ShutdownAsynx_Error(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
-	// Shut down runtime so RegisterReactions Subscribe fails.
 	_ = axRuntime.Shutdown(context.Background())
 
 	f := catToFuncs(cat)
 	getArrow := func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 		return cat.Get(ctx, ns)
 	}
-	_, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, nil, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
+	_, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, &mocks.Netbridge{Closed: true}, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
 	require.Error(t, err)
 }
 
@@ -729,7 +732,7 @@ func newPlanningRuntime(
 	getDepArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
 		return nil, errors.New("no dependencies")
 	}
-	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
+	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, &mocks.Netbridge{Closed: true}, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
 	require.NoError(t, err)
 	return lc
 }
@@ -1017,7 +1020,9 @@ func (e *scriptedExecution) Events() <-chan wizardPkg.Event          { return e.
 func (e *scriptedExecution) Done() <-chan struct{}                   { return e.done }
 func (e *scriptedExecution) Outcome() domainRuntime.ExecutionOutcome { return e.outcome }
 
-func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t *testing.T) {
+func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(
+	t *testing.T,
+) {
 	ns := testNs()
 	var mu sync.Mutex
 	arrow := &domain.Arrow{
@@ -1061,7 +1066,7 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t
 	getDepArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
 		return nil, errors.New("no dependencies")
 	}
-	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, refresh)
+	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, &mocks.Netbridge{Closed: true}, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, refresh)
 	require.NoError(t, err)
 	ended, unsub, err := lc.ListenEnded(context.Background(), ns)
 	require.NoError(t, err)
@@ -1083,7 +1088,9 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t
 	assert.Len(t, runs, 0)
 }
 
-func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutRetrying(t *testing.T) {
+func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutRetrying(
+	t *testing.T,
+) {
 	ns := testNs()
 	var refreshed atomic.Bool
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
@@ -1112,7 +1119,7 @@ func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutR
 		refreshed.Store(true)
 		return nil
 	}
-	lc, err := runtime.New(getArrow, getArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, refresh)
+	lc, err := runtime.New(getArrow, getArrow, newTestAsynxRuntime(t), w, nil, &mocks.Netbridge{Closed: true}, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, refresh)
 	require.NoError(t, err)
 	ended, unsub, err := lc.ListenEnded(context.Background(), ns)
 	require.NoError(t, err)
@@ -1136,7 +1143,7 @@ type serverHost struct {
 	repo     runtime.Runtime
 	arrow    domain.Arrow
 	runtimes asynx.Asynx[domainRuntime.ArrowRuntime]
-	ports    *mocks.Netbridge
+	nb       *mocks.Netbridge
 	exposed  chan []string
 	runs     chan *mocks.LiveExecution
 }
@@ -1165,20 +1172,22 @@ func serverArrow() domain.Arrow {
 
 func hostServer(
 	t *testing.T,
-	ports *mocks.Netbridge,
+	nb *mocks.Netbridge,
 ) *serverHost {
 	t.Helper()
 	h := &serverHost{
 		arrow:    serverArrow(),
 		runtimes: newTestAsynxRuntime(t),
-		ports:    ports,
+		nb:       nb,
 		exposed:  make(chan []string, 64),
 		runs:     make(chan *mocks.LiveExecution, 64),
 	}
-	ports.OnExpose = func(_ string, names []string) { h.exposed <- names }
+	if nb.OnExpose == nil {
+		nb.OnExpose = func(_ string, names []string) { h.exposed <- names }
+	}
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return &h.arrow, nil }
 	repo, err := runtime.New(
-		getArrow, getArrow, h.runtimes, &mocks.Wizard{StartFn: h.start}, nil, ports, nil,
+		getArrow, getArrow, h.runtimes, &mocks.Wizard{StartFn: h.start}, nil, nb, nil,
 		func(context.Context, domain.Namespace, time.Time) error { return nil },
 		func(context.Context, domain.Namespace) error { return nil },
 		func(context.Context, domain.Namespace, time.Time) error { return nil },
@@ -1235,7 +1244,7 @@ func (h *serverHost) openPorts(
 	t *testing.T,
 ) (open []string) {
 	t.Helper()
-	reserved, err := h.ports.Ports(t.Context(), gameServer.String())
+	reserved, err := h.nb.Ports(t.Context(), gameServer.String())
 	require.NoError(t, err)
 	for _, port := range reserved {
 		open = append(open, map[bool][]string{true: {port.Name}}[port.Open]...)
@@ -1256,19 +1265,19 @@ func TestPorts_ARunOpensWhatItsConsentNames(
 	t *testing.T,
 ) {
 	testCases := []struct {
-		name  string
-		ports *mocks.Netbridge
-		want  map[string][]string
+		name string
+		nb   *mocks.Netbridge
+		want map[string][]string
 	}{
 		{
-			name: "forwarding on", ports: &mocks.Netbridge{},
+			name: "forwarding on", nb: &mocks.Netbridge{},
 			want: map[string][]string{
 				"_install": nil, "_update": nil, "_execute": {"GAME_PORT"}, "_stop": nil, "_uninstall": nil,
 				"backup": {"BACKUP_PORT"},
 			},
 		},
 		{
-			name: "forwarding off", ports: &mocks.Netbridge{Closed: true},
+			name: "forwarding off", nb: &mocks.Netbridge{Closed: true},
 			want: map[string][]string{
 				"_install": nil, "_update": nil, "_execute": nil, "_stop": nil, "_uninstall": nil, "backup": nil,
 			},
@@ -1277,7 +1286,7 @@ func TestPorts_ARunOpensWhatItsConsentNames(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			consented, opened := consentedAndOpened(t, tc.ports)
+			consented, opened := consentedAndOpened(t, tc.nb)
 
 			assert.Equal(t, tc.want, consented)
 			assert.Equal(t, consented, opened)
@@ -1287,13 +1296,13 @@ func TestPorts_ARunOpensWhatItsConsentNames(
 
 func consentedAndOpened(
 	t *testing.T,
-	ports *mocks.Netbridge,
+	nb *mocks.Netbridge,
 ) (consented, opened map[string][]string) {
 	t.Helper()
 	consented, opened = map[string][]string{}, map[string][]string{}
-	for _, entry := range hostServer(t, ports).repo.Methods(serverArrow()) {
+	for _, entry := range hostServer(t, nb).repo.Methods(serverArrow()) {
 		consented[entry.Name] = consentedPorts(entry.Consent)
-		opened[entry.Name] = openedByRunning(t, entry.Name, ports.Closed)
+		opened[entry.Name] = openedByRunning(t, entry.Name, nb.Closed)
 	}
 	return consented, opened
 }
@@ -1380,7 +1389,7 @@ func TestPorts_OpenAgainAtTheNextStartWithTheSameNumber(
 	assert.Equal(t, []netbridge.PortRequest{
 		{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP, Preferred: 25565},
 		{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP, Preferred: 40000},
-	}, h.ports.Requests())
+	}, h.nb.Requests())
 }
 
 func TestPorts_ARunThatEndsAtOnceLeavesNoneOpen(
@@ -1389,7 +1398,7 @@ func TestPorts_ARunThatEndsAtOnceLeavesNoneOpen(
 	h := hostServer(t, &mocks.Netbridge{})
 	h.be(t, domain.ArrowStateReady, nil)
 	held := make(chan struct{})
-	h.ports.OnExpose = func(_ string, names []string) {
+	h.nb.OnExpose = func(_ string, names []string) {
 		<-held
 		h.exposed <- names
 	}
@@ -1403,43 +1412,61 @@ func TestPorts_ARunThatEndsAtOnceLeavesNoneOpen(
 	assert.Empty(t, h.openPorts(t))
 }
 
-func TestStart_ClosesThePortsOfArrowsThatEndedWithCoreAndThenRenews(
+func TestStart_LeavesClosingWhatNoRunNeedsToTheRenewal(
 	t *testing.T,
 ) {
-	h := hostServer(t, &mocks.Netbridge{})
-	reserveOpen(t, h)
+	h := hostServer(t, &mocks.Netbridge{OnExpose: func(string, []string) { t.Error("a port was asked for") }})
 	h.be(t, domain.ArrowStateRunning, &domainRuntime.Execution{Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}})
 
 	h.repo.Start(t.Context())
-
-	assert.Empty(t, <-h.exposed)
 	require.NoError(t, h.repo.Shutdown(t.Context()))
-	assert.Empty(t, h.openPorts(t))
-	assert.Equal(t, []string{"start renewal"}, h.ports.Calls())
+
+	assert.Equal(t, []string{"start renewal"}, h.nb.Calls())
 }
 
-func TestStart_LeavesThePortsOfAProgramThatSurvivedCoreOpen(
+func TestPorts_AProgramThatSurvivedCoreAndIsStoppedHasNoneOpen(
 	t *testing.T,
 ) {
 	h := hostServer(t, &mocks.Netbridge{})
-	reserveOpen(t, h)
 	h.be(t, domain.ArrowStateDetached, nil)
 
-	h.repo.Start(t.Context())
-	require.NoError(t, h.repo.Shutdown(t.Context()))
+	require.NoError(t, h.begin(t, domain.MethodStop))
 
-	assert.Equal(t, []string{"GAME_PORT"}, h.openPorts(t))
-	assert.Equal(t, []string{"start renewal"}, h.ports.Calls())
+	assert.Empty(t, <-h.exposed)
 }
 
-func reserveOpen(
+func TestAwaitStopped_EndsWithTheStopHoweverItEnds(
 	t *testing.T,
-	h *serverHost,
 ) {
+	testCases := []struct {
+		name string
+		end  func(t *testing.T, h *serverHost)
+	}{
+		{name: "by itself", end: func(t *testing.T, h *serverHost) { (<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess) }},
+		{name: "by a reset", end: func(t *testing.T, h *serverHost) { require.NoError(t, h.repo.Forget(t.Context(), gameServer)) }},
+		{name: "by recovery", end: func(t *testing.T, h *serverHost) { h.repo.Start(t.Context()) }},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := hostServer(t, &mocks.Netbridge{})
+			over := h.awaitStop(t)
+
+			tc.end(t, h)
+
+			require.NoError(t, <-over)
+		})
+	}
+}
+
+func (h *serverHost) awaitStop(
+	t *testing.T,
+) <-chan error {
 	t.Helper()
-	require.NoError(t, h.ports.Reserve(t.Context(), gameServer.String(), []netbridge.PortRequest{{Name: "GAME_PORT", Preferred: 25565}}))
-	require.NoError(t, h.ports.Expose(t.Context(), gameServer.String(), []string{"GAME_PORT"}))
-	require.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
+	h.be(t, domain.ArrowStateRunning, &domainRuntime.Execution{Method: domain.MethodExecute})
+	require.NoError(t, h.begin(t, domain.MethodStop))
+	over := make(chan error, 1)
+	go func() { over <- h.repo.AwaitStopped(t.Context(), gameServer) }()
+	return over
 }
 
 func TestStopRenewal_IsToldToThePorts(
@@ -1449,7 +1476,7 @@ func TestStopRenewal_IsToldToThePorts(
 
 	require.ErrorIs(t, h.repo.StopRenewal(t.Context()), assert.AnError)
 
-	assert.Equal(t, []string{"stop renewal"}, h.ports.Calls())
+	assert.Equal(t, []string{"stop renewal"}, h.nb.Calls())
 }
 
 func TestServiceRuns_AreTheArrowsCoreStartedForAnother(

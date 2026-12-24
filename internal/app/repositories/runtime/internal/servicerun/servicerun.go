@@ -1,4 +1,4 @@
-package serviceruns
+package servicerun
 
 import (
 	"context"

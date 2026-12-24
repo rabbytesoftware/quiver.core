@@ -27,7 +27,18 @@ func RegisterReactions(
 	}); err != nil {
 		return fmt.Errorf("runtime: runtime.begun subscription: %w", err)
 	}
-
+	if hooks.StateChanged == nil {
+		return nil
+	}
+	_, err := axRuntime.Subscribe(asynx.Topic("runtime.*"), func(
+		_ context.Context,
+		evt asynxModels.Event[domainRuntime.ArrowRuntime],
+	) {
+		hooks.StateChanged(domain.Namespace(evt.AggregateID))
+	})
+	if err != nil {
+		return fmt.Errorf("runtime: state subscription: %w", err)
+	}
 	return nil
 }
 

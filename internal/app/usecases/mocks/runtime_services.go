@@ -6,6 +6,28 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
+func (m *MockRuntime) AwaitStopped(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.AwaitStoppedFn != nil {
+		return m.AwaitStoppedFn(ctx, ns)
+	}
+	return nil
+}
+
+func (m *MockRuntime) CheckExecution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
+	if m.CheckExecutionFn != nil {
+		return m.CheckExecutionFn(ctx, ns, method, vars)
+	}
+	return nil
+}
+
 func (m *MockRuntime) BeginService(
 	ctx context.Context,
 	ns domain.Namespace,

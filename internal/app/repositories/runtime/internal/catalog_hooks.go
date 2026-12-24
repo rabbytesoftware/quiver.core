@@ -24,4 +24,5 @@ type CatalogHooks struct {
 	SurfaceReady func(ctx context.Context, ns domain.Namespace, s domainRuntime.Surface) bool
 	CloseSurface func(ns domain.Namespace)
 	FollowPorts  func(ctx context.Context, ns domain.Namespace)
+	StateChanged func(ns domain.Namespace)
 }

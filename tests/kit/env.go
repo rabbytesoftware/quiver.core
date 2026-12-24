@@ -62,9 +62,9 @@ type envConfig struct {
 }
 
 func WithNetbridge(
-	ports netbridge.Netbridge,
+	nb netbridge.Netbridge,
 ) EnvOption {
-	return func(c *envConfig) { c.netbridge = ports }
+	return func(c *envConfig) { c.netbridge = nb }
 }
 
 // WithLogRing sets the ring the console's log stream reads from, so a test can

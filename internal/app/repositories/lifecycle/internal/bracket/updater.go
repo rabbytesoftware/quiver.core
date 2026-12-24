@@ -77,15 +77,14 @@ func (u *updater) Execute(
 		return fmt.Errorf("execute: %w", err)
 	}
 
-	begin := func(ctx context.Context) error { return u.runtime.BeginExecution(ctx, ns, method, vars) }
 	switch method {
 	case domain.MethodUpdate:
 		_, err = u.executeUpdate(ctx, ns, vars)
 		return err
 	case domain.MethodExecute:
-		return u.services.RunWithServices(ctx, ns, begin)
+		return u.services.RunWithServices(ctx, ns, vars)
 	default:
-		return begin(ctx)
+		return u.runtime.BeginExecution(ctx, ns, method, vars)
 	}
 }
 

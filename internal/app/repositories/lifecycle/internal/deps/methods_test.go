@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/consent"
 )
@@ -104,46 +103,40 @@ func TestMethods_ServiceWithoutPorts(
 	assert.Equal(t, []domain.MethodEntry{{Name: domain.MethodExecute, Consent: consent.For(nil)}}, got)
 }
 
-func TestMethods_ServicesOutOfReach(
-	t *testing.T,
-) {
-	w := methodsWorld(names{shop: {database}})
-	w.graph.ServicesFn = func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
-		return nil, apperrors.ErrFetchFailed
-	}
-
-	got, err := w.Methods(t.Context(), domain.Arrow{Namespace: shop})
-
-	require.NoError(t, err)
-	assert.Equal(t, toStart(opening(shop, "PORT")), got)
-}
-
-func TestMethods_Unreadable(
+func TestMethods_UnreadableServicesLeaveTheArrowsOwnPorts(
 	t *testing.T,
 ) {
 	testCases := []struct {
 		name  string
 		spoil func(w *servicesWorld)
-		want  error
 	}{
-		{name: "the arrow's state", spoil: func(w *servicesWorld) {
-			w.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return "", errRefused }
-		}, want: errRefused},
 		{name: "its services", spoil: func(w *servicesWorld) {
 			w.graph.ServicesFn = func(context.Context, domain.Namespace) ([]domain.Namespace, error) { return nil, errRefused }
-		}, want: errRefused},
+		}},
 		{name: "a service", spoil: func(w *servicesWorld) {
-			w.arrow.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, apperrors.ErrFetchFailed }
-		}, want: apperrors.ErrFetchFailed},
+			w.arrow.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, errRefused }
+		}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := methodsWorld(names{shop: {database}})
 			tc.spoil(w)
 
-			_, err := w.Methods(t.Context(), domain.Arrow{Namespace: shop})
+			got, err := w.Methods(t.Context(), domain.Arrow{Namespace: shop})
 
-			require.ErrorIs(t, err, tc.want)
+			require.NoError(t, err)
+			assert.Equal(t, toStart(opening(shop, "PORT")), got)
 		})
 	}
+}
+
+func TestMethods_TheArrowsOwnStateIsUnreadable(
+	t *testing.T,
+) {
+	w := methodsWorld(names{shop: {database}})
+	w.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return "", errRefused }
+
+	_, err := w.Methods(t.Context(), domain.Arrow{Namespace: shop})
+
+	require.ErrorIs(t, err, errRefused)
 }

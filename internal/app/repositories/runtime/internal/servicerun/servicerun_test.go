@@ -1,4 +1,4 @@
-package serviceruns_test
+package servicerun_test
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/serviceruns"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/servicerun"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -25,7 +25,7 @@ func TestServiceRuns(
 		"e/gone@v1":     nil,
 	}
 
-	runs, err := serviceruns.ServiceRuns(
+	runs, err := servicerun.ServiceRuns(
 		t.Context(),
 		func(context.Context) ([]domain.Namespace, error) {
 			return []domain.Namespace{"a/service@v1", "b/stopping@v1", "c/person@v1", "d/idle@v1", "e/gone@v1", "f/unreadable@v1"}, nil
@@ -47,7 +47,7 @@ func TestServiceRuns_UnreadableList(
 ) {
 	unreadable := errors.New("disk")
 
-	_, err := serviceruns.ServiceRuns(
+	_, err := servicerun.ServiceRuns(
 		t.Context(),
 		func(context.Context) ([]domain.Namespace, error) { return nil, unreadable },
 		nil,

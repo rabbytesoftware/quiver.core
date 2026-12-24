@@ -9,22 +9,27 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
+
+var errStopping = errors.New("the service is stopping")
 
 func (d *deps) RunWithServices(
 	ctx context.Context,
 	ns domain.Namespace,
-	begin func(ctx context.Context) error,
+	vars map[string]string,
 ) error {
 	named, err := d.graph.Services(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("run: %w", err)
 	}
 	if len(named) == 0 {
-		return begin(ctx)
+		return d.runtime.BeginExecution(ctx, ns, domain.MethodExecute, vars)
 	}
 	err = d.refuseUnlessStartable(ctx, ns)
+	if err != nil {
+		return err
+	}
+	err = d.runtime.CheckExecution(ctx, ns, domain.MethodExecute, vars)
 	if err != nil {
 		return err
 	}
@@ -41,7 +46,7 @@ func (d *deps) RunWithServices(
 			return err
 		}
 	}
-	return begin(ctx)
+	return d.runtime.BeginExecution(ctx, ns, domain.MethodExecute, vars)
 }
 
 func (d *deps) refuseUnlessStartable(
@@ -140,67 +145,71 @@ func (d *deps) startService(
 	ctx context.Context,
 	service domain.Namespace,
 ) error {
-	ended, stopListening, err := d.runtime.ListenEnded(ctx, service)
-	if err != nil {
-		return serviceFailed(service, err)
+	err := d.runtime.AwaitStopped(ctx, service)
+	if err == nil {
+		err = d.beginService(ctx, service)
 	}
-	defer stopListening()
-	busy, err := d.startUnlessBusy(ctx, service)
-	if err != nil {
-		return serviceFailed(service, err)
-	}
-	if !busy {
-		return nil
-	}
-	select {
-	case <-ended:
+	if errors.Is(err, errStopping) {
 		return d.startService(ctx, service)
-	case <-ctx.Done():
-		return serviceFailed(service, ctx.Err())
 	}
+	if err != nil {
+		return serviceFailed(service, err)
+	}
+	return nil
 }
 
-func (d *deps) startUnlessBusy(
+func (d *deps) beginService(
 	ctx context.Context,
 	service domain.Namespace,
-) (busy bool, err error) {
+) error {
 	d.deciding.Lock()
 	defer d.deciding.Unlock()
+	started, err := d.isStarted(ctx, service)
+	if err != nil || started {
+		return err
+	}
+	err = d.refuseUnlessStartable(ctx, service)
+	if err == nil {
+		err = d.runtime.BeginService(ctx, service)
+	}
+	if !errors.Is(err, apperrors.ErrStateViolation) {
+		return err
+	}
+	return d.unlessChanged(ctx, service, err)
+}
+
+func (d *deps) unlessChanged(
+	ctx context.Context,
+	service domain.Namespace,
+	refused error,
+) error {
+	started, err := d.isStarted(ctx, service)
+	if err != nil || started {
+		return err
+	}
+	state, err := d.runtime.GetState(ctx, service)
+	if err != nil {
+		return fmt.Errorf("get state: %w", err)
+	}
+	if state == domain.ArrowStateStopping || state == domain.ArrowStateDraining {
+		return errStopping
+	}
+	return refused
+}
+
+func (d *deps) isStarted(
+	ctx context.Context,
+	service domain.Namespace,
+) (bool, error) {
 	rt, err := d.runtime.GetRuntime(ctx, service)
 	if err != nil {
 		return false, fmt.Errorf("get runtime: %w", err)
 	}
 	if rt == nil {
-		return false, apperrors.NewStateViolation("run", string(domain.ArrowStateAbsent))
-	}
-	if mustEndFirst(*rt) {
-		return true, nil
-	}
-	if rt.State == domain.ArrowStateRunning || rt.State == domain.ArrowStateDetached {
 		return false, nil
 	}
-	err = d.runtime.BeginService(ctx, service)
-	if errors.Is(err, apperrors.ErrStateViolation) && d.runsAlready(ctx, service) {
-		return false, nil
-	}
-	return false, err
-}
-
-func (d *deps) runsAlready(
-	ctx context.Context,
-	service domain.Namespace,
-) bool {
-	state, err := d.runtime.GetState(ctx, service)
-	return err == nil && state == domain.ArrowStateRunning
-}
-
-func mustEndFirst(
-	rt domainRuntime.ArrowRuntime,
-) bool {
-	if rt.State == domain.ArrowStateRunning {
-		return rt.Execution != nil && rt.Execution.Method != domain.MethodExecute
-	}
-	return rt.State == domain.ArrowStateStopping || rt.State == domain.ArrowStateDraining
+	runsItself := rt.Execution == nil || rt.Execution.Method == domain.MethodExecute
+	return rt.State == domain.ArrowStateDetached || rt.State == domain.ArrowStateRunning && runsItself, nil
 }
 
 func (d *deps) StopUnneeded(
@@ -241,14 +250,19 @@ func (d *deps) isNeeded(
 		return true
 	}
 	return slices.ContainsFunc(dependents, func(dependent domain.Namespace) bool {
-		state, err := d.runtime.GetState(ctx, dependent)
-		return err != nil || needsServices(state)
+		return d.needsServices(ctx, dependent)
 	})
 }
 
-func needsServices(
-	state domain.ArrowState,
+func (d *deps) needsServices(
+	ctx context.Context,
+	dependent domain.Namespace,
 ) bool {
+	state, err := d.runtime.GetState(ctx, dependent)
+	if err != nil {
+		slog.WarnContext(ctx, "services: a dependent's state is unreadable, its services are left running", "ns", dependent, "err", err)
+		return true
+	}
 	return state == domain.ArrowStateRunning ||
 		state == domain.ArrowStateStopping ||
 		state == domain.ArrowStateDraining ||

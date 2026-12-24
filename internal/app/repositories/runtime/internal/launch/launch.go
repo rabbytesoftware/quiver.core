@@ -14,6 +14,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -28,6 +29,12 @@ type Launch interface {
 		vars map[string]string,
 	) error
 	BeginExecution(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		vars map[string]string,
+	) error
+	CheckExecution(
 		ctx context.Context,
 		ns domain.Namespace,
 		method string,
@@ -64,6 +71,7 @@ type launch struct {
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
 	assembler assembler.Assembler
 	state     func(ctx context.Context, ns domain.Namespace) (domain.ArrowState, error)
+	turns     turn.Turn[domain.Namespace]
 }
 
 func New(
@@ -71,7 +79,7 @@ func New(
 	asm assembler.Assembler,
 	state func(ctx context.Context, ns domain.Namespace) (domain.ArrowState, error),
 ) Launch {
-	return &launch{axRuntime: axRuntime, assembler: asm, state: state}
+	return &launch{axRuntime: axRuntime, assembler: asm, state: state, turns: turn.New[domain.Namespace]()}
 }
 
 func (l *launch) BeginInstall(
@@ -79,6 +87,11 @@ func (l *launch) BeginInstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
+	done, err := l.turns.Take(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("begin install: %w", err)
+	}
+	defer done()
 	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodInstall, vars)
 	if err != nil {
 		return fmt.Errorf("begin install: %w", err)
@@ -99,6 +112,11 @@ func (l *launch) BeginExecution(
 	method string,
 	vars map[string]string,
 ) error {
+	done, err := l.turns.Take(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("begin execution: %w", err)
+	}
+	defer done()
 	run, err := l.execution(ctx, ns, method, vars)
 	if err != nil {
 		return fmt.Errorf("begin execution: %w", err)
@@ -107,10 +125,33 @@ func (l *launch) BeginExecution(
 	return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
 }
 
+func (l *launch) CheckExecution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
+	done, err := l.turns.Take(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("check execution: %w", err)
+	}
+	defer done()
+	_, err = l.assembler.Assemble(ctx, ns, method, vars)
+	if err != nil {
+		return fmt.Errorf("check execution: %w", err)
+	}
+	return nil
+}
+
 func (l *launch) BeginService(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
+	done, err := l.turns.Take(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("begin service: %w", err)
+	}
+	defer done()
 	run, err := l.execution(ctx, ns, domain.MethodExecute, nil)
 	if err != nil {
 		return fmt.Errorf("begin service: %w", err)
@@ -146,6 +187,11 @@ func (l *launch) BeginStop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
+	done, err := l.turns.Take(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("begin stop: %w", err)
+	}
+	defer done()
 	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodStop, nil)
 	if errors.Is(err, apperrors.ErrMethodNotFound) {
 		resolved, err = assembler.ResolvedExecution{}, nil
@@ -191,6 +237,11 @@ func (l *launch) BeginUninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
+	done, err := l.turns.Take(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("begin uninstall: %w", err)
+	}
+	defer done()
 	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUninstall, vars)
 	if err != nil {
 		return fmt.Errorf("begin uninstall: %w", err)
@@ -211,6 +262,11 @@ func (l *launch) BeginUpdate(
 	vars map[string]string,
 	targetRef string,
 ) error {
+	done, err := l.turns.Take(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("begin update: %w", err)
+	}
+	defer done()
 	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUpdate, vars, assembler.WithTargetRef(targetRef))
 	if err != nil {
 		return fmt.Errorf("begin update: %w", err)

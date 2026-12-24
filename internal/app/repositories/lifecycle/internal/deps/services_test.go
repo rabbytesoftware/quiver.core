@@ -66,7 +66,7 @@ func TestRunWithServices_StartedByThePersonAtTheSameMoment(
 ) {
 	w := newServicesWorld(names{shop: {database}})
 	w.runtime.BeginServiceFn = func(ctx context.Context, ns domain.Namespace) error {
-		return errors.Join(w.beginArrow(ns)(ctx), w.beginService(ctx, ns))
+		return errors.Join(w.beginExecution(ctx, ns, domain.MethodExecute, nil), w.beginService(ctx, ns))
 	}
 
 	require.NoError(t, w.run(t, shop))
@@ -117,12 +117,10 @@ func TestRunWithServices_NewVersionAvailableStillStarts(
 ) {
 	w := newServicesWorld(names{shop: {database}})
 	w.set(shop, domain.ArrowStateOutdated, nil)
-	began := false
 
-	err := w.RunWithServices(t.Context(), shop, func(context.Context) error { began = true; return nil })
+	require.NoError(t, w.run(t, shop))
 
-	require.NoError(t, err)
-	assert.True(t, began)
+	assert.Equal(t, []string{"service database", "start shop"}, w.happened())
 }
 
 func TestRunWithServices_StartRightAfterStop(
@@ -135,7 +133,6 @@ func TestRunWithServices_StartRightAfterStop(
 	}{
 		{name: "still stopping", state: domain.ArrowStateStopping, run: &domainRuntime.Execution{Method: domain.MethodStop}},
 		{name: "still draining", state: domain.ArrowStateDraining},
-		{name: "running a method of its own", state: domain.ArrowStateRunning, run: &domainRuntime.Execution{Method: "backup"}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -165,6 +162,72 @@ func startsOnceTheServiceEnded(
 	})
 }
 
+func TestRunWithServices_TheServiceIsForgottenWhileItStops(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newServicesWorld(names{shop: {database}})
+		w.set(database, domain.ArrowStateStopping, nil)
+		answered := make(chan error, 1)
+		go func() { answered <- w.run(t, shop) }()
+		synctest.Wait()
+
+		w.forget(database)
+
+		err := <-answered
+		require.ErrorIs(t, err, apperrors.ErrStateViolation)
+		assertServiceFailed(t, err, database)
+		assert.Empty(t, w.happened())
+	})
+}
+
+func TestRunWithServices_TheServiceStopsAgainBeforeItCouldStart(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newServicesWorld(names{shop: {database}})
+		w.runtime.BeginServiceFn = func(context.Context, domain.Namespace) error {
+			w.runtime.BeginServiceFn = w.beginService
+			w.set(database, domain.ArrowStateStopping, nil)
+			return apperrors.NewStateViolation("run", "stopping")
+		}
+		answered := make(chan error, 1)
+		go func() { answered <- w.run(t, shop) }()
+		synctest.Wait()
+
+		w.end(database, stopped)
+
+		require.NoError(t, <-answered)
+		assert.Equal(t, []string{"service database", "start shop"}, w.happened())
+	})
+}
+
+func TestRunWithServices_ARunThatIsRefusedStartsNoService(
+	t *testing.T,
+) {
+	w := newServicesWorld(names{shop: {database}})
+	taken := apperrors.NewPortTaken("SHOP_PORT", 8080)
+	var checked, begun map[string]string
+	w.runtime.CheckExecutionFn = func(_ context.Context, _ domain.Namespace, _ string, vars map[string]string) error {
+		checked = vars
+		return taken
+	}
+	w.runtime.BeginExecutionFn = func(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error {
+		begun = vars
+		return w.beginExecution(ctx, ns, method, vars)
+	}
+	chosen := map[string]string{"SHOP_PORT": "8080"}
+
+	require.ErrorIs(t, w.RunWithServices(t.Context(), shop, chosen), taken)
+	assert.Empty(t, w.happened())
+	assert.Equal(t, chosen, checked)
+
+	w.runtime.CheckExecutionFn = nil
+	require.NoError(t, w.RunWithServices(t.Context(), shop, chosen))
+	assert.Equal(t, []string{"service database", "start shop"}, w.happened())
+	assert.Equal(t, chosen, begun)
+}
+
 func TestRunWithServices_GivesUpWhileTheServiceStops(
 	t *testing.T,
 ) {
@@ -173,7 +236,7 @@ func TestRunWithServices_GivesUpWhileTheServiceStops(
 		w.set(database, domain.ArrowStateStopping, nil)
 		ctx, giveUp := context.WithCancel(t.Context())
 		answered := make(chan error, 1)
-		go func() { answered <- w.RunWithServices(ctx, shop, w.beginArrow(shop)) }()
+		go func() { answered <- w.RunWithServices(ctx, shop, nil) }()
 		synctest.Wait()
 
 		giveUp()
@@ -217,12 +280,21 @@ func TestRunWithServices_ServiceThatCannotStart(
 				return w.row(ctx, ns)
 			}
 		}, want: errRefused},
-		{name: "its end can't be followed", spoil: func(w *servicesWorld) {
-			w.runtime.ListenEndedFn = func(ctx context.Context, ns domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+		{name: "it runs a method of its own", spoil: func(w *servicesWorld) {
+			w.set(database, domain.ArrowStateRunning, &domainRuntime.Execution{Method: "backup"})
+		}, want: apperrors.ErrStateViolation},
+		{name: "its stop can't be followed", spoil: func(w *servicesWorld) {
+			w.runtime.AwaitStoppedFn = func(_ context.Context, ns domain.Namespace) error {
+				return map[domain.Namespace]error{database: errRefused}[ns]
+			}
+		}, want: errRefused},
+		{name: "it is refused and its state is unreadable", spoil: func(w *servicesWorld) {
+			w.set(database, domain.ArrowStateInstalling, nil)
+			w.runtime.GetStateFn = func(ctx context.Context, ns domain.Namespace) (domain.ArrowState, error) {
 				if ns == database {
-					return nil, nil, errRefused
+					return "", errRefused
 				}
-				return w.listen(ctx, ns)
+				return w.state(ctx, ns)
 			}
 		}, want: errRefused},
 	}
@@ -269,7 +341,9 @@ func TestRunWithServices_ArrowThatCannotBegin(
 ) {
 	w := newServicesWorld(names{shop: {database}})
 
-	err := w.RunWithServices(t.Context(), shop, func(context.Context) error { return errRefused })
+	w.runtime.BeginExecutionFn = func(context.Context, domain.Namespace, string, map[string]string) error { return errRefused }
+
+	err := w.run(t, shop)
 
 	require.ErrorIs(t, err, errRefused)
 	assert.Equal(t, []string{"service database", "stop database"}, w.happened())
@@ -281,12 +355,13 @@ func TestRunWithServices_ArrowThatEndsAtOnce(
 	w := newServicesWorld(names{shop: {database}})
 	failed := domainRuntime.Return{Method: domain.MethodExecute, Outcome: domainRuntime.ExecutionOutcomeFailed}
 
-	err := w.RunWithServices(t.Context(), shop, func(ctx context.Context) error {
+	w.runtime.BeginExecutionFn = func(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error {
 		defer w.end(shop, failed)
-		return w.beginArrow(shop)(ctx)
-	})
+		return w.beginExecution(ctx, ns, method, vars)
+	}
 
-	require.NoError(t, err)
+	require.NoError(t, w.run(t, shop))
+
 	assert.Equal(t, []string{"service database", "start shop", "stop database"}, w.happened())
 }
 
@@ -329,9 +404,9 @@ func TestRunWithServices_AnotherRunEndsMeanwhile(
 	t *testing.T,
 ) {
 	w := newServicesWorld(names{shop: {database}, database: {disk}})
-	w.runtime.ListenEndedFn = func(ctx context.Context, ns domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+	w.runtime.AwaitStoppedFn = func(ctx context.Context, ns domain.Namespace) error {
 		w.end(blog, stopped)
-		return w.listen(ctx, ns)
+		return w.awaitStopped(ctx, ns)
 	}
 
 	require.NoError(t, w.run(t, shop))

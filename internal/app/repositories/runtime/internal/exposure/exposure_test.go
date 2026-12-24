@@ -16,7 +16,17 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-const game = domain.Namespace("github.com/acme/game@stable")
+const (
+	game  = domain.Namespace("github.com/acme/game@stable")
+	other = domain.Namespace("github.com/acme/other@stable")
+)
+
+func noRun(
+	context.Context,
+	domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	return &domainRuntime.ArrowRuntime{}, nil
+}
 
 type exposed struct {
 	owner string
@@ -25,13 +35,13 @@ type exposed struct {
 
 func settled(
 	t *testing.T,
-	ports *mocks.Netbridge,
+	nb *mocks.Netbridge,
 	rt *domainRuntime.ArrowRuntime,
 	readErr error,
 ) (told []exposed) {
 	t.Helper()
-	ports.OnExpose = func(owner string, names []string) { told = append(told, exposed{owner: owner, names: names}) }
-	e := exposure.New(ports, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) { return rt, readErr })
+	nb.OnExpose = func(owner string, names []string) { told = append(told, exposed{owner: owner, names: names}) }
+	e := exposure.New(nb, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) { return rt, readErr })
 	e.Follow(t.Context(), game)
 	require.NoError(t, e.Stop(t.Context()))
 	return told
@@ -46,22 +56,22 @@ func TestFollow(
 	}
 	testCases := []struct {
 		name    string
-		ports   *mocks.Netbridge
+		nb      *mocks.Netbridge
 		runtime *domainRuntime.ArrowRuntime
 		readErr error
 		want    []exposed
 	}{
-		{name: "a run that goes on", ports: &mocks.Netbridge{}, runtime: running, want: []exposed{{owner: game.String(), names: []string{"GAME_PORT"}}}},
-		{name: "no run", ports: &mocks.Netbridge{}, runtime: &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}, want: []exposed{{owner: game.String()}}},
-		{name: "a program that survived Core", ports: &mocks.Netbridge{}, runtime: &domainRuntime.ArrowRuntime{State: domain.ArrowStateDetached}},
-		{name: "an arrow that was reset", ports: &mocks.Netbridge{}},
-		{name: "a state that can't be read", ports: &mocks.Netbridge{}, readErr: errors.New("disk")},
-		{name: "ports that can't be told", ports: &mocks.Netbridge{ExposeErr: errors.New("disk")}, runtime: running, want: []exposed{{owner: game.String(), names: []string{"GAME_PORT"}}}},
+		{name: "a run that goes on", nb: &mocks.Netbridge{}, runtime: running, want: []exposed{{owner: game.String(), names: []string{"GAME_PORT"}}}},
+		{name: "no run", nb: &mocks.Netbridge{}, runtime: &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}, want: []exposed{{owner: game.String()}}},
+		{name: "a program that survived Core", nb: &mocks.Netbridge{}, runtime: &domainRuntime.ArrowRuntime{State: domain.ArrowStateDetached}, want: []exposed{{owner: game.String()}}},
+		{name: "an arrow that was reset", nb: &mocks.Netbridge{}, want: []exposed{{owner: game.String()}}},
+		{name: "a state that can't be read", nb: &mocks.Netbridge{}, readErr: errors.New("disk"), want: []exposed{{owner: game.String()}}},
+		{name: "ports that can't be told", nb: &mocks.Netbridge{ExposeErr: errors.New("disk")}, runtime: running, want: []exposed{{owner: game.String(), names: []string{"GAME_PORT"}}}},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, settled(t, tc.ports, tc.runtime, tc.readErr))
+			assert.Equal(t, tc.want, settled(t, tc.nb, tc.runtime, tc.readErr))
 		})
 	}
 }
@@ -88,9 +98,7 @@ func TestStop_EndsWhatARouterKeepsWaiting(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		silent := &silentRouter{asked: make(chan struct{})}
-		e := exposure.New(silent, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-			return &domainRuntime.ArrowRuntime{}, nil
-		})
+		e := exposure.New(silent, noRun)
 		e.Follow(t.Context(), game)
 		<-silent.asked
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -105,80 +113,86 @@ func TestStop_EndsWhatARouterKeepsWaiting(
 	})
 }
 
+func TestFollow_OneArrowDoesNotWaitForAnother(
+	t *testing.T,
+) {
+	answered := make(chan struct{})
+	told := make(chan string, 1)
+	nb := &mocks.Netbridge{OnExpose: func(owner string, _ []string) {
+		if owner == game.String() {
+			<-answered
+			return
+		}
+		told <- owner
+	}}
+	e := exposure.New(nb, noRun)
+
+	e.Follow(t.Context(), game)
+	e.Follow(t.Context(), other)
+
+	assert.Equal(t, other.String(), <-told)
+	close(answered)
+	require.NoError(t, e.Stop(t.Context()))
+}
+
 func TestStop_BeginsNothingThatStillWaitedForItsTurn(
 	t *testing.T,
 ) {
 	silent := &silentRouter{asked: make(chan struct{})}
-	e := exposure.New(silent, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-		return &domainRuntime.ArrowRuntime{}, nil
-	})
+	e := exposure.New(silent, noRun)
 	e.Follow(t.Context(), game)
 	<-silent.asked
-	e.Follow(t.Context(), "github.com/acme/other@stable")
-	e.Recover(t.Context(), []domain.Namespace{game, "github.com/acme/other@stable"})
+	e.Follow(t.Context(), game)
 	over, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	require.ErrorIs(t, e.Stop(over), context.Canceled)
 	require.NoError(t, e.Stop(t.Context()))
 
-	assert.Empty(t, silent.Calls())
+	assert.Equal(t, context.Canceled, silent.ended, "a second Expose would have closed asked twice")
 }
 
 type renewingPorts struct {
 	mocks.Netbridge
-	renewing chan context.Context
+	renewing context.Context
 }
 
 func (r *renewingPorts) StartRenewal(
 	ctx context.Context,
 ) {
-	r.renewing <- ctx
+	r.renewing = ctx
 }
 
-func TestRecover_OutlivesWhoeverAskedForIt(
+func TestStartRenewal_OutlivesWhoeverAskedForIt(
 	t *testing.T,
 ) {
-	var told []string
-	ports := &renewingPorts{renewing: make(chan context.Context, 1)}
-	ports.OnExpose = func(owner string, _ []string) { told = append(told, owner) }
-	e := exposure.New(ports, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-		return &domainRuntime.ArrowRuntime{}, nil
-	})
+	nb := &renewingPorts{}
 	over, cancel := context.WithCancel(t.Context())
+
+	exposure.New(nb, noRun).StartRenewal(over)
 	cancel()
 
-	e.Recover(over, []domain.Namespace{game})
-	renewing := <-ports.renewing
-	require.NoError(t, e.Stop(t.Context()))
-
-	require.NoError(t, renewing.Err(), "the renewal ends with StopRenewal, not with the work that started it")
-	assert.Equal(t, []string{game.String()}, told)
+	assert.NoError(t, nb.renewing.Err(), "the renewal ends with StopRenewal")
 }
 
 func TestStopRenewal_SaysWhenItHasNotEnded(
 	t *testing.T,
 ) {
-	ports := &mocks.Netbridge{StopRenewalErr: context.DeadlineExceeded}
-	e := exposure.New(ports, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) { return nil, nil })
+	nb := &mocks.Netbridge{StopRenewalErr: context.DeadlineExceeded}
 
-	require.ErrorIs(t, e.StopRenewal(t.Context()), context.DeadlineExceeded)
+	require.ErrorIs(t, exposure.New(nb, noRun).StopRenewal(t.Context()), context.DeadlineExceeded)
 
-	assert.Equal(t, []string{"stop renewal"}, ports.Calls())
+	assert.Equal(t, []string{"stop renewal"}, nb.Calls())
 }
 
 func TestFollow_AfterStopTellsNothing(
 	t *testing.T,
 ) {
-	ports := &mocks.Netbridge{OnExpose: func(string, []string) { t.Error("told after Stop") }}
-	e := exposure.New(ports, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-		return &domainRuntime.ArrowRuntime{}, nil
-	})
+	nb := &mocks.Netbridge{OnExpose: func(string, []string) { t.Error("told after Stop") }}
+	e := exposure.New(nb, noRun)
 	require.NoError(t, e.Stop(t.Context()))
 
 	e.Follow(t.Context(), game)
-	e.Recover(t.Context(), []domain.Namespace{game})
 
 	require.NoError(t, e.Stop(t.Context()))
-	assert.Empty(t, ports.Calls())
 }

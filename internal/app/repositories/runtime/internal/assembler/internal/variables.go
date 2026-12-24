@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -36,7 +37,7 @@ type variables struct {
 	getDepArrow GetArrowFn
 	axRuntime   asynx.Asynx[domainRuntime.ArrowRuntime]
 	vault       vault.Vault
-	ports       Ports
+	nb          Ports
 	surfaces    SocketProvider
 	os          domain.OS
 }
@@ -45,7 +46,7 @@ func NewVariables(
 	getDepArrow GetArrowFn,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	v vault.Vault,
-	ports Ports,
+	nb Ports,
 	surfaces SocketProvider,
 	os domain.OS,
 ) Variables {
@@ -53,7 +54,7 @@ func NewVariables(
 		getDepArrow: getDepArrow,
 		axRuntime:   axRuntime,
 		vault:       v,
-		ports:       ports,
+		nb:          nb,
 		surfaces:    surfaces,
 		os:          os,
 	}
@@ -75,13 +76,25 @@ func (v *variables) Resolve(
 	if err != nil {
 		return nil, err
 	}
-	stored := v.carriedForward(ctx, ns, arrow)
-	chosen := withoutReserved(userVars)
-	ports, err := v.reservePorts(ctx, ns, arrow, method, merged(stored, chosen))
+	runtime, err := v.runtimeOf(ctx, ns)
 	if err != nil {
 		return nil, err
 	}
-	vars := merged(builtIn, socket, v.ofDependencies(ctx, arrow.Targets[v.os]), defaults(arrow), stored, ports, chosen)
+	stored := carriedForward(arrow, runtime)
+	chosen := withoutReserved(userVars)
+	ports, err := v.reservePorts(ctx, ns, arrow, method, runtime, stored, chosen)
+	if err != nil {
+		return nil, err
+	}
+	vars := merged(
+		builtIn,
+		socket,
+		v.ofDependencies(ctx, arrow.Targets[v.os]),
+		defaults(arrow),
+		withoutPorts(arrow, stored),
+		withoutPorts(arrow, chosen),
+		ports,
+	)
 	err = requireReferenced(arrow, steps, vars)
 	if err != nil {
 		return nil, err
@@ -217,13 +230,25 @@ func defaults(
 	return vars
 }
 
-func (v *variables) carriedForward(
+func (v *variables) runtimeOf(
 	ctx context.Context,
 	ns domain.Namespace,
-	arrow *domain.Arrow,
-) map[string]string {
+) (domainRuntime.ArrowRuntime, error) {
 	runtime, err := v.axRuntime.Get(ctx, ns.String())
-	if err != nil || runtime.LastReturn == nil {
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return domainRuntime.ArrowRuntime{}, nil
+	}
+	if err != nil {
+		return domainRuntime.ArrowRuntime{}, fmt.Errorf("resolve variables: read the arrow's runs: %w", err)
+	}
+	return runtime, nil
+}
+
+func carriedForward(
+	arrow *domain.Arrow,
+	runtime domainRuntime.ArrowRuntime,
+) map[string]string {
+	if runtime.LastReturn == nil {
 		return nil
 	}
 	carried := maps.Clone(runtime.LastReturn.Variables)

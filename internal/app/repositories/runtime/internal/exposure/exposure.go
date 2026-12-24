@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"sync"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -18,9 +18,8 @@ type Exposure interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	)
-	Recover(
+	StartRenewal(
 		ctx context.Context,
-		known []domain.Namespace,
 	)
 	StopRenewal(
 		ctx context.Context,
@@ -31,17 +30,17 @@ type Exposure interface {
 }
 
 type exposure struct {
-	ports    Ports
-	current  CurrentFn
-	settling sync.Mutex
-	work     shutdown.Group
+	nb      Ports
+	current CurrentFn
+	turns   turn.Turn[domain.Namespace]
+	work    shutdown.Group
 }
 
 func New(
-	ports Ports,
+	nb Ports,
 	current CurrentFn,
 ) Exposure {
-	return &exposure{ports: ports, current: current, work: shutdown.NewGroup()}
+	return &exposure{nb: nb, current: current, turns: turn.New[domain.Namespace](), work: shutdown.NewGroup()}
 }
 
 func (e *exposure) Follow(
@@ -51,53 +50,46 @@ func (e *exposure) Follow(
 	e.work.Go(context.WithoutCancel(ctx), func(ctx context.Context) { e.settle(ctx, ns) })
 }
 
-func (e *exposure) Recover(
+func (e *exposure) StartRenewal(
 	ctx context.Context,
-	known []domain.Namespace,
 ) {
-	e.work.Go(context.WithoutCancel(ctx), func(ctx context.Context) { e.recover(ctx, known) })
-}
-
-func (e *exposure) recover(
-	ctx context.Context,
-	known []domain.Namespace,
-) {
-	for _, ns := range known {
-		e.settle(ctx, ns)
-	}
-	if ctx.Err() != nil {
-		return
-	}
-	e.ports.StartRenewal(context.WithoutCancel(ctx))
+	e.nb.StartRenewal(context.WithoutCancel(ctx))
 }
 
 func (e *exposure) StopRenewal(
 	ctx context.Context,
 ) error {
-	return e.ports.StopRenewal(ctx)
+	return e.nb.StopRenewal(ctx)
 }
 
 func (e *exposure) settle(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {
-	e.settling.Lock()
-	defer e.settling.Unlock()
-	if ctx.Err() != nil {
-		return
-	}
-	rt, err := e.current(ctx, ns)
+	done, err := e.turns.Take(ctx, ns)
 	if err != nil {
-		slog.WarnContext(ctx, "runtime: ports not settled, the arrow's state is unreadable", "ns", ns, "err", err)
 		return
 	}
-	if rt == nil || rt.State == domain.ArrowStateDetached {
-		return
-	}
-	err = e.ports.Expose(ctx, ns.String(), openedBy(*rt))
+	defer done()
+	err = e.nb.Expose(ctx, ns.String(), e.openedNow(ctx, ns))
 	if err != nil {
 		slog.WarnContext(ctx, "runtime: ports not settled", "ns", ns, "err", err)
 	}
+}
+
+func (e *exposure) openedNow(
+	ctx context.Context,
+	ns domain.Namespace,
+) []string {
+	rt, err := e.current(ctx, ns)
+	if err != nil {
+		slog.WarnContext(ctx, "runtime: the arrow's state is unreadable, so its ports are closed", "ns", ns, "err", err)
+		return nil
+	}
+	if rt == nil {
+		return nil
+	}
+	return openedBy(*rt)
 }
 
 func openedBy(

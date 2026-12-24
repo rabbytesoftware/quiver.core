@@ -25,15 +25,10 @@ type Deps interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// StopIfRunning stops ns and waits for the stop to finish before
-	// returning, so an update never races a still-running execution. A no-op
-	// for any state other than Running.
 	StopIfRunning(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// SyncTargetDeps lands the dependencies the target manifest gained or
-	// lost as pending on the row, then syncs whatever is pending.
 	SyncTargetDeps(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -51,7 +46,7 @@ type Deps interface {
 	RunWithServices(
 		ctx context.Context,
 		ns domain.Namespace,
-		begin func(ctx context.Context) error,
+		vars map[string]string,
 	) error
 	StopUnneeded(
 		ctx context.Context,

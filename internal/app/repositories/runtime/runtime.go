@@ -16,8 +16,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/methodlist"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openports"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/serviceruns"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/servicerun"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/stopping"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -38,6 +39,12 @@ type Runtime interface {
 		method string,
 		vars map[string]string,
 	) error
+	CheckExecution(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		vars map[string]string,
+	) error
 	BeginService(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -51,9 +58,6 @@ type Runtime interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) error
-	// BeginUpdate begins ns's update steps with ${REF} set to targetRef, the
-	// ref the update began toward; an empty one leaves ${REF} at the
-	// installed ref.
 	BeginUpdate(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -77,8 +81,6 @@ type Runtime interface {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)) error
-	// OnRuntimeEndedDurable is OnRuntimeEnded delivered durably, for
-	// observers that only project the event outward.
 	OnRuntimeEndedDurable(fn func(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -131,29 +133,24 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (<-chan domainRuntime.ArrowRuntime, func(), error)
+	AwaitStopped(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	MarkOutdated(
 		ctx context.Context,
 		ns domain.Namespace,
 		addedDeps []domain.Namespace,
 		removedDeps []domain.Namespace,
 	) error
-	// ClearVersionBadge takes a version-drift Outdated back to Ready once an
-	// advance has landed; an Outdated carrying a PendingDepSync, or any other
-	// state, is left alone.
 	ClearVersionBadge(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// ReconcileVersionBadge re-derives ns's version badge from its catalog
-	// row as the row stands now: Outdated while it has something available,
-	// Ready otherwise. The update bracket calls it once an update settled.
 	ReconcileVersionBadge(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// MarkReady lands ns's runtime aggregate at Ready without an install ever
-	// having run, the same outcome MarkPreinstalled records for a preinstalled
-	// detection.
 	MarkReady(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -184,11 +181,12 @@ type runtimeRepository struct {
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
 	closeSurface          func(ns domain.Namespace)
-	ports                 Ports
+	nb                    Ports
 	exposure              exposure.Exposure
 	opens                 func(arrow domain.Arrow, target domain.Target, method string) []string
 	os                    domain.OS
 	draining              draining.Draining
+	stopping              stopping.Stopping
 }
 
 func New(
@@ -208,10 +206,9 @@ func New(
 	listRuntimeAggregates ListRuntimeAggregatesFn,
 	refreshManifest RefreshManifestFn,
 ) (Runtime, error) {
-	ports := orNoPorts(nb)
-	opens := openports.NoPorts
-	if ports.Forwards() {
-		opens = openports.OpenPorts
+	opens := openport.NoPorts
+	if nb.Forwards() {
+		opens = openport.OpenPorts
 	}
 	planned := assembler.NewPlanned(
 		assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os),
@@ -224,7 +221,7 @@ func New(
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
 		axRuntime:             axRuntime,
 		wizard:                w,
-		ports:                 ports,
+		nb:                    nb,
 		opens:                 opens,
 		os:                    os,
 		hasDependents:         hasDependents,
@@ -234,8 +231,9 @@ func New(
 		closeSurface:          closeSurface,
 		draining:              draining.New(),
 	}
-	repo.exposure = exposure.New(ports, repo.GetRuntime)
+	repo.exposure = exposure.New(nb, repo.GetRuntime)
 	repo.Launch = launch.New(axRuntime, planned, repo.GetState)
+	repo.stopping = stopping.New(repo.GetState)
 
 	hooks := runtimeinternal.CatalogHooks{
 		MarkInstalled:         markInstalled,
@@ -247,6 +245,7 @@ func New(
 		SurfaceReady:          surfaceReady,
 		CloseSurface:          closeSurface,
 		FollowPorts:           repo.exposure.Follow,
+		StateChanged:          repo.stopping.Changed,
 	}
 
 	if err := runtimeinternal.RegisterReactions(axRuntime, hooks, w, repo.draining.Add); err != nil {
@@ -277,8 +276,8 @@ func (s *runtimeRepository) Start(
 	if s.closeSurface != nil {
 		opts = append(opts, runtimeinternal.WithCloseSurface(s.closeSurface))
 	}
-	known := runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, opts...)
-	s.exposure.Recover(ctx, known)
+	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, opts...)
+	s.exposure.StartRenewal(ctx)
 }
 
 func (s *runtimeRepository) Shutdown(
@@ -344,6 +343,13 @@ func (s *runtimeRepository) ListenEnded(
 	return resultCh, unsub, nil
 }
 
+func (s *runtimeRepository) AwaitStopped(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return s.stopping.Await(ctx, ns)
+}
+
 func (s *runtimeRepository) MarkOutdated(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -403,7 +409,8 @@ func (s *runtimeRepository) Forget(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	if err := s.ports.Release(ctx, ns.String()); err != nil {
+	err := s.nb.Release(ctx, ns.String())
+	if err != nil {
 		return fmt.Errorf("forget runtime: release ports: %w", err)
 	}
 	exists, err := s.axRuntime.Exists(ctx, ns.String())
@@ -413,7 +420,9 @@ func (s *runtimeRepository) Forget(
 	if !exists {
 		return nil
 	}
-	return apperrors.FromForget(s.axRuntime.Forget(ctx, ns.String()))
+	err = apperrors.FromForget(s.axRuntime.Forget(ctx, ns.String()))
+	s.stopping.Changed(ns)
+	return err
 }
 
 func (s *runtimeRepository) Methods(
@@ -425,7 +434,7 @@ func (s *runtimeRepository) Methods(
 func (s *runtimeRepository) ServiceRuns(
 	ctx context.Context,
 ) ([]domain.Namespace, error) {
-	return serviceruns.ServiceRuns(ctx, s.listRuntimeAggregates, s.GetRuntime)
+	return servicerun.ServiceRuns(ctx, s.listRuntimeAggregates, s.GetRuntime)
 }
 
 func (s *runtimeRepository) StopRenewal(

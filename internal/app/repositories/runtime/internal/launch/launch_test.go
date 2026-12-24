@@ -668,3 +668,78 @@ func TestBeginService_Refused(
 	notInstalled := launch.New(newTestAsynxRuntime(t), opensGamePort(), absent)
 	require.ErrorIs(t, notInstalled.BeginService(t.Context(), testNs()), apperrors.ErrStateViolation)
 }
+
+func TestCheckExecution_SaysWhetherItCanBeginAndBeginsNothing(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		asm  *runtimeMocks.MockAssembler
+		want error
+	}{
+		{name: "it can", asm: successAssembler()},
+		{name: "its port is taken", asm: errorAssembler(apperrors.NewPortTaken("GAME_PORT", 25565)), want: apperrors.ErrPortTaken},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			axRuntime := newTestAsynxRuntime(t)
+			seedReadyRuntime(t, axRuntime, testNs())
+
+			err := launch.New(axRuntime, tc.asm, absent).CheckExecution(t.Context(), testNs(), domain.MethodExecute, nil)
+
+			require.ErrorIs(t, err, tc.want)
+			row, err := axRuntime.Get(t.Context(), testNs().String())
+			require.NoError(t, err)
+			assert.Equal(t, domain.ArrowStateReady, row.State)
+		})
+	}
+}
+
+func TestBegin_OneRunIsAssembledAndBegunBeforeTheNext(
+	t *testing.T,
+) {
+	axRuntime := newTestAsynxRuntime(t)
+	seedReadyRuntime(t, axRuntime, testNs())
+	assembling, goOn := make(chan struct{}, 2), make(chan struct{})
+	states := make(chan domain.ArrowState, 2)
+	repo := launch.New(axRuntime, &runtimeMocks.MockAssembler{
+		AssembleFn: func(ctx context.Context, ns domain.Namespace, _ string, _ map[string]string) (assembler.ResolvedExecution, error) {
+			assembling <- struct{}{}
+			<-goOn
+			row, err := axRuntime.Get(ctx, ns.String())
+			states <- row.State
+			return assembler.ResolvedExecution{}, err
+		},
+	}, absent)
+	begun := make(chan error, 2)
+	begin := func() { begun <- repo.BeginExecution(t.Context(), testNs(), domain.MethodExecute, nil) }
+
+	go begin()
+	<-assembling
+	go begin()
+	close(goOn)
+
+	require.NoError(t, <-begun)
+	require.ErrorIs(t, <-begun, apperrors.ErrStateViolation)
+	assert.Equal(t, []domain.ArrowState{domain.ArrowStateReady, domain.ArrowStateRunning}, []domain.ArrowState{<-states, <-states})
+}
+
+func TestBegin_GivesUpWithItsCallerBeforeItsTurn(
+	t *testing.T,
+) {
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	repo := launch.New(newTestAsynxRuntime(t), errorAssembler(errors.New("assembled")), absent)
+	testCases := map[string]func() error{
+		"install":   func() error { return repo.BeginInstall(over, testNs(), nil) },
+		"execution": func() error { return repo.BeginExecution(over, testNs(), domain.MethodExecute, nil) },
+		"check":     func() error { return repo.CheckExecution(over, testNs(), domain.MethodExecute, nil) },
+		"service":   func() error { return repo.BeginService(over, testNs()) },
+		"stop":      func() error { return repo.BeginStop(over, testNs()) },
+		"uninstall": func() error { return repo.BeginUninstall(over, testNs(), nil) },
+		"update":    func() error { return repo.BeginUpdate(over, testNs(), nil, "") },
+	}
+	for name, begin := range testCases {
+		t.Run(name, func(t *testing.T) { require.ErrorIs(t, begin(), context.Canceled) })
+	}
+}

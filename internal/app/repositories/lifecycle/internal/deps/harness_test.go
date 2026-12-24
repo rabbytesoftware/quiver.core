@@ -75,35 +75,36 @@ var errRefused = errors.New("refused")
 
 type servicesWorld struct {
 	*deps
-	arrow     *mocks.MockArrow
-	runtime   *mocks.MockRuntime
-	graph     *mocks.MockGraph
-	mu        sync.Mutex
-	named     map[domain.Namespace][]domain.Namespace
-	rows      map[domain.Namespace]domainRuntime.ArrowRuntime
-	listeners map[domain.Namespace][]chan domainRuntime.ArrowRuntime
-	log       []string
+	arrow   *mocks.MockArrow
+	runtime *mocks.MockRuntime
+	graph   *mocks.MockGraph
+	mu      sync.Mutex
+	named   map[domain.Namespace][]domain.Namespace
+	rows    map[domain.Namespace]domainRuntime.ArrowRuntime
+	leaving map[domain.Namespace]chan struct{}
+	log     []string
 }
 
 func newServicesWorld(
 	named map[domain.Namespace][]domain.Namespace,
 ) *servicesWorld {
 	w := &servicesWorld{
-		named:     named,
-		rows:      make(map[domain.Namespace]domainRuntime.ArrowRuntime),
-		listeners: make(map[domain.Namespace][]chan domainRuntime.ArrowRuntime),
+		named:   named,
+		rows:    make(map[domain.Namespace]domainRuntime.ArrowRuntime),
+		leaving: make(map[domain.Namespace]chan struct{}),
 	}
 	for _, ns := range []domain.Namespace{shop, blog, database, disk, cache} {
 		w.set(ns, domain.ArrowStateReady, nil)
 	}
 	w.arrow = &mocks.MockArrow{ResolveCataloguedFn: w.resolve}
 	w.runtime = &mocks.MockRuntime{
-		GetStateFn:     w.state,
-		GetRuntimeFn:   w.row,
-		ListenEndedFn:  w.listen,
-		BeginServiceFn: w.beginService,
-		BeginStopFn:    w.beginStop,
-		ServiceRunsFn:  w.serviceRuns,
+		GetStateFn:       w.state,
+		GetRuntimeFn:     w.row,
+		AwaitStoppedFn:   w.awaitStopped,
+		BeginExecutionFn: w.beginExecution,
+		BeginServiceFn:   w.beginService,
+		BeginStopFn:      w.beginStop,
+		ServiceRunsFn:    w.serviceRuns,
 	}
 	w.graph = &mocks.MockGraph{ServicesFn: w.servicesNamed, ServiceDependentsFn: w.dependents}
 	w.deps = New(w.arrow, w.runtime, w.graph, nil, func(context.Context, domainRuntime.ArrowRuntime) {}).(*deps)
@@ -156,15 +157,51 @@ func (w *servicesWorld) row(
 	return &row, nil
 }
 
-func (w *servicesWorld) listen(
-	_ context.Context,
+func (w *servicesWorld) awaitStopped(
+	ctx context.Context,
 	ns domain.Namespace,
-) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+) error {
+	select {
+	case <-w.leftStopping(ns):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (w *servicesWorld) leftStopping(
+	ns domain.Namespace,
+) <-chan struct{} {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	ended := make(chan domainRuntime.ArrowRuntime, 1)
-	w.listeners[ns] = append(w.listeners[ns], ended)
-	return ended, func() {}, nil
+	if w.leaving[ns] == nil {
+		w.leaving[ns] = make(chan struct{})
+	}
+	left := w.leaving[ns]
+	state := w.rows[ns].State
+	if state != domain.ArrowStateStopping && state != domain.ArrowStateDraining {
+		w.tell(ns)
+	}
+	return left
+}
+
+func (w *servicesWorld) tell(
+	ns domain.Namespace,
+) {
+	if w.leaving[ns] == nil {
+		return
+	}
+	close(w.leaving[ns])
+	w.leaving[ns] = nil
+}
+
+func (w *servicesWorld) forget(
+	ns domain.Namespace,
+) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.rows, ns)
+	w.tell(ns)
 }
 
 func (w *servicesWorld) beginService(
@@ -174,12 +211,13 @@ func (w *servicesWorld) beginService(
 	return w.begin(ns, "service", &domainRuntime.Execution{Method: domain.MethodExecute, Service: true})
 }
 
-func (w *servicesWorld) beginArrow(
+func (w *servicesWorld) beginExecution(
+	_ context.Context,
 	ns domain.Namespace,
-) func(context.Context) error {
-	return func(context.Context) error {
-		return w.begin(ns, "start", &domainRuntime.Execution{Method: domain.MethodExecute})
-	}
+	method string,
+	_ map[string]string,
+) error {
+	return w.begin(ns, "start", &domainRuntime.Execution{Method: method})
 }
 
 func (w *servicesWorld) begin(
@@ -189,7 +227,7 @@ func (w *servicesWorld) begin(
 ) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.rows[ns].State != domain.ArrowStateReady {
+	if w.rows[ns].State != domain.ArrowStateReady && w.rows[ns].State != domain.ArrowStateOutdated {
 		return apperrors.NewStateViolation("run", string(w.rows[ns].State))
 	}
 	w.log = append(w.log, as+" "+nameOf(ns))
@@ -224,10 +262,7 @@ func (w *servicesWorld) settle(
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.rows[ns] = domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateReady, LastReturn: &last}
-	for _, listener := range w.listeners[ns] {
-		listener <- w.rows[ns]
-	}
-	w.listeners[ns] = nil
+	w.tell(ns)
 	return w.rows[ns]
 }
 
@@ -287,7 +322,7 @@ func (w *servicesWorld) run(
 	ns domain.Namespace,
 ) error {
 	t.Helper()
-	return w.RunWithServices(t.Context(), ns, w.beginArrow(ns))
+	return w.RunWithServices(t.Context(), ns, nil)
 }
 
 func nameOf(
