@@ -46,3 +46,9 @@ From a review of f1d160b9, on top of points 1 and 2. Fix each, with a test where
 5. engine/transcript/excerpt_test.go tests what is in transcript.go: put its four tests into transcript_test.go.
 6. process/harness_unix_test.go holds two types: one file each.
 Two more reviews are being read; their points may follow. Then FINISHED with the new hash.
+
+## 18:38Z
+From the second review of f1d160b9. Fix each, with a test.
+7. engine/transcript/internal/archive/archive.go:174-176: when `nameLatest` fails during `Resume`, the run isn't held at all. printout.Resume only warns, so the program that still runs is followed with nothing trimming its file, reading and following answer "not recorded", NoteWriters gets ErrNoRun, and the sweep of the next start deletes files that may still be printed into. Hold the run in `latest` anyway, remember that it isn't named yet, and try to name it again on each Tick and Resume until it succeeds. A crash in between must still not lose the older run.
+8. engine/transcript/internal/recording/trim.go, `noteDropped`: a note that failed is tried again only at the next trim. If the program then stays quiet and Core restarts, the answer says truncated:false for text that lost its start. Let Tick try again while something was dropped and the label doesn't say so.
+One more review is being read (processes); its points may follow.
