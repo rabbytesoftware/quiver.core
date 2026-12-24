@@ -70,3 +70,6 @@ ffc822eb: go on with its checks when the downloads' run allows. Output gets one 
 ## 23:42Z
 Switching is built: 0d4b9d51 (S14 to S30). It is under review and gets a small state on top (S31: `Execute` with `_uninstall` goes to `Uninstall`; S32: the end of a run whose state has moved). Join it after the downloads as planned. One thing from S30 for the join by hand: only the runner's loop writes the ledger. `GoOn` had a goroutine of its own beside it, an older entry replaced a newer one and the job was never concluded. After the join nothing else writes it either, the downloads' and the extensions' ways included; say in STATUS how you made sure.
 Output's first ten minutes of the pull request run on ffc822eb already, so leave that commit as it is.
+
+## 23:43Z
+A correction to the note on S30: the sizer, the fetcher and the carrier may write the ledger beside the runner's loop, as they do now. What has to hold after the join: for one job there is never more than one writer at a time, a writer that has postponed an entry writes nothing more for that job, and the loop starts none while something is owed for it. Check that for the downloads' and the extensions' ways too. Switching gets S33 and S34 in its last small state.
