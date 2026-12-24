@@ -39,6 +39,13 @@ func (h *hold) Enter(
 	op string,
 	names ...domain.Namespace,
 ) (leave func(), err error) {
+	return h.enterUnless(op, names, possession.isTaken)
+}
+
+func (h *hold) Need(
+	op string,
+	names ...domain.Namespace,
+) (leave func(), err error) {
 	return h.enterUnless(op, names, possession.isShut)
 }
 

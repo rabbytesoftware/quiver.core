@@ -353,9 +353,6 @@ func (a *advancer) sendAdopted(
 	kind domain.SelectorKind,
 	resolved domain.Resolved,
 ) error {
-	if err := ReleaseName(ctx, a.store.ListRepository, a.axArrow, ns); err != nil {
-		return fmt.Errorf("adopt %s: %w", ns, err)
-	}
 	_, err := a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
 		Namespace:     ns,
 		ArrowMeta:     m.ArrowMeta,

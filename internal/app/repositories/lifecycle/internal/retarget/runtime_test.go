@@ -3,7 +3,6 @@ package retarget
 import (
 	"context"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -93,7 +92,7 @@ func (w *world) SettleDepSync(
 	pending domainRuntime.DepSyncInfo,
 ) error {
 	if w.runtimes[ns] == nil {
-		return apperrors.ErrStateViolation
+		return nil
 	}
 	w.runtimes[ns].PendingDepSync = pendingOrNone(pending)
 	return w.failing["settle"]

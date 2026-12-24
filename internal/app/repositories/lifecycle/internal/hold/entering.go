@@ -7,6 +7,10 @@ type Entering interface {
 		op string,
 		names ...domain.Namespace,
 	) (leave func(), err error)
+	Need(
+		op string,
+		names ...domain.Namespace,
+	) (leave func(), err error)
 	Use(
 		op string,
 		ns domain.Namespace,

@@ -221,15 +221,17 @@ func TestTake_WhoIsInside_CanStillGoFurther(
 	}()
 	<-waits.asked
 
-	further, err := names.Enter("put back", stable)
+	further, err := names.Need("put back", stable)
 	require.NoError(t, err, "a switch that waits shuts nobody out who is inside")
 	further()
 	assert.False(t, names.IsTaken(stable))
 	_, err = names.Take(t.Context(), stable)
 	require.ErrorIs(t, err, apperrors.ErrStateViolation, "another switch comes too late")
+	_, err = names.Enter("reset", stable)
+	require.ErrorIs(t, err, apperrors.ErrStateViolation, "a request for the name itself too")
 	leave()
 
 	require.NoError(t, <-taken)
-	_, err = names.Enter("update", stable)
+	_, err = names.Need("update", stable)
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }

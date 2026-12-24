@@ -46,7 +46,7 @@ func (e *entrance) EnterNames(
 	op string,
 	names ...domain.Namespace,
 ) (leave func(), err error) {
-	return e.names.Enter(op, names...)
+	return e.names.Need(op, names...)
 }
 
 func (e *entrance) UseName(
@@ -64,7 +64,7 @@ func (e *entrance) EnterNeeds(
 	for _, arrow := range arrows {
 		needed = append(needed, e.graph.Declared(arrow))
 	}
-	return e.names.Enter(op, slices.Concat(needed...)...)
+	return e.names.Need(op, slices.Concat(needed...)...)
 }
 
 func (e *entrance) RefuseHeld(
