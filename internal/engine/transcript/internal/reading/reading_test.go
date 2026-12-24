@@ -213,6 +213,28 @@ func TestFollow_TheOutputWasEmptiedWithinALetter_GoesOnFromTheNewBeginning(
 	}
 }
 
+type crumbs struct {
+	source
+}
+
+func (c *crumbs) Read(
+	from int64,
+	_ int64,
+) ([]byte, int64, error) {
+	return c.source.Read(from, 1)
+}
+
+func TestFollow_ARunIsOverAndItsLetterComesInPieces_IsGivenWhole(
+	t *testing.T,
+) {
+	src := &crumbs{source: source{text: "a\xe2\x82\xacb", finished: true, end: 5}}
+
+	parts, ended := followed(t.Context(), src, []byte("a"), 1)
+
+	assert.Equal(t, []string{"a", "\xe2\x82\xac", "b"}, collect(parts))
+	assert.NoError(t, <-ended)
+}
+
 func TestFollow_ReadingFailsLater_Ends(
 	t *testing.T,
 ) {

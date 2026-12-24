@@ -145,6 +145,9 @@ func (r *recording) beginAfterNothing(
 		return false, err
 	}
 	nothing := copiedFrom(v.size())
+	if nothing.suffix == v.older {
+		return false, errNameTaken
+	}
 	if err := create(root, r.name+nothing.suffix); err != nil {
 		return false, err
 	}

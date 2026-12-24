@@ -50,7 +50,7 @@ func (f *follower) step(
 		return false, f.send(ctx, text)
 	}
 	if finished {
-		return true, nil
+		return len(f.rest) == 0, nil
 	}
 
 	select {

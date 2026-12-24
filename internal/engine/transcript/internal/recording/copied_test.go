@@ -133,3 +133,21 @@ func TestBeginAfterNothing_TheProgramEmptiedItsOutputMeanwhile_KeepsWhatIsNew(
 	assert.Equal(t, "new", string(left))
 	assert.Empty(t, r.strays)
 }
+
+func TestBeginAfterNothing_TheOlderHalfHasThatName_IsLeftAsItIs(
+	t *testing.T,
+) {
+	r, root := printed(t, "0123456789abcdefghij")
+	r.older = ".old-20"
+	require.NoError(t, root.WriteFile("one.old-20", []byte("older"), 0o600))
+	v, err := r.look()
+	require.NoError(t, err)
+
+	hasTrimmed, err := r.beginAfterNothing(root, v)
+
+	require.ErrorIs(t, err, errNameTaken)
+	assert.False(t, hasTrimmed)
+	older, err := root.ReadFile("one.old-20")
+	require.NoError(t, err)
+	assert.Equal(t, "older", string(older))
+}
