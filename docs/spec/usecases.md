@@ -397,6 +397,7 @@ flowchart TB
 - **Recommendation**, then **cascade**. The cascade's background work calls `Runtime.Forget`, so it ends before the runtime does.
 - **Runtime** before **arrow**. When an install ends, `MarkInstalled` is written first and `EndExecution` after it. With the arrow store closed first, the runtime would become `ready` for an arrow that carries no installed ref, and nothing repairs that. This way it is `EndExecution` that can fail, and the runtime stays in `installing`, which the next start recovers.
 - **Usage** (`internal/keepusage`) between them: no run ends any more, and what is still being measured is ended and waited for before the arrow store closes.
+- **Collection** after usage and before arrow. It writes to neither of them.
 - **Pairing codes** and **devices** last.
 
 The lifecycle hooks `Container.Start(ctx)` and `Container.Shutdown(ctx)` delegate to the runtime use case so the host process only owns one start / shutdown path.
