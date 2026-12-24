@@ -78,3 +78,8 @@ On 37aad7a6, to be done:
 - internal/engine/wizard/internal/runtime/internal/process/leash_unix.go and leash_windows.go have no leash_unix_test.go and leash_windows_test.go beside them.
 - process/base_process.go:161, `giveUp`: one level too deep.
 - internal/engine/wizard/internal/models/execution_impl_test.go:176: one level too deep for a test.
+
+## 19:41Z
+From the first of three reviews of f7df2052; your points up to 15 are mended for this reader, the other two may add some. Begin with these.
+16. internal/engine/transcript/internal/recording/trim.go:30-35: the older half is written before the current file is emptied. A Core that is killed in between serves the last half twice after its restart, without the oldest, and `truncated` can say false; when `empty` fails while Core lives, passage.go:132-136 answers the same text twice. Keep where the older half ends when it is written, so that reading and `Load` leave out what the current file still repeats. Tests: ended between the two, and `empty` that fails.
+17. transcript.go, `cutToLimit`: naming a run and noting dropped text are tried on every tick, and each failure is logged, twice a second for as long as the disk is full. Say it once and again only after it worked in between, as `held.report` does.
