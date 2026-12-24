@@ -260,11 +260,19 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	AwaitStoppedFn      func(ctx context.Context, ns domain.Namespace) error
-	SettlePortsFn       func(ctx context.Context, ns domain.Namespace) error
-	CheckExecutionFn    func(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error
-	BeginServiceFn      func(ctx context.Context, ns domain.Namespace) error
-	ServiceRunsFn       func(ctx context.Context) ([]domain.Namespace, error)
+	AwaitStoppedFn   func(ctx context.Context, ns domain.Namespace) error
+	SettlePortsFn    func(ctx context.Context, ns domain.Namespace) error
+	CheckExecutionFn func(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error
+	BeginServiceFn   func(ctx context.Context, ns domain.Namespace) error
+	ServiceRunsFn    func(ctx context.Context) ([]domain.Namespace, error)
+	JobRunsFn        func(
+		ctx context.Context,
+		jobID string,
+	) ([]domain.Namespace, error)
+	OnRuntimeRecoveredFn func(fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	)) error
 	MethodsFn           func(arrow domain.Arrow) []domain.MethodEntry
 	ForgottenNamespaces []domain.Namespace
 	ForgetErr           error

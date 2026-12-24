@@ -80,6 +80,37 @@ func (s *DownloadsSuite) TestRestart_KilledWhileInstalling_TheJobWasInterrupted(
 	s.Equal("done", kit.WaitForJob(s.T(), restarted.Client, again, kit.Finished).Stage)
 }
 
+func (s *DownloadsSuite) TestRestart_KilledWhileInstallingADependency_ItsStepIsEndedFirst() {
+	files := kit.NewFileServer(s.T())
+	url, release := files.ServeHalf("held", contentOf("held"))
+	defer release()
+	libraryNS, appNS := kit.NSFor("quiver-test/library", "v1"), kit.NSFor("quiver-test/app", "v1")
+	arrows := s.manifestFolder(map[string]string{
+		"library": installing(runStep(`curl -sf -o held "` + url + `"`)),
+		"app":     dependingOn(libraryNS, runStep("echo installed")),
+	})
+	home := s.T().TempDir()
+	daemon := kit.StartDaemon(s.T(), home, arrows)
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), appNS))
+	jobID := kit.Begin(s.T(), daemon.Client, appNS, "install")
+	kit.WaitForJob(s.T(), daemon.Client, jobID, kit.InStage("installing"))
+	kit.WaitForStep(s.T(), daemon.Client, libraryNS)
+
+	daemon.Kill()
+	restarted := kit.StartDaemon(s.T(), home, arrows)
+
+	job := kit.WaitForJob(s.T(), restarted.Client, jobID, kit.Finished)
+	library, err := restarted.GetRuntime(s.T().Context(), libraryNS)
+	s.Require().NoError(err)
+	s.Equal(string(domain.ArrowStateAbsent), library.State, "its step has ended before the job")
+	files.WaitDropped()
+	s.Require().NotNil(job.Failure)
+	s.Equal("interrupted", job.Failure.Code)
+	release()
+	again := kit.Begin(s.T(), restarted.Client, appNS, "install")
+	s.Equal("done", kit.WaitForJob(s.T(), restarted.Client, again, kit.Finished).Stage)
+}
+
 func versioned(
 	name string,
 	uninstallURL string,

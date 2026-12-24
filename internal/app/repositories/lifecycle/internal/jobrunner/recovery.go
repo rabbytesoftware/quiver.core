@@ -63,7 +63,7 @@ func (r *recovery) restoreOnce(
 	ns domain.Namespace,
 ) {
 	rt, err := r.runtime.GetRuntime(ctx, ns)
-	if err == nil && isUpdating(rt) {
+	if err == nil && isBeingChanged(rt) {
 		r.ledger.await(ns.String(), r.restoring(ns))
 		return
 	}
@@ -121,13 +121,17 @@ func (r *recovery) conclude(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	living, err := r.runtime.JobRuns(ctx, job.ID)
+	if err != nil {
+		return fmt.Errorf("find the runs of %s: %w", job.ID, err)
+	}
+	if len(living) > 0 {
+		r.ledger.await(job.ID, r.concluding(job))
+		return nil
+	}
 	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
 	if err != nil {
 		return fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
-	}
-	if isCarrying(rt, job.ID) {
-		r.ledger.await(job.ID, r.concluding(job))
-		return nil
 	}
 	if !endedWell(rt, job.ID) {
 		return r.interrupt(ctx, job)
@@ -202,17 +206,10 @@ func isLasting(
 		errors.Is(err, apperrors.ErrStateViolation)
 }
 
-func isUpdating(
+func isBeingChanged(
 	rt *domainRuntime.ArrowRuntime,
 ) bool {
-	return rt != nil && rt.State == domain.ArrowStateUpdating
-}
-
-func isCarrying(
-	rt *domainRuntime.ArrowRuntime,
-	jobID string,
-) bool {
-	return rt != nil && rt.Execution != nil && rt.Execution.JobID == jobID
+	return rt != nil && (rt.State == domain.ArrowStateUpdating || rt.State == domain.ArrowStateUninstalling)
 }
 
 func endedWell(

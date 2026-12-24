@@ -82,6 +82,7 @@ func TestRecovery_WhatCannotBeJudgedYet_DoesNotKeepTheRestWaiting(
 		hurt func(h *harness)
 		want downloadjob.Stage
 	}{
+		{"the runs cannot be listed", func(h *harness) { h.core.listErr = assert.AnError }, downloadjob.StageDone},
 		{"the runtime cannot be read", func(h *harness) { h.core.readErr = assert.AnError }, downloadjob.StageDone},
 		{"the row cannot be written", func(h *harness) { h.core.recErr = assert.AnError }, downloadjob.StageDone},
 	}
@@ -292,21 +293,50 @@ func TestRecovery_AStepThatStillLives_KeepsItsJobUntilItHasEnded(
 	}
 }
 
-func TestRecovery_WhatIsLeftToRestore_WaitsUntilItsRowIsNoLongerUpdating(
+func TestRecovery_AStepOfADependencyStillLives_KeepsTheJobUntilItHasEnded(
 	t *testing.T,
 ) {
 	h := newHarness(t)
-	h.core.holdSize = true
-	h.keepInstalled("gone")
-	h.core.becomes(nsOf("gone"), stillUpdatingFor("an earlier job"))
+	h.core.becomes(nsOf("library"), &domainRuntime.ArrowRuntime{
+		State: domain.ArrowStateInstalling, Execution: &domainRuntime.Execution{JobID: "a"},
+	})
+	h.enqueue("a", "b")
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
 
 	h.start()
-	h.enqueue("a")
-	h.next("size", "a")
-	require.Empty(t, h.core.restoredOnes())
-	h.core.becomes(nsOf("gone"), &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady})
-	h.enqueue("b")
-	h.next("size", "b")
+	h.next("fetch v1", "b")
+	assert.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
+	assert.Empty(t, h.core.restoredOnes())
+	h.core.becomes(nsOf("library"), &domainRuntime.ArrowRuntime{State: domain.ArrowStateAbsent})
+	h.runner.Wake()
 
-	assert.Equal(t, []domain.Namespace{nsOf("gone")}, h.core.restoredOnes())
+	assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
+	assert.Equal(t, []domain.Namespace{nsOf("a")}, h.core.restoredOnes())
+}
+
+func TestRecovery_WhatIsLeftToRestore_WaitsUntilNoStepChangesItsArrow(
+	t *testing.T,
+) {
+	for _, state := range []domain.ArrowState{domain.ArrowStateUpdating, domain.ArrowStateUninstalling} {
+		t.Run(string(state), func(
+			t *testing.T,
+		) {
+			h := newHarness(t)
+			h.core.holdSize = true
+			h.keepInstalled("gone")
+			h.core.becomes(nsOf("gone"), &domainRuntime.ArrowRuntime{
+				State: state, Execution: &domainRuntime.Execution{JobID: "an earlier job"},
+			})
+
+			h.start()
+			h.enqueue("a")
+			h.next("size", "a")
+			require.Empty(t, h.core.restoredOnes())
+			h.core.becomes(nsOf("gone"), &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady})
+			h.enqueue("b")
+			h.next("size", "b")
+
+			assert.Equal(t, []domain.Namespace{nsOf("gone")}, h.core.restoredOnes())
+		})
+	}
 }

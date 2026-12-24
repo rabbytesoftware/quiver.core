@@ -21,17 +21,17 @@ type ledger struct {
 	queue Queue
 	wake  func()
 
-	mu        sync.Mutex
-	unwritten map[string]func(ctx context.Context) error
-	pause     time.Duration
-	timer     *time.Timer
+	mu    sync.Mutex
+	open  map[string]func(ctx context.Context) error
+	pause time.Duration
+	timer *time.Timer
 }
 
 func newLedger(
 	queue Queue,
 	wake func(),
 ) *ledger {
-	return &ledger{queue: queue, wake: wake, unwritten: map[string]func(ctx context.Context) error{}}
+	return &ledger{queue: queue, wake: wake, open: map[string]func(ctx context.Context) error{}}
 }
 
 func (l *ledger) write(
@@ -59,7 +59,7 @@ func (l *ledger) await(
 ) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.unwritten[jobID] = entry
+	l.open[jobID] = entry
 }
 
 func isRefusal(
@@ -76,13 +76,13 @@ func (l *ledger) forget(
 ) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.unwritten, jobID)
+	delete(l.open, jobID)
 }
 
 func (l *ledger) settled() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.unwritten) == 0 {
+	if len(l.open) == 0 {
 		l.pause = 0
 	}
 }
@@ -108,7 +108,7 @@ func (l *ledger) retry(
 	ctx context.Context,
 ) {
 	l.mu.Lock()
-	entries := maps.Clone(l.unwritten)
+	entries := maps.Clone(l.open)
 	l.mu.Unlock()
 	for jobID, entry := range entries {
 		l.write(ctx, jobID, entry)
@@ -120,7 +120,7 @@ func (l *ledger) holds(
 ) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	_, held := l.unwritten[jobID]
+	_, held := l.open[jobID]
 	return held
 }
 

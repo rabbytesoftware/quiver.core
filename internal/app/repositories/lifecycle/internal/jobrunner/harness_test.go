@@ -44,6 +44,7 @@ type fakeCore struct {
 	listened chan domain.Namespace
 	ended    chan domainRuntime.ArrowRuntime
 	readErr  error
+	listErr  error
 	verdicts []verdict
 	refresh  []string
 	works    chan work
@@ -168,6 +169,22 @@ func (f *fakeCore) GetRuntime(
 	return f.runtimes[ns], f.readErr
 }
 
+func (f *fakeCore) JobRuns(
+	_ context.Context,
+	jobID string,
+) ([]domain.Namespace, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	runs := make([]domain.Namespace, 0, len(f.runtimes))
+	for ns, rt := range f.runtimes {
+		if rt == nil || rt.Execution == nil || rt.Execution.JobID != jobID {
+			continue
+		}
+		runs = append(runs, ns)
+	}
+	return runs, f.listErr
+}
+
 func (f *fakeCore) becomes(
 	ns domain.Namespace,
 	runtime *domainRuntime.ArrowRuntime,
@@ -186,7 +203,7 @@ func (f *fakeCore) restoredOnes() []domain.Namespace {
 func (f *fakeCore) heal() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.readErr, f.recErr, f.restErr = nil, nil, nil
+	f.readErr, f.listErr, f.recErr, f.restErr = nil, nil, nil, nil
 }
 
 func (f *fakeCore) await(

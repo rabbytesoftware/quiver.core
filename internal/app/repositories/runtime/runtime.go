@@ -21,7 +21,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/prefetch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/servicerun"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/runlist"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/siderun"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/stopping"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
@@ -50,6 +50,7 @@ type Runtime interface {
 	) (downloadjob.Size, error)
 	appwatch.AppWatch
 	printout.Output
+	runlist.RunList
 
 	BeginInstall(
 		ctx context.Context,
@@ -217,9 +218,6 @@ type Runtime interface {
 	Methods(
 		arrow domain.Arrow,
 	) []domain.MethodEntry
-	ServiceRuns(
-		ctx context.Context,
-	) ([]domain.Namespace, error)
 	StopRenewal(
 		ctx context.Context,
 	) error
@@ -231,6 +229,7 @@ type runtimeRepository struct {
 	runtimeinternal.Hooks
 	appwatch.AppWatch
 	printout.Output
+	runlist.RunList
 
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
@@ -295,6 +294,7 @@ func New(
 		),
 	}
 	repo.exposure = exposure.New(nb, repo.GetRuntime)
+	repo.RunList = runlist.New(listRuntimeAggregates, repo.GetRuntime)
 	repo.stopping = stopping.New(repo.GetState)
 	repo.Launch = launch.New(axRuntime, planned, repo.GetRuntime)
 	repo.Prefetch = prefetch.New(planned, w)
@@ -480,12 +480,6 @@ func (s *runtimeRepository) Methods(
 	arrow domain.Arrow,
 ) []domain.MethodEntry {
 	return methodlist.MethodList(arrow, s.os, s.opens)
-}
-
-func (s *runtimeRepository) ServiceRuns(
-	ctx context.Context,
-) ([]domain.Namespace, error) {
-	return servicerun.ServiceRuns(ctx, s.listRuntimeAggregates, s.GetRuntime)
 }
 
 func (s *runtimeRepository) StopRenewal(

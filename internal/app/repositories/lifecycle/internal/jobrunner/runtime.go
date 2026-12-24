@@ -26,4 +26,8 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domainRuntime.ArrowRuntime, error)
+	JobRuns(
+		ctx context.Context,
+		jobID string,
+	) ([]domain.Namespace, error)
 }
