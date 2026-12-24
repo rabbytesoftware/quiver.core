@@ -58,16 +58,19 @@ type recording struct {
 
 	work sync.Mutex
 
-	mu       sync.RWMutex
-	folder   string
-	label    label
-	older    string
-	stray    string
-	oldest   int64
-	base     int64
-	changed  chan struct{}
-	finished bool
-	end      int64
+	mu        sync.Mutex
+	folder    string
+	label     label
+	older     string
+	strays    []string
+	oldest    int64
+	olderEnd  int64
+	base      int64
+	seen      int64
+	hasFailed bool
+	changed   chan struct{}
+	finished  bool
+	end       int64
 }
 
 func Create(
@@ -129,34 +132,37 @@ func newRecording(
 }
 
 func (r *recording) Position() int64 {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.position()
 }
 
 func (r *recording) position() int64 {
-	size, err := r.currentSize()
+	v, err := r.look()
 	if ignoreMissing(err) != nil {
 		slog.Warn("recording: how much was printed is not known", "run", r.name, "err", err)
 	}
-	return r.base + size
+	if err != nil {
+		return r.base
+	}
+	return v.positionOf(v.end)
 }
 
 func (r *recording) Folder() string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.folder
 }
 
 func (r *recording) Changed() <-chan struct{} {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.changed
 }
 
 func (r *recording) End() (int64, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.end, r.finished
 }
 
@@ -192,6 +198,9 @@ func (r *recording) currentSize() (int64, error) {
 	info, err := os.Stat(filepath.Join(r.folder, r.name+currentSuffix))
 	if err != nil {
 		return 0, noFile(err)
+	}
+	if !info.Mode().IsRegular() {
+		return 0, errNotAFile
 	}
 	return info.Size(), nil
 }

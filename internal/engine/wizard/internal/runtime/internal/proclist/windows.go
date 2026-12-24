@@ -17,7 +17,10 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-const readable = windows.PROCESS_QUERY_LIMITED_INFORMATION | windows.SYNCHRONIZE
+const (
+	readable    = windows.PROCESS_QUERY_LIMITED_INFORMATION | windows.SYNCHRONIZE
+	stillActive = 259
+)
 
 type system struct{}
 
@@ -66,14 +69,25 @@ func (system) BeganAt(
 	}
 	defer func() { _ = windows.CloseHandle(process) }()
 
-	started, ended, err := lifeOf(process)
-	if err != nil {
-		return time.Time{}, err
+	var code uint32
+	if err := windows.GetExitCodeProcess(process, &code); err != nil {
+		return time.Time{}, fmt.Errorf("proclist: whether %d has ended: %w", pid, err)
 	}
-	if ended != (windows.Filetime{}) {
+	if code != stillActive || isOver(pid) {
 		return time.Time{}, fmt.Errorf("%w: %d", ErrNotRunning, pid)
 	}
-	return started, nil
+	return startOf(process)
+}
+
+func isOver(
+	pid int,
+) bool {
+	process, err := open(pid)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = windows.CloseHandle(process) }()
+	return hasEnded(process)
 }
 
 func (s system) TakenSince(
@@ -93,6 +107,12 @@ func (system) IsRunning(
 
 	started, err := startOf(held)
 	return err == nil && identityOf(process.PID, started) == process && !hasEnded(held)
+}
+
+func (system) Successors(
+	domainRuntime.Process,
+) ([]domainRuntime.ProcessID, error) {
+	return nil, nil
 }
 
 func (system) Family(
@@ -247,18 +267,11 @@ func hasEnded(
 func startOf(
 	process windows.Handle,
 ) (time.Time, error) {
-	started, _, err := lifeOf(process)
-	return started, err
-}
-
-func lifeOf(
-	process windows.Handle,
-) (started time.Time, ended windows.Filetime, err error) {
-	var created, kernel, user windows.Filetime
-	if err := windows.GetProcessTimes(process, &created, &ended, &kernel, &user); err != nil {
-		return time.Time{}, windows.Filetime{}, fmt.Errorf("proclist: start: %w", err)
+	var created, exited, kernel, user windows.Filetime
+	if err := windows.GetProcessTimes(process, &created, &exited, &kernel, &user); err != nil {
+		return time.Time{}, fmt.Errorf("proclist: start: %w", err)
 	}
-	return time.Unix(0, created.Nanoseconds()), ended, nil
+	return time.Unix(0, created.Nanoseconds()), nil
 }
 
 func pathOf(

@@ -383,13 +383,23 @@ func TestNew_ConsoleLogs_ServeTheDaemonsOwnRecords(
 		_ = c.Shutdown()
 	})
 	slog.Info("console ring probe", "component", "internal-test")
-	srv := httptest.NewServer(c.API)
+	served := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		defer close(served)
+		c.API.ServeHTTP(w, r)
+	}))
 	defer srv.Close()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v0/console/logs"
 	conn, resp, err := websocket.DefaultDialer.Dial(url, nil)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
-	defer conn.Close()
+	defer func() {
+		_ = conn.Close()
+		<-served
+	}()
 
 	var frame map[string]any
 	for frame == nil || frame["msg"] != "console ring probe" {

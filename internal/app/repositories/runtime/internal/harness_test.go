@@ -82,6 +82,7 @@ type machine struct {
 	closing     bool
 	late        int
 	recognition wizard.Recognition
+	successor   *domainRuntime.Process
 	request     wizard.RecogniseRequest
 }
 
@@ -168,6 +169,13 @@ func (p *prints) Resume(
 	p.calls <- "resume " + method + " " + executionID
 }
 
+func (m *machine) next() domainRuntime.Process {
+	if m.successor == nil {
+		return domainRuntime.Process{}
+	}
+	return *m.successor
+}
+
 func (m *machine) wizard() *mocks.Wizard {
 	return &mocks.Wizard{
 		IsSameFn: func(
@@ -189,6 +197,12 @@ func (m *machine) wizard() *mocks.Wizard {
 				return domainRuntime.Process{}, wizard.RecognitionStranger
 			}
 			return started(request.PID), cmp.Or(m.recognition, wizard.RecognitionStranger)
+		},
+		SuccessorFn: func(
+			context.Context,
+			domainRuntime.Process,
+		) (domainRuntime.Process, bool) {
+			return m.next(), m.successor != nil
 		},
 		EndProcessFn: m.end,
 		AttachFn: func(

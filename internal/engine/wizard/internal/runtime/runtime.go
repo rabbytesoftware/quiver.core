@@ -56,6 +56,9 @@ type Runtime interface {
 	TakenSince(
 		pid int,
 	) (time.Time, error)
+	Successors(
+		process domainRuntime.Process,
+	) ([]Entry, error)
 	PlacesOf(
 		pid int,
 	) []string
@@ -178,6 +181,16 @@ func (r *runtime) TakenSince(
 	pid int,
 ) (time.Time, error) {
 	return r.list.TakenSince(pid)
+}
+
+func (r *runtime) Successors(
+	process domainRuntime.Process,
+) ([]Entry, error) {
+	later, err := r.list.Successors(process)
+	if err != nil {
+		return nil, err
+	}
+	return r.list.Describe(later), nil
 }
 
 func (r *runtime) PlacesOf(

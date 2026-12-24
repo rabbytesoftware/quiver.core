@@ -23,7 +23,13 @@ func Sighting(
 	if len(found) == 0 {
 		return runtime.Entry{}, false
 	}
-	return slices.MinFunc(found, oldestFirst), true
+	return Oldest(found), true
+}
+
+func Oldest(
+	programs []runtime.Entry,
+) runtime.Entry {
+	return slices.MinFunc(programs, oldestFirst)
 }
 
 func oldestFirst(
@@ -98,8 +104,42 @@ func isAnyInside(
 	return slices.ContainsFunc(places, func(
 		place string,
 	) bool {
-		return place != "" && workfs.Inside(folder, resolved(place))
+		return place != "" && isInside(folder, straight(place), "")
 	})
+}
+
+func straight(
+	place string,
+) string {
+	before, rest, goesUp := cutAtUp(filepath.ToSlash(place))
+	if !goesUp {
+		return filepath.Clean(place)
+	}
+	parent := filepath.Dir(resolved(straight(before)))
+	return straight(parent + "/" + rest)
+}
+
+func cutAtUp(
+	place string,
+) (before, rest string, goesUp bool) {
+	elements := strings.Split(place, "/")
+	at := slices.Index(elements, "..")
+	if at < 1 {
+		return place, "", false
+	}
+	return strings.Join(elements[:at], "/") + "/", strings.Join(elements[at+1:], "/"), true
+}
+
+func isInside(
+	folder string,
+	place string,
+	rest string,
+) bool {
+	if workfs.Inside(folder, filepath.Join(resolved(place), rest)) {
+		return true
+	}
+	parent := filepath.Dir(place)
+	return parent != place && isInside(folder, parent, filepath.Join(filepath.Base(place), rest))
 }
 
 func resolved(

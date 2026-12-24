@@ -4,9 +4,13 @@ package wizard
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -238,4 +242,126 @@ func TestShutdown_WhileAStepWaitsForWhatItLeft_TheStepIsCompletedAndNoneFollows(
 	isOver := endOf(t, rest.Left)
 	asked.say(t)
 	answered.hear(t, isOver)
+}
+
+func TestWizard_Successor_WhoTheLauncherLeftIsFoundInItsGroup(
+	t *testing.T,
+) {
+	asked, folder := newPipe(t), t.TempDir()
+	tests := map[string]struct {
+		works string
+		own   []string
+		want  bool
+	}{
+		"it works in the arrow's folder": {folder, []string{folder}, true},
+		"nobody can tell whose it is":    {"/", []string{folder}, false},
+		"nothing is the arrow's":         {folder, nil, false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			own, err := resolvedAll(tc.own)
+			require.NoError(t, err)
+			launcher, left := launchedFrom(t, tc.works, "cat '"+asked.path+"' > /dev/null & echo $!")
+			launcher.Own = own
+
+			next, isThere := newTestWizard(t).Successor(t.Context(), launcher)
+
+			assert.Equal(t, tc.want, isThere)
+			assert.Equal(t, tc.want, next.PID == left && next.First == launcher.ProcessID && next.Group == launcher.Group)
+		})
+	}
+}
+
+func TestWizard_Successor_ItIsTheNumberOfTheGroupThatCounts(
+	t *testing.T,
+) {
+	asked := newPipe(t)
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	rt, err := wizrt.New(wizrt.NewTicker)
+	require.NoError(t, err)
+	itself, err := rt.Identify(os.Getpid())
+	require.NoError(t, err)
+	launcher, left := launchedFrom(t, folder, "cat '"+asked.path+"' > /dev/null & echo $!")
+	stranger := livingIn(t, folder)
+	gone := domainRuntime.ProcessID{PID: 1 << 30, Birth: itself.Birth}
+	tests := map[string]struct {
+		family domainRuntime.Family
+		want   int
+	}{
+		"a stranger leads a group with that number": {domainRuntime.Family{ProcessID: gone, First: gone, Group: stranger}, 0},
+		"only a member's number was given anew": {
+			domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: itself.PID, Birth: "another"}, First: launcher.ProcessID, Group: launcher.Group}, left,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			tc.family.Own = []string{folder}
+
+			next, isThere := newTestWizard(t).Successor(t.Context(), domainRuntime.Process{Family: tc.family})
+
+			assert.Equal(t, tc.want > 0, isThere)
+			assert.Equal(t, tc.want, next.PID)
+		})
+	}
+}
+
+func livingIn(
+	t *testing.T,
+	folder string,
+) (pid int) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "read go")
+	cmd.Dir, cmd.SysProcAttr = folder, &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = errors.Join(stdin.Close(), cmd.Wait()) })
+	return cmd.Process.Pid
+}
+
+func resolvedAll(
+	folders []string,
+) ([]string, error) {
+	found := make([]string, 0, len(folders))
+	var failed []error
+	for _, folder := range folders {
+		resolved, err := filepath.EvalSymlinks(folder)
+		found, failed = append(found, resolved), append(failed, err)
+	}
+	return found, errors.Join(failed...)
+}
+
+func launchedFrom(
+	t *testing.T,
+	folder string,
+	line string,
+) (launcher domainRuntime.Process, left int) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "read go; "+line)
+	cmd.Dir, cmd.SysProcAttr = folder, &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	group := cmd.Process.Pid
+	t.Cleanup(func() { _ = syscall.Kill(-group, syscall.SIGKILL) })
+	rt, err := wizrt.New(wizrt.NewTicker)
+	require.NoError(t, err)
+	found, err := rt.Identify(group)
+	require.NoError(t, err)
+
+	_, err = io.WriteString(stdin, "go\n")
+	require.NoError(t, err)
+	printed, err := bufio.NewReader(stdout).ReadString('\n')
+	require.NoError(t, err)
+	require.NoError(t, cmd.Wait())
+	left, err = strconv.Atoi(strings.TrimSpace(printed))
+	require.NoError(t, err)
+	return domainRuntime.Process{Family: domainRuntime.Family{ProcessID: found, Group: group}}, left
 }

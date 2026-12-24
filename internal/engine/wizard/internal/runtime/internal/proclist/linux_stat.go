@@ -19,6 +19,7 @@ const (
 	groupField     = 2
 	startField     = 19
 	endedStates    = "ZXx"
+	birthMark      = "/"
 )
 
 type stat struct {
@@ -48,9 +49,20 @@ func newStat(
 func (s stat) identity(
 	boot string,
 ) domainRuntime.ProcessID {
-	return domainRuntime.ProcessID{PID: s.pid, Birth: boot + "/" + strconv.FormatInt(s.ticks, 10)}
+	return domainRuntime.ProcessID{PID: s.pid, Birth: boot + birthMark + strconv.FormatInt(s.ticks, 10)}
 }
 
 func (s stat) startedAt() time.Time {
 	return time.Unix(0, s.ticks*int64(time.Second/ticksPerSecond))
+}
+
+func beganAfter(
+	one domainRuntime.ProcessID,
+	other domainRuntime.ProcessID,
+) bool {
+	boot, ticks, _ := strings.Cut(one.Birth, birthMark)
+	otherBoot, otherTicks, _ := strings.Cut(other.Birth, birthMark)
+	began, err := strconv.ParseInt(ticks, 10, 64)
+	otherBegan, otherErr := strconv.ParseInt(otherTicks, 10, 64)
+	return errors.Join(err, otherErr) == nil && boot == otherBoot && began >= otherBegan
 }

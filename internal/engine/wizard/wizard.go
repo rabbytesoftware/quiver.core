@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -103,6 +105,11 @@ type Wizard interface {
 		ctx context.Context,
 		request RecogniseRequest,
 	) (domainRuntime.Process, Recognition)
+
+	Successor(
+		ctx context.Context,
+		process domainRuntime.Process,
+	) (domainRuntime.Process, bool)
 
 	Attach(
 		ctx context.Context,
@@ -294,6 +301,9 @@ func (w *wizard) Recognise(
 	ctx context.Context,
 	request RecogniseRequest,
 ) (domainRuntime.Process, Recognition) {
+	if request.PID == os.Getpid() {
+		return domainRuntime.Process{}, RecognitionNobody
+	}
 	began, err := w.runtime.BeganAt(request.PID)
 	if errors.Is(err, wizrt.ErrNobody) {
 		return domainRuntime.Process{}, RecognitionNobody
@@ -334,6 +344,30 @@ func (w *wizard) ownProgram(
 	program.Look()
 	left := program.Left()
 	if left == nil || !sighting.Belongs(program.Rest(), w.runtime.PlacesOf, own) {
+		return domainRuntime.Process{}, false
+	}
+	return *left, true
+}
+
+func (w *wizard) Successor(
+	ctx context.Context,
+	process domainRuntime.Process,
+) (domainRuntime.Process, bool) {
+	later, err := w.runtime.Successors(process)
+	if err != nil {
+		slog.WarnContext(ctx, "wizard: who goes on for a process can't be read", "pid", process.PID, "err", err)
+		return domainRuntime.Process{}, false
+	}
+	isAnothers := w.runtime.IsTaken(process.Group)
+	if isAnothers || !sighting.Belongs(later, w.runtime.PlacesOf, process.Own) {
+		return domainRuntime.Process{}, false
+	}
+
+	process.First, process.ProcessID = process.FirstOne(), sighting.Oldest(later).ProcessID
+	program := w.runtime.Program(process)
+	program.Look()
+	left := program.Left()
+	if left == nil {
 		return domainRuntime.Process{}, false
 	}
 	return *left, true

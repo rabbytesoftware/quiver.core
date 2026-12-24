@@ -23,6 +23,10 @@ type Wizard struct {
 		ctx context.Context,
 		request wizard.RecogniseRequest,
 	) (domainRuntime.Process, wizard.Recognition)
+	SuccessorFn func(
+		ctx context.Context,
+		process domainRuntime.Process,
+	) (domainRuntime.Process, bool)
 	AttachFn func(
 		ctx context.Context,
 		process domainRuntime.Process,
@@ -100,6 +104,16 @@ func (m *Wizard) Recognise(
 		return m.RecogniseFn(ctx, request)
 	}
 	return domainRuntime.Process{}, wizard.RecognitionStranger
+}
+
+func (m *Wizard) Successor(
+	ctx context.Context,
+	process domainRuntime.Process,
+) (domainRuntime.Process, bool) {
+	if m.SuccessorFn != nil {
+		return m.SuccessorFn(ctx, process)
+	}
+	return domainRuntime.Process{}, false
 }
 
 func (m *Wizard) Attach(

@@ -147,6 +147,12 @@ func (s *OutputSuite) TestPrintsALotWithoutALine_KeepsTheEnd() {
 
 	p.starts("flood")
 	p.env.WaitForState(s.T(), p.ns, domain.ArrowStateRunning, patience)
+	textUntilEnded(p.follow("flood"))
+	kit.WaitForRuntime(s.T(), p.tc, p.ns, "the end of flood", patience, func(
+		rt dto.ArrowRuntimeDTO,
+	) bool {
+		return rt.LastReturn != nil && rt.LastReturn.Method == "flood"
+	})
 	followed, ended := textUntilEnded(p.follow("flood"))
 	got, _ := p.tc.Output(p.ns, "flood")
 

@@ -19,10 +19,11 @@ import (
 )
 
 const (
-	procFolder = "/proc"
-	bootFile   = "sys/kernel/random/boot_id"
-	statFile   = "stat"
-	bootLine   = "\nbtime "
+	procFolder  = "/proc"
+	bootFile    = "sys/kernel/random/boot_id"
+	statFile    = "stat"
+	firstNumber = "1"
+	bootLine    = "\nbtime "
 )
 
 type linux struct {
@@ -86,7 +87,11 @@ func (l linux) TakenSince(
 	if err != nil {
 		return time.Time{}, err
 	}
-	return time.Unix(booted, 0), nil
+	first, err := l.statOf(firstNumber)
+	if err != nil {
+		return time.Unix(booted, 0), nil
+	}
+	return time.Unix(booted, first.startedAt().UnixNano()), nil
 }
 
 func (l linux) IsRunning(
@@ -95,6 +100,31 @@ func (l linux) IsRunning(
 	boot, bootErr := l.boot()
 	found, err := l.statOf(strconv.Itoa(process.PID))
 	return errors.Join(bootErr, err) == nil && !found.hasEnded && found.identity(boot) == process
+}
+
+func (l linux) Successors(
+	process domainRuntime.Process,
+) ([]domainRuntime.ProcessID, error) {
+	if process.Group <= 0 {
+		return nil, nil
+	}
+	first := process.FirstOne()
+	if l.isOfAnEarlierStart(first) {
+		return nil, nil
+	}
+	members, err := l.membersOf(process.Group)
+	if err != nil {
+		return nil, fmt.Errorf("proclist: group %d: %w", process.Group, err)
+	}
+	return successorsOf(members, first), nil
+}
+
+func (l linux) isOfAnEarlierStart(
+	process domainRuntime.ProcessID,
+) bool {
+	boot, bootErr := l.boot()
+	firstOfAll, err := l.statOf(firstNumber)
+	return errors.Join(bootErr, err) == nil && !beganAfter(process, firstOfAll.identity(boot))
 }
 
 func (l linux) Family(

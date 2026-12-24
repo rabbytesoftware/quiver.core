@@ -6,8 +6,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
 	"strconv"
 	"strings"
 
@@ -54,7 +55,7 @@ func awaitEndByItself(
 func isEndedByAnotherSignal(
 	pid int,
 ) bool {
-	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	raw, err := fs.ReadFile(os.DirFS("/proc"), path.Join(strconv.Itoa(pid), "stat"))
 	if err != nil {
 		return false
 	}

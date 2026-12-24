@@ -13,6 +13,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/placement"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
@@ -427,4 +429,59 @@ func TestRecoverTransients_DeadRunWithoutSurface_ClosesNothing(t *testing.T) {
 	closed := recoverWithCloseSurface(t, axRuntime, ns, false)
 
 	assert.Empty(t, closed)
+}
+
+func TestRecoverTransients_TellsWhatAnInterruptedRunLeft(
+	t *testing.T,
+) {
+	const ns = domain.Namespace("github.com/user/repo@v1.0.0")
+	listed := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
+	testCases := []struct {
+		name string
+		err  error
+		run  domainRuntime.ArrowRuntime
+		want []placement.Run
+	}{
+		{name: "an install", run: cutOff(domain.ArrowStateInstalling), want: []placement.Run{{Namespace: ns, Method: "cut off", WorkDir: "/tmp/w"}}},
+		{name: "an update", run: cutOff(domain.ArrowStateUpdating), want: []placement.Run{{Namespace: ns, Method: "cut off", WorkDir: "/tmp/w"}}},
+		{name: "an uninstall", run: cutOff(domain.ArrowStateUninstalling), want: []placement.Run{{Namespace: ns, Method: "cut off", WorkDir: "/tmp/w"}}},
+		{name: "one that can't be recorded", err: errBoom, run: cutOff(domain.ArrowStateInstalling), want: []placement.Run{{Namespace: ns, Method: "cut off", WorkDir: "/tmp/w"}}},
+		{name: "a stop", run: cutOff(domain.ArrowStateStopping)},
+		{name: "a start", run: cutOff(domain.ArrowStateRunning)},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			ax := newTestAsynxRuntime(t)
+			_, err := ax.Send(context.Background(), seededRow{row: tc.run})
+			require.NoError(t, err)
+			apps := &placedApps{err: tc.err}
+
+			hooks := runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{Placement: apps, Drains: shutdown.NewGroup()})
+
+			runtimeinternal.RecoverTransients(context.Background(), listed.listFn(), noStored, ax, &mocks.Wizard{}, hooks)
+
+			got, err := ax.Get(context.Background(), ns.String())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, apps.interrupted)
+			assert.Nil(t, got.Execution, "the row is recovered whatever is recorded of its app")
+		})
+	}
+}
+
+func cutOff(
+	state domain.ArrowState,
+) domainRuntime.ArrowRuntime {
+	return domainRuntime.ArrowRuntime{
+		Ref:       "github.com/user/repo@v1.0.0",
+		State:     state,
+		Execution: &domainRuntime.Execution{ID: "cut", Method: "cut off", WorkDir: "/tmp/w"},
+	}
+}
+
+func noStored(
+	context.Context,
+) ([]domain.Namespace, error) {
+	return nil, nil
 }

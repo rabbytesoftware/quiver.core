@@ -455,8 +455,9 @@ func TestLimit_OlderHalfCannotBeKept_StillHolds(
 	b := newBench(t, t.TempDir(), 20)
 	file := b.open(t, key)
 	require.NoError(t, os.MkdirAll(filepath.Join(b.folder, folder, "_execute", "run-1.tmp", "inside"), 0o700))
-	write(t, file, "0123456789ab")
+	write(t, file, "0123456789abcdefghij")
 
+	b.tick()
 	b.tick()
 
 	assertTail(t, b, key, 1, transcript.Excerpt{Run: "run-1", Truncated: true, Running: true})

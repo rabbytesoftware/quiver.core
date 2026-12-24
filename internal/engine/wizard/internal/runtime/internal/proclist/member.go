@@ -42,3 +42,17 @@ func runningOf(
 		return !list.IsRunning(process)
 	})
 }
+
+func successorsOf(
+	group []member,
+	process domainRuntime.ProcessID,
+) []domainRuntime.ProcessID {
+	later := make([]domainRuntime.ProcessID, 0, len(group))
+	for _, m := range group {
+		if m.hasEnded || !beganAfter(m.ProcessID, process) {
+			continue
+		}
+		later = append(later, m.ProcessID)
+	}
+	return later
+}

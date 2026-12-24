@@ -3,7 +3,6 @@
 package process
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +24,7 @@ func leashed(
 	cmd.SysProcAttr = &syscall.SysProcAttr{}
 	held, err := newLeash(cmd)
 	require.NoError(t, err)
-	require.NoError(t, held.start(t.Context(), cmd))
+	require.NoError(t, held.start(cmd))
 	found, err := proclist.New().Identify(cmd.Process.Pid)
 	require.NoError(t, err)
 	require.NoError(t, held.hold(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: found}}))
@@ -46,7 +45,7 @@ func TestLeash_LetRun_RunsAndOutlivesIt(
 	held.release()
 	require.NoError(t, tell.Close())
 
-	held.collect(cmd)
+	_ = cmd.Wait()
 	assert.Equal(t, 3, cmd.ProcessState.ExitCode())
 }
 
@@ -72,23 +71,5 @@ func TestLeash_ItIsGoneAlready_IsNoFailure(
 	require.NoError(t, awaitFirst(cmd.Process.Pid))
 
 	assert.NoError(t, held.letRun(cmd.Process.Pid))
-	held.collect(cmd)
-}
-
-func TestLeash_TheRunIsOverAlready_CreatesNoProgram(
-	t *testing.T,
-) {
-	mark := filepath.Join(t.TempDir(), "mark")
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	cmd := exec.CommandContext(ctx, "cmd.exe", "/C", "echo ran > "+mark)
-	cmd.SysProcAttr = &syscall.SysProcAttr{}
-	held, err := newLeash(cmd)
-	require.NoError(t, err)
-	defer held.release()
-
-	require.ErrorIs(t, held.start(ctx, cmd), context.Canceled)
-
-	assert.Nil(t, cmd.Process)
-	assert.NoFileExists(t, mark)
+	_ = cmd.Wait()
 }

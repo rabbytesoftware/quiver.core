@@ -39,11 +39,10 @@ func (h *handler) Execute(
 	if req.WorkDir == "" {
 		return ErrNoWorkDir
 	}
-	stepCtx, cancel, err := withTimeout(ctx, s.Timeout.Resolve(req.OSArch.String()))
+	limited, err := limitOf(s.Timeout.Resolve(req.OSArch.String()))
 	if err != nil {
 		return err
 	}
-	defer cancel()
 
 	closeSurface, err := openSurface(req, s.UI)
 	if err != nil {
@@ -62,13 +61,22 @@ func (h *handler) Execute(
 	config.Record = func(
 		process domainRuntime.Process,
 	) error {
-		return record(stepCtx, req, process)
+		return record(ctx, req, process)
 	}
 
-	proc, err := h.rt.Start(stepCtx, config)
+	stepCtx, cancel := ctx, func() {}
+	config.Within = func(
+		ctx context.Context,
+	) context.Context {
+		stepCtx, cancel = limited(ctx)
+		return stepCtx
+	}
+
+	proc, err := h.rt.Start(ctx, config)
 	if err != nil {
 		return err
 	}
+	defer cancel()
 	err = proc.Wait(stepCtx, func(
 		process domainRuntime.Process,
 	) {
@@ -115,17 +123,28 @@ func isPlaced(
 	}
 }
 
-func withTimeout(
-	ctx context.Context,
+func limitOf(
 	timeout string,
-) (context.Context, context.CancelFunc, error) {
+) (func(
+	ctx context.Context,
+) (context.Context, context.CancelFunc), error,
+) {
 	if timeout == "" {
-		return ctx, func() {}, nil
+		return withoutLimit, nil
 	}
-	d, err := time.ParseDuration(timeout)
+	length, err := time.ParseDuration(timeout)
 	if err != nil {
-		return nil, nil, fmt.Errorf("invalid timeout %q: %w", timeout, err)
+		return nil, fmt.Errorf("invalid timeout %q: %w", timeout, err)
 	}
-	stepCtx, cancel := context.WithTimeout(ctx, d)
-	return stepCtx, cancel, nil
+	return func(
+		ctx context.Context,
+	) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, length)
+	}, nil
+}
+
+func withoutLimit(
+	ctx context.Context,
+) (context.Context, context.CancelFunc) {
+	return ctx, func() {}
 }

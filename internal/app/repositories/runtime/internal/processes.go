@@ -22,6 +22,10 @@ type processes interface {
 		ctx context.Context,
 		request wizardPkg.RecogniseRequest,
 	) (domainRuntime.Process, wizardPkg.Recognition)
+	Successor(
+		ctx context.Context,
+		process domainRuntime.Process,
+	) (domainRuntime.Process, bool)
 	IsSameProcess(
 		process domainRuntime.ProcessID,
 	) bool

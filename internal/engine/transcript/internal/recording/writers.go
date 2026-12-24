@@ -12,8 +12,8 @@ import (
 )
 
 func (r *recording) Writers() []domainRuntime.ProcessID {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.label.Writers
 }
 
