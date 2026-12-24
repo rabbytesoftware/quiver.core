@@ -11,6 +11,7 @@ import (
 
 	downloadqueueinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/lookout"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/meter"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/writerace"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
@@ -18,7 +19,10 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
-const sendAttempts = 100
+const (
+	sendAttempts = 100
+	lookEvery    = time.Second
+)
 
 type DownloadQueue interface {
 	Enqueue(
@@ -89,19 +93,23 @@ type downloadQueue struct {
 
 	ax      asynx.Asynx[downloadjob.Queue]
 	meter   meter.Meter
+	lookout lookout.Lookout
 	history int
 }
 
 func New(
 	ax asynx.Asynx[downloadjob.Queue],
+	opts ...Option,
 ) (DownloadQueue, error) {
+	chosen := optionsOf(opts)
 	settings := config.GetDownloads()
 	interval, err := time.ParseDuration(settings.ProgressInterval)
 	if err != nil {
 		return nil, fmt.Errorf("download queue: progress interval: %w", err)
 	}
-	queue := &downloadQueue{ax: ax, meter: meter.New(interval, time.Now), history: settings.History}
+	queue := &downloadQueue{ax: ax, meter: meter.New(interval, chosen.now), history: settings.History}
 	queue.Hooks = downloadqueueinternal.NewHooks(ax, queue.Queue)
+	queue.lookout = lookout.New(lookEvery, chosen.alarm, queue.tellStalled)
 	return queue, nil
 }
 
@@ -235,9 +243,17 @@ func (d *downloadQueue) Report(
 	if d.meter.Record(id, progress) {
 		d.Resized(ctx)
 	}
+	d.lookout.Begin()
 	if reading, due := d.meter.Due(id); due {
 		d.Progressed(ctx, id, reading)
 	}
+}
+
+func (d *downloadQueue) tellStalled() (goesOn bool) {
+	for id, progress := range d.meter.Stalled() {
+		d.Progressed(context.Background(), id, progress)
+	}
+	return d.meter.Moves()
 }
 
 func (d *downloadQueue) Find(
@@ -265,6 +281,7 @@ func (d *downloadQueue) Queue(
 func (d *downloadQueue) Shutdown(
 	ctx context.Context,
 ) error {
+	d.lookout.Stop()
 	return d.ax.Shutdown(ctx)
 }
 

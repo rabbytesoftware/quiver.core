@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
@@ -268,6 +269,59 @@ func TestDownloadQueue_TellsProgressOnlyWhileItDownloads(
 	reportUntilTold(4)
 
 	assert.Equal(t, []int64{2, 4}, told)
+}
+
+type handClock struct {
+	at   time.Time
+	ring func()
+}
+
+func (c *handClock) now() time.Time {
+	return c.at
+}
+
+func (c *handClock) alarm(
+	_ time.Duration,
+	ring func(),
+) (cancel func() bool) {
+	c.ring = ring
+	return func() bool { return true }
+}
+
+func TestDownloadQueue_ADownloadThatStalls_HasNoSpeedAndNoTimeLeft(
+	t *testing.T,
+) {
+	clock := &handClock{at: time.Date(2026, 12, 24, 17, 45, 0, 0, time.UTC)}
+	ax := openAsynx(t, t.TempDir())
+	queue, err := downloadqueue.New(ax, downloadqueue.WithClock(clock.now, clock.alarm))
+	require.NoError(t, err)
+	ax.Ready()
+	told := []downloadjob.Progress{}
+	require.NoError(t, queue.OnProgress(func(
+		_ context.Context,
+		_ string,
+		progress downloadjob.Progress,
+	) {
+		told = append(told, progress)
+	}))
+	enqueue(t, queue, "a")
+	require.NoError(t, queue.Advance(t.Context(), "a", downloadjob.StageDownloading))
+	total := int64(1000)
+	queue.Report(t.Context(), "a", downloadjob.Progress{Files: 1, Received: 100, Total: &total})
+	clock.at = clock.at.Add(time.Second)
+	queue.Report(t.Context(), "a", downloadjob.Progress{Files: 1, Received: 200, Total: &total})
+
+	clock.ring()
+	require.Len(t, told, 1, "bytes came just now")
+	clock.at = clock.at.Add(3 * time.Second)
+	clock.ring()
+	clock.ring()
+
+	assert.Equal(t, []downloadjob.Progress{
+		{Files: 1, Received: 200, Total: &total, Rate: 100, ETASeconds: new(int64(8))},
+		{Files: 1, Received: 200, Total: &total},
+	}, told)
+	require.NoError(t, queue.Shutdown(t.Context()))
 }
 
 func TestDownloadQueue_OpenedAgain_KeepsTheLine(

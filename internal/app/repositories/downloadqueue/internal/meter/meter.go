@@ -1,6 +1,8 @@
 package meter
 
 import (
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,6 +17,8 @@ type Meter interface {
 	Due(
 		id string,
 	) (downloadjob.Progress, bool)
+	Stalled() map[string]downloadjob.Progress
+	Moves() bool
 	Rest(
 		id string,
 	)
@@ -70,6 +74,27 @@ func (m *meter) Due(
 	return current.progressWithRate(), true
 }
 
+func (m *meter) Stalled() map[string]downloadjob.Progress {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	stalled := map[string]downloadjob.Progress{}
+	for id, current := range m.readings {
+		if !current.stalled(now) {
+			continue
+		}
+		m.readings[id] = current.atRest()
+		stalled[id] = current.progress
+	}
+	return stalled
+}
+
+func (m *meter) Moves() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.ContainsFunc(slices.Collect(maps.Values(m.readings)), reading.moves)
+}
+
 func (m *meter) Rest(
 	id string,
 ) {
@@ -77,7 +102,7 @@ func (m *meter) Rest(
 	defer m.mu.Unlock()
 	current, known := m.readings[id]
 	if known {
-		m.readings[id] = reading{progress: current.progress}
+		m.readings[id] = current.atRest()
 	}
 }
 

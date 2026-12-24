@@ -52,5 +52,5 @@ func (q *StoredQueue) Close(
 	ctx context.Context,
 ) error {
 	q.ax.Ready()
-	return errors.Join(q.ax.Shutdown(ctx), q.events.Close(), q.snapshots.Close())
+	return errors.Join(q.Shutdown(ctx), q.events.Close(), q.snapshots.Close())
 }

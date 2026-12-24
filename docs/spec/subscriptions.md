@@ -125,7 +125,7 @@ The collection event name is a single literal string — `FollowCollection.Event
 |---|---|---|
 | `download.*.local` | `downloadqueue/internal/hooks.go::OnChanged()` (callback API) | Public registration shape — wired to hub and to the job runner |
 
-`OnProgress` isn't a subscription: progress isn't a fact. The repository calls it from `Report`, at most once every `downloads.progress_interval`.
+`OnProgress` isn't a subscription: progress isn't a fact. The repository calls it from `Report`, at most once every `downloads.progress_interval`. `internal/lookout` looks once a second as long as a download moves; for one that had no byte for 3 seconds the repository calls it once more, without a speed and without a time left.
 
 The job runner's callback only wakes it. It reads the queue on its own goroutine and sends its commands from there. A command sent from inside the callback would wait for itself.
 

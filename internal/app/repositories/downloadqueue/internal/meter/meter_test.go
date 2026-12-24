@@ -176,3 +176,32 @@ func TestMeter_WithoutAnInterval_StillNeedsTimeToPass(
 
 	assert.False(t, due)
 }
+
+func TestMeter_Stalled_TellsEachJobOnceUntilItMovesAgain(
+	t *testing.T,
+) {
+	m, watch := newMeter()
+	total := int64(1000)
+	assert.False(t, m.Moves())
+	m.Record("stuck", received(100, &total))
+	watch.pass(interval)
+	m.Record("stuck", received(200, &total))
+	m.Due("stuck")
+	watch.pass(2 * time.Second)
+	m.Record("moving", received(1, nil))
+	assert.Empty(t, m.Stalled())
+
+	watch.pass(time.Second)
+	assert.Equal(t, map[string]downloadjob.Progress{"stuck": received(200, &total)}, m.Stalled())
+	assert.Empty(t, m.Stalled())
+	assert.True(t, m.Moves())
+	m.Rest("moving")
+	assert.False(t, m.Moves())
+
+	m.Record("stuck", received(300, &total))
+	watch.pass(interval)
+	m.Record("stuck", received(400, &total))
+	again, due := m.Due("stuck")
+	assert.True(t, due)
+	assert.Equal(t, int64(400), again.Rate, "the speed before the stall doesn't count")
+}

@@ -7,11 +7,15 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
-const newestShare = 0.3
+const (
+	newestShare = 0.3
+	stallLength = 3 * time.Second
+)
 
 type reading struct {
 	progress downloadjob.Progress
 	since    time.Time
+	grown    time.Time
 	base     int64
 	rate     float64
 }
@@ -22,7 +26,11 @@ func (r reading) with(
 ) reading {
 	if r.since.IsZero() {
 		r.since = now
+		r.grown = now
 		r.base = progress.Received
+	}
+	if r.progress.Received != progress.Received {
+		r.grown = now
 	}
 	r.progress = progress
 	return r
@@ -44,7 +52,21 @@ func (r reading) sampled(
 	if r.rate > 0 {
 		newest = newestShare*newest + (1-newestShare)*r.rate
 	}
-	return reading{progress: r.progress, since: now, base: r.progress.Received, rate: newest}
+	return reading{progress: r.progress, since: now, grown: r.grown, base: r.progress.Received, rate: newest}
+}
+
+func (r reading) moves() bool {
+	return !r.since.IsZero()
+}
+
+func (r reading) stalled(
+	now time.Time,
+) bool {
+	return r.moves() && now.Sub(r.grown) >= stallLength
+}
+
+func (r reading) atRest() reading {
+	return reading{progress: r.progress}
 }
 
 func (r reading) progressWithRate() downloadjob.Progress {
