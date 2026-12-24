@@ -69,35 +69,42 @@ func TestFetching_ACancelStartsTheNextOne(
 	}, h.stages())
 }
 
+type lateStopCase struct {
+	name string
+	stop func(h *harness) error
+}
+
 func TestFetching_AStopThatMeetsTheEndOfTheDownload(
 	t *testing.T,
 ) {
-	testCases := []struct {
-		name string
-		stop func(h *harness) error
-	}{
+	testCases := []lateStopCase{
 		{"pause", func(h *harness) error { return h.queue.Pause(h.t.Context(), "a") }},
 		{"cancel", func(h *harness) error { return h.queue.Cancel(h.t.Context(), "a") }},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newHarness(t)
-			h.start()
-			h.enqueue("a")
-			h.next("fetch v1", "a").end <- nil
-
-			refused := tc.stop(h)
-			if refused != nil {
-				require.Error(t, refused)
-				h.next("install", "a")
-				assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageInstalling}, h.stages())
-				return
-			}
-
-			require.NoError(t, h.runner.Stop(t.Context()))
-			assert.Empty(t, h.core.works, "a stop that was accepted keeps the steps from running")
-		})
+		t.Run(tc.name, func(t *testing.T) { checkLateStop(t, tc) })
 	}
+}
+
+func checkLateStop(
+	t *testing.T,
+	tc lateStopCase,
+) {
+	h := newHarness(t)
+	h.start()
+	h.enqueue("a")
+	h.next("fetch v1", "a").end <- nil
+
+	refused := tc.stop(h)
+	if refused != nil {
+		require.Error(t, refused)
+		h.next("install", "a")
+		assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageInstalling}, h.stages())
+		return
+	}
+
+	require.NoError(t, h.runner.Stop(t.Context()))
+	assert.Empty(t, h.core.works, "a stop that was accepted keeps the steps from running")
 }
 
 func TestFetching_AVersionThatMovedIsPlannedOnceMore(

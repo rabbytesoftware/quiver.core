@@ -22,7 +22,12 @@ type harness struct {
 	detach  func(fn func())
 }
 
-func newHarness(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph, detach func(fn func())) *harness {
+func newHarness(
+	a *mocks.MockArrow,
+	rt *mocks.MockRuntime,
+	g *mocks.MockGraph,
+	detach func(fn func()),
+) *harness {
 	h := &harness{
 		targets: bracket.NewTargets(),
 		commits: commits.New(),

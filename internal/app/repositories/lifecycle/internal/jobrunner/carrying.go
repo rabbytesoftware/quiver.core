@@ -62,9 +62,10 @@ func (r *jobRunner) Abandon(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, one := range r.carried {
-		if one.ns == ns {
-			one.cancel(apperrors.ErrInterrupted)
+		if one.ns != ns {
+			continue
 		}
+		one.cancel(apperrors.ErrInterrupted)
 	}
 }
 

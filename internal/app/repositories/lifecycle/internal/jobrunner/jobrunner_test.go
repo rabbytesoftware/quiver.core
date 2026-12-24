@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,11 +35,13 @@ type fakeCore struct {
 	sizes    map[domain.Namespace]downloadjob.Size
 	sizeErr  map[domain.Namespace]error
 	orderErr error
+	readErr  error
 	verdicts []verdict
 	refresh  []string
 	works    chan work
 	stopped  chan string
 	holdSize bool
+	stuck    chan struct{}
 }
 
 type verdict struct {
@@ -82,7 +85,11 @@ func (f *fakeCore) CarryOut(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	return f.await(ctx, "install", job.ID)
+	err := f.await(ctx, "install", job.ID)
+	if f.stuck != nil {
+		<-f.stuck
+	}
+	return err
 }
 
 func (f *fakeCore) Fetch(
@@ -116,7 +123,7 @@ func (f *fakeCore) GetRuntime(
 	_ context.Context,
 	ns domain.Namespace,
 ) (*domainRuntime.ArrowRuntime, error) {
-	return f.runtimes[ns], nil
+	return f.runtimes[ns], f.readErr
 }
 
 func (f *fakeCore) await(
@@ -327,4 +334,34 @@ func TestJobRunner_StopGivesUpWithItsCaller(
 	require.NoError(t, h.runner.Stop(t.Context()))
 	assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageInstalling}, h.stages(),
 		"a job stopped by the end of Core is judged at the next start")
+}
+
+type jobQueue = jobrunner.Queue
+
+type unreadableQueue struct {
+	jobQueue
+}
+
+func (unreadableQueue) Queue(
+	context.Context,
+) (downloadjob.Queue, error) {
+	return downloadjob.Queue{}, assert.AnError
+}
+
+func TestJobRunner_StopGivesUpAtItsDeadline(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.sizes[nsOf("a")] = downloadjob.Size{Files: 0, Total: new(int64)}
+	h.core.stuck = make(chan struct{})
+	h.start()
+	h.enqueue("a")
+	h.next("install", "a")
+	late, cancel := context.WithDeadline(t.Context(), time.Now())
+	defer cancel()
+
+	require.ErrorIs(t, h.runner.Stop(late), context.DeadlineExceeded)
+
+	close(h.core.stuck)
+	require.NoError(t, h.runner.Stop(t.Context()))
 }

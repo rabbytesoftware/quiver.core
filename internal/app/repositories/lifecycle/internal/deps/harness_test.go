@@ -12,7 +12,6 @@ import (
 
 const rollingRow = domain.Namespace("github.com/char2cs/crowbar@nightly-latest")
 
-// harness runs deps with a real bracket and an update end that is recorded.
 type harness struct {
 	arrow        Arrow
 	deps         *deps
@@ -29,7 +28,11 @@ func (h *harness) withdraw(
 	return h.withdrawErr
 }
 
-func newUC(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph) *harness {
+func newUC(
+	a *mocks.MockArrow,
+	rt *mocks.MockRuntime,
+	g *mocks.MockGraph,
+) *harness {
 	h := &harness{arrow: a}
 	h.deps = New(a, rt, g, bracket.NewTargets(), h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
 		h.updatesEnded = append(h.updatesEnded, rt)
@@ -72,7 +75,10 @@ func (h *harness) onUninstallEnded(ctx context.Context, rt domainRuntime.ArrowRu
 	h.deps.onUninstallEnded(ctx, rt)
 }
 
-func (h *harness) installOneDep(ctx context.Context, ns domain.Namespace) error {
+func (h *harness) installOneDep(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	return h.deps.installOneDep(ctx, downloadjob.Job{}, ns)
 }
 
@@ -80,7 +86,10 @@ func (h *harness) startServiceDep(ctx context.Context, ns domain.Namespace) erro
 	return h.deps.startServiceDep(ctx, ns)
 }
 
-func (h *harness) syncDeps(ctx context.Context, ns domain.Namespace) error {
+func (h *harness) syncDeps(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	return h.deps.syncDeps(ctx, downloadjob.Job{Namespace: ns})
 }
 

@@ -51,9 +51,10 @@ func (h *holding) Sweep(
 	var failures []error
 	for _, folder := range folders {
 		path := filepath.Join(h.root, folder.Name())
-		if !slices.Contains(owned, path) {
-			failures = append(failures, os.RemoveAll(path))
+		if slices.Contains(owned, path) {
+			continue
 		}
+		failures = append(failures, os.RemoveAll(path))
 	}
 	return errors.Join(failures...)
 }
@@ -65,10 +66,12 @@ func ownedFolders(
 	owned := make([]string, 0, len(queue.Jobs))
 	for _, job := range queue.Jobs {
 		keeps := !job.Stage.Finished() || job.Stage == downloadjob.StageFailed
-		if keeps && !seen[job.Namespace] {
-			owned = append(owned, job.Holding)
-		}
+		isLatest := !seen[job.Namespace]
 		seen[job.Namespace] = true
+		if !keeps || !isLatest {
+			continue
+		}
+		owned = append(owned, job.Holding)
 	}
 	return owned
 }

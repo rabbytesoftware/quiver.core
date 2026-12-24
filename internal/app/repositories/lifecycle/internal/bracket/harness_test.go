@@ -22,9 +22,11 @@ type harness struct {
 	detach  func(fn func())
 }
 
-// newUC runs the settling of an update inline, so a test observes it without
-// waiting on a goroutine.
-func newUC(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph) *harness {
+func newUC(
+	a *mocks.MockArrow,
+	rt *mocks.MockRuntime,
+	g *mocks.MockGraph,
+) *harness {
 	h := &harness{
 		targets: NewTargets().(*targets),
 		commits: commits.New(),

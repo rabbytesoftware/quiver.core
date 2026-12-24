@@ -9,6 +9,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func (r *jobRunner) stopReplaced(
@@ -143,15 +144,25 @@ func (r *jobRunner) fetch(
 	}
 	sofar := known.of(orders)
 	for _, order := range orders {
-		err := r.runtime.Fetch(ctx, order, func(progress downloadjob.Progress) {
-			sofar = sofar.with(order.Namespace, progress)
-			r.queue.Report(context.WithoutCancel(ctx), job.ID, sofar.progress())
-		})
+		sofar, err = r.fetchOne(ctx, job, order, sofar)
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (r *jobRunner) fetchOne(
+	ctx context.Context,
+	job downloadjob.Job,
+	order domainRuntime.RunOrder,
+	sofar sizes,
+) (sizes, error) {
+	err := r.runtime.Fetch(ctx, order, func(progress downloadjob.Progress) {
+		sofar = sofar.with(order.Namespace, progress)
+		r.queue.Report(context.WithoutCancel(ctx), job.ID, sofar.progress())
+	})
+	return sofar, err
 }
 
 func (r *jobRunner) follow(

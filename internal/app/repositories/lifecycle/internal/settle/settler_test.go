@@ -564,9 +564,9 @@ func TestRuntimeDrain_Abort_CancelsARestoreAfterACommitTimeout(t *testing.T) {
 	waitClosed(t, settled, "the drain's abort never reached the restore")
 }
 
-// Once a drain began, a bracket that fails after staging writes nothing
-// more: the stores are about to close.
-func TestRuntimeDrain_Begun_BracketRestoreIsRefused(t *testing.T) {
+func TestRuntimeDrain_Begun_BracketRestoreIsRefused(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -628,9 +628,9 @@ func TestRuntimeOnUpdateEnded_CheckHeldDuringTheRun_ReleasesAfterOneReconcile(t 
 	assert.False(t, uc.Settling(rollingRow), "released right after its one reconcile")
 }
 
-// A bracket's own restore settles the row like an update's end: a check held
-// while it ran gets the badge re-derived, and nothing stays held.
-func TestRuntimeExecute_Update_RestoreAfterFailure_ReconcilesTheBadge(t *testing.T) {
+func TestRuntimeExecute_Update_RestoreAfterFailure_ReconcilesTheBadge(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -657,4 +657,36 @@ func TestRuntimeExecute_Update_RestoreAfterFailure_ReconcilesTheBadge(t *testing
 
 	assert.Equal(t, 1, reconciled, "the held check's badge is re-derived")
 	assert.False(t, uc.HoldBadge(rollingRow), "nothing stays held once the restore settled")
+}
+
+func TestOutcome_TellsHowTheUpdateEnded(
+	t *testing.T,
+) {
+	succeeded := updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess)
+	failed := updateEnded(rollingRow, domainRuntime.ExecutionOutcomeFailed)
+	testCases := []struct {
+		name       string
+		ended      domainRuntime.ArrowRuntime
+		unmoved    bool
+		unmovedErr error
+		want       error
+	}{
+		{"kept", succeeded, true, nil, nil},
+		{"its steps failed", failed, true, nil, apperrors.ErrStepFailed},
+		{"the release moved while they ran", succeeded, false, nil, apperrors.ErrReleaseMoved},
+		{"the release cannot be read again", succeeded, false, apperrors.ErrFetchFailed, apperrors.ErrFetchFailed},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, rt, _ := commitFixture(tc.unmoved, tc.unmovedErr)
+			uc := newUC(a, rt, &mocks.MockGraph{})
+			uc.targets.Put(rollingRow, rollingTarget())
+			settled, stop := uc.settler.Outcome(rollingRow)
+			defer stop()
+
+			uc.onUpdateEnded(t.Context(), tc.ended)
+
+			require.ErrorIs(t, <-settled, tc.want)
+		})
+	}
 }

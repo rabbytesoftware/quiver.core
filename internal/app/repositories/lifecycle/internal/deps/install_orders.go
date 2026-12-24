@@ -39,38 +39,48 @@ func (d *deps) OrdersOf(
 ) ([]domainRuntime.RunOrder, error) {
 	var orders []domainRuntime.RunOrder
 	for _, ns := range declared {
-		order, needed, err := d.missingOrder(ctx, job, ns)
+		missing, err := d.missingOrders(ctx, job, ns)
 		if err != nil {
 			return nil, err
 		}
-		if needed {
-			orders = append(orders, order)
-		}
+		orders = append(orders, missing...)
 	}
 	return orders, nil
 }
 
-func (d *deps) missingOrder(
+func (d *deps) missingOrders(
 	ctx context.Context,
 	job downloadjob.Job,
 	declared domain.Namespace,
-) (order domainRuntime.RunOrder, needed bool, err error) {
-	order = orderFor(job, declared, nil)
+) ([]domainRuntime.RunOrder, error) {
+	order, err := d.depOrder(ctx, job, declared)
+	if err != nil {
+		return nil, err
+	}
+	needed, err := d.stateNeedsInstall(ctx, order.Namespace)
+	if err != nil || !needed {
+		return nil, err
+	}
+	return []domainRuntime.RunOrder{order}, nil
+}
+
+func (d *deps) depOrder(
+	ctx context.Context,
+	job downloadjob.Job,
+	declared domain.Namespace,
+) (domainRuntime.RunOrder, error) {
+	order := orderFor(job, declared, nil)
 	catalogued, err := d.isCatalogued(ctx, declared)
+	if err != nil || catalogued {
+		return order, err
+	}
+	manifest, err := d.arrow.ResolveManifest(ctx, declared)
 	if err != nil {
-		return order, false, err
+		return order, fmt.Errorf("read dep %s: %w", declared, err)
 	}
-	if !catalogued {
-		order.Manifest, err = d.arrow.ResolveManifest(ctx, declared)
-	}
-	if err != nil {
-		return order, false, fmt.Errorf("read dep %s: %w", declared, err)
-	}
-	if !catalogued {
-		order.Namespace = order.Manifest.Namespace
-	}
-	needed, err = d.stateNeedsInstall(ctx, order.Namespace)
-	return order, needed, err
+	order.Manifest = manifest
+	order.Namespace = manifest.Namespace
+	return order, nil
 }
 
 func (d *deps) Judge(

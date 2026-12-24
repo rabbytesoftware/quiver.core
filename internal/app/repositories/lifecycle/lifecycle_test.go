@@ -61,7 +61,9 @@ func (h *harness) ending(
 	return job.Ending
 }
 
-func TestContainerNew_OnRuntimeEndedError(t *testing.T) {
+func TestContainerNew_OnRuntimeEndedError(
+	t *testing.T,
+) {
 	expected := errors.New("subscribe error")
 	rt := &mocks.MockRuntime{
 		OnRuntimeEndedFn: func(func(context.Context, domainRuntime.ArrowRuntime)) error {
@@ -74,7 +76,9 @@ func TestContainerNew_OnRuntimeEndedError(t *testing.T) {
 	require.ErrorIs(t, err, expected)
 }
 
-func TestContainerNew_WiresOnRuntimeEnded(t *testing.T) {
+func TestContainerNew_WiresOnRuntimeEnded(
+	t *testing.T,
+) {
 	var reaction func(context.Context, domainRuntime.ArrowRuntime)
 	stopped := false
 	rt := &mocks.MockRuntime{
@@ -107,7 +111,9 @@ func TestContainerNew_WiresOnRuntimeEnded(t *testing.T) {
 	assert.True(t, stopped, "a stop cascades to the service it no longer needs")
 }
 
-func TestLifecycle_VerbsReachTheRuntime(t *testing.T) {
+func TestLifecycle_VerbsReachTheRuntime(
+	t *testing.T,
+) {
 	var calls []string
 	record := func(call string) { calls = append(calls, call) }
 	a := &mocks.MockArrow{
@@ -145,7 +151,9 @@ func TestLifecycle_VerbsReachTheRuntime(t *testing.T) {
 	assert.Equal(t, []string{"uninstall", domain.MethodExecute, "stop", "forget"}, calls)
 }
 
-func TestLifecycle_Recheck_AdvancesARowNothingIsInstalledFrom(t *testing.T) {
+func TestLifecycle_Recheck_AdvancesARowNothingIsInstalledFrom(
+	t *testing.T,
+) {
 	target := domain.Available{Ref: "stable", Commit: "c2"}
 	var advanced []domain.Available
 	a := &mocks.MockArrow{
@@ -165,7 +173,9 @@ func TestLifecycle_Recheck_AdvancesARowNothingIsInstalledFrom(t *testing.T) {
 	assert.Equal(t, []domain.Available{target}, advanced)
 }
 
-func TestLifecycle_NothingSettling_HoldsNoBadgeAndDrainsAtOnce(t *testing.T) {
+func TestLifecycle_NothingSettling_HoldsNoBadgeAndDrainsAtOnce(
+	t *testing.T,
+) {
 	lc := newLifecycle(t, &mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}).lc
 
 	assert.False(t, lc.Settling(row))

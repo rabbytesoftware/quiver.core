@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -60,4 +61,16 @@ func TestRecovery_AnInstallIsJudgedByTheArrowsLastRun(
 			assert.Equal(t, tc.want, queue.Jobs[0].Ending)
 		})
 	}
+}
+
+func TestRecovery_WhatCannotBeReadKeepsTheRunnerFromStarting(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.readErr = assert.AnError
+	h.enqueue("a")
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+	require.ErrorIs(t, h.runner.Start(t.Context()), assert.AnError)
+	require.ErrorIs(t, jobrunner.New(unreadableQueue{}, h.core, nil, h.held).Start(t.Context()), assert.AnError)
 }

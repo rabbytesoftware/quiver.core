@@ -34,15 +34,26 @@ func (d *deps) awaitEnd(
 	jobID string,
 	ended <-chan domainRuntime.ArrowRuntime,
 ) error {
-	select {
-	case rt := <-ended:
-		if isInstallOf(rt, jobID) {
-			return installFailure(rt)
-		}
-	case <-ctx.Done():
-		return ctx.Err()
+	rt, err := nextOf(ctx, ended)
+	if err != nil {
+		return err
+	}
+	if isInstallOf(rt, jobID) {
+		return installFailure(rt)
 	}
 	return d.awaitNextEnd(ctx, ns, jobID)
+}
+
+func nextOf(
+	ctx context.Context,
+	ended <-chan domainRuntime.ArrowRuntime,
+) (domainRuntime.ArrowRuntime, error) {
+	select {
+	case rt := <-ended:
+		return rt, nil
+	case <-ctx.Done():
+		return domainRuntime.ArrowRuntime{}, ctx.Err()
+	}
 }
 
 func (d *deps) awaitNextEnd(

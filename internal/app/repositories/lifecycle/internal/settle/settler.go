@@ -21,16 +21,8 @@ const (
 	restoreTimeout = 30 * time.Second
 )
 
-// Settler closes update brackets: it commits a succeeded update, restores
-// the installed manifest otherwise, and re-derives the row's badge.
 type Settler interface {
-	// Settling reports whether an update of ns began and has not committed
-	// yet. Its runtime may already read ready or outdated: the commit that
-	// advances the row runs after the update's steps ended.
 	Settling(ns domain.Namespace) bool
-	// HoldBadge tells a version check whether to leave ns's badge alone:
-	// while ns settles, the row still names the target about to be stamped.
-	// A held check is remembered, and the settle re-derives the badge for it.
 	HoldBadge(ns domain.Namespace) bool
 	Outcome(
 		ns domain.Namespace,
@@ -39,10 +31,6 @@ type Settler interface {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)
-	// RestoreAbandoned puts the installed release's manifest back on a row
-	// whose bracket staged a target and then failed before any run began.
-	// The restore is tracked like a commit, so a shutdown drain waits for
-	// it, aborts it, or refuses it.
 	RestoreAbandoned(
 		ctx context.Context,
 		ns domain.Namespace,

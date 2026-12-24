@@ -11,6 +11,16 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
+func (h *harness) advance(
+	t *testing.T,
+	stages []downloadjob.Stage,
+) {
+	t.Helper()
+	for _, stage := range stages {
+		require.NoError(t, h.queue.Advance(t.Context(), "a", stage))
+	}
+}
+
 func TestWithdraw_CancelsOnlyWhatHasNotStarted(
 	t *testing.T,
 ) {
@@ -32,9 +42,7 @@ func TestWithdraw_CancelsOnlyWhatHasNotStarted(
 		t.Run(tc.name, func(t *testing.T) {
 			h := newLifecycle(t, &mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{})
 			require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: row}))
-			for _, stage := range tc.moves {
-				require.NoError(t, h.queue.Advance(t.Context(), "a", stage))
-			}
+			h.advance(t, tc.moves)
 
 			require.ErrorIs(t, h.lc.Withdraw(t.Context(), row), tc.err)
 

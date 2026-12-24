@@ -265,10 +265,9 @@ func block(entered chan<- struct{}) (wait, release func()) {
 	return wait, func() { close(unblock) }
 }
 
-// An install that starts while PATCH is advancing a never-installed row
-// waits for the advance, so it plans the dependencies of the advanced
-// manifest and assembles it with the advanced ref.
-func TestArrowUpdate_InstallDuringAdvance_WaitsForTheAdvance(t *testing.T) {
+func TestArrowUpdate_InstallDuringAdvance_WaitsForTheAdvance(
+	t *testing.T,
+) {
 	f := newRaceFixture()
 	entered := make(chan struct{})
 	wait, release := block(entered)
@@ -301,9 +300,9 @@ func TestArrowUpdate_InstallDuringAdvance_WaitsForTheAdvance(t *testing.T) {
 	assert.Equal(t, []string{"advance", "plan", "plan", "begin install"}, f.log.all())
 }
 
-// PATCH that reaches a row while its install is being assembled waits for
-// it, then finds the row installed and advances nothing.
-func TestArrowUpdate_AdvanceDuringInstall_AdvancesNothing(t *testing.T) {
+func TestArrowUpdate_AdvanceDuringInstall_AdvancesNothing(
+	t *testing.T,
+) {
 	f := newRaceFixture()
 	entered := make(chan struct{})
 	wait, release := block(entered)
@@ -401,8 +400,9 @@ func TestRuntimeInstall_RowInstalledWhileWaiting_BeginsNothing(t *testing.T) {
 	assert.Equal(t, []string{"plan"}, f.log.all())
 }
 
-// A state read that fails under the row's bracket begins nothing.
-func TestRuntimeInstall_StateReadFailsUnderTheBracket(t *testing.T) {
+func TestRuntimeInstall_StateReadFailsUnderTheBracket(
+	t *testing.T,
+) {
 	f := newRaceFixture()
 	const readBeginningTheInstall = 5
 	reads := 0

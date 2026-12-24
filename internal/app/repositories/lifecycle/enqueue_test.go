@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -132,6 +133,7 @@ func TestEnqueue_AnArrowHasOneJob(
 func TestEnqueue_NothingToDoOrRefused_LeavesNoJob(
 	t *testing.T,
 ) {
+	asIs := func(*mocks.MockArrow, *mocks.MockRuntime) {}
 	testCases := []struct {
 		name    string
 		verb    downloadjob.Verb
@@ -140,18 +142,18 @@ func TestEnqueue_NothingToDoOrRefused_LeavesNoJob(
 		arrange func(a *mocks.MockArrow, rt *mocks.MockRuntime)
 		want    error
 	}{
-		{name: "installed already", verb: downloadjob.VerbInstall, ns: row, state: domain.ArrowStateReady},
+		{name: "installed already", verb: downloadjob.VerbInstall, ns: row, state: domain.ArrowStateReady, arrange: asIs},
 		{
 			name: "nothing newer", verb: downloadjob.VerbUpdate, ns: row, state: domain.ArrowStateReady,
 			arrange: func(a *mocks.MockArrow, _ *mocks.MockRuntime) { a.CheckAvailableFn = nil },
 		},
 		{
 			name: "an install of an unknown arrow", verb: downloadjob.VerbInstall,
-			ns: "github.com/user/other", want: apperrors.ErrNotFound,
+			ns: "github.com/user/other", want: apperrors.ErrNotFound, arrange: asIs,
 		},
 		{
 			name: "an update of an unknown arrow", verb: downloadjob.VerbUpdate,
-			ns: "github.com/user/other", want: apperrors.ErrNotFound,
+			ns: "github.com/user/other", want: apperrors.ErrNotFound, arrange: asIs,
 		},
 		{
 			name: "an arrow removed meanwhile", verb: downloadjob.VerbInstall, ns: row, want: apperrors.ErrNotFound,
@@ -165,15 +167,13 @@ func TestEnqueue_NothingToDoOrRefused_LeavesNoJob(
 		},
 		{
 			name: "an update of an arrow that is not installed", verb: downloadjob.VerbUpdate, ns: row,
-			state: domain.ArrowStateAbsent, want: apperrors.ErrStateViolation,
+			state: domain.ArrowStateAbsent, want: apperrors.ErrStateViolation, arrange: asIs,
 		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			a, rt := cataloguedArrow(), runtimeIn(&arrowState{state: tc.state})
-			if tc.arrange != nil {
-				tc.arrange(a, rt)
-			}
+			tc.arrange(a, rt)
 			h := newLifecycle(t, a, rt, &mocks.MockGraph{})
 
 			job, queued, err := asking(h, tc.verb)(t.Context(), tc.ns, nil)
@@ -237,4 +237,38 @@ func TestEnqueue_AJobWhoseRunJustEnded_IsNotGivenAgain(
 	require.NoError(t, err)
 	assert.False(t, queued, "the job is recorded as done and the arrow is installed")
 	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, h.ending(first.ID))
+}
+
+type jobQueue = lifecycle.Queue
+
+type brokenQueue struct {
+	jobQueue
+}
+
+func (brokenQueue) Enqueue(
+	context.Context,
+	downloadjob.Job,
+) error {
+	return assert.AnError
+}
+
+func (brokenQueue) OnChanged(
+	func(ctx context.Context, queue downloadjob.Queue),
+) error {
+	return assert.AnError
+}
+
+func TestEnqueue_AQueueThatCannotBeWritten(
+	t *testing.T,
+) {
+	rt := runtimeIn(&arrowState{state: domain.ArrowStateAbsent})
+	queue, _ := mocks.NewDownloadQueue(t)
+	lc := lifecycle.New(cataloguedArrow(), rt, &mocks.MockGraph{}, brokenQueue{jobQueue: queue}, t.TempDir())
+
+	job, queued, err := lc.Install(t.Context(), row, nil)
+
+	require.ErrorIs(t, err, assert.AnError)
+	assert.False(t, queued)
+	assert.Equal(t, downloadjob.Job{}, job)
+	require.ErrorIs(t, lc.Start(), assert.AnError)
 }

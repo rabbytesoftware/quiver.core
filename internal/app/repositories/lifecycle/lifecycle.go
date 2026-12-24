@@ -97,25 +97,6 @@ type Graph interface {
 	deps.Graph
 }
 
-type Queue interface {
-	jobrunner.Queue
-	Enqueue(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	Cancel(
-		ctx context.Context,
-		id string,
-	) error
-	Find(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (downloadjob.Job, bool, error)
-	OnChanged(
-		react func(ctx context.Context, queue downloadjob.Queue),
-	) error
-}
-
 type lifecycle struct {
 	arrow    Arrow
 	runtime  Runtime

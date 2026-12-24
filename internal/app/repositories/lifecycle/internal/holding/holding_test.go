@@ -39,40 +39,43 @@ func TestFolder_IsTheArrowsOwn(
 func TestSweep_KeepsWhatAJobStillNeeds(
 	t *testing.T,
 ) {
+	kept := []string{vault.FolderName(app)}
 	testCases := []struct {
 		name   string
 		stages []downloadjob.Stage
-		kept   bool
+		want   []string
 	}{
-		{"no job", nil, false},
-		{"queued", []downloadjob.Stage{downloadjob.StageQueued}, true},
-		{"downloading", []downloadjob.Stage{downloadjob.StageDownloading}, true},
-		{"installing", []downloadjob.Stage{downloadjob.StageInstalling}, true},
-		{"failed", []downloadjob.Stage{downloadjob.StageFailed}, true},
-		{"done", []downloadjob.Stage{downloadjob.StageDone}, false},
-		{"cancelled", []downloadjob.Stage{downloadjob.StageCancelled}, false},
-		{"done after it failed", []downloadjob.Stage{downloadjob.StageDone, downloadjob.StageFailed}, false},
-		{"asked again after it was done", []downloadjob.Stage{downloadjob.StageQueued, downloadjob.StageDone}, true},
+		{"no job", nil, []string{}},
+		{"queued", []downloadjob.Stage{downloadjob.StageQueued}, kept},
+		{"downloading", []downloadjob.Stage{downloadjob.StageDownloading}, kept},
+		{"installing", []downloadjob.Stage{downloadjob.StageInstalling}, kept},
+		{"failed", []downloadjob.Stage{downloadjob.StageFailed}, kept},
+		{"done", []downloadjob.Stage{downloadjob.StageDone}, []string{}},
+		{"cancelled", []downloadjob.Stage{downloadjob.StageCancelled}, []string{}},
+		{"done after it failed", []downloadjob.Stage{downloadjob.StageDone, downloadjob.StageFailed}, []string{}},
+		{"asked again after it was done", []downloadjob.Stage{downloadjob.StageQueued, downloadjob.StageDone}, kept},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			held := holding.New(root)
 			require.NoError(t, os.MkdirAll(held.Folder(app), 0o750))
-			var queue downloadjob.Queue
-			for _, stage := range tc.stages {
-				queue.Jobs = append(queue.Jobs, downloadjob.Job{Namespace: app, Holding: held.Folder(app), Stage: stage})
-			}
 
-			require.NoError(t, held.Sweep(queue))
+			require.NoError(t, held.Sweep(jobsAt(held.Folder(app), tc.stages)))
 
-			want := []string{}
-			if tc.kept {
-				want = []string{vault.FolderName(app)}
-			}
-			assert.Equal(t, want, namesIn(t, root))
+			assert.Equal(t, tc.want, namesIn(t, root))
 		})
 	}
+}
+
+func jobsAt(
+	folder string,
+	stages []downloadjob.Stage,
+) (queue downloadjob.Queue) {
+	for _, stage := range stages {
+		queue.Jobs = append(queue.Jobs, downloadjob.Job{Namespace: app, Holding: folder, Stage: stage})
+	}
+	return queue
 }
 
 func TestSweep_WithoutADownloadsFolder_HasNothingToDo(
