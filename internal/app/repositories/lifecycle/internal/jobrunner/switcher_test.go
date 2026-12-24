@@ -99,6 +99,28 @@ func TestSwitch_AMoveThatFails_IsTriedAgain(
 	h.reach("a", downloadjob.StageDone)
 }
 
+func TestSwitch_ARuntimeThatCannotBeRead_EndsNothing(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.enqueueSwitch("a")
+	h.start()
+	h.next("fetch v2", "a").end <- nil
+	steps := h.next("install", "a")
+	h.core.mu.Lock()
+	h.core.runtimes[nsOf("a")] = succeeded("a")
+	h.core.readErr = assert.AnError
+	h.core.mu.Unlock()
+
+	steps.end <- assert.AnError
+	h.reach("a", downloadjob.StageInstalling)
+	h.core.heal()
+	h.runner.Wake()
+
+	h.reach("a", downloadjob.StageDone)
+	assert.Equal(t, []string{"a"}, h.core.recorded)
+}
+
 func TestSwitch_StepsThatFailed_FailTheJob(
 	t *testing.T,
 ) {

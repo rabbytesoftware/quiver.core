@@ -1,0 +1,91 @@
+package retarget
+
+import (
+	"context"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
+
+func (w *world) LookForApps(
+	context.Context,
+) {
+	_ = w.call("look for apps")
+}
+
+func (w *world) GetRuntime(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	return w.runtimes[ns], w.failing["runtime"]
+}
+
+func (w *world) Prepare(
+	context.Context,
+	domainRuntime.RunOrder,
+) error {
+	return w.failing["prepare"]
+}
+
+func (w *world) SettlePorts(
+	context.Context,
+	domain.Namespace,
+) error {
+	return w.failing["settle ports"]
+}
+
+func (w *world) BeginUpdate(
+	_ context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	if err := w.call("run"); err != nil {
+		return err
+	}
+	w.runtimes[order.Namespace].LastReturn = &domainRuntime.Return{ExecutionID: "run", JobID: order.JobID, Outcome: w.outcome}
+	return nil
+}
+
+func (w *world) RenameOutput(
+	_ context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	if err := w.call("output"); err != nil {
+		return err
+	}
+	handOver(w.outputs, from, to)
+	return nil
+}
+
+func (w *world) Inherit(
+	_ context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	if err := w.call("inherit"); err != nil {
+		return err
+	}
+	left := w.runtimes[from]
+	if left == nil {
+		return nil
+	}
+	delete(w.runtimes, from)
+	w.runtimes[to] = &domainRuntime.ArrowRuntime{Ref: to, State: domain.ArrowStateReady, LastReturn: left.LastReturn}
+	return nil
+}
+
+func (w *world) SettleDepSync(
+	_ context.Context,
+	ns domain.Namespace,
+	pending domainRuntime.DepSyncInfo,
+) error {
+	w.runtimes[ns].PendingDepSync = &pending
+	return w.failing["settle"]
+}
+
+func (w *world) ReconcileVersionBadge(
+	_ context.Context,
+	ns domain.Namespace,
+) error {
+	return w.call("badge " + ns.Ref())
+}

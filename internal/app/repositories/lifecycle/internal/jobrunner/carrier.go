@@ -219,7 +219,7 @@ func (c *carrier) goesOn(
 		return false
 	}
 	isOver, err := c.conclusion.EndedWell(ctx, job)
-	return isOver && err == nil
+	return isOver || err != nil
 }
 
 func (c *carrier) awaitOthers(

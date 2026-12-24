@@ -8,10 +8,81 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
+
+const (
+	stable  = domain.Namespace("github.com/user/app@stable")
+	nightly = domain.Namespace("github.com/user/app@nightly")
+	shop    = domain.Namespace("github.com/user/shop@stable")
+	java    = domain.Namespace("github.com/user/java@v21")
+	redis   = domain.Namespace("github.com/user/redis@v7")
+	jobID   = "job-1"
+)
+
+type world struct {
+	rows     map[domain.Namespace]*domain.Arrow
+	runtimes map[domain.Namespace]*domainRuntime.ArrowRuntime
+	folders  map[domain.Namespace]string
+	ports    map[domain.Namespace]string
+	outputs  map[domain.Namespace]string
+	installs []domain.Namespace
+	kept     map[domain.Namespace]manifest.Fetched
+	names    *takenNames
+
+	newest     manifest.Fetched
+	needing    []domain.Namespace
+	added      []domain.Namespace
+	retired    []domain.Namespace
+	cannotGo   []domain.Namespace
+	needed     []domain.Namespace
+	isSettling bool
+	outcome    domainRuntime.ExecutionOutcome
+	failing    map[string]error
+	calls      []string
+	onCall     func(
+		name string,
+	)
+}
+
+func newWorld() *world {
+	return &world{
+		rows:     map[domain.Namespace]*domain.Arrow{stable: {Namespace: stable, UserInstalled: true}},
+		runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{stable: {Ref: stable, State: domain.ArrowStateReady}},
+		folders:  map[domain.Namespace]string{stable: "saves"},
+		ports:    map[domain.Namespace]string{stable: "7777"},
+		outputs:  map[domain.Namespace]string{stable: "it ran"},
+		kept:     map[domain.Namespace]manifest.Fetched{},
+		names:    &takenNames{},
+		newest:   versionOf(nightly, "c9"),
+		outcome:  domainRuntime.ExecutionOutcomeSuccess,
+		failing:  map[string]error{},
+	}
+}
+
+func (w *world) retarget() *retarget {
+	return New(w, w, w, w, w, w, w, w.names, w, func(domain.Namespace) bool { return w.isSettling }).(*retarget)
+}
+
+func (w *world) call(
+	name string,
+) error {
+	w.calls = append(w.calls, name)
+	if w.onCall != nil {
+		w.onCall(name)
+	}
+	return w.failing[name]
+}
+
+func switchJob() downloadjob.Job {
+	return downloadjob.Job{
+		ID: jobID, Namespace: stable, SwitchTo: nightly, Verb: downloadjob.VerbSwitch,
+		Target: domain.Available{Ref: "nightly", Commit: "c9"},
+	}
+}
 
 func TestPlan_NamesTheVersionAndWhatGoesWithTheOldOne(
 	t *testing.T,
@@ -56,6 +127,43 @@ func TestRename_ARowNothingIsInstalledFrom(
 	assert.Equal(t, afterTheSwitch().folders, w.folders)
 	assert.Equal(t, afterTheSwitch().rows, w.rows)
 	assert.True(t, w.names.areFree())
+}
+
+func TestRename_LeftHalfWay_IsFinishedWhenAskedAgain(
+	t *testing.T,
+) {
+	w := newWorld()
+	w.runtimes = map[domain.Namespace]*domainRuntime.ArrowRuntime{}
+	r := w.retarget()
+	job, _, err := r.Plan(t.Context(), switchJob())
+	require.NoError(t, err)
+	w.failing["remove"] = assert.AnError
+	require.ErrorIs(t, r.Rename(t.Context(), job), assert.AnError)
+	w.failing = map[string]error{}
+
+	job, isInstalled, err := r.Plan(t.Context(), switchJob())
+	require.NoError(t, err)
+	require.False(t, isInstalled)
+	require.NoError(t, r.Rename(t.Context(), job))
+
+	assert.Equal(t, afterTheSwitch().rows, w.rows)
+	assert.Equal(t, afterTheSwitch().folders, w.folders)
+}
+
+func TestRename_ACallerThatLeaves_StopsNothingHalfWay(
+	t *testing.T,
+) {
+	w := newWorld()
+	w.runtimes = map[domain.Namespace]*domainRuntime.ArrowRuntime{}
+	r := w.retarget()
+	job, _, err := r.Plan(t.Context(), switchJob())
+	require.NoError(t, err)
+	ctx, leave := context.WithCancel(t.Context())
+	w.onCall = func(string) { leave() }
+
+	require.NoError(t, r.Rename(ctx, job))
+
+	assert.Equal(t, afterTheSwitch().rows, w.rows)
 }
 
 func TestRename_Refusals(

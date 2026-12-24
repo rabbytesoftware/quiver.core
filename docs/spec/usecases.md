@@ -73,7 +73,7 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 
 `Add` resolves the request through `ResolveInstall`: a refless namespace gets its repository's default channel as its selector; any other keeps its ref as the selector, classified once against a ref snapshot and stored as `SelectorKind`. The manifest is fetched at the target commit and cached under the identity, `UserInstalled` is set, and then either `AddArrow` or — if the row already exists — `SetUserInstalled` is sent. `AddDependency` resolves a dependency declaration the same way without setting `UserInstalled`, and leaves an existing row untouched.
 
-`FetchVersion` is for a switch: it settles the name of another version as `Add` does and returns its manifest and release, and writes nothing. `GuardNames` registers who is asked before `Add`, `AddDependency`, `Adopt` and `AdoptInstalled` write a row. A name that a switch holds is refused with `ErrStateViolation` (`internal/door`).
+`FetchVersion` is for a switch: it asks the host for the refs, because a list that is held can still name the previous release, and settles the name of another version as `Add` does and returns its manifest and release, and writes nothing. `GuardNames` registers who is asked before `Add`, `AddDependency`, `Adopt` and `AdoptInstalled` write a row. A name that a switch holds is refused with `ErrStateViolation` (`internal/door`).
 
 `Remove` calls `axArrow.Forget(ns)` — the `OnForget` projection deletes the work-dir from Vault.
 
@@ -639,7 +639,7 @@ An update never creates a new aggregate. `PATCH /v0/arrow/{ns}` (`ArrowUsecase.U
 
 **What runs.** The files are downloaded while the arrow stays as it is. Then the job:
 
-1. holds both names (`lifecycle/internal/hold`): it waits for the requests that are inside and refuses every later one for either name;
+1. holds both names (`lifecycle/internal/hold`): it waits for the requests that are inside and refuses every later one for either name. That counts for Core's own steps too: a service isn't started or stopped, and a cascade takes nothing away under a held name (`entered_runtime.go`);
 2. installs what the new version adds as dependencies, each with its own first. Until the steps ended these can't be uninstalled;
 3. runs the `update:` steps of the new version, or its `install:` steps when it has none, with the new release as `${REF}`, in the arrow's folder and still under the old name;
 4. reads the manifest of the new version, which the job kept, does the moves, and lets the names go. When it can't be read, nothing is moved yet.
@@ -659,14 +659,17 @@ When anything before the moves fails, the row was never touched. What was instal
 
 Nothing is undone once the first move is made. A move that fails is logged and the moves are tried again from the first, later or when the same switch is asked again. Until then the job stays `installing` and the names stay held. The folder is measured again after the last move.
 
+A file whose checksum is wrong while it downloads is judged as for an update. One that is wrong in the middle of the steps fails the step: the retry of an update works on the arrow's row, and that row still belongs to the old version.
+
 **Where Core can end:**
 
 | Core ends | On the next start |
 |---|---|
-| Before the steps, or while they run | The job failed with `interrupted`. No move was made, and what was installed only for it goes |
+| While the job waits or downloads | The job is queued again (§5). Nothing was held |
+| After it began, before the steps ended well | The job failed with `interrupted`. No move was made, and what was installed only for it goes |
 | After the steps ended well, at any move | The moves are done again from the first, once the server listens |
 
-**Nothing is installed.** There is nothing to run, so there is no job. An uninstall keeps the files in the arrow's folder, so the folder goes to the new name first, and then the row is written under it and the old one is removed. When the row can't be written, the old name gets its folder back. If Core ends in between, asking again does the rest.
+**Nothing is installed.** There is nothing to run, so there is no job. An uninstall keeps the files in the arrow's folder, so the folder goes to the new name first, and then the row is written under it and the old one is removed. When the row can't be written, the old name gets its folder back. A caller that leaves doesn't stop it half way. If Core ends in between, asking again does the rest: a row that was written from this one, at this release, doesn't count as a taken name.
 
 ---
 

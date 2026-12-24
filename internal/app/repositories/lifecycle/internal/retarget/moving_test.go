@@ -26,7 +26,7 @@ func (w *world) result() switched {
 func afterTheSwitch() switched {
 	return switched{
 		rows: map[domain.Namespace]*domain.Arrow{nightly: {
-			Namespace: nightly, UserInstalled: true, SelectorKind: domain.SelectorPointerChannel,
+			Namespace: nightly, SwitchedFrom: stable, UserInstalled: true, SelectorKind: domain.SelectorPointerChannel,
 			Resolved: domain.Resolved{Ref: "nightly", Commit: "c9"},
 		}},
 		runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{nightly: {

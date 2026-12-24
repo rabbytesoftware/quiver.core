@@ -138,12 +138,13 @@ func New(
 	inFlight := commits.New()
 	held := holding.New(downloadsRoot)
 	names, needs := hold.New(), hold.NewNeeds()
+	entered := &enteredRuntime{Runtime: runtime, names: names}
 	withdrawing := &withdrawer{queue: queue, holding: held, needs: needs}
-	targetDeps := deps.NewTargetDeps(arrow, runtime, graph, withdrawing.Withdraw)
+	targetDeps := deps.NewTargetDeps(arrow, entered, graph, withdrawing.Withdraw)
 	settler := settle.New(arrow, runtime, targets, inFlight, targetDeps, held)
-	services := service.New(arrow, runtime, graph)
+	services := service.New(arrow, entered, graph)
 	ends := &updateEnd{settler: settler}
-	dependencies := deps.New(arrow, runtime, graph, targets, services, withdrawing.Withdraw, ends.OnUpdateEnded)
+	dependencies := deps.New(arrow, entered, graph, targets, services, withdrawing.Withdraw, ends.OnUpdateEnded)
 	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, held)
 	switching := retarget.New(
 		arrow, runtime, folders, ports, dependencies, targetDeps, held, names, needs, settler.Settling,

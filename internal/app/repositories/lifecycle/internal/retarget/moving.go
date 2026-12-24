@@ -105,6 +105,7 @@ func (m *moving) rename(
 	job downloadjob.Job,
 	release models.Release,
 ) error {
+	ctx = context.WithoutCancel(ctx)
 	if err := m.folder(ctx, job); err != nil {
 		return err
 	}

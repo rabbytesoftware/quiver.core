@@ -3,7 +3,6 @@ package hold
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 
@@ -61,7 +60,9 @@ func (h *hold) leave(
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.inside[ns]--
-	maps.DeleteFunc(h.inside, func(_ domain.Namespace, count int) bool { return count == 0 })
+	if h.inside[ns] == 0 {
+		delete(h.inside, ns)
+	}
 	h.announce()
 }
 
