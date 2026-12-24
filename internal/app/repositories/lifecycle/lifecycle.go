@@ -121,14 +121,15 @@ func New(
 	queue Queue,
 	downloadsRoot string,
 ) Lifecycle {
+	turned := &turnedRuntime{Runtime: runtime}
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
 	held := holding.New(downloadsRoot)
 	settler := settle.New(arrow, runtime, targets, inFlight, held)
-	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, restore: settler.RestoreInterrupted}
+	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, restore: settler.RestoreInterrupted, whileNothingBegins: turned.whileNothingBegins}
 	services := service.New(arrow, runtime, graph)
-	dependencies := deps.New(arrow, runtime, graph, targets, services, withdrawing.Withdraw, settler.OnUpdateEnded)
-	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, held)
+	dependencies := deps.New(arrow, turned, graph, targets, services, withdrawing.Withdraw, settler.OnUpdateEnded)
+	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, held)
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,

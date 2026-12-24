@@ -23,6 +23,9 @@ type withdrawer struct {
 		ctx context.Context,
 		job downloadjob.Job,
 	) ([]domain.Namespace, error)
+	whileNothingBegins func(
+		work func() error,
+	) error
 	restore func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -72,34 +75,59 @@ func (w *withdrawer) cancel(
 	if !errors.Is(refused, apperrors.ErrDownloadAlreadyInstalling) {
 		return refused
 	}
-	running, unsure := w.running(ctx, job)
-	if len(running) > 0 {
-		return apperrors.NewAffectedArrows(apperrors.ErrDownloadAlreadyInstalling, running)
-	}
 	if _, err := w.runtime.GetRuntime(ctx, job.Namespace); !errors.Is(err, apperrors.ErrStateUnreadable) {
-		return refused
+		return w.refuse(ctx, job, refused)
 	}
-	if unsure != nil {
-		return unsure
+	if err := w.whileNothingBegins(func() error { return w.endLost(ctx, job) }); err != nil {
+		return err
 	}
-	return w.giveUp(ctx, job)
+	w.putBack(ctx, job)
+	return nil
 }
 
-func (w *withdrawer) giveUp(
+func (w *withdrawer) refuse(
+	ctx context.Context,
+	job downloadjob.Job,
+	refused error,
+) error {
+	running, err := w.running(ctx, job)
+	if err != nil {
+		slog.WarnContext(ctx, "cancel: whose step runs isn't known", "job", job.ID, "err", err)
+	}
+	if len(running) == 0 {
+		return refused
+	}
+	return apperrors.NewAffectedArrows(apperrors.ErrDownloadAlreadyInstalling, running)
+}
+
+func (w *withdrawer) endLost(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	running, err := w.running(ctx, job)
+	if err != nil {
+		return err
+	}
+	if len(running) > 0 {
+		return apperrors.NewAffectedArrows(apperrors.ErrDownloadAlreadyInstalling, running)
+	}
 	if err := w.queue.Finish(ctx, job.ID, downloadjob.Ending{Outcome: downloadjob.StageCancelled}); err != nil {
 		return err
 	}
 	w.abandon(job.Namespace)
+	return nil
+}
+
+func (w *withdrawer) putBack(
+	ctx context.Context,
+	job downloadjob.Job,
+) {
 	if job.Verb != downloadjob.VerbUpdate {
-		return nil
+		return
 	}
 	if err := w.restore(ctx, job.Namespace); err != nil {
 		slog.WarnContext(ctx, "cancel: what was installed is restored without its badge, or at the next start", "ns", job.Namespace, "err", err)
 	}
-	return nil
 }
 
 func (w *withdrawer) ForgetInstalled(
