@@ -20,8 +20,12 @@ const (
 )
 
 type Settler interface {
-	Settling(ns domain.Namespace) bool
-	HoldBadge(ns domain.Namespace) bool
+	Settling(
+		ns domain.Namespace,
+	) bool
+	HoldBadge(
+		ns domain.Namespace,
+	) bool
 	OnUpdateEnded(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -42,7 +46,6 @@ type settler struct {
 	commits       Commits
 	deps          TargetDeps
 	holds         *badgeHolds
-	detach        func(fn func())
 	commitTimeout time.Duration
 }
 
@@ -61,7 +64,6 @@ func New(
 		commits:       commits,
 		deps:          deps,
 		holds:         &badgeHolds{dirty: map[domain.Namespace]bool{}},
-		detach:        func(fn func()) { go fn() },
 		commitTimeout: commitTimeout,
 	}
 	for _, o := range opts {
@@ -100,17 +102,10 @@ func (s *settler) RestoreAbandoned(
 	s.restoreAndRetire(restoreCtx, ns)
 }
 
-// OnUpdateEnded closes the update bracket: it always releases the row's
-// remembered target, so the next update is admitted, and settles the row:
-// it commits the target once the update steps succeeded, and otherwise puts
-// the installed release's manifest back on the row.
-//
-// The settling runs detached because this handler is delivered on the
-// runtime aggregate's own ordered event queue, and clearing the badge waits
-// for that same queue: done inline, it would wait for itself. Detached is not
-// untracked: the row reads settling until it is done, and a shutdown drains
-// it before closing the stores.
-func (s *settler) OnUpdateEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+func (s *settler) OnUpdateEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
 	admitted := s.commits.Begin(rt.Ref)
 	target, recorded := s.targets.Take(rt.Ref)
 	if !admitted {
@@ -118,12 +113,12 @@ func (s *settler) OnUpdateEnded(ctx context.Context, rt domainRuntime.ArrowRunti
 		return
 	}
 
-	s.detach(func() {
+	go func() {
 		settleCtx, cancel := s.commits.Bound(context.WithoutCancel(ctx), s.commitTimeout)
 		defer cancel()
 		defer s.releaseSettled(settleCtx, rt.Ref)
 		s.settleUpdate(settleCtx, rt, target, recorded)
-	})
+	}()
 }
 
 // releaseSettled re-derives ns's badge from the row and lets the row go. A

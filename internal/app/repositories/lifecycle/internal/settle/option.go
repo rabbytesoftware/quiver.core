@@ -2,13 +2,9 @@ package settle
 
 import "time"
 
-type Option func(*settler)
-
-func WithDetach(
-	detach func(fn func()),
-) Option {
-	return func(s *settler) { s.detach = detach }
-}
+type Option func(
+	s *settler,
+)
 
 func WithCommitTimeout(
 	timeout time.Duration,

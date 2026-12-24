@@ -232,10 +232,9 @@ func TestRuntimeOnUpdateEnded_SelfNamespace_SettlesLikeAnyRow(t *testing.T) {
 	}
 }
 
-// The commit leaves the runtime aggregate's ordered delivery before it
-// clears that aggregate's badge, which would otherwise wait for itself: the
-// handler must return before the commit does anything.
-func TestRuntimeOnUpdateEnded_CommitsOffTheDeliveringGoroutine(t *testing.T) {
+func TestRuntimeOnUpdateEnded_CommitsOffTheDeliveringGoroutine(
+	t *testing.T,
+) {
 	a, rt, _ := commitFixture(true, nil)
 	handlerReturned := make(chan struct{})
 	a.TargetUnmovedFn = func(context.Context, domain.Namespace, domain.Available) (bool, error) {
@@ -247,12 +246,12 @@ func TestRuntimeOnUpdateEnded_CommitsOffTheDeliveringGoroutine(t *testing.T) {
 		close(cleared)
 		return nil
 	}
-	uc := newDetachedUC(a, rt, &mocks.MockGraph{})
+	uc := newUC(a, rt, &mocks.MockGraph{})
 	uc.targets.Put(rollingRow, rollingTarget())
 
 	returned := make(chan struct{})
 	go func() {
-		uc.onUpdateEnded(context.Background(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
+		uc.settler.OnUpdateEnded(context.Background(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
 		close(returned)
 	}()
 	select {
@@ -295,28 +294,25 @@ func TestRuntimeOnUpdateEnded_CommitHasADeadline(t *testing.T) {
 		"nothing is stamped when the re-check times out, but the row is restored and its badge follows it")
 }
 
-// blockedCommit is a detached commit held inside its re-resolve until
-// released, so a test can act while the commit is in flight.
 type blockedCommit struct {
 	entered  chan struct{}
 	release  chan struct{}
 	aborted  chan struct{}
 	log      *callLog
 	usecase  *harness
-	returned chan struct{}
+	returned <-chan struct{}
 }
 
-// startBlockedCommit ends a successful update whose commit then blocks in
-// its re-resolve until released or aborted.
-func startBlockedCommit(t *testing.T) *blockedCommit {
+func startBlockedCommit(
+	t *testing.T,
+) *blockedCommit {
 	t.Helper()
 	a, rt, log := commitFixture(true, nil)
 	b := &blockedCommit{
-		entered:  make(chan struct{}),
-		release:  make(chan struct{}),
-		aborted:  make(chan struct{}),
-		log:      log,
-		returned: make(chan struct{}),
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+		aborted: make(chan struct{}),
+		log:     log,
 	}
 	a.TargetUnmovedFn = func(ctx context.Context, _ domain.Namespace, target domain.Available) (bool, error) {
 		close(b.entered)
@@ -329,16 +325,11 @@ func startBlockedCommit(t *testing.T) *blockedCommit {
 			return false, ctx.Err()
 		}
 	}
-	b.usecase = newDetachedUC(a, rt, &mocks.MockGraph{})
-	b.usecase.detach = func(fn func()) {
-		go func() {
-			defer close(b.returned)
-			fn()
-		}()
-	}
+	b.usecase = newUC(a, rt, &mocks.MockGraph{})
 	b.usecase.targets.Put(rollingRow, rollingTarget())
 
-	b.usecase.onUpdateEnded(context.Background(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
+	b.returned = b.usecase.commits.NextDone()
+	b.usecase.settler.OnUpdateEnded(context.Background(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
 	waitClosed(t, b.entered, "the commit never started")
 	return b
 }
