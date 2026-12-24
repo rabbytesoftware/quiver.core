@@ -289,3 +289,14 @@ func waitingRequest() RunRequest {
 	req.ID, req.Method = "the-run", domain.MethodExecute
 	return req
 }
+
+func awaitProgram(
+	run Execution,
+) domainRuntime.Process {
+	for ev := range run.Events() {
+		if ev.Kind == EventKindPID {
+			return ev.Process
+		}
+	}
+	return domainRuntime.Process{}
+}

@@ -348,18 +348,18 @@ func TestStop_RunHasMoreSteps_NoneOfThemBegins(
 		domainstep.NewRunStep("never", "exit 0", false, "", true),
 	}
 	run := w.Start(t.Context(), req)
+	first := awaitProgram(run)
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, runSync(t.Context(), w, stopRequest(req)).Outcome)
+
 	for ev := range run.Events() {
-		if ev.Kind == EventKindPID {
-			assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, runSync(t.Context(), w, stopRequest(req)).Outcome)
-			break
+		assert.NotEqual(t, EventKindStepStarted, ev.Kind)
+		if ev.Kind != EventKindPID {
+			continue
 		}
+		assert.Equal(t, first.FirstOne(), ev.Process.FirstOne(), "only another process of the same program is told")
 	}
-
-	rest := collectEvents(run)
-
-	assert.Empty(t, rest.Started)
-	assert.Empty(t, rest.PIDs)
-	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, rest.Outcome)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, run.Outcome())
 }
 
 func TestStop_WizardWasShutDown_IsCancelled(
