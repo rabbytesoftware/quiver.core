@@ -61,7 +61,10 @@ func initAt(
 	}
 }
 
-func buildHandler(homeDir string, cfg config.Logger) (*lumberjack.Logger, slog.Handler) {
+func buildHandler(
+	homeDir string,
+	cfg config.Logger,
+) (*lumberjack.Logger, slog.Handler) {
 	opts := &slog.HandlerOptions{Level: parseLevel(cfg.Level)}
 
 	if !cfg.Enabled {
@@ -86,7 +89,7 @@ func buildHandler(homeDir string, cfg config.Logger) (*lumberjack.Logger, slog.H
 		LocalTime: true,
 	}
 
-	return roller, slog.NewJSONHandler(io.MultiWriter(os.Stdout, roller), opts)
+	return roller, slog.NewJSONHandler(&tee{outputs: []io.Writer{os.Stdout, roller}}, opts)
 }
 
 func parseLevel(level string) slog.Level {
