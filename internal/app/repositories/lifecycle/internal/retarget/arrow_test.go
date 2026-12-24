@@ -113,3 +113,67 @@ func (w *world) ReleaseName(
 ) error {
 	return w.failing["release"]
 }
+
+func (w *world) KeepTarget(
+	ns domain.Namespace,
+	target manifest.Fetched,
+) error {
+	w.kept[ns] = target
+	return w.failing["keep"]
+}
+
+func (w *world) Target(
+	ns domain.Namespace,
+	release domain.Available,
+) *manifest.Fetched {
+	kept, isKept := w.kept[ns]
+	if !isKept || kept.Release != release {
+		return nil
+	}
+	return &kept
+}
+
+func handOver(
+	things map[domain.Namespace]string,
+	from domain.Namespace,
+	to domain.Namespace,
+) {
+	thing, isThere := things[from]
+	if !isThere {
+		return
+	}
+	delete(things, from)
+	things[to] = thing
+}
+
+func (w *world) Rehome(
+	_ context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+	_ func(
+		ctx context.Context,
+	) ([]domain.Namespace, error),
+) error {
+	if err := w.call("folder"); err != nil {
+		return err
+	}
+	handOver(w.folders, from, to)
+	w.moved = map[domain.Namespace]domain.Namespace{to: from}
+	return nil
+}
+
+func (w *world) MovedFolders() (map[domain.Namespace]domain.Namespace, error) {
+	return w.moved, nil
+}
+
+func (w *world) Reassign(
+	_ context.Context,
+	from string,
+	to string,
+) error {
+	if err := w.call("ports"); err != nil {
+		return err
+	}
+	handOver(w.ports, domain.Namespace(from), domain.Namespace(to))
+	return nil
+}

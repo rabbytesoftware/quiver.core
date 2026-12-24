@@ -8,22 +8,13 @@ import (
 )
 
 type Arrow interface {
-	Get(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (*domain.Arrow, error)
-	ListRows(
-		ctx context.Context,
-	) ([]domain.Namespace, error)
+	Rows
+
 	Retarget(
 		ctx context.Context,
 		from domain.Namespace,
 		to domain.Namespace,
 		release models.Release,
-	) error
-	ReleaseName(
-		ctx context.Context,
-		ns domain.Namespace,
 	) error
 	Remove(
 		ctx context.Context,

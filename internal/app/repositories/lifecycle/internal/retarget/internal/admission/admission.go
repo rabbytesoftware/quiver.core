@@ -1,4 +1,4 @@
-package retarget
+package admission
 
 import (
 	"context"
@@ -11,33 +11,59 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
+type Admission interface {
+	Admit(
+		ctx context.Context,
+		job downloadjob.Job,
+		target manifest.Fetched,
+	) (Plan, error)
+	Compare(
+		ctx context.Context,
+		ns domain.Namespace,
+		rt *domainRuntime.ArrowRuntime,
+		target *domain.Arrow,
+	) (added, retired []domain.Namespace, err error)
+}
+
 type admission struct {
 	arrow      Arrow
 	runtime    Runtime
-	deps       Deps
-	targetDeps TargetDeps
+	dependents Dependents
+	changes    Changes
 	settling   func(
 		ns domain.Namespace,
 	) bool
 }
 
-func (a *admission) admit(
+func New(
+	arrow Arrow,
+	runtime Runtime,
+	dependents Dependents,
+	changes Changes,
+	settling func(
+		ns domain.Namespace,
+	) bool,
+) Admission {
+	return &admission{arrow: arrow, runtime: runtime, dependents: dependents, changes: changes, settling: settling}
+}
+
+func (a *admission) Admit(
 	ctx context.Context,
 	job downloadjob.Job,
 	target manifest.Fetched,
-) (plan, error) {
+) (Plan, error) {
 	rt, err := a.runtime.GetRuntime(ctx, job.Namespace)
 	if err != nil {
-		return plan{}, fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
+		return Plan{}, fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
 	}
 	if err := a.refuseBusy(job.Namespace, rt); err != nil {
-		return plan{}, err
+		return Plan{}, err
 	}
 	if err := a.refuseNeeded(ctx, job.Namespace); err != nil {
-		return plan{}, err
+		return Plan{}, err
 	}
 	if err := a.refuseListed(ctx, job, rt); err != nil {
-		return plan{}, err
+		return Plan{}, err
 	}
 	return a.plan(ctx, job, rt, target.Arrow)
 }
@@ -86,7 +112,7 @@ func (a *admission) refuseNeeded(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	needing, err := a.deps.VersionDependents(ctx, ns)
+	needing, err := a.dependents.VersionDependents(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("read who needs %s: %w", ns, err)
 	}
@@ -129,21 +155,21 @@ func (a *admission) plan(
 	job downloadjob.Job,
 	rt *domainRuntime.ArrowRuntime,
 	target *domain.Arrow,
-) (plan, error) {
-	added, retired, err := a.compare(ctx, job.Namespace, rt, target)
+) (Plan, error) {
+	added, retired, err := a.Compare(ctx, job.Namespace, rt, target)
 	if err != nil {
-		return plan{}, err
+		return Plan{}, err
 	}
 	if !isInstalled(rt) {
-		return plan{}, nil
+		return Plan{}, nil
 	}
-	if err := a.runtime.Prepare(ctx, orderAt(job, target)); err != nil {
-		return plan{}, fmt.Errorf("prepare %s: %w", job.SwitchTo, err)
+	if err := a.runtime.Prepare(ctx, OrderOf(job, target)); err != nil {
+		return Plan{}, fmt.Errorf("prepare %s: %w", job.SwitchTo, err)
 	}
-	return plan{isInstalled: true, added: added, retired: retired}, nil
+	return Plan{IsInstalled: true, Added: added, Retired: retired}, nil
 }
 
-func (a *admission) compare(
+func (a *admission) Compare(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt *domainRuntime.ArrowRuntime,
@@ -153,10 +179,10 @@ func (a *admission) compare(
 	if err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", ns, err)
 	}
-	return a.targetDeps.Compare(rt.PendingDeps(), current, target)
+	return a.changes.Compare(rt.PendingDeps(), current, target)
 }
 
-func orderAt(
+func OrderOf(
 	job downloadjob.Job,
 	target *domain.Arrow,
 ) domainRuntime.RunOrder {

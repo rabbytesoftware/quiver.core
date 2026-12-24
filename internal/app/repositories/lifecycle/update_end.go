@@ -10,7 +10,7 @@ import (
 
 type updateEnd struct {
 	settler   settle.Settler
-	switching retarget.Retarget
+	switching retarget.Steering
 }
 
 func (e *updateEnd) OnUpdateEnded(

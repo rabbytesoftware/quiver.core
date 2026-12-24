@@ -12,10 +12,7 @@ type Stepping interface {
 	Enter(
 		job downloadjob.Job,
 		stop context.CancelCauseFunc,
-	)
-	Leave(
-		jobID string,
-	)
+	) (leave func())
 	Cancel(
 		jobID string,
 	) (isCancelled bool)
@@ -36,13 +33,14 @@ func New() Stepping {
 func (s *stepping) Enter(
 	job downloadjob.Job,
 	stop context.CancelCauseFunc,
-) {
+) (leave func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.jobs[job.ID] = running{job: job, stop: stop}
+	return func() { s.leave(job.ID) }
 }
 
-func (s *stepping) Leave(
+func (s *stepping) leave(
 	jobID string,
 ) {
 	s.mu.Lock()

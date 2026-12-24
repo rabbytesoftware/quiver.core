@@ -1,4 +1,4 @@
-package retarget
+package version
 
 import (
 	"context"
@@ -9,54 +9,76 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
-type targets struct {
+type Reader interface {
+	Newest(
+		ctx context.Context,
+		job downloadjob.Job,
+	) (manifest.Fetched, error)
+	Again(
+		ctx context.Context,
+		job downloadjob.Job,
+	) (manifest.Fetched, error)
+	Of(
+		ctx context.Context,
+		job downloadjob.Job,
+	) (manifest.Fetched, error)
+}
+
+type reader struct {
 	arrow     Arrow
 	manifests Manifests
 }
 
-func (t *targets) newest(
+func NewReader(
+	arrow Arrow,
+	manifests Manifests,
+) Reader {
+	return &reader{arrow: arrow, manifests: manifests}
+}
+
+func (r *reader) Newest(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (manifest.Fetched, error) {
-	target, err := t.arrow.FetchVersion(ctx, job.SwitchTo)
+	target, err := r.arrow.FetchVersion(ctx, job.SwitchTo)
 	if err != nil {
 		return manifest.Fetched{}, err
 	}
-	if err := t.manifests.KeepTarget(job.Namespace, target); err != nil {
+	if err := r.manifests.KeepTarget(job.Namespace, target); err != nil {
 		return manifest.Fetched{}, err
 	}
 	return target, nil
 }
 
-func (t *targets) again(
+func (r *reader) Again(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (manifest.Fetched, error) {
-	known, err := t.of(ctx, job)
+	known, err := r.Of(ctx, job)
 	if err != nil {
 		return manifest.Fetched{}, err
 	}
-	target, err := t.arrow.RefetchVersion(ctx, job.SwitchTo, job.Target)
+	target, err := r.arrow.RefetchVersion(ctx, job.SwitchTo, job.Target)
 	if err != nil {
 		return manifest.Fetched{}, err
 	}
 	target.Arrow.SelectorKind = known.Arrow.SelectorKind
 	target.Arrow.Resolved = known.Arrow.Resolved
-	if err := t.manifests.KeepTarget(job.Namespace, target); err != nil {
+	if err := r.manifests.KeepTarget(job.Namespace, target); err != nil {
 		return manifest.Fetched{}, err
 	}
 	return target, nil
 }
 
-func (t *targets) of(
+func (r *reader) Of(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (manifest.Fetched, error) {
-	kept := t.manifests.Target(job.Namespace, job.Target)
+	kept := r.manifests.Target(job.Namespace, job.Target)
 	if kept != nil {
 		return *kept, nil
 	}
-	target, err := t.newest(ctx, job)
+	target, err := r.Newest(ctx, job)
 	if err != nil {
 		return manifest.Fetched{}, err
 	}

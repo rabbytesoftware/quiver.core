@@ -8,9 +8,11 @@ import (
 	"sync"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/admission"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/grip"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/moving"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/stepping"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/version"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
@@ -20,60 +22,11 @@ import (
 )
 
 type Retarget interface {
-	Plan(
-		ctx context.Context,
-		job downloadjob.Job,
-	) (planned downloadjob.Job, isInstalled bool, err error)
-	Rename(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	Orders(
-		ctx context.Context,
-		job downloadjob.Job,
-	) ([]domainRuntime.RunOrder, error)
-	Judge(
-		ctx context.Context,
-		job downloadjob.Job,
-	) (target domain.Available, moved bool, err error)
-	Retired(
-		ctx context.Context,
-		job downloadjob.Job,
-	) ([]domain.Namespace, error)
-	CarryOut(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	Hold(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	Record(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	Restore(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	Refresh(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	RefreshVersion(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (version *domain.Arrow, isSwitching bool, err error)
-	Cancel(
-		jobID string,
-	) (isCancelled bool)
-	FinishRenames(
-		ctx context.Context,
-		jobs []downloadjob.Job,
-	)
-	TakeEnd(
-		run domainRuntime.ArrowRuntime,
-	) (isOwn bool)
+	Planning
+	Performing
+	Concluding
+	Holding
+	Steering
 }
 
 type retarget struct {
@@ -81,9 +34,9 @@ type retarget struct {
 	runtime   Runtime
 	deps      Deps
 	needs     Needs
-	admission *admission
+	admission admission.Admission
 	moving    moving.Moving
-	targets   *targets
+	versions  version.Reader
 	grip      grip.Grip
 	stepping  stepping.Stepping
 	names     grip.Names
@@ -96,11 +49,11 @@ type retarget struct {
 func New(
 	arrow Arrow,
 	runtime Runtime,
-	folders Folders,
-	ports Ports,
+	folders moving.Folders,
+	ports moving.Ports,
 	deps Deps,
 	targetDeps TargetDeps,
-	manifests Manifests,
+	manifests version.Manifests,
 	jobs Jobs,
 	names grip.Names,
 	needs Needs,
@@ -108,15 +61,14 @@ func New(
 		ns domain.Namespace,
 	) bool,
 ) Retarget {
-	targets := &targets{arrow: arrow, manifests: manifests}
 	return &retarget{
 		arrow:     arrow,
 		runtime:   runtime,
 		deps:      deps,
 		needs:     needs,
-		admission: &admission{arrow: arrow, runtime: runtime, deps: deps, targetDeps: targetDeps, settling: settling},
+		admission: admission.New(arrow, runtime, deps, targetDeps, settling),
 		moving:    moving.New(arrow, runtime, folders, ports, targetDeps),
-		targets:   targets,
+		versions:  version.NewReader(arrow, manifests),
 		grip:      grip.New(names),
 		stepping:  stepping.New(),
 		names:     names,
@@ -129,22 +81,22 @@ func (r *retarget) Plan(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (planned downloadjob.Job, isInstalled bool, err error) {
-	target, err := r.targets.newest(ctx, job)
+	target, err := r.versions.Newest(ctx, job)
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("switch: %w", err)
 	}
 	job.SwitchTo = target.Arrow.Namespace
 	job.Target = target.Release
-	plan, err := r.admission.admit(ctx, job, target)
+	plan, err := r.admission.Admit(ctx, job, target)
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("switch: %w", err)
 	}
-	job.Retired = plan.retired
+	job.Retired = plan.Retired
 	job.Needed, err = r.deps.HasInstalledDependent(ctx, job.Namespace)
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("switch: who needs %s: %w", job.Namespace, err)
 	}
-	return job, plan.isInstalled, nil
+	return job, plan.IsInstalled, nil
 }
 
 func (r *retarget) Rename(
@@ -162,15 +114,15 @@ func (r *retarget) Rename(
 	if isWaiting {
 		return fmt.Errorf("switch: %w", apperrors.NewStateViolation("switch", "waiting for its "+string(other.Verb)))
 	}
-	target, err := r.targets.of(ctx, job)
+	target, err := r.versions.Of(ctx, job)
 	if err != nil {
 		return fmt.Errorf("switch: %w", err)
 	}
-	plan, err := r.admission.admit(ctx, job, target)
+	plan, err := r.admission.Admit(ctx, job, target)
 	if err != nil {
 		return fmt.Errorf("switch: %w", err)
 	}
-	if plan.isInstalled {
+	if plan.IsInstalled {
 		return fmt.Errorf("switch: %w", apperrors.NewStateViolation("switch", "installed"))
 	}
 	if err := r.moving.Rename(ctx, job.Namespace, job.SwitchTo, releaseOf(target)); err != nil {
@@ -191,7 +143,7 @@ func (r *retarget) Orders(
 	if err != nil {
 		return nil, fmt.Errorf("switch: %w", err)
 	}
-	return append(orders, orderAt(job, target.Arrow)), nil
+	return append(orders, admission.OrderOf(job, target.Arrow)), nil
 }
 
 func (r *retarget) compare(
@@ -202,11 +154,11 @@ func (r *retarget) compare(
 	if err != nil {
 		return manifest.Fetched{}, nil, nil, fmt.Errorf("switch: get runtime of %s: %w", job.Namespace, err)
 	}
-	target, err = r.targets.of(ctx, job)
+	target, err = r.versions.Of(ctx, job)
 	if err != nil {
 		return manifest.Fetched{}, nil, nil, fmt.Errorf("switch: %w", err)
 	}
-	added, retired, err = r.admission.compare(ctx, job.Namespace, rt, target.Arrow)
+	added, retired, err = r.admission.Compare(ctx, job.Namespace, rt, target.Arrow)
 	if err != nil {
 		return manifest.Fetched{}, nil, nil, fmt.Errorf("switch: %w", err)
 	}
@@ -217,7 +169,7 @@ func (r *retarget) Judge(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (target domain.Available, moved bool, err error) {
-	newest, err := r.targets.newest(ctx, job)
+	newest, err := r.versions.Newest(ctx, job)
 	if err != nil {
 		slog.WarnContext(ctx, "switch: is the version still the same, taking the one that was downloaded",
 			"ns", job.SwitchTo, "ref", job.Target.Ref, "err", err)
@@ -238,7 +190,7 @@ func (r *retarget) Refresh(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	if _, err := r.targets.again(ctx, job); err != nil {
+	if _, err := r.versions.Again(ctx, job); err != nil {
 		return fmt.Errorf("switch: read the version again: %w", err)
 	}
 	return nil
@@ -252,7 +204,7 @@ func (r *retarget) RefreshVersion(
 	if !isSwitching {
 		return nil, false, nil
 	}
-	target, err := r.targets.again(ctx, job)
+	target, err := r.versions.Again(ctx, job)
 	if err != nil {
 		return nil, true, fmt.Errorf("switch: read the version again: %w", err)
 	}
@@ -315,18 +267,18 @@ func (r *retarget) run(
 	job downloadjob.Job,
 ) error {
 	r.runtime.LookForApps(ctx)
-	target, err := r.targets.of(ctx, job)
+	target, err := r.versions.Of(ctx, job)
 	if err != nil {
 		return err
 	}
-	plan, err := r.admission.admit(ctx, job, target)
+	plan, err := r.admission.Admit(ctx, job, target)
 	if err != nil {
 		return err
 	}
-	if !plan.isInstalled {
+	if !plan.IsInstalled {
 		return apperrors.NewStateViolation("switch", string(domain.ArrowStateAbsent))
 	}
-	err = r.runWith(ctx, job, target, plan.added)
+	err = r.runWith(ctx, job, target, plan.Added)
 	if err != nil && ctx.Err() == nil {
 		r.recordFailure(ctx, job, err)
 		r.takeBack(ctx, job)
@@ -362,7 +314,7 @@ func (r *retarget) runWith(
 		return fmt.Errorf("close the ports: %w", err)
 	}
 	r.markBegun(job.ID)
-	return r.deps.RunAwaited(ctx, orderAt(job, target.Arrow), r.runtime.BeginUpdate)
+	return r.deps.RunAwaited(ctx, admission.OrderOf(job, target.Arrow), r.runtime.BeginUpdate)
 }
 
 func (r *retarget) noteAdded(

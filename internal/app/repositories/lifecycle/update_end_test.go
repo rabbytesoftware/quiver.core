@@ -12,7 +12,7 @@ import (
 )
 
 type ownRuns struct {
-	retarget.Retarget
+	retarget.Steering
 
 	jobID string
 }

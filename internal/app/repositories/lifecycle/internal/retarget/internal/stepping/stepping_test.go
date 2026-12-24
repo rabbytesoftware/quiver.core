@@ -18,7 +18,7 @@ func TestStepping_AJobCanBeCancelledOnlyWhileItsStepsRun(
 	ctx, stop := context.WithCancelCause(t.Context())
 
 	assert.False(t, jobs.Cancel("a"))
-	jobs.Enter(job, stop)
+	leave := jobs.Enter(job, stop)
 	found, isRunning := jobs.Of(job.Namespace)
 	assert.Equal(t, job, found)
 	assert.True(t, isRunning)
@@ -26,7 +26,7 @@ func TestStepping_AJobCanBeCancelledOnlyWhileItsStepsRun(
 	assert.False(t, isRunning)
 	assert.True(t, jobs.Cancel("a"))
 	assert.ErrorIs(t, context.Cause(ctx), downloadjob.ErrCancelled)
-	jobs.Leave("a")
+	leave()
 
 	assert.False(t, jobs.Cancel("a"))
 }

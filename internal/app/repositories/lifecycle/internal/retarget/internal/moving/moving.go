@@ -15,6 +15,8 @@ import (
 )
 
 type Moving interface {
+	Renaming
+
 	GoOn(
 		ctx context.Context,
 		job downloadjob.Job,
@@ -22,25 +24,12 @@ type Moving interface {
 			ctx context.Context,
 		) (models.Release, error),
 	) error
-	Rename(
-		ctx context.Context,
-		from domain.Namespace,
-		to domain.Namespace,
-		release models.Release,
-	) error
 	TakeAway(
 		ctx context.Context,
 		owner domain.Namespace,
 		names []domain.Namespace,
 		kept []domain.Namespace,
 	) error
-	FinishRenames(
-		ctx context.Context,
-		hold func(
-			ctx context.Context,
-			names ...domain.Namespace,
-		) (letGo func(), err error),
-	)
 }
 
 type moving struct {
