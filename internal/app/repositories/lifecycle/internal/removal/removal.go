@@ -232,16 +232,25 @@ func (r *removal) removable(
 		return nil, err
 	}
 	for _, extension := range installed {
-		others, err := r.neededBy(ctx, extension, func(ns domain.Namespace) bool { return !slices.Contains(family, ns) })
-		if err != nil {
+		if err := r.requireUnneeded(ctx, extension, family, removed); err != nil {
 			return nil, err
-		}
-		if len(others) > 0 {
-			cause := apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, others)
-			return nil, &RemovalError{refused: extension, removed: removed, cause: cause}
 		}
 	}
 	return installed, nil
+}
+
+func (r *removal) requireUnneeded(
+	ctx context.Context,
+	extension domain.Namespace,
+	family []domain.Namespace,
+	removed []domain.Namespace,
+) error {
+	others, err := r.neededBy(ctx, extension, func(ns domain.Namespace) bool { return !slices.Contains(family, ns) })
+	if err != nil || len(others) == 0 {
+		return err
+	}
+	cause := apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, others)
+	return &RemovalError{refused: extension, removed: removed, cause: cause}
 }
 
 func (r *removal) neededBy(

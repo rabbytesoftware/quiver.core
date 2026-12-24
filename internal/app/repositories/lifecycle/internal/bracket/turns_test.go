@@ -24,36 +24,41 @@ func TestCarryOut_KeepsTheTurnUntilTheUpdateIsSettled(
 		{"of the arrow it extends", &domain.Extends{Arrow: server, Type: "map"}, server},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			f := availableFixture(domain.ArrowStateReady)
-			f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-				return &domain.Arrow{Namespace: ns, Extends: tc.extends}, nil
-			}
-			began := make(chan struct{})
-			f.runtime.BeginUpdateFn = func(context.Context, domainRuntime.RunOrder) error {
-				close(began)
-				return nil
-			}
-			uc, ended, settled := f.usecase(), make(chan error, 1), make(chan bool, 1)
-			go func() { ended <- uc.updater.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil)) }()
-			<-began
-
-			go func() {
-				done, err := uc.turns.Take(t.Context(), tc.parent)
-				assert.NoError(t, err)
-				settled <- uc.Settling(rollingRow)
-				done()
-			}()
-			gone, leave := context.WithCancel(t.Context())
-			leave()
-			_, held := uc.turns.Take(gone, tc.parent)
-			require.ErrorIs(t, held, context.Canceled)
-			uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeFailed))
-
-			assert.False(t, <-settled)
-			assert.Error(t, <-ended)
-		})
+		t.Run(tc.name, func(t *testing.T) { checkTurnOfAnUpdate(t, tc.extends, tc.parent) })
 	}
+}
+
+func checkTurnOfAnUpdate(
+	t *testing.T,
+	extends *domain.Extends,
+	parent domain.Namespace,
+) {
+	f, began := availableFixture(domain.ArrowStateReady), make(chan struct{})
+	f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: ns, Extends: extends}, nil
+	}
+	f.runtime.BeginUpdateFn = func(context.Context, domainRuntime.RunOrder) error {
+		close(began)
+		return nil
+	}
+	uc, ended, settled := f.usecase(), make(chan error, 1), make(chan bool, 1)
+	go func() { ended <- uc.updater.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil)) }()
+	<-began
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	_, held := uc.turns.Take(gone, parent)
+	require.ErrorIs(t, held, context.Canceled)
+	go func() {
+		done, err := uc.turns.Take(t.Context(), parent)
+		assert.NoError(t, err)
+		settled <- uc.Settling(rollingRow)
+		done()
+	}()
+
+	uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeFailed))
+
+	assert.False(t, <-settled)
+	assert.Error(t, <-ended)
 }
 
 func TestUpdater_WaitsForTheTurnBeforeItChangesAnything(

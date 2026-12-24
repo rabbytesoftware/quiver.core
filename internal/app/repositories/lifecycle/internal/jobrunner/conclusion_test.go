@@ -27,6 +27,16 @@ func (f *finishing) Finish(
 	return <-f.errs
 }
 
+func (f *finishing) isTried(
+	h *harness,
+	times int,
+) {
+	for range times {
+		assert.Equal(h.t, "a", <-f.tried)
+		h.runner.Wake()
+	}
+}
+
 func finishingHarness(
 	t *testing.T,
 	errs ...error,
@@ -61,10 +71,7 @@ func TestConclusion_OfARunThatEndedBeforeARestart(
 
 			h.start()
 
-			for range tc.errs {
-				assert.Equal(t, "a", <-core.tried)
-				h.runner.Wake()
-			}
+			core.isTried(h, len(tc.errs))
 			assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, h.reach("a", downloadjob.StageDone).Ending)
 		})
 	}

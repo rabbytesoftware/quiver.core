@@ -192,6 +192,19 @@ func TestNewestAccepted(
 	assert.ErrorIs(t, noRow, apperrors.ErrNotFound)
 }
 
+func findingNewer(
+	t *testing.T,
+	ahead domain.Available,
+	found *domain.Arrow,
+	err error,
+) func(context.Context, domain.Arrow, domain.Available, arrowstore.AcceptFunc) (*domain.Arrow, error) {
+	return func(_ context.Context, current domain.Arrow, asked domain.Available, _ arrowstore.AcceptFunc) (*domain.Arrow, error) {
+		assert.Equal(t, rollingNs(), current.Namespace)
+		assert.Equal(t, ahead, asked)
+		return found, err
+	}
+}
+
 func TestRecordAvailable_OfAnExtensionIsTheNewestNewerReleaseThatFits(
 	t *testing.T,
 ) {
@@ -210,11 +223,7 @@ func TestRecordAvailable_OfAnExtensionIsTheNewestNewerReleaseThatFits(
 		t.Run(tc.name, func(t *testing.T) {
 			axArrow, r := newTestAsynxArrow(t), &arrowStoreMocks.MockCQRS{}
 			seedExtension(t, axArrow)
-			r.NewerAcceptedFn = func(_ context.Context, current domain.Arrow, asked domain.Available, _ arrowstore.AcceptFunc) (*domain.Arrow, error) {
-				assert.Equal(t, rollingNs(), current.Namespace)
-				assert.Equal(t, *ahead, asked)
-				return tc.found, tc.readErr
-			}
+			r.NewerAcceptedFn = findingNewer(t, *ahead, tc.found, tc.readErr)
 			judge := func(domain.Arrow) (*domain.Available, bool, error) { return ahead, true, nil }
 
 			got, _, err := newTestable(r, axArrow, &mocks.Vault{}, nil).RecordAvailable(t.Context(), rollingNs(), judge)
