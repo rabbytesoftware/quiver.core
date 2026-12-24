@@ -1,10 +1,21 @@
-WORKING checks of ffc822eb (claude/atlantis-corejoin); preparing the switching
-2026-12-24T23:45:17Z
+FINISHED ffc822eb
+2026-12-24T23:53:29Z
 
 Open question
 - On which branch does the switching go? I'd make claude/atlantis-corejoin-switch from claude/atlantis-corejoin-downloads, as the downloads got one of their own on top of the output, so that each is a pull request by itself. Until this is answered the join stays on this machine. A first try of 0d4b9d51 on 526aa11d has about 100 files in conflict, because the switching stands on the downloads of 3313fd10.
 
 Report, code only.
+
+Join: output at 6ea4305c, ffc822eb, on claude/atlantis-corejoin
+Merged on 2b022e23 without a conflict; five files changed by both were read for sense, nothing changed by hand.
+
+Checks on ffc822eb
+- gofmt, build, vet for the three systems and the integration tag, golangci-lint from 62dbe360 (0 findings), build-docs (no difference): clean.
+- go test ./...: 286 packages passed, 1 failed, engine/netbridge with TestIsListenedOn and TestIsAnswered: no IPv6 here.
+- go test -race on the packages the merge changed: 7 passed. tests/integration with -race: 23 passed, none from the cache.
+- test-coverage in golang:1.26-alpine itself, as root, with the flags of ci.yml, the packages split over two containers: 286 passed, the same one failed; 97.0 % in all.
+- Not run on macOS or Windows.
+- netbridge.md says a shutdown leaves the runtime repository at least about 1.4 seconds; with eight phases in 10 seconds it is 1.25. Corrected on the downloads' branch only, to leave this commit as it is.
 
 Join: downloads, on claude/atlantis-corejoin-downloads
 432e2fdb merged on 2b022e23 as f3c684fc, 030ee638 as d0752e75, the output at 6ea4305c (ffc822eb) as 74f003c6; 526aa11d on top.
