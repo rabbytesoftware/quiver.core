@@ -104,7 +104,7 @@ func (c *Container) Shutdown(
 ) error {
 	var errs []error
 
-	c.stopWatchingVersions()
+	c.stopBackgroundWork()
 
 	if err := c.DrainUpdates(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("app container: %w", err))
@@ -125,13 +125,12 @@ func (c *Container) Shutdown(
 	return errors.Join(errs...)
 }
 
-// stopWatchingVersions ends the version check before anything drains: a
-// check writes to both aggregates.
-func (c *Container) stopWatchingVersions() {
+func (c *Container) stopBackgroundWork() {
 	if c.repos == nil {
 		return
 	}
 	c.repos.Arrow.StopWatchingVersions()
+	c.repos.Runtime.StopRenewal()
 }
 
 // DrainUpdates waits for the update commits still in flight; see

@@ -902,7 +902,29 @@ type MockGraph struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	DiffDepsFn func(old, new *domain.Arrow) graph.DepDiff
+	DiffDepsFn          func(old, new *domain.Arrow) graph.DepDiff
+	ServicesFn          func(ctx context.Context, ns domain.Namespace) ([]domain.Namespace, error)
+	ServiceDependentsFn func(ctx context.Context, ns domain.Namespace) ([]domain.Namespace, error)
+}
+
+func (m *MockGraph) Services(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	if m.ServicesFn != nil {
+		return m.ServicesFn(ctx, ns)
+	}
+	return nil, nil
+}
+
+func (m *MockGraph) ServiceDependents(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	if m.ServiceDependentsFn != nil {
+		return m.ServiceDependentsFn(ctx, ns)
+	}
+	return nil, nil
 }
 
 func (m *MockGraph) Resolve(
@@ -1360,6 +1382,26 @@ type MockLifecycle struct {
 	UpdateTargetFn func(ns domain.Namespace) (domain.Available, bool)
 	DrainFn        func(ctx context.Context) error
 	StartFn        func() error
+	MethodsFn      func(ctx context.Context, arrow domain.Arrow) ([]domain.MethodEntry, error)
+	StopUnneededFn func(ctx context.Context)
+}
+
+func (m *MockLifecycle) Methods(
+	ctx context.Context,
+	arrow domain.Arrow,
+) ([]domain.MethodEntry, error) {
+	if m.MethodsFn != nil {
+		return m.MethodsFn(ctx, arrow)
+	}
+	return nil, nil
+}
+
+func (m *MockLifecycle) StopUnneededServices(
+	ctx context.Context,
+) {
+	if m.StopUnneededFn != nil {
+		m.StopUnneededFn(ctx)
+	}
 }
 
 func (m *MockLifecycle) Install(ctx context.Context, ns domain.Namespace, vars map[string]string) (bool, error) {

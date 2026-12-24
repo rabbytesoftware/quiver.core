@@ -13,12 +13,7 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// Lifecycle orchestrates what moves an arrow through its runtime: installs
-// with their dependencies, uninstalls, executions, stops, and updates with
-// their per-row bracket and the commit that settles them.
 type Lifecycle interface {
-	// Install installs ns after its dependencies and reports whether it began
-	// an install: false when the row is already installed.
 	Install(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -35,9 +30,6 @@ type Lifecycle interface {
 		method string,
 		vars map[string]string,
 	) error
-	// Update updates ns to what is ahead of it and reports whether an update
-	// started: false when nothing is newer, an idempotent no-op no runtime
-	// event will follow.
 	Update(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -47,37 +39,25 @@ type Lifecycle interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// Reset forgets the runtime aggregate, clearing a runtime stuck in a
-	// transient state. The catalog entry (if any) is left intact so the arrow
-	// can be re-installed.
 	Reset(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// Recheck re-resolves what is ahead of ns. A row that is not installed is
-	// advanced to it in the catalog; an installed one is left where it is,
-	// since only Update runs the update steps that move it.
 	Recheck(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.UpdateResult, error)
-	// Settling reports whether an update of ns began and has not committed
-	// yet. Its runtime may already read ready or outdated: the commit that
-	// advances the row runs after the update's steps ended.
 	Settling(ns domain.Namespace) bool
-	// HoldBadge tells a version check whether to leave ns's badge alone:
-	// while ns settles, the row still names the target about to be stamped.
 	HoldBadge(ns domain.Namespace) bool
-	// UpdateTarget reports the target the update of ns in flight began
-	// toward: the release its run builds, whatever the row records since.
 	UpdateTarget(ns domain.Namespace) (domain.Available, bool)
-	// Drain waits for every update commit in flight and refuses new ones,
-	// so a shutdown never closes the stores under a commit. When ctx ends
-	// first it aborts them and reports why: those rows stay outdated and
-	// their next update runs again.
 	Drain(ctx context.Context) error
-	// Start subscribes the reactions to a runtime's end: the dependency
-	// cascades of a stop or an uninstall, and the settling of an update.
+	Methods(
+		ctx context.Context,
+		arrow domain.Arrow,
+	) ([]domain.MethodEntry, error)
+	StopUnneededServices(
+		ctx context.Context,
+	)
 	Start() error
 }
 
@@ -131,7 +111,7 @@ func New(
 		commits:  inFlight,
 		settler:  settler,
 		deps:     depsRunner,
-		updater:  bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner),
+		updater:  bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner, depsRunner),
 		advancer: bracket.NewAdvancer(arrow, runtime, graph, targets),
 	}
 }
@@ -204,6 +184,19 @@ func (l *lifecycle) UpdateTarget(ns domain.Namespace) (domain.Available, bool) {
 
 func (l *lifecycle) Drain(ctx context.Context) error {
 	return l.commits.Drain(ctx)
+}
+
+func (l *lifecycle) Methods(
+	ctx context.Context,
+	arrow domain.Arrow,
+) ([]domain.MethodEntry, error) {
+	return l.deps.Methods(ctx, arrow)
+}
+
+func (l *lifecycle) StopUnneededServices(
+	ctx context.Context,
+) {
+	l.deps.StopUnneeded(ctx)
 }
 
 func (l *lifecycle) Start() error {

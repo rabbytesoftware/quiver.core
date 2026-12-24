@@ -70,6 +70,17 @@ type Settler interface {
 	)
 }
 
+type Services interface {
+	RunWithServices(
+		ctx context.Context,
+		ns domain.Namespace,
+		begin func(ctx context.Context) error,
+	) error
+	StopUnneeded(
+		ctx context.Context,
+	)
+}
+
 // Deps is what a bracket needs from the dependency side of an update.
 type Deps interface {
 	StopIfRunning(

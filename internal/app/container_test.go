@@ -15,6 +15,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/adapter"
 	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/internal/readmodel"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
@@ -125,6 +126,20 @@ func TestContainer_Shutdown_NilRepositories_ReturnsNil(t *testing.T) {
 	c := &Container{}
 
 	require.NoError(t, c.Shutdown(context.Background()))
+}
+
+func TestContainer_StopBackgroundWork(
+	t *testing.T,
+) {
+	var stopped []string
+	c := &Container{repos: &repositories.Container{
+		Arrow:   &ucmocks.MockArrow{StopWatchingVersionsFn: func() { stopped = append(stopped, "version checks") }},
+		Runtime: &ucmocks.MockRuntime{StopRenewalFn: func() { stopped = append(stopped, "renewal of ports") }},
+	}}
+
+	c.stopBackgroundWork()
+
+	assert.Equal(t, []string{"version checks", "renewal of ports"}, stopped)
 }
 
 func TestContainer_Shutdown_DelegatesToRepositories(t *testing.T) {

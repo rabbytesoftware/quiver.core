@@ -41,6 +41,10 @@ type Arrow interface {
 }
 
 type Runtime interface {
+	ServiceRuntime
+	Methods(
+		arrow domain.Arrow,
+	) []domain.MethodEntry
 	GetState(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -52,12 +56,6 @@ type Runtime interface {
 	BeginInstall(
 		ctx context.Context,
 		ns domain.Namespace,
-		vars map[string]string,
-	) error
-	BeginExecution(
-		ctx context.Context,
-		ns domain.Namespace,
-		method string,
 		vars map[string]string,
 	) error
 	BeginStop(
@@ -81,7 +79,29 @@ type Runtime interface {
 	) error
 }
 
+type ServiceRuntime interface {
+	BeginService(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	ServiceRuns(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
+}
+
+type ServiceGraph interface {
+	Services(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+	ServiceDependents(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+}
+
 type Graph interface {
+	ServiceGraph
 	Resolve(
 		ctx context.Context,
 		ns domain.Namespace,

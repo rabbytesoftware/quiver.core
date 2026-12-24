@@ -40,11 +40,12 @@ type Updater interface {
 }
 
 type updater struct {
-	arrow   Arrow
-	runtime Runtime
-	targets Targets
-	settler Settler
-	deps    Deps
+	arrow    Arrow
+	runtime  Runtime
+	targets  Targets
+	settler  Settler
+	deps     Deps
+	services Services
 }
 
 func NewUpdater(
@@ -53,13 +54,15 @@ func NewUpdater(
 	targets Targets,
 	settler Settler,
 	deps Deps,
+	services Services,
 ) Updater {
 	return &updater{
-		arrow:   arrow,
-		runtime: runtime,
-		targets: targets,
-		settler: settler,
-		deps:    deps,
+		arrow:    arrow,
+		runtime:  runtime,
+		targets:  targets,
+		settler:  settler,
+		deps:     deps,
+		services: services,
 	}
 }
 
@@ -74,11 +77,16 @@ func (u *updater) Execute(
 		return fmt.Errorf("execute: %w", err)
 	}
 
-	if method == domain.MethodUpdate {
-		_, err := u.executeUpdate(ctx, ns, vars)
+	begin := func(ctx context.Context) error { return u.runtime.BeginExecution(ctx, ns, method, vars) }
+	switch method {
+	case domain.MethodUpdate:
+		_, err = u.executeUpdate(ctx, ns, vars)
 		return err
+	case domain.MethodExecute:
+		return u.services.RunWithServices(ctx, ns, begin)
+	default:
+		return begin(ctx)
 	}
-	return u.runtime.BeginExecution(ctx, ns, method, vars)
 }
 
 func (u *updater) Update(
@@ -101,6 +109,7 @@ func (u *updater) Reset(
 		return fmt.Errorf("reset: %w", err)
 	}
 	u.targets.Take(ns)
+	u.services.StopUnneeded(ctx)
 	return nil
 }
 

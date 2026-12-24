@@ -65,5 +65,6 @@ func ArrowDetailDTOFrom(
 		LastReturn:      ReturnDTOFrom(a.LastReturn),
 		Origin:          a.Origin,
 		Inference:       InferenceDTOFrom(a.Generator),
+		Methods:         method.DTOsFrom(a.Methods),
 	}
 }

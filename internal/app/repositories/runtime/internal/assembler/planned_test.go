@@ -110,6 +110,12 @@ func assemblerThatFails(
 	}
 }
 
+func arrowThatFails(
+	err error,
+) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	return func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, err }
+}
+
 func TestNewPlanned_ErrorsPassThrough(
 	t *testing.T,
 ) {
@@ -123,8 +129,7 @@ func TestNewPlanned_ErrorsPassThrough(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, tc.arrowErr }
-			planned := assembler.NewPlanned(assemblerThatFails(tc.assembleErr), getArrow, opensGamePort, domain.OSDarwinARM64)
+			planned := assembler.NewPlanned(assemblerThatFails(tc.assembleErr), arrowThatFails(tc.arrowErr), opensGamePort, domain.OSDarwinARM64)
 
 			_, err := planned.Assemble(t.Context(), "github.com/user/tool@v1.0.0", domain.MethodInstall, nil)
 
