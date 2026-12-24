@@ -350,7 +350,7 @@ func (p *baseProcess) isFirstGone(
 	case err := <-ended:
 		return p.saw(ctx, err)
 	case isGone := <-isOver:
-		return isGone && p.saw(ctx, <-ended)
+		return isGone && hasEnded(p.started.PID) && p.saw(ctx, <-ended)
 	}
 }
 

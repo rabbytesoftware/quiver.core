@@ -151,6 +151,23 @@ func TestLeave_SaysWhatIsStillRunning(
 	assert.Equal(t, left, exec.Left())
 }
 
+func answering(
+	err error,
+) func(
+	ev Event,
+) {
+	return func(
+		ev Event,
+	) {
+		ev.Answer(err)
+	}
+}
+
+func silent(
+	Event,
+) {
+}
+
 func TestRecord_WaitsForTheAnswerOrTheEnd(
 	t *testing.T,
 ) {
@@ -163,9 +180,9 @@ func TestRecord_WaitsForTheAnswerOrTheEnd(
 		)
 		want error
 	}{
-		"it is saved":        {t.Context(), func(ev Event) { ev.Answer(nil) }, nil},
-		"it can't be saved":  {t.Context(), func(ev Event) { ev.Answer(assert.AnError) }, assert.AnError},
-		"nobody answers any": {over, func(Event) {}, context.Canceled},
+		"it is saved":        {t.Context(), answering(nil), nil},
+		"it can't be saved":  {t.Context(), answering(assert.AnError), assert.AnError},
+		"nobody answers any": {over, silent, context.Canceled},
 	}
 
 	for name, tc := range tests {

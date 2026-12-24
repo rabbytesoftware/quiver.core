@@ -49,7 +49,11 @@ func findable(
 	if !filepath.IsAbs(program) {
 		program = filepath.Join(cmd.Dir, program)
 	}
-	_, err := exec.LookPath(program)
+	program, err := filepath.Abs(program)
+	if err != nil {
+		return errors.Join(cmd.Err, err)
+	}
+	_, err = exec.LookPath(program)
 	return errors.Join(cmd.Err, err)
 }
 
