@@ -38,3 +38,6 @@ At cd15a986: internal/engine/transcript/internal/archive/leaving.go, Rename does
 4. The limits in your report are faults to fix too: a switch whose step hangs can be ended by the person; when Core ends between writing the new row and removing the old one, the switch goes on at the next start; a wrong checksum in the middle of the steps gets the one retry an update gets; a dependency left because its name was held goes later; TestFollow_AnotherOneCarriesTheProgramOn that failed once: find the cause.
 5. The finding of the linter in internal/api/v0/starting/starting.go:113 is handled where it came from.
 Every fault that is found gets fixed, with a test, also a rare one. Nothing goes on a list of things known and left, except what the points here say to leave.
+
+## 18:46Z
+At b756daad: internal/app/repositories/internal/manifestrefresh/switches.go declares three types (refreshSwitch, Switches, switches). One type a file, each with its test beside it where the rule asks.
