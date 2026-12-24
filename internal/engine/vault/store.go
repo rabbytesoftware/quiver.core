@@ -204,14 +204,20 @@ func (s *store) cachedNamespace(metaName string) (domain.Namespace, bool) {
 	return domain.Namespace(decoded), err == nil
 }
 
-func (s *store) WorkDir(
-	_ context.Context,
+func (s *store) WorkDirPath(
 	ns domain.Namespace,
 ) (string, error) {
 	if err := ns.Validate(); err != nil {
 		return "", ErrInvalidNamespace
 	}
-	dir, err := s.namespacePath(ns)
+	return s.namespacePath(ns)
+}
+
+func (s *store) WorkDir(
+	_ context.Context,
+	ns domain.Namespace,
+) (string, error) {
+	dir, err := s.WorkDirPath(ns)
 	if err != nil {
 		return "", err
 	}
