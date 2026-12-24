@@ -439,3 +439,50 @@ func TestRecover_SavedWithoutABirth_IsTakenBackOnlyWhenItIsRecognised(
 		})
 	}
 }
+
+func TestRecover_TheRecordedProcessIsGone_WhoGoesOnInItsPlaceIsTakenUp(
+	t *testing.T,
+) {
+	next := started(stepPID)
+	next.First, next.Group = program(arrowPID), arrowPID
+	window := next
+	window.HasInterface = true
+	tests := map[string]struct {
+		row   domainRuntime.ArrowRuntime
+		next  *domainRuntime.Process
+		state domain.ArrowState
+		saved *domainRuntime.Process
+		ended []int
+	}{
+		"running": {
+			row:  withProcess(rowOf(domain.ArrowStateRunning, domain.MethodExecute, arrowPID, plainSteps()), false),
+			next: &next, state: domain.ArrowStateRunning, saved: &next,
+		},
+		"stopping": {
+			row:  withProcess(rowOf(domain.ArrowStateStopping, domain.MethodStop, 0, plainSteps()), false),
+			next: &next, state: domain.ArrowStateRunning, saved: &next,
+		},
+		"running, with an interface": {
+			row:  withProcess(rowOf(domain.ArrowStateRunning, domain.MethodExecute, arrowPID, windowSteps()), true),
+			next: &window, state: domain.ArrowStateReady, ended: []int{stepPID},
+		},
+		"nobody goes on": {
+			row:   withProcess(rowOf(domain.ArrowStateRunning, domain.MethodExecute, arrowPID, plainSteps()), false),
+			state: domain.ArrowStateReady,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			m := &machine{alive: map[int]bool{stepPID: true}, successor: tc.next}
+
+			_, got := recoverRow(t, m, tc.row)
+
+			assert.Equal(t, tc.state, got.State)
+			assert.Equal(t, tc.saved, got.Process)
+			assert.Equal(t, tc.ended, m.ended)
+			assert.Equal(t, tc.state == domain.ArrowStateRunning, m.runs[stepPID] != nil)
+		})
+	}
+}

@@ -83,6 +83,42 @@ func (darwin) IsRunning(
 	return err == nil && proc.Proc.P_stat != zombie && identityOf(proc) == process
 }
 
+func (darwin) Successors(
+	process domainRuntime.Process,
+) ([]domainRuntime.ProcessID, error) {
+	if process.Group <= 0 {
+		return nil, nil
+	}
+	members, err := membersOf(process.Group)
+	if err != nil {
+		return nil, err
+	}
+	return successorsOf(members, process.ProcessID), nil
+}
+
+func membersOf(
+	group int,
+) ([]member, error) {
+	procs, err := unix.SysctlKinfoProcSlice(oneGroup, group)
+	if err != nil {
+		return nil, fmt.Errorf("proclist: group %d: %w", group, err)
+	}
+	members := make([]member, 0, len(procs))
+	for i := range procs {
+		members = append(members, member{ProcessID: identityOf(&procs[i]), hasEnded: procs[i].Proc.P_stat == zombie})
+	}
+	return members, nil
+}
+
+func beganAfter(
+	one domainRuntime.ProcessID,
+	other domainRuntime.ProcessID,
+) bool {
+	began, err := strconv.ParseInt(one.Birth, 10, 64)
+	otherBegan, otherErr := strconv.ParseInt(other.Birth, 10, 64)
+	return errors.Join(err, otherErr) == nil && began >= otherBegan
+}
+
 func (d darwin) Family(
 	process domainRuntime.Process,
 	known []domainRuntime.ProcessID,
@@ -91,14 +127,9 @@ func (d darwin) Family(
 	if group <= 0 {
 		return runningOf(d, known), nil
 	}
-	procs, err := unix.SysctlKinfoProcSlice(oneGroup, group)
+	members, err := membersOf(group)
 	if err != nil {
-		return nil, fmt.Errorf("proclist: group %d: %w", group, err)
-	}
-
-	members := make([]member, 0, len(procs))
-	for i := range procs {
-		members = append(members, member{ProcessID: identityOf(&procs[i]), hasEnded: procs[i].Proc.P_stat == zombie})
+		return nil, err
 	}
 	if family, isOurs := familyOf(members, known); isOurs {
 		return family, nil

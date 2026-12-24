@@ -1,0 +1,29 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.held-launcher
+  description: Arrow whose launcher ends when it is told to and leaves another program behind
+variables:
+  - name: GATES
+    description: Folder with the pipes its programs wait at
+    type: string
+    default: "."
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          command: echo installed
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+      execute:
+        - type: run
+          command: cat "${GATES}/leave" & exec 3> "${GATES}/launcher"; echo "left $! of $$"; read line < "${GATES}/go"
+          title: Launch
+      stop:
+        - type: signal
+          signal: graceful
+          timeout: 60s
+          title: Ask

@@ -3,7 +3,11 @@
 package killed_test
 
 import (
+	"errors"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -154,6 +158,31 @@ func (s *KilledSuite) TestRunning_IsTakenBack_AndStopReachesIt() {
 	s.Equal(http.StatusAccepted, client.Stop(sc.ns))
 	env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
 	s.False(env.ProcessAlive(pid))
+}
+
+func (s *KilledSuite) TestRunning_TheLauncherEndsWhileCoreIsDown_WhatItLeftIsTakenUp() {
+	sc := s.scene("held-launcher").installed()
+	gates := kit.Pipes(s.T(), "leave", "launcher", "go")
+	launcher, err := os.OpenFile(filepath.Join(gates, "launcher"), os.O_RDWR, 0)
+	s.Require().NoError(err)
+	s.Require().Equal(http.StatusAccepted, sc.client.Execute(sc.ns, "execute", map[string]string{"GATES": gates}))
+	first := sc.pidOf("execute")
+	left := kit.PrintedAsLeft(s.T(), sc.client, sc.ns, "execute")
+	itsEnd, err := os.Open(filepath.Join(gates, "launcher"))
+	s.Require().NoError(err)
+	s.Require().NoError(launcher.Close())
+	sc.daemon.Kill()
+	s.Require().NoError(os.WriteFile(filepath.Join(gates, "go"), []byte("go\n"), 0o600))
+	_, err = io.Copy(io.Discard, itsEnd)
+	s.Require().NoError(errors.Join(err, itsEnd.Close()))
+
+	env, client := sc.killed()
+
+	s.Equal(left, sc.processOf(client, "execute"))
+	s.NotEqual(first, left)
+	s.Equal(http.StatusAccepted, client.Stop(sc.ns))
+	env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
+	s.False(env.ProcessAlive(left))
 }
 
 func (s *KilledSuite) TestRunning_TheLauncherHasEnded_WhatItLeftIsTakenBack() {

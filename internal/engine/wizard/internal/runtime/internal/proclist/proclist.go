@@ -26,6 +26,9 @@ type Proclist interface {
 	Describe(
 		processes []domainRuntime.ProcessID,
 	) []Entry
+	Successors(
+		process domainRuntime.Process,
+	) ([]domainRuntime.ProcessID, error)
 	Family(
 		process domainRuntime.Process,
 		known []domainRuntime.ProcessID,

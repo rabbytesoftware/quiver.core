@@ -23,7 +23,13 @@ func Sighting(
 	if len(found) == 0 {
 		return runtime.Entry{}, false
 	}
-	return slices.MinFunc(found, oldestFirst), true
+	return Oldest(found), true
+}
+
+func Oldest(
+	programs []runtime.Entry,
+) runtime.Entry {
+	return slices.MinFunc(programs, oldestFirst)
 }
 
 func oldestFirst(

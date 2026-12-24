@@ -79,8 +79,12 @@ func (r *recovery) running(
 		r.recognise(ctx, ns, rt, process.PID)
 		return
 	}
-	if rt.Execution == nil || !r.processes.IsSameProcess(process.ProcessID) {
+	if rt.Execution == nil {
 		r.interrupt(ctx, ns, rt)
+		return
+	}
+	if !r.processes.IsSameProcess(process.ProcessID) {
+		r.succeed(ctx, ns, rt, *process)
 		return
 	}
 	if !process.HasInterface {
@@ -107,8 +111,12 @@ func (r *recovery) stopping(
 		r.recognise(ctx, ns, rt, process.PID)
 		return
 	}
-	if rt.Process == nil || !r.processes.IsSameProcess(process.ProcessID) {
+	if rt.Process == nil {
 		r.interrupt(ctx, ns, rt)
+		return
+	}
+	if !r.processes.IsSameProcess(process.ProcessID) {
+		r.succeed(ctx, ns, rt, *process)
 		return
 	}
 	if !process.HasInterface {
@@ -261,6 +269,20 @@ func (r *recovery) recognise(
 	case wizardPkg.RecognitionArrow:
 		r.takeUp(ctx, ns, rt, process)
 	}
+}
+
+func (r *recovery) succeed(
+	ctx context.Context,
+	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
+	process domainRuntime.Process,
+) {
+	next, isThere := r.processes.Successor(ctx, process)
+	if !isThere {
+		r.interrupt(ctx, ns, rt)
+		return
+	}
+	r.takeUp(ctx, ns, rt, next)
 }
 
 func (r *recovery) takeUp(

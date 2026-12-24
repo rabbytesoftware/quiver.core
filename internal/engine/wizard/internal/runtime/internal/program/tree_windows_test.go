@@ -54,6 +54,12 @@ func (nobodyRuns) Describe(
 	return nil
 }
 
+func (nobodyRuns) Successors(
+	domainRuntime.Process,
+) ([]domainRuntime.ProcessID, error) {
+	return nil, nil
+}
+
 func (n nobodyRuns) Family(
 	domainRuntime.Process,
 	[]domainRuntime.ProcessID,

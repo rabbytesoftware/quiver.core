@@ -98,6 +98,12 @@ func (system) IsRunning(
 	return err == nil && identityOf(process.PID, started) == process && !hasEnded(held)
 }
 
+func (system) Successors(
+	domainRuntime.Process,
+) ([]domainRuntime.ProcessID, error) {
+	return nil, nil
+}
+
 func (system) Family(
 	process domainRuntime.Process,
 	known []domainRuntime.ProcessID,

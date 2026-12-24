@@ -209,3 +209,35 @@ func TestLinux_TakenSince_IsWhenNumbersBeganToBeGiven(
 	require.NoError(t, err)
 	assert.Equal(t, time.Unix(1900, 0), since, "a container began later than its machine")
 }
+
+func TestLinux_Successors_AreInItsGroupAndBeganAfterIt(
+	t *testing.T,
+) {
+	list := table(t, thisBoot, runningStat)
+	before, after := domainRuntime.ProcessID{PID: 6, Birth: thisBoot + "/200"}, domainRuntime.ProcessID{PID: 6, Birth: thisBoot + "/300"}
+	tests := map[string]struct {
+		process domainRuntime.ProcessID
+		group   int
+		want    []domainRuntime.ProcessID
+	}{
+		"it began after it":        {before, 5, []domainRuntime.ProcessID{seven}},
+		"it began before it":       {after, 5, []domainRuntime.ProcessID{}},
+		"another start":            {domainRuntime.ProcessID{PID: 6, Birth: "another/200"}, 5, []domainRuntime.ProcessID{}},
+		"nobody knows when it was": {domainRuntime.ProcessID{PID: 6}, 5, []domainRuntime.ProcessID{}},
+		"another group":            {before, 4, []domainRuntime.ProcessID{}},
+		"no group was recorded":    {before, 0, nil},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			got, err := list.Successors(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: tc.process, Group: tc.group}})
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	_, err := linux{table: os.DirFS(t.TempDir())}.Successors(domainRuntime.Process{Family: domainRuntime.Family{Group: 5}})
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}

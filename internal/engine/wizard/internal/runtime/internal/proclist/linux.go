@@ -102,6 +102,19 @@ func (l linux) IsRunning(
 	return errors.Join(bootErr, err) == nil && !found.hasEnded && found.identity(boot) == process
 }
 
+func (l linux) Successors(
+	process domainRuntime.Process,
+) ([]domainRuntime.ProcessID, error) {
+	if process.Group <= 0 {
+		return nil, nil
+	}
+	members, err := l.membersOf(process.Group)
+	if err != nil {
+		return nil, fmt.Errorf("proclist: group %d: %w", process.Group, err)
+	}
+	return successorsOf(members, process.ProcessID), nil
+}
+
 func (l linux) Family(
 	process domainRuntime.Process,
 	known []domainRuntime.ProcessID,
