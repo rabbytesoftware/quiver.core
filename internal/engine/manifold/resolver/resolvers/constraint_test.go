@@ -3,7 +3,6 @@ package resolvers
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path"
 	"testing"
 	"time"
@@ -471,14 +470,5 @@ func TestHighestMatch_ChannelWordPrefixedTagsRankByTheChannelOrder(t *testing.T)
 				t.Errorf("HighestMatch(%v, %q) = %q, %v, %v; want %q", tc.tags, tc.pattern, got, ok, err, tc.want)
 			}
 		})
-	}
-}
-
-func requireGit(
-	t *testing.T,
-) {
-	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git CLI not installed")
 	}
 }
