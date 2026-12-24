@@ -242,3 +242,9 @@ CI on windows-latest with the output at 7c82d6d6, two failures that come now and
 On bb6f9892, depth over the limit (2, tests 3):
 - internal/core/shutdown/shutdown.go:59 (sharesOf): the func literal returned inside the `if` is 3 levels. Name it outside.
 - internal/core/shutdown/shutdown_test.go:222 (TestSplit_APhaseGetsItsShareOfWhatIsLeftWhenItBegins): 4 levels. Build the phases in a helper.
+
+## 23:03Z
+CI ran on macos-latest for the first time, with the output at 7c82d6d6. Two tests fail there, both by the test's own fault; mend them with the others:
+81. `TestLeash_LetRun_GivesTheProgramWhatItHadWithoutIt` (leash_unix_test.go:55): the same lines in another order. macOS's sh puts `_=/usr/bin/env` elsewhere in what `env` prints once a line was read before. Compare the variables as a set and the line of `echo` on its own, so a variable that is missing, added or changed still fails.
+82. `TestInstall_StartsTheAppItPutThere_IsNotHeldByIt` (wizard_unix_test.go:200): "nothing runs from .../bin/app". By reading: the step's shell forks and ends, and the child has not become the program yet when the list of what runs is read once; macOS looks at a program it never saw for a while before it starts it. The program says over a pipe that it runs, and only then is the list read; no wait on time and no reading again and again. Look whether other tests ask what runs right after a `&` in the same way (`requireRunningFrom`, `endOf`, `awaitProgram`).
+The rest of the wizard and the process package passed there. The new rule of the owner, for everybody: never bring external libraries into Quiver's own code (no vendor folder, no copied or patched module).
