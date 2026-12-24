@@ -17,6 +17,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 )
 
+const clearLine = "\r\033[K"
+
 func newCLIDeps() commands.Deps {
 	return commands.Deps{
 		Version: version,
@@ -28,7 +30,7 @@ func newCLIDeps() commands.Deps {
 			if err != nil {
 				return err
 			}
-			mgr.Say = sayTo(os.Stderr)
+			mgr.Say = sayTo(os.Stderr, lineStartOf(os.Stderr))
 			return mgr.Ensure(ctx)
 		},
 	}
@@ -36,10 +38,20 @@ func newCLIDeps() commands.Deps {
 
 func sayTo(
 	stderr io.Writer,
+	lineStart string,
 ) func(
 	line string,
 ) {
-	return func(line string) { _, _ = fmt.Fprintln(stderr, "quiver:", line) }
+	return func(line string) { _, _ = fmt.Fprintln(stderr, lineStart+"quiver:", line) }
+}
+
+func lineStartOf(
+	stderr *os.File,
+) string {
+	if !fileIsTTY(stderr) {
+		return ""
+	}
+	return clearLine
 }
 
 func stdoutIsTTY() bool {

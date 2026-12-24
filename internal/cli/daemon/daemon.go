@@ -66,14 +66,16 @@ func (b *boundedBuffer) String() string {
 }
 
 type Manager struct {
-	Socket        string
-	Home          string
-	PIDFile       string
-	Start         func() (int, error)
-	HomeLock      string
-	BootTimeout   time.Duration
-	Quiet         time.Duration
-	Say           func(line string)
+	Socket      string
+	Home        string
+	PIDFile     string
+	Start       func() (int, error)
+	HomeLock    string
+	BootTimeout time.Duration
+	Quiet       time.Duration
+	Say         func(
+		line string,
+	)
 	CaptureStderr func() string
 
 	stderrPath string

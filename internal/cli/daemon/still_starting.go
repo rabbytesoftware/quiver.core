@@ -8,7 +8,9 @@ import (
 )
 
 type stillStarting struct {
-	say    func(line string)
+	say func(
+		line string,
+	)
 	from   time.Time
 	isSaid bool
 }
