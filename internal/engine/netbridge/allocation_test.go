@@ -133,16 +133,41 @@ func TestReserve_ThePersonsNumberComesBeforeADefault(
 func TestReserve_AProgramListensOnTheHeldNumberNow(
 	t *testing.T,
 ) {
+	free := freePorts(t, 3)
+	held, admin, other := free[0], free[1], free[2]
+	both := domainNetbridge.PortRequest{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolTCPUDP}
+	testCases := []struct {
+		name     string
+		requests []domainNetbridge.PortRequest
+	}{
+		{"without a number from the person", []domainNetbridge.PortRequest{tcp("GAME_PORT", other)}},
+		{"beside a number for another name", []domainNetbridge.PortRequest{tcp("GAME_PORT", other), chosen("ADMIN_PORT", other)}},
+		{"with the same number from the person", []domainNetbridge.PortRequest{chosen("GAME_PORT", held)}},
+		{"for another protocol", []domainNetbridge.PortRequest{both}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.reserve(t, game, tcp("GAME_PORT", held), tcp("ADMIN_PORT", admin))
+			listenOn(t, held)
+
+			err := f.Reserve(t.Context(), game, tc.requests)
+
+			assert.Equal(t, &domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: held}, takenIn(t, err))
+			assert.ElementsMatch(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", held), reserved("ADMIN_PORT", admin)}, f.ports(t, game))
+		})
+	}
+}
+
+func TestReserve_AProgramListensOnTheHeldNumberNow_ThePersonMovesIt(
+	t *testing.T,
+) {
 	f, free := newFixture(t), freePorts(t, 2)
 	f.reserve(t, game, tcp("GAME_PORT", free[0]))
 	listenOn(t, free[0])
 
-	err := f.Reserve(context.Background(), game, []domainNetbridge.PortRequest{chosen("GAME_PORT", free[0])})
-	taken, isTaken := errors.AsType[*domainNetbridge.PortTakenError](err)
-	require.True(t, isTaken)
-	assert.Equal(t, domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: free[0]}, *taken)
+	f.reserve(t, game, chosen("GAME_PORT", free[1]))
 
-	f.reserve(t, game, tcp("GAME_PORT", free[1]))
 	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[1])}, f.ports(t, game))
 }
 
@@ -192,6 +217,7 @@ func TestReserve_WhatTheRouterStillHasOpen(
 	t.Run("is the arrow's again when it wants it back", inBubble(takesBackWhatIsNotClosedYet))
 	t.Run("is no one else's until it is closed", inBubble(keepsWhatIsNotClosedFromOthers))
 	t.Run("isn't given out for another protocol", inBubble(keepsWhatIsNotClosedFromAnotherProtocol))
+	t.Run("doesn't move to change its protocol", inBubble(keepsItsNumberForAnotherProtocol))
 }
 
 func closesWhatIsLeft(
@@ -263,6 +289,22 @@ func keepsWhatIsNotClosedFromAnotherProtocol(
 	_, isTaken := errors.AsType[*domainNetbridge.PortTakenError](err)
 	assert.True(t, isTaken)
 	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[1])}, f.ports(t, game))
+}
+
+func keepsItsNumberForAnotherProtocol(
+	t *testing.T,
+) {
+	f, free := newFixture(t), freePorts(t, 1)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+	f.expose(t, game, "GAME_PORT")
+	f.router.Refuse(errRouter)
+	f.expose(t, game)
+	udp := domainNetbridge.PortRequest{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP}
+
+	err := f.Reserve(t.Context(), game, []domainNetbridge.PortRequest{udp})
+
+	assert.Equal(t, &domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: free[0]}, takenIn(t, err))
+	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}, f.ports(t, game))
 }
 
 func TestReserve_Concurrent_NeverHandsOutAPortTwice(

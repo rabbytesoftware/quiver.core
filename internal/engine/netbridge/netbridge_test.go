@@ -81,6 +81,7 @@ func TestStoresThatFail(
 	_, err := f.Ports(ctx, game)
 	require.ErrorIs(t, err, broken)
 	require.ErrorIs(t, f.Reserve(ctx, game, []domainNetbridge.PortRequest{tcp("GAME_PORT", 0)}), broken)
+	require.ErrorIs(t, f.CheckNumbers(ctx, game, []domainNetbridge.PortRequest{chosen("GAME_PORT", 9000)}), broken)
 	require.ErrorIs(t, f.Expose(ctx, game, nil), broken)
 	require.ErrorIs(t, f.Release(ctx, game), broken)
 	require.ErrorIs(t, f.Reassign(ctx, game, nightly), broken)
@@ -102,6 +103,7 @@ func TestStoreThatFailsOnce_IsReportedAndTheNextTryWorks(
 			return f.Reserve(context.Background(), game, []domainNetbridge.PortRequest{request})
 		}
 	}
+	udp := domainNetbridge.PortRequest{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP}
 	testCases := []struct {
 		name string
 		try  func(f fixture) error
@@ -110,6 +112,7 @@ func TestStoreThatFailsOnce_IsReportedAndTheNextTryWorks(
 		{name: "opening", try: exposing("GAME_PORT"), want: []domainNetbridge.ReservedPort{open("GAME_PORT", free[0])}},
 		{name: "closing", try: exposing(), want: []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}},
 		{name: "moving", try: reserving(chosen("GAME_PORT", free[1])), want: []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[1])}},
+		{name: "changing its protocol", try: reserving(udp), want: []domainNetbridge.ReservedPort{{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP, Number: free[0]}}},
 		{name: "adding", try: reserving(tcp("ADMIN_PORT", free[1])), want: []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0]), reserved("ADMIN_PORT", free[1])}},
 	}
 	for _, tc := range testCases {

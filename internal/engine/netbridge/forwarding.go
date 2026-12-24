@@ -76,8 +76,7 @@ func (n *netbridgeService) isWanted(
 ) bool {
 	n.recording.Lock()
 	defer n.recording.Unlock()
-	_, wanted := n.wanted[number]
-	return wanted
+	return n.needs(number)
 }
 
 func (n *netbridgeService) settle(
@@ -193,8 +192,7 @@ func (n *netbridgeService) recordClosed(
 	if err != nil {
 		return fmt.Errorf("close port %d: %w", number, err)
 	}
-	_, wantedAgain := n.wanted[number]
-	if port == nil || wantedAgain {
+	if port == nil || n.needs(number) {
 		return nil
 	}
 	err = n.record(ctx, closing(*port))

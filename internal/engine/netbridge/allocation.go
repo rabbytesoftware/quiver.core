@@ -25,13 +25,12 @@ func (n *netbridgeService) Reserve(
 	if err != nil {
 		return fmt.Errorf("reserve for %s: %w", owner, err)
 	}
-	leaving := slices.DeleteFunc(held, func(port ports.PortAllocation) bool { return !isLeft(port, requests) })
-	err = n.refuseUnlessFree(ctx, owner, requests, leaving)
+	err = n.refuse(ctx, owner, requests, held, nil)
 	if err != nil {
 		return fmt.Errorf("reserve for %s: %w", owner, err)
 	}
 	var failed []error
-	for _, port := range leaving {
+	for _, port := range leavingOf(held, requests) {
 		failed = append(failed, n.giveUp(ctx, port))
 	}
 	for _, request := range chosenFirst(requests) {
@@ -47,47 +46,6 @@ func chosenFirst(
 	others := slices.DeleteFunc(slices.Clone(requests), isChosen)
 	chosen := slices.DeleteFunc(slices.Clone(requests), func(request netbridge.PortRequest) bool { return !isChosen(request) })
 	return append(chosen, others...)
-}
-
-func isLeft(
-	port ports.PortAllocation,
-	requests []netbridge.PortRequest,
-) bool {
-	return slices.ContainsFunc(requests, func(request netbridge.PortRequest) bool {
-		return request.Name == port.Name && request.Chosen != 0 && request.Chosen != port.Port
-	})
-}
-
-func (n *netbridgeService) refuseUnlessFree(
-	ctx context.Context,
-	owner string,
-	requests []netbridge.PortRequest,
-	leaving []ports.PortAllocation,
-) error {
-	var refused []error
-	chosen := slices.DeleteFunc(chosenFirst(requests), func(request netbridge.PortRequest) bool { return request.Chosen == 0 })
-	for i, request := range chosen {
-		refused = append(refused, n.refusal(ctx, owner, request, chosen[:i], leaving))
-	}
-	return errors.Join(refused...)
-}
-
-func (n *netbridgeService) refusal(
-	ctx context.Context,
-	owner string,
-	request netbridge.PortRequest,
-	before []netbridge.PortRequest,
-	leaving []ports.PortAllocation,
-) error {
-	free, err := n.isFree(ctx, owner, request, request.Chosen, leaving)
-	if err != nil {
-		return err
-	}
-	isTwice := slices.ContainsFunc(before, func(other netbridge.PortRequest) bool { return other.Chosen == request.Chosen })
-	if isTwice || !free {
-		return &netbridge.PortTakenError{Name: request.Name, Number: request.Chosen}
-	}
-	return nil
 }
 
 func (n *netbridgeService) giveUp(
@@ -122,17 +80,14 @@ func (n *netbridgeService) reserve(
 	if held == nil {
 		return n.allocate(ctx, owner, request)
 	}
-	if n.isKept(*held, request) {
+	if held.Protocol == request.Protocol || n.needs(held.Port) {
 		return nil
 	}
-	err = n.giveUp(ctx, *held)
+	err = n.claim(ctx, owner, request, held.Port)
 	if err != nil {
 		return fmt.Errorf("reserve %s: %w", request.Name, err)
 	}
-	if held.Protocol != request.Protocol {
-		request.Preferred = held.Port
-	}
-	return n.allocate(ctx, owner, request)
+	return nil
 }
 
 func (n *netbridgeService) allocate(
@@ -151,14 +106,6 @@ func (n *netbridgeService) allocate(
 	return nil
 }
 
-func (n *netbridgeService) isKept(
-	held ports.PortAllocation,
-	request netbridge.PortRequest,
-) bool {
-	_, wanted := n.wanted[held.Port]
-	return wanted || held.Protocol == request.Protocol && !isListenedOn(held.Port, held.Protocol)
-}
-
 func (n *netbridgeService) pick(
 	ctx context.Context,
 	owner string,
@@ -168,14 +115,14 @@ func (n *netbridgeService) pick(
 		return request.Chosen, nil
 	}
 	if request.Preferred != 0 {
-		free, err := n.isFree(ctx, owner, request, request.Preferred, nil)
-		if err != nil || free && mayListen(request.Preferred, request.Protocol) {
+		free, err := n.isFree(ctx, owner, request, request.Preferred)
+		if err != nil || free {
 			return request.Preferred, err
 		}
 	}
 	for number := n.portStart; number <= n.portEnd; number++ {
-		free, err := n.isFree(ctx, owner, request, number, nil)
-		if err != nil || free && mayListen(number, request.Protocol) {
+		free, err := n.isFree(ctx, owner, request, number)
+		if err != nil || free {
 			return number, err
 		}
 	}
@@ -214,6 +161,19 @@ func (n *netbridgeService) isFree(
 	owner string,
 	request netbridge.PortRequest,
 	number int,
+) (bool, error) {
+	unclaimed, err := n.isUnclaimed(ctx, owner, request, number, nil)
+	if err != nil || !unclaimed {
+		return false, err
+	}
+	return !isListenedOn(number, request.Protocol) && mayListen(number, request.Protocol), nil
+}
+
+func (n *netbridgeService) isUnclaimed(
+	ctx context.Context,
+	owner string,
+	request netbridge.PortRequest,
+	number int,
 	leaving []ports.PortAllocation,
 ) (bool, error) {
 	if number < netbridge.MinPort || number > netbridge.MaxPort {
@@ -227,10 +187,7 @@ func (n *netbridgeService) isFree(
 	if err != nil {
 		return false, err
 	}
-	if known != nil && !isAvailable(*known, owner, request, leaving) {
-		return false, nil
-	}
-	return !isListenedOn(number, request.Protocol), nil
+	return known == nil || isAvailable(*known, owner, request, leaving), nil
 }
 
 func isAvailable(

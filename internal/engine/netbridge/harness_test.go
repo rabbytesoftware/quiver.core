@@ -145,6 +145,16 @@ func listenOn(
 	t.Cleanup(func() { _ = listener.Close() })
 }
 
+func takenIn(
+	t *testing.T,
+	err error,
+) *domainNetbridge.PortTakenError {
+	t.Helper()
+	taken, isTaken := errors.AsType[*domainNetbridge.PortTakenError](err)
+	require.True(t, isTaken, "%v", err)
+	return taken
+}
+
 func tcp(
 	name string,
 	preferred int,

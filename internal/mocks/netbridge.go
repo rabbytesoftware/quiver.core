@@ -24,6 +24,7 @@ type Netbridge struct {
 
 	mu       sync.Mutex
 	requests []netbridge.PortRequest
+	checked  []netbridge.PortRequest
 	reserved map[string][]netbridge.ReservedPort
 	released []string
 	calls    []string
@@ -40,16 +41,52 @@ func (m *Netbridge) Reserve(
 	if m.ReserveErr != nil {
 		return m.ReserveErr
 	}
-	taken := slices.IndexFunc(requests, func(request netbridge.PortRequest) bool {
-		return request.Chosen != 0 && slices.Contains(m.Taken, request.Chosen)
-	})
-	if taken >= 0 {
-		return &netbridge.PortTakenError{Name: requests[taken].Name, Number: requests[taken].Chosen}
+	err := m.refuse(owner, requests)
+	if err != nil {
+		return err
 	}
 	for _, request := range requests {
 		m.reserve(owner, request)
 	}
 	return nil
+}
+
+func (m *Netbridge) CheckNumbers(
+	_ context.Context,
+	owner string,
+	requests []netbridge.PortRequest,
+) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.checked = append(m.checked, requests...)
+	if m.PortsErr != nil {
+		return m.PortsErr
+	}
+	return m.refuse(owner, requests)
+}
+
+func (m *Netbridge) refuse(
+	owner string,
+	requests []netbridge.PortRequest,
+) error {
+	for _, request := range requests {
+		number := cmp.Or(request.Chosen, m.numberOf(owner, request.Name))
+		if number != 0 && slices.Contains(m.Taken, number) {
+			return &netbridge.PortTakenError{Name: request.Name, Number: number}
+		}
+	}
+	return nil
+}
+
+func (m *Netbridge) numberOf(
+	owner string,
+	name string,
+) int {
+	held := slices.IndexFunc(m.reserved[owner], func(port netbridge.ReservedPort) bool { return port.Name == name })
+	if held < 0 {
+		return 0
+	}
+	return m.reserved[owner][held].Number
 }
 
 func (m *Netbridge) reserve(
@@ -174,6 +211,12 @@ func (m *Netbridge) Requests() []netbridge.PortRequest {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.requests)
+}
+
+func (m *Netbridge) Checked() []netbridge.PortRequest {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.checked)
 }
 
 func (m *Netbridge) Released() []string {

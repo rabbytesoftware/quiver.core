@@ -29,6 +29,11 @@ type Netbridge interface {
 		owner string,
 		requests []netbridge.PortRequest,
 	) error
+	CheckNumbers(
+		ctx context.Context,
+		owner string,
+		requests []netbridge.PortRequest,
+	) error
 	Expose(
 		ctx context.Context,
 		owner string,
