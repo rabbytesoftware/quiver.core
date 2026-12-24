@@ -550,7 +550,7 @@ A job is `installing` from the moment its files are here until the arrow's row i
 
 A job that is still `queued` or `downloading` refuses neither. It is cancelled.
 
-When nobody can read the state of the job's arrow (`state_unreadable`), its job can be cancelled and the arrow removed at any stage.
+When nobody can read the state of the job's arrow (`state_unreadable`), its job can be cancelled and the arrow removed at any stage, once no step of that job for a dependency runs any more.
 
 Errors: 400 (no position, or a negative one), 404 (no such job), 422 (it isn't at the front, its steps started, or it is finished), 500.
 
