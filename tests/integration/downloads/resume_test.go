@@ -28,7 +28,7 @@ func (s *DownloadsSuite) TestResume_TheFileIsWholeWhateverTheServerDoes() {
 			quiver := env.CLIClient(s.T())
 			ns := s.addArrow(env, "resumed", installing(fetchStep(url, "file.bin")))
 			jobID := kit.Begin(s.T(), quiver, ns, "install")
-			kit.WaitReceived(s.T(), quiver, jobID, len(first)/2)
+			kit.WaitReceived(s.T(), quiver, jobID, int64(len(first)/2))
 
 			s.Require().NoError(quiver.PauseDownload(s.T().Context(), jobID))
 			files.WaitDropped()

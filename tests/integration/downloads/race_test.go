@@ -33,7 +33,7 @@ func (s *DownloadsSuite) atTheEndOfADownload(
 	url, release := files.ServeHalf(name, content)
 	quiver := env.CLIClient(s.T())
 	jobID = kit.Begin(s.T(), quiver, s.addArrow(env, name, installing(fetchStep(url, name))), "install")
-	kit.WaitReceived(s.T(), quiver, jobID, len(content)/2)
+	kit.WaitReceived(s.T(), quiver, jobID, int64(len(content)/2))
 	var both sync.WaitGroup
 	both.Go(release)
 	both.Go(func() { refused = order(s.T().Context(), jobID) })

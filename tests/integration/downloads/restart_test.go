@@ -34,7 +34,7 @@ func (s *DownloadsSuite) TestRestart_AKilledDownloadContinuesWhereItStopped() {
 	daemon := kit.StartDaemon(s.T(), home, arrows)
 	s.Require().NoError(daemon.AddArrow(s.T().Context(), appNS))
 	jobID := kit.Begin(s.T(), daemon.Client, appNS, "install")
-	kit.WaitReceived(s.T(), daemon.Client, jobID, len(library)+len(app)/2)
+	kit.WaitReceived(s.T(), daemon.Client, jobID, int64(len(library)+len(app)/2))
 
 	daemon.Kill()
 	release()

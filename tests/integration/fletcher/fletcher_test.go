@@ -80,6 +80,7 @@ func (s *FletcherSuite) TestFletcher_InferredArrowLifecycle() {
 	s.Require().NotNil(result.Available)
 	s.Equal(dto.AvailableDTO{Ref: "v1.1.0", Commit: released}, *result.Available)
 
+	env.WaitForIdleQueue(s.T())
 	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, nil))
 	kit.WaitForDetail(s.T(), tc, ns, "the row advanced to v1.1.0", waitTimeout,
 		func(d dto.ArrowDetailDTO, status int) bool {
@@ -89,8 +90,10 @@ func (s *FletcherSuite) TestFletcher_InferredArrowLifecycle() {
 				d.State == string(domain.ArrowStateReady)
 		})
 	s.Equal(workdir, s.exposedDir(env, "tool", "tool v1.1.0"), "an update reinstalls in place")
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusOK, tc.Execute(ns, domain.MethodUpdate, nil), "nothing is ahead any more")
 
+	env.WaitForIdleQueue(s.T())
 	s.Require().Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, waitTimeout)
 	_, err := os.Lstat(s.binLink(env, "tool"))
@@ -120,6 +123,7 @@ func (s *FletcherSuite) TestFletcher_AnInstalledArrowSaysHowMuchSpaceItTakes() {
 	detail, _ := tc.GetDetail(ns)
 	s.Equal(stored, detail.Usage, "asking stores nothing")
 
+	env.WaitForIdleQueue(s.T())
 	s.Require().Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
 	kit.WaitForDetail(s.T(), tc, ns, "no usage after an uninstall", waitTimeout,
 		func(d dto.ArrowDetailDTO, _ int) bool { return d.Usage == nil })
@@ -140,8 +144,6 @@ func (s *FletcherSuite) measuredUsage(
 	return answer.Data
 }
 
-// Every release of the fixture shares one commit, so only the ref the pin
-// names can say which release's assets the drafted manifest installs.
 func (s *FletcherSuite) TestFletcher_PinnedReleaseDraftsItsOwnTag() {
 	host := s.newHost()
 	env := s.NewEnv(kit.WithFletcher(host.Lookup))
@@ -153,6 +155,7 @@ func (s *FletcherSuite) TestFletcher_PinnedReleaseDraftsItsOwnTag() {
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, waitTimeout)
 	s.exposedDir(env, "tool", "tool v1.0.0")
 
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusOK, tc.Execute(ns, domain.MethodUpdate, nil), "a pin has nothing ahead of it")
 	s.exposedDir(env, "tool", "tool v1.0.0")
 }
@@ -296,8 +299,6 @@ func (s *FletcherSuite) TestFletcher_DiscoveredArrowServesDetailAddAndInstallFro
 	s.Equal(s.targetsOf(manifest), s.targetsOf(addedManifest))
 }
 
-// Reusing discovery's build never pins a row to it: once its tag moves, the
-// update reads the release at the new commit from the host.
 func (s *FletcherSuite) TestFletcher_ReusedBuildOfAMovedTagIsBuiltAgain() {
 	storer := s.releasedFixture(releasingFixture, "v1.0.0")
 	host := s.newHost()
@@ -321,6 +322,7 @@ func (s *FletcherSuite) TestFletcher_ReusedBuildOfAMovedTagIsBuiltAgain() {
 
 	var moved string
 	s.Repos.Mutate(func() { moved = kit.MoveTagToNewCommit(s.T(), storer, "v1.0.0") })
+	env.WaitForIdleQueue(s.T())
 	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, nil))
 	kit.WaitForDetail(s.T(), tc, ns, "the row advanced to the moved commit", waitTimeout,
 		func(d dto.ArrowDetailDTO, status int) bool {

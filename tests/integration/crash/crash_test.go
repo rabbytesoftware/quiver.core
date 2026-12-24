@@ -44,9 +44,6 @@ func (s *CrashSuite) TestCrash_MidInstall_Recovery() {
 	env2.Close()
 }
 
-// TestCrash_MidUninstall_Recovery: crash while tool-a-slow is uninstalling.
-// tool-a-slow has a 1s sleep in its uninstall step.
-// Expected recovery: absent (partial uninstall = treat as not installed).
 func (s *CrashSuite) TestCrash_MidUninstall_Recovery() {
 	home := s.T().TempDir()
 
@@ -56,14 +53,12 @@ func (s *CrashSuite) TestCrash_MidUninstall_Recovery() {
 	env1.WaitForListLen(s.T(), 1, 120*time.Second)
 	s.Equal(http.StatusAccepted, tc1.Install(kit.NSFor("quiver-test/tool-a-slow", "v1"), nil))
 	env1.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a-slow", "v1"), domain.ArrowStateReady, 120*time.Second)
+	env1.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusAccepted, tc1.Uninstall(kit.NSFor("quiver-test/tool-a-slow", "v1"), nil))
 	env1.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a-slow", "v1"), domain.ArrowStateUninstalling, 120*time.Second)
 	env1.CloseCrashing()
 
 	env2 := s.NewEnvWithHome(home)
-	// WaitForState waits for the runtime.recovered WS event — ensuring recovery used
-	// RecoverInterrupted (not Forget). If Forget were called the runtime would be gone
-	// and no WS event would arrive, causing a timeout here.
 	env2.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a-slow", "v1"), domain.ArrowStateAbsent, 120*time.Second)
 	env2.Close()
 }

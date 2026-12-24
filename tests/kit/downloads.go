@@ -4,10 +4,10 @@ package kit
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
@@ -23,6 +23,30 @@ func (e *Env) CLIClient(
 	connected, err := client.New("unix://" + e.socketPath)
 	require.NoError(t, err)
 	return connected
+}
+
+func (e *Env) WaitForIdleQueue(
+	t *testing.T,
+) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), jobDeadline)
+	defer cancel()
+	events, err := e.CLIClient(t).SubscribeDownloads(ctx)
+	require.NoError(t, err)
+	last := []download.JobDTO{}
+	for event := range events {
+		last = event.Jobs
+		if !slices.ContainsFunc(last, unfinished) {
+			return
+		}
+	}
+	require.FailNow(t, "the queue never came to rest", "last seen: %+v", last)
+}
+
+func unfinished(
+	job download.JobDTO,
+) bool {
+	return !Finished(job)
 }
 
 func Begin(
@@ -90,14 +114,20 @@ func WaitReceived(
 	t *testing.T,
 	connected *client.Client,
 	jobID string,
-	received int,
+	received int64,
 ) {
 	t.Helper()
-	require.EventuallyWithT(t, func(check *assert.CollectT) {
-		queue, err := connected.Downloads(t.Context())
-		require.NoError(check, err)
-		job, found := jobIn(queue.Jobs, jobID, download.JobDTO{})
-		require.True(check, found)
-		require.Equal(check, int64(received), job.Received)
-	}, jobDeadline, pollTick)
+	ctx, cancel := context.WithTimeout(t.Context(), jobDeadline)
+	defer cancel()
+	events, err := connected.SubscribeDownloads(ctx)
+	require.NoError(t, err)
+	last := download.JobDTO{}
+	for range events {
+		queue, err := connected.Downloads(ctx)
+		require.NoError(t, err)
+		if last, _ = jobIn(queue.Jobs, jobID, last); last.Received == received {
+			return
+		}
+	}
+	require.FailNow(t, "the job never received what was expected", "last seen: %+v", last)
 }

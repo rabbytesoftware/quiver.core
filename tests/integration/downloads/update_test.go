@@ -41,7 +41,7 @@ func (s *DownloadsSuite) TestUpdate_TheAppRunsWhileItsUpdateDownloads() {
 	s.Repos.Mutate(func() { kit.MoveTagToNewCommit(s.T(), storer, "v1") })
 
 	jobID := kit.Begin(s.T(), quiver, ns, "update")
-	kit.WaitReceived(s.T(), quiver, jobID, len(content)/2)
+	kit.WaitReceived(s.T(), quiver, jobID, int64(len(content)/2))
 
 	runtime, err := quiver.GetRuntime(s.T().Context(), ns)
 	s.Require().NoError(err)
