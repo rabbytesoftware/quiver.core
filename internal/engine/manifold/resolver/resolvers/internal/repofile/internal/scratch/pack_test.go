@@ -34,9 +34,7 @@ func TestScratch_Take(
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
-			s, err := New(t.TempDir(), limit, func() error { return tc.ended })
-			require.NoError(t, err)
-			t.Cleanup(func() { assert.NoError(t, s.Remove()) })
+			s := scratchOf(t, limit, answering(tc.ended))
 			pack, hash := packOf(t, tc.content)
 
 			require.ErrorIs(t, s.Take(pack), tc.want)
@@ -50,18 +48,28 @@ func TestScratch_Take_ADeltaThatGrowsTooLarge(
 	t *testing.T,
 ) {
 	const limit, base, copies = 4 << 10, "0123456789abcdef", 1 << 10
-	s, err := New(t.TempDir(), limit, noEnd)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, s.Remove()) })
+	s := scratchOf(t, limit, noEnd)
 	copyAll := []byte{0x90, byte(len(base))}
 	delta := binary.AppendUvarint(binary.AppendUvarint(nil, uint64(len(base))), uint64(len(base)*copies))
 	delta = append(delta, bytes.Repeat(copyAll, copies)...)
 	require.Less(t, len(delta), limit)
 
-	err = s.Take(packWithDelta(t, base, delta))
+	err := s.Take(packWithDelta(t, base, delta))
 
 	assert.ErrorIs(t, err, ErrFull)
 	assert.ErrorContains(t, err, "one file of 16384 bytes")
+}
+
+func scratchOf(
+	t *testing.T,
+	limit int64,
+	ended func() error,
+) Scratch {
+	t.Helper()
+	s, err := New(t.TempDir(), limit, ended)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, s.Remove()) })
+	return s
 }
 
 func packWithDelta(

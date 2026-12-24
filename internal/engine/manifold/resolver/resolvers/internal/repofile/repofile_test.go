@@ -258,7 +258,7 @@ func TestRepoFile_Read_WhoComesWhileAllAreBusyWaits(
 		host.asked, host.letGo = make(chan struct{}, 3), make(chan struct{})
 		var reading sync.WaitGroup
 		for range 3 {
-			reading.Go(func() { readFromHeld(t, files) })
+			startReading(t, files, &reading)
 		}
 
 		synctest.Wait()
@@ -351,6 +351,15 @@ func (h *heldHost) AdvertisedReferencesContext(
 
 func (h *heldHost) Close() error {
 	return nil
+}
+
+func startReading(
+	t *testing.T,
+	files repofile.RepoFile,
+	reading *sync.WaitGroup,
+) {
+	t.Helper()
+	reading.Go(func() { readFromHeld(t, files) })
 }
 
 func readFromHeld(
