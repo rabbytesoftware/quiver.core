@@ -1,4 +1,4 @@
-package usecases
+package parentage
 
 import (
 	"cmp"
@@ -10,11 +10,29 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type extensionParents struct {
+type Parentage interface {
+	WithParents(
+		ctx context.Context,
+		arrows []models.ArrowListDTO,
+	) ([]models.ArrowListDTO, error)
+	ParentOf(
+		ctx context.Context,
+		ns domain.Namespace,
+		state domain.ArrowState,
+	) (domain.Namespace, error)
+}
+
+type parentage struct {
 	graph graph.Graph
 }
 
-func (p *extensionParents) withParents(
+func New(
+	graph graph.Graph,
+) Parentage {
+	return &parentage{graph: graph}
+}
+
+func (p *parentage) WithParents(
 	ctx context.Context,
 	arrows []models.ArrowListDTO,
 ) ([]models.ArrowListDTO, error) {
@@ -28,12 +46,12 @@ func (p *extensionParents) withParents(
 	return arrows, nil
 }
 
-func (p *extensionParents) parentOfAny(
+func (p *parentage) parentOfAny(
 	ctx context.Context,
 	arrow models.ArrowListDTO,
 ) (parent domain.Namespace, err error) {
 	for _, version := range arrow.Versions {
-		found, err := p.parentOf(ctx, arrow.Namespace.WithRef(version.Ref), version.State)
+		found, err := p.ParentOf(ctx, arrow.Namespace.WithRef(version.Ref), version.State)
 		if err != nil {
 			return "", err
 		}
@@ -42,7 +60,7 @@ func (p *extensionParents) parentOfAny(
 	return parent, nil
 }
 
-func (p *extensionParents) parentOf(
+func (p *parentage) ParentOf(
 	ctx context.Context,
 	ns domain.Namespace,
 	state domain.ArrowState,

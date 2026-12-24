@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/parentage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 )
@@ -100,12 +101,12 @@ type ArrowUsecase interface {
 
 type arrowUsecase struct {
 	*rowRemoval
-	*extensionParents
 
 	arrow     arrowrepo.Arrow
 	graph     graph.Graph
 	runtime   runtimerepo.Runtime
 	lifecycle lifecycle.Lifecycle
+	parents   parentage.Parentage
 }
 
 func NewArrowUsecase(
@@ -115,13 +116,13 @@ func NewArrowUsecase(
 	lc lifecycle.Lifecycle,
 ) ArrowUsecase {
 	return &arrowUsecase{
-		rowRemoval:       &rowRemoval{arrow: arrow, graph: graph, runtime: runtime, lifecycle: lc},
-		extensionParents: &extensionParents{graph: graph},
+		rowRemoval: &rowRemoval{arrow: arrow, graph: graph, runtime: runtime, lifecycle: lc},
 
 		arrow:     arrow,
 		graph:     graph,
 		runtime:   runtime,
 		lifecycle: lc,
+		parents:   parentage.New(graph),
 	}
 }
 
@@ -158,7 +159,7 @@ func (u *arrowUsecase) List(
 	for _, view := range views {
 		u.fillStates(ctx, view.Versions)
 	}
-	return u.withParents(ctx, mappers.ArrowListDTOsFrom(views, domain.CurrentOS()))
+	return u.parents.WithParents(ctx, mappers.ArrowListDTOsFrom(views, domain.CurrentOS()))
 }
 
 func (u *arrowUsecase) fillStates(
@@ -203,7 +204,7 @@ func (u *arrowUsecase) GetDetail(
 		view.LastReturn = rt.LastReturn
 	}
 	detail := mappers.ArrowDetailDTOFrom(view)
-	detail.Parent, err = u.parentOf(ctx, detail.Namespace, detail.State)
+	detail.Parent, err = u.parents.ParentOf(ctx, detail.Namespace, detail.State)
 	if err != nil {
 		return nil, fmt.Errorf("get detail: %w", err)
 	}

@@ -895,3 +895,37 @@ func TestArrowUsecase_MeasureUsage(
 	assert.Equal(t, diskusage.Usage{Bytes: 10, Files: 1}, got)
 	assert.ErrorIs(t, refused, apperrors.ErrStateViolation)
 }
+
+func TestArrow_ListAndDetailNameTheParentOfAnExtension(
+	t *testing.T,
+) {
+	for _, unreadable := range []error{nil, assert.AnError} {
+		a := &ucmocks.MockArrow{
+			ListFn: func(context.Context, *bool) ([]models.ArrowView, error) {
+				return []models.ArrowView{{Namespace: mapsRow.BareNamespace(), Versions: []models.VersionView{{Namespace: mapsRow}}}}, nil
+			},
+			GetDetailFn: func(context.Context, domain.Namespace) (*models.ArrowDetailView, error) {
+				return &models.ArrowDetailView{Metadata: domain.Arrow{Namespace: mapsRow}, State: domain.ArrowStateReady}, nil
+			},
+		}
+		rt := &ucmocks.MockRuntime{GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
+			return domain.ArrowStateReady, nil
+		}}
+		g := &ucmocks.MockGraph{}
+		g.ParentOfFn = func(context.Context, domain.Namespace) (domain.Namespace, bool, error) {
+			return serverRow, true, unreadable
+		}
+
+		arrows, listErr := newArrowUC(a, g, rt).List(t.Context(), nil)
+		detail, detailErr := newArrowUC(a, g, rt).GetDetail(t.Context(), mapsRow)
+
+		require.ErrorIs(t, listErr, unreadable)
+		require.ErrorIs(t, detailErr, unreadable)
+		if unreadable != nil {
+			continue
+		}
+		require.Len(t, arrows, 1)
+		assert.Equal(t, serverRow, arrows[0].Parent)
+		assert.Equal(t, serverRow, detail.Parent)
+	}
+}
