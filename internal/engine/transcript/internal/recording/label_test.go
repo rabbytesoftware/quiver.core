@@ -1,52 +1,38 @@
 package recording_test
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"
 )
 
-func label(
-	t *testing.T,
-	folder string,
-	text string,
-) {
-	t.Helper()
-	if text == "" {
-		return
-	}
-	require.NoError(t, os.WriteFile(filepath.Join(folder, "one.json"), []byte(text), 0o600))
-}
-
-func TestLoad_Label_SaysWhetherTextWasDropped(
+func TestLoad_Label_SaysWhoPrints(
 	t *testing.T,
 ) {
 	tests := map[string]struct {
 		label string
-		want  bool
+		want  []domainRuntime.ProcessID
 	}{
-		"nothing was":      {"", false},
-		"some was":         {`{"dropped":true}`, true},
-		"it is unreadable": {"{", true},
+		"somebody does":    {`{"run":"one","writers":[{"pid":1,"birth":"born"}]}`, []domainRuntime.ProcessID{{PID: 1, Birth: "born"}}},
+		"nobody is noted":  {`{"run":"one"}`, nil},
+		"it is unreadable": {"{", nil},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			folder := t.TempDir()
-			create(t, folder, "one")
-			label(t, folder, tc.label)
+			folder := filled(t, map[string]string{"one.log": "text", "one.json": tc.label})
 
 			rec, err := recording.Load(folder, "one", half)
 
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, last(t, rec, everything).Truncated)
+			assert.Equal(t, tc.want, rec.Writers())
+			assert.Equal(t, recording.Kept{Text: []byte("text"), Next: 4}, last(t, rec, everything))
 		})
 	}
 }

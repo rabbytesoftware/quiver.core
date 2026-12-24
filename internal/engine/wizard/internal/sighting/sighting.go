@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 func Sighting(
@@ -69,4 +70,44 @@ func isFile(
 	}
 	other, err := os.Stat(path)
 	return err == nil && os.SameFile(info, other)
+}
+
+func Belongs(
+	programs []runtime.Entry,
+	placesOf func(
+		pid int,
+	) []string,
+	own []string,
+) bool {
+	places := make([]string, 0, len(programs))
+	for _, program := range programs {
+		places = append(places, program.Path)
+		places = append(places, placesOf(program.PID)...)
+	}
+	return slices.ContainsFunc(own, func(
+		folder string,
+	) bool {
+		return isAnyInside(places, folder)
+	})
+}
+
+func isAnyInside(
+	places []string,
+	folder string,
+) bool {
+	return slices.ContainsFunc(places, func(
+		place string,
+	) bool {
+		return place != "" && workfs.Inside(folder, resolved(place))
+	})
+}
+
+func resolved(
+	place string,
+) string {
+	found, err := filepath.EvalSymlinks(place)
+	if err != nil {
+		return place
+	}
+	return found
 }

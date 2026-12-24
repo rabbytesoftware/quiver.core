@@ -39,18 +39,47 @@ func TestFiles_MissingIsNoFailure(
 	assert.ErrorIs(t, ignoreMissing(refused), refused)
 }
 
-func TestCopyEnd_KeepsTheEndOnly(
+func TestAppendTo_AddsOnlyThePartThatIsAsked(
 	t *testing.T,
 ) {
 	root := rootWith(t, "0123456789")
 
-	require.NoError(t, copyEnd(root, "printed", "copy", 10, 4))
+	end, err := appendTo(root, "copy", "printed", 2, 3)
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), end)
+	end, err = appendTo(root, "copy", "printed", end, 100)
+	require.NoError(t, err)
+	assert.Equal(t, int64(10), end)
 
 	kept, err := root.ReadFile("copy")
 	require.NoError(t, err)
-	assert.Equal(t, "6789", string(kept))
-	require.ErrorIs(t, copyEnd(root, "missing", "copy", 10, 4), fs.ErrNotExist)
-	assert.Error(t, copyEnd(root, "printed", ".", 10, 4))
+	assert.Equal(t, "23456789", string(kept))
+}
+
+func TestAppendTo_CannotBeOpened_AddsNothing(
+	t *testing.T,
+) {
+	root := rootWith(t, "0123456789")
+
+	end, err := appendTo(root, "copy", "missing", 2, 3)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	assert.Equal(t, int64(2), end)
+	end, err = appendTo(root, ".", "printed", 2, 3)
+	require.Error(t, err)
+	assert.Equal(t, int64(2), end)
+}
+
+func TestCreate_IsEmptyAfterwards(
+	t *testing.T,
+) {
+	root := rootWith(t, "text")
+
+	require.NoError(t, create(root, "printed"))
+
+	size, err := sizeOf(root, "printed")
+	require.NoError(t, err)
+	assert.Zero(t, size)
+	assert.ErrorContains(t, create(root, "."), "recording: create")
 }
 
 func TestEmpty_LeavesAnEmptyFile(

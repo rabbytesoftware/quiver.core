@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -389,23 +390,53 @@ func TestHandler_Execute_ChecksumAlgorithmPrefix(t *testing.T) {
 	}
 }
 
-// quiver.core's second self-update in one daemon lifetime downloads over the
-// binary the first one exec'd and is still running. Writing into a running
-// executable fails on Linux with "text file busy"; the fetch must replace it
-// instead, leaving the running process on its own image.
-func TestHandler_Execute_ReplacesARunningExecutable(t *testing.T) {
-	if goruntime.GOOS == "windows" {
-		t.Skip("no /bin/sleep; the Windows move-aside path is covered by TestReplaceFile")
+const waiterEnv = "QUIVER_DOWNLOAD_WAITER"
+
+func TestWaiter(
+	t *testing.T,
+) {
+	if os.Getenv(waiterEnv) == "" {
+		t.Skip("runs only as the child of TestHandler_Execute_ReplacesARunningExecutable")
 	}
-	sleepBin, err := exec.LookPath("sleep")
+	_, err := io.Copy(os.Stdout, os.Stdin)
 	require.NoError(t, err)
-	running, err := os.ReadFile(sleepBin) // #nosec G304 -- the system's own sleep binary
+}
+
+func startCopyAt(
+	t *testing.T,
+	path string,
+) (isStillRunning func()) {
+	t.Helper()
+	program, err := os.ReadFile(os.Args[0])
 	require.NoError(t, err)
-	dst := filepath.Join(t.TempDir(), "quiver-new")
-	require.NoError(t, os.WriteFile(dst, running, 0o700)) // #nosec G306 -- it must be executable to run
-	cmd := exec.Command(dst, "30")                        // #nosec G204 -- a temp copy of sleep this test owns
+	require.NoError(t, os.WriteFile(path, program, 0o700))
+	cmd := exec.CommandContext(t.Context(), path, "-test.run=^TestWaiter$")
+	cmd.Env = append(os.Environ(), waiterEnv+"=1")
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	t.Cleanup(func() { _ = errors.Join(stdin.Close(), cmd.Wait()) })
+	return func() {
+		_, err := io.WriteString(stdin, "a")
+		require.NoError(t, err)
+		answer := make([]byte, 1)
+		_, err = io.ReadFull(stdout, answer)
+		require.NoError(t, err)
+		assert.Equal(t, "a", string(answer))
+	}
+}
+
+func TestHandler_Execute_ReplacesARunningExecutable(
+	t *testing.T,
+) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("the Windows move-aside path is covered by TestReplaceFile")
+	}
+	dst := filepath.Join(t.TempDir(), "quiver-new")
+	isStillRunning := startCopyAt(t, dst)
+	isStillRunning()
 
 	next := []byte("the next build")
 	sum := sha256.Sum256(next)
@@ -419,10 +450,10 @@ func TestHandler_Execute_ReplacesARunningExecutable(t *testing.T) {
 		require.NoError(t, newTestHandler().Execute(context.Background(), wizstep.Request{WorkDir: filepath.Dir(dst)}, s))
 	}
 
-	got, err := os.ReadFile(dst) // #nosec G304 -- a temp file this test owns
+	got, err := os.ReadFile(dst)
 	require.NoError(t, err)
 	assert.Equal(t, next, got)
-	assert.Nil(t, cmd.ProcessState, "the running process keeps its own image")
+	isStillRunning()
 	entries, err := os.ReadDir(filepath.Dir(dst))
 	require.NoError(t, err)
 	assert.Len(t, entries, 1, "no staging file is left behind")

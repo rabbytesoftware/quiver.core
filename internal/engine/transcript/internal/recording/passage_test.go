@@ -76,7 +76,7 @@ func TestLast_PartThatWasDropped_IsEmpty(
 ) {
 	rec, file := create(t, t.TempDir(), "one")
 	write(t, file, "0123456789abcdef")
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 
 	got := last(t, rec, recording.Part{From: 1, To: 3, Lines: 9, Bytes: 100})
 
@@ -88,7 +88,7 @@ func TestRead_AcrossHalves_ContinuesWhereItWas(
 ) {
 	rec, file := create(t, t.TempDir(), "one")
 	write(t, file, "0123456789a")
-	require.NoError(t, rec.Tick())
+	tick(t, rec)
 	write(t, file, "bcd")
 
 	tests := map[string]struct {
@@ -130,7 +130,7 @@ func TestReads_FilesAreGone_FindNoFile(
 			folder := t.TempDir()
 			rec, file := create(t, folder, "one")
 			write(t, file, "0123456789a")
-			require.NoError(t, rec.Tick())
+			tick(t, rec)
 			write(t, file, "b")
 			require.NoError(t, file.Close())
 			require.NoError(t, os.Remove(filepath.Join(folder, removed)))

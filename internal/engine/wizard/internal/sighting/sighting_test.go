@@ -89,3 +89,68 @@ func TestIsFrom_OnlyAProgramThatWasPlaced(
 	assert.False(t, sighting.IsFrom(runtime.Entry{Path: placed}, []string{sameName}))
 	assert.False(t, sighting.IsFrom(runtime.Entry{Path: placed}, nil))
 }
+
+func placesIn(
+	known map[int][]string,
+) func(
+	pid int,
+) []string {
+	return func(
+		pid int,
+	) []string {
+		return known[pid]
+	}
+}
+
+func TestBelongs_ItsFolderOrAnyOfItsPrograms(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	own := []string{filepath.Join(folder, "arrow"), filepath.Join(folder, "app")}
+	program := func(
+		pid int,
+		path string,
+	) runtime.Entry {
+		return runtime.Entry{ProcessID: domainRuntime.ProcessID{PID: pid}, Path: path}
+	}
+	shell, server := program(1, filepath.Join(folder, "sh")), program(2, filepath.Join(own[1], "server"))
+	tests := map[string]struct {
+		programs []runtime.Entry
+		places   map[int][]string
+		want     bool
+	}{
+		"it works in the arrow's folder":     {[]runtime.Entry{shell}, map[int][]string{1: {own[0]}}, true},
+		"it works below it":                  {[]runtime.Entry{shell}, map[int][]string{1: {filepath.Join(own[0], "bin")}}, true},
+		"it runs a script of the arrow":      {[]runtime.Entry{shell}, map[int][]string{1: {folder, filepath.Join(own[1], "x.py")}}, true},
+		"one it started runs a script of it": {[]runtime.Entry{shell, program(3, "")}, map[int][]string{3: {filepath.Join(own[1], "x.py")}}, true},
+		"it started the arrow's program":     {[]runtime.Entry{shell, server}, nil, true},
+		"a folder of a similar name":         {[]runtime.Entry{shell}, map[int][]string{1: {own[0] + "s"}}, false},
+		"another process is in the folder":   {[]runtime.Entry{shell}, map[int][]string{2: {own[0]}}, false},
+		"nothing is known":                   {[]runtime.Entry{{}}, nil, false},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			assert.Equal(t, tc.want, sighting.Belongs(tc.programs, placesIn(tc.places), own))
+		})
+	}
+}
+
+func TestBelongs_AnArgumentThroughALink_IsTheSamePlace(
+	t *testing.T,
+) {
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	own, link := filepath.Join(folder, "arrow"), filepath.Join(folder, "link")
+	require.NoError(t, os.Mkdir(own, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(own, "server.py"), nil, 0o600))
+	if err := os.Symlink(own, link); err != nil {
+		t.Skipf("this system makes no links: %v", err)
+	}
+	places := placesIn(map[int][]string{1: {filepath.Join(link, "server.py")}})
+	python := runtime.Entry{ProcessID: domainRuntime.ProcessID{PID: 1}, Path: "/usr/bin/python3"}
+
+	assert.True(t, sighting.Belongs([]runtime.Entry{python}, places, []string{own}))
+}

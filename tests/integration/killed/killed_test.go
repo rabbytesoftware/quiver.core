@@ -72,21 +72,21 @@ func (sc *scene) starts(
 	method string,
 ) int {
 	sc.s.Require().Equal(http.StatusAccepted, sc.client.Execute(sc.ns, method, nil))
-	pid := sc.pidOf(method)
-	sc.awaitsPrint(method)
-	return pid
-}
-
-func (sc *scene) awaitsPrint(
-	method string,
-) {
-	kit.WaitForOutput(sc.s.T(), sc.client, sc.ns, method, "\n", patience)
+	return sc.pidOf(method)
 }
 
 func (sc *scene) pidOf(
 	method string,
 ) int {
-	return sc.processOf(sc.client, method)
+	pid := sc.processOf(sc.client, method)
+	sc.awaitItPrints(method)
+	return pid
+}
+
+func (sc *scene) awaitItPrints(
+	method string,
+) {
+	kit.WaitForOutput(sc.s.T(), sc.client, sc.ns, method, "\n", patience)
 }
 
 func (sc *scene) stopStepAfter(
@@ -102,7 +102,7 @@ func (sc *scene) stopStepAfter(
 	})
 	pid := pidIn(rt, "stop")
 	t.Cleanup(func() { kit.KillGroup(pid) })
-	sc.awaitsPrint("stop")
+	sc.awaitItPrints("stop")
 	return pid
 }
 
@@ -264,7 +264,6 @@ func (s *KilledSuite) TestStoppingWithAWindow_IsEnded() {
 func (s *KilledSuite) TestInstallWithAWindow_IsEnded() {
 	sc := s.scene("killed-install")
 	pid := sc.pidOf("install")
-	sc.awaitsPrint("install")
 
 	env, _ := sc.killed()
 

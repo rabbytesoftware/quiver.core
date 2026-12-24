@@ -78,7 +78,7 @@ Stopping an arrow isn't a cancellation. It is a `_stop` run of its own. See [Sto
 | `Shutdown(ctx) error` | Cancels every run that ends with the daemon, waits (bounded by `ctx`) for them, returns `nil` on success or `ctx.Err()` on timeout |
 | `IsSameProcess(ProcessID) bool` | Whether that very process runs, by its number and its birth ([runtime.md](runtime.md#who-a-process-is)). What recovery and the app watcher trust, never a number alone |
 | `Attach(ctx, ProcessID) Execution` | Follows a process this wizard didn't start, on a ticker, and ends the execution as `unknown` when the process is gone. Awaited by `Shutdown`, which releases it without an outcome |
-| `Recognise(ctx, request) (Process, bool)` | Whether the program with a number an older version saved is the arrow's: it started before the given time, and its folder or one of its programs is the arrow's own |
+| `Recognise(ctx, request) (Process, Recognition)` | Whose a number is that an older version saved: `arrow` when it began before the number was saved and its folder or one of its programs is the arrow's own, `nobody` when the number is free or was given to another program since, `stranger` when nobody can tell |
 | `Detect(ctx, requests) ([]Detection, error)` | Which of the given arrows have their desktop app running, from one list of programs. See [Finding an app opened outside Quiver](#finding-an-app-opened-outside-quiver) |
 | `EndProcess(ctx, Process) error` | Asks a program that was left behind to quit, waits, then ends what is left of it ([runtime.md](runtime.md#ending-a-program)) |
 | `IsTaken(pid) bool` | Whether the number is in use, by whomever. Recovery uses it only for rows an older version saved without a birth |

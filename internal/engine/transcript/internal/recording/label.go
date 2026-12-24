@@ -11,7 +11,6 @@ import (
 )
 
 type label struct {
-	Dropped bool                      `json:"dropped"`
 	Run     string                    `json:"run,omitempty"`
 	Writers []domainRuntime.ProcessID `json:"writers,omitempty"`
 }
@@ -25,8 +24,8 @@ func labelOf(
 		return label{}
 	}
 	if err != nil {
-		slog.Warn("recording: whether text was dropped is not known", "err", err)
-		return label{Dropped: true}
+		slog.Warn("recording: who prints into a run is not known", "err", err)
+		return label{}
 	}
 	return read
 }

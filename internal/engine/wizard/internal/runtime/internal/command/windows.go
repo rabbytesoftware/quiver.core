@@ -7,6 +7,9 @@ import "golang.org/x/sys/windows/registry"
 const (
 	quotes = `"`
 	escape = '^'
+
+	comment      = -1
+	documentRune = -1
 )
 
 func expanded(

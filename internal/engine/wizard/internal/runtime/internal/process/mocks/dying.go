@@ -1,6 +1,4 @@
-//go:build darwin || linux
-
-package process
+package mocks
 
 import (
 	"context"
@@ -10,12 +8,16 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
 
-type dying struct {
+type Dying struct {
 	program.Program
-	started domainRuntime.ProcessID
+	Process domainRuntime.ProcessID
 }
 
-func (dying) Linger(
+func (d Dying) Present() []domainRuntime.ProcessID {
+	return []domainRuntime.ProcessID{d.Process}
+}
+
+func (Dying) Linger(
 	context.Context,
 	time.Duration,
 	time.Duration,
@@ -24,8 +26,4 @@ func (dying) Linger(
 	),
 ) bool {
 	return false
-}
-
-func (d dying) Present() []domainRuntime.ProcessID {
-	return []domainRuntime.ProcessID{d.started}
 }

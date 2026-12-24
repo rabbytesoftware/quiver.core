@@ -5,11 +5,18 @@ package process
 import (
 	"errors"
 	"fmt"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
 
-const zombie = 5
+const (
+	zombie     = 5
+	oneProcess = 1
+	byASignal  = 2
+	answerSize = 26
+	howField   = 2
+)
 
 func awaitFirst(
 	pid int,
@@ -48,4 +55,34 @@ func hasEnded(
 ) bool {
 	found, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	return err == nil && found.Proc.P_stat == zombie
+}
+
+func awaitEndByItself(
+	pid int,
+) bool {
+	how, failed := howItEnds(pid)
+	for failed == unix.EINTR {
+		how, failed = howItEnds(pid)
+	}
+	return failed == 0 && (how != byASignal || isEndedByAnotherSignal(pid))
+}
+
+func howItEnds(
+	pid int,
+) (int32, unix.Errno) {
+	var told [answerSize]int32
+	_, _, failed := unix.Syscall6(unix.SYS_WAITID, oneProcess, uintptr(pid), uintptr(unsafe.Pointer(&told[0])),
+		unix.WEXITED|unix.WNOWAIT, 0, 0)
+	return told[howField], failed
+}
+
+func isEndedByAnotherSignal(
+	pid int,
+) bool {
+	found, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return false
+	}
+	status := unix.WaitStatus(found.Proc.P_xstat)
+	return status.Signaled() && status.Signal() != unix.SIGKILL
 }

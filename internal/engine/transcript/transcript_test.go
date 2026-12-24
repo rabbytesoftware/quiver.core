@@ -150,6 +150,7 @@ func TestOpen_FilesAreForTheirOwnerAlone(
 	}
 	b := newBench(t, t.TempDir(), 20)
 	write(t, b.open(t, key), "0123456789ab")
+	require.NoError(t, b.NoteWriters(t.Context(), key, []domainRuntime.ProcessID{{PID: 1, Birth: "born"}}))
 	b.tick()
 
 	modes := map[string]os.FileMode{}

@@ -1,6 +1,8 @@
 package models
 
 import (
+	"time"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -14,6 +16,7 @@ type RunRequest struct {
 	Steps     []step.Step
 	WorkDir   string
 	Process   domainRuntime.Process
+	Recorded  time.Time
 	Stops     string
 	Beside    bool
 	Output    Output

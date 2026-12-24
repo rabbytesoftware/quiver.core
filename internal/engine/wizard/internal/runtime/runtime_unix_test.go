@@ -33,13 +33,14 @@ func TestEnd_IgnoresTheRequest_IsKilledAfterThePatience(
 	config := NewConfig([]string{"trap '' TERM; echo deaf; while :; do sleep 300; done"})
 	config.ShellWrap = true
 	config.Output = writer
+	started := recorded(config)
 	proc, err := rt.Start(t.Context(), config)
 	require.NoError(t, err)
 	require.NoError(t, writer.Close())
 	_, err = bufio.NewReader(reader).ReadString('\n')
 	require.NoError(t, err)
 
-	require.NoError(t, rt.End(t.Context(), proc.Started(), askPatience))
+	require.NoError(t, rt.End(t.Context(), *started, askPatience))
 
 	<-proc.Done()
 }

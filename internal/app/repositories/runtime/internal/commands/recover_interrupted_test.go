@@ -3,12 +3,14 @@ package commands_test
 import (
 	"testing"
 
+	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func TestRecoverInterrupted_OnlyTheRunItRead(
@@ -32,4 +34,18 @@ func TestRecoverInterrupted_WithARunBeside_ForgetsOnlyTheProcess(
 
 	assert.Nil(t, lost.Process)
 	assert.Equal(t, row.SideRun, lost.SideRun)
+}
+
+func TestRecoverInterrupted_ADetachedNumberThatIsFree_IsReady(
+	t *testing.T,
+) {
+	unidentified := &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 7}}}
+	row := domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateDetached, Process: unidentified}
+	cmd := commands.RecoverInterrupted{Namespace: testNs()}
+
+	require.NoError(t, cmd.Validate(&row))
+	assert.Equal(t, domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateReady}, cmd.EmitEvent(&row))
+
+	row.Process = nil
+	assert.ErrorIs(t, cmd.Validate(&row), asynxModels.ErrValidation)
 }

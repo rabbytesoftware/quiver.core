@@ -1,6 +1,4 @@
-//go:build darwin || linux
-
-package process
+package mocks
 
 import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -8,21 +6,15 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
 
-type slowToDie struct {
+type SlowToDie struct {
 	program.Program
-	started domainRuntime.ProcessID
+	Process domainRuntime.ProcessID
 }
 
-func openSlowToDie(
-	process domainRuntime.Process,
-) program.Program {
-	return slowToDie{Program: neverOutOfPatience(process), started: process.ProcessID}
-}
-
-func (s slowToDie) Without(
+func (s SlowToDie) Without(
 	isApart func(
 		entry proclist.Entry,
 	) bool,
 ) program.Program {
-	return dying{Program: s.Program.Without(isApart), started: s.started}
+	return Dying{Program: s.Program.Without(isApart), Process: s.Process}
 }

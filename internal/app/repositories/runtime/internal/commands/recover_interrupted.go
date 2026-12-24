@@ -36,6 +36,10 @@ func (c RecoverInterrupted) Validate(
 	if executionOf(current).ID != c.ExecutionID {
 		return row.Superseded("recover interrupted")
 	}
+	isFree := current.State == domain.ArrowStateDetached && current.Process != nil && !current.Process.IsIdentified()
+	if isFree {
+		return nil
+	}
 	switch current.State {
 	case domain.ArrowStateInstalling,
 		domain.ArrowStateUninstalling,

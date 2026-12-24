@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/placement"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
 func (r *recovery) row(
@@ -37,9 +38,10 @@ func (r *recovery) row(
 		domain.ArrowStateUpdating,
 		domain.ArrowStateDraining:
 		r.lifecycle(ctx, ns, rt)
+	case domain.ArrowStateDetached:
+		r.detached(ctx, ns, rt)
 	case domain.ArrowStateAbsent,
 		domain.ArrowStateReady,
-		domain.ArrowStateDetached,
 		domain.ArrowStateRemoved,
 		domain.ArrowStateOutdated:
 	}
@@ -99,15 +101,14 @@ func (r *recovery) stopping(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	process := rt.Process
-	if process != nil && r.isUnidentified(process) {
-		r.record(ctx, rt, runtimecmds.RecordDetached{Namespace: ns})
+	if process == nil {
+		process = processOf(rt.Execution)
+	}
+	if r.isUnidentified(process) {
+		r.recognise(ctx, ns, rt, process.PID)
 		return
 	}
-	if process == nil && r.isUnidentified(processOf(rt.Execution)) {
-		r.recognise(ctx, ns, rt, rt.Execution.PID)
-		return
-	}
-	if process == nil || !r.processes.IsSameProcess(process.ProcessID) {
+	if rt.Process == nil || !r.processes.IsSameProcess(process.ProcessID) {
 		r.interrupt(ctx, ns, rt)
 		return
 	}
@@ -239,6 +240,71 @@ func (r *recovery) record(
 	}
 	slog.InfoContext(ctx, "crash recovery: recovered", "ns", rt.Ref, "from", rt.State, "event", cmd.EventName())
 	return true
+}
+
+func (r *recovery) isUnidentified(
+	process *domainRuntime.Process,
+) bool {
+	return !process.IsIdentified() && process.PID > 0 && r.processes.IsTaken(process.PID)
+}
+
+func (r *recovery) recognise(
+	ctx context.Context,
+	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
+	pid int,
+) {
+	process, recognition := r.whose(ctx, ns, rt, pid)
+	switch recognition {
+	case wizardPkg.RecognitionNobody:
+		r.interrupt(ctx, ns, rt)
+	case wizardPkg.RecognitionStranger:
+		r.record(ctx, rt, runtimecmds.RecordDetached{Namespace: ns})
+	case wizardPkg.RecognitionArrow:
+		r.takeUp(ctx, ns, rt, process)
+	}
+}
+
+func (r *recovery) takeUp(
+	ctx context.Context,
+	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
+	process domainRuntime.Process,
+) {
+	if !r.record(ctx, rt, identifying(ns, rt, process)) {
+		return
+	}
+	known, err := r.axRuntime.Get(ctx, ns.String())
+	if err != nil {
+		slog.WarnContext(ctx, "crash recovery: read the row again", "ns", ns, "err", err)
+		return
+	}
+	r.running(ctx, ns, known)
+}
+
+func (r *recovery) detached(
+	ctx context.Context,
+	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
+) {
+	if rt.Process == nil || rt.Process.IsIdentified() {
+		return
+	}
+	_, recognition := r.whose(ctx, ns, rt, rt.Process.PID)
+	if recognition == wizardPkg.RecognitionNobody {
+		r.interrupt(ctx, ns, rt)
+	}
+}
+
+func identifying(
+	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
+	process domainRuntime.Process,
+) asynxModels.Command[domainRuntime.ArrowRuntime] {
+	if rt.State == domain.ArrowStateStopping {
+		return stop.TakeBack{Namespace: ns, Recognised: &process}
+	}
+	return runtimecmds.RecordPID{Namespace: ns, ExecutionID: rt.Execution.ID, Process: process}
 }
 
 func idOf(

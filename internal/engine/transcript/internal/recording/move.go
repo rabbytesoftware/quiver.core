@@ -6,15 +6,20 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func (r *recording) Move(
 	folder string,
 ) error {
+	r.work.Lock()
+	defer r.work.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	moved, err := r.rename([]string{currentSuffix, olderSuffix, labelSuffix}, r.folder, folder)
+	moved, err := r.rename(r.suffixes(), r.folder, folder)
 	if err != nil {
 		_, backErr := r.rename(moved, folder, r.folder)
 		return fmt.Errorf("recording: move: %w", errors.Join(err, backErr))
@@ -41,7 +46,23 @@ func (r *recording) rename(
 	return moved, nil
 }
 
-func (r *recording) Remove() error {
+func (r *recording) RemoveUnwritten(
+	isRunning func(
+		process domainRuntime.ProcessID,
+	) bool,
+) (isGone bool, err error) {
+	if !r.work.TryLock() {
+		return false, nil
+	}
+	defer r.work.Unlock()
+	if slices.ContainsFunc(r.label.Writers, isRunning) {
+		return false, nil
+	}
+	err = r.remove()
+	return err == nil, err
+}
+
+func (r *recording) remove() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -51,10 +72,11 @@ func (r *recording) Remove() error {
 	}
 	defer func() { _ = root.Close() }()
 
-	return errors.Join(
-		removeIfPresent(root, r.name+copySuffix),
-		removeIfPresent(root, r.name+olderSuffix),
-		removeIfPresent(root, r.name+labelSuffix),
-		removeIfPresent(root, r.name+currentSuffix),
-	)
+	if err := removeIfPresent(root, r.name+currentSuffix); err != nil {
+		return err
+	}
+	for _, suffix := range append(r.suffixes(), copySuffix) {
+		err = errors.Join(err, removeIfPresent(root, r.name+suffix))
+	}
+	return err
 }

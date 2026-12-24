@@ -2,9 +2,8 @@ package wizard
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log/slog"
-	"slices"
 	"sync"
 	"time"
 
@@ -37,6 +36,7 @@ type (
 	DetectRequest    = models.DetectRequest
 	Detection        = models.Detection
 	RecogniseRequest = models.RecogniseRequest
+	Recognition      = models.Recognition
 )
 
 const (
@@ -48,6 +48,12 @@ const (
 	EventKindEnded         = models.EventKindEnded
 	EventKindSurface       = models.EventKindSurface
 	EventKindSurfaceClosed = models.EventKindSurfaceClosed
+)
+
+const (
+	RecognitionArrow    = models.RecognitionArrow
+	RecognitionNobody   = models.RecognitionNobody
+	RecognitionStranger = models.RecognitionStranger
 )
 
 var (
@@ -67,6 +73,7 @@ const (
 	endPatience  = 30 * time.Second
 	stepPatience = 30 * time.Second
 	attachPoll   = time.Second
+	rounding     = 2 * time.Second
 )
 
 type Wizard interface {
@@ -95,7 +102,7 @@ type Wizard interface {
 	Recognise(
 		ctx context.Context,
 		request RecogniseRequest,
-	) (domainRuntime.Process, bool)
+	) (domainRuntime.Process, Recognition)
 
 	Attach(
 		ctx context.Context,
@@ -168,14 +175,14 @@ func New(
 	sh := shelf.New(cfg.shelf...)
 
 	steps := runner.New(rt, sh, depExec, extractMaxBytes, cfg.patience)
-	return &wizard{
+	w := &wizard{
 		runner:  steps,
 		runtime: rt,
 		shelf:   sh,
 		work:    shutdown.NewGroup(),
-
-		stopping: stopping.New(steps, rt),
-	}, nil
+	}
+	w.stopping = stopping.New(steps, rt, w.Recognise)
+	return w, nil
 }
 
 func (w *wizard) Start(
@@ -286,27 +293,47 @@ func (w *wizard) IsSameProcess(
 func (w *wizard) Recognise(
 	ctx context.Context,
 	request RecogniseRequest,
-) (domainRuntime.Process, bool) {
-	running, err := w.runtime.Running(ctx)
-	if err != nil {
-		slog.WarnContext(ctx, "wizard: running programs can't be listed", "err", err)
-		return domainRuntime.Process{}, false
+) (domainRuntime.Process, Recognition) {
+	began, err := w.runtime.BeganAt(request.PID)
+	if errors.Is(err, wizrt.ErrNobody) {
+		return domainRuntime.Process{}, RecognitionNobody
 	}
-	at := slices.IndexFunc(running, func(
-		program wizrt.Entry,
-	) bool {
-		return program.PID == request.PID
-	})
-	if at < 0 || request.WorkDir == "" || !running[at].StartedAt.Before(request.Before) {
-		return domainRuntime.Process{}, false
+	isTimeKnown := err == nil && !request.Before.IsZero()
+	if !isTimeKnown {
+		return domainRuntime.Process{}, RecognitionStranger
 	}
 
+	process, isOwn := w.ownProgram(ctx, request)
+	isLater := began.After(request.Before.Add(rounding))
+	if isOwn && !isLater {
+		return process, RecognitionArrow
+	}
+	if !isOwn && w.isTakenLater(request) {
+		return domainRuntime.Process{}, RecognitionNobody
+	}
+	return domainRuntime.Process{}, RecognitionStranger
+}
+
+func (w *wizard) isTakenLater(
+	request RecogniseRequest,
+) bool {
+	since, err := w.runtime.TakenSince(request.PID)
+	return err == nil && since.After(request.Before.Add(rounding))
+}
+
+func (w *wizard) ownProgram(
+	ctx context.Context,
+	request RecogniseRequest,
+) (domainRuntime.Process, bool) {
+	found, err := w.runtime.Identify(request.PID)
+	if err != nil || request.WorkDir == "" {
+		return domainRuntime.Process{}, false
+	}
 	own := w.shelf.Own(ctx, request.WorkDir)
-	process := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: running[at].ProcessID, Own: own}}
-	program := w.runtime.Program(process)
+	program := w.runtime.Program(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: found, Own: own}})
 	program.Look()
 	left := program.Left()
-	if left == nil || !sighting.Belongs(program.Rest(), w.runtime.FolderOf(request.PID), own) {
+	if left == nil || !sighting.Belongs(program.Rest(), w.runtime.PlacesOf, own) {
 		return domainRuntime.Process{}, false
 	}
 	return *left, true

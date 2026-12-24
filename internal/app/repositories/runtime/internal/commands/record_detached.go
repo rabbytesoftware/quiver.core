@@ -43,7 +43,9 @@ func (c RecordDetached) EmitEvent(
 ) domainRuntime.ArrowRuntime {
 	process := current.Process
 	if process == nil {
-		process = &domainRuntime.Process{Family: executionOf(current).Family}
+		run := executionOf(current)
+		process = &domainRuntime.Process{Family: run.Family}
+		process.Own = []string{run.WorkDir}
 	}
 	next := row.Detached(current, *process)
 	next.PendingDepSync = nil
