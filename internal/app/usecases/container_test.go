@@ -15,7 +15,7 @@ func TestContainerNew_ExposesConfigUsecase(t *testing.T) {
 		Graph:      &ucmocks.MockGraph{},
 	}
 
-	container, err := New(repos, nil, nil, nil, nil)
+	container, err := New(repos, nil, nil, nil, NewSystemUsecase(nil, ""))
 	if err != nil {
 		t.Fatalf("New() failed: %v", err)
 	}

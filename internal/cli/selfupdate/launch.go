@@ -6,13 +6,15 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/starter"
 )
 
 func Detach(
 	exe string,
 	args ...string,
 ) error {
-	started, err := launch(exe, args, detachAttempts())
+	started, err := launch(exe, args, os.Environ(), detachAttempts())
 	if err != nil {
 		return err
 	}
@@ -22,8 +24,9 @@ func Detach(
 func startDetached(
 	exe string,
 	args []string,
+	startedBy string,
 ) (Daemon, error) {
-	started, err := launch(exe, args, detachAttempts())
+	started, err := launch(exe, args, starter.Environ(startedBy), detachAttempts())
 	if err != nil {
 		return nil, err
 	}
@@ -33,11 +36,12 @@ func startDetached(
 func launch(
 	exe string,
 	args []string,
+	environ []string,
 	attempts []*syscall.SysProcAttr,
 ) (*os.Process, error) {
 	var errs []error
 	for _, attrs := range attempts {
-		started, err := launchWith(exe, args, attrs)
+		started, err := launchWith(exe, args, environ, attrs)
 		if err == nil {
 			return started, nil
 		}
@@ -49,10 +53,11 @@ func launch(
 func launchWith(
 	exe string,
 	args []string,
+	environ []string,
 	attrs *syscall.SysProcAttr,
 ) (*os.Process, error) {
 	cmd := exec.Command(exe, args...)
-	cmd.SysProcAttr = attrs
+	cmd.Env, cmd.SysProcAttr = environ, attrs
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

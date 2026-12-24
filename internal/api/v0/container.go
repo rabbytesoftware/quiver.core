@@ -34,6 +34,8 @@ type Container struct {
 	ConsoleLogs logring.Ring
 
 	ConsoleVersion string
+
+	StartedBy string
 }
 
 func New(

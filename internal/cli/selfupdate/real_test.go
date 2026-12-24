@@ -27,6 +27,8 @@ func TestHelperProcess(t *testing.T) {
 	case "sleep":
 		time.Sleep(time.Minute)
 	case "exit":
+	case "say":
+		require.NoError(t, os.WriteFile(os.Getenv(helperEnv+"_FILE"), []byte(os.Getenv("QUIVER_STARTED_BY")), 0o600))
 	default:
 		t.Skip("only runs as a child process")
 	}
@@ -150,7 +152,7 @@ func TestNew_WhatItStartedIsEndedAndGone(
 ) {
 	t.Setenv(helperEnv, "sleep")
 	u := newUpdater(t, "unused")
-	started, err := u.Start(os.Args[0], helperArgs)
+	started, err := u.Start(os.Args[0], helperArgs, "")
 	require.NoError(t, err)
 	require.True(t, u.Alive(started.PID()))
 
@@ -165,17 +167,37 @@ func TestNew_StartLaunchesADetachedProcess(
 	t.Setenv(helperEnv, "exit")
 	u := newUpdater(t, "unused")
 
-	started, err := u.Start(os.Args[0], helperArgs)
+	started, err := u.Start(os.Args[0], helperArgs, "")
 
 	require.NoError(t, err)
 	assert.Positive(t, started.PID())
 	started.End(time.Minute)
 }
 
+func TestNew_WhatItStartsKnowsWhoStartedTheOneBefore(
+	t *testing.T,
+) {
+	said := filepath.Join(t.TempDir(), "said")
+	t.Setenv(helperEnv, "say")
+	t.Setenv(helperEnv+"_FILE", said)
+	u := newUpdater(t, "unused")
+
+	started, err := u.Start(os.Args[0], helperArgs, "0f8b")
+
+	require.NoError(t, err)
+	process, err := os.FindProcess(started.PID())
+	require.NoError(t, err)
+	_, err = process.Wait()
+	require.NoError(t, err)
+	got, err := os.ReadFile(said)
+	require.NoError(t, err)
+	assert.Equal(t, "0f8b", string(got))
+}
+
 func TestNew_StartReportsAMissingExecutable(t *testing.T) {
 	u := newUpdater(t, "unused")
 
-	_, err := u.Start(filepath.Join(t.TempDir(), "nope"), nil)
+	_, err := u.Start(filepath.Join(t.TempDir(), "nope"), nil, "")
 
 	require.Error(t, err)
 }

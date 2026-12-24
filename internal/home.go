@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"path/filepath"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/v0/starting"
-	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 )
@@ -23,6 +21,7 @@ const (
 func holdHome(
 	ctx context.Context,
 	cfg internalOpts,
+	notice *notice,
 ) (io.Closer, error) {
 	store, err := storeOf(cfg.homeDir)
 	if err != nil {
@@ -31,7 +30,7 @@ func holdHome(
 	lock := filepath.Join(store, paths.HomeLock)
 	home, err := filelock.TryHold(lock)
 	if errors.Is(err, filelock.ErrHeld) {
-		home, err = awaitHome(ctx, lock, cfg)
+		home, err = awaitHome(ctx, lock, notice)
 	}
 	if errors.Is(err, filelock.ErrHeld) {
 		return nil, fmt.Errorf("%w: %s", ErrHomeInUse, filepath.Dir(store))
@@ -45,45 +44,14 @@ func holdHome(
 func awaitHome(
 	ctx context.Context,
 	lock string,
-	cfg internalOpts,
+	notice *notice,
 ) (io.Closer, error) {
 	slog.InfoContext(ctx, "internal: waiting for another Core to leave the folder", "folder", filepath.Dir(lock))
-	defer giveNotice(ctx, cfg)()
+	notice.say(homeIsHeld)
+	defer notice.say(isPreparing)
 	ctx, cancel := context.WithTimeout(ctx, homePatience)
 	defer cancel()
 	return filelock.Hold(ctx, lock)
-}
-
-func giveNotice(
-	ctx context.Context,
-	cfg internalOpts,
-) func() {
-	if cfg.listener == nil {
-		return func() {}
-	}
-	notice := noticeOn(cfg)
-	return func() { endNotice(context.WithoutCancel(ctx), notice) }
-}
-
-func endNotice(
-	ctx context.Context,
-	notice *starting.Notice,
-) {
-	ctx, cancel := context.WithTimeout(ctx, apiDrainTimeout)
-	defer cancel()
-	if err := notice.End(ctx); err != nil {
-		slog.WarnContext(ctx, "internal: end the notice of a start", "err", err)
-	}
-}
-
-func noticeOn(
-	cfg internalOpts,
-) *starting.Notice {
-	lent := cfg.listener.Lend()
-	if cfg.scheme == "tcp" {
-		return starting.Give(lent, homeIsHeld)
-	}
-	return starting.GiveLocal(lent, homeIsHeld, usecases.NewSystemUsecase(cfg.stop))
 }
 
 func storeOf(

@@ -5,9 +5,10 @@ import (
 )
 
 type ShutdownDTO struct {
-	PID  int      `json:"pid"`
-	Exe  string   `json:"exe"`
-	Args []string `json:"args"`
+	PID       int      `json:"pid"`
+	Exe       string   `json:"exe"`
+	Args      []string `json:"args"`
+	StartedBy string   `json:"started_by,omitempty"`
 }
 
 func ShutdownDTOFrom(
@@ -18,5 +19,5 @@ func ShutdownDTOFrom(
 		args = []string{}
 	}
 
-	return ShutdownDTO{PID: info.PID, Exe: info.Exe, Args: args}
+	return ShutdownDTO{PID: info.PID, Exe: info.Exe, Args: args, StartedBy: info.StartedBy}
 }

@@ -25,6 +25,11 @@ func TestShutdownDTOFrom(t *testing.T) {
 			info: models.ShutdownInfo{PID: 7, Exe: "/q", Args: []string{"daemon", "--host", "unix://"}},
 			want: dto.ShutdownDTO{PID: 7, Exe: "/q", Args: []string{"daemon", "--host", "unix://"}},
 		},
+		{
+			name: "who started it is named",
+			info: models.ShutdownInfo{PID: 7, Exe: "/q", StartedBy: "0f8b"},
+			want: dto.ShutdownDTO{PID: 7, Exe: "/q", Args: []string{}, StartedBy: "0f8b"},
+		},
 	}
 
 	for _, tc := range testCases {

@@ -27,11 +27,10 @@ import (
 const (
 	// stopTimeout covers the daemon's shutdown phases, whose budgets add up to
 	// about 54s.
-	stopTimeout     = 90 * time.Second
-	healthTimeout   = 30 * time.Second
-	startingTimeout = 60 * time.Second
-	killTimeout     = 5 * time.Second
-	pollInterval    = 200 * time.Millisecond
+	stopTimeout   = 90 * time.Second
+	healthTimeout = 30 * time.Second
+	killTimeout   = 5 * time.Second
+	pollInterval  = 200 * time.Millisecond
 )
 
 type Updater struct {
@@ -40,14 +39,13 @@ type Updater struct {
 	Alive     func(pid int) bool
 	Listening func(ctx context.Context) bool
 	Health    func(ctx context.Context) error
-	Start     func(exe string, args []string) (Daemon, error)
+	Start     func(exe string, args []string, startedBy string) (Daemon, error)
 	Started   func(pid int)
 	Socket    string
 
-	StopTimeout     time.Duration
-	HealthTimeout   time.Duration
-	StartingTimeout time.Duration
-	Poll            time.Duration
+	StopTimeout   time.Duration
+	HealthTimeout time.Duration
+	Poll          time.Duration
 }
 
 func New(
@@ -72,12 +70,11 @@ func New(
 			_ = conn.Close()
 			return true
 		},
-		Health:          c.Health,
-		Start:           startDetached,
-		StopTimeout:     stopTimeout,
-		HealthTimeout:   healthTimeout,
-		StartingTimeout: startingTimeout,
-		Poll:            pollInterval,
+		Health:        c.Health,
+		Start:         startDetached,
+		StopTimeout:   stopTimeout,
+		HealthTimeout: healthTimeout,
+		Poll:          pollInterval,
 	}, nil
 }
 
@@ -113,7 +110,7 @@ func (u *Updater) Run(
 		return errors.Join(err, u.restart(proc))
 	}
 
-	if err := u.startAndCheck(ctx, proc.Args); err != nil {
+	if err := u.startAndCheck(ctx, proc); err != nil {
 		return errors.Join(err, u.rollback(ctx, aside, proc))
 	}
 
@@ -135,9 +132,9 @@ func (u *Updater) waitGone(
 
 func (u *Updater) startAndCheck(
 	ctx context.Context,
-	args []string,
+	proc dto.ShutdownDTO,
 ) error {
-	started, err := u.Start(u.Self, args)
+	started, err := u.Start(u.Self, proc.Args, proc.StartedBy)
 	if err != nil {
 		return err
 	}
@@ -152,14 +149,13 @@ func (u *Updater) startAndCheck(
 func (u *Updater) awaitHealth(
 	ctx context.Context,
 ) error {
-	latest := time.Now().Add(u.StartingTimeout)
 	deadline := time.Now().Add(u.HealthTimeout)
 	for {
 		err := u.Health(ctx)
 		if err == nil {
 			return nil
 		}
-		deadline = u.extended(deadline, latest, err)
+		deadline = u.extended(deadline, err)
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			return err
 		}
@@ -169,10 +165,9 @@ func (u *Updater) awaitHealth(
 
 func (u *Updater) extended(
 	deadline time.Time,
-	latest time.Time,
 	silence error,
 ) time.Time {
-	if !client.IsStarting(silence) || !time.Now().Before(latest) {
+	if !client.IsStarting(silence) {
 		return deadline
 	}
 	return time.Now().Add(u.HealthTimeout)
@@ -279,7 +274,7 @@ func (u *Updater) rollback(
 func (u *Updater) restart(
 	proc dto.ShutdownDTO,
 ) error {
-	started, err := u.Start(proc.Exe, proc.Args)
+	started, err := u.Start(proc.Exe, proc.Args, proc.StartedBy)
 	if err != nil {
 		return err
 	}

@@ -21,7 +21,7 @@ func TestNewRouter_SaysThatCoreIsStarting(
 		) {
 			answer := httptest.NewRecorder()
 
-			newRouter("wait").ServeHTTP(answer, httptest.NewRequest(http.MethodGet, path, nil))
+			newRouter(func() string { return "wait" }, "").ServeHTTP(answer, httptest.NewRequest(http.MethodGet, path, nil))
 
 			assert.Equal(t, http.StatusServiceUnavailable, answer.Code)
 			assert.JSONEq(t, want, answer.Body.String())

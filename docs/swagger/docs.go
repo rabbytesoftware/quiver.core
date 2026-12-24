@@ -1608,7 +1608,7 @@ const docTemplate = `{
         },
         "/health": {
             "get": {
-                "description": "Returns {\"status\":\"ok\"} once Core is ready. While it still waits for its folder it returns 503 with {\"status\":\"starting\",\"reason\":\"...\"}, where reason says what it waits for. Neither answer has the envelope of the other endpoints.",
+                "description": "Returns {\"status\":\"ok\"} once Core is ready. From the moment Core answers at all until then it returns 503 with {\"status\":\"starting\",\"reason\":\"...\"}, where reason says what it waits for. On the local socket both answers also carry started_by, the id the program that started Core gave it, when it gave one. Neither answer has the envelope of the other endpoints.",
                 "produces": [
                     "application/json"
                 ],
@@ -1618,21 +1618,15 @@ const docTemplate = `{
                 "summary": "Health check",
                 "responses": {
                     "200": {
-                        "description": "Daemon is healthy",
+                        "description": "Core is ready",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "$ref": "#/definitions/health.DTO"
                         }
                     },
                     "503": {
                         "description": "Core is starting",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "$ref": "#/definitions/health.DTO"
                         }
                     }
                 }
@@ -3898,6 +3892,9 @@ const docTemplate = `{
                 },
                 "pid": {
                     "type": "integer"
+                },
+                "started_by": {
+                    "type": "string"
                 }
             }
         },
@@ -4061,6 +4058,20 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "plural": {
+                    "type": "string"
+                }
+            }
+        },
+        "health.DTO": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string"
+                },
+                "started_by": {
+                    "type": "string"
+                },
+                "status": {
                     "type": "string"
                 }
             }

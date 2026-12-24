@@ -31,6 +31,6 @@ func (c *Container) Register(
 	if c.ConsoleLogs != nil {
 		consoleendpoint.Register(protected, c.ConsoleLogs, c.ConsoleVersion)
 	}
-	health.Register(rg)
+	health.Register(rg, c.StartedBy)
 	authendpoint.Register(rg, c.authSvc, c.AuthGate, c.rateLimiter)
 }

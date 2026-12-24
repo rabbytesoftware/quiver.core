@@ -35,6 +35,8 @@ const (
 	loggerCloseTimeout        = 2 * time.Second
 )
 
+const remote = "tcp"
+
 type Container struct {
 	Engines  *engine.Container
 	Adapters *adapter.Container
@@ -60,6 +62,8 @@ type Container struct {
 	loggerShutdown func() error
 
 	home io.Closer
+
+	notice *notice
 }
 
 // Shutdown stops accepting requests, drains every aggregate, then releases the
@@ -132,11 +136,10 @@ func (c *Container) Start(
 		return err
 	}
 
-	c.Engines.Start(ctx)
-	c.App.Start(ctx)
-	if c.recommendations {
-		c.App.StartRecommendation(ctx)
+	if ctx.Err() == nil {
+		c.begin(ctx)
 	}
+	c.notice.end(ctx)
 
 	runErr := make(chan error, 1)
 	go func() { runErr <- c.API.Run(listener) }()
@@ -154,6 +157,16 @@ func (c *Container) Start(
 	}
 
 	return errors.Join(errs...)
+}
+
+func (c *Container) begin(
+	ctx context.Context,
+) {
+	c.Engines.Start(ctx)
+	c.App.Start(ctx)
+	if c.recommendations {
+		c.App.StartRecommendation(ctx)
+	}
 }
 
 func (c *Container) gatewayFor(
@@ -179,7 +192,7 @@ func (c *Container) bindGateway(host string) (net.Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("internal: gateway: %w", err)
 	}
-	c.authGate.SetRequired(scheme == "tcp")
+	c.authGate.SetRequired(scheme == remote)
 
 	listener, err := gateway.New(cfg)
 	if err != nil {
@@ -195,6 +208,7 @@ type internalOpts struct {
 	builtAt         string
 	channel         string
 	stop            func()
+	startedBy       string
 	listener        *gateway.Lender
 	scheme          string
 	recommendations bool
@@ -244,6 +258,16 @@ func WithStop(stop func()) Option {
 	return func(o *internalOpts) { o.stop = stop }
 }
 
+func WithStartedBy(
+	id string,
+) Option {
+	return func(
+		o *internalOpts,
+	) {
+		o.startedBy = id
+	}
+}
+
 func WithGateway(
 	listener *gateway.Lender,
 	scheme string,
@@ -273,6 +297,25 @@ func New(
 	for _, o := range opts {
 		o(&cfg)
 	}
+	if cfg.listener == nil || cfg.scheme == remote {
+		cfg.startedBy = ""
+	}
+	notice := giveNotice(cfg)
+	container, err := build(ctx, version, buildID, cfg, notice)
+	if err != nil {
+		notice.end(ctx)
+		return nil, err
+	}
+	return container, nil
+}
+
+func build(
+	ctx context.Context,
+	version string,
+	buildID string,
+	cfg internalOpts,
+	notice *notice,
+) (*Container, error) {
 	var processCore *core.Core
 	var loggerShutdown func() error
 	if cfg.homeDir != "" {
@@ -281,7 +324,7 @@ func New(
 		processCore, loggerShutdown = core.New()
 	}
 
-	home, err := holdHome(ctx, cfg)
+	home, err := holdHome(ctx, cfg, notice)
 	if err != nil {
 		_ = loggerShutdown()
 		return nil, err
@@ -291,7 +334,12 @@ func New(
 		_ = loggerShutdown()
 	}
 
-	engines, err := engine.New(ctx, engine.WithHomeDir(cfg.homeDir))
+	if err := ctx.Err(); err != nil {
+		release()
+		return nil, fmt.Errorf("internal: %w", err)
+	}
+
+	engines, err := engine.New(context.WithoutCancel(ctx), engine.WithHomeDir(cfg.homeDir))
 	if err != nil {
 		release()
 		return nil, fmt.Errorf("internal: engine: %w", err)
@@ -311,6 +359,7 @@ func New(
 		app.WithCommit(cfg.commit),
 		app.WithChannel(cfg.channel),
 		app.WithStop(cfg.stop),
+		app.WithStartedBy(cfg.startedBy),
 	)
 	if err != nil {
 		release()
@@ -324,6 +373,7 @@ func New(
 	}
 	v0Container.ConsoleLogs = processCore.Logs()
 	v0Container.ConsoleVersion = version
+	v0Container.StartedBy = cfg.startedBy
 
 	apiContainer, err := api.New(appContainer.Hub, api.BuildInfo{
 		Version:  version,
@@ -338,7 +388,7 @@ func New(
 		return nil, fmt.Errorf("internal: api: %w", err)
 	}
 	if cfg.listener != nil {
-		v0Container.AuthGate.SetRequired(cfg.scheme == "tcp")
+		v0Container.AuthGate.SetRequired(cfg.scheme == remote)
 	}
 
 	return &Container{
@@ -351,5 +401,6 @@ func New(
 		recommendations: cfg.recommendations,
 		loggerShutdown:  loggerShutdown,
 		home:            home,
+		notice:          notice,
 	}, nil
 }

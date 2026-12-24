@@ -43,9 +43,10 @@ func (d fakeDaemon) End(
 }
 
 type start struct {
-	exe     string
-	content string
-	args    []string
+	exe       string
+	content   string
+	args      []string
+	startedBy string
 }
 
 // world is a self directory with an old daemon binary and a new one beside it,
@@ -76,7 +77,7 @@ func newWorld(
 		Self: w.self,
 		Shutdown: func(context.Context) (dto.ShutdownDTO, error) {
 			w.stopped = true
-			return dto.ShutdownDTO{PID: 100, Exe: w.self, Args: []string{"daemon", "--host", "unix://"}}, nil
+			return dto.ShutdownDTO{PID: 100, Exe: w.self, Args: []string{"daemon", "--host", "unix://"}, StartedBy: "0f8b"}, nil
 		},
 		Alive:     func(pid int) bool { return pid == 100 && !w.stopped },
 		Listening: func(context.Context) bool { return false },
@@ -86,9 +87,13 @@ func newWorld(
 			}
 			return nil
 		},
-		Start: func(exe string, args []string) (selfupdate.Daemon, error) {
+		Start: func(
+			exe string,
+			args []string,
+			startedBy string,
+		) (selfupdate.Daemon, error) {
 			content, _ := os.ReadFile(exe)
-			w.starts = append(w.starts, start{exe: exe, content: string(content), args: args})
+			w.starts = append(w.starts, start{exe: exe, content: string(content), args: args, startedBy: startedBy})
 			if w.startFn != nil {
 				if err := w.startFn(len(w.starts)); err != nil {
 					return nil, err
@@ -132,7 +137,7 @@ func TestUpdater_Run_SwapsAndStartsTheNewDaemon(
 
 	assert.Equal(t, "new", w.content())
 	require.Len(t, w.starts, 1)
-	assert.Equal(t, start{exe: w.self, content: "new", args: []string{"daemon", "--host", "unix://"}}, w.starts[0])
+	assert.Equal(t, start{exe: w.self, content: "new", args: []string{"daemon", "--host", "unix://"}, startedBy: "0f8b"}, w.starts[0])
 	assert.ElementsMatch(t, []string{"quiver", "download"}, w.entries(), "stale asides and the aside of this swap are gone")
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(w.self)
@@ -177,7 +182,7 @@ func TestUpdater_Run_UnhealthyNewDaemonRollsBack(t *testing.T) {
 	assert.Equal(t, "old", w.content())
 	assert.Equal(t, []int{201}, w.killed, "only the daemon this updater started is killed")
 	require.Len(t, w.starts, 2)
-	assert.Equal(t, start{exe: w.self, content: "old", args: []string{"daemon", "--host", "unix://"}}, w.starts[1])
+	assert.Equal(t, start{exe: w.self, content: "old", args: []string{"daemon", "--host", "unix://"}, startedBy: "0f8b"}, w.starts[1])
 	assert.ElementsMatch(t, []string{"quiver", "download"}, w.entries())
 }
 
@@ -372,31 +377,31 @@ func TestUpdater_Run_ReportsEveryDaemonItStarts(t *testing.T) {
 func newStartingWorld(
 	t *testing.T,
 	saysStarting time.Duration,
+	then error,
 ) *world {
 	t.Helper()
 	w := newWorld(t)
 	w.updater.HealthTimeout = 30 * time.Second
-	w.updater.StartingTimeout = time.Minute
 	w.updater.Poll = time.Second
 	begin := time.Now()
 	w.updater.Health = func(
 		context.Context,
 	) error {
 		if time.Since(begin) < saysStarting {
-			return &client.StartingError{Reason: "the home is held"}
+			return &client.StartingError{Reason: "its data is being prepared"}
 		}
-		return nil
+		return then
 	}
 	return w
 }
 
-func TestUpdater_Run_WaitsForADaemonThatSaysItIsStarting(
+func TestUpdater_Run_WaitsForADaemonAsLongAsItSaysItIsStarting(
 	t *testing.T,
 ) {
 	synctest.Test(t, func(
 		t *testing.T,
 	) {
-		w := newStartingWorld(t, 54*time.Second)
+		w := newStartingWorld(t, time.Hour, nil)
 
 		require.NoError(t, w.updater.Run(t.Context(), w.newBin))
 
@@ -405,18 +410,20 @@ func TestUpdater_Run_WaitsForADaemonThatSaysItIsStarting(
 	})
 }
 
-func TestUpdater_Run_ADaemonThatOnlyEverStartsIsRolledBack(
+func TestUpdater_Run_ADaemonThatFallsSilentAfterStartingIsRolledBack(
 	t *testing.T,
 ) {
 	synctest.Test(t, func(
 		t *testing.T,
 	) {
-		w := newStartingWorld(t, time.Hour)
+		w := newStartingWorld(t, time.Hour, errNoAnswer)
 
 		err := w.updater.Run(t.Context(), w.newBin)
 
-		require.ErrorContains(t, err, "the home is held")
+		require.ErrorIs(t, err, errNoAnswer)
 		assert.Equal(t, "old", w.content())
 		assert.Equal(t, []int{201}, w.killed)
+		require.Len(t, w.starts, 2)
+		assert.Equal(t, "0f8b", w.starts[1].startedBy)
 	})
 }

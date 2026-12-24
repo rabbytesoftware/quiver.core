@@ -260,6 +260,7 @@ func triggerUpdate(t *testing.T, d *daemon, srv *httptest.Server) {
 func TestSelfUpdate_E2E_NewDaemonTakesOverTheSocket(
 	t *testing.T,
 ) {
+	t.Setenv(startedByVariable, starterID)
 	bins := buildBinaries(t)
 	d := startOldDaemon(t, bins)
 	version, buildID := d.version()
@@ -278,6 +279,7 @@ func TestSelfUpdate_E2E_NewDaemonTakesOverTheSocket(
 		t.Fatal("the old daemon process is still running")
 	}
 	assert.Equal(t, fileSum(t, bins.new), fileSum(t, d.self), "the new build is at the self path")
+	assert.JSONEq(t, `{"status":"ok","started_by":"`+starterID+`"}`, d.health())
 	require.Eventually(t, func() bool {
 		left, _ := filepath.Glob(filepath.Join(filepath.Dir(d.self), "quiver.old-*"))
 		return len(left) == 0

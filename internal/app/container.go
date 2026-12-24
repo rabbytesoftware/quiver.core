@@ -256,7 +256,7 @@ func New(
 		return nil, fmt.Errorf("app container: hub projections: %w", err)
 	}
 
-	uc, err := usecases.New(repos, engines.Manifold, engines.Vault, engines.Wizard, cfg.stop)
+	uc, err := usecases.New(repos, engines.Manifold, engines.Vault, engines.Wizard, usecases.NewSystemUsecase(cfg.stop, cfg.startedBy))
 	if err != nil {
 		discardRepos(repos, db, deviceDB)
 		return nil, fmt.Errorf("app container: usecases: %w", err)

@@ -12,6 +12,7 @@ type appOpts struct {
 	commit               string
 	channel              string
 	stop                 func()
+	startedBy            string
 	versionCheckInterval *time.Duration
 	appWatchInterval     *time.Duration
 }

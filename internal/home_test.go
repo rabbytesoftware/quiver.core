@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -79,7 +80,7 @@ func startWaiting(
 		ended:  make(chan error, 1),
 	}
 	go func() {
-		_, err := New(ctx, "v0.0.0-test", "test-build", WithHomeDir(w.folder), WithStop(stop), WithGateway(lender, scheme))
+		_, err := New(ctx, "v0.0.0-test", "test-build", WithHomeDir(w.folder), WithStop(stop), WithStartedBy("0f8b"), WithGateway(lender, scheme))
 		w.ended <- err
 	}()
 	return w
@@ -101,12 +102,24 @@ func (w *waiting) ask(
 	return response.StatusCode, string(body)
 }
 
+func (w *waiting) untilHeld(
+	t *testing.T,
+) (int, string) {
+	t.Helper()
+	for {
+		status, body := w.ask(t, http.MethodGet, "/v0/health")
+		if strings.Contains(body, homeIsHeld) {
+			return status, body
+		}
+	}
+}
+
 func TestNew_WaitingForItsHome_SaysThatItIsStarting(
 	t *testing.T,
 ) {
 	w := startWaiting(t, "tcp")
 
-	status, body := w.ask(t, http.MethodGet, "/v0/health")
+	status, body := w.untilHeld(t)
 	other, sentence := w.ask(t, http.MethodGet, "/v0/runtime")
 	refused, _ := w.ask(t, http.MethodPost, "/v0/system/shutdown")
 
@@ -124,9 +137,11 @@ func TestNew_WaitingForItsHome_IsEndedByAShutdown(
 ) {
 	w := startWaiting(t, "unix")
 
+	_, _ = w.untilHeld(t)
 	status, body := w.ask(t, http.MethodPost, "/v0/system/shutdown")
 
 	assert.Equal(t, http.StatusOK, status)
 	assert.Contains(t, body, `"pid":`+strconv.Itoa(os.Getpid()))
+	assert.Contains(t, body, `"started_by":"0f8b"`)
 	assert.ErrorIs(t, <-w.ended, ErrHomeInUse)
 }

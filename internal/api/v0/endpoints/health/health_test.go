@@ -14,7 +14,7 @@ import (
 func TestRegister_HealthRouteResponds(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	health.Register(r.Group("/"))
+	health.Register(r.Group("/"), "")
 
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))

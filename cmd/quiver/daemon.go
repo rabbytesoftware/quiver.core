@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/rabbytesoftware/quiver.core/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/core/starter"
 )
 
 func newDaemonCmd() *cobra.Command {
@@ -41,6 +42,7 @@ func newDaemonCmd() *cobra.Command {
 func runDaemon(
 	host string,
 ) error {
+	startedBy, notTaken := starter.Take()
 	if err := scopeDevHome(version); err != nil {
 		return err
 	}
@@ -61,6 +63,7 @@ func runDaemon(
 		internal.WithBuiltAt(builtAt),
 		internal.WithChannel(channel),
 		internal.WithStop(stop),
+		internal.WithStartedBy(startedBy),
 		internal.WithGateway(listener, scheme),
 		internal.WithRecommendations(),
 	)
@@ -69,6 +72,9 @@ func runDaemon(
 		return unlessStopped(ctx, err)
 	}
 
+	if notTaken != nil {
+		slog.Warn("daemon: who started it is not known", "err", notTaken)
+	}
 	slog.Info("starting quiver daemon", "version", version, "build", buildID)
 
 	return container.Start(ctx, host)
@@ -78,7 +84,8 @@ func unlessStopped(
 	ctx context.Context,
 	err error,
 ) error {
-	if ctx.Err() != nil && errors.Is(err, internal.ErrHomeInUse) {
+	isStopped := errors.Is(err, internal.ErrHomeInUse) || errors.Is(err, context.Canceled)
+	if ctx.Err() != nil && isStopped {
 		return nil
 	}
 	return err
