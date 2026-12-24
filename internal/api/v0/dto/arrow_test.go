@@ -212,6 +212,32 @@ func TestArrowEventDTOFrom_WireShape_Unchanged(t *testing.T) {
 		mapKeys(m))
 }
 
+func TestArrowEventDTOFrom_Replaces(
+	t *testing.T,
+) {
+	switched := domain.Arrow{Namespace: "github.com/user/repo@nightly", SwitchedFrom: "github.com/user/repo@stable"}
+	tests := []struct {
+		name string
+		evt  hub.ArrowEvent
+		want string
+	}{
+		{
+			name: "the message of the switch",
+			evt:  hub.ArrowEvent{Kind: hub.CatalogUpserted, Arrow: switched, Replaces: "github.com/user/repo@stable"},
+			want: "github.com/user/repo@stable",
+		},
+		{
+			name: "a later message of the same row",
+			evt:  hub.ArrowEvent{Kind: hub.CatalogUpserted, Arrow: switched},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, dto.ArrowEventDTOFrom(tt.evt).Replaces)
+		})
+	}
+}
+
 // A pin is the domain's empty kind; the stream must not surface it as an empty
 // selector_kind, nor any other versioning field.
 func TestArrowEventDTOFrom_WireShape_PinRowCarriesNoSelector(t *testing.T) {

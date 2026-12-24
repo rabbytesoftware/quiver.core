@@ -369,6 +369,42 @@ func TestProjectAvailableChecked_ReachesTheReadModel(
 	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted, apphub.CatalogUpserted}, hub.kinds())
 }
 
+func TestProjectRetargeted_AnnouncesTheRowItReplacesOnce(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	axArrow := newTestAsynxArrow(t)
+	t.Cleanup(func() { _ = axArrow.Shutdown(ctx) })
+	hub := &recordingHub{}
+	hooks := registerHooks(t, &arrowStoreMocks.MockCQRS{}, axArrow, nil, hub)
+	var added []domain.Namespace
+	require.NoError(t, hooks.OnArrowAdded(func(_ context.Context, ns domain.Namespace, _ domain.Arrow) error {
+		added = append(added, ns)
+		return nil
+	}))
+
+	_, err := axArrow.SendWait(ctx, arrowcmds.Retarget{
+		Previous: domain.Arrow{Namespace: testNs()},
+		Next:     domain.Arrow{Namespace: rollingNs()},
+	})
+	require.NoError(t, err)
+	_, err = axArrow.SendWait(ctx, arrowcmds.SetUserInstalled{Namespace: rollingNs()})
+	require.NoError(t, err)
+
+	assert.Equal(t, []domain.Namespace{rollingNs()}, added)
+	assert.Equal(t, []apphub.ArrowEvent{
+		{
+			Kind:     apphub.CatalogUpserted,
+			Arrow:    domain.Arrow{Namespace: rollingNs(), SwitchedFrom: testNs()},
+			Replaces: testNs(),
+		},
+		{
+			Kind:  apphub.CatalogUpserted,
+			Arrow: domain.Arrow{Namespace: rollingNs(), SwitchedFrom: testNs(), UserInstalled: true},
+		},
+	}, hub.events)
+}
+
 type workDirVault struct {
 	*mocks.Vault
 	mu      sync.Mutex

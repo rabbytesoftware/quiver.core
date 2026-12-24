@@ -49,9 +49,6 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
-	// ResolveCatalogued maps a namespace as the caller typed it onto the one
-	// the catalog holds it under, so a refless namespace reaches the runtime
-	// verbs as the ref they were catalogued with.
 	ResolveCatalogued(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -69,42 +66,35 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// Advance moves ns's row in place to target, refreshing its cached
-	// manifest to the one at target's commit.
+	Retarget(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+		target domain.Available,
+	) error
 	Advance(
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
 	) error
-	// CheckAvailable re-resolves ns against a live snapshot, records what is
-	// ahead of it as its Available (nil when current) and returns it.
 	CheckAvailable(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Available, error)
-	// TargetUnmoved reports whether target's ref still stands at target's
-	// commit on the remote right now.
 	TargetUnmoved(
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
 	) (bool, error)
-	// RefreshToTarget stages the manifest at target's commit on ns's row,
-	// leaving what is installed untouched, and returns it.
 	RefreshToTarget(
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
 	) (*domain.Arrow, error)
-	// AddDependency catalogues the row a dependency declaration installs, if
-	// it is not catalogued yet, and returns its identity.
 	AddDependency(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.Namespace, error)
-	// Adopt registers already-installed state for ns from manifest bytes the
-	// caller holds, named filename, creating the row or advancing it, without
-	// any network.
 	Adopt(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -113,10 +103,6 @@ type Arrow interface {
 		manifest []byte,
 		filename string,
 	) error
-	// AdoptInstalled registers resolvedRef, settled against the live remote,
-	// as what ns's identity already has installed, and adopts it: ns names
-	// the identity exactly as it does for Add, and a ref the selector could
-	// never resolve to is refused.
 	AdoptInstalled(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -126,25 +112,19 @@ type Arrow interface {
 		ctx context.Context,
 		data []byte,
 	) (*models.ValidationResult, error)
-	// MarkInstalled records when the arrow's ref was installed.
 	MarkInstalled(
 		ctx context.Context,
 		ns domain.Namespace,
 		at time.Time,
 	) error
-	// MarkUninstalled clears the stamp MarkInstalled recorded.
 	MarkUninstalled(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// MarkUserInstalled records that the user asked for ns themselves, so the
-	// orphan clean-up of a parent's uninstall leaves it alone. A no-op when it
-	// already is.
 	MarkUserInstalled(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// MarkLastUsed records when the arrow's ref last completed an _execute run.
 	MarkLastUsed(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -154,34 +134,20 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	)
-	// HoldBadgeWhile registers when a version check must leave ns's runtime
-	// badge alone: while an update of ns settles, the row still names the
-	// target it is about to stamp, and the update re-derives the badge
-	// itself once its commit landed.
 	HoldBadgeWhile(
 		settling func(ns domain.Namespace) bool,
 	)
-	// CheckInstalledVersions runs the passive version check of every
-	// installed row, one at a time and under the same TTL claim a detail
-	// read takes, so a row checked recently is skipped. It returns when all
-	// were checked or ctx is done.
 	CheckInstalledVersions(
 		ctx context.Context,
 	)
-	// WatchVersions runs CheckInstalledVersions soon after it is called and
-	// then every arrows.version_check_interval, until StopWatchingVersions
-	// or ctx ends.
 	WatchVersions(
 		ctx context.Context,
 	)
-	// StopWatchingVersions ends the watch and waits for a check in progress,
-	// so no check writes to a store a shutdown is about to close.
 	StopWatchingVersions()
 	Forget(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// ListChannels reports every channel ns's repository publishes.
 	ListChannels(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -190,7 +156,6 @@ type Arrow interface {
 		ctx context.Context,
 	) error
 
-	// OnArrowUpdated carries the full *domain.Arrow so graph.SyncDependencies can be called directly without re-fetching.
 	OnArrowAdded(fn func(
 		ctx context.Context,
 		ns domain.Namespace,

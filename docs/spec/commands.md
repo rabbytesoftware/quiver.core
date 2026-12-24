@@ -57,6 +57,7 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 | Command | Event Name | Snapshot | Validates | Aggregate Identity |
 |---|---|---|---|---|
 | `AddArrow` | `arrow.added.<ns>` | yes | `current == nil` (aggregate must not exist) | namespace |
+| `Retarget` | `arrow.retargeted.<new ns>` | yes | `current == nil` (the new version has no row yet) | the new version's namespace |
 | `SetUserInstalled` | `arrow.user_installed.<ns>` | yes | `current != nil` | namespace |
 | `MarkInstalled` | `arrow.installed.<ns>` | yes | `current != nil` | namespace |
 | `MarkUninstalled` | `arrow.uninstalled.<ns>` | yes | `current != nil` | namespace |
@@ -68,6 +69,21 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 ### `AddArrow` (`arrow.added`)
 
 Triggered when the app layer has resolved the selector against the remote, fetched the manifest at the target commit, and parsed it into the domain model — or, for an adoption, parsed manifest bytes it already holds. The command writes a fresh `Arrow` aggregate carrying meta, variables, netbridge port definitions, the per-OS targets map, the readme, the user-install flag, the `SelectorKind` and the initial `Resolved`. It rejects re-adding an existing aggregate; if the aggregate already exists the repository instead emits `SetUserInstalled` so a transitive dependency that the user later requests directly is promoted in place.
+
+### `Retarget` (`arrow.retargeted`)
+
+Writes the row of another version of an arrow that is already in the library. `Arrow.Retarget(from, to, target)` sends it as the step of a switch that comes after the folder was given to the new name ([vault.md §7.2](vault.md)). The old row stays until the repository's `Remove`, so at every moment one of the two is there.
+
+| On the new row | From |
+|---|---|
+| Manifest fields | Read again at `target`, the release the switch was asked for, even when the selector stands at another one by now |
+| `Resolved` | `target` |
+| `SelectorKind` | The new selector, classified against a ref snapshot |
+| `UserInstalled`, `InstalledAt`, `LastUsedAt` | The old row |
+| `Available` | Nil: nothing newer was looked for |
+| `SwitchedFrom` | The old row's namespace |
+
+Asking again for a switch that already wrote its row changes nothing and succeeds, also once the old row is gone: `SwitchedFrom` and `Resolved` say it is the same one. Any other row under the new name is `ErrAlreadyExists`. A target without a commit, the same version, or another repository is `ErrInvalidNamespace`; an old row that isn't there is `ErrNotFound`. A new field of `domain.Arrow` has to be given a row in this table, and a test fails until it is.
 
 ### `SetUserInstalled` (`arrow.user_installed`)
 

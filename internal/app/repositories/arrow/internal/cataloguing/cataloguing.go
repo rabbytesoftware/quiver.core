@@ -24,6 +24,12 @@ type Cataloguing interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	Retarget(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+		target domain.Available,
+	) error
 	MarkUserInstalled(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -108,8 +114,7 @@ func (c *cataloguing) create(
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, asynxModels.ErrValidation) ||
-		errors.Is(err, asynxModels.ErrPipelineFailed) {
+	if isRefused(err) {
 		return fmt.Errorf("add arrow: %w", apperrors.ErrAlreadyExists)
 	}
 	return fmt.Errorf("add arrow: %w", err)
@@ -145,9 +150,14 @@ func (c *cataloguing) MarkUserInstalled(
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, asynxModels.ErrValidation) ||
-		errors.Is(err, asynxModels.ErrPipelineFailed) {
+	if isRefused(err) {
 		return fmt.Errorf("mark user installed %s: %w", ns, apperrors.ErrStateViolation)
 	}
 	return fmt.Errorf("mark user installed %s: %w", ns, err)
+}
+
+func isRefused(
+	err error,
+) bool {
+	return errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed)
 }

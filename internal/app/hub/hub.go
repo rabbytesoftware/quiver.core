@@ -17,6 +17,7 @@ const (
 type ArrowEvent struct {
 	Kind CatalogEventKind
 	domain.Arrow
+	Replaces domain.Namespace
 }
 
 type CollectionEvent struct {

@@ -208,7 +208,7 @@ components:
             - removed
           description: >
             Discriminant for the catalog operation.
-            "upserted" — arrow was added, advanced, had its manifest refreshed, was marked installed or uninstalled, or had a version check recorded.
+            "upserted" — arrow was added, took over from another version of itself, was advanced, had its manifest refreshed, was marked installed or uninstalled, or had a version check recorded.
             "removed"  — arrow was deleted; only namespace is meaningful.
         namespace:
           type: string
@@ -244,6 +244,9 @@ components:
           allOf:
             - $ref: '#/components/schemas/Inference'
           description: Present only when origin is "inferred".
+        replaces:
+          type: string
+          description: The namespace of the row this one takes over from, only on the "upserted" of a switch to another version.
 
     Inference:
       type: object

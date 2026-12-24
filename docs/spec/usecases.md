@@ -53,13 +53,14 @@ Each repository owns exactly one Asynx aggregate (or in `Graph`'s case, a derive
 
 ### 2.1 Arrow repository
 
-Public methods (selected): `Add`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
+Public methods (selected): `Add`, `Retarget`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
 
 Commands sent (one file each in `internal/commands/`; see [commands.md](commands.md)):
 
 | Command | Event | Notes |
 |---------|-------|-------|
 | `AddArrow` | `arrow.added.<ns>` | Carries the full manifest plus `DirectInstall` (UserInstalled), `SelectorKind` and the initial `Resolved`. Validation rejects if the aggregate already exists. |
+| `Retarget` | `arrow.retargeted.<ns>` | Writes the row of another version, with what is carried over from the old one. |
 | `SetUserInstalled` | `arrow.user_installed.<ns>` | Promotes an existing dep-installed arrow to user-installed when the user explicitly adds or adopts it. |
 | `MarkInstalled` / `MarkUninstalled` | `arrow.installed.<ns>` / `arrow.uninstalled.<ns>` | Stamp / clear `InstalledAt`, sent from the runtime projection after `_install` / `_uninstall` succeeds. |
 | `MarkLastUsed` | `arrow.last_used.<ns>` | Stamps `LastUsedAt` after a successful `_execute`. |
@@ -74,6 +75,20 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 `CheckAvailable` re-resolves a row against a fresh snapshot (`manifold.Drift`), records the answer with `RecordAvailable` and reconciles the runtime's version badge from the row. `Advance` and `RefreshToTarget` both fetch the manifest at the target commit (`manifold.ResolveArrowAtCommit`) and replace the vault cache before sending `AdvanceArrow` / `RefreshManifest`. `TargetUnmoved` reports whether a target ref still stands at its commit on the remote. `Adopt` registers manifest bytes the caller holds as already-installed state, offline (see [manifests/v0/versioning.md §10](manifests/v0/versioning.md)). `AdoptInstalled` is its networked front: the store's `ResolveAdoption` settles the identity (sharing `ResolveInstall`'s classification), admits the declared ref against a fresh snapshot (`manifold.Admit`) and fetches the manifest at its commit, then `Adopt` writes it.
 
 `ResolveManifest` answers a catalogued identity (or a refless namespace with a catalogued row) from the row itself: the manifest that row installed, never one refetched at wherever its selector points now. Only an uncatalogued namespace is resolved live, layered: Vault first, then Manifold on `ErrNotCached` / `ErrStale`. Stale entries return cached content if Manifold is unreachable. A selector identity no host serves as a ref (`pkg@stable`, `pkg@v1.*`) falls back to reading the manifest at the selector's current target commit. `ResolveCatalogued` maps a refless namespace onto the catalogued row it names, so every runtime verb accepts a bare namespace.
+
+What the arrow store (`internal/store/`) promises beyond its method names:
+
+| Method | Promise |
+|---|---|
+| `ResolveInstall` | A refless namespace follows its repository's default channel; any other keeps its ref as the selector. The manifest is cached only for an identity without a row. |
+| `ResolveAt` | The manifest of an identity at a release the caller names, not at the one its selector stands at. The identity has to be written as it is catalogued. |
+| `CachedAtCommit` | A copy the vault holds for that exact ref and commit, under the identity or under the ref. No request. |
+| `KnownAbsent`, `RecordAbsent` | Whether a fetch already found no manifest at that commit, and recording it, so a version check stops offering a release nothing can be installed from. |
+| `CheckDrift` | Reads the remote live, since its callers are limited to one check per TTL already. When the remote can't answer, nothing may be recorded. |
+| `NeedsVersionCheck` | Claims the TTL slot in one step. Staleness is judged in memory first, so most calls never touch the database. An unknown or recently checked row is false, not an error. |
+| `HeldChannels` | The channels filed with the default manifest, at any age, while the host is asked behind the answer. |
+| `Project`, `ProjectForget` | Make an arrow readable, and take it out again. The caller decides when, because the order against the callbacks keeps the read model honest. |
+| `Wait`, `Stop` | Wait for the background rechecks; cancel them and wait. A shutdown leaves none writing to the vault. |
 
 Callers that ask for the same uncatalogued namespace at once share one resolution: a page opens its detail, manifest, readme and dependencies together. It keeps running when the caller that started it leaves, and each caller gets its own copy. `GetDetail` previews an uncatalogued namespace the same way and names the selector kind an add would record; when the remote's refs cannot be listed, the preview keeps the kind it was resolved with.
 
@@ -310,7 +325,7 @@ Recovery emits regular events on `Asynx[ArrowRuntime]` (`runtime.recovered.*` or
 | `collection.followed` | `OnCollectionFollowed` | `BroadcastCollection(coll)` |
 | Collection `OnForget` | `OnCollectionUnfollowed` | `BroadcastCollection({Namespace})` (empty body except namespace) |
 
-Arrow broadcasts are wired separately: the arrow repository registers one subscriber per arrow topic when `arrow.New(... hub)` is constructed (`RegisterReactions` in `repositories/arrow/internal/reactions.go`), which runs the `OnArrow*` callbacks, writes the read model, and then broadcasts. After persisting each `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*` event — and after the `OnForget` cleanup — it calls `hub.BroadcastArrow`.
+Arrow broadcasts are wired separately: the arrow repository registers one subscriber per arrow topic when `arrow.New(... hub)` is constructed (`RegisterReactions` in `repositories/arrow/internal/reactions.go`), which runs the `OnArrow*` callbacks, writes the read model, and then broadcasts. After persisting each `arrow.added.*`, `arrow.retargeted.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*` event — and after the `OnForget` cleanup — it calls `hub.BroadcastArrow`.
 
 See [subscriptions.md](subscriptions.md) for the broader coordinator/subscription picture and [websocket.md](websocket.md) for DTO shapes.
 

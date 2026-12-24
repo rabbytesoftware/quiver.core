@@ -11,7 +11,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
-// MockCQRS is a test double for arrowstore.Store.
 type MockCQRS struct {
 	ListFn              func(ctx context.Context, userInstalled *bool) ([]models.ArrowView, error)
 	GetFn               func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
@@ -27,9 +26,14 @@ type MockCQRS struct {
 	ResolveInstallFn    func(ctx context.Context, ns domain.Namespace) (domain.Namespace, *domain.Arrow, error)
 	ResolveAdoptionFn   func(ctx context.Context, ns domain.Namespace, resolvedRef string) (arrowstore.Adoption, error)
 	CheckDriftFn        func(ctx context.Context, arrow domain.Arrow) (*domain.Available, bool)
-	CachedAtCommitFn    func(ctx context.Context, identity domain.Namespace, target domain.Available) (*domain.Arrow, vault.ManifestFile, bool)
-	RecordAbsentCalls   []domain.Available
-	KnownAbsentFn       func(ctx context.Context, identity domain.Namespace, target domain.Available) bool
+	ResolveAtFn         func(
+		ctx context.Context,
+		identity domain.Namespace,
+		target domain.Available,
+	) (*domain.Arrow, error)
+	CachedAtCommitFn  func(ctx context.Context, identity domain.Namespace, target domain.Available) (*domain.Arrow, vault.ManifestFile, bool)
+	RecordAbsentCalls []domain.Available
+	KnownAbsentFn     func(ctx context.Context, identity domain.Namespace, target domain.Available) bool
 }
 
 func (m *MockCQRS) List(
@@ -177,6 +181,18 @@ func (m *MockCQRS) CheckDrift(
 		return m.CheckDriftFn(ctx, arrow)
 	}
 	return nil, false
+}
+
+func (m *MockCQRS) ResolveAt(
+	ctx context.Context,
+	identity domain.Namespace,
+	target domain.Available,
+	_ arrowstore.ExistsFunc,
+) (*domain.Arrow, error) {
+	if m.ResolveAtFn != nil {
+		return m.ResolveAtFn(ctx, identity, target)
+	}
+	return &domain.Arrow{Namespace: identity}, nil
 }
 
 func (m *MockCQRS) CachedAtCommit(

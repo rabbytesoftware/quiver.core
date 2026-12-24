@@ -3,6 +3,9 @@ package arrow_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -15,6 +18,7 @@ import (
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -1635,4 +1639,160 @@ func TestArrowService_Add_ExecuteWithoutInstall_IsReady(
 	rt, err := axRuntime.Get(ctx, ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateReady, rt.State)
+}
+
+const (
+	switchFrom = domain.Namespace("github.com/u/r@stable")
+	switchTo   = domain.Namespace("github.com/u/r@nightly")
+)
+
+var switchTarget = domain.Available{Ref: "nightly", Commit: "c9"}
+
+type switchedCatalog struct {
+	arrowRepo.Arrow
+	hub    *recordingHub
+	folder string
+	vault  vault.Vault
+}
+
+func newSwitchedCatalog(
+	t *testing.T,
+) switchedCatalog {
+	t.Helper()
+	ctx := context.Background()
+	folders, err := vault.New(t.TempDir(), t.TempDir(), time.Hour)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = folders.Close() })
+	db, err := adapterSQLite.OpenDB(":memory:")
+	require.NoError(t, err)
+	releases := &mocks.Manifold{
+		SnapshotResult: domain.RefSnapshot{Tags: map[string]string{"v1.0.0": "c1", "nightly": "c9"}},
+		ParseArrowFn: func(content []byte) (*domain.Arrow, error) {
+			return &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: string(content)}}, nil
+		},
+		ResolveArrowAtCommitFn: func(_ context.Context, ns domain.Namespace, ref, _ string) (*domain.Arrow, []byte, string, error) {
+			return &domain.Arrow{Namespace: ns, ArrowMeta: domain.ArrowMeta{Name: ref}}, []byte(ref), "ARROW.md", nil
+		},
+	}
+	hub := &recordingHub{}
+	catalog, err := arrowRepo.New(db, newTestAsynxArrow(t), folders, releases, hub)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = catalog.Shutdown(ctx) })
+
+	require.NoError(t, catalog.Add(ctx, switchFrom))
+	folder, err := folders.WorkDir(ctx, switchFrom)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "world.sav"), []byte("a world"), 0o600))
+	return switchedCatalog{Arrow: catalog, hub: hub, folder: folder, vault: folders}
+}
+
+func (c switchedCatalog) move(
+	t *testing.T,
+	count int,
+) {
+	t.Helper()
+	moves := []func(ctx context.Context) error{
+		func(ctx context.Context) error { return c.vault.Rehome(ctx, switchFrom, switchTo) },
+		func(ctx context.Context) error { return c.Retarget(ctx, switchFrom, switchTo, switchTarget) },
+		func(ctx context.Context) error { return c.Remove(ctx, switchFrom) },
+	}
+	for _, move := range moves[:count] {
+		require.NoError(t, move(context.Background()))
+	}
+}
+
+func (c switchedCatalog) has(
+	t *testing.T,
+	names ...domain.Namespace,
+) []bool {
+	t.Helper()
+	found := make([]bool, 0, len(names))
+	for _, ns := range names {
+		exists, err := c.Exists(context.Background(), ns)
+		require.NoError(t, err)
+		found = append(found, exists)
+	}
+	return found
+}
+
+func (c switchedCatalog) requireFilesOf(
+	t *testing.T,
+	ns domain.Namespace,
+) {
+	t.Helper()
+	folder, err := c.vault.WorkDir(context.Background(), ns)
+	require.NoError(t, err)
+	require.Equal(t, c.folder, folder)
+	world, err := os.ReadFile(filepath.Join(folder, "world.sav"))
+	require.NoError(t, err)
+	require.Equal(t, "a world", string(world))
+}
+
+func TestRetarget_CoreStoppedAfterAnyMove_KeepsTheFiles(
+	t *testing.T,
+) {
+	for done := range 4 {
+		t.Run(fmt.Sprintf("%d moves done", done), func(t *testing.T) {
+			ctx := context.Background()
+			catalog := newSwitchedCatalog(t)
+			catalog.move(t, done)
+
+			require.NoError(t, catalog.vault.Rehome(ctx, switchFrom, switchTo))
+			require.NoError(t, catalog.Retarget(ctx, switchFrom, switchTo, switchTarget))
+			removeErr := catalog.Remove(ctx, switchFrom)
+
+			assert.Equal(t, done == 3, errors.Is(removeErr, apperrors.ErrNotFound))
+			catalog.requireFilesOf(t, switchTo)
+			assert.Equal(t, []bool{false, true}, catalog.has(t, switchFrom, switchTo))
+		})
+	}
+}
+
+func TestRetarget_OldVersionAddedAgain_StartsInAFolderOfItsOwn(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	catalog := newSwitchedCatalog(t)
+	catalog.move(t, 3)
+
+	require.NoError(t, catalog.Add(ctx, switchFrom))
+	added, err := catalog.vault.WorkDir(ctx, switchFrom)
+	require.NoError(t, err)
+	assert.Equal(t, catalog.folder+"~2", added)
+
+	require.NoError(t, catalog.Remove(ctx, switchFrom))
+	assert.NoDirExists(t, added)
+	catalog.requireFilesOf(t, switchTo)
+}
+
+func TestRetarget_UndoneBeforeTheNewRow_KeepsTheFiles(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	catalog := newSwitchedCatalog(t)
+	require.NoError(t, catalog.vault.Rehome(ctx, switchFrom, switchTo))
+
+	require.NoError(t, catalog.vault.Rehome(ctx, switchTo, switchFrom))
+
+	catalog.requireFilesOf(t, switchFrom)
+}
+
+func TestRetarget_LiveMessages(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	catalog := newSwitchedCatalog(t)
+	require.NoError(t, catalog.Retarget(ctx, switchFrom, switchTo, switchTarget))
+	require.NoError(t, catalog.Remove(ctx, switchFrom))
+
+	catalog.hub.mu.Lock()
+	defer catalog.hub.mu.Unlock()
+	got := make([][]string, 0, len(catalog.hub.events))
+	for _, evt := range catalog.hub.events[1:] {
+		got = append(got, []string{fmt.Sprint(evt.Kind), evt.Namespace.String(), evt.Replaces.String()})
+	}
+	assert.Equal(t, [][]string{
+		{fmt.Sprint(apphub.CatalogUpserted), switchTo.String(), switchFrom.String()},
+		{fmt.Sprint(apphub.CatalogRemoved), switchFrom.String(), ""},
+	}, got)
 }

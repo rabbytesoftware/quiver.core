@@ -54,5 +54,6 @@ func ArrowEventDTOFrom(
 	return ArrowEventDTO{
 		Event:    "upserted",
 		ArrowDTO: ArrowDTOFrom(evt.Arrow),
+		Replaces: evt.Replaces.String(),
 	}
 }

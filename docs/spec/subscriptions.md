@@ -50,6 +50,7 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 | Pattern | Handler | Callbacks run first | Then |
 |---|---|---|---|
 | `arrow.added.*` | `projectAdded` | `OnArrowAdded` | Read-model write + `hub.BroadcastArrow` (upserted) |
+| `arrow.retargeted.*` | `projectRetargeted` | `OnArrowAdded` | Read-model write + broadcast (upserted, naming the row it replaces) |
 | `arrow.advanced.*` | `projectUpdated` | `OnArrowUpdated` | Read-model write + broadcast |
 | `arrow.manifest_refreshed.*` | `projectUpdated` | `OnArrowUpdated` | Read-model write + broadcast |
 | `arrow.installed.*` | `projectInstallStamp` | — | Read-model write (stamps `InstalledAt`) + broadcast |
@@ -147,7 +148,7 @@ The hub fans out to all registered API-version `Subscriber`s. The current v0 sub
 
 | Domain event | API v0 channel(s) | Subscriber DTO |
 |---|---|---|
-| `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
+| `arrow.added.*`, `arrow.retargeted.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | `arrow.installed.*`, `arrow.uninstalled.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | Asynx forget on arrow | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |

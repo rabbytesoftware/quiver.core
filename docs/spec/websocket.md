@@ -60,13 +60,15 @@ The Arrow channel additionally honours a `user_installed` query filter (see § 4
 
 ### 3.1 Arrow Channel — `/v0/arrow` and `/v0/arrow/{namespace}`
 
-Pushes an `ArrowDTO` whenever the catalog mutates: an arrow is added, advanced to a new version, has its manifest refreshed, is marked installed or uninstalled, has a version check recorded, is promoted to user-installed, is used, or is forgotten. Routes are registered in `internal/api/v0/endpoints/arrows/routes.go` via the `dispatch` helper, which forwards to the WS broadcaster when the request carries `Upgrade: websocket`.
+Pushes an `ArrowDTO` whenever the catalog mutates: an arrow is added, takes over from another version of itself, is advanced to a new version, has its manifest refreshed, is marked installed or uninstalled, has a version check recorded, is promoted to user-installed, is used, or is forgotten. Routes are registered in `internal/api/v0/endpoints/arrows/routes.go` via the `dispatch` helper, which forwards to the WS broadcaster when the request carries `Upgrade: websocket`.
 
-**Triggers:** `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*`, plus the asynx `OnForget` hook when an arrow is deleted.
+**Triggers:** `arrow.added.*`, `arrow.retargeted.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*`, plus the asynx `OnForget` hook when an arrow is deleted.
 
 It also pushes an `upserted` frame with `user_installed: false` when a cached manifest that had expired is served and then refreshed from its host in the background, or when a view of a refless namespace answered from the vault is re-checked behind the answer and the namespace now stands at another commit, for an arrow that has no catalog row. The frame is the signal to re-read `GET /v0/arrow/{ns}` and any collection that lists it.
 
 The payload carries no version or row state: a client that needs `resolved_ref` or `available` re-reads `GET /v0/arrow/{ns}`.
+
+When an arrow is switched to another version, the `upserted` frame of the new row carries `replaces`, the namespace of the row it takes over from, and a `removed` frame for that row follows. A client can keep the arrow selected and open across the two. No other frame of the row carries it.
 
 ```json
 // upserted (add, advance, refresh, install, version check, ...)
@@ -242,6 +244,7 @@ The mapping is implemented in two places: the arrow repository's own subscribers
 | Event topic | Where wired | Push | `event` field |
 |---|---|---|---|
 | `arrow.added.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
+| `arrow.retargeted.*` | catalog projection | `arrowEventDTO` with `replaces` | `"upserted"` |
 | `arrow.advanced.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
 | `arrow.manifest_refreshed.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
 | `arrow.installed.*`, `arrow.uninstalled.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
