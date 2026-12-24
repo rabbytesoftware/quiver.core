@@ -158,7 +158,8 @@ func TestSaveAt_EveryFieldRoundTrips(t *testing.T) {
 			ProviderTimeout:  "20s",
 			Unmarked:         SearchUnmarked{MinStars: 5, ProbeLimit: 3},
 		},
-		Auth: Auth{PairingCodeTTL: "5m", RedeemRateLimit: 5, RedeemRateWindow: "1m"},
+		Auth:   Auth{PairingCodeTTL: "5m", RedeemRateLimit: 5, RedeemRateWindow: "1m"},
+		Output: Output{MaxBytes: 2097152},
 		Recommendation: Recommendation{
 			Enabled:         false,
 			RefreshInterval: "12h",

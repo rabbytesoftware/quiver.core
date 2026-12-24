@@ -58,6 +58,7 @@ type Paths struct {
 	Self       string          `yaml:"self"`
 	Bin        string          `yaml:"bin"`
 	Run        string          `yaml:"run"`
+	Output     string          `yaml:"output"`
 }
 
 // Kind names the host a platform is, which is what decides how its answers are
@@ -259,6 +260,16 @@ func GetRunPathAt(
 	return resolvePath(Get().Paths.Run, homeDir)
 }
 
+func GetOutputPath() string {
+	return resolvePath(Get().Paths.Output, resolveHome())
+}
+
+func GetOutputPathAt(
+	homeDir string,
+) string {
+	return resolvePath(Get().Paths.Output, homeDir)
+}
+
 // resolvePath replaces {{home}} in a path template with the resolved home,
 // then normalizes separators to the OS-native form.
 func resolvePath(tmpl, home string) string {
@@ -307,6 +318,7 @@ func defaultMetadata() *Metadata {
 			Self:       "{{home}}/self",
 			Bin:        "{{home}}/bin",
 			Run:        "{{home}}/run",
+			Output:     "{{home}}/output",
 		},
 		Namespaces: Namespaces{
 			Core:    "github.com/rabbytesoftware/quiver.core",
