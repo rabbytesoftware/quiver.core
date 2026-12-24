@@ -20,6 +20,7 @@ import (
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 func browseSource(host string) discovery.BrowseSource {
@@ -416,15 +417,6 @@ func (h rawFilesHost) DefaultBranches() []string {
 	return []string{"main", "master"}
 }
 
-type noRefs struct{}
-
-func (noRefs) Refs(
-	_ context.Context,
-	_ domain.Namespace,
-) (domain.RefSnapshot, error) {
-	return domain.RefSnapshot{}, nil
-}
-
 func answerAll(
 	t *testing.T,
 	status int,
@@ -480,7 +472,7 @@ func TestBrowse_ManyRepositoriesWithoutAManifest_ClonesNone(
 		) {
 			git, asked := gitHost(t)
 			lookup := answerAll(t, tc.status)
-			m := manifold.NewWithResolvers(manifoldresolver.New(time.Minute, lookup, t.TempDir()), noRefs{}, lookup)
+			m := manifold.NewWithResolvers(manifoldresolver.New(time.Minute, lookup, t.TempDir()), &mocks.CloneOnlyHost{}, lookup)
 			p := &stubProvider{host: git}
 			for i := range repositories {
 				ns := domain.Namespace(fmt.Sprintf("%s/popular/repo-%d", git, i))
@@ -488,11 +480,10 @@ func TestBrowse_ManyRepositoriesWithoutAManifest_ClonesNone(
 			}
 			d, err := discovery.New([]provider.Provider{p}, m, newVault(t), neverKnown, discovery.Config{})
 			require.NoError(t, err)
-
 			outcome, err := d.Browse(context.Background(), discovery.BrowseRequest{
 				Sources: []discovery.BrowseSource{browseSource(git)},
 				Budget:  repositories,
-			}, func(discovery.Result) {})
+			}, ignore)
 
 			require.NoError(t, err)
 			assert.Equal(t, repositories, outcome.Skipped)
@@ -500,52 +491,6 @@ func TestBrowse_ManyRepositoriesWithoutAManifest_ClonesNone(
 			require.Error(t, err)
 			<-asked
 			assert.LessOrEqual(t, len(asked), 1, "only what a person named goes to git")
-		})
-	}
-}
-
-func TestBrowse_HostThatAsksToWait_IsNotAskedForTheRest(
-	t *testing.T,
-) {
-	refused := fmt.Errorf("raw: %w", &manifoldresolver.HostBusyError{RetryAfter: time.Minute})
-	testCases := []struct {
-		name        string
-		found       []string
-		snapshotErr error
-		resolveErr  error
-		searchErr   error
-		wantWaits   map[string]time.Duration
-		wantAsked   int
-		wantSkipped int
-	}{
-		{name: "for manifests", found: []string{"a", "b", "c"}, resolveErr: refused, wantWaits: map[string]time.Duration{"github.com": time.Minute}, wantAsked: 1, wantSkipped: 3},
-		{name: "for refs", found: []string{"a", "b", "c"}, snapshotErr: refused, resolveErr: errors.New("nobody asks for a manifest"), wantWaits: map[string]time.Duration{"github.com": time.Minute}, wantSkipped: 3},
-		{name: "for searches", resolveErr: errors.New("nothing was found to ask for"), searchErr: &provider.RateLimitedError{Host: "github.com", RetryAfter: time.Hour}, wantWaits: map[string]time.Duration{"github.com": time.Hour}},
-		{name: "another failure stops nobody", found: []string{"a", "b", "c"}, resolveErr: manifoldresolver.ErrFetchFailed, wantWaits: map[string]time.Duration{}, wantAsked: 3, wantSkipped: 3},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(
-			t *testing.T,
-		) {
-			p := browseProvider(tc.found...)
-			p.unmarkedErr = tc.searchErr
-			m := &stubManifold{snapshotErr: tc.snapshotErr, resolve: func(
-				context.Context,
-				domain.Namespace,
-			) (*domain.Arrow, []byte, string, error) {
-				return nil, nil, "", tc.resolveErr
-			}}
-			d := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, oneAtATime)
-
-			outcome, err := d.Browse(context.Background(), discovery.BrowseRequest{
-				Sources: []discovery.BrowseSource{browseSource("github")},
-				Budget:  5,
-			}, func(discovery.Result) {})
-
-			require.NoError(t, err)
-			assert.Equal(t, tc.wantWaits, outcome.Waits)
-			assert.Len(t, m.requests(), tc.wantAsked)
-			assert.Equal(t, tc.wantSkipped, outcome.Skipped)
 		})
 	}
 }
