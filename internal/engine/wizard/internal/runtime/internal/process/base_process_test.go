@@ -232,6 +232,20 @@ func TestNew_CoreIsKilledBeforeTheNumberIsRecorded_NobodyIsLeft(
 	assert.Empty(t, string(rest))
 }
 
+func endingTheRun(
+	cancel context.CancelCauseFunc,
+	err error,
+) func(
+	process domainRuntime.Process,
+) error {
+	return func(
+		domainRuntime.Process,
+	) error {
+		cancel(shutdown.ErrEnding)
+		return err
+	}
+}
+
 func TestNew_TheStartIsGivenUpWhileTheRunEnds_AsksForNobody(
 	t *testing.T,
 ) {
@@ -253,12 +267,7 @@ func TestNew_TheStartIsGivenUpWhileTheRunEnds_AsksForNobody(
 			mark := filepath.Join(t.TempDir(), "mark")
 			config := shell("echo ran > " + mark)
 			config.Patience = time.Minute
-			config.Record = func(
-				domainRuntime.Process,
-			) error {
-				cancel(shutdown.ErrEnding)
-				return tc.recordErr
-			}
+			config.Record = endingTheRun(cancel, tc.recordErr)
 
 			_, err := New(ctx, config, domainRuntime.Family{}, failingWith(tc.identifyErr), nil, testGrace)
 
@@ -290,7 +299,7 @@ func TestNew_ItsTimeBeginsOnceItsNumberIsSaved(
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"saved", "begun"}, order)
-	assert.NoError(t, proc.Wait(t.Context(), unmoved(t)))
+	assert.NoError(t, proc.Wait(t.Context(), tellNobody))
 }
 
 func overAlready() *baseProcess {
