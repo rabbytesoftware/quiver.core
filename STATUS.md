@@ -1,2 +1,2 @@
-WORKING on 16 and 17; everything before is in f7df2052
-2026-12-24T19:43:40Z
+WORKING on the review and the checks of 23 to 25; all of it is pushed
+2026-12-24T20:11:33Z
