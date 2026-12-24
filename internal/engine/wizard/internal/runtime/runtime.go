@@ -82,7 +82,7 @@ func (r *runtime) Start(
 	ctx context.Context,
 	config *Config,
 ) (Process, error) {
-	return process.New(ctx, config, r.familyOf(config), r.list.Identify, r.Program)
+	return process.New(ctx, config, r.familyOf(config), r.list.Identify, r.Program, killPatience)
 }
 
 func (r *runtime) familyOf(

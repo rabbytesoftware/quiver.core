@@ -3,19 +3,15 @@
 package process
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/windows"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/job"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 )
 
 func argsOf(
@@ -30,7 +26,7 @@ func argsOf(
 func attributesOf(
 	config *models.Config,
 ) *syscall.SysProcAttr {
-	attributes := &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	attributes := &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_SUSPENDED}
 	if config.ShellWrap {
 		attributes.CmdLine = windowsShellCommandLine(config.Command)
 	}
@@ -62,33 +58,19 @@ func awaitFirst(
 	return nil
 }
 
-func (p *baseProcess) endUnidentified(
-	ctx context.Context,
-	begun time.Time,
-) error {
-	pid := p.cmd.Process.Pid
-	err := p.endFirst()
-	running, unread := proclist.New().List(ctx)
-	if unread != nil {
-		return errors.Join(err, fmt.Errorf("process: who %d started: %w", pid, unread))
+func hasEnded(
+	pid int,
+) bool {
+	process, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return false
 	}
-	for _, child := range startedBy(pid, begun, running) {
-		err = errors.Join(err, p.end(ctx, child))
-	}
-	return err
+	defer func() { _ = windows.CloseHandle(process) }()
+
+	state, err := windows.WaitForSingleObject(process, 0)
+	return err == nil && state == windows.WAIT_OBJECT_0
 }
 
-func startedBy(
-	pid int,
-	begun time.Time,
-	running []proclist.Entry,
-) []domainRuntime.Process {
-	var children []domainRuntime.Process
-	for _, entry := range running {
-		if entry.Parent != pid || entry.StartedAt.Before(begun) {
-			continue
-		}
-		children = append(children, domainRuntime.Process{Family: domainRuntime.Family{ProcessID: entry.ProcessID}})
-	}
-	return children
+func (p *baseProcess) endAll() error {
+	return p.endFirst()
 }

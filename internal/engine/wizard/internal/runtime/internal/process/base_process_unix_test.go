@@ -102,7 +102,7 @@ func startStep(
 ) Process {
 	t.Helper()
 	config.Patience = stepPatience
-	proc, err := New(ctx, config, domainRuntime.Family{}, proclist.New().Identify, open)
+	proc, err := New(ctx, config, domainRuntime.Family{}, proclist.New().Identify, open, testGrace)
 	require.NoError(t, err)
 	return proc
 }

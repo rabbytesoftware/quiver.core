@@ -4,6 +4,7 @@ package process
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -97,10 +98,33 @@ func TestAttributesOf_EveryProgramLeadsAGroupOfItsOwn(
 	assert.Equal(t, &syscall.SysProcAttr{Setpgid: true}, attributesOf(models.NewConfig(nil)))
 }
 
+func TestNew_CannotBeRecognised_EndsWhatItStartedToo(
+	t *testing.T,
+) {
+	printed, out, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = printed.Close() })
+	config := shell("(echo here; exec tail -f /dev/null) & wait")
+	config.Output = out
+	blind := func(
+		int,
+	) (domainRuntime.ProcessID, error) {
+		_, err := printed.Read(make([]byte, 1))
+		return domainRuntime.ProcessID{}, errors.Join(os.ErrPermission, err)
+	}
+
+	_, err = New(t.Context(), config, domainRuntime.Family{}, blind, open, testGrace)
+
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.NoError(t, out.Close())
+	_, err = io.Copy(io.Discard, printed)
+	assert.NoError(t, err)
+}
+
 func TestStart_CannotBeRecognisedAndLeftItsGroup_IsEndedAllTheSame(
 	t *testing.T,
 ) {
-	proc := newBaseProcess(t.Context(), models.NewConfig([]string{"sleep", "300"}), open)
+	proc := newBaseProcess(t.Context(), models.NewConfig([]string{"sleep", "300"}), open, testGrace)
 	proc.cmd.SysProcAttr = nil
 	blind := func(
 		int,

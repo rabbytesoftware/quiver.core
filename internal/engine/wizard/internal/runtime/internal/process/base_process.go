@@ -20,15 +20,15 @@ import (
 )
 
 const (
-	cancelGrace = 5 * time.Second
-	followPoll  = 100 * time.Millisecond
-	stillGoing  = -1
+	followPoll = 100 * time.Millisecond
+	stillGoing = -1
 )
 
 type baseProcess struct {
 	cmd      *exec.Cmd
 	open     Open
 	patience time.Duration
+	grace    time.Duration
 	isApart  func(
 		entry proclist.Entry,
 	) bool
@@ -52,12 +52,13 @@ func New(
 	family domainRuntime.Family,
 	identify Identify,
 	open Open,
+	grace time.Duration,
 ) (Process, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
 
-	p := newBaseProcess(ctx, config, open)
+	p := newBaseProcess(ctx, config, open, grace)
 	p.started.Family = family
 	if err := p.start(ctx, identify); err != nil {
 		return nil, err
@@ -69,11 +70,13 @@ func newBaseProcess(
 	ctx context.Context,
 	config *models.Config,
 	open Open,
+	grace time.Duration,
 ) *baseProcess {
 	p := &baseProcess{
 		cmd:      commandOf(ctx, config),
 		open:     open,
 		patience: config.Patience,
+		grace:    grace,
 		isApart:  config.IsApart,
 		known:    make(chan struct{}),
 		moved:    make(chan domainRuntime.Process, 1),
@@ -106,14 +109,13 @@ func (p *baseProcess) start(
 	ctx context.Context,
 	identify Identify,
 ) error {
-	begun := time.Now()
 	if err := p.cmd.Start(); err != nil {
 		return fmt.Errorf("process: start: %w", err)
 	}
 
 	identity, err := identify(p.cmd.Process.Pid)
 	if err != nil {
-		return p.giveUp(ctx, begun, err)
+		return p.giveUp(fmt.Errorf("process: identify: %w", err))
 	}
 	p.started.ProcessID, p.started.Group = identity, identity.PID
 	p.current = p.started
@@ -121,17 +123,19 @@ func (p *baseProcess) start(
 	if err != nil {
 		slog.WarnContext(ctx, "wizard: what a program starts can be told only by who started it", "pid", identity.PID, "err", err)
 	}
+	if err := letRun(identity.PID); err != nil {
+		release()
+		return p.giveUp(err)
+	}
 	close(p.known)
 	go p.watchExit(ctx, release)
 	return nil
 }
 
 func (p *baseProcess) giveUp(
-	ctx context.Context,
-	begun time.Time,
 	cause error,
 ) error {
-	err := errors.Join(fmt.Errorf("process: identify: %w", cause), p.endUnidentified(ctx, begun))
+	err := errors.Join(cause, p.endAll())
 	close(p.known)
 	_ = p.cmd.Wait()
 	return err
@@ -145,7 +149,12 @@ func (p *baseProcess) kill(
 	if !p.isKilled.Load() {
 		return nil
 	}
-	return p.end(ctx, p.latest())
+	process := p.latest()
+	err := p.end(ctx, process)
+	if err != nil {
+		slog.WarnContext(ctx, "wizard: a program can't be ended", "pid", process.PID, "program", p.cmd.Path, "err", err)
+	}
+	return err
 }
 
 func (p *baseProcess) noteKilled(
@@ -153,7 +162,8 @@ func (p *baseProcess) noteKilled(
 ) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	isToGoOn := p.patience > 0 && p.isFirstOver && isToGoOnWithoutUs(ctx)
+	isFirstOver := p.isFirstOver || hasEnded(p.started.PID)
+	isToGoOn := p.patience > 0 && isFirstOver && isToGoOnWithoutUs(ctx)
 	p.isKilled.Store(!isToGoOn)
 }
 
@@ -167,7 +177,7 @@ func (p *baseProcess) end(
 	ctx context.Context,
 	process domainRuntime.Process,
 ) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelGrace)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.grace)
 	defer cancel()
 	err := p.open(process).Signal(ctx, domainstep.SignalKindKill)
 	if err == nil || errors.Is(err, program.ErrNotRunning) {
@@ -269,7 +279,7 @@ func (p *baseProcess) howItEnded(
 }
 
 func (p *baseProcess) isOverWithoutUs() bool {
-	timer := time.NewTimer(cancelGrace)
+	timer := time.NewTimer(p.grace)
 	defer timer.Stop()
 	select {
 	case <-p.done:
@@ -310,7 +320,7 @@ func (p *baseProcess) awaitRest(
 	isCancelled := ctx.Err() != nil && !isToGoOnWithoutUs(ctx)
 	isNobodyToGoOn := p.isKilled.Load() || (!isOver && isCancelled)
 	if isNobodyToGoOn {
-		p.followAll(ctx)
+		p.followToTheEnd(ctx)
 		return
 	}
 	p.left = rest.Present()
@@ -323,7 +333,18 @@ func (p *baseProcess) followAll(
 	ctx context.Context,
 ) {
 	all := p.open(p.latest())
-	all.Follow(context.WithoutCancel(ctx), followPoll, p.move)
+	if !all.Follow(ctx, followPoll, p.move) {
+		p.followToTheEnd(ctx)
+		return
+	}
+	p.left = all.Present()
+}
+
+func (p *baseProcess) followToTheEnd(
+	ctx context.Context,
+) {
+	all := p.open(p.latest())
+	all.Linger(context.WithoutCancel(ctx), followPoll, p.grace, p.move)
 	p.left = all.Present()
 }
 

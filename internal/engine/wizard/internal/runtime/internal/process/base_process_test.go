@@ -1,10 +1,13 @@
 package process
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -23,11 +26,13 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
 
+const testGrace = time.Hour
+
 func start(
 	ctx context.Context,
 	config *models.Config,
 ) (Process, error) {
-	return New(ctx, config, domainRuntime.Family{}, proclist.New().Identify, open)
+	return New(ctx, config, domainRuntime.Family{}, proclist.New().Identify, open, testGrace)
 }
 
 func open(
@@ -37,8 +42,11 @@ func open(
 }
 
 func ticked(
-	time.Duration,
+	every time.Duration,
 ) (<-chan time.Time, func()) {
+	if every == testGrace {
+		return nil, func() {}
+	}
 	ticks := make(chan time.Time)
 	close(ticks)
 	return ticks, func() {}
@@ -101,7 +109,7 @@ func TestOutput_ParentClosesItsHandle_ProgramKeepsWriting(
 	config := models.NewConfig([]string{os.Args[0], "-test.run=^TestEcho$"})
 	config.Output = file
 	config.Env[echoEnv] = "1"
-	proc := newBaseProcess(t.Context(), config, open)
+	proc := newBaseProcess(t.Context(), config, open, testGrace)
 	proc.cmd.Stdin = said
 	require.NoError(t, proc.start(t.Context(), proclist.New().Identify))
 
@@ -197,41 +205,11 @@ func TestNew_CannotBeRecognised_DoesNotStayRunning(
 		return domainRuntime.ProcessID{}, os.ErrPermission
 	}
 
-	_, err := New(t.Context(), longRunning(), domainRuntime.Family{}, blind, open)
+	_, err := New(t.Context(), longRunning(), domainRuntime.Family{}, blind, open, testGrace)
 
 	require.ErrorIs(t, err, os.ErrPermission)
 	require.True(t, started.IsIdentified())
 	assert.False(t, list.IsRunning(started))
-}
-
-func leavesOneThatPrints() *models.Config {
-	if runtime.GOOS == "windows" {
-		return shell("ping -t 127.0.0.1")
-	}
-	return shell("(echo here; exec tail -f /dev/null) & wait")
-}
-
-func TestNew_CannotBeRecognised_EndsWhatItStartedToo(
-	t *testing.T,
-) {
-	printed, out, err := os.Pipe()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = printed.Close() })
-	config := leavesOneThatPrints()
-	config.Output = out
-	blind := func(
-		int,
-	) (domainRuntime.ProcessID, error) {
-		_, err := printed.Read(make([]byte, 1))
-		return domainRuntime.ProcessID{}, errors.Join(os.ErrPermission, err)
-	}
-
-	_, err = New(t.Context(), config, domainRuntime.Family{}, blind, open)
-
-	require.ErrorIs(t, err, os.ErrPermission)
-	require.NoError(t, out.Close())
-	_, err = io.Copy(io.Discard, printed)
-	assert.NoError(t, err)
 }
 
 func TestNew_CancelledWhileItCannotBeRecognised_Returns(
@@ -239,7 +217,7 @@ func TestNew_CancelledWhileItCannotBeRecognised_Returns(
 ) {
 	ctx, cancel := context.WithCancel(t.Context())
 	asked := make(chan struct{})
-	proc := newBaseProcess(ctx, longRunning(), open)
+	proc := newBaseProcess(ctx, longRunning(), open, testGrace)
 	kill := proc.cmd.Cancel
 	proc.cmd.Cancel = func() error {
 		close(asked)
@@ -256,6 +234,22 @@ func TestNew_CancelledWhileItCannotBeRecognised_Returns(
 	assert.ErrorIs(t, proc.start(ctx, blind), os.ErrPermission)
 }
 
+func endingWith(
+	t *testing.T,
+	cause error,
+) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(cause)
+	return quietlyOver{Context: ctx}
+}
+
+func overAlready() *baseProcess {
+	over := make(chan struct{})
+	close(over)
+	return &baseProcess{done: over, grace: testGrace}
+}
+
 func TestWait_ItsEndIsSeenBeforeItsTime_SaysWhetherWeEndedIt(
 	t *testing.T,
 ) {
@@ -264,7 +258,6 @@ func TestWait_ItsEndIsSeenBeforeItsTime_SaysWhetherWeEndedIt(
 		isKilled bool
 		want     error
 	}{
-		"nobody ended it":                {nil, false, nil},
 		"Core ends and killed it":        {shutdown.ErrEnding, true, context.Canceled},
 		"Core ends and it went on":       {shutdown.ErrEnding, false, nil},
 		"a person cancelled":             {context.Canceled, true, context.Canceled},
@@ -275,19 +268,18 @@ func TestWait_ItsEndIsSeenBeforeItsTime_SaysWhetherWeEndedIt(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			ctx, cancel := context.WithCancelCause(t.Context())
-			defer cancel(nil)
-			over := make(chan struct{})
-			close(over)
-			ended := &baseProcess{done: over}
+			ended := overAlready()
 			ended.isKilled.Store(tc.isKilled)
-			if tc.cause != nil {
-				cancel(tc.cause)
-			}
 
-			assert.Equal(t, tc.want, ended.Wait(quietlyOver{Context: ctx}, unmoved(t)))
+			assert.Equal(t, tc.want, ended.Wait(endingWith(t, tc.cause), unmoved(t)))
 		})
 	}
+}
+
+func TestWait_NobodyEndedIt_IsNoFailure(
+	t *testing.T,
+) {
+	assert.NoError(t, overAlready().Wait(t.Context(), unmoved(t)))
 }
 
 func TestLeft_ItCannotBeKilled_NamesIt(
@@ -299,28 +291,62 @@ func TestLeft_ItCannotBeKilled_NamesIt(
 	assert.Equal(t, []domainRuntime.ProcessID{started.ProcessID}, stubborn.Left())
 }
 
+func TestWait_OneCannotBeKilled_IsLeftInTheEnd(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(t.Context())
+	proc, err := New(ctx, longRunning(), domainRuntime.Family{}, proclist.New().Identify, openUndying, testGrace)
+	require.NoError(t, err)
+
+	cancel()
+	require.ErrorIs(t, proc.Wait(ctx, unmoved(t)), context.Canceled)
+
+	<-proc.Done()
+	assert.Equal(t, []domainRuntime.ProcessID{proc.Started().ProcessID}, proc.Left())
+}
+
 func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
 	t *testing.T,
 ) {
+	over, running := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$"), startEcho(t)
+	require.NoError(t, over.Start())
+	t.Cleanup(func() { _ = over.Wait() })
+	require.NoError(t, awaitFirst(over.Process.Pid))
 	tests := map[string]struct {
-		process *baseProcess
-		want    bool
+		pid         int
+		isFirstOver bool
+		want        bool
 	}{
-		"the first one runs":    {&baseProcess{patience: time.Minute}, true},
-		"the first one is over": {&baseProcess{patience: time.Minute, isFirstOver: true}, false},
+		"the first one runs":                {running, false, true},
+		"the first one is over":             {running, true, false},
+		"nobody has noticed yet that it is": {over.Process.Pid, false, false},
 	}
-	ctx, cancel := context.WithCancelCause(t.Context())
-	cancel(shutdown.ErrEnding)
 
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			tc.process.noteKilled(ctx)
+			process := &baseProcess{patience: time.Minute, isFirstOver: tc.isFirstOver}
+			process.started.PID = tc.pid
 
-			assert.Equal(t, tc.want, tc.process.isKilled.Load())
+			process.noteKilled(endingWith(t, shutdown.ErrEnding))
+
+			assert.Equal(t, tc.want, process.isKilled.Load())
 		})
 	}
+}
+
+func startEcho(
+	t *testing.T,
+) int {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestEcho$")
+	cmd.Env = append(os.Environ(), echoEnv+"=1")
+	_, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = errors.Join(cmd.Process.Kill(), cmd.Wait()) })
+	return cmd.Process.Pid
 }
 
 func TestKill_CannotBeSignalled_SaysSo(
@@ -328,13 +354,18 @@ func TestKill_CannotBeSignalled_SaysSo(
 ) {
 	known := make(chan struct{})
 	close(known)
-	refusing := &baseProcess{known: known, open: func(
+	refusing := &baseProcess{cmd: exec.CommandContext(t.Context(), "app"), known: known, open: func(
 		domainRuntime.Process,
 	) program.Program {
 		return refused{}
 	}}
+	refusing.current.PID = 7
+	logged, before := &bytes.Buffer{}, slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
 
 	assert.ErrorIs(t, refusing.kill(t.Context()), os.ErrPermission)
+	assert.Contains(t, logged.String(), `pid=7 program=app err="process: end 7: permission denied"`)
 }
 
 type refused struct {

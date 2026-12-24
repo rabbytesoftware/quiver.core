@@ -8,7 +8,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,7 +15,6 @@ import (
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 )
 
 func runShellWrapped(
@@ -138,6 +136,7 @@ func TestAttributesOf_EveryStep_OpensNoConsoleWindow(
 	attributes := attributesOf(config)
 
 	require.NotZero(t, attributes.CreationFlags&windows.CREATE_NO_WINDOW)
+	require.NotZero(t, attributes.CreationFlags&windows.CREATE_SUSPENDED)
 	require.False(t, attributes.HideWindow, "it would hide the window of a program with one")
 	require.NotSame(t, attributes, attributesOf(config))
 }
@@ -156,18 +155,18 @@ func TestWindowsShellCommandLine_GoEscapingWouldMangleTheProbe(t *testing.T) {
 	}
 }
 
-func TestStartedBy_OnlyItsOwnChildren(
+func TestNew_CannotBeRecognised_NeverRan(
 	t *testing.T,
 ) {
-	begun := time.Unix(100, 0)
-	child := domainRuntime.ProcessID{PID: 8, Birth: "child"}
-	running := []proclist.Entry{
-		{ProcessID: child, Parent: 4, StartedAt: begun.Add(time.Second)},
-		{ProcessID: domainRuntime.ProcessID{PID: 12}, Parent: 8, StartedAt: begun.Add(time.Second)},
-		{ProcessID: domainRuntime.ProcessID{PID: 16}, Parent: 4, StartedAt: begun.Add(-time.Second)},
+	mark := filepath.Join(t.TempDir(), "mark")
+	blind := func(
+		int,
+	) (domainRuntime.ProcessID, error) {
+		return domainRuntime.ProcessID{}, os.ErrPermission
 	}
 
-	children := startedBy(4, begun, running)
+	_, err := New(t.Context(), shell("echo ran > "+mark), domainRuntime.Family{}, blind, open, testGrace)
 
-	assert.Equal(t, []domainRuntime.Process{{Family: domainRuntime.Family{ProcessID: child}}}, children)
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.NoFileExists(t, mark)
 }

@@ -3,12 +3,10 @@
 package process
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"syscall"
-	"time"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
@@ -35,10 +33,13 @@ func hold(
 	return func() {}, nil
 }
 
-func (p *baseProcess) endUnidentified(
-	_ context.Context,
-	_ time.Time,
+func letRun(
+	_ int,
 ) error {
+	return nil
+}
+
+func (p *baseProcess) endAll() error {
 	return errors.Join(endGroup(p.cmd.Process.Pid), p.endFirst())
 }
 

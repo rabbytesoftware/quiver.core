@@ -21,3 +21,11 @@ func awaitFirst(
 	}
 	return nil
 }
+
+func hasEnded(
+	pid int,
+) bool {
+	var told unix.Siginfo
+	err := unix.Waitid(unix.P_PID, pid, &told, unix.WEXITED|unix.WNOWAIT|unix.WNOHANG, nil)
+	return err == nil && told.Signo == int32(unix.SIGCHLD)
+}
