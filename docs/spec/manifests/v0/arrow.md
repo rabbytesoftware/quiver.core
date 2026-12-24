@@ -423,6 +423,9 @@ extensions:
 | `<method>.fetch`, `<method>.run` | One text or a list. A `fetch` step's `url` or a `run` step's `command` must fit one of them. Without a text for that kind of step, the method can't have one |
 | `allow` | A list of `ports`, `dependencies` or both. Empty unless written |
 
+The `checksum` of a `fetch` step isn't compared with a text: a list of sums it names is read to check the
+download and never kept.
+
 `extract`, `portable` and `signal` steps need no text. A method whose steps are only those is
 listed with an empty entry, such as `stop: {}`.
 
