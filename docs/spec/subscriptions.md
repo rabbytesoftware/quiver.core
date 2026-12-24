@@ -70,7 +70,9 @@ The graph repository has no subscription of its own: its edges are written by th
 
 | Pattern | Where registered | Purpose |
 |---|---|---|
-| `runtime.begun.*` | `runtime/internal/reactions.go::RegisterReactions()` | Starts a `wizard.Start()` execution and a goroutine that drains its events back into Asynx via `AdvanceStep`, `RecordPID`, and `EndExecution` commands |
+| `runtime.begun.*` | `runtime/internal/reactions.go::RegisterReactions()` | Starts a `wizard.Start()` execution, or follows a process that was adopted with `wizard.Attach()`, and a goroutine that drains its events back into Asynx via `AdvanceStep`, `RecordPID`, and `EndExecution` commands |
+| `runtime.side_begun.*` | `runtime/internal/siderun/siderun.go::SideRun()` | Runs a method beside a running arrow and records it with `AdvanceSideStep` and `EndSide` |
+| `runtime.side_*` | `runtime/internal/hooks.go::OnSideChanged()` (callback API) | The run beside the arrow began, moved on or ended — wired to hub and to nothing else |
 | `runtime.begun.*` | `runtime/internal/hooks.go::OnRuntimeBegun()` (callback API) | Public registration shape — wired to hub |
 | `runtime.ended.*` | `runtime/internal/hooks.go::OnRuntimeEnded()` (callback API) | Public registration shape — wired to hub and to usecases (`onRuntimeEnded`) |
 | `runtime.recovered.*` | `runtime/internal/hooks.go::OnRuntimeRecovered()` (callback API) | Public registration shape — wired to hub |
@@ -124,7 +126,7 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 
 ## Hub Broadcasts
 
-`RegisterHubProjections(hub)` runs after the app container has built the WebSocket hub and wires all eight runtime callbacks plus both collection callbacks to the hub's broadcast methods. This is where the "websocket feed" subscriptions live; it is not the catalog hub feed for arrows — those are wired directly inside the catalog projection (one fewer hop).
+`RegisterHubProjections(hub)` runs after the app container has built the WebSocket hub and wires all nine runtime callbacks plus both collection callbacks to the hub's broadcast methods. This is where the "websocket feed" subscriptions live; it is not the catalog hub feed for arrows — those are wired directly inside the catalog projection (one fewer hop).
 
 | Source callback | Hub method | DTO pushed |
 |---|---|---|
@@ -136,6 +138,7 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 | `Runtime.OnRuntimeOutdated` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Runtime.OnRuntimeOutdatedCleared` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Runtime.OnRuntimeStepAdvanced` | `BroadcastArrowRuntime` | `ArrowRuntime` |
+| `Runtime.OnSideChanged` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Collection.OnCollectionFollowed` | `BroadcastCollection` | `Collection` |
 | `Collection.OnCollectionUnfollowed` | `BroadcastCollection` | `Collection{Namespace: ns}` (zero-valued except for the namespace, signalling deletion) |
 
@@ -153,6 +156,7 @@ The hub fans out to all registered API-version `Subscriber`s. The current v0 sub
 | Asynx forget on arrow | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | `runtime.begun.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.step_advanced.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
+| `runtime.side_begun.*`, `runtime.side_advanced.*`, `runtime.side_ended.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.pid_recorded.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.ended.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.recovered.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
@@ -165,6 +169,8 @@ The hub fans out to all registered API-version `Subscriber`s. The current v0 sub
 `runtime.step_advanced.*` is the high-frequency message — it fires on every step transition (`Running` → `Completed`/`Failed`). Runtime events push only on the runtime channels; the arrow catalog channels see no runtime traffic.
 
 There is no `runtime.begun.*` namespace separation between Begin-Install / Begin-Execution / Begin-Stop / Begin-Update / Begin-Uninstall: all five commands emit the same `runtime.begun.<namespace>` event name, with the method discriminated by `rt.Execution.Method` inside the aggregate body. Subscribers that need the method must read the aggregate.
+
+The run of a method beside a running arrow has event names of its own for the same reason: whoever reacts to an arrow starting or ending must not hear about it.
 
 ---
 
@@ -225,9 +231,9 @@ sequenceDiagram
   Repo->>Repo: assemble _stop steps from manifest
   Repo->>AX: Send(BeginStop)
   Note over AX: precondition: state ∈ {Running, Detached}<br/>retries on ErrPipelineFailed<br/>(OCC conflict with concurrent AdvanceStep / RecordPID)
-  AX->>AX: emit runtime.begun.<ns> (state=Stopping, method=_stop, PID=carried-over)
+  AX->>AX: emit runtime.begun.<ns> (state=Stopping, method=_stop, PID=the arrow's process)
   AX-)Reac: dispatch
-  Reac->>Wiz: Start(ctx, RunRequest{Method:"_stop", PID:lastPID, Steps:[...]})
+  Reac->>Wiz: Start(ctx, RunRequest{Method:"_stop", PID:process, Steps:[...]})
   Wiz->>Proc: SignalStep → SIGTERM(PID) → grace → SIGKILL(PID)
   Proc-->>Wiz: process exit
   Wiz-)Reac: events drain via drainExecution
@@ -251,16 +257,22 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 
 ## Crash Recovery
 
-`Runtime.Start(ctx)` calls `runtimeinternal.RecoverTransients` once at startup. This is **not** a subscription — it is a synchronous reconciliation pass that emits `RecordDetached` or `RecoverInterrupted` commands per persisted aggregate.
+`Runtime.Start(ctx)` calls `runtimeinternal.RecoverTransients` once at startup. This is **not** a subscription. It is one pass over the persisted aggregates that finishes before anything else starts, and it sends these commands:
 
-| Persisted state | Pre-existing PID? | `ProcessAlive(pid)`? | Command emitted |
-|---|---|---|---|
-| `Running` | yes | true | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
-| `Running` | no, or pid dead | — | `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Ready) |
-| `Installing` / `Uninstalling` / `Updating` / `Stopping` / `Draining` | — | — | `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Absent for install/uninstall/update; Ready for stopping/draining) |
-| `Ready` / `Absent` / `Detached` / `Removed` / `Outdated` | — | — | no-op (already stable) |
+| What the row says | Process on record | Command |
+|---|---|---|
+| `Running` | the same one, no interface | none: the wizard follows it again and the run goes on |
+| `Running` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
+| `Running` | gone, or another program | `RecoverInterrupted` (state → Ready) |
+| `Stopping` | the same one, no interface | `RecoverInterrupted`, then `AdoptProcess` → `runtime.begun.<ns>` (state → Running) |
+| `Stopping` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
+| `Stopping` | gone | `RecoverInterrupted` (state → Ready) |
+| `Draining` / `Installing` / `Uninstalling` / `Updating` | ended if its step had an interface | `RecoverInterrupted` (state → Ready for draining, Absent for the others) |
+| any state, with a method beside the arrow | ended | `EndSide{cancelled}` → `runtime.side_ended.<ns>`, before the row itself is looked at |
+| `Running`, saved without a start time | alive | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
+| `Ready` / `Absent` / `Detached` / `Removed` / `Outdated` | — | none |
 
-The hub broadcasts these events through the runtime callback wiring, so the WebSocket frontend sees the state-corrected aggregate immediately on daemon startup.
+The hub broadcasts these events through the runtime callback wiring, so a client that is connected sees the corrected row at once. A running arrow that is followed again sends no event, because its row didn't change.
 
 See [runtime.md § PID Persistence and Crash Recovery](runtime.md#pid-persistence-and-crash-recovery) and [wizard.md § Crash Recovery](wizard.md#crash-recovery) for the full reconciliation algorithm.
 
@@ -274,7 +286,7 @@ There is no SIGTERM/SIGINT signal handler in `cmd/quiver/daemon.go` today. `daem
 
 1. Calls `wizard.Shutdown(ctx)` — cancels the wizard's `shutdownCtx` so all in-flight wizard goroutines exit, then waits for the wizard's own waitgroup.
 2. Closes the drain gate (`draining.Wait`) so no further drain goroutines spawn from late-arriving `runtime.begun.*` events.
-3. Waits for the in-flight drain goroutines of one-shot methods (`_install`, `_uninstall`, `_update`, `_stop`), for no longer than this phase's share of the context. The wizard can time out on one of them, and its drain would then never end. The drain of `_execute` or of a custom method is not counted: that process is meant to outlive the daemon, so its events never close here.
+3. Waits for the in-flight drain goroutines of one-shot methods (`_install`, `_uninstall`, `_update`, `_stop`), of methods beside an arrow and of attached processes, for no longer than this phase's share of the context. The wizard can time out on one of them, and its drain would then never end. The drain of `_execute` or of a custom method is not counted: that process is meant to outlive the daemon, so its events never close here.
 4. Calls `axRuntime.Shutdown(ctx)` to stop the Asynx instance.
 
 Every phase runs even when an earlier one fails, and each gets its own share of the context. A process that refuses to stop would otherwise spend the whole budget in the wizard, and the aggregate would drain on a dead context: it would return at once and leave its last writes to land on a store that is closing.

@@ -318,13 +318,14 @@ Validates a raw collection manifest. Same response convention as the arrow manif
 
 ### 6.3 Runtime
 
-The Runtime resource invokes lifecycle methods on installed arrows and streams execution progress over WebSocket. There is exactly one REST endpoint plus two WS endpoints; lifecycle methods are **always asynchronous** at the HTTP layer.
+The Runtime resource invokes lifecycle methods on installed arrows and streams execution progress over WebSocket. Lifecycle methods are **always asynchronous** at the HTTP layer.
 
 | Method | Path | Summary | Async? |
 |---|---|---|---|
 | POST | `/runtime/{ns}/{method}` | Trigger a lifecycle method on an arrow | Async (202; 200 for an idempotent no-op) |
-| GET | `/runtime` | WebSocket — runtime events for all arrows | n/a |
-| GET | `/runtime/{ns}` | WebSocket — runtime events for one arrow | n/a |
+| GET | `/runtime` | Runtime of every arrow; with an upgrade, its events | Sync (or WS) |
+| GET | `/runtime/{ns}` | Runtime of one arrow; with an upgrade, its events | Sync (or WS) |
+| GET | `/runtime/{ns}/output` | What a method printed; with an upgrade, followed live | Sync (or WS) |
 
 #### POST /runtime/{ns}/{method} — Execute
 
@@ -337,13 +338,24 @@ Triggers a lifecycle method. The optional JSON body is `{"variables": {"KEY": "v
 | `execute` | `Execute(ns, MethodExecute, vars)` — run the manifest's `_execute` |
 | `stop` | `Stop(ns)` — stop a running execution; ignores body variables |
 | `update` / `_update` | `Update(ns, vars)` — the update bracket: re-resolve the selector, stop if running, stage the target manifest, sync dependency changes, run the target's `update` steps, and advance the row in place only if the target is unmoved when they succeed. A row with nothing ahead begins nothing and the response is **200** (idempotent no-op; no runtime event follows). A row whose previous update has not settled — still updating, or its steps ended and its commit has not landed (`settling: true`) — is refused with **422** (state violation) and runs nothing. The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
-| anything else | `Execute(ns, method, vars)` — custom user-defined method |
+| anything else | `Execute(ns, method, vars)` — custom user-defined method. On a running arrow it runs beside it, one at a time; a second one is refused with **422** `method_running` |
 
-Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed exclusively via the `/runtime` WS endpoints — no polling endpoint exists. Errors: 404 (arrow not found, method not found), 422 (state violation, missing required variable, no platform target, dependents block uninstall), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
+Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed via the `/runtime` WS endpoints. Errors: 404 (arrow not found, method not found), 422 (state violation, missing required variable, no platform target, dependents block uninstall), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
 
-#### GET /runtime, GET /runtime/{ns} — WebSocket subscriptions
+#### GET /runtime, GET /runtime/{ns} — Runtime, or its events
 
-Pure WebSocket endpoints — `dispatch` is not used because there is no REST equivalent. The handler upgrades unconditionally and pushes `ArrowRuntimeDTO` for matching events. The namespace path acts as a **glob filter** — `*` and `?` patterns are honoured by the broadcaster's filter system (see `internal/api/ws/filter.go`). The DTO carries `namespace`, `state`, `active_run`, and `last_return`. A plain (non-upgraded) `GET` answers the same DTO as a snapshot, and adds `settling: true` for a row whose update has not committed yet ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). `settling` is a REST-only field: WebSocket events never carry it, so an idle decision (such as the CLI stopping a daemon it booted) must use the REST runtime read. See [websocket.md](websocket.md) for connection semantics, ping/pong, and DTO field details.
+A plain `GET` answers the runtime as it is now. With `Upgrade: websocket` the same path pushes `ArrowRuntimeDTO` for matching events. The namespace path acts as a **glob filter** — `*` and `?` patterns are honoured by the broadcaster's filter system (see `internal/api/ws/filter.go`). The DTO carries `namespace`, `state`, `active_run` and `last_return`, and for a method beside the arrow `side_run` and `last_side_return`. The plain answer adds `settling: true` for a row whose update has not committed yet ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). `settling` is a REST-only field: WebSocket events never carry it, so an idle decision (such as the CLI stopping a daemon it booted) must use the REST runtime read. See [websocket.md](websocket.md) for connection semantics, ping/pong, and DTO field details.
+
+#### GET /runtime/{ns}/output — What a method printed
+
+| Query | Default | Meaning |
+|---|---|---|
+| `method` | `execute` | The method, as in `POST /runtime/{ns}/{method}`. The answer names it the same way |
+| `tail` | 200 | Lines from the end, 5,000 at most. Anything that isn't a number, and a number below zero, counts as the default |
+
+Answers `{method, execution_id, text, truncated, running}`: the text of the method's newest run, normal and error output together. `truncated` is true when something was printed before the text. `running` says whether that run still goes on. A method that was never run answers 404 `output_not_found`, and an app that was opened outside Quiver has no output of its own, so the last run Quiver started is answered.
+
+With `Upgrade: websocket` the output is followed: see [websocket.md §3.5](websocket.md#35-output-channel--v0runtimenamespaceoutput).
 
 ### 6.3.1 UI
 
@@ -487,8 +499,9 @@ Errors: 422 (the daemon was built without a way to stop itself), 500.
 | `POST /v0/collection/{ns}/manifest` | Sync | 201 |
 | `POST /v0/collection/{ns}/manifest/validate` | Sync | 200 / 422 |
 | `POST /v0/runtime/{ns}/{method}` | **Async** | **202** (200 when there is nothing to do: `install` of an installed arrow, `update` with nothing newer) |
-| `GET /v0/runtime` | WS only | 101 (Switching Protocols) |
-| `GET /v0/runtime/{ns}` | WS only | 101 |
+| `GET /v0/runtime` | Sync (or WS) | 200 |
+| `GET /v0/runtime/{ns}` | Sync (or WS) | 200 |
+| `GET /v0/runtime/{ns}/output` | Sync (or WS) | 200 |
 | `ANY /v0/ui/{ns}/*path` | Proxy | the arrow's own status; 404 / 502 / 503 as in §6.3.1 |
 | `GET /v0/health` | Sync | 200 |
 | `GET /v0/system/path` | Sync | 200 |

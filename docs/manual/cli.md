@@ -133,6 +133,9 @@ quiver ps --all                            # include stopped/ready arrows
 quiver status github.com/rabbyte/chat      # current state of one arrow
 quiver status github.com/rabbyte/chat -w   # keep watching live
 quiver watch github.com/rabbyte/chat       # raw live event stream
+quiver output github.com/rabbyte/chat      # what it printed
+quiver output github.com/rabbyte/chat -f   # keep printing until it ends
+quiver output github.com/rabbyte/chat --method install   # what another method printed
 ```
 
 `quiver status` also shows the outcome of the last operation — if a background install failed while you were away, this is where you find out what went wrong and at which step.

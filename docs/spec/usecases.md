@@ -4,7 +4,7 @@
 
 The app layer is the **orchestration layer** of Quiver core. It is the only layer that composes multiple engines (`vault`, `manifold`, `wizard`, `deptree`, `netbridge`) and the `domain` package together. Engines are independent capabilities: the app layer wires them into the higher-level workflows that the API and CLI consume.
 
-It exposes three top-level use cases — `ArrowUsecase`, `RuntimeUsecase`, `CollectionUsecase` — backed by four repositories that own the Asynx event-sourced aggregates and the projection-derived storage.
+It exposes the top-level use cases `ArrowUsecase`, `RuntimeUsecase`, `OutputUsecase` and `CollectionUsecase`, backed by four repositories that own the Asynx event-sourced aggregates and the projection-derived storage.
 
 Related specs: [architecture.md](architecture.md), [domain.md](domain.md), [commands.md](commands.md), [subscriptions.md](subscriptions.md), [runtime.md](runtime.md), [wizard.md](wizard.md), [vault.md](vault.md), [manifold.md](manifold.md), [deptree.md](deptree.md), [netbridge.md](netbridge.md), [manifests/v0/arrow.md](manifests/v0/arrow.md), [manifests/v0/collection.md](manifests/v0/collection.md), [http-api.md](http-api.md), [websocket.md](websocket.md).
 
@@ -77,22 +77,26 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 
 ### 2.2 Runtime repository
 
-Public methods: `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `RuntimeExists`, `GetState`, `GetRuntime`, `ListenEnded`, `MarkOutdated`, `Forget`, `Start`, `Shutdown`, plus eight `OnRuntime*` callbacks (`Begun`, `Ended`, `Recovered`, `Detached`, `PIDRecorded`, `Outdated`, `OutdatedCleared`, `StepAdvanced`).
+Public methods: `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `RuntimeExists`, `GetState`, `GetRuntime`, `ListenEnded`, `MarkOutdated`, `Forget`, `Start`, `Shutdown`, plus `WatchApps`, `StopWatchingApps`, `LookForApps`, `ReadOutput`, `FollowOutput`, `RenameOutput`, `OnSideChanged` and the `OnRuntime*` callbacks (`Begun`, `Ended`, `Recovered`, `Detached`, `PIDRecorded`, `Outdated`, `OutdatedCleared`, `StepAdvanced`).
 
 Commands (one file each in `internal/commands/`):
 
 | Command | Event | Emits state | Validate guard |
 |---------|-------|-------------|----------------|
 | `BeginInstall` | `runtime.begun.<ns>` | `installing` | Only from `absent`/`removed` (or no aggregate) when `Execution == nil`. |
-| `BeginExecution` | `runtime.begun.<ns>` | `running` | Honours `AvailableIn` from manifest; defaults to requiring `ready`. Rejects if execution already active. |
+| `BeginExecution` | `runtime.begun.<ns>` | `running` | Honours `AvailableIn` from manifest; defaults to requiring `ready`. Rejects if execution already active. A custom method on a running arrow is sent as `BeginSide` instead. |
 | `BeginStop` | `runtime.begun.<ns>` | `stopping` | Allowed from `running` or `detached`. Retried up to 5× on `ErrPipelineFailed` (drain goroutine OCC contention). |
-| `BeginUninstall` | `runtime.begun.<ns>` | `uninstalling` | Only from `ready` with no active execution. |
+| `BeginUninstall` | `runtime.begun.<ns>` | `uninstalling` | Only from `ready` or `outdated` with no active execution and no method beside the arrow. |
 | `BeginUpdate` | `runtime.begun.<ns>` | `updating` | Allowed from `ready` or `outdated`; clears `PendingDepSync`. |
 | `MarkOutdated` | `runtime.outdated.<ns>` | `outdated` | Only from `ready`; sets `PendingDepSync` for the deferred sync flow. |
 | `AdvanceStep` | `runtime.step_advanced.<ns>` | unchanged | Sent by the drain goroutine for each wizard step event. |
-| `RecordPID` | `runtime.pid_recorded.<ns>` | unchanged | Sent on `EventKindPID` from the wizard. |
+| `RecordPID` | `runtime.pid_recorded.<ns>` | unchanged | Sent on `EventKindPID` from the wizard, with the start time of the process. |
+| `BeginSide` | `runtime.side_begun.<ns>` | unchanged | Only from `running`, one at a time (`ErrMethodRunning`). |
+| `AdvanceSideStep` | `runtime.side_advanced.<ns>` | unchanged | Sent by the run beside the arrow for each step event and for its PID. |
+| `EndSide` | `runtime.side_ended.<ns>` | unchanged | Sent when that run ends. |
+| `AdoptProcess` | `runtime.begun.<ns>` | `running` | Only from a resting state. Sent for an app opened outside Quiver and during recovery. |
 | `EndExecution` | `runtime.ended.<ns>` | per-method state machine (`stateAfterEnd`) | Sent after the wizard execution finishes. |
-| `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery when the running PID is still alive. |
+| `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery for a row that was saved without a start time and whose process is alive. |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (per `stableStateFor`) | Resets transient states after a crash. |
 
 Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, method, vars)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. They live in `internal/launch`. The assembler they use is wrapped by `internal/assembler/planned.go`, which adds the steps the wizard plans. Validation errors are mapped to `apperrors.ErrStateViolation`, naming the operation and the state the arrow is in.
@@ -109,10 +113,10 @@ Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, 
 
 Registered in `internal/reactions.go`:
 
-1. On every `runtime.begun.*` event, the runtime repository calls `wizard.Start(ctx, RunRequest{...})` which returns an `Execution` value with an event channel.
-2. `internal/draining` counts the goroutine when the method is a one-shot one. If shutdown has already started the goroutine never runs.
+1. On every `runtime.begun.*` event, the runtime repository opens the file for the run's output and calls `wizard.Start(ctx, RunRequest{...})`, or `wizard.Attach` for a process that was adopted. Both return an `Execution` value with an event channel.
+2. `internal/draining` counts the goroutine when the method is a one-shot one, when it runs beside the arrow, or when it follows a process Core didn't start. If shutdown has already started the goroutine never runs.
 3. The goroutine in `internal/hooks.go::drainExecution` ranges over `exec.Events()` and translates each wizard event:
-   - `EventKindStepStarted/Completed/Failed` → `AdvanceStep`
+   - `EventKindStepStarted/Completed/Failed` → `AdvanceStep`, with the last lines of its output for a `run` step that failed
    - `EventKindPID` → `RecordPID`
    - `EventKindEnded` → loop exits
 4. After the loop, `onEnd` reads `exec.Outcome()`. For `MethodInstall + Success` it calls the injected `markInstalledFn` (which sends `MarkInstalled` to `Asynx[Arrow]`). Then it sends `EndExecution{ns, outcome}` regardless of method.
@@ -123,19 +127,25 @@ This decouples Wizard from event sourcing: the wizard only emits events; the run
 
 #### Crash recovery — `RecoverTransients`
 
-Invoked from `Start(ctx)` (called by the container's `Start` hook). Walks every arrow version produced by the injected `listArrows` callback, preloads each runtime aggregate, and dispatches based on state:
+Invoked from `Start(ctx)` (called by the container's `Start` hook). Walks every arrow version produced by the injected `listArrows` callback, preloads each runtime aggregate, and decides by state and by the process on record. `internal/recovery.go` walks and `internal/recovery_row.go` holds the rows of the table, which is in [runtime.md § After a restart](runtime.md#after-a-restart). The commands each row sends are in [subscriptions.md § Crash Recovery](subscriptions.md#crash-recovery).
 
-| State on disk | PID alive? | Action |
-|---------------|------------|--------|
-| `running` | yes | `RecordDetached{ns}` — preserves the live process; the user must stop and restart through Quiver to restore monitoring. |
-| `running` | no | `RecoverInterrupted{ns}` (reset to `ready`). |
-| `installing`, `uninstalling`, `updating` | n/a | `RecoverInterrupted{ns}` (reset to `absent` — partial work is unsafe). |
-| `stopping`, `draining` | n/a | `RecoverInterrupted{ns}` (reset to `ready`). |
-| `absent`, `ready`, `detached`, `removed`, `outdated` | n/a | No-op (already stable). |
+#### A method beside a running arrow
+
+`BeginExecution` with a custom method on a running arrow sends `BeginSide`. `internal/siderun` reacts to it, runs the steps with `RunRequest.Beside` and records them in `SideRun` and `LastSideReturn`. The arrow stays `running`, and its own run, its ports and its `LastReturn` are untouched. One such method runs at a time: a second one is refused with `ErrMethodRunning`, and so is one with an interface, as a state violation. If the arrow stops first, the method is left to finish or fail.
+
+#### Apps opened outside Quiver
+
+`internal/appwatch` compares the programs that run with the ones installed arrows put on the machine (`wizard.Detect`). `WatchApps` does it at start, after recovery, and then every `arrows.app_watch_interval` (default 5 s; `0s` turns it off). `LookForApps` does it once, and the lifecycle calls it before Execute, Update and Uninstall, so an app that was opened a moment ago isn't started twice or removed while it runs. What it finds is recorded with `AdoptProcess`. Only arrows that are at rest and offer a desktop app are looked for.
+
+`Stop` for an arrow without stop steps and with a known process gets one step from Core, which asks the process to quit.
+
+#### Output
+
+`internal/printout` is the only owner of the transcript engine. It opens a file before a run, gives its last lines to a step that failed, closes it after the run, takes it up again after a restart, and removes the arrow's files when it is uninstalled. `ReadOutput` and `FollowOutput` are what `OutputUsecase` calls. A file that can't be opened costs a line in Core's log and never the run.
 
 #### Shutdown
 
-`runtime.Shutdown(ctx)` (1) calls `wizard.Shutdown` which cascades to a graceful SIGTERM/SIGKILL on tracked processes, (2) closes the drain gate so no new drain goroutines start, (3) waits for the outstanding drain goroutines of one-shot methods, within its share of the context, so all in-flight `EndExecution` / `AdvanceStep` events flush, (4) shuts down the Asynx instance.
+`runtime.Shutdown(ctx)` (1) calls `wizard.Shutdown` which cascades to a graceful SIGTERM/SIGKILL on tracked processes, (2) closes the drain gate so no new drain goroutines start, (3) waits for the outstanding drain goroutines of one-shot methods, of methods beside an arrow and of attached processes, within its share of the context, so all in-flight `EndExecution` / `AdvanceStep` events flush, (4) shuts down the Asynx instance.
 
 ### 2.3 Collection repository
 
@@ -215,7 +225,7 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 |--------|------------------------|-----------|--------|
 | `Install(ctx, ns, userVars)` | `arrow.ResolveCatalogued`, `arrow.Exists`, `arrow.CheckAvailable`, `arrow.Advance`, `graph.Resolve`, `arrow.AddDependency`, `runtime.BeginInstall` (per dep, then root), `runtime.ListenEnded` (sync wait), `runtime.BeginExecution` for service deps. | A row nothing is installed from whose `Available` is set is first judged again against a fresh snapshot and advanced in place to what stands ahead now (an unreachable re-check falls back to the recorded `Available`; a target that cannot be read is logged and the recorded release installs); then resolves the dep plan; catalogues every declared dependency that has no row yet (as a non-user-installed row keyed by its declared selector) before installing any; installs each dep synchronously by sending `BeginInstall` and waiting on `runtime.ended.<dep>`; auto-starts service deps; finally sends `BeginInstall` for the root. Idempotent — skips deps already in non-absent states. | `ErrNotFound`, `ErrFetchFailed`, plus dep-install failures. |
 | `Uninstall(ctx, ns, userVars)` | `graph.HasDependents`, `runtime.BeginUninstall` | Refuses if any other installed arrow depends on `ns`. The `runtime.ended.<ns>` reaction (`onUninstallEnded`) handles cascading orphan cleanup of non-user-installed deps. | `ErrDependentsExist`, `ErrStateViolation`. |
-| `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` (default) or the lifecycle's update bracket (when `method == _update`) | For `_update` on a `ready`, `outdated` or `running` row, runs the update bracket: re-resolve and record `Available` (nothing ahead: no-op; `Update` reports it as not started, which the API answers with 200), stop if running, stage the target manifest (`arrow.RefreshToTarget`), mark and sync dependency changes, then `BeginUpdate`, which runs the target's `update:` steps — or, for a target that declares none (every manifest Fletcher drafts), its `install:` steps again, in place. The settling of its end commits it (see below). A second bracket for a row whose previous one is unsettled is refused. For all other methods, plain `BeginExecution`. | `ErrStateViolation`. |
+| `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` (default) or the lifecycle's update bracket (when `method == _update`) | For `_update` on a `ready`, `outdated` or `running` row, runs the update bracket: re-resolve and record `Available` (nothing ahead: no-op; `Update` reports it as not started, which the API answers with 200), stop if running, stage the target manifest (`arrow.RefreshToTarget`), mark and sync dependency changes, then `BeginUpdate`, which runs the target's `update:` steps — or, for a target that declares none (every manifest Fletcher drafts), its `install:` steps again, in place. The settling of its end commits it (see below). A second bracket for a row whose previous one is unsettled is refused. For all other methods, plain `BeginExecution`; a custom method on a running arrow runs beside it (§2.2). | `ErrStateViolation`, `ErrMethodRunning`. |
 | `Stop(ctx, ns)` | `arrow.ResolveCatalogued`, `runtime.BeginStop` | The wizard cancellation happens inside the runtime repository's drain machinery. | `ErrStateViolation`. |
 | `RuntimeExists(ctx, ns)` | `runtime.RuntimeExists` | — | — |
 | `Start(ctx)` | `runtime.Start` | Triggers `RecoverTransients`. Called by `app.Container.Start`. | — |
@@ -254,6 +264,15 @@ Composes the `recommendation` repository. Present only when discovery is (`useca
 | `Home(ctx)` | Returns every configured shelf from the snapshot as `models.Home{Shelves, Refreshing}`. Each arrow is a `models.SearchResult` built the way a vault-sourced search result is, with the snapshot's stars and source; an arrow the catalog holds is `Installed` with no provenance. Offline; never reaches a host. |
 | `Refresh(ctx)` | Asks the repository to refresh in the background and returns at once, joining a refresh already running. |
 
+### 3.5 OutputUsecase — `usecases/output.go`
+
+What an arrow's methods printed. It finds the row an address reaches, as `GetRuntime` does, and hands the rest to the runtime repository.
+
+| Method | Behaviour | Errors |
+|--------|-----------|--------|
+| `Read(ctx, ns, method, lines)` | The last lines of the method's newest run. | `ErrNotFound`, `ErrOutputNotFound`. |
+| `Follow(ctx, ns, method, lines)` | The same lines, then what is printed after them until the run ends. The feed says whether it ended with the run or was cut off. | `ErrNotFound`, `ErrOutputNotFound`. |
+
 ---
 
 ## 4. Variable resolution
@@ -283,7 +302,7 @@ The resolved map is attached to the `Begin*` command and flows through to the wi
 
 `RuntimeUsecase.Start(ctx)` — invoked by `app.Container.Start` from the host process — delegates to `runtime.Start(ctx)`, which calls `RecoverTransients` (see §2.2). Recovery is best-effort: per-arrow failures log a warning and continue.
 
-Recovery emits regular events on `Asynx[ArrowRuntime]` (`runtime.recovered.*` or `runtime.detached.*`), so any subscriber — including the WebSocket hub — sees the post-recovery state.
+Recovery emits regular events on `Asynx[ArrowRuntime]`, so any subscriber, the WebSocket hub included, sees the rows it changed. A running arrow that is followed again changes nothing and emits nothing.
 
 ---
 
@@ -303,6 +322,7 @@ Recovery emits regular events on `Asynx[ArrowRuntime]` (`runtime.recovered.*` or
 | `runtime.outdated.*` | `OnRuntimeOutdated` | `BroadcastArrowRuntime(rt)` |
 | `runtime.outdated_cleared.*` | `OnRuntimeOutdatedCleared` | `BroadcastArrowRuntime(rt)` |
 | `runtime.step_advanced.*` | `OnRuntimeStepAdvanced` | `BroadcastArrowRuntime(rt)` |
+| `runtime.side_*` | `OnSideChanged` | `BroadcastArrowRuntime(rt)` |
 | `collection.followed` | `OnCollectionFollowed` | `BroadcastCollection(coll)` |
 | Collection `OnForget` | `OnCollectionUnfollowed` | `BroadcastCollection({Namespace})` (empty body except namespace) |
 

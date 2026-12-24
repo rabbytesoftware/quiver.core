@@ -97,22 +97,28 @@ Moves the row to a new version in place: replaces the manifest fields with the m
 
 ## ArrowRuntime Commands
 
-`ArrowRuntime` carries the live execution context for an Arrow: the current `State` (one of `absent`, `installing`, `ready`, `running`, `stopping`, `detached`, `uninstalling`, `updating`, `outdated`, `draining`, `removed`), an optional `Execution` block (method name, step progress array, variables, PID, work directory), the most recent `LastReturn` (method, outcome, completed steps, variables snapshot), and an optional `PendingDepSync` describing dependency drift discovered while the arrow was idle.
+`ArrowRuntime` carries the live execution context for an Arrow: the current `State` (one of `absent`, `installing`, `ready`, `running`, `stopping`, `detached`, `uninstalling`, `updating`, `outdated`, `draining`, `removed`), an optional `Execution` block (method name, step progress array, variables, PID and when that process started, work directory), the most recent `LastReturn` (method, outcome, completed steps, variables snapshot), the arrow's own `Process`, an optional `SideRun` beside the arrow with its `LastSideReturn`, and an optional `PendingDepSync` describing dependency drift discovered while the arrow was idle.
 
 Lifecycle methods are constants in the `domain` package: `MethodInstall`, `MethodUninstall`, `MethodUpdate`, `MethodStop`, plus the user-supplied method name passed to `BeginExecution`. Each `Begin*` command produces the event `runtime.begun.<ns>` so subscribers can observe execution start uniformly regardless of method.
+
+Every command builds the next row from the current one (`carried`), so the run beside the arrow and the arrow's process stay on it.
 
 | Command | Event Name | Snapshot | Validates |
 |---|---|---|---|
 | `BeginInstall` | `runtime.begun.<ns>` | yes | `current == nil` OR `Execution == nil` AND state is `absent`/`removed` |
-| `BeginUninstall` | `runtime.begun.<ns>` | yes | state is `ready`, `Execution == nil` |
-| `BeginExecution` | `runtime.begun.<ns>` | yes | `Execution == nil`; state matches `AvailableIn` (default `ready` when empty) |
+| `BeginUninstall` | `runtime.begun.<ns>` | yes | state is `ready` or `outdated`, `Execution == nil`, no `SideRun` |
+| `BeginExecution` | `runtime.begun.<ns>` | yes | `Execution == nil`; state matches `AvailableIn` (default `ready` when empty); for a custom method, no `SideRun` |
 | `BeginStop` | `runtime.begun.<ns>` | yes | state is `running` or `detached`; not already stopping |
-| `BeginUpdate` | `runtime.begun.<ns>` | yes | state is `outdated` or `ready` |
+| `BeginUpdate` | `runtime.begun.<ns>` | yes | state is `outdated` or `ready`, no `SideRun` |
 | `EndExecution` | `runtime.ended.<ns>` | yes | `Execution != nil` |
 | `AdvanceStep` | `runtime.step_advanced.<ns>` | yes | `Execution != nil` |
 | `RestartExecution` | `runtime.step_advanced.<ns>` | yes | `Execution != nil` and its id is the current one |
 | `RecordPID` | `runtime.pid_recorded.<ns>` | yes | `Execution != nil` |
 | `RecordDetached` | `runtime.detached.<ns>` | yes | current state has a transition to `detached` |
+| `AdoptProcess` | `runtime.begun.<ns>` | yes | the arrow is at rest: `ready`, `detached`, or `outdated` without a `PendingDepSync` |
+| `BeginSide` | `runtime.side_begun.<ns>` | yes | state is `running`, no `SideRun`, and none of its steps opens an interface |
+| `AdvanceSideStep` | `runtime.side_advanced.<ns>` | yes | `SideRun` is the run it names |
+| `EndSide` | `runtime.side_ended.<ns>` | yes | `SideRun` is the run it names |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | yes | current state is transient (`installing`, `uninstalling`, `updating`, `running`, `stopping`, `draining`) |
 | `MarkOutdated` | `runtime.outdated.<ns>` | yes | aggregate absent OR state is `ready` |
 
@@ -130,7 +136,7 @@ Starts a custom or built-in `_execute`-style method from `ready` (or another whi
 
 ### `BeginStop` (`runtime.begun`)
 
-Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, replaces `Execution` with the `_stop` method block, and preserves the prior PID so the reaction can locate the process. If concurrent `AdvanceStep`/`RecordPID` writes from the running execution cause an OCC conflict, the repository retries the send up to five times before surfacing `ErrStateViolation`.
+Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, and replaces `Execution` with the `_stop` method block, carrying the number of the arrow's `Process` so its signal steps reach it. A method that runs beside the arrow is left to finish or fail. If concurrent `AdvanceStep`/`RecordPID` writes from the running execution cause an OCC conflict, the repository retries the send up to five times before surfacing `ErrStateViolation`.
 
 ### `BeginUpdate` (`runtime.begun`)
 
@@ -138,11 +144,11 @@ Starts the update lifecycle. Validation requires `State == outdated` or `State =
 
 ### `EndExecution` (`runtime.ended`)
 
-Terminates whatever execution is in progress and records its outcome (`success`, `failed`, `cancelled`). Validation requires `Execution != nil`. The emitted aggregate clears `Execution`, packs the just-finished method, outcome, steps, and variable snapshot into `LastReturn`, and chooses the next state via a method-and-outcome lookup: install success → `ready`, install non-success → `absent`, uninstall success → `absent`, uninstall non-success → `ready`, all other methods → `ready`.
+Terminates whatever execution is in progress and records its outcome (`success`, `failed`, `cancelled`, or `unknown` when Core couldn't see how the process ended). Validation requires `Execution != nil`. The emitted aggregate clears `Execution`, packs the just-finished method, outcome, steps, and variable snapshot into `LastReturn`, and chooses the next state via a method-and-outcome lookup: install success → `ready`, install non-success → `absent`, uninstall success → `absent`, uninstall non-success → `ready`, all other methods → `ready`.
 
 ### `AdvanceStep` (`runtime.step_advanced`)
 
-Records that one step inside the active execution changed status (`pending → running`, `running → completed`, `running → failed`). Carries an optional error string for failed steps and an optional note for completed ones. Fires many times per execution; this is the real-time progress feed for the WebSocket hub. It snapshots like every command: a snapshot is one upserted row, so frequency costs nothing.
+Records that one step inside the active execution changed status (`pending → running`, `running → completed`, `running → failed`). Carries an optional error string and the last lines of its output for a failed `run` step, and an optional note for completed ones. Fires many times per execution; this is the real-time progress feed for the WebSocket hub. It snapshots like every command: a snapshot is one upserted row, so frequency costs nothing.
 
 ### `RestartExecution` (`runtime.step_advanced`)
 
@@ -150,15 +156,23 @@ Replaces the active execution's steps with fresh ones, all `pending`, and clears
 
 ### `RecordPID` (`runtime.pid_recorded`)
 
-Captures the OS process ID that the wizard launched. Stored on the active `Execution` so a later `BeginStop` can recover it.
+Records the number and the start time of a process the wizard launched, on the run. When the run is the arrow's own it is also the arrow's `Process`; a program that a stop step starts changes only the run.
+
+### `AdoptProcess` (`runtime.begun`)
+
+Makes a resting arrow `running` with a process Core didn't start: an app that was opened outside Quiver, or the process of an arrow that was stopping when Core was killed. The run is an `_execute` with no steps. The reaction attaches to the process and starts nothing.
+
+### `BeginSide`, `AdvanceSideStep`, `EndSide` (`runtime.side_*`)
+
+The run of a method beside a running arrow, one at a time. They change `SideRun` and `LastSideReturn` and nothing else: not the state, not `Execution`, not `LastReturn`. Their events have names of their own, so what reacts to an arrow starting or ending never hears them.
 
 ### `RecordDetached` (`runtime.detached`)
 
-Transitions an arrow whose process survived a Quiver restart into the `detached` state. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate clears `Execution` (Quiver no longer monitors the process) but keeps `LastReturn` for diagnostics. The user must explicitly stop and restart the arrow to bring it back under Quiver's supervision.
+Marks a row that an earlier version saved without start times as `detached` when its process still runs. No row saved by this version becomes detached: its process is followed again. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate clears `Execution` (Quiver no longer monitors the process) but keeps `LastReturn` for diagnostics. The user must explicitly stop and restart the arrow to bring it back under Quiver's supervision.
 
 ### `RecoverInterrupted` (`runtime.recovered`)
 
-Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted); `running`/`stopping`/`draining` → `ready` (the process is gone — the alive-PID branch uses `RecordDetached` instead). Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
+Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted); `running`/`stopping`/`draining` → `ready` (the process is gone or was ended; one that still runs is followed again). Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
 
 ### `MarkOutdated` (`runtime.outdated`)
 

@@ -777,8 +777,8 @@ The detached copy does the swap, the same on every OS:
 5. If any step after the shutdown fails, puts the previous binary back and starts it again.
    The row is left outdated, which is correct: the update did not take.
 
-Processes the old daemon supervised are not its children, so they survive and are found
-detached by the new daemon (the same recovery as any restart). The aside is removed only once
+Processes the old daemon supervised are not its children, so they survive and are followed
+again by the new daemon (the same recovery as any restart). The aside is removed only once
 the new daemon is healthy, since it is the rollback; a crash in between leaves it for the next
 swap to clear. Steps are logged to `logs/self-update.log`.
 

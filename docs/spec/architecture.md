@@ -18,7 +18,7 @@ flowchart TD
     internal["internal/internal.go<br/>DI container"]
     api["api/<br/>HTTP + WebSocket delivery"]
     app["app/<br/>orchestration: usecases + repositories + hub"]
-    engine["engine/<br/>business engines: manifold, vault, wizard, deptree, netbridge, requirements"]
+    engine["engine/<br/>business engines: manifold, vault, wizard, transcript, deptree, netbridge, requirements"]
     adapter["adapter/<br/>event store + read-model store backends"]
     core["core/<br/>config, paths, metadata, logger, fns"]
     domain["domain/<br/>pure types and state machines"]
@@ -62,11 +62,20 @@ Engines are independent business components. The `engine.Container` holds one in
 | `manifold` | Resolves remote namespaces — fetches raw manifests, translates, compiles per-OS targets, validates against the ruleset. | [manifold.md](manifold.md) |
 | `vault` | Per-namespace workdir allocation and TTL-bounded manifest cache on disk. Sweeps stale entries. | [vault.md](vault.md) |
 | `wizard` | Sequential step execution (run, fetch, extract, portable, signal, dependencies) with event emission and graceful shutdown; places and removes an arrow's `expose` entries on the OS as the `expose`/`unexpose` steps of its runs, and reports/sets up `PATH`. | [wizard.md](wizard.md), [runtime.md](runtime.md) |
+| `transcript` | Keeps what each method of an arrow prints: one file for its newest run, no bigger than `output.max_bytes`, and reads, follows, renames and removes it. Knows nothing about arrow states. | [below](#where-output-lives) |
 | `deptree` | DFS topological sort over a transitive dependency graph with cycle detection. | [deptree.md](deptree.md) |
 | `netbridge` | Asynx-backed dynamic port allocation with best-effort UPnP/NAT-PMP forwarding. | [netbridge.md](netbridge.md) |
 | `requirements` | OS, CPU, memory, and disk validation against an arrow's declared requirement block. **TODO — package exists but is not wired into the engine container or any usecase yet.** | — |
 
-Engines that need event sourcing (`netbridge`) hold their own private Asynx aggregate inside their `internal/` subtree. The other engines are stateless, save for the on-disk cache in `vault`.
+Engines that need event sourcing (`netbridge`) hold their own private Asynx aggregate inside their `internal/` subtree. The other engines are stateless, save for what `vault` and `transcript` keep on disk.
+
+### Where output lives
+
+`~/.quiver/output/<encoded namespace>/<method>.log`, with `<method>.old` for the older half and `<method>.json` naming the run they belong to. The program writes to the file itself, opened for appending. When the file holds half of `output.max_bytes` (10 MB by default), its text is copied to the older half and the file is emptied, because the program goes on writing to the same one. Reading joins both. On Windows a file opened for appending can't be emptied, so `transcript` keeps a second handle for that.
+
+A line written in the instant between the copy and the emptying can be lost. Only a program that prints more than half the limit in one run can meet this. While Core is away nothing keeps the limit; it is kept again from the moment the run is followed.
+
+`transcript.go` holds the interface, `internal/recording/` opening, watching and the two halves, and `internal/reading/` the last lines and following. Only the runtime repository holds the engine.
 
 `manifold` decomposes internally into resolver (remote fetch), translator (YAML/markdown → typed model), compiler (OS target compilation), ruleset (validation), the ref lister behind ref snapshots, and two subengines with a thin public root each: `versioning` (the ref-snapshot cache and pure selector / channel / drift / admission functions over a snapshot) and `fletcher` (manifests synthesized from release assets). `wizard` decomposes into a runtime layer (process spawn, signal, alive checks), per-step-type handlers, and the shelf (OS entry placement and `PATH`), reached only through its `expose`/`unexpose` steps and `PathStatus`/`SetupPath`.
 
@@ -295,7 +304,7 @@ The binary is a single Cobra command tree. `quiver daemon` is the only subcomman
 Configuration sources are layered:
 
 1. `internal/core/metadata/metadata.yaml` is embedded at compile time. It declares paths templates (`{{home}}/state/events`, `{{home}}/vault`, etc.), platform raw-URL templates, and product identity. The `home` field has an OS-aware default (`~/.quiver` on Unix, `{{PROFILE}}\Documents\.quiver` on Windows).
-2. `internal/core/config/default.yaml` is also embedded — it provides defaults for `api.host`, `api.port`, `manifold.fetch_timeout`, `vault.sweep_interval`, `vault.ttl`, `netbridge`, `logger`, and `arrows.auto_retry`.
+2. `internal/core/config/default.yaml` is also embedded — it provides defaults for `api.host`, `api.port`, `manifold.fetch_timeout`, `vault.sweep_interval`, `vault.ttl`, `netbridge`, `logger`, `arrows.auto_retry`, `arrows.app_watch_interval` (how often Core looks for apps opened outside Quiver; `5s`, and `0s` turns it off) and `output.max_bytes` (the most Core keeps of what one method prints; `10485760`).
 3. At process start, `config.Get()` overlays any present fields from `~/.quiver/config.yaml` (resolved via `metadata.GetConfigPath()`) onto the embedded defaults. Missing fields keep their embedded values.
 
 Path resolution is centralized in `core/paths`. Every component asks `paths.Events()`, `paths.Store()`, `paths.Namespaces()`, etc. — never `os.MkdirAll` or string concatenation. Per-path mutexes serialize concurrent first-time creation across goroutines.

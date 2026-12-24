@@ -6,14 +6,16 @@ Runtime is a submodule of the Wizard. It is pure infrastructure for spawning and
 
 Runtime is **stateless**. It does not maintain a process table, does not assign keys, and does not track namespace-to-process mappings. Each `Start` call returns a fresh `Process` whose lifetime is owned entirely by the caller (the step handler). When a step ends, its process handle goes out of scope.
 
-PID durability is **not** Runtime's concern. The app layer (`internal/app/repositories/runtime/`) writes `Execution.PID` into the `ArrowRuntime` asynx aggregate via the `RecordPID` event-sourced command. On startup, the same app layer reconciles persisted PIDs against running OS processes using `Runtime.ProcessAlive(pid)`. See [PID Persistence and Crash Recovery](#pid-persistence-and-crash-recovery).
+PID durability is **not** Runtime's concern. The app layer (`internal/app/repositories/runtime/`) writes `Execution.PID` into the `ArrowRuntime` asynx aggregate via the `RecordPID` event-sourced command. On startup, the same app layer compares what it saved with the processes that run, by number and start time. See [PID Persistence and Crash Recovery](#pid-persistence-and-crash-recovery).
 
-Two internal layers under `internal/engine/wizard/internal/runtime/`:
+Its layers under `internal/engine/wizard/internal/runtime/`:
 
 | Layer | Path | Role |
 |-------|------|------|
-| Facade | `runtime.go` | Public `Runtime` interface — `Start`, `SignalPID`, `ProcessAlive` |
-| Process | `internal/process/` | Per-process lifecycle: pipes, output capture, Stop/Kill/Interrupt, Wait |
+| Facade | `runtime.go` | Public `Runtime` interface |
+| Process | `internal/process/` | Per-process lifecycle: Stop/Kill/Interrupt, Wait, and ending a process that was left behind |
+| Program list | `internal/proclist/` | What runs on this machine: number, start time and path. One file for each system |
+| Ticker | `ticker.go` | The ticker that watching and ending a process wait on. Tests push it by hand |
 
 The `internal/models/` subpackage holds `Config`, `Status`, and process-level sentinel errors.
 
@@ -28,6 +30,11 @@ The Runtime interface is intentionally minimal. The Wizard (and only the Wizard)
 | `Start(ctx, *Config) → (Process, error)` | Spawn an OS process; returns a started handle (the constructor calls `cmd.Start` before returning). |
 | `SignalPID(ctx, pid, SignalKind) → error` | Deliver a signal directly to a known PID, no handle required. |
 | `ProcessAlive(pid) → bool` | Check whether a PID currently corresponds to a live OS process. |
+| `StartedAt(pid) → time.Time` | When the process started; zero when it can't be read. |
+| `IsSame(pid, startedAt) → bool` | Whether the process with that number is still the one that started then. |
+| `Watch(pid, startedAt) → func() bool` | A check that says whether that process still runs. It reads one mark, so it can be asked every second. |
+| `Programs(ctx) → ([]Program, error)` | One list of every running program the user can see. |
+| `End(ctx, pid, patience) → error` | Ask a process to quit, wait, then end it. See [Ending a process that was left behind](#ending-a-process-that-was-left-behind). |
 | `NewConfig([]string) → *Config` | Helper that returns a `Config` with sensible defaults. |
 
 There is no `Get` builder, no `GetByKey`, no `Shutdown`. The Wizard owns its own `Shutdown(ctx)` and uses the per-process `Stop` / `Kill` methods plus context cancellation to terminate work.
@@ -50,7 +57,7 @@ There is no `Get` builder, no `GetByKey`, no `Shutdown`. The Wizard owns its own
 | `Timeout` | `time.Duration` | `0` (none) | Reserved; not enforced inside Runtime — the Wizard wraps `ctx` with `context.WithTimeout` before calling `Start`. |
 | `KillTimeout` | `time.Duration` | `30s` | Bound on `Kill`'s wait for `<-Done()`. |
 | `StopTimeout` | `time.Duration` | `30s` | Bound on `Stop` and `Interrupt`'s wait. |
-| `BufferSize` | `int` | `200` (out) / `100` (err) | Channel sizes for `StreamOutput`/`StreamError`. |
+| `Output` | `*os.File` | `nil` | Where the process prints, normal and error output alike. Nil drops it. See [Output](#output). |
 | `ShellWrap` | `bool` | `false` | When true, command is wrapped in the platform shell — see [Shell Wrapping](#shell-wrapping). |
 
 `Validate()` returns `ErrEmptyCommand` for an empty argv and `ErrInvalidTimeout` for any negative duration.
@@ -71,10 +78,7 @@ Returned by `Runtime.Start` already in the `running` state — the constructor (
 | `Kill(ctx)` | `error` | SIGKILL (Unix) / `Process.Kill` (Windows). |
 | `Interrupt(ctx)` | `error` | SIGINT (Unix) / falls back to `Kill` (Windows). |
 | `Wait(ctx)` | `error` | Blocks on `Done()` or `ctx.Err()`. |
-| `Close()` | `error` | Closes the output handler's channels (idempotent). |
 | `ExitCode()` | `int` | `-1` until the wait goroutine sets it from `cmd.ProcessState`. |
-| `Output()` / `Error()` | `string` | Accumulated stdout / stderr. |
-| `StreamOutput()` / `StreamError()` | `<-chan string` | Per-line streaming channels. |
 
 ### Status Values
 
@@ -96,16 +100,16 @@ Returned by `Runtime.Start` already in the `running` state — the constructor (
 stateDiagram-v2
     [*] --> prepared: newBaseProcess
     prepared --> running: cmd.Start succeeds
-    prepared --> [*]: pipe or Start error
+    prepared --> [*]: Start error
     running --> stopping: Stop / Interrupt
     running --> killing: Kill
     running --> finished: process exits naturally
     stopping --> finished: SIGTERM honored / timeout
     killing --> finished: SIGKILL honored / timeout
-    finished --> [*]: Close
+    finished --> [*]
 ```
 
-The wait goroutine launched by `startCommon` is the single source of the `finished` transition. It calls `cmd.Wait()`, joins the stdout/stderr scanner goroutines, then under lock sets `exitCode` from `cmd.ProcessState.ExitCode()`, sets status to `finished`, closes the output handler, and closes the `done` channel.
+The wait goroutine launched by `startCommon` is the single source of the `finished` transition. It calls `cmd.Wait()`, then under lock sets `exitCode` from `cmd.ProcessState.ExitCode()` and the status to `finished`, and closes the `done` channel. The process prints straight into a file, so nothing has to be read to its end first: a run ends when its shell ends, also when a child it started lives on.
 
 ### Stop / Kill / Interrupt — Internal Pattern
 
@@ -176,6 +180,8 @@ flowchart LR
 
 Invalid PIDs (`pid <= 0`) and unknown kinds return errors before the syscall.
 
+A process Quiver started leads a group of its own, and the signal goes to the whole group. An app the system opened may not lead one. `signalTarget` looks first: only when the process leads its group is the group signalled, otherwise the process alone.
+
 ### Windows mapping (`windows.go`)
 
 Windows has no SIGTERM equivalent. All three kinds (`Graceful`, `Kill`, `Interrupt`) shell out to `taskkill /F /PID <pid>`. The graceful intent is lost on Windows — this is documented at the call site.
@@ -184,30 +190,45 @@ Windows has no SIGTERM equivalent. All three kinds (`Graceful`, `Kill`, `Interru
 
 ## ProcessAlive
 
-A liveness probe used by the app layer's crash-recovery flow.
+Whether a process with that number runs.
 
 | Build tag | Implementation |
 |-----------|----------------|
-| `darwin || linux` (`unix.go`) | `syscall.Kill(pid, 0) == nil`, with `pid > 0` guard. |
-| `windows` (`windows.go`) | Returns `false` unconditionally — a deliberate "safe default" that pushes recovery into the dead-PID path on Windows. |
+| `darwin \|\| linux` (`unix.go`) | `syscall.Kill(pid, 0) == nil`, with `pid > 0` guard. |
+| `windows` (`windows.go`) | Opens the process and looks whether it is still unsignalled. A process that may not be opened counts as alive. |
 
-The Wizard re-exports this as `Wizard.ProcessAlive(pid)`.
+A number alone doesn't name a process, because the system uses numbers again. Everything that acts on a saved number asks `IsSame` instead.
 
 ---
 
-## Output Capture
+## The Program List
 
-`outputHandler` (in `base_process.go`) owns:
+`internal/proclist` answers four questions about the programs of this machine: `List`, `StartedAt`, `Mark` and `SameStart`. It starts no other program for them.
 
-- A `bytes.Buffer` for accumulated stdout, another for stderr.
-- A bounded `chan string` for live stdout lines, another for stderr.
-- A close gate (`closed` + `closeMu`) so concurrent writes after `close()` are dropped silently.
+| System | List and path | Start time |
+|--------|---------------|------------|
+| macOS | `sysctl kern.proc.all`, then `kern.procargs2` for the path | From the kernel's own record |
+| Linux | `/proc/<pid>` and its `exe` link | Ticks since the machine started, added to the boot time |
+| Windows | A toolhelp snapshot, then the full image name | `GetProcessTimes` |
 
-Buffer sizes default to 200 (out) / 100 (err); `Config.BufferSize`, when positive, overrides to `BufferSize` and `BufferSize / 2` respectively. When a channel is full, the line is dropped and a `slog.Warn` is logged — backpressure is never applied to the OS process.
+`Mark` is the start as the system counts it, which doesn't move when the clock is set. `SameStart` compares two times Core saved or read, and allows what the system rounds. On Linux the boot time follows the clock, so a clock that is moved by more than that while Core is away makes a process look like another one: it is then left alone.
 
-The two scanner goroutines use `bufio.Scanner` with a 10 MiB max-token buffer, sufficient for long log lines without unbounded growth.
+---
 
-`Close()` closes the channels exactly once. The wait goroutine also calls `close()` on the handler when the process exits, so external `Close()` calls are usually redundant but always safe.
+## Ending a Process That Was Left Behind
+
+`End(ctx, pid, patience)` is for a process Core has no handle for.
+
+- **macOS and Linux**: SIGTERM to the group, or to the process alone when it leads none. It waits until the whole group is gone, for `patience` at most, and then sends SIGKILL to whatever is left of it. The first process can be gone while others of its group still run, so the group is what it waits for.
+- **Windows** has no such question, so the whole tree is ended at once.
+
+It waits on the ticker and never past its context.
+
+---
+
+## Output
+
+A process gets one file for both kinds of output, opened for appending. It is the file the runtime repository opened with the transcript engine ([architecture.md §2](architecture.md#2-engine-catalog)) and handed down as `RunRequest.Output`. Core holds no pipe, so a process that outlives Core goes on printing, and nothing is dropped because nobody read it.
 
 ---
 
@@ -220,7 +241,7 @@ Platform-specific code lives in two pairs of files:
 | Process struct & lifecycle ops | `process/unix.go` | `process/windows.go` |
 | `ProcessAlive` and `SignalPID` impls | same `process/unix.go` | same `process/windows.go` |
 
-There is no Linux-only file; Linux and Darwin share `unixProcess`. The shared implementation lives in `process/base_process.go` (no build tag).
+Linux and Darwin share `unixProcess`. The shared implementation lives in `process/base_process.go` (no build tag). The program list is read in another way on each system, so `proclist/` has `darwin.go`, `linux.go` and `windows.go`.
 
 The facade (`runtime.go`) does still carry an `os string` field and an `isSupportedOS` switch over `darwin|linux|windows`. This is **constructor-only validation**, not runtime dispatch — once `New()` returns, no code reads `r.os`. The dispatch is fully resolved at compile time by the build tags on `process/*.go`.
 
@@ -250,7 +271,7 @@ Runtime itself does not persist anything. PID durability and reconciliation are 
 
 ### Where the PID lives
 
-The PID is a field on `domainRuntime.Execution`, which is the in-flight execution embedded in the `ArrowRuntime` aggregate. That aggregate is owned by an asynx event store keyed on `domain.Namespace`. In a typical filesystem deployment, the asynx persistence layer writes events under the user data directory (e.g. `~/.quiver/asynx/...`). The exact path and format are asynx's concern — Runtime does not see them.
+The PID and the start time are on `domainRuntime.Execution`, the run in flight inside the `ArrowRuntime` aggregate. The arrow's own process is also on the row, as `ArrowRuntime.Process`: a stop replaces the run, and a program a stop step starts overwrites the run's number, but the row keeps number, start time and whether the process has an interface until it has ended. That aggregate is owned by an asynx event store keyed on `domain.Namespace`. In a typical filesystem deployment, the asynx persistence layer writes events under the user data directory (e.g. `~/.quiver/asynx/...`). The exact path and format are asynx's concern — Runtime does not see them.
 
 ### How the PID is recorded
 
@@ -265,48 +286,57 @@ sequenceDiagram
     Runtime-->>RunHandler: Process (running, PID set)
     RunHandler->>RunHandler: Emit(EventKindPID, proc.PID())
     RunHandler->>Drain: event delivered via Execution.Events
-    Drain->>Asynx: Send(RecordPID{Namespace, PID})
-    Asynx-->>Asynx: persist event, update Execution.PID
+    Drain->>Asynx: Send(RecordPID{Namespace, PID, StartedAt})
+    Asynx-->>Asynx: persist event, update Execution and Process
 ```
 
-`run.handler.Execute` calls `req.Emit` with `EventKindPID` immediately after `runtime.Start`. The wizard's `drainExecution` loop translates that into a `RecordPID` command on the asynx aggregate. From that moment the PID is durable.
+`run.handler.Execute` calls `req.Emit` with `EventKindPID` and the start time immediately after `runtime.Start`. The wizard's `drainExecution` loop translates that into a `RecordPID` command on the asynx aggregate. From that moment the PID is durable.
 
-### How recovery uses it
+### After a restart
 
-`runtimeRepository.Start(ctx)` (called once at app startup) invokes `RecoverTransients`, which:
-
-1. Lists every persisted Arrow.
-2. For each, preloads the `ArrowRuntime` aggregate from asynx.
-3. Switches on `rt.State`:
+`runtimeRepository.Start(ctx)`, called once when Core starts, invokes `RecoverTransients`. It looks at every row that wasn't at rest and at the process on record. **A process counts only if its number and its start time are both the same** (`wizard.IsSameProcess`).
 
 ```mermaid
 flowchart TD
-    Start[Start ctx] --> List[listArrows]
-    List --> ForEach{for each version}
-    ForEach --> Preload[axRuntime.Preload]
-    Preload --> Get[axRuntime.Get]
-    Get --> Switch{rt.State?}
-    Switch -->|running| RR[recoverRunning]
-    Switch -->|installing/uninstalling/updating/stopping/draining| RI[sendRecoverInterrupted]
-    Switch -->|absent/ready/detached/removed/outdated| Skip[skip]
-    RR --> Alive{ProcessAlive PID?}
-    Alive -->|yes| Detach[Send RecordDetached]
-    Alive -->|no| RI2[sendRecoverInterrupted]
-    Detach --> Detached[State = detached]
-    RI --> Recovered[State -> stable via stableStateFor]
-    RI2 --> Recovered
+    Start[Start ctx] --> Each[each row with a runtime]
+    Each --> Side{a method beside it?}
+    Side -->|yes| EndSide[end its process, record it as cancelled]
+    Side -->|no| State
+    EndSide --> State{rt.State?}
+    State -->|running| Same{same process?}
+    State -->|stopping| SameStop{same process?}
+    State -->|install, update, uninstall, draining| Lost[end the process if its step had an interface]
+    State -->|at rest| Skip[nothing]
+    Same -->|no| Interrupted[RecoverInterrupted]
+    Same -->|yes, with an interface| EndIt[end it]
+    Same -->|yes| Follow[follow it again, same run]
+    SameStop -->|no| Interrupted
+    SameStop -->|yes, with an interface| EndIt
+    SameStop -->|yes| Adopt[RecoverInterrupted, then AdoptProcess: running again]
+    EndIt --> Interrupted
+    Lost --> Interrupted
 ```
 
-`recoverRunning` reads `rt.Execution.PID`, asks `wizard.ProcessAlive(pid)`, and:
+| What was going on | What happens |
+|---|---|
+| Running, no interface | Followed again with the same run. Its output goes on, the limit on it is kept again, and Stop reaches it. |
+| Running, with an interface | The process is ended and the run recorded as interrupted. Nothing can show that interface again. |
+| Stopping, no interface | If the arrow's process is still there, the arrow is running again with it, and Stop can be pressed again. What its stop steps started is left alone: it may be saving something. |
+| Stopping, with an interface | The process is ended. The arrow is stopped. |
+| Install, update or uninstall | Interrupted: the arrow is `absent`. If the step that ran had an interface, its process is ended too. |
+| A method beside the arrow | Recorded as cancelled, and its process is ended. |
+| The process is gone, or is another one | Interrupted. Nothing is ended. |
+| Saved by a version without start times, process alive | Marked `detached`, as that version did. Nothing new becomes detached. |
 
-- **Alive** → sends `RecordDetached`. The arrow transitions to `ArrowStateDetached` — the OS process is still running but Quiver no longer holds a `Process` handle. The user must `stop` and restart it to regain full lifecycle control.
-- **Dead** (or `pid == 0`) → sends `RecoverInterrupted`. `stableStateFor` maps the transient state to a safe stable one (`installing/uninstalling/updating → absent`; `running/stopping/draining → ready`).
+A process that can't be ended is named in the log. A running or stopping arrow is then taken back, so Stop can be tried; any other row is recorded as interrupted.
 
-Other transient states (`installing`, `uninstalling`, `updating`, `stopping`, `draining`) skip the PID check and go straight to `RecoverInterrupted` — no useful recovery is possible mid-step.
+A row that was running and is taken back doesn't change, so no event follows. Clients read it when they connect.
 
-### How a recovered detached process is later signalled
+### Following a process Core didn't start
 
-When the user invokes `stop` on a detached arrow, the wizard's `RunRequest.PID` carries the persisted PID into the execution. The signal-step handler reads `req.PID` and calls `runtime.SignalPID(ctx, req.PID, sig)` — no `Process` handle is needed.
+`wizard.Attach(ctx, pid, startedAt)` gives an `Execution` like `Start` does. It looks every second whether the process still runs and ends the run when it doesn't. How the process ended can only be read by the program that started it, so the outcome is `unknown`. If the person pressed Stop, the outcome is Stop's own. If the method had more steps, they aren't run.
+
+When Core stops, the follower is released without an outcome and the row stays `running`, for the next start.
 
 ---
 
@@ -328,7 +358,7 @@ sequenceDiagram
     ProcCtx-->>Wizard: per-step goroutines unwind
     Wizard->>Wizard: WaitGroup.Wait
     Wizard-->>RuntimeRepo: nil or ctx.Err()
-    RuntimeRepo->>RuntimeRepo: draining.Wait
+    RuntimeRepo->>RuntimeRepo: draining.Wait (one-shot methods and followers)
     RuntimeRepo->>RuntimeRepo: axRuntime.Shutdown
 ```
 
@@ -340,9 +370,9 @@ The app layer's SIGTERM/SIGINT handler — which routes to `runtimeRepository.Sh
 
 ## Cross-References
 
-- **Wizard** ([wizard.md](wizard.md)) — Runtime's only consumer. The wizard's run-step handler builds `Config`, calls `Start`, emits the PID event, and waits. The signal-step handler calls `SignalPID` using the request's PID. The wizard re-exports `ProcessAlive`.
+- **Wizard** ([wizard.md](wizard.md)) — Runtime's only consumer. The wizard's run-step handler builds `Config`, calls `Start`, emits the PID event, and waits. The signal-step handler calls `SignalPID` using the request's PID. `IsSameProcess`, `Attach`, `Detect` and `EndProcess` are its answers about processes Core didn't start.
 - **Subscriptions** ([subscriptions.md](subscriptions.md)) — App-layer SIGTERM/SIGINT handler that drives shutdown into `runtimeRepository.Shutdown` → `wizard.Shutdown`.
-- **Domain** ([domain.md](domain.md)) — `ArrowRuntime`, `Execution.PID`, `ArrowStateDetached`, `ArrowStateRunning` and the state-machine transitions referenced by `RecordDetached` and `RecoverInterrupted`.
+- **Domain** ([domain.md](domain.md)) — `ArrowRuntime`, `Process`, and the state-machine transitions referenced by `AdoptProcess`, `RecordDetached` and `RecoverInterrupted`.
 - **Step domain** (`internal/domain/runtime/step/`) — `SignalKind` constants (`Graceful`, `Kill`, `Interrupt`) consumed by `SignalPID`.
 
 ---
@@ -351,15 +381,15 @@ The app layer's SIGTERM/SIGINT handler — which routes to `runtimeRepository.Sh
 
 | Aspect | Reality |
 |--------|---------|
-| **Role** | Wizard submodule — process spawn, output capture, signal delivery. |
+| **Role** | Wizard submodule — process spawn, signal delivery, the list of running programs. |
 | **Domain awareness** | None. |
 | **In-memory tracking** | None. No process table; the caller owns every handle. |
 | **Process identity** | Random UUID v4 (`ID()`) and OS PID (`PID()`). No deterministic key. |
-| **PID persistence** | Owned by app layer via asynx `RecordPID` event on `ArrowRuntime`. |
-| **Crash recovery** | App layer reconciles persisted `Execution.PID` against `Wizard.ProcessAlive(pid)`; alive → `RecordDetached`, dead → `RecoverInterrupted`. |
+| **PID persistence** | Owned by app layer: number and start time, via the `RecordPID` event on `ArrowRuntime`. |
+| **Crash recovery** | App layer asks `IsSameProcess`; the same process is followed again, a lost one is `RecoverInterrupted`. |
 | **Platform support** | `darwin`, `linux` (shared `unixProcess`), `windows` (separate). |
 | **Signal API** | Per-handle `Stop`/`Kill`/`Interrupt`; PID-only via `SignalPID`. |
-| **Windows liveness** | `ProcessAlive` always returns false — recovery treats Windows PIDs as dead. |
+| **Process identity after a restart** | Number and start time together, on every system. |
 | **Graceful shutdown** | Not built into Runtime. Step handlers receive context cancellation; orderly stop is achieved via an explicit Stop step in the arrow's `_stop` method. |
 | **Shell wrapping** | `Config.ShellWrap` flag → `sh -c` (Unix) or `cmd.exe /C` (Windows) chosen by build tag. |
-| **Output** | Buffered + per-line streaming channels with drop-on-full back-off. |
+| **Output** | Straight into the file it is given, or dropped. |

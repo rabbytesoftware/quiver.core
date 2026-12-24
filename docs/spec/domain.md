@@ -383,19 +383,29 @@ recovered on process restart.
 | `State`          | `ArrowState`    | Current state from §3.                                          |
 | `Execution`      | `*Execution`    | Non-nil only while a method is in flight.                       |
 | `LastReturn`     | `*Return`       | The most recent finished execution's outcome.                   |
+| `SideRun`        | `*Execution`    | The method that runs beside the running arrow, one at a time.   |
+| `LastSideReturn` | `*Return`       | How the last run beside the arrow ended.                        |
+| `Process`        | `*Process`      | The arrow's own process, kept until it has ended.               |
 | `PendingDepSync` | `*DepSyncInfo`  | Signals a post-update reconciliation owed by the runtime.       |
 
 `DepSyncInfo` carries `AddedDeps []Namespace` and `RemovedDeps []Namespace` so
 the dep-sync reaction knows what changed.
+
+`Process` is `{PID, StartedAt, Interface}`. A number alone doesn't name a
+process, because the system uses numbers again, so the start time belongs to it.
+`Interface` says whether the process serves an interface through Core, which is
+what a restart has to know.
 
 ### `Execution`
 
 | Field       | Type                 | Notes                                                           |
 |-------------|----------------------|-----------------------------------------------------------------|
 | `Method`    | `string`             | Method name (`_install`, `_execute`, `backup`, …).              |
+| `ID`        | `string`             | Names this run. Its output and its return carry the same one.   |
 | `Steps`     | `[]StepProgress`     | One entry per step in the resolved list.                        |
 | `Variables` | `map[string]string`  | Values resolved at execution start.                             |
 | `PID`       | `int`                | Process id of the spawned child (for `_execute`).               |
+| `StartedAt` | `time.Time`          | When that process started; zero in rows saved before it was recorded. |
 | `WorkDir`   | `string`             | Working directory of the child.                                 |
 | `Surface`   | `*Surface`           | The interface opened by the `ui` node of the `run` step currently running; nil until that run opens it, cleared when the run exits, dropped with the execution. |
 
@@ -406,7 +416,8 @@ the dep-sync reaction knows what changed.
 | Field       | Type                | Notes                                                  |
 |-------------|---------------------|--------------------------------------------------------|
 | `Method`    | `string`            | Same as `Execution.Method` of the finished run.        |
-| `Outcome`   | `ExecutionOutcome`  | `success` / `failed` / `cancelled`.                    |
+| `ExecutionID` | `string`          | The run this return ended.                             |
+| `Outcome`   | `ExecutionOutcome`  | `success` / `failed` / `cancelled` / `unknown`.        |
 | `Steps`     | `[]StepProgress`    | Final per-step status.                                 |
 | `Variables` | `map[string]string` | Snapshot of resolved variables.                        |
 
@@ -415,7 +426,8 @@ the dep-sync reaction knows what changed.
 `StepProgress` carries `Index int`, `Status StepStatus`, `Error *string`, an
 optional `Note *string` (an explanation on a step that completed without doing
 its work, such as an `auto` expose entry that found nothing; omitted from the
-JSON when unset), and a `Step` field whose value is the executed step (overrideable fields collapsed).
+JSON when unset), an optional `Output` (the last lines a failed `run` step
+printed, 20 lines or 4 KB at most), and a `Step` field whose value is the executed step (overrideable fields collapsed).
 The struct has explicit JSON marshaling so the polymorphic `Step` round-trips
 through `step.StepList`.
 
@@ -431,6 +443,10 @@ through `step.StepList`.
 | `ExecutionOutcomeSuccess`     | `success`     |
 | `ExecutionOutcomeFailed`      | `failed`      |
 | `ExecutionOutcomeCancelled`   | `cancelled`   |
+| `ExecutionOutcomeUnknown`     | `unknown`     |
+
+`unknown` is the end of a process Core didn't start itself: only the program that
+started it can read how it ended.
 
 ---
 
@@ -603,6 +619,9 @@ classDiagram
       ArrowState state
       Execution execution
       Return lastReturn
+      Execution sideRun
+      Return lastSideReturn
+      Process process
       DepSyncInfo pendingDepSync
     }
     class Collection {

@@ -714,6 +714,7 @@ targets:
 | `path` | yes | `auto` (Quiver resolves the target at install time, see below) or a value starting with `${INSTALL_PATH}` or `${WORKDIR}`. Must not contain `..`. |
 | `icon` | no | Empty (no icon), an `http://`/`https://` URL, or a path starting with `${INSTALL_PATH}` or `${WORKDIR}` with no `..`. `auto` is **not** accepted for `icon` — it is only meaningful for `path`. |
 | `categories` | no | Free-form desktop menu categories. |
+| `process` | no | `desktop` only. The program that is the running app, starting with `${INSTALL_PATH}` or `${WORKDIR}` (on Windows also with the external roots `path` accepts there), with no `..`. See below. |
 
 Per-OS meaning:
 
@@ -730,6 +731,13 @@ Per-OS meaning:
   `~/Applications` if that is not writable; `path` must end in `.app` unless it is `auto`.
   Linux: a `.desktop` file in `~/.local/share/applications`. Windows: a `.lnk` Start Menu
   shortcut under `Programs\Quiver\`.
+
+**`process`.** Quiver notices an app the person opened outside it by comparing the path of each
+running program with the one it placed: the executable of the `.app` on macOS, the resolved
+`path` elsewhere. A name alone never counts. When `path` is a launcher that starts something
+else, or an AppImage that unpacks itself first, the running program has another path, and
+`process` names it. Without it such an app isn't noticed. If an arrow has more than one desktop
+entry, only the first is noticed without `process`.
 
 **`path: auto`.** Resolved against the installed workdir when the entries are applied:
 
@@ -1219,6 +1227,11 @@ other value is `invalid_state`.
 The runtime enforces `available_in` at invocation time — invoking a method from a state not
 in its list returns an error to the caller.
 
+A method invoked while the arrow is `running` runs beside it. The arrow's own run and its ports go
+on untouched, and `signal` steps reach the arrow's process. One method runs beside an arrow at a
+time, and it can't have a step with a `ui` node. When Core stops, such a method is ended and
+recorded as cancelled.
+
 ---
 
 ## 10. Variable resolution pipeline
@@ -1366,7 +1379,7 @@ is a separate `*.go` file under `internal/engine/manifold/ruleset/arrow/`.
 | `timeout_format` | `timeout_format.go` | Every `timeout` matches `^\d+[sm]$` |
 | `method_states` | `method_states.go` | Every `available_in` value is `ready` or `running` |
 | `no_dependencies_step` | `no_dependencies_step.go` | `type: dependencies` may not appear in any manifest step list |
-| `expose_entries` | `expose_entries.go` | Every `expose` entry's `path` is `auto` or workdir-anchored with no `..`; `icon` is empty, an http(s) URL, or workdir-anchored with no `..` (`invalid_expose_icon`); `name` matches `^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`; darwin `desktop` paths end in `.app` unless `auto`; no duplicate `name` within a kind |
+| `expose_entries` | `expose_entries.go` | Every `expose` entry's `path` is `auto` or workdir-anchored with no `..`; `icon` is empty, an http(s) URL, or workdir-anchored with no `..` (`invalid_expose_icon`); `process` is only on `desktop` entries and anchored like `path` (`invalid_process`); `name` matches `^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`; darwin `desktop` paths end in `.app` unless `auto`; no duplicate `name` within a kind |
 | `run_ui` | `run_ui.go` | For the `ui` node of a `run` step: none in `preinstalled`; `listen` and `static` are mutually exclusive; every `listen` kind is `unix` or `pipe` and the list includes `unix` (v0 provisions no pipe); `static` is a local relative path; `path` starts with `/`; `${ARROW_UI_LISTEN}` in a `run` command only when that run's own `ui` listens |
 | `portable_name` | `portable_name.go` | A `portable` step's optional `name` matches `^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`, does not end in a dot, and is not a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, any case, with or without an extension) (`invalid_name`) |
 
