@@ -151,3 +151,6 @@ G40. L/../open_jobs.go:33-43: while the mark of the parent is put off, an update
 G41. With G31 an adoption asks nobody, so the second check for stranded extensions goes (repositories/arrow/internal/acceptance/acceptance.go:89-131), and with it repositories/internal/familylinks, its late binding through an atomic pointer and the branches for `a.links == nil`; L/admission/stranding.go is the one owner. L/deps/internal/kin doesn't repeat the interfaces of its neighbours.
 G42. (G27) Also over three methods and new or grown: admission.Admission (4), removal.Runtime (6), jobrunner.JobRunner (5, was 4). repositories/arrow/preinstalled.go:58-61 still has comments on a type that changed.
 Then the full checks, one reader who wrote nothing, and FINISHED with the hash.
+
+## 20:49Z
+One thing for the checks before FINISHED: the job `test-coverage` in .github/workflows/ci.yml runs all tests in `golang:<version>-alpine`, as root and with BusyBox. A test that takes GNU's `ps`, `cat` or others for granted fails there, and process output's tests did. Run yours that way, in that image if you can have it or with BusyBox's applets first in PATH, and say so in STATUS.md. The three known ones (`wizard_linux_test.go` with its browser, and `TestNew_WhatTheProgramSees_IsAsIfNothingHadHeldIt`) are being mended in claude/atlantis-output.
