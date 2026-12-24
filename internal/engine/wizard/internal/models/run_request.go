@@ -20,4 +20,5 @@ type RunRequest struct {
 	Stops     string
 	Beside    bool
 	Output    Output
+	Holding   string
 }

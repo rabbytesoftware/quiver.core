@@ -16,6 +16,7 @@ import (
 	repoconfig "github.com/rabbytesoftware/quiver.core/internal/app/repositories/config"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/device"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepusage"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
@@ -31,6 +32,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
@@ -42,18 +44,18 @@ import (
 )
 
 type Container struct {
-	Arrow      repoarrow.Arrow
-	Runtime    runtime.Runtime
-	Collection collection.Collection
-	Graph      graph.Graph
-	Lifecycle  lifecycle.Lifecycle
-	Cascade    cascade.Cascade
-	Discovery  discovery.Discovery
-	// Recommendation is nil when Discovery is: it refreshes through it.
+	Arrow          repoarrow.Arrow
+	Runtime        runtime.Runtime
+	Collection     collection.Collection
+	Graph          graph.Graph
+	Lifecycle      lifecycle.Lifecycle
+	Cascade        cascade.Cascade
+	Discovery      discovery.Discovery
 	Recommendation recommendation.Recommendation
 	Config         repoconfig.Config
 	PairingCode    pairingcode.PairingCode
 	Device         device.Device
+	Downloads      downloadqueue.DownloadQueue
 	usage          keepusage.KeepUsage
 }
 
@@ -76,6 +78,8 @@ func New(
 	axPairingCode asynx.Asynx[authdomain.PairingCode],
 	axDevice asynx.Asynx[authdomain.Device],
 	deviceDB *gormdb.DB,
+	axDownload asynx.Asynx[downloadjob.Queue],
+	downloadsRoot string,
 	opts ...Option,
 ) (*Container, error) {
 	cfg := resolveOpts(opts)
@@ -122,19 +126,19 @@ func New(
 		return nil, fmt.Errorf("repositories: recommendation: %w", err)
 	}
 
-	pc, err := pairingcode.New(axPairingCode)
+	pc, dev, err := newAuth(axPairingCode, axDevice, deviceDB)
 	if err != nil {
 		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: pairingcode: %w", err)
+		return nil, fmt.Errorf("repositories: %w", err)
 	}
 
-	dev, err := device.New(deviceDB, axDevice)
+	downloads, err := downloadqueue.New(axDownload)
 	if err != nil {
 		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: device: %w", err)
+		return nil, fmt.Errorf("repositories: %w", err)
 	}
 
-	lc := lifecycle.New(cat, rt, g)
+	lc := lifecycle.New(cat, rt, g, downloads, downloadsRoot)
 	targets.Set(lc.UpdateTarget)
 
 	c := &Container{
@@ -149,6 +153,7 @@ func New(
 		Config:         repoconfig.New(),
 		PairingCode:    pc,
 		Device:         dev,
+		Downloads:      downloads,
 	}
 
 	if err := c.wire(); err != nil {
@@ -157,6 +162,22 @@ func New(
 	}
 
 	return c, nil
+}
+
+func newAuth(
+	axPairingCode asynx.Asynx[authdomain.PairingCode],
+	axDevice asynx.Asynx[authdomain.Device],
+	deviceDB *gormdb.DB,
+) (pc pairingcode.PairingCode, dev device.Device, err error) {
+	pc, err = pairingcode.New(axPairingCode)
+	if err != nil {
+		return nil, nil, fmt.Errorf("pairingcode: %w", err)
+	}
+	dev, err = device.New(deviceDB, axDevice)
+	if err != nil {
+		return nil, nil, fmt.Errorf("device: %w", err)
+	}
+	return pc, dev, nil
 }
 
 func newRuntime(
@@ -267,6 +288,7 @@ func (c *Container) Shutdown(
 		{Name: "recommendation shutdown", Run: c.shutdownRecommendation},
 		{Name: "cascade shutdown", Run: c.Cascade.Shutdown},
 		{Name: "runtime shutdown", Run: c.Runtime.Shutdown},
+		{Name: "downloads shutdown", Run: c.Downloads.Shutdown},
 		{Name: "usage shutdown", Run: c.shutdownUsage},
 		{Name: "collection shutdown", Run: c.Collection.Shutdown},
 		{Name: "arrow shutdown", Run: c.Arrow.Shutdown},
@@ -338,10 +360,15 @@ func (c *Container) wireCallbacks() error {
 	return nil
 }
 
-// wireLifecycle lets a version check hold the badge of a row whose update is
-// settling, and subscribes the lifecycle's reactions to a runtime's end.
 func (c *Container) wireLifecycle() error {
 	c.Arrow.HoldBadgeWhile(c.Lifecycle.HoldBadge)
+	forget := func(ctx context.Context, ns domain.Namespace) error {
+		c.Lifecycle.ForgetInstalled(ctx, ns)
+		return nil
+	}
+	if err := c.Arrow.OnArrowRemoved(forget); err != nil {
+		return fmt.Errorf("repositories: wire OnArrowRemoved: %w", err)
+	}
 
 	if err := c.Lifecycle.Start(); err != nil {
 		return fmt.Errorf("repositories: wire lifecycle: %w", err)
@@ -449,5 +476,22 @@ func (c *Container) RegisterHubProjections(
 		return fmt.Errorf("repositories: hub OnCollectionUnfollowed: %w", err)
 	}
 
+	return c.registerDownloads(hub)
+}
+
+func (c *Container) registerDownloads(
+	hub apphub.WebSocketHub,
+) error {
+	if err := c.Downloads.OnChanged(func(_ context.Context, queue downloadjob.Queue) {
+		hub.BroadcastDownloads(apphub.DownloadEvent{Queue: queue})
+	}); err != nil {
+		return fmt.Errorf("repositories: hub OnChanged: %w", err)
+	}
+
+	if err := c.Downloads.OnProgress(func(_ context.Context, id string, progress downloadjob.Progress) {
+		hub.BroadcastDownloads(apphub.DownloadEvent{JobID: id, Progress: &progress})
+	}); err != nil {
+		return fmt.Errorf("repositories: hub OnProgress: %w", err)
+	}
 	return nil
 }

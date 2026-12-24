@@ -11,8 +11,9 @@ import (
 )
 
 type RecoverInterrupted struct {
-	Namespace   domain.Namespace
-	ExecutionID string
+	Namespace    domain.Namespace
+	ExecutionID  string
+	IsDependency bool
 }
 
 func (c RecoverInterrupted) AggregateID() string {
@@ -62,28 +63,20 @@ func (c RecoverInterrupted) EmitEvent(
 ) domainRuntime.ArrowRuntime {
 	next := row.Carried(current)
 	next.Ref = c.Namespace
-	next.State = stableStateFor(current.State)
+	next.State = c.stateAfter(current.State)
 	next.Execution = nil
 	next.PendingDepSync = nil
 	next.Process = nil
+	next.NeedsLeft = next.State == domain.ArrowStateAbsent && current.State == domain.ArrowStateUninstalling
 	return next
 }
 
-func stableStateFor(s domain.ArrowState) domain.ArrowState {
-	switch s {
-	case domain.ArrowStateInstalling,
-		domain.ArrowStateUninstalling,
-		domain.ArrowStateUpdating:
+func (c RecoverInterrupted) stateAfter(
+	interrupted domain.ArrowState,
+) domain.ArrowState {
+	wasTakenAway := c.IsDependency && interrupted == domain.ArrowStateUninstalling
+	if wasTakenAway || interrupted == domain.ArrowStateInstalling {
 		return domain.ArrowStateAbsent
-	case domain.ArrowStateRunning,
-		domain.ArrowStateStopping,
-		domain.ArrowStateDraining,
-		domain.ArrowStateAbsent,
-		domain.ArrowStateReady,
-		domain.ArrowStateDetached,
-		domain.ArrowStateRemoved,
-		domain.ArrowStateOutdated:
-		return domain.ArrowStateReady
 	}
 	return domain.ArrowStateReady
 }

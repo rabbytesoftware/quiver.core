@@ -15,12 +15,16 @@ import (
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// newArrowUC wires the usecase to a real lifecycle over the same mocks.
-func newArrowUC(a *ucmocks.MockArrow, g *ucmocks.MockGraph, rt *ucmocks.MockRuntime) ArrowUsecase {
-	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g))
+func newArrowUC(
+	a *ucmocks.MockArrow,
+	g *ucmocks.MockGraph,
+	rt *ucmocks.MockRuntime,
+) ArrowUsecase {
+	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, ""))
 }
 
 // --- tests ---
@@ -256,6 +260,53 @@ func TestArrowAdd_PropagatesError(t *testing.T) {
 	if err := uc.Add(context.Background(), "test/arrow@v1"); !errors.Is(err, expected) {
 		t.Fatalf("expected %v, got %v", expected, err)
 	}
+}
+
+func TestArrowRemove_AStateNobodyCanRead_DoesNotKeepTheArrow(
+	t *testing.T,
+) {
+	unreadable := apperrors.NewAffectedArrows(apperrors.ErrStateUnreadable, []domain.Namespace{"test/arrow@v1"})
+	rt := &ucmocks.MockRuntime{GetStateFn: func(
+		context.Context,
+		domain.Namespace,
+	) (domain.ArrowState, error) {
+		return "", unreadable
+	}}
+	var removed []domain.Namespace
+	a := &ucmocks.MockArrow{RemoveFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		removed = append(removed, ns)
+		return nil
+	}}
+
+	needed := &ucmocks.MockGraph{HasDependentsFn: func(
+		context.Context,
+		domain.Namespace,
+		domain.Namespace,
+	) (bool, error) {
+		return true, nil
+	}}
+
+	require.NoError(t, newArrowUC(a, needed, rt).Remove(t.Context(), "test/arrow@v1"))
+
+	assert.Equal(t, []domain.Namespace{"test/arrow@v1"}, removed)
+}
+
+func TestArrowRemove_WhatItsLastRunLeftStillRuns_IsRefused(
+	t *testing.T,
+) {
+	rt := &ucmocks.MockRuntime{MockRemnant: ucmocks.MockRemnant{RequireEndedFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		return apperrors.NewProgramLeft(ns, 5000)
+	}}}
+
+	err := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, rt).Remove(t.Context(), "test/arrow@v1")
+
+	require.ErrorIs(t, err, apperrors.ErrProgramLeft)
 }
 
 func TestArrowRemove_GetStateError(t *testing.T) {
@@ -823,6 +874,48 @@ func TestArrowRemove_DependentsUnreadable(
 	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
 }
 
+type removalCase struct {
+	name        string
+	cancelled   error
+	wantRemoved bool
+}
+
+func TestArrowRemove_CancelsAWaitingDownloadFirst(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/app@v1")
+	testCases := []removalCase{
+		{"cancelled", nil, true},
+		{"the queue cannot be written", assert.AnError, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) { checkRemoval(t, tc, ns) })
+	}
+}
+
+func checkRemoval(
+	t *testing.T,
+	tc removalCase,
+	ns domain.Namespace,
+) {
+	removed := false
+	a := &ucmocks.MockArrow{RemoveFn: func(context.Context, domain.Namespace) error {
+		removed = true
+		return nil
+	}}
+	queue := &ucmocks.MockDownloadQueue{
+		Current: downloadjob.Queue{Jobs: []downloadjob.Job{{ID: "a", Namespace: ns, Stage: downloadjob.StageDownloading}}},
+		Err:     tc.cancelled,
+	}
+	g, rt := &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}
+
+	err := NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, queue, "")).Remove(t.Context(), ns)
+
+	require.ErrorIs(t, err, tc.cancelled)
+	assert.Equal(t, []string{"cancel a"}, queue.Calls)
+	assert.Equal(t, tc.wantRemoved, removed)
+}
+
 func TestArrowRemove_MethodRunsBeside_IsRefused(
 	t *testing.T,
 ) {
@@ -893,4 +986,40 @@ func TestArrowUsecase_MeasureUsage(
 	require.NoError(t, err)
 	assert.Equal(t, diskusage.Usage{Bytes: 10, Files: 1}, got)
 	assert.ErrorIs(t, refused, apperrors.ErrStateViolation)
+}
+
+func TestArrowRemove_WhatIsStillToBeWritten_IsSettledFirst(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		unsettled error
+		readErr   error
+		want      error
+	}{
+		"it can be written now":                {nil, nil, nil},
+		"it still can't be":                    {assert.AnError, nil, assert.AnError},
+		"it can't be and nobody reads the row": {assert.AnError, apperrors.ErrStateUnreadable, nil},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			err := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, installingUntilSettled(tc.unsettled, tc.readErr)).Remove(t.Context(), "test/arrow@v1")
+
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func installingUntilSettled(
+	unsettled error,
+	readErr error,
+) *ucmocks.MockRuntime {
+	rt, state := &ucmocks.MockRuntime{}, domain.ArrowStateInstalling
+	rt.SettleFn = func(context.Context, domain.Namespace) error {
+		state = map[bool]domain.ArrowState{true: domain.ArrowStateReady, false: state}[unsettled == nil]
+		return unsettled
+	}
+	rt.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return state, readErr }
+	return rt
 }

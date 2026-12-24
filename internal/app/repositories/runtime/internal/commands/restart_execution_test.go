@@ -29,6 +29,8 @@ func TestRestartExecution_CurrentExecution_ResetsStepsKeepsRun(
 		Steps:       old,
 		Variables:   map[string]string{"K": "v"},
 		WorkDir:     "/tmp/w",
+		JobID:       "job-1",
+		Holding:     "/held",
 	})
 	require.NoError(t, err)
 	_, err = ax.Send(context.Background(), commands.AdvanceStep{
@@ -57,6 +59,8 @@ func TestRestartExecution_CurrentExecution_ResetsStepsKeepsRun(
 	assert.Equal(t, "exec-1", got.Execution.ID)
 	assert.Equal(t, domain.MethodInstall, got.Execution.Method)
 	assert.Equal(t, "/tmp/w", got.Execution.WorkDir)
+	assert.Equal(t, "job-1", got.Execution.JobID)
+	assert.Equal(t, "/held", got.Execution.Holding)
 	assert.Equal(t, map[string]string{"K": "v"}, got.Execution.Variables)
 	assert.Zero(t, got.Execution.PID)
 	require.Len(t, got.Execution.Steps, 1)

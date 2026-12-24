@@ -1,6 +1,7 @@
 package assembler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,29 +13,23 @@ import (
 	assemblerinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
 type Assembler interface {
 	Assemble(
 		ctx context.Context,
-		ns domain.Namespace,
-		method string,
-		userVars map[string]string,
-		opts ...AssembleOption,
-	) (ResolvedExecution, error)
-	CheckUpdate(
+		order domainRuntime.RunOrder,
+	) (domainRuntime.ResolvedExecution, error)
+	Preview(
 		ctx context.Context,
-		arrow *domain.Arrow,
-		userVars map[string]string,
-	) error
+		order domainRuntime.RunOrder,
+	) (domainRuntime.ResolvedExecution, error)
 }
 
 type assemblerService struct {
 	getArrow  GetArrowFn
 	variables assemblerinternal.Variables
-	vault     vault.Vault
 	os        domain.OS
 }
 
@@ -50,66 +45,52 @@ func New(
 	return &assemblerService{
 		getArrow:  getArrow,
 		variables: assemblerinternal.NewVariables(getDepArrow, axRuntime, v, nb, surfaces, os),
-		vault:     v,
 		os:        os,
 	}
 }
 
 func (a *assemblerService) Assemble(
 	ctx context.Context,
-	ns domain.Namespace,
-	method string,
-	userVars map[string]string,
-	opts ...AssembleOption,
-) (ResolvedExecution, error) {
-	arrow, err := a.getArrow(ctx, ns)
+	order domainRuntime.RunOrder,
+) (domainRuntime.ResolvedExecution, error) {
+	return a.resolved(ctx, order, a.variables.Resolve)
+}
+
+func (a *assemblerService) Preview(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) (domainRuntime.ResolvedExecution, error) {
+	return a.resolved(ctx, order, a.variables.Preview)
+}
+
+func (a *assemblerService) resolved(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+	resolve resolveFn,
+) (domainRuntime.ResolvedExecution, error) {
+	arrow, err := a.getArrow.ManifestOf(ctx, order)
 	if errors.Is(err, asynxModels.ErrNotFound) {
-		return ResolvedExecution{}, fmt.Errorf("assemble: %w", apperrors.ErrNotFound)
+		return domainRuntime.ResolvedExecution{}, fmt.Errorf("assemble: %w", apperrors.ErrNotFound)
 	}
 	if err != nil {
-		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
+		return domainRuntime.ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
-	steps, availableIn, err := a.stepsOf(arrow, method)
+	if _, err := assemblerinternal.ResolveTarget(arrow, a.os); err != nil {
+		return domainRuntime.ResolvedExecution{}, err
+	}
+	steps, availableIn, err := assemblerinternal.StepsForMethod(arrow, a.os, order.Method)
 	if err != nil {
-		return ResolvedExecution{}, err
+		return domainRuntime.ResolvedExecution{}, err
 	}
-	vars, err := a.variables.Resolve(ctx, ns, arrow, method, steps, userVars)
+	vars, err := resolve(ctx, order.Namespace, arrow, order.Method, steps, order.Variables)
 	if err != nil {
-		return ResolvedExecution{}, err
+		return domainRuntime.ResolvedExecution{}, err
 	}
-	var o assembleOptions
-	for _, apply := range opts {
-		apply(&o)
-	}
-	if o.targetRef != "" {
-		vars[domain.VarRef] = o.targetRef
-	}
-	return ResolvedExecution{
+	vars[domain.VarRef] = cmp.Or(order.TargetRef, vars[domain.VarRef])
+	return domainRuntime.ResolvedExecution{
 		Steps:       steps,
 		Variables:   vars,
 		AvailableIn: availableIn,
 		WorkDir:     vars[domain.VarWorkdir],
 	}, nil
-}
-
-func (a *assemblerService) stepsOf(
-	arrow *domain.Arrow,
-	method string,
-) ([]domainStep.Step, []domain.ArrowState, error) {
-	if _, err := assemblerinternal.ResolveTarget(arrow, a.os); err != nil {
-		return nil, nil, err
-	}
-	return assemblerinternal.StepsForMethod(arrow, a.os, method)
-}
-
-func (a *assemblerService) CheckUpdate(
-	ctx context.Context,
-	arrow *domain.Arrow,
-	userVars map[string]string,
-) error {
-	steps, _, err := a.stepsOf(arrow, domain.MethodUpdate)
-	if err != nil {
-		return err
-	}
-	return a.variables.Check(ctx, arrow, steps, userVars)
 }

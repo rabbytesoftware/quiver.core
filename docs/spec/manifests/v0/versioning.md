@@ -570,13 +570,18 @@ sequenceDiagram
     participant R as runtime repo
 
     User->>U: POST /runtime/{ns}/update
-    U->>U: open per-row bracket; refuse if a previous one is unsettled
     U->>A: CheckAvailable(ns)
     A->>M: FreshSnapshot + Drift
     A-->>U: Available (nil -> nothing to do, HTTP 200 no-op)
+    U->>A: FetchTarget(ns, target), the row untouched
+    U->>R: Prepare(order), could it run?
+    U-->>User: 202 with the job in the download queue
+    U->>R: Fetch the target's files into the holding folder, the app still running
+    U->>A: TargetUnmoved(ns, target), before the steps
+    U->>U: open per-row bracket
     U->>A: FetchTarget(ns, target)
     A->>M: manifest at target commit
-    U->>R: CheckUpdate(target manifest, given values)
+    U->>R: Prepare(order) once more
     Note over U,R: refused up to here: nothing was stopped
     U->>R: stop and wait, if running
     U->>R: SettlePorts (the router closes what the arrow had open)
@@ -590,33 +595,41 @@ sequenceDiagram
     alt target ref still at target commit
         U->>A: Advance(ns, target) (arrow.advanced)
     else target moved during the update
-        U->>A: RefreshToTarget(ns, Resolved) (restore the installed manifest)
+        U->>A: StageTarget(ns, installed manifest) (from the job's folder)
     end
     U->>R: ReconcileVersionBadge (from the row as it stands)
 ```
 
-1. **Serialize.** Brackets of one row are serialized up to `BeginUpdate`, and with the
-   installs and catalog advances of that row (§8.1); a bracket whose
-   predecessor began but has not settled yet — its steps still running, or ended with its
-   commit or restore not landed (the row reads `settling`) — is refused with a state
-   violation (422), so the update steps never run twice toward one target.
+1. **One job.** A row has one unfinished job in the download queue. Asking again while it is
+   queued, downloading, running its steps or recording answers 202 with the same job, so the update steps
+   never run twice toward one target. Brackets of one row are also serialized up to
+   `BeginUpdate`, and with the installs and catalog advances of that row (§8.1).
 2. **Re-resolve.** The last check may be an hour old, so the target is resolved again
    against a fresh snapshot and recorded as `Available`. Nothing ahead: nothing to do, and
    the request is answered **200** as an idempotent no-op (no runtime event follows)
    instead of 202.
-   A runtime not in `ready`, `outdated` or `running` skips the bracket and goes to the
-   runtime's ordinary method path, which applies its own state rules.
-3. **Read the target, check it, then stop.** `FetchTarget` reads the manifest at the target
-   commit and changes nothing. One that can't be read refuses the update, and the row is
-   judged again, so a target without a manifest stops being offered. `runtime.CheckUpdate`
-   then refuses what the target's manifest shows already: no target for this platform
-   (`platform_not_supported`), a value its update steps need and the request doesn't give
-   (`missing_variable`), or a port number in the request that can't be had (`port_taken`).
-   Each is answered with 422, and the arrow runs on. Then a running arrow is stopped, and
-   the bracket waits for the stop to finish. It also waits for the router's answer to
-   closing the arrow's ports (`runtime.SettlePorts`), because a port whose protocol the
-   target changes can only be had once it is closed. It waits for 30 seconds at most, and
-   goes on when the router hasn't answered: most updates change no protocol.
+   A runtime not in `ready`, `outdated` or `running` is refused with a state violation (422).
+   `FetchTarget` reads the manifest at the target commit and changes nothing. One that can't be
+   read refuses the update, and the row is judged again, so a target without a manifest stops
+   being offered. `runtime.Prepare` then refuses what the target's manifest shows already: no
+   target for this platform (`platform_not_supported`), a value its update steps need and the
+   request doesn't give (`missing_variable`), or a port number in the request that can't be had
+   (`port_taken`). Each is answered with 422. Then the target's files are downloaded. If the
+   target moved by the time they are here, the job is planned once more for the new one; if it
+   moves again, the job fails with `release_moved`. A host that doesn't answer that question
+   doesn't fail the job: it goes on with the version that was downloaded, and the log says so.
+3. **Check once more, then stop.** The job reads the manifest and asks `runtime.Prepare` again:
+   a port may have been taken while the files came. When the host doesn't answer within 10
+   seconds, the manifest that was read before for the same commit counts: the job keeps it in
+   its folder (`target.json`). An answer that it is gone or wrong still
+   ends the job. A refusal ends the job, and the arrow runs
+   on. The manifest of what is installed is then written to the same folder
+   (`installed.json`); if it can't be written the update fails here, and the arrow runs
+   on. Only then a running arrow is stopped, and the bracket waits for the stop to finish. It
+   also waits for the router's answer to closing the arrow's ports (`runtime.SettlePorts`),
+   because a port whose protocol the target changes can only be had once it is closed. It waits
+   for 30 seconds at most, and goes on when the router hasn't answered: most updates change no
+   protocol.
 4. **Stage the target manifest.** `StageTarget` takes the manifest step 3 read, so nothing is
    fetched while the arrow is down. It replaces the vault cache and sends `RefreshManifest`
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the
@@ -635,20 +648,34 @@ sequenceDiagram
    target commit is the row advanced; a newer release a check recorded while the steps ran
    stays in `Available` and keeps being offered. If the target moved while the steps ran,
    the installed bits may not be the target's, so nothing is stamped and the row stays
-   outdated. The worst case is an extra update, never a wrong stamp or a missed one.
+   outdated, and the job fails with `release_moved`. The worst case is an extra update, never a
+   wrong stamp or a missed one.
+   The question has a limit of 10 seconds. A host that can't be reached, or that doesn't
+   answer in time, doesn't undo an update that ran: the row is recorded at the target of the
+   job. The same after a crash of Core between the end of the steps and the record: the next
+   start records the target without asking. A tag that moved meanwhile is found by the next
+   ordinary check, since the row holds the commit that ran.
    Either way the runtime's version badge is then re-derived from the row as it stands
    (`ReconcileVersionBadge`): `ready` when nothing is available, `outdated` otherwise.
    The badge is re-derived here, once, and not when `_update` ends: until the commit lands
    the row still names the target as available, and reading it then made the runtime go
    `ready → outdated → ready` right after every update.
 8. **Failure** stamps nothing: `Resolved` and `Available` stay as they were, and the
-   manifest of the installed release is staged on the row again (fetched at
-   `Resolved.Commit`, replacing the target manifest step 4 staged), so an install or
+   manifest of the installed release is staged on the row again (the one step 3 kept,
+   replacing the target manifest step 4 staged), so an install or
    execution that follows runs the installed release's own steps for its own `${REF}`. The
-   same restore follows a commit that stamps nothing because the target moved (step 7). A
-   row with no recorded commit, or a restore whose fetch fails, keeps the staged manifest
-   until the next update restages it. The badge is then re-derived from the row, as in
-   step 7. A bracket that fails from step 4 on but before its update began (staging replaced
+   same restore follows a commit that stamps nothing because the target moved (step 7). The
+   host has no part in it, so it also works when the host doesn't answer. When Core ends in
+   the middle of an update, the next start does the same before the job ends with
+   `interrupted`, but only once the step that ran has ended ([runtime.md](../../runtime.md#after-a-restart)): the arrow is `ready`, or `outdated` by its badge, on the version it had,
+   and Start, Stop and Uninstall run that version's steps. A kept manifest counts only for
+   the version the row says is installed, so a row that moved on meanwhile (§10.2) is left
+   alone. The kept manifest goes only when the update is recorded, when the installed manifest
+   is back on the row, or when the arrow is uninstalled or gone (an uninstall that fails keeps it). A restore that fails leaves it in the
+   job's folder, whatever becomes of the job, and the next start tries once more. It isn't
+   tried again in the same run, because a later try could overwrite the target a new update
+   has staged by then; only a job that is still `installing` is. The badge is then re-derived
+   from the row, as in step 7. A bracket that fails from step 4 on but before its update began (staging replaced
    the cache and then failed, a dependency the target gained fails to sync, `BeginUpdate` is
    refused, the caller gives up) restores the installed manifest the same way before it
    answers, inside the bracket and under a context of its own: no run began, so nothing
@@ -660,9 +687,11 @@ sequenceDiagram
 The commit runs detached from the event handler that observes `runtime.ended`, because
 clearing the badge waits on the same runtime event queue the handler is delivered on.
 
-Detached is not untracked. From `BeginUpdate` until its commit (or its restore, step 8)
+Detached is not untracked. A read of `settling` looks at the remembered target first and at the running
+commits second: the commit is registered before the target is released, so no read falls between the
+two. From `BeginUpdate` until its commit (or its restore, step 8)
 has landed, the row is **settling**: `GET /v0/runtime` reports `settling: true` even once the runtime reads
-`ready` or `outdated`, and the CLI never idle-stops a daemon with a settling row. A graceful
+`ready` or `outdated`, and the CLI never idle-stops a daemon with a settling row, nor one with a job that waits, downloads or installs (a paused queue may be stopped: it goes on where it was). A graceful
 shutdown drains the commits in flight before any aggregate or store closes, under a budget
 of its own (30 s in the daemon); a commit that begins after the drain started is refused,
 and one the budget runs out on is aborted. An aborted settling writes nothing more. A
@@ -672,12 +701,15 @@ badge, under a short context of its own, so the badge never stays `ready` on a r
 has something available. Every such restore — including a bracket's own after a failure
 before its update began — is tracked like a commit: a drain waits for it, a drain that
 gives up aborts it, and one that would begin after the drain started is refused. Either way, and when the daemon dies outright,
-nothing is stamped: the row stays outdated at what it had installed, and the next update
-runs the update steps again. That is the same worst case as a target that moved.
+nothing is stamped: the row stays outdated at what it had installed, the next start puts its
+manifest back (step 8), and the next update runs the update steps again. That is the same worst case as a target that moved.
 
 quiver.core's own row is not special: its update run ends before the daemon is replaced
 (§10.3), so step 7 commits the target as for any row. If the swap then rolls back, the old
 build's boot adopts its own state (§10.2), which moves the row back onto what is running.
+When Core ended before the commit, the job is still `installing` at the next start. The row the start adopted is the
+fact then: nothing is recorded over it. The job is done when the row has the target's commit, and `interrupted` when it
+hasn't. The container says which row that is (`Lifecycle.StartJobs`); the lifecycle knows only that it was adopted.
 
 ---
 

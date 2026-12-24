@@ -70,7 +70,23 @@ quiver update --check                         # see what would update, change no
 quiver install github.com/new/tool -m ./arrow.yaml  # install from a local manifest
 ```
 
-`quiver update` moves an installed arrow to the newest version of what it follows: the channel's latest release, the highest tag matching its pattern, or — for a pinned tag — the same tag after it was moved to a new commit. A running arrow is stopped first, the new version's own update steps run, and the arrow keeps its name, settings, and install directory. If there is nothing newer, no update steps run and `quiver update` reports the arrow as already up to date and exits at once. If the release moves again while the update is running, Quiver does not record it as current; running `quiver update` again picks up the newer build.
+`quiver update` moves an installed arrow to the newest version of what it follows: the channel's latest release, the highest tag matching its pattern, or — for a pinned tag — the same tag after it was moved to a new commit. The new version's files are downloaded while the arrow keeps running. Then it is stopped, the new version's own update steps run, and the arrow keeps its name, settings, and install directory. If there is nothing newer, no update steps run and `quiver update` reports the arrow as already up to date and exits at once. If the release moves again while the update is running, Quiver does not record it as current; running `quiver update` again picks up the newer build.
+
+### Downloads
+
+Every install and every update waits in one queue. One of them downloads at a time, and `quiver install` and `quiver update` show the download before the steps.
+
+```bash
+quiver download list            # what waits, downloads and installs, and the last finished ones
+quiver download pause <job>     # pause the queue at the job in front
+quiver download resume <job>    # let it go on
+quiver download now <job>       # move a job to the front
+quiver download cancel <job>    # drop a job whose steps haven't started
+```
+
+`quiver download list` shows each job's id. The daemon stays up until the queue is empty or paused. A download that stopped half way continues from there: after a pause, after a lost connection when you ask again, and after the daemon restarts.
+
+### In the background
 
 When you detach, the arrow keeps running in the background:
 
@@ -260,7 +276,7 @@ Anything that is not a terminal counts as piped: a file, a pipe, or `/dev/null`.
 
 **"Core is running but doesn't answer (process N)"**: a Core holds your Quiver folder, but the CLI got no answer from it. It may still be starting or ending. If it stays like that, end process N yourself: the CLI never does.
 
-**A background operation seems stuck** — `quiver status <ns>` shows the current step; `quiver watch <ns>` streams events live. Failed operations report the failing step and its error in `status`.
+**A background operation seems stuck** — `quiver download list` shows whether it is still waiting or downloading, and why a download failed; `quiver status <ns>` shows the current step; `quiver watch <ns>` streams events live. Failed operations report the failing step and its error in `status`.
 
 **`quiver daemon` says "already running"** — that's normal; there is only ever one daemon per machine. You generally never need to run `quiver daemon` yourself.
 

@@ -9,6 +9,7 @@ import (
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/later"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/savednumber"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -64,6 +65,7 @@ func onBegun(
 		Steps:     run.PlannedSteps(),
 		Variables: run.Variables,
 		WorkDir:   run.WorkDir,
+		Holding:   run.Holding,
 	}
 	if run.Method == domain.MethodStop {
 		request.Process, request.Stops = toStop(rt)
@@ -172,7 +174,7 @@ func follow(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w attacher,
 ) {
-	run := *rt.Execution
+	ctx, run := later.WithoutTurn(ctx), *rt.Execution
 	if hooks.Printout != nil {
 		hooks.Printout.Resume(ctx, rt.Ref, run.Method, run.ID)
 	}

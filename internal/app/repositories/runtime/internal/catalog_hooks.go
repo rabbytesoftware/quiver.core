@@ -30,6 +30,14 @@ type CatalogHooks struct {
 	FollowPorts  func(ctx context.Context, ns domain.Namespace)
 	StateChanged func(ns domain.Namespace)
 	Placement    placement.Placement
+	PutOff       func(
+		ctx context.Context,
+		ns domain.Namespace,
+		err error,
+		again func(
+			ctx context.Context,
+		),
+	)
 }
 
 func (h CatalogHooks) portsMayChange(

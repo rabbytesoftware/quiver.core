@@ -8,10 +8,25 @@ import (
 )
 
 type Runtime interface {
+	Settle(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	RequireEnded(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	GetState(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.ArrowState, error)
+	LookForApps(
+		ctx context.Context,
+	)
+	Prepare(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error
 	GetRuntime(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -22,20 +37,13 @@ type Runtime interface {
 		method string,
 		vars map[string]string,
 	) error
-	CheckUpdate(
-		ctx context.Context,
-		arrow *domain.Arrow,
-		vars map[string]string,
-	) error
 	SettlePorts(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
 	BeginUpdate(
 		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-		targetRef string,
+		order domainRuntime.RunOrder,
 	) error
 	Forget(
 		ctx context.Context,

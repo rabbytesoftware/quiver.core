@@ -23,6 +23,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/selfarrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -36,6 +37,7 @@ const stoppingParts = 4
 type Container struct {
 	Arrow      usecases.ArrowUsecase
 	Runtime    usecases.RuntimeUsecase
+	Download   usecases.DownloadUsecase
 	Output     usecases.OutputUsecase
 	Surface    usecases.SurfaceUsecase
 	Collection usecases.CollectionUsecase
@@ -67,6 +69,8 @@ func (c *Container) Start(
 	if err := selfarrow.EnsureRegistered(ctx, c.repos.Arrow, c.repos.Runtime, c.version, c.commit, channel); err != nil {
 		slog.WarnContext(ctx, "app: self-registration failed", "err", err)
 	}
+	self, _ := metadata.GetSelfNamespaces()
+	c.repos.Lifecycle.StartJobs(ctx, self)
 	c.repos.Arrow.WatchVersions(ctx)
 	c.repos.Runtime.WatchApps(ctx)
 }
@@ -143,14 +147,22 @@ func (c *Container) stopWatching(
 	c.repos.Arrow.StopWatchingVersions()
 }
 
-// DrainUpdates waits for the update commits still in flight; see
-// usecases.RuntimeUsecase.Drain. It is safe to call before Shutdown, which
-// drains again and then finds nothing left.
-func (c *Container) DrainUpdates(ctx context.Context) error {
+func (c *Container) DrainUpdates(
+	ctx context.Context,
+) error {
 	if c.Runtime == nil {
 		return nil
 	}
-	return c.Runtime.Drain(ctx)
+	return errors.Join(c.stopJobs(ctx), c.Runtime.Drain(ctx))
+}
+
+func (c *Container) stopJobs(
+	ctx context.Context,
+) error {
+	if c.repos == nil {
+		return nil
+	}
+	return c.repos.Lifecycle.StopJobs(ctx)
 }
 
 func (c *Container) shutdownRepos(ctx context.Context) error {
@@ -207,6 +219,11 @@ func New(
 		return nil, fmt.Errorf("app container: asynx quiver: %w", err)
 	}
 
+	axDownload, downloadsRoot, err := newDownloads(adapters, cfg.homeDir)
+	if err != nil {
+		return nil, fmt.Errorf("app container: %w", err)
+	}
+
 	db, err := adapterSqlite.OpenDB(filepath.Join(storePath, "arrows.db"))
 	if err != nil {
 		return nil, fmt.Errorf("app container: open db: %w", err)
@@ -218,8 +235,6 @@ func New(
 		return nil, err
 	}
 
-	quiverDBPath := filepath.Join(storePath, "collections.db")
-
 	h := hub.NewHub()
 
 	repos, err := repositories.New(
@@ -227,7 +242,7 @@ func New(
 		axArrow,
 		axRuntime,
 		axCollection,
-		quiverDBPath,
+		filepath.Join(storePath, "collections.db"),
 		engines.Vault,
 		engines.Manifold,
 		engines.Wizard,
@@ -241,6 +256,8 @@ func New(
 		axPairingCode,
 		axDevice,
 		deviceDB,
+		axDownload,
+		downloadsRoot,
 		repoOptions(cfg)...,
 	)
 	if err != nil {
@@ -267,6 +284,7 @@ func New(
 	axCollection.Ready()
 	axPairingCode.Ready()
 	axDevice.Ready()
+	axDownload.Ready()
 
 	container := assemble(cfg, uc, h, repos, db, deviceDB)
 	container.Surface = usecases.NewSurfaceUsecase(uc.Runtime, engines.Surface)
@@ -284,6 +302,7 @@ func assemble(
 	return &Container{
 		Arrow:      uc.Arrow,
 		Runtime:    uc.Runtime,
+		Download:   uc.Download,
 		Output:     uc.Output,
 		Collection: uc.Collection,
 		Search:     uc.Search,
@@ -387,5 +406,5 @@ func newAsynx[T any](
 		WithPublishErrorHandler(func(ctx context.Context, evt asynxModels.Event[T], err error) {
 			slog.ErrorContext(ctx, "asynx publish failed; event is durable but was not delivered",
 				"aggregate", evt.AggregateID, "event", evt.EventName, "version", evt.Version, "err", err)
-		}), s.Events)
+		}), s.Events, s.Snapshots)
 }

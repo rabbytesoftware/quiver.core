@@ -141,6 +141,20 @@ func RunAt(
 	)
 }
 
+func Downloads() (string, error) {
+	return ensure(
+		metadata.GetDownloadsPath(),
+	)
+}
+
+func DownloadsAt(
+	homeDir string,
+) (string, error) {
+	return ensure(
+		metadata.GetDownloadsPathAt(homeDir),
+	)
+}
+
 func Output() (string, error) {
 	return ensure(
 		metadata.GetOutputPath(),

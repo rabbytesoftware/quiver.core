@@ -92,16 +92,28 @@ func TestUncatalogued_Resolve_AtOnce_SharesOneResolution(
 func TestUncatalogued_Resolve_CallerLeaves_TheOthersKeepTheirAnswer(
 	t *testing.T,
 ) {
-	left, leave := context.WithCancel(context.Background())
-	leave()
-	u := uncatalogued.New(func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-		return &domain.Arrow{Namespace: ns}, ctx.Err()
-	}, nil, nil)
+	synctest.Test(t, func(t *testing.T) {
+		var resolutions atomic.Int32
+		release := make(chan struct{})
+		u := uncatalogued.New(heldUntil(release, &resolutions), nil, nil)
+		ctx, leave := context.WithCancel(t.Context())
+		left := make(chan error)
+		go func() {
+			_, err := u.Resolve(ctx, bare)
+			left <- err
+		}()
+		synctest.Wait()
+		answers := make(chan *domain.Arrow, 1)
+		go resolveInto(t, u, answers)
+		synctest.Wait()
 
-	got, err := u.Resolve(left, bare)
+		leave()
+		require.ErrorIs(t, <-left, context.Canceled)
+		close(release)
 
-	require.NoError(t, err)
-	assert.Equal(t, &domain.Arrow{Namespace: bare}, got)
+		assert.Equal(t, &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Shared"}}, <-answers)
+		assert.Equal(t, int32(1), resolutions.Load())
+	})
 }
 
 func answering(

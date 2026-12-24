@@ -113,7 +113,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrArrowRunning` | 422 | `arrow_running` | `"arrow is running"` |
 | `ErrMethodRunning` | 422 | `method_running` | `"another method is already running beside the arrow"` |
 | `ErrDownloadNotFound` | 404 | `download_not_found` | `"download not found"` |
-| `ErrDownloadAlreadyInstalling` | 422 | `download_already_installing` | `"download is already installing"` |
+| `ErrDownloadAlreadyInstalling` | 422 | `download_already_installing` | `"download is already installing"`; when a cancel or a removal is refused because a step of the job still runs, `detail.namespaces` names the arrows whose steps run |
 | `ErrDownloadFinished` | 422 | `download_finished` | `"download has already ended"` |
 | `ErrDownloadNotFront` | 422 | `download_not_front` | `"download is not at the front of the queue"` |
 | `ErrDownloadFailed` | in the job | `download_failed` | `"a file could not be downloaded"` |
@@ -121,6 +121,8 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrReleaseMoved` | in the job | `release_moved` | `"the version changed while it was downloaded"` |
 | `ErrStepFailed` | in the job | `step_failed` | `"a step of the arrow failed"` |
 | `ErrInterrupted` | in the job | `interrupted` | `"quiver stopped while the steps ran"` |
+| `ErrProgramLeft` | 422, and in the job | `program_left` | names the arrow and the process, as `"a program that the last run of github.com/acme/site@stable left still runs and can't be ended: process 5000"`; `detail` holds `namespace` and `pid` |
+| `ErrStateUnreadable` | 500, and in the job | `state_unreadable` | `"the state of this arrow can't be read; remove the arrow and add it again"`; `detail.namespaces` names it |
 | `ErrOutputNotFound` | 404 | `output_not_found` | `"method has no output"`, or `"the output of the last run could not be kept: <reason>"` |
 | `ErrSearchWordsRequired` | 400 | `search_words_required` | `"searching inside an arrow needs words"` |
 | anything else | 500 | `internal` | `"internal error"` |
@@ -153,7 +155,7 @@ The `apierr` package additionally exposes constructors for the full 4xx/5xx rang
 
 A shared `middleware.Upgrader` (gorilla/websocket) is exposed for WS handlers; in v0 it accepts all origins (no auth).
 
-WebSocket routing piggybacks on REST endpoints via a `dispatch` shim: REST handlers and WS handlers register on the **same path**, and a wrapper checks the `Upgrade: websocket` header to route the request. This applies to `GET /arrow`, `GET /arrow/{ns}`, `GET /collection`, `GET /collection/{ns}`, `GET /runtime`, and `GET /runtime/{ns}` — see the catalog below for which methods support WS upgrade.
+WebSocket routing piggybacks on REST endpoints via `ws.Dispatch`: REST handlers and WS handlers register on the **same path**, and a wrapper checks the `Upgrade: websocket` header to route the request. This applies to `GET /arrow`, `GET /arrow/{ns}`, `GET /collection`, `GET /collection/{ns}`, `GET /runtime`, and `GET /runtime/{ns}` — see the catalog below for which methods support WS upgrade.
 
 ---
 
@@ -200,7 +202,7 @@ Returns **200 OK** with the mutation-result envelope (`UpdateResultDTO` under `d
 
 #### DELETE /arrow/{ns} — Remove
 
-Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. The use case layer rejects the call if the runtime is active or if other arrows depend on it. Returns **200 OK** on success. Errors: 404 (not found), 422 (state violation, dependents exist), 500.
+Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. The use case layer rejects the call if the runtime is active or if other arrows depend on it. An arrow whose state can't be read (`state_unreadable`) can be removed, and added again, also when other arrows need it; they get it back with their next install. Returns **200 OK** on success. Errors: 404 (not found), 422 (`state_violation`, dependents exist, or `download_already_installing`; §6.8 says when), 500.
 
 #### GET /arrow — List
 
@@ -242,7 +244,7 @@ Asking stores nothing. `usage` on the detail changes after an install or an upda
 
 Returns full detail for a single arrow including current state, the active run (if any), and the most recent completed return. Supports WS upgrade — same dispatch as `GET /arrow`.
 
-The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `stars` (omitted while unknown), `usage` (`{bytes, files, measured_at}`, omitted until it is measured once and while nothing is installed), `active_run` (nullable), `last_return` (nullable), `methods`. `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended; `active_run` carries a `pid` for service-style executions.
+The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `stars` (omitted while unknown), `usage` (`{bytes, files, measured_at}`, omitted until it is measured once and while nothing is installed), `active_run` (nullable), `last_return` (nullable), `methods`. `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended, and `job_id`, the download job that run belonged to (also on a dependency the job installed), which is left out for a run without a job; `active_run` carries a `pid` for service-style executions.
 
 **Methods.** `methods` is what the arrow can do on this computer, in the order to show it: `install`, `update`, `execute`, `stop` and `uninstall` as far as it has them, then its custom methods in the manifest's order. `execute` is there exactly when the arrow is `startable`; `stop` doesn't depend on that. It is `[]` when there is nothing to run here, never null.
 
@@ -361,18 +363,18 @@ Triggers a lifecycle method. The optional JSON body is `{"variables": {"KEY": "v
 
 | `{method}` | Use case call |
 |---|---|
-| `install` | `Install(ns, vars)` — full dependency-resolved install |
+| `install` | `Install(ns, vars)` — puts an install job in the download queue; its dependencies are part of it |
 | `uninstall` | `Uninstall(ns, vars)` — reverse-deps check + cascade cleanup |
 | `execute` | `Execute(ns, MethodExecute, vars)` — start the services it names, then run the manifest's `_execute` |
 | `stop` | `Stop(ns)` — ask the arrow's program to quit; ignores body variables. If it goes on, the arrow is `running` again and `last_return` is a failed `_stop` with the reason on its last step |
-| `update` / `_update` | `Update(ns, vars)` — the update bracket: re-resolve the selector, read the target manifest and refuse, while the arrow runs on, a platform it has no target for, a missing value or a port number that can't be had, stop if running, stage the target manifest, sync dependency changes, run the target's `update` steps, and advance the row in place only if the target is unmoved when they succeed. A row with nothing ahead begins nothing and the response is **200** (idempotent no-op; no runtime event follows). A row whose previous update has not settled — still updating, or its steps ended and its commit has not landed (`settling: true`) — is refused with **422** (state violation) and runs nothing. The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
+| `update` / `_update` | `Update(ns, vars)` — re-resolve the selector and put an update job in the download queue. A platform the target has no manifest for, a missing value or a port number that can't be had is refused at once. The app keeps running while its files download; then the job checks the same once more, stops the app, stages the target manifest, syncs dependency changes, runs the target's `update` steps, and advances the row only if the target is unmoved when they succeed. A row with nothing ahead gets no job and the response is **200**. A row whose previous update has not settled (`settling: true`) is refused with **422** (state violation), and so is one with a method running beside it (`method_running`). The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
 | anything else | `Execute(ns, method, vars)` — custom user-defined method. On a running arrow it runs beside it, one at a time; a second one is refused with **422** `method_running` |
 
-Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed via the `/runtime` WS endpoints. Errors: 404 (arrow not found, method not found), 422 (state violation, missing required variable, no platform target, dependents block uninstall, or `service_failed`: a service of the arrow could not be started, so the arrow wasn't either; `detail.namespaces` names it, or `port_taken`: a port number in `variables` that another arrow holds or on which a program listens, or the number the arrow already has when another program listens on it now while the arrow is idle; `detail` is `{"name": "GAME_PORT", "port": 25565}` and nothing was started. A value for a port that is no port number is `invalid_config`), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
+Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. For `install` and `update`, `data.job_id` names the job in the download queue (§6.8); asking again while the job isn't finished answers 202 with the same job. The first runtime event of such a job comes after its download, and a failure of the download is only on the job. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed via the `/runtime` WS endpoints. Errors: 404 (arrow not found, method not found), 422 (`state_violation`, missing required variable, no platform target, dependents block uninstall, `download_already_installing`; §6.8 says which of the two an uninstall gets, `service_failed`: a service of the arrow could not be started, so the arrow wasn't either; `detail.namespaces` names it, or `port_taken`: a port number in `variables` that another arrow holds or on which a program listens, or the number the arrow already has when another program listens on it now while the arrow is idle; `detail` is `{"name": "GAME_PORT", "port": 25565}` and nothing was started. A value for a port that is no port number is `invalid_config`), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
 
 #### GET /runtime, GET /runtime/{ns} — Runtime, or its events
 
-A plain `GET` answers the runtime as it is now. With `Upgrade: websocket` the same path pushes `ArrowRuntimeDTO` for matching events. The namespace path acts as a **glob filter** — `*` and `?` patterns are honoured by the broadcaster's filter system (see `internal/api/ws/filter.go`). The DTO carries `namespace`, `state`, `active_run` and `last_return`, and for a method beside the arrow `side_run` and `last_side_return`. The plain answer adds `settling: true` for a row whose update has not committed yet ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). `settling` is a REST-only field: WebSocket events never carry it, so an idle decision (such as the CLI stopping a daemon it booted) must use the REST runtime read. See [websocket.md](websocket.md) for connection semantics, ping/pong, and DTO field details.
+A plain `GET` answers the runtime as it is now. With `Upgrade: websocket` the same path pushes `ArrowRuntimeDTO` for matching events. The namespace path acts as a **glob filter** — `*` and `?` patterns are honoured by `ws.GlobMatch`. The DTO carries `namespace`, `state`, `active_run` and `last_return`, and for a method beside the arrow `side_run` and `last_side_return`. The plain answer adds `settling: true` for a row whose update has not committed yet ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). `settling` is a REST-only field: WebSocket events never carry it, so an idle decision (such as the CLI stopping a daemon it booted) must use the REST runtime read. See [websocket.md](websocket.md) for connection semantics, ping/pong, and DTO field details.
 
 #### GET /runtime/{ns}/output — What a method printed
 
@@ -516,6 +518,46 @@ Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and 
 
 `GET /console/logs` (WebSocket), `GET /console/commands` and `POST /console/exec` (NDJSON stream), behind the same bearer gate as every other route. See [console.md](console.md). `GET /versions` also reports `commit`, `built_at`, `channel` and `features` (`console.v1`).
 
+### 6.8 Downloads
+
+Every install and every update is a job in one queue. Its files are downloaded first and then its steps run. One job downloads at a time, and the next one starts while the previous one installs.
+
+| Method | Path | Summary |
+|---|---|---|
+| GET | `/download` | The queue and the finished jobs. With an upgrade header, the live stream |
+| DELETE | `/download` | Clears the finished jobs |
+| POST | `/download/{job}/pause` | Pauses the queue. The job must be at the front |
+| POST | `/download/{job}/resume` | Lets the queue go on. The same rule |
+| POST | `/download/{job}/move` | Body `{"position": 2}`. 0 is "Download now", and also ends a pause. A number past the end means last |
+| DELETE | `/download/{job}` | Cancels a job whose steps haven't started |
+
+All of them answer **200**. `GET /download` answers `{"paused": bool, "jobs": [...]}`:
+
+| Field | Notes |
+|---|---|
+| `id`, `namespace`, `verb`, `target_ref` | `verb` is `install`, `update` or `switch` |
+| `switch_to` | Only on a switch: the namespace the row will have |
+| `stage` | `queued`, `downloading`, `installing`, then `done`, `failed` or `cancelled` |
+| `position` | 0 is the front; `null` once the steps started |
+| `files`, `received`, `total` | `received` is what is on the disk. `total` is `null` until the sizes were asked, or when a server doesn't tell |
+| `queued_at`, `finished_at` | `finished_at` only on finished jobs |
+| `failure` | Only on `failed`: `code`, `message` and `detail`, as in §4 |
+
+The codes of a failed job are `download_failed`, `checksum_mismatch`, `release_moved`, `dependency_failed`, `step_failed`, `program_left`, `state_unreadable` and `interrupted`, or the code of the refusal that ended it. A job's variables are never in an answer.
+
+A job is `installing` from the moment its files are here until the arrow's row is recorded, which can be a moment after its last step. Uninstalling or removing the arrow in that time answers 422, and the code depends on what the arrow is doing:
+
+| Code | When |
+|---|---|
+| `state_violation` | The arrow is busy itself: it runs, or the steps of an install, an update or an uninstall run. For an uninstall also when nothing is installed |
+| `download_already_installing` | The arrow is at rest, but its job isn't finished: it installs a dependency, stages the new version, or records the row. `detail.namespaces` names the arrows whose steps run for the job, when some do |
+
+A job that is still `queued` or `downloading` refuses neither. It is cancelled.
+
+When nobody can read the state of the job's arrow (`state_unreadable`), its job can be cancelled and the arrow removed at any stage, once no step of that job for a dependency runs any more.
+
+Errors: 400 (no position, or a negative one), 404 (no such job), 422 (it isn't at the front, its steps started, or it is finished), 500.
+
 ---
 
 ## 7. Async vs Sync Summary
@@ -548,13 +590,17 @@ Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and 
 | `GET /v0/runtime/{ns}` | Sync (or WS) | 200 |
 | `GET /v0/runtime/{ns}/output` | Sync (or WS) | 200 |
 | `ANY /v0/ui/{ns}/*path` | Proxy | the arrow's own status; 404 / 502 / 503 as in §6.3.1 |
+| `GET /v0/download` | Sync (or WS) | 200 |
+| `DELETE /v0/download` | Sync | 200 |
+| `DELETE /v0/download/{job}` | Sync | 200 |
+| `POST /v0/download/{job}/pause`, `/resume`, `/move` | Sync | 200 |
 | `GET /v0/health` | Sync | 200, or 503 while Core is starting |
 | `GET /v0/system/path` | Sync | 200 |
 | `POST /v0/system/path` | Sync | 200 |
 | `POST /v0/system/shutdown` | Sync | 200 |
 | `GET /v0/system/platform` | Sync | 200 |
 
-Async endpoints return immediately after the use case layer accepts the command. The client observes execution progress by connecting to the WebSocket feed at `/v0/runtime` or `/v0/runtime/{ns}` ([websocket.md](websocket.md)).
+Async endpoints return immediately after the use case layer accepts the command. The client observes a download at `/v0/download` and execution progress by connecting to the WebSocket feed at `/v0/runtime` or `/v0/runtime/{ns}` ([websocket.md](websocket.md)).
 
 ---
 
@@ -565,7 +611,7 @@ sequenceDiagram
     participant Client
     participant Gin as gin.Engine
     participant MW as Middlewares
-    participant Disp as dispatch (REST/WS shim)
+    participant Disp as ws.Dispatch
     participant H as Handler
     participant UC as Usecase
     participant Domain as Domain / Vault / Manifold

@@ -261,7 +261,7 @@ a higher-level API to the use cases. Forward queries flow through DepTree:
 | `HasDependents(ctx, ns, excludeNs) (bool, error)` | Reads the `dep_edges` table directly via `edgeStore.HasAnyDependents` | No — pure DB query |
 | `GetDependents(ctx, ns) ([]Namespace, error)` | Reads `dep_edges` via `edgeStore.EdgesToBare` and reconstructs versioned namespaces | No — pure DB query |
 | `SyncDependencies(ctx, ns, arrow)` | Persists the per-arrow direct-dep edges to the `dep_edges` SQLite table when manifests are added/updated | No — DB write |
-| `RemoveDependencies(ctx, ns)` | Deletes both outgoing and incoming edges for a namespace | No — DB write |
+| `RemoveDependencies(ctx, ns)` | Deletes what the namespace needs. Who needs it stays, so an arrow that is taken out although others need it is still needed when it is back | No — DB write |
 | `DiffDeps(old, new)` | Pure in-memory diff of two manifests' dependency edges by bare namespace | No |
 
 **Reverse-dep queries are app-layer concerns, not DepTree's.** The engine's DepTree exposes

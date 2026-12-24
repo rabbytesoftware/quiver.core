@@ -8,7 +8,6 @@ import (
 )
 
 type Graph interface {
-	ServiceGraph
 	Resolve(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -23,7 +22,7 @@ type Graph interface {
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
 	DiffDeps(
-		old *domain.Arrow,
-		new *domain.Arrow,
+		before *domain.Arrow,
+		after *domain.Arrow,
 	) models.DepDiff
 }

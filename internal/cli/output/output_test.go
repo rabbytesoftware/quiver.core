@@ -101,7 +101,9 @@ func TestPayload_IsEncodable(t *testing.T) {
 	}
 }
 
-func TestAction_Past(t *testing.T) {
+func TestAction_Past(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name   string
 		action output.Action
@@ -114,6 +116,10 @@ func TestAction_Past(t *testing.T) {
 		{"unfollow", output.ActionUnfollow, "unfollowed"},
 		{"update", output.ActionUpdate, "updated"},
 		{"use", output.ActionUse, "switched to"},
+		{"cancel", output.ActionCancel, "cancelled"},
+		{"now", output.ActionNow, "moved to the front"},
+		{"pause", output.ActionPause, "paused"},
+		{"resume", output.ActionResume, "resumed"},
 		{"revoke", output.ActionRevoke, "revoked"},
 		{"unknown falls back to the verb", output.Action("frobnicate"), "frobnicate"},
 	}

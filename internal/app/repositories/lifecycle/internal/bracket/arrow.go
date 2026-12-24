@@ -20,10 +20,20 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Available, error)
+	TargetUnmoved(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+	) (bool, error)
 	FetchTarget(
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
+	) (manifest.Fetched, error)
+	InstalledManifest(
+		ctx context.Context,
+		ns domain.Namespace,
 	) (manifest.Fetched, error)
 	StageTarget(
 		ctx context.Context,
@@ -34,5 +44,6 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
 	) error
 }

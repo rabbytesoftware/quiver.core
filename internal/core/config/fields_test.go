@@ -35,8 +35,9 @@ func changedConfig() ConfigData {
 			ProviderTimeout:  "1s",
 			Unmarked:         SearchUnmarked{MinStars: 1, ProbeLimit: 1},
 		},
-		Auth:   Auth{PairingCodeTTL: "1s", RedeemRateLimit: 1, RedeemRateWindow: "1s"},
-		Output: Output{MaxBytes: 1024},
+		Auth:      Auth{PairingCodeTTL: "1s", RedeemRateLimit: 1, RedeemRateWindow: "1s"},
+		Downloads: Downloads{History: 1, ProgressInterval: "1s"},
+		Output:    Output{MaxBytes: 1024},
 		Recommendation: Recommendation{
 			Enabled:         false,
 			RefreshInterval: "1s",
@@ -78,6 +79,8 @@ func TestKeys_CoverEveryDocumentedSetting(
 		"auth.pairing_code_ttl",
 		"auth.redeem_rate_limit",
 		"auth.redeem_rate_window",
+		"downloads.history",
+		"downloads.progress_interval",
 		"output.max_bytes",
 		"recommendation.enabled",
 		"recommendation.refresh_interval",
@@ -399,6 +402,16 @@ func TestValidate_ReportsOffendingKey(
 		) {
 			c.Auth.RedeemRateWindow = "soon"
 		}, "auth.redeem_rate_window"},
+		{"downloads history", func(
+			c *ConfigData,
+		) {
+			c.Downloads.History = 0
+		}, "downloads.history"},
+		{"downloads progress interval", func(
+			c *ConfigData,
+		) {
+			c.Downloads.ProgressInterval = "soon"
+		}, "downloads.progress_interval"},
 	}
 
 	for _, tc := range testCases {

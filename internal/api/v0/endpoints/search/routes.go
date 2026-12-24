@@ -1,11 +1,10 @@
 package search
 
 import (
-	"strings"
-
 	"github.com/gin-gonic/gin"
 
 	searchhandlers "github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/search/handlers"
+	apiws "github.com/rabbytesoftware/quiver.core/internal/api/ws"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 )
 
@@ -18,18 +17,7 @@ func Register(
 	h := searchhandlers.New(svc, disc)
 	rg.GET("/search", h.Search)
 	rg.POST("/search/discover", h.Discover)
-	rg.GET("/search/discover/:job", dispatch(h.Job, cancelOnLeave(disc, discoveryWS)))
-}
-
-// dispatch checks the Upgrade header. WS requests go to ws; plain HTTP goes to rest.
-func dispatch(rest, ws gin.HandlerFunc) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if strings.EqualFold(c.GetHeader("Upgrade"), "websocket") {
-			ws(c)
-			return
-		}
-		rest(c)
-	}
+	rg.GET("/search/discover/:job", apiws.Dispatch(h.Job, cancelOnLeave(disc, discoveryWS)))
 }
 
 // cancelOnLeave ties the pass to its audience: the broadcaster's handler blocks

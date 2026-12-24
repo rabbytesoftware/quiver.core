@@ -7,9 +7,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/consent"
 )
+
+const (
+	shop     = domain.Namespace("github.com/acme/shop@stable")
+	database = domain.Namespace("github.com/acme/database@v2")
+	disk     = domain.Namespace("github.com/acme/disk@v1")
+)
+
+type names = map[domain.Namespace][]domain.Namespace
 
 func opening(
 	ns domain.Namespace,
@@ -18,13 +27,20 @@ func opening(
 	return consent.Permission{Type: consent.PermissionTypeInternet, Arrow: ns.String(), Ports: ports}
 }
 
-func methodsWorld(
+type methodsWorld struct {
+	*library
+	named names
+}
+
+func newMethodsWorld(
 	named names,
-) *servicesWorld {
-	w := newServicesWorld(named)
-	w.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-		return &domain.Arrow{Namespace: ns}, nil
+) *methodsWorld {
+	w := &methodsWorld{library: newLibrary(), named: named}
+	for _, ns := range []domain.Namespace{shop, database, disk} {
+		w.states[ns] = domain.ArrowStateReady
 	}
+	w.graph.ServicesFn = func(_ context.Context, ns domain.Namespace) ([]domain.Namespace, error) { return w.named[ns], nil }
+	w.arrow.ResolveCataloguedFn = w.resolve
 	w.runtime.MethodsFn = func(arrow domain.Arrow) []domain.MethodEntry {
 		return []domain.MethodEntry{
 			{Name: domain.MethodInstall},
@@ -33,6 +49,18 @@ func methodsWorld(
 		}
 	}
 	return w
+}
+
+func (w *methodsWorld) resolve(
+	_ context.Context,
+	name domain.Namespace,
+) (domain.Namespace, error) {
+	for ns := range w.states {
+		if ns == name || ns.BareNamespace() == name {
+			return ns, nil
+		}
+	}
+	return "", apperrors.ErrNotFound
 }
 
 func toStart(
@@ -62,10 +90,10 @@ func TestMethods_ExecuteNamesItsServicesPorts(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			w := methodsWorld(tc.named)
-			w.set(shop, tc.state, nil)
+			w := newMethodsWorld(tc.named)
+			w.states[shop] = tc.state
 
-			got, err := w.Methods(t.Context(), domain.Arrow{Namespace: shop})
+			got, err := w.deps().Methods(t.Context(), domain.Arrow{Namespace: shop})
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
@@ -76,11 +104,11 @@ func TestMethods_ExecuteNamesItsServicesPorts(
 func TestMethods_NothingToStart(
 	t *testing.T,
 ) {
-	w := methodsWorld(names{shop: {database}})
+	w := newMethodsWorld(names{shop: {database}})
 	custom := []domain.MethodEntry{{Name: "backup"}}
 	w.runtime.MethodsFn = func(domain.Arrow) []domain.MethodEntry { return custom }
 
-	got, err := w.Methods(t.Context(), domain.Arrow{Namespace: shop})
+	got, err := w.deps().Methods(t.Context(), domain.Arrow{Namespace: shop})
 
 	require.NoError(t, err)
 	assert.Equal(t, custom, got)
@@ -89,7 +117,7 @@ func TestMethods_NothingToStart(
 func TestMethods_ServiceWithoutPorts(
 	t *testing.T,
 ) {
-	w := methodsWorld(names{shop: {database}})
+	w := newMethodsWorld(names{shop: {database}})
 	w.runtime.MethodsFn = func(arrow domain.Arrow) []domain.MethodEntry {
 		if arrow.Namespace == database {
 			return nil
@@ -97,7 +125,7 @@ func TestMethods_ServiceWithoutPorts(
 		return []domain.MethodEntry{{Name: domain.MethodExecute}}
 	}
 
-	got, err := w.Methods(t.Context(), domain.Arrow{Namespace: shop})
+	got, err := w.deps().Methods(t.Context(), domain.Arrow{Namespace: shop})
 
 	require.NoError(t, err)
 	assert.Equal(t, []domain.MethodEntry{{Name: domain.MethodExecute, Consent: consent.For(nil)}}, got)
@@ -108,21 +136,21 @@ func TestMethods_UnreadableServicesLeaveTheArrowsOwnPorts(
 ) {
 	testCases := []struct {
 		name  string
-		spoil func(w *servicesWorld)
+		spoil func(w *methodsWorld)
 	}{
-		{name: "its services", spoil: func(w *servicesWorld) {
-			w.graph.ServicesFn = func(context.Context, domain.Namespace) ([]domain.Namespace, error) { return nil, errRefused }
+		{name: "its services", spoil: func(w *methodsWorld) {
+			w.graph.ServicesFn = func(context.Context, domain.Namespace) ([]domain.Namespace, error) { return nil, assert.AnError }
 		}},
-		{name: "a service", spoil: func(w *servicesWorld) {
-			w.arrow.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, errRefused }
+		{name: "a service", spoil: func(w *methodsWorld) {
+			w.arrow.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, assert.AnError }
 		}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			w := methodsWorld(names{shop: {database}})
+			w := newMethodsWorld(names{shop: {database}})
 			tc.spoil(w)
 
-			got, err := w.Methods(t.Context(), domain.Arrow{Namespace: shop})
+			got, err := w.deps().Methods(t.Context(), domain.Arrow{Namespace: shop})
 
 			require.NoError(t, err)
 			assert.Equal(t, toStart(opening(shop, "PORT")), got)
@@ -133,10 +161,10 @@ func TestMethods_UnreadableServicesLeaveTheArrowsOwnPorts(
 func TestMethods_TheArrowsOwnStateIsUnreadable(
 	t *testing.T,
 ) {
-	w := methodsWorld(names{shop: {database}})
-	w.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return "", errRefused }
+	w := newMethodsWorld(names{shop: {database}})
+	w.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return "", assert.AnError }
 
-	_, err := w.Methods(t.Context(), domain.Arrow{Namespace: shop})
+	_, err := w.deps().Methods(t.Context(), domain.Arrow{Namespace: shop})
 
-	require.ErrorIs(t, err, errRefused)
+	require.ErrorIs(t, err, assert.AnError)
 }

@@ -1066,6 +1066,13 @@ removes the downloaded file when the two differ. Any other algorithm prefix (`sh
 mismatch. The download timeout is governed by the step's `timeout` and applied at the
 resolver layer.
 
+On an install and on an update the files are fetched before the steps start, while the arrow
+still runs. The step then takes its file from the holding folder of the job
+(`~/.quiver/downloads/<arrow>/`) instead of downloading it. This needs nothing in the
+manifest. A partial file is continued there after a pause, a lost connection or a restart, if
+the server can and the file is still the same. An address with a value only the run knows
+(a port of `netbridge`, for example) is downloaded by its step, as in every other method.
+
 The download is written to a uniquely named file beside `to`, verified there, and only then
 renamed over `to` in one step, taking the mode of the file it replaces (an executable
 fetched again stays executable). A download that fails (transport, timeout, checksum) never

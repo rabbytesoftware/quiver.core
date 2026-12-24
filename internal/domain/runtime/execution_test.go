@@ -67,3 +67,49 @@ func TestExecution_PlannedSteps_InTheirOrder(
 	assert.Equal(t, []step.Step{first, second}, Execution{Steps: []StepProgress{{Step: first}, {Step: second}}}.PlannedSteps())
 	assert.Empty(t, Execution{}.PlannedSteps())
 }
+
+func TestExecution_StepAtWork(
+	t *testing.T,
+) {
+	done, atWork, waiting := StepProgress{Status: StepStatusCompleted}, StepProgress{Status: StepStatusRunning}, StepProgress{Status: StepStatusPending}
+	tests := map[string]struct {
+		steps []StepProgress
+		want  int
+	}{
+		"the second one runs": {[]StepProgress{done, atWork, waiting}, 1},
+		"none has begun":      {[]StepProgress{waiting, waiting}, 0},
+		"there are none":      {nil, 0},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			assert.Equal(t, tc.want, Execution{Steps: tc.steps}.StepAtWork())
+		})
+	}
+}
+
+func TestExecution_RanThrough(
+	t *testing.T,
+) {
+	fatal, harmless := step.NewRunStep("", "false", false, "", true), step.NewRunStep("", "false", false, "", false)
+	tests := map[string]struct {
+		steps []StepProgress
+		want  bool
+	}{
+		"it never had a step":            {nil, false},
+		"each step ended well":           {[]StepProgress{{Status: StepStatusCompleted}, {Status: StepStatusCompleted}}, true},
+		"one failed that may":            {[]StepProgress{{Status: StepStatusFailed, Step: harmless}, {Status: StepStatusCompleted}}, true},
+		"the last one failed":            {[]StepProgress{{Status: StepStatusCompleted}, {Status: StepStatusFailed, Step: fatal}}, false},
+		"one failed and nobody knows it": {[]StepProgress{{Status: StepStatusFailed}}, false},
+		"the last one still runs":        {[]StepProgress{{Status: StepStatusCompleted}, {Status: StepStatusRunning}}, false},
+		"the last one never began":       {[]StepProgress{{Status: StepStatusCompleted}, {Status: StepStatusPending}}, false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			assert.Equal(t, tc.want, Execution{Steps: tc.steps}.RanThrough())
+		})
+	}
+}

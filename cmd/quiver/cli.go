@@ -10,11 +10,13 @@ import (
 
 	"github.com/charmbracelet/x/term"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/daemon"
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
 const clearLine = "\r\033[K"
@@ -109,18 +111,46 @@ func stopIdleDaemon(
 	if err != nil {
 		return err
 	}
-	runtimes, err := core.ListRuntimes(ctx)
+	idle, err := isIdle(ctx, core)
 	if _, isSilent := errors.AsType[*client.ConnError](err); isSilent {
 		return mgr.ForgetUnlessHeld()
 	}
-	if err != nil || slices.ContainsFunc(runtimes, isActive) {
+	if err != nil || !idle {
 		return nil
 	}
 	return mgr.Stop(ctx)
 }
 
-func isActive(
-	runtime dto.ArrowRuntimeDTO,
+func isIdle(
+	ctx context.Context,
+	cli *client.Client,
+) (bool, error) {
+	runtimes, err := cli.ListRuntimes(ctx)
+	if err != nil {
+		return false, err
+	}
+	if slices.ContainsFunc(runtimes, isBusy) {
+		return false, nil
+	}
+	queue, err := cli.Downloads(ctx)
+	if err != nil {
+		return false, err
+	}
+	return !hasWork(queue), nil
+}
+
+func isBusy(
+	rt apidto.ArrowRuntimeDTO,
 ) bool {
-	return commands.IsActiveState(runtime.State) || runtime.Settling
+	return commands.IsActiveState(rt.State) || rt.Settling
+}
+
+func hasWork(
+	queue download.QueueDTO,
+) bool {
+	return slices.ContainsFunc(queue.Jobs, func(job download.JobDTO) bool {
+		stage := downloadjob.Stage(job.Stage)
+		goesOn := stage.Waiting() && !queue.Paused
+		return goesOn || stage == downloadjob.StageInstalling
+	})
 }

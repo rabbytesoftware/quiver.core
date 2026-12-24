@@ -21,8 +21,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-type ResolvedExecution = assembler.ResolvedExecution
-
 func NewTestable(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
@@ -66,6 +64,8 @@ func NewTestable(
 		repo.reconcileBadge = reconcileVersionBadge[0]
 	}
 
+	repo.recovery = runtimeinternal.NewRecovery(axRuntime, w, repo.reactions)
+	repo.reactions.PutOff = repo.recovery.PutOff
 	if err := repo.react(); err != nil {
 		return nil, fmt.Errorf("runtime: register reactions: %w", err)
 	}

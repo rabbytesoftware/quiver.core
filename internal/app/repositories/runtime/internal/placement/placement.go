@@ -14,10 +14,6 @@ type Placement interface {
 		ctx context.Context,
 		run Run,
 	) error
-	RunInterrupted(
-		ctx context.Context,
-		run Run,
-	) error
 }
 
 type placement struct {
@@ -65,7 +61,7 @@ func (p *placement) runFailed(
 ) error {
 	switch run.Method {
 	case domain.MethodInstall:
-		return p.RunInterrupted(ctx, run)
+		return p.installFailed(ctx, run)
 	case domain.MethodUpdate, domain.MethodUninstall:
 		return p.correct(ctx, run)
 	default:
@@ -94,13 +90,10 @@ func (p *placement) recordPlaced(
 	return p.record(ctx, run.Namespace, &placed)
 }
 
-func (p *placement) RunInterrupted(
+func (p *placement) installFailed(
 	ctx context.Context,
 	run Run,
 ) error {
-	if run.Method == domain.MethodUninstall {
-		return p.record(ctx, run.Namespace, nil)
-	}
 	placed, err := p.shelf.HasApp(ctx, run.WorkDir)
 	if err != nil {
 		return fmt.Errorf("placement of %s: %w", run.Namespace, err)

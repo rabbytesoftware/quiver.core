@@ -105,19 +105,30 @@ func TestNewPlanned_AddsTheStepsTheWizardPlans(
 	}
 	assembled := domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)}
 	inner := &runtimeMocks.MockAssembler{
-		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
-			return assembler.ResolvedExecution{Steps: assembled, WorkDir: "/work"}, nil
+		AssembleFn: func(
+			context.Context,
+			domain.Namespace,
+			string,
+			map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
+			return domainRuntime.ResolvedExecution{Steps: assembled, WorkDir: "/work"}, nil
 		},
 	}
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
 
-	resolved, err := assembler.NewPlanned(inner, getArrow, opensGamePort, domain.OSDarwinARM64).Assemble(t.Context(), ns, domain.MethodInstall, nil)
+	planned := assembler.NewPlanned(inner, getArrow, opensGamePort, domain.OSDarwinARM64)
+	order := domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodInstall}
+
+	resolved, err := planned.Assemble(t.Context(), order)
+	require.NoError(t, err)
+	preview, err := planned.Preview(t.Context(), order)
 
 	require.NoError(t, err)
 	assert.Equal(t, "/work", resolved.WorkDir)
 	assert.Equal(t, []string{"github.com/user/tool@v1.0.0 _install"}, resolved.Opens)
 	assert.Equal(t, wizard.Plan(domain.MethodInstall, arrow, domain.OSDarwinARM64, assembled), resolved.Steps)
 	assert.Greater(t, len(resolved.Steps), len(assembled))
+	assert.Equal(t, resolved, preview)
 }
 
 func TestNewPlanned_ErrorsPassThrough(
@@ -135,8 +146,12 @@ func TestNewPlanned_ErrorsPassThrough(
 		t.Run(tc.name, func(t *testing.T) {
 			planned := assembler.NewPlanned(assemblingFails(tc.assembleErr), readingFails(tc.arrowErr), opensGamePort, domain.OSDarwinARM64)
 
-			_, err := planned.Assemble(t.Context(), "github.com/user/tool@v1.0.0", domain.MethodInstall, nil)
+			order := domainRuntime.RunOrder{Namespace: "github.com/user/tool@v1.0.0", Method: domain.MethodInstall}
 
+			_, err := planned.Assemble(t.Context(), order)
+			_, previewErr := planned.Preview(t.Context(), order)
+
+			require.ErrorIs(t, previewErr, assert.AnError)
 			require.ErrorIs(t, err, assert.AnError)
 		})
 	}
@@ -146,8 +161,13 @@ func assemblingFails(
 	err error,
 ) *runtimeMocks.MockAssembler {
 	return &runtimeMocks.MockAssembler{
-		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
-			return assembler.ResolvedExecution{}, err
+		AssembleFn: func(
+			context.Context,
+			domain.Namespace,
+			string,
+			map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
+			return domainRuntime.ResolvedExecution{}, err
 		},
 	}
 }

@@ -88,68 +88,75 @@ func TestRuntime_ClearVersionBadge_ClosedStore_ReturnsError(t *testing.T) {
 	assert.Error(t, repo.ClearVersionBadge(context.Background(), ns))
 }
 
-// An update's end leaves the badge to the update bracket, which re-derives it
-// once its commit landed; every other method's end re-derives it at once.
-func TestRuntime_ExecutionEnd_ReconcilesTheBadgeExceptAfterAnUpdate(t *testing.T) {
-	testCases := []struct {
-		name  string
-		begin func(runtime.Runtime, domain.Namespace) error
-		want  int32
-	}{
+type badgeCase struct {
+	name  string
+	begin func(runtime.Runtime, domain.Namespace) error
+	want  int32
+}
+
+func TestRuntime_ExecutionEnd_ReconcilesTheBadgeExceptAfterAnUpdate(
+	t *testing.T,
+) {
+	testCases := []badgeCase{
 		{name: "execute", begin: func(r runtime.Runtime, ns domain.Namespace) error {
 			return r.BeginExecution(context.Background(), ns, domain.MethodExecute, nil)
 		}, want: 1},
 		{name: "update", begin: func(r runtime.Runtime, ns domain.Namespace) error {
-			return r.BeginUpdate(context.Background(), ns, nil, "v1.3.0")
+			return r.BeginUpdate(context.Background(), domainRuntime.RunOrder{
+				Namespace: ns, Method: domain.MethodUpdate, TargetRef: "v1.3.0",
+			})
 		}, want: 0},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			ax := newTestAsynxRuntime(t)
-			ns := testNs()
-			seedReadyRuntime(t, ax, ns)
-			var reconciled atomic.Int32
-			reconcileRan := make(chan struct{}, 1)
-			w := &mocks.Wizard{StartFn: func(context.Context, wizardPkg.RunRequest) wizardPkg.Execution {
-				return mocks.NewDoneExecution(domainRuntime.ExecutionOutcomeSuccess)
-			}}
-			f := catToFuncs(&runtimeMocks.MockArrow{})
-			repo, err := runtime.NewTestable(ax, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed,
-				f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil },
-				func(context.Context, domain.Namespace) error {
-					reconciled.Add(1)
-					select {
-					case reconcileRan <- struct{}{}:
-					default:
-					}
-					return nil
-				})
-			require.NoError(t, err)
-			ended, unsub, err := repo.ListenEnded(context.Background(), ns)
-			require.NoError(t, err)
-			defer unsub()
-
-			require.NoError(t, tc.begin(repo, ns))
-			select {
-			case <-ended:
-			case <-time.After(5 * time.Second):
-				require.FailNow(t, "the execution never ended")
-			}
-			if tc.want > 0 {
-				// The reconcile is its own subscriber of the ended event, so it
-				// can land after the event a listener sees.
-				select {
-				case <-reconcileRan:
-				case <-time.After(5 * time.Second):
-					require.FailNow(t, "the badge was never reconciled")
-				}
-			}
-			require.NoError(t, repo.Shutdown(context.Background()))
-
-			assert.Equal(t, tc.want, reconciled.Load())
-		})
+		t.Run(tc.name, func(t *testing.T) { checkBadgeAfter(t, tc) })
 	}
+}
+
+func checkBadgeAfter(
+	t *testing.T,
+	tc badgeCase,
+) {
+	ax := newTestAsynxRuntime(t)
+	ns := testNs()
+	seedReadyRuntime(t, ax, ns)
+	var reconciled atomic.Int32
+	reconcileRan := make(chan struct{}, 1)
+	w := &mocks.Wizard{StartFn: func(context.Context, wizardPkg.RunRequest) wizardPkg.Execution {
+		return mocks.NewDoneExecution(domainRuntime.ExecutionOutcomeSuccess)
+	}}
+	f := catToFuncs(&runtimeMocks.MockArrow{})
+	repo, err := runtime.NewTestable(ax, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed,
+		f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil },
+		func(context.Context, domain.Namespace) error {
+			reconciled.Add(1)
+			select {
+			case reconcileRan <- struct{}{}:
+			default:
+			}
+			return nil
+		})
+	require.NoError(t, err)
+	ended, unsub, err := repo.ListenEnded(context.Background(), ns)
+	require.NoError(t, err)
+	defer unsub()
+
+	require.NoError(t, tc.begin(repo, ns))
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the execution never ended")
+	}
+	if tc.want > 0 {
+		select {
+		case <-reconcileRan:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "the badge was never reconciled")
+		}
+	}
+	require.NoError(t, repo.Shutdown(context.Background()))
+
+	assert.Equal(t, tc.want, reconciled.Load())
 }
 
 func TestRuntime_ReconcileVersionBadge_RunsTheCatalogReconcile(t *testing.T) {

@@ -17,7 +17,7 @@ The package layout under `internal/engine/wizard/`:
 | `internal/models/` | `RunRequest`, `Output`, `Passage`, `Target`, `Event`, `EventKind`, `Execution`, `ExecutionImpl` |
 | `internal/step/` | `Handler[S]` generic interface, `Request` carrier |
 | `internal/step/run/` | `RunStep` handler — spawns OS processes |
-| `internal/step/download/` | `FetchStep` handler — HTTP download via `internal/core/fns` |
+| `internal/step/download/` | `FetchStep` handler — HTTP download via `internal/core/fns`, or the file a download job already holds; the same package fetches (`fetch_ahead.go`) and sizes (`size_ahead.go`) every file of a request before its steps run |
 | `internal/step/signal/` | `SignalStep` handler — signals the target of its run |
 | `internal/step/dependencies/` | `DependenciesStep` handler — calls an injected `Executor` |
 | `internal/step/extract/` | `ExtractStep` handler — unpacks an archive into a directory |
@@ -75,8 +75,11 @@ Stopping an arrow isn't a cancellation. It is a `_stop` run of its own. See [Sto
 | Method | Behavior |
 |--------|----------|
 | `Start(ctx, req) Execution` | Launches a goroutine to execute `req.Steps` sequentially; returns the `Execution` handle immediately |
+| `Fetch(ctx, req, report) error` | Downloads every file `req.Steps` will fetch into `req.Holding`, on the calling goroutine, and reports files, bytes, speed and the time left |
+| `FetchSize(ctx, req) (Size, error)` | Asks the servers how big those files are and downloads nothing |
 | `Shutdown(ctx) error` | Cancels every run that ends with the daemon, waits (bounded by `ctx`) for them, returns `nil` on success or `ctx.Err()` on timeout |
 | `IsSameProcess(ProcessID) bool` | Whether that very process runs, by its number and its birth ([runtime.md](runtime.md#who-a-process-is)). What recovery and the app watcher trust, never a number alone |
+| `Living(Process) *Process` | The program as it is now, held by one of its processes that lives, or nil when none does. The first process may be gone: what recovery and the refusal of orders ask |
 | `Attach(ctx, ProcessID) Execution` | Follows a process this wizard didn't start, on a ticker, and ends the execution as `unknown` when the process is gone. Awaited by `Shutdown`, which releases it without an outcome |
 | `Recognise(ctx, request) (Process, Recognition)` | Whose a number is that an older version saved: `arrow` when it began before the number was saved and its folder or one of its programs is the arrow's own, `nobody` when the number is free or was given to another program since, `stranger` when nobody can tell |
 | `Detect(ctx, requests) ([]Detection, error)` | Which of the given arrows have their desktop app running, from one list of programs. See [Finding an app opened outside Quiver](#finding-an-app-opened-outside-quiver) |
@@ -103,6 +106,19 @@ The first argument is the dependency-step executor function. Passing `nil` makes
 - **It has its own directory.** Before an arrow is added it has no workdir, so a request without one gets a temporary directory, removed afterwards. It never runs in the daemon's working directory.
 - **It ends with the daemon.** `Shutdown` cancels it and waits for it like a one-shot method; one that arrives later is refused with `ErrShuttingDown`.
 
+### Fetching ahead of a run
+
+`Fetch` and `FetchSize` read the same `RunRequest` a run would get, so the address and checksum they use are the ones the step asks for later.
+
+- **Name.** A held file is named by the SHA-256 of its address and checksum. Two steps that fetch the same thing share one download.
+- **Partial files.** They end in `.part`, with the server's mark for that version of the file (`ETag` or `Last-Modified`) beside them. A download continues from there with `Range` and `If-Range`. A server without ranges, or a file that changed, starts that file again.
+- **Whose file it is.** A held file carries a seal: the job and the target commit that fetched it, and the size. For that job and commit a whole file counts as it is. For any other, a rebuilt release at the same address could be behind it, so it counts only when the manifest gives a literal digest, which is checked again. A `sha256sums:<url>` list doesn't count here: it may have been rebuilt too.
+- **Checksum.** It is checked when the file is complete, and a cancel ends the check. A file that doesn't match is deleted.
+- **A slow server.** Besides the time a server may send nothing, there is a lowest speed: under 1 KB/s for 60 seconds counts as a lost connection.
+- **A compressed answer.** The request asks for the file as it is. A server that compresses it anyway has its answer decoded, and such a file has no total and no ranges.
+- **What stays with the step.** An address that needs a value only the run knows isn't fetched ahead: the step downloads it. A file whose step doesn't stop the run on failure doesn't fail the job either.
+- **Taking a file.** The step looks in `req.Holding` first and puts the file in place with the same replace it uses for its own downloads. Every destination is a file of its own: the last step that uses a held file gets it moved, the ones before it get a clone where the disk can make one, or a copy.
+
 ### RunRequest
 
 | Field | Meaning |
@@ -117,6 +133,7 @@ The first argument is the dependency-step executor function. Passing `nil` makes
 | `Stops` | The id of the run a `_stop` ends |
 | `Beside` | The run stands beside a running arrow. It ends with the daemon, because a second run can't be taken back |
 | `Output` | The file every `run` step of the request prints into, and where printing stands in it. Without a file what they print is dropped |
+| `Holding` | Folder with the files a download job fetched for this run. Empty when there was no job |
 
 The wizard does not look up `WorkDir` or resolve variables — both arrive ready to use. Variable resolution layering happens in the app layer (`internal/app/repositories/runtime/internal/assembler`), not here.
 
@@ -144,6 +161,7 @@ Eight event kinds, all carried in a single `Event` struct.
 | `step.failed` | `StepIndex`, `Err`, `Printed` | After a step's handler returns a non-nil error and the context is not yet cancelled. `Printed` is the part of the output this step wrote |
 | `pid` | `Process` | Emitted by the run handler immediately after `runtime.Start` returns a process; carries its number and birth |
 | `left` | `Left` | Emitted by the `run` handler, and by the follower of an attached process, when a program is over and some of its processes go on: the ones a step left behind and the ones that never counted. `Event.Writers()` is everybody known to print into the run's file |
+| `unended` | `Process` | Emitted by the `run` handler when a step was killed, by its timeout or a cancel, and a process of its program lives all the same. The row remembers it, and nothing begins on the arrow until it is gone |
 | `surface` | `Surface` | Emitted by the `run` handler before it starts a process whose step has a `ui` node, with the interface it opens (`title`, `mode`, `path`, and `dir` for static) |
 | `surface.closed` | none | Emitted by the same `run` handler when that process ends, whatever the outcome (exit code, signal, failure to start, timeout, cancel). The socket is released then |
 | `ended` | `Outcome` | The last event, before the channel closes |
@@ -174,7 +192,7 @@ The dispatch table is fixed at construction time. Eight step types map to eight 
 | Step type | Handler | Description |
 |-----------|---------|-------------|
 | `run` | `internal/step/run` | Spawns a shell-wrapped command; emits `EventKindPID` after start, and again when another process of the program has to be named; blocks on `Wait` until the program is over, which in `_execute` is when nobody of it is left, and in every other method 30 seconds after its first process has ended at the latest (`stepPatience` in `wizard.go`, handed to the runner) ([runtime.md § Process](runtime.md#process)); non-zero exit returns `ErrNonZeroExit`. When the step has a `ui` node, the handler validates it and emits `EventKindSurface` before starting the process, and defers `EventKindSurfaceClosed` so every way out closes it; it serves nothing. A listening ui requires `ARROW_UI_LISTEN` in `req.Vars` (else `run.ErrNoSocket`, and nothing starts); a `static` ui resolves its directory inside the workdir with symlinks followed, refusing an escape or a non-directory (`run.ErrBadStaticDir`), and is reported ready |
-| `fetch` | `internal/step/download` | Downloads URL → `WorkDir`-relative or absolute destination via `internal/core/fns`; expands `${VAR}` references using `req.Vars` |
+| `fetch` | `internal/step/download` | Takes the held file, or downloads URL → `WorkDir`-relative or absolute destination via `internal/core/fns`; expands `${VAR}` references using `req.Vars` |
 | `signal` | `internal/step/signal` | Signals the target of the run with a `SignalKind` (graceful/kill/interrupt). In a `_stop` it then waits for the program to end, for its `timeout` at most. Without a target it returns `ErrNoProcess` |
 | `dependencies` | `internal/step/dependencies` | Calls the `Executor` injected at `New`; if `nil`, a no-op |
 | `extract` | `internal/step/extract` | Unpacks a tar (plain or `.gz`/`.xz`/`.bz2`/`.zst`), zip or single compressed file into a `WorkDir`-anchored directory through `internal/unpack`; refuses an AppImage or `.dmg` with `ErrPortableFormat`, pointing at `portable` |
@@ -390,17 +408,18 @@ A method that runs beside the arrow can have signal steps as well, to have the a
 
 ## Crash Recovery
 
-The wizard contributes two primitives to crash recovery; the app layer drives the actual reconciliation.
+The wizard contributes these primitives to crash recovery; the app layer drives the actual reconciliation.
 
 ### Wizard primitives
 
 | Primitive | Behavior |
 |-----------|----------|
 | `Wizard.IsSameProcess(process)` | Compares number and birth on every system |
+| `Wizard.Living(process)` | Looks at the whole program: a process of it that lives, or nil |
 | `Wizard.Attach(ctx, process)` | Follows the process until it ends |
-| `Wizard.EndProcess(ctx, process)` | Ends what nothing can take back: a process with an interface, or a method that ran beside its arrow |
+| `Wizard.EndProcess(ctx, process)` | Ends what nothing can take back: a process with an interface, a method that ran beside its arrow, or a step of an install, an update or an uninstall |
 
-The wizard itself starts empty. `RecoverTransients` (`internal/app/repositories/runtime/internal/recovery.go`, the rows of the table in `recovery_row.go`) walks the persisted aggregates and decides. The table is in [runtime.md § After a restart](runtime.md#after-a-restart).
+The wizard itself starts empty. `RecoverTransients` (`internal/app/repositories/runtime/internal/recoverer.go`, the rows of the table in `recoverer_row.go`) walks the persisted aggregates and decides. The table is in [runtime.md § After a restart](runtime.md#after-a-restart).
 
 ### Finding an app opened outside Quiver
 

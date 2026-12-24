@@ -17,6 +17,7 @@ type Request struct {
 	OSArch  domain.OS
 	Target  models.Target
 	Output  *os.File
+	Holding string
 	Own     []string
 	Placed  func(
 		ctx context.Context,

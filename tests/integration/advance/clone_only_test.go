@@ -10,9 +10,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
 
-// A self-hosted git server is reachable only by cloning, which checks out a
-// tag or a branch but never a commit SHA; no selector names a git ref there
-// either, so every fetch must name the ref the selector resolved to.
 func (s *AdvanceSuite) TestAdvance_CloneOnlyHost_StableChannel_InstallsAndUpdatesAcrossANewTag() {
 	manifest := s.stableManifest()
 	f := s.newFixture("stable-tool", "stable-26.5.0", manifest)
@@ -39,6 +36,7 @@ func (s *AdvanceSuite) TestAdvance_CloneOnlyHost_StableChannel_InstallsAndUpdate
 	s.Require().NotNil(available)
 	s.Equal(dto.AvailableDTO{Ref: "stable-26.7.0", Commit: target}, *available)
 
+	env.WaitForIdleQueue(s.T())
 	s.update(tc, ns)
 	advanced := s.waitAdvanced(tc, ns, target)
 

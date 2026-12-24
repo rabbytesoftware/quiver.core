@@ -58,6 +58,7 @@ type Paths struct {
 	Self       string          `yaml:"self"`
 	Bin        string          `yaml:"bin"`
 	Run        string          `yaml:"run"`
+	Downloads  string          `yaml:"downloads"`
 	Output     string          `yaml:"output"`
 }
 
@@ -260,6 +261,16 @@ func GetRunPathAt(
 	return resolvePath(Get().Paths.Run, homeDir)
 }
 
+func GetDownloadsPath() string {
+	return resolvePath(Get().Paths.Downloads, resolveHome())
+}
+
+func GetDownloadsPathAt(
+	homeDir string,
+) string {
+	return resolvePath(Get().Paths.Downloads, homeDir)
+}
+
 func GetOutputPath() string {
 	return resolvePath(Get().Paths.Output, resolveHome())
 }
@@ -318,6 +329,7 @@ func defaultMetadata() *Metadata {
 			Self:       "{{home}}/self",
 			Bin:        "{{home}}/bin",
 			Run:        "{{home}}/run",
+			Downloads:  "{{home}}/downloads",
 			Output:     "{{home}}/output",
 		},
 		Namespaces: Namespaces{

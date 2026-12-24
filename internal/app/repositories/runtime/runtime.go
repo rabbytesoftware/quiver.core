@@ -14,17 +14,22 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/appwatch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/ended"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/methodlist"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/placement"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/prefetch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/servicerun"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/remnant"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/runlist"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/siderun"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/stopping"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
@@ -33,13 +38,28 @@ import (
 )
 
 type Runtime interface {
+	Prepare(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error
+	Fetch(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+		report func(progress downloadjob.Progress),
+	) error
+	FetchSize(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) (downloadjob.Size, error)
 	appwatch.AppWatch
 	printout.Output
+	runlist.RunList
+	remnant.Remnant
+	Resumed
 
 	BeginInstall(
 		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
+		order domainRuntime.RunOrder,
 	) error
 	BeginExecution(
 		ctx context.Context,
@@ -51,11 +71,6 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		method string,
-		vars map[string]string,
-	) error
-	CheckUpdate(
-		ctx context.Context,
-		arrow *domain.Arrow,
 		vars map[string]string,
 	) error
 	BeginService(
@@ -73,9 +88,7 @@ type Runtime interface {
 	) error
 	BeginUpdate(
 		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-		targetRef string,
+		order domainRuntime.RunOrder,
 	) error
 
 	RuntimeExists(
@@ -88,6 +101,10 @@ type Runtime interface {
 		endedLate func(
 			ctx context.Context,
 		),
+		takenAway func(
+			ctx context.Context,
+			ns domain.Namespace,
+		) error,
 	)
 	Shutdown(
 		ctx context.Context,
@@ -210,9 +227,6 @@ type Runtime interface {
 	Methods(
 		arrow domain.Arrow,
 	) []domain.MethodEntry
-	ServiceRuns(
-		ctx context.Context,
-	) ([]domain.Namespace, error)
 	StopRenewal(
 		ctx context.Context,
 	) error
@@ -220,9 +234,12 @@ type Runtime interface {
 
 type runtimeRepository struct {
 	launch.Launch
+	prefetch.Prefetch
 	runtimeinternal.Hooks
 	appwatch.AppWatch
 	printout.Output
+	runlist.RunList
+	remnant.Remnant
 
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
@@ -238,6 +255,7 @@ type runtimeRepository struct {
 	opens                 func(arrow domain.Arrow, target domain.Target, method string) []string
 	os                    domain.OS
 	stopping              stopping.Stopping
+	recovery              runtimeinternal.Recovery
 }
 
 func New(
@@ -288,8 +306,11 @@ func New(
 		),
 	}
 	repo.exposure = exposure.New(nb, repo.GetRuntime)
+	repo.RunList = runlist.New(listRuntimeAggregates, repo.GetRuntime)
 	repo.stopping = stopping.New(repo.GetState)
-	repo.Launch = launch.New(axRuntime, planned, repo.GetRuntime)
+	repo.Remnant = remnant.New(repo.GetRuntime, w)
+	repo.Launch = launch.Guarded(launch.New(axRuntime, planned, repo.GetRuntime), repo.RequireEnded, repo.Settle)
+	repo.Prefetch = prefetch.New(planned, w)
 	repo.printout = printout.New(transcript)
 	repo.Output = repo.printout
 	repo.reactions = runtimeinternal.CatalogHooks{
@@ -307,6 +328,8 @@ func New(
 		StateChanged:          repo.stopping.Changed,
 		Placement:             placement.New(w, placement.GetArrowFn(getArrow), placement.RecordAppFn(recordApp)),
 	}
+	repo.recovery = runtimeinternal.NewRecovery(axRuntime, w, repo.reactions)
+	repo.reactions.PutOff = repo.recovery.PutOff
 
 	if err := repo.react(); err != nil {
 		return nil, fmt.Errorf("runtime: register reactions: %w", err)
@@ -318,7 +341,7 @@ func New(
 func (s *runtimeRepository) react() error {
 	return errors.Join(
 		runtimeinternal.RegisterReactions(s.axRuntime, s.reactions, s.wizard),
-		siderun.SideRun(s.axRuntime, s.wizard, s.printout, s.drains, s.exposure.Follow),
+		siderun.SideRun(s.axRuntime, s.wizard, s.printout, s.drains, s.exposure.Follow, s.recovery.PutOff),
 	)
 }
 
@@ -341,28 +364,13 @@ func (s *runtimeRepository) Start(
 	endedLate func(
 		ctx context.Context,
 	),
+	takenAway func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error,
 ) {
-	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard,
-		runtimeinternal.WithHooks(s.reactions), runtimeinternal.WithLateEnds(endedLate))
+	s.recovery.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, endedLate, takenAway)
 	s.exposure.StartRenewal(ctx)
-}
-
-func (s *runtimeRepository) Shutdown(
-	ctx context.Context,
-) error {
-	return shutdown.Split(ctx, "runtime shutdown", []shutdown.Phase{
-		{Name: "wizard", Run: s.shutdownWizard},
-		{Name: "drain", Run: s.drains.Stop},
-		{Name: "ports", Run: s.exposure.Stop},
-		{Name: "aggregate", Run: s.axRuntime.Shutdown},
-	})
-}
-
-func (s *runtimeRepository) shutdownWizard(ctx context.Context) error {
-	if s.wizard == nil {
-		return nil
-	}
-	return s.wizard.Shutdown(ctx)
 }
 
 func (s *runtimeRepository) GetState(
@@ -374,7 +382,7 @@ func (s *runtimeRepository) GetState(
 		if errors.Is(err, asynxModels.ErrNotFound) {
 			return domain.ArrowStateAbsent, nil
 		}
-		return "", err
+		return "", readfault.Of(ns, err)
 	}
 	return got.State, nil
 }
@@ -388,26 +396,16 @@ func (s *runtimeRepository) GetRuntime(
 		if errors.Is(err, asynxModels.ErrNotFound) {
 			return nil, nil
 		}
-		return nil, err
+		return nil, readfault.Of(ns, err)
 	}
 	return &got, nil
 }
 
 func (s *runtimeRepository) ListenEnded(
-	ctx context.Context,
+	_ context.Context,
 	ns domain.Namespace,
 ) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-	ch, unsub, err := s.axRuntime.Listen("runtime.ended."+ns.String(), 1)
-	if err != nil {
-		return nil, nil, err
-	}
-	resultCh := make(chan domainRuntime.ArrowRuntime, 1)
-	go func() {
-		if evt, ok := <-ch; ok {
-			resultCh <- evt.Aggregate
-		}
-	}()
-	return resultCh, unsub, nil
+	return ended.Listen(s.axRuntime, ns)
 }
 
 func (s *runtimeRepository) AwaitStopped(
@@ -483,12 +481,6 @@ func (s *runtimeRepository) Methods(
 	arrow domain.Arrow,
 ) []domain.MethodEntry {
 	return methodlist.MethodList(arrow, s.os, s.opens)
-}
-
-func (s *runtimeRepository) ServiceRuns(
-	ctx context.Context,
-) ([]domain.Namespace, error) {
-	return servicerun.ServiceRuns(ctx, s.listRuntimeAggregates, s.GetRuntime)
 }
 
 func (s *runtimeRepository) StopRenewal(

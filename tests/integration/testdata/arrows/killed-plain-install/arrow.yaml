@@ -1,0 +1,15 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.killed-plain-install
+  description: Arrow whose install has no interface and lasts until it is ended
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          command: echo installing; sleep 3600
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall

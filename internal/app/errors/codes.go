@@ -40,5 +40,7 @@ const (
 	CodeNoSurface                 = "no_surface"
 	CodeNoApp                     = "no_app"
 	CodeExecutionSuperseded       = "execution_superseded"
+	CodeProgramLeft               = "program_left"
+	CodeStateUnreadable           = "state_unreadable"
 	CodeInternal                  = "internal"
 )

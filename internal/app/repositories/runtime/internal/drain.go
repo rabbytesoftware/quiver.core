@@ -3,13 +3,17 @@ package runtimeinternal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/placement"
 	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -88,11 +92,15 @@ func (d *drain) apply(
 	evt wizardPkg.Event,
 ) {
 	d.noteWriters(ctx, evt.Writers())
+	if evt.Kind == wizardPkg.EventKindUnended {
+		d.recordUnended(ctx, evt.Process)
+		return
+	}
+	d.report.observe(evt)
 	if d.report.superseded {
 		evt.Answer(apperrors.ErrExecutionSuperseded)
 		return
 	}
-	d.report.observe(evt)
 	switch evt.Kind {
 	case wizardPkg.EventKindStepStarted:
 		d.step(ctx, evt, domainRuntime.StepStatusRunning)
@@ -107,7 +115,7 @@ func (d *drain) apply(
 	case wizardPkg.EventKindSurfaceClosed:
 		d.report.superseded = closeSurface(ctx, d.hooks, d.axRuntime, d.ns, d.executionID)
 		d.report.surfaceReleased = !d.report.superseded
-	case wizardPkg.EventKindLeft, wizardPkg.EventKindEnded:
+	case wizardPkg.EventKindLeft, wizardPkg.EventKindUnended, wizardPkg.EventKindEnded:
 	}
 }
 
@@ -223,19 +231,92 @@ func (d *drain) finish(
 	if d.report.superseded {
 		return
 	}
+	d.conclude(ctx, outcome, exec.Left())
+}
+
+func (d *drain) recordUnended(
+	ctx context.Context,
+	process domainRuntime.Process,
+) {
+	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordUnended{Namespace: d.ns, Process: process})
+	d.putOff(ctx, "unended", err, func(ctx context.Context) { d.recordUnended(ctx, process) })
+}
+
+func (d *drain) putOff(
+	ctx context.Context,
+	what string,
+	err error,
+	again func(
+		ctx context.Context,
+	),
+) {
+	if err == nil {
+		return
+	}
+	slog.ErrorContext(ctx, "runtime: recording an event failed", "ns", d.ns, "event", what, "err", err)
+	if d.hooks.PutOff != nil {
+		d.hooks.PutOff(ctx, d.ns, fmt.Errorf("record %s of %s: %w", what, d.ns, err), again)
+	}
+}
+
+func (d *drain) conclude(
+	ctx context.Context,
+	outcome domainRuntime.ExecutionOutcome,
+	left *domainRuntime.Process,
+) {
 	if outcome == domainRuntime.ExecutionOutcomeSuccess {
 		d.stampCatalog(ctx)
 		d.removePrintout(ctx)
 	}
 	d.recordApp(ctx, outcome)
-	left := exec.Left()
-	if !d.end(ctx, outcome, left) {
+	d.closeRun(ctx, outcome, left)
+}
+
+func (d *drain) closeRun(
+	ctx context.Context,
+	outcome domainRuntime.ExecutionOutcome,
+	left *domainRuntime.Process,
+) {
+	isOfTheStop, err := d.writeEnd(ctx, outcome, left)
+	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
+		return
+	}
+	d.putOff(ctx, "end", err, func(ctx context.Context) {
+		d.closeRun(ctx, outcome, left)
+		d.hooks.portsMayChange(ctx, d.ns)
+	})
+	if err != nil || isOfTheStop {
 		return
 	}
 	if left != nil {
 		d.followLeft(ctx)
 		return
 	}
+	d.tidyUp(ctx)
+}
+
+func (d *drain) writeEnd(
+	ctx context.Context,
+	outcome domainRuntime.ExecutionOutcome,
+	left *domainRuntime.Process,
+) (isOfTheStop bool, err error) {
+	end := runtimecmds.EndExecution{
+		Namespace: d.ns, ExecutionID: d.executionID, Outcome: outcome, Left: left,
+	}
+	err = SendRetryingConflicts(ctx, d.axRuntime, end)
+	if !errors.Is(err, apperrors.ErrExecutionSuperseded) {
+		return false, err
+	}
+	err = SendRetryingConflicts(ctx, d.axRuntime, stop.EndRun{Namespace: d.ns, ExecutionID: d.executionID})
+	if !errors.Is(err, apperrors.ErrExecutionSuperseded) {
+		return true, err
+	}
+	return false, SendRetryingConflicts(ctx, d.axRuntime, end)
+}
+
+func (d *drain) tidyUp(
+	ctx context.Context,
+) {
 	if d.hooks.CloseSurface != nil && !d.report.surfaceReleased {
 		d.hooks.CloseSurface(d.ns)
 	}
@@ -244,33 +325,44 @@ func (d *drain) finish(
 	}
 }
 
-func (d *drain) end(
+func (d *drain) concludeAgain(
 	ctx context.Context,
-	outcome domainRuntime.ExecutionOutcome,
-	left *domainRuntime.Process,
-) bool {
-	end := runtimecmds.EndExecution{Namespace: d.ns, ExecutionID: d.executionID, Outcome: outcome, Left: left}
-	err := SendRetryingConflicts(ctx, d.axRuntime, end)
-	isSuperseded := errors.Is(err, apperrors.ErrExecutionSuperseded)
-	if isSuperseded && d.isLeftToTheStop(ctx) {
-		return false
+) error {
+	isOnTheRow, err := d.isOnTheRow(ctx)
+	if err != nil || !isOnTheRow {
+		return err
 	}
-	if isSuperseded {
-		err = SendRetryingConflicts(ctx, d.axRuntime, end)
+	err = d.stamp(ctx, time.Now().UTC())
+	isRefused := errors.Is(err, asynxModels.ErrValidation)
+	if err != nil && !isRefused {
+		return fmt.Errorf("stamp the catalog: %w", err)
 	}
-	d.dropped(ctx, "end", err)
-	return err == nil
+	if isRefused {
+		slog.WarnContext(ctx, "runtime: the catalog has nothing to stamp", "ns", d.ns, "method", d.method, "err", err)
+	}
+	d.removePrintout(ctx)
+	d.recordApp(ctx, domainRuntime.ExecutionOutcomeSuccess)
+	err = SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.EndExecution{
+		Namespace: d.ns, ExecutionID: d.executionID, Outcome: domainRuntime.ExecutionOutcomeSuccess,
+	})
+	if err != nil {
+		return fmt.Errorf("write the end: %w", err)
+	}
+	d.tidyUp(ctx)
+	return nil
 }
 
-func (d *drain) isLeftToTheStop(
+func (d *drain) isOnTheRow(
 	ctx context.Context,
-) bool {
-	err := SendRetryingConflicts(ctx, d.axRuntime, stop.EndRun{Namespace: d.ns, ExecutionID: d.executionID})
-	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
-		return false
+) (bool, error) {
+	row, err := d.axRuntime.Get(ctx, d.ns.String())
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return false, nil
 	}
-	d.dropped(ctx, "end", err)
-	return true
+	if err != nil {
+		return false, fmt.Errorf("is the run on the row: %w", err)
+	}
+	return row.Execution != nil && row.Execution.ID == d.executionID, nil
 }
 
 func (d *drain) followLeft(
@@ -291,5 +383,62 @@ func (d *drain) reconcileVersionBadge(
 	}
 	if err := d.hooks.ReconcileVersionBadge(ctx, d.ns); err != nil {
 		slog.WarnContext(ctx, "runtime: reconcile version badge after execution", "ns", d.ns, "err", err)
+	}
+}
+
+func (d *drain) stampCatalog(
+	ctx context.Context,
+) {
+	d.stampAt(ctx, time.Now().UTC())
+}
+
+func (d *drain) stampAt(
+	ctx context.Context,
+	at time.Time,
+) {
+	d.putOff(ctx, "stamp in the catalog", d.stamp(ctx, at), func(ctx context.Context) { d.stampAt(ctx, at) })
+}
+
+func (d *drain) removePrintout(
+	ctx context.Context,
+) {
+	if d.method != domain.MethodUninstall || d.hooks.Printout == nil {
+		return
+	}
+	d.hooks.Printout.Remove(ctx, d.ns)
+}
+
+func (d *drain) stamp(
+	ctx context.Context,
+	at time.Time,
+) error {
+	switch d.method {
+	case domain.MethodInstall:
+		return d.hooks.MarkInstalled(ctx, d.ns, at)
+	case domain.MethodUninstall:
+		return d.hooks.MarkUninstalled(ctx, d.ns)
+	case domain.MethodExecute:
+		return d.hooks.MarkLastUsed(ctx, d.ns, at)
+	default:
+		return nil
+	}
+}
+
+func (d *drain) recordApp(
+	ctx context.Context,
+	outcome domainRuntime.ExecutionOutcome,
+) {
+	if d.hooks.Placement == nil {
+		return
+	}
+	err := d.hooks.Placement.RunEnded(ctx, placement.Run{
+		Namespace:  d.ns,
+		Method:     d.method,
+		WorkDir:    d.workDir,
+		Outcome:    outcome,
+		FoundNoApp: d.report.foundNoApp,
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "runtime: whether an app was placed isn't recorded", "ns", d.ns, "err", err)
 	}
 }

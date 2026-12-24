@@ -309,9 +309,8 @@ func TestSuperviseExecution_SupersededRun_DoesNotRetry(t *testing.T) {
 }
 
 type placedApps struct {
-	err         error
-	ended       []placement.Run
-	interrupted []placement.Run
+	err   error
+	ended []placement.Run
 }
 
 func (p *placedApps) RunEnded(
@@ -322,25 +321,9 @@ func (p *placedApps) RunEnded(
 	return p.err
 }
 
-func (p *placedApps) RunInterrupted(
-	_ context.Context,
-	run placement.Run,
-) error {
-	p.interrupted = append(p.interrupted, run)
-	return p.err
-}
-
 type toldApps func()
 
 func (tell toldApps) RunEnded(
-	context.Context,
-	placement.Run,
-) error {
-	tell()
-	return nil
-}
-
-func (tell toldApps) RunInterrupted(
 	context.Context,
 	placement.Run,
 ) error {

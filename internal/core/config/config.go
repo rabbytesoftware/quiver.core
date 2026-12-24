@@ -130,6 +130,7 @@ type ConfigData struct {
 	Arrows    Arrows    `yaml:"arrows"    json:"arrows"`
 	Search    Search    `yaml:"search"    json:"search"`
 	Auth      Auth      `yaml:"auth"      json:"auth"`
+	Downloads Downloads `yaml:"downloads" json:"downloads"`
 	Output    Output    `yaml:"output"    json:"output"`
 
 	Recommendation Recommendation `yaml:"recommendation" json:"recommendation"`

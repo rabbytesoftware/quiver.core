@@ -162,8 +162,9 @@ func TestSaveAt_EveryFieldRoundTrips(
 			ProviderTimeout:  "20s",
 			Unmarked:         SearchUnmarked{MinStars: 5, ProbeLimit: 3},
 		},
-		Auth:   Auth{PairingCodeTTL: "5m", RedeemRateLimit: 5, RedeemRateWindow: "1m"},
-		Output: Output{MaxBytes: 2097152},
+		Auth:      Auth{PairingCodeTTL: "5m", RedeemRateLimit: 5, RedeemRateWindow: "1m"},
+		Downloads: Downloads{History: 20, ProgressInterval: "1s"},
+		Output:    Output{MaxBytes: 2097152},
 		Recommendation: Recommendation{
 			Enabled:         false,
 			RefreshInterval: "12h",

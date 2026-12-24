@@ -14,6 +14,7 @@ import (
 type Container struct {
 	Arrow      ArrowUsecase
 	Runtime    RuntimeUsecase
+	Download   DownloadUsecase
 	Output     OutputUsecase
 	Collection CollectionUsecase
 	Search     SearchUsecase
@@ -72,6 +73,7 @@ func New(
 	return &Container{
 		Arrow:      arrowUC,
 		Runtime:    runtimeUC,
+		Download:   NewDownloadUsecase(repos.Downloads, repos.Lifecycle),
 		Output:     NewOutputUsecase(runtimeUC, repos.Runtime),
 		Collection: quiverUC,
 		Search:     searchUC,

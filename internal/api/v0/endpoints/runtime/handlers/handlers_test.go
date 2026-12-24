@@ -23,6 +23,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -66,12 +67,25 @@ func TestExecute_StateViolation(t *testing.T) {
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
 }
 
-func TestInstall_Accepted(t *testing.T) {
-	rt := &mocks.RuntimeService{InstallStarted: true}
-	_, r := setup(rt)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, encodedNS+"/install", nil))
-	assert.Equal(t, http.StatusAccepted, w.Code)
+func TestInstallAndUpdate_AnswerWithTheirJob(
+	t *testing.T,
+) {
+	job := downloadjob.Job{ID: "job-1"}
+	testCases := map[string]*mocks.RuntimeService{
+		"install": {InstallJob: job, InstallStarted: true},
+		"update":  {UpdateJob: job, UpdateStarted: true},
+	}
+	for method, rt := range testCases {
+		t.Run(method, func(t *testing.T) {
+			_, r := setup(rt)
+			w := httptest.NewRecorder()
+
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, encodedNS+"/"+method, nil))
+
+			assert.Equal(t, http.StatusAccepted, w.Code)
+			assert.JSONEq(t, `{"success":true,"error":null,"namespace":"github.com/user/repo","data":{"job_id":"job-1"}}`, w.Body.String())
+		})
+	}
 }
 
 func TestInstall_NoOp_Returns200(t *testing.T) {
@@ -191,7 +205,7 @@ func TestInstall_MethodNotFound_Returns404(t *testing.T) {
 
 func setupWithRealUsecase() *gin.Engine {
 	a, rt := &ucmocks.MockArrow{}, &ucmocks.MockRuntime{}
-	uc := usecases.NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, &ucmocks.MockGraph{}))
+	uc := usecases.NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, &ucmocks.MockGraph{}, &ucmocks.MockDownloadQueue{}, ""))
 	r := gin.New()
 	r.UseRawPath = true
 	r.UnescapePathValues = true

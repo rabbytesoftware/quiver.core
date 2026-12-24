@@ -117,6 +117,7 @@ func (r *runner) stepRequest(
 		OSArch:  domain.CurrentOS(),
 		Target:  target,
 		Output:  req.Output.File,
+		Holding: req.Holding,
 		Emit:    emit,
 		Placed: func(ctx context.Context) []string {
 			return r.shelf.Expected(ctx, req.WorkDir, desktopOf(req.Steps))

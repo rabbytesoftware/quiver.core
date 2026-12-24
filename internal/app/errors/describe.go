@@ -2,6 +2,7 @@ package errors
 
 import (
 	"errors"
+	"io/fs"
 	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
@@ -29,6 +30,7 @@ func namedErrors() []namedError {
 	return []namedError{
 		{ErrServiceFailed, CodeServiceFailed, nil},
 		{ErrExtensionRemovalFailed, CodeExtensionRemovalFailed, nil},
+		{ErrProgramLeft, CodeProgramLeft, programLeftSentence},
 		{ErrDependencyFailed, CodeDependencyFailed, nil},
 		{ErrExtensionParentMissing, CodeExtensionParentMissing, nil},
 		{ErrExtensionNotAccepted, CodeExtensionNotAccepted, nil},
@@ -39,9 +41,10 @@ func namedErrors() []namedError {
 		{ErrDownloadAlreadyInstalling, CodeDownloadAlreadyInstalling, nil},
 		{ErrDownloadFinished, CodeDownloadFinished, nil},
 		{ErrDownloadNotFront, CodeDownloadNotFront, nil},
-		{ErrDownloadFailed, CodeDownloadFailed, nil},
+		{ErrDownloadFailed, CodeDownloadFailed, downloadFailedSentence},
 		{ErrChecksumMismatch, CodeChecksumMismatch, nil},
 		{ErrReleaseMoved, CodeReleaseMoved, nil},
+		{ErrStateUnreadable, CodeStateUnreadable, nil},
 		{ErrStepFailed, CodeStepFailed, nil},
 		{ErrInterrupted, CodeInterrupted, nil},
 		{ErrOutputNotFound, CodeOutputNotFound, outputNotFoundSentence},
@@ -96,6 +99,15 @@ func stateViolationSentence(
 	return ErrStateViolation.Error()
 }
 
+func downloadFailedSentence(
+	err error,
+) string {
+	if refused, ok := errors.AsType[*fs.PathError](err); ok {
+		return ErrDownloadFailed.Error() + ": " + refused.Err.Error()
+	}
+	return ErrDownloadFailed.Error()
+}
+
 func portTakenSentence(
 	err error,
 ) string {
@@ -103,6 +115,15 @@ func portTakenSentence(
 		return taken.Error()
 	}
 	return ErrPortTaken.Error()
+}
+
+func programLeftSentence(
+	err error,
+) string {
+	if left, ok := errors.AsType[*ProgramLeftError](err); ok {
+		return left.Error()
+	}
+	return ErrProgramLeft.Error()
 }
 
 func outputNotFoundSentence(
@@ -117,6 +138,9 @@ func outputNotFoundSentence(
 func detailOf(
 	err error,
 ) map[string]any {
+	if left, ok := errors.AsType[*ProgramLeftError](err); ok {
+		return left.Detail()
+	}
 	if detailed, ok := errors.AsType[detailedError](err); ok {
 		return detailed.Detail()
 	}

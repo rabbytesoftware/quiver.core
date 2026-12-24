@@ -16,7 +16,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/auth"
 )
 
-func hostedDeviceAsynx(t *testing.T) bind.Bound[auth.Device] {
+func hostedDeviceAsynx(
+	t *testing.T,
+) bind.Bound[auth.Device] {
 	t.Helper()
 	dir := t.TempDir()
 	es, err := sqlite.NewEventStore(filepath.Join(dir, "device.db"))
@@ -25,7 +27,7 @@ func hostedDeviceAsynx(t *testing.T) bind.Bound[auth.Device] {
 	require.NoError(t, err)
 	ax, err := bind.Build(asynx.New[auth.Device]().
 		WithEventStore(es).WithSnapshotStore(ss).
-		WithShardingOpts(asynx.ShardingOpts{Shards: 2, QueueDepth: 100}), es)
+		WithShardingOpts(asynx.ShardingOpts{Shards: 2, QueueDepth: 100}), es, ss)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_ = ax.Shutdown(context.Background())

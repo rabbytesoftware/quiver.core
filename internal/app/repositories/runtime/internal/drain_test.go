@@ -3,14 +3,20 @@ package runtimeinternal_test
 import (
 	"context"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -325,4 +331,584 @@ func TestDrain_ANumber_IsAnsweredOnceTheRowHasIt(
 			assert.Equal(t, tc.saved, got.Execution.ProcessID)
 		})
 	}
+}
+
+func TestDrain_AStepWhoseProgramCouldNotBeEnded_IsRemembered(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntimeForHooks(t)
+	seedInstallingRuntimeForHooks(t, ax, testNs())
+	living := started(43)
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
+	exec.emit(wizard.Event{Kind: wizard.EventKindUnended, Process: living})
+	exec.close()
+
+	runtimeinternal.DrainExecution(t.Context(), exec, testNs().String(), testExecutionID, domain.MethodInstall,
+		noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, ax)
+
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateAbsent, got.State)
+	assert.Equal(t, domainRuntime.Processes{living}, got.Unended)
+}
+
+func TestDrain_AProgramThatCouldNotBeEnded_IsRememberedDuringAStop(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntimeForHooks(t)
+	seedRunningRuntimeForHooks(t, ax, testNs())
+	_, err := ax.SendWait(t.Context(), stop.Begin{Namespace: testNs(), ExecutionID: "stop"})
+	require.NoError(t, err)
+	living := started(43)
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	exec.emit(wizard.Event{Kind: wizard.EventKindUnended, Process: living})
+	exec.close()
+
+	runtimeinternal.DrainExecution(t.Context(), exec, testNs().String(), testExecutionID, domain.MethodExecute,
+		noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, ax)
+
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateStopping, got.State)
+	assert.Equal(t, domainRuntime.Processes{living}, got.Unended)
+}
+
+func TestDrain_AProgramThatCouldNotBeEnded_IsRememberedAfterItsRunLeftTheRow(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntimeForHooks(t)
+	seedRunningRuntimeForHooks(t, ax, testNs())
+	_, err := ax.SendWait(t.Context(), commands.EndExecution{
+		Namespace: testNs(), ExecutionID: testExecutionID, Outcome: domainRuntime.ExecutionOutcomeCancelled,
+	})
+	require.NoError(t, err)
+	before, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	living := started(43)
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	exec.emit(wizard.Event{Kind: wizard.EventKindStepFailed})
+	exec.emit(wizard.Event{Kind: wizard.EventKindUnended, Process: living})
+	exec.close()
+
+	runtimeinternal.DrainExecution(t.Context(), exec, testNs().String(), testExecutionID, domain.MethodExecute,
+		noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, ax)
+
+	want := before
+	want.Unended = domainRuntime.Processes{living}
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+}
+
+type putOffs struct {
+	again    []func(ctx context.Context)
+	followed int
+}
+
+func (p *putOffs) follow(
+	context.Context,
+	domain.Namespace,
+) {
+	p.followed++
+}
+
+func (p *putOffs) add(
+	_ context.Context,
+	_ domain.Namespace,
+	_ error,
+	again func(
+		ctx context.Context,
+	),
+) {
+	p.again = append(p.again, again)
+}
+
+func (p *putOffs) doAgain(
+	ctx context.Context,
+) {
+	waiting := p.again
+	p.again = nil
+	for _, again := range waiting {
+		again(ctx)
+	}
+}
+
+func TestDrain_AnEndThatCannotBeWritten_IsWrittenLater(
+	t *testing.T,
+) {
+	stopIt := stop.Begin{Namespace: testNs(), ExecutionID: "stop"}
+	endIt := commands.EndExecution{Namespace: testNs(), ExecutionID: testExecutionID, Outcome: domainRuntime.ExecutionOutcomeCancelled}
+	tests := map[string]struct {
+		before asynxModels.Command[domainRuntime.ArrowRuntime]
+		want   domain.ArrowState
+	}{
+		"the end of the run":               {nil, domain.ArrowStateReady},
+		"the end of a run that is stopped": {stopIt, domain.ArrowStateStopping},
+		"a program of a run that is gone":  {endIt, domain.ArrowStateReady},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			store, waiting := &refusingStore{Asynx: newTestAsynxRuntimeForHooks(t)}, &putOffs{}
+			seedRunningRuntimeForHooks(t, store, testNs())
+			sendIfAny(t, store, tc.before)
+			hurtWriting(store, true)
+			living := started(43)
+			exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+			exec.emit(wizard.Event{Kind: wizard.EventKindUnended, Process: living})
+			exec.close()
+			runtimeinternal.DrainExecutionWithHooks(t.Context(), exec, testNs().String(), testExecutionID, domain.MethodExecute,
+				runtimeinternal.CatalogHooks{PutOff: waiting.add, FollowPorts: waiting.follow}, store)
+			waiting.doAgain(t.Context())
+			require.Len(t, waiting.again, 2, "both fail again and are kept")
+
+			hurtWriting(store, false)
+			before := waiting.followed
+			waiting.doAgain(t.Context())
+
+			got, err := store.Get(t.Context(), testNs().String())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.State)
+			assert.Equal(t, domainRuntime.Processes{living}, got.Unended)
+			assert.Empty(t, waiting.again)
+			assert.Equal(t, before+1, waiting.followed, "its ports are looked at once it is off the row")
+		})
+	}
+}
+
+func sendIfAny(
+	t *testing.T,
+	store *refusingStore,
+	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
+) {
+	t.Helper()
+	if cmd == nil {
+		return
+	}
+	_, err := store.SendWait(t.Context(), cmd)
+	require.NoError(t, err)
+}
+
+func TestDrain_AStampThatFails_IsPutOff(
+	t *testing.T,
+) {
+	ax, waiting, stamped := newTestAsynxRuntimeForHooks(t), &putOffs{}, []time.Time{}
+	seedRunningRuntimeForHooks(t, ax, testNs())
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.close()
+	hooks := runtimeinternal.CatalogHooks{PutOff: waiting.add, MarkLastUsed: func(
+		_ context.Context,
+		_ domain.Namespace,
+		at time.Time,
+	) error {
+		stamped = append(stamped, at)
+		return map[int]error{1: assert.AnError}[len(stamped)]
+	}}
+
+	runtimeinternal.DrainExecutionWithHooks(t.Context(), exec, testNs().String(), testExecutionID, domain.MethodExecute, hooks, ax)
+	waiting.doAgain(t.Context())
+
+	require.Len(t, stamped, 2)
+	assert.Equal(t, stamped[0], stamped[1])
+	assert.Empty(t, waiting.again)
+}
+
+func TestDrainExecution_InstallSuccess_CallsMarkInstalled(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	seedInstallingRuntimeForHooks(t, axRuntime, ns)
+
+	var markInstalledCalled atomic.Bool
+	markInstalled := func(
+		ctx context.Context,
+		nsArg domain.Namespace,
+		at time.Time,
+	) error {
+		markInstalledCalled.Store(true)
+		return nil
+	}
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.close()
+
+	runtimeinternal.DrainExecution(context.Background(), exec, ns.String(), testExecutionID, domain.MethodInstall, markInstalled, noopMarkUninstalled, noopMarkLastUsed, axRuntime)
+	axRuntime.WaitPublish()
+
+	assert.True(t, markInstalledCalled.Load())
+}
+
+func TestDrainExecution_InstallSuccess_StampsTheFullNamespace(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		ns   domain.Namespace
+	}{
+		{
+			name: "tag",
+			ns:   domain.Namespace("github.com/user/repo@v1.0.0"),
+		},
+		{
+			name: "default branch",
+			ns:   domain.Namespace("github.com/user/repo@master"),
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			axRuntime := newTestAsynxRuntimeForHooks(t)
+			seedInstallingRuntimeForHooks(t, axRuntime, tc.ns)
+
+			got := &stamp{}
+
+			exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+			exec.close()
+
+			runtimeinternal.DrainExecution(
+				context.Background(), exec, tc.ns.String(), testExecutionID, domain.MethodInstall, got.mark, noopMarkUninstalled, noopMarkLastUsed, axRuntime,
+			)
+			axRuntime.WaitPublish()
+
+			assert.Equal(t, tc.ns, got.ns)
+			assert.False(t, got.at.IsZero())
+		})
+	}
+}
+
+type stamp struct {
+	ns domain.Namespace
+	at time.Time
+}
+
+func (s *stamp) mark(
+	_ context.Context,
+	ns domain.Namespace,
+	at time.Time,
+) error {
+	s.ns, s.at = ns, at
+	return nil
+}
+
+func TestDrainExecution_NonInstallMethod_DoesNotCallMarkInstalled(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	seedRunningRuntimeForHooks(t, axRuntime, ns)
+
+	var markInstalledCalled atomic.Bool
+	markInstalled := func(
+		ctx context.Context,
+		nsArg domain.Namespace,
+		at time.Time,
+	) error {
+		markInstalledCalled.Store(true)
+		return nil
+	}
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.close()
+
+	runtimeinternal.DrainExecution(context.Background(), exec, ns.String(), testExecutionID, domain.MethodExecute, markInstalled, noopMarkUninstalled, noopMarkLastUsed, axRuntime)
+	axRuntime.WaitPublish()
+
+	assert.False(t, markInstalledCalled.Load())
+}
+
+func TestDrainExecution_InstallFailed_DoesNotCallMarkInstalled(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	seedInstallingRuntimeForHooks(t, axRuntime, ns)
+
+	var markInstalledCalled atomic.Bool
+	markInstalled := func(
+		ctx context.Context,
+		nsArg domain.Namespace,
+		at time.Time,
+	) error {
+		markInstalledCalled.Store(true)
+		return nil
+	}
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	exec.close()
+
+	runtimeinternal.DrainExecution(context.Background(), exec, ns.String(), testExecutionID, domain.MethodInstall, markInstalled, noopMarkUninstalled, noopMarkLastUsed, axRuntime)
+	axRuntime.WaitPublish()
+
+	assert.False(t, markInstalledCalled.Load())
+}
+
+func TestDrainExecution_InstallSuccess_MarkInstalledError_NoopAndLogged(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/markinst@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	seedInstallingRuntimeForHooks(t, axRuntime, ns)
+
+	markInstalled := func(
+		ctx context.Context,
+		nsArg domain.Namespace,
+		at time.Time,
+	) error {
+		return assert.AnError
+	}
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.close()
+
+	runtimeinternal.DrainExecution(context.Background(), exec, ns.String(), testExecutionID, domain.MethodInstall, markInstalled, noopMarkUninstalled, noopMarkLastUsed, axRuntime)
+	axRuntime.WaitPublish()
+}
+
+func TestDrainExecution_UninstallSuccess_CallsMarkUninstalled(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	seedUninstallingRuntimeForHooks(t, axRuntime, ns)
+
+	var mu sync.Mutex
+	var gotNs domain.Namespace
+	var calls int
+	markUninstalled := func(
+		_ context.Context,
+		nsArg domain.Namespace,
+	) error {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		gotNs = nsArg
+		return nil
+	}
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.close()
+
+	runtimeinternal.DrainExecution(
+		context.Background(), exec, ns.String(), testExecutionID, domain.MethodUninstall,
+		noopMarkInstalled, markUninstalled, noopMarkLastUsed, axRuntime,
+	)
+	axRuntime.WaitPublish()
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, 1, calls, "a successful uninstall clears the installed ref exactly once")
+	assert.Equal(t, ns, gotNs)
+}
+
+func TestDrainExecution_UninstallFailed_DoesNotCallMarkUninstalled(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	seedUninstallingRuntimeForHooks(t, axRuntime, ns)
+
+	var called atomic.Bool
+	markUninstalled := func(
+		_ context.Context,
+		_ domain.Namespace,
+	) error {
+		called.Store(true)
+		return nil
+	}
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	exec.close()
+
+	runtimeinternal.DrainExecution(
+		context.Background(), exec, ns.String(), testExecutionID, domain.MethodUninstall,
+		noopMarkInstalled, markUninstalled, noopMarkLastUsed, axRuntime,
+	)
+	axRuntime.WaitPublish()
+
+	assert.False(t, called.Load(), "a failed uninstall leaves the arrow installed")
+}
+
+func TestDrainExecution_NonUninstallMethod_DoesNotCallMarkUninstalled(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	seedRunningRuntimeForHooks(t, axRuntime, ns)
+
+	var called atomic.Bool
+	markUninstalled := func(
+		_ context.Context,
+		_ domain.Namespace,
+	) error {
+		called.Store(true)
+		return nil
+	}
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.close()
+
+	runtimeinternal.DrainExecution(
+		context.Background(), exec, ns.String(), testExecutionID, domain.MethodExecute,
+		noopMarkInstalled, markUninstalled, noopMarkLastUsed, axRuntime,
+	)
+	axRuntime.WaitPublish()
+
+	assert.False(t, called.Load())
+}
+
+func TestDrainExecution_UninstallSuccess_MarkUninstalledError_NoopAndLogged(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/markuninst@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	seedUninstallingRuntimeForHooks(t, axRuntime, ns)
+
+	markUninstalled := func(
+		_ context.Context,
+		_ domain.Namespace,
+	) error {
+		return assert.AnError
+	}
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.close()
+
+	runtimeinternal.DrainExecution(
+		context.Background(), exec, ns.String(), testExecutionID, domain.MethodUninstall,
+		noopMarkInstalled, markUninstalled, noopMarkLastUsed, axRuntime,
+	)
+	axRuntime.WaitPublish()
+
+	got, err := axRuntime.Get(context.Background(), ns.String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateAbsent, got.State)
+}
+
+func TestDrainExecution_ExecuteSuccess_CallsMarkLastUsed(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	seedRunningRuntimeForHooks(t, axRuntime, ns)
+
+	var mu sync.Mutex
+	var gotNs domain.Namespace
+	var gotAt time.Time
+	markLastUsed := func(
+		_ context.Context,
+		ns domain.Namespace,
+		at time.Time,
+	) error {
+		mu.Lock()
+		defer mu.Unlock()
+		gotNs = ns
+		gotAt = at
+		return nil
+	}
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.close()
+
+	runtimeinternal.DrainExecution(
+		context.Background(), exec, ns.String(), testExecutionID, domain.MethodExecute,
+		noopMarkInstalled, noopMarkUninstalled, markLastUsed, axRuntime,
+	)
+	axRuntime.WaitPublish()
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, ns, gotNs)
+	assert.False(t, gotAt.IsZero())
+}
+
+func TestDrainExecution_NonExecuteMethod_DoesNotCallMarkLastUsed(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	seedInstallingRuntimeForHooks(t, axRuntime, ns)
+
+	var called atomic.Bool
+	markLastUsed := func(
+		_ context.Context,
+		_ domain.Namespace,
+		_ time.Time,
+	) error {
+		called.Store(true)
+		return nil
+	}
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.close()
+
+	runtimeinternal.DrainExecution(
+		context.Background(), exec, ns.String(), testExecutionID, domain.MethodInstall,
+		noopMarkInstalled, noopMarkUninstalled, markLastUsed, axRuntime,
+	)
+	axRuntime.WaitPublish()
+
+	assert.False(t, called.Load())
+}
+
+func TestDrainExecution_ExecuteFailed_DoesNotCallMarkLastUsed(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	seedRunningRuntimeForHooks(t, axRuntime, ns)
+
+	var called atomic.Bool
+	markLastUsed := func(
+		_ context.Context,
+		_ domain.Namespace,
+		_ time.Time,
+	) error {
+		called.Store(true)
+		return nil
+	}
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	exec.close()
+
+	runtimeinternal.DrainExecution(
+		context.Background(), exec, ns.String(), testExecutionID, domain.MethodExecute,
+		noopMarkInstalled, noopMarkUninstalled, markLastUsed, axRuntime,
+	)
+	axRuntime.WaitPublish()
+
+	assert.False(t, called.Load(), "a failed run must not stamp last-used")
+}
+
+func TestDrainExecution_ExecuteSuccess_MarkLastUsedError_NoopAndLogged(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/marklastused@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	seedRunningRuntimeForHooks(t, axRuntime, ns)
+
+	markLastUsed := func(
+		_ context.Context,
+		_ domain.Namespace,
+		_ time.Time,
+	) error {
+		return assert.AnError
+	}
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.close()
+
+	runtimeinternal.DrainExecution(
+		context.Background(), exec, ns.String(), testExecutionID, domain.MethodExecute,
+		noopMarkInstalled, noopMarkUninstalled, markLastUsed, axRuntime,
+	)
+	axRuntime.WaitPublish()
+
+	got, err := axRuntime.Get(context.Background(), ns.String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateReady, got.State)
 }

@@ -3,7 +3,9 @@ package commands_test
 import (
 	"testing"
 
+	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
@@ -67,6 +69,32 @@ func TestEndExecution_TheProgramGoesOn_KeepsItsInterface(
 	assert.True(t, got.Process.HasInterface)
 }
 
+func TestEndExecution_TheReturnRemembersItsJob(
+	t *testing.T,
+) {
+	ax := buildAsynx(t)
+	_, err := ax.Send(t.Context(), commands.BeginInstall{Namespace: testNs(), ExecutionID: "exec-1", JobID: "job-1", Holding: "/held"})
+	require.NoError(t, err)
+
+	_, err = ax.Send(t.Context(), commands.EndExecution{
+		Namespace: testNs(), ExecutionID: "exec-1", Outcome: domainRuntime.ExecutionOutcomeSuccess,
+	})
+	require.NoError(t, err)
+
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	want := domainRuntime.ArrowRuntime{
+		Ref:   testNs(),
+		State: domain.ArrowStateReady,
+		LastReturn: &domainRuntime.Return{
+			ExecutionID: "exec-1", Method: domain.MethodInstall, Outcome: domainRuntime.ExecutionOutcomeSuccess,
+			Steps: []domainRuntime.StepProgress{}, JobID: "job-1",
+		},
+	}
+	want.LastJobReturn = want.LastReturn
+	assert.Equal(t, want, got)
+}
+
 func TestEndExecution_OfAStop_WithARunBeside_CarriesItAndForgetsTheProcess(
 	t *testing.T,
 ) {
@@ -100,4 +128,28 @@ func TestEndExecution_NobodyKnowsWhoGoesOn_IsDetachedWithItsNumber(
 	assert.Equal(t, &left, got.Process)
 	assert.Nil(t, got.Execution)
 	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, got.LastReturn.Outcome)
+}
+
+func TestEndExecution_ALaterRun_LeavesHowTheJobEnded(
+	t *testing.T,
+) {
+	ax := buildAsynx(t)
+	seedReadyRuntime(t, ax, testNs())
+	for _, cmd := range []asynxModels.Command[domainRuntime.ArrowRuntime]{
+		commands.BeginUpdate{Namespace: testNs(), ExecutionID: "update", JobID: "job-1"},
+		commands.EndExecution{Namespace: testNs(), ExecutionID: "update", Outcome: domainRuntime.ExecutionOutcomeSuccess},
+		commands.BeginExecution{Namespace: testNs(), ExecutionID: "start", Method: domain.MethodExecute},
+		commands.EndExecution{Namespace: testNs(), ExecutionID: "start", Outcome: domainRuntime.ExecutionOutcomeFailed},
+	} {
+		_, err := ax.Send(t.Context(), cmd)
+		require.NoError(t, err)
+	}
+
+	got, err := ax.Get(t.Context(), testNs().String())
+
+	require.NoError(t, err)
+	assert.Equal(t, "start", got.LastReturn.ExecutionID)
+	assert.Equal(t, "update", got.LastJobReturn.ExecutionID)
+	assert.Equal(t, "job-1", got.LastJobReturn.JobID)
+	assert.True(t, got.LastJobReturn.Succeeded())
 }

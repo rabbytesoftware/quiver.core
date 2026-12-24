@@ -7,10 +7,6 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-// RestartExecution replaces the running execution's steps with fresh, pending
-// ones and keeps everything else about the run: its id, method, variables and
-// workdir. Its event is named as a step advance on purpose, so the step
-// progress subscribers republish the reset snapshot without a topic of their own.
 type RestartExecution struct {
 	Namespace   domain.Namespace
 	ExecutionID string
@@ -47,6 +43,8 @@ func (c RestartExecution) EmitEvent(
 		WorkDir:   current.Execution.WorkDir,
 		Ports:     current.Execution.Ports,
 		Service:   current.Execution.Service,
+		JobID:     current.Execution.JobID,
+		Holding:   current.Execution.Holding,
 	}
 	return next
 }

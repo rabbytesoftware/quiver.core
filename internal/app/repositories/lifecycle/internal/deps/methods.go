@@ -45,7 +45,7 @@ func (d *deps) openedByServices(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (opened []consent.Permission, err error) {
-	services, err := d.servicesOf(ctx, ns)
+	services, err := d.ServicesOf(ctx, ns)
 	if err != nil {
 		return nil, err
 	}

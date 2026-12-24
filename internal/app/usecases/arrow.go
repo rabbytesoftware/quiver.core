@@ -2,6 +2,7 @@ package usecases
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -145,15 +146,11 @@ func (u *arrowUsecase) Remove(
 		return fmt.Errorf("remove: %w", err)
 	}
 
-	state, err := u.runtime.GetState(ctx, ns)
+	err = u.requireAtRest(ctx, ns)
+	if errors.Is(err, apperrors.ErrStateUnreadable) {
+		return u.takeOut(ctx, ns)
+	}
 	if err != nil {
-		return fmt.Errorf("remove: get state: %w", err)
-	}
-
-	if state.IsActive() {
-		return fmt.Errorf("remove: %w", apperrors.ErrStateViolation)
-	}
-	if err := u.refuseBeside(ctx, ns); err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
 
@@ -164,8 +161,39 @@ func (u *arrowUsecase) Remove(
 	if hasDeps {
 		return u.refuseRemoval(ctx, ns)
 	}
+	return u.takeOut(ctx, ns)
+}
+
+func (u *arrowUsecase) takeOut(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if err := u.lifecycle.Withdraw(ctx, ns); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
 
 	return u.arrow.Remove(ctx, ns)
+}
+
+func (u *arrowUsecase) requireAtRest(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	unsettled := u.runtime.Settle(ctx, ns)
+	state, err := u.runtime.GetState(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get state: %w", err)
+	}
+	if unsettled != nil {
+		return fmt.Errorf("settle what its last run left: %w", unsettled)
+	}
+	if state.IsActive() {
+		return apperrors.ErrStateViolation
+	}
+	if err := u.refuseBeside(ctx, ns); err != nil {
+		return err
+	}
+	return u.runtime.RequireEnded(ctx, ns)
 }
 
 func (u *arrowUsecase) refuseBeside(

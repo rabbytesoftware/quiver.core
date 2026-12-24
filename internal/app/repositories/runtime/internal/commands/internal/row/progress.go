@@ -29,5 +29,6 @@ func Return(
 		Outcome:     outcome,
 		Steps:       run.Steps,
 		Variables:   run.Variables,
+		JobID:       run.JobID,
 	}
 }

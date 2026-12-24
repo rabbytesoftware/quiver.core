@@ -7,7 +7,7 @@ import (
 
 type Graph interface {
 	DiffDeps(
-		old *domain.Arrow,
-		new *domain.Arrow,
+		before *domain.Arrow,
+		after *domain.Arrow,
 	) models.DepDiff
 }

@@ -11,10 +11,13 @@ type ArrowRuntime struct {
 	State          domain.ArrowState
 	Execution      *Execution
 	LastReturn     *Return
+	LastJobReturn  *Return `json:",omitempty"`
 	PendingDepSync *DepSyncInfo
 	SideRun        *Execution `json:",omitempty"`
 	LastSideReturn *Return    `json:",omitempty"`
 	Process        *Process   `json:",omitempty"`
+	Unended        Processes  `json:",omitempty"`
+	NeedsLeft      bool       `json:",omitempty"`
 }
 
 func (r ArrowRuntime) Run(

@@ -3,19 +3,44 @@ package deps
 import (
 	"context"
 	"fmt"
-	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Deps interface {
-	Install(
+	MarkWanted(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	PlanInstall(
 		ctx context.Context,
 		ns domain.Namespace,
 		vars map[string]string,
-	) (bool, error)
+	) (target domain.Available, needed bool, err error)
+	PrepareOrders(
+		ctx context.Context,
+		job downloadjob.Job,
+	) ([]domainRuntime.RunOrder, error)
+	OrdersOf(
+		ctx context.Context,
+		job downloadjob.Job,
+		declared []domain.Namespace,
+	) ([]domainRuntime.RunOrder, error)
+	Judge(
+		ctx context.Context,
+		job downloadjob.Job,
+	) (target domain.Available, moved bool, err error)
+	Refresh(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error
+	CarryOut(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error
 	Uninstall(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -31,7 +56,7 @@ type Deps interface {
 	) error
 	SyncTargetDeps(
 		ctx context.Context,
-		ns domain.Namespace,
+		job downloadjob.Job,
 		current *domain.Arrow,
 		target *domain.Arrow,
 	) error
@@ -51,16 +76,26 @@ type Deps interface {
 	StopUnneeded(
 		ctx context.Context,
 	)
+	Needs(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+	RetireNeedsOf(
+		ctx context.Context,
+		gone domain.Namespace,
+	) error
 }
 
 type deps struct {
+	*installPlanner
+	*installAwaiter
+	Services
+
 	arrow       Arrow
 	runtime     Runtime
 	graph       Graph
-	brackets    Brackets
+	withdraw    func(ctx context.Context, ns domain.Namespace) error
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
-	deciding    sync.Mutex
-	held        map[domain.Namespace]int
 }
 
 func New(
@@ -68,64 +103,23 @@ func New(
 	runtime Runtime,
 	graph Graph,
 	brackets Brackets,
+	services Services,
+	withdraw func(ctx context.Context, ns domain.Namespace) error,
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) Deps {
 	return &deps{
-		arrow:       arrow,
-		runtime:     runtime,
-		graph:       graph,
-		brackets:    brackets,
-		updateEnded: updateEnded,
-		held:        make(map[domain.Namespace]int),
+		installPlanner: &installPlanner{
+			installOrders: &installOrders{arrow: arrow, runtime: runtime, graph: graph},
+			brackets:      brackets,
+		},
+		installAwaiter: &installAwaiter{runtime: runtime},
+		Services:       services,
+		arrow:          arrow,
+		runtime:        runtime,
+		graph:          graph,
+		withdraw:       withdraw,
+		updateEnded:    updateEnded,
 	}
-}
-
-func (d *deps) Install(
-	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-) (bool, error) {
-	ns, err := d.arrow.ResolveCatalogued(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("install: %w", err)
-	}
-
-	exists, err := d.arrow.Exists(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("install: %w", err)
-	}
-	if !exists {
-		return false, fmt.Errorf("install: %w", apperrors.ErrNotFound)
-	}
-
-	if err := d.arrow.MarkUserInstalled(ctx, ns); err != nil {
-		return false, fmt.Errorf("install: %w", err)
-	}
-
-	state, err := d.runtime.GetState(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("install: get state: %w", err)
-	}
-	if !needsInstall(state) {
-		return false, d.installDeps(ctx, ns)
-	}
-
-	closeBracket, err := d.brackets.Open(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("install: %w", err)
-	}
-	defer closeBracket()
-	if err := d.advanceToAvailable(ctx, ns); err != nil {
-		return false, fmt.Errorf("install: %w", err)
-	}
-	if err := d.installDeps(ctx, ns); err != nil {
-		return false, err
-	}
-	began, err := d.beginInstallHeld(ctx, ns, vars)
-	if err != nil {
-		return false, fmt.Errorf("install: %w", err)
-	}
-	return began, nil
 }
 
 func (d *deps) Uninstall(
@@ -144,6 +138,13 @@ func (d *deps) Uninstall(
 	}
 	if hasDeps {
 		return d.refuseUninstall(ctx, ns)
+	}
+	order := domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodUninstall, Variables: vars}
+	if err := d.runtime.Prepare(ctx, order); err != nil {
+		return fmt.Errorf("uninstall: %w", err)
+	}
+	if err := d.withdraw(ctx, ns); err != nil {
+		return fmt.Errorf("uninstall: %w", err)
 	}
 	return d.runtime.BeginUninstall(ctx, ns, vars)
 }

@@ -109,6 +109,12 @@ func (m *Vault) WorkDir(
 	return m.WorkDirValue, m.WorkDirErr
 }
 
+func (m *Vault) WorkDirPath(
+	_ domain.Namespace,
+) (string, error) {
+	return m.WorkDirValue, m.WorkDirErr
+}
+
 func (m *Vault) FindWorkDir(
 	ctx context.Context,
 	ns domain.Namespace,

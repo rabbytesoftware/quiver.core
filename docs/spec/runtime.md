@@ -289,7 +289,7 @@ sequenceDiagram
 
 ### After a restart
 
-`runtimeRepository.Start(ctx)`, called once when Core starts, invokes `RecoverTransients`. It looks at every row that wasn't at rest and at the process on record. **A process counts only if its number and its birth are both the same** (`wizard.IsSameProcess`). Rows are looked at eight at a time. Ending a process that was left behind can take half a minute, so it goes on after Core serves, and the row changes when the process has ended.
+`runtimeRepository.Start(ctx)`, called once when Core starts, invokes `RecoverTransients`. It looks at every row that wasn't at rest and at the process on record. **A process counts only if its number and its birth are both the same**, and a program counts as long as one of its processes lives (`wizard.Living`). Rows are looked at eight at a time. Ending a process that was left behind can take half a minute, so it goes on after Core serves, and the row changes when the process has ended.
 
 ```mermaid
 flowchart TD
@@ -300,7 +300,8 @@ flowchart TD
     EndSide --> State{rt.State?}
     State -->|running| Same{same process?}
     State -->|stopping| SameStop{same process?}
-    State -->|install, update, uninstall, draining| Lost[end the process if its step had an interface]
+    State -->|install, update, uninstall| Changing[end the process of its step]
+    State -->|draining| Lost[end the process if its step had an interface]
     State -->|at rest| Skip[nothing]
     Same -->|no| Interrupted[RecoverInterrupted]
     Same -->|yes, with an interface| EndIt[end it]
@@ -309,6 +310,8 @@ flowchart TD
     SameStop -->|yes, with an interface| EndIt
     SameStop -->|yes| Adopt[stop.TakeBack: running again, with the run that was being stopped]
     EndIt --> Interrupted
+    Changing --> Interrupted
+    Changing -->|it can't be ended| Failed[AdvanceStep and EndExecution: failed]
     Lost --> Interrupted
 ```
 
@@ -318,15 +321,21 @@ flowchart TD
 | Running, with an interface | The process is ended and the run recorded as interrupted. Nothing can show that interface again. |
 | Stopping, no interface | If the arrow's process is still there, the arrow is running again with it, and Stop can be pressed again. What its stop steps started is left alone: it may be saving something. |
 | Stopping, with an interface | The process is ended. The arrow is stopped. |
-| Install, update or uninstall | Interrupted: the arrow is `absent`. Whether an install or update had already placed an app is recorded before that; without one, and after an uninstall, it isn't known any more. If the step that ran had an interface, its process is ended too. |
+| Install or update | The process of the step that ran is ended, with an interface or without one: nobody follows it any more, and it would go on writing into the arrow's folder. The row keeps its state until then. Then it is interrupted: `absent` after an install, `ready` after an update, because the files and the person's data are still there. |
+| Uninstall | The process of the step that ran is ended in the same way, and then it is interrupted. The arrow is `ready`, for the same reason. The exception is an arrow the person did not install (`UserInstalled` is false on its row), which is a dependency being taken away: it is `absent`, so the next arrow that needs it installs it anew. |
 | A method beside the arrow | Recorded as cancelled, and its process is ended. |
 | Running or stopping, the process is gone, nobody holds the number of its group, and others of the group go on | A launcher ended while Core was away. Those that began after the first process of the run, with one among them that is the arrow's by its program, its folder or its arguments, are the program: the row names the oldest and is treated like the others above. On macOS and Linux only. On Windows the job is gone with Core's last handle on it, so nobody can tell who belonged to it. |
 | The process is gone, or is another one | Interrupted. Nothing is ended. |
+| An install, an update or an uninstall whose steps had all ended | Core was killed before it wrote the end. It is concluded as the success it was, once every row was looked at: the catalogue is stamped and `EndExecution` sent. |
+| The row can't be read just now, or what recovery found can't be written | Looked at again when the job runner wakes, and before any order for the arrow. |
+| Nobody can decode the row | Logged and left as it is. A download job of that arrow says what to do ([usecases.md § Crash recovery](usecases.md#5-crash-recovery)). |
 | Saved by a version without births, and the number is in use by the arrow's program | It gets its birth and is treated like the others above. It is the arrow's when it started before the event that saved the number, that event wasn't one of a stop step, and it, or one it started, is a program from the arrow's folder or the app placed elsewhere, works in one of those folders, or has an argument that is an absolute path inside them, also through a link into them or out of them, like a script that an interpreter from elsewhere runs. Windows tells nobody where another process works, so there a script with a relative path stays one that nobody can tell. |
 | Saved by a version without births, and the number was certainly given anew since, to one that isn't the arrow's | The number is free: interrupted, like one whose process is gone. So is a `detached` row. On macOS and Windows the system keeps when a process began, so one that began after the number was saved has it anew. Linux counts from its start and follows the clock of the machine, so there the number has to be saved before numbers began to be given, which is when process 1 began: the start of the machine or of the container. A clock that is set forward by more than the time from that start to the saving can't be told from a restart; one that was given again without a restart stays `detached` until that process ends. |
 | Saved by a version without births, and nobody can tell, the system can't be read, or a stop step may have written the number | Marked `detached`, with the number and the arrow's folder kept. |
 
-A process that can't be ended is named in the log. A running or stopping arrow is then taken back, so Stop can be tried; any other row is recorded as interrupted.
+A process that can't be ended is named in the log. A running or stopping arrow is then taken back, so Stop can be tried. An install, an update or an uninstall ends as `failed` instead of interrupted: its step holds the reason with the number of the process, in the row's last return, where the person sees why and can end that process and order it again. Until that process is gone every order for the arrow is refused (`program_left`, from `internal/remnant`). The state is the one a failed run leaves: `absent` after an install, `ready` otherwise, also for a dependency being taken away. A method beside the arrow fails in the same way.
+
+Before an install, an update or an uninstall leaves its row in any of these ways, it is recorded whether the arrow has an app now, by the same rule as for a run that Core sees end ([commands.md § `RecordApp`](commands.md#recordapp-arrowapp_recorded)).
 
 A row that was running and is taken back doesn't change, so no event follows. Clients read it when they connect.
 
@@ -335,7 +344,7 @@ A row that was running and is taken back doesn't change, so no event follows. Cl
 Recovering the rows comes first. Then two things follow:
 
 - **Ports.** A row that is taken back keeps the names of the ports its run opens, so following its process asks for them again and they stay open. The renewal of open ports starts once that is settled, so a server that went on never loses its port in between. Its first round closes every port the last Core left open that no run of this process needs. The one exception is a program with an interface that couldn't be ended: it is followed only after the wait for its end, and its ports open again then. It doesn't look at the rows, so a port whose arrow is unknown is closed too. It happens beside the start of Core, which never waits for a router.
-- **Services.** A row that is taken back is still known as a service. One that Quiver started for an arrow that has ended is stopped. That is looked at once after the rows, and again after each process that was ended later (`WithLateEnds`), because only then its row says that nothing needs its services.
+- **Services.** A row that is taken back is still known as a service. One that Quiver started for an arrow that has ended is stopped. That is looked at once after the rows, and again after each process that was ended later (`WithLateEnds`, handed to `lifecycle.OnEndedLate`), because only then its row says that nothing needs its services.
 
 `RecordDetached` clears the execution, and with it the names of the ports and whether the arrow was started as a service. Only a row whose process has no recorded birth ends there, and those were written before ports and services were recorded. So the ports of a detached arrow are closed although it still runs: Core can't tell when it ends, and an open port must never outlive the program behind it. A detached service is left for the person to stop.
 

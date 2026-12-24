@@ -15,7 +15,6 @@ import (
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	appMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	runtimeMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -43,8 +42,13 @@ func newTestAsynxRuntime(
 
 func successAssembler() *runtimeMocks.MockAssembler {
 	return &runtimeMocks.MockAssembler{
-		AssembleFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) (assembler.ResolvedExecution, error) {
-			return assembler.ResolvedExecution{
+		AssembleFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			_ string,
+			_ map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
+			return domainRuntime.ResolvedExecution{
 				Steps: domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
 			}, nil
 		},
@@ -60,14 +64,27 @@ func errorAssembler(
 			_ domain.Namespace,
 			_ string,
 			_ map[string]string,
-		) (assembler.ResolvedExecution, error) {
-			return assembler.ResolvedExecution{}, err
+		) (domainRuntime.ResolvedExecution, error) {
+			return domainRuntime.ResolvedExecution{}, err
 		},
 	}
 }
 
 func testNs() domain.Namespace {
 	return domain.Namespace("github.com/user/repo@v1.0.0")
+}
+
+func installOrder(
+	ns domain.Namespace,
+) domainRuntime.RunOrder {
+	return domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodInstall}
+}
+
+func updateOrder(
+	ns domain.Namespace,
+	targetRef string,
+) domainRuntime.RunOrder {
+	return domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodUpdate, TargetRef: targetRef}
 }
 
 func seedRunningRuntime(
@@ -134,7 +151,7 @@ func TestBeginInstall_Success(
 
 	repo := launch.New(axRuntime, successAssembler(), absent)
 
-	err := repo.BeginInstall(context.Background(), ns, nil)
+	err := repo.BeginInstall(context.Background(), installOrder(ns))
 	require.NoError(t, err)
 }
 
@@ -145,7 +162,7 @@ func TestBeginInstall_AssemblerError(
 
 	repo := launch.New(axRuntime, errorAssembler(apperrors.ErrNotFound), absent)
 
-	err := repo.BeginInstall(context.Background(), testNs(), nil)
+	err := repo.BeginInstall(context.Background(), installOrder(testNs()))
 	require.Error(t, err)
 }
 
@@ -157,10 +174,10 @@ func TestBeginInstall_StateViolation(
 
 	repo := launch.New(axRuntime, successAssembler(), absent)
 
-	err := repo.BeginInstall(context.Background(), ns, nil)
+	err := repo.BeginInstall(context.Background(), installOrder(ns))
 	require.NoError(t, err)
 
-	err = repo.BeginInstall(context.Background(), ns, nil)
+	err = repo.BeginInstall(context.Background(), installOrder(ns))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
@@ -177,8 +194,8 @@ func TestBeginUninstall_Success(
 			_ domain.Namespace,
 			_ string,
 			_ map[string]string,
-		) (assembler.ResolvedExecution, error) {
-			return assembler.ResolvedExecution{
+		) (domainRuntime.ResolvedExecution, error) {
+			return domainRuntime.ResolvedExecution{
 				Steps: domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
 			}, nil
 		},
@@ -245,7 +262,7 @@ func TestBeginInstall_SendError_Generic(
 
 	_ = axRuntime.Shutdown(context.Background())
 
-	err := repo.BeginInstall(context.Background(), testNs(), nil)
+	err := repo.BeginInstall(context.Background(), installOrder(testNs()))
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, apperrors.ErrStateViolation)
 }
@@ -278,8 +295,8 @@ func TestBeginStop_AssemblerMethodNotFound_FallsBackToEmptySteps(
 			_ domain.Namespace,
 			_ string,
 			_ map[string]string,
-		) (assembler.ResolvedExecution, error) {
-			return assembler.ResolvedExecution{}, apperrors.ErrMethodNotFound
+		) (domainRuntime.ResolvedExecution, error) {
+			return domainRuntime.ResolvedExecution{}, apperrors.ErrMethodNotFound
 		},
 	}
 
@@ -303,8 +320,8 @@ func TestBeginStop_AssemblerGenericError_ReturnsError(
 			_ domain.Namespace,
 			_ string,
 			_ map[string]string,
-		) (assembler.ResolvedExecution, error) {
-			return assembler.ResolvedExecution{}, errors.New("assembler internal error")
+		) (domainRuntime.ResolvedExecution, error) {
+			return domainRuntime.ResolvedExecution{}, errors.New("assembler internal error")
 		},
 	}
 
@@ -424,7 +441,7 @@ func TestBeginUpdate_Success(
 	repo := launch.New(axRuntime, successAssembler(), absent)
 	seedReadyRuntime(t, axRuntime, ns)
 
-	require.NoError(t, repo.BeginUpdate(context.Background(), ns, nil, ""))
+	require.NoError(t, repo.BeginUpdate(context.Background(), updateOrder(ns, "")))
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
 	require.NoError(t, err)
@@ -443,8 +460,8 @@ func TestBeginUpdate_StoresResolvedVariables(
 			_ domain.Namespace,
 			_ string,
 			_ map[string]string,
-		) (assembler.ResolvedExecution, error) {
-			return assembler.ResolvedExecution{
+		) (domainRuntime.ResolvedExecution, error) {
+			return domainRuntime.ResolvedExecution{
 				Steps: domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
 				Variables: map[string]string{
 					"WORKDIR":                  "/resolved/workdir",
@@ -456,9 +473,9 @@ func TestBeginUpdate_StoresResolvedVariables(
 	repo := launch.New(axRuntime, asm, absent)
 	seedReadyRuntime(t, axRuntime, ns)
 
-	require.NoError(t, repo.BeginUpdate(context.Background(), ns, map[string]string{
-		"QUIVER_RELEASE_ASSET_URL": "http://example.invalid/asset",
-	}, ""))
+	order := updateOrder(ns, "")
+	order.Variables = map[string]string{"QUIVER_RELEASE_ASSET_URL": "http://example.invalid/asset"}
+	require.NoError(t, repo.BeginUpdate(context.Background(), order))
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
 	require.NoError(t, err)
@@ -473,7 +490,7 @@ func TestBeginUpdate_AssemblerError(
 	axRuntime := newTestAsynxRuntime(t)
 	repo := launch.New(axRuntime, errorAssembler(apperrors.ErrMethodNotFound), absent)
 
-	err := repo.BeginUpdate(context.Background(), testNs(), nil, "")
+	err := repo.BeginUpdate(context.Background(), updateOrder(testNs(), ""))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrMethodNotFound)
 }
@@ -484,7 +501,7 @@ func TestBeginUpdate_Absent_StateViolation(
 	axRuntime := newTestAsynxRuntime(t)
 	repo := launch.New(axRuntime, successAssembler(), absent)
 
-	err := repo.BeginUpdate(context.Background(), testNs(), nil, "")
+	err := repo.BeginUpdate(context.Background(), updateOrder(testNs(), ""))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
@@ -503,7 +520,7 @@ func TestBeginUpdate_SendError_Generic(
 	}
 	repo := launch.New(ax, successAssembler(), absent)
 
-	err := repo.BeginUpdate(context.Background(), testNs(), nil, "")
+	err := repo.BeginUpdate(context.Background(), updateOrder(testNs(), ""))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, sendErr)
 }
@@ -526,85 +543,42 @@ func TestBeginStop_PipelineFailedEveryTime_StateViolation(
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func updatableArrow(
-	ns domain.Namespace,
-	available *domain.Available,
-) *domain.Arrow {
-	return &domain.Arrow{
-		Namespace: ns,
-		Resolved:  domain.Resolved{Ref: "v1.2.0", Commit: "old"},
-		Available: available,
-		Targets: map[domain.OS]domain.Target{
-			domain.OSDarwinARM64: {
-				Lifecycle: domain.TargetLifecycle{
-					Update: domainStep.StepList{
-						domainStep.NewRunStep("update", "echo ${REF}", false, "", true),
-					},
-				},
-			},
-		},
-	}
+type orderedAssembler struct {
+	*runtimeMocks.MockAssembler
+
+	order domainRuntime.RunOrder
 }
 
-func TestBeginUpdate_RefVariable(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name      string
-		available *domain.Available
-		target    string
-		wantRef   string
-	}{
-		{name: "target ref", available: &domain.Available{Ref: "v1.3.0", Commit: "new"}, target: "v1.3.0", wantRef: "v1.3.0"},
-		{name: "a newer available does not replace the target", available: &domain.Available{Ref: "v1.4.0", Commit: "newer"}, target: "v1.3.0", wantRef: "v1.3.0"},
-		{name: "no target falls back to resolved", available: &domain.Available{Ref: "v1.4.0", Commit: "newer"}, target: "", wantRef: "v1.2.0"},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(
-			t *testing.T,
-		) {
-			ax := newTestAsynxRuntime(t)
-			ns := domain.Namespace("github.com/user/crowbar@stable")
-			getArrow := alwaysArrow(updatableArrow(ns, tc.available))
-			repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64), absent)
-			seedReadyRuntime(t, ax, ns)
-
-			require.NoError(t, repo.BeginUpdate(context.Background(), ns, nil, tc.target))
-
-			got, err := ax.Get(context.Background(), ns.String())
-			require.NoError(t, err)
-			require.NotNil(t, got.Execution)
-			assert.Equal(t, tc.wantRef, got.Execution.Variables[domain.VarRef])
-		})
-	}
+func (a *orderedAssembler) Assemble(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) (domainRuntime.ResolvedExecution, error) {
+	a.order = order
+	return a.MockAssembler.Assemble(ctx, order)
 }
 
-func alwaysArrow(
-	arrow *domain.Arrow,
-) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
-	return func(
-		context.Context,
-		domain.Namespace,
-	) (*domain.Arrow, error) {
-		return arrow, nil
-	}
-}
-
-func TestBeginUpdate_CatalogReadFails_ReturnsError(
+func TestBeginUpdate_HandsItsOrderOn(
 	t *testing.T,
 ) {
 	ax := newTestAsynxRuntime(t)
-	ns := domain.Namespace("github.com/user/crowbar@stable")
-	getArrow := func(
-		context.Context,
-		domain.Namespace,
-	) (*domain.Arrow, error) {
-		return nil, assert.AnError
-	}
-	repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64), absent)
-	seedReadyRuntime(t, ax, ns)
+	seedReadyRuntime(t, ax, testNs())
+	asm := &orderedAssembler{MockAssembler: successAssembler()}
+	order := updateOrder(testNs(), "v1.3.0")
 
-	require.ErrorIs(t, repo.BeginUpdate(context.Background(), ns, nil, "v1.3.0"), assert.AnError)
+	require.NoError(t, launch.New(ax, asm, absent).BeginUpdate(t.Context(), order))
+
+	assert.Equal(t, order, asm.order)
+}
+
+func TestBeginUpdate_CannotBeAssembled_ReturnsError(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntime(t)
+	seedReadyRuntime(t, ax, testNs())
+
+	err := launch.New(ax, errorAssembler(assert.AnError), absent).BeginUpdate(t.Context(), updateOrder(testNs(), "v1.3.0"))
+
+	require.ErrorIs(t, err, assert.AnError)
 }
 
 func absent(
@@ -624,9 +598,9 @@ func TestReassemble_KeepsTheAnswersAndDropsWhatQuiverComputed(
 			_ domain.Namespace,
 			_ string,
 			vars map[string]string,
-		) (assembler.ResolvedExecution, error) {
+		) (domainRuntime.ResolvedExecution, error) {
 			got = vars
-			return assembler.ResolvedExecution{Steps: domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)}}, nil
+			return domainRuntime.ResolvedExecution{Steps: domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)}}, nil
 		},
 	}
 	repo := launch.New(newTestAsynxRuntime(t), asm, absent)
@@ -675,6 +649,131 @@ func TestStateViolation_NamesTheOperationAndTheCurrentState(
 	}
 }
 
+func TestPrepare_ByTheStateOfTheArrow(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		order   domainRuntime.RunOrder
+		state   domain.ArrowState
+		wantErr error
+	}{
+		{"install an absent arrow", installOrder(testNs()), domain.ArrowStateAbsent, nil},
+		{"install a removed arrow", installOrder(testNs()), domain.ArrowStateRemoved, nil},
+		{"install an installed arrow", installOrder(testNs()), domain.ArrowStateReady, apperrors.NewStateViolation("install", "ready")},
+		{"update an outdated arrow", updateOrder(testNs(), "v2"), domain.ArrowStateOutdated, nil},
+		{"update an arrow that is up to date", updateOrder(testNs(), "v2"), domain.ArrowStateReady, nil},
+		{"update a running arrow", updateOrder(testNs(), "v2"), domain.ArrowStateRunning, nil},
+		{"update an absent arrow", updateOrder(testNs(), "v2"), domain.ArrowStateAbsent, apperrors.NewStateViolation("update", "absent")},
+		{"update an arrow that updates", updateOrder(testNs(), "v2"), domain.ArrowStateUpdating, apperrors.NewStateViolation("update", "updating")},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ax := newTestAsynxRuntime(t)
+
+			err := launch.New(ax, successAssembler(), always(tc.state)).Prepare(t.Context(), tc.order)
+
+			assert.Equal(t, tc.wantErr, err)
+			exists, existsErr := ax.Exists(t.Context(), testNs().String())
+			require.NoError(t, existsErr)
+			assert.False(t, exists, "preparing begins nothing")
+		})
+	}
+}
+
+func always(
+	state domain.ArrowState,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return &domainRuntime.ArrowRuntime{Ref: ns, State: state}, nil
+	}
+}
+
+func TestPrepare_AMethodRunsBeside_IsRefused(
+	t *testing.T,
+) {
+	beside := func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return &domainRuntime.ArrowRuntime{
+			Ref: ns, State: domain.ArrowStateReady, SideRun: &domainRuntime.Execution{Method: "backup"},
+		}, nil
+	}
+	order := domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodUninstall}
+
+	err := launch.New(newTestAsynxRuntime(t), successAssembler(), beside).Prepare(t.Context(), order)
+
+	require.ErrorIs(t, err, apperrors.ErrMethodRunning)
+}
+
+func TestPrepare_Fails(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntime(t)
+
+	err := launch.New(ax, errorAssembler(apperrors.ErrMissingVariable), absent).Prepare(t.Context(), installOrder(testNs()))
+	require.ErrorIs(t, err, apperrors.ErrMissingVariable)
+
+	unknown := func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return nil, assert.AnError
+	}
+	err = launch.New(ax, successAssembler(), unknown).Prepare(t.Context(), installOrder(testNs()))
+	require.ErrorIs(t, err, assert.AnError)
+}
+
+func TestBegin_KeepsTheJobAndItsHoldingFolder(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		begin func(repo launch.Launch, order domainRuntime.RunOrder) error
+		order domainRuntime.RunOrder
+		seed  func(t *testing.T, ax asynx.Asynx[domainRuntime.ArrowRuntime], ns domain.Namespace)
+	}{
+		{
+			"install",
+			func(repo launch.Launch, order domainRuntime.RunOrder) error {
+				return repo.BeginInstall(t.Context(), order)
+			},
+			installOrder(testNs()),
+			func(*testing.T, asynx.Asynx[domainRuntime.ArrowRuntime], domain.Namespace) {},
+		},
+		{
+			"update",
+			func(repo launch.Launch, order domainRuntime.RunOrder) error {
+				return repo.BeginUpdate(t.Context(), order)
+			},
+			updateOrder(testNs(), "v2"),
+			seedReadyRuntime,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ax := newTestAsynxRuntime(t)
+			tc.seed(t, ax, testNs())
+			order := tc.order
+			order.JobID, order.Holding = "job-1", "/held"
+
+			require.NoError(t, tc.begin(launch.New(ax, successAssembler(), absent), order))
+
+			got, err := ax.Get(t.Context(), testNs().String())
+			require.NoError(t, err)
+			assert.Equal(t, "job-1", got.Execution.JobID)
+			assert.Equal(t, "/held", got.Execution.Holding)
+		})
+	}
+}
+
 func reads(
 	ax asynx.Asynx[domainRuntime.ArrowRuntime],
 ) func(
@@ -691,14 +790,14 @@ func reads(
 }
 
 func assembles(
-	resolved assembler.ResolvedExecution,
+	resolved domainRuntime.ResolvedExecution,
 ) *runtimeMocks.MockAssembler {
 	return &runtimeMocks.MockAssembler{AssembleFn: func(
 		context.Context,
 		domain.Namespace,
 		string,
 		map[string]string,
-	) (assembler.ResolvedExecution, error) {
+	) (domainRuntime.ResolvedExecution, error) {
 		return resolved, nil
 	}}
 }
@@ -757,7 +856,7 @@ func TestBeginExecution_EveryStateAgainstEveryMethod(
 			ax := newTestAsynxRuntime(t)
 			_, err := ax.Send(t.Context(), setRuntimeStateCmd{ns: testNs(), state: tc.state})
 			require.NoError(t, err)
-			repo := launch.New(ax, assembles(assembler.ResolvedExecution{AvailableIn: tc.available}), reads(ax))
+			repo := launch.New(ax, assembles(domainRuntime.ResolvedExecution{AvailableIn: tc.available}), reads(ax))
 
 			began := repo.BeginExecution(t.Context(), testNs(), "backup", nil)
 
@@ -775,7 +874,7 @@ func TestBeginExecution_SecondMethodBeside_NamesTheFirst(
 ) {
 	ax := newTestAsynxRuntime(t)
 	seedRunningRuntime(t, ax, testNs())
-	resolved := assembler.ResolvedExecution{AvailableIn: []domain.ArrowState{domain.ArrowStateRunning}}
+	resolved := domainRuntime.ResolvedExecution{AvailableIn: []domain.ArrowState{domain.ArrowStateRunning}}
 	repo := launch.New(ax, assembles(resolved), reads(ax))
 	require.NoError(t, repo.BeginExecution(t.Context(), testNs(), "backup", nil))
 
@@ -821,7 +920,7 @@ func TestBeginStop_WithoutSteps_AsksTheProgramToQuit(
 				exec: &domainRuntime.Execution{Method: domain.MethodExecute},
 			})
 			require.NoError(t, err)
-			repo := launch.New(ax, assembles(assembler.ResolvedExecution{Steps: tc.steps}), reads(ax))
+			repo := launch.New(ax, assembles(domainRuntime.ResolvedExecution{Steps: tc.steps}), reads(ax))
 
 			require.NoError(t, repo.BeginStop(t.Context(), testNs()))
 
@@ -834,8 +933,13 @@ func TestBeginStop_WithoutSteps_AsksTheProgramToQuit(
 
 func opensGamePort() *runtimeMocks.MockAssembler {
 	return &runtimeMocks.MockAssembler{
-		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
-			return assembler.ResolvedExecution{Opens: []string{"GAME_PORT"}, WorkDir: "/arrows/game"}, nil
+		AssembleFn: func(
+			context.Context,
+			domain.Namespace,
+			string,
+			map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
+			return domainRuntime.ResolvedExecution{Opens: []string{"GAME_PORT"}, WorkDir: "/arrows/game"}, nil
 		},
 	}
 }
@@ -915,22 +1019,6 @@ func TestCheckExecution_SaysWhetherItCanBeginAndBeginsNothing(
 	}
 }
 
-func TestCheckUpdate_AsksTheAssembler(
-	t *testing.T,
-) {
-	chosen, taken := map[string]string{"GAME_PORT": "25565"}, apperrors.NewPortTaken("GAME_PORT", 25565)
-	var asked []map[string]string
-	asm := &runtimeMocks.MockAssembler{CheckUpdateFn: func(_ context.Context, _ *domain.Arrow, vars map[string]string) error {
-		asked = append(asked, vars)
-		return taken
-	}}
-
-	err := launch.New(newTestAsynxRuntime(t), asm, absent).CheckUpdate(t.Context(), &domain.Arrow{Namespace: testNs()}, chosen)
-
-	require.ErrorIs(t, err, taken)
-	assert.Equal(t, []map[string]string{chosen}, asked)
-}
-
 func TestBegin_OneRunIsAssembledAndBegunBeforeTheNext(
 	t *testing.T,
 ) {
@@ -939,12 +1027,17 @@ func TestBegin_OneRunIsAssembledAndBegunBeforeTheNext(
 	assembling, goOn := make(chan struct{}, 2), make(chan struct{})
 	states := make(chan domain.ArrowState, 2)
 	repo := launch.New(axRuntime, &runtimeMocks.MockAssembler{
-		AssembleFn: func(ctx context.Context, ns domain.Namespace, _ string, _ map[string]string) (assembler.ResolvedExecution, error) {
+		AssembleFn: func(
+			ctx context.Context,
+			ns domain.Namespace,
+			_ string,
+			_ map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
 			assembling <- struct{}{}
 			<-goOn
 			row, err := axRuntime.Get(ctx, ns.String())
 			states <- row.State
-			return assembler.ResolvedExecution{}, err
+			return domainRuntime.ResolvedExecution{}, err
 		},
 	}, absent)
 	begun := make(chan error, 2)
@@ -967,14 +1060,14 @@ func TestBegin_GivesUpWithItsCallerBeforeItsTurn(
 	cancel()
 	repo := launch.New(newTestAsynxRuntime(t), errorAssembler(errors.New("assembled")), absent)
 	testCases := map[string]func() error{
-		"install":   func() error { return repo.BeginInstall(over, testNs(), nil) },
+		"install":   func() error { return repo.BeginInstall(over, installOrder(testNs())) },
 		"execution": func() error { return repo.BeginExecution(over, testNs(), domain.MethodExecute, nil) },
 		"check":     func() error { return repo.CheckExecution(over, testNs(), domain.MethodExecute, nil) },
-		"target":    func() error { return repo.CheckUpdate(over, &domain.Arrow{Namespace: testNs()}, nil) },
+		"prepare":   func() error { return repo.Prepare(over, installOrder(testNs())) },
 		"service":   func() error { return repo.BeginService(over, testNs()) },
 		"stop":      func() error { return repo.BeginStop(over, testNs()) },
 		"uninstall": func() error { return repo.BeginUninstall(over, testNs(), nil) },
-		"update":    func() error { return repo.BeginUpdate(over, testNs(), nil, "") },
+		"update":    func() error { return repo.BeginUpdate(over, updateOrder(testNs(), "")) },
 	}
 	for name, begin := range testCases {
 		t.Run(name, func(t *testing.T) { require.ErrorIs(t, begin(), context.Canceled) })

@@ -39,6 +39,13 @@ type catFuncs struct {
 	listArrows      func(ctx context.Context) ([]models.ArrowView, error)
 }
 
+func nothingTakenAway(
+	context.Context,
+	domain.Namespace,
+) error {
+	return nil
+}
+
 func nothingEnded(
 	context.Context,
 ) {
@@ -79,8 +86,13 @@ func newTestAsynxRuntime(t *testing.T) asynx.Asynx[domainRuntime.ArrowRuntime] {
 
 func successAssembler() *runtimeMocks.MockAssembler {
 	return &runtimeMocks.MockAssembler{
-		AssembleFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) (runtime.ResolvedExecution, error) {
-			return runtime.ResolvedExecution{
+		AssembleFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			_ string,
+			_ map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
+			return domainRuntime.ResolvedExecution{
 				Steps: domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
 			}, nil
 		},
@@ -172,55 +184,7 @@ func TestStart_DoesNotPanic(
 	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	lc.Start(context.Background(), nothingEnded)
-}
-
-func TestShutdown_NilWizard(t *testing.T) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
-
-	err = lc.Shutdown(context.Background())
-	require.NoError(t, err)
-}
-
-func TestShutdown_WizardError(t *testing.T) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-	w := &mocks.Wizard{ShutdownFn: func(_ context.Context) error {
-		return errors.New("wizard shutdown failed")
-	}}
-
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
-
-	err = lc.Shutdown(context.Background())
-	require.Error(t, err)
-}
-
-func TestShutdown_WizardError_StillDrainsAggregate(t *testing.T) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-	wizardErr := errors.New("process refused to stop")
-	w := &mocks.Wizard{ShutdownFn: func(_ context.Context) error { return wizardErr }}
-
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
-
-	require.NoError(t, lc.BeginInstall(context.Background(), testNs(), nil),
-		"the aggregate must accept commands before shutdown")
-
-	err = lc.Shutdown(context.Background())
-	require.Error(t, err)
-	assert.ErrorIs(t, err, wizardErr, "the wizard failure must still surface")
-
-	assert.Error(t, lc.BeginInstall(context.Background(), domain.Namespace("github.com/user/other@v1.0.0"), nil),
-		"the aggregate must be drained even though the wizard failed to stop")
+	lc.Start(context.Background(), nothingEnded, nothingTakenAway)
 }
 
 func shutdownFailures(
@@ -243,58 +207,6 @@ func slowWizard() *mocks.Wizard {
 	}}
 }
 
-func TestShutdown_SlowWizard_HandsTheAggregateALiveContext(t *testing.T) {
-	var aggregateCalled bool
-	var aggregateCtxErr error
-
-	axRuntime := &appMocks.AsynxRuntime{
-		ShutdownFn: func(ctx context.Context) error {
-			aggregateCalled = true
-			aggregateCtxErr = ctx.Err()
-			return nil
-		},
-	}
-	cat := &runtimeMocks.MockArrow{}
-
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, slowWizard(), successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-
-	err = lc.Shutdown(ctx)
-
-	require.ErrorIs(t, err, context.DeadlineExceeded, "the wizard must report that it ran out of time")
-	require.True(t, aggregateCalled, "the aggregate drain must run even after the wizard overruns")
-	assert.NoError(t, aggregateCtxErr,
-		"the aggregate drain must get a share of its own, not the one the wizard spent")
-}
-
-func TestShutdown_SlowWizard_StillDrainsAggregate(t *testing.T) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, slowWizard(), successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
-
-	require.NoError(t, lc.BeginInstall(context.Background(), testNs(), nil),
-		"the aggregate must accept commands before shutdown")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 900*time.Millisecond)
-	defer cancel()
-
-	err = lc.Shutdown(ctx)
-
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Len(t, shutdownFailures(t, err), 1,
-		"only the wizard may overrun: the drain gate and the aggregate keep their own shares")
-
-	assert.Error(t, lc.BeginInstall(context.Background(), domain.Namespace("github.com/user/other@v1.0.0"), nil),
-		"the aggregate must be drained even though the wizard never stopped")
-}
-
 type stalledExecution struct {
 	events chan wizardPkg.Event
 	done   chan struct{}
@@ -309,120 +221,6 @@ func (e *stalledExecution) Left() *domainRuntime.Process {
 
 func (e *stalledExecution) Outcome() domainRuntime.ExecutionOutcome {
 	return domainRuntime.ExecutionOutcomeSuccess
-}
-
-func TestShutdown_StuckDrain_ReturnsWhenContextExpires(
-	t *testing.T,
-) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-
-	stalled := &stalledExecution{
-		events: make(chan wizardPkg.Event),
-		done:   make(chan struct{}),
-	}
-	t.Cleanup(func() { close(stalled.events) })
-
-	w := &mocks.Wizard{
-		StartFn: func(
-			_ context.Context,
-			_ wizardPkg.RunRequest,
-		) wizardPkg.Execution {
-			return stalled
-		},
-		ShutdownFn: func(
-			context.Context,
-		) error {
-			return nil
-		},
-	}
-
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(
-		context.Context,
-	) ([]domain.Namespace, error) {
-		return nil, nil
-	})
-	require.NoError(t, err)
-
-	require.NoError(t, lc.BeginInstall(context.Background(), testNs(), nil))
-	axRuntime.WaitPublish()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-
-	err = lc.Shutdown(ctx)
-
-	require.Error(t, err, "shutdown must return rather than wait on a drain that cannot finish")
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Len(t, shutdownFailures(t, err), 1,
-		"with the wizard and the aggregate stopping cleanly, the stuck drain is the one phase that reports the expiry")
-}
-
-func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(
-	t *testing.T,
-) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-	ns := testNs()
-
-	stalled := &stalledExecution{
-		events: make(chan wizardPkg.Event),
-		done:   make(chan struct{}),
-	}
-	t.Cleanup(func() { close(stalled.events) })
-
-	w := &mocks.Wizard{
-		StartFn: func(
-			_ context.Context,
-			_ wizardPkg.RunRequest,
-		) wizardPkg.Execution {
-			return stalled
-		},
-	}
-
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(
-		context.Context,
-	) ([]domain.Namespace, error) {
-		return nil, nil
-	})
-	require.NoError(t, err)
-
-	seedReadyRuntime(t, axRuntime, ns)
-	require.NoError(t, lc.BeginExecution(context.Background(), ns, domain.MethodExecute, nil))
-	axRuntime.WaitPublish()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-
-	start := time.Now()
-	err = lc.Shutdown(ctx)
-	elapsed := time.Since(start)
-
-	require.NoError(t, err, "shutdown must not wait on a surviving execution's drain")
-	assert.Less(t, elapsed, 250*time.Millisecond,
-		"must return promptly rather than consuming its phase budget waiting on a drain that will never finish")
-}
-
-func TestShutdown_WizardAndDrainFail_ReturnsBothErrors(t *testing.T) {
-	wizardErr := errors.New("process refused to stop")
-	drainErr := errors.New("drain failed")
-	axRuntime := &appMocks.AsynxRuntime{
-		ShutdownFn: func(_ context.Context) error { return drainErr },
-	}
-	w := &mocks.Wizard{ShutdownFn: func(_ context.Context) error { return wizardErr }}
-	cat := &runtimeMocks.MockArrow{}
-
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
-
-	err = lc.Shutdown(context.Background())
-
-	require.Error(t, err)
-	assert.ErrorIs(t, err, wizardErr)
-	assert.ErrorIs(t, err, drainErr)
 }
 
 func TestLifecycleNew_Success(
@@ -545,7 +343,7 @@ func TestStart_WithCatalogListError(
 	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	lc.Start(context.Background(), nothingEnded)
+	lc.Start(context.Background(), nothingEnded, nothingTakenAway)
 }
 
 // ─── emitNamedCmd — helper for subscription tests ────────────────────────────
@@ -762,6 +560,12 @@ func plannedArrow(
 	}
 }
 
+func installOrder(
+	ns domain.Namespace,
+) domainRuntime.RunOrder {
+	return domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodInstall}
+}
+
 func newPlanningRuntime(
 	t *testing.T,
 	getArrow runtime.GetArrowFn,
@@ -784,7 +588,9 @@ func newPlanningRuntime(
 	return lc
 }
 
-func TestBeginInstall_RunsAndRecordsTheStepsTheWizardPlans(t *testing.T) {
+func TestBeginInstall_RunsAndRecordsTheStepsTheWizardPlans(
+	t *testing.T,
+) {
 	ns := testNs()
 	arrow := plannedArrow(ns)
 	started := make(chan wizardPkg.RunRequest, 1)
@@ -800,7 +606,7 @@ func TestBeginInstall_RunsAndRecordsTheStepsTheWizardPlans(t *testing.T) {
 	want := domainStep.NewExposeStep(string(domain.ExposeKindCLI), "tool", "bin/tool")
 	want.MediaIcon = "icon.png"
 
-	require.NoError(t, lc.BeginInstall(context.Background(), ns, nil))
+	require.NoError(t, lc.BeginInstall(context.Background(), installOrder(ns)))
 
 	req := <-started
 	assert.Equal(t, domainStep.Step(want), req.Steps[2])
@@ -814,7 +620,9 @@ func TestBeginInstall_RunsAndRecordsTheStepsTheWizardPlans(t *testing.T) {
 	}
 }
 
-func TestBeginInstall_ArrowUnreadableWhilePlanning_Fails(t *testing.T) {
+func TestBeginInstall_ArrowUnreadableWhilePlanning_Fails(
+	t *testing.T,
+) {
 	ns := testNs()
 	boom := errors.New("catalog closed")
 	reads := 0
@@ -826,7 +634,7 @@ func TestBeginInstall_ArrowUnreadableWhilePlanning_Fails(t *testing.T) {
 		return plannedArrow(ns), nil
 	}, &mocks.Wizard{})
 
-	require.ErrorIs(t, lc.BeginInstall(context.Background(), ns, nil), boom)
+	require.ErrorIs(t, lc.BeginInstall(context.Background(), installOrder(ns)), boom)
 }
 
 func TestOnRuntimePreinstalled_FiresOnMarkReady(
@@ -1058,7 +866,7 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(
 	require.NoError(t, err)
 	defer unsub()
 
-	require.NoError(t, lc.BeginInstall(context.Background(), ns, nil))
+	require.NoError(t, lc.BeginInstall(context.Background(), installOrder(ns)))
 
 	select {
 	case rt := <-ended:
@@ -1125,7 +933,7 @@ func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutR
 	require.NoError(t, err)
 	defer unsub()
 
-	require.NoError(t, lc.BeginInstall(context.Background(), ns, nil))
+	require.NoError(t, lc.BeginInstall(context.Background(), installOrder(ns)))
 
 	select {
 	case rt := <-ended:
@@ -1230,9 +1038,9 @@ func (h *serverHost) begin(
 	t.Helper()
 	switch method {
 	case domain.MethodInstall:
-		return h.repo.BeginInstall(t.Context(), gameServer, nil)
+		return h.repo.BeginInstall(t.Context(), domainRuntime.RunOrder{Namespace: gameServer, Method: method})
 	case domain.MethodUpdate:
-		return h.repo.BeginUpdate(t.Context(), gameServer, nil, "")
+		return h.repo.BeginUpdate(t.Context(), domainRuntime.RunOrder{Namespace: gameServer, Method: method})
 	case domain.MethodStop:
 		return h.repo.BeginStop(t.Context(), gameServer)
 	case domain.MethodUninstall:
@@ -1440,7 +1248,7 @@ func TestStart_AServiceThatIsTakenBackKeepsItsPortsBeforeTheRenewal(
 		ID: "run", Method: domain.MethodExecute, Family: domainRuntime.Family{ProcessID: server}, Ports: []string{"GAME_PORT"}, Service: true,
 	})
 
-	h.repo.Start(t.Context(), nothingEnded)
+	h.repo.Start(t.Context(), nothingEnded, nothingTakenAway)
 
 	assert.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
 	assert.Empty(t, renewingWhenTold)
@@ -1497,7 +1305,7 @@ func TestStart_LeavesClosingWhatNoRunNeedsToTheRenewal(
 	h := hostServer(t, &mocks.Netbridge{OnExpose: func(string, []string) { t.Error("a port was asked for") }})
 	h.be(t, domain.ArrowStateRunning, &domainRuntime.Execution{Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}})
 
-	h.repo.Start(t.Context(), nothingEnded)
+	h.repo.Start(t.Context(), nothingEnded, nothingTakenAway)
 	require.NoError(t, h.repo.Shutdown(t.Context()))
 
 	assert.Equal(t, []string{"start renewal"}, h.nb.Calls())
@@ -1523,7 +1331,7 @@ func TestAwaitStopped_EndsWithTheStopHoweverItEnds(
 	}{
 		{name: "by itself", end: func(t *testing.T, h *serverHost) { (<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess) }},
 		{name: "by a reset", end: func(t *testing.T, h *serverHost) { require.NoError(t, h.repo.Forget(t.Context(), gameServer)) }},
-		{name: "by recovery", end: func(t *testing.T, h *serverHost) { h.repo.Start(t.Context(), nothingEnded) }},
+		{name: "by recovery", end: func(t *testing.T, h *serverHost) { h.repo.Start(t.Context(), nothingEnded, nothingTakenAway) }},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1577,4 +1385,113 @@ func noApp(
 	*bool,
 ) error {
 	return nil
+}
+
+func TestInstall_TheInstallerOfTheLastCoreCannotBeEnded_NothingBeginsUntilItIsGone(
+	t *testing.T,
+) {
+	h := hostServer(t, &mocks.Netbridge{})
+	installer := domainRuntime.ProcessID{PID: 5000, Birth: "1"}
+	var isGone atomic.Bool
+	h.wizard.IsSameFn = func(
+		process domainRuntime.ProcessID,
+	) bool {
+		return process == installer && !isGone.Load()
+	}
+	h.wizard.EndProcessFn = func(
+		context.Context,
+		domainRuntime.Process,
+	) error {
+		return assert.AnError
+	}
+	h.be(t, domain.ArrowStateInstalling, &domainRuntime.Execution{
+		ID: "run-1", Method: domain.MethodInstall, Family: domainRuntime.Family{ProcessID: installer},
+	})
+	over := make(chan struct{}, 1)
+	h.repo.Start(t.Context(), func(
+		context.Context,
+	) {
+		over <- struct{}{}
+	}, nothingTakenAway)
+	<-over
+	order := domainRuntime.RunOrder{Namespace: gameServer, Method: domain.MethodInstall}
+
+	require.ErrorIs(t, h.repo.Prepare(t.Context(), order), apperrors.ErrProgramLeft)
+	require.ErrorIs(t, h.repo.BeginInstall(t.Context(), order), apperrors.ErrProgramLeft)
+	require.ErrorIs(t, h.repo.RequireEnded(t.Context(), gameServer), apperrors.ErrProgramLeft)
+	isGone.Store(true)
+	require.NoError(t, h.repo.BeginInstall(t.Context(), order))
+
+	(<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess)
+}
+
+func TestStop_TheProgramOfTheRunCannotBeEnded_NothingBeginsUntilItIsGone(
+	t *testing.T,
+) {
+	tests := map[string][]string{
+		"the run is over before its stop": {"runtime.stopped.", "runtime.ended."},
+		"the run is over after its stop":  {"runtime.ended.", "runtime.unended_recorded."},
+	}
+	for name, events := range tests {
+		t.Run(name, func(t *testing.T) { checkNothingBegins(t, events) })
+	}
+}
+
+func checkNothingBegins(
+	t *testing.T,
+	events []string,
+) {
+	t.Helper()
+	h := hostServer(t, &mocks.Netbridge{})
+	var isGone atomic.Bool
+	h.wizard.IsSameFn = func(domainRuntime.ProcessID) bool { return !isGone.Load() }
+	h.be(t, domain.ArrowStateReady, nil)
+	require.NoError(t, h.begin(t, domain.MethodExecute))
+	run := <-h.runs
+	require.NoError(t, h.begin(t, domain.MethodStop))
+	ends := endsOf(run, <-h.runs)
+
+	for _, event := range events {
+		h.awaiting(t, event, ends[event])
+	}
+
+	require.ErrorIs(t, h.begin(t, domain.MethodUpdate), apperrors.ErrProgramLeft)
+	require.ErrorIs(t, h.begin(t, domain.MethodUninstall), apperrors.ErrProgramLeft)
+	isGone.Store(true)
+	require.NoError(t, h.begin(t, domain.MethodUninstall))
+	(<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess)
+}
+
+func endWithoutItsProgram(
+	run *mocks.LiveExecution,
+) {
+	run.Emit(wizardPkg.Event{
+		Kind:    wizardPkg.EventKindUnended,
+		Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "1"}}},
+	})
+	run.End(domainRuntime.ExecutionOutcomeFailed)
+}
+
+func endsOf(
+	run *mocks.LiveExecution,
+	stop *mocks.LiveExecution,
+) map[string]func() {
+	return map[string]func(){
+		"runtime.stopped.":          func() { endWithoutItsProgram(run) },
+		"runtime.unended_recorded.": func() { endWithoutItsProgram(run) },
+		"runtime.ended.":            func() { stop.End(domainRuntime.ExecutionOutcomeSuccess) },
+	}
+}
+
+func (h *serverHost) awaiting(
+	t *testing.T,
+	event string,
+	happens func(),
+) {
+	t.Helper()
+	told, stop, err := h.runtimes.Listen(event+gameServer.String(), 1)
+	require.NoError(t, err)
+	defer stop()
+	happens()
+	<-told
 }

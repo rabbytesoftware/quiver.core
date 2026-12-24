@@ -66,7 +66,7 @@ func TestStartedBy_AnArrowsProgram_NeverSeesIt(
 	d := startOldDaemon(t, buildBinaries(t))
 	c := d.client()
 	require.NoError(t, c.SeedArrowManifest(t.Context(), ns, []byte(printsItsEnviron)))
-	_, err := c.ExecuteMethod(t.Context(), ns, "install", nil)
+	_, _, err := c.ExecuteMethod(t.Context(), ns, "install", nil)
 	require.NoError(t, err)
 	d.waitFor(60*time.Second, "the arrow to be installed", func(
 		c *client.Client,
@@ -74,7 +74,7 @@ func TestStartedBy_AnArrowsProgram_NeverSeesIt(
 		rt, err := c.GetRuntime(t.Context(), ns)
 		return err == nil && rt.State == "ready"
 	})
-	_, err = c.ExecuteMethod(t.Context(), ns, "execute", nil)
+	_, _, err = c.ExecuteMethod(t.Context(), ns, "execute", nil)
 	require.NoError(t, err)
 	d.waitFor(60*time.Second, "its program to end", func(
 		c *client.Client,

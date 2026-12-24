@@ -5,11 +5,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/char2cs/asynx"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
@@ -71,6 +73,7 @@ func (c seededRow) EmitEvent(
 type machine struct {
 	mu          sync.Mutex
 	alive       map[int]bool
+	member      int
 	stuck       bool
 	ended       []int
 	closed      []domain.Namespace
@@ -204,6 +207,7 @@ func (m *machine) wizard() *mocks.Wizard {
 		) (domainRuntime.Process, bool) {
 			return m.next(), m.successor != nil
 		},
+		LivingFn:     m.living,
 		EndProcessFn: m.end,
 		AttachFn: func(
 			_ context.Context,
@@ -215,6 +219,22 @@ func (m *machine) wizard() *mocks.Wizard {
 			return m.runs[process.PID]
 		},
 	}
+}
+
+func (m *machine) living(
+	process domainRuntime.Process,
+) *domainRuntime.Process {
+	if !process.IsIdentified() {
+		return nil
+	}
+	if m.member > 0 {
+		process.PID = m.member
+		return &process
+	}
+	if m.alive[process.PID] && process.ProcessID == program(process.PID) {
+		return &process
+	}
+	return nil
 }
 
 func (m *machine) end(
@@ -314,7 +334,7 @@ func recoverRow(
 	_, err := ax.SendWait(t.Context(), seededRow{row: rt})
 	require.NoError(t, err)
 
-	runtimeinternal.RecoverTransients(t.Context(),
+	recoverTransients(t.Context(),
 		func(
 			context.Context,
 		) ([]models.ArrowView, error) {
@@ -325,7 +345,7 @@ func recoverRow(
 		) ([]domain.Namespace, error) {
 			return []domain.Namespace{testNs()}, nil
 		},
-		ax, w, runtimeinternal.WithHooks(hooks), runtimeinternal.WithLateEnds(m.endedLate),
+		ax, w, withHooks(hooks), withLateEnds(m.endedLate),
 	)
 	if m.asked == nil {
 		m.drains.left.Wait()
@@ -474,4 +494,102 @@ func noopMarkLastUsed(
 	at time.Time,
 ) error {
 	return nil
+}
+
+func stoppingOf(
+	stopped *domainRuntime.Execution,
+) domainRuntime.ArrowRuntime {
+	row := rowOf(domain.ArrowStateStopping, domain.MethodStop, 0, plainSteps())
+	row.Execution.Stops = stopped
+	return row
+}
+
+func twoSteps() []domainRuntime.StepProgress {
+	steps := slices.Concat(plainSteps(), plainSteps())
+	steps[0].Status = domainRuntime.StepStatusCompleted
+	steps[1].Index, steps[1].Status = 1, domainRuntime.StepStatusRunning
+	return steps
+}
+
+func failedAtTheSecond(
+	message string,
+) []domainRuntime.StepProgress {
+	steps := twoSteps()
+	steps[1].Status, steps[1].Error = domainRuntime.StepStatusFailed, &message
+	return steps
+}
+
+func noting(
+	noted *[]domain.Namespace,
+	err error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		*noted = append(*noted, ns)
+		return err
+	}
+}
+
+func marking(
+	marked *[]domain.Namespace,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		*marked = append(*marked, ns)
+		return assert.AnError
+	}
+}
+
+type recoverySetup struct {
+	hooks     runtimeinternal.CatalogHooks
+	endedLate func(ctx context.Context)
+	takenAway func(ctx context.Context, ns domain.Namespace) error
+}
+
+func withHooks(
+	hooks runtimeinternal.CatalogHooks,
+) func(*recoverySetup) {
+	return func(s *recoverySetup) { s.hooks = hooks }
+}
+
+func withLateEnds(
+	endedLate func(ctx context.Context),
+) func(*recoverySetup) {
+	return func(s *recoverySetup) { s.endedLate = endedLate }
+}
+
+func withTakenAway(
+	takenAway func(ctx context.Context, ns domain.Namespace) error,
+) func(*recoverySetup) {
+	return func(s *recoverySetup) { s.takenAway = takenAway }
+}
+
+func recoverTransients(
+	ctx context.Context,
+	listArrows func(ctx context.Context) ([]models.ArrowView, error),
+	listRuntimeAggregates func(ctx context.Context) ([]domain.Namespace, error),
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	w wizard.Wizard,
+	changes ...func(*recoverySetup),
+) runtimeinternal.Recovery {
+	setup := &recoverySetup{
+		endedLate: func(context.Context) {},
+		takenAway: func(context.Context, domain.Namespace) error { return nil },
+	}
+	for _, change := range changes {
+		change(setup)
+	}
+	recovery := runtimeinternal.NewRecovery(axRuntime, w, setup.hooks)
+	recovery.RecoverTransients(ctx, listArrows, listRuntimeAggregates, setup.endedLate, setup.takenAway)
+	return recovery
 }

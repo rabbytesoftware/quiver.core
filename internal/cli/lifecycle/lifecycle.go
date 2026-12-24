@@ -54,6 +54,14 @@ func Wait(
 	}
 }
 
+func ResultOf(
+	runtime apidto.ArrowRuntimeDTO,
+	method string,
+	previous apidto.ArrowRuntimeDTO,
+) (res Result, ran bool) {
+	return (&waiter{method: method, previous: previous}).terminal(runtime)
+}
+
 type waiter struct {
 	method   string
 	previous apidto.ArrowRuntimeDTO

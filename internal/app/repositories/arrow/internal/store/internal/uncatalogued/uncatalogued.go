@@ -35,13 +35,24 @@ func (u *uncatalogued) Resolve(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (*domain.Arrow, error) {
-	shared, err, _ := u.flights.Do(ns.String(), func() (any, error) {
+	flight := u.flights.DoChan(ns.String(), func() (any, error) {
 		return u.resolve(context.WithoutCancel(ctx), ns)
 	})
-	if err != nil {
-		return nil, err
+	select {
+	case landed := <-flight:
+		return ownCopy(landed)
+	case <-ctx.Done():
+		return nil, fmt.Errorf("reader resolve manifest: %w", ctx.Err())
 	}
-	arrow := *shared.(*domain.Arrow)
+}
+
+func ownCopy(
+	landed singleflight.Result,
+) (*domain.Arrow, error) {
+	if landed.Err != nil {
+		return nil, landed.Err
+	}
+	arrow := *landed.Val.(*domain.Arrow)
 	return &arrow, nil
 }
 

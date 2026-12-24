@@ -24,20 +24,34 @@ type CollectionEvent struct {
 	domain.Collection
 }
 
-// WebSocketHub is the version-agnostic interface for broadcasting domain
-// aggregates to connected WebSocket clients. Defined here (app layer) so
-// app builders can depend on it without importing the api layer.
 type WebSocketHub interface {
-	BroadcastArrow(ArrowEvent)
-	BroadcastArrowRuntime(runtime domainRuntime.ArrowRuntime)
-	BroadcastCollection(CollectionEvent)
+	BroadcastArrow(
+		evt ArrowEvent,
+	)
+	BroadcastArrowRuntime(
+		rt domainRuntime.ArrowRuntime,
+	)
+	BroadcastCollection(
+		evt CollectionEvent,
+	)
+	BroadcastDownloads(
+		evt DownloadEvent,
+	)
 }
 
-// Subscriber receives domain broadcasts. Implemented by API version WS handlers.
 type Subscriber interface {
-	PushArrow(ArrowEvent)
-	PushArrowRuntime(domainRuntime.ArrowRuntime)
-	PushCollection(CollectionEvent)
+	PushArrow(
+		evt ArrowEvent,
+	)
+	PushArrowRuntime(
+		rt domainRuntime.ArrowRuntime,
+	)
+	PushCollection(
+		evt CollectionEvent,
+	)
+	PushDownloads(
+		evt DownloadEvent,
+	)
 }
 
 // Hub fans out domain broadcasts to all registered Subscribers.
@@ -78,5 +92,15 @@ func (h *Hub) BroadcastCollection(evt CollectionEvent) {
 	defer h.mu.RUnlock()
 	for _, s := range h.subscribers {
 		s.PushCollection(evt)
+	}
+}
+
+func (h *Hub) BroadcastDownloads(
+	evt DownloadEvent,
+) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, s := range h.subscribers {
+		s.PushDownloads(evt)
 	}
 }

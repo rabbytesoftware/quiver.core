@@ -3,6 +3,7 @@ package mocks
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
@@ -19,6 +20,9 @@ type Wizard struct {
 	IsSameFn     func(
 		process domainRuntime.ProcessID,
 	) bool
+	LivingFn func(
+		process domainRuntime.Process,
+	) *domainRuntime.Process
 	RecogniseFn func(
 		ctx context.Context,
 		request wizard.RecogniseRequest,
@@ -43,6 +47,15 @@ type Wizard struct {
 		ctx context.Context,
 		workdir string,
 	) (bool, error)
+	FetchFn func(
+		ctx context.Context,
+		req wizard.RunRequest,
+		report func(progress downloadjob.Progress),
+	) error
+	FetchSizeFn func(
+		ctx context.Context,
+		req wizard.RunRequest,
+	) (downloadjob.Size, error)
 	BlockStart chan struct{}
 }
 
@@ -94,6 +107,18 @@ func (m *Wizard) IsSameProcess(
 		return m.IsSameFn(process)
 	}
 	return false
+}
+
+func (m *Wizard) Living(
+	process domainRuntime.Process,
+) *domainRuntime.Process {
+	if m.LivingFn != nil {
+		return m.LivingFn(process)
+	}
+	if m.IsSameProcess(process.ProcessID) {
+		return &process
+	}
+	return nil
 }
 
 func (m *Wizard) Recognise(
@@ -172,6 +197,27 @@ func (m *Wizard) HasApp(
 		return m.HasAppFn(ctx, workdir)
 	}
 	return false, nil
+}
+
+func (m *Wizard) Fetch(
+	ctx context.Context,
+	req wizard.RunRequest,
+	report func(progress downloadjob.Progress),
+) error {
+	if m.FetchFn != nil {
+		return m.FetchFn(ctx, req, report)
+	}
+	return nil
+}
+
+func (m *Wizard) FetchSize(
+	ctx context.Context,
+	req wizard.RunRequest,
+) (downloadjob.Size, error) {
+	if m.FetchSizeFn != nil {
+		return m.FetchSizeFn(ctx, req)
+	}
+	return downloadjob.Size{}, nil
 }
 
 // doneExecution is an already-finished Execution used by the mock.

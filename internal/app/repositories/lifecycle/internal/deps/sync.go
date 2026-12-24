@@ -4,78 +4,73 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
-// SyncTargetDeps syncs whatever is pending, so a retried update that finds
-// its manifest already staged syncs what the first attempt left pending
-// rather than a diff that is now empty.
 func (d *deps) SyncTargetDeps(
 	ctx context.Context,
-	ns domain.Namespace,
+	job downloadjob.Job,
 	current *domain.Arrow,
 	target *domain.Arrow,
 ) error {
 	diff := d.graph.DiffDeps(current, target)
 	if len(diff.Added) > 0 || len(diff.Removed) > 0 {
-		if err := d.runtime.MarkOutdated(ctx, ns, edgesToNs(diff.Added), edgesToNs(diff.Removed)); err != nil {
+		if err := d.runtime.MarkOutdated(ctx, job.Namespace, edgesToNs(diff.Added), edgesToNs(diff.Removed)); err != nil {
 			return fmt.Errorf("mark outdated: %w", err)
 		}
 	}
 
-	state, err := d.runtime.GetState(ctx, ns)
+	state, err := d.runtime.GetState(ctx, job.Namespace)
 	if err != nil {
 		return fmt.Errorf("get state: %w", err)
 	}
 	if state != domain.ArrowStateOutdated {
 		return nil
 	}
-	return d.syncDeps(ctx, ns)
+	return d.syncDeps(ctx, job)
 }
 
 func (d *deps) syncDeps(
 	ctx context.Context,
-	ns domain.Namespace,
+	job downloadjob.Job,
 ) error {
-	rt, err := d.runtime.GetRuntime(ctx, ns)
+	rt, err := d.runtime.GetRuntime(ctx, job.Namespace)
 	if err != nil {
 		return fmt.Errorf("sync deps: %w", err)
 	}
 	if rt == nil || rt.State != domain.ArrowStateOutdated {
 		return fmt.Errorf("sync deps: %w", apperrors.ErrStateViolation)
 	}
-
-	syncInfo := rt.PendingDepSync
-	if syncInfo == nil {
+	if rt.PendingDepSync == nil {
 		return nil
 	}
 
-	identities, err := d.ensureAddedDeps(ctx, ns, syncInfo.AddedDeps)
+	added := rt.PendingDepSync.AddedDeps
+	identities, err := d.ensureAddedDeps(ctx, job.Namespace, added)
 	if err != nil {
 		return err
 	}
-	_, err = d.graph.Resolve(ctx, ns)
+	_, err = d.graph.Resolve(ctx, job.Namespace)
 	if errors.Is(err, deptree.ErrCyclicDependency) {
 		return fmt.Errorf("sync deps: %w: %w", apperrors.ErrInvalidManifest, err)
 	}
-	for _, declared := range syncInfo.AddedDeps {
-		err = d.installOneDep(ctx, identities[declared])
-		if err != nil {
+
+	for _, declared := range added {
+		if err := d.installOneDep(ctx, job, identities[declared]); err != nil {
 			return err
 		}
 	}
-	for _, declared := range syncInfo.RemovedDeps {
+	for _, declared := range rt.PendingDepSync.RemovedDeps {
 		d.retireRemovedDep(ctx, declared)
 	}
-
 	return nil
 }
 
-// ensureAddedDeps catalogues the dependencies a row gained and returns the
-// identity each declaration installs. A row that gained itself is refused.
 func (d *deps) ensureAddedDeps(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -95,9 +90,6 @@ func (d *deps) ensureAddedDeps(
 	return identities, nil
 }
 
-// retireRemovedDep uninstalls, or stops, a dependency a row no longer
-// declares once nothing else needs it. The declaration is mapped onto the
-// row the catalog holds it under, since it may spell a commit in another case.
 func (d *deps) retireRemovedDep(
 	ctx context.Context,
 	declared domain.Namespace,
@@ -118,18 +110,8 @@ func (d *deps) retireRemovedDep(
 	if stateErr != nil {
 		return
 	}
-	switch depState {
-	case domain.ArrowStateReady, domain.ArrowStateOutdated:
-		_ = d.runtime.BeginUninstall(ctx, depNs, nil)
-	case domain.ArrowStateRunning, domain.ArrowStateStopping:
-		_ = d.runtime.BeginStop(ctx, depNs)
-	case domain.ArrowStateAbsent,
-		domain.ArrowStateInstalling,
-		domain.ArrowStateUpdating,
-		domain.ArrowStateDraining,
-		domain.ArrowStateDetached,
-		domain.ArrowStateUninstalling,
-		domain.ArrowStateRemoved:
+	if err := d.retire(ctx, depNs, depState); err != nil {
+		slog.InfoContext(ctx, "retire a dependency its parent gave up", "ns", depNs, "err", err)
 	}
 }
 

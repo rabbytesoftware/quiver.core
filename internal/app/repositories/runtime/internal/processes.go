@@ -26,12 +26,12 @@ type processes interface {
 		ctx context.Context,
 		process domainRuntime.Process,
 	) (domainRuntime.Process, bool)
-	IsSameProcess(
-		process domainRuntime.ProcessID,
-	) bool
+	Living(
+		process domainRuntime.Process,
+	) *domainRuntime.Process
 }
 
-func (r *recovery) whose(
+func (r *recoverer) whose(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,

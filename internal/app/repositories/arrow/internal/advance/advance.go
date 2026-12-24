@@ -25,6 +25,7 @@ type Advancer interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
 	) error
 	Adopt(
 		ctx context.Context,
@@ -57,6 +58,11 @@ type Advancer interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
+	) (manifest.Fetched, error)
+	InstalledManifest(
+		ctx context.Context,
+		ns domain.Namespace,
 	) (manifest.Fetched, error)
 	StageTarget(
 		ctx context.Context,
@@ -79,7 +85,7 @@ type advancer struct {
 	axArrow  asynx.Asynx[domain.Arrow]
 	vault    vault.Vault
 	manifold manifold.Manifold
-	// syncBadge pushes the row's Available onto the runtime badge.
+
 	syncBadge func(ctx context.Context, ns domain.Namespace)
 }
 
@@ -106,14 +112,11 @@ func (a *advancer) identityExists(
 	return a.axArrow.Exists(ctx, identity.String())
 }
 
-// Advance fetches the manifest at target's commit, replaces the cached one —
-// the cache is keyed by the row's identity, which a rolling selector keeps
-// across commits — and moves the row to target. A git-only advance has no
-// asset checksum, so its fingerprint is the commit.
 func (a *advancer) Advance(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
+	known *manifest.Fetched,
 ) error {
 	if target.Commit == "" {
 		return fmt.Errorf("advance %s: target has no commit: %w", ns, apperrors.ErrInvalidNamespace)
@@ -127,16 +130,16 @@ func (a *advancer) Advance(
 		return fmt.Errorf("advance %s: %w", ns, apperrors.ErrNotFound)
 	}
 
-	m, raw, filename, err := a.manifestAt(ctx, ns, target, true)
+	read, err := a.targetOnce(ctx, ns, target, known)
 	if err != nil {
-		return fmt.Errorf("advance %s: %w", ns, MapResolveErr(err))
-	}
-
-	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, raw, filename, target)); err != nil {
 		return fmt.Errorf("advance %s: %w", ns, err)
 	}
 
-	return a.sendAdvance(ctx, ns, m, domain.Resolved{
+	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(read.Arrow, read.Raw, read.Filename, target)); err != nil {
+		return fmt.Errorf("advance %s: %w", ns, err)
+	}
+
+	return a.sendAdvance(ctx, ns, read.Arrow, domain.Resolved{
 		Ref:         target.Ref,
 		Commit:      target.Commit,
 		Fingerprint: target.Commit,
@@ -263,9 +266,6 @@ func manifestOf(
 	}
 }
 
-// replaceCachedManifest deletes before writing because PutArrow only
-// overwrites a file of the same name: a manifest cached as ARROW.md would
-// otherwise survive next to a replacement named arrow.yaml.
 func (a *advancer) replaceCachedManifest(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -273,6 +273,9 @@ func (a *advancer) replaceCachedManifest(
 ) error {
 	if err := a.vault.DeleteArrow(ctx, ns); err != nil {
 		return fmt.Errorf("purge cached manifest: %w", err)
+	}
+	if len(file.Content) == 0 {
+		return nil
 	}
 	if err := a.vault.PutArrow(ctx, ns, file); err != nil {
 		return arrowstore.CacheError(err)
@@ -373,21 +376,11 @@ func cacheableAt(
 	return file
 }
 
-// manifestAt is ns's manifest at target's commit. reuse takes the copy the
-// vault holds for that exact commit when there is one; a refresh that must
-// see what the host serves now passes false. A definitive absence is
-// recorded so a version check stops offering the target.
 func (a *advancer) manifestAt(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
-	reuse bool,
 ) (*domain.Arrow, []byte, string, error) {
-	if reuse {
-		if m, file, ok := a.store.CachedAtCommit(ctx, ns, target); ok {
-			return m, file.Content, file.Filename, nil
-		}
-	}
 	m, raw, filename, err := a.manifold.ResolveArrowAtCommit(ctx, ns, target.Ref, target.Commit)
 	if err == nil {
 		return m, raw, filename, nil

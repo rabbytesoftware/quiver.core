@@ -5,12 +5,18 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
+	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	appMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
@@ -160,4 +166,58 @@ func TestForget_WhatTheArrowPrintedGoesOnlyWithIt(
 			assert.Equal(t, tc.want, kept.owners)
 		})
 	}
+}
+
+func startedOver(
+	t *testing.T,
+	spoiled string,
+) bind.Bound[domainRuntime.ArrowRuntime] {
+	t.Helper()
+	events, err := sqlite.NewEventStore(":memory:")
+	require.NoError(t, err)
+	snapshots, err := sqlite.NewSnapshotStore(":memory:")
+	require.NoError(t, err)
+	require.NoError(t, events.Atomically(t.Context(), func(
+		tx asynxModels.Tx,
+	) error {
+		require.NoError(t, tx.EnqueueDelivery(t.Context(), spoiled, 1))
+		return tx.Append(t.Context(), "events:"+spoiled, 1, []byte("not a fact"))
+	}))
+	ax, err := bind.Build(asynx.New[domainRuntime.ArrowRuntime]().WithEventStore(events).WithSnapshotStore(snapshots), events, snapshots)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, ax.Shutdown(context.Background())) })
+	ax.Ready()
+	return ax
+}
+
+func TestForget_ARowNobodyCanDecode_IsErasedAndTheArrowStartsAnew(
+	t *testing.T,
+) {
+	ax := startedOver(t, testNs().String())
+	repo := newRepoWithAssembler(t, ax, successAssembler())
+	_, err := repo.GetRuntime(t.Context(), testNs())
+	require.ErrorIs(t, err, apperrors.ErrStateUnreadable)
+
+	require.NoError(t, repo.Forget(t.Context(), testNs()))
+
+	state, err := repo.GetState(t.Context(), testNs())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateAbsent, state)
+	require.NoError(t, repo.MarkReady(t.Context(), testNs()))
+}
+
+func TestForget_ARowThatCannotBeErased_IsAnError(
+	t *testing.T,
+) {
+	ax := forgetting(true, errors.New("refused"))
+	ax.GetFn = func(
+		context.Context,
+		string,
+	) (domainRuntime.ArrowRuntime, error) {
+		return domainRuntime.ArrowRuntime{}, assert.AnError
+	}
+
+	err := newRepoWithAssembler(t, ax, successAssembler()).Forget(t.Context(), testNs())
+
+	require.ErrorIs(t, err, bind.ErrNotBound)
 }

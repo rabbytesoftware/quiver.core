@@ -109,10 +109,11 @@ Records whether the arrow has an app that can be started (`AppPlaced`), or that 
 | The run | The app is there | It isn't |
 |---|---|---|
 | An install or update that succeeded | true | false |
-| An update or uninstall that failed or was cancelled | as it was; true if it was false | false |
-| An install that failed, or an install or update that Core finds cut off when it starts | true | not known, nothing is installed |
-| An uninstall that Core finds cut off when it starts | not known | not known |
+| An update or uninstall that failed, was cancelled, or was cut off by the end of Core | as it was; true if it was false | false |
+| An install that failed, was cancelled, or was cut off by the end of Core | true | not known, nothing is installed |
 | A start that failed because it found no app | | false |
+
+What was cut off is recorded when Core starts again, before the row leaves its state. A run whose steps had all ended counts as one that succeeded. An uninstall of a dependency that was cut off is stamped as uninstalled afterwards, so nothing is known of its app.
 
 ### `RefreshManifest` (`arrow.manifest_refreshed`)
 
@@ -151,11 +152,15 @@ Every command builds the next row from the current one (`carried`), so the run b
 | `side.Advance` | `runtime.side_advanced.<ns>` | yes | `SideRun` is the run it names |
 | `side.End` | `runtime.side_ended.<ns>` | yes | `SideRun` is the run it names |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | yes | current state is transient (`installing`, `uninstalling`, `updating`, `running`, `stopping`, `draining`) |
+| `TakeNeeds` | `runtime.needs_taken.<ns>` | yes | `NeedsLeft` is set |
+| `RecordUnended` | `runtime.unended_recorded.<ns>` | yes | the row exists |
 | `MarkOutdated` | `runtime.outdated.<ns>` | yes | aggregate absent OR state is `ready` |
 
 ### `BeginInstall` (`runtime.begun`)
 
-Starts the install lifecycle. Sent by the use case layer after the assembler resolved variables, expanded steps from the manifest, and produced a work directory. Validation accepts a fresh aggregate (first install) or an existing one whose state is `absent` or `removed` and which has no in-flight execution. The emitted aggregate sets `State = installing` and seeds `Execution` with method `_install`, the pre-resolved steps marked `pending`, the variable map, and the work directory.
+`BeginInstall` and `BeginUpdate` carry the id and the holding folder of the download job they belong to; `EndExecution` keeps the id on `LastReturn` and the whole return on `LastJobReturn`, which is how a restart knows whether a job's run ended.
+
+Starts the install lifecycle. Sent by the lifecycle repository after the assembler resolved variables, expanded steps from the manifest, and produced a work directory. Validation accepts a fresh aggregate (first install) or an existing one whose state is `absent` or `removed` and which has no in-flight execution. The emitted aggregate sets `State = installing` and seeds `Execution` with method `_install`, the pre-resolved steps marked `pending`, the variable map, and the work directory.
 
 ### `BeginUninstall` (`runtime.begun`)
 
@@ -195,6 +200,10 @@ Records the identity of a process the wizard launched, on the run it names. When
 
 The run that a stop ends is over. It is marked so inside the `_stop` (`Stops.IsOver`), and its process is taken off the row. The state doesn't change: the stop decides how it ends.
 
+### `RecordUnended` (`runtime.unended_recorded`)
+
+Adds a program that couldn't be ended to `Unended` and changes nothing else. It is written the moment the wizard tells of it, whatever the row's run is by then, so a Core that dies before the run ends still knows it.
+
 ### `stop.TakeBack` (`runtime.recovered`)
 
 Core was killed while an arrow was being stopped, and the arrow's process still runs. The row is `running` again with the run that was being stopped, so its output and its id stay the same.
@@ -213,7 +222,7 @@ Marks a row that an earlier version saved without births as `detached` when its 
 
 ### `RecoverInterrupted` (`runtime.recovered`)
 
-Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted); `running`/`stopping`/`draining` → `ready` (the process is gone or was ended; one that still runs is followed again). Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent; a `detached` row that still has a number without a birth is taken to `ready`, for when that number is free.
+Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing` → `absent`, since nothing was installed before it; everything else → `ready`. An update or an uninstall that was cut off is `ready` as a failed one is: the files and the person's data are still there, and `absent` would offer to install over them or to remove them. An uninstall of an arrow that is only a dependency (`IsDependency`, read from the catalogue by recovery) is `absent` instead: nobody asked to keep it, and the next arrow that needs it installs it anew. For `running`/`stopping`/`draining` the process is gone or was ended; one that still runs is followed again. Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent; a `detached` row that still has a number without a birth is taken to `ready`, for when that number is free.
 
 ### `MarkOutdated` (`runtime.outdated`)
 
@@ -232,6 +241,28 @@ Records that a graph re-evaluation discovered dependency drift while the arrow w
 ### `FollowCollection` (`collection.followed`)
 
 Triggered when the user follows a collection through the API. The use case layer fetches and parses the markdown manifest, attempts to install each declared arrow (recording failures in `failedArrows`), and then sends this command. Validation rejects already-followed namespaces with `ErrAlreadyExists`. The emitted aggregate stamps the current time as `FollowedAt`. The event name carries no namespace suffix — the kernel routes by `AggregateID` and projections subscribe with the bare event name.
+
+---
+
+## Download Queue Commands
+
+`downloadjob.Queue` is one aggregate, named `local`, in its own database. It holds the waiting jobs in order, the one whose files are downloading, the ones whose steps run, and the finished ones. "One download at a time" is a check inside a command, so two requests at once can't break it. A command that loses a write race is sent again.
+
+| Command | Event Name | Snapshot | Refused when |
+|---|---|---|---|
+| `Enqueue` | `download.enqueued.local` | yes | that arrow has a job that isn't finished |
+| `AdvanceStage` | `download.advanced.local` | yes | the change isn't one a job can make. `downloading` is also refused while another job downloads or the queue is paused, and `installing` while the job that downloads is paused |
+| `Replan` | `download.replanned.local` | yes | its steps started |
+| `Pause` / `Resume` | `download.paused.local` / `download.resumed.local` | yes | the job isn't at the front, or its steps started |
+| `Move` | `download.moved.local` | yes | its steps started |
+| `Cancel` | `download.cancelled.local` | yes | its steps started |
+| `Finish` | `download.finished.local` | yes | it is finished already |
+| `ClearFinished` | `download.cleared.local` | yes | never |
+
+- **Pause belongs to the queue.** It stays when the paused job is cancelled or another one is moved ahead of it, and ends when no job is waiting. Moving a job to position 0 is "Download now", and ends it too.
+- **Finished jobs** are kept up to `downloads.history` (50).
+- **What is stored.** The queue is stored as `paused`, `line` (the ids of the jobs that haven't ended, in their order) and `jobs` by id. An event holds only the difference between two states, so a job that ends stores itself and its place, and nothing of the others. The finished ones are ordered by when they ended. asynx never folds old events, so this is what keeps the file small.
+- **Bytes** aren't facts. The repository keeps them in memory (`internal/meter`) and lays them over the queue it answers.
 
 ---
 

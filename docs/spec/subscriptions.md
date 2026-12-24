@@ -8,15 +8,16 @@ Subscriptions are the reactive layer. When a command is sent to an Asynx instanc
 
 No read projections double as the query layer: `Asynx[T].Get()` is the canonical query path. Projections that exist write to side stores (catalog SQLite, graph dep edges, collection SQLite) for queries that the event store cannot answer directly (cross-aggregate listings, dependency graph lookups).
 
-Three Asynx instances are subscribed across the app layer:
+Four Asynx instances are subscribed across the app layer:
 
 | Instance | Aggregate | Event name shape |
 |---|---|---|
 | `Asynx[domain.Arrow]` | Arrow catalog entries | `arrow.<verb>.<namespace>` |
 | `Asynx[domainRuntime.ArrowRuntime]` | Per-arrow runtime state | `runtime.<verb>.<namespace>` |
 | `Asynx[domain.Collection]` | Collection (followed quivers) | `collection.followed` (literal, not namespaced) |
+| `Asynx[downloadjob.Queue]` | The download queue, one aggregate | `download.<verb>.local` |
 
-The fourth Asynx instance in the codebase — `Asynx[ports.PortAllocation]` in `engine/netbridge` — is engine-internal and not exposed to the app layer; it is excluded from this spec.
+One more Asynx instance in the codebase — `Asynx[ports.PortAllocation]` in `engine/netbridge` — is engine-internal and not exposed to the app layer; it is excluded from this spec.
 
 Cross-references: see [domain.md](domain.md) for aggregate definitions, [commands.md](commands.md) for the commands that emit each event, [usecases.md](usecases.md) for the use-case orchestration that wires reactions, [websocket.md](websocket.md) for the hub layer that pushes broadcasts to clients, [wizard.md](wizard.md) for the stateless execution engine driven by the runtime reaction, and [runtime.md](runtime.md) for crash recovery and the PID-based stop path.
 
@@ -119,6 +120,18 @@ The collection event name is a single literal string — `FollowCollection.Event
 
 ---
 
+### Download Queue Repository — `Asynx[downloadjob.Queue]`
+
+| Pattern | Where registered | Purpose |
+|---|---|---|
+| `download.*.local` | `downloadqueue/internal/hooks.go::OnChanged()` (callback API) | Public registration shape — wired to hub and to the job runner |
+
+`OnProgress` isn't a subscription: progress isn't a fact. The repository calls it from `Report`, at most once every `downloads.progress_interval`. `internal/lookout` looks once a second as long as a download moves; for one that had no byte for 3 seconds the repository calls it once more, without a speed and without a time left.
+
+The job runner's callback only wakes it. It reads the queue on its own goroutine and sends its commands from there. A command sent from inside the callback would wait for itself.
+
+---
+
 ## Use-Case Wiring
 
 The repository container's `wireCallbacks()` registers cross-repository handlers using each repository's public callback API:
@@ -129,11 +142,12 @@ The repository container's `wireCallbacks()` registers cross-repository handlers
 | `Arrow.OnArrowUpdated` | `Graph.SyncDependencies(ctx, ns, arrow)` |
 | `Arrow.OnArrowRemoved` | `Graph.RemoveDependencies(ctx, ns)` then `Runtime.Forget(ctx, ns)` |
 
-The lifecycle repository (`app/repositories/lifecycle`) registers one further callback when the repositories container wires it (`wireLifecycle` → `lifecycle.Start`); no use case subscribes to anything:
+The lifecycle repository (`app/repositories/lifecycle`) registers two further callbacks when the repositories container wires it (`wireLifecycle` → `lifecycle.Start`); no use case subscribes to anything:
 
 | Source callback | Reaction |
 |---|---|
 | `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — stops the services that nothing needs any more, uninstalls orphaned dependencies, and hands an update's end to the settling (see [usecases.md § Services](usecases.md)) |
+| `Downloads.OnChanged` | wakes the lifecycle's job runner |
 | `Runtime.OnRuntimeEnded` | `keepusage` (`container.go::wireUsage`) — after an `_install` or `_update` that succeeded, has the arrow's folder measured and recorded (`Arrow.RecordUsage`). It runs in the background: a walk of a big folder inside the subscriber would hold every later event of that runtime, and waiting there for the arrow aggregate could close a circle between the two aggregates' workers. The container's shutdown ends and waits for it after the runtime drained and before the arrow store closes |
 
 The end of **any** run stops the services that Quiver started and that no running arrow needs. The end is reported however the run ended, so a program that quits by itself, fails or is stopped all count. The end of a service's own run does the same, which is how the services of a service stop after it.
@@ -141,7 +155,7 @@ The end of **any** run stops the services that Quiver started and that no runnin
 It then dispatches on `rt.LastReturn.Method`:
 
 - **`MethodStop`** → uninstalls the arrow that has just stopped if it was only a dependency and nothing installed needs it any more.
-- **`MethodUninstall`** → `onUninstallEnded` walks the dep plan and stops/uninstalls each non-user-installed dep with no other live parents.
+- **`MethodUninstall`** → when it succeeded, `onUninstallEnded` walks the dep plan and stops/uninstalls each non-user-installed dep with no other live parents.
 - **`MethodUpdate`** → the settling (`lifecycle/internal/settle`, `OnUpdateEnded`) closes the update bracket: it releases the row's remembered target and, on success, re-resolves the target and advances the row only if the target ref still stands at the target commit (`arrow.Advance`, then `runtime.ReconcileVersionBadge`), detached from the handler. quiver.core's own row settles the same way (its update steps end by handing over to `quiver self-update`, and a rolled-back swap is corrected by the old build adopting itself at boot). See [manifests/v0/versioning.md §8](manifests/v0/versioning.md).
 - Other methods do nothing more.
 
@@ -151,7 +165,7 @@ These commands are sent with `Send`, never `SendWait`. The handler runs on the a
 
 ## Hub Broadcasts
 
-`RegisterHubProjections(hub)` runs after the app container has built the WebSocket hub and wires all nine runtime callbacks plus both collection callbacks to the hub's broadcast methods. This is where the "websocket feed" subscriptions live; it is not the catalog hub feed for arrows — those are wired directly inside the catalog projection (one fewer hop).
+`RegisterHubProjections(hub)` runs after the app container has built the WebSocket hub and wires the runtime callbacks, both collection callbacks and both callbacks of the download queue to the hub's broadcast methods. This is where the "websocket feed" subscriptions live; it is not the catalog hub feed for arrows — those are wired directly inside the catalog projection (one fewer hop).
 
 | Source callback | Hub method | DTO pushed |
 |---|---|---|
@@ -166,6 +180,8 @@ These commands are sent with `Send`, never `SendWait`. The handler runs on the a
 | `Runtime.OnSideChanged` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Collection.OnCollectionFollowed` | `BroadcastCollection` | `Collection` |
 | `Collection.OnCollectionUnfollowed` | `BroadcastCollection` | `Collection{Namespace: ns}` (zero-valued except for the namespace, signalling deletion) |
+| `Downloads.OnChanged` | `BroadcastDownloads` | the whole `Queue` |
+| `Downloads.OnProgress` | `BroadcastDownloads` | the job's id and its `Progress` |
 
 Arrow broadcasts go through the arrow repository's own subscribers directly: each calls `hub.BroadcastArrow` after the read-model write (or after the on-forget cleanup) instead of via a separate callback wiring. This keeps the projection's storage write and the broadcast on the same goroutine and event order.
 
@@ -190,6 +206,8 @@ The hub fans out to all registered API-version `Subscriber`s. The current v0 sub
 | `runtime.outdated_cleared.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `collection.followed` | `/v0/collection`, `/v0/collection/:ns` | `dto.QuiverDTO` (namespace filter via `StreamDef.Namespace`) |
 | Asynx forget on collection | `/v0/collection`, `/v0/collection/:ns` | `dto.QuiverDTO` (zero aggregate carrying the namespace) |
+| `download.*.local` | `/v0/download` | `download.QueueEventDTO` |
+| progress of the current download (no event) | `/v0/download` | `download.ProgressDTO` |
 
 `runtime.step_advanced.*` is the high-frequency message — it fires on every step transition (`Running` → `Completed`/`Failed`). Runtime events push only on the runtime channels; the arrow catalog channels see no runtime traffic.
 
@@ -284,7 +302,7 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 
 ## Crash Recovery
 
-`Runtime.Start(ctx)` calls `runtimeinternal.RecoverTransients` once at startup. This is **not** a subscription. It is one pass over the persisted aggregates, eight at a time, that finishes before anything else starts. Only ending a process that was left behind goes on after it, because that can take half a minute. It sends these commands:
+`Runtime.Start(ctx)` calls `runtimeinternal.RecoverTransients` once at startup. This is **not** a subscription. It is one pass over the persisted aggregates, eight at a time, that finishes before anything else starts. Only ending a process that was left behind goes on after it, because that can take half a minute. A program counts as the same one as long as any process of it lives (`wizard.Living`). A row that can't be read just now, or whose end can't be written, is put off with what failed: the job runner does that again at its next wake, and an order for that arrow does it first. It sends these commands:
 
 | What the row says | Process on record | Command |
 |---|---|---|
@@ -294,7 +312,11 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 | `Stopping` | the same one, no interface | `stop.TakeBack` → `runtime.recovered.<ns>` (state → Running, with the run that was being stopped) |
 | `Stopping` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
 | `Stopping` | gone | `RecoverInterrupted` (state → Ready) |
-| `Draining` / `Installing` / `Uninstalling` / `Updating` | ended if its step had an interface | `RecoverInterrupted` (state → Ready for draining, Absent for the others) |
+| `Installing` / `Updating` / `Uninstalling` | the same one | the process is ended, then `RecoverInterrupted` (state → Absent for installing, Ready for updating, and for uninstalling Ready, or Absent when the person did not install the arrow) |
+| `Installing` / `Updating` / `Uninstalling` | every step had ended | the catalogue is stamped and `EndExecution` sent as a success, after every row was looked at |
+| `Installing` / `Updating` / `Uninstalling` | the same one, and it can't be ended | `AdvanceStep` with the reason and `EndExecution` as failed (state → Absent for installing, Ready otherwise) |
+| `Installing` / `Updating` / `Uninstalling` | gone, or another program | `RecoverInterrupted`, with the same states |
+| `Draining` | ended if its step had an interface | `RecoverInterrupted` (state → Ready) |
 | any state, with a method beside the arrow | ended | `side.End{cancelled}` → `runtime.side_ended.<ns>`, before the row itself is looked at |
 | `Running`, saved without a birth | its number is in use by a program that is recognised as the arrow's | `RecordPID` → `runtime.pid_recorded.<ns>`, then as above |
 | `Stopping`, saved without a birth | its number is in use by a program that is recognised as the arrow's | `stop.TakeBack` → `runtime.recovered.<ns>`, then as a running one |

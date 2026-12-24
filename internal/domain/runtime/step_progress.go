@@ -66,3 +66,10 @@ func (sp *StepProgress) UnmarshalJSON(
 	}
 	return nil
 }
+
+func (sp StepProgress) LetsTheRunGoOn() bool {
+	if sp.Status == StepStatusFailed {
+		return sp.Step != nil && !sp.Step.ExitOnFailure()
+	}
+	return sp.Status == StepStatusCompleted
+}

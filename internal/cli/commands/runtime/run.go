@@ -42,40 +42,30 @@ func (c *commands) streamRun(
 		return err
 	}
 
-	previous := before(ctx, cli, ns)
+	run := following{ns: ns, op: op, events: events, previous: before(ctx, cli, ns), read: cli.GetRuntime}
 
-	started, err := cli.ExecuteMethod(ctx, ns, apiMethod(op), vars)
+	jobID, started, err := cli.ExecuteMethod(ctx, ns, apiMethod(op), vars)
 	if err != nil {
 		return err
 	}
 
 	if !started {
 		cancel()
-
 		return c.renderNoOp(cmd, ns, op)
+	}
+
+	run.job, err = followJob(ctx, cli, jobID, op+" "+ns)
+	if err != nil {
+		return err
 	}
 
 	model := flow.NewStreaming(r.Theme(), flow.StreamOpts[output.Run]{
 		Label: op + " " + ns,
-		Start: func() (<-chan flow.Event[output.Run], error) {
-			return translateRun(ctx, events, ns, op, previous), nil
-		},
-		View: viewRun(ns, op),
+		Start: func() (<-chan flow.Event[output.Run], error) { return run.stream(ctx), nil },
+		View:  viewRun(ns, op),
 	})
 
 	return r.Run(ctx, model)
-}
-
-func translateRun(
-	ctx context.Context,
-	events <-chan apidto.ArrowRuntimeDTO,
-	ns string,
-	op string,
-	previous apidto.ArrowRuntimeDTO,
-) <-chan flow.Event[output.Run] {
-	t := &translation{out: make(chan flow.Event[output.Run]), op: op, seen: map[int]string{}}
-	go t.run(ctx, events, ns, previous)
-	return t.out
 }
 
 func before(

@@ -96,6 +96,9 @@ func TestRunEnded(
 		{name: "an install that placed an app", run: ended(domain.MethodInstall, success), placed: true, want: []*bool{new(true)}},
 		{name: "an install that placed none", run: ended(domain.MethodInstall, success), want: []*bool{new(false)}},
 		{name: "a failed install", run: ended(domain.MethodInstall, failed)},
+		{name: "an install cut off after the app was placed", run: ended(domain.MethodInstall, cancelled), placed: true, want: []*bool{new(true)}},
+		{name: "an update cut off after the app was removed", run: ended(domain.MethodUpdate, cancelled), before: new(true), want: []*bool{new(false)}},
+		{name: "an uninstall cut off before the app was removed", run: ended(domain.MethodUninstall, cancelled), placed: true, before: new(true)},
 		{name: "a failed install over an installed app", run: ended(domain.MethodInstall, failed), before: new(true), want: []*bool{nil}},
 		{name: "an update that placed an app", run: ended(domain.MethodUpdate, success), placed: true, before: new(false), want: []*bool{new(true)}},
 		{name: "an update that placed none", run: ended(domain.MethodUpdate, success), before: new(true), want: []*bool{new(false)}},
@@ -125,41 +128,12 @@ func TestRunEnded(
 	}
 }
 
-func TestRunInterrupted(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name   string
-		method string
-		placed bool
-		before *bool
-		want   []*bool
-	}{
-		{name: "an install after the app was placed", method: domain.MethodInstall, placed: true, want: []*bool{new(true)}},
-		{name: "an install before an app was placed", method: domain.MethodInstall},
-		{name: "an update after the installed app was removed", method: domain.MethodUpdate, before: new(true), want: []*bool{nil}},
-		{name: "an update over an install that placed none", method: domain.MethodUpdate, before: new(false), want: []*bool{nil}},
-		{name: "an uninstall before the app was removed", method: domain.MethodUninstall, placed: true, before: new(true), want: []*bool{nil}},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			rows := &catalog{row: domain.Arrow{Namespace: ran, AppPlaced: tc.before}}
-
-			err := placement.New(&shelf{placed: tc.placed}, rows.get, rows.recordApp).
-				RunInterrupted(context.Background(), placement.Run{Namespace: ran, Method: tc.method, WorkDir: "/ran"})
-
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, rows.records)
-		})
-	}
-}
-
 func TestPlacement_SaysWhatFailed(
 	t *testing.T,
 ) {
 	install := ended(domain.MethodInstall, domainRuntime.ExecutionOutcomeSuccess)
 	update := ended(domain.MethodUpdate, domainRuntime.ExecutionOutcomeFailed)
-	interrupted := ended(domain.MethodInstall, domainRuntime.ExecutionOutcomeCancelled)
+	cutOff := ended(domain.MethodInstall, domainRuntime.ExecutionOutcomeCancelled)
 	testCases := []struct {
 		name  string
 		run   placement.Run
@@ -169,7 +143,7 @@ func TestPlacement_SaysWhatFailed(
 	}{
 		{name: "the shelf after an install", run: install, shelf: shelf{err: errShelf}, want: errShelf},
 		{name: "the shelf after a failed update", run: update, shelf: shelf{err: errShelf}, want: errShelf},
-		{name: "the shelf after an interrupted install", run: interrupted, shelf: shelf{err: errShelf}, want: errShelf},
+		{name: "the shelf after an install that was cut off", run: cutOff, shelf: shelf{err: errShelf}, want: errShelf},
 		{name: "reading the row after an install", run: install, rows: catalog{getErr: errCatalog}, want: errCatalog},
 		{name: "reading the row after a failed update", run: update, rows: catalog{getErr: errCatalog}, want: errCatalog},
 		{name: "writing the row", run: install, rows: catalog{sendErr: errCatalog}, want: errCatalog},
@@ -205,12 +179,12 @@ func TestPlacement_AsksTheShelfWhatAnInstallReallyPlaced(
 		name           string
 		command        string
 		ended          *bool
-		interrupted    *bool
+		cutOffInstall  *bool
 		failedAnUpdate *bool
 	}{
 		{
 			name: "an app", command: "printf '#!/bin/sh\\n' > tool && chmod +x tool",
-			ended: new(true), interrupted: new(true), failedAnUpdate: new(true),
+			ended: new(true), cutOffInstall: new(true), failedAnUpdate: new(true),
 		},
 		{name: "none", command: "true", ended: new(false), failedAnUpdate: new(false)},
 	}
@@ -228,8 +202,9 @@ func TestPlacement_AsksTheShelfWhatAnInstallReallyPlaced(
 			assert.Equal(t, tc.ended, rows.row.AppPlaced)
 			require.NoError(t, apps.RunEnded(context.Background(), update))
 			assert.Equal(t, tc.failedAnUpdate, rows.row.AppPlaced)
-			require.NoError(t, apps.RunInterrupted(context.Background(), run))
-			assert.Equal(t, tc.interrupted, rows.row.AppPlaced)
+			run.Outcome = domainRuntime.ExecutionOutcomeCancelled
+			require.NoError(t, apps.RunEnded(context.Background(), run))
+			assert.Equal(t, tc.cutOffInstall, rows.row.AppPlaced)
 		})
 	}
 }

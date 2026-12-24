@@ -60,7 +60,7 @@ func (k *keepUsage) record(
 func changedItsFolder(
 	ended *domainRuntime.Return,
 ) bool {
-	if ended == nil || ended.Outcome != domainRuntime.ExecutionOutcomeSuccess {
+	if !ended.Succeeded() {
 		return false
 	}
 	return ended.Method == domain.MethodInstall || ended.Method == domain.MethodUpdate

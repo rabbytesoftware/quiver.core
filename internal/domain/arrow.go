@@ -126,14 +126,9 @@ var transitions = map[ArrowState][]ArrowState{
 	ArrowStateDetached:     {ArrowStateReady, ArrowStateStopping, ArrowStateRunning},
 	ArrowStateInstalling:   {ArrowStateReady, ArrowStateAbsent},
 	ArrowStateUninstalling: {ArrowStateAbsent, ArrowStateReady},
-	ArrowStateUpdating:     {ArrowStateReady, ArrowStateAbsent},
+	ArrowStateUpdating:     {ArrowStateReady},
 	ArrowStateRemoved:      {},
-	// Outdated reaches Running because it is not a busy state: an arrow a
-	// version check found a newer release for is still installed and still
-	// idle, and running it is the product's central action. Applying the
-	// update it now has available stays an explicit trigger, never a gate
-	// that has to be passed before the arrow can be used again.
-	ArrowStateOutdated: {ArrowStateReady, ArrowStateRunning, ArrowStateUninstalling},
+	ArrowStateOutdated:     {ArrowStateReady, ArrowStateRunning, ArrowStateUninstalling},
 }
 
 func (s ArrowState) CanTransitionTo(
@@ -147,10 +142,26 @@ func (s ArrowState) CanTransitionTo(
 	return false
 }
 
+func (s ArrowState) IsInstalled() bool {
+	return s != "" && s != ArrowStateAbsent && s != ArrowStateRemoved && s != ArrowStateInstalling
+}
+
 func (s ArrowState) IsActive() bool {
 	return s == ArrowStateRunning ||
 		s == ArrowStateStopping ||
 		s == ArrowStateDraining ||
 		s == ArrowStateInstalling ||
 		s == ArrowStateUpdating
+}
+
+func (s ArrowState) CanBegin(
+	method string,
+) bool {
+	switch method {
+	case MethodInstall:
+		return s == ArrowStateAbsent || s == ArrowStateRemoved
+	case MethodUninstall:
+		return s == ArrowStateReady || s == ArrowStateOutdated
+	}
+	return s == ArrowStateReady || s == ArrowStateOutdated || s == ArrowStateRunning
 }

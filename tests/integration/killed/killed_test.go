@@ -290,28 +290,30 @@ func (s *KilledSuite) TestStoppingWithAWindow_IsEnded() {
 	s.False(env.ProcessAlive(pid))
 }
 
-func (s *KilledSuite) TestInstallWithAWindow_IsEnded() {
-	sc := s.scene("killed-install")
-	pid := sc.pidOf("install")
+func (s *KilledSuite) TestInstall_IsEndedWithAWindowOrWithout() {
+	for _, fixture := range []string{"killed-install", "killed-plain-install"} {
+		s.Run(fixture, func() {
+			sc := s.scene(fixture)
+			pid := sc.pidOf("install")
 
-	env, _ := sc.killed()
+			env, _ := sc.killed()
 
-	env.WaitForState(s.T(), sc.ns, domain.ArrowStateAbsent, patience)
-	s.False(env.ProcessAlive(pid))
+			env.WaitForState(s.T(), sc.ns, domain.ArrowStateAbsent, patience)
+			s.False(env.ProcessAlive(pid))
+		})
+	}
 }
 
-func (s *KilledSuite) TestUninstall_IsEndedOnlyWithAWindow() {
-	tests := map[string]bool{"killed-window": false, "killed-service": true}
-
-	for fixture, stays := range tests {
+func (s *KilledSuite) TestUninstall_IsEndedWithAWindowOrWithout() {
+	for _, fixture := range []string{"killed-window", "killed-service"} {
 		s.Run(fixture, func() {
 			sc := s.scene(fixture).installed()
 			pid := sc.starts("uninstall")
 
 			env, _ := sc.killed()
 
-			env.WaitForState(s.T(), sc.ns, domain.ArrowStateAbsent, patience)
-			s.Equal(stays, env.ProcessAlive(pid))
+			env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
+			s.False(env.ProcessAlive(pid))
 		})
 	}
 }

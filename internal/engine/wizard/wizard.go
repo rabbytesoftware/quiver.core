@@ -11,6 +11,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
@@ -34,6 +35,7 @@ type (
 	Output     = models.Output
 	Passage    = models.Passage
 	PathStatus = shelf.PathStatus
+	FetchError = stepdownload.FetchError
 
 	DetectRequest    = models.DetectRequest
 	Detection        = models.Detection
@@ -47,6 +49,7 @@ const (
 	EventKindStepFailed    = models.EventKindStepFailed
 	EventKindPID           = models.EventKindPID
 	EventKindLeft          = models.EventKindLeft
+	EventKindUnended       = models.EventKindUnended
 	EventKindEnded         = models.EventKindEnded
 	EventKindSurface       = models.EventKindSurface
 	EventKindSurfaceClosed = models.EventKindSurfaceClosed
@@ -89,6 +92,17 @@ type Wizard interface {
 		req RunRequest,
 	) error
 
+	Fetch(
+		ctx context.Context,
+		req RunRequest,
+		report func(progress downloadjob.Progress),
+	) error
+
+	FetchSize(
+		ctx context.Context,
+		req RunRequest,
+	) (downloadjob.Size, error)
+
 	Shutdown(
 		ctx context.Context,
 	) error
@@ -100,6 +114,10 @@ type Wizard interface {
 	IsSameProcess(
 		process domainRuntime.ProcessID,
 	) bool
+
+	Living(
+		process domainRuntime.Process,
+	) *domainRuntime.Process
 
 	Recognise(
 		ctx context.Context,
@@ -295,6 +313,12 @@ func (w *wizard) IsSameProcess(
 	process domainRuntime.ProcessID,
 ) bool {
 	return w.runtime.IsRunning(process)
+}
+
+func (w *wizard) Living(
+	process domainRuntime.Process,
+) *domainRuntime.Process {
+	return w.runtime.Living(process)
 }
 
 func (w *wizard) Recognise(

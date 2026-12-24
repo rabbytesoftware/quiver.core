@@ -12,6 +12,7 @@ import (
 	apiws "github.com/rabbytesoftware/quiver.core/internal/api/ws"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -20,25 +21,31 @@ type Handler struct {
 	Runtime    *apiws.Broadcaster[domainRuntime.ArrowRuntime]
 	Collection *apiws.Broadcaster[apphub.CollectionEvent]
 	Discovery  *apiws.Broadcaster[usecases.StreamItem]
+	Downloads  *apiws.Broadcaster[apphub.DownloadEvent]
 	Output     gin.HandlerFunc
 }
 
-// Option configures a Handler.
 type Option func(*options)
 
 type options struct {
-	jobs   usecases.DiscoveryUsecase
-	output usecases.OutputUsecase
+	jobs      usecases.DiscoveryUsecase
+	downloads usecases.DownloadUsecase
+	output    usecases.OutputUsecase
 }
 
-// WithDiscoveryJobs gives the discovery stream the job registry it replays
-// from and learns completion from. Without it the stream is live-only and never
-// closes on its own.
 func WithDiscoveryJobs(
 	jobs usecases.DiscoveryUsecase,
 ) Option {
 	return func(o *options) {
 		o.jobs = jobs
+	}
+}
+
+func WithDownloads(
+	downloads usecases.DownloadUsecase,
+) Option {
+	return func(o *options) {
+		o.downloads = downloads
 	}
 }
 
@@ -86,7 +93,7 @@ func NewHandler(
 			},
 		}),
 		Runtime: apiws.NewBroadcaster(apiws.StreamDef[domainRuntime.ArrowRuntime]{
-			KeyMatch: apiws.NamespaceMatch,
+			KeyMatch: selectsNamespace,
 			Namespace: func(
 				rt domainRuntime.ArrowRuntime,
 			) string {
@@ -111,6 +118,7 @@ func NewHandler(
 			},
 		}),
 		Discovery: apiws.NewBroadcaster(discoveryDef(cfg.jobs)),
+		Downloads: apiws.NewBroadcaster(downloadsDef(cfg.downloads)),
 		Output:    output(cfg.output),
 	}
 }
@@ -194,4 +202,17 @@ func (h *Handler) PushCollection(e apphub.CollectionEvent) {
 // projection behind it.
 func (h *Handler) PushDiscovery(item usecases.StreamItem) {
 	h.Discovery.Push(item)
+}
+
+func (h *Handler) PushDownloads(
+	e apphub.DownloadEvent,
+) {
+	h.Downloads.Push(e)
+}
+
+func selectsNamespace(
+	pattern string,
+	value string,
+) bool {
+	return domain.Namespace(value).IsSelectedBy(pattern)
 }
