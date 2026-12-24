@@ -14,8 +14,7 @@ type assembleOptions struct {
 
 func assembleOptionsOf(
 	opts []AssembleOption,
-) assembleOptions {
-	var options assembleOptions
+) (options assembleOptions) {
 	for _, apply := range opts {
 		apply(&options)
 	}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 
 	"github.com/char2cs/asynx"
@@ -81,22 +80,13 @@ func (l *launch) Prepare(
 	if err != nil {
 		return fmt.Errorf("prepare %s: %w", op, err)
 	}
-	if !slices.Contains(statesBefore(order.Method), state) {
+	if !state.CanBegin(order.Method) {
 		return apperrors.NewStateViolation(op, string(state))
 	}
 	if _, err := l.assemble(ctx, order, assembler.ClaimingNothing()); err != nil {
 		return fmt.Errorf("prepare %s: %w", op, err)
 	}
 	return nil
-}
-
-func statesBefore(
-	method string,
-) []domain.ArrowState {
-	if method == domain.MethodInstall {
-		return []domain.ArrowState{domain.ArrowStateAbsent, domain.ArrowStateRemoved}
-	}
-	return []domain.ArrowState{domain.ArrowStateReady, domain.ArrowStateOutdated, domain.ArrowStateRunning}
 }
 
 func (l *launch) assemble(

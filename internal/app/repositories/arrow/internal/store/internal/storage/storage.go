@@ -20,11 +20,6 @@ type Store interface {
 		ns domain.Namespace,
 		arrow domain.Arrow,
 	) error
-	// ClaimVersionCheck atomically stamps last_version_check_at to now and
-	// reports true only when it did — the row exists and was last checked
-	// before now-ttl. A namespace with no catalog row, or one checked more
-	// recently than ttl, reports false with no error: there is nothing to do,
-	// not a failure.
 	ClaimVersionCheck(
 		ctx context.Context,
 		ns domain.Namespace,
