@@ -187,3 +187,8 @@ Must hold afterwards:
 - A stop of a `detached` arrow is the output part's, and a job that waits for its family holds no fetcher.
 - No test of either part goes, and no behaviour: say in STATUS.md for each conflict what you took.
 All checks, then FINISHED with the hash. Notes from the review of 5956bc94 may come in between.
+
+## 22:28Z
+The review of the behaviour agrees with 5956bc94: G45 to G54 hold. Two rare ones, after the merge (paths under internal/app/repositories/lifecycle/internal/):
+G55. parentturn/parentturn.go `holderOf` writes `Parent` when the job takes its turn, and `place` in `Judge` (deps/install_planner.go, `recheck`) can move the link from P@v1 to P@v2 while the turn is held. Then the job still counts for v1 (`holder.go`, `takesAlong`): uninstalling v1 is refused for as long as E installs into v2, or it cancels E's job. The job's parent follows the link in the same step. Test with both versions installed and the choice changed between queue and install.
+G56. parentturn/hold.go `hinders` ignores holds that wait, so a second uninstall of the same parent isn't refused while the first still waits for its turn (removal/turn_taking.go, `turnOf`), and fails late. Refused at once, like when the first has the turn. Test with a cancelled job that hasn't ended yet.
