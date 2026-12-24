@@ -11,6 +11,7 @@ type lease struct {
 	openUntil  time.Time
 	goneBy     time.Time
 	askAgainAt time.Time
+	toldUntil  time.Time
 }
 
 func leftBehind(
@@ -27,6 +28,7 @@ func (l lease) granted(
 	l.openUntil = began.Add(granted)
 	l.goneBy = later(l.goneBy, l.openUntil)
 	l.askAgainAt = began.Add(granted / 2)
+	l.toldUntil = time.Time{}
 	return l
 }
 
@@ -54,6 +56,14 @@ func (l lease) closing(
 ) lease {
 	l.openUntil = time.Time{}
 	l.askAgainAt = now
+	return l
+}
+
+func (l lease) notClosed(
+	now time.Time,
+	asked time.Duration,
+) lease {
+	l.toldUntil = now.Add(asked)
 	return l
 }
 

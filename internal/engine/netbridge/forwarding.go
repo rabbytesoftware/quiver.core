@@ -11,6 +11,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/router"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/strategies"
 )
 
@@ -163,10 +164,19 @@ func (n *netbridgeService) close(
 ) error {
 	err := n.askToClose(ctx, port)
 	if err != nil {
-		slog.WarnContext(ctx, "netbridge: port not closed yet", "port", port.Port, "owner", port.OwnerKey, "err", err)
+		slog.Log(ctx, levelOf(err), "netbridge: port not closed yet", "port", port.Port, "owner", port.OwnerKey, "err", err)
 		return ctx.Err()
 	}
 	return n.recordClosed(ctx, port.Port)
+}
+
+func levelOf(
+	notClosed error,
+) slog.Level {
+	if errors.Is(notClosed, router.ErrRefusedAgain) {
+		return slog.LevelDebug
+	}
+	return slog.LevelWarn
 }
 
 func (n *netbridgeService) askToClose(

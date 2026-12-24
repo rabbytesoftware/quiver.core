@@ -179,6 +179,7 @@ func TestRenewal(
 	t.Run("a port that was closed meanwhile stays closed", inBubble(leavesClosedPortsClosed))
 	t.Run("tries a refused closing again and never renews it", inBubble(closesWhatTheRouterRefusedToClose))
 	t.Run("a port that can't be closed is gone with its lease", inBubble(endsWithItsLease))
+	t.Run("says once a lease that a port can't be closed", inBubble(warnsOnceThatAPortIsNotClosed))
 }
 
 func renewsAtHalfOfWhatWasGranted(
@@ -258,6 +259,31 @@ func closesWhatTheRouterRefusedToClose(
 	assert.Empty(t, f.router.Asked())
 }
 
+func warnsOnceThatAPortIsNotClosed(
+	t *testing.T,
+) {
+	var logged bytes.Buffer
+	earlier := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(earlier)
+	f, free := newFixture(t), freePorts(t, 1)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+	f.expose(t, game, "GAME_PORT")
+	f.StartRenewal(context.Background())
+	synctest.Wait()
+	f.router.Refuse(errRouter)
+	f.expose(t, game)
+	f.router.Asked()
+
+	for range 5 {
+		f.tickAfter(30 * time.Second)
+	}
+
+	closes := asksClose(free[0])
+	assert.Equal(t, []string{closes, closes, closes, closes, closes}, f.router.Asked())
+	assert.Equal(t, 1, strings.Count(logged.String(), "port not closed yet"), logged.String())
+}
+
 func endsWithItsLease(
 	t *testing.T,
 ) {
@@ -271,7 +297,7 @@ func endsWithItsLease(
 	f.router.Asked()
 
 	f.tickAfter(30 * time.Minute)
-	assert.Equal(t, []string{asksClose(free[0]), asksClose(free[0])}, f.router.Asked(), "once more after looking for a router again")
+	assert.Equal(t, []string{asksClose(free[0])}, f.router.Asked())
 
 	f.tickAfter(30 * time.Minute)
 	f.tickAfter(30 * time.Minute)

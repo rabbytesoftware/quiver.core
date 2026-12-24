@@ -91,13 +91,64 @@ func (r *router) Close(
 	port int,
 	protocol netbridge.Protocol,
 ) error {
-	r.change(port, func(l lease) lease { return l.closing(r.wallClock()) })
-	err := r.ask(ctx, func(known []strategies.Strategy) error { return reverse(ctx, known, port, protocol) })
+	began := r.wallClock()
+	r.change(port, func(l lease) lease { return l.closing(began) })
+	exchange := func(known []strategies.Strategy) error { return reverse(ctx, known, port, protocol) }
+	if r.wasTold(port, began) {
+		return r.closeAgain(ctx, port, exchange)
+	}
+	err := r.ask(ctx, exchange)
+	if err == nil {
+		r.Clear(port)
+		return nil
+	}
+	if ctx.Err() == nil {
+		r.keepNotClosed(port, began)
+	}
+	return err
+}
+
+func (r *router) keepNotClosed(
+	port int,
+	began time.Time,
+) {
+	r.change(port, func(l lease) lease { return l.notClosed(began, r.asked) })
+}
+
+func (r *router) wasTold(
+	port int,
+	now time.Time,
+) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return now.Before(r.leases[port].toldUntil)
+}
+
+func (r *router) closeAgain(
+	ctx context.Context,
+	port int,
+	exchange func(known []strategies.Strategy) error,
+) error {
+	ask := r.askKnown
+	if len(r.finder.known().strategies) == 0 {
+		ask = r.ask
+	}
+	err := ask(ctx, exchange)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrRefusedAgain, err)
 	}
 	r.Clear(port)
 	return nil
+}
+
+func (r *router) askKnown(
+	ctx context.Context,
+	exchange func(known []strategies.Strategy) error,
+) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return exchange(r.finder.known().strategies)
 }
 
 func (r *router) ask(
