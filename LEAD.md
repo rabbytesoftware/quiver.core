@@ -33,3 +33,8 @@ Merge claude/atlantis-output at 7c82d6d6 into claude/atlantis-corejoin now. All 
 - Conflicts: AGENTS.md, recovery_row_test.go, tests/integration/killed with its three arrows. Both sides mended the tests of `killed`: the output part's version stays. Your mends of startable stay on top. Read what both sides changed for sense, not only for text.
 - Checks: gofmt, build, vet for the three systems, the linter from 62dbe360, build-docs, go test ./..., and the job `test-coverage` as described at 20:44Z. The long repeated runs can wait for the later hash.
 Then `WORKING output joined <hash>`, and wait again. Next here: the later hash of output, and the one of claude/atlantis-runaway.
+
+## 22:09Z
+CI of 01d459cd: Linux and coverage pass, Windows has one failure in the whole run: `TestFootprint_WhatDisappearsWhileCounting/a_file` (internal/core/fns/strategies/footprint_test.go), 23 bytes in 3 files where the test expects 43 in 4 on Windows. The merge brought two answers together: 385dbcff asks each file by `os.Lstat`, 9dec152c wrote down what `entry.Info()` said on Windows. `os.Lstat` stays (Windows' list of a folder is late for a file that is being written), so Windows now answers as the others do: `withoutTheRemovedFile` goes, the case says `size{bytes: 23, files: 3}` for every system, and the import of `runtime` with it.
+Do that on your branch now and push. The same two (`os.Lstat` and the test without the special case) belong to the disk usage: when the mends of the runaway Core are merged up from the misc part, put them on top of 9dec152c first, so that both branches are the same there.
+The next state of the output and the runaway mends are named here when they are ready.
