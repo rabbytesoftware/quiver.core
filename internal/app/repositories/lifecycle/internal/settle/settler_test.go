@@ -122,7 +122,9 @@ func TestRuntimeOnUpdateEnded_CommitsTheTargetTheUpdateRan(t *testing.T) {
 	assert.Equal(t, []string{"re-resolve c2", "advance c2", "reconcile badge"}, log.all())
 }
 
-func TestRuntimeOnUpdateEnded_AdvanceFails_BadgeStays(t *testing.T) {
+func TestRuntimeOnUpdateEnded_AdvanceFails_BadgeStays(
+	t *testing.T,
+) {
 	a, rt, log := commitFixture(true, nil)
 	a.AdvanceFn = func(
 		context.Context,
@@ -726,32 +728,40 @@ func TestRecordAndTheSettling_AdvanceWithTheKeptManifest(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			a, rt, _ := commitFixture(true, nil)
-			var got []*manifest.Fetched
-			a.AdvanceFn = func(
-				_ context.Context,
-				_ domain.Namespace,
-				_ domain.Available,
-				known *manifest.Fetched,
-			) error {
-				got = append(got, known)
-				return nil
-			}
-			uc := newUC(a, rt, &mocks.MockGraph{})
-			uc.kept.TargetFn = func(
-				ns domain.Namespace,
-				release domain.Available,
-			) *manifest.Fetched {
-				assert.Equal(t, rollingRow, ns)
-				assert.Equal(t, rollingTarget(), release)
-				return kept
-			}
-
-			act(uc)
-
-			assert.Equal(t, []*manifest.Fetched{kept}, got)
+			assert.Equal(t, []*manifest.Fetched{kept}, advancedWith(t, kept, act))
 		})
 	}
+}
+
+func advancedWith(
+	t *testing.T,
+	kept *manifest.Fetched,
+	act func(
+		uc *harness,
+	),
+) (got []*manifest.Fetched) {
+	t.Helper()
+	a, rt, _ := commitFixture(true, nil)
+	a.AdvanceFn = func(
+		_ context.Context,
+		_ domain.Namespace,
+		_ domain.Available,
+		known *manifest.Fetched,
+	) error {
+		got = append(got, known)
+		return nil
+	}
+	uc := newUC(a, rt, &mocks.MockGraph{})
+	uc.kept.TargetFn = func(
+		ns domain.Namespace,
+		release domain.Available,
+	) *manifest.Fetched {
+		assert.Equal(t, rollingRow, ns)
+		assert.Equal(t, rollingTarget(), release)
+		return kept
+	}
+	act(uc)
+	return got
 }
 
 type interruptedCase struct {

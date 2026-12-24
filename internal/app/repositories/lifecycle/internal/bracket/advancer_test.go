@@ -25,7 +25,10 @@ type patchFixture struct {
 	advanced []domain.Available
 }
 
-func newPatchFixture(state domain.ArrowState, available *domain.Available) *patchFixture {
+func newPatchFixture(
+	state domain.ArrowState,
+	available *domain.Available,
+) *patchFixture {
 	f := &patchFixture{}
 	f.arrow = &mocks.MockArrow{
 		ResolveCataloguedFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, error) {
@@ -118,7 +121,9 @@ func TestArrowUpdate_CurrentRow_IsANoOp(t *testing.T) {
 	assert.Equal(t, models.UpdateResult{}, result)
 }
 
-func TestArrowUpdate_BareNamespaceResolvesToCataloguedRow(t *testing.T) {
+func TestArrowUpdate_BareNamespaceResolvesToCataloguedRow(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newPatchFixture(domain.ArrowStateAbsent, &target)
 	var advancedOn domain.Namespace
@@ -141,7 +146,28 @@ func TestArrowUpdate_BareNamespaceResolvesToCataloguedRow(t *testing.T) {
 	assert.Equal(t, rollingRow, advancedOn)
 }
 
-func TestArrowUpdate_Failures(t *testing.T) {
+func readableOnce(
+	then error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	reads := 0
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error) {
+		reads++
+		if reads > 1 {
+			return nil, then
+		}
+		return &domain.Arrow{Namespace: ns}, nil
+	}
+}
+
+func TestArrowUpdate_Failures(
+	t *testing.T,
+) {
 	boom := errors.New("boom")
 
 	testCases := []struct {
@@ -194,14 +220,7 @@ func TestArrowUpdate_Failures(t *testing.T) {
 		{
 			name: "advanced row cannot be read back",
 			arrange: func(f *patchFixture) {
-				reads := 0
-				f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-					reads++
-					if reads > 1 {
-						return nil, boom
-					}
-					return &domain.Arrow{Namespace: ns}, nil
-				}
+				f.arrow.GetFn = readableOnce(boom)
 			},
 		},
 	}

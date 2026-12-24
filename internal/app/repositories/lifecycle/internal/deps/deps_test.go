@@ -367,7 +367,9 @@ func TestRuntimeOnEnded_MethodInstall_NoOp(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_DepAbsent_NoAction(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepAbsent_NoAction(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	stopCalled := false
 
@@ -398,7 +400,9 @@ func TestRuntimeOnUninstallEnded_DepAbsent_NoAction(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_DepRunning_Stops(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepRunning_Stops(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	stopCalled := false
 
@@ -438,7 +442,9 @@ func TestRuntimeOnUninstallEnded_DepRunning_Stops(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_DepReady_Uninstalls(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepReady_Uninstalls(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	beginCalled := false
 
@@ -478,13 +484,9 @@ func TestRuntimeOnUninstallEnded_DepReady_Uninstalls(t *testing.T) {
 	}
 }
 
-// An orphaned dependency stuck at Outdated (a version-drift badge, not a
-// dependency-sync one) must still get uninstalled — this is the sibling of
-// runtimeUsecase.syncDeps's own dependency-removal switch, which already
-// merges ArrowStateReady and ArrowStateOutdated into the same case.
-// onUninstallEnded's switch previously left ArrowStateOutdated in its
-// explicit no-op list, silently leaking an orphaned, outdated dependency.
-func TestRuntimeOnUninstallEnded_DepOutdated_Uninstalls(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepOutdated_Uninstalls(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	beginCalled := false
 
@@ -524,7 +526,9 @@ func TestRuntimeOnUninstallEnded_DepOutdated_Uninstalls(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	otherParent := domain.Namespace("test/other@v1")
 	stopCalled := false
@@ -543,7 +547,7 @@ func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(t *testing.T)
 			case depNs:
 				return domain.ArrowStateRunning, nil
 			case otherParent:
-				return domain.ArrowStateRunning, nil // still running
+				return domain.ArrowStateRunning, nil
 			}
 			return domain.ArrowStateAbsent, nil
 		},
@@ -857,7 +861,9 @@ func TestRuntimeSyncDeps_GetRuntimeError_ReturnsError(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(t *testing.T) {
+func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	stopCalled := false
 
@@ -1343,7 +1349,9 @@ func TestMaybeAutoUninstallStopped_GetDependentsError_NoOp(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_GraphResolveError_NoOp(t *testing.T) {
+func TestRuntimeOnUninstallEnded_GraphResolveError_NoOp(
+	t *testing.T,
+) {
 	stopCalled := false
 	g := &mocks.MockGraph{
 		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
@@ -1363,7 +1371,9 @@ func TestRuntimeOnUninstallEnded_GraphResolveError_NoOp(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_GetStateError_Skips(t *testing.T) {
+func TestRuntimeOnUninstallEnded_GetStateError_Skips(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	stopCalled := false
 	g := &mocks.MockGraph{

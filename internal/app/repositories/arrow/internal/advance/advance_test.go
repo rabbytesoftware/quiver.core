@@ -20,7 +20,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-func TestAdvance_MissingRow_ReturnsNotFound(t *testing.T) {
+func TestAdvance_MissingRow_ReturnsNotFound(
+	t *testing.T,
+) {
 	m := failOnNetworkManifold(t, nil)
 	cat := newTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), &mocks.Vault{}, m)
 
@@ -86,7 +88,9 @@ func TestAdvance_FetchOrCacheFailure_LeavesTheRowUnchanged(
 	}
 }
 
-func TestAdvance_EmptyCommit_IsRejectedBeforeAnyFetch(t *testing.T) {
+func TestAdvance_EmptyCommit_IsRejectedBeforeAnyFetch(
+	t *testing.T,
+) {
 	ns := rollingNs()
 	axArrow := newTestAsynxArrow(t)
 	seedSelectorRow(t, axArrow, ns, domain.SelectorPin, domain.Resolved{Ref: "nightly-latest", Commit: "old111"})
@@ -100,7 +104,9 @@ func TestAdvance_EmptyCommit_IsRejectedBeforeAnyFetch(t *testing.T) {
 	assert.Empty(t, v.ArrowOps)
 }
 
-func TestAdvance_AsynxFailures_AreMapped(t *testing.T) {
+func TestAdvance_AsynxFailures_AreMapped(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name      string
 		ax        *arrowMocks.AsynxArrow
@@ -109,8 +115,9 @@ func TestAdvance_AsynxFailures_AreMapped(t *testing.T) {
 		{
 			name: "existence check fails",
 			ax: &arrowMocks.AsynxArrow{
-				ExistsFn: func(_ context.Context, _ string) (bool, error) { return false, errors.New("db down") },
+				ExistsFn: func(_ context.Context, _ string) (bool, error) { return false, assert.AnError },
 			},
+			wantErrIs: assert.AnError,
 		},
 		{
 			name: "the advance is rejected",
@@ -127,9 +134,10 @@ func TestAdvance_AsynxFailures_AreMapped(t *testing.T) {
 			ax: &arrowMocks.AsynxArrow{
 				ExistsFn: func(_ context.Context, _ string) (bool, error) { return true, nil },
 				SendWaitFn: func(_ context.Context, _ asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
-					return asynxModels.Event[domain.Arrow]{}, errors.New("closed")
+					return asynxModels.Event[domain.Arrow]{}, assert.AnError
 				},
 			},
+			wantErrIs: assert.AnError,
 		},
 	}
 
@@ -141,10 +149,7 @@ func TestAdvance_AsynxFailures_AreMapped(t *testing.T) {
 
 			err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "c1"}, nil)
 
-			require.Error(t, err)
-			if tc.wantErrIs != nil {
-				assert.ErrorIs(t, err, tc.wantErrIs)
-			}
+			require.ErrorIs(t, err, tc.wantErrIs)
 		})
 	}
 }

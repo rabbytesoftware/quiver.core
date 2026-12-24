@@ -83,8 +83,16 @@ func TestRuntimeOnUninstallEnded_CommitDepInAnotherCase_IsUninstalled(
 	assert.Equal(t, []domain.Namespace{cataloguedCommitDep}, *uninstalled)
 }
 
-// A declared dependency the catalog holds no row for has nothing to retire.
-func TestRuntimeOrphanChecks_UncataloguedDep_RetireNothing(t *testing.T) {
+func uncatalogued(
+	context.Context,
+	domain.Namespace,
+) (domain.Namespace, error) {
+	return "", apperrors.ErrNotFound
+}
+
+func TestRuntimeOrphanChecks_UncataloguedDep_RetireNothing(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name string
 		run  func(*harness)
@@ -102,9 +110,7 @@ func TestRuntimeOrphanChecks_UncataloguedDep_RetireNothing(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			uc, uninstalled := orphanFixture(rollingRow, &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{declaredCommitDep}})
-			uc.arrow.(*mocks.MockArrow).ResolveCataloguedFn = func(context.Context, domain.Namespace) (domain.Namespace, error) {
-				return "", apperrors.ErrNotFound
-			}
+			uc.arrow.(*mocks.MockArrow).ResolveCataloguedFn = uncatalogued
 
 			tc.run(uc)
 

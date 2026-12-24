@@ -73,7 +73,9 @@ func newCloneOnlyCatalog(
 	}
 }
 
-func TestAdvance_CloneOnlyHost_FetchesTheTargetRef(t *testing.T) {
+func TestAdvance_CloneOnlyHost_FetchesTheTargetRef(
+	t *testing.T,
+) {
 	for _, tc := range cloneOnlySelectors() {
 		t.Run(tc.name, func(t *testing.T) {
 			host, installed, target := cloneOnlyTarget("v1.2.0")

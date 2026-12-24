@@ -1311,7 +1311,9 @@ func failOnNetworkManifold(t *testing.T, parsed *domain.Arrow) *mocks.Manifold {
 	}
 }
 
-func TestAdvance_MovesTheSameRowToTheTarget(t *testing.T) {
+func TestAdvance_MovesTheSameRowToTheTarget(
+	t *testing.T,
+) {
 	ns := rollingNs()
 	axArrow := newTestAsynxArrow(t)
 	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
