@@ -16,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/stepreferences"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -267,7 +268,7 @@ func requireReferenced(
 	steps []domainStep.Step,
 	vars map[string]string,
 ) error {
-	referenced := ReferencedVariables(steps)
+	referenced := stepreferences.StepReferences(steps)
 	for _, declared := range arrow.Variables {
 		if declared.Default != "" {
 			continue
