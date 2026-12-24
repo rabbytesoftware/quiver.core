@@ -268,7 +268,8 @@ install dance.
 | empty | Nothing: it can be started. |
 
 `Arrow.Startable(os)` is true when nothing blocks it. It is the only place that decides it:
-the runtime refuses an `_execute` by it, and the arrow list and stream report it.
+the runtime refuses an `_execute` by it, the arrow list and stream report it, and the
+detail's `methods` list `execute` by it.
 
 ---
 

@@ -91,3 +91,50 @@ func TestMethodList(
 		})
 	}
 }
+
+func TestMethodList_Execute_IsListedWhenTheArrowIsStartable(
+	t *testing.T,
+) {
+	app := step.NewRunStep("Start", `exec "${ARROW_APP}"`, false, "", true)
+	program := step.NewRunStep("Start", "tool serve", false, "", true)
+	started := []domain.MethodEntry{
+		{Name: "_install"}, {Name: "_update"}, {Name: "_execute"}, {Name: "_stop"}, {Name: "_uninstall"},
+	}
+	unstarted := []domain.MethodEntry{
+		{Name: "_install"}, {Name: "_update"}, {Name: "_stop"}, {Name: "_uninstall"},
+	}
+	testCases := []struct {
+		name   string
+		starts step.Step
+		placed *bool
+		want   []domain.MethodEntry
+	}{
+		{name: "an app that was placed", starts: app, placed: new(true), want: started},
+		{name: "an app that wasn't placed", starts: app, placed: new(false), want: unstarted},
+		{name: "an app nobody knows about", starts: app, want: started},
+		{name: "a plain program", starts: program, want: started},
+		{name: "a plain program without an app", starts: program, placed: new(false), want: started},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			target := domain.Target{Lifecycle: domain.TargetLifecycle{Execute: step.StepList{tc.starts}}}
+			arrow := domain.Arrow{
+				Namespace: game,
+				Targets:   map[domain.OS]domain.Target{domain.OSLinuxAMD64: target},
+				AppPlaced: tc.placed,
+			}
+
+			assert.Equal(t, tc.want, methodlist.MethodList(arrow, domain.OSLinuxAMD64, opensNothing))
+		})
+	}
+}
+
+func opensNothing(
+	_ domain.Arrow,
+	_ domain.Target,
+	_ string,
+) []string {
+	return nil
+}

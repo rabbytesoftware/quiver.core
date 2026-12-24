@@ -244,7 +244,7 @@ Returns full detail for a single arrow including current state, the active run (
 
 The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `stars` (omitted while unknown), `usage` (`{bytes, files, measured_at}`, omitted until it is measured once and while nothing is installed), `active_run` (nullable), `last_return` (nullable), `methods`. `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended; `active_run` carries a `pid` for service-style executions.
 
-**Methods.** `methods` is what the arrow can do on this computer, in the order to show it: `install`, `update`, `execute`, `stop` and `uninstall` as far as it has them, then its custom methods in the manifest's order. It is `[]` when there is nothing to run here, never null.
+**Methods.** `methods` is what the arrow can do on this computer, in the order to show it: `install`, `update`, `execute`, `stop` and `uninstall` as far as it has them, then its custom methods in the manifest's order. `execute` is there exactly when the arrow is `startable`; `stop` doesn't depend on that. It is `[]` when there is nothing to run here, never null.
 
 | Field | Meaning |
 |---|---|

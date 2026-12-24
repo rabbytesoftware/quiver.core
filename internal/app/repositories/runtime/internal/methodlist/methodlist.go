@@ -23,7 +23,7 @@ func MethodList(
 	if !supported {
 		return nil
 	}
-	names := slices.Concat(lifecycleOf(target), customOf(target))
+	names := slices.Concat(lifecycleOf(arrow, os), customOf(target))
 	entries := make([]domain.MethodEntry, len(names))
 	for i, name := range names {
 		entries[i] = domain.MethodEntry{
@@ -36,7 +36,8 @@ func MethodList(
 }
 
 func lifecycleOf(
-	target domain.Target,
+	arrow domain.Arrow,
+	os domain.OS,
 ) []string {
 	names := []string{
 		domain.MethodInstall,
@@ -45,16 +46,22 @@ func lifecycleOf(
 		domain.MethodStop,
 		domain.MethodUninstall,
 	}
-	return slices.DeleteFunc(names, func(name string) bool { return !can(target, name) })
+	return slices.DeleteFunc(names, func(
+		name string,
+	) bool {
+		return !can(arrow, os, name)
+	})
 }
 
 func can(
-	target domain.Target,
+	arrow domain.Arrow,
+	os domain.OS,
 	method string,
 ) bool {
+	target := arrow.Targets[os]
 	switch method {
 	case domain.MethodExecute:
-		return len(target.Lifecycle.Execute) > 0
+		return arrow.Startable(os)
 	case domain.MethodStop:
 		return len(target.Lifecycle.Execute) > 0 || len(customOf(target)) > 0
 	default:
