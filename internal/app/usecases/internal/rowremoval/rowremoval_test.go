@@ -34,6 +34,8 @@ type library struct {
 	removed    []domain.Namespace
 	failing    string
 	gone       domain.Namespace
+	left       map[domain.Namespace]error
+	settled    []domain.Namespace
 }
 
 func (l *library) errorIf(
@@ -61,6 +63,19 @@ func (l *library) removal() rowremoval.RowRemoval {
 			row := l.rows[ns]
 			return &domainRuntime.ArrowRuntime{Ref: ns, State: row.state, LastReturn: row.last}, l.errorIf("runtime")
 		},
+	}
+	runtime.SettleFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		l.settled = append(l.settled, ns)
+		return l.errorIf("settle " + ns.String())
+	}
+	runtime.RequireEndedFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		return l.left[ns]
 	}
 	graph := &ucmocks.MockGraph{HasDependentsFn: func(_ context.Context, ns, _ domain.Namespace) (bool, error) {
 		return len(l.needing[ns]) > 0, l.errorIf("needed")
@@ -195,6 +210,8 @@ func TestRowRemoval_StopsAtWhatItCannotReadOrRemove(
 		{"state of " + serverRow.String(), nil},
 		{"state of " + mapsRow.String(), nil},
 		{"runtime", nil},
+		{"settle " + serverRow.String(), nil},
+		{"settle " + mapsRow.String(), nil},
 		{"remove", []domain.Namespace{mapsRow}},
 	}
 	for _, tc := range testCases {
@@ -243,6 +260,25 @@ func TestRowRemoval_WhatOthersNeedStaysWithTheWholeFamily(
 			_, _, detail := apperrors.Describe(err)
 			_, _, want := apperrors.Describe(apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, tc.wantNamed))
 			assert.Equal(t, want, detail)
+		})
+	}
+}
+
+func TestRowRemoval_AProgramThatIsLeftKeepsTheWholeFamily(
+	t *testing.T,
+) {
+	for _, row := range []domain.Namespace{serverRow, mapsRow} {
+		t.Run(row.String(), func(t *testing.T) {
+			l := &library{
+				extensions: []domain.Namespace{skinsRow, mapsRow},
+				left:       map[domain.Namespace]error{row: apperrors.NewProgramLeft(row, 5000)},
+			}
+
+			err := l.removal().Remove(t.Context(), serverRow)
+
+			requireRefusal(t, apperrors.NewProgramLeft(row, 5000), err)
+			assert.Empty(t, l.removed)
+			assert.Contains(t, l.settled, row)
 		})
 	}
 }

@@ -84,28 +84,47 @@ func (r *rowRemoval) requireGone(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	unsettled := r.runtime.Settle(ctx, ns)
-	state, err := r.runtime.GetState(ctx, ns)
+	state, err := r.settledState(ctx, ns)
 	if err != nil {
-		return fmt.Errorf("get state: %w", err)
-	}
-	if unsettled != nil {
-		return fmt.Errorf("settle what its last run left: %w", unsettled)
+		return err
 	}
 	if state.IsActive() {
 		return apperrors.ErrStateViolation
 	}
-	rt, err := r.runtime.GetRuntime(ctx, ns)
+	rt, err := r.requireEnded(ctx, ns)
 	if err != nil {
-		return fmt.Errorf("get runtime: %w", err)
-	}
-	if rt != nil && rt.SideRun != nil {
-		return apperrors.NewMethodRunning(rt.SideRun.Method)
-	}
-	if err := r.runtime.RequireEnded(ctx, ns); err != nil {
 		return err
 	}
 	return requireUninstalled(ns, state, rt)
+}
+
+func (r *rowRemoval) settledState(
+	ctx context.Context,
+	ns domain.Namespace,
+) (domain.ArrowState, error) {
+	unsettled := r.runtime.Settle(ctx, ns)
+	state, err := r.runtime.GetState(ctx, ns)
+	if err != nil {
+		return "", fmt.Errorf("get state of %s: %w", ns, err)
+	}
+	if unsettled != nil {
+		return "", fmt.Errorf("settle what the last run of %s left: %w", ns, unsettled)
+	}
+	return state, nil
+}
+
+func (r *rowRemoval) requireEnded(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	rt, err := r.runtime.GetRuntime(ctx, ns)
+	if err != nil {
+		return nil, fmt.Errorf("get runtime of %s: %w", ns, err)
+	}
+	if rt != nil && rt.SideRun != nil {
+		return nil, apperrors.NewMethodRunning(rt.SideRun.Method)
+	}
+	return rt, r.runtime.RequireEnded(ctx, ns)
 }
 
 func requireUninstalled(
@@ -135,9 +154,9 @@ func (r *rowRemoval) requireExtensionsGone(
 ) error {
 	installed := make([]domain.Namespace, 0, len(extensions))
 	for _, extension := range extensions {
-		state, err := r.runtime.GetState(ctx, extension)
+		state, err := r.settledState(ctx, extension)
 		if err != nil {
-			return fmt.Errorf("get state of %s: %w", extension, err)
+			return err
 		}
 		isGone := !state.IsInstalled() && !state.IsActive()
 		if isGone {
@@ -145,10 +164,22 @@ func (r *rowRemoval) requireExtensionsGone(
 		}
 		installed = append(installed, extension)
 	}
-	if len(installed) == 0 {
-		return nil
+	if len(installed) > 0 {
+		return apperrors.NewAffectedArrows(apperrors.ErrArrowInstalled, installed)
 	}
-	return apperrors.NewAffectedArrows(apperrors.ErrArrowInstalled, installed)
+	return r.requireAllEnded(ctx, extensions)
+}
+
+func (r *rowRemoval) requireAllEnded(
+	ctx context.Context,
+	extensions []domain.Namespace,
+) error {
+	for _, extension := range extensions {
+		if _, err := r.requireEnded(ctx, extension); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *rowRemoval) requireUnneeded(

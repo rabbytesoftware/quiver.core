@@ -242,6 +242,7 @@ type leftStep struct {
 	unusedQueue
 
 	asked    int
+	unread   error
 	isOver   bool
 	finished []downloadjob.Ending
 }
@@ -267,7 +268,7 @@ func (s *leftStep) lives(
 	downloadjob.Job,
 ) (bool, error) {
 	s.asked++
-	return !s.isOver, nil
+	return !s.isOver, s.unread
 }
 
 type extendingRows struct{}
@@ -331,4 +332,30 @@ func TestLedger_AStepThatLives_IsAskedAboutOnceForEachCall(
 	free, err = turns.IsFree(t.Context(), skins)
 	require.NoError(t, err)
 	assert.True(t, free)
+}
+
+func TestLedger_AStepNobodyCouldAskAbout_KeepsTheTurnOfItsFamily(
+	t *testing.T,
+) {
+	for name, unread := range map[string]error{"tried again": assert.AnError, "refused": apperrors.ErrStateViolation} {
+		t.Run(name, func(t *testing.T) { checkTurnAfter(t, unread) })
+	}
+}
+
+func checkTurnAfter(
+	t *testing.T,
+	unread error,
+) {
+	t.Helper()
+	step := &leftStep{unread: unread}
+	book, turns := newLedger(step, func() {}), parentturn.New(extendingRows{}, extendingRows{})
+	defer book.close()
+	left := newRecovery(book, step, step, nil, nil, gate.New(turns), nil, step.lives)
+
+	left.write(t.Context(), downloadjob.Job{ID: "maps", Namespace: "github.com/acme/maps@v1"}, left.concludeInTurn)
+
+	free, err := turns.IsFree(t.Context(), downloadjob.Job{ID: "skins", Namespace: "github.com/acme/skins@v1"})
+	require.NoError(t, err)
+	assert.Equal(t, book.holds("maps"), !free)
+	assert.Equal(t, isRefusal(unread), free)
 }

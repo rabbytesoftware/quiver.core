@@ -170,10 +170,10 @@ func (r *recovery) concludeInTurn(
 		r.waiting[job.ID] = job
 		return nil
 	}
-	err = r.conclude(ctx, job)
-	if err == nil && r.ledger.holds(job.ID) {
+	mayLive, err := r.conclude(ctx, job)
+	if mayLive && !isRefusal(err) {
 		r.turns[job.ID] = leave
-		return nil
+		return err
 	}
 	leave()
 	return err
@@ -194,33 +194,33 @@ func (r *recovery) enter(
 func (r *recovery) conclude(
 	ctx context.Context,
 	job downloadjob.Job,
-) error {
+) (mayLive bool, err error) {
 	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
 	if err != nil && !errors.Is(err, apperrors.ErrStateUnreadable) {
-		return fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
+		return true, fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
 	}
 	if err == nil && ranThrough(rt, job.ID) {
-		return r.recordDone(ctx, job)
+		return false, r.recordDone(ctx, job)
 	}
 	lives, err := r.lives(ctx, job)
 	if errors.Is(err, apperrors.ErrStateUnreadable) {
-		return r.giveUp(ctx, job, err)
+		return false, r.giveUp(ctx, job, err)
 	}
 	if err != nil {
-		return err
+		return true, err
 	}
 	if lives {
 		r.ledger.await(job.ID, r.concluding(job))
-		return nil
+		return true, nil
 	}
 	rt, err = r.runtime.GetRuntime(ctx, job.Namespace)
 	if err != nil {
-		return fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
+		return false, fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
 	}
 	if ranThrough(rt, job.ID) {
-		return r.recordDone(ctx, job)
+		return false, r.recordDone(ctx, job)
 	}
-	return r.interrupt(ctx, job)
+	return false, r.interrupt(ctx, job)
 }
 
 func (r *recovery) recordDone(

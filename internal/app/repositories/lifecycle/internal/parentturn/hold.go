@@ -11,6 +11,11 @@ type hold struct {
 	over chan struct{}
 }
 
+func (h *hold) copied() *Holder {
+	by := h.by
+	return &by
+}
+
 func (h *hold) follow(
 	extension domain.Namespace,
 	parent domain.Namespace,

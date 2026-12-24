@@ -363,3 +363,26 @@ func TestJoin_AParentThatLeaves(
 	require.ErrorIs(t, unwritten, assert.AnError)
 	require.NoError(t, afterwards)
 }
+
+func TestTakeToUninstall_NamesWhoIsBusyWhileThatOneMoves(
+	t *testing.T,
+) {
+	const often = 200
+	turns, refused := turnsOf(), make(chan error, often)
+	defer installingMaps(t, turns)()
+	extensions := []domain.Namespace{maps}
+
+	go func() {
+		for range often {
+			_, _, busy := turns.TakeToUninstall(server, extensions)
+			refused <- busy
+		}
+	}()
+	for range often {
+		require.NoError(t, turns.Join(maps, server, func() error { return nil }))
+	}
+
+	for range often {
+		assert.Equal(t, apperrors.NewFamilyBusy("uninstall", maps, domain.ArrowStateInstalling), <-refused)
+	}
+}

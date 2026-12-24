@@ -42,7 +42,7 @@ func (p *ParentTurn) TakeToUninstall(
 ) (done func(), holder domain.Namespace, err error) {
 	done, held := p.take(leaving(parent, extensions))
 	if held != nil {
-		return nil, held.by.Arrow, busyWith("uninstall", held.by)
+		return nil, held.Arrow, busyWith("uninstall", *held)
 	}
 	return done, "", nil
 }
@@ -57,7 +57,7 @@ func (p *ParentTurn) AwaitToUninstall(
 ) (done func(), err error) {
 	own, held := p.register(parent, extensions)
 	if held != nil {
-		return nil, busyWith("uninstall", held.by)
+		return nil, busyWith("uninstall", *held)
 	}
 	err = prepare(ctx)
 	if err == nil {
@@ -73,11 +73,11 @@ func (p *ParentTurn) AwaitToUninstall(
 func (p *ParentTurn) register(
 	parent domain.Namespace,
 	extensions []domain.Namespace,
-) (own, held *hold) {
+) (own *hold, held *Holder) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if held := p.leavingLocked(parent); held != nil {
-		return nil, held
+		return nil, held.copied()
 	}
 	return p.holdLocked(leaving(parent, extensions)), nil
 }
@@ -221,14 +221,14 @@ func (p *ParentTurn) IsFree(
 
 func (p *ParentTurn) take(
 	by Holder,
-) (done func(), held *hold) {
+) (done func(), held *Holder) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if held := p.leavingLocked(by.Arrow); held != nil && by.isLeaving() {
-		return nil, held
+		return nil, held.copied()
 	}
 	if held := p.hindering(by, nil); held != nil {
-		return nil, held
+		return nil, held.copied()
 	}
 	taken := p.holdLocked(by)
 	return func() { p.free(taken) }, nil
