@@ -141,6 +141,23 @@ func TestLoad_WhatATrimLeftCannotBePutInOrder_IsReadAllTheSame(
 	}
 }
 
+func TestLoad_ACopyNobodyNeedsCannotBeEmptied_TheRunIsReadAndSaidToBeCut(
+	t *testing.T,
+) {
+	if os.Geteuid() == 0 {
+		t.Skip("nothing is forbidden to root")
+	}
+	folder := filled(t, map[string]string{"one.log": "0123456789ab", "one.old-2": "23456789ab"})
+	require.NoError(t, os.Chmod(filepath.Join(folder, "one.old-2"), 0o400))
+
+	rec, err := recording.Load(folder, "one", half)
+
+	require.NoError(t, err)
+	assert.Equal(t, recording.Kept{Text: []byte("0123456789ab"), Next: 12, Truncated: true}, last(t, rec, everything))
+	tick(t, rec)
+	assert.Equal(t, map[string]string{"one.log": "", "one.old": "23456789ab"}, filesIn(t, folder))
+}
+
 func TestLoad_OlderHalfLeadsOutside_Fails(
 	t *testing.T,
 ) {

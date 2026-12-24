@@ -77,6 +77,9 @@ func (f *follower) next(
 		return nil, err
 	}
 
+	if at > f.position {
+		return nil, ErrPassed
+	}
 	if finished {
 		text = text[:min(int64(len(text)), max(end-at, 0))]
 	}

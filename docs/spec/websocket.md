@@ -168,7 +168,8 @@ What one method of one arrow prints, from `?method=` (`execute` when it isn't gi
 - A program that the run left running may still print after `ended`. That text belongs to the run and only `GET` shows it. For the same reason the last lines of a failed step may hold lines of a program that an earlier step left behind.
 - A connection that closes without `ended` was cut, for example because Core stopped. Connect again.
 - Each connection reads the file at its own speed, so this channel has no broadcaster, and a slow client never slows the program or another client. A client that takes nothing for 10 seconds while more waits for it is cut.
-- Core keeps the last `output.max_bytes` of a run and no more. It removes half of that at a time, so a client that is more than half of `output.max_bytes` behind can already lose text, and one that is a whole one behind always does. It goes on with the oldest text that is still kept, and what was removed in between never reaches it. The same happens when a program prints more than half the limit between two looks of Core, a fraction of a second apart. No message says so.
+- Core keeps the last `output.max_bytes` of a run and no more. It removes half of that at a time. When text was removed before a slow client got it, the connection closes without `ended`. Connect again: the new tail begins with the oldest text that is kept, and `GET` says that the output is `truncated`.
+- A program that empties its own output, as a script on Linux does that writes to `/dev/stderr`, is followed from the new beginning.
 
 ---
 

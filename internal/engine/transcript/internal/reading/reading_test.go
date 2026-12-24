@@ -105,7 +105,6 @@ func TestFollow_FinishedSource_GivesWhatIsKeptThenTheRest(
 		{"a child that outlives the run is left out", &source{text: "abcdef", finished: true, end: 4}, "ab", []string{"ab", "cd"}},
 		{"a letter cut in two is given whole", &source{text: "aéb", finished: true, end: 4}, "a\xc3", []string{"a", "éb"}},
 		{"a letter that never ends is given as it is", &source{text: "a\xe2\x82", finished: true, end: 3}, "a", []string{"a", "\xe2\x82"}},
-		{"what is kept begins after the end", &source{text: "abcdef", oldest: 4, finished: true, end: 2}, "", []string{""}},
 		{"text that is not letters", &source{text: "\x80\x80\x80\x80", finished: true, end: 4}, "", []string{"", "\x80\x80\x80\x80"}},
 	}
 
@@ -170,6 +169,26 @@ func TestFollow_ReadingFails_SaysSo(
 
 	assert.Equal(t, []string{"a"}, collect(parts))
 	assert.Equal(t, gone, <-ended)
+}
+
+func TestFollow_TextWasRemovedBeforeItWasRead_EndsAndSaysSo(
+	t *testing.T,
+) {
+	tests := map[string]*source{
+		"while the program prints": {text: "abcdef", oldest: 4},
+		"when the run is over":     {text: "abcdef", oldest: 4, finished: true, end: 6},
+		"all of the run":           {text: "abcdef", oldest: 4, finished: true, end: 2},
+	}
+	for name, src := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			parts, ended := followed(t.Context(), src, []byte("a"), 1)
+
+			assert.Equal(t, []string{"a"}, collect(parts))
+			assert.ErrorIs(t, <-ended, reading.ErrPassed)
+		})
+	}
 }
 
 func TestFollow_ReadingFailsLater_Ends(

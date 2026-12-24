@@ -86,7 +86,9 @@ When `<run>.log` holds half of `output.max_bytes` (10 MB by default), a new half
 
 The names tell a start how far Core came. A `<run>.tmp` is removed. When `<run>.log` ends before the end of a `<run>.old-<n>`, it was emptied, and that becomes the older half. When it doesn't, nobody can tell whether it was emptied and filled again since, so the file stays as it is and an empty older half says that the output is cut. That is so on the next tick at the latest, because such a file is always over its half.
 
-When the end can't be copied, on a full disk for example, an empty `<run>.old-<n>` takes its place, so that the limit holds and the output says that it is cut. When not even that can be made, or the file can't be emptied, all of it stays and the next tick tries again: text is never removed without a sign of it, but for what is printed in the instant below.
+When the end can't be copied, all of it stays and the next tick tries again: too many open files, or a scanner that holds the new file, pass. Only a file that has reached the whole limit is emptied all the same, on a full disk for example. An empty `<run>.old-<n>` takes the place of the copy then, so that the output says that it is cut. When not even that can be made, or the file can't be emptied, everything stays: text is never removed without a sign of it, but for what is printed in the instant below.
+
+A program can empty its output itself. It is its standard output and its standard error, and on Linux a script that writes to `/dev/stderr` or `/dev/stdout` opens the file anew, which empties it. When the file is shorter than it was at the last look or the last read, the output is marked as cut and those who follow go on from its beginning. A file that has grown past that length again by then can't be told from one that only grew.
 
 What fails on a tick is tried again on the next, and logged once until a trim or a note has worked in between.
 

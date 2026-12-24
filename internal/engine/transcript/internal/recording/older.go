@@ -2,6 +2,7 @@ package recording
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 )
@@ -37,10 +38,13 @@ func (r *recording) takeCopy(
 		r.older, r.base = last.suffix, last.to-last.from
 		return nil
 	}
+	r.base = 0
 	if err := empty(root, r.name+last.suffix); err != nil {
-		return err
+		slog.Warn("recording: a copy that isn't needed stays for now", "run", r.run, "err", err)
+		r.older, r.stray = olderSuffix, last.suffix
+		return nil
 	}
-	r.older, r.base = last.suffix, 0
+	r.older = last.suffix
 	return nil
 }
 

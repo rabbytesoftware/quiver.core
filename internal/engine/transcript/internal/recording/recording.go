@@ -64,7 +64,9 @@ type recording struct {
 	older    string
 	stray    string
 	oldest   int64
+	passed   int64
 	base     int64
+	seen     seen
 	changed  chan struct{}
 	finished bool
 	end      int64
@@ -135,11 +137,11 @@ func (r *recording) Position() int64 {
 }
 
 func (r *recording) position() int64 {
-	size, err := r.currentSize()
+	v, err := r.look()
 	if ignoreMissing(err) != nil {
 		slog.Warn("recording: how much was printed is not known", "run", r.name, "err", err)
 	}
-	return r.base + size
+	return v.end
 }
 
 func (r *recording) Folder() string {
