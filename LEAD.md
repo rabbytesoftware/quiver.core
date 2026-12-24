@@ -52,3 +52,6 @@ A small last state of the downloads (51 to 57) follows. All checks as before, wi
 
 ## 22:47Z
 Seen at f3c684fc (claude/atlantis-corejoin-downloads): internal/app/repositories/runtime/internal/recovery_test.go:112, TestRecoverTransients_RecordsTheAppBeforeTheRowIsAtRest reaches depth 4 (tests: 3). Build the toldApps function outside the loop body, in a helper of its own.
+
+## 22:52Z
+The downloads' newest state is 030ee638 (on 432e2fdb: tests that end their own waits, one turn for each job, a settling at shutdown, `quiver update` of Core itself). Join it on claude/atlantis-corejoin-downloads after the checks of f3c684fc and the depth of recovery_test.go:112; then one full run of the checks on the result. A last small state of the downloads (58, 59) and the output's 73 to 80 follow; the output's go to claude/atlantis-corejoin first and from there into this branch.
