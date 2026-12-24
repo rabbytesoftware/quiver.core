@@ -54,6 +54,7 @@ func NewTestable(
 		MarkInstalled:   markInstalled,
 		MarkUninstalled: markUninstalled,
 		MarkLastUsed:    markLastUsed,
+		FollowPorts:     repo.exposure.Follow,
 		StateChanged:    repo.stopping.Changed,
 	}
 	if len(reconcileVersionBadge) > 0 {

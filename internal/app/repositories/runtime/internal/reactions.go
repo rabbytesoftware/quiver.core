@@ -27,9 +27,6 @@ func RegisterReactions(
 	}); err != nil {
 		return fmt.Errorf("runtime: runtime.begun subscription: %w", err)
 	}
-	if hooks.StateChanged == nil {
-		return nil
-	}
 	_, err := axRuntime.Subscribe(asynx.Topic("runtime.*"), func(
 		_ context.Context,
 		evt asynxModels.Event[domainRuntime.ArrowRuntime],
@@ -67,7 +64,7 @@ func onBegun(
 		PID:       rt.Execution.PID,
 	}
 	exec := w.Start(context.WithoutCancel(ctx), request)
-	followPorts(ctx, hooks, rt.Ref)
+	hooks.FollowPorts(ctx, rt.Ref)
 
 	done, ok := tryAddDrain(rt.Execution.Method)
 	if !ok {
@@ -75,7 +72,7 @@ func onBegun(
 	}
 	go func() {
 		defer done()
-		defer followPorts(ctx, hooks, rt.Ref)
+		defer hooks.FollowPorts(ctx, rt.Ref)
 		superviseExecution(
 			context.WithoutCancel(ctx),
 			exec,
@@ -86,16 +83,6 @@ func onBegun(
 			axRuntime,
 		)
 	}()
-}
-
-func followPorts(
-	ctx context.Context,
-	hooks CatalogHooks,
-	ns domain.Namespace,
-) {
-	if hooks.FollowPorts != nil {
-		hooks.FollowPorts(ctx, ns)
-	}
 }
 
 func stepsFromProgress(steps []domainRuntime.StepProgress) []domainStep.Step {
