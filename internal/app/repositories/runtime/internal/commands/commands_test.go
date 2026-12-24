@@ -1448,7 +1448,9 @@ func TestEndExecution_ForeignExecution_IsSuperseded(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateInstalling, got.State)
 }
 
-func TestEndExecution_NoRuntime_IsNotSuperseded(t *testing.T) {
+func TestEndExecution_NoRuntime_IsSuperseded(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/end-missing@v1")
 
@@ -1459,7 +1461,7 @@ func TestEndExecution_NoRuntime_IsNotSuperseded(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
-	assert.NotErrorIs(t, err, apperrors.ErrExecutionSuperseded)
+	assert.ErrorIs(t, err, apperrors.ErrExecutionSuperseded)
 }
 
 func TestBeginCommands_CarryTheExecutionID(
