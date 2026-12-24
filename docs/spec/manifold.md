@@ -90,17 +90,20 @@ The resolver layer takes a `Namespace` and returns raw manifest bytes plus the f
 | Fetcher | When it applies | How it fetches |
 |---|---|---|
 | `httpFetcher` | `namespace.Domain()` is in `metadata.GetPlatforms()` (currently `github.com`, `gitlab.com`, `bitbucket.org`) | Single `GET` against the platform's `RawURL` template, substituting `{user}/{repo}/{branch}/{file}`. Branch defaults to the platform's `DefaultBranch` (currently `main`) unless `namespace.Ref()` overrides it. |
-| `gitFetcher` | Always (universal fallback) | `gogit.CloneContext` with `Depth=1` into `memory.NewStorage()` + `memfs.New()`, optionally pinned to `Ref()` as tag (then retried as branch). Reads the file from the in-memory worktree. |
+| `gitFetcher` | When no fetcher before it failed: a host without raw files, or a refless namespace without a manifest on the guessed branches | `gogit.CloneContext` with `Depth=1` into `memory.NewStorage()` + `memfs.New()`, optionally pinned to `Ref()` as tag (then retried as branch). Reads the file from the in-memory worktree. |
 
-The resolver hands each fetcher that returns `CanResolve(ns) == true` the full candidate list, in fetcher order: every candidate over HTTP, then every candidate via git. First success wins.
+The resolver hands each fetcher that returns `CanResolve(ns) == true` the full candidate list, in fetcher order: every candidate over HTTP, then every candidate via git. The first success or failure ends it; only absence goes on to the next fetcher.
 
 A namespace that carries a ref is settled by HTTP alone when HTTP can answer: if the host's raw
 URL at that exact ref returns 404 for every candidate, the HTTP fetcher reports
 `resolvers.ErrAbsentAtRef` and the resolver returns `ErrManifestNotFound` without cloning. A
 clone could only confirm the absence, and on large repositories (`astral-sh/uv`,
 `torvalds/linux`) it times out first, which would keep Fletcher from ever running. Any non-404
-answer (5xx, 429, transport failure) on any candidate is a failure, not absence, and the git
-fallback still runs. A refless namespace guesses the host's default branches, so a 404 there is
+answer (5xx, 429, transport failure) on any candidate is a failure, not absence. It is the answer:
+the resolver returns it and git isn't asked. A clone holds the whole repository in memory for the
+sake of one file, so a host that refuses its raw files for a while would otherwise turn the home
+refresh, which reads the manifests of many popular repositories at once, into as many clones. A
+refless namespace guesses the host's default branches, so a 404 there is
 not definitive and git still runs. A ref naming a branch trusts the raw 404 too: a manifest
 pushed to that branch moments ago can still 404 while the host's raw CDN serves a cached miss,
 so Fletcher may synthesize for it until the cache expires. The declared manifest wins on the
@@ -142,7 +145,7 @@ sequenceDiagram
                 H-->>R: ErrFetchFailed
             end
         end
-        alt H failed or absent
+        alt H does not apply, or found nothing without a ref
             R->>G: Fetch(ctx, ns, file, timeout)
             G->>Web: clone --depth=1 (memory)
             alt found
