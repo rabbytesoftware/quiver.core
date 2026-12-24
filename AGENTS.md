@@ -506,7 +506,7 @@ in §2).
 
 ### 15.5 File + HTTP I/O — `internal/core/fns`
 
-Single API for local files and HTTP/HTTPS. `fns.Read`, `fns.Write`, `fns.Fetch`, `fns.Download`, `fns.DownloadStream`, `fns.MkdirAll`, `fns.Remove`, `fns.Copy`, `fns.Rename`, `fns.List`. Strategy dispatches automatically — file path → local strategy, `http://`/`https://` → remote strategy.
+Single API for local files and HTTP/HTTPS. `fns.Read`, `fns.Write`, `fns.Fetch`, `fns.Download`, `fns.DownloadStream`, `fns.MkdirAll`, `fns.Remove`, `fns.Copy`, `fns.Rename`, `fns.List`, `fns.Footprint` (what a folder takes). Strategy dispatches automatically — file path → local strategy, `http://`/`https://` → remote strategy.
 
 **Do NOT:** use `os.ReadFile`, `os.WriteFile`, or `http.Get` directly.
 

@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 )
 
 const (
@@ -219,6 +221,24 @@ func (s *store) WorkDir(
 		return "", fmt.Errorf("workdir %s: %w", ns, err)
 	}
 	return dir, nil
+}
+
+func (s *store) Usage(
+	ctx context.Context,
+	ns domain.Namespace,
+) (diskusage.Usage, error) {
+	if err := ns.Validate(); err != nil {
+		return diskusage.Usage{}, ErrInvalidNamespace
+	}
+	dir, err := s.namespacePath(ns)
+	if err != nil {
+		return diskusage.Usage{}, err
+	}
+	bytes, files, err := fns.Footprint(ctx, dir)
+	if err != nil {
+		return diskusage.Usage{}, fmt.Errorf("workdir usage %s: %w", ns, err)
+	}
+	return diskusage.Usage{Bytes: bytes, Files: files, MeasuredAt: s.clock().UTC()}, nil
 }
 
 func (s *store) GetArrow(

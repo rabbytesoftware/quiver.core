@@ -220,6 +220,7 @@ For the REST endpoint catalog see [http-api.md](http-api.md). For WebSocket fram
 | Aggregates | `Arrow` (with `ArrowMeta`, `ArrowState`, transitions), `Collection`, `CollectionArrow`, `CollectionArrowEntry` |
 | Manifest fragments | `Variable`, `VariableType`, `Requirement`, `Target`, `TargetLifecycle` |
 | Runtime sub-tree | `domain/runtime`: `ArrowRuntime`, `Execution`, `ExecutionOutcome`, `StepProgress` and the typed `step/` hierarchy (`Step`, `RunStep`, `FetchStep`, `ExtractStep`, `PortableStep`, `SignalStep`, `DependenciesStep`, and the `UIOptions` value a `RunStep` may carry) |
+| Disk usage | `domain/diskusage` — `Usage`, the bytes and files of an arrow's folder and when they were counted |
 | Auto-made arrows | `domain/assessment` — `Assessment`, the level and warnings of one platform |
 | Networking | `domain/netbridge` — `Protocol`, `PortDef` |
 | Misc | `OS`, `Credit`, `DependencyEdge` |
