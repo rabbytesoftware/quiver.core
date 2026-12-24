@@ -1,7 +1,7 @@
-WORKING points 9 to 17 are in 653ce6a2, its full check runs; the output part's commit is awaited
-2026-12-24T19:14:22Z
+WORKING 4f33dd78 is checked, all points up to 19:15Z are done; the merge waits for the output part
+2026-12-24T19:29:26Z
 
-Report. Branch claude/atlantis-downloads at 0ae80d51. Everything of the notes of 18:18Z and 18:31Z is done but the merge: the output part has not named a newer finished commit yet.
+Report. Branch claude/atlantis-downloads at 4f33dd78. Everything of the notes up to 19:15Z is done but the merge: the output part has not named a newer finished commit yet. A trial merge of 463221a7 had four small conflicts (three in documents), built, and passed the unit tests of internal/app and the wizard; it was undone.
 
 The points of 18:18Z
 1. A step of an uninstall that outlived Core is ended like one of an install or an update, before its row changes (3789edd6).
@@ -20,13 +20,22 @@ Found on the way, fixed with a test
 - What was left to restore could be put back under an uninstall that still ran.
 - The kit's WaitForArrowState missed a state that was there already. MidUninstall kills a real daemon now.
 
-Checks on 0ae80d51 (Go 1.26.2, golangci-lint 2.12.1)
+Points 9 to 17 and 19:15Z
+9. Only the job's own arrow and what it needs can hold a job; another row that can't be read is logged. When the store can't be read just now, the job is asked again. When nobody can decode a row, the installed manifest is put back and the job fails with state_unreadable, which says to remove the arrow and add it again. That didn't work before: asynx has to read a row to forget it, and holds back the deliveries of one it can't decode. bind.Erase does both now. Tests with a real daemon: another arrow's row, and the arrow's own up to a new install (cb491204).
+10. What only a cut-off dependency needed is taken away too, once every row was looked at; earlier, recovery could cut off the uninstalls it had just caused. Test with a real daemon.
+11. The row remembers a program that couldn't be ended. While that very process lives, install, update, uninstall, start, reset and removal are refused with program_left, which names it, for a queued job and for an order of an arrow that needs it too (653ce6a2, 4f33dd78).
+12. The ledger holds jobs only; restores wait in the recovery.
+13. to 15. A slow download has a speed at every piece, measured from the last bytes before it stood still. Stop waits for a look under way. A job that ended takes no report.
+16. A run whose steps had all ended is concluded as a success at the next start, for an install and an update as well, where the same gap was.
+17. Only an install's run, of this job or the one waited for, says that the install failed.
+
+Checks on 4f33dd78 (Go 1.26.2, golangci-lint 2.12.1)
 - gofmt -l, go build, go vet (also integration tag, GOOS=windows, GOOS=darwin): clean. golangci-lint --new-from-rev=0c9c32bb: 0 findings. make build-docs: no difference.
 - go test ./...: all pass but the two IPv6 cases of TestIsListenedOn and TestIsAnswered in internal/engine/netbridge; this machine has no IPv6, and they failed before too.
-- go test -race on the packages changed since 0c9c32bb: pass. All 23 integration packages with -race: pass, none from the cache.
-- One reviewer who wrote nothing read 0c9c32bb..c99516d9: no serious fault; what was right is in 0ae80d51, which nobody else has read.
+- go test -race on the packages changed since 653ce6a2 (those before were run on 653ce6a2 and cb491204): pass. All integration packages with -race: pass.
+- One reviewer who wrote nothing read 0c9c32bb..c99516d9; later commits were not read by that reviewer.
 
 Not certain
-- If Core dies in the moment between the start of a process and the writing of its number, nobody knows that process afterwards. Neither point covers it.
-- settle/settler_test.go has more than 500 lines; it had 791 before this round. It needs a split of settler.go to get smaller.
+- TestSignal_EveryKind_ReachesTheChildToo/kill in the wizard failed once under load here; the output part has changed the code under it since f1d160b9.
+- If Core dies between the start of a process and the writing of its number, nobody knows it afterwards. 37aad7a6 of the output part closes that, once merged.
 - Nothing was run on Windows or macOS, only vetted.
