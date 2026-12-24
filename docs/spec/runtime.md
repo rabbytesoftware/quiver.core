@@ -298,15 +298,17 @@ flowchart TD
     Side -->|yes| EndSide[end its process, record it as cancelled]
     Side -->|no| State
     EndSide --> State{rt.State?}
-    State -->|running| Same{same process?}
-    State -->|stopping| SameStop{same process?}
+    State -->|running| Same{does the program live?}
+    State -->|stopping| SameStop{does the program live?}
     State -->|install, update, uninstall| Changing[end the process of its step]
     State -->|draining| Lost[end the process if its step had an interface]
     State -->|at rest| Skip[nothing]
-    Same -->|no| Interrupted[RecoverInterrupted]
+    Same -->|no| Next{does somebody go on in its place?}
+    Next -->|no| Interrupted[RecoverInterrupted]
+    Next -->|yes| Named[the row names them, then as a running one]
     Same -->|yes, with an interface| EndIt[end it]
     Same -->|yes| Follow[follow it again, same run]
-    SameStop -->|no| Interrupted
+    SameStop -->|no| Next
     SameStop -->|yes, with an interface| EndIt
     SameStop -->|yes| Adopt[stop.TakeBack: running again, with the run that was being stopped]
     EndIt --> Interrupted
@@ -404,7 +406,7 @@ The app layer's SIGTERM/SIGINT handler — which routes to `runtimeRepository.Sh
 | **In-memory tracking** | None. The caller owns every handle. |
 | **Identity of a process** | Number and birth together, on every system. |
 | **Persistence** | Owned by the app layer, through `RecordPID` on `ArrowRuntime`. |
-| **After a restart** | The app layer asks `IsSameProcess`; the same process is followed again, a lost one is `RecoverInterrupted`. |
+| **After a restart** | The app layer asks `Living`, and `Successor` when nobody lives; a program that goes on is followed again, a lost one is `RecoverInterrupted`. |
 | **Signals** | Only through `Program`, which verifies what it signals. |
 | **Systems** | macOS, Linux and Windows. |
 | **Shell** | `Config.ShellWrap`: `sh -c` or `cmd.exe /C`. |

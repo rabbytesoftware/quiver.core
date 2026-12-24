@@ -308,9 +308,11 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 |---|---|---|
 | `Running` | the same one, no interface | none: the wizard follows it again and the run goes on |
 | `Running` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
+| `Running` | gone, and somebody goes on in its place | `RecordPID` → `runtime.pid_recorded.<ns>`, then as above |
 | `Running` | gone, or another program | `RecoverInterrupted` (state → Ready) |
 | `Stopping` | the same one, no interface | `stop.TakeBack` → `runtime.recovered.<ns>` (state → Running, with the run that was being stopped) |
 | `Stopping` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
+| `Stopping` | gone, and somebody goes on in its place | `stop.TakeBack` → `runtime.recovered.<ns>`, then as a running one |
 | `Stopping` | gone | `RecoverInterrupted` (state → Ready) |
 | `Installing` / `Updating` / `Uninstalling` | the same one | the process is ended, then `RecoverInterrupted` (state → Absent for installing, Ready for updating, and for uninstalling Ready, or Absent when the person did not install the arrow) |
 | `Installing` / `Updating` / `Uninstalling` | every step had ended | the catalogue is stamped and `EndExecution` sent as a success, after every row was looked at |

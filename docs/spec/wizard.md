@@ -78,7 +78,7 @@ Stopping an arrow isn't a cancellation. It is a `_stop` run of its own. See [Sto
 | `Fetch(ctx, req, report) error` | Downloads every file `req.Steps` will fetch into `req.Holding`, on the calling goroutine, and reports files, bytes, speed and the time left |
 | `FetchSize(ctx, req) (Size, error)` | Asks the servers how big those files are and downloads nothing |
 | `Shutdown(ctx) error` | Cancels every run that ends with the daemon, waits (bounded by `ctx`) for them, returns `nil` on success or `ctx.Err()` on timeout |
-| `IsSameProcess(ProcessID) bool` | Whether that very process runs, by its number and its birth ([runtime.md](runtime.md#who-a-process-is)). What recovery and the app watcher trust, never a number alone |
+| `IsSameProcess(ProcessID) bool` | Whether that very process runs, by its number and its birth ([runtime.md](runtime.md#who-a-process-is)). Never a number alone |
 | `Living(Process) *Process` | The program as it is now, held by one of its processes that lives, or nil when none does. The first process may be gone: what recovery and the refusal of orders ask |
 | `Attach(ctx, ProcessID) Execution` | Follows a process this wizard didn't start, on a ticker, and ends the execution as `unknown` when the process is gone. Awaited by `Shutdown`, which releases it without an outcome |
 | `Recognise(ctx, request) (Process, Recognition)` | Whose a number is that an older version saved: `arrow` when it began before the number was saved and its folder or one of its programs is the arrow's own, `nobody` when the number is free or was given to another program since, `stranger` when nobody can tell |
