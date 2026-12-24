@@ -1,8 +1,10 @@
 package bound
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -60,9 +62,11 @@ func (b *Bound[T]) Erase(
 	if err := b.eraser.Erase(ctx, aggregateID); err != nil {
 		return err
 	}
-	err := b.ResumeDeliveries(ctx)
-	if b.InspectDelivery(aggregateID).Parked {
-		return fmt.Errorf("deliver to %s again: %w", aggregateID, err)
+	if err := b.ResumeDeliveries(ctx); err != nil {
+		slog.WarnContext(ctx, "bind: deliveries that wait can't all go on", "erased", aggregateID, "err", err)
+	}
+	if status := b.InspectDelivery(aggregateID); status.Parked {
+		return fmt.Errorf("deliver to %s again: %w", aggregateID, cmp.Or(status.Cause, asynxModels.ErrDeliveryParked))
 	}
 	return nil
 }

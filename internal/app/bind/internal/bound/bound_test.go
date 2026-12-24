@@ -35,6 +35,7 @@ func (erasing) Erase(
 type parking struct {
 	asynx.Asynx[agg]
 	parked bool
+	cause  error
 }
 
 func (p *parking) ResumeDeliveries(
@@ -46,20 +47,21 @@ func (p *parking) ResumeDeliveries(
 func (p *parking) InspectDelivery(
 	string,
 ) asynxModels.DeliveryStatus {
-	return asynxModels.DeliveryStatus{Parked: p.parked}
+	return asynxModels.DeliveryStatus{Parked: p.parked, Cause: p.cause}
 }
 
 func TestErase_WhatWaitsForAnotherAggregateIsNotItsFailure(
 	t *testing.T,
 ) {
 	erase := func(
-		parked bool,
+		waiting *parking,
 	) error {
-		return New[agg](&parking{parked: parked}, binder.New[agg](), nil, erasing{}).Erase(t.Context(), "a")
+		return New[agg](waiting, binder.New[agg](), nil, erasing{}).Erase(t.Context(), "a")
 	}
 
-	require.NoError(t, erase(false))
-	require.ErrorIs(t, erase(true), assert.AnError)
+	require.NoError(t, erase(&parking{}))
+	require.ErrorIs(t, erase(&parking{parked: true, cause: assert.AnError}), assert.AnError)
+	require.ErrorIs(t, erase(&parking{parked: true}), asynxModels.ErrDeliveryParked)
 }
 
 func TestBound_ForwardsToItsBinderAndHostsDB(
