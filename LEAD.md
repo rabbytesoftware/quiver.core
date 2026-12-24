@@ -57,3 +57,8 @@ From the behaviour review of e03ba8b8; the seven points are fixed. Fix each, wit
 9. The same place: with E@v1 of type A in the library and E@v2 of type B only seen, `type=B` shows it as seen and not installed. The second half of point 8 covers it; test it.
 10. `fittingVersions`: the `os` filter is matched against any version, and refused versions are taken out afterwards. With E@v1 for Windows (refused) and E@v2 for Linux only, `os=windows/amd64` still answers E. Drop versions whose CompatibleOS lacks the asked system.
 A rules review is still being read; its points may follow. Then FINISHED with the new hash.
+
+## 18:43Z
+From the rules review of e03ba8b8.
+11. internal/app/usecases/internal/extension/library.go:10: `Library` now has four methods; an interface has one to three. Two interfaces, one a file: `Library` (Search, Versions) and `Manifests` (ParentVersions, HeldManifest), passed to `Find` separately.
+Both reviews are now in: points 8 to 11. Then FINISHED with the new hash.
