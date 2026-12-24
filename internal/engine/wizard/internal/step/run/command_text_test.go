@@ -14,8 +14,12 @@ import (
 func TestHandler_Execute_TheTextOfACommand(
 	t *testing.T,
 ) {
-	const command = `rm "${FOLDER}/${REF}" ${HOME}`
-	carried := map[string]string{"REF": "${REF}", "QUIVER_TEXT_1": "${REF}", "QUIVER_TEXT_2": "${HOME}"}
+	const command = `rm "${FOLDER}/${REF}" ${HOME} '${DATA_DIR}'`
+	t.Setenv("HOME", "/home/someone")
+	t.Setenv("REF", "of-the-process")
+	carried := map[string]string{
+		"REF": "${REF}", "DATA_DIR": "${DATA_DIR}", "QUIVER_TEXT_3": "${REF}", "QUIVER_TEXT_4": "${HOME}",
+	}
 	testCases := []struct {
 		name    string
 		os      domain.OS
@@ -23,10 +27,10 @@ func TestHandler_Execute_TheTextOfACommand(
 		want    string
 		wantEnv map[string]string
 	}{
-		{"every value is filled in", domain.OSLinuxAMD64, nil, `rm "/quiver/v1;reboot" ${HOME}`, nil},
-		{"names stay on linux", domain.OSLinuxAMD64, []string{"REF", "HOME"}, `rm "/quiver/${QUIVER_TEXT_1}" "${QUIVER_TEXT_2}"`, carried},
-		{"names stay on macos", domain.OSDarwinARM64, []string{"REF", "HOME"}, `rm "/quiver/${QUIVER_TEXT_1}" "${QUIVER_TEXT_2}"`, carried},
-		{"names stay on windows", domain.OSWindowsAMD64, []string{"REF", "HOME"}, `rm "/quiver/${REF}" ${HOME}`, nil},
+		{"every value is filled in", domain.OSLinuxAMD64, nil, `rm "/quiver/v1;reboot" ${HOME} '${DATA_DIR}'`, nil},
+		{"names stay on linux", domain.OSLinuxAMD64, []string{"REF", "HOME", "DATA_DIR"}, `rm "/quiver/${QUIVER_TEXT_3}" "${QUIVER_TEXT_4}" '${DATA_DIR}'`, carried},
+		{"names stay on macos", domain.OSDarwinARM64, []string{"REF", "HOME", "DATA_DIR"}, `rm "/quiver/${QUIVER_TEXT_3}" "${QUIVER_TEXT_4}" '${DATA_DIR}'`, carried},
+		{"names stay on windows", domain.OSWindowsAMD64, []string{"REF", "HOME", "DATA_DIR"}, `rm "/quiver/${REF}" ${HOME} '${DATA_DIR}'`, nil},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

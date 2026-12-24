@@ -9,7 +9,7 @@ import (
 func TestWriter_WhatANameBecomesWhereItStands(
 	t *testing.T,
 ) {
-	carried := map[string]string{"REF": "${REF}", "QUIVER_TEXT_1": "${REF}"}
+	carried := map[string]string{"QUIVER_TEXT_0": "${REF}"}
 	testCases := []struct {
 		name string
 		at   kind
@@ -18,10 +18,11 @@ func TestWriter_WhatANameBecomesWhereItStands(
 		env  map[string]string
 	}{
 		{"a value", command, "FOLDER", "/quiver", map[string]string{}},
-		{"kept in a command", command, "REF", `"${QUIVER_TEXT_1}"`, carried},
-		{"kept in backticks", backtick, "REF", `"${QUIVER_TEXT_1}"`, carried},
-		{"kept in double quotes", double, "REF", "${QUIVER_TEXT_1}", carried},
-		{"kept in a document", document, "REF", "${QUIVER_TEXT_1}", carried},
+		{"kept in a command", command, "REF", `"${QUIVER_TEXT_0}"`, carried},
+		{"kept in backticks", backtick, "REF", `"${QUIVER_TEXT_0}"`, carried},
+		{"kept in double quotes", double, "REF", "${QUIVER_TEXT_0}", carried},
+		{"kept in arithmetic", arithmetic, "REF", "${QUIVER_TEXT_0}", carried},
+		{"kept in a document", document, "REF", "${QUIVER_TEXT_0}", carried},
 		{"kept in single quotes", single, "REF", "${REF}", map[string]string{}},
 		{"without a value", command, "OTHER", `"${QUIVER_TEXT_0}"`, map[string]string{"QUIVER_TEXT_0": "${OTHER}"}},
 	}

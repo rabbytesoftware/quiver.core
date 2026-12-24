@@ -35,6 +35,10 @@ func TestReader_KnowsWhereEachPartStands(
 		{"a document", "cat <<END\n", document},
 		{"a quoted document", "cat <<'END'\n", quotedDocument},
 		{"after a document", "cat <<END\nx\nEND", command},
+		{"a shift", "echo $((1<<2))\n", command},
+		{"a shift as a command", "((x<<2))\n", command},
+		{"open arithmetic", "echo $((1+(2)", command},
+		{"brackets without an end", "((x", command},
 		{"an escaped quote", `echo \"`, command},
 	}
 	for _, tc := range testCases {

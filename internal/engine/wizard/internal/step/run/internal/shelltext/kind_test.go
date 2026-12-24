@@ -18,6 +18,7 @@ func TestKind(
 		{"command", command, true, false},
 		{"backtick", backtick, true, false},
 		{"double quotes", double, false, false},
+		{"arithmetic", arithmetic, false, false},
 		{"single quotes", single, false, true},
 		{"comment", comment, false, true},
 		{"document", document, false, false},

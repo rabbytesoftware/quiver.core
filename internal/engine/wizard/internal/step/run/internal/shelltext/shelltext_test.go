@@ -68,9 +68,22 @@ func TestFill_TheProgramSeesTheNameAsItWasWritten(
 		{"in a quoted document", "cat <<'END'\nit's ${REF}\nEND\n" + show + "${REF}", "it's ${REF}\n[${REF}]"},
 		{"in an indented document after a comment", "cat <<-END # it's\n\t${REF}\n\tEND\n" + show + "'${REF}'", "${REF}\n[${REF}]"},
 		{"in two documents", "cat <<A; cat <<'B'\n${REF}\nA\n'${REF}\nB\n" + show + "${REF}", "${REF}\n'${REF}\n[${REF}]"},
+		{"after a comment behind a bracket", "(true)# it's\n" + show + "${REF}", "[${REF}]"},
+		{"a hash behind a command inside", show + "$(printf x)#'${REF}'", "[x#${REF}]"},
+		{"a hash behind an escaped space", show + `a\ #'${REF}'`, "[a #${REF}]"},
+		{"a comment on a line that goes on", "true \\\n# it's\n" + show + "${REF}", "[${REF}]"},
+		{"in a document with an indented end", "cat <<END\n\tEND\n'${REF}'\nEND\n" + show + "${REF}", "\tEND\n'${REF}'\n[${REF}]"},
+		{"in a document with a line that goes on", "cat <<END\nx\\\nEND\n'${REF}'\nEND\n", "xEND\n'${REF}'\n"},
+		{"after a shift", show + "$((1<<(1+1)))\n" + show + "'${REF}'", "[4][${REF}]"},
+		{"in brackets in a command inside", show + "$( (printf %s '${REF}'); printf x)", "[${REF}x]"},
+		{"in brackets in brackets", "((" + show + "'${REF}'); printf x)", "[${REF}]x"},
+		{"in single quotes for a second shell", `sh -c 'printf "[%s]" "${REF}"'`, "[${REF}]"},
+		{"another name for a second shell", "sh -c \"" + `printf '[%s]' dir/${DATA_DIR}` + "\"", "[dir/${DATA_DIR}]"},
+		{"another name in single quotes for a second shell", `sh -c 'printf "[%s]" "dir/${DATA_DIR}"'`, "[dir/${DATA_DIR}]"},
+		{"a default for a second shell", `sh -c 'printf "[%s]" "${EMPTY:-/}"'`, "[${EMPTY:-/}]"},
 		{"in a second shell", "sh -c \"" + `printf '[%s]' dir/${REF}` + "\"", "[dir/${REF}]"},
 	}
-	kept := []string{"REF", "OTHER", "REF:-$(echo x y)", "github.com/acme/library.MARK"}
+	kept := []string{"REF", "OTHER", "DATA_DIR", "EMPTY:-/", "REF:-$(echo x y)", "github.com/acme/library.MARK"}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			text := shelltext.Fill(tc.command, map[string]string{"FOLDER": "/quiver", "REF": "v1;reboot"}, kept)
@@ -85,22 +98,23 @@ func TestFill_WhatIsBuilt(
 	t *testing.T,
 ) {
 	vars := map[string]string{"FOLDER": "/quiver", "REF": "v1;reboot"}
+	reserved := map[string]string{"REF": "${REF}"}
 	testCases := []struct {
 		name    string
 		command string
 		want    shelltext.Text
 	}{
-		{"nothing to keep", "rm ${FOLDER}/x", shelltext.Text{Command: "rm /quiver/x", Env: map[string]string{}}},
-		{"a value behind a backslash", `rm \${FOLDER}`, shelltext.Text{Command: `rm \/quiver`, Env: map[string]string{}}},
-		{"a name that is not closed", "rm ${REF", shelltext.Text{Command: "rm ${REF", Env: map[string]string{}}},
-		{"a quote that is not closed", "rm 'x ${REF}", shelltext.Text{Command: "rm 'x ${REF}", Env: map[string]string{}}},
-		{"a backslash at the end", `rm x\`, shelltext.Text{Command: `rm x\`, Env: map[string]string{}}},
-		{"a document that is not named", "cat <<", shelltext.Text{Command: "cat <<", Env: map[string]string{}}},
+		{"nothing to keep", "rm ${FOLDER}/x", shelltext.Text{Command: "rm /quiver/x", Env: reserved}},
+		{"a value behind a backslash", `rm \${FOLDER}`, shelltext.Text{Command: `rm \/quiver`, Env: reserved}},
+		{"a name that is not closed", "rm ${REF", shelltext.Text{Command: "rm ${REF", Env: reserved}},
+		{"a quote that is not closed", "rm 'x ${REF}", shelltext.Text{Command: "rm 'x ${REF}", Env: reserved}},
+		{"a backslash at the end", `rm x\`, shelltext.Text{Command: `rm x\`, Env: reserved}},
+		{"a document that is not named", "cat <<", shelltext.Text{Command: "cat <<", Env: reserved}},
 		{"a text for a program", "cat <<<${REF}", shelltext.Text{
 			Command: `cat <<<"${QUIVER_TEXT_1}"`, Env: map[string]string{"REF": "${REF}", "QUIVER_TEXT_1": "${REF}"},
 		}},
 		{"a name without a value", "rm ${OTHER}", shelltext.Text{
-			Command: `rm "${QUIVER_TEXT_0}"`, Env: map[string]string{"QUIVER_TEXT_0": "${OTHER}"},
+			Command: `rm "${QUIVER_TEXT_1}"`, Env: map[string]string{"REF": "${REF}", "QUIVER_TEXT_1": "${OTHER}"},
 		}},
 	}
 	for _, tc := range testCases {

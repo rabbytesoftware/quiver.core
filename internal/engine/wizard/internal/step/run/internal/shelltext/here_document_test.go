@@ -17,7 +17,7 @@ func TestReadHereDocument(
 	}{
 		{"plain", "<<END\nx", hereDocument{until: "END"}, "<<END"},
 		{"after a space", "<< END; cat", hereDocument{until: "END"}, "<< END"},
-		{"indented", "<<-END", hereDocument{until: "END"}, "<<-END"},
+		{"indented", "<<-END", hereDocument{until: "END", isIndented: true}, "<<-END"},
 		{"quoted", "<<'END' x", hereDocument{until: "END", isQuoted: true}, "<<'END'"},
 		{"escaped", `<<\END`, hereDocument{until: "END", isQuoted: true}, `<<\END`},
 		{"without a name", "<<", hereDocument{}, "<<"},

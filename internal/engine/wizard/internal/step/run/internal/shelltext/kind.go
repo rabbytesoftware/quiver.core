@@ -6,6 +6,7 @@ const (
 	command kind = iota
 	backtick
 	double
+	arithmetic
 	single
 	comment
 	document

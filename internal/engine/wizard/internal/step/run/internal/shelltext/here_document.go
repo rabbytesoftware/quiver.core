@@ -10,14 +10,15 @@ const (
 )
 
 type hereDocument struct {
-	until    string
-	isQuoted bool
+	until      string
+	isQuoted   bool
+	isIndented bool
 }
 
 func readHereDocument(
 	rest string,
 ) (hereDocument, string) {
-	after := strings.TrimPrefix(strings.TrimPrefix(rest, documentOpen), "-")
+	after, isIndented := strings.CutPrefix(strings.TrimPrefix(rest, documentOpen), "-")
 	word := strings.TrimLeft(after, " \t")
 	start := len(rest) - len(word)
 	end := strings.IndexAny(word, endsWord)
@@ -25,7 +26,7 @@ func readHereDocument(
 		word = word[:end]
 	}
 	until := strings.Map(withoutQuotes, word)
-	return hereDocument{until: until, isQuoted: until != word}, rest[:start+len(word)]
+	return hereDocument{until: until, isQuoted: until != word, isIndented: isIndented}, rest[:start+len(word)]
 }
 
 func withoutQuotes(

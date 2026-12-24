@@ -4,8 +4,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 const (
@@ -52,7 +50,7 @@ func (w *writer) textOf(
 	if at.readsNothing() {
 		return written
 	}
-	carried := nameOpen + w.carry(name, written) + nameClose
+	carried := nameOpen + w.carry(written) + nameClose
 	if at.runsCommands() {
 		return `"` + carried + `"`
 	}
@@ -60,12 +58,8 @@ func (w *writer) textOf(
 }
 
 func (w *writer) carry(
-	name string,
 	written string,
 ) string {
-	if domain.IsReservedVariable(name) {
-		w.env[name] = written
-	}
 	carrying := carrier + strconv.Itoa(len(w.env))
 	w.env[carrying] = written
 	return carrying

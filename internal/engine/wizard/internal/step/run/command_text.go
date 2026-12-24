@@ -2,6 +2,7 @@ package run
 
 import (
 	"maps"
+	"os"
 	"slices"
 	"strings"
 
@@ -26,11 +27,20 @@ func textOf(
 		maps.DeleteFunc(req.Vars, func(name, _ string) bool { return slices.Contains(s.AsWritten, name) })
 		return shelltext.Text{Command: req.Expand(written)}
 	}
-	return shelltext.Fill(written, req.Vars, s.AsWritten)
+	text := shelltext.Fill(written, req.Vars, s.AsWritten)
+	maps.DeleteFunc(text.Env, func(name, _ string) bool { return isOfTheProcess(name) })
+	return text
+}
+
+func isOfTheProcess(
+	name string,
+) bool {
+	_, isSet := os.LookupEnv(name)
+	return isSet && !domain.IsReservedVariable(name)
 }
 
 func isWindows(
-	os domain.OS,
+	target domain.OS,
 ) bool {
-	return strings.HasPrefix(os.String(), windows)
+	return strings.HasPrefix(target.String(), windows)
 }
