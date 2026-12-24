@@ -212,6 +212,19 @@ func TestWait_CoreEndsBeforeTheFirstHasEnded_EndsAll(
 	nobodyIsLeft(t, proc)
 }
 
+func TestWait_KilledButStillDying_IsNotLeft(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	proc := startStep(t, ctx, longRunning(), openSlowToDie)
+
+	cancel(shutdown.ErrEnding)
+
+	require.ErrorIs(t, proc.Wait(ctx, unmoved(t)), context.Canceled)
+	assert.Empty(t, proc.Left())
+	nobodyIsLeft(t, proc)
+}
+
 func TestWait_TheOtherIsApart_HoldsNothing(
 	t *testing.T,
 ) {

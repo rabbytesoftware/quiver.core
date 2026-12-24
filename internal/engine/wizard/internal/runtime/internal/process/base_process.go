@@ -257,7 +257,9 @@ func (p *baseProcess) awaitRest(
 
 	rest := p.open(p.started).Without(p.isApart)
 	isOver := rest.Linger(ctx, followPoll, p.patience, p.move)
-	if !isOver && ctx.Err() != nil && !isToGoOnWithoutUs(ctx) {
+	isCancelled := ctx.Err() != nil && !isToGoOnWithoutUs(ctx)
+	isNobodyToGoOn := p.isKilled.Load() || (!isOver && isCancelled)
+	if isNobodyToGoOn {
 		p.followAll(ctx)
 		return
 	}
