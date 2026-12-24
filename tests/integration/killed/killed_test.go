@@ -126,9 +126,11 @@ func pidIn(
 	return 0
 }
 
-func (sc *scene) killed() (*kit.Env, *kit.TypedClient) {
+func (sc *scene) killed(
+	opts ...kit.EnvOption,
+) (*kit.Env, *kit.TypedClient) {
 	sc.daemon.Kill()
-	env := sc.s.NewEnvWithHome(sc.home)
+	env := sc.s.NewEnvWithHome(sc.home, opts...)
 	return env, env.TypedClient(sc.s.T())
 }
 

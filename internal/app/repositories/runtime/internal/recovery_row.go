@@ -164,8 +164,8 @@ func (r *recovery) interrupt(
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
 ) {
-	r.record(ctx, rt, runtimecmds.RecoverInterrupted{Namespace: ns})
-	if hadInterface(rt) && r.hooks.CloseSurface != nil {
+	interrupted := runtimecmds.RecoverInterrupted{Namespace: ns, ExecutionID: idOf(rt.Execution)}
+	if r.record(ctx, rt, interrupted) && hadInterface(rt) && r.hooks.CloseSurface != nil {
 		r.hooks.CloseSurface(ns)
 	}
 }
@@ -186,7 +186,18 @@ func (r *recovery) end(
 	) {
 		then := r.ended(ctx, ns, *process, gone, goesOn)
 		then(context.WithoutCancel(ctx))
+		r.tellEnded(ctx)
 	})
+}
+
+func (r *recovery) tellEnded(
+	ctx context.Context,
+) {
+	<-r.recovered
+	if ctx.Err() != nil {
+		return
+	}
+	r.endedLate(context.WithoutCancel(ctx))
 }
 
 func (r *recovery) ended(
@@ -209,13 +220,23 @@ func (r *recovery) record(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
-) {
+) bool {
 	if _, err := r.axRuntime.SendWait(ctx, cmd); err != nil {
 		slog.WarnContext(ctx, "crash recovery: failed to recover",
 			"ns", rt.Ref, "from", rt.State, "event", cmd.EventName(), "err", err)
-		return
+		return false
 	}
 	slog.InfoContext(ctx, "crash recovery: recovered", "ns", rt.Ref, "from", rt.State, "event", cmd.EventName())
+	return true
+}
+
+func idOf(
+	run *domainRuntime.Execution,
+) string {
+	if run == nil {
+		return ""
+	}
+	return run.ID
 }
 
 func hadInterface(

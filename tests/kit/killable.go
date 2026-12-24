@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 const (
@@ -35,7 +36,7 @@ func ServeKillable(
 	if home == "" {
 		s.T().Skip("only runs as the daemon another test kills")
 	}
-	env := s.NewEnvWithHome(home)
+	env := s.NewEnvWithHome(home, WithNetbridge(&mocks.Netbridge{}))
 	fmt.Println(killableReady + env.socketPath)
 	_, _ = io.Copy(io.Discard, os.Stdin)
 }

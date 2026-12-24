@@ -25,6 +25,10 @@ type recovery struct {
 	processes processes
 	attacher  attacher
 	hooks     CatalogHooks
+	recovered chan struct{}
+	endedLate func(
+		ctx context.Context,
+	)
 }
 
 func WithHooks(
@@ -37,6 +41,18 @@ func WithHooks(
 	}
 }
 
+func WithLateEnds(
+	endedLate func(
+		ctx context.Context,
+	),
+) RecoveryOption {
+	return func(
+		r *recovery,
+	) {
+		r.endedLate = endedLate
+	}
+}
+
 func RecoverTransients(
 	ctx context.Context,
 	listArrows func(ctx context.Context) ([]models.ArrowView, error),
@@ -45,7 +61,14 @@ func RecoverTransients(
 	w wizardPkg.Wizard,
 	opts ...RecoveryOption,
 ) {
-	r := &recovery{axRuntime: axRuntime, processes: w, attacher: w}
+	r := &recovery{
+		axRuntime: axRuntime,
+		processes: w,
+		attacher:  w,
+		recovered: make(chan struct{}),
+		endedLate: func(context.Context) {},
+	}
+	defer close(r.recovered)
 	for _, opt := range opts {
 		opt(r)
 	}

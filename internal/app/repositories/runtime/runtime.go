@@ -84,6 +84,9 @@ type Runtime interface {
 
 	Start(
 		ctx context.Context,
+		endedLate func(
+			ctx context.Context,
+		),
 	)
 	Shutdown(
 		ctx context.Context,
@@ -332,9 +335,12 @@ func (s *runtimeRepository) RuntimeExists(
 
 func (s *runtimeRepository) Start(
 	ctx context.Context,
+	endedLate func(
+		ctx context.Context,
+	),
 ) {
 	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard,
-		runtimeinternal.WithHooks(s.reactions))
+		runtimeinternal.WithHooks(s.reactions), runtimeinternal.WithLateEnds(endedLate))
 	s.exposure.StartRenewal(ctx)
 }
 

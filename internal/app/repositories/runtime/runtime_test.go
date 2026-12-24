@@ -39,6 +39,11 @@ type catFuncs struct {
 	listArrows      func(ctx context.Context) ([]models.ArrowView, error)
 }
 
+func nothingEnded(
+	context.Context,
+) {
+}
+
 func catToFuncs(cat *runtimeMocks.MockArrow) catFuncs {
 	return catFuncs{
 		markInstalled:   cat.MarkInstalled,
@@ -166,7 +171,7 @@ func TestStart_DoesNotPanic(t *testing.T) {
 	require.NoError(t, err)
 
 	// Start is async — just check it doesn't panic
-	lc.Start(context.Background())
+	lc.Start(context.Background(), nothingEnded)
 }
 
 func TestShutdown_NilWizard(t *testing.T) {
@@ -539,7 +544,7 @@ func TestStart_WithCatalogListError(t *testing.T) {
 	require.NoError(t, err)
 
 	// Start is async and logs errors; just verify no panic
-	lc.Start(context.Background())
+	lc.Start(context.Background(), nothingEnded)
 }
 
 // ─── emitNamedCmd — helper for subscription tests ────────────────────────────
@@ -1434,7 +1439,7 @@ func TestStart_AServiceThatIsTakenBackKeepsItsPortsBeforeTheRenewal(
 		ID: "run", Method: domain.MethodExecute, ProcessID: server, Ports: []string{"GAME_PORT"}, Service: true,
 	})
 
-	h.repo.Start(t.Context())
+	h.repo.Start(t.Context(), nothingEnded)
 
 	assert.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
 	assert.Empty(t, renewingWhenTold)
@@ -1491,7 +1496,7 @@ func TestStart_LeavesClosingWhatNoRunNeedsToTheRenewal(
 	h := hostServer(t, &mocks.Netbridge{OnExpose: func(string, []string) { t.Error("a port was asked for") }})
 	h.be(t, domain.ArrowStateRunning, &domainRuntime.Execution{Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}})
 
-	h.repo.Start(t.Context())
+	h.repo.Start(t.Context(), nothingEnded)
 	require.NoError(t, h.repo.Shutdown(t.Context()))
 
 	assert.Equal(t, []string{"start renewal"}, h.nb.Calls())
@@ -1517,7 +1522,7 @@ func TestAwaitStopped_EndsWithTheStopHoweverItEnds(
 	}{
 		{name: "by itself", end: func(t *testing.T, h *serverHost) { (<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess) }},
 		{name: "by a reset", end: func(t *testing.T, h *serverHost) { require.NoError(t, h.repo.Forget(t.Context(), gameServer)) }},
-		{name: "by recovery", end: func(t *testing.T, h *serverHost) { h.repo.Start(t.Context()) }},
+		{name: "by recovery", end: func(t *testing.T, h *serverHost) { h.repo.Start(t.Context(), nothingEnded) }},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

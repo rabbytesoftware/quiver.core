@@ -82,6 +82,7 @@ type machine struct {
 	ports   []domain.Namespace
 	asked   chan struct{}
 	closing bool
+	late    int
 }
 
 type lingering struct {
@@ -184,6 +185,14 @@ func (m *machine) end(
 	return nil
 }
 
+func (m *machine) endedLate(
+	context.Context,
+) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.late++
+}
+
 func plainSteps() []domainRuntime.StepProgress {
 	return []domainRuntime.StepProgress{{Step: domainStep.NewRunStep("Go", "go", false, "", true)}}
 }
@@ -268,7 +277,7 @@ func recoverRow(
 		) ([]domain.Namespace, error) {
 			return []domain.Namespace{testNs()}, nil
 		},
-		ax, w, runtimeinternal.WithHooks(hooks),
+		ax, w, runtimeinternal.WithHooks(hooks), runtimeinternal.WithLateEnds(m.endedLate),
 	)
 	if m.asked == nil {
 		m.drains.left.Wait()
@@ -351,6 +360,7 @@ func TestRecover_EveryRowOfTheTable(
 
 			assert.Equal(t, tc.state, got.State)
 			assert.Equal(t, tc.ended, m.ended)
+			assert.Equal(t, tc.stuck || len(tc.ended) > 0, m.late == 1)
 			assert.Equal(t, tc.attached, m.runs[arrowPID] != nil)
 			assert.Equal(t, tc.closed, len(m.closed) > 0)
 			assert.Equal(t, tc.attached, got.Process != nil)
@@ -569,4 +579,23 @@ func TestRecover_LeftBehindProgramTakesLong_TheStartDoesNotWait(
 	assert.Nil(t, after.Process)
 	assert.Nil(t, after.SideRun)
 	assert.ElementsMatch(t, []int{arrowPID, sidePID}, m.ended)
+}
+
+func TestRecover_AnotherRunBeganMeanwhile_IsLeftAlone(
+	t *testing.T,
+) {
+	m := &machine{alive: map[int]bool{arrowPID: true}, asked: make(chan struct{})}
+	ax, _ := recoverRow(t, m, withProcess(rowOf(domain.ArrowStateRunning, domain.MethodExecute, arrowPID, windowSteps()), true))
+	newer := withProcess(rowOf(domain.ArrowStateRunning, domain.MethodExecute, stepPID, windowSteps()), true)
+	newer.Execution.ID = "run-2"
+	_, err := ax.SendWait(t.Context(), seededRow{row: newer})
+	require.NoError(t, err)
+
+	close(m.asked)
+	m.drains.left.Wait()
+
+	after, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, newer, after)
+	assert.Empty(t, m.closed)
 }

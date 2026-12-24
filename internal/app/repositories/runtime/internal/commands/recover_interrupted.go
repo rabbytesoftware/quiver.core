@@ -10,7 +10,8 @@ import (
 )
 
 type RecoverInterrupted struct {
-	Namespace domain.Namespace
+	Namespace   domain.Namespace
+	ExecutionID string
 }
 
 func (c RecoverInterrupted) AggregateID() string {
@@ -25,9 +26,14 @@ func (c RecoverInterrupted) ShouldSnapshot() bool {
 	return true
 }
 
-func (c RecoverInterrupted) Validate(current *domainRuntime.ArrowRuntime) error {
+func (c RecoverInterrupted) Validate(
+	current *domainRuntime.ArrowRuntime,
+) error {
 	if current == nil || current.Ref == "" {
 		return fmt.Errorf("recover interrupted: %w", asynxModels.ErrValidation)
+	}
+	if executionOf(current).ID != c.ExecutionID {
+		return superseded("recover interrupted")
 	}
 	switch current.State {
 	case domain.ArrowStateInstalling,

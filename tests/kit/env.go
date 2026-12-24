@@ -400,10 +400,11 @@ func (s *IntegrationSuite) NewEnv(opts ...EnvOption) *Env {
 	return BuildEnv(s.T(), s.Repos, s.CollectionRepos, s.T().TempDir(), opts...)
 }
 
-// NewEnvWithHome creates an Env using an explicit home directory.
-// Used for restart-survival tests that need two envs pointing at the same storage.
-func (s *IntegrationSuite) NewEnvWithHome(home string) *Env {
-	return BuildEnv(s.T(), s.Repos, s.CollectionRepos, home)
+func (s *IntegrationSuite) NewEnvWithHome(
+	home string,
+	opts ...EnvOption,
+) *Env {
+	return BuildEnv(s.T(), s.Repos, s.CollectionRepos, home, opts...)
 }
 
 // runtimeEvent mirrors the relevant fields of ArrowRuntimeDTO from the WebSocket stream.
