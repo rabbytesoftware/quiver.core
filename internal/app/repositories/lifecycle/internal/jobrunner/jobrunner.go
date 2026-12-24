@@ -6,9 +6,9 @@ import (
 	"log/slog"
 	"maps"
 	"sync"
-	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
@@ -38,17 +38,15 @@ type jobRunner struct {
 	performers map[downloadjob.Verb]Performer
 	holding    Holding
 	signal     chan struct{}
+	running    shutdown.Group
 
 	mu        sync.Mutex
-	halt      context.CancelFunc
-	halted    chan struct{}
 	fetching  *task
 	sizing    *task
 	sized     map[string]sizes
 	refreshed map[string]bool
 	replanned map[string]bool
 	carried   map[string]*carriage
-	children  sync.WaitGroup
 }
 
 func New(
@@ -63,6 +61,7 @@ func New(
 		performers: performers,
 		holding:    holding,
 		signal:     make(chan struct{}, 1),
+		running:    shutdown.NewGroup(),
 		sized:      map[string]sizes{},
 		refreshed:  map[string]bool{},
 		replanned:  map[string]bool{},
@@ -76,43 +75,19 @@ func (r *jobRunner) Start(
 	if err := r.recover(ctx); err != nil {
 		return fmt.Errorf("job runner: %w", err)
 	}
-	running, halt := context.WithCancel(ctx)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.halt = halt
-	r.halted = make(chan struct{})
-	go r.run(running, r.halted)
+	r.running.Go(ctx, r.run)
 	return nil
 }
 
 func (r *jobRunner) Stop(
 	ctx context.Context,
 ) error {
-	r.mu.Lock()
-	halt, halted := r.halt, r.halted
-	r.mu.Unlock()
-	if halt == nil {
-		return nil
-	}
-	halt()
-	waiting, cancel := partOf(ctx)
+	waiting, cancel := shutdown.Share(ctx, stopShare)
 	defer cancel()
-	select {
-	case <-halted:
-		return nil
-	case <-waiting.Done():
-		return fmt.Errorf("job runner: stop: %w", waiting.Err())
+	if err := r.running.Stop(waiting); err != nil {
+		return fmt.Errorf("job runner: stop: %w", err)
 	}
-}
-
-func partOf(
-	ctx context.Context,
-) (context.Context, context.CancelFunc) {
-	deadline, bounded := ctx.Deadline()
-	if !bounded {
-		return context.WithCancel(ctx)
-	}
-	return context.WithTimeout(ctx, time.Until(deadline)/stopShare)
+	return nil
 }
 
 func (r *jobRunner) Wake() {
@@ -124,10 +99,7 @@ func (r *jobRunner) Wake() {
 
 func (r *jobRunner) run(
 	ctx context.Context,
-	halted chan<- struct{},
 ) {
-	defer close(halted)
-	defer r.children.Wait()
 	for ctx.Err() == nil {
 		r.step(ctx)
 		select {
@@ -175,9 +147,10 @@ func (r *jobRunner) forgetFinished(
 }
 
 func (r *jobRunner) spawn(
+	ctx context.Context,
 	run func(),
-) {
-	r.children.Go(func() {
+) bool {
+	return r.running.Go(ctx, func(context.Context) {
 		defer r.Wake()
 		run()
 	})

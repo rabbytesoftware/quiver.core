@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -58,4 +59,41 @@ func TestConcluded_WaitsForTheJobToBeRecorded(
 
 	assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageDone}, h.stages())
 	assert.NoError(t, h.runner.Concluded(t.Context(), "never seen"))
+}
+
+type stoppingQueue struct {
+	jobQueue
+	beforeSteps func()
+}
+
+func (q stoppingQueue) Advance(
+	ctx context.Context,
+	id string,
+	stage downloadjob.Stage,
+) error {
+	if stage == downloadjob.StageInstalling {
+		q.beforeSteps()
+	}
+	return q.jobQueue.Advance(ctx, id, stage)
+}
+
+func TestCarrying_AStopJustBeforeTheSteps_LeavesNobodyWaiting(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	refused := make(chan error, 1)
+	queue := stoppingQueue{jobQueue: h.queue, beforeSteps: func() { refused <- h.runner.Stop(gone) }}
+	h.runner = jobrunner.New(queue, h.core, map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}, h.held)
+	h.core.sizes[nsOf("a")] = downloadjob.Size{Files: 0, Total: new(int64)}
+	h.enqueue("a")
+	h.start()
+
+	require.ErrorIs(t, <-refused, context.Canceled)
+	require.NoError(t, h.runner.Stop(t.Context()))
+
+	require.NoError(t, h.runner.Concluded(t.Context(), "a"))
+	assert.Empty(t, h.core.works)
+	assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageInstalling}, h.stages())
 }

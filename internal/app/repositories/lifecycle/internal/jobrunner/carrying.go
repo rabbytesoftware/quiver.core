@@ -22,7 +22,9 @@ func (r *jobRunner) install(
 		r.carryingEnded(job.ID)
 		return
 	}
-	r.spawn(func() { r.carryOut(ctx, carrying, job) })
+	if !r.spawn(ctx, func() { r.carryOut(ctx, carrying, job) }) {
+		r.carryingEnded(job.ID)
+	}
 }
 
 func (r *jobRunner) carryOut(

@@ -24,7 +24,7 @@ func (r *jobRunner) sizeNext(
 	}
 	asking, stop := context.WithCancel(ctx)
 	r.sizing = &task{jobID: waiting[at].ID, stop: stop}
-	r.spawn(func() { r.size(ctx, asking, waiting[at]) })
+	r.spawn(ctx, func() { r.size(ctx, asking, waiting[at]) })
 }
 
 func (r *jobRunner) unsized(

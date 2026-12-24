@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -364,4 +365,42 @@ func TestJobRunner_StopGivesUpAtItsDeadline(
 
 	close(h.core.stuck)
 	require.NoError(t, h.runner.Stop(t.Context()))
+}
+
+type deafQueue struct {
+	jobQueue
+	asked  chan struct{}
+	answer chan struct{}
+}
+
+func (q deafQueue) Queue(
+	context.Context,
+) (downloadjob.Queue, error) {
+	select {
+	case q.asked <- struct{}{}:
+	default:
+		<-q.answer
+	}
+	return downloadjob.Queue{}, nil
+}
+
+func TestJobRunner_StopLeavesTimeForWhatStopsAfterIt(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		queue := deafQueue{asked: make(chan struct{}, 1), answer: make(chan struct{})}
+		runner := jobrunner.New(queue, nil, nil, holding.New(t.TempDir()))
+		require.NoError(t, runner.Start(t.Context()))
+		synctest.Wait()
+		began := time.Now()
+		ctx, cancel := context.WithDeadline(t.Context(), began.Add(10*time.Second))
+		defer cancel()
+
+		err := runner.Stop(ctx)
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, 5*time.Second, time.Since(began))
+		close(queue.answer)
+		require.NoError(t, runner.Stop(t.Context()))
+	})
 }

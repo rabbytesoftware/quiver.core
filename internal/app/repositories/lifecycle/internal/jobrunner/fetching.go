@@ -66,7 +66,7 @@ func (r *jobRunner) fetchFront(
 	r.mu.Lock()
 	r.fetching = &task{jobID: front.ID, stop: stop}
 	r.mu.Unlock()
-	r.spawn(func() { r.download(ctx, fetching, front, known) })
+	r.spawn(ctx, func() { r.download(ctx, fetching, front, known) })
 }
 
 func (r *jobRunner) readyToFetch(
