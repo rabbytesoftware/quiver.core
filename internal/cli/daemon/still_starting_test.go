@@ -28,15 +28,32 @@ func TestStillStarting_Hear_SaysItOnceAndOnlyWhenItLasts(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			var said []string
-			still := &stillStarting{from: tc.from, say: func(line string) { said = append(said, line) }}
-
-			for _, answer := range tc.answers {
-				still.hear(answer)
-			}
-
-			assert.Equal(t, tc.want, said)
+			assert.Equal(t, tc.want, saidAfter(tc.from, tc.answers))
 		})
 	}
-	(&stillStarting{}).hear(waits)
+}
+
+func TestStillStarting_Hear_NobodyListens_GoesOn(
+	t *testing.T,
+) {
+	still := &stillStarting{}
+
+	still.hear(&client.StartingError{Reason: "wait"})
+
+	assert.False(t, still.isSaid)
+}
+
+func saidAfter(
+	from time.Time,
+	answers []error,
+) (said []string) {
+	still := &stillStarting{from: from, say: func(
+		line string,
+	) {
+		said = append(said, line)
+	}}
+	for _, answer := range answers {
+		still.hear(answer)
+	}
+	return said
 }

@@ -94,7 +94,9 @@ func (l lingering) Linger(
 	),
 ) bool {
 	l.left.Add(1)
-	isStarted := l.Group.Linger(ctx, func(ctx context.Context) {
+	isStarted := l.Group.Linger(ctx, func(
+		ctx context.Context,
+	) {
 		defer l.left.Done()
 		run(ctx)
 	})

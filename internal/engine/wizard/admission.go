@@ -34,7 +34,11 @@ func admitted(
 	if EndsWithCore(req) {
 		return run
 	}
-	return func(context.Context) { go outlive(caller, run) }
+	return func(
+		context.Context,
+	) {
+		go outlive(caller, run)
+	}
 }
 
 func EndsWithCore(

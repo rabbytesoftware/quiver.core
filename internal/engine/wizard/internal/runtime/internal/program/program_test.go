@@ -167,7 +167,7 @@ func TestWithout_WhatIsApart_DoesNotCountButIsSignalledWithTheWhole(
 	assert.Equal(t, filepath.Base(self), filepath.Base(entries[0].Path))
 
 	f.leave()
-	assert.True(t, rest.Linger(t.Context(), patience/2, patience, func(domainRuntime.Process) {}))
+	assert.True(t, rest.Linger(t.Context(), patience/2, patience, tellNobody))
 	assert.Equal(t, f.child, left(whole).ProcessID)
 	require.NoError(t, whole.Signal(t.Context(), everyKind[2]))
 	f.requireAllGone(t)
@@ -178,7 +178,7 @@ func TestLinger_OneGoesOnPastThePatience_SaysSo(
 ) {
 	f := startFamily(t)
 
-	assert.False(t, f.openImpatient(f.parent).Linger(t.Context(), patience/2, patience, func(domainRuntime.Process) {}))
+	assert.False(t, f.openImpatient(f.parent).Linger(t.Context(), patience/2, patience, tellNobody))
 }
 
 func TestFollow_ABrowserIsOpened_IsTold(
@@ -190,7 +190,11 @@ func TestFollow_ABrowserIsOpened_IsTold(
 	ended := make(chan bool, 1)
 
 	go func() {
-		ended <- running.Follow(t.Context(), time.Second, func(process domainRuntime.Process) { told <- process })
+		ended <- running.Follow(t.Context(), time.Second, func(
+			process domainRuntime.Process,
+		) {
+			told <- process
+		})
 	}()
 
 	now := <-told

@@ -34,7 +34,9 @@ func (t *transcript) follow(
 	release func(),
 ) Feed {
 	f := &feed{run: run.ID, parts: make(chan string)}
-	started := t.work.Go(ctx, func(ctx context.Context) {
+	started := t.work.Go(ctx, func(
+		ctx context.Context,
+	) {
 		err := reading.Follow(ctx, run, kept.Text, kept.Next, f.parts)
 		release()
 		f.end(err)

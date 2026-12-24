@@ -275,3 +275,8 @@ func (s standIn) Among(
 func (f family) started() domainRuntime.Process {
 	return domainRuntime.Process{Family: domainRuntime.Family{ProcessID: f.parent, Group: f.parent.PID}}
 }
+
+func tellNobody(
+	domainRuntime.Process,
+) {
+}

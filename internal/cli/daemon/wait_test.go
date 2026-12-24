@@ -53,7 +53,11 @@ func TestEnsure_CoreIsStarting_GoesOnOnceItIsReady(
 	})
 
 	var said []string
-	m.Say = func(line string) { said = append(said, line) }
+	m.Say = func(
+		line string,
+	) {
+		said = append(said, line)
+	}
 
 	require.NoError(t, m.Ensure(t.Context()))
 

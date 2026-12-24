@@ -125,7 +125,7 @@ func (p *program) AwaitEnd(
 	expired, stop := p.ticker(max(patience, poll))
 	defer stop()
 
-	p.await(ctx, poll, expired, func(domainRuntime.Process) {})
+	p.await(ctx, poll, expired, tellNobody)
 	if p.isOver() {
 		return nil
 	}
@@ -179,10 +179,10 @@ func (p *program) await(
 		}
 		p.tell(moved)
 		if !isNext(ctx, ticks, expired) {
-			p.Look()
-			return
+			break
 		}
 	}
+	p.Look()
 }
 
 func (p *program) keepUp(
@@ -203,6 +203,11 @@ func (p *program) tell(
 	}
 	p.isNews = false
 	moved(p.process)
+}
+
+func tellNobody(
+	domainRuntime.Process,
+) {
 }
 
 func isNext(

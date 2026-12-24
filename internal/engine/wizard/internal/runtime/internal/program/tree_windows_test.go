@@ -54,7 +54,11 @@ func TestEnd_OnesThatAreGone_AreEachVisitedOnce(
 	parent, child := domainRuntime.ProcessID{PID: 1 << 30, Birth: "1"}, domainRuntime.ProcessID{PID: 1<<30 + 4, Birth: "1"}
 	list := nobodyRuns{family: []domainRuntime.ProcessID{parent, child}}
 	var looked [][]domainRuntime.ProcessID
-	look := func(known []domainRuntime.ProcessID) { looked = append(looked, known) }
+	look := func(
+		known []domainRuntime.ProcessID,
+	) {
+		looked = append(looked, known)
+	}
 	tr := newTree(list, look, func() []domainRuntime.ProcessID { return list.family })
 	defer tr.release()
 

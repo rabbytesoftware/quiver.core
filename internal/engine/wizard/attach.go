@@ -17,7 +17,11 @@ func (w *wizard) Attach(
 ) Execution {
 	exec := models.NewExecution(1)
 	program := w.runtime.Program(process)
-	if !w.work.Go(ctx, func(ctx context.Context) { follow(ctx, program, exec) }) {
+	if !w.work.Go(ctx, func(
+		ctx context.Context,
+	) {
+		follow(ctx, program, exec)
+	}) {
 		exec.Release()
 	}
 	return exec
@@ -28,7 +32,9 @@ func follow(
 	program wizrt.Program,
 	exec *models.ExecutionImpl,
 ) {
-	moved := func(process domainRuntime.Process) {
+	moved := func(
+		process domainRuntime.Process,
+	) {
 		exec.Emit(Event{Kind: EventKindPID, Process: process})
 	}
 	if !program.Follow(ctx, attachPoll, moved) {

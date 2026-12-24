@@ -42,7 +42,11 @@ func sayTo(
 ) func(
 	line string,
 ) {
-	return func(line string) { _, _ = fmt.Fprintln(stderr, lineStart+"quiver:", line) }
+	return func(
+		line string,
+	) {
+		_, _ = fmt.Fprintln(stderr, lineStart+"quiver:", line)
+	}
 }
 
 func lineStartOf(
