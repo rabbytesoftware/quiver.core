@@ -118,3 +118,15 @@ func TestRecord_ADependencyThatCannotGo_IsLeftToTheNextStart(
 	assert.Equal(t, &domainRuntime.DepSyncInfo{LeftDeps: []domain.Namespace{redis}}, w.runtimes[nightly].PendingDepSync)
 	assert.Equal(t, []domain.Namespace{redis, java}, w.installs)
 }
+
+func TestRecord_TheVersionCannotBeRead_NothingMoves(
+	t *testing.T,
+) {
+	w := droppingRedis()
+	w.failing["fetch"] = assert.AnError
+
+	require.ErrorIs(t, w.retarget().Record(t.Context(), switchJob()), assert.AnError)
+
+	assert.Empty(t, w.calls)
+	assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
+}

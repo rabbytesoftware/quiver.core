@@ -214,6 +214,26 @@ func (s *SwitchingSuite) TestSwitch_NothingInstalled_RenamesTheRow() {
 	s.Equal([]string{"nightly"}, s.versionsOf(typed))
 }
 
+func (s *SwitchingSuite) TestSwitch_Uninstalled_TheFilesLeftInItsFolderGoAlong() {
+	s.publishWorld(method("update", "echo nightly > version"))
+	stable, nightly := kit.NSFor(appKey, "stable"), kit.NSFor(appKey, "nightly")
+	env := s.NewEnv()
+	quiver, typed := env.CLIClient(s.T()), env.TypedClient(s.T())
+	s.install(env, quiver, stable)
+	folder := s.folderOf(env, stable)
+	s.Require().NoError(os.WriteFile(filepath.Join(folder, "world.sav"), []byte("a world"), 0o600))
+	s.Require().Equal(http.StatusAccepted, typed.Uninstall(stable, nil))
+	env.WaitForState(s.T(), stable, domain.ArrowStateAbsent, patience)
+
+	_, started, err := quiver.SwitchArrow(s.T().Context(), stable, "nightly", nil)
+
+	s.Require().NoError(err)
+	s.False(started)
+	s.Equal([]string{"nightly"}, s.versionsOf(typed))
+	s.Equal(folder, s.folderOf(env, nightly))
+	s.Equal("a world", s.contentOf(folder, "world.sav"))
+}
+
 func (s *SwitchingSuite) versionsOf(
 	typed *kit.TypedClient,
 ) []string {

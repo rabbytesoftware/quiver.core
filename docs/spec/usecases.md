@@ -642,7 +642,7 @@ An update never creates a new aggregate. `PATCH /v0/arrow/{ns}` (`ArrowUsecase.U
 1. holds both names (`lifecycle/internal/hold`): it waits for the requests that are inside and refuses every later one for either name;
 2. installs what the new version adds as dependencies, each with its own first. Until the steps ended these can't be uninstalled;
 3. runs the `update:` steps of the new version, or its `install:` steps when it has none, with the new release as `${REF}`, in the arrow's folder and still under the old name;
-4. does the moves, and lets the names go.
+4. reads the manifest of the new version, which the job kept, does the moves, and lets the names go. When it can't be read, nothing is moved yet.
 
 When anything before the moves fails, the row was never touched. What was installed only for the switch is taken away with `Retire`, and the names are let go.
 
@@ -666,7 +666,7 @@ Nothing is undone once the first move is made. A move that fails is logged and t
 | Before the steps, or while they run | The job failed with `interrupted`. No move was made, and what was installed only for it goes |
 | After the steps ended well, at any move | The moves are done again from the first, once the server listens |
 
-**Nothing is installed.** There is no folder, no state and nothing to run. The row is written under its new name at once, and there is no job.
+**Nothing is installed.** There is nothing to run, so there is no job. An uninstall keeps the files in the arrow's folder, so the folder goes to the new name first, and then the row is written under it and the old one is removed. When the row can't be written, the old name gets its folder back. If Core ends in between, asking again does the rest.
 
 ---
 

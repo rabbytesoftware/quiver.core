@@ -52,7 +52,8 @@ func TestRename_ARowNothingIsInstalledFrom(
 
 	require.NoError(t, r.Rename(t.Context(), job))
 
-	assert.Equal(t, []string{"retarget", "remove"}, w.calls)
+	assert.Equal(t, []string{"folder", "retarget", "remove"}, w.calls)
+	assert.Equal(t, afterTheSwitch().folders, w.folders)
 	assert.Equal(t, afterTheSwitch().rows, w.rows)
 	assert.True(t, w.names.areFree())
 }
@@ -75,6 +76,7 @@ func TestRename_Refusals(
 			func(w *world) { w.runtimes[stable] = &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady} },
 			apperrors.ErrStateViolation,
 		},
+		{"its folder can't be moved", failingAt("folder"), assert.AnError},
 		{"the row can't be written", failingAt("retarget"), assert.AnError},
 	}
 	for _, tt := range tests {
@@ -90,6 +92,7 @@ func TestRename_Refusals(
 
 			assert.NotNil(t, w.rows[stable])
 			assert.Nil(t, w.rows[nightly])
+			assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
 		})
 	}
 }

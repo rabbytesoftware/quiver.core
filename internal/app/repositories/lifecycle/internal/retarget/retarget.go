@@ -136,7 +136,7 @@ func (r *retarget) Rename(
 	if plan.isInstalled {
 		return fmt.Errorf("switch: %w", apperrors.NewStateViolation("switch", "installed"))
 	}
-	if err := r.moving.row(ctx, job); err != nil {
+	if err := r.moving.rename(ctx, job, releaseOf(target)); err != nil {
 		return fmt.Errorf("switch: %w", err)
 	}
 	return nil

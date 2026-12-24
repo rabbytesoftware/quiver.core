@@ -27,11 +27,15 @@ func (m *moving) goOn(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	target, err := m.targets.of(ctx, job)
+	if err != nil {
+		return fmt.Errorf("read the version %s goes to: %w", job.Namespace, err)
+	}
 	m.runtime.LookForApps(ctx)
 	moves := []func(
 		ctx context.Context,
 		job downloadjob.Job,
-	) error{m.folder, m.reservedPorts, m.output, m.state, m.row, m.dependencies}
+	) error{m.folder, m.reservedPorts, m.output, m.state, m.rowAt(releaseOf(target)), m.dependencies}
 	for _, move := range moves {
 		if err := move(ctx, job); err != nil {
 			return fmt.Errorf("move %s to %s: %w", job.Namespace, job.SwitchTo, err)
@@ -68,31 +72,47 @@ func (m *moving) state(
 	return m.runtime.Inherit(ctx, job.Namespace, job.SwitchTo)
 }
 
-func (m *moving) row(
+func (m *moving) rowAt(
+	release models.Release,
+) func(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	target, err := m.targets.of(ctx, job)
-	if err != nil {
-		return err
+	return func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error {
+		if err := m.arrow.Retarget(ctx, job.Namespace, job.SwitchTo, release); err != nil {
+			return err
+		}
+		return m.removeOld(ctx, job.Namespace)
 	}
-	return m.rename(ctx, job.Namespace, job.SwitchTo, releaseOf(target))
 }
 
-func (m *moving) rename(
+func (m *moving) removeOld(
 	ctx context.Context,
-	from domain.Namespace,
-	to domain.Namespace,
-	release models.Release,
+	ns domain.Namespace,
 ) error {
-	if err := m.arrow.Retarget(ctx, from, to, release); err != nil {
-		return err
-	}
-	err := m.arrow.Remove(ctx, from)
+	err := m.arrow.Remove(ctx, ns)
 	if errors.Is(err, apperrors.ErrNotFound) {
 		return nil
 	}
 	return err
+}
+
+func (m *moving) rename(
+	ctx context.Context,
+	job downloadjob.Job,
+	release models.Release,
+) error {
+	if err := m.folder(ctx, job); err != nil {
+		return err
+	}
+	err := m.arrow.Retarget(ctx, job.Namespace, job.SwitchTo, release)
+	if err != nil {
+		return errors.Join(err, m.folders.Rehome(ctx, job.SwitchTo, job.Namespace, m.arrow.ListRows))
+	}
+	return m.removeOld(ctx, job.Namespace)
 }
 
 func (m *moving) dependencies(
