@@ -1,5 +1,5 @@
-QUESTION
-2026-12-24T18:17:06Z
+WORKING faults of the switch
+2026-12-24T18:19:20Z
 
 ## Question: quiver.core's own row
 internal/app/repositories/lifecycle/internal/retarget/admission.go (admit) and internal/app/selfarrow/selfarrow.go (EnsureRegistered).
