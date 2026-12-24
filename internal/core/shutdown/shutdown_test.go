@@ -185,14 +185,29 @@ func TestSplit_SlowPhaseDoesNotStarveTheNext(t *testing.T) {
 
 const overruns = time.Hour
 
+type split struct {
+	takes  []time.Duration
+	shares []time.Duration
+	total  time.Duration
+}
+
+func (s split) check(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	began := time.Now()
+
+	shares := sharesOf(ctx, s.takes)
+
+	assert.Equal(t, s.shares, shares)
+	assert.Equal(t, s.total, time.Since(began))
+}
+
 func TestSplit_APhaseGetsItsShareOfWhatIsLeftWhenItBegins(
 	t *testing.T,
 ) {
-	tests := map[string]struct {
-		takes  []time.Duration
-		shares []time.Duration
-		total  time.Duration
-	}{
+	tests := map[string]split{
 		"all end at once": {
 			[]time.Duration{0, 0, 0}, []time.Duration{4 * time.Second, 6 * time.Second, 12 * time.Second}, 0,
 		},
@@ -216,18 +231,7 @@ func TestSplit_APhaseGetsItsShareOfWhatIsLeftWhenItBegins(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			synctest.Test(t, func(
-				t *testing.T,
-			) {
-				ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
-				defer cancel()
-				began := time.Now()
-
-				shares := sharesOf(ctx, tc.takes)
-
-				assert.Equal(t, tc.shares, shares)
-				assert.Equal(t, tc.total, time.Since(began))
-			})
+			synctest.Test(t, tc.check)
 		})
 	}
 }

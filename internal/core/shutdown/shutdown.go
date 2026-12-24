@@ -53,17 +53,25 @@ func sharesOf(
 	first := shareOf(ctx, phases)
 	hasNothingToShare := first == unbounded || first == expired
 	if hasNothingToShare {
-		return func(
-			int,
-		) time.Duration {
-			return first
-		}
+		return alike(first)
 	}
 	deadline, _ := ctx.Deadline()
 	return func(
 		at int,
 	) time.Duration {
 		return partOf(deadline, phases-at)
+	}
+}
+
+func alike(
+	share time.Duration,
+) func(
+	at int,
+) time.Duration {
+	return func(
+		int,
+	) time.Duration {
+		return share
 	}
 }
 
