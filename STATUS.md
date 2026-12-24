@@ -37,7 +37,7 @@ Checks, each branch in a clone with core.autocrlf=true
 - go test ./...: pr-misc 240 packages passed, 0 failed; pr-disk 250 passed, 0 failed; pr-internet 260 passed, 1 failed, engine/netbridge with the two IPv6 tests.
 - gofmt, vet for linux, windows and darwin, golangci-lint against the head of the pull request (0 findings), build-docs (no difference): clean on all three.
 - Not run: any of it on Windows itself. That 43 in 4 is right there comes from the failed job, not from a run of the new test.
-- The macOS jobs of #284 and #286 had not finished when this was written.
+- macOS: #285 and #286 passed. The job of #284 was cancelled after waiting in the queue, not failed, so #284 alone has no macOS result; #285 and #286 are on top of it. Nothing was started again.
 - The full checks on 68f90425 are running.
 
 Join
