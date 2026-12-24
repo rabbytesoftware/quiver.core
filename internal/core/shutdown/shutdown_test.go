@@ -318,38 +318,28 @@ func TestShare_IsAPartOfWhatIsLeft(
 	t *testing.T,
 ) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		part, release := shutdown.Share(ctx, 4)
-		defer release()
-		deadline, bounded := part.Deadline()
+		half, end := shutdown.Share(ctx, 2)
+		defer end()
 
-		require.True(t, bounded)
-		assert.Equal(t, 2500*time.Millisecond, time.Until(deadline))
+		deadline, ok := half.Deadline()
+		assert.True(t, ok)
+		assert.Equal(t, 5*time.Second, time.Until(deadline))
 	})
 }
 
-func TestShare_OfNoDeadlineIsUnbounded(
+func TestShare_WithoutADeadlineEndsWithItsParent(
 	t *testing.T,
 ) {
-	part, release := shutdown.Share(t.Context(), 4)
-	_, bounded := part.Deadline()
+	ctx, cancel := context.WithCancel(context.Background())
+	share, end := shutdown.Share(ctx, 2)
+	defer end()
+	_, bounded := share.Deadline()
 
-	assert.False(t, bounded)
-	require.NoError(t, part.Err())
-	release()
-	assert.ErrorIs(t, part.Err(), context.Canceled)
-}
-
-func TestShare_OfNothingIsOver(
-	t *testing.T,
-) {
-	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	part, release := shutdown.Share(ctx, 4)
-	defer release()
-
-	assert.ErrorIs(t, part.Err(), context.Canceled)
+	assert.False(t, bounded)
+	assert.ErrorIs(t, share.Err(), context.Canceled)
 }

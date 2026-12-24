@@ -751,14 +751,16 @@ func rowSequence(
 	}
 }
 
-func TestCheckInstalledVersions_RowAdvancedMeanwhile_JudgesTheCurrentRow(
+func TestCheckStale_RowAdvancedMeanwhile_JudgesTheCurrentRow(
 	t *testing.T,
 ) {
 	ctx := context.Background()
 	axArrow := newTestAsynxArrow(t)
 	ns := stableNs()
 	seedSelectorRow(t, axArrow, ns, domain.SelectorChannel, domain.Resolved{Ref: "v1.0.0", Commit: "c100"})
-	_, err := axArrow.SendWait(ctx, arrowcmds.AdvanceArrow{
+	stale, err := axArrow.Get(ctx, ns.String())
+	require.NoError(t, err)
+	_, err = axArrow.SendWait(ctx, arrowcmds.AdvanceArrow{
 		Namespace: ns,
 		Resolved:  domain.Resolved{Ref: "v1.1.0", Commit: "c110"},
 	})
@@ -773,18 +775,16 @@ func TestCheckInstalledVersions_RowAdvancedMeanwhile_JudgesTheCurrentRow(
 			return &target, true
 		},
 	}
-	var synced []bool
-	check := newCheck(withInstalled(r, ns), axArrow, func(_ context.Context, _ domain.Namespace, outdated bool) error {
-		synced = append(synced, outdated)
-		return nil
-	})
+	landed := make(chan bool, 1)
+	check := newCheck(withInstalled(r, ns), axArrow, sendSyncs(landed))
 
-	check.CheckInstalledVersions(ctx)
+	check.CheckStale(ctx, stale, time.Time{})
+
+	assert.False(t, <-landed, "the row it was handed is behind, the current one is not")
 
 	got, err := axArrow.Get(ctx, ns.String())
 	require.NoError(t, err)
 	assert.Nil(t, got.Available, "the advanced row is current")
-	assert.Equal(t, []bool{false}, synced)
 }
 
 func TestCheckInstalledVersions_VersionConflict_RecordsOnRetry(

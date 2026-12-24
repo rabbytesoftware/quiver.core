@@ -11,9 +11,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
-// MockCQRS is a test double for arrowstore.Store.
 type MockCQRS struct {
 	ListFn              func(ctx context.Context, userInstalled *bool) ([]models.ArrowView, error)
+	ListRepositoryFn    func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
 	GetFn               func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
 	GetDetailFn         func(ctx context.Context, ns domain.Namespace) (*models.ArrowDetailView, error)
 	GetManifestFn       func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
@@ -38,6 +38,16 @@ func (m *MockCQRS) List(
 ) ([]models.ArrowView, error) {
 	if m.ListFn != nil {
 		return m.ListFn(ctx, userInstalled)
+	}
+	return nil, nil
+}
+
+func (m *MockCQRS) ListRepository(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	if m.ListRepositoryFn != nil {
+		return m.ListRepositoryFn(ctx, ns)
 	}
 	return nil, nil
 }

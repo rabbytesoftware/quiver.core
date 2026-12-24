@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 )
 
 func TestSearchResultDTOFrom(
@@ -27,7 +28,7 @@ func TestSearchResultDTOFrom(
 		CompatibleOS: []domain.OS{domain.OSLinuxAMD64, domain.OSDarwinARM64},
 		Provenance:   models.ProvenanceCollection,
 		Installed:    true,
-		Stars:        7,
+		Stars:        new(7),
 		Source:       "github",
 	}
 
@@ -129,6 +130,17 @@ func TestSearchResultDTOFromDiscovery(
 	assert.Equal(t, "github.com", d.Source)
 }
 
+func TestSearchResultDTOFromDiscovery_StarsNeverLearnedAreLeftOut(
+	t *testing.T,
+) {
+	raw, err := json.Marshal(dto.SearchResultDTOFromDiscovery(discovery.Result{
+		Namespace: domain.Namespace("github.com/user/repo"),
+	}))
+
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"stars"`)
+}
+
 // TestSearchResultDTOFromDiscovery_BareResultKeepsListsEmptyNotNull covers a
 // result whose arrow was never resolved, so it has neither a ref nor targets:
 // the client still iterates every list the same way.
@@ -145,9 +157,9 @@ func TestSearchResultDTOFromDiscovery_BareResultKeepsListsEmptyNotNull(t *testin
 	assert.Equal(t, models.ProvenanceSeen, d.Provenance)
 }
 
-// TestSearchResultDTOFromDiscovery_MatchesLaneA proves the two lanes share one
-// renderer rather than two mappers that happen to agree today.
-func TestSearchResultDTOFromDiscovery_MatchesLaneA(t *testing.T) {
+func TestSearchResultDTOFromDiscovery_MatchesLaneA(
+	t *testing.T,
+) {
 	streamed := dto.SearchResultDTOFromDiscovery(discovery.Result{
 		Arrow: domain.Arrow{
 			Namespace: domain.Namespace("github.com/user/repo@v1.2.3"),
@@ -169,7 +181,7 @@ func TestSearchResultDTOFromDiscovery_MatchesLaneA(t *testing.T) {
 		Versions:     []string{"v1.2.3"},
 		CompatibleOS: []domain.OS{domain.OSLinuxAMD64},
 		Provenance:   models.ProvenanceSeen,
-		Stars:        7,
+		Stars:        new(7),
 		Source:       "github.com",
 		Origin:       domain.ArrowOriginDeclared,
 	})
@@ -246,10 +258,9 @@ func TestSearchResultDTOFromDiscovery_CatalogArrowOmitsProvenanceKey(t *testing.
 	assert.Contains(t, string(raw), `"installed":true`)
 }
 
-// Lane A renders a vault row as known, not installed, provenance seen. The
-// stream renders the same arrow the same way, so a client re-querying after a
-// discovery pass sees no contradiction between the two lanes.
-func TestSearchResultDTOFromDiscovery_VaultOnlyMatchesLaneASeenRow(t *testing.T) {
+func TestSearchResultDTOFromDiscovery_VaultOnlyMatchesLaneASeenRow(
+	t *testing.T,
+) {
 	streamed := dto.SearchResultDTOFromDiscovery(discovery.Result{
 		Namespace: domain.Namespace("github.com/user/repo"),
 		Arrow: domain.Arrow{
@@ -269,7 +280,7 @@ func TestSearchResultDTOFromDiscovery_VaultOnlyMatchesLaneASeenRow(t *testing.T)
 		CompatibleOS: []domain.OS{domain.OSLinuxAMD64},
 		Provenance:   models.ProvenanceSeen,
 		Known:        true,
-		Stars:        7,
+		Stars:        new(7),
 		Source:       "github.com",
 		Origin:       domain.ArrowOriginDeclared,
 	})
@@ -306,4 +317,20 @@ func TestSearchResultDTO_Results_MatchesContract(
 	t *testing.T,
 ) {
 	contractexample.ContractExample(t, "testdata/contract/search_results.json", searchResults())
+}
+
+func TestSearchResultDTO_HostConfidence(
+	t *testing.T,
+) {
+	streamed := dto.SearchResultDTOFromDiscovery(discovery.Result{
+		Arrow: domain.Arrow{ArrowMeta: domain.ArrowMeta{Generator: &domain.ArrowGenerator{
+			Name:       "fletcher/1",
+			Confidence: "medium",
+			Platforms:  map[domain.OS]assessment.Assessment{domain.CurrentOS(): {Confidence: "high"}},
+		}}},
+	})
+	searched := dto.SearchResultDTOFrom(models.SearchResult{HostConfidence: "high"})
+
+	assert.Equal(t, "high", streamed.HostConfidence)
+	assert.Equal(t, "high", searched.HostConfidence)
 }

@@ -38,14 +38,6 @@ type ArrowDetailDTO struct {
 func ArrowDetailDTOFrom(
 	a *models.ArrowDetailDTO,
 ) ArrowDetailDTO {
-	installedAt := ""
-	if !a.InstalledAt.IsZero() {
-		installedAt = a.InstalledAt.Format("2006-01-02T15:04:05Z07:00")
-	}
-	lastUsedAt := ""
-	if !a.LastUsedAt.IsZero() {
-		lastUsedAt = a.LastUsedAt.Format("2006-01-02T15:04:05Z07:00")
-	}
 	return ArrowDetailDTO{
 		Namespace:       string(a.Namespace),
 		Name:            a.Name,
@@ -53,8 +45,8 @@ func ArrowDetailDTOFrom(
 		License:         a.License,
 		State:           string(a.State),
 		Tags:            a.Tags,
-		InstalledAt:     installedAt,
-		LastUsedAt:      lastUsedAt,
+		InstalledAt:     timestampOf(a.InstalledAt),
+		LastUsedAt:      timestampOf(a.LastUsedAt),
 		UserInstalled:   a.UserInstalled,
 		SelectorKind:    SelectorKindName(a.SelectorKind),
 		ResolvedRef:     a.Resolved.Ref,
@@ -66,5 +58,7 @@ func ArrowDetailDTOFrom(
 		Origin:          a.Origin,
 		Inference:       InferenceDTOFrom(a.Generator),
 		Methods:         method.DTOsFrom(a.Methods),
+		Stars:           a.Stars,
+		Usage:           disk.UsageDTOFrom(a.Usage),
 	}
 }

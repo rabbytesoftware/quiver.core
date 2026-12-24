@@ -211,3 +211,40 @@ func TestArrowListItemDTO_Library_MatchesContract(
 		},
 	})
 }
+
+func TestArrowListItemDTOFrom_PlatformsStarsAndHostConfidence(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		in   models.ArrowListDTO
+		want dto.ArrowListItemDTO
+	}{
+		{
+			name: "known",
+			in: models.ArrowListDTO{
+				CompatibleOS:   []domain.OS{domain.OSDarwinARM64, domain.OSLinuxAMD64},
+				Stars:          new(1240),
+				HostConfidence: "high",
+			},
+			want: dto.ArrowListItemDTO{
+				Versions:       []dto.InstalledVersionItemDTO{},
+				CompatibleOS:   []string{"darwin/arm64", "linux/amd64"},
+				Stars:          new(1240),
+				HostConfidence: "high",
+			},
+		},
+		{
+			name: "unknown",
+			want: dto.ArrowListItemDTO{
+				Versions:     []dto.InstalledVersionItemDTO{},
+				CompatibleOS: []string{},
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, dto.ArrowListItemDTOFrom(tc.in))
+		})
+	}
+}

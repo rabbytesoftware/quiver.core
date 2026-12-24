@@ -834,8 +834,6 @@ func TestListenEnded_Error_ReturnsError(
 	require.ErrorIs(t, err, listenErr)
 }
 
-// ─── BeginExecution ───────────────────────────────────────────────────────────
-
 func newRepoWithAssembler(
 	t *testing.T,
 	ax asynx.Asynx[domainRuntime.ArrowRuntime],

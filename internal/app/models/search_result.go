@@ -30,29 +30,29 @@ type CatalogHit struct {
 	Provenance string
 }
 
-// SearchResult is one merged, ranked arrow. Installed, Provenance, Versions
-// and CompatibleOS describe what can be done with the arrow; they never
-// contribute to its relevance score.
 type SearchResult struct {
-	Namespace   domain.Namespace
-	Name        string
-	Description string
-	Tags        []string
-	// Media is carried whole rather than split into its fields: every producer
-	// and consumer of a result already holds a domain.ArrowMedia, so splitting
-	// it here only created a shape a later field would silently fall out of.
-	Media        domain.ArrowMedia
-	Versions     []string
-	CompatibleOS []domain.OS
-	Provenance   string
-	Installed    bool
-	// Known says this arrow is already on this machine. Local search results
-	// are known by construction; a streamed discovery result is known when
-	// the catalog already held it, which is what stops a client's merge from
-	// downgrading a row it has already rendered correctly.
-	Known      bool
-	Stars      int
-	Source     string
-	Origin     string
-	Confidence string
+	Namespace      domain.Namespace
+	Name           string
+	Description    string
+	Tags           []string
+	Media          domain.ArrowMedia
+	Versions       []string
+	CompatibleOS   []domain.OS
+	Provenance     string
+	Installed      bool
+	Known          bool
+	Stars          *int
+	Source         string
+	Origin         string
+	Confidence     string
+	HostConfidence string
+}
+
+func FoundStars(
+	count int,
+) *int {
+	if count <= 0 {
+		return nil
+	}
+	return &count
 }

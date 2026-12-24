@@ -20,3 +20,7 @@ func DiscardCollection(
 func (c *Container) WireLifecycle() error {
 	return c.wireLifecycle()
 }
+
+func (c *Container) WireUsage() error {
+	return c.wireUsage()
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -29,7 +30,12 @@ func newCataloguing(
 	r arrowstore.Store,
 	axArrow asynx.Asynx[domain.Arrow],
 ) cataloguing.Cataloguing {
-	return cataloguing.New(r, axArrow, func(context.Context, domain.Namespace, *domain.Arrow) error { return nil })
+	return cataloguing.New(
+		r,
+		axArrow,
+		func(context.Context, domain.Namespace, *domain.Arrow) error { return nil },
+		func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
+	)
 }
 
 func newTestAsynxArrow(
@@ -131,6 +137,42 @@ func TestAdd_NewArrow(
 	exists, err := axArrow.Exists(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.True(t, exists)
+}
+
+func TestAdd_ANewRowStartsWithTheStarsKnown(
+	t *testing.T,
+) {
+	ns := testNs()
+	checkedAt := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	axArrow := newTestAsynxArrow(t)
+	r := &arrowStoreMocks.MockCQRS{
+		ResolveInstallFn: func(context.Context, domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+			return ns, testArrow(), nil
+		},
+	}
+	asked := make(chan domain.Namespace, 1)
+	cat := cataloguing.New(
+		r,
+		axArrow,
+		func(context.Context, domain.Namespace, *domain.Arrow) error { return nil },
+		func(_ context.Context, ns domain.Namespace) (*int, time.Time) {
+			asked <- ns
+			return new(120), checkedAt
+		},
+	)
+
+	require.NoError(t, cat.Add(context.Background(), ns))
+
+	got, err := axArrow.Get(context.Background(), ns.String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.Arrow{
+		Namespace:      ns,
+		ArrowMeta:      domain.ArrowMeta{Name: "Test Arrow"},
+		UserInstalled:  true,
+		Stars:          new(120),
+		StarsCheckedAt: checkedAt,
+	}, got)
+	assert.Equal(t, ns, <-asked)
 }
 
 func TestAdd_ExistingIdentity_TargetMoved_LeavesRowAndCacheAlone(
@@ -506,7 +548,12 @@ func TestAdd_DetectionFails_AddsNothing(
 			return ns, testArrow(), nil
 		},
 	}
-	cat := cataloguing.New(r, axArrow, func(context.Context, domain.Namespace, *domain.Arrow) error { return broken })
+	cat := cataloguing.New(
+		r,
+		axArrow,
+		func(context.Context, domain.Namespace, *domain.Arrow) error { return broken },
+		func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
+	)
 
 	require.ErrorIs(t, cat.Add(context.Background(), ns), broken)
 

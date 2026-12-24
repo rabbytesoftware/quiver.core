@@ -123,7 +123,7 @@ declared in another case. Every other kind keeps its exact spelling. Adopting (Â
 is refused with `ErrInvalidNamespace` (400), the same as step 1, so no seed or collection
 member can alias another identity's workdir.
 
-The implementation is `internal/engine/manifold/selector.go`.
+The implementation is `internal/engine/manifold/versioning/internal/selector/selector.go`.
 
 ### 2.3 The kind is stored
 
@@ -305,7 +305,7 @@ an install with a pinned selector uses `Snapshot`.
 
 `manifold.Target(kind, selector, snapshot)` names what a selector points at right now, and
 `manifold.Drift(kind, selector, resolved, snapshot)` compares it with `Resolved`. Both are
-pure functions (`internal/engine/manifold/drift.go`):
+pure functions (`internal/engine/manifold/versioning/internal/drift/drift.go`):
 
 | Kind | Target | Outdated when |
 |---|---|---|
