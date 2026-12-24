@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
@@ -17,13 +18,13 @@ import (
 	stepexpose "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/expose"
 )
 
-// Re-exports from internal/models — public API of the wizard package.
 type (
 	Event      = models.Event
 	EventKind  = models.EventKind
 	Execution  = models.Execution
 	RunRequest = models.RunRequest
 	PathStatus = shelf.PathStatus
+	FetchError = stepdownload.FetchError
 )
 
 const (
@@ -47,43 +48,31 @@ var (
 )
 
 type Wizard interface {
-	// Start executes req.Steps in a background goroutine and returns immediately.
-	// Events are delivered on the returned Execution; the goroutine exits when all
-	// steps finish or ctx is cancelled.
 	Start(
 		ctx context.Context,
 		req RunRequest,
 	) Execution
 
-	// Probe runs req.Steps on the calling goroutine and returns nil only when
-	// every one of them succeeded. It is the ask-a-question counterpart to
-	// Start: no goroutine, no Execution, no events, no PID reporting and no
-	// supervision — the answer is the return value, and the first failing step
-	// is the answer. req.Method is ignored; a probe is not a lifecycle method
-	// and can never be invoked as one.
-	//
-	// It is shutdown-aware exactly as the one-shot lifecycle methods are: a
-	// probe that arrives once Shutdown has begun is refused with
-	// ErrShuttingDown, and one already running is cancelled and waited for.
-	// That is the whole reason this is not simply a helper over Start —
-	// IsOneShotMethod would classify a probe as a supervised process and leave
-	// it running past the daemon's own shutdown.
 	Probe(
 		ctx context.Context,
 		req RunRequest,
 	) error
 
-	// Shutdown cancels every active one-shot execution (_install, _uninstall,
-	// _update, _stop) and waits for those goroutines to exit. It neither
-	// cancels nor waits for an _execute or custom-method execution — those
-	// are supervised processes meant to outlive the daemon's own shutdown.
-	// If ctx expires before every one-shot goroutine finishes, Shutdown
-	// returns ctx.Err() but cleanup continues in the background.
+	Fetch(
+		ctx context.Context,
+		req RunRequest,
+		report func(progress downloadjob.Progress),
+	) error
+
+	FetchSize(
+		ctx context.Context,
+		req RunRequest,
+	) (downloadjob.Size, error)
+
 	Shutdown(
 		ctx context.Context,
 	) error
 
-	// ProcessAlive reports whether the process with the given PID is still running.
 	ProcessAlive(pid int) bool
 
 	PathStatus(
@@ -229,6 +218,21 @@ func (w *wizard) Probe(
 	defer stop()
 
 	return probe.Probe(runCtx, req, w.runner.Execute)
+}
+
+func (w *wizard) Fetch(
+	ctx context.Context,
+	req RunRequest,
+	report func(progress downloadjob.Progress),
+) error {
+	return stepdownload.FetchAhead(ctx, runner.StepRequest(req, nil), req.Steps, report)
+}
+
+func (w *wizard) FetchSize(
+	ctx context.Context,
+	req RunRequest,
+) (downloadjob.Size, error) {
+	return stepdownload.SizeAhead(ctx, runner.StepRequest(req, nil), req.Steps)
 }
 
 // opensSurface reports whether any of steps gives its run an interface.

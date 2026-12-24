@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -64,46 +63,24 @@ func (h *handler) Execute(
 	req wizstep.Request,
 	s domainstep.FetchStep,
 ) error {
-	stepCtx := ctx
-	var cancel context.CancelFunc
-
-	var downloadOpts []config.Option
-
-	if ts := s.Timeout.Resolve(req.OSArch.String()); ts != "" {
-		d, err := time.ParseDuration(ts)
-		if err != nil {
-			return fmt.Errorf("invalid timeout %q: %w", ts, err)
-		}
-
-		stepCtx, cancel = context.WithTimeout(ctx, d)
-		defer cancel()
-
-		// Disable the HTTP client's own Timeout so the context deadline is the
-		// sole authority. Without this, the default 30s client timeout fires
-		// before any step timeout longer than 30s can take effect.
-		downloadOpts = append(downloadOpts, config.WithTimeout(0))
+	timeout, err := timeoutOf(req, s)
+	if err != nil {
+		return fmt.Errorf("invalid timeout %q: %w", s.Timeout.Resolve(req.OSArch.String()), err)
 	}
 
-	dst := req.Expand(s.To.Resolve(req.OSArch.String()))
-	if !filepath.IsAbs(dst) {
-		dst = filepath.Join(req.WorkDir, dst)
-	}
-
-	src := req.Expand(s.URL.Resolve(req.OSArch.String()))
-	if err := requireHTTP(src); err != nil {
+	from := sourceOf(req, s)
+	if err := requireHTTP(from.url); err != nil {
 		return err
 	}
 
+	dst := req.ResolvePath(s.To.Resolve(req.OSArch.String()))
 	staged, err := stagingPath(dst)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(staged) //nolint:errcheck // gone already once it replaced dst
+	defer func() { _ = os.Remove(staged) }()
 
-	if err := fns.Download(stepCtx, src, staged, nil, downloadOpts...); err != nil {
-		return err
-	}
-	if err := h.verify(stepCtx, req, s, src, staged); err != nil {
+	if err := stage(ctx, req, from, timeout, staged); err != nil {
 		return err
 	}
 	keepMode(staged, dst)
@@ -114,25 +91,57 @@ func (h *handler) Execute(
 	return nil
 }
 
-// verify checks the staged download against the step's checksum, if it
-// declares one. A download that fails it never reaches the destination, so
-// whatever the destination held before stays.
-func (h *handler) verify(
+func stage(
 	ctx context.Context,
 	req wizstep.Request,
-	s domainstep.FetchStep,
-	src string,
+	from source,
+	timeout time.Duration,
 	staged string,
 ) error {
-	rawChecksum := s.Checksum.Resolve(req.OSArch.String())
-	checksum := req.Expand(rawChecksum)
-	if checksum != "" {
-		return verifyChecksum(ctx, staged, checksum, src)
+	held := from.heldIn(req.Holding)
+	if _, whole := held.whole(); whole && req.Holding != "" {
+		return takeHeld(ctx, from, held, staged)
 	}
-	if strings.Contains(rawChecksum, "${") {
-		return fmt.Errorf("download: checksum: %q: %w", rawChecksum, ErrChecksumUnresolved)
+	return downloadTo(ctx, from, timeout, staged)
+}
+
+func takeHeld(
+	ctx context.Context,
+	from source,
+	held heldFile,
+	staged string,
+) error {
+	copied, err := held.placeAt(staged)
+	if err != nil || !copied {
+		return err
 	}
-	return nil
+	return from.verify(ctx, staged)
+}
+
+func downloadTo(
+	ctx context.Context,
+	from source,
+	timeout time.Duration,
+	staged string,
+) error {
+	if timeout == 0 {
+		return downloadWithin(ctx, from, staged)
+	}
+	limited, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return downloadWithin(limited, from, staged, config.WithTimeout(0))
+}
+
+func downloadWithin(
+	ctx context.Context,
+	from source,
+	staged string,
+	opts ...config.Option,
+) error {
+	if err := fns.Download(ctx, from.url, staged, nil, opts...); err != nil {
+		return err
+	}
+	return from.verify(ctx, staged)
 }
 
 func verifyChecksum(

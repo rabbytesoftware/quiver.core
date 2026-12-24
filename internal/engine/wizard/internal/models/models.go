@@ -11,7 +11,6 @@ type RunRequest struct {
 	Variables map[string]string
 	Steps     []step.Step
 	WorkDir   string
-	// PID is a pre-existing OS process ID used during crash recovery when a
-	// detached process is still alive. Zero means no pre-existing PID.
-	PID int
+	PID       int
+	Holding   string
 }
