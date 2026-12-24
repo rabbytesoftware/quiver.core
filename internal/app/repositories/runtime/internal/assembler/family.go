@@ -88,16 +88,16 @@ func (f *family) installedParent(
 func (f *family) parentFolder(
 	ctx context.Context,
 	extension domain.Namespace,
-) (map[string]string, error) {
+) (parent domain.Namespace, folder string, err error) {
 	parent, linked, err := f.parentOf(ctx, extension)
 	if err != nil || !linked || f.vault == nil {
-		return nil, err
+		return "", "", err
 	}
-	folder, err := f.vault.WorkDirPath(parent)
+	folder, err = f.vault.WorkDirPath(parent)
 	if err != nil {
-		return nil, fmt.Errorf("folder of %s: %w", parent, err)
+		return "", "", fmt.Errorf("folder of %s: %w", parent, err)
 	}
-	return map[string]string{domain.VarParentPath: folder}, nil
+	return parent, folder, nil
 }
 
 func parentMissing(

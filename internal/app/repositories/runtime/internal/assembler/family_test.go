@@ -196,26 +196,28 @@ func TestFamily_ParentFolder(
 	t *testing.T,
 ) {
 	testCases := []struct {
-		name    string
-		change  func(h *household)
-		want    map[string]string
-		wantErr error
+		name       string
+		change     func(h *household)
+		wantParent domain.Namespace
+		wantFolder string
+		wantErr    error
 	}{
-		{"of the recorded parent", func(*household) {}, map[string]string{"PARENT_PATH": serverFolder}, nil},
-		{"also when it is gone", func(h *household) { h.state = domain.ArrowStateAbsent }, map[string]string{"PARENT_PATH": serverFolder}, nil},
-		{"of nobody", func(h *household) { h.parent = "" }, nil, nil},
-		{"the link cannot be read", func(h *household) { h.parentErr = errDisk }, nil, errDisk},
-		{"it has no path", func(h *household) { h.vault.WorkDirErr = errDisk }, nil, errDisk},
+		{"of the recorded parent", func(*household) {}, serverRow, serverFolder, nil},
+		{"also when it is gone", func(h *household) { h.state = domain.ArrowStateAbsent }, serverRow, serverFolder, nil},
+		{"of nobody", func(h *household) { h.parent = "" }, "", "", nil},
+		{"the link cannot be read", func(h *household) { h.parentErr = errDisk }, "", "", errDisk},
+		{"it has no path", func(h *household) { h.vault.WorkDirErr = errDisk }, "", "", errDisk},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHousehold()
 			tc.change(h)
 
-			got, err := h.family().parentFolder(t.Context(), mapsRow)
+			parent, folder, err := h.family().parentFolder(t.Context(), mapsRow)
 
 			assert.ErrorIs(t, err, tc.wantErr)
-			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.wantParent, parent)
+			assert.Equal(t, tc.wantFolder, folder)
 		})
 	}
 }

@@ -7,9 +7,8 @@ type RunStep struct {
 	Command  Overrideable[string] `json:"command"`
 	Elevated Overrideable[bool]   `json:"elevated"`
 	Timeout  Overrideable[string] `json:"timeout"`
-	// UI, when set, is the interface that exists exactly while this run's
-	// process runs.
-	UI *UIOptions `json:"ui,omitempty"`
+	UI       *UIOptions           `json:"ui,omitempty"`
+	LeftOut  bool                 `json:"left_out,omitempty"`
 }
 
 func (s RunStep) Resolve(os string) Step {
@@ -34,6 +33,10 @@ func NewRunStep(
 	}
 }
 
+func (s RunStep) WithoutRunning() RunStep {
+	return RunStep{BasicStep: s.BasicStep, LeftOut: true}
+}
+
 // WithUI returns the step with ui as the interface it opens while it runs.
 func (s RunStep) WithUI(
 	ui UIOptions,
@@ -51,6 +54,7 @@ func (s RunStep) MarshalJSON() ([]byte, error) {
 		Elevated      Overrideable[bool]   `json:"elevated"`
 		Timeout       Overrideable[string] `json:"timeout"`
 		UI            *UIOptions           `json:"ui,omitempty"`
+		LeftOut       bool                 `json:"left_out,omitempty"`
 	}
 	return json.Marshal(wire{
 		Kind:          s.Type(),
@@ -60,10 +64,13 @@ func (s RunStep) MarshalJSON() ([]byte, error) {
 		Elevated:      s.Elevated,
 		Timeout:       s.Timeout,
 		UI:            s.UI,
+		LeftOut:       s.LeftOut,
 	})
 }
 
-func (s *RunStep) UnmarshalJSON(data []byte) error {
+func (s *RunStep) UnmarshalJSON(
+	data []byte,
+) error {
 	var wire struct {
 		Kind          StepType             `json:"type"`
 		Title         string               `json:"title"`
@@ -72,6 +79,7 @@ func (s *RunStep) UnmarshalJSON(data []byte) error {
 		Elevated      Overrideable[bool]   `json:"elevated"`
 		Timeout       Overrideable[string] `json:"timeout"`
 		UI            *UIOptions           `json:"ui,omitempty"`
+		LeftOut       bool                 `json:"left_out,omitempty"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -81,5 +89,6 @@ func (s *RunStep) UnmarshalJSON(data []byte) error {
 	s.Elevated = wire.Elevated
 	s.Timeout = wire.Timeout
 	s.UI = wire.UI
+	s.LeftOut = wire.LeftOut
 	return nil
 }

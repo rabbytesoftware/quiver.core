@@ -17,7 +17,7 @@ import (
 
 type extensionRun struct {
 	family  *family
-	folders func(ctx context.Context, target domain.Target) []string
+	folders func(ctx context.Context, target domain.Target) map[string]domain.Namespace
 	os      domain.OS
 }
 
@@ -46,13 +46,17 @@ func (e *extensionRun) filledIn(
 	requested run,
 	vars map[string]string,
 ) (ResolvedExecution, error) {
-	folder, err := e.family.parentFolder(ctx, requested.ns)
+	parent, folder, err := e.family.parentFolder(ctx, requested.ns)
 	if err != nil {
 		return ResolvedExecution{}, err
 	}
 	filled := ResolvedExecution{Steps: requested.steps, Variables: maps.Clone(vars)}
-	maps.Copy(filled.Variables, folder)
 	folders := e.folders(ctx, requested.target)
+	folders[vars[domain.VarInstallPath]] = requested.ns
+	if folder != "" {
+		filled.Variables[domain.VarParentPath] = folder
+		folders[folder] = parent
+	}
 	if requested.leaves() {
 		filled.Steps, filled.LeftOut = e.withoutRunsReadByShell(requested.steps, filled.Variables, folders)
 		return filled, nil
@@ -67,15 +71,16 @@ func (e *extensionRun) filledIn(
 func (e *extensionRun) withoutRunsReadByShell(
 	steps []domainStep.Step,
 	vars map[string]string,
-	folders []string,
+	folders map[string]domain.Namespace,
 ) (kept []domainStep.Step, leftOut []LeftOutStep) {
 	kept = slices.Clone(steps)
 	for i, step := range steps {
 		names := e.readByShell(step, vars, folders)
-		if len(names) == 0 {
+		run, isRun := step.(domainStep.RunStep)
+		if !isRun || len(names) == 0 {
 			continue
 		}
-		kept[i] = domainStep.NewRunStep(step.Title(), "", false, "", step.ExitOnFailure())
+		kept[i] = run.WithoutRunning()
 		leftOut = append(leftOut, LeftOutStep{Title: step.Title(), Names: names})
 	}
 	return kept, leftOut
@@ -84,7 +89,7 @@ func (e *extensionRun) withoutRunsReadByShell(
 func (e *extensionRun) problemsOf(
 	requested run,
 	vars map[string]string,
-	folders []string,
+	folders map[string]domain.Namespace,
 ) (problems []extensionfit.Problem) {
 	method := strings.TrimPrefix(requested.method, "_")
 	for i, step := range requested.written() {
@@ -122,7 +127,7 @@ func textOf(
 func (e *extensionRun) readByShell(
 	step domainStep.Step,
 	vars map[string]string,
-	folders []string,
+	folders map[string]domain.Namespace,
 ) []string {
 	if step.Type() != domainStep.StepTypeRun {
 		return nil
@@ -134,13 +139,18 @@ func (e *extensionRun) readByShell(
 func isPlain(
 	name string,
 	vars map[string]string,
-	folders []string,
+	folders map[string]domain.Namespace,
 ) bool {
 	value, isFilledIn := vars[name]
 	if !isFilledIn {
 		return false
 	}
-	return !isWrittenByOthers(name) || plainvalue.PlainValue(authoredPart(value, folders))
+	folder, isInside := folderAround(value, folders)
+	if !isInside {
+		return !isWrittenByOthers(name) || plainvalue.PlainValue(value)
+	}
+	below := filepath.ToSlash(value[len(folder):])
+	return plainvalue.PlainFolder(nameIn(folder, folders[folder])) && plainvalue.PlainValue(below)
 }
 
 func isWrittenByOthers(
@@ -150,15 +160,29 @@ func isWrittenByOthers(
 	return isOwnVersion || strings.Contains(name, domain.NamespaceSeparator)
 }
 
-func authoredPart(
+func folderAround(
 	value string,
-	folders []string,
-) string {
-	for _, folder := range folders {
+	folders map[string]domain.Namespace,
+) (longest string, found bool) {
+	for folder := range folders {
 		rest, isInside := strings.CutPrefix(value, folder)
-		if isInside && (rest == "" || filepath.ToSlash(rest)[0] == '/') {
-			return filepath.ToSlash(rest)
+		isInside = isInside && folder != "" && (rest == "" || filepath.ToSlash(rest)[0] == '/')
+		if !isInside || len(folder) < len(longest) {
+			continue
 		}
+		longest, found = folder, true
 	}
-	return value
+	return longest, found
+}
+
+func nameIn(
+	folder string,
+	ns domain.Namespace,
+) string {
+	path := filepath.ToSlash(folder)
+	_, name, isBelowHost := strings.Cut(path, "/"+ns.Domain()+"/")
+	if !isBelowHost {
+		return path
+	}
+	return ns.Domain() + "/" + name
 }

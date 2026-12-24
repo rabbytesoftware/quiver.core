@@ -1,6 +1,7 @@
 package assembler
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -94,18 +95,40 @@ func TestExtensionRun_WhatIsFilledIn(
 	}
 }
 
-func TestExtensionRun_AFolderWithASpaceIsStillFilledIn(
+func TestExtensionRun_AFolder(
 	t *testing.T,
 ) {
-	h := newHousehold()
-	h.vault.WorkDirValue = "/Users/Ada Lovelace/quiver"
-	h.rows[mapsRow] = mapsWith(addTool)
-	h.exports("./bin/tool")
+	const home = "/Users/Ada Lovelace/quiver/github.com/acme/"
+	testCases := []struct {
+		name    string
+		folder  string
+		isPlain bool
+	}{
+		{"the home of the user is not looked at", home + "server@stable", true},
+		{"a name Core escaped", home + "server@feat%2Fnew", true},
+		{"a second command", home + "server@v1;reboot", false},
+		{"a command inside", home + "server@v$(reboot)", false},
+		{"somewhere else", "/elsewhere;x", false},
+	}
+	commands := map[string]string{"./add ${PARENT_PATH}": "PARENT_PATH", addTool: libraryTool, "./add ${INSTALL_PATH}": "INSTALL_PATH"}
+	for _, tc := range testCases {
+		for command, name := range commands {
+			t.Run(tc.name+" in "+name, func(t *testing.T) {
+				h := newHousehold()
+				h.vault.WorkDirValue = tc.folder
+				h.rows[mapsRow] = mapsWith(command)
+				h.exports("./bin/tool")
 
-	got, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
+				_, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
+				left, leavingErr := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodUninstall, nil)
 
-	require.NoError(t, err)
-	assert.Equal(t, "/Users/Ada Lovelace/quiver/bin/tool", got.Variables[libraryTool])
+				require.NoError(t, leavingErr)
+				assert.Equal(t, tc.isPlain, err == nil)
+				assert.Equal(t, tc.isPlain, !errors.Is(err, apperrors.ErrExtensionNotAccepted))
+				assert.Equal(t, tc.isPlain, len(left.LeftOut) == 0)
+			})
+		}
+	}
 }
 
 func TestExtensionRun_EveryMethod(
@@ -189,7 +212,7 @@ func notRun(
 	title string,
 	exitOnFailure bool,
 ) domainStep.Step {
-	return domainStep.NewRunStep(title, "", false, "", exitOnFailure)
+	return domainStep.NewRunStep(title, "", false, "", exitOnFailure).WithoutRunning()
 }
 
 func TestExtensionRun_OneThatLeavesDoesNotRunAStepWithAValueTheShellReads(

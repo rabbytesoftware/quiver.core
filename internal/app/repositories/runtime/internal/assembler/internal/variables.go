@@ -42,7 +42,7 @@ type Variables interface {
 	DependencyFolders(
 		ctx context.Context,
 		target domain.Target,
-	) []string
+	) map[string]domain.Namespace
 }
 
 type variables struct {

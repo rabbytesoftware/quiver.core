@@ -759,3 +759,19 @@ func TestDependenciesStep_Resolve_ReturnsItself(t *testing.T) {
 	assert.Equal(t, StepTypeDependencies, got.Type())
 	assert.Equal(t, "install deps", got.Title())
 }
+
+func TestRunStep_WithoutRunning(
+	t *testing.T,
+) {
+	left := NewRunStep("remove", "rm x", true, "1m", true).WithUI(UIOptions{Title: "x"}).WithoutRunning()
+
+	data, err := json.Marshal(StepList{left})
+	require.NoError(t, err)
+	var read StepList
+	require.NoError(t, json.Unmarshal(data, &read))
+
+	want := NewRunStep("remove", "", false, "", true)
+	want.LeftOut = true
+	assert.Equal(t, StepList{want}, read)
+	assert.Equal(t, want, left)
+}

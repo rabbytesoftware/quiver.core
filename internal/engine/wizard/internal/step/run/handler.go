@@ -33,12 +33,11 @@ func (h *handler) Execute(
 	req wizstep.Request,
 	s domainstep.RunStep,
 ) error {
+	if s.LeftOut {
+		return nil
+	}
 	if req.WorkDir == "" {
 		return ErrNoWorkDir
-	}
-	written := s.Command.Resolve(req.OSArch.String())
-	if written == "" {
-		return nil
 	}
 	stepCtx := ctx
 	var cancel context.CancelFunc
@@ -51,7 +50,7 @@ func (h *handler) Execute(
 		defer cancel()
 	}
 
-	command := req.Expand(written)
+	command := req.Expand(s.Command.Resolve(req.OSArch.String()))
 
 	closeSurface, err := openSurface(req, s.UI)
 	if err != nil {

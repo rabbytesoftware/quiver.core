@@ -11,13 +11,17 @@ import (
 func (v *variables) DependencyFolders(
 	ctx context.Context,
 	target domain.Target,
-) []string {
-	folders := make([]string, 0, len(target.Tools)+len(target.Services))
+) map[string]domain.Namespace {
+	folders := make(map[string]domain.Namespace, len(target.Tools)+len(target.Services))
 	if v.vault == nil {
 		return folders
 	}
 	for _, edge := range slices.Concat(target.Tools, target.Services) {
-		folders = append(folders, v.knownFolderOf(ctx, edge.Namespace)...)
+		folder, isKnown := v.knownFolderOf(ctx, edge.Namespace)
+		if !isKnown {
+			continue
+		}
+		folders[folder] = edge.Namespace
 	}
 	return folders
 }
@@ -25,13 +29,12 @@ func (v *variables) DependencyFolders(
 func (v *variables) knownFolderOf(
 	ctx context.Context,
 	declared domain.Namespace,
-) []string {
+) (string, bool) {
 	folder, err := v.folderOf(ctx, declared)
 	if err != nil {
 		slog.WarnContext(ctx, "resolve variables: folder of a dependency not known", "dep", declared, "err", err)
-		return nil
 	}
-	return []string{folder}
+	return folder, err == nil
 }
 
 func (v *variables) folderOf(

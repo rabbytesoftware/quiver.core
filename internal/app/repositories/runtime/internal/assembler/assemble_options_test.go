@@ -88,6 +88,6 @@ func TestAssembleOptions_ResolverOf_ClaimingNothingPreviews(
 func (namedVariables) DependencyFolders(
 	context.Context,
 	domain.Target,
-) []string {
+) map[string]domain.Namespace {
 	return nil
 }
