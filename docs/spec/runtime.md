@@ -304,6 +304,15 @@ flowchart TD
 
 Other transient states (`installing`, `uninstalling`, `updating`, `stopping`, `draining`) skip the PID check and go straight to `RecoverInterrupted` — no useful recovery is possible mid-step.
 
+### Ports and services after a restart
+
+Recovering the rows comes first. Then two things follow:
+
+- **Ports.** The renewal of open ports starts, and its first round closes every port the last Core left open: no run of this process needs one. It doesn't look at the rows, so a port whose arrow is unknown is closed too. It happens beside the start of Core, which never waits for a router.
+- **Services.** One that Quiver started for an arrow that has ended is stopped.
+
+`RecordDetached` clears the execution, and with it the names of the ports and whether the arrow was started as a service. So the ports of a detached arrow are closed although it still runs: Core can't tell when it ends, and an open port must never outlive the program behind it. A detached service is left for the person to stop.
+
 ### How a recovered detached process is later signalled
 
 When the user invokes `stop` on a detached arrow, the wizard's `RunRequest.PID` carries the persisted PID into the execution. The signal-step handler reads `req.PID` and calls `runtime.SignalPID(ctx, req.PID, sig)` — no `Process` handle is needed.

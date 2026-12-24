@@ -2124,7 +2124,7 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-                        "description": "State violation, or download_already_installing: an uninstall while a download job still installs or records the arrow",
+                        "description": "State violation, a service of the arrow could not be started, a port number that was asked for is already in use, or download_already_installing: an uninstall while a download job still installs or records the arrow",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
@@ -2667,6 +2667,9 @@ const docTemplate = `{
                     "type": "integer",
                     "maximum": 65535,
                     "minimum": 1
+                },
+                "lease": {
+                    "type": "string"
                 }
             }
         },
@@ -3024,6 +3027,12 @@ const docTemplate = `{
                 },
                 "lifecycle": {
                     "$ref": "#/definitions/domain.TargetLifecycle"
+                },
+                "method_order": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "methods": {
                     "type": "object",

@@ -33,6 +33,7 @@ var (
 	ErrReleaseMoved              = errors.New("the version changed while it was downloaded")
 	ErrStepFailed                = errors.New("a step of the arrow failed")
 	ErrDependencyFailed          = errors.New("a dependency could not be installed")
+	ErrPortTaken                 = errors.New("port is already in use")
 	ErrInterrupted               = errors.New("quiver stopped while the steps ran")
 	ErrExtensionParentMissing    = errors.New("the arrow this extends is not installed")
 	ErrExtensionNotAccepted      = errors.New("the arrow this extends does not accept it")

@@ -10,6 +10,9 @@ type Group interface {
 		ctx context.Context,
 		run func(ctx context.Context),
 	) bool
+	Wait(
+		ctx context.Context,
+	) error
 	Stop(
 		ctx context.Context,
 	) error
@@ -18,6 +21,7 @@ type Group interface {
 type group struct {
 	mu      sync.Mutex
 	stopped bool
+	end     sync.Once
 	ending  chan struct{}
 	running sync.WaitGroup
 }
@@ -43,11 +47,24 @@ func (g *group) Go(
 	return true
 }
 
+func (g *group) Wait(
+	ctx context.Context,
+) error {
+	g.refuse()
+	return g.untilEnded(ctx)
+}
+
 func (g *group) Stop(
 	ctx context.Context,
 ) error {
 	g.refuse()
+	g.end.Do(func() { close(g.ending) })
+	return g.untilEnded(ctx)
+}
 
+func (g *group) untilEnded(
+	ctx context.Context,
+) error {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -87,10 +104,5 @@ func (g *group) admit() bool {
 func (g *group) refuse() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-
-	if g.stopped {
-		return
-	}
 	g.stopped = true
-	close(g.ending)
 }

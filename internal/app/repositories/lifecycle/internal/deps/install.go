@@ -34,35 +34,20 @@ func (d *deps) installPlan(
 	job downloadjob.Job,
 	plan models.Plan,
 ) error {
-	identities := make(map[domain.Namespace]domain.Namespace, len(plan))
-	for _, entry := range plan {
+	identities := make([]domain.Namespace, len(plan))
+	for i, entry := range plan {
 		identity, err := d.ensureDependency(ctx, entry.Namespace)
 		if err != nil {
 			return err
 		}
-		identities[entry.Namespace] = identity
+		identities[i] = identity
 	}
-	for _, entry := range plan {
-		if err := d.installPlanned(ctx, job, identities[entry.Namespace], entry.Type); err != nil {
+	for _, identity := range identities {
+		if err := d.installOneDep(ctx, job, identity); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func (d *deps) installPlanned(
-	ctx context.Context,
-	job downloadjob.Job,
-	depNs domain.Namespace,
-	kind domain.DepType,
-) error {
-	if err := d.installOneDep(ctx, job, depNs); err != nil {
-		return err
-	}
-	if kind != domain.ServiceDep {
-		return nil
-	}
-	return d.startServiceDep(ctx, depNs)
 }
 
 func (d *deps) ensureDependency(
@@ -136,21 +121,4 @@ func (d *deps) beginInstall(
 		return false, err
 	}
 	return true, d.runtime.BeginInstall(ctx, order)
-}
-
-func (d *deps) startServiceDep(ctx context.Context, depNs domain.Namespace) error {
-	state, err := d.runtime.GetState(ctx, depNs)
-	if err != nil {
-		return fmt.Errorf("start service dep %s: get state: %w", depNs, err)
-	}
-	if state == domain.ArrowStateRunning {
-		return nil
-	}
-
-	if beErr := d.runtime.BeginExecution(ctx, depNs, domain.MethodExecute, nil); beErr != nil {
-		if !errors.Is(beErr, apperrors.ErrStateViolation) {
-			return fmt.Errorf("start service dep %s: %w", depNs, beErr)
-		}
-	}
-	return nil
 }

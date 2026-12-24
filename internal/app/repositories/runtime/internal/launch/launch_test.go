@@ -718,3 +718,136 @@ func TestBegin_KeepsTheJobAndItsHoldingFolder(
 		})
 	}
 }
+
+func opensGamePort() *runtimeMocks.MockAssembler {
+	return &runtimeMocks.MockAssembler{
+		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
+			return assembler.ResolvedExecution{Opens: []string{"GAME_PORT"}, WorkDir: "/arrows/game"}, nil
+		},
+	}
+}
+
+func TestBegin_RecordsThePortsItOpensAndWhoStartedIt(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		begin func(ctx context.Context, l launch.Launch) error
+		want  domainRuntime.Execution
+	}{
+		{
+			name: "a person",
+			begin: func(ctx context.Context, l launch.Launch) error {
+				return l.BeginExecution(ctx, testNs(), "backup", nil)
+			},
+			want: domainRuntime.Execution{Method: "backup", Ports: []string{"GAME_PORT"}},
+		},
+		{
+			name:  "Core, for another arrow",
+			begin: func(ctx context.Context, l launch.Launch) error { return l.BeginService(ctx, testNs()) },
+			want:  domainRuntime.Execution{Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}, Service: true},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			runtimes := newTestAsynxRuntime(t)
+			seedReadyRuntime(t, runtimes, testNs())
+
+			require.NoError(t, tc.begin(t.Context(), launch.New(runtimes, opensGamePort(), absent)))
+
+			got, err := runtimes.Get(t.Context(), testNs().String())
+			require.NoError(t, err)
+			tc.want.ID = got.Execution.ID
+			tc.want.WorkDir = "/arrows/game"
+			tc.want.Steps = []domainRuntime.StepProgress{}
+			assert.Equal(t, &tc.want, got.Execution)
+		})
+	}
+}
+
+func TestBeginService_Refused(
+	t *testing.T,
+) {
+	missing := launch.New(newTestAsynxRuntime(t), errorAssembler(apperrors.ErrMissingVariable), absent)
+	require.ErrorIs(t, missing.BeginService(t.Context(), testNs()), apperrors.ErrMissingVariable)
+
+	notInstalled := launch.New(newTestAsynxRuntime(t), opensGamePort(), absent)
+	require.ErrorIs(t, notInstalled.BeginService(t.Context(), testNs()), apperrors.ErrStateViolation)
+}
+
+func TestCheckExecution_SaysWhetherItCanBeginAndBeginsNothing(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		asm  *runtimeMocks.MockAssembler
+		want error
+	}{
+		{name: "it can", asm: successAssembler()},
+		{name: "its port is taken", asm: errorAssembler(apperrors.NewPortTaken("GAME_PORT", 25565)), want: apperrors.ErrPortTaken},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			axRuntime := newTestAsynxRuntime(t)
+			seedReadyRuntime(t, axRuntime, testNs())
+
+			err := launch.New(axRuntime, tc.asm, absent).CheckExecution(t.Context(), testNs(), domain.MethodExecute, nil)
+
+			require.ErrorIs(t, err, tc.want)
+			row, err := axRuntime.Get(t.Context(), testNs().String())
+			require.NoError(t, err)
+			assert.Equal(t, domain.ArrowStateReady, row.State)
+		})
+	}
+}
+
+func TestBegin_OneRunIsAssembledAndBegunBeforeTheNext(
+	t *testing.T,
+) {
+	axRuntime := newTestAsynxRuntime(t)
+	seedReadyRuntime(t, axRuntime, testNs())
+	assembling, goOn := make(chan struct{}, 2), make(chan struct{})
+	states := make(chan domain.ArrowState, 2)
+	repo := launch.New(axRuntime, &runtimeMocks.MockAssembler{
+		AssembleFn: func(ctx context.Context, ns domain.Namespace, _ string, _ map[string]string) (assembler.ResolvedExecution, error) {
+			assembling <- struct{}{}
+			<-goOn
+			row, err := axRuntime.Get(ctx, ns.String())
+			states <- row.State
+			return assembler.ResolvedExecution{}, err
+		},
+	}, absent)
+	begun := make(chan error, 2)
+	begin := func() { begun <- repo.BeginExecution(t.Context(), testNs(), domain.MethodExecute, nil) }
+
+	go begin()
+	<-assembling
+	go begin()
+	close(goOn)
+
+	require.NoError(t, <-begun)
+	require.ErrorIs(t, <-begun, apperrors.ErrStateViolation)
+	assert.Equal(t, []domain.ArrowState{domain.ArrowStateReady, domain.ArrowStateRunning}, []domain.ArrowState{<-states, <-states})
+}
+
+func TestBegin_GivesUpWithItsCallerBeforeItsTurn(
+	t *testing.T,
+) {
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	repo := launch.New(newTestAsynxRuntime(t), errorAssembler(errors.New("assembled")), absent)
+	testCases := map[string]func() error{
+		"install":   func() error { return repo.BeginInstall(over, installOrder(testNs())) },
+		"execution": func() error { return repo.BeginExecution(over, testNs(), domain.MethodExecute, nil) },
+		"check":     func() error { return repo.CheckExecution(over, testNs(), domain.MethodExecute, nil) },
+		"prepare":   func() error { return repo.Prepare(over, installOrder(testNs())) },
+		"service":   func() error { return repo.BeginService(over, testNs()) },
+		"stop":      func() error { return repo.BeginStop(over, testNs()) },
+		"uninstall": func() error { return repo.BeginUninstall(over, testNs(), nil) },
+		"update":    func() error { return repo.BeginUpdate(over, updateOrder(testNs(), "")) },
+	}
+	for name, begin := range testCases {
+		t.Run(name, func(t *testing.T) { require.ErrorIs(t, begin(), context.Canceled) })
+	}
+}

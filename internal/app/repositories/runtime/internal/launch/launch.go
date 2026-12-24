@@ -14,6 +14,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -35,6 +36,16 @@ type Launch interface {
 		ns domain.Namespace,
 		method string,
 		vars map[string]string,
+	) error
+	CheckExecution(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		vars map[string]string,
+	) error
+	BeginService(
+		ctx context.Context,
+		ns domain.Namespace,
 	) error
 	BeginStop(
 		ctx context.Context,
@@ -61,6 +72,7 @@ type launch struct {
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
 	assembler assembler.Assembler
 	state     func(ctx context.Context, ns domain.Namespace) (domain.ArrowState, error)
+	turns     turn.Turn[domain.Namespace]
 }
 
 func New(
@@ -68,10 +80,31 @@ func New(
 	asm assembler.Assembler,
 	state func(ctx context.Context, ns domain.Namespace) (domain.ArrowState, error),
 ) Launch {
-	return &launch{axRuntime: axRuntime, assembler: asm, state: state}
+	return &launch{axRuntime: axRuntime, assembler: asm, state: state, turns: turn.New[domain.Namespace]()}
+}
+
+func (l *launch) inTurn(
+	ctx context.Context,
+	ns domain.Namespace,
+	stage string,
+	begin func() error,
+) error {
+	done, err := l.turns.Take(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("%s: %w", stage, err)
+	}
+	defer done()
+	return begin()
 }
 
 func (l *launch) Prepare(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	return l.inTurn(ctx, order.Namespace, "prepare "+methodOp(order.Method), func() error { return l.prepare(ctx, order) })
+}
+
+func (l *launch) prepare(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) error {
@@ -102,6 +135,13 @@ func (l *launch) BeginInstall(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) error {
+	return l.inTurn(ctx, order.Namespace, "begin install", func() error { return l.install(ctx, order) })
+}
+
+func (l *launch) install(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
 	resolved, err := l.assemble(ctx, order)
 	if err != nil {
 		return fmt.Errorf("begin install: %w", err)
@@ -124,11 +164,76 @@ func (l *launch) BeginExecution(
 	method string,
 	vars map[string]string,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, method, vars)
+	return l.inTurn(ctx, ns, "begin execution", func() error { return l.execute(ctx, ns, method, vars) })
+}
+
+func (l *launch) execute(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
+	run, err := l.execution(ctx, ns, method, vars)
 	if err != nil {
 		return fmt.Errorf("begin execution: %w", err)
 	}
-	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginExecution{
+	_, err = l.axRuntime.Send(ctx, run)
+	return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
+}
+
+func (l *launch) CheckExecution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
+	return l.inTurn(ctx, ns, "check execution", func() error { return l.checkExecution(ctx, ns, method, vars) })
+}
+
+func (l *launch) checkExecution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
+	_, err := l.assembler.Assemble(ctx, ns, method, vars)
+	if err != nil {
+		return fmt.Errorf("check execution: %w", err)
+	}
+	return nil
+}
+
+func (l *launch) BeginService(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return l.inTurn(ctx, ns, "begin service", func() error { return l.serve(ctx, ns) })
+}
+
+func (l *launch) serve(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	run, err := l.execution(ctx, ns, domain.MethodExecute, nil)
+	if err != nil {
+		return fmt.Errorf("begin service: %w", err)
+	}
+	run.Service = true
+	_, err = l.axRuntime.Send(ctx, run)
+	return l.answerSendError(ctx, ns, "begin service", methodOp(domain.MethodExecute), err)
+}
+
+func (l *launch) execution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) (runtimecmds.BeginExecution, error) {
+	resolved, err := l.assembler.Assemble(ctx, ns, method, vars)
+	if err != nil {
+		return runtimecmds.BeginExecution{}, err
+	}
+	return runtimecmds.BeginExecution{
 		Namespace:   ns,
 		ExecutionID: uuid.NewString(),
 		Method:      method,
@@ -136,11 +241,18 @@ func (l *launch) BeginExecution(
 		Variables:   resolved.Variables,
 		AvailableIn: resolved.AvailableIn,
 		WorkDir:     resolved.WorkDir,
-	})
-	return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
+		Ports:       resolved.Opens,
+	}, nil
 }
 
 func (l *launch) BeginStop(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return l.inTurn(ctx, ns, "begin stop", func() error { return l.stop(ctx, ns) })
+}
+
+func (l *launch) stop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
@@ -189,6 +301,14 @@ func (l *launch) BeginUninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
+	return l.inTurn(ctx, ns, "begin uninstall", func() error { return l.uninstall(ctx, ns, vars) })
+}
+
+func (l *launch) uninstall(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
 	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUninstall, vars)
 	if err != nil {
 		return fmt.Errorf("begin uninstall: %w", err)
@@ -204,6 +324,13 @@ func (l *launch) BeginUninstall(
 }
 
 func (l *launch) BeginUpdate(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	return l.inTurn(ctx, order.Namespace, "begin update", func() error { return l.update(ctx, order) })
+}
+
+func (l *launch) update(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) error {

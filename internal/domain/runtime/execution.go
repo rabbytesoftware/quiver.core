@@ -18,4 +18,6 @@ type Execution struct {
 	Surface   *Surface          `json:"surface,omitempty"`
 	JobID     string            `json:"jobId,omitempty"`
 	Holding   string            `json:"holding,omitempty"`
+	Ports     []string          `json:"ports,omitempty"`
+	Service   bool              `json:"service,omitempty"`
 }

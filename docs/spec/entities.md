@@ -36,7 +36,7 @@ The `targets` section is a map keyed by glob patterns over the six supported pla
 
 - **Requirements** — minimum CPU cores, RAM (in GB), and disk (in GB).
 - **Tools** — Arrow dependencies that must be installed before this Arrow but are not started as long-running processes.
-- **Services** — Arrow dependencies that must be installed and running before this Arrow runs.
+- **Services** — Arrow dependencies that are installed with this Arrow and run while it runs.
 - **Exports** — named values this Arrow makes available to other Arrows that depend on it. The values themselves can be platform-specific.
 - **Lifecycle** — five ordered step lists keyed by hook name: `install`, `update`, `execute`, `stop`, and `uninstall`.
 - **Methods** — developer-defined custom actions, each gated by an `available_in` list of states it may be invoked in, with its own ordered step list.
@@ -65,9 +65,9 @@ The runtime states are: `absent`, `installing`, `updating`, `ready`, `running`, 
 
 Lifecycle transitions are driven by five execution methods, named with a leading underscore so they cannot collide with developer-defined methods:
 
-- `_install` runs the target's `install` steps. It can be entered from `absent`, `removed`, or when no runtime aggregate exists at all (the very first install). On success the Arrow transitions to `ready`; on failure to `absent` (the runtime record exists but the Arrow is not functionally installed; re-install is allowed). `_install` always runs the synthetic `dependencies` step first, walking the dependency graph and ensuring tools and services are installed and (for services) running before the manifest's own install steps execute.
+- `_install` runs the target's `install` steps. It can be entered from `absent`, `removed`, or when no runtime aggregate exists at all (the very first install). On success the Arrow transitions to `ready`; on failure to `absent` (the runtime record exists but the Arrow is not functionally installed; re-install is allowed). `_install` always runs the synthetic `dependencies` step first, walking the dependency graph and ensuring tools and services are installed before the manifest's own install steps execute. It starts none of them.
 - `_uninstall` runs the target's `uninstall` steps. It can be entered from `ready` (the standard path: `ready → uninstalling → absent` on success, `→ ready` on failure). The use case layer rejects an uninstall when other Arrows still depend on this one.
-- `_execute` runs the target's `execute` steps. It transitions `ready → running`. It is also the entry point used internally for service dependencies that need to be running before their dependent installs.
+- `_execute` runs the target's `execute` steps. It transitions `ready → running`. The Arrow's services are started before it, and stop when no running Arrow needs them any more, unless a person started them.
 - `_stop` runs the target's `stop` steps. It transitions `running → stopping → ready` on success. The `detached` state is a transient bookkeeping state for runtimes that lost their managed process but still hold a record; from `detached` the runtime can resume to `ready` or proceed to `stopping`.
 - `_update` runs the target's `update` steps. It can be entered from `ready` or `outdated` (a running Arrow is stopped first). It is the only operation that moves an installed Arrow to a newer version: the platform re-resolves what the Arrow's selector points at, runs the *target* manifest's `update` steps, and only then advances the catalog record in place (see [manifests/v0/versioning.md §8](manifests/v0/versioning.md)). It is also the path used to reconcile dependency drift: when an Arrow's manifest changes such that its declared dependencies no longer match what is installed, the runtime is marked `outdated` with a `PendingDepSync` record listing added and removed deps. The use case layer then resolves the new dependency set, installs/uninstalls as needed, and runs `_update` to converge.
 

@@ -217,8 +217,8 @@ func (s *VersioningSuite) TestVersioning_AddedDepInstalledOnUpdate() {
 
 	s.Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, nil))
 	s.waitAdvanced(tc, ns, "v2")
-	// service-b is a long-running service — reaches running, not ready
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateRunning, wait)
+	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateReady, wait)
+	s.NotContains(env.StateHistory(kit.NSFor("quiver-test/service-b", "v1")), string(domain.ArrowStateRunning))
 }
 
 func (s *VersioningSuite) TestVersioning_RemovedDepUninstalledOnUpdate() {

@@ -3,6 +3,7 @@ package assembler
 import (
 	"context"
 
+	assemblerinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -32,14 +33,11 @@ func (o assembleOptions) arrowOf(
 	return getArrow(ctx, ns)
 }
 
-func (o assembleOptions) resourcesOf(
-	a *assemblerService,
-) resources {
-	if !o.claimsNothing {
-		return resources{vault: a.vault, netbridge: a.netbridge, surfaces: a.surfaces}
+func (o assembleOptions) resolverOf(
+	variables assemblerinternal.Variables,
+) resolveFn {
+	if o.claimsNothing {
+		return variables.Preview
 	}
-	if a.vault == nil {
-		return resources{}
-	}
-	return resources{vault: unmadeWorkDirs{Vault: a.vault}}
+	return variables.Resolve
 }

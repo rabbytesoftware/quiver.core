@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -50,11 +50,8 @@ type Updater interface {
 type updater struct {
 	*updatePlanner
 
-	arrow   Arrow
-	runtime Runtime
-	targets Targets
-	settler Settler
-	deps    Deps
+	targets  Targets
+	services Services
 }
 
 func NewUpdater(
@@ -64,14 +61,12 @@ func NewUpdater(
 	targets Targets,
 	settler Settler,
 	deps Deps,
+	services Services,
 ) Updater {
 	return &updater{
 		updatePlanner: &updatePlanner{arrow: arrow, runtime: runtime, graph: graph, settler: settler, deps: deps},
-		arrow:         arrow,
-		runtime:       runtime,
 		targets:       targets,
-		settler:       settler,
-		deps:          deps,
+		services:      services,
 	}
 }
 
@@ -85,6 +80,9 @@ func (u *updater) Execute(
 	if err != nil {
 		return fmt.Errorf("execute: %w", err)
 	}
+	if method == domain.MethodExecute {
+		return u.services.RunWithServices(ctx, ns, vars)
+	}
 	return u.runtime.BeginExecution(ctx, ns, method, vars)
 }
 
@@ -96,6 +94,7 @@ func (u *updater) Reset(
 		return fmt.Errorf("reset: %w", err)
 	}
 	u.targets.Take(ns)
+	u.services.StopUnneeded(ctx)
 	return nil
 }
 
@@ -132,52 +131,42 @@ func (u *updater) begin(
 		return fmt.Errorf("update: %w", err)
 	}
 	defer closeBracket()
-	if err := u.requireSettled(ctx, job.Namespace); err != nil {
+	if err := u.requireUpdatable(ctx, job.Namespace); err != nil {
 		return err
-	}
-
-	state, err := u.runtime.GetState(ctx, job.Namespace)
-	if err != nil {
-		return fmt.Errorf("update: get state: %w", err)
-	}
-	if !state.CanBegin(domain.MethodUpdate) {
-		return fmt.Errorf("update: %w", apperrors.NewStateViolation("update", string(state)))
 	}
 	current, err := u.arrow.Get(ctx, job.Namespace)
 	if err != nil {
 		return fmt.Errorf("update: get current: %w", err)
 	}
+	target, err := u.prepared(ctx, job)
+	if err != nil {
+		return err
+	}
 
 	if err := u.deps.StopIfRunning(ctx, job.Namespace); err != nil {
 		return fmt.Errorf("update: stop: %w", err)
 	}
-	return u.stageAndBegin(ctx, job, current)
-}
-
-func (u *updater) stageAndBegin(
-	ctx context.Context,
-	job downloadjob.Job,
-	current *domain.Arrow,
-) error {
-	target, err := u.arrow.RefreshToTarget(ctx, job.Namespace, job.Target)
-	if err != nil {
-		u.rejudge(ctx, job.Namespace)
-		return fmt.Errorf("update: %w", err)
+	if err := u.runtime.SettlePorts(ctx, job.Namespace); err != nil {
+		return fmt.Errorf("update: close the ports: %w", err)
 	}
-	began, err := u.beginStaged(ctx, job, current, target)
+	began, err := u.stageAndBegin(ctx, job, current, target)
 	if err != nil && !began {
 		u.settler.RestoreAbandoned(ctx, job.Namespace)
 	}
 	return err
 }
 
-func (u *updater) beginStaged(
+func (u *updater) stageAndBegin(
 	ctx context.Context,
 	job downloadjob.Job,
 	current *domain.Arrow,
-	target *domain.Arrow,
+	target manifest.Fetched,
 ) (began bool, err error) {
-	if err := u.deps.SyncTargetDeps(ctx, job, current, target); err != nil {
+	staged, err := u.arrow.StageTarget(ctx, job.Namespace, target)
+	if err != nil {
+		return false, fmt.Errorf("update: %w", err)
+	}
+	if err := u.deps.SyncTargetDeps(ctx, job, current, staged); err != nil {
 		return false, fmt.Errorf("update: %w", err)
 	}
 	undo := u.targets.Put(job.Namespace, job.Target)

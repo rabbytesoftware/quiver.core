@@ -75,6 +75,13 @@ type Lifecycle interface {
 	StopJobs(
 		ctx context.Context,
 	) error
+	Methods(
+		ctx context.Context,
+		arrow domain.Arrow,
+	) ([]domain.MethodEntry, error)
+	StopUnneededServices(
+		ctx context.Context,
+	)
 }
 
 type lifecycle struct {
@@ -105,7 +112,7 @@ func New(
 	held := holding.New(downloadsRoot)
 	withdrawing := &withdrawer{queue: queue, holding: held}
 	dependencies := deps.New(arrow, runtime, graph, targets, withdrawing.Withdraw, settler.OnUpdateEnded)
-	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies)
+	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, dependencies)
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,
@@ -193,6 +200,19 @@ func (l *lifecycle) Drain(
 	ctx context.Context,
 ) error {
 	return l.commits.Drain(ctx)
+}
+
+func (l *lifecycle) Methods(
+	ctx context.Context,
+	arrow domain.Arrow,
+) ([]domain.MethodEntry, error) {
+	return l.deps.Methods(ctx, arrow)
+}
+
+func (l *lifecycle) StopUnneededServices(
+	ctx context.Context,
+) {
+	l.deps.StopUnneeded(ctx)
 }
 
 func (l *lifecycle) Start() error {

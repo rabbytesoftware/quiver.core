@@ -388,7 +388,7 @@ A check reads refs only: whether a target's manifest can be fetched is learned w
 on it (an update stages it, an install of an absent row or a catalog advance reads it). A fetch
 that definitively finds no manifest at the target records so in the vault — a not-found marker at
 the target's ref, for its commit — and a check does not offer a target so marked; the update
-bracket judges the row again when it cannot stage its target, so a target no update can install
+bracket judges the row again when it cannot fetch its target, so a target no update can install
 stops being offered right after the first attempt. A read of that same commit (an add, a preview,
 the details of a repository an add just failed on) answers not found from the marker without
 asking the host. The marker never replaces a cached manifest, so a pin whose ref is a row's own
@@ -571,14 +571,19 @@ sequenceDiagram
     U->>A: CheckAvailable(ns)
     A->>M: FreshSnapshot + Drift
     A-->>U: Available (nil -> nothing to do, HTTP 200 no-op)
-    U->>A: ManifestAt(ns, target), the row untouched
+    U->>A: FetchTarget(ns, target), the row untouched
+    U->>R: Prepare(order), could it run?
     U-->>User: 202 with the job in the download queue
     U->>R: Fetch the target's files into the holding folder, the app still running
     U->>A: TargetUnmoved(ns, target), before the steps
     U->>U: open per-row bracket
-    U->>R: stop and wait, if running
-    U->>A: RefreshToTarget(ns, target)
+    U->>A: FetchTarget(ns, target)
     A->>M: manifest at target commit
+    U->>R: Prepare(order) once more
+    Note over U,R: refused up to here: nothing was stopped
+    U->>R: stop and wait, if running
+    U->>R: SettlePorts (the router closes what the arrow had open)
+    U->>A: StageTarget(ns, target manifest)
     A-->>U: target manifest staged (arrow.manifest_refreshed)
     U->>R: MarkOutdated + dep sync, if the target's deps differ
     U->>R: BeginUpdate (target's update: steps, ${REF} = target ref)
@@ -602,12 +607,23 @@ sequenceDiagram
    the request is answered **200** as an idempotent no-op (no runtime event follows)
    instead of 202.
    A runtime not in `ready`, `outdated` or `running` is refused with a state violation (422).
-   The manifest of the target is read, but nothing of the row changes, and its files are
-   downloaded. If the target moved by the time they are here, the job is planned once more
-   for the new one; if it moves again, the job fails with `release_moved`.
-3. **Stop.** Only now a running arrow is stopped, and the bracket waits for the stop to finish.
-4. **Stage the target manifest.** `RefreshToTarget` fetches the manifest at the target
-   commit, replaces the vault cache and sends `RefreshManifest`
+   `FetchTarget` reads the manifest at the target commit and changes nothing. One that can't be
+   read refuses the update, and the row is judged again, so a target without a manifest stops
+   being offered. `runtime.Prepare` then refuses what the target's manifest shows already: no
+   target for this platform (`platform_not_supported`), a value its update steps need and the
+   request doesn't give (`missing_variable`), or a port number in the request that can't be had
+   (`port_taken`). Each is answered with 422. Then the target's files are downloaded. If the
+   target moved by the time they are here, the job is planned once more for the new one; if it
+   moves again, the job fails with `release_moved`.
+3. **Check once more, then stop.** The job reads the manifest and asks `runtime.Prepare` again:
+   a port may have been taken while the files came. A refusal ends the job, and the arrow runs
+   on. Only then a running arrow is stopped, and the bracket waits for the stop to finish. It
+   also waits for the router's answer to closing the arrow's ports (`runtime.SettlePorts`),
+   because a port whose protocol the target changes can only be had once it is closed. It waits
+   for 30 seconds at most, and goes on when the router hasn't answered: most updates change no
+   protocol.
+4. **Stage the target manifest.** `StageTarget` takes the manifest step 3 read, so nothing is
+   fetched while the arrow is down. It replaces the vault cache and sends `RefreshManifest`
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the
    row still says what is installed while the target's own `update:` steps are assembled.
 5. **Dependencies.** Dependencies the target gained or lost are marked on the runtime
@@ -643,10 +659,11 @@ sequenceDiagram
    same restore follows a commit that stamps nothing because the target moved (step 7). A
    row with no recorded commit, or a restore whose fetch fails, keeps the staged manifest
    until the next update restages it. The badge is then re-derived from the row, as in
-   step 7. A bracket that fails after step 4 but before its update began (a dependency the
-   target gained fails to sync, `BeginUpdate` is refused, the caller gives up) restores the
-   installed manifest the same way before it answers, inside the bracket and under a
-   context of its own: no run began, so nothing would end to restore it. A caller that gives
+   step 7. A bracket that fails from step 4 on but before its update began (staging replaced
+   the cache and then failed, a dependency the target gained fails to sync, `BeginUpdate` is
+   refused, the caller gives up) restores the installed manifest the same way before it
+   answers, inside the bracket and under a context of its own: no run began, so nothing
+   would end to restore it. A caller that gives
    up while `BeginUpdate` is being accepted is checked against the runtime first: if the run
    began (the runtime reads `updating`, or its end already took the target), nothing is
    restored or undone — the run owns the outcome and its end settles the row.

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -30,17 +31,9 @@ func (p *updatePlanner) PlanUpdate(
 	ns domain.Namespace,
 	vars map[string]string,
 ) (target domain.Available, ahead bool, err error) {
-	if err := p.requireSettled(ctx, ns); err != nil {
+	if err := p.requireUpdatable(ctx, ns); err != nil {
 		return domain.Available{}, false, err
 	}
-	state, err := p.runtime.GetState(ctx, ns)
-	if err != nil {
-		return domain.Available{}, false, fmt.Errorf("update: get state: %w", err)
-	}
-	if !state.CanBegin(domain.MethodUpdate) {
-		return domain.Available{}, false, fmt.Errorf("update: %w", apperrors.NewStateViolation("update", string(state)))
-	}
-
 	available, err := p.arrow.CheckAvailable(ctx, ns)
 	if err != nil {
 		return domain.Available{}, false, fmt.Errorf("update: %w", err)
@@ -48,28 +41,37 @@ func (p *updatePlanner) PlanUpdate(
 	if available == nil {
 		return domain.Available{}, false, nil
 	}
-	order, err := p.orderAt(ctx, downloadjob.Job{Namespace: ns, Target: *available, Variables: vars})
-	if err != nil {
+	job := downloadjob.Job{Namespace: ns, Target: *available, Variables: vars}
+	if _, err := p.prepared(ctx, job); err != nil {
 		return domain.Available{}, false, err
-	}
-	if err := p.runtime.Prepare(ctx, order); err != nil {
-		return domain.Available{}, false, fmt.Errorf("update: %w", err)
 	}
 	return *available, true, nil
 }
 
-func (p *updatePlanner) orderAt(
+func (p *updatePlanner) prepared(
 	ctx context.Context,
 	job downloadjob.Job,
-) (domainRuntime.RunOrder, error) {
-	manifest, err := p.arrow.ManifestAt(ctx, job.Namespace, job.Target)
+) (manifest.Fetched, error) {
+	target, err := p.fetchTarget(ctx, job)
+	if err != nil {
+		return manifest.Fetched{}, err
+	}
+	if err := p.runtime.Prepare(ctx, orderAt(job, target)); err != nil {
+		return manifest.Fetched{}, fmt.Errorf("update: %w", err)
+	}
+	return target, nil
+}
+
+func (p *updatePlanner) fetchTarget(
+	ctx context.Context,
+	job downloadjob.Job,
+) (manifest.Fetched, error) {
+	target, err := p.arrow.FetchTarget(ctx, job.Namespace, job.Target)
 	if err != nil {
 		p.rejudge(ctx, job.Namespace)
-		return domainRuntime.RunOrder{}, fmt.Errorf("update: %w", err)
+		return manifest.Fetched{}, fmt.Errorf("update: %w", err)
 	}
-	order := orderOf(job)
-	order.Manifest = manifest
-	return order, nil
+	return target, nil
 }
 
 func (p *updatePlanner) Orders(
@@ -80,11 +82,11 @@ func (p *updatePlanner) Orders(
 	if err != nil {
 		return nil, fmt.Errorf("update: get current: %w", err)
 	}
-	own, err := p.orderAt(ctx, job)
+	target, err := p.fetchTarget(ctx, job)
 	if err != nil {
 		return nil, err
 	}
-	gained := p.graph.DiffDeps(current, own.Manifest).Added
+	gained := p.graph.DiffDeps(current, target.Arrow).Added
 	declared := make([]domain.Namespace, 0, len(gained))
 	for _, edge := range gained {
 		declared = append(declared, edge.Namespace)
@@ -93,7 +95,7 @@ func (p *updatePlanner) Orders(
 	if err != nil {
 		return nil, fmt.Errorf("update: %w", err)
 	}
-	return append(orders, own), nil
+	return append(orders, orderAt(job, target)), nil
 }
 
 func (p *updatePlanner) Judge(
@@ -117,14 +119,30 @@ func (p *updatePlanner) Judge(
 	return *available, available.Commit != job.Target.Commit, nil
 }
 
-func (p *updatePlanner) requireSettled(
+func (p *updatePlanner) requireUpdatable(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	if p.awaitSettled(ctx, ns) {
-		return nil
+	if !p.awaitSettled(ctx, ns) {
+		return fmt.Errorf("update: previous update of %s not settled: %w", ns, apperrors.ErrStateViolation)
 	}
-	return fmt.Errorf("update: previous update of %s not settled: %w", ns, apperrors.ErrStateViolation)
+	state, err := p.runtime.GetState(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("update: get state: %w", err)
+	}
+	if !state.CanBegin(domain.MethodUpdate) {
+		return fmt.Errorf("update: %w", apperrors.NewStateViolation("update", string(state)))
+	}
+	return nil
+}
+
+func orderAt(
+	job downloadjob.Job,
+	target manifest.Fetched,
+) domainRuntime.RunOrder {
+	order := orderOf(job)
+	order.Manifest = target.Arrow
+	return order
 }
 
 func orderOf(

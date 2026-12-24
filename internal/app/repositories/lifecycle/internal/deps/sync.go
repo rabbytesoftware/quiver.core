@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
@@ -55,7 +54,7 @@ func (d *deps) syncDeps(
 	if err != nil {
 		return err
 	}
-	plan, err := d.graph.Resolve(ctx, job.Namespace)
+	_, err = d.graph.Resolve(ctx, job.Namespace)
 	if errors.Is(err, deptree.ErrCyclicDependency) {
 		return fmt.Errorf("sync deps: %w: %w", apperrors.ErrInvalidManifest, err)
 	}
@@ -65,34 +64,12 @@ func (d *deps) syncDeps(
 			return err
 		}
 	}
-	if err := d.startAddedServices(ctx, plan, identities); err != nil {
-		return err
-	}
 	for _, declared := range rt.PendingDepSync.RemovedDeps {
 		d.retireRemovedDep(ctx, declared)
 	}
 	return nil
 }
 
-func (d *deps) startAddedServices(
-	ctx context.Context,
-	plan models.Plan,
-	identities map[domain.Namespace]domain.Namespace,
-) error {
-	for _, entry := range plan {
-		identity, added := identities[entry.Namespace]
-		if !added || entry.Type != domain.ServiceDep {
-			continue
-		}
-		if err := d.startServiceDep(ctx, identity); err != nil {
-			return fmt.Errorf("sync deps: start service dep %s: %w", entry.Namespace, err)
-		}
-	}
-	return nil
-}
-
-// ensureAddedDeps catalogues the dependencies a row gained and returns the
-// identity each declaration installs. A row that gained itself is refused.
 func (d *deps) ensureAddedDeps(
 	ctx context.Context,
 	ns domain.Namespace,

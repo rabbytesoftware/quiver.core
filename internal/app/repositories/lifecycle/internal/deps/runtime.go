@@ -8,6 +8,10 @@ import (
 )
 
 type Runtime interface {
+	ServiceRuntime
+	Methods(
+		arrow domain.Arrow,
+	) []domain.MethodEntry
 	GetState(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -23,12 +27,6 @@ type Runtime interface {
 	BeginInstall(
 		ctx context.Context,
 		order domainRuntime.RunOrder,
-	) error
-	BeginExecution(
-		ctx context.Context,
-		ns domain.Namespace,
-		method string,
-		vars map[string]string,
 	) error
 	BeginStop(
 		ctx context.Context,

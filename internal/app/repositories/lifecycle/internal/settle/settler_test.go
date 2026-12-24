@@ -87,10 +87,9 @@ func checkStampsNothing(
 	assert.Equal(t, tc.wantLog, log.all())
 }
 
-// Every end releases the row's remembered target, whatever its outcome, so
-// the guard against an unhandled end can never wedge the row: a failed
-// update is followed by an admitted one.
-func TestRuntimeOnUpdateEnded_FailedUpdateReleasesTheRow(t *testing.T) {
+func TestRuntimeOnUpdateEnded_FailedUpdateReleasesTheRow(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	uc := f.usecase()
@@ -102,8 +101,8 @@ func TestRuntimeOnUpdateEnded_FailedUpdateReleasesTheRow(t *testing.T) {
 	assert.False(t, remembered)
 	require.NoError(t, uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, nil))
 	assert.Equal(t, []string{
-		"check available", "refresh to c2", "begin update",
-		"check available", "refresh to c2", "begin update",
+		"check available", "stage c2", "begin update",
+		"check available", "stage c2", "begin update",
 	}, f.log.all())
 }
 
@@ -545,7 +544,7 @@ func TestRuntimeDrain_Begun_BracketRestoreIsRefused(
 
 	require.Error(t, uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, nil))
 
-	assert.NotContains(t, f.log.all(), "refresh to c1")
+	assert.NotContains(t, f.log.all(), "restore c1")
 }
 
 // A check held while the row settled may record a newer Available after the

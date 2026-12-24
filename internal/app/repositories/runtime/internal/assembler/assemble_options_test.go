@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/mocks"
+	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
 func TestAssembleOptionsOf_TakesEveryOption(
@@ -38,13 +38,49 @@ func TestAssembleOptions_ArrowOf_PrefersTheManifestItWasGiven(
 	assert.Same(t, given, fromOption)
 }
 
-func TestAssembleOptions_ResourcesOf_ClaimingNothingKeepsOnlyTheNameOfTheFolder(
+type namedVariables struct{}
+
+func (namedVariables) Resolve(
+	context.Context,
+	domain.Namespace,
+	*domain.Arrow,
+	string,
+	[]domainStep.Step,
+	map[string]string,
+) (map[string]string, error) {
+	return map[string]string{"FROM": "resolve"}, nil
+}
+
+func (namedVariables) Preview(
+	context.Context,
+	domain.Namespace,
+	*domain.Arrow,
+	string,
+	[]domainStep.Step,
+	map[string]string,
+) (map[string]string, error) {
+	return map[string]string{"FROM": "preview"}, nil
+}
+
+func TestAssembleOptions_ResolverOf_ClaimingNothingPreviews(
 	t *testing.T,
 ) {
-	v, ports := &mocks.Vault{}, &mocks.Netbridge{}
-	service := &assemblerService{vault: v, netbridge: ports}
+	testCases := []struct {
+		name    string
+		options assembleOptions
+		want    string
+	}{
+		{name: "a run", want: "resolve"},
+		{name: "a preview", options: assembleOptions{claimsNothing: true}, want: "preview"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			resolve := tc.options.resolverOf(namedVariables{})
 
-	assert.Equal(t, resources{vault: v, netbridge: ports}, assembleOptions{}.resourcesOf(service))
-	assert.Equal(t, resources{vault: unmadeWorkDirs{Vault: v}}, assembleOptions{claimsNothing: true}.resourcesOf(service))
-	assert.Equal(t, resources{}, assembleOptions{claimsNothing: true}.resourcesOf(&assemblerService{}))
+			vars, err := resolve(t.Context(), "github.com/acme/app@v1", nil, domain.MethodInstall, nil, nil)
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"FROM": tc.want}, vars)
+		})
+	}
 }

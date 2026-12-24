@@ -28,7 +28,7 @@ func newUC(
 	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits()}
 	h.settler = settle.New(a, rt, h.targets, h.commits, time.Minute)
 	h.deps = deps.New(a, rt, g, h.targets, withdrawNothing, h.onUpdateEnded)
-	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps)
+	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps)
 	return h
 }
 

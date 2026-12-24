@@ -36,7 +36,7 @@ func New(svc usecases.RuntimeUsecase) *Handlers {
 // @Failure      400     {object}  libs.ErrResponse                  "Invalid request, or a reserved variable was set"
 // @Failure      404     {object}  libs.ErrResponse                  "Arrow not found"
 // @Failure      409     {object}  libs.ErrResponse                  "Arrow already running, a cyclic dependency, or another identity's workdir occupies this identity's path (no step runs)"
-// @Failure      422     {object}  libs.ErrResponse                  "State violation, or download_already_installing: an uninstall while a download job still installs or records the arrow"
+// @Failure      422     {object}  libs.ErrResponse                  "State violation, a service of the arrow could not be started, a port number that was asked for is already in use, or download_already_installing: an uninstall while a download job still installs or records the arrow"
 // @Failure      500     {object}  libs.ErrResponse                  "Internal error"
 // @Router       /runtime/{ns}/{method} [post]
 func (h *Handlers) Execute(

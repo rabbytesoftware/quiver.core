@@ -235,19 +235,18 @@ func (u *arrowUsecase) GetDetail(
 	if err != nil {
 		return nil, err
 	}
-	// view.Metadata.Namespace, not the caller's own ns: a bare namespace (no
-	// @ref) is resolved to the tracked ref by u.arrow.GetDetail above, but
-	// the runtime repository's aggregates are keyed by the exact ref-
-	// qualified namespace string -- passing the caller's still-bare ns
-	// through looks up an aggregate that was never written, silently
-	// reading back Absent for an arrow that is genuinely installed.
 	rt, _ := u.runtime.GetRuntime(ctx, view.Metadata.Namespace)
 	if rt != nil {
 		view.State = rt.State
 		view.ActiveRun = rt.Execution
 		view.LastReturn = rt.LastReturn
 	}
-	return mappers.ArrowDetailDTOFrom(view), nil
+	detail := mappers.ArrowDetailDTOFrom(view)
+	detail.Methods, err = u.lifecycle.Methods(ctx, view.Metadata)
+	if err != nil {
+		return nil, fmt.Errorf("get detail: %w", err)
+	}
+	return detail, nil
 }
 
 func (u *arrowUsecase) MeasureUsage(

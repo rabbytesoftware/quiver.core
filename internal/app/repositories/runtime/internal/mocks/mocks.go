@@ -208,7 +208,6 @@ func (m *MockArrow) OnArrowRemoved(
 	return nil
 }
 
-// MockAssembler is a test double for assembler.Assembler.
 type MockAssembler struct {
 	AssembleFn func(
 		ctx context.Context,

@@ -11,6 +11,7 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -30,7 +31,7 @@ type Advancer interface {
 		ns domain.Namespace,
 		kind domain.SelectorKind,
 		resolved domain.Resolved,
-		manifest []byte,
+		raw []byte,
 		filename string,
 	) error
 	AdoptInstalled(
@@ -52,10 +53,15 @@ type Advancer interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) (*domain.Arrow, error)
-	ManifestAt(
+	FetchTarget(
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+	) (manifest.Fetched, error)
+	StageTarget(
+		ctx context.Context,
+		ns domain.Namespace,
+		target manifest.Fetched,
 	) (*domain.Arrow, error)
 	AddDependency(
 		ctx context.Context,
@@ -137,19 +143,12 @@ func (a *advancer) Advance(
 	}, true)
 }
 
-// Adopt parses manifest locally and records it, with resolved, as what ns
-// has installed: a new user-installed row when ns is absent, an advance when
-// resolved moved, a manifest refresh when only the manifest changed, and
-// nothing at all when the row already holds both — Adopt runs on every core
-// boot. The cache is replaced, under filename, exactly when the row is
-// written, so the two never disagree. Whoever adopts a row installed it, so
-// an existing row without the user-installed flag gets it back.
 func (a *advancer) Adopt(
 	ctx context.Context,
 	ns domain.Namespace,
 	kind domain.SelectorKind,
 	resolved domain.Resolved,
-	manifest []byte,
+	raw []byte,
 	filename string,
 ) error {
 	if ns.Validate() != nil || ns.Ref() == "" || manifold.HasEmptyComponent(ns.Ref()) {
@@ -159,11 +158,11 @@ func (a *advancer) Adopt(
 		return fmt.Errorf("adopt %s: manifest has no filename: %w", ns, apperrors.ErrInvalidManifest)
 	}
 
-	m, err := a.manifold.ParseArrow(manifest)
+	m, err := a.manifold.ParseArrow(raw)
 	if err != nil {
 		return fmt.Errorf("adopt %s: %w: %w", ns, apperrors.ErrInvalidManifest, err)
 	}
-	cache := cacheableAt(m, manifest, filename, domain.Available{Ref: resolved.Ref, Commit: resolved.Commit})
+	cache := cacheableAt(m, raw, filename, domain.Available{Ref: resolved.Ref, Commit: resolved.Commit})
 
 	exists, err := a.axArrow.Exists(ctx, ns.String())
 	if err != nil {

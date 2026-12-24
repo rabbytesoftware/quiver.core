@@ -116,7 +116,7 @@ flowchart LR
 
 Each repository's `internal/` subtree holds its commands, upcasters, store schema, and reactions. The graph repository is special: it has no aggregate of its own — it subscribes to arrow events and rebuilds the dep-edge table as a projection.
 
-`lifecycle` owns no aggregate either: it orchestrates the runtime verbs (installs with their dependencies, uninstalls, stops, executions) and the update bracket over the arrow, runtime, graph and download queue repositories, which it reaches only through the interfaces `lifecycle.go` declares. Its `internal/` splits the per-row bracket (`bracket/`), the detached commits a shutdown drains (`commits/`), the settling of an ended update (`settle/`), the dependency work and cascades (`deps/`), the goroutine that carries out the download queue (`jobrunner/`) and the folders the files wait in (`holding/`). Installs and updates are split in two: planning answers what would run and changes nothing, and carrying out runs it once the files are here. The repositories container builds it, lets the arrow repository's version check ask it whether to hold a settling row's badge, and starts its `runtime.ended` reaction.
+`lifecycle` owns no aggregate either: it orchestrates the runtime verbs (installs with their dependencies, uninstalls, stops, executions) and the update bracket over the arrow, runtime, graph and download queue repositories, which it reaches only through the interfaces its `arrow.go`, `runtime.go`, `graph.go` and `queue.go` declare. Its `internal/` splits the per-row bracket (`bracket/`), the detached commits a shutdown drains (`commits/`), the settling of an ended update (`settle/`), the dependency work and cascades (`deps/`), the goroutine that carries out the download queue (`jobrunner/`) and the folders the files wait in (`holding/`). Installs and updates are split in two: planning answers what would run and changes nothing, and carrying out runs it once the files are here. The repositories container builds it, lets the arrow repository's version check ask it whether to hold a settling row's badge, and starts its `runtime.ended` reaction.
 
 ### 3.3 Hub
 
@@ -124,7 +124,7 @@ Each repository's `internal/` subtree holds its commands, upcasters, store schem
 
 ### 3.4 Models
 
-`models/` holds app-layer view types and DTO definitions consumed by both usecases and tests. The `mappers/` subpackage converts between domain aggregates and DTOs without leaking domain mutability across the api boundary.
+`models/` holds app-layer view types and DTO definitions consumed by both usecases and tests. The `mappers/` subpackage converts between domain aggregates and DTOs without leaking domain mutability across the api boundary. `manifest/` is a manifest that was fetched and isn't staged yet, as the arrow and lifecycle repositories hand it to each other.
 
 ### 3.5 Errors
 
@@ -243,7 +243,8 @@ For the full type catalog see [domain.md](domain.md). For namespaces and `namesp
 | `core/metadata` | Embedded `metadata.yaml` with version, paths template (`{{home}}/state/events`, etc.), and platform table for resolving raw URLs (GitHub, GitLab, Bitbucket). |
 | `core/paths` | Concrete on-disk path resolution with per-path mutex on `MkdirAll`. Bridges metadata templates to absolute paths (`Events()`, `Store()`, `Namespaces()`, `Logs()`, plus `*At(homeDir)` variants for tests). |
 | `core/logger` | `slog` initialization. Stderr-only when disabled; rotating file under `logs/Quiver.log` plus stdout when enabled. |
-| `core/shutdown` | Bounded release of what a process holds: `Sequence` and `Split` run ordered phases, `Share` is a part of the time a context has left, and `Group` owns background work, so a stop refuses more of it, cancels what runs and waits for it. |
+| `core/shutdown` | Bounded release of what a process holds: `Sequence` and `Split` run ordered phases, `Share` is a part of the time a context has left, and `Group` owns background work, so a stop refuses more of it, cancels what runs and waits for it. Its `Wait` refuses more too, but lets what runs finish. |
+| `core/turn` | `Turn[K]` lets work on one key wait for the work before it on the same key, for as long as its context allows. Work on two keys never waits for each other. |
 | `core/fns` | FetchNShare — strategy-dispatched filesystem and HTTP I/O (`Read`, `Write`, `Download`, `Fetch`, `Copy`, etc.). Local strategy for paths, remote strategy for `http://` and `https://` URLs. |
 
 `core.Core` (in `core.go`) is a thin façade combining metadata and config; it is not the DI container — `internal.Container` is.

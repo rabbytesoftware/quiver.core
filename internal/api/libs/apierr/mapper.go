@@ -48,6 +48,7 @@ func statuses() map[string]int {
 		apperrors.CodePlatformNotSupported:      http.StatusUnprocessableEntity,
 		apperrors.CodeMissingVariable:           http.StatusUnprocessableEntity,
 		apperrors.CodeReservedVariable:          http.StatusBadRequest,
+		apperrors.CodePortTaken:                 http.StatusUnprocessableEntity,
 		apperrors.CodeInvalidConfig:             http.StatusUnprocessableEntity,
 		apperrors.CodeInvalidManifest:           http.StatusUnprocessableEntity,
 		apperrors.CodeChannelNotFound:           http.StatusBadRequest,

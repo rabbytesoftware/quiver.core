@@ -5,11 +5,12 @@
 config:
   # ? enabled controls router port forwarding (UPnP/NAT-PMP) only. Turning it
   # ? off still allocates ports for arrows that serve; it just stops Quiver
-  # ? from asking the router to open them, and skips discovery at startup.
+  # ? from asking the router to open them, or looking for one.
   netbridge:
     enabled: true
     ephemeral_port_start: 49152
     ephemeral_port_end: 65535
+    lease: 1h
 
   api:
     host: unix://

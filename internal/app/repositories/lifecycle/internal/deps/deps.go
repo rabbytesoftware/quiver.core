@@ -3,6 +3,7 @@ package deps
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -64,6 +65,18 @@ type Deps interface {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)
+	Methods(
+		ctx context.Context,
+		arrow domain.Arrow,
+	) ([]domain.MethodEntry, error)
+	RunWithServices(
+		ctx context.Context,
+		ns domain.Namespace,
+		vars map[string]string,
+	) error
+	StopUnneeded(
+		ctx context.Context,
+	)
 }
 
 type deps struct {
@@ -75,6 +88,8 @@ type deps struct {
 	graph       Graph
 	withdraw    func(ctx context.Context, ns domain.Namespace) error
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
+	deciding    sync.Mutex
+	held        map[domain.Namespace]int
 }
 
 func New(
@@ -94,6 +109,7 @@ func New(
 		arrow:          arrow,
 		runtime:        runtime,
 		graph:          graph,
+		held:           make(map[domain.Namespace]int),
 		withdraw:       withdraw,
 		updateEnded:    updateEnded,
 	}

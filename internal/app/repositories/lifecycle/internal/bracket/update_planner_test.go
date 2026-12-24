@@ -9,6 +9,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -26,11 +27,11 @@ func TestPlanUpdate_AsksWithTheManifestOfTheTarget_AndChangesNothing(
 	t *testing.T,
 ) {
 	f := availableFixture(domain.ArrowStateRunning)
-	manifest := &domain.Arrow{Namespace: rollingRow, ArrowMeta: domain.ArrowMeta{Name: "newer"}}
+	newer := &domain.Arrow{Namespace: rollingRow, ArrowMeta: domain.ArrowMeta{Name: "newer"}}
 	var readAt domain.Available
-	f.arrow.ManifestAtFn = func(_ context.Context, _ domain.Namespace, at domain.Available) (*domain.Arrow, error) {
+	f.arrow.FetchTargetFn = func(_ context.Context, _ domain.Namespace, at domain.Available) (manifest.Fetched, error) {
 		readAt = at
-		return manifest, nil
+		return manifest.Fetched{Arrow: newer, Release: at}, nil
 	}
 	var asked domainRuntime.RunOrder
 	f.runtime.PrepareFn = func(_ context.Context, order domainRuntime.RunOrder) error {
@@ -46,7 +47,7 @@ func TestPlanUpdate_AsksWithTheManifestOfTheTarget_AndChangesNothing(
 	assert.Equal(t, rollingTarget(), readAt)
 	assert.Equal(t, domainRuntime.RunOrder{
 		Namespace: rollingRow, Method: domain.MethodUpdate, Variables: map[string]string{"TOKEN": "x"},
-		TargetRef: rollingTarget().Ref, Manifest: manifest,
+		TargetRef: rollingTarget().Ref, Manifest: newer,
 	}, asked)
 	assert.Equal(t, []string{"check available"}, f.log.all(), "the app is neither stopped nor changed")
 }
@@ -96,8 +97,8 @@ func uncheckable(
 func withoutManifest(
 	f *bracketFixture,
 ) {
-	f.arrow.ManifestAtFn = func(context.Context, domain.Namespace, domain.Available) (*domain.Arrow, error) {
-		return nil, apperrors.ErrFetchFailed
+	f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+		return manifest.Fetched{}, apperrors.ErrFetchFailed
 	}
 }
 

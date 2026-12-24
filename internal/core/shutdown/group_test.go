@@ -67,6 +67,29 @@ func TestGroup_StopLeavesWhatDoesNotEndWhenItsTimeIsUp(
 	})
 }
 
+func TestGroup_WaitStartsNoOtherAndLetsWhatRunsFinish(
+	t *testing.T,
+) {
+	group := shutdown.NewGroup()
+	finish := make(chan struct{})
+	ended := make(chan error, 1)
+	run := func(ctx context.Context) {
+		<-finish
+		ended <- ctx.Err()
+	}
+	require.True(t, group.Go(context.Background(), run))
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.ErrorIs(t, group.Wait(over), context.Canceled)
+	assert.False(t, group.Go(context.Background(), run))
+	close(finish)
+
+	require.NoError(t, group.Wait(context.Background()))
+	require.NoError(t, <-ended, "it was not interrupted")
+	assert.NoError(t, group.Stop(context.Background()))
+}
+
 func TestGroup_ASecondStopFindsNothingLeft(
 	t *testing.T,
 ) {
