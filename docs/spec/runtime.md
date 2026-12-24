@@ -49,6 +49,8 @@ Only the Wizard imports it.
 | `Program(Process) → Program` | A program by its identity: `Signal(kind)`, `AwaitEnd(ctx, patience)` and `Left()`. |
 | `End(ctx, Process, patience) → error` | Asks a program to quit, waits, then ends it. See [Ending a program](#ending-a-program). |
 | `IsRunning(ProcessID) → bool` | Whether that very process runs. |
+| `Identify(pid) → ProcessID` | Who has the number now. |
+| `FolderOf(pid) → string` | The folder a process works in, empty when it isn't known. Only Linux says it. |
 | `IsTaken(pid) → bool` | Whether the number is in use, by whomever. Only for rows an older version saved without a birth. |
 | `Running(ctx) → ([]Entry, error)` | One list of every program the user can see: identity, start time and path. |
 | `NewConfig([]string) → *Config` | A `Config` with its defaults. |
@@ -84,6 +86,7 @@ There is no `Shutdown`. The Wizard owns it and ends work through contexts.
 | `Done()` | `<-chan struct{}` | Closes when the program is over. |
 | `Wait(ctx, moved)` | `error` | Waits for that, or for the context, and calls `moved` when another process of the program has to be named from now on. When the context ends it waits a moment longer for the program that was just ended. |
 | `ExitCode()` | `int` | `-1` until the program is over, then the code of its first process. |
+| `Left()` | `[]ProcessID` | Who still runs once the wait is over: whom the step goes on without, or who couldn't be killed. |
 
 **In `_execute` a program is over when its first process has ended and nobody of its family is left.** A shell that leaves its program in the background (`server &`, `start /b`) and a launcher that ends once its program runs don't end the step: the arrow is running until the last of them has ended, a stop reaches them, and the exit code is still the one of the first process. When the first process ends and others go on, the row names one of those, so what Core has on record always runs.
 
@@ -95,7 +98,7 @@ One goroutine waits for all of it, sets the exit code and closes `Done`. It wait
 - A person who cancels the run during this wait ends all of the program. Core that ends or updates itself leaves it alone, as the 30 seconds would have, and a step whose first process ended with 0 is recorded as completed. No further step begins, and the run itself is recorded as cancelled, also when that process ended with another code. The two are told apart by the cause of the context: `shutdown.Group` cancels with `shutdown.ErrEnding`.
 - An app the arrow has on the machine, and what that app started, doesn't hold the step at all (`Config.IsApart`). The shelf names it (`Expected`): the app it placed before, and each declared desktop entry whose program is there by then. An entry with `path: auto` is known only after it was placed, so the first install of such an arrow waits the 30 seconds when its installer opens the app. The app is found as a running one afterwards ([wizard.md](wizard.md)).
 
-When the context of a process ends, `os/exec` calls the process's own `kill`, which ends the whole program through the same `Program` that a stop uses. A signal step says how a program is asked to quit; a context that ends is not a question.
+When the context of a process ends, `os/exec` calls the process's own `kill`, which ends the whole program through the same `Program` that a stop uses. A signal step says how a program is asked to quit; a context that ends is not a question. A program that was killed is followed to its end for 5 seconds more (`killPatience`). A kill that fails is logged, and whoever is still there then is what is left. A program that can't be identified after its start is ended with its group; on Windows it never ran.
 
 ---
 
@@ -224,7 +227,7 @@ A process gets one file for both kinds of output, opened for appending. It is th
 
 | Package | macOS and Linux | Windows |
 |---------|-----------------|---------|
-| `process/` | `unix.go`; `darwin.go` and `linux.go` for `awaitFirst` | `windows.go` |
+| `process/` | `unix.go`; `darwin.go` and `linux.go` for `awaitFirst` and `hasEnded` | `windows.go`; `threads_windows.go` lets a program run that was started suspended, so that it starts nobody before it is identified and in its job |
 | `job/` | — | `job_windows.go` |
 | `browser/` | `darwin.go`; `linux.go`, `defaults_linux.go`, `key_file_linux.go`, `launcher_linux.go` | `windows.go` |
 | `command/` | `unix.go` | `windows.go` |
@@ -309,7 +312,8 @@ flowchart TD
 | Install, update or uninstall | Interrupted: the arrow is `absent`. If the step that ran had an interface, its process is ended too. |
 | A method beside the arrow | Recorded as cancelled, and its process is ended. |
 | The process is gone, or is another one | Interrupted. Nothing is ended. |
-| Saved by a version without births, and the number is in use | Marked `detached`, as that version did. Nothing new becomes detached. |
+| Saved by a version without births, and the number is in use by the arrow's program | It gets its birth and is treated like the others above. It is the arrow's when it started before the row was last written, and it works in the arrow's folder (asked on Linux only) or it, or one it started, is a program from that folder or the app placed elsewhere. |
+| Saved by a version without births, and the number is in use by somebody else, or a stop step may have written it | Marked `detached`, with the number kept. |
 
 A process that can't be ended is named in the log. A running or stopping arrow is then taken back, so Stop can be tried; any other row is recorded as interrupted.
 
@@ -323,6 +327,8 @@ Recovering the rows comes first. Then two things follow:
 - **Services.** A row that is taken back is still known as a service. One that Quiver started for an arrow that has ended is stopped. That is looked at once after the rows, and again after each process that was ended later (`WithLateEnds`), because only then its row says that nothing needs its services.
 
 `RecordDetached` clears the execution, and with it the names of the ports and whether the arrow was started as a service. Only a row whose process has no recorded birth ends there, and those were written before ports and services were recorded. So the ports of a detached arrow are closed although it still runs: Core can't tell when it ends, and an open port must never outlive the program behind it. A detached service is left for the person to stop.
+
+A detached arrow's program is never signalled. Stop runs the stop steps of the manifest and then waits for the number to be free. When it is, the arrow is `ready`. When it isn't, or when a step would send a signal, the stop fails with `ErrNotRecognised` and the arrow is `detached` again.
 
 ### Following a process Core didn't start
 

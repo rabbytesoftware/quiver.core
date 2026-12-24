@@ -70,6 +70,15 @@ func (r *fakeRuntime) Program(
 	return r.program
 }
 
+func (r *fakeRuntime) Identify(
+	pid int,
+) (domainRuntime.ProcessID, error) {
+	if !r.program.isRunning {
+		return domainRuntime.ProcessID{}, runtime.ErrNotRunning
+	}
+	return domainRuntime.ProcessID{PID: pid, Birth: "1"}, nil
+}
+
 func (r *fakeRuntime) End(
 	_ context.Context,
 	process domainRuntime.Process,

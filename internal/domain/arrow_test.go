@@ -51,6 +51,7 @@ func TestArrowState_CanTransitionTo_ValidTransitions(t *testing.T) {
 		{ArrowStateRunning, ArrowStateStopping},
 		{ArrowStateRunning, ArrowStateDetached},
 		{ArrowStateStopping, ArrowStateReady},
+		{ArrowStateStopping, ArrowStateDetached},
 		{ArrowStateDetached, ArrowStateReady},
 		{ArrowStateDetached, ArrowStateRunning},
 		{ArrowStateInstalling, ArrowStateReady},

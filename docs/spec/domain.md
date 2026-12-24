@@ -192,6 +192,7 @@ stateDiagram-v2
     running --> detached
     stopping --> ready
     stopping --> draining
+    stopping --> detached
     draining --> ready
     detached --> ready
     detached --> stopping

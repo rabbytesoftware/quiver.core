@@ -26,7 +26,9 @@ func (c RecordDetached) ShouldSnapshot() bool {
 	return true
 }
 
-func (c RecordDetached) Validate(current *domainRuntime.ArrowRuntime) error {
+func (c RecordDetached) Validate(
+	current *domainRuntime.ArrowRuntime,
+) error {
 	if current == nil || current.Ref == "" {
 		return fmt.Errorf("record detached: %w", asynxModels.ErrValidation)
 	}
@@ -39,10 +41,11 @@ func (c RecordDetached) Validate(current *domainRuntime.ArrowRuntime) error {
 func (c RecordDetached) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	next := row.Carried(current)
-	next.Ref = c.Namespace
-	next.State = domain.ArrowStateDetached
-	next.Execution = nil
+	process := current.Process
+	if process == nil {
+		process = &domainRuntime.Process{Family: executionOf(current).Family}
+	}
+	next := row.Detached(current, *process)
 	next.PendingDepSync = nil
 	return next
 }

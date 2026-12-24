@@ -80,6 +80,8 @@ type machine struct {
 	asked   chan struct{}
 	closing bool
 	late    int
+	knows   bool
+	request wizard.RecogniseRequest
 }
 
 type lingering struct {
@@ -171,6 +173,18 @@ func (m *machine) wizard() *mocks.Wizard {
 			process domainRuntime.ProcessID,
 		) bool {
 			return m.alive[process.PID] && process == program(process.PID)
+		},
+		IsTakenFn: func(
+			pid int,
+		) bool {
+			return m.alive[pid]
+		},
+		RecogniseFn: func(
+			_ context.Context,
+			request wizard.RecogniseRequest,
+		) (domainRuntime.Process, bool) {
+			m.request = request
+			return started(request.PID), m.knows
 		},
 		EndProcessFn: m.end,
 		AttachFn: func(

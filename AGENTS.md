@@ -99,7 +99,7 @@ The canonical catalog aggregate, keyed by `namespace@selector`. Holds the compil
 | `absent` | `ready` |
 | `ready` | `running`, `installing`, `uninstalling`, `updating`, `outdated` |
 | `running` | `stopping`, `detached` |
-| `stopping` | `ready`, `draining` |
+| `stopping` | `ready`, `draining`, `detached` |
 | `draining` | `ready` |
 | `detached` | `ready`, `stopping`, `running` |
 | `installing` | `ready`, `absent` |

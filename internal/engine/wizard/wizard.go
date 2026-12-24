@@ -3,6 +3,8 @@ package wizard
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -32,8 +34,9 @@ type (
 	Passage    = models.Passage
 	PathStatus = shelf.PathStatus
 
-	DetectRequest = models.DetectRequest
-	Detection     = models.Detection
+	DetectRequest    = models.DetectRequest
+	Detection        = models.Detection
+	RecogniseRequest = models.RecogniseRequest
 )
 
 const (
@@ -51,6 +54,7 @@ var (
 	ErrUnknownStepType = models.ErrUnknownStepType
 	ErrShuttingDown    = models.ErrShuttingDown
 	ErrVacuousProbe    = models.ErrVacuousProbe
+	ErrNotRecognised   = stopping.ErrNotRecognised
 
 	// ErrChecksumMismatch is what a failed fetch step's event carries when the
 	// downloaded content did not match the checksum its manifest declares.
@@ -85,6 +89,11 @@ type Wizard interface {
 	IsSameProcess(
 		process domainRuntime.ProcessID,
 	) bool
+
+	Recognise(
+		ctx context.Context,
+		request RecogniseRequest,
+	) (domainRuntime.Process, bool)
 
 	Attach(
 		ctx context.Context,
@@ -265,6 +274,27 @@ func (w *wizard) IsSameProcess(
 	process domainRuntime.ProcessID,
 ) bool {
 	return w.runtime.IsRunning(process)
+}
+
+func (w *wizard) Recognise(
+	ctx context.Context,
+	request RecogniseRequest,
+) (domainRuntime.Process, bool) {
+	running, err := w.runtime.Running(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "wizard: running programs can't be listed", "err", err)
+		return domainRuntime.Process{}, false
+	}
+	at := slices.IndexFunc(running, func(program wizrt.Entry) bool { return program.PID == request.PID })
+	if at < 0 || request.WorkDir == "" || !running[at].StartedAt.Before(request.Before) {
+		return domainRuntime.Process{}, false
+	}
+
+	own := w.shelf.Own(ctx, request.WorkDir)
+	process := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: running[at].ProcessID, Own: own}}
+	program := w.runtime.Program(process)
+	program.Look()
+	return process, sighting.Belongs(program.Rest(), w.runtime.FolderOf(request.PID), own)
 }
 
 func (w *wizard) Attach(

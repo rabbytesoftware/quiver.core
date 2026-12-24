@@ -45,6 +45,12 @@ type Runtime interface {
 	IsTaken(
 		pid int,
 	) bool
+	Identify(
+		pid int,
+	) (domainRuntime.ProcessID, error)
+	FolderOf(
+		pid int,
+	) string
 	Running(
 		ctx context.Context,
 	) ([]Entry, error)
@@ -143,6 +149,18 @@ func (r *runtime) IsTaken(
 ) bool {
 	process, err := r.list.Identify(pid)
 	return err == nil && r.list.IsRunning(process)
+}
+
+func (r *runtime) Identify(
+	pid int,
+) (domainRuntime.ProcessID, error) {
+	return r.list.Identify(pid)
+}
+
+func (r *runtime) FolderOf(
+	pid int,
+) string {
+	return proclist.FolderOf(pid)
 }
 
 func (r *runtime) Running(

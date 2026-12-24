@@ -454,3 +454,32 @@ func TestWizard_Shutdown_StopsFollowingWithoutSayingItEnded(
 	assert.Empty(t, late.Outcome())
 	assert.True(t, w.IsSameProcess(child.process))
 }
+
+func TestWizard_Recognise_OnlyTheArrowsOwnFromBeforeTheRow(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	child := startWaiter(t, os.Args[0])
+	own, now := filepath.Dir(os.Args[0]), time.Now().Add(time.Hour)
+	tests := map[string]struct {
+		request RecogniseRequest
+		want    bool
+	}{
+		"its program is the arrow's":    {RecogniseRequest{PID: child.process.PID, WorkDir: own, Before: now}, true},
+		"it began after the row":        {RecogniseRequest{PID: child.process.PID, WorkDir: own}, false},
+		"it is another's":               {RecogniseRequest{PID: child.process.PID, WorkDir: t.TempDir(), Before: now}, false},
+		"the arrow's folder is unknown": {RecogniseRequest{PID: child.process.PID, Before: now}, false},
+		"nobody has the number":         {RecogniseRequest{WorkDir: own, Before: now}, false},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			process, isRecognised := w.Recognise(t.Context(), tc.request)
+
+			require.Equal(t, tc.want, isRecognised)
+			assert.Equal(t, tc.want, isRecognised && process.ProcessID == child.process)
+		})
+	}
+}

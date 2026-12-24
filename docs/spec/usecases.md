@@ -114,8 +114,8 @@ Commands (one file each in `internal/commands/`; what stops a run is in `command
 | `AdoptProcess` | `runtime.begun.<ns>` | `running` | Only from a resting state. Sent for an app opened outside Quiver. |
 | `stop.TakeBack` | `runtime.recovered.<ns>` | `running` | Only from `stopping`. Sent during recovery when the arrow's process still runs. |
 | `stop.EndRun` | `runtime.stopped.<ns>` | unchanged | The run that a stop ends is over. |
-| `EndExecution` | `runtime.ended.<ns>` | per-method state machine (`stateAfterEnd`), or `running` again after a stop that failed | Sent after the wizard execution finishes. |
-| `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery for a row that was saved without a birth and whose number is in use. |
+| `EndExecution` | `runtime.ended.<ns>` | per-method state machine (`stateAfterEnd`), or `running` again after a stop that failed (`detached` when nobody knows whose the number is) | Sent after the wizard execution finishes. |
+| `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery for a row that was saved without a birth and whose number is in use by a program that isn't recognised as the arrow's. |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (per `stableStateFor`) | Resets transient states after a crash. |
 
 Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, method, vars)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. They live in `internal/launch`. The assembler they use is wrapped by `internal/assembler/planned.go`, which adds the steps the wizard plans. Validation errors are mapped to `apperrors.ErrStateViolation`, naming the operation and the state the arrow is in.

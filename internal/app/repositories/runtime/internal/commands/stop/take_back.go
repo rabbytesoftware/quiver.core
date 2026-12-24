@@ -1,6 +1,7 @@
 package stop
 
 import (
+	"cmp"
 	"fmt"
 
 	asynxModels "github.com/char2cs/asynx/models"
@@ -11,7 +12,8 @@ import (
 )
 
 type TakeBack struct {
-	Namespace domain.Namespace
+	Namespace  domain.Namespace
+	Recognised *domainRuntime.Process
 }
 
 func (c TakeBack) AggregateID() string {
@@ -29,7 +31,8 @@ func (c TakeBack) ShouldSnapshot() bool {
 func (c TakeBack) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
-	if current == nil || current.State != domain.ArrowStateStopping || current.Execution == nil || current.Process == nil {
+	isStopping := current != nil && current.State == domain.ArrowStateStopping && current.Execution != nil
+	if !isStopping || c.process(current) == nil {
 		return fmt.Errorf("take back: %w", asynxModels.ErrValidation)
 	}
 	return nil
@@ -38,5 +41,11 @@ func (c TakeBack) Validate(
 func (c TakeBack) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	return row.TakenBack(current, *current.Process)
+	return row.TakenBack(current, *c.process(current))
+}
+
+func (c TakeBack) process(
+	current *domainRuntime.ArrowRuntime,
+) *domainRuntime.Process {
+	return cmp.Or(c.Recognised, current.Process)
 }

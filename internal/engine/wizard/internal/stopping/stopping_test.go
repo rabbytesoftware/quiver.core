@@ -210,3 +210,65 @@ func TestStop_CoreShutsDownMeanwhile(
 		})
 	}
 }
+
+func signalsAndSays(
+	ctx context.Context,
+	target models.Target,
+) domainRuntime.ExecutionOutcome {
+	if target.Signal(ctx, domainstep.SignalKindGraceful, 0) != nil {
+		return domainRuntime.ExecutionOutcomeFailed
+	}
+	return domainRuntime.ExecutionOutcomeSuccess
+}
+
+func TestStop_NobodyKnowsWhoseTheNumberIs_NeverSignalsAndSaysStoppedOnlyWhenItIsFree(
+	t *testing.T,
+) {
+	unidentified := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42}}}
+	tests := map[string]struct {
+		program *fakeProgram
+		run     fakeRunner
+		outcome domainRuntime.ExecutionOutcome
+		left    *domainRuntime.Process
+		failed  int
+	}{
+		"it is gone":              {&fakeProgram{}, fakeRunner{run: signalsAndSays}, domainRuntime.ExecutionOutcomeSuccess, nil, 0},
+		"a step would signal it":  {&fakeProgram{isRunning: true}, fakeRunner{run: signalsAndSays}, domainRuntime.ExecutionOutcomeFailed, &unidentified, 0},
+		"the steps didn't end it": {&fakeProgram{isRunning: true, awaitErr: runtime.ErrStillRunning}, fakeRunner{run: onlySteps}, domainRuntime.ExecutionOutcomeFailed, &unidentified, 1},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			exec := models.NewExecution(2)
+
+			outcome := New(tc.run, &fakeRuntime{program: tc.program}).Stop(t.Context(), requestOf(unidentified), nil, exec)
+
+			assert.Equal(t, tc.outcome, outcome)
+			assert.Equal(t, tc.left, exec.Left())
+			assert.Empty(t, tc.program.signals)
+			failed := failuresOf(exec)
+			require.Len(t, failed, tc.failed)
+			for _, ev := range failed {
+				assert.ErrorIs(t, ev.Err, ErrNotRecognised)
+			}
+		})
+	}
+}
+
+func TestStop_CoreEndsWhileNobodyKnowsWhoseItIs_KeepsTheOutcome(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	exec := models.NewExecution(2)
+	program := &fakeProgram{isRunning: true, awaitErr: context.Canceled}
+	unidentified := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42}}}
+
+	outcome := New(fakeRunner{run: onlySteps}, &fakeRuntime{program: program}).Stop(ctx, requestOf(unidentified), nil, exec)
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, outcome)
+	assert.Equal(t, &unidentified, exec.Left())
+	assert.Empty(t, failuresOf(exec))
+}
