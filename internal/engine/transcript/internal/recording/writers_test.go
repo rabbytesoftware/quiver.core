@@ -76,6 +76,24 @@ func TestNoteWriters_CannotBeWritten_TriesAgainWithTheSameList(
 	assertWritten(t, []string{"one"}, folder)
 }
 
+func TestNoteWriters_LabelCouldNotBeWrittenBefore_SaysThatTextWasDropped(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	inTheWay := filepath.Join(folder, "one.json.new")
+	rec, file := create(t, folder, "one")
+	require.NoError(t, os.Mkdir(inTheWay, 0o700))
+	write(t, file, "0123456789ab")
+	require.ErrorContains(t, rec.Tick(), "recording: dropped")
+	require.NoError(t, os.Remove(inTheWay))
+
+	require.NoError(t, rec.NoteWriters(writers))
+
+	again, err := recording.Load(folder, "one", half)
+	require.NoError(t, err)
+	assert.Equal(t, recording.Kept{Text: []byte("23456789ab"), Next: 10, Truncated: true}, last(t, again, everything))
+}
+
 func assertWritten(
 	t *testing.T,
 	want []string,

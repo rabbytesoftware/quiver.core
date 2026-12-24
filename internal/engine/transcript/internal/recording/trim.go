@@ -65,6 +65,15 @@ func (r *recording) noteDropped(
 	if r.label.Dropped {
 		return nil
 	}
-	r.label.Dropped = true
-	return note.Write(root, r.name+labelSuffix, r.label)
+	noted := r.label
+	noted.Dropped = true
+	if err := note.Write(root, r.name+labelSuffix, noted); err != nil {
+		return fmt.Errorf("recording: dropped: %w", err)
+	}
+	r.label = noted
+	return nil
+}
+
+func (r *recording) hasDropped() bool {
+	return r.label.Dropped || r.oldest > 0
 }
