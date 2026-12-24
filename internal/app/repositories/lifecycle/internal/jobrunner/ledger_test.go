@@ -112,10 +112,8 @@ func TestLedger_WritesOfOneJobAtOnce_LeaveNoTimeWithoutAnEntry(
 	defer book.close()
 	var writers sync.WaitGroup
 	for i := range 64 {
-		reason := map[bool]error{true: assert.AnError}[i%2 == 0]
-		writers.Go(func() {
-			book.write(t.Context(), "a", func(context.Context) error { return reason })
-		})
+		entry := &writes{fails: i % 2, reason: assert.AnError}
+		writers.Go(func() { book.write(t.Context(), "a", entry.entry) })
 	}
 
 	writers.Wait()
