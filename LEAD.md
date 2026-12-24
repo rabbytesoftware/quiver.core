@@ -50,3 +50,15 @@ From the review of the behaviour at b504a7fb: both causes are mended. Rare ones,
 17. R/resolvers/http.go:55: after a time-out on `ARROW.md` it waits as long again for `arrow.yaml`, and twice so at a commit. A failure that isn't a 404 ends the loop.
 18. core/logger/tee.go: a reader of stdout that is there but doesn't read stops the log in the file, and Core with it. The file comes first, and stdout never holds anybody up: a small buffer, and what doesn't fit is dropped. Test with a pipe nobody reads.
 The long runs begin once these are in.
+
+## 22:01Z
+From the review of the code at b504a7fb; with 11 to 18 and the note on layout this is all of it. No fault in the three mends themselves.
+19. At 1414726d internal/core/tick is needed too: filelock.go imports it (`tick.Pause`). Bring tick.go and tick_test.go as they are at 7c82d6d6, and both packages into AGENTS.md. `subscriptions.md` says "like `core.lock`", which isn't there yet. internal/notice_test.go and tests/integration/selfupdate/idle_test.go aren't there either: look that no other test there that starts a Core asks a real host.
+20. At 1414726d nobody holds the folder, so `removeLeftClones` can take the clone of another Core with the same home (one on TCP, one on the socket). Remove only what nobody uses, for instance by a lock in each clone's folder; if that works there, keep it on both branches.
+21. resolvers/internal/repofile/repofile_test.go, `TestRepoFile_Read_WhoComesWhileAllAreBusyWaits` stays green without the slot, since its second `Read` has a cancelled context. Let the first two hold on a signal and see that the third asks only once one is let go.
+22. `WithCloneFolder` (engine/manifold/option.go:20, engine/container.go) has no test: without it clones land in the system's temporary folder, which nobody clears.
+23. repofile.go, `find` drops every error of `tree.FindEntry`: a fetch that ran out of time becomes "not found", which is remembered. Only "no such entry or folder" is passed over.
+24. socket_listener.go, `Close`: between the end of the listener and the release of the claim a successor leaves with "already running". A successor of a self-update or a quick restart mustn't lose that way: say how it can't, or mend it.
+25. The one file is asked by its hash, tested only against a server that allows any. Try it once by hand against github.com and gitlab.com with a public repository and write the answer in STATUS.md; whoever refuses gets the whole snapshot within the bounds, with a test for that way.
+26. Layout: discovery/discovery.go:315 is at depth 4; discovery_test.go:107 keeps an old comment on a changed type; scratch's `New` returns an exported struct; core/throttle is missing in the table of docs/spec/architecture.md §7.
+STATUS.md for the end: what a clone costs now (time, memory, disk), and whether the named pipe of Windows can have the same race.
