@@ -8,6 +8,18 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 )
 
+func TestJobDTO_ASwitchThatWaitsForAnOpenApp_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "../testdata/contract/download_job_waiting.json", download.JobDTO{
+		ID: "a1d94f30-26be-4f0e-8c0b-3b7de1905c44", Namespace: "github.com/char2cs/crowbar@stable",
+		Verb: "switch", TargetRef: "nightly-2026-12-23", SwitchTo: "github.com/char2cs/crowbar@nightly",
+		WaitingFor: "github.com/char2cs/crowbar@stable", Stage: "installing",
+		Files: 3, Received: 176160768, Total: new(int64(176160768)),
+		QueuedAt: time.Date(2026, 12, 23, 13, 44, 30, 0, time.UTC),
+	})
+}
+
 func TestJobDTO_FinishedJobs_MatchesContract(
 	t *testing.T,
 ) {

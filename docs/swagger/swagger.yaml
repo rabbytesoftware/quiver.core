@@ -472,6 +472,8 @@ definitions:
         - update
         - switch
         type: string
+      waiting_for:
+        type: string
     type: object
   download.MoveRequestDTO:
     properties:

@@ -30,6 +30,23 @@ func (w *world) RecordFailure(
 	return w.call("record failure")
 }
 
+func (w *world) AwaitClosing(
+	_ context.Context,
+	_ string,
+	app domain.Namespace,
+) error {
+	w.waitsFor = app
+	return w.failing["await closing"]
+}
+
+func (w *world) EndWait(
+	context.Context,
+	string,
+) error {
+	w.waitsFor = ""
+	return w.failing["end wait"]
+}
+
 func withAnInstall(
 	w *world,
 ) {

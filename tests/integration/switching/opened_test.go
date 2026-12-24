@@ -111,8 +111,8 @@ func (s *SwitchingSuite) waitsForTheApp(
 	o *openedApp,
 ) {
 	kit.WaitForRuntime(s.T(), o.env.TypedClient(s.T()), o.stable, "the app", patience, isRunning(o.app.Process.Pid))
-	job := kit.WaitForJob(s.T(), o.quiver, o.jobID, kit.InStage("installing"))
-	s.Nil(job.FinishedAt)
+	job := kit.WaitForJob(s.T(), o.quiver, o.jobID, isWaitingFor(o.stable))
+	s.Equal("installing", job.Stage)
 	s.Equal(o.folder, s.folderOf(o.env, o.stable), "nothing is moved")
 }
 
@@ -120,7 +120,7 @@ func (s *SwitchingSuite) isSwitched(
 	o *openedApp,
 ) {
 	nightly := kit.NSFor(editorKey, "nightly")
-	s.wait(o.quiver, o.jobID, "done")
+	s.Empty(s.wait(o.quiver, o.jobID, "done").WaitingFor)
 	s.Equal(o.folder, s.folderOf(o.env, nightly))
 	s.Equal("nightly\n", s.contentOf(o.folder, "version"))
 	after, status := o.env.TypedClient(s.T()).GetDetail(nightly)
@@ -170,6 +170,7 @@ func (s *SwitchingSuite) TestSwitch_CoreIsKilledBeforeTheMoves_TheAppIsStillWait
 	env := s.NewEnvWithHome(home, kit.WithAppWatch(time.Hour))
 
 	kit.WaitForRuntime(s.T(), env.TypedClient(s.T()), first, "the app", patience, isRunning(app.Process.Pid))
+	kit.WaitForJob(s.T(), env.CLIClient(s.T()), jobID, isWaitingFor(first))
 	s.Require().NoError(app.Process.Kill())
 	s.ErrorContains(app.Wait(), "killed")
 	s.wait(env.CLIClient(s.T()), jobID, "done")

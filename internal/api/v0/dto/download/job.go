@@ -12,6 +12,7 @@ type JobDTO struct {
 	Verb       string      `json:"verb" yaml:"verb" enums:"install,update,switch"`
 	TargetRef  string      `json:"target_ref" yaml:"target_ref"`
 	SwitchTo   string      `json:"switch_to,omitempty" yaml:"switch_to,omitempty"`
+	WaitingFor string      `json:"waiting_for,omitempty" yaml:"waiting_for,omitempty"`
 	Stage      string      `json:"stage" yaml:"stage" enums:"queued,downloading,installing,done,failed,cancelled"`
 	Position   *int        `json:"position" yaml:"position" extensions:"x-nullable"`
 	Files      int         `json:"files" yaml:"files"`
@@ -32,6 +33,7 @@ func JobDTOFrom(
 		Verb:       string(job.Verb),
 		TargetRef:  job.Target.Ref,
 		SwitchTo:   job.SwitchTo.String(),
+		WaitingFor: job.WaitingFor.String(),
 		Stage:      string(job.Stage),
 		Position:   position,
 		Files:      job.Files,

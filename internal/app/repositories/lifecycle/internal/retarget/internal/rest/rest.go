@@ -13,16 +13,34 @@ func Await(
 	job downloadjob.Job,
 	names Names,
 	runtime Runtime,
+	waits Waits,
 ) (letBack func(), err error) {
 	letBack, isResting, err := look(ctx, job, names, runtime)
-	if err != nil || isResting {
-		return letBack, err
+	if err == nil && !isResting {
+		letBack, err = awaitClosing(ctx, job, names, runtime, waits)
 	}
+	if err != nil {
+		return nil, err
+	}
+	if err := waits.EndWait(ctx, job.ID); err != nil {
+		letBack()
+		return nil, fmt.Errorf("write down that %s is closed: %w", job.Namespace, err)
+	}
+	return letBack, nil
+}
+
+func awaitClosing(
+	ctx context.Context,
+	job downloadjob.Job,
+	names Names,
+	runtime Runtime,
+	waits Waits,
+) (letBack func(), err error) {
 	slog.InfoContext(ctx, "switch: the steps are done, waiting until the app is closed", "ns", job.Namespace, "to", job.SwitchTo)
+	isResting := false
 	for err == nil && !isResting {
-		names.Lend(job)
-		if err := runtime.AwaitRest(ctx, job.Namespace); err != nil {
-			return nil, fmt.Errorf("wait until %s has ended: %w", job.Namespace, err)
+		if err := awaitOnce(ctx, job, names, runtime, waits); err != nil {
+			return nil, err
 		}
 		letBack, isResting, err = look(ctx, job, names, runtime)
 	}
@@ -31,6 +49,23 @@ func Await(
 	}
 	slog.InfoContext(ctx, "switch: the app is closed, going on", "ns", job.Namespace, "to", job.SwitchTo)
 	return letBack, nil
+}
+
+func awaitOnce(
+	ctx context.Context,
+	job downloadjob.Job,
+	names Names,
+	runtime Runtime,
+	waits Waits,
+) error {
+	names.Lend(job)
+	if err := waits.AwaitClosing(ctx, job.ID, job.Namespace); err != nil {
+		return fmt.Errorf("write down that it waits for %s: %w", job.Namespace, err)
+	}
+	if err := runtime.AwaitRest(ctx, job.Namespace); err != nil {
+		return fmt.Errorf("wait until %s has ended: %w", job.Namespace, err)
+	}
+	return nil
 }
 
 func look(

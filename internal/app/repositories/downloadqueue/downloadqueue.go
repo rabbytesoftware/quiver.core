@@ -23,6 +23,7 @@ const sendAttempts = 100
 
 type DownloadQueue interface {
 	Recording
+	Waiting
 
 	Enqueue(
 		ctx context.Context,

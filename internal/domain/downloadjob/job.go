@@ -13,6 +13,7 @@ type Job struct {
 	Target     domain.Available   `json:"target" yaml:"target"`
 	SwitchTo   domain.Namespace   `json:"switchTo,omitempty" yaml:"switchTo,omitempty"`
 	Stepped    bool               `json:"stepped,omitempty" yaml:"stepped,omitempty"`
+	WaitingFor domain.Namespace   `json:"waitingFor,omitempty" yaml:"waitingFor,omitempty"`
 	Needed     bool               `json:"needed,omitempty" yaml:"needed,omitempty"`
 	Variables  map[string]string  `json:"variables,omitempty" yaml:"variables,omitempty"`
 	Holding    string             `json:"holding" yaml:"holding"`

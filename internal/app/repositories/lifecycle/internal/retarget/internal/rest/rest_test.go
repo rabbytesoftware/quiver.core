@@ -2,6 +2,7 @@ package rest_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,6 +18,8 @@ type app struct {
 	failing map[string]error
 	calls   []string
 	onAwait func()
+
+	waitsFor map[string]domain.Namespace
 }
 
 func (a *app) call(
@@ -65,29 +68,54 @@ func (a *app) AwaitRest(
 	return a.call("await")
 }
 
+func (a *app) AwaitClosing(
+	_ context.Context,
+	jobID string,
+	app domain.Namespace,
+) error {
+	a.waitsFor[jobID] = app
+	return a.call("say it waits")
+}
+
+func (a *app) EndWait(
+	_ context.Context,
+	jobID string,
+) error {
+	delete(a.waitsFor, jobID)
+	return a.call("say it goes on")
+}
+
+func switchJob() downloadjob.Job {
+	return downloadjob.Job{ID: "a", Namespace: "h/u/r@stable", SwitchTo: "h/u/r@nightly"}
+}
+
 func TestAwait(
 	t *testing.T,
 ) {
-	round := []string{"take", "leave apps", "look", "let back", "lend", "await"}
+	looked := []string{"take", "leave apps", "look"}
+	round := slices.Concat(looked, []string{"let back", "lend", "say it waits", "await"})
 	tests := []struct {
 		name    string
 		runs    int
 		failing string
 		calls   []string
 	}{
-		{name: "nothing runs", calls: []string{"take", "leave apps", "look"}},
-		{name: "the app is open", runs: 1, calls: append(round[:6:6], "take", "leave apps", "look")},
+		{name: "nothing runs", calls: slices.Concat(looked, []string{"say it goes on"})},
+		{name: "the app is open", runs: 1, calls: slices.Concat(round, looked, []string{"say it goes on"})},
+		{name: "it is opened again", runs: 2, calls: slices.Concat(round, round, looked, []string{"say it goes on"})},
 		{name: "a name is taken", failing: "take", calls: []string{"take"}},
-		{name: "it can't be told", failing: "look", calls: []string{"take", "leave apps", "look", "let back"}},
+		{name: "it can't be told", failing: "look", calls: slices.Concat(looked, []string{"let back"})},
+		{name: "that it waits can't be written", runs: 1, failing: "say it waits", calls: round[:6]},
 		{name: "it can't be waited for", runs: 1, failing: "await", calls: round},
+		{name: "that it goes on can't be written", failing: "say it goes on", calls: slices.Concat(looked, []string{"say it goes on", "let back"})},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			failing := map[string]error{tt.failing: assert.AnError}
 			delete(failing, "")
-			a := &app{runs: tt.runs, failing: failing}
+			a := &app{runs: tt.runs, failing: failing, waitsFor: map[string]domain.Namespace{}}
 
-			_, err := rest.Await(t.Context(), downloadjob.Job{ID: "a"}, a, a)
+			_, err := rest.Await(t.Context(), switchJob(), a, a, a)
 
 			require.ErrorIs(t, err, failing[tt.failing])
 			assert.Equal(t, tt.calls, a.calls)
@@ -98,10 +126,24 @@ func TestAwait(
 func TestAwait_AfterItEnded_ItCannotBeTold(
 	t *testing.T,
 ) {
-	a := &app{runs: 1, failing: map[string]error{}}
+	a := &app{runs: 1, failing: map[string]error{}, waitsFor: map[string]domain.Namespace{}}
 	a.onAwait = func() { a.failing["look"] = assert.AnError }
 
-	_, err := rest.Await(t.Context(), downloadjob.Job{ID: "a"}, a, a)
+	_, err := rest.Await(t.Context(), switchJob(), a, a, a)
 
 	require.ErrorIs(t, err, assert.AnError)
+}
+
+func TestAwait_WhileTheAppIsOpen_TheJobSaysSo(
+	t *testing.T,
+) {
+	a := &app{runs: 1, failing: map[string]error{}, waitsFor: map[string]domain.Namespace{}}
+	a.onAwait = func() {
+		assert.Equal(t, map[string]domain.Namespace{"a": "h/u/r@stable"}, a.waitsFor)
+	}
+
+	_, err := rest.Await(t.Context(), switchJob(), a, a, a)
+
+	require.NoError(t, err)
+	assert.Empty(t, a.waitsFor)
 }

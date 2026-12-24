@@ -1,9 +1,6 @@
 package commands
 
-import (
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
-)
+import "github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 
 type RecordFailure struct {
 	ID     string
@@ -25,14 +22,7 @@ func (c RecordFailure) ShouldSnapshot() bool {
 func (c RecordFailure) Validate(
 	current *downloadjob.Queue,
 ) error {
-	job, found := queueOf(current).Find(c.ID)
-	if !found {
-		return refused(apperrors.ErrDownloadNotFound)
-	}
-	if job.Stage != downloadjob.StageInstalling {
-		return refused(apperrors.ErrStateViolation)
-	}
-	return nil
+	return requireInstalling(current, c.ID)
 }
 
 func (c RecordFailure) EmitEvent(

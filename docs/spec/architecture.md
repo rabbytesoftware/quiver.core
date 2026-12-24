@@ -86,6 +86,8 @@ When `<run>.log` holds half of `output.max_bytes` (10 MB by default), its text i
 
 **A run whose program still prints stays until it stops.** A program that a step left behind, or a browser that is left alone, goes on writing to the file of its run. Unlinking that file wouldn't stop it, and on macOS and Linux it would fill the disk where nobody sees it. So the runtime repository notes the processes of a run with the engine as they become known (`NoteWriters`), and a run that was replaced or whose arrow was removed is only leaving while one of them still runs: every tick keeps it to `output.max_bytes`, and it is deleted once its last reader is done and its last writer has ended. The note is in the run's own `<run>.json`, so this goes on after a restart of Core too.
 
+**A run is moved with its arrow.** Where the disk can, its files are linked under the new name before the old names go, so a program goes on writing into the same file. When Core ends in between, one run is under both names. The next start knows it by its file (`os.SameFile`), drops the name that has fewer of its files, and the move goes on from there, also while the program still writes (`recording/halfway.go`, `archive/halfway.go`).
+
 A line written in the instant between the copy and the emptying can be lost. Only a program that prints more than half the limit in one run can meet this. While Core is away nothing keeps the limit; it is kept again from the moment the run is followed.
 
 `transcript.go` holds the interface, `internal/archive/` which run is the newest one and when a run's files go, `internal/recording/` the two halves of one run, `internal/reading/` following it, and `internal/note/` the small files beside them. Only the runtime repository holds the engine.

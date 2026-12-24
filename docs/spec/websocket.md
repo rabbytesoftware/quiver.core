@@ -161,7 +161,7 @@ Streams the verified results of one discovery pass (`POST /v0/search/discover` r
 
 Two messages, told apart by `event`:
 
-- **`queue`**: `{"event": "queue", "paused": bool, "jobs": [...]}`, the whole queue with the finished jobs. It is sent when a client connects and on every `download.*.local` event. The jobs are the ones `GET /v0/download` answers ([http-api.md §6.8](http-api.md)).
+- **`queue`**: `{"event": "queue", "paused": bool, "jobs": [...]}`, the whole queue with the finished jobs. It is sent when a client connects and on every `download.*.local` event. The jobs are the ones `GET /v0/download` answers ([http-api.md §6.8](http-api.md)), so a client is told when a switch begins to wait for an open app (`waiting_for`) and when it goes on.
 - **`progress`**: `{"event": "progress", "job_id", "received", "total", "rate", "eta_seconds"}`, only for the job that is downloading, at most once every `downloads.progress_interval` (250 ms). `rate` is in bytes a second. `total` and `eta_seconds` are `null` when the server doesn't tell the size.
 
 Progress comes from memory and not from an event: the bytes on the disk already hold it. A client that lets its buffer fill is disconnected with `1013`, and gets the whole queue again when it reconnects.

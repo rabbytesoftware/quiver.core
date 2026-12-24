@@ -35,6 +35,7 @@ type world struct {
 	names    *takenNames
 	left     []domain.Namespace
 	waiting  map[domain.Namespace]downloadjob.Job
+	waitsFor domain.Namespace
 
 	newest     manifest.Fetched
 	needing    []domain.Namespace

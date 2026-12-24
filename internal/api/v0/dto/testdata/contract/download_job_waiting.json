@@ -1,0 +1,14 @@
+{
+  "id": "a1d94f30-26be-4f0e-8c0b-3b7de1905c44",
+  "namespace": "github.com/char2cs/crowbar@stable",
+  "verb": "switch",
+  "target_ref": "nightly-2026-12-23",
+  "switch_to": "github.com/char2cs/crowbar@nightly",
+  "waiting_for": "github.com/char2cs/crowbar@stable",
+  "stage": "installing",
+  "position": null,
+  "files": 3,
+  "received": 176160768,
+  "total": 176160768,
+  "queued_at": "2026-12-23T13:44:30Z"
+}

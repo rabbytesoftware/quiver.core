@@ -3384,6 +3384,9 @@
                         "update",
                         "switch"
                     ]
+                },
+                "waiting_for": {
+                    "type": "string"
                 }
             }
         },

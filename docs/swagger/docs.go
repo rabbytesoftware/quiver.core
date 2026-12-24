@@ -3390,6 +3390,9 @@ const docTemplate = `{
                         "update",
                         "switch"
                     ]
+                },
+                "waiting_for": {
+                    "type": "string"
                 }
             }
         },

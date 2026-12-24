@@ -48,7 +48,8 @@ func TestQueueDTOFrom_PlacesOnlyTheWaitingJobs(
 			ID: "a", Namespace: "github.com/acme/app@stable", Verb: downloadjob.VerbUpdate,
 			Target: domain.Available{Ref: "v2", Commit: "c2"}, SwitchTo: "github.com/acme/app@nightly",
 			Variables: map[string]string{"TOKEN": "secret"}, Holding: "/held", Stage: downloadjob.StageInstalling,
-			Files: 2, Received: 10, Total: new(int64(10)), QueuedAt: queuedAt,
+			WaitingFor: "github.com/acme/app@stable",
+			Files:      2, Received: 10, Total: new(int64(10)), QueuedAt: queuedAt,
 		},
 		{ID: "b", Stage: downloadjob.StageDownloading, QueuedAt: queuedAt},
 		{ID: "c", Stage: downloadjob.StageQueued, QueuedAt: queuedAt},
@@ -69,7 +70,7 @@ func TestQueueDTOFrom_PlacesOnlyTheWaitingJobs(
 		{
 			ID: "a", Namespace: "github.com/acme/app@stable", Verb: "update", TargetRef: "v2",
 			SwitchTo: "github.com/acme/app@nightly", Stage: "installing", Files: 2, Received: 10,
-			Total: new(int64(10)), QueuedAt: queuedAt,
+			Total: new(int64(10)), QueuedAt: queuedAt, WaitingFor: "github.com/acme/app@stable",
 		},
 		{ID: "b", Stage: "downloading", Position: new(0), QueuedAt: queuedAt},
 		{ID: "c", Stage: "queued", Position: new(1), QueuedAt: queuedAt},

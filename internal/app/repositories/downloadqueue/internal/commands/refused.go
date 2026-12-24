@@ -32,6 +32,20 @@ func requireWaiting(
 	return nil
 }
 
+func requireInstalling(
+	current *downloadjob.Queue,
+	id string,
+) error {
+	job, found := queueOf(current).Find(id)
+	if !found {
+		return refused(apperrors.ErrDownloadNotFound)
+	}
+	if job.Stage != downloadjob.StageInstalling {
+		return refused(apperrors.ErrStateViolation)
+	}
+	return nil
+}
+
 func requireFront(
 	current *downloadjob.Queue,
 	id string,

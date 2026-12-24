@@ -566,6 +566,7 @@ All of them answer **200**. `GET /download` answers `{"paused": bool, "jobs": [.
 |---|---|
 | `id`, `namespace`, `verb`, `target_ref` | `verb` is `install`, `update` or `switch` |
 | `switch_to` | Only on a switch: the namespace the row will have |
+| `waiting_for` | Only while a switch waits for an open app: the namespace of the arrow whose app has to be closed before the job goes on. The stage stays `installing` |
 | `stage` | `queued`, `downloading`, `installing`, then `done`, `failed` or `cancelled` |
 | `position` | 0 is the front; `null` once the steps started |
 | `files`, `received`, `total` | `received` is what is on the disk. `total` is `null` until the sizes were asked, or when a server doesn't tell |
@@ -583,7 +584,7 @@ A job is `installing` from the moment its files are here until the arrow's row i
 
 A job that is still `queued` or `downloading` refuses neither. It is cancelled.
 
-Cancelling a switch whose steps run answers 200 at once. Its steps are ended, what was installed only for it is taken away again, and the job is `cancelled`; the arrow is the version it was. When the steps ended well in the same moment, the switch is done instead and the job is `done`. Once the steps have ended well, cancelling answers 422 like for any other job. If the app is open then, the job stays `installing` until it is closed, and the switch goes on by itself. Meanwhile the app can be used, started and stopped; anything that would change the arrow, add the new version or make another arrow need the old one answers 422 `state_violation`.
+Cancelling a switch whose steps run answers 200 at once. Its steps are ended, what was installed only for it is taken away again, and the job is `cancelled`; the arrow is the version it was. When the steps ended well in the same moment, the switch is done instead and the job is `done`. Once the steps have ended well, cancelling answers 422 like for any other job. If the app is open then, the job stays `installing` and names the arrow in `waiting_for` until it is closed, and the switch goes on by itself. Meanwhile the app can be used, started and stopped; anything that would change the arrow, add the new version or make another arrow need the old one answers 422 `state_violation`.
 
 Errors: 400 (no position, or a negative one), 404 (no such job), 422 (it isn't at the front, its steps started, or it is finished), 500.
 

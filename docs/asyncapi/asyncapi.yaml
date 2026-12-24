@@ -301,6 +301,9 @@ components:
         switch_to:
           type: string
           description: Only on a switch, the namespace the row will have.
+        waiting_for:
+          type: string
+          description: Only while the job waits for an open app, the namespace of the arrow whose app has to be closed before the job goes on. The stage stays installing.
         stage:
           type: string
           enum: [queued, downloading, installing, done, failed, cancelled]

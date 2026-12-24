@@ -412,10 +412,14 @@ func TestRecord_TheAppIsOpen_WaitsAndLetsThePersonStopIt(
 	w.calls = nil
 	w.onCall = reacting(map[string]func(){"await rest": func() {
 		assert.Equal(t, []domain.Namespace{stable}, w.names.lent)
+		assert.Equal(t, stable, w.waitsFor)
 		assert.True(t, w.names.holds(nightly))
 		assert.Empty(t, w.left, "the app is followed while it runs")
 		assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
-	}, "folder": func() { assert.Equal(t, job.Names(), w.left) }})
+	}, "folder": func() {
+		assert.Equal(t, job.Names(), w.left)
+		assert.Empty(t, w.waitsFor)
+	}})
 
 	require.NoError(t, r.Record(t.Context(), job))
 
@@ -428,7 +432,7 @@ func TestRecord_TheAppIsOpen_WaitsAndLetsThePersonStopIt(
 func TestRecord_WhetherItRunsCannotBeTold_NothingMoves(
 	t *testing.T,
 ) {
-	for _, failing := range []string{"rest", "await rest"} {
+	for _, failing := range []string{"rest", "await closing", "await rest"} {
 		w := newWorld()
 		w.runtimes[stable].State = domain.ArrowStateRunning
 		w.failing[failing] = assert.AnError
