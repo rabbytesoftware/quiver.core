@@ -500,6 +500,28 @@ func TestLifecycle_NothingTakesOverFromCore_ItsUpdateFails(
 	})
 }
 
+func TestLifecycle_ABuildThatDoesNotKnowItself_LeavesTheJobUntilItsRowIsReset(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		s := updatedCore(t)
+		require.NoError(t, s.lc.StopJobs(t.Context()))
+		next := lifecycle.New(s.catalog, s.runtime, &mocks.MockGraph{}, s.queue, s.root)
+		next.StartJobs(context.Background(), row.BareNamespace(), "")
+		next.Answered()
+		synctest.Wait()
+		assert.Equal(t, downloadjob.StageInstalling, s.lastStage(t))
+
+		require.NoError(t, next.Reset(t.Context(), row))
+		synctest.Wait()
+
+		assert.Equal(t, downloadjob.StageFailed, s.lastStage(t))
+		require.NoError(t, next.StopJobs(t.Context()))
+	})
+}
+
 func updatedCore(
 	t *testing.T,
 ) *server {

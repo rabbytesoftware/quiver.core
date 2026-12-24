@@ -52,6 +52,9 @@ type Settler interface {
 	IsDecided(
 		ns domain.Namespace,
 	) bool
+	KnowsWhatRuns(
+		ns domain.Namespace,
+	) bool
 	Leave()
 }
 
@@ -322,6 +325,9 @@ func (s *settler) recordInterrupted(
 	if err := s.stageInstalled(ctx, row.Namespace); err != nil {
 		return err
 	}
+	if row.Resolved.Commit == s.handover.runs() {
+		s.forgetInstalled(ctx, row.Namespace)
+	}
 	if err := s.reconciled(ctx, row.Namespace); err != nil {
 		return err
 	}
@@ -343,6 +349,12 @@ func (s *settler) IsDecided(
 	ns domain.Namespace,
 ) bool {
 	return s.handover.isDecided(ns)
+}
+
+func (s *settler) KnowsWhatRuns(
+	ns domain.Namespace,
+) bool {
+	return s.handover.isOf(ns) && s.handover.runs() != ""
 }
 
 func (s *settler) Leave() {

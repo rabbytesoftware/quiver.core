@@ -483,3 +483,18 @@ func TestRecovery_AnUpdateThatCanStillBeTakenBack_IsConcludedOnceItCant(
 
 	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
 }
+
+func TestRecovery_ARunWhoseEndNobodyWrote_IsToldByWhatRuns(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.runtimes[nsOf("a")] = &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}
+	h.core.knowsWhatRuns = true
+	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: nsOf("a"), Verb: downloadjob.VerbUpdate}))
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+	h.start()
+
+	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
+	assert.Equal(t, []string{"a"}, h.core.recorded)
+}

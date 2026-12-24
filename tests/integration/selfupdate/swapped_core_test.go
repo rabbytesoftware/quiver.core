@@ -95,5 +95,5 @@ func (c *swappedCore) says() []string {
 	row := c.suite.getDetail(c.running.TypedClient(t), stableRow)
 	file, err := os.ReadFile(c.self)
 	c.suite.Require().NoError(err)
-	return []string{job.Stage, row.InstalledCommit, string(file)}
+	return []string{job.Stage, row.InstalledCommit, row.Name, string(file)}
 }

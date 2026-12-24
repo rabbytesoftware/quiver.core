@@ -711,7 +711,7 @@ which is what the updater waits for, the job is concluded with one write, by the
 the row, because an adoption can fail: `done` when it is the target's commit, which is then recorded if the row doesn't say
 so yet, and `failed` with `interrupted` when it is another, with the installed manifest put back. A build that doesn't know
 its own commit can't tell: it records and deletes nothing, and the job stays `installing` for a build that can, or until a
-person cancels it. A new daemon that ends before it answered leaves the job to the build that is put back. The container
+person resets the row, which ends it as `interrupted`. A new daemon that ends before it answered leaves the job to the build that is put back. The container
 says which row that is and what runs (`Lifecycle.StartJobs`), and the API when Core has answered (`Lifecycle.Answered`);
 the lifecycle knows only that the row was adopted.
 

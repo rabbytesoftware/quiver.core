@@ -24,6 +24,9 @@ type Settler interface {
 	IsDecided(
 		ns domain.Namespace,
 	) bool
+	KnowsWhatRuns(
+		ns domain.Namespace,
+	) bool
 	Record(
 		ctx context.Context,
 		ns domain.Namespace,

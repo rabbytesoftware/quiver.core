@@ -26,6 +26,7 @@ type wayBack struct {
 	isUnregistered bool
 	build          string
 	stage          string
+	manifest       string
 }
 
 func updatingTo(
@@ -39,12 +40,12 @@ func updatingTo(
 func (s *SelfUpdateSuite) TestSelfUpdate_TheJobTheRowAndTheFileSayWhichBuildRuns() {
 	left, crashed := (*kit.Env).CloseWithoutKilling, (*kit.Env).CloseCrashing
 	for name, tc := range map[string]wayBack{
-		"the new build is healthy":                  {left, s.healthy, false, newBuild, "done"},
-		"the new build is healthy after a crash":    {crashed, s.healthy, false, newBuild, "done"},
-		"the new build can't register itself":       {left, s.healthy, true, newBuild, "done"},
-		"the new build ends before it answers":      {left, s.silent, false, oldBuild, "failed"},
-		"the way back after a crash of the old one": {crashed, s.silent, false, oldBuild, "failed"},
-		"the build that is back can't register":     {left, s.silent, true, oldBuild, "failed"},
+		"the new build is healthy":                  {left, s.healthy, false, newBuild, "done", "Quiver Core"},
+		"the new build is healthy after a crash":    {crashed, s.healthy, false, newBuild, "done", "Quiver Core"},
+		"the new build can't register itself":       {left, s.healthy, true, newBuild, "done", "core-2"},
+		"the new build ends before it answers":      {left, s.silent, false, oldBuild, "failed", "Quiver Core"},
+		"the way back after a crash of the old one": {crashed, s.silent, false, oldBuild, "failed", "Quiver Core"},
+		"the build that is back can't register":     {left, s.silent, true, oldBuild, "failed", "Quiver Core"},
 	} {
 		s.Run(name, func() { s.checkWayBack(tc) })
 	}
@@ -60,7 +61,7 @@ func (s *SelfUpdateSuite) checkWayBack(
 	swapped := core.swap(tc.end, tc.health)
 
 	s.Equal(tc.build == newBuild, swapped == nil, "%v", swapped)
-	s.Equal([]string{tc.stage, core.commits[tc.build], tc.build}, core.says())
+	s.Equal([]string{tc.stage, core.commits[tc.build], tc.manifest, tc.build}, core.says())
 }
 
 func (s *SelfUpdateSuite) healthy(

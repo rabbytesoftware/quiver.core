@@ -10,6 +10,9 @@ type Concluder interface {
 	IsDecided(
 		job downloadjob.Job,
 	) bool
+	KnowsWhatRuns(
+		job downloadjob.Job,
+	) bool
 	Record(
 		ctx context.Context,
 		job downloadjob.Job,

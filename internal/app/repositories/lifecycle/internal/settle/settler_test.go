@@ -805,6 +805,31 @@ func TestRecord_ARowThatWasAdopted_FollowsTheBuildThatRuns(
 	}
 }
 
+func TestRecord_AnotherBuildThanBothRuns_KeepsNoManifest(
+	t *testing.T,
+) {
+	a, rt, log := commitFixture(true, nil)
+	a.GetFn = installedAt("c3")
+	uc := newUC(a, rt, &mocks.MockGraph{})
+	uc.kept.InstalledFn = func(
+		domain.Namespace,
+		domain.Available,
+	) *manifest.Fetched {
+		return nil
+	}
+	uc.kept.ForgetInstalledFn = func(
+		domain.Namespace,
+	) error {
+		log.add("forget")
+		return nil
+	}
+	uc.settler.Adopted(rollingRow, "c3")
+
+	require.ErrorIs(t, uc.settler.Record(t.Context(), rollingRow, rollingTarget()), apperrors.ErrInterrupted)
+
+	assert.Equal(t, []string{"forget", "reconcile badge"}, log.all())
+}
+
 func TestRecord_WhatIsInstalledCannotBeRestoredYet_IsAskedAgain(
 	t *testing.T,
 ) {

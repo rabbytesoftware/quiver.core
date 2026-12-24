@@ -40,6 +40,9 @@ type Updater interface {
 	IsDecided(
 		job downloadjob.Job,
 	) bool
+	KnowsWhatRuns(
+		job downloadjob.Job,
+	) bool
 	Record(
 		ctx context.Context,
 		job downloadjob.Job,
@@ -138,6 +141,12 @@ func (u *updater) IsDecided(
 	job downloadjob.Job,
 ) bool {
 	return u.settler.IsDecided(job.Namespace)
+}
+
+func (u *updater) KnowsWhatRuns(
+	job downloadjob.Job,
+) bool {
+	return u.settler.KnowsWhatRuns(job.Namespace)
 }
 
 func (u *updater) Record(
