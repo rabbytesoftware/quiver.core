@@ -109,11 +109,11 @@ func (t *transcript) Excerpt(
 	}
 	defer release()
 
+	_, isOver := run.End()
 	kept, err := run.Last(part)
 	if err != nil {
 		return Excerpt{}, fmt.Errorf("transcript: excerpt: %w", notRecorded(err))
 	}
-	_, isOver := run.End()
 	return Excerpt{Run: run.ID, Text: string(kept.Text), Truncated: kept.Truncated, Running: !isOver}, nil
 }
 

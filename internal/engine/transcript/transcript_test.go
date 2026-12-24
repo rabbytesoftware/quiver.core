@@ -147,6 +147,30 @@ func TestTail_WhileAndAfterARun_JoinsTheHalves(
 	assert.Equal(t, want, got)
 }
 
+func TestTail_AskedUntilTheRunIsOver_EndsWithTheLastWord(
+	t *testing.T,
+) {
+	b := newBench(t, t.TempDir(), 1000)
+	for i := range 300 {
+		run := transcript.Key{Owner: arrow, Method: "_execute", Run: strconv.Itoa(i)}
+		file := b.open(t, run)
+		var writing sync.WaitGroup
+		writing.Go(func() {
+			_, _ = file.WriteString("the last word\n")
+			b.Close(context.Background(), run)
+		})
+
+		got, err := b.Tail(t.Context(), run, 1)
+		for err == nil && got.Running {
+			got, err = b.Tail(t.Context(), run, 1)
+		}
+
+		writing.Wait()
+		require.NoError(t, err)
+		require.Equal(t, "the last word\n", got.Text)
+	}
+}
+
 func TestTail_ProgramWithoutNewlines_StaysUnderTheLimit(
 	t *testing.T,
 ) {
