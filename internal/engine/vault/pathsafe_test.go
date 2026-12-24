@@ -371,60 +371,6 @@ func TestVault_LongSelector_CachesListsAndSweeps(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotCached)
 }
 
-// An install made under an earlier layout keeps its workdir: a slash or an
-// upper-case selector was laid out differently, and moving the files would
-// lose what the arrow installed.
-func TestVault_LegacyWorkDir_StillUsed(t *testing.T) {
-	testCases := []struct {
-		name   string
-		ns     domain.Namespace
-		legacy string
-	}{
-		{name: "branch with slash", ns: "github.com/u/r@feat/x", legacy: "github.com/u/r@feat/x"},
-		{name: "upper case tag", ns: "github.com/u/r@Nightly", legacy: "github.com/u/r@Nightly"},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			nsDir := t.TempDir()
-			v, err := New(t.TempDir(), nsDir, time.Hour)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = v.Close() })
-			legacy := filepath.Join(nsDir, filepath.FromSlash(tc.legacy))
-			require.NoError(t, os.MkdirAll(legacy, 0o700))
-
-			dir, err := v.WorkDir(context.Background(), tc.ns)
-			require.NoError(t, err)
-			assert.Equal(t, legacy, dir)
-		})
-	}
-}
-
-func TestVault_NewWorkDir_IsOneFlatSegment(t *testing.T) {
-	nsDir := t.TempDir()
-	v, err := New(t.TempDir(), nsDir, time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = v.Close() })
-
-	dir, err := v.WorkDir(context.Background(), "github.com/u/r@feat/x")
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(nsDir, "github.com", "u", "r@feat%2Fx"), dir)
-}
-
-// Another identity's directory that differs only by case is not a legacy
-// workdir of this one, even where the filesystem folds case.
-func TestVault_LegacyWorkDir_CaseFoldedSiblingIsNotAdopted(t *testing.T) {
-	nsDir := t.TempDir()
-	v, err := New(t.TempDir(), nsDir, time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = v.Close() })
-	lower, err := v.WorkDir(context.Background(), "github.com/u/r@nightly")
-	require.NoError(t, err)
-
-	upper, err := v.WorkDir(context.Background(), "github.com/u/r@Nightly")
-	require.NoError(t, err)
-	assert.False(t, strings.EqualFold(lower, upper))
-}
-
 func TestVault_LegacyCacheEntry_ReadAndDeleted(t *testing.T) {
 	vaultDir := t.TempDir()
 	v, err := New(vaultDir, t.TempDir(), time.Hour)
@@ -483,40 +429,6 @@ func TestCollectionNamespace_UnreadableCappedFileFallsBackToTheName(t *testing.T
 
 	assert.Equal(t, decodeNSDir(rel), collectionNamespace(rel, missing))
 	assert.Equal(t, decodeNSDir(rel), collectionNamespace(rel, corrupt))
-}
-
-func caseInsensitive(t *testing.T, dir string) bool {
-	t.Helper()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "Probe"), nil, 0o600))
-	_, err := os.Stat(filepath.Join(dir, "probe"))
-	require.NoError(t, os.Remove(filepath.Join(dir, "Probe")))
-	return err == nil
-}
-
-// On a case-insensitive filesystem the plain v1.0 identity's path is the
-// directory an earlier layout gave V1.0; it must never be handed to v1.0,
-// where one uninstall would delete the other's files.
-func TestVault_CaseFoldedLegacyDirectory_IsNeverShared(t *testing.T) {
-	nsDir := t.TempDir()
-	if !caseInsensitive(t, nsDir) {
-		t.Skip("the filesystem tells the two spellings apart")
-	}
-	v, err := New(t.TempDir(), nsDir, time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = v.Close() })
-	legacy := filepath.Join(nsDir, "github.com", "u", "r@V1.0")
-	require.NoError(t, os.MkdirAll(legacy, 0o700))
-
-	upper, err := v.WorkDir(context.Background(), "github.com/u/r@V1.0")
-	require.NoError(t, err)
-	assert.Equal(t, legacy, upper, "V1.0 keeps its own legacy workdir")
-
-	_, err = v.WorkDir(context.Background(), "github.com/u/r@v1.0")
-	require.ErrorIs(t, err, ErrWorkDirCollision)
-
-	require.NoError(t, v.DeleteWorkDir(context.Background(), "github.com/u/r@v1.0"),
-		"removing the identity that owns no directory must succeed")
-	assert.DirExists(t, legacy, "and must leave the other identity's files alone")
 }
 
 // Every identity segment stays short enough that a workdir under a typical

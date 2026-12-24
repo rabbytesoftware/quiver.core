@@ -59,29 +59,29 @@ func legacyEncodeNS(
 func encodePlain(
 	text string,
 ) string {
-	var b strings.Builder
-	for i := 0; i < len(text); i++ {
-		writePlain(&b, text[i])
-	}
-	return b.String()
+	return escapedWhere(text, func(i int) bool { return strings.IndexByte(plainInName, text[i]) < 0 })
 }
 
-func writePlain(
-	b *strings.Builder,
-	c byte,
-) {
-	if strings.IndexByte(plainInName, c) >= 0 {
-		b.WriteByte(c)
-		return
+func escapedWhere(
+	text string,
+	mustEscape func(i int) bool,
+) string {
+	written := make([]string, len(text))
+	for i := range written {
+		written[i] = byteOf(text, i, mustEscape)
 	}
-	writeEscaped(b, c)
+	return strings.Join(written, "")
 }
 
-func writeEscaped(
-	b *strings.Builder,
-	c byte,
-) {
-	fmt.Fprintf(b, "%%%02X", c)
+func byteOf(
+	text string,
+	i int,
+	mustEscape func(i int) bool,
+) string {
+	if mustEscape(i) {
+		return fmt.Sprintf("%%%02X", text[i])
+	}
+	return text[i : i+1]
 }
 
 func encodeRefSegment(
@@ -97,15 +97,7 @@ func encodeRefSegment(
 func olderEncodeRefSegment(
 	ref string,
 ) string {
-	var b strings.Builder
-	for i := 0; i < len(ref); i++ {
-		if olderMustEscape(ref[i], i == len(ref)-1) {
-			writeEscaped(&b, ref[i])
-			continue
-		}
-		b.WriteByte(ref[i])
-	}
-	return b.String()
+	return escapedWhere(ref, func(i int) bool { return olderMustEscape(ref[i], i == len(ref)-1) })
 }
 
 func olderMustEscape(
@@ -154,15 +146,7 @@ func escapeComponent(
 	component string,
 	standalone bool,
 ) string {
-	var b strings.Builder
-	for i := 0; i < len(component); i++ {
-		if mustEscape(component, i, standalone) {
-			writeEscaped(&b, component[i])
-			continue
-		}
-		b.WriteByte(component[i])
-	}
-	return b.String()
+	return escapedWhere(component, func(i int) bool { return mustEscape(component, i, standalone) })
 }
 
 func mustEscape(
@@ -236,13 +220,8 @@ func earlierIdentityDirs(
 	ns domain.Namespace,
 ) []string {
 	current := identityDir(ns)
-	var dirs []string
-	for _, rel := range []string{olderIdentityDir(ns), legacyIdentityDir(ns), string(ns)} {
-		if rel != current && !slices.Contains(dirs, rel) {
-			dirs = append(dirs, rel)
-		}
-	}
-	return dirs
+	dirs := slices.Compact([]string{olderIdentityDir(ns), legacyIdentityDir(ns), string(ns)})
+	return slices.DeleteFunc(dirs, func(rel string) bool { return rel == current })
 }
 
 func olderIdentityDir(
