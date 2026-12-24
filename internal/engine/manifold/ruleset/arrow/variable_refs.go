@@ -64,9 +64,10 @@ func buildPreinstalledKnownVars(
 		"REF":             true,
 	}
 	for _, v := range m.Variables {
-		if v.Default != "" {
-			known[v.Name] = true
+		if v.Default == "" {
+			continue
 		}
+		known[v.Name] = true
 	}
 	known[domain.VarParentPath] = false
 	return known

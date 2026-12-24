@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -143,39 +144,14 @@ func (g *graphService) Resolve(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (Plan, error) {
-	typeIndex := make(map[domain.Namespace]domain.DepType)
-
-	resolver := func(
+	types := make(map[domain.Namespace]domain.DepType)
+	children := func(
 		ctx context.Context,
-		depNs domain.Namespace,
+		dep domain.Namespace,
 	) ([]domain.Namespace, error) {
-		m, err := g.resolveManifest(ctx, depNs)
-		if err != nil {
-			return nil, err
-		}
-
-		target, ok := m.Targets[g.os]
-		if !ok {
-			return nil, nil
-		}
-
-		var children []domain.Namespace
-		for _, edge := range target.Tools {
-			resolved := edge.Identity()
-			typeIndex[resolved] = domain.ToolDep
-			children = append(children, resolved)
-		}
-
-		for _, edge := range target.Services {
-			resolved := edge.Identity()
-			typeIndex[resolved] = domain.ServiceDep
-			children = append(children, resolved)
-		}
-
-		return graphinternal.DedupNamespaces(children), nil
+		return g.childrenOf(ctx, dep, types)
 	}
-
-	ordered, err := g.depTree.Resolve(ctx, ns, resolver)
+	ordered, err := g.depTree.Resolve(ctx, ns, children)
 	if err != nil {
 		return nil, err
 	}
@@ -185,17 +161,31 @@ func (g *graphService) Resolve(
 		if dep == ns {
 			continue
 		}
-		depType, ok := typeIndex[dep]
-		if !ok {
-			depType = domain.ToolDep
-		}
-		plan = append(plan, PlanEntry{
-			Namespace: dep,
-			Type:      depType,
-		})
+		plan = append(plan, PlanEntry{Namespace: dep, Type: cmp.Or(types[dep], domain.ToolDep)})
 	}
 
 	return plan, nil
+}
+
+func (g *graphService) childrenOf(
+	ctx context.Context,
+	ns domain.Namespace,
+	types map[domain.Namespace]domain.DepType,
+) (children []domain.Namespace, err error) {
+	m, err := g.resolveManifest(ctx, ns)
+	if err != nil {
+		return nil, err
+	}
+	target := m.Targets[g.os]
+	for _, tool := range target.Tools {
+		types[tool.Identity()] = domain.ToolDep
+		children = append(children, tool.Identity())
+	}
+	for _, service := range target.Services {
+		types[service.Identity()] = domain.ServiceDep
+		children = append(children, service.Identity())
+	}
+	return graphinternal.DedupNamespaces(children), nil
 }
 
 func (g *graphService) Unplan(

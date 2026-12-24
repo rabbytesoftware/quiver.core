@@ -74,41 +74,27 @@ type DiscoveryUsecase interface {
 		id string,
 	) (*Job, error)
 
-	// Cancel stops a running pass. Nothing is wasted: every result verified so
-	// far is already in the vault.
 	Cancel(
 		ctx context.Context,
 		id string,
 	)
 
-	// Attach records a subscriber on the job's stream. A pass with no
-	// subscriber is cancelled once subscriberGrace elapses; attaching inside
-	// the grace keeps it running.
 	Attach(
 		id string,
 	)
 
-	// Detach is Attach's counterpart. The pass is cancelled only when the last
-	// subscriber has left and the grace has run out.
 	Detach(
 		id string,
 	)
 
-	// Replay returns every result the job has emitted so far, in order, so a
-	// subscriber that connected after the pass began still receives them.
 	Replay(
 		id string,
 	) []StreamItem
 
-	// Done is closed when the job has finished. It is already closed for a job
-	// that is finished or unknown, so a subscriber never waits on a pass that
-	// can no longer emit.
 	Done(
 		id string,
 	) <-chan struct{}
 
-	// OnResult registers a listener for verified results. Listeners accumulate;
-	// registering does not replace the previous one.
 	OnResult(
 		emit func(StreamItem),
 	)

@@ -41,11 +41,18 @@ func TestWireUsage_ARunThatEndedWellIsMeasuredUntilTheStoreCloses(
 	t *testing.T,
 ) {
 	var order []string
-	var ended func(context.Context, domainRuntime.ArrowRuntime)
+	var ended func(
+		context.Context,
+		domainRuntime.ArrowRuntime,
+	)
 	cat := &measuredCatalog{asked: make(chan domain.Namespace)}
 	c := shutdownRecorder(&order, nil)
 	c.Arrow = cat
-	c.Runtime = &ucmocks.MockRuntime{OnRuntimeEndedFn: func(fn func(context.Context, domainRuntime.ArrowRuntime)) error {
+	c.Runtime = &ucmocks.MockRuntime{OnRuntimeEndedFn: func(fn func(
+		context.Context,
+		domainRuntime.ArrowRuntime,
+	),
+	) error {
 		ended = fn
 		return nil
 	}}
@@ -68,7 +75,11 @@ func TestWireUsage_PropagatesRegistrationErrors(
 	boom := errors.New("register failed")
 	c := &repositories.Container{
 		Arrow: &ucmocks.MockArrow{},
-		Runtime: &ucmocks.MockRuntime{OnRuntimeEndedFn: func(func(context.Context, domainRuntime.ArrowRuntime)) error {
+		Runtime: &ucmocks.MockRuntime{OnRuntimeEndedFn: func(func(
+			context.Context,
+			domainRuntime.ArrowRuntime,
+		),
+		) error {
 			return boom
 		}},
 	}

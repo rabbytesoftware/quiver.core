@@ -63,6 +63,20 @@ func (f *patchFixture) update(ns domain.Namespace) (models.UpdateResult, error) 
 	return NewAdvancer(f.arrow, f.runtime, f.graph, NewTargets()).Recheck(context.Background(), ns)
 }
 
+func adding(
+	edge domain.DependencyEdge,
+) func(
+	current *domain.Arrow,
+	target *domain.Arrow,
+) models.DepDiff {
+	return func(
+		*domain.Arrow,
+		*domain.Arrow,
+	) models.DepDiff {
+		return models.DepDiff{Added: []domain.DependencyEdge{edge}}
+	}
+}
+
 func TestArrowUpdate_NotInstalled_AdvancesTheCatalogRow(
 	t *testing.T,
 ) {
@@ -72,9 +86,7 @@ func TestArrowUpdate_NotInstalled_AdvancesTheCatalogRow(
 			target := rollingTarget()
 			added := domain.Namespace("github.com/user/tool@stable")
 			f := newPatchFixture(state, &target)
-			f.graph.DiffDepsFn = func(_, _ *domain.Arrow) models.DepDiff {
-				return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: added.WithRef("default"), Constraint: added.Ref()}}}
-			}
+			f.graph.DiffDepsFn = adding(domain.DependencyEdge{Namespace: added.WithRef("default"), Constraint: added.Ref()})
 
 			result, err := f.update(rollingRow)
 
