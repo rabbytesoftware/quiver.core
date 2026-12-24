@@ -164,7 +164,7 @@ Every command builds the next row from the current one (`carried`), so the run b
 | `side.End` | `runtime.side_ended.<ns>` | yes | `SideRun` is the run it names |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | yes | current state is transient (`installing`, `uninstalling`, `updating`, `running`, `stopping`, `draining`) |
 | `MarkOutdated` | `runtime.outdated.<ns>` | yes | aggregate absent OR state is `ready` or `outdated` |
-| `ClearVersionOutdated` | `runtime.outdated_cleared.<ns>` | yes | state is `outdated`, `Execution == nil`, no dependency left to install |
+| `badge.Clear` | `runtime.outdated_cleared.<ns>` | yes | state is `outdated`, `Execution == nil`, no dependency left to install |
 | `SettleDepSync` | `runtime.deps_settled.<ns>` | yes | the aggregate exists |
 
 ### `BeginInstall` (`runtime.begun`)
@@ -235,7 +235,7 @@ Resets an arrow caught in a transient state at startup back to a stable state. M
 
 Records which dependencies an update changes, before it installs any. Validation accepts a fresh aggregate, `ready` and `outdated`: an arrow a version check already moved to `outdated` is installed and idle too. The emitted aggregate sets `State = outdated` and replaces `PendingDepSync` with the lists it was given, which the caller has joined with what an earlier update left. `KeptDeps` stay.
 
-### `ClearVersionOutdated` (`runtime.outdated_cleared`)
+### `badge.Clear` (`runtime.outdated_cleared`)
 
 Takes the badge away once nothing newer is ahead. It is refused while dependencies wait to be installed. Dependencies that only wait to be taken away hold nothing up, and stay in `PendingDepSync`.
 

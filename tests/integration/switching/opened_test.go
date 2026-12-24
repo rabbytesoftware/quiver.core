@@ -76,7 +76,14 @@ type openedApp struct {
 
 func (s *SwitchingSuite) openedInTheSteps() *openedApp {
 	gate := filepath.Join(kit.Pipes(s.T(), "leave"), "leave")
-	s.publish(editorKey, editor("stable", "echo stable"), editor("nightly", "cat "+gate+" && echo nightly > version"))
+	return s.openedOver(gate, editor("nightly", "cat "+gate+" && echo nightly > version"))
+}
+
+func (s *SwitchingSuite) openedOver(
+	gate string,
+	nightly string,
+) *openedApp {
+	s.publish(editorKey, editor("stable", "echo stable"), nightly)
 	o := &openedApp{env: s.NewEnv(kit.WithAppWatch(time.Hour)), stable: kit.NSFor(editorKey, "stable")}
 	o.quiver = o.env.CLIClient(s.T())
 	s.install(o.env, o.quiver, o.stable)
@@ -204,4 +211,29 @@ func (s *SwitchingSuite) TestSwitch_ItsStepsLeaveTheAppOpen_WaitsForItToo() {
 	s.Require().Equal(http.StatusAccepted, o.env.TypedClient(s.T()).Stop(o.stable))
 	s.isSwitched(o)
 	s.False(o.env.ProcessAlive(running.ActiveRun.PID))
+}
+
+func (s *SwitchingSuite) TestSwitch_WhatItAdded_StaysWhileTheAppIsOpen() {
+	s.publishTools()
+	s.publish(needingKey, manifestOf("needing", []string{toolOf(newTool)}, method("install", "echo installed")))
+	gate := filepath.Join(kit.Pipes(s.T(), "leave"), "leave")
+	needing := kit.NSFor(needingKey, "v1.0.0")
+	o := s.openedOver(gate, needingTool(editor("nightly", "cat "+gate+" && echo nightly > version")))
+	s.install(o.env, o.quiver, needing)
+
+	s.Require().Equal(http.StatusAccepted, o.env.TypedClient(s.T()).Uninstall(needing, nil))
+	o.env.WaitForState(s.T(), needing, domain.ArrowStateAbsent, patience)
+
+	s.Require().Equal(http.StatusAccepted, o.env.TypedClient(s.T()).Stop(o.stable))
+	s.ErrorContains(o.app.Wait(), "terminated")
+	s.isSwitched(o)
+	tool, status := o.env.TypedClient(s.T()).GetDetail(toolOf(newTool))
+	s.Equal(http.StatusOK, status)
+	s.Equal(string(domain.ArrowStateReady), tool.State)
+}
+
+func needingTool(
+	manifest string,
+) string {
+	return strings.Replace(manifest, "    lifecycle:\n", toolsLine([]string{toolOf(newTool)})+"    lifecycle:\n", 1)
 }

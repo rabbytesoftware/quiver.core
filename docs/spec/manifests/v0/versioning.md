@@ -229,7 +229,7 @@ Everything that changes as versions move lives inside the row:
 
 The runtime aggregate keeps its own `outdated` **state** — the badge Quiver Desktop reads.
 It is reconciled from the row: whenever a check records `Available`, the runtime is moved
-`ready → outdated` (`MarkVersionOutdated`) or back (`ClearVersionOutdated`) to match the row
+`ready → outdated` (`badge.Set`) or back (`badge.Clear`) to match the row
 as it stands at that moment, never the answer the check computed. The end of any execution
 re-derives it the same way, except the end of `_update`, whose badge the update bracket
 re-derives once its commit has landed (§8.2 step 7). While a row is settling, a check that
