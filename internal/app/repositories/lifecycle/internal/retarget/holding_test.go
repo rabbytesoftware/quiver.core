@@ -166,3 +166,20 @@ func TestRename_TheNewVersionNeedsWhatIsHeld_IsRefused(
 	assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
 	assert.True(t, w.names.areFree())
 }
+
+func TestHold_ASwitchThatWaitsForItsApp_LendsTheOldName(
+	t *testing.T,
+) {
+	for name, waitsFor := range map[string]domain.Namespace{"it waits": stable, "it doesn't": ""} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			job := switchJob()
+			job.WaitingFor = waitsFor
+
+			require.NoError(t, w.retarget().Hold(t.Context(), job))
+
+			assert.Equal(t, waitsFor == "", w.names.holds(stable))
+			assert.True(t, w.names.holds(nightly))
+		})
+	}
+}

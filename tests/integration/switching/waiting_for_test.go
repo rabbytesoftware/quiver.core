@@ -4,6 +4,7 @@ package switching_test
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"time"
 
@@ -81,5 +82,17 @@ func (s *SwitchingSuite) TestSwitch_TheAppIsClosedWhileCoreIsDown_ItsJobWaitsNoL
 	o.env = s.NewEnvWithHome(o.env.Home, kit.WithAppWatch(time.Hour))
 	o.quiver = o.env.CLIClient(s.T())
 
+	s.isSwitched(o)
+}
+
+func (s *SwitchingSuite) TestSwitch_WhileTheAppIsOpenAfterARestart_ItCanBeStoppedAtOnce() {
+	o := s.openedInTheSteps()
+	o.env.CloseWithoutKilling()
+	o.env = s.NewEnvWithHome(o.env.Home, kit.WithAppWatch(time.Hour))
+	o.quiver = o.env.CLIClient(s.T())
+
+	s.Require().Equal(http.StatusAccepted, o.env.TypedClient(s.T()).Stop(o.stable))
+
+	s.ErrorContains(o.app.Wait(), "terminated")
 	s.isSwitched(o)
 }

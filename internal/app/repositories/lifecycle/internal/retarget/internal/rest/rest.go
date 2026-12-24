@@ -15,6 +15,9 @@ func Await(
 	runtime Runtime,
 	waits Waits,
 ) (letBack func(), err error) {
+	if job.WaitingFor != "" {
+		return awaitClosing(ctx, job, names, runtime, waits)
+	}
 	letBack, isResting, err := look(ctx, job, names, runtime)
 	if err != nil {
 		return nil, err

@@ -378,7 +378,13 @@ func (r *retarget) Hold(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	return r.grip.Take(ctx, job)
+	if err := r.grip.Take(ctx, job); err != nil {
+		return err
+	}
+	if job.WaitingFor != "" {
+		r.grip.Lend(job)
+	}
+	return nil
 }
 
 func releaseOf(

@@ -149,3 +149,16 @@ func TestAwait_WhileTheAppIsOpen_TheJobSaysSo(
 	require.NoError(t, err)
 	assert.Empty(t, a.waitsFor)
 }
+
+func TestAwait_ItWaitedBeforeCoreEnded_TheNameStaysLent(
+	t *testing.T,
+) {
+	a := &app{runs: 1, failing: map[string]error{}, waitsFor: map[string]domain.Namespace{}}
+	job := switchJob()
+	job.WaitingFor = job.Namespace
+
+	_, err := rest.Await(t.Context(), job, a, a, a)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"lend", "say it waits", "await", "say it goes on", "take", "leave apps", "look"}, a.calls)
+}

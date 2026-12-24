@@ -209,6 +209,7 @@ func (s *SwitchingSuite) TestSwitch_ItsStepsLeaveTheAppOpen_WaitsForItToo() {
 	o.env.WaitForState(s.T(), o.stable, domain.ArrowStateRunning, patience)
 	running := kit.WaitForRuntime(s.T(), o.env.TypedClient(s.T()), o.stable, "the app", patience, hasProcess)
 	s.T().Cleanup(func() { kit.KillGroup(running.ActiveRun.PID) })
+	kit.WaitForJob(s.T(), o.quiver, o.jobID, isWaitingFor(o.stable))
 	s.Require().Equal(http.StatusAccepted, o.env.TypedClient(s.T()).Stop(o.stable))
 	s.isSwitched(o)
 	s.False(o.env.ProcessAlive(running.ActiveRun.PID))
