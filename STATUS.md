@@ -1,4 +1,4 @@
-WORKING P2
-2026-12-24T16:29:33Z
+WORKING style
+2026-12-24T16:32:36Z
 
-Open question, not blocking: internal/engine/wizard/internal/runner/run.go:32. A step whose first process ended with 0 is now recorded as completed when Core ends while the step waits for what it left. The run itself stays cancelled, also when that was its last step, because steps() answers cancelled whenever the context has ended, and TestRun_CtxCancelledDuringLastStep_ReturnsCancelled holds it to that. So an install whose only step was over is still recorded as absent. I'd leave it: nothing after the step (exposing, for example) is known to have happened, and it is the run, not the step, that Core cut short. The other way is to answer success when every step has completed and the cause is shutdown.ErrEnding.
+Open question, not blocking: internal/engine/wizard/wizard_linux_test.go, TestStop_TheAppAndTheBrowserItOpenedBothRun_OnlyTheAppEnds. It failed once in one full run of the unchanged base (ef042e40). The shell says "ready" before the child it forked has become the browser, so a stop that is quick enough ends that child while it is still a shell. The product is right, the test asks too early. I leave it as it is, because the base has it too. I'd let the browser itself say that it runs: it is a copy of cat, so it can print a greeting file into the pipe before it waits.
