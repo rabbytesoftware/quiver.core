@@ -150,3 +150,13 @@ From the review of the code at 242fe0bd; with 33 to 43 this is all of it. It fou
 47. app/repositories/runtime/internal/savednumber/savednumber.go:28 returns `at` that is declared before: a named return.
 48. The mending of a trim has outgrown its fault: `Repeated`, `olderEnd`, `isCut`, `trouble`, two orders of trimming, repeated.go and copied.go. With 33 to 35 it gets smaller: one order, one thing that says what was copied. For the double fault, where the label can't be written and Core is killed as well, it is enough to drop the leftover `.tmp` and to say that the text is cut.
 Then the full checks, one reader who wrote nothing for all commits since 09067a4b, and FINISHED with the hash.
+
+## 20:44Z
+The checks of the pull request ran for b988305b, which holds your part up to 1aadf292. Build, quality and integration pass; the coverage job fails, and the jobs for macOS and Windows wait for it. It runs in `golang:<version>-alpine`, as root, with BusyBox:
+`CGO_ENABLED=1 go test -race -p 1 -parallel 1 -buildvcs=false -coverprofile=... -covermode=atomic ./...` after `apk add git make bc gcc musl-dev` (.github/workflows/ci.yml, `test-coverage`).
+49. Three tests fail there, all of them for what they take for granted, not for the code:
+  a. engine/wizard/wizard_linux_test.go, `installBrowser`: `copyOf(t, "cat", …/browser)`. In Alpine `cat` is BusyBox, which looks at its own name and answers "applet not found", so the browser never runs. `TestExecute_OpensThePersonsBrowserAndEnds_IsOver` fails, and `TestStop_TheAppAndTheBrowserItOpenedBothRun_OnlyTheAppEnds` hangs in `hear` until the ten minutes are over. The stand-in is the test binary itself, as elsewhere in this package. See whether other tests copy a program of the system (step/download/handler_test.go:400 does with `sleep`; it passes there, but look why).
+  b. `hear` waits for ever when the one who should speak has ended. It ends when that program or its run ends, on that signal, and says so.
+  c. engine/wizard/internal/runtime/internal/process/unix_test.go:102, `TestNew_WhatTheProgramSees_IsAsIfNothingHadHeldIt`: BusyBox's `ps` knows no `-p`. Let the test's own binary print its parent and its group.
+  The hang ended the package, so what comes after it in engine/wizard hasn't run there yet. Run all of `./...` that way: in that image if you can have it, or else with BusyBox's applets first in PATH and as root. Say in STATUS.md which of the two.
+Put it in before FINISHED.
