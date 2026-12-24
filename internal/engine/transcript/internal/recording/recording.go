@@ -55,6 +55,7 @@ type recording struct {
 	olderEnd int64
 	base     int64
 	isCut    bool
+	trouble  error
 	changed  chan struct{}
 	finished bool
 	end      int64

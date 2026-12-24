@@ -12,7 +12,7 @@ func (r *recording) Tick() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer r.announce()
-	return errors.Join(r.trim(), r.noteDropped())
+	return errors.Join(r.trim(), r.trouble, r.noteDropped())
 }
 
 func (r *recording) trim() error {
@@ -27,41 +27,84 @@ func (r *recording) trim() error {
 	}
 	defer func() { _ = root.Close() }()
 
-	copyErr := r.replaceOlder(root, size)
+	repeatedErr := r.removeRepeated(root)
+	noteErr := r.noteLabel(root, label{Dropped: r.label.Dropped, Repeated: size})
+	r.trouble = errors.Join(repeatedErr, r.beginHalf(root, size))
+	return noteErr
+}
+
+func (r *recording) removeRepeated(
+	root *os.Root,
+) error {
+	if r.olderEnd <= r.base {
+		return nil
+	}
+	return r.removeOlder(root)
+}
+
+func (r *recording) removeOlder(
+	root *os.Root,
+) error {
+	r.oldest, r.olderEnd = r.base, r.base
+	return removeIfPresent(root, r.name+olderSuffix)
+}
+
+func (r *recording) beginHalf(
+	root *os.Root,
+	size int64,
+) error {
+	end := r.base + size
+	start, err := r.readable(end-r.half, end)
+	if err == nil {
+		err = copyEnd(root, r.name+currentSuffix, r.name+copySuffix, size, end-start)
+	}
+	if err != nil {
+		err = fmt.Errorf("recording: older half: %w", err)
+		return errors.Join(err, removeIfPresent(root, r.name+copySuffix), r.removeOlder(root), r.empty(root, size))
+	}
+	isNoted := r.label.Repeated == size
+	if !isNoted {
+		return r.emptyThenKeep(root, start, size)
+	}
+	return errors.Join(r.keep(root, start, end), r.empty(root, size))
+}
+
+func (r *recording) emptyThenKeep(
+	root *os.Root,
+	start int64,
+	size int64,
+) error {
+	if err := r.empty(root, size); err != nil {
+		return errors.Join(err, removeIfPresent(root, r.name+copySuffix))
+	}
+	return r.keep(root, start, r.base)
+}
+
+func (r *recording) empty(
+	root *os.Root,
+	size int64,
+) error {
 	if err := empty(root, r.name+currentSuffix); err != nil {
-		return errors.Join(copyErr, err)
+		return err
 	}
 	r.base += size
 	if r.olderEnd < r.base {
 		r.oldest, r.olderEnd = r.base, r.base
 	}
-	return copyErr
+	return nil
 }
 
-func (r *recording) replaceOlder(
+func (r *recording) keep(
 	root *os.Root,
-	size int64,
+	start int64,
+	end int64,
 ) error {
-	end := r.base + size
-	noteErr := r.noteLabel(root, label{Dropped: r.label.Dropped, Repeated: size})
-	start, err := r.readable(end-r.half, end)
-	if err == nil {
-		err = copyEnd(root, r.name+currentSuffix, r.name+copySuffix, size, end-start)
-	}
-	if err == nil {
-		err = root.Rename(r.name+copySuffix, r.name+olderSuffix)
-	}
-	if err != nil {
-		r.oldest, r.olderEnd = r.base, r.base
-		return errors.Join(
-			noteErr,
-			fmt.Errorf("recording: older half: %w", err),
-			removeIfPresent(root, r.name+copySuffix),
-			removeIfPresent(root, r.name+olderSuffix),
-		)
+	if err := root.Rename(r.name+copySuffix, r.name+olderSuffix); err != nil {
+		err = fmt.Errorf("recording: older half: %w", err)
+		return errors.Join(err, removeIfPresent(root, r.name+copySuffix), r.removeOlder(root))
 	}
 	r.oldest, r.olderEnd = start, end
-	return noteErr
+	return nil
 }
 
 func (r *recording) noteDropped() error {

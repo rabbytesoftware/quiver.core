@@ -27,11 +27,15 @@ func TestLoad_CoreEndedWhileANewHalfBegan_GivesEachTextOnce(
 		},
 		"before the file was emptied": {
 			"23456789ab", "0123456789ab",
-			recording.Kept{Text: []byte("23456789ab"), Next: 10, Truncated: true},
+			recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true},
 		},
 		"and the program went on printing": {
 			"23456789ab", "0123456789abcd",
-			recording.Kept{Text: []byte("23456789abcd"), Next: 12, Truncated: true},
+			recording.Kept{Text: []byte("23456789abcd"), Next: 14, Truncated: true},
+		},
+		"with an older half of a larger limit": {
+			"much more than there", "0123456789ab",
+			recording.Kept{Text: []byte("much more than there0123456789ab")[12:], Next: 32, Truncated: true},
 		},
 		"after the file was emptied": {
 			"23456789ab", "cd",
@@ -79,10 +83,11 @@ func TestLoad_CoreEndedWhileANewHalfBegan_TheNextTickEndsIt(
 
 	require.NoError(t, rec.Tick())
 
-	want := recording.Kept{Text: []byte("23456789ab"), Next: 10, Truncated: true}
+	want := recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true}
 	assert.Equal(t, want, last(t, rec, everything))
 	again, err := recording.Load(folder, "one", half)
 	require.NoError(t, err)
+	want.Next = 10
 	assert.Equal(t, want, last(t, again, everything))
 	label, err := os.ReadFile(filepath.Join(folder, "one.json"))
 	require.NoError(t, err)

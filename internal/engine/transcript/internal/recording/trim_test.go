@@ -157,3 +157,51 @@ func TestTick_FileCannotBeEmptied_GivesEachTextOnce(
 	require.NoError(t, rec.Tick())
 	assert.Equal(t, recording.Kept{Text: []byte("456789abcd"), Next: 14, Truncated: true}, last(t, rec, everything))
 }
+
+func TestTick_FileCannotBeEmptiedAndCoreEndsInTheNext_GivesEachTextOnce(
+	t *testing.T,
+) {
+	if os.Geteuid() == 0 {
+		t.Skip("nothing is forbidden to root")
+	}
+	folder := t.TempDir()
+	rec, file := create(t, folder, "one")
+	current, older := filepath.Join(folder, "one.log"), filepath.Join(folder, "one.old")
+	write(t, file, "0123456789ab")
+	require.NoError(t, os.Chmod(current, 0o400))
+	require.Error(t, rec.Tick())
+	before, err := os.ReadFile(older)
+	require.NoError(t, err)
+	require.Equal(t, "23456789ab", string(before))
+	require.NoError(t, os.MkdirAll(filepath.Join(folder, "one.tmp", "inside"), 0o700))
+	write(t, file, "cd")
+
+	require.Error(t, rec.Tick())
+
+	assert.NoFileExists(t, older)
+	require.NoError(t, os.RemoveAll(filepath.Join(folder, "one.tmp")))
+	again, err := recording.Load(folder, "one", half)
+	require.NoError(t, err)
+	assert.Equal(t, recording.Kept{Text: []byte("0123456789abcd"), Next: 14}, last(t, again, everything))
+}
+
+func TestTick_NeitherTheLabelNorTheEmptyingWorks_KeepsNoSecondCopy(
+	t *testing.T,
+) {
+	if os.Geteuid() == 0 {
+		t.Skip("nothing is forbidden to root")
+	}
+	folder := t.TempDir()
+	rec, file := create(t, folder, "one")
+	require.NoError(t, os.Mkdir(filepath.Join(folder, "one.json.new"), 0o700))
+	write(t, file, "0123456789ab")
+	require.NoError(t, os.Chmod(filepath.Join(folder, "one.log"), 0o400))
+
+	require.Error(t, rec.Tick())
+
+	want := recording.Kept{Text: []byte("0123456789ab"), Next: 12}
+	assert.Equal(t, want, last(t, rec, everything))
+	again, err := recording.Load(folder, "one", half)
+	require.NoError(t, err)
+	assert.Equal(t, want, last(t, again, everything))
+}

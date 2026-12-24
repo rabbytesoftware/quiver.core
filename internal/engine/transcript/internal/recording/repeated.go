@@ -20,7 +20,8 @@ func (r *recording) leaveOutRepeated(
 		return err
 	}
 	r.isCut = older > 0 || size < repeated
-	if older == 0 || size < repeated {
+	isImpossible := older == 0 || older > repeated || size < repeated
+	if isImpossible {
 		return nil
 	}
 
@@ -33,7 +34,7 @@ func (r *recording) leaveOutRepeated(
 		return err
 	}
 	if bytes.Equal(kept, again) {
-		r.base = older - repeated
+		r.base, r.oldest, r.olderEnd = 0, repeated-older, repeated
 	}
 	return nil
 }
