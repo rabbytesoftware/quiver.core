@@ -1,5 +1,5 @@
-FINISHED 39331dede042003f0b130370d0334a8464430f50
-2026-12-24T21:06:57Z
+WORKING the ten points of LEAD.md (20:31Z and 20:46Z); what is below is the state at 39331ded
+2026-12-24T21:07:27Z
 
 ## Open questions
 
