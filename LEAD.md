@@ -62,3 +62,9 @@ From the review of the code at b504a7fb; with 11 to 18 and the note on layout th
 25. The one file is asked by its hash, tested only against a server that allows any. Try it once by hand against github.com and gitlab.com with a public repository and write the answer in STATUS.md; whoever refuses gets the whole snapshot within the bounds, with a test for that way.
 26. Layout: discovery/discovery.go:315 is at depth 4; discovery_test.go:107 keeps an old comment on a changed type; scratch's `New` returns an exported struct; core/throttle is missing in the table of docs/spec/architecture.md §7.
 STATUS.md for the end: what a clone costs now (time, memory, disk), and whether the named pipe of Windows can have the same race.
+
+## 22:50Z
+At 40c918ac (atlantis-pr-misc-runaway) and 4f2162a4, layout the rules don't allow is left, partly from the earlier note and point 26. Mend on both branches. Paths from internal/.
+- Too deep: engine/manifold/resolver/resolvers/internal/repofile/internal/scratch/sweep.go:23; app/repositories/discovery/discovery.go:306 verifyUntil. Tests at 4 levels: scratch/budget_test.go:27, scratch/pack_test.go:37, repofile/source_test.go:33, repofile/repofile_test.go:261, resolvers/host_busy_error_test.go:96, resolvers/http_test.go:507, engine/manifold/manifold_test.go (TestResolveArrowAtCommit_WhatTheRefCannotChange_IsAskedOnce).
+- One parameter a line: the function literal in resolvers/http_test.go:481.
+- Only on atlantis-pr-misc-runaway: engine/container.go New changed, so its signature (line 110) and comments (109, 116, 164, 196) follow the rules too.
