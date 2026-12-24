@@ -1040,16 +1040,20 @@ func TestBegin_OneRunIsAssembledAndBegunBeforeTheNext(
 			return domainRuntime.ResolvedExecution{}, err
 		},
 	}, absent)
-	begun := make(chan error, 2)
-	begin := func() { begun <- repo.BeginExecution(t.Context(), testNs(), domain.MethodExecute, nil) }
+	first, second := make(chan error, 1), make(chan error, 1)
+	begin := func(
+		begun chan<- error,
+	) {
+		begun <- repo.BeginExecution(t.Context(), testNs(), domain.MethodExecute, nil)
+	}
 
-	go begin()
+	go begin(first)
 	<-assembling
-	go begin()
+	go begin(second)
 	close(goOn)
 
-	require.NoError(t, <-begun)
-	require.ErrorIs(t, <-begun, apperrors.ErrStateViolation)
+	require.NoError(t, <-first)
+	require.ErrorIs(t, <-second, apperrors.ErrStateViolation)
 	assert.Equal(t, []domain.ArrowState{domain.ArrowStateReady, domain.ArrowStateRunning}, []domain.ArrowState{<-states, <-states})
 }
 
