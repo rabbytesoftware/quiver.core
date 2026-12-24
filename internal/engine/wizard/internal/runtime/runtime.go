@@ -168,15 +168,7 @@ func (r *runtime) Identify(
 func (r *runtime) BeganAt(
 	pid int,
 ) (time.Time, error) {
-	process, err := r.list.Identify(pid)
-	if err != nil {
-		return time.Time{}, err
-	}
-	entries := r.list.Describe([]domainRuntime.ProcessID{process})
-	if len(entries) == 0 {
-		return time.Time{}, ErrNobody
-	}
-	return proclist.BeganAt(entries[0])
+	return r.list.BeganAt(pid)
 }
 
 func (r *runtime) FolderOf(

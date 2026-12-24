@@ -57,6 +57,19 @@ func (darwin) Identify(
 	return identityOf(proc), nil
 }
 
+func (darwin) BeganAt(
+	pid int,
+) (time.Time, error) {
+	proc, err := find(pid)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if proc.Proc.P_stat == zombie {
+		return time.Time{}, fmt.Errorf("%w: %d", ErrNotRunning, pid)
+	}
+	return startOf(proc), nil
+}
+
 func (darwin) IsRunning(
 	process domainRuntime.ProcessID,
 ) bool {

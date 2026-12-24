@@ -57,6 +57,25 @@ func (system) Identify(
 	return identityOf(pid, started), nil
 }
 
+func (system) BeganAt(
+	pid int,
+) (time.Time, error) {
+	process, err := open(pid)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer func() { _ = windows.CloseHandle(process) }()
+
+	state, err := windows.WaitForSingleObject(process, 0)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("proclist: whether %d has ended: %w", pid, err)
+	}
+	if state != uint32(windows.WAIT_TIMEOUT) {
+		return time.Time{}, fmt.Errorf("%w: %d", ErrNotRunning, pid)
+	}
+	return startOf(process)
+}
+
 func (system) IsRunning(
 	process domainRuntime.ProcessID,
 ) bool {

@@ -301,6 +301,19 @@ func TestStop_TheNumberIsTakenByOneThatCannotBeRead_IsNotStopped(
 	assert.Equal(t, 1, refusalsOf(exec))
 }
 
+func answering(
+	recognition models.Recognition,
+	asked *models.RecogniseRequest,
+) Recognise {
+	return func(
+		_ context.Context,
+		request models.RecogniseRequest,
+	) (domainRuntime.Process, models.Recognition) {
+		*asked = request
+		return recorded, recognition
+	}
+}
+
 func TestStop_ItIsKnownWhoseTheNumberIs(
 	t *testing.T,
 ) {
@@ -320,17 +333,10 @@ func TestStop_ItIsKnownWhoseTheNumberIs(
 			t *testing.T,
 		) {
 			var asked models.RecogniseRequest
-			recognise := func(
-				_ context.Context,
-				request models.RecogniseRequest,
-			) (domainRuntime.Process, models.Recognition) {
-				asked = request
-				return recorded, tc.recognition
-			}
 			programs := &fakeRuntime{program: &fakeProgram{isRunning: true, endsOn: domainstep.SignalKindGraceful}}
 			exec := models.NewExecution(2)
 
-			outcome := New(fakeRunner{run: signalsAndSays}, programs, recognise).Stop(t.Context(), req, nil, exec)
+			outcome := New(fakeRunner{run: signalsAndSays}, programs, answering(tc.recognition, &asked)).Stop(t.Context(), req, nil, exec)
 
 			assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, outcome)
 			assert.Equal(t, models.RecogniseRequest{PID: 42, WorkDir: "/arrow", Before: at}, asked)

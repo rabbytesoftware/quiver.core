@@ -2,6 +2,7 @@ package proclist
 
 import (
 	"context"
+	"time"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -13,6 +14,9 @@ type Proclist interface {
 	Identify(
 		pid int,
 	) (domainRuntime.ProcessID, error)
+	BeganAt(
+		pid int,
+	) (time.Time, error)
 	IsRunning(
 		process domainRuntime.ProcessID,
 	) bool

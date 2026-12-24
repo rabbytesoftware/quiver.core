@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,7 +17,10 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 )
 
-const waitEnv = "QUIVER_PROCLIST_WAITER"
+const (
+	waitEnv  = "QUIVER_PROCLIST_WAITER"
+	rounding = 2 * time.Second
+)
 
 func TestMain(
 	m *testing.M,
@@ -156,4 +160,20 @@ func TestIdentify_NoSuchProcess_SaysSo(
 		assert.ErrorIs(t, err, proclist.ErrNotRunning)
 		assert.False(t, proclist.New().IsRunning(domainRuntime.ProcessID{PID: pid, Birth: "1"}))
 	}
+}
+
+func TestBeganAt_IsTheTimeOfTheClock(
+	t *testing.T,
+) {
+	before := time.Now()
+	child, end := startWaiter(t, copyOfThisProgram(t, t.TempDir()))
+
+	began, err := proclist.New().BeganAt(child.Process.Pid)
+	require.NoError(t, err)
+	assert.WithinRange(t, began, before.Add(-rounding), time.Now().Add(rounding))
+
+	end()
+	gone, err := proclist.New().BeganAt(child.Process.Pid)
+	require.ErrorIs(t, err, proclist.ErrNotRunning)
+	assert.True(t, gone.IsZero())
 }
