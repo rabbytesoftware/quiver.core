@@ -64,7 +64,7 @@ func refuseLargeObjects(
 		if err != nil {
 			return err
 		}
-		if size > uint64(limit) {
+		if size > uint64(max(limit, 0)) {
 			return fmt.Errorf("%w: one file of %d bytes", ErrFull, size)
 		}
 	}
