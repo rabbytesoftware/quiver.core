@@ -209,3 +209,9 @@ From the review of the code at 432e2fdb; the one of the behaviour still runs. No
 The review of the behaviour agrees with 432e2fdb. One rare one, with 51 to 56:
 57. turned_runtime.go:42: cancelling a lost job waits for a begin of any arrow that is under way, goes on waiting when whoever asked has left, and new begins queue behind it. One turn for each arrow, and the wait ends with the context.
 Then the full checks and FINISHED. That hash is joined.
+
+## 22:52Z
+030ee638 is taken; it is reviewed and joined now. Two points are left, as a small last state on top of it:
+58. The rest of 56: the target was recorded before Core was asked to stop, the swap is rolled back afterwards, and the job already says done. A job never says done for what is undone. Either the job is finished only when nothing can roll the swap back any more, or the rollback itself takes the job's end back to what happened (failed, with the end of Core as its reason), also when that is only seen at the next start, in the same step that puts the row right. Choose the one that has one owner and no second write that Core's end can lose. Test: Core ends exactly between the record and the end of the swap, then starts again; the job, the row and the files say the same.
+59. `quiver update` that can't tell a Core that left from a network that broke both streams within five seconds: it says only what it knows. When Core answers again it asks which version runs and tells that; when it doesn't, it says that the connection was lost and that the update may have gone on, with a failing exit code. Test both.
+The shutdown case of 56 against a whole Core belongs to 58's test if that can be done without a wait on time.
