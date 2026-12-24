@@ -8,14 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
-	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func TestClearVersionOutdated_Metadata(t *testing.T) {
 	ns := testNs()
-	cmd := runtimecmds.ClearVersionOutdated{Namespace: ns}
+	cmd := commands.ClearVersionOutdated{Namespace: ns}
 
 	assert.Equal(t, ns.String(), cmd.AggregateID())
 	assert.Equal(t, "runtime.outdated_cleared."+ns.String(), cmd.EventName())
@@ -26,7 +25,7 @@ func TestClearVersionOutdated_FromOutdated_SetsReady(t *testing.T) {
 	ns := testNs()
 	ret := &domainRuntime.Return{Method: domain.MethodInstall}
 	current := &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateOutdated, LastReturn: ret}
-	cmd := runtimecmds.ClearVersionOutdated{Namespace: ns}
+	cmd := commands.ClearVersionOutdated{Namespace: ns}
 
 	require.NoError(t, cmd.Validate(current))
 	next := cmd.EmitEvent(current)
@@ -49,7 +48,7 @@ func TestClearVersionOutdated_Validate_RejectsPendingDepSync(t *testing.T) {
 		PendingDepSync: &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{"a/b/c@v1"}},
 	}
 
-	err := runtimecmds.ClearVersionOutdated{Namespace: ns}.Validate(current)
+	err := commands.ClearVersionOutdated{Namespace: ns}.Validate(current)
 
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
@@ -65,14 +64,14 @@ func TestClearVersionOutdated_Validate_RejectsEmptyPendingDepSync(t *testing.T) 
 		PendingDepSync: &domainRuntime.DepSyncInfo{},
 	}
 
-	err := runtimecmds.ClearVersionOutdated{Namespace: ns}.Validate(current)
+	err := commands.ClearVersionOutdated{Namespace: ns}.Validate(current)
 
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 }
 
 func TestClearVersionOutdated_Validate_RejectsNoAggregate(t *testing.T) {
-	cmd := runtimecmds.ClearVersionOutdated{Namespace: testNs()}
+	cmd := commands.ClearVersionOutdated{Namespace: testNs()}
 
 	require.Error(t, cmd.Validate(nil))
 	assert.True(t, isValidationErr(cmd.Validate(nil)))
@@ -90,7 +89,7 @@ func TestClearVersionOutdated_Validate_RejectsInFlightExecution(t *testing.T) {
 		Execution: &domainRuntime.Execution{ID: "exec-1"},
 	}
 
-	err := runtimecmds.ClearVersionOutdated{Namespace: ns}.Validate(current)
+	err := commands.ClearVersionOutdated{Namespace: ns}.Validate(current)
 
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
@@ -114,7 +113,7 @@ func TestClearVersionOutdated_Validate_RejectsOtherStates(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := runtimecmds.ClearVersionOutdated{Namespace: ns}.Validate(
+			err := commands.ClearVersionOutdated{Namespace: ns}.Validate(
 				&domainRuntime.ArrowRuntime{Ref: ns, State: tc.state},
 			)
 
@@ -129,10 +128,10 @@ func TestClearVersionOutdated_ThroughAsynx_OutdatedBecomesReady(t *testing.T) {
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
 
-	_, err := ax.SendWait(context.Background(), runtimecmds.MarkVersionOutdated{Namespace: ns})
+	_, err := ax.SendWait(context.Background(), commands.MarkVersionOutdated{Namespace: ns})
 	require.NoError(t, err)
 
-	_, err = ax.SendWait(context.Background(), runtimecmds.ClearVersionOutdated{Namespace: ns})
+	_, err = ax.SendWait(context.Background(), commands.ClearVersionOutdated{Namespace: ns})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
@@ -147,13 +146,13 @@ func TestClearVersionOutdated_ThroughAsynx_DepSyncOutdated_Refused(t *testing.T)
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
 
-	_, err := ax.SendWait(context.Background(), runtimecmds.MarkOutdated{
+	_, err := ax.SendWait(context.Background(), commands.MarkOutdated{
 		Namespace: ns,
 		AddedDeps: []domain.Namespace{"a/b/c@v1"},
 	})
 	require.NoError(t, err)
 
-	_, err = ax.SendWait(context.Background(), runtimecmds.ClearVersionOutdated{Namespace: ns})
+	_, err = ax.SendWait(context.Background(), commands.ClearVersionOutdated{Namespace: ns})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 
