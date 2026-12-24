@@ -372,14 +372,18 @@ func TestRuntimeExecute_Update_Failures(
 			err := uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, nil)
 
 			require.ErrorIs(t, err, boom)
-			if tc.wantLog == nil {
-				assert.NotContains(t, f.log.all(), "begin update")
-			} else {
-				assert.Equal(t, tc.wantLog, f.log.all())
-			}
+			assert.Equal(t, tc.wantLog, f.log.all())
 			_, kept := uc.targets.Take(rollingRow)
 			assert.False(t, kept, "an update that never began leaves no target behind")
 		})
+	}
+}
+
+func rowInstalledAt(
+	commit string,
+) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	return func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: commit}}, nil
 	}
 }
 
@@ -389,10 +393,10 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 	boom := errors.New("boom")
 
 	testCases := []struct {
-		name        string
-		arrange     func(f *bracketFixture, cancel context.CancelFunc)
-		wantErr     error
-		wantRestore bool
+		name         string
+		arrange      func(f *bracketFixture, cancel context.CancelFunc)
+		wantErr      error
+		wantRestores []bool
 	}{
 		{
 			name: "stop fails before anything is staged",
@@ -424,8 +428,8 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 					return boom
 				}
 			},
-			wantErr:     boom,
-			wantRestore: true,
+			wantErr:      boom,
+			wantRestores: []bool{true},
 		},
 		{
 			name: "a gained dependency fails to sync",
@@ -435,8 +439,8 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 					return nil, boom
 				}
 			},
-			wantErr:     boom,
-			wantRestore: true,
+			wantErr:      boom,
+			wantRestores: []bool{true},
 		},
 		{
 			name: "the update cannot begin",
@@ -445,8 +449,8 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 					return boom
 				}
 			},
-			wantErr:     boom,
-			wantRestore: true,
+			wantErr:      boom,
+			wantRestores: []bool{true},
 		},
 		{
 			name: "the caller gives up after staging",
@@ -456,8 +460,8 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 					return ctx.Err()
 				}
 			},
-			wantErr:     context.Canceled,
-			wantRestore: true,
+			wantErr:      context.Canceled,
+			wantRestores: []bool{true},
 		},
 	}
 
@@ -465,9 +469,7 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 		t.Run(tc.name, func(t *testing.T) {
 			target := rollingTarget()
 			f := newBracketFixture(domain.ArrowStateReady, &target)
-			f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-				return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: "c1"}}, nil
-			}
+			f.arrow.GetFn = rowInstalledAt("c1")
 			restores := recordRestores(f, "c1")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -476,11 +478,7 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 			err := f.usecase().Execute(ctx, rollingRow, domain.MethodUpdate, nil)
 
 			require.ErrorIs(t, err, tc.wantErr)
-			want := []bool{}
-			if tc.wantRestore {
-				want = []bool{true}
-			}
-			assert.Equal(t, want, *restores, "the installed manifest is restored once, under a context that still runs")
+			assert.ElementsMatch(t, tc.wantRestores, *restores, "the installed manifest is restored once, under a context that still runs")
 		})
 	}
 }
