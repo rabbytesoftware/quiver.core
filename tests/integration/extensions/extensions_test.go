@@ -280,3 +280,76 @@ func (s *ExtensionsSuite) TestExtensions_OneNamedAsAToolNeedsItsParentToo() {
 	s.Equal("extension_parent_missing", job.Failure.Code)
 	s.Equal(string(domain.ArrowStateAbsent), s.detail(app).State)
 }
+
+func (s *ExtensionsSuite) resolved(
+	ns string,
+) (installed string, ahead string) {
+	detail := s.detail(ns)
+	if detail.Available == nil {
+		return detail.ResolvedRef, ""
+	}
+	return detail.ResolvedRef, detail.Available.Ref
+}
+
+func (s *ExtensionsSuite) TestExtensions_TheNewestReleaseThatFitsIsTaken() {
+	server := s.publish("ext-server", parent("v1.0.0", takingAddOns))
+	maps := s.publish("ext-maps", addOn("v1.0.0", "maps"))
+	skins := s.publish("ext-skins", addOn("v1.0.0", "skins"))
+	s.boot()
+	s.add(server)
+	s.add(skins)
+	s.finish(server, "install")
+
+	s.release("ext-maps", "v1.1.0", addOn("v1.1.0", "roads"))
+	s.release("ext-maps", "v1.2.0", addOn("v1.2.0", "a b"))
+	s.add(maps)
+	installed, ahead := s.resolved(maps)
+	s.Equal([]string{"v1.1.0", "v1.2.0"}, []string{installed, ahead})
+
+	s.release("ext-skins", "v1.1.0", addOn("v1.1.0", "paint"))
+	s.release("ext-skins", "v1.2.0", addOn("v1.2.0", "a b"))
+	s.typed.CheckAvailable(skins)
+	s.finish(skins, "install")
+	installed, ahead = s.resolved(skins)
+	s.Equal([]string{"v1.1.0", "v1.2.0"}, []string{installed, ahead})
+	s.True(s.isThere(filepath.Join(s.detail(skins).LastReturn.Variables[domain.VarParentPath], "paint")))
+
+	s.publish("ext-odd", addOn("v1.0.0", "a b"))
+	refused := s.refusalOf(s.env.Client(s.T()).Add(kit.NSFor("quiver-test/ext-odd", "stable")))
+	s.Equal("extension_not_accepted", refused.Code)
+}
+
+func (s *ExtensionsSuite) TestExtensions_OneNamedAsAToolJoinsItsInstalledParent() {
+	server := s.publish("ext-server", parent("v1.0.0", takingAddOns))
+	maps := s.publish("ext-tool", addOn("v1.0.0", "maps"))
+	app := s.publish("ext-app", using(maps))
+	s.boot()
+	s.add(server)
+	s.finish(server, "install")
+	s.add(app)
+
+	s.finish(app, "install")
+
+	s.Equal(server, s.detail(maps).Parent)
+	needed := s.refusalOf(s.env.Client(s.T()).Uninstall(server, nil))
+	s.Equal("extension_removal_failed", needed.Code)
+	s.Equal([]any{maps}, needed.Detail["namespaces"])
+}
+
+func (s *ExtensionsSuite) TestExtensions_AFolderTheShellReadsIsNoPartOfACommand() {
+	const tag = "v1.0.0;touch${IFS}made-by-a-name"
+	s.Repos.Set("quiver-test/ext-server", kit.BuildTaggedRepo(s.T(), tag, parent("v1.0.0", takingAddOns)))
+	server := kit.NSFor("quiver-test/ext-server", tag)
+	maps := s.publish("ext-maps", addOn("v1.0.0", "maps"))
+	s.boot()
+	s.add(server)
+	s.add(maps)
+	s.finish(server, "install")
+
+	refused := s.refusalOf(s.env.Client(s.T()).Install(maps, nil))
+
+	s.Equal("extension_not_accepted", refused.Code)
+	problem := refused.Detail["problems"].([]any)[0].(map[string]any)
+	s.Equal("value_not_plain", problem["rule"])
+	s.Equal(string(domain.ArrowStateAbsent), s.detail(maps).State)
+}
