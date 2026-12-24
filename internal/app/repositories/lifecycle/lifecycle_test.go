@@ -65,7 +65,12 @@ func (h *harness) follow(
 	t *testing.T,
 ) {
 	t.Helper()
-	require.NoError(t, h.queue.OnChanged(func(_ context.Context, queue downloadjob.Queue) { h.changes <- queue }))
+	require.NoError(t, h.queue.OnChanged(func(
+		_ context.Context,
+		queue downloadjob.Queue,
+	) {
+		h.changes <- queue
+	}))
 	h.ready()
 }
 

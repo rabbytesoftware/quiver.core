@@ -92,14 +92,23 @@ func versioned(
 func (s *DownloadsSuite) TestRestart_KilledWhileUpdating_TheInstalledVersionIsThereAsItWas() {
 	testCases := []struct {
 		name  string
-		vault func(home, ns string)
+		vault func(
+			home string,
+			ns string,
+		)
 	}{
-		{"the vault has its manifest", func(string, string) {}},
+		{"the vault has its manifest", s.keepVaultFiles},
 		{"the vault has lost its manifest", s.loseVaultFiles},
 	}
 	for _, tc := range testCases {
 		s.Run(tc.name, func() { s.checkKilledWhileUpdating(tc.vault) })
 	}
+}
+
+func (s *DownloadsSuite) keepVaultFiles(
+	_ string,
+	_ string,
+) {
 }
 
 func (s *DownloadsSuite) loseVaultFiles(
@@ -115,7 +124,10 @@ func (s *DownloadsSuite) loseVaultFiles(
 }
 
 func (s *DownloadsSuite) checkKilledWhileUpdating(
-	whileDead func(home, ns string),
+	whileDead func(
+		home string,
+		ns string,
+	),
 ) {
 	files, host := kit.NewFileServer(s.T()), &quietHost{}
 	url, release := files.ServeHalf("held", contentOf("held"))

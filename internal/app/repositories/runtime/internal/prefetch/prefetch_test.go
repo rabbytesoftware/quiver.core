@@ -35,7 +35,12 @@ func resolvingTo(
 	err error,
 ) prefetch.Assembler {
 	return &runtimeMocks.MockAssembler{
-		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (domainRuntime.ResolvedExecution, error) {
+		AssembleFn: func(
+			context.Context,
+			domain.Namespace,
+			string,
+			map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
 			return resolved, err
 		},
 	}

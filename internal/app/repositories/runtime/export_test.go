@@ -21,9 +21,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-// Re-export for tests.
-type ResolvedExecution = domainRuntime.ResolvedExecution
-
 func NewTestable(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,

@@ -79,8 +79,13 @@ func newTestAsynxRuntime(t *testing.T) asynx.Asynx[domainRuntime.ArrowRuntime] {
 
 func successAssembler() *runtimeMocks.MockAssembler {
 	return &runtimeMocks.MockAssembler{
-		AssembleFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) (runtime.ResolvedExecution, error) {
-			return runtime.ResolvedExecution{
+		AssembleFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			_ string,
+			_ map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
+			return domainRuntime.ResolvedExecution{
 				Steps: domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
 			}, nil
 		},

@@ -15,7 +15,10 @@ func TestManifestOf_TheOneOfTheOrderComesFirst(
 	t *testing.T,
 ) {
 	recorded, ordered := &domain.Arrow{Readme: "recorded"}, &domain.Arrow{Readme: "ordered"}
-	getArrow := assemblerinternal.GetArrowFn(func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	getArrow := assemblerinternal.GetArrowFn(func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, error) {
 		return recorded, assert.AnError
 	})
 

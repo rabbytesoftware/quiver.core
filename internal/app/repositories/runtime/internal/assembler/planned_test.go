@@ -105,7 +105,12 @@ func TestNewPlanned_AddsTheStepsTheWizardPlans(
 	}
 	assembled := domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)}
 	inner := &runtimeMocks.MockAssembler{
-		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (domainRuntime.ResolvedExecution, error) {
+		AssembleFn: func(
+			context.Context,
+			domain.Namespace,
+			string,
+			map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
 			return domainRuntime.ResolvedExecution{Steps: assembled, WorkDir: "/work"}, nil
 		},
 	}
@@ -156,7 +161,12 @@ func assemblingFails(
 	err error,
 ) *runtimeMocks.MockAssembler {
 	return &runtimeMocks.MockAssembler{
-		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (domainRuntime.ResolvedExecution, error) {
+		AssembleFn: func(
+			context.Context,
+			domain.Namespace,
+			string,
+			map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
 			return domainRuntime.ResolvedExecution{}, err
 		},
 	}

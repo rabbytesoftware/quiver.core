@@ -42,7 +42,12 @@ func newTestAsynxRuntime(
 
 func successAssembler() *runtimeMocks.MockAssembler {
 	return &runtimeMocks.MockAssembler{
-		AssembleFn: func(_ context.Context, _ domain.Namespace, _ string, _ map[string]string) (domainRuntime.ResolvedExecution, error) {
+		AssembleFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			_ string,
+			_ map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
 			return domainRuntime.ResolvedExecution{
 				Steps: domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
 			}, nil
@@ -910,7 +915,12 @@ func TestBeginStop_WithoutSteps_AsksTheProgramToQuit(
 
 func opensGamePort() *runtimeMocks.MockAssembler {
 	return &runtimeMocks.MockAssembler{
-		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (domainRuntime.ResolvedExecution, error) {
+		AssembleFn: func(
+			context.Context,
+			domain.Namespace,
+			string,
+			map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
 			return domainRuntime.ResolvedExecution{Opens: []string{"GAME_PORT"}, WorkDir: "/arrows/game"}, nil
 		},
 	}
@@ -999,7 +1009,12 @@ func TestBegin_OneRunIsAssembledAndBegunBeforeTheNext(
 	assembling, goOn := make(chan struct{}, 2), make(chan struct{})
 	states := make(chan domain.ArrowState, 2)
 	repo := launch.New(axRuntime, &runtimeMocks.MockAssembler{
-		AssembleFn: func(ctx context.Context, ns domain.Namespace, _ string, _ map[string]string) (domainRuntime.ResolvedExecution, error) {
+		AssembleFn: func(
+			ctx context.Context,
+			ns domain.Namespace,
+			_ string,
+			_ map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
 			assembling <- struct{}{}
 			<-goOn
 			row, err := axRuntime.Get(ctx, ns.String())
