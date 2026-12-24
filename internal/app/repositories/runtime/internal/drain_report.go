@@ -12,14 +12,14 @@ type drainReport struct {
 	checksumMismatch bool
 	surfaceReleased  bool
 	goesOn           bool
-	unended          *domainRuntime.Process
+	unended          domainRuntime.Processes
 }
 
 func (r *drainReport) observe(
 	evt wizardPkg.Event,
 ) {
 	if evt.Kind == wizardPkg.EventKindUnended {
-		r.unended = &evt.Process
+		r.unended = r.unended.With(evt.Process)
 	}
 	if evt.Kind != wizardPkg.EventKindStepFailed {
 		return

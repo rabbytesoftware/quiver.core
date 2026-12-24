@@ -303,11 +303,12 @@ func New(
 			axRuntime, w, v, listArrows, os, appwatch.Every(appwatch.Interval(appWatchInterval)),
 		),
 	}
+	repo.recovery = runtimeinternal.NewRecovery(axRuntime, w)
 	repo.exposure = exposure.New(nb, repo.GetRuntime)
 	repo.RunList = runlist.New(listRuntimeAggregates, repo.GetRuntime)
 	repo.stopping = stopping.New(repo.GetState)
 	repo.Remnant = remnant.New(repo.GetRuntime, w)
-	repo.Launch = launch.Guarded(launch.New(axRuntime, planned, repo.GetRuntime), repo.RequireEnded, repo.settle)
+	repo.Launch = launch.Guarded(launch.New(axRuntime, planned, repo.GetRuntime), repo.RequireEnded, repo.Settle)
 	repo.Prefetch = prefetch.New(planned, w)
 	repo.printout = printout.New(transcript)
 	repo.Output = repo.printout
@@ -324,6 +325,7 @@ func New(
 		Drains:                repo.drains,
 		FollowPorts:           repo.exposure.Follow,
 		StateChanged:          repo.stopping.Changed,
+		PutOff:                repo.recovery.PutOff,
 	}
 
 	if err := repo.react(); err != nil {
@@ -336,7 +338,7 @@ func New(
 func (s *runtimeRepository) react() error {
 	return errors.Join(
 		runtimeinternal.RegisterReactions(s.axRuntime, s.reactions, s.wizard),
-		siderun.SideRun(s.axRuntime, s.wizard, s.printout, s.drains, s.exposure.Follow),
+		siderun.SideRun(s.axRuntime, s.wizard, s.printout, s.drains, s.exposure.Follow, s.recovery.PutOff),
 	)
 }
 
@@ -364,10 +366,8 @@ func (s *runtimeRepository) Start(
 		ns domain.Namespace,
 	) error,
 ) {
-	s.recovery = runtimeinternal.NewRecovery(s.axRuntime, s.wizard,
-		runtimeinternal.WithHooks(s.reactions), runtimeinternal.WithLateEnds(endedLate),
-		runtimeinternal.WithTakenAway(takenAway))
-	s.recovery.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates)
+	s.recovery.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates,
+		runtimeinternal.WithHooks(s.reactions), runtimeinternal.WithLateEnds(endedLate), runtimeinternal.WithTakenAway(takenAway))
 	s.exposure.StartRenewal(ctx)
 }
 

@@ -48,27 +48,12 @@ func TestEndRun_NothingStopsIt_IsSuperseded(
 func TestEndRun_RemembersAProgramThatCouldNotBeEnded(
 	t *testing.T,
 ) {
-	before, now := &domainRuntime.Process{HasInterface: true}, &domainRuntime.Process{}
-	tests := map[string]struct {
-		before *domainRuntime.Process
-		now    *domainRuntime.Process
-		want   *domainRuntime.Process
-	}{
-		"everything ended":  {},
-		"this one lives":    {nil, now, now},
-		"an earlier one":    {before, nil, before},
-		"the newest counts": {before, now, now},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(
-			t *testing.T,
-		) {
-			row := stoppingRow(busyRow(domain.ArrowStateRunning, domain.MethodExecute))
-			row.Unended = tc.before
+	before, now := started(1), started(2)
+	row := stoppingRow(busyRow(domain.ArrowStateRunning, domain.MethodExecute))
+	row.Unended = domainRuntime.Processes{before}
+	cmd := stop.EndRun{Namespace: testNs(), ExecutionID: "main"}
 
-			got := stop.EndRun{Namespace: testNs(), ExecutionID: "main", Unended: tc.now}.EmitEvent(&row)
-
-			assert.Same(t, tc.want, got.Unended)
-		})
-	}
+	assert.Equal(t, domainRuntime.Processes{before}, cmd.EmitEvent(&row).Unended)
+	cmd.Unended = domainRuntime.Processes{now}
+	assert.Equal(t, domainRuntime.Processes{before, now}, cmd.EmitEvent(&row).Unended)
 }

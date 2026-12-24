@@ -45,6 +45,7 @@ func NewTestable(
 		opens:                 openport.NoPorts,
 		os:                    domain.CurrentOS(),
 	}
+	repo.recovery = runtimeinternal.NewRecovery(axRuntime, w)
 	repo.exposure = exposure.New(repo.nb, repo.GetRuntime)
 	repo.stopping = stopping.New(repo.GetState)
 	repo.Launch = launch.New(axRuntime, asm, repo.GetRuntime)
@@ -58,6 +59,7 @@ func NewTestable(
 		Drains:          repo.drains,
 		FollowPorts:     repo.exposure.Follow,
 		StateChanged:    repo.stopping.Changed,
+		PutOff:          repo.recovery.PutOff,
 	}
 	if len(reconcileVersionBadge) > 0 {
 		repo.reactions.ReconcileVersionBadge = reconcileVersionBadge[0]

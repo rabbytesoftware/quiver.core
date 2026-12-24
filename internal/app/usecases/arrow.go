@@ -179,9 +179,13 @@ func (u *arrowUsecase) requireAtRest(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
+	unsettled := u.runtime.Settle(ctx, ns)
 	state, err := u.runtime.GetState(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("get state: %w", err)
+	}
+	if unsettled != nil {
+		return fmt.Errorf("settle what its last run left: %w", unsettled)
 	}
 	if state.IsActive() {
 		return apperrors.ErrStateViolation

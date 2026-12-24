@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -346,7 +348,7 @@ func TestDrain_AStepWhoseProgramCouldNotBeEnded_IsRemembered(
 	got, err := ax.Get(t.Context(), testNs().String())
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateAbsent, got.State)
-	assert.Equal(t, &living, got.Unended)
+	assert.Equal(t, domainRuntime.Processes{living}, got.Unended)
 }
 
 func TestDrain_AProgramThatCouldNotBeEnded_IsRememberedDuringAStop(
@@ -367,7 +369,7 @@ func TestDrain_AProgramThatCouldNotBeEnded_IsRememberedDuringAStop(
 	got, err := ax.Get(t.Context(), testNs().String())
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateStopping, got.State)
-	assert.Equal(t, &living, got.Unended)
+	assert.Equal(t, domainRuntime.Processes{living}, got.Unended)
 }
 
 func TestDrain_AProgramThatCouldNotBeEnded_IsRememberedAfterItsRunLeftTheRow(
@@ -391,8 +393,112 @@ func TestDrain_AProgramThatCouldNotBeEnded_IsRememberedAfterItsRunLeftTheRow(
 		noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, ax)
 
 	want := before
-	want.Unended = &living
+	want.Unended = domainRuntime.Processes{living}
 	got, err := ax.Get(t.Context(), testNs().String())
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
+}
+
+type putOffs struct {
+	again []func(ctx context.Context)
+}
+
+func (p *putOffs) add(
+	_ context.Context,
+	_ domain.Namespace,
+	_ error,
+	again func(
+		ctx context.Context,
+	),
+) {
+	p.again = append(p.again, again)
+}
+
+func (p *putOffs) doAgain(
+	ctx context.Context,
+) {
+	waiting := p.again
+	p.again = nil
+	for _, again := range waiting {
+		again(ctx)
+	}
+}
+
+func TestDrain_AnEndThatCannotBeWritten_IsWrittenLater(
+	t *testing.T,
+) {
+	stopIt := stop.Begin{Namespace: testNs(), ExecutionID: "stop"}
+	endIt := commands.EndExecution{Namespace: testNs(), ExecutionID: testExecutionID, Outcome: domainRuntime.ExecutionOutcomeCancelled}
+	tests := map[string]struct {
+		before asynxModels.Command[domainRuntime.ArrowRuntime]
+		want   domain.ArrowState
+	}{
+		"the end of the run":               {nil, domain.ArrowStateReady},
+		"the end of a run that is stopped": {stopIt, domain.ArrowStateStopping},
+		"a program of a run that is gone":  {endIt, domain.ArrowStateReady},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			store, waiting := &refusingStore{Asynx: newTestAsynxRuntimeForHooks(t)}, &putOffs{}
+			seedRunningRuntimeForHooks(t, store, testNs())
+			sendIfAny(t, store, tc.before)
+			hurtWriting(store, true)
+			living := started(43)
+			exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+			exec.emit(wizard.Event{Kind: wizard.EventKindUnended, Process: living})
+			exec.close()
+			runtimeinternal.DrainExecutionWithHooks(t.Context(), exec, testNs().String(), testExecutionID, domain.MethodExecute,
+				runtimeinternal.CatalogHooks{PutOff: waiting.add}, store)
+			waiting.doAgain(t.Context())
+			require.Len(t, waiting.again, 1, "it fails again and is kept")
+
+			hurtWriting(store, false)
+			waiting.doAgain(t.Context())
+
+			got, err := store.Get(t.Context(), testNs().String())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.State)
+			assert.Equal(t, domainRuntime.Processes{living}, got.Unended)
+			assert.Empty(t, waiting.again)
+		})
+	}
+}
+
+func sendIfAny(
+	t *testing.T,
+	store *refusingStore,
+	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
+) {
+	t.Helper()
+	if cmd == nil {
+		return
+	}
+	_, err := store.SendWait(t.Context(), cmd)
+	require.NoError(t, err)
+}
+
+func TestDrain_AStampThatFails_IsPutOff(
+	t *testing.T,
+) {
+	ax, waiting, stamped := newTestAsynxRuntimeForHooks(t), &putOffs{}, []time.Time{}
+	seedRunningRuntimeForHooks(t, ax, testNs())
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.close()
+	hooks := runtimeinternal.CatalogHooks{PutOff: waiting.add, MarkLastUsed: func(
+		_ context.Context,
+		_ domain.Namespace,
+		at time.Time,
+	) error {
+		stamped = append(stamped, at)
+		return map[int]error{1: assert.AnError}[len(stamped)]
+	}}
+
+	runtimeinternal.DrainExecutionWithHooks(t.Context(), exec, testNs().String(), testExecutionID, domain.MethodExecute, hooks, ax)
+	waiting.doAgain(t.Context())
+
+	require.Len(t, stamped, 2)
+	assert.Equal(t, stamped[0], stamped[1])
+	assert.Empty(t, waiting.again)
 }

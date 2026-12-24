@@ -42,12 +42,13 @@ func (r *remnant) RequireEnded(
 	if err != nil {
 		return fmt.Errorf("what the last run left: %w", err)
 	}
-	if rt == nil || rt.Unended == nil {
+	if rt == nil {
 		return nil
 	}
-	living := r.processes.Living(*rt.Unended)
-	if living == nil {
-		return nil
+	for _, process := range rt.Unended {
+		if living := r.processes.Living(process); living != nil {
+			return apperrors.NewProgramLeft(ns, living.PID)
+		}
 	}
-	return apperrors.NewProgramLeft(ns, living.PID)
+	return nil
 }

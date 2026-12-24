@@ -22,6 +22,10 @@ type MockLifecycleJobs struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	CancelJobFn func(
+		ctx context.Context,
+		id string,
+	) error
 	ForgetInstalledFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -56,6 +60,16 @@ func (m *MockLifecycleJobs) Withdraw(
 ) error {
 	if m.WithdrawFn != nil {
 		return m.WithdrawFn(ctx, ns)
+	}
+	return nil
+}
+
+func (m *MockLifecycleJobs) CancelJob(
+	ctx context.Context,
+	id string,
+) error {
+	if m.CancelJobFn != nil {
+		return m.CancelJobFn(ctx, id)
 	}
 	return nil
 }

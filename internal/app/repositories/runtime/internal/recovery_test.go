@@ -740,3 +740,42 @@ func TestRecover_AWriteThatIsDoneAgain_DoesNotWaitForWhoHearsIt(
 	assert.Equal(t, domain.ArrowStateAbsent, got.State)
 	assert.NotNil(t, got.Unended)
 }
+
+func TestPutOff_WakesWhoSettlesIt(
+	t *testing.T,
+) {
+	var recovery runtimeinternal.Recovery
+	ax, woken, failures := newTestAsynxRuntime(t), 0, 2
+	recovery = recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, ax, (&machine{}).wizard(),
+		runtimeinternal.WithLateEnds(func(context.Context) { woken++ }))
+	var write func(ctx context.Context)
+	write = func(
+		ctx context.Context,
+	) {
+		failures--
+		recovery.PutOff(ctx, testNs(), map[bool]error{true: assert.AnError}[failures > 0], write)
+	}
+
+	recovery.PutOff(t.Context(), testNs(), asynxModels.ErrValidation, write)
+	assert.Zero(t, woken, "a refusal isn't tried again")
+	recovery.PutOff(t.Context(), testNs(), assert.AnError, write)
+
+	require.ErrorIs(t, recovery.Settle(t.Context(), testNs()), assert.AnError)
+	assert.Equal(t, 1, woken, "who settles it knows that it failed")
+	require.NoError(t, recovery.Settle(t.Context(), testNs()))
+}
+
+func TestRecover_AFinishedRunThatLeftItsRow_StampsNothing(
+	t *testing.T,
+) {
+	store := newTestAsynxRuntime(t)
+	_, err := store.SendWait(t.Context(), seededRow{row: finishedInstall()})
+	require.NoError(t, err)
+	recovery := recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, store, (&machine{}).wizard(),
+		runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{MarkInstalled: failingToStamp(assert.AnError)}))
+	require.Error(t, recovery.Resume(t.Context()))
+	_, err = store.SendWait(t.Context(), seededRow{row: domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateAbsent}})
+	require.NoError(t, err)
+
+	assert.NoError(t, recovery.Resume(t.Context()))
+}

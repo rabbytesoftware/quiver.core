@@ -97,6 +97,9 @@ func (u *updater) Reset(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
+	if err := u.runtime.Settle(ctx, ns); err != nil {
+		return fmt.Errorf("reset: %w", err)
+	}
 	if err := u.requireNothingBeside(ctx, ns); err != nil {
 		return fmt.Errorf("reset: %w", err)
 	}

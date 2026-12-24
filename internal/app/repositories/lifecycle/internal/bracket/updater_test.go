@@ -1410,3 +1410,45 @@ func TestReset_WhatTheLastRunLeftStillRuns_KeepsTheMemoryOfIt(
 	require.ErrorIs(t, err, apperrors.ErrProgramLeft)
 	assert.Empty(t, forgotten)
 }
+
+func TestReset_SettlesWhatIsStillToBeWrittenFirst(
+	t *testing.T,
+) {
+	for name, tc := range map[string]struct {
+		unsettled error
+		want      []string
+	}{
+		"it can be written now": {nil, []string{"settle", "forget"}},
+		"it still can't be":     {assert.AnError, []string{"settle"}},
+	} {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			var calls []string
+			rt := &mocks.MockRuntime{ForgetFn: noting(&calls, "forget", nil)}
+			rt.SettleFn = noting(&calls, "settle", tc.unsettled)
+
+			err := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).updater.Reset(t.Context(), rollingRow)
+
+			require.ErrorIs(t, err, tc.unsettled)
+			assert.Equal(t, tc.want, calls)
+		})
+	}
+}
+
+func noting(
+	calls *[]string,
+	call string,
+	err error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) error {
+		*calls = append(*calls, call)
+		return err
+	}
+}

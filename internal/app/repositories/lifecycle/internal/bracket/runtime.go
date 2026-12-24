@@ -8,6 +8,10 @@ import (
 )
 
 type Runtime interface {
+	Settle(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	RequireEnded(
 		ctx context.Context,
 		ns domain.Namespace,

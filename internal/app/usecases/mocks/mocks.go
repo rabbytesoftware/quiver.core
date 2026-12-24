@@ -890,6 +890,8 @@ func (m *MockRuntime) Forget(ctx context.Context, ns domain.Namespace) error {
 }
 
 type MockGraph struct {
+	MockStoredNeeds
+
 	ResolveFn func(
 		ctx context.Context,
 		ns domain.Namespace,

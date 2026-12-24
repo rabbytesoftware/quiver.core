@@ -10,6 +10,10 @@ import (
 )
 
 type Resumed interface {
+	Settle(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	ResumeRecovery(
 		ctx context.Context,
 	) error
@@ -22,19 +26,13 @@ type Resumed interface {
 func (s *runtimeRepository) ResumeRecovery(
 	ctx context.Context,
 ) error {
-	if s.recovery == nil {
-		return nil
-	}
 	return s.recovery.Resume(ctx)
 }
 
-func (s *runtimeRepository) settle(
+func (s *runtimeRepository) Settle(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	if s.recovery == nil {
-		return nil
-	}
 	return s.recovery.Settle(ctx, ns)
 }
 

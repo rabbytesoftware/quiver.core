@@ -33,6 +33,15 @@ type Recovery interface {
 		listRuntimeAggregates func(
 			ctx context.Context,
 		) ([]domain.Namespace, error),
+		opts ...RecoveryOption,
+	)
+	PutOff(
+		ctx context.Context,
+		ns domain.Namespace,
+		err error,
+		again func(
+			ctx context.Context,
+		),
 	)
 	Resume(
 		ctx context.Context,
@@ -100,9 +109,8 @@ func WithTakenAway(
 func NewRecovery(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
-	opts ...RecoveryOption,
 ) Recovery {
-	r := &recovery{
+	return &recovery{
 		axRuntime: axRuntime,
 		processes: w,
 		attacher:  w,
@@ -110,10 +118,6 @@ func NewRecovery(
 		endedLate: func(context.Context) {},
 		takenAway: func(context.Context, domain.Namespace) error { return nil },
 	}
-	for _, opt := range opts {
-		opt(r)
-	}
-	return r
 }
 
 func (r *recovery) RecoverTransients(
@@ -124,7 +128,11 @@ func (r *recovery) RecoverTransients(
 	listRuntimeAggregates func(
 		ctx context.Context,
 	) ([]domain.Namespace, error),
+	opts ...RecoveryOption,
 ) {
+	for _, opt := range opts {
+		opt(r)
+	}
 	catalogued := cataloguedVersions(ctx, listArrows)
 	r.dependencies = dependenciesIn(catalogued)
 	var rows errgroup.Group
@@ -195,6 +203,20 @@ func (r *recovery) forgetNeeds(
 	again := func(ctx context.Context) { r.forgetNeeds(ctx, ns) }
 	err := SendRetryingConflicts(ctx, r.axRuntime, runtimecmds.TakeNeeds{Namespace: ns})
 	r.putOffUnlessRefused(ctx, ns, err, again)
+}
+
+func (r *recovery) PutOff(
+	ctx context.Context,
+	ns domain.Namespace,
+	err error,
+	again func(
+		ctx context.Context,
+	),
+) {
+	isPutOff := r.putOffUnlessRefused(ctx, ns, err, again)
+	if isPutOff && !later.HoldsTurn(ctx) {
+		r.endedLate(ctx)
+	}
 }
 
 func (r *recovery) putOffUnlessRefused(

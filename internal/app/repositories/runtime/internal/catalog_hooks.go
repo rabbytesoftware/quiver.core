@@ -28,6 +28,14 @@ type CatalogHooks struct {
 	Drains       shutdown.Group
 	FollowPorts  func(ctx context.Context, ns domain.Namespace)
 	StateChanged func(ns domain.Namespace)
+	PutOff       func(
+		ctx context.Context,
+		ns domain.Namespace,
+		err error,
+		again func(
+			ctx context.Context,
+		),
+	)
 }
 
 func (h CatalogHooks) portsMayChange(

@@ -15,10 +15,10 @@ func TestRecordUnended_ChangesNothingElse(
 	t *testing.T,
 ) {
 	living := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "1"}}}
-	cmd := RecordUnended{Namespace: "a/app@v1", Process: living}
+	cmd := RecordUnended{Namespace: "a/app@v1", Unended: domainRuntime.Processes{living}}
 	row := domainRuntime.ArrowRuntime{Ref: "a/app@v1", State: domain.ArrowStateReady}
 	want := row
-	want.Unended = &living
+	want.Unended = domainRuntime.Processes{living}
 
 	require.ErrorIs(t, cmd.Validate(nil), asynxModels.ErrValidation)
 	require.ErrorIs(t, cmd.Validate(&domainRuntime.ArrowRuntime{}), asynxModels.ErrValidation)

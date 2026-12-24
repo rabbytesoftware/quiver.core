@@ -1,8 +1,6 @@
 package side
 
 import (
-	"cmp"
-
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -12,7 +10,7 @@ type End struct {
 	Namespace   domain.Namespace
 	ExecutionID string
 	Outcome     domainRuntime.ExecutionOutcome
-	Unended     *domainRuntime.Process
+	Unended     domainRuntime.Processes
 }
 
 func (c End) AggregateID() string {
@@ -38,7 +36,7 @@ func (c End) EmitEvent(
 ) domainRuntime.ArrowRuntime {
 	next := *current
 	next.SideRun = nil
-	next.Unended = cmp.Or(c.Unended, current.Unended)
+	next.Unended = current.Unended.With(c.Unended...)
 	next.LastSideReturn = row.Return(*current.SideRun, c.Outcome)
 	return next
 }

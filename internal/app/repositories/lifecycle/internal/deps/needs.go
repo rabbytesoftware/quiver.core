@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -13,15 +14,33 @@ func (d *deps) Needs(
 	ctx context.Context,
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
-	plan, err := d.graph.Resolve(ctx, ns)
-	if err != nil {
-		return nil, fmt.Errorf("what %s needs: %w", ns, err)
-	}
-	needs := make([]domain.Namespace, len(plan))
-	for i, entry := range plan {
-		needs[i], err = d.cataloguedOr(ctx, entry.Namespace)
+	found := []domain.Namespace{ns}
+	for next := 0; next < len(found); next++ {
+		needs, err := d.storedNeeds(ctx, found[next])
 		if err != nil {
 			return nil, fmt.Errorf("what %s needs: %w", ns, err)
+		}
+		found = append(found, slices.DeleteFunc(needs, func(
+			need domain.Namespace,
+		) bool {
+			return slices.Contains(found, need)
+		})...)
+	}
+	return found[1:], nil
+}
+
+func (d *deps) storedNeeds(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	needs, err := d.graph.StoredNeeds(ctx, ns)
+	if err != nil {
+		return nil, err
+	}
+	for i, declared := range needs {
+		needs[i], err = d.cataloguedOr(ctx, declared)
+		if err != nil {
+			return nil, err
 		}
 	}
 	return needs, nil

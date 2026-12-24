@@ -15,6 +15,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func (h *harness) advance(
@@ -110,4 +111,37 @@ func TestWithdraw_AQueueThatCannotBeRead(
 	lc := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, queue, t.TempDir())
 
 	assert.ErrorIs(t, lc.Withdraw(t.Context(), row), assert.AnError)
+}
+
+func TestCancel_AJobWhoseRowCannotBeRead_EndsEvenWhileItInstalls(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		readErr error
+		want    downloadjob.Stage
+		err     error
+	}{
+		"nobody can read the row":   {apperrors.ErrStateUnreadable, downloadjob.StageCancelled, nil},
+		"the row can't be read yet": {assert.AnError, downloadjob.StageInstalling, apperrors.ErrDownloadAlreadyInstalling},
+		"the row can be read":       {nil, downloadjob.StageInstalling, apperrors.ErrDownloadAlreadyInstalling},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			rt := &mocks.MockRuntime{GetRuntimeFn: func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+				return nil, tc.readErr
+			}}
+			h := newLifecycle(t, &mocks.MockArrow{}, rt, &mocks.MockGraph{})
+			require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: row}))
+			h.advance(t, []downloadjob.Stage{downloadjob.StageInstalling})
+
+			require.ErrorIs(t, h.lc.CancelJob(t.Context(), "a"), tc.err)
+
+			queue, err := h.queue.Queue(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, queue.Jobs[0].Stage)
+			require.ErrorIs(t, h.lc.CancelJob(t.Context(), "b"), apperrors.ErrDownloadNotFound)
+		})
+	}
 }

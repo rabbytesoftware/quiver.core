@@ -289,3 +289,33 @@ func (s *DownloadsSuite) TestRestart_ADependencyNobodyCanRead_IsTakenOutAndComes
 	kit.WaitForArrowState(s.T(), daemon.Client, libraryNS, domain.ArrowStateReady)
 	s.Require().Error(daemon.RemoveArrow(s.T().Context(), libraryNS), "the app needs it again")
 }
+
+func (s *DownloadsSuite) TestRestart_AnotherRowNobodyCanRead_AndNoManifestToFetch_TheJobEnds() {
+	files := kit.NewFileServer(s.T())
+	url, release := files.ServeHalf("held", contentOf("held"))
+	defer release()
+	strangerNS, appNS := kit.NSFor("quiver-test/stranger", "v1"), kit.NSFor("quiver-test/app", "v1")
+	arrows := s.manifestFolder(map[string]string{
+		"stranger": installing(runStep("echo installed")),
+		"app":      installing(runStep(`curl -sf -o held "` + url + `"`)),
+	})
+	home := s.T().TempDir()
+	daemon := kit.StartDaemon(s.T(), home, arrows)
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), strangerNS))
+	kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, strangerNS, "install"), kit.Finished)
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), appNS))
+	jobID := kit.Begin(s.T(), daemon.Client, appNS, "install")
+	kit.WaitForStep(s.T(), daemon.Client, appNS)
+	daemon.Kill()
+	kit.SpoilRuntime(s.T(), home, strangerNS)
+	s.Require().NoError(os.RemoveAll(filepath.Join(home, ".quiver", "vault")))
+
+	daemon = kit.StartDaemon(s.T(), home, s.manifestFolder(nil))
+
+	job := kit.WaitForJob(s.T(), daemon.Client, jobID, kit.Finished)
+	s.Require().NotNil(job.Failure)
+	s.Equal("interrupted", job.Failure.Code)
+	kit.WaitForArrowState(s.T(), daemon.Client, appNS, domain.ArrowStateAbsent)
+	s.Require().NoError(daemon.RemoveArrow(s.T().Context(), strangerNS))
+	s.Require().NoError(daemon.RemoveArrow(s.T().Context(), appNS))
+}

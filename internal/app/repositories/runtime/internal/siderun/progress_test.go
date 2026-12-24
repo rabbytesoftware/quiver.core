@@ -36,7 +36,7 @@ func TestProgress_StepsOfTheMethod_AreRecordedToItsEnd(
 		)
 	}}
 	drains, out := newAnnounced(), &printed{}
-	require.NoError(t, siderun.SideRun(ax, w, out, drains, noPorts))
+	require.NoError(t, siderun.SideRun(ax, w, out, drains, noPorts, notPutOff))
 	first := domainStep.NewRunStep("Look", "look.sh", false, "", true)
 	second := domainStep.NewRunStep("Copy", "copy.sh", false, "", true)
 
@@ -47,7 +47,7 @@ func TestProgress_StepsOfTheMethod_AreRecordedToItsEnd(
 	got, err := ax.Get(t.Context(), ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, []domainRuntime.ProcessID{program(91), program(92), program(92)}, out.writers)
-	assert.Equal(t, &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(92)}}, got.Unended)
+	assert.Equal(t, domainRuntime.Processes{{Family: domainRuntime.Family{ProcessID: program(92)}}}, got.Unended)
 	assert.Nil(t, got.SideRun)
 	assert.Equal(t, domain.ArrowStateRunning, got.State)
 	assert.Equal(t, &domainRuntime.Return{
@@ -73,7 +73,7 @@ func TestProgress_RowIsGone_KeepsNothing(
 		return playing(domainRuntime.ExecutionOutcomeSuccess, wizard.Event{Kind: wizard.EventKindStepStarted})
 	}}
 	drains := newAnnounced()
-	require.NoError(t, siderun.SideRun(ax, w, &printed{}, drains, noPorts))
+	require.NoError(t, siderun.SideRun(ax, w, &printed{}, drains, noPorts, notPutOff))
 	beginBackup(t, ax)
 	require.NoError(t, ax.Forget(t.Context(), ns.String()))
 

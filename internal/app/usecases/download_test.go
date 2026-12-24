@@ -10,11 +10,17 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
+func cancelling(
+	queue *ucmocks.MockDownloadQueue,
+) *ucmocks.MockLifecycle {
+	return &ucmocks.MockLifecycle{MockLifecycleJobs: ucmocks.MockLifecycleJobs{CancelJobFn: queue.Cancel}}
+}
+
 func TestDownloadUsecase_EveryCallReachesTheQueue(
 	t *testing.T,
 ) {
 	queue := &ucmocks.MockDownloadQueue{Current: downloadjob.Queue{Paused: true}}
-	uc := NewDownloadUsecase(queue)
+	uc := NewDownloadUsecase(queue, cancelling(queue))
 
 	current, err := uc.Queue(t.Context())
 	require.NoError(t, err)
@@ -31,7 +37,8 @@ func TestDownloadUsecase_EveryCallReachesTheQueue(
 func TestDownloadUsecase_ARefusalSaysWhatWasTried(
 	t *testing.T,
 ) {
-	uc := NewDownloadUsecase(&ucmocks.MockDownloadQueue{Err: assert.AnError})
+	queue := &ucmocks.MockDownloadQueue{Err: assert.AnError}
+	uc := NewDownloadUsecase(queue, cancelling(queue))
 	read := func() error {
 		_, err := uc.Queue(t.Context())
 		return err

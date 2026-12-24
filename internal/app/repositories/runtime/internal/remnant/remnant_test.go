@@ -29,8 +29,9 @@ func (l living) Living(
 func TestRequireEnded(
 	t *testing.T,
 ) {
-	row := &domainRuntime.ArrowRuntime{Unended: &domainRuntime.Process{
-		Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 5000, Birth: "1"}},
+	row := &domainRuntime.ArrowRuntime{Unended: domainRuntime.Processes{
+		{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 5000, Birth: "1"}}},
+		{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 6000, Birth: "1"}}},
 	}}
 	const ns = domain.Namespace("a/app@v1")
 	tests := map[string]struct {
@@ -41,7 +42,8 @@ func TestRequireEnded(
 	}{
 		"it still runs":             {row, nil, living{5000: 5000}, apperrors.NewProgramLeft(ns, 5000)},
 		"only one it started lives": {row, nil, living{5000: 5001}, apperrors.NewProgramLeft(ns, 5001)},
-		"it has ended":              {row, nil, living{}, nil},
+		"the second one still runs": {row, nil, living{6000: 6000}, apperrors.NewProgramLeft(ns, 6000)},
+		"both have ended":           {row, nil, living{}, nil},
 		"nothing was left":          {&domainRuntime.ArrowRuntime{}, nil, nil, nil},
 		"there is no row":           {nil, nil, nil, nil},
 	}

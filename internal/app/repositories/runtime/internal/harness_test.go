@@ -544,7 +544,7 @@ func recoverTransients(
 	w wizard.Wizard,
 	opts ...runtimeinternal.RecoveryOption,
 ) runtimeinternal.Recovery {
-	recovery := runtimeinternal.NewRecovery(axRuntime, w, opts...)
-	recovery.RecoverTransients(ctx, listArrows, listRuntimeAggregates)
+	recovery := runtimeinternal.NewRecovery(axRuntime, w)
+	recovery.RecoverTransients(ctx, listArrows, listRuntimeAggregates, opts...)
 	return recovery
 }

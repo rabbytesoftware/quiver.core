@@ -11,7 +11,7 @@ import (
 
 type RecordUnended struct {
 	Namespace domain.Namespace
-	Process   domainRuntime.Process
+	Unended   domainRuntime.Processes
 }
 
 func (c RecordUnended) AggregateID() string {
@@ -39,6 +39,6 @@ func (c RecordUnended) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
 	next := *current
-	next.Unended = &c.Process
+	next.Unended = current.Unended.With(c.Unended...)
 	return next
 }

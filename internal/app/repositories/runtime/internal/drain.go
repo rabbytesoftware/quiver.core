@@ -222,22 +222,37 @@ func (d *drain) finish(
 		return
 	}
 	d.release()
-	if !d.report.superseded {
-		d.conclude(ctx, outcome, exec.Left())
+	if d.report.superseded {
+		d.recordUnended(ctx)
+		return
 	}
-	if d.report.superseded && d.report.unended != nil {
-		d.recordUnended(ctx, *d.report.unended)
-	}
+	d.conclude(ctx, outcome, exec.Left())
 }
 
 func (d *drain) recordUnended(
 	ctx context.Context,
-	process domainRuntime.Process,
 ) {
-	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordUnended{Namespace: d.ns, Process: process})
-	if err != nil {
-		slog.ErrorContext(ctx, "runtime: a program that could not be ended is not recorded",
-			"ns", d.ns, "pid", process.PID, "err", err)
+	if len(d.report.unended) == 0 {
+		return
+	}
+	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordUnended{Namespace: d.ns, Unended: d.report.unended})
+	d.putOff(ctx, "unended", err, d.recordUnended)
+}
+
+func (d *drain) putOff(
+	ctx context.Context,
+	what string,
+	err error,
+	again func(
+		ctx context.Context,
+	),
+) {
+	if err == nil {
+		return
+	}
+	slog.ErrorContext(ctx, "runtime: recording an event failed", "ns", d.ns, "event", what, "err", err)
+	if d.hooks.PutOff != nil {
+		d.hooks.PutOff(ctx, d.ns, fmt.Errorf("record %s of %s: %w", what, d.ns, err), again)
 	}
 }
 
@@ -250,7 +265,21 @@ func (d *drain) conclude(
 		d.stampCatalog(ctx)
 		d.removePrintout(ctx)
 	}
-	if !d.end(ctx, outcome, left) {
+	d.closeRun(ctx, outcome, left)
+}
+
+func (d *drain) closeRun(
+	ctx context.Context,
+	outcome domainRuntime.ExecutionOutcome,
+	left *domainRuntime.Process,
+) {
+	isOfTheStop, err := d.writeEnd(ctx, outcome, left)
+	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
+		d.recordUnended(ctx)
+		return
+	}
+	d.putOff(ctx, "end", err, func(ctx context.Context) { d.closeRun(ctx, outcome, left) })
+	if err != nil || isOfTheStop {
 		return
 	}
 	if left != nil {
@@ -258,6 +287,27 @@ func (d *drain) conclude(
 		return
 	}
 	d.tidyUp(ctx)
+}
+
+func (d *drain) writeEnd(
+	ctx context.Context,
+	outcome domainRuntime.ExecutionOutcome,
+	left *domainRuntime.Process,
+) (isOfTheStop bool, err error) {
+	end := runtimecmds.EndExecution{
+		Namespace: d.ns, ExecutionID: d.executionID, Outcome: outcome, Left: left, Unended: d.report.unended,
+	}
+	err = SendRetryingConflicts(ctx, d.axRuntime, end)
+	if !errors.Is(err, apperrors.ErrExecutionSuperseded) {
+		return false, err
+	}
+	err = SendRetryingConflicts(ctx, d.axRuntime, stop.EndRun{
+		Namespace: d.ns, ExecutionID: d.executionID, Unended: d.report.unended,
+	})
+	if !errors.Is(err, apperrors.ErrExecutionSuperseded) {
+		return true, err
+	}
+	return false, SendRetryingConflicts(ctx, d.axRuntime, end)
 }
 
 func (d *drain) tidyUp(
@@ -274,7 +324,11 @@ func (d *drain) tidyUp(
 func (d *drain) concludeAgain(
 	ctx context.Context,
 ) error {
-	err := d.stamp(ctx, time.Now().UTC())
+	isOnTheRow, err := d.isOnTheRow(ctx)
+	if err != nil || !isOnTheRow {
+		return err
+	}
+	err = d.stamp(ctx, time.Now().UTC())
 	isRefused := errors.Is(err, asynxModels.ErrValidation)
 	if err != nil && !isRefused {
 		return fmt.Errorf("stamp the catalog: %w", err)
@@ -293,37 +347,17 @@ func (d *drain) concludeAgain(
 	return nil
 }
 
-func (d *drain) end(
+func (d *drain) isOnTheRow(
 	ctx context.Context,
-	outcome domainRuntime.ExecutionOutcome,
-	left *domainRuntime.Process,
-) bool {
-	end := runtimecmds.EndExecution{
-		Namespace: d.ns, ExecutionID: d.executionID, Outcome: outcome, Left: left, Unended: d.report.unended,
+) (bool, error) {
+	row, err := d.axRuntime.Get(ctx, d.ns.String())
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return false, nil
 	}
-	err := SendRetryingConflicts(ctx, d.axRuntime, end)
-	isSuperseded := errors.Is(err, apperrors.ErrExecutionSuperseded)
-	if isSuperseded && d.isLeftToTheStop(ctx) {
-		return false
+	if err != nil {
+		return false, fmt.Errorf("is the run on the row: %w", err)
 	}
-	if isSuperseded {
-		err = SendRetryingConflicts(ctx, d.axRuntime, end)
-	}
-	d.dropped(ctx, "end", err)
-	return err == nil
-}
-
-func (d *drain) isLeftToTheStop(
-	ctx context.Context,
-) bool {
-	err := SendRetryingConflicts(ctx, d.axRuntime, stop.EndRun{
-		Namespace: d.ns, ExecutionID: d.executionID, Unended: d.report.unended,
-	})
-	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
-		return false
-	}
-	d.dropped(ctx, "end", err)
-	return true
+	return row.Execution != nil && row.Execution.ID == d.executionID, nil
 }
 
 func (d *drain) followLeft(

@@ -136,7 +136,7 @@ func (r *recovery) failBeside(
 		Namespace:   ns,
 		ExecutionID: rt.SideRun.ID,
 		Outcome:     domainRuntime.ExecutionOutcomeFailed,
-		Unended:     processOf(rt.SideRun),
+		Unended:     domainRuntime.Processes{*processOf(rt.SideRun)},
 	})
 }
 
@@ -277,7 +277,7 @@ func (r *recovery) fail(
 		Namespace:   ns,
 		ExecutionID: rt.Execution.ID,
 		Outcome:     domainRuntime.ExecutionOutcomeFailed,
-		Unended:     processOf(rt.Execution),
+		Unended:     domainRuntime.Processes{*processOf(rt.Execution)},
 	})
 	if isRecorded {
 		r.closeSurface(ns, rt)

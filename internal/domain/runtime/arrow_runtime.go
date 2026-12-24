@@ -15,7 +15,7 @@ type ArrowRuntime struct {
 	SideRun        *Execution `json:",omitempty"`
 	LastSideReturn *Return    `json:",omitempty"`
 	Process        *Process   `json:",omitempty"`
-	Unended        *Process   `json:",omitempty"`
+	Unended        Processes  `json:",omitempty"`
 	NeedsLeft      bool       `json:",omitempty"`
 }
 

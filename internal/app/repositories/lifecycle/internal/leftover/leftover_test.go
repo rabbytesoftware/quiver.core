@@ -60,6 +60,7 @@ func TestLives(
 		"the rows can't be listed":            {rows{listErr: assert.AnError}, false, assert.AnError},
 		"another arrow can't be read":         {rows{unread: []domain.Namespace{stranger}, readErr: lasting}, false, nil},
 		"its own arrow can't be read":         {rows{unread: []domain.Namespace{stranger, own}, readErr: lasting}, false, lasting},
+		"nor what it needs":                   {rows{unread: []domain.Namespace{own}, readErr: lasting, needsErr: passing}, false, lasting},
 		"its dependency can't be read":        {rows{unread: []domain.Namespace{library}, readErr: lasting}, false, lasting},
 		"its own arrow can't be read yet":     {rows{unread: []domain.Namespace{own}, readErr: passing}, false, passing},
 		"its own arrow can be read meanwhile": {rows{unread: []domain.Namespace{own}}, false, nil},

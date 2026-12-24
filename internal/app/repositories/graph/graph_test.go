@@ -36,6 +36,14 @@ func (e *errStore) DeleteFrom(
 	return e.deleteFromErr
 }
 
+func (e *errStore) EdgesFrom(
+	context.Context,
+	string,
+	string,
+) ([]store.DepEdgeRow, error) {
+	return nil, e.edgesToBareErr
+}
+
 func (e *errStore) ByDependency(
 	context.Context,
 	string,
@@ -764,4 +772,24 @@ func TestServiceDependents_NamedByConstraint(
 
 	require.NoError(t, err)
 	assert.Equal(t, []domain.Namespace{"github.com/acme/shop@v1"}, got)
+}
+
+func TestStoredNeeds_AreKnownWithoutAManifest(
+	t *testing.T,
+) {
+	app := domain.Namespace("github.com/user/app@v1")
+	g := newGraph(t, newTestStore(t), func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, assert.AnError })
+	arrow := arrowWithTools(app, "github.com/user/library@v2", "github.com/user/any")
+	require.NoError(t, g.SyncDependencies(t.Context(), app, arrow))
+
+	needs, err := g.StoredNeeds(t.Context(), app)
+	require.NoError(t, err)
+	assert.Equal(t, []domain.Namespace{"github.com/user/any", "github.com/user/library@v2"}, needs)
+
+	needs, err = g.StoredNeeds(t.Context(), "github.com/user/app@v2")
+	require.NoError(t, err)
+	assert.Empty(t, needs)
+
+	_, err = newGraph(t, &errStore{edgesToBareErr: assert.AnError}, nil).StoredNeeds(t.Context(), app)
+	assert.ErrorIs(t, err, assert.AnError)
 }

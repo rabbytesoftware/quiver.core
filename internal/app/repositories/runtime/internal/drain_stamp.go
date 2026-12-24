@@ -2,7 +2,6 @@ package runtimeinternal
 
 import (
 	"context"
-	"log/slog"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -11,9 +10,14 @@ import (
 func (d *drain) stampCatalog(
 	ctx context.Context,
 ) {
-	if err := d.stamp(ctx, time.Now().UTC()); err != nil {
-		slog.ErrorContext(ctx, "runtime: stamping the catalog failed", "ns", d.ns, "method", d.method, "err", err)
-	}
+	d.stampAt(ctx, time.Now().UTC())
+}
+
+func (d *drain) stampAt(
+	ctx context.Context,
+	at time.Time,
+) {
+	d.putOff(ctx, "stamp in the catalog", d.stamp(ctx, at), func(ctx context.Context) { d.stampAt(ctx, at) })
 }
 
 func (d *drain) removePrintout(

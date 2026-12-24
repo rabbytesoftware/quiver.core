@@ -12,6 +12,10 @@ type Graph interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.Plan, error)
+	StoredNeeds(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
 	HasDependents(
 		ctx context.Context,
 		ns domain.Namespace,

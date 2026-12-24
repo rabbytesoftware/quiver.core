@@ -50,11 +50,23 @@ func (l *leftover) requireNone(
 	if len(unread) == 0 {
 		return nil
 	}
+	if err := l.requireRead(ctx, job, []domain.Namespace{job.Namespace}, unread); err != nil {
+		return err
+	}
 	needs, err := l.deps.Needs(ctx, job.Namespace)
 	if err != nil {
 		return fmt.Errorf("does %s still live: %w", job.ID, err)
 	}
-	for _, ns := range append(needs, job.Namespace) {
+	return l.requireRead(ctx, job, needs, unread)
+}
+
+func (l *leftover) requireRead(
+	ctx context.Context,
+	job downloadjob.Job,
+	wanted []domain.Namespace,
+	unread []domain.Namespace,
+) error {
+	for _, ns := range wanted {
 		if !slices.Contains(unread, ns) {
 			continue
 		}

@@ -7,6 +7,10 @@ import (
 )
 
 type MockResumed struct {
+	SettleFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	ResumeRecoveryFn func(
 		ctx context.Context,
 	) error
@@ -31,6 +35,16 @@ func (m *MockResumed) TakeNeeds(
 ) error {
 	if m.TakeNeedsFn != nil {
 		return m.TakeNeedsFn(ctx, ns)
+	}
+	return nil
+}
+
+func (m *MockResumed) Settle(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.SettleFn != nil {
+		return m.SettleFn(ctx, ns)
 	}
 	return nil
 }

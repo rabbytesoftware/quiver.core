@@ -27,6 +27,14 @@ type sideRun struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	)
+	putOff func(
+		ctx context.Context,
+		ns domain.Namespace,
+		err error,
+		again func(
+			ctx context.Context,
+		),
+	)
 }
 
 func SideRun(
@@ -38,8 +46,18 @@ func SideRun(
 		ctx context.Context,
 		ns domain.Namespace,
 	),
+	putOff func(
+		ctx context.Context,
+		ns domain.Namespace,
+		err error,
+		again func(
+			ctx context.Context,
+		),
+	),
 ) error {
-	s := &sideRun{axRuntime: axRuntime, starter: starter, printout: printout, drains: drains, followPorts: followPorts}
+	s := &sideRun{
+		axRuntime: axRuntime, starter: starter, printout: printout, drains: drains, followPorts: followPorts, putOff: putOff,
+	}
 	if _, err := axRuntime.Subscribe(asynx.Topic("runtime.side_begun.*"), s.onBegun); err != nil {
 		return fmt.Errorf("side run: subscribe: %w", err)
 	}
@@ -78,7 +96,20 @@ func (s *sideRun) run(
 	p.follow(ctx, exec)
 	_ = sheet.File.Close()
 	s.printout.Close(ctx, rt.Ref, run.Method, run.ID)
-	s.send(ctx, side.End{Namespace: rt.Ref, ExecutionID: run.ID, Outcome: exec.Outcome(), Unended: p.unended})
+	s.end(ctx, side.End{Namespace: rt.Ref, ExecutionID: run.ID, Outcome: exec.Outcome(), Unended: p.unended})
+}
+
+func (s *sideRun) end(
+	ctx context.Context,
+	cmd side.End,
+) {
+	err := s.try(ctx, cmd)
+	s.tell(ctx, cmd, err)
+	if err == nil {
+		return
+	}
+	again := func(ctx context.Context) { s.end(ctx, cmd) }
+	s.putOff(ctx, cmd.Namespace, fmt.Errorf("end the run beside %s: %w", cmd.Namespace, err), again)
 }
 
 func (s *sideRun) send(

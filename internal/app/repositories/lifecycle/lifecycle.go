@@ -33,6 +33,10 @@ type Lifecycle interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	CancelJob(
+		ctx context.Context,
+		id string,
+	) error
 	Uninstall(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -121,7 +125,7 @@ func New(
 	inFlight := commits.New()
 	held := holding.New(downloadsRoot)
 	settler := settle.New(arrow, runtime, targets, inFlight, held)
-	withdrawing := &withdrawer{queue: queue, holding: held}
+	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held}
 	services := service.New(arrow, runtime, graph)
 	dependencies := deps.New(arrow, runtime, graph, targets, services, withdrawing.Withdraw, settler.OnUpdateEnded)
 	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, held)
@@ -129,6 +133,8 @@ func New(
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,
 	}
+	jobs := jobrunner.New(queue, runtime, performers, held, leftover.New(runtime, dependencies).Lives, runtime.ResumeRecovery)
+	withdrawing.abandon = jobs.Abandon
 	return &lifecycle{
 		enqueuer: &enqueuer{
 			arrow: arrow, runtime: runtime, queue: queue, holding: held, deps: dependencies, updater: updater,
@@ -142,7 +148,7 @@ func New(
 		deps:       dependencies,
 		updater:    updater,
 		advancer:   bracket.NewAdvancer(arrow, runtime, graph, targets),
-		jobs:       jobrunner.New(queue, runtime, performers, held, leftover.New(runtime, dependencies).Lives, runtime.ResumeRecovery),
+		jobs:       jobs,
 	}
 }
 

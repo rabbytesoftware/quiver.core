@@ -1,8 +1,6 @@
 package commands
 
 import (
-	"cmp"
-
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -13,7 +11,7 @@ type EndExecution struct {
 	ExecutionID string
 	Outcome     domainRuntime.ExecutionOutcome
 	Left        *domainRuntime.Process
-	Unended     *domainRuntime.Process
+	Unended     domainRuntime.Processes
 }
 
 func (c EndExecution) AggregateID() string {
@@ -46,7 +44,7 @@ func (c EndExecution) EmitEvent(
 		next = goingOn(current, *c.Left)
 	}
 	next.NeedsLeft = next.State == domain.ArrowStateAbsent && run.Method == domain.MethodUninstall
-	next.Unended = cmp.Or(c.Unended, current.Unended)
+	next.Unended = current.Unended.With(c.Unended...)
 	next.LastReturn = row.Return(run, c.Outcome)
 	return next
 }
