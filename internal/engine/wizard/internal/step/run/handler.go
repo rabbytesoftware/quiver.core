@@ -55,10 +55,10 @@ func (h *handler) Execute(
 	}
 	defer closeSurface()
 
-	config := runtime.NewConfig([]string{text.Command})
+	config := runtime.NewConfig([]string{text.command})
 	config.ShellWrap = true
 	config.WorkDir = req.WorkDir
-	config.Env = text.Env
+	config.Env = text.env
 
 	proc, err := h.rt.Start(stepCtx, config)
 	if err != nil {

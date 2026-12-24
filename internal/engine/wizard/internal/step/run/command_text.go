@@ -2,41 +2,68 @@ package run
 
 import (
 	"maps"
-	"os"
-	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/run/internal/shelltext"
 )
 
-const windows = "windows/"
+const (
+	windows = "windows/"
+	carrier = "QUIVER_TEXT_"
+)
+
+type commandText struct {
+	command string
+	env     map[string]string
+}
 
 func textOf(
 	req wizstep.Request,
 	s domainstep.RunStep,
-) shelltext.Text {
+) commandText {
 	written := s.Command.Resolve(req.OSArch.String())
-	if len(s.AsWritten) == 0 {
-		return shelltext.Text{Command: req.Expand(written)}
-	}
+	req.Vars = without(req.Vars, s.AsWritten)
 	if isWindows(req.OSArch) {
-		req.Vars = maps.Clone(req.Vars)
-		maps.DeleteFunc(req.Vars, func(name, _ string) bool { return slices.Contains(s.AsWritten, name) })
-		return shelltext.Text{Command: req.Expand(written)}
+		return commandText{command: req.Expand(written)}
 	}
-	text := shelltext.Fill(written, req.Vars, s.AsWritten)
-	maps.DeleteFunc(text.Env, func(name, _ string) bool { return isOfTheProcess(name) })
-	return text
+	env := make(map[string]string, len(s.AsWritten))
+	for i, name := range s.AsWritten {
+		variable := variableFor(name, i)
+		env[variable] = asWritten(name)
+		req.Vars[name] = asWritten(variable)
+	}
+	return commandText{command: req.Expand(written), env: env}
 }
 
-func isOfTheProcess(
+func without(
+	vars map[string]string,
+	names []string,
+) map[string]string {
+	left := make(map[string]string, len(vars))
+	maps.Copy(left, vars)
+	for _, name := range names {
+		delete(left, name)
+	}
+	return left
+}
+
+func variableFor(
 	name string,
-) bool {
-	_, isSet := os.LookupEnv(name)
-	return isSet && !domain.IsReservedVariable(name)
+	position int,
+) string {
+	if isShellName(name) {
+		return name
+	}
+	return carrier + strconv.Itoa(position)
+}
+
+func asWritten(
+	name string,
+) string {
+	return "${" + name + "}"
 }
 
 func isWindows(

@@ -56,7 +56,7 @@ func (e *extensionRun) filledIn(
 	}
 	folders := append(e.folders(ctx, requested.target), vars[domain.VarInstallPath], folder)
 	if requested.leaves() {
-		filled.Steps, filled.Unfilled = e.withNamesAsWritten(requested.steps, filled.Variables, folders)
+		filled.Steps, filled.Unfilled = e.withNamesAsWritten(requested, filled.Variables, folders)
 		return filled, nil
 	}
 	problems := e.problemsOf(requested, filled.Variables, folders)
@@ -67,13 +67,13 @@ func (e *extensionRun) filledIn(
 }
 
 func (e *extensionRun) withNamesAsWritten(
-	steps []domainStep.Step,
+	requested run,
 	vars map[string]string,
 	folders []string,
 ) (kept []domainStep.Step, unfilled []UnfilledStep) {
-	kept = slices.Clone(steps)
-	for i, step := range steps {
-		names := e.readByShell(step, vars, folders)
+	kept = slices.Clone(requested.steps)
+	for i, step := range requested.steps {
+		names := e.readByShell(requested, step, vars, folders)
 		run, isRun := step.(domainStep.RunStep)
 		if !isRun || len(names) == 0 {
 			continue
@@ -91,7 +91,7 @@ func (e *extensionRun) problemsOf(
 ) (problems []extensionfit.Problem) {
 	method := strings.TrimPrefix(requested.method, "_")
 	for i, step := range requested.written() {
-		names := e.readByShell(step, vars, folders)
+		names := e.readByShell(requested, step, vars, folders)
 		problems = append(problems, notPlain(method, i, names, vars)...)
 	}
 	return problems
@@ -123,6 +123,7 @@ func textOf(
 }
 
 func (e *extensionRun) readByShell(
+	requested run,
 	step domainStep.Step,
 	vars map[string]string,
 	folders []string,
@@ -131,18 +132,17 @@ func (e *extensionRun) readByShell(
 		return nil
 	}
 	named := stepreferences.StepReferences([]domainStep.Step{step.Resolve(e.os.String())})
-	return slices.DeleteFunc(slices.Sorted(maps.Keys(named)), func(name string) bool { return e.isPlain(name, vars, folders) })
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(named)), func(name string) bool {
+		_, isFilledIn := vars[name]
+		return !isFilledIn && !requested.knows(name) || isFilledIn && e.isPlain(name, vars[name], folders)
+	})
 }
 
 func (e *extensionRun) isPlain(
 	name string,
-	vars map[string]string,
+	value string,
 	folders []string,
 ) bool {
-	value, isFilledIn := vars[name]
-	if !isFilledIn {
-		return false
-	}
 	folder, isInside := folderAround(value, folders)
 	if !isInside {
 		return !isWrittenByOthers(name) || plainvalue.PlainValue(value)

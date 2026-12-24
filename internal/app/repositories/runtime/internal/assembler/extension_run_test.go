@@ -10,7 +10,9 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/allowance"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -70,9 +72,8 @@ func TestExtensionRun_WhatIsFilledIn(
 		{"a command inside the version", "./add ${REF}", "v$(reboot)", "", "REF", "", refusedAt("v$(reboot)", "execute", 0)},
 		{"another command beside the version", "./add ${REF}", "v1&reboot", "", "REF", "", refusedAt("v1&reboot", "execute", 0)},
 		{"a version nobody names", "./add x", "v1;reboot", "", "REF", "v1;reboot", nil},
-		{"a name of the shell", "./add ${IFS}", "v1", "", "IFS", "", refusedAt("${IFS}", "execute", 0)},
-		{"a port that has no number", "./add ${GAME_PORT}", "v1", "", "GAME_PORT", "", refusedAt("${GAME_PORT}", "execute", 0)},
-		{"a name with a default for the shell", "./add ${REF:-x}", "v1", "", "REF", "", refusedAt("${REF:-x}", "execute", 0)},
+		{"a name of the shell", "./add ${IFS}", "v1", "", "IFS", "", nil},
+		{"a name with a default for the shell", "./add ${REF:-x}", "v1;reboot", "", "REF:-x", "", nil},
 		{"the program of an app", "./add ${ARROW_APP}", "v1", "", "ARROW_APP", "", refusedAt("${ARROW_APP}", "execute", 0)},
 		{"a tool in its own folder", addTool, "v1", "./bin/tool", libraryTool, serverFolder + "/bin/tool", nil},
 		{"a tool that is a command", addTool, "v1", "./tool;reboot", libraryTool, "", refusedAt(serverFolder+"/tool;reboot", "execute", 0)},
@@ -94,6 +95,24 @@ func TestExtensionRun_WhatIsFilledIn(
 			assert.Equal(t, detailOf(tc.refusal), detailOf(err))
 		})
 	}
+}
+
+func TestExtensionRun_APortWithoutANumber(
+	t *testing.T,
+) {
+	h := newHousehold()
+	h.rows[mapsRow] = mapsWith("./add ${GAME_PORT}")
+	h.rows[mapsRow].Netbridge = []netbridge.PortDef{{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP, Default: 25565}}
+	h.rows[serverRow].Extensions[0].Allow = []allowance.Allowance{allowance.Dependencies, allowance.Ports}
+	full := &mocks.Netbridge{ReserveErr: assert.AnError}
+	built := New(h.getArrow, h.getArrow, h, h.vault, full, nil, platform, h.parentOf)
+
+	_, err := built.Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
+	left, leavingErr := built.Assemble(t.Context(), mapsRow, domain.MethodUninstall, nil)
+
+	assert.Equal(t, detailOf(refusedAt("${GAME_PORT}", "execute", 0)), detailOf(err))
+	require.NoError(t, leavingErr)
+	assert.Equal(t, []UnfilledStep{{Title: "add", Names: []string{"GAME_PORT"}}}, left.Unfilled)
 }
 
 const oddHome = "/Users/Ada Lovelace/github.com/acme/server@v1;x/namespaces/"

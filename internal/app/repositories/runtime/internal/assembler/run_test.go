@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
@@ -35,4 +36,33 @@ func TestRun_WrittenLeavesOutWhatCoreAdds(
 
 	assert.Equal(t, []domainStep.Step{start}, run{steps: steps}.written())
 	assert.Len(t, steps, 2)
+}
+
+func TestRun_Knows(
+	t *testing.T,
+) {
+	requested := run{arrow: &domain.Arrow{
+		Netbridge: []netbridge.PortDef{{Name: "GAME_PORT"}},
+		Variables: []domain.Variable{{Name: "WORLD"}},
+	}}
+	testCases := map[string]bool{
+		"REF":                            true,
+		"ARROW_APP":                      true,
+		"GAME_PORT":                      true,
+		"WORLD":                          true,
+		libraryTool:                      true,
+		"my-host.com/acme/suite/one.BIN": true,
+		"HOME":                           false,
+		"REF:-x":                         false,
+		"DIR:-/usr/share/x.y":            false,
+		"DIR-/usr/share/x.y":             false,
+		"DIR:-a.b/c/d.e":                 false,
+		"FILE%.*":                        false,
+		"":                               false,
+	}
+	for name, want := range testCases {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, want, requested.knows(name))
+		})
+	}
 }
