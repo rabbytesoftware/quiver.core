@@ -4,8 +4,6 @@ package killed_test
 
 import (
 	"net/http"
-	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 
@@ -151,8 +149,7 @@ func (s *KilledSuite) TestRunning_IsTakenBack_AndStopReachesIt() {
 
 func (s *KilledSuite) TestRunning_TheLauncherHasEnded_WhatItLeftIsTakenBack() {
 	sc := s.scene("leaving-launcher").installed()
-	gates := s.T().TempDir()
-	s.Require().NoError(syscall.Mkfifo(filepath.Join(gates, "leave"), 0o600))
+	gates := kit.Pipes(s.T(), "leave")
 	s.Require().Equal(http.StatusAccepted, sc.client.Execute(sc.ns, "execute", map[string]string{"GATES": gates}))
 	left := kit.WaitForLeft(s.T(), sc.client, sc.ns, "execute", patience)
 

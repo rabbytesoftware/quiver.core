@@ -13,7 +13,7 @@ import (
 
 func (s *StoppingSuite) launched() (*scene, int, string) {
 	sc := s.installed(kit.NSFor("quiver-test/leaving-launcher", "v1"))
-	gates := s.pipes("leave")
+	gates := kit.Pipes(s.T(), "leave")
 	s.Require().Equal(http.StatusAccepted, sc.client.Execute(sc.ns, "execute", map[string]string{"GATES": gates}))
 	return sc, kit.WaitForLeft(s.T(), sc.client, sc.ns, "execute", patience), gates
 }
@@ -44,7 +44,7 @@ func (s *StoppingSuite) TestLauncher_WhatItLeftEndsByItself_IsReady() {
 func (s *StoppingSuite) TestInstallStep_WhatItLeftGoesOn_IsStillInstalling() {
 	env := s.NewEnv()
 	sc := &scene{s: s, env: env, client: env.TypedClient(s.T()), ns: kit.NSFor("quiver-test/leaving-launcher", "v1")}
-	gates := s.pipes("installed")
+	gates := kit.Pipes(s.T(), "installed")
 	s.Require().Equal(http.StatusCreated, sc.client.Add(sc.ns))
 	s.Require().Equal(http.StatusAccepted, sc.client.Install(sc.ns, map[string]string{"GATES": gates}))
 	left := kit.WaitForLeft(s.T(), sc.client, sc.ns, "install", patience)

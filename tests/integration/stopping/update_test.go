@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
-	"syscall"
 
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -42,16 +41,6 @@ func (h *heldRouter) Expose(
 		}
 	}
 	return h.Netbridge.Expose(ctx, owner, names)
-}
-
-func (s *StoppingSuite) pipes(
-	names ...string,
-) string {
-	folder := s.T().TempDir()
-	for _, name := range names {
-		s.Require().NoError(syscall.Mkfifo(filepath.Join(folder, name), 0o600))
-	}
-	return folder
 }
 
 func (s *StoppingSuite) release(
@@ -98,7 +87,7 @@ func (s *StoppingSuite) TestUpdate_TheProgramIsGoneThenThePortsThenTheNewVersion
 	next := s.release(leavingServer, kit.ReadFixture(s.T(), filepath.Join("leaving-server", "arrow.yaml")))
 	router := newHeldRouter()
 	sc := s.installed(kit.NSForGlob(leavingServer, "v*"), kit.WithNetbridge(router))
-	gates := s.pipes("asked", "leave")
+	gates := kit.Pipes(s.T(), "asked", "leave")
 	pid := sc.startsWith(map[string]string{"GATES": gates})
 	next()
 

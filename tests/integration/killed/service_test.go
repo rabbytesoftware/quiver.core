@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"syscall"
 
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -33,8 +32,7 @@ func followedPorts(
 func (s *KilledSuite) TestRunningWithAWindow_OnceItEnds_ItsServiceIsStoppedToo() {
 	sc := s.scene("window-with-service").installed()
 	service := kit.NSFor("quiver-test/service-b", "v1")
-	gates := s.T().TempDir()
-	s.Require().NoError(syscall.Mkfifo(filepath.Join(gates, "leave"), 0o600))
+	gates := kit.Pipes(s.T(), "leave")
 	s.Require().Equal(http.StatusAccepted, sc.client.Execute(sc.ns, "execute", map[string]string{"GATES": gates}))
 	window := sc.pidOf("execute")
 	kit.WaitForOutput(s.T(), sc.client, sc.ns, "execute", "serving on", patience)
