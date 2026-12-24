@@ -221,11 +221,11 @@ func (d *drain) finish(
 	if d.report.superseded {
 		return
 	}
-	d.recordApp(ctx, outcome)
 	if outcome == domainRuntime.ExecutionOutcomeSuccess {
 		d.stampCatalog(ctx)
 		d.removePrintout(ctx)
 	}
+	d.recordApp(ctx, outcome)
 	left := exec.Left()
 	if !d.end(ctx, outcome, left) {
 		return
