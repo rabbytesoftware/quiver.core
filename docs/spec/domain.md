@@ -48,7 +48,8 @@ domain.tld/user/repo[/auid][@ref]
 The bare portion (left of `@`) names the software; the optional suffix names
 what to follow. For a catalog row the suffix is a **selector** — a channel
 (`stable`), a constraint (`v1.*`), a pinned tag or branch (`v1.2.3`, `main`), or a
-commit — and it never changes for the life of the row. The same namespace
+commit — and an update never changes it; a switch, which only the user starts, writes
+the row under the new name. The same namespace
 without a suffix refers to the software in the abstract; no catalog row is keyed
 by one. Which version a row has installed is state inside it (`Resolved`), not
 part of the key. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
@@ -97,7 +98,7 @@ manifold contexts) — in those uses the installation fields stay zero.
 
 | Field                  | Type                                | Purpose                                                               |
 |------------------------|-------------------------------------|-----------------------------------------------------------------------|
-| `Namespace`            | `Namespace`                         | Aggregate key, `namespace@selector`. Never changes for the life of the row. |
+| `Namespace`            | `Namespace`                         | Aggregate key, `namespace@selector`. Never changes for the life of the aggregate: a switch writes another one and forgets this one. |
 | `ArrowMeta`            | embedded                            | Display metadata — see below.                                         |
 | `Variables`            | `[]Variable`                        | User-configurable parameters declared by the manifest.                |
 | `Netbridge`            | `[]netbridge.PortDef`               | Required network ports.                                               |
@@ -137,7 +138,9 @@ single Arrow that owns a list of versions. `pkg@v1.*` and `pkg@v2.*` are two
 separate aggregates with two separate event streams; deduplication, dependency
 resolution, and uninstall walk them independently. An update never creates a
 new aggregate: it advances `Resolved` on the same one (`arrow.advanced`).
-Switching what a row follows is uninstall + install.
+Switching what an arrow follows writes the aggregate of the new name
+(`arrow.retargeted`), with what is carried over from the old one, and then forgets
+the old one ([versioning.md §1.1](manifests/v0/versioning.md)).
 
 When a user runs `quiver remove`, only arrows with `UserInstalled = true` are
 candidates; dependency-only arrows are removed by orphan detection on uninstall.

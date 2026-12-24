@@ -143,6 +143,7 @@ Every command builds the next row from the current one (`carried`), so the run b
 |---|---|---|---|
 | `BeginInstall` | `runtime.begun.<ns>` | yes | `current == nil` OR `Execution == nil` AND state is `absent`/`removed` |
 | `BeginUninstall` | `runtime.begun.<ns>` | yes | state is `ready` or `outdated`, `Execution == nil`, no `SideRun` |
+| `InheritState` | `runtime.inherited.<new ns>` | yes | the old row is installed and at rest; the new name has nothing installed |
 | `BeginExecution` | `runtime.begun.<ns>` | yes | `Execution == nil`; state matches `AvailableIn` (default `ready` when empty); for a custom method, no `SideRun` |
 | `stop.Begin` | `runtime.begun.<ns>` | yes | state is `running` or `detached`; not already stopping |
 | `BeginUpdate` | `runtime.begun.<ns>` | yes | state is `outdated` or `ready`, no `SideRun` |
@@ -160,7 +161,7 @@ Every command builds the next row from the current one (`carried`), so the run b
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | yes | current state is transient (`installing`, `uninstalling`, `updating`, `running`, `stopping`, `draining`) |
 | `MarkOutdated` | `runtime.outdated.<ns>` | yes | aggregate absent OR state is `ready` or `outdated` |
 | `ClearVersionOutdated` | `runtime.outdated_cleared.<ns>` | yes | state is `outdated`, `Execution == nil`, no dependency left to install |
-| `SettleDepSync` | `runtime.deps_settled.<ns>` | yes | `PendingDepSync != nil` |
+| `SettleDepSync` | `runtime.deps_settled.<ns>` | yes | the aggregate exists |
 
 ### `BeginInstall` (`runtime.begun`)
 
@@ -234,9 +235,13 @@ Records which dependencies an update changes, before it installs any. Validation
 
 Takes the badge away once nothing newer is ahead. It is refused while dependencies wait to be installed. Dependencies that only wait to be taken away hold nothing up, and stay in `PendingDepSync`.
 
+### `InheritState` (`runtime.inherited`)
+
+Writes the runtime of the name an arrow was switched to. `Runtime.Inherit(from, to)` sends it with the old runtime and then forgets that one. Everything is carried over: the last returns, the process on record, and which programs were left running. Only `Ref`, `State` (`ready`) and `PendingDepSync` (none: a switch settles its dependencies itself) are new. The heir has the last run of the old one, and that is how a repeated `Inherit` finds that only the forgetting is left.
+
 ### `SettleDepSync` (`runtime.deps_settled`)
 
-Sent when an update is over and what it touched was looked at. Its `Pending` replaces `PendingDepSync`: empty, which clears it, or with what stays: `LeftDeps` that couldn't be taken away yet, and `KeptDeps` when no release was committed.
+Sent when an update or a switch is over and what it touched was looked at. Its `Pending` replaces `PendingDepSync`: empty, which clears it, or with what stays: `LeftDeps` that couldn't be taken away yet, and `KeptDeps` when no release was committed.
 
 ### Carrying `PendingDepSync`
 

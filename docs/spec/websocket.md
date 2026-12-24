@@ -105,7 +105,7 @@ The filter compares with `ExactMatch` against `strconv.FormatBool(a.UserInstalle
 
 Pushes an `ArrowRuntimeDTO` on every transition or progress tick of an arrow's lifecycle. This is the high-frequency channel — `runtime.step_advanced` fires as often as the wizard advances steps.
 
-**Triggers:** `runtime.begun.*`, `runtime.ended.*`, `runtime.recovered.*`, `runtime.detached.*`, `runtime.pid_recorded.*`, `runtime.outdated.*`, `runtime.outdated_cleared.*`, `runtime.step_advanced.*`, `runtime.side_begun.*`, `runtime.side_advanced.*`, `runtime.side_ended.*`.
+**Triggers:** `runtime.begun.*`, `runtime.ended.*`, `runtime.inherited.*`, `runtime.recovered.*`, `runtime.detached.*`, `runtime.pid_recorded.*`, `runtime.outdated.*`, `runtime.outdated_cleared.*`, `runtime.step_advanced.*`, `runtime.side_begun.*`, `runtime.side_advanced.*`, `runtime.side_ended.*`.
 
 ```json
 { "namespace": "github.com/user/cs2", "state": "running",
@@ -295,6 +295,7 @@ The broadcast is gated on the read-model write — if it fails, no broadcast fir
 |---|---|---|
 | `runtime.begun.*` | `OnRuntimeBegun` | `ArrowRuntimeDTO` |
 | `runtime.ended.*` | `OnRuntimeEnded` | `ArrowRuntimeDTO` |
+| `runtime.inherited.*` | `OnRuntimeInherited` | `ArrowRuntimeDTO` |
 | `runtime.recovered.*` | `OnRuntimeRecovered` | `ArrowRuntimeDTO` |
 | `runtime.detached.*` | `OnRuntimeDetached` | `ArrowRuntimeDTO` |
 | `runtime.pid_recorded.*` | `OnRuntimePIDRecorded` | `ArrowRuntimeDTO` |

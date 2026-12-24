@@ -96,6 +96,7 @@ The graph repository has no subscription of its own: its edges are written by th
 | `runtime.begun.*` | `runtime/internal/hooks.go::OnRuntimeBegun()` (callback API) | Public registration shape — wired to hub |
 | `runtime.ended.*` | `runtime/internal/hooks.go::OnRuntimeEnded()` (callback API) | Public registration shape — wired to hub and to usecases (`onRuntimeEnded`) |
 | `runtime.stopped.*` | nobody | The run that a `_stop` ended is over. The end of the stop itself is what anyone wants to hear |
+| `runtime.inherited.*` | `runtime/internal/hooks.go::OnRuntimeInherited()` (callback API) | Public registration shape — wired to hub |
 | `runtime.recovered.*` | `runtime/internal/hooks.go::OnRuntimeRecovered()` (callback API) | Public registration shape — wired to hub |
 | `runtime.detached.*` | `runtime/internal/hooks.go::OnRuntimeDetached()` (callback API) | Public registration shape — wired to hub |
 | `runtime.pid_recorded.*` | `runtime/internal/hooks.go::OnRuntimePIDRecorded()` (callback API) | Public registration shape — wired to hub |
@@ -171,6 +172,7 @@ These commands are sent with `Send`, never `SendWait`. The handler runs on the a
 |---|---|---|
 | `Runtime.OnRuntimeBegun` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Runtime.OnRuntimeEnded` | `BroadcastArrowRuntime` | `ArrowRuntime` |
+| `Runtime.OnRuntimeInherited` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Runtime.OnRuntimeRecovered` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Runtime.OnRuntimeDetached` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Runtime.OnRuntimePIDRecorded` | `BroadcastArrowRuntime` | `ArrowRuntime` |
@@ -200,6 +202,7 @@ The hub fans out to all registered API-version `Subscriber`s. The current v0 sub
 | `runtime.side_begun.*`, `runtime.side_advanced.*`, `runtime.side_ended.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.pid_recorded.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.ended.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
+| `runtime.inherited.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.recovered.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.detached.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.outdated.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |

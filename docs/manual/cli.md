@@ -74,7 +74,16 @@ quiver install github.com/new/tool -m ./arrow.yaml  # install from a local manif
 
 ### Downloads
 
-Every install and every update waits in one queue. One of them downloads at a time, and `quiver install` and `quiver update` show the download before the steps.
+`quiver switch` makes an installed arrow follow something else: another channel, another version, or a branch. It keeps its folder, its data, its ports and its settings, and gets a new name, since an arrow is named after what it follows:
+
+```bash
+quiver switch github.com/rabbyte/chat@stable nightly   # chat@stable becomes chat@nightly
+quiver switch github.com/rabbyte/chat@nightly stable   # and back
+```
+
+The arrow must not be running, and no other arrow may need the version you leave. If the new version's steps fail, the arrow stays the version it was.
+
+Every install, every update and every switch waits in one queue. One of them downloads at a time, and `quiver install` and `quiver update` show the download before the steps.
 
 ```bash
 quiver download list            # what waits, downloads and installs, and the last finished ones

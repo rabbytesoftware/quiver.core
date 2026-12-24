@@ -164,7 +164,7 @@ The v0 surface mounts four resources under `/v0`: **arrow**, **collection**, **r
 
 ### 6.1 Arrow
 
-The Arrow resource manages catalog entries: registration, version checks, manifest seeding, and validation. Every `{ns}` is a catalog identity `namespace@selector` — the selector (a channel, constraint, pinned ref or commit) never changes for the life of the row, so the path stays valid across updates. A refless `{ns}` reaches the preferred catalogued row. See [manifests/v0/versioning.md](manifests/v0/versioning.md). Lifecycle methods (`install`, `execute`, `stop`, `uninstall`, custom methods) belong to the Runtime resource (§6.3).
+The Arrow resource manages catalog entries: registration, version checks, manifest seeding, and validation. Every `{ns}` is a catalog identity `namespace@selector` — the selector (a channel, constraint, pinned ref or commit) is never changed by an update, so the path stays valid across updates; only a switch gives the arrow a new one. A refless `{ns}` reaches the preferred catalogued row. See [manifests/v0/versioning.md](manifests/v0/versioning.md). Lifecycle methods (`install`, `execute`, `stop`, `uninstall`, custom methods) belong to the Runtime resource (§6.3).
 
 | Method | Path | Summary | Async? |
 |---|---|---|---|
@@ -181,6 +181,7 @@ The Arrow resource manages catalog entries: registration, version checks, manife
 | GET | `/arrow/{ns}/usage` | Measure the arrow's folder now | Sync |
 | POST | `/arrow/{ns}/manifest` | Adopt a raw manifest as a pin of `{ns}`'s own ref | Sync |
 | POST | `/arrow/{ns}/adopt` | Register `{ns}` as already installed at a declared ref | Sync |
+| POST | `/arrow/{ns}/switch` | Make the arrow follow another selector, keeping its data | **Async** |
 | POST | `/arrow/{ns}/manifest/validate` | Validate a raw YAML manifest without writing it | Sync |
 
 #### POST /arrow/{ns} — Register
@@ -293,6 +294,30 @@ Accepts a raw manifest in the request body and adopts it as a **pin of `{ns}`'s 
 Registers `{ns}` under the identity `POST /arrow/{ns}` would file it under (the ref after `@` is the selector; a refless `{ns}` follows the repository's default channel), but as **already installed at `resolved_ref`** rather than at what the selector points at now. For a client that installed itself and announces the build it runs (Quiver Desktop's own arrow): the next version check then offers the update that build actually needs. Body: `{"resolved_ref": "<ref>"}` (JSON; unknown fields are ignored).
 
 `resolved_ref` is checked against a live ref snapshot. It must be a tag or branch the repository holds (else 404) and one the selector could resolve to (else 400): a member of the channel (a pointer channel, or the default-branch fallback, admits only its own ref), a tag the constraint's glob matches, the pin's own ref, or — for a commit selector — the selector itself or a ref at a commit it prefixes. The manifest is fetched at that ref's commit and written through the same adoption `quiver.core` uses for itself ([versioning.md §10](manifests/v0/versioning.md)): a new user-installed row, an in-place advance when the row stands elsewhere (the identity never changes), or nothing when it is already there. `/adopt` declares the catalog state only and leaves the runtime untouched: a client that also needs the arrow's installed state detected (the `preinstalled:` probe) must `POST /arrow/{ns}` first and then call `/adopt` — the order the tests cover. Returns **201 Created** with the mutation envelope, including when nothing changed. Errors: 400 (invalid namespace, a body that is not JSON, a missing `resolved_ref`, or a ref the selector could never resolve to), 404 (repository or ref not found), 409 (a concurrent registration of the same identity won the race, as for `POST /arrow/{ns}`), 422 (invalid manifest at the ref), 502 (fetch failed), 500.
+
+#### POST /arrow/{ns}/switch — Switch to another version
+
+Body: `{"selector": "nightly", "variables": {"PORT": "8080"}}`. `selector` is what the arrow follows from now on: a channel, a constraint, a tag, a branch or a commit of the same repository. `variables` are values for the new version, as for an update, and may be left out.
+
+| The arrow is | Answer |
+|---|---|
+| Installed | **202** with `data.job_id`. The switch is a job of the download queue (§6.8). Asking for the same switch again before the job ends answers with the same id |
+| Only in the library | **200**. It has its new name already, in `namespace`, and there is no job |
+
+When the job is done the arrow is `{ns}` with the new selector, and the old name is gone. On `/v0/arrow` the new row's message has `replaces` with the old name ([websocket.md](websocket.md)). What happens in which order is in [usecases.md §8.2](usecases.md).
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `invalid_namespace` | `selector` names nothing. A body that isn't JSON or has no `selector`, and a reserved variable, are 400 too |
+| 404 | `not_found` | The arrow isn't in the library, or the repository has no such version |
+| 409 | `already_exists` | The new name is in the library already |
+| 422 | `arrow_running`, `method_running` | It runs, or a method runs beside it |
+| 422 | `state_violation` | It is busy, or another job of it waits |
+| 422 | `version_needed` | Another arrow names this version, or keeps it for its files. `detail.namespaces` says who |
+| 422 | what an update is refused for | A missing value, a port that is taken, no target for this platform |
+| 502 | `fetch_failed` | The repository can't be read |
+
+Every rule is asked again when the job's turn comes. What refuses it then is the job's `failure`, and nothing was changed. While the steps run and the arrow is moved, every other request for the old or the new name answers `state_violation`.
 
 #### POST /arrow/{ns}/manifest/validate — Validate
 
@@ -520,7 +545,7 @@ Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and 
 
 ### 6.8 Downloads
 
-Every install and every update is a job in one queue. Its files are downloaded first and then its steps run. One job downloads at a time, and the next one starts while the previous one installs.
+Every install, every update and every switch of an installed arrow is a job in one queue. Its files are downloaded first and then its steps run. One job downloads at a time, and the next one starts while the previous one installs.
 
 | Method | Path | Summary |
 |---|---|---|
@@ -549,8 +574,8 @@ A job is `installing` from the moment its files are here until the arrow's row i
 
 | Code | When |
 |---|---|
-| `state_violation` | The arrow is busy itself: it runs, or the steps of an install, an update or an uninstall run. For an uninstall also when nothing is installed |
-| `download_already_installing` | The arrow is at rest, but its job isn't finished: it installs a dependency, stages the new version, or records the row |
+| `state_violation` | The arrow is busy itself: it runs, it is being switched, or the steps of an install, an update or an uninstall run. For an uninstall also when nothing is installed |
+| `download_already_installing` | The arrow is at rest, but its job isn't finished: it installs a dependency, stages the new version, or records the row. Also for a dependency that a switch is installing |
 
 A job that is still `queued` or `downloading` refuses neither. It is cancelled.
 
@@ -575,6 +600,7 @@ Errors: 400 (no position, or a negative one), 404 (no such job), 422 (it isn't a
 | `GET /v0/arrow/{ns}/usage` | Sync | 200 |
 | `POST /v0/arrow/{ns}/manifest` | Sync | 201 |
 | `POST /v0/arrow/{ns}/adopt` | Sync | 201 |
+| `POST /v0/arrow/{ns}/switch` | **Async** | **202** (200 when nothing of the arrow is installed) |
 | `POST /v0/arrow/{ns}/manifest/validate` | Sync | 200 (valid) / 422 (invalid) |
 | `POST /v0/collection/{ns}/follow` | Sync | 201 |
 | `DELETE /v0/collection/{ns}/follow` | Sync | 200 |

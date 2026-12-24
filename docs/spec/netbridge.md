@@ -245,7 +245,7 @@ The aggregate is keyed by the number. Every command snapshots. `DeallocatePort` 
 | Core shuts down | Renewal stops, and the runs that end with Core close their ports. Those of an `execute` that outlives Core stay open until the next start, or for one lease. |
 | Uninstall | Nothing: the numbers stay with the arrow, so a reinstall gets the same ones. |
 | The runtime is forgotten (Reset, or the arrow is removed) | `Release`. When it fails the runtime isn't forgotten, so it can be tried again. |
-| An arrow becomes another row | `Reassign`, so it keeps its numbers and stays open. It is used from switching to another version on. |
+| An arrow becomes another row | `Reassign`, so it keeps its numbers and stays open. A switch to another version calls it. |
 
 A start never waits for a router. Assembling and beginning a run take one turn per arrow, so a second start can't move the reservation between the two. Everything in `exposure` happens beside the run, except the wait of an update, and a router that is slow or gone delays neither a start nor Core's own start.
 

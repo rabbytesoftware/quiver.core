@@ -8,8 +8,8 @@ installed Arrow forward. It supplements [arrow.md](./arrow.md), [../../domain.md
 
 The model in one paragraph: a catalog row is keyed by `namespace@selector`, where the
 selector is **what the user follows** — a channel (`crowbar@stable`), a constraint
-(`crowbar@v1.*`), a pinned ref (`crowbar@v1.2.0`) or a commit. The selector never changes for
-the life of the row. **What is installed** is state inside the row (`Resolved`), and **what
+(`crowbar@v1.*`), a pinned ref (`crowbar@v1.2.0`) or a commit. An update never changes the
+selector; only a switch that the user asks for does (§1.1). **What is installed** is state inside the row (`Resolved`), and **what
 is ahead** is state inside the row too (`Available`). Every update is one in-place
 `advance` of that same row; there are no successor rows.
 
@@ -42,9 +42,29 @@ A row is never keyed by a bare namespace. A refless request (`quiver add
 github.com/char2cs/crowbar`) is given a selector before the row is written — the
 repository's default channel (§6) — so the identity exists from day one.
 
-**Switching what a row follows is uninstall + install.** There is no retarget operation:
-`crowbar@stable` cannot become `crowbar@nightly-latest`. Removing one row and adding the
-other creates a second, independent identity.
+A dependency declaration resolves the same way: one without a version lands on its
+repository's default channel, and a row that exists is left as it is.
+
+### 1.1 Switching to another version
+
+`POST /v0/arrow/{ns}/switch` makes an installed arrow follow another selector in place:
+`crowbar@stable` becomes `crowbar@nightly-latest`. A row is named after what it follows, so
+the arrow gets a new name. Everything that belongs to it goes along: its folder with its
+data, its ports, what its methods printed, its last run, when it was added, installed and
+last used, and whether the user asked for it. From the new version come the manifest, the
+release (`Resolved`), the kind of the selector and the dependencies. An older version is
+allowed.
+
+A switch runs the new version's `update:` steps, or its `install:` steps when it has none, as
+a job of the download queue. The row is written only after they ended well, so a switch that
+fails leaves the arrow as it was. [usecases.md §8.2](../../usecases.md) has the rules and the
+order of the moves. An arrow that is only in the library has nothing to run and is renamed at
+once.
+
+**Two rows are still two arrows.** `crowbar@stable` and `crowbar@nightly-latest` can both be in
+the library, each with a folder and a runtime of its own, and an arrow can't be switched to a
+name that is taken. **A plain update still never changes what a row follows.** Only a switch
+does, and nothing starts one but the user.
 
 ---
 
