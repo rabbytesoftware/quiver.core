@@ -96,7 +96,7 @@ func (s *upnpStrategy) add(
 	if err != nil {
 		return err
 	}
-	s.added.keep(wanted, began.Add(time.Duration(seconds)*time.Second))
+	s.added.keep(wanted, grant{client: client, until: began.Add(time.Duration(seconds) * time.Second)})
 	return nil
 }
 
@@ -148,13 +148,11 @@ func (s *upnpStrategy) isOwn(
 	if faultCode(err) == noSuchEntry {
 		return false, nil
 	}
-	if err != nil && s.added.runs(open, s.now().Round(0)) {
+	ips, unknown := s.localIPs()
+	if err != nil && s.added.runs(open, s.now().Round(0), ips) {
 		return true, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	ips, err := s.localIPs()
+	err = errors.Join(err, unknown)
 	if err != nil {
 		return false, err
 	}

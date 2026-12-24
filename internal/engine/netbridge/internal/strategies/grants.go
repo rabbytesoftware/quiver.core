@@ -1,26 +1,27 @@
 package strategies
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
 
 type grants struct {
-	mu    sync.Mutex
-	until map[mapping]time.Time
+	mu   sync.Mutex
+	kept map[mapping]grant
 }
 
 func newGrants() *grants {
-	return &grants{until: make(map[mapping]time.Time)}
+	return &grants{kept: make(map[mapping]grant)}
 }
 
 func (g *grants) keep(
 	added mapping,
-	until time.Time,
+	granted grant,
 ) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.until[added] = until
+	g.kept[added] = granted
 }
 
 func (g *grants) drop(
@@ -28,14 +29,16 @@ func (g *grants) drop(
 ) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	delete(g.until, added)
+	delete(g.kept, added)
 }
 
 func (g *grants) runs(
 	added mapping,
 	now time.Time,
+	addresses []string,
 ) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return now.Before(g.until[added])
+	granted, isKept := g.kept[added]
+	return isKept && now.Before(granted.until) && slices.Contains(addresses, granted.client)
 }

@@ -236,6 +236,21 @@ func TestUPnP_Reverse_ARouterThatDoesNotSayWhose(
 	}
 }
 
+func TestUPnP_Reverse_OnAnotherNetworkNothingIsItsOwn(
+	t *testing.T,
+) {
+	igd := &mockUPnPIGD{entry: upnpEntry{err: errNetwork}}
+	s := upnpThrough(igd)
+	_, err := s.Forward(t.Context(), 8080, netbridge.ProtocolTCP, time.Hour)
+	require.NoError(t, err)
+	igd.asked = nil
+	s.localIPs = func() ([]string, error) { return []string{"172.16.0.9"}, nil }
+
+	require.ErrorIs(t, s.Reverse(t.Context(), 8080, netbridge.ProtocolTCP), errNetwork)
+
+	assert.Empty(t, igd.asked)
+}
+
 func TestUPnP_Reverse_WhatWasTakenBackIsNoLongerItsOwn(
 	t *testing.T,
 ) {
