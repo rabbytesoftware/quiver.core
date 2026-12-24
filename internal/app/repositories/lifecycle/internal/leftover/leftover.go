@@ -3,6 +3,7 @@ package leftover
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -50,14 +51,13 @@ func (l *leftover) requireNone(
 	if len(unread) == 0 {
 		return nil
 	}
-	if err := l.requireRead(ctx, job, []domain.Namespace{job.Namespace}, unread); err != nil {
-		return err
-	}
 	needs, err := l.deps.Needs(ctx, job.Namespace)
 	if err != nil {
-		return fmt.Errorf("does %s still live: %w", job.ID, err)
+		slog.WarnContext(ctx, "leftover: what a job needs isn't known, so every row that can't be read may be one of them",
+			"job", job.ID, "ns", job.Namespace, "err", err)
+		needs = unread
 	}
-	return l.requireRead(ctx, job, needs, unread)
+	return l.requireRead(ctx, job, append([]domain.Namespace{job.Namespace}, needs...), unread)
 }
 
 func (l *leftover) requireRead(

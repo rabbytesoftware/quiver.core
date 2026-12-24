@@ -49,11 +49,6 @@ type Graph interface {
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
 
-	StoredNeeds(
-		ctx context.Context,
-		ns domain.Namespace,
-	) ([]domain.Namespace, error)
-
 	SyncDependencies(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -254,21 +249,6 @@ func (g *graphService) GetDependents(
 	}
 
 	return dependents, nil
-}
-
-func (g *graphService) StoredNeeds(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]domain.Namespace, error) {
-	rows, err := g.edgeStore.EdgesFrom(ctx, ns.BareNamespace().String(), ns.Ref())
-	if err != nil {
-		return nil, fmt.Errorf("stored needs of %s: %w", ns, err)
-	}
-	needs := make([]domain.Namespace, len(rows))
-	for i, row := range rows {
-		needs[i] = domain.Namespace(row.ToNamespace).WithRef(row.ToVersion)
-	}
-	return needs, nil
 }
 
 func (g *graphService) Services(

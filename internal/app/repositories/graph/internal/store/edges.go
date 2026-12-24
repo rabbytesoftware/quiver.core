@@ -30,12 +30,6 @@ type DepEdgeStore interface {
 		fromNs, fromVersion string,
 	) error
 
-	EdgesFrom(
-		ctx context.Context,
-		fromNs string,
-		fromVersion string,
-	) ([]DepEdgeRow, error)
-
 	ByDependency(
 		ctx context.Context,
 		toNs, toVersion string,
@@ -96,18 +90,6 @@ func (s *depEdgeStore) DeleteFrom(
 	return s.db.WithContext(ctx).
 		Where("from_namespace = ? AND from_version = ?", fromNs, fromVersion).
 		Delete(&DepEdgeRow{}).Error
-}
-
-func (s *depEdgeStore) EdgesFrom(
-	ctx context.Context,
-	fromNs string,
-	fromVersion string,
-) (rows []DepEdgeRow, err error) {
-	err = s.db.WithContext(ctx).
-		Where("from_namespace = ? AND from_version = ?", fromNs, fromVersion).
-		Order("to_namespace").
-		Find(&rows).Error
-	return rows, err
 }
 
 func (s *depEdgeStore) ByDependency(

@@ -2,7 +2,6 @@ package deps
 
 import (
 	"context"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,57 +16,38 @@ import (
 func TestNeeds_AreTheRowsAnArrowNeeds(
 	t *testing.T,
 ) {
-	edges := map[domain.Namespace][]domain.Namespace{
-		"a/app@v1":         {"a/library", "a/new@v1"},
-		"a/library@stable": {"a/deep@v1", "a/new@v1"},
-		"a/deep@v1":        {"a/library"},
-	}
-	graph := &mocks.MockGraph{ResolveFn: planning(nil, assert.AnError)}
-	graph.StoredNeedsFn = func(
-		_ context.Context,
-		ns domain.Namespace,
-	) ([]domain.Namespace, error) {
-		return slices.Clone(edges[ns]), nil
-	}
-	arrow := &mocks.MockArrow{ResolveCataloguedFn: catalogued}
-
-	needs, err := newUC(arrow, &mocks.MockRuntime{}, graph).deps.Needs(t.Context(), "a/app@v1")
-
-	require.NoError(t, err)
-	assert.Equal(t, []domain.Namespace{"a/library@stable", "a/new@v1", "a/deep@v1"}, needs)
-}
-
-func TestNeeds_WhatCannotBeRead_IsAnError(
-	t *testing.T,
-) {
-	one := func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
-		return []domain.Namespace{"a/library"}, nil
-	}
 	tests := map[string]struct {
-		stored func(
-			ctx context.Context,
-			ns domain.Namespace,
-		) ([]domain.Namespace, error)
-		catalogued func(
-			ctx context.Context,
-			ns domain.Namespace,
-		) (domain.Namespace, error)
+		planErr error
+		want    []domain.Namespace
 	}{
-		"the edges":   {failing[[]domain.Namespace], catalogued},
-		"the catalog": {one, failing[domain.Namespace]},
+		"known":     {nil, []domain.Namespace{"a/library@stable", "a/new@v1"}},
+		"not known": {assert.AnError, nil},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			graph := &mocks.MockGraph{MockStoredNeeds: mocks.MockStoredNeeds{StoredNeedsFn: tc.stored}}
-			arrow := &mocks.MockArrow{ResolveCataloguedFn: tc.catalogued}
+			graph := &mocks.MockGraph{ResolveFn: planning(models.Plan{{Namespace: "a/library"}, {Namespace: "a/new@v1"}}, tc.planErr)}
+			arrow := &mocks.MockArrow{ResolveCataloguedFn: catalogued}
 
-			_, err := newUC(arrow, &mocks.MockRuntime{}, graph).deps.Needs(t.Context(), "a/app@v1")
+			needs, err := newUC(arrow, &mocks.MockRuntime{}, graph).deps.Needs(t.Context(), "a/app@v1")
 
-			require.ErrorIs(t, err, assert.AnError)
+			require.ErrorIs(t, err, tc.planErr)
+			assert.Equal(t, tc.want, needs)
 		})
 	}
+}
+
+func TestNeeds_ACatalogThatCannotBeRead_IsAnError(
+	t *testing.T,
+) {
+	graph := &mocks.MockGraph{ResolveFn: planning(models.Plan{{Namespace: "a/library"}}, nil)}
+	arrow := &mocks.MockArrow{ResolveCataloguedFn: failing[domain.Namespace]}
+
+	needs, err := newUC(arrow, &mocks.MockRuntime{}, graph).deps.Needs(t.Context(), "a/app@v1")
+
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Empty(t, needs)
 }
 
 func catalogued(

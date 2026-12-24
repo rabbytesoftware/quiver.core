@@ -54,7 +54,10 @@ func TestLives(
 		lives bool
 		err   error
 	}{
-		"what it needs isn't known yet":       {rows{unread: []domain.Namespace{stranger}, needsErr: assert.AnError}, false, assert.AnError},
+		"it may need what nobody can read":    {rows{unread: []domain.Namespace{stranger}, readErr: lasting, needsErr: passing}, false, lasting},
+		"it may need what can't be read yet":  {rows{unread: []domain.Namespace{stranger}, readErr: passing, needsErr: lasting}, false, passing},
+		"it may need what can be read again":  {rows{unread: []domain.Namespace{stranger}, needsErr: passing}, false, nil},
+		"its needs matter to nobody":          {rows{needsErr: passing}, false, nil},
 		"nothing runs":                        {rows{}, false, nil},
 		"a dependency is still installed":     {rows{living: []domain.Namespace{library}}, true, nil},
 		"the rows can't be listed":            {rows{listErr: assert.AnError}, false, assert.AnError},
