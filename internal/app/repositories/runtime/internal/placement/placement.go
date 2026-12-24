@@ -82,6 +82,9 @@ func (p *placement) RunInterrupted(
 	ctx context.Context,
 	run Run,
 ) error {
+	if run.Method == domain.MethodUninstall {
+		return p.record(ctx, run.Namespace, nil)
+	}
 	placed, err := p.shelf.HasApp(ctx, run.WorkDir)
 	if err != nil {
 		return fmt.Errorf("placement of %s: %w", run.Namespace, err)

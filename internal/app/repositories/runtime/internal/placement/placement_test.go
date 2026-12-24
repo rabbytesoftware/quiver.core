@@ -30,15 +30,13 @@ var (
 type shelf struct {
 	placed bool
 	err    error
-	asked  []string
 }
 
 func (s *shelf) HasApp(
 	_ context.Context,
 	workdir string,
 ) (bool, error) {
-	s.asked = append(s.asked, workdir)
-	return s.placed, s.err
+	return s.placed && workdir == "/ran", s.err
 }
 
 type catalog struct {
@@ -129,26 +127,26 @@ func TestRunInterrupted(
 ) {
 	testCases := []struct {
 		name   string
+		method string
 		placed bool
 		before *bool
 		want   []*bool
 	}{
-		{name: "after the app was placed", placed: true, want: []*bool{new(true)}},
-		{name: "before an app was placed"},
-		{name: "after the installed app was removed", before: new(true), want: []*bool{nil}},
-		{name: "over an install that placed none", before: new(false), want: []*bool{nil}},
+		{name: "an install after the app was placed", method: domain.MethodInstall, placed: true, want: []*bool{new(true)}},
+		{name: "an install before an app was placed", method: domain.MethodInstall},
+		{name: "an update after the installed app was removed", method: domain.MethodUpdate, before: new(true), want: []*bool{nil}},
+		{name: "an update over an install that placed none", method: domain.MethodUpdate, before: new(false), want: []*bool{nil}},
+		{name: "an uninstall before the app was removed", method: domain.MethodUninstall, placed: true, before: new(true), want: []*bool{nil}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			rows := &catalog{row: domain.Arrow{Namespace: ran, AppPlaced: tc.before}}
-			looked := &shelf{placed: tc.placed}
 
-			err := placement.New(looked, rows.get, rows.recordApp).
-				RunInterrupted(context.Background(), placement.Run{Namespace: ran, Method: domain.MethodInstall, WorkDir: "/ran"})
+			err := placement.New(&shelf{placed: tc.placed}, rows.get, rows.recordApp).
+				RunInterrupted(context.Background(), placement.Run{Namespace: ran, Method: tc.method, WorkDir: "/ran"})
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, rows.records)
-			assert.Equal(t, []string{"/ran"}, looked.asked)
 		})
 	}
 }
