@@ -4,6 +4,7 @@ package process
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -99,16 +100,28 @@ func TestAttributesOf_EveryProgramLeadsAGroupOfItsOwn(
 	assert.Equal(t, &syscall.SysProcAttr{Setpgid: true}, attributesOf(models.NewConfig(nil)))
 }
 
+const relativesEnv = "QUIVER_PROCESS_RELATIVES"
+
+func TestTellRelatives(
+	t *testing.T,
+) {
+	if os.Getenv(relativesEnv) == "" {
+		t.Skip("runs only as the child of TestNew_WhatTheProgramSees_IsAsIfNothingHadHeldIt")
+	}
+	fmt.Println(os.Getppid(), syscall.Getpgrp())
+}
+
 func TestNew_WhatTheProgramSees_IsAsIfNothingHadHeldIt(
 	t *testing.T,
 ) {
-	printed, exit := printedBy(t, shell("(true <&3) 2>/dev/null && echo open; echo $0 $PPID $(ps -o pgid= -p $$) $$"))
+	t.Setenv(relativesEnv, "1")
+	printed, exit := printedBy(t, shell("(true <&3) 2>/dev/null && echo open; echo $0 $PPID $$; '"+os.Args[0]+"' -test.run='^TestTellRelatives$'; exit 0"))
 	fields := strings.Fields(printed)
 
 	assert.Equal(t, 0, exit)
-	require.Len(t, fields, 4)
-	assert.Equal(t, []string{"sh", strconv.Itoa(os.Getpid())}, fields[:2])
-	assert.Equal(t, fields[2], fields[3])
+	require.Greater(t, len(fields), 5)
+	itself := fields[2]
+	assert.Equal(t, []string{"sh", strconv.Itoa(os.Getpid()), itself, itself, itself}, fields[:5])
 }
 
 func TestEndsByItself_AnotherSignalThanOurs_IsNotUs(
