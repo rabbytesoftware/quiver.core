@@ -1,5 +1,5 @@
-WORKING the ten points of LEAD.md (20:31Z and 20:46Z); what is below is the state at 39331ded
-2026-12-24T21:07:27Z
+WORKING 21:43Z, A: the mends on top of 1414726d. All ten points and the three answers are done on claude/atlantis-runaway at b504a7fb; the report below is of 39331ded and is rewritten at the end
+2026-12-24T21:55:29Z
 
 ## Open questions
 
