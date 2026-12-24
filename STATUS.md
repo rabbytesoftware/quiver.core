@@ -1,5 +1,5 @@
 WORKING checks of ffc822eb (claude/atlantis-corejoin); preparing the switching
-2026-12-24T23:44:13Z
+2026-12-24T23:45:17Z
 
 Open question
 - On which branch does the switching go? I'd make claude/atlantis-corejoin-switch from claude/atlantis-corejoin-downloads, as the downloads got one of their own on top of the output, so that each is a pull request by itself. Until this is answered the join stays on this machine. A first try of 0d4b9d51 on 526aa11d has about 100 files in conflict, because the switching stands on the downloads of 3313fd10.
@@ -23,6 +23,11 @@ Checks on d0752e75
 - go test ./...: 306 packages passed, engine/netbridge failed for want of IPv6. go test -race on all 92 packages that changed, lifecycle, runtime and wizard among them: passed. tests/integration with -race: 24 passed, none from the cache.
 - test-coverage in golang:1.26-alpine as root: 306 packages passed, the same one failed; 97.1 % in all.
 - 526aa11d has only build, vet and the unit tests of app and core so far; its full checks follow those of ffc822eb.
+
+The ledger, by the corrected note of 23:43Z, read at 526aa11d
+- The loop starts the sizer or the fetcher only for a job with nothing owed (`ledger.holds`) that nobody carries out; the fetcher only once the sizer is through; recovery writes before either begins. A writer whose entry was postponed returns without another write.
+- One gap, from the downloads themselves: fetcher.go, `planAgain`. When `refresh` fails after a wrong checksum, `f.sizer.askAgain(job.ID)` runs before `download` writes the failure with `ledger.fail`. If the loop wakes in between, the sizer starts for the same job, and with no files left to fetch it can write `installing` beside the failure. I'd return the error of `refresh` before `askAgain`. Found by reading, never seen; not mended here, because that part has a last small state to come and a test needs a hook in its harness.
+- The extensions' and the switching's ways are checked when they are joined.
 
 Not done or not certain
 - Files over 500 lines that came with the downloads (among them recoverer_test.go, drain_test.go, harness_test.go in runtime/internal) aren't split.
