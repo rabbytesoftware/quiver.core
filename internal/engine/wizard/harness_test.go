@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
@@ -91,19 +90,6 @@ func (p pushedTicker) tick(
 	_ time.Duration,
 ) (<-chan time.Time, func()) {
 	return p.ticks, func() { close(p.stopped) }
-}
-
-func endOnPID(
-	t *testing.T,
-	w Wizard,
-	ev Event,
-) {
-	t.Helper()
-	if ev.Kind != EventKindPID {
-		return
-	}
-	assert.True(t, w.IsSameProcess(ev.Process.ProcessID))
-	require.NoError(t, w.EndProcess(context.Background(), ev.Process))
 }
 
 func installApp(

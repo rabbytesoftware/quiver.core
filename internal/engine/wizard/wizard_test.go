@@ -266,11 +266,11 @@ func TestWizard_EndProcess_EndsIt(
 	req.Method = domain.MethodExecute
 	run := w.Start(t.Context(), req)
 
-	for ev := range run.Events() {
-		endOnPID(t, w, ev)
-	}
+	process := awaitProgram(run, 1)
+	assert.True(t, w.IsSameProcess(process.ProcessID))
+	require.NoError(t, w.EndProcess(context.Background(), process))
 
-	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, run.Outcome())
+	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, collectEvents(run).Outcome)
 }
 
 func TestWizard_Start_EveryRunStepPrintsToTheFile(
