@@ -204,3 +204,8 @@ From the review of the code at 432e2fdb; the one of the behaviour still runs. No
 54. docs/spec/usecases.md:160 names internal/recovery.go for what recoverer.go does; the row `installing` of its table isn't true for Core's own row (versioning.md has it right); repositories/container.go above `RecoverForgetCascade` names the old file too: that old comment goes, or says recoverer.go if it has to stay.
 55. One parameter a line in the function literals and types of settle/settler_test.go (`installedAt`, `adding`) and withdrawer_test.go (`aStepBesideAnUnreadRow`).
 56. The drain of the settling can still leave the target of a rolled-back update on Core's own row until the next start. Mend it with 49's rule, in the same place.
+
+## 22:20Z
+The review of the behaviour agrees with 432e2fdb. One rare one, with 51 to 56:
+57. turned_runtime.go:42: cancelling a lost job waits for a begin of any arrow that is under way, goes on waiting when whoever asked has left, and new begins queue behind it. One turn for each arrow, and the wait ends with the context.
+Then the full checks and FINISHED. That hash is joined.
