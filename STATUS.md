@@ -1,2 +1,2 @@
-WORKING points: build and tests of the wip
-2026-12-24T16:24:51Z
+WORKING points: full checks before the merge
+2026-12-24T16:27:36Z
