@@ -57,17 +57,25 @@ func (l *leftover) Running(
 	if err != nil {
 		return nil, fmt.Errorf("find what lives of %s: %w", job.ID, err)
 	}
+	unknown := []error{}
 	for _, ns := range unread {
 		runs, err := l.runs(ctx, ns, job)
-		if err != nil && !errors.Is(err, apperrors.ErrStateUnreadable) {
-			return nil, err
-		}
+		unknown = append(unknown, passing(err))
 		if !runs {
 			continue
 		}
 		living = append(living, ns)
 	}
-	return living, nil
+	return living, errors.Join(unknown...)
+}
+
+func passing(
+	err error,
+) error {
+	if errors.Is(err, apperrors.ErrStateUnreadable) {
+		return nil
+	}
+	return err
 }
 
 func (l *leftover) isAmong(

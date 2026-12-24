@@ -105,11 +105,11 @@ func (w *withdrawer) endLost(
 	job downloadjob.Job,
 ) error {
 	running, err := w.running(ctx, job)
-	if err != nil {
-		return err
-	}
 	if len(running) > 0 {
 		return apperrors.NewAffectedArrows(apperrors.ErrDownloadAlreadyInstalling, running)
+	}
+	if err != nil {
+		return err
 	}
 	if err := w.queue.Finish(ctx, job.ID, downloadjob.Ending{Outcome: downloadjob.StageCancelled}); err != nil {
 		return err

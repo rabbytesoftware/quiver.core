@@ -22,6 +22,7 @@ type rows struct {
 
 	needsErr error
 	reread   *domainRuntime.ArrowRuntime
+	fails    domain.Namespace
 }
 
 func (r rows) JobRuns(
@@ -32,9 +33,12 @@ func (r rows) JobRuns(
 }
 
 func (r rows) GetRuntime(
-	context.Context,
-	domain.Namespace,
+	_ context.Context,
+	ns domain.Namespace,
 ) (*domainRuntime.ArrowRuntime, error) {
+	if ns == r.fails {
+		return nil, assert.AnError
+	}
 	return r.reread, r.readErr
 }
 
@@ -100,6 +104,11 @@ func TestRunning_NamesWhatRunsAndWaitsForWhatCannotBeReadYet(
 		"another is read again and runs": {rows{unread: []domain.Namespace{library}, reread: ofTheJob}, []domain.Namespace{library}, nil},
 		"another is read again":          {rows{unread: []domain.Namespace{library}}, nil, nil},
 		"the rows can't be listed":       {rows{listErr: assert.AnError}, nil, assert.AnError},
+		"one can't be read beside others": {
+			rows{living: []domain.Namespace{"a/first@v1"}, unread: []domain.Namespace{other, library}, reread: ofTheJob, fails: other},
+			[]domain.Namespace{"a/first@v1", library},
+			assert.AnError,
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(

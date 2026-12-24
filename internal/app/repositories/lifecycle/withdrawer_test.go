@@ -224,3 +224,34 @@ func TestCancel_AnUpdateWhoseRowCannotBeRead_PutsTheInstalledManifestBack(
 
 	assert.Equal(t, []domain.Available{installed.Release}, staged)
 }
+
+func aStepBesideAnUnreadRow(
+	own error,
+) *mocks.MockRuntime {
+	reads := map[domain.Namespace]error{row: own, "b/other@v1": assert.AnError}
+	rt := &mocks.MockRuntime{GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+		return nil, reads[ns]
+	}}
+	rt.JobRunsFn = func(context.Context, string) (living, unread []domain.Namespace, err error) {
+		return []domain.Namespace{"a/library@v1"}, []domain.Namespace{"b/other@v1"}, nil
+	}
+	return rt
+}
+
+func TestCancel_AStepRunsAndAnotherRowCannotBeRead_NamesTheStep(
+	t *testing.T,
+) {
+	for name, own := range map[string]error{"the job's row can be read": nil, "nobody can read the job's row": apperrors.ErrStateUnreadable} {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			h := newLifecycle(t, &mocks.MockArrow{}, aStepBesideAnUnreadRow(own), &mocks.MockGraph{})
+			require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: row}))
+			h.advance(t, []downloadjob.Stage{downloadjob.StageInstalling})
+
+			_, _, detail := apperrors.Describe(h.lc.CancelJob(t.Context(), "a"))
+
+			assert.Equal(t, map[string]any{"namespaces": []string{"a/library@v1"}}, detail)
+		})
+	}
+}
