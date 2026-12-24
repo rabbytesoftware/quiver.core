@@ -1,5 +1,5 @@
-WORKING full checks after S24
-2026-12-24T21:11:17Z
+WORKING a job runner test that hung once under load
+2026-12-24T23:05:09Z
 
 ## Report, at 7b42dd12
 S1 to S13 are done and pushed. The report for the earlier notes is in the history of this file (at 8fb48927).
