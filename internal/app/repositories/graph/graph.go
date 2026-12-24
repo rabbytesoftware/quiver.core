@@ -74,22 +74,38 @@ type Graph interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
+
+	LinkExtension(
+		ctx context.Context,
+		extension domain.Namespace,
+		parent domain.Namespace,
+	) error
+
+	UnlinkExtension(
+		ctx context.Context,
+		extension domain.Namespace,
+	) error
+
+	ExtensionsOf(
+		ctx context.Context,
+		parent domain.Namespace,
+	) ([]domain.Namespace, error)
+
+	ParentOf(
+		ctx context.Context,
+		extension domain.Namespace,
+	) (parent domain.Namespace, linked bool, err error)
 }
 
 type graphService struct {
+	*extensions
+
 	os              domain.OS
 	edgeStore       store.DepEdgeStore
 	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
 	depTree         deptree.DepTree
 }
 
-// New builds the dependency graph over db. resolveManifest is injected so graph
-// does not depend on vault or manifold.
-//
-// graph subscribes to nothing. It used to keep its own arrow.added projection
-// alongside the SyncDependencies the container wires, which left two
-// unsequenced writers racing for the same edge rows with different contents.
-// The container callback is now the only writer.
 func New(
 	db *gorm.DB,
 	os domain.OS,
@@ -99,8 +115,13 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("graph: init store: %w", err)
 	}
+	links, err := store.NewExtensionLinks(db)
+	if err != nil {
+		return nil, fmt.Errorf("graph: init store: %w", err)
+	}
 
 	return &graphService{
+		extensions:      &extensions{links: links},
 		os:              os,
 		edgeStore:       edgeStore,
 		resolveManifest: resolveManifest,

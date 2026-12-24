@@ -321,10 +321,6 @@ func (c *Container) RecoverForgetCascade(ctx context.Context) {
 	}
 }
 
-// wireCallbacks runs before any other registration, so the dependency graph is
-// the first reaction to every arrow event. The arrow repository invokes
-// callbacks in registration order and only makes the arrow readable afterwards,
-// which is what makes "readable in the catalog" imply "its edges exist".
 func (c *Container) wireCallbacks() error {
 	if err := c.Arrow.OnArrowAdded(func(ctx context.Context, ns domain.Namespace, a domain.Arrow) error {
 		return c.Graph.SyncDependencies(ctx, ns, &a)
@@ -338,16 +334,24 @@ func (c *Container) wireCallbacks() error {
 		return fmt.Errorf("repositories: wire OnArrowUpdated: %w", err)
 	}
 
-	if err := c.Arrow.OnArrowRemoved(func(ctx context.Context, ns domain.Namespace) error {
-		if err := c.Graph.RemoveDependencies(ctx, ns); err != nil {
-			return err
-		}
-		return c.Cascade.Enqueue(ctx, ns)
-	}); err != nil {
+	if err := c.Arrow.OnArrowRemoved(c.forgetRow); err != nil {
 		return fmt.Errorf("repositories: wire OnArrowRemoved: %w", err)
 	}
 
 	return nil
+}
+
+func (c *Container) forgetRow(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if err := c.Graph.RemoveDependencies(ctx, ns); err != nil {
+		return err
+	}
+	if err := c.Graph.UnlinkExtension(ctx, ns); err != nil {
+		return err
+	}
+	return c.Cascade.Enqueue(ctx, ns)
 }
 
 // wireLifecycle lets a version check hold the badge of a row whose update is

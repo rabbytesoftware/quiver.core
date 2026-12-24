@@ -1025,6 +1025,10 @@ func TestWireCallbacks_RegisteredReactionsDriveGraphAndCascade(t *testing.T) {
 			return nil
 		},
 	}
+	graphMock.UnlinkExtensionFn = func(_ context.Context, _ domain.Namespace) error {
+		order = append(order, "unlink")
+		return nil
+	}
 	cascadeMock := &ucmocks.MockCascade{
 		EnqueueFn: func(_ context.Context, _ domain.Namespace) error {
 			order = append(order, "enqueue cascade")
@@ -1039,7 +1043,7 @@ func TestWireCallbacks_RegisteredReactionsDriveGraphAndCascade(t *testing.T) {
 	require.NoError(t, updated(context.Background(), ns, &domain.Arrow{Namespace: ns}))
 	require.NoError(t, removed(context.Background(), ns))
 
-	assert.Equal(t, []string{"sync", "sync", "remove edges", "enqueue cascade"}, order)
+	assert.Equal(t, []string{"sync", "sync", "remove edges", "unlink", "enqueue cascade"}, order)
 
 	// A graph that cannot drop the edges must stop the cascade: enqueueing the
 	// runtime for forgetting would leave the edges pointing at an arrow nobody
@@ -1048,6 +1052,11 @@ func TestWireCallbacks_RegisteredReactionsDriveGraphAndCascade(t *testing.T) {
 	graphMock.RemoveDependenciesFn = func(_ context.Context, _ domain.Namespace) error {
 		return syncErr
 	}
+	require.ErrorIs(t, removed(context.Background(), ns), syncErr)
+	assert.Empty(t, order)
+
+	graphMock.RemoveDependenciesFn = nil
+	graphMock.UnlinkExtensionFn = func(context.Context, domain.Namespace) error { return syncErr }
 	require.ErrorIs(t, removed(context.Background(), ns), syncErr)
 	assert.Empty(t, order)
 }
