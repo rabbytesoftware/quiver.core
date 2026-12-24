@@ -25,12 +25,6 @@ type Graph interface {
 		ns domain.Namespace,
 	) (Plan, error)
 
-	HasDependents(
-		ctx context.Context,
-		ns domain.Namespace,
-		excludeNs domain.Namespace,
-	) (bool, error)
-
 	GetDependents(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -61,7 +55,6 @@ type graphService struct {
 	os              domain.OS
 	edgeStore       store.DepEdgeStore
 	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
-	catalogued      func(ctx context.Context, ns domain.Namespace) (domain.Namespace, error)
 	depTree         deptree.DepTree
 }
 
@@ -69,69 +62,26 @@ func New(
 	db *gorm.DB,
 	os domain.OS,
 	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error),
-	catalogued func(ctx context.Context, ns domain.Namespace) (domain.Namespace, error),
 ) (Graph, error) {
 	edgeStore, err := store.NewDepEdgeStore(db)
 	if err != nil {
 		return nil, fmt.Errorf("graph: init store: %w", err)
 	}
 
-	return newGraph(os, edgeStore, resolveManifest, catalogued), nil
+	return newGraph(os, edgeStore, resolveManifest), nil
 }
 
 func newGraph(
 	os domain.OS,
 	edgeStore store.DepEdgeStore,
 	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error),
-	catalogued func(ctx context.Context, ns domain.Namespace) (domain.Namespace, error),
 ) Graph {
 	return &graphService{
 		os:              os,
 		edgeStore:       edgeStore,
 		resolveManifest: resolveManifest,
-		catalogued:      catalogued,
 		depTree:         deptree.New(),
 	}
-}
-
-func (g *graphService) Resolve(
-	ctx context.Context,
-	ns domain.Namespace,
-) (plan Plan, err error) {
-	types := make(map[domain.Namespace]domain.DepType)
-	ordered, err := g.depTree.Resolve(ctx, ns, func(
-		ctx context.Context,
-		name domain.Namespace,
-	) ([]domain.Namespace, error) {
-		arrow, err := g.resolveManifest(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		edges := g.declaredEdges(arrow)
-		for _, edge := range edges {
-			types[dependencyIdentity(edge)] = edge.Type
-		}
-		return namesOf(edges), nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	for _, dep := range ordered {
-		if dep == ns {
-			continue
-		}
-		depType, ok := types[dep]
-		if !ok {
-			depType = domain.ToolDep
-		}
-		plan = append(plan, PlanEntry{
-			Namespace: dep,
-			Type:      depType,
-		})
-	}
-
-	return plan, nil
 }
 
 func (g *graphService) SyncDependencies(

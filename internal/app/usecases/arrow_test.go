@@ -65,37 +65,6 @@ func TestArrowRemove_SuccessWhenAbsent(t *testing.T) {
 	}
 }
 
-func TestArrowHasDependents_DelegatesToGraph(t *testing.T) {
-	target := domain.Namespace("test/arrow@v1")
-	exclude := domain.Namespace("test/other@v1")
-	called := false
-
-	g := &ucmocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, ns, excludeNs domain.Namespace) (bool, error) {
-			called = true
-			if ns != target {
-				t.Errorf("got ns=%q, want %q", ns, target)
-			}
-			if excludeNs != exclude {
-				t.Errorf("got excludeNs=%q, want %q", excludeNs, exclude)
-			}
-			return true, nil
-		},
-	}
-
-	uc := newArrowUC(&ucmocks.MockArrow{}, g, &ucmocks.MockRuntime{})
-	got, err := uc.HasDependents(context.Background(), target, exclude)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !got {
-		t.Fatal("expected HasDependents to return true")
-	}
-	if !called {
-		t.Fatal("expected graph.HasDependents to be called")
-	}
-}
-
 func TestArrowGetDependents_DelegatesToGraph(t *testing.T) {
 	target := domain.Namespace("test/arrow@v1")
 	want := []domain.Namespace{"test/parent@v1"}
@@ -268,41 +237,6 @@ func TestArrowRemove_GetStateError(t *testing.T) {
 	uc := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, rt)
 	if err := uc.Remove(context.Background(), "test/arrow@v1"); !errors.Is(err, expected) {
 		t.Fatalf("expected %v, got %v", expected, err)
-	}
-}
-
-func TestArrowRemove_HasDependentsError(t *testing.T) {
-	expected := errors.New("graph error")
-	rt := &ucmocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateAbsent, nil
-		},
-	}
-	g := &ucmocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) {
-			return false, expected
-		},
-	}
-	uc := newArrowUC(&ucmocks.MockArrow{}, g, rt)
-	if err := uc.Remove(context.Background(), "test/arrow@v1"); !errors.Is(err, expected) {
-		t.Fatalf("expected %v, got %v", expected, err)
-	}
-}
-
-func TestArrowRemove_HasDependents_Blocked(t *testing.T) {
-	rt := &ucmocks.MockRuntime{
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateAbsent, nil
-		},
-	}
-	g := &ucmocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) {
-			return true, nil
-		},
-	}
-	uc := newArrowUC(&ucmocks.MockArrow{}, g, rt)
-	if err := uc.Remove(context.Background(), "test/arrow@v1"); !errors.Is(err, apperrors.ErrDependentsExist) {
-		t.Fatalf("expected ErrDependentsExist, got %v", err)
 	}
 }
 
@@ -591,7 +525,9 @@ func TestArrowGetManifest_ResolveManifestError(t *testing.T) {
 	}
 }
 
-func TestArrowUsecase_Remove_BareNamespaceResolvesToCataloguedRef(t *testing.T) {
+func TestArrowUsecase_Remove_BareNamespaceResolvesToCataloguedRef(
+	t *testing.T,
+) {
 	var removed domain.Namespace
 
 	arrow := &ucmocks.MockArrow{
@@ -611,11 +547,7 @@ func TestArrowUsecase_Remove_BareNamespaceResolvesToCataloguedRef(t *testing.T) 
 			return domain.ArrowStateReady, nil
 		},
 	}
-	gr := &ucmocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) {
-			return false, nil
-		},
-	}
+	gr := &ucmocks.MockGraph{}
 
 	uc := newArrowUC(arrow, gr, rt)
 
@@ -731,9 +663,6 @@ func TestArrowRemove_NamesTheDependents(
 ) {
 	dependents := []domain.Namespace{"github.com/acme/site@stable", "github.com/acme/shop@stable"}
 	g := &ucmocks.MockGraph{
-		HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
-			return true, nil
-		},
 		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
 			return dependents, nil
 		},
@@ -754,9 +683,6 @@ func TestArrowRemove_DependentsUnreadable(
 ) {
 	broken := errors.New("store error")
 	g := &ucmocks.MockGraph{
-		HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
-			return true, nil
-		},
 		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
 			return nil, broken
 		},

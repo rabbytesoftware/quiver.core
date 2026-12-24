@@ -1,6 +1,8 @@
 package graph
 
 import (
+	"slices"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -27,26 +29,33 @@ func (g *graphService) declaredEdges(
 		return []domain.DependencyEdge{}
 	}
 	target := arrow.Targets[g.os]
-	seen := make(map[domain.Namespace]bool, len(target.Tools)+len(target.Services))
 	edges := make([]domain.DependencyEdge, 0, len(target.Tools)+len(target.Services))
-	edges = appendUnseen(edges, seen, target.Tools, domain.ToolDep)
-	return appendUnseen(edges, seen, target.Services, domain.ServiceDep)
+	edges = declareAs(edges, target.Tools, domain.ToolDep)
+	return declareAs(edges, target.Services, domain.ServiceDep)
 }
 
-func appendUnseen(
+func declareAs(
 	edges []domain.DependencyEdge,
-	seen map[domain.Namespace]bool,
 	declared []domain.DependencyEdge,
 	depType domain.DepType,
 ) []domain.DependencyEdge {
 	for _, edge := range declared {
-		name := dependencyIdentity(edge)
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
 		edge.Type = depType
-		edges = append(edges, edge)
+		edges = replaceOrAdd(edges, edge)
 	}
+	return edges
+}
+
+func replaceOrAdd(
+	edges []domain.DependencyEdge,
+	edge domain.DependencyEdge,
+) []domain.DependencyEdge {
+	i := slices.IndexFunc(edges, func(other domain.DependencyEdge) bool {
+		return dependencyIdentity(other) == dependencyIdentity(edge)
+	})
+	if i < 0 {
+		return append(edges, edge)
+	}
+	edges[i] = edge
 	return edges
 }

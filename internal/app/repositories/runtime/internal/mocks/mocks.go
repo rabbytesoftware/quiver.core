@@ -9,7 +9,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-// MockArrow is a test double for arrowrepo.Arrow.
 type MockArrow struct {
 	ListFn             func(ctx context.Context, userInstalled *bool) ([]models.ArrowView, error)
 	GetFn              func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
@@ -26,7 +25,6 @@ type MockArrow struct {
 	ForgetFn           func(ctx context.Context, ns domain.Namespace) error
 	SearchFn           func(ctx context.Context, q models.SearchQuery) ([]models.CatalogHit, error)
 	ShutdownFn         func(ctx context.Context) error
-	HasDependentsFn    func(ctx context.Context, ns domain.Namespace) (bool, error)
 	OnArrowAddedFn     func(fn func(ctx context.Context, ns domain.Namespace, arrow domain.Arrow) error) error
 	OnArrowUpdatedFn   func(fn func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error) error
 	OnArrowRemovedFn   func(fn func(ctx context.Context, ns domain.Namespace) error) error

@@ -155,7 +155,6 @@ type runtimeRepository struct {
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
 	wizard                wizardPkg.Wizard
-	hasDependents         HasDependentsFn
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
 	closeSurface          func(ns domain.Namespace)
@@ -174,7 +173,6 @@ func New(
 	markInstalled MarkInstalledFn,
 	markUninstalled MarkUninstalledFn,
 	markLastUsed MarkLastUsedFn,
-	hasDependents HasDependentsFn,
 	listArrows ListArrowsFn,
 	os domain.OS,
 	listRuntimeAggregates ListRuntimeAggregatesFn,
@@ -191,7 +189,6 @@ func New(
 		axRuntime:             axRuntime,
 		wizard:                w,
 		netbridge:             nb,
-		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),

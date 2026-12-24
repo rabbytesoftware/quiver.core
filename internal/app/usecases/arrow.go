@@ -65,12 +65,6 @@ type ArrowUsecase interface {
 		ns domain.Namespace,
 	) (string, error)
 
-	HasDependents(
-		ctx context.Context,
-		ns domain.Namespace,
-		excludeNs domain.Namespace,
-	) (bool, error)
-
 	GetDependents(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -154,26 +148,15 @@ func (u *arrowUsecase) Remove(
 		return fmt.Errorf("remove: %w", apperrors.ErrStateViolation)
 	}
 
-	hasDeps, err := u.graph.HasDependents(ctx, ns, "")
+	dependents, err := u.graph.GetDependents(ctx, ns)
 	if err != nil {
-		return fmt.Errorf("remove: check dependents: %w", err)
+		return fmt.Errorf("remove: read dependents: %w", err)
 	}
-	if hasDeps {
-		return u.refuseRemoval(ctx, ns)
+	if len(dependents) > 0 {
+		return fmt.Errorf("remove: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
 	}
 
 	return u.arrow.Remove(ctx, ns)
-}
-
-func (u *arrowUsecase) refuseRemoval(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	dependents, err := u.graph.GetDependents(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("remove: name dependents: %w", err)
-	}
-	return fmt.Errorf("remove: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
 }
 
 func (u *arrowUsecase) Update(
@@ -277,14 +260,6 @@ func (u *arrowUsecase) GetReadme(
 		return "", fmt.Errorf("get readme: %w", apperrors.ErrNotFound)
 	}
 	return arrow.Readme, nil
-}
-
-func (u *arrowUsecase) HasDependents(
-	ctx context.Context,
-	ns domain.Namespace,
-	excludeNs domain.Namespace,
-) (bool, error) {
-	return u.graph.HasDependents(ctx, ns, excludeNs)
 }
 
 func (u *arrowUsecase) GetDependents(

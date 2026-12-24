@@ -270,7 +270,9 @@ func TestNew_Success_ReturnsNonNilContainer(t *testing.T) {
 	assert.NotNil(t, c.Cascade)
 }
 
-func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
+func TestNew_OnArrowAdded_TriggersSyncDependencies(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -309,7 +311,6 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	// Add an arrow with a dependency so SyncDependencies writes edges.
 	ns := domain.Namespace("github.com/user/myapp@v1.0.0")
 	depNs := domain.Namespace("github.com/user/dep@v0.1.0")
 
@@ -325,25 +326,15 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
 		},
 	}
 
-	var syncCalled atomic.Bool
-
-	// Wire a second callback to detect sync.
-	require.NoError(t, c.Arrow.OnArrowAdded(func(_ context.Context, _ domain.Namespace, _ domain.Arrow) error {
-		syncCalled.Store(true)
-		return nil
-	}))
-
-	// Trigger SyncDependencies directly to verify graph accepts it.
 	err = c.Graph.SyncDependencies(context.Background(), ns, arrow)
 	require.NoError(t, err)
 
-	// Verify HasDependents reports the dep edge was written.
-	hasDeps, err := c.Graph.HasDependents(context.Background(), depNs, domain.Namespace(""))
-	require.NoError(t, err)
-	assert.True(t, hasDeps, "expected dep edge to exist after SyncDependencies")
+	requireDependents(t, c, depNs, ns)
 }
 
-func TestNew_OnArrowRemoved_TriggersRemoveDependencies(t *testing.T) {
+func TestNew_OnArrowRemoved_TriggersRemoveDependencies(
+	t *testing.T,
+) {
 	c := newTestContainer(t)
 
 	ns := domain.Namespace("github.com/user/myapp@v1.0.0")
@@ -361,19 +352,12 @@ func TestNew_OnArrowRemoved_TriggersRemoveDependencies(t *testing.T) {
 		},
 	}
 
-	// Add edges.
 	require.NoError(t, c.Graph.SyncDependencies(context.Background(), ns, arrow))
+	requireDependents(t, c, depNs, ns)
 
-	hasDeps, err := c.Graph.HasDependents(context.Background(), depNs, domain.Namespace(""))
-	require.NoError(t, err)
-	require.True(t, hasDeps, "expected dep edge before removal")
-
-	// Remove edges.
 	require.NoError(t, c.Graph.RemoveDependencies(context.Background(), ns))
 
-	hasDeps, err = c.Graph.HasDependents(context.Background(), depNs, domain.Namespace(""))
-	require.NoError(t, err)
-	assert.False(t, hasDeps, "expected dep edge removed after RemoveDependencies")
+	requireDependents(t, c, depNs)
 }
 
 func TestRegisterHubProjections_WiresWithoutError(t *testing.T) {
@@ -773,21 +757,28 @@ func adoptPin(
 	return c.Arrow.Adopt(context.Background(), ns, domain.SelectorPin, domain.Resolved{Ref: ns.Ref()}, []byte("manifest"), "ARROW.md")
 }
 
-// The caller's next move after adding an arrow is to install it, and installing
-// walks the dependency edges the add produced. An add that returns before those
-// edges exist lets a dependency be removed while something still needs it —
-// the remove guard reads the edge table and finds nothing.
-func TestAdd_DependencyEdgesExistWhenAddReturns(t *testing.T) {
+func requireDependents(
+	t *testing.T,
+	c *repositories.Container,
+	ns domain.Namespace,
+	want ...domain.Namespace,
+) {
+	t.Helper()
+	got, err := c.Graph.GetDependents(context.Background(), ns)
+	require.NoError(t, err)
+	require.ElementsMatch(t, want, got, "dependents of %s", ns)
+}
+
+func TestAdd_DependencyEdgesExistWhenAddReturns(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/parent@v1.0.0")
 	depNs := domain.Namespace("github.com/user/dep@v0.1.0")
 	c, _ := newAdoptingContainer(t, depArrow(ns, depNs))
 
 	require.NoError(t, adoptPin(c, ns))
 
-	hasDeps, err := c.Graph.HasDependents(context.Background(), depNs, domain.Namespace(""))
-	require.NoError(t, err)
-	assert.True(t, hasDeps,
-		"the dependency edge must exist by the time the add returns")
+	requireDependents(t, c, depNs, ns)
 }
 
 // The catalog row is the other half of the same invariant: an arrow that can be
@@ -805,8 +796,9 @@ func TestAdd_ArrowIsReadableWhenAddReturns(t *testing.T) {
 	assert.Equal(t, "parent", got.Name)
 }
 
-// A changed manifest changes the edges, and the caller reads them back.
-func TestAdvance_DependencyEdgesExistWhenAdvanceReturns(t *testing.T) {
+func TestAdvance_DependencyEdgesExistWhenAdvanceReturns(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/parent@v1.0.0")
 	firstDep := domain.Namespace("github.com/user/dep-a@v0.1.0")
 	secondDep := domain.Namespace("github.com/user/dep-b@v0.1.0")
@@ -817,17 +809,13 @@ func TestAdvance_DependencyEdgesExistWhenAdvanceReturns(t *testing.T) {
 	require.NoError(t, c.Arrow.Adopt(context.Background(), ns, domain.SelectorPin,
 		domain.Resolved{Ref: ns.Ref(), Commit: "c2"}, []byte("manifest"), "ARROW.md"))
 
-	hasFirst, err := c.Graph.HasDependents(context.Background(), firstDep, domain.Namespace(""))
-	require.NoError(t, err)
-	assert.False(t, hasFirst, "the dropped dependency must no longer have a dependent")
-
-	hasSecond, err := c.Graph.HasDependents(context.Background(), secondDep, domain.Namespace(""))
-	require.NoError(t, err)
-	assert.True(t, hasSecond, "the new dependency must have one by the time the update returns")
+	requireDependents(t, c, firstDep)
+	requireDependents(t, c, secondDep, ns)
 }
 
-// Removing an arrow tears its edges down, so what depended on it is free again.
-func TestRemove_DependencyEdgesGoneWhenRemoveReturns(t *testing.T) {
+func TestRemove_DependencyEdgesGoneWhenRemoveReturns(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/parent@v1.0.0")
 	depNs := domain.Namespace("github.com/user/dep@v0.1.0")
 	c, _ := newAdoptingContainer(t, depArrow(ns, depNs))
@@ -835,11 +823,8 @@ func TestRemove_DependencyEdgesGoneWhenRemoveReturns(t *testing.T) {
 	require.NoError(t, adoptPin(c, ns))
 	require.NoError(t, c.Arrow.Remove(context.Background(), ns))
 
-	hasDeps, err := c.Graph.HasDependents(context.Background(), depNs, domain.Namespace(""))
-	require.NoError(t, err)
-	assert.False(t, hasDeps, "the edge must be gone by the time Remove returns")
-
-	_, err = c.Arrow.Get(context.Background(), ns)
+	requireDependents(t, c, depNs)
+	_, err := c.Arrow.Get(context.Background(), ns)
 	require.Error(t, err)
 }
 
@@ -1245,6 +1230,17 @@ func TestKeepEdges_CatalogThatCannotBeRead_HoldsNoStartUp(
 	assert.NotPanics(t, func() { c.KeepEdges(context.Background()) })
 }
 
+func adoptPins(
+	t *testing.T,
+	c *repositories.Container,
+	rows []domain.Namespace,
+) {
+	t.Helper()
+	for _, ns := range rows {
+		require.NoError(t, adoptPin(c, ns))
+	}
+}
+
 func TestUninstall_IsRefusedOnlyForTheVersionThatIsNeeded(
 	t *testing.T,
 ) {
@@ -1257,19 +1253,21 @@ func TestUninstall_IsRefusedOnlyForTheVersionThatIsNeeded(
 	tests := []struct {
 		name     string
 		declared domain.Namespace
+		others   []domain.Namespace
 		asked    domain.Namespace
 		refused  bool
 	}{
 		{name: "the version it names", declared: javaOld, asked: javaOld, refused: true},
 		{name: "another version", declared: javaOld, asked: javaNew},
-		{name: "no version named, and this is the one in use", declared: java, asked: javaOld, refused: true},
+		{name: "no version named", declared: java, asked: javaOld, refused: true},
+		{name: "no version named, and another one sorts first", declared: java, others: []domain.Namespace{javaNew}, asked: javaOld, refused: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c, m := newAdoptingContainer(t, depArrow(game, tt.declared))
 			require.NoError(t, adoptPin(c, game))
 			m.ParseArrowResult = &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "java"}}
-			require.NoError(t, adoptPin(c, tt.asked))
+			adoptPins(t, c, append(tt.others, tt.asked))
 
 			err := c.Lifecycle.Uninstall(context.Background(), tt.asked, nil)
 

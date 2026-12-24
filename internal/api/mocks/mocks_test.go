@@ -68,13 +68,6 @@ func TestArrowService_GetDetail(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-func TestArrowService_HasDependents(t *testing.T) {
-	m := &mocks.ArrowService{HasDependentsResult: true}
-	got, err := m.HasDependents(ctx, testNS, testNS)
-	require.NoError(t, err)
-	assert.True(t, got)
-}
-
 func TestRuntimeService_Install(t *testing.T) {
 	m := &mocks.RuntimeService{InstallStarted: true, InstallErr: errTest}
 	started, err := m.Install(ctx, testNS, nil)

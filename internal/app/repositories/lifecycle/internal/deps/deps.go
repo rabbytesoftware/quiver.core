@@ -122,25 +122,14 @@ func (d *deps) Uninstall(
 		return fmt.Errorf("uninstall: %w", err)
 	}
 
-	hasDeps, err := d.graph.HasDependents(ctx, ns, "")
-	if err != nil {
-		return err
-	}
-	if hasDeps {
-		return d.refuseUninstall(ctx, ns)
-	}
-	return d.runtime.BeginUninstall(ctx, ns, vars)
-}
-
-func (d *deps) refuseUninstall(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
 	dependents, err := d.graph.GetDependents(ctx, ns)
 	if err != nil {
-		return fmt.Errorf("uninstall: name dependents: %w", err)
+		return fmt.Errorf("uninstall: read dependents: %w", err)
 	}
-	return fmt.Errorf("uninstall: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
+	if len(dependents) > 0 {
+		return fmt.Errorf("uninstall: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
+	}
+	return d.runtime.BeginUninstall(ctx, ns, vars)
 }
 
 func (d *deps) Stop(

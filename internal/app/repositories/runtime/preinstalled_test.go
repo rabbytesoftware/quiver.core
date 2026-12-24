@@ -82,7 +82,7 @@ func TestMarkPreinstalled_MidInstall_ReturnsStateViolation(
 
 	f := catToFuncs(&runtimeMocks.MockArrow{})
 	repo, err := runtime.NewTestable(ax, nil, successAssembler(),
-		f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows,
+		f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows,
 		func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 	require.NoError(t, repo.BeginInstall(ctx, ns, nil))

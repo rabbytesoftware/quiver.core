@@ -30,11 +30,6 @@ type MarkLastUsedFn func(
 	at time.Time,
 ) error
 
-type HasDependentsFn func(
-	ctx context.Context,
-	ns domain.Namespace,
-) (bool, error)
-
 type ListArrowsFn func(ctx context.Context) ([]models.ArrowView, error)
 
 // ListRuntimeAggregatesFn returns the namespaces of every runtime aggregate

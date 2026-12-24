@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -51,14 +50,7 @@ func newGraph(
 	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error),
 ) graph.Graph {
 	t.Helper()
-	return graph.NewTestable(testOS, edgeStore, resolveManifest, noneCatalogued)
-}
-
-func noneCatalogued(
-	context.Context,
-	domain.Namespace,
-) (domain.Namespace, error) {
-	return "", apperrors.ErrNotFound
+	return graph.NewTestable(testOS, edgeStore, resolveManifest)
 }
 
 func arrowWithTools(ns domain.Namespace, deps ...domain.Namespace) *domain.Arrow {
@@ -249,6 +241,34 @@ func TestResolve_TypesAndRootAreKeyedByIdentity(
 	}, types)
 }
 
+func TestResolve_DeclaredAsToolAndService_IsAService(
+	t *testing.T,
+) {
+	const (
+		root  = domain.Namespace("github.com/user/pkg@v1")
+		redis = domain.Namespace("github.com/user/redis@stable")
+		steam = domain.Namespace("github.com/user/steam@stable")
+	)
+	arrow := arrowWithTools(root, redis, steam)
+	target := arrow.Targets[testOS]
+	target.Services = []domain.DependencyEdge{{Namespace: redis}}
+	arrow.Targets[testOS] = target
+	g := newGraph(t, newTestStore(t), func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+		if ns == root {
+			return arrow, nil
+		}
+		return &domain.Arrow{Namespace: ns}, nil
+	})
+
+	plan, err := g.Resolve(context.Background(), root)
+
+	require.NoError(t, err)
+	assert.ElementsMatch(t, graph.Plan{
+		{Namespace: redis, Type: domain.ServiceDep},
+		{Namespace: steam, Type: domain.ToolDep},
+	}, plan)
+}
+
 func TestGraph_ConstraintSelectorsOfOnePackageCoexist(
 	t *testing.T,
 ) {
@@ -291,9 +311,9 @@ func TestGraph_ConstraintSelectorsOfOnePackageCoexist(
 	onV2, err := edgesTo(ctx, es, "github.com/user/pkg", "v2.*")
 	require.NoError(t, err)
 	require.Len(t, onV2, 1, "forgetting pkg@v1.* must leave new -> pkg@v2.* alone")
-	hasDeps, err := g.HasDependents(ctx, pkgV2, "")
+	dependents, err := g.GetDependents(ctx, pkgV2)
 	require.NoError(t, err)
-	assert.True(t, hasDeps)
+	assert.Equal(t, []domain.Namespace{newParent}, dependents)
 }
 
 func TestSyncDependencies_AdvanceKeepsEdges(
@@ -409,9 +429,9 @@ func TestRemoveDependencies_OtherRefsOfTheSameDepSurvive(
 	require.Len(t, kept, 1, "parent -> dep@v2 must survive forgetting dep@v1")
 	assert.Equal(t, "github.com/user/parent", kept[0].FromNamespace)
 
-	hasDeps, err := g.HasDependents(ctx, domain.Namespace("github.com/user/dep@v2"), domain.Namespace(""))
+	dependents, err := g.GetDependents(ctx, "github.com/user/dep@v2")
 	require.NoError(t, err)
-	assert.True(t, hasDeps, "dep@v2 is still depended on and must not look removable")
+	assert.Equal(t, []domain.Namespace{"github.com/user/parent@v1"}, dependents)
 }
 
 func TestRemoveDependencies_OtherRefsOfTheSameParentSurvive(
@@ -449,7 +469,7 @@ func TestNew_Success(
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
-	g, err := graph.New(db, testOS, nil, noneCatalogued)
+	g, err := graph.New(db, testOS, nil)
 	require.NoError(t, err)
 	require.NotNil(t, g)
 }
@@ -463,7 +483,7 @@ func TestNew_StoreError(
 	require.NoError(t, err)
 	require.NoError(t, sqlDB.Close())
 
-	_, err = graph.New(db, testOS, nil, noneCatalogued)
+	_, err = graph.New(db, testOS, nil)
 	require.Error(t, err)
 }
 

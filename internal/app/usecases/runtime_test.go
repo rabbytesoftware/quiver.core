@@ -157,7 +157,6 @@ func TestRuntimeUsecase_NonReservedVariable_ReachesTheRepository(t *testing.T) {
 		ResolveFn: func(_ context.Context, _ domain.Namespace) (graph.Plan, error) {
 			return nil, nil
 		},
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) { return false, nil },
 	}
 	uc := newUC(a, rt, g)
 
@@ -185,10 +184,10 @@ func TestRuntimeUsecase_NonReservedVariable_ReachesTheRepository(t *testing.T) {
 	}
 }
 
-func TestRuntimeUsecase_NoVariables_IsNotRejected(t *testing.T) {
-	uc := newUC(&ucmocks.MockArrow{}, &ucmocks.MockRuntime{}, &ucmocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) { return false, nil },
-	})
+func TestRuntimeUsecase_NoVariables_IsNotRejected(
+	t *testing.T,
+) {
+	uc := newUC(&ucmocks.MockArrow{}, &ucmocks.MockRuntime{}, &ucmocks.MockGraph{})
 
 	if err := uc.Uninstall(context.Background(), "github.com/user/repo@v1", nil); err != nil {
 		t.Fatalf("expected nil vars to pass, got %v", err)

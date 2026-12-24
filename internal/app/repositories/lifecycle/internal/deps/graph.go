@@ -12,17 +12,13 @@ type Graph interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.Plan, error)
-	HasDependents(
-		ctx context.Context,
-		ns domain.Namespace,
-		excludeNs domain.Namespace,
-	) (bool, error)
 	GetDependents(
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
 	DiffDeps(
-		old, new *domain.Arrow,
+		current *domain.Arrow,
+		next *domain.Arrow,
 	) models.DepDiff
 	Declared(
 		arrow *domain.Arrow,

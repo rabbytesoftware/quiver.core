@@ -83,7 +83,7 @@ func New(
 		return nil, fmt.Errorf("repositories: arrow: %w", err)
 	}
 
-	g, err := graph.New(db, os, cat.ResolveManifest, cat.ResolveCatalogued)
+	g, err := graph.New(db, os, cat.ResolveManifest)
 	if err != nil {
 		return nil, fmt.Errorf("repositories: graph: %w", err)
 	}
@@ -179,7 +179,6 @@ func newRuntime(
 		cat.MarkInstalled,
 		cat.MarkUninstalled,
 		cat.MarkLastUsed,
-		lookup.Dependents(g),
 		lookup.Catalog(cat),
 		os,
 		listRuntimeAggregates,

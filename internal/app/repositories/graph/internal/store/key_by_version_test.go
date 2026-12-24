@@ -109,6 +109,44 @@ func TestNewDepEdgeStore_DatabaseOfAnEarlierBuild(
 	}
 }
 
+func requiredColumns(
+	t *testing.T,
+	db *gorm.DB,
+) []string {
+	t.Helper()
+	columns, err := db.Migrator().ColumnTypes(&store.DepEdgeRow{})
+	require.NoError(t, err)
+	required := make([]string, 0, len(columns))
+	for _, column := range columns {
+		if nullable, known := column.Nullable(); known && !nullable {
+			required = append(required, column.Name())
+		}
+	}
+	return required
+}
+
+func TestNewDepEdgeStore_ColumnsThatAreNeverEmpty(
+	t *testing.T,
+) {
+	tests := []struct {
+		name       string
+		statements []string
+	}{
+		{name: "a new database"},
+		{name: "a database of an earlier build", statements: tableOfEarlierBuilds},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := openFile(t, earlierDatabase(t, tt.statements))
+
+			_, err := store.NewDepEdgeStore(db)
+
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{"to_version", "constraint", "dep_type"}, requiredColumns(t, db))
+		})
+	}
+}
+
 func TestNewDepEdgeStore_StoppedWhileRebuilding_KeepsTheRows(
 	t *testing.T,
 ) {

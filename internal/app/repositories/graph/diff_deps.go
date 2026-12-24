@@ -33,9 +33,7 @@ func changedSelectors(
 	unpaired := slices.Clone(added)
 	changed := make([]ConstrainedDep, 0, len(removed))
 	for _, old := range removed {
-		i := slices.IndexFunc(unpaired, func(next domain.Namespace) bool {
-			return next.BareNamespace() == old.BareNamespace()
-		})
+		i := indexOfRepository(unpaired, old)
 		if i < 0 {
 			continue
 		}
@@ -47,4 +45,13 @@ func changedSelectors(
 		unpaired = slices.Delete(unpaired, i, i+1)
 	}
 	return changed
+}
+
+func indexOfRepository(
+	names []domain.Namespace,
+	name domain.Namespace,
+) int {
+	return slices.IndexFunc(names, func(other domain.Namespace) bool {
+		return other.BareNamespace() == name.BareNamespace()
+	})
 }

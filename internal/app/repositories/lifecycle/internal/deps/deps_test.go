@@ -15,29 +15,11 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func TestRuntimeUninstall_DependentsGuard(t *testing.T) {
-	g := &mocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) {
-			return true, nil
-		},
-	}
-	rt := &mocks.MockRuntime{}
-	uc := newUC(&mocks.MockArrow{}, rt, g)
-
-	err := uc.Uninstall(context.Background(), "test/arrow@v1", nil)
-
-	if !errors.Is(err, apperrors.ErrDependentsExist) {
-		t.Fatalf("expected ErrDependentsExist, got %v", err)
-	}
-}
-
-func TestRuntimeUninstall_SuccessWhenNoDependents(t *testing.T) {
+func TestRuntimeUninstall_SuccessWhenNoDependents(
+	t *testing.T,
+) {
 	beginCalled := false
-	g := &mocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) {
-			return false, nil
-		},
-	}
+	g := &mocks.MockGraph{}
 	rt := &mocks.MockRuntime{
 		BeginUninstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
 			beginCalled = true
@@ -1175,19 +1157,6 @@ func TestInstallOneDep_BeginExecutionNonStateViolation_ReturnsError(t *testing.T
 	}
 }
 
-func TestRuntimeUninstall_HasDependentsError_ReturnsError(t *testing.T) {
-	depsErr := errors.New("deps error")
-	g := &mocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) {
-			return false, depsErr
-		},
-	}
-	uc := newUC(&mocks.MockArrow{}, &mocks.MockRuntime{}, g)
-	if err := uc.Uninstall(context.Background(), "test/arrow@v1", nil); !errors.Is(err, depsErr) {
-		t.Fatalf("expected depsErr, got %v", err)
-	}
-}
-
 func TestRuntimeOnStopEnded_GraphResolveError_NoOp(t *testing.T) {
 	stopCalled := false
 	g := &mocks.MockGraph{
@@ -1652,9 +1621,6 @@ func TestUninstall_NamesTheDependents(
 ) {
 	dependents := []domain.Namespace{"github.com/acme/site@stable", "github.com/acme/shop@stable"}
 	g := &mocks.MockGraph{
-		HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
-			return true, nil
-		},
 		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
 			return dependents, nil
 		},
@@ -1675,9 +1641,6 @@ func TestUninstall_DependentsUnreadable(
 ) {
 	broken := errors.New("store error")
 	g := &mocks.MockGraph{
-		HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
-			return true, nil
-		},
 		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
 			return nil, broken
 		},

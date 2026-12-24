@@ -11,8 +11,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	repoarrow "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -34,14 +32,6 @@ func arrow(
 		return nil, err
 	}
 	return &got, nil
-}
-
-func Dependents(
-	g graph.Graph,
-) runtime.HasDependentsFn {
-	return func(ctx context.Context, ns domain.Namespace) (bool, error) {
-		return g.HasDependents(ctx, ns, domain.Namespace(""))
-	}
 }
 
 func Catalog(

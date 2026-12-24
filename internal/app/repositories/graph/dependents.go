@@ -2,38 +2,26 @@ package graph
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
-
-func (g *graphService) HasDependents(
-	ctx context.Context,
-	ns domain.Namespace,
-	excludeNs domain.Namespace,
-) (bool, error) {
-	dependents, err := g.GetDependents(ctx, ns)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(dependents, func(dependent domain.Namespace) bool {
-		return !covers(excludeNs, dependent)
-	}), nil
-}
 
 func (g *graphService) GetDependents(
 	ctx context.Context,
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
-	rows, err := g.versionDependents(ctx, ns)
+	rows, err := g.edgeStore.EdgesToBare(ctx, ns.BareNamespace().String())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("dependents of %s: %w", ns, err)
 	}
 	dependents := make([]domain.Namespace, 0, len(rows))
 	for _, row := range rows {
 		dependent := domain.Namespace(row.FromNamespace).WithRef(row.FromVersion)
-		if slices.Contains(dependents, dependent) {
+		if !needsVersion(row, ns.Ref()) || slices.Contains(dependents, dependent) {
 			continue
 		}
 		dependents = append(dependents, dependent)
@@ -41,10 +29,9 @@ func (g *graphService) GetDependents(
 	return dependents, nil
 }
 
-func covers(
-	name domain.Namespace,
-	row domain.Namespace,
+func needsVersion(
+	row store.DepEdgeRow,
+	ref string,
 ) bool {
-	return name.BareNamespace() == row.BareNamespace() &&
-		(name.Ref() == "" || strings.EqualFold(name.Ref(), row.Ref()))
+	return ref == "" || row.ToVersion == "" || strings.EqualFold(row.ToVersion, ref)
 }

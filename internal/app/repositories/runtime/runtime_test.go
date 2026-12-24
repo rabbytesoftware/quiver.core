@@ -28,12 +28,10 @@ import (
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-// catFuncs holds the injected functions extracted from a *runtimeMocks.MockArrow.
 type catFuncs struct {
 	markInstalled   func(ctx context.Context, ns domain.Namespace, at time.Time) error
 	markUninstalled func(ctx context.Context, ns domain.Namespace) error
 	markLastUsed    func(ctx context.Context, ns domain.Namespace, at time.Time) error
-	hasDependents   func(ctx context.Context, ns domain.Namespace) (bool, error)
 	listArrows      func(ctx context.Context) ([]models.ArrowView, error)
 }
 
@@ -42,12 +40,6 @@ func catToFuncs(cat *runtimeMocks.MockArrow) catFuncs {
 		markInstalled:   cat.MarkInstalled,
 		markUninstalled: cat.MarkUninstalled,
 		markLastUsed:    cat.MarkLastUsed,
-		hasDependents: func(ctx context.Context, ns domain.Namespace) (bool, error) {
-			if cat.HasDependentsFn != nil {
-				return cat.HasDependentsFn(ctx, ns)
-			}
-			return false, nil
-		},
 		listArrows: func(ctx context.Context) ([]models.ArrowView, error) {
 			return cat.List(ctx, nil)
 		},
@@ -110,26 +102,29 @@ var _ asynxModels.Command[domainRuntime.ArrowRuntime] = setRuntimeStateCmd{}
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
-func TestNew_Success(t *testing.T) {
+func TestNew_Success(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 	assert.NotNil(t, lc)
 }
 
-func TestRuntimeExists_True(t *testing.T) {
+func TestRuntimeExists_True(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	// Seed a runtime
 	_, err = axRuntime.Send(context.Background(), setRuntimeStateCmd{ns: ns, state: domain.ArrowStateReady})
 	require.NoError(t, err)
 
@@ -138,12 +133,14 @@ func TestRuntimeExists_True(t *testing.T) {
 	assert.True(t, exists)
 }
 
-func TestRuntimeExists_False(t *testing.T) {
+func TestRuntimeExists_False(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	exists, err := lc.RuntimeExists(context.Background(), domain.Namespace("github.com/nobody/pkg@v1"))
@@ -151,7 +148,9 @@ func TestRuntimeExists_False(t *testing.T) {
 	assert.False(t, exists)
 }
 
-func TestStart_DoesNotPanic(t *testing.T) {
+func TestStart_DoesNotPanic(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{
 		ListFn: func(_ context.Context, _ *bool) ([]models.ArrowView, error) {
@@ -160,26 +159,29 @@ func TestStart_DoesNotPanic(t *testing.T) {
 	}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	// Start is async — just check it doesn't panic
 	lc.Start(context.Background())
 }
 
-func TestShutdown_NilWizard(t *testing.T) {
+func TestShutdown_NilWizard(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	err = lc.Shutdown(context.Background())
 	require.NoError(t, err)
 }
 
-func TestShutdown_WizardError(t *testing.T) {
+func TestShutdown_WizardError(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	w := &mocks.Wizard{ShutdownFn: func(_ context.Context) error {
@@ -187,21 +189,23 @@ func TestShutdown_WizardError(t *testing.T) {
 	}}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	err = lc.Shutdown(context.Background())
 	require.Error(t, err)
 }
 
-func TestShutdown_WizardError_StillDrainsAggregate(t *testing.T) {
+func TestShutdown_WizardError_StillDrainsAggregate(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	wizardErr := errors.New("process refused to stop")
 	w := &mocks.Wizard{ShutdownFn: func(_ context.Context) error { return wizardErr }}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	require.NoError(t, lc.BeginInstall(context.Background(), testNs(), nil),
@@ -235,7 +239,9 @@ func slowWizard() *mocks.Wizard {
 	}}
 }
 
-func TestShutdown_SlowWizard_HandsTheAggregateALiveContext(t *testing.T) {
+func TestShutdown_SlowWizard_HandsTheAggregateALiveContext(
+	t *testing.T,
+) {
 	var aggregateCalled bool
 	var aggregateCtxErr error
 
@@ -249,7 +255,7 @@ func TestShutdown_SlowWizard_HandsTheAggregateALiveContext(t *testing.T) {
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, slowWizard(), successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, slowWizard(), successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -263,12 +269,14 @@ func TestShutdown_SlowWizard_HandsTheAggregateALiveContext(t *testing.T) {
 		"the aggregate drain must get a share of its own, not the one the wizard spent")
 }
 
-func TestShutdown_SlowWizard_StillDrainsAggregate(t *testing.T) {
+func TestShutdown_SlowWizard_StillDrainsAggregate(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, slowWizard(), successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, slowWizard(), successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	require.NoError(t, lc.BeginInstall(context.Background(), testNs(), nil),
@@ -321,7 +329,7 @@ func TestShutdown_StuckDrain_ReturnsWhenContextExpires(
 	}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	require.NoError(t, lc.BeginInstall(context.Background(), testNs(), nil))
@@ -358,7 +366,7 @@ func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(
 	}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	seedReadyRuntime(t, axRuntime, ns)
@@ -377,7 +385,9 @@ func TestShutdown_SurvivingExecution_DoesNotWaitForDrain(
 		"must return promptly rather than consuming its phase budget waiting on a drain that will never finish")
 }
 
-func TestShutdown_WizardAndDrainFail_ReturnsBothErrors(t *testing.T) {
+func TestShutdown_WizardAndDrainFail_ReturnsBothErrors(
+	t *testing.T,
+) {
 	wizardErr := errors.New("process refused to stop")
 	drainErr := errors.New("drain failed")
 	axRuntime := &appMocks.AsynxRuntime{
@@ -387,7 +397,7 @@ func TestShutdown_WizardAndDrainFail_ReturnsBothErrors(t *testing.T) {
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	err = lc.Shutdown(context.Background())
@@ -397,7 +407,9 @@ func TestShutdown_WizardAndDrainFail_ReturnsBothErrors(t *testing.T) {
 	assert.ErrorIs(t, err, drainErr)
 }
 
-func TestLifecycleNew_Success(t *testing.T) {
+func TestLifecycleNew_Success(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
@@ -405,80 +417,78 @@ func TestLifecycleNew_Success(t *testing.T) {
 	getArrow := func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 		return cat.Get(ctx, ns)
 	}
-	lc, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, nil, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
+	lc, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, nil, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
 	require.NoError(t, err)
 	assert.NotNil(t, lc)
 }
 
 // ─── RuntimeExists error path ─────────────────────────────────────────────────
 
-func TestRuntimeExists_Error(t *testing.T) {
+func TestRuntimeExists_Error(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	// Shut down asynx to cause a non-ErrNotFound error.
 	_ = axRuntime.Shutdown(context.Background())
 
 	_, err = lc.RuntimeExists(context.Background(), testNs())
-	// May succeed or fail depending on implementation — just should not panic.
 	_ = err
 }
 
 // ─── New() failure path (RegisterReactions fails) ────────────────────────────
 
-func TestLifecycleNew_ShutdownAsynx_Error(t *testing.T) {
+func TestLifecycleNew_ShutdownAsynx_Error(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
-	// Shut down runtime so RegisterReactions Subscribe fails.
 	_ = axRuntime.Shutdown(context.Background())
 
 	f := catToFuncs(cat)
 	getArrow := func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 		return cat.Get(ctx, ns)
 	}
-	_, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, nil, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
+	_, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, nil, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
 	require.Error(t, err)
 }
 
 // ─── RuntimeExists non-ErrNotFound error ──────────────────────────────────────
 
-// TestRuntimeExists_NonNotFoundError covers the `return false, err` path when
-// the asynx returns an unexpected error.
-func TestRuntimeExists_NonNotFoundError(t *testing.T) {
+func TestRuntimeExists_NonNotFoundError(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	// Shut down asynx to trigger a non-ErrNotFound error.
 	_ = axRuntime.Shutdown(context.Background())
 
 	exists, err := lc.RuntimeExists(context.Background(), testNs())
-	// Shut-down asynx may return ErrNotFound or a shutdown error depending on
-	// the implementation. We just verify the function doesn't panic.
 	_ = exists
 	_ = err
 }
 
 // ─── RuntimeExists error handling ──────────────────────────────────────────────
 
-// TestRuntimeExists_ErrNotFound covers the explicit ErrNotFound path.
-func TestRuntimeExists_ExplicitErrNotFound(t *testing.T) {
+func TestRuntimeExists_ExplicitErrNotFound(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	// For a non-existent namespace, Get returns ErrNotFound which maps to exists=false
 	exists, err := lc.RuntimeExists(context.Background(), domain.Namespace("github.com/nobody/missing@v1"))
 	require.NoError(t, err)
 	assert.False(t, exists)
@@ -486,8 +496,9 @@ func TestRuntimeExists_ExplicitErrNotFound(t *testing.T) {
 
 // ─── Start tests ───────────────────────────────────────────────────────────────
 
-// TestStart_WithCatalogListError tests Start when catalog.List fails
-func TestStart_WithCatalogListError(t *testing.T) {
+func TestStart_WithCatalogListError(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{
 		ListFn: func(_ context.Context, _ *bool) ([]models.ArrowView, error) {
@@ -496,10 +507,9 @@ func TestStart_WithCatalogListError(t *testing.T) {
 	}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	// Start is async and logs errors; just verify no panic
 	lc.Start(context.Background())
 }
 
@@ -526,11 +536,13 @@ var _ asynxModels.Command[domainRuntime.ArrowRuntime] = emitNamedCmd{}
 
 // ─── GetState ─────────────────────────────────────────────────────────────────
 
-func TestGetState_NotFound_ReturnsAbsent(t *testing.T) {
+func TestGetState_NotFound_ReturnsAbsent(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	state, err := lc.GetState(context.Background(), domain.Namespace("nobody/missing@v1"))
@@ -538,13 +550,15 @@ func TestGetState_NotFound_ReturnsAbsent(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateAbsent, state)
 }
 
-func TestGetState_Found_ReturnsSeededState(t *testing.T) {
+func TestGetState_Found_ReturnsSeededState(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	_, err = axRuntime.Send(context.Background(), setRuntimeStateCmd{ns: ns, state: domain.ArrowStateReady})
@@ -557,11 +571,13 @@ func TestGetState_Found_ReturnsSeededState(t *testing.T) {
 
 // ─── GetRuntime ───────────────────────────────────────────────────────────────
 
-func TestGetRuntime_NotFound_ReturnsNil(t *testing.T) {
+func TestGetRuntime_NotFound_ReturnsNil(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	rt, err := lc.GetRuntime(context.Background(), domain.Namespace("nobody/missing@v1"))
@@ -569,13 +585,15 @@ func TestGetRuntime_NotFound_ReturnsNil(t *testing.T) {
 	assert.Nil(t, rt)
 }
 
-func TestGetRuntime_Found_ReturnsRuntime(t *testing.T) {
+func TestGetRuntime_Found_ReturnsRuntime(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	_, err = axRuntime.Send(context.Background(), setRuntimeStateCmd{ns: ns, state: domain.ArrowStateInstalling})
@@ -589,13 +607,15 @@ func TestGetRuntime_Found_ReturnsRuntime(t *testing.T) {
 
 // ─── ListenEnded ──────────────────────────────────────────────────────────────
 
-func TestListenEnded_ReceivesEvent(t *testing.T) {
+func TestListenEnded_ReceivesEvent(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	ch, unsub, err := lc.ListenEnded(context.Background(), ns)
@@ -616,13 +636,15 @@ func TestListenEnded_ReceivesEvent(t *testing.T) {
 
 // ─── MarkOutdated / ClearOutdated ────────────────────────────────────────────
 
-func TestMarkOutdated_ReadyState_Success(t *testing.T) {
+func TestMarkOutdated_ReadyState_Success(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	_, err = axRuntime.Send(context.Background(), setRuntimeStateCmd{ns: ns, state: domain.ArrowStateReady})
@@ -636,16 +658,17 @@ func TestMarkOutdated_ReadyState_Success(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateOutdated, state)
 }
 
-func TestMarkOutdated_NotReadyState_StateViolation(t *testing.T) {
+func TestMarkOutdated_NotReadyState_StateViolation(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	// Seed as Installing (not Ready)
 	_, err = axRuntime.Send(context.Background(), setRuntimeStateCmd{ns: ns, state: domain.ArrowStateInstalling})
 	require.NoError(t, err)
 
@@ -654,13 +677,15 @@ func TestMarkOutdated_NotReadyState_StateViolation(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestMarkReady_CreatesReadyRuntime(t *testing.T) {
+func TestMarkReady_CreatesReadyRuntime(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	require.NoError(t, lc.MarkReady(context.Background(), ns))
@@ -670,17 +695,17 @@ func TestMarkReady_CreatesReadyRuntime(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateReady, state)
 }
 
-func TestMarkReady_ActiveExecution_StateViolation(t *testing.T) {
+func TestMarkReady_ActiveExecution_StateViolation(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	// Land the row Installing, so RecordPreinstalled's own Validate, which only
-	// accepts no aggregate at all, Absent, or Ready, rejects it.
 	_, err = axRuntime.Send(context.Background(), setRuntimeStateCmd{ns: ns, state: domain.ArrowStateInstalling})
 	require.NoError(t, err)
 
@@ -689,17 +714,19 @@ func TestMarkReady_ActiveExecution_StateViolation(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestMarkReady_GenericError_ReturnsError(t *testing.T) {
+func TestMarkReady_GenericError_ReturnsError(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	_ = axRuntime.Shutdown(context.Background())
 
 	err = lc.MarkReady(context.Background(), testNs())
-	_ = err // either error or no-op after shutdown; just don't panic
+	_ = err
 }
 
 func plannedArrow(
@@ -727,7 +754,7 @@ func newPlanningRuntime(
 	getDepArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
 		return nil, errors.New("no dependencies")
 	}
-	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
+	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
 	require.NoError(t, err)
 	return lc
 }
@@ -784,7 +811,7 @@ func TestOnRuntimePreinstalled_FiresOnMarkReady(
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	called := make(chan domainRuntime.ArrowRuntime, 1)
@@ -839,7 +866,7 @@ func newRepoWithAssembler(
 ) runtime.Runtime {
 	t.Helper()
 	f := catToFuncs(&runtimeMocks.MockArrow{})
-	repo, err := runtime.NewTestable(ax, nil, asm, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	repo, err := runtime.NewTestable(ax, nil, asm, f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 	return repo
 }
@@ -1011,7 +1038,9 @@ func (e *scriptedExecution) Events() <-chan wizardPkg.Event          { return e.
 func (e *scriptedExecution) Done() <-chan struct{}                   { return e.done }
 func (e *scriptedExecution) Outcome() domainRuntime.ExecutionOutcome { return e.outcome }
 
-func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t *testing.T) {
+func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(
+	t *testing.T,
+) {
 	ns := testNs()
 	var mu sync.Mutex
 	arrow := &domain.Arrow{
@@ -1055,7 +1084,7 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t
 	getDepArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
 		return nil, errors.New("no dependencies")
 	}
-	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, refresh)
+	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, refresh)
 	require.NoError(t, err)
 	ended, unsub, err := lc.ListenEnded(context.Background(), ns)
 	require.NoError(t, err)
@@ -1077,7 +1106,9 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t
 	assert.Len(t, runs, 0)
 }
 
-func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutRetrying(t *testing.T) {
+func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutRetrying(
+	t *testing.T,
+) {
 	ns := testNs()
 	var refreshed atomic.Bool
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
@@ -1106,7 +1137,7 @@ func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutR
 		refreshed.Store(true)
 		return nil
 	}
-	lc, err := runtime.New(getArrow, getArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, refresh)
+	lc, err := runtime.New(getArrow, getArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, refresh)
 	require.NoError(t, err)
 	ended, unsub, err := lc.ListenEnded(context.Background(), ns)
 	require.NoError(t, err)

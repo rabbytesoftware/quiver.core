@@ -351,11 +351,6 @@ type MockGraph struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.Plan, error)
-	HasDependentsFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		excludeNs domain.Namespace,
-	) (bool, error)
 	GetDependentsFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -372,17 +367,6 @@ func (m *MockGraph) Resolve(
 		return m.ResolveFn(ctx, ns)
 	}
 	return nil, nil
-}
-
-func (m *MockGraph) HasDependents(
-	ctx context.Context,
-	ns domain.Namespace,
-	excludeNs domain.Namespace,
-) (bool, error) {
-	if m.HasDependentsFn != nil {
-		return m.HasDependentsFn(ctx, ns, excludeNs)
-	}
-	return false, nil
 }
 
 func (m *MockGraph) GetDependents(
