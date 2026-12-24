@@ -78,7 +78,7 @@ Two endpoints break the envelope by design and are noted inline in the catalog:
 
 ## 4. Error Format
 
-`libs.WriteFailure` answers an error a use case returned. `apperrors.Describe` finds its row in one table, in `internal/app/errors/describe.go`, and gives the code, the sentence and the detail. `apierr.FailureOf` adds the HTTP status of that code. The table is in the app layer because a failed download job carries the same code, sentence and detail. The use case layer returns wrapped sentinels (`errors.Is`-friendly); a sentinel that wraps another one's failure comes first in the table, so a failed service answers `service_failed` whatever made it fail.
+`libs.WriteFailure` answers an error a use case returned. `apperrors.Describe` finds its row in one table, in `internal/app/errors/describe.go`, and gives the code, the sentence and the detail. `apierr.FailureOf` adds the HTTP status of that code. Both name a code by its constant in `internal/app/errors/codes.go`. The table is in the app layer because a failed download job carries the same code, sentence and detail. The use case layer returns wrapped sentinels (`errors.Is`-friendly); a sentinel that wraps another one's failure comes first in the table, so a failed service answers `service_failed` whatever made it fail.
 
 Clients read `code`. It never changes once released. `error` is for people and may change.
 

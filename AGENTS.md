@@ -219,7 +219,7 @@ Read `internal/app/` for current code.
 
 All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrReservedVariable`, `ErrExecutionSuperseded`, `ErrInvalidConfig`, `ErrInvalidPairingCode`, `ErrUnauthorized`, `ErrChannelNotFound`, `ErrNoSurface`; for downloads `ErrDownloadNotFound`, `ErrDownloadAlreadyInstalling`, `ErrDownloadFinished`, `ErrDownloadNotFront`, `ErrDownloadFailed`, `ErrChecksumMismatch`, `ErrReleaseMoved`, `ErrStepFailed`, `ErrDependencyFailed`, `ErrInterrupted`; for extensions `ErrExtensionParentMissing`, `ErrExtensionNotAccepted`, `ErrExtensionRemovalFailed`; for running arrows `ErrVersionNeeded`, `ErrArrowRunning`, `ErrMethodRunning`, `ErrServiceFailed`, `ErrOutputNotFound`; and `ErrSearchWordsRequired`.
 
-Every sentinel has exactly one row, with a code of its own, in the table in `describe.go` beside it; a test reads this package and fails for one without a row. `apperrors.Describe(err)` gives the code, the sentence and the detail, to the API and to whatever the app layer writes down about a failure. The table's order is the only order: the first row that matches wins. An error about particular arrows is `apperrors.NewAffectedArrows(sentinel, namespaces)`. Any error with a `Detail() map[string]any` method puts that map in the answer's `detail`.
+Every sentinel has exactly one row, with a code of its own, in the table in `describe.go` beside it; the codes are the constants in `codes.go`, which the table and `apierr` both use; a test reads this package and fails for one without a row. `apperrors.Describe(err)` gives the code, the sentence and the detail, to the API and to whatever the app layer writes down about a failure. The table's order is the only order: the first row that matches wins. An error about particular arrows is `apperrors.NewAffectedArrows(sentinel, namespaces)`. Any error with a `Detail() map[string]any` method puts that map in the answer's `detail`.
 
 Always wrap with context: `fmt.Errorf("operation name: %w", apperrors.ErrXxx)`. Never create new sentinel errors in usecases or handlers — add to `errors.go` if a new one is truly needed.
 
@@ -576,7 +576,7 @@ Injected into repositories. Fire-and-forget. Three broadcast methods, each accep
 
 ### 15.16 Error type → HTTP status and code — `api/libs/apierr`
 
-`apperrors.Describe(err)` gives an app-layer error its stable code, sentence and detail, and `apierr.FailureOf(err)` adds the HTTP status. A code without a status in `apierr` is 500. Handlers reach it through `libs.WriteFailure` — don't hard-code status codes for an error that came from a usecase. Clients read the code, so a code never changes once released; the sentence may. Read `internal/app/errors/describe.go` for the codes and `internal/api/libs/apierr/mapper.go` for the statuses.
+`apperrors.Describe(err)` gives an app-layer error its stable code, sentence and detail, and `apierr.FailureOf(err)` adds the HTTP status. A code without a status in `apierr` is 500. Handlers reach it through `libs.WriteFailure` — don't hard-code status codes for an error that came from a usecase. Clients read the code, so a code never changes once released; the sentence may. Read `internal/app/errors/codes.go` for the codes and `internal/api/libs/apierr/mapper.go` for the statuses.
 
 ### 15.17 Summary table
 
