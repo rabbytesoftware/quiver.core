@@ -61,6 +61,10 @@ type Store interface {
 	FindAll(
 		ctx context.Context,
 	) ([]ViewModel, error)
+	FindRepository(
+		ctx context.Context,
+		repository string,
+	) ([]domain.Arrow, error)
 	Search(
 		ctx context.Context,
 		q Query,

@@ -30,6 +30,10 @@ type Store interface {
 		ctx context.Context,
 		userInstalled *bool,
 	) ([]models.ArrowView, error)
+	ListRepository(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Arrow, error)
 	Get(
 		ctx context.Context,
 		ns domain.Namespace,
