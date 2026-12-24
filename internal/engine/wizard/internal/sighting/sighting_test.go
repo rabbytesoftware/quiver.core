@@ -138,19 +138,54 @@ func TestBelongs_ItsFolderOrAnyOfItsPrograms(
 	}
 }
 
-func TestBelongs_AnArgumentThroughALink_IsTheSamePlace(
+func linked(
 	t *testing.T,
-) {
+	links map[string]string,
+) (folder string) {
+	t.Helper()
 	folder, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	own, link := filepath.Join(folder, "arrow"), filepath.Join(folder, "link")
-	require.NoError(t, os.Mkdir(own, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(own, "server.py"), nil, 0o600))
-	if err := os.Symlink(own, link); err != nil {
-		t.Skipf("this system makes no links: %v", err)
+	for _, name := range []string{"arrow", "arrow/bin", "elsewhere"} {
+		require.NoError(t, os.Mkdir(filepath.Join(folder, name), 0o700))
 	}
-	places := placesIn(map[int][]string{1: {filepath.Join(link, "server.py")}})
-	python := runtime.Entry{ProcessID: domainRuntime.ProcessID{PID: 1}, Path: "/usr/bin/python3"}
+	for _, name := range []string{"arrow/server.py", "elsewhere/python"} {
+		require.NoError(t, os.WriteFile(filepath.Join(folder, name), nil, 0o600))
+	}
+	for link, target := range links {
+		if err := os.Symlink(filepath.Join(folder, target), filepath.Join(folder, link)); err != nil {
+			t.Skipf("this system makes no links: %v", err)
+		}
+	}
+	return folder
+}
 
-	assert.True(t, sighting.Belongs([]runtime.Entry{python}, places, []string{own}))
+func TestBelongs_ThroughLinks_WhatIsNamedInsideOrIsInside(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		links map[string]string
+		place string
+		want  bool
+	}{
+		"a folder reached through a link":           {map[string]string{"link": "arrow"}, "link/server.py", true},
+		"a file linked out of it":                   {map[string]string{"arrow/bin/python": "elsewhere/python"}, "arrow/bin/python", true},
+		"a folder linked out of it":                 {map[string]string{"arrow/data": "elsewhere"}, "arrow/data/python", true},
+		"both a link to it and one out of it":       {map[string]string{"link": "arrow", "arrow/data": "elsewhere"}, "link/data/python", true},
+		"a file that isn't there any more":          {map[string]string{"link": "arrow"}, "link/gone.py", true},
+		"a link to a folder that isn't the arrow's": {map[string]string{"link": "elsewhere"}, "link/python", false},
+		"up and out again":                          {nil, "arrow/../elsewhere/python", false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			folder := linked(t, tc.links)
+			inAnotherFolder := []string{folder + "/" + tc.place, filepath.Join(folder, "elsewhere")}
+			python := runtime.Entry{ProcessID: domainRuntime.ProcessID{PID: 1}, Path: "/usr/bin/python3"}
+
+			got := sighting.Belongs([]runtime.Entry{python}, placesIn(map[int][]string{1: inAnotherFolder}), []string{filepath.Join(folder, "arrow")})
+
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }

@@ -55,6 +55,36 @@ func TestStart_SingleRunStep(
 	assert.Empty(t, rec.Failed)
 }
 
+func TestWizard_Shutdown_ItsTimeIsOver_StillEndsWhatRunsAndAdmitsNobody(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	install := waitingRequest()
+	install.Method = domain.MethodInstall
+	run := w.Start(t.Context(), install)
+	awaitProgram(run, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	assert.Contains(t, []error{nil, context.Canceled}, w.Shutdown(ctx))
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, collectEvents(run).Outcome)
+	assert.ErrorIs(t, w.Probe(t.Context(), waitingRequest()), ErrShuttingDown)
+}
+
+func TestProbe_AfterShutdown_Refused(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	require.NoError(t, w.Shutdown(context.Background()))
+
+	err := w.Probe(context.Background(), newTestReq(
+		domainstep.NewRunStep("detect", "exit 0", false, "5s", true),
+	))
+
+	require.ErrorIs(t, err, ErrShuttingDown)
+}
+
 func TestWizard_IsTaken_AnyProgramThatHasTheNumber(
 	t *testing.T,
 ) {
@@ -64,25 +94,27 @@ func TestWizard_IsTaken_AnyProgramThatHasTheNumber(
 	assert.False(t, w.IsTaken(0))
 }
 
-func TestWizard_New_CreatesNonNilWizard(
-	t *testing.T,
-) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-	require.NotNil(t, w)
-}
-
 // ─── Probe ───────────────────────────────────────────────────────────────────
 
-func TestProbe_NoSteps_DoesNotDetect(
+func TestProbe_DetectsOnlyWhatEveryStepFinds(
 	t *testing.T,
 ) {
-	w := newTestWizard(t)
-
-	err := w.Probe(context.Background(), newTestReq())
-
-	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrVacuousProbe)
+	found := domainstep.NewRunStep("first", "exit 0", false, "5s", true)
+	tests := map[string]struct {
+		steps []domainstep.Step
+		want  error
+	}{
+		"every step succeeds": {[]domainstep.Step{found, domainstep.NewRunStep("second", "echo found", false, "5s", true)}, nil},
+		"no steps":            {nil, ErrVacuousProbe},
+		"an unknown step":     {[]domainstep.Step{mocks.Step{TypeVal: "unknown"}}, ErrUnknownStepType},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			assert.ErrorIs(t, newTestWizard(t).Probe(t.Context(), newTestReq(tc.steps...)), tc.want)
+		})
+	}
 }
 
 func TestProbe_EmptyCommandAfterGoodStep_IsRejectedBeforeAnyStepRuns(
@@ -100,18 +132,6 @@ func TestProbe_EmptyCommandAfterGoodStep_IsRejectedBeforeAnyStepRuns(
 	assert.NoFileExists(t, marker, "the empty step is rejected before any step runs")
 }
 
-func TestProbe_AllStepsSucceed_Detects(
-	t *testing.T,
-) {
-	w := newTestWizard(t)
-	req := newTestReq(
-		domainstep.NewRunStep("first", "exit 0", false, "5s", true),
-		domainstep.NewRunStep("second", "echo found", false, "5s", true),
-	)
-
-	assert.NoError(t, w.Probe(context.Background(), req))
-}
-
 func TestProbe_ExpandsVariables(
 	t *testing.T,
 ) {
@@ -127,17 +147,6 @@ func TestProbe_ExpandsVariables(
 	req.Variables = map[string]string{"MARKER": marker}
 
 	assert.NoError(t, w.Probe(context.Background(), req))
-}
-
-func TestProbe_UnknownStepType_DoesNotDetect(
-	t *testing.T,
-) {
-	w := newTestWizard(t)
-
-	err := w.Probe(context.Background(), newTestReq(mocks.Step{TypeVal: "unknown"}))
-
-	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrUnknownStepType)
 }
 
 func TestProbe_ShutdownCancelsInFlight(

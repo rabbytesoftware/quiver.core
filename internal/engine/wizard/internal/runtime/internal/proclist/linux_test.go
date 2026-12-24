@@ -192,11 +192,20 @@ func TestLinux_BeganAt_NobodyKnowsWhenTheMachineStarted_SaysSo(
 	assert.NotErrorIs(t, err, ErrNotRunning)
 }
 
-func TestLinux_TakenSince_IsWhenTheMachineStarted(
+func TestLinux_TakenSince_IsWhenNumbersBeganToBeGiven(
 	t *testing.T,
 ) {
-	since, err := table(t, thisBoot, runningStat).TakenSince(7)
+	folder := t.TempDir()
+	fill(t, folder, thisBoot, runningStat)
+	list := linux{table: os.DirFS(folder)}
 
+	since, err := list.TakenSince(7)
 	require.NoError(t, err)
-	assert.Equal(t, time.Unix(1000, 0), since)
+	assert.Equal(t, time.Unix(1000, 0), since, "the first process can't be read")
+
+	require.NoError(t, os.Mkdir(filepath.Join(folder, "1"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "1", statFile), []byte(strings.Replace(runningStat, "250", "90000", 1)), 0o600))
+	since, err = list.TakenSince(7)
+	require.NoError(t, err)
+	assert.Equal(t, time.Unix(1900, 0), since, "a container began later than its machine")
 }

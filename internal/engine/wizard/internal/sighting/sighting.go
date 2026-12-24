@@ -98,8 +98,20 @@ func isAnyInside(
 	return slices.ContainsFunc(places, func(
 		place string,
 	) bool {
-		return place != "" && workfs.Inside(folder, resolved(place))
+		return place != "" && isInside(folder, filepath.Clean(place), "")
 	})
+}
+
+func isInside(
+	folder string,
+	place string,
+	rest string,
+) bool {
+	if workfs.Inside(folder, filepath.Join(resolved(place), rest)) {
+		return true
+	}
+	parent := filepath.Dir(place)
+	return parent != place && isInside(folder, parent, filepath.Join(filepath.Base(place), rest))
 }
 
 func resolved(

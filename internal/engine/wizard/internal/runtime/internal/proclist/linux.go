@@ -22,6 +22,7 @@ const (
 	procFolder = "/proc"
 	bootFile   = "sys/kernel/random/boot_id"
 	statFile   = "stat"
+	firstOfAll = "1"
 	bootLine   = "\nbtime "
 )
 
@@ -86,7 +87,11 @@ func (l linux) TakenSince(
 	if err != nil {
 		return time.Time{}, err
 	}
-	return time.Unix(booted, 0), nil
+	first, err := l.statOf(firstOfAll)
+	if err != nil {
+		return time.Unix(booted, 0), nil
+	}
+	return time.Unix(booted, first.startedAt().UnixNano()), nil
 }
 
 func (l linux) IsRunning(

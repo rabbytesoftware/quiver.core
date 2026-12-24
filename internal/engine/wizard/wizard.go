@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -287,6 +288,9 @@ func (w *wizard) Recognise(
 	ctx context.Context,
 	request RecogniseRequest,
 ) (domainRuntime.Process, Recognition) {
+	if request.PID == os.Getpid() {
+		return domainRuntime.Process{}, RecognitionNobody
+	}
 	began, err := w.runtime.BeganAt(request.PID)
 	if errors.Is(err, wizrt.ErrNobody) {
 		return domainRuntime.Process{}, RecognitionNobody
