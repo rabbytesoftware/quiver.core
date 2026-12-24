@@ -802,22 +802,38 @@ func TestRecord_ARowThatWasAdopted_SaysWhatRuns(
 	}
 }
 
-func TestOnUpdateEnded_ARowThatIsAdopted_IsLeftToTheNextStart(
+func TestOnUpdateEnded_CoreLeavesWhileItSettles_AnAdoptedRowIsLeftToTheNextStart(
 	t *testing.T,
 ) {
-	a, rt, log := commitFixture(true, nil)
-	rt.ReconcileVersionBadgeFn = adding(log, "reconcile badge", nil)
-	uc := newUC(a, rt, &mocks.MockGraph{})
-	uc.settler.Adopted(rollingRow)
-	uc.targets.Put(rollingRow, rollingTarget())
-	outcome, stop := uc.settler.Outcome(rollingRow)
-	defer stop()
+	tests := map[string]struct {
+		adopted domain.Namespace
+		moment  func(s Settler)
+		want    []string
+		settled int
+	}{
+		"Core leaves":               {rollingRow, Settler.Leave, []string{"re-resolve c2", "reconcile badge"}, 0},
+		"Core stays":                {rollingRow, func(Settler) {}, []string{"re-resolve c2", "advance c2", "reconcile badge"}, 1},
+		"another arrow's row stays": {"quiver/core", Settler.Leave, []string{"re-resolve c2", "advance c2", "reconcile badge"}, 1},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			a, rt, log := commitFixture(true, nil)
+			uc := newUC(a, rt, &mocks.MockGraph{})
+			uc.settler.Adopted(tc.adopted)
+			tc.moment(uc.settler)
+			uc.targets.Put(rollingRow, rollingTarget())
+			outcome, stop := uc.settler.Outcome(rollingRow)
+			defer stop()
 
-	uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
+			uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
 
-	assert.Equal(t, []string{"reconcile badge"}, log.all())
-	assert.Empty(t, outcome, "the job waits for the build that runs next")
-	assert.False(t, uc.settler.Settling(rollingRow))
+			assert.Equal(t, tc.want, log.all())
+			assert.Len(t, outcome, tc.settled)
+			assert.False(t, uc.settler.Settling(rollingRow))
+		})
+	}
 }
 
 func installedAt(

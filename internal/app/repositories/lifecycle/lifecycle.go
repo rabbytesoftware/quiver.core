@@ -294,6 +294,7 @@ func (l *lifecycle) StartJobs(
 func (l *lifecycle) StopJobs(
 	ctx context.Context,
 ) error {
+	l.settler.Leave()
 	return l.jobs.Stop(ctx)
 }
 

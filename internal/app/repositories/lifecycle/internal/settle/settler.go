@@ -48,6 +48,7 @@ type Settler interface {
 	Adopted(
 		arrow domain.Namespace,
 	)
+	Leave()
 }
 
 type settler struct {
@@ -60,6 +61,7 @@ type settler struct {
 
 	manifests Manifests
 	adopted   atomic.Pointer[domain.Namespace]
+	isLeaving atomic.Bool
 }
 
 func New(
@@ -150,13 +152,11 @@ func (s *settler) settle(
 ) {
 	settleCtx, cancel := s.commits.Bound(ctx, commitTimeout)
 	defer cancel()
-	if s.isAdopted(rt.Ref) && rt.LastReturn.Succeeded() {
-		slog.InfoContext(ctx, "update: the build that runs next says whether it took", "ns", rt.Ref, "ref", target.Ref)
-		s.releaseSettled(settleCtx, rt.Ref)
-		return
-	}
 	outcome := s.settleUpdate(settleCtx, rt, target, recorded)
 	s.releaseSettled(settleCtx, rt.Ref)
+	if errors.Is(outcome, apperrors.ErrInterrupted) {
+		return
+	}
 	s.results.publish(rt.Ref, outcome)
 }
 
@@ -204,6 +204,9 @@ func (s *settler) settleUpdate(
 		s.forgetInstalled(ctx, rt.Ref)
 		return nil
 	}
+	if errors.Is(failure, apperrors.ErrInterrupted) {
+		return failure
+	}
 	restoreCtx, cancel, ok := s.afterSettle(ctx)
 	if !ok {
 		return failure
@@ -248,6 +251,10 @@ func (s *settler) commitUpdate(
 	moved := s.targetMoved(ctx, ns, target)
 	if ctx.Err() != nil {
 		return fmt.Errorf("update: record the target of %s: %w", ns, ctx.Err())
+	}
+	if s.isLeaving.Load() && s.isAdopted(ns) {
+		slog.InfoContext(ctx, "update: the build that runs next says whether it took", "ns", ns, "ref", target.Ref)
+		return fmt.Errorf("update of %s to %s: %w", ns, target.Ref, apperrors.ErrInterrupted)
 	}
 	if moved {
 		slog.WarnContext(ctx, "update: target moved during update",
@@ -307,6 +314,10 @@ func (s *settler) Adopted(
 ) {
 	bare := arrow.BareNamespace()
 	s.adopted.Store(&bare)
+}
+
+func (s *settler) Leave() {
+	s.isLeaving.Store(true)
 }
 
 func (s *settler) isAdopted(

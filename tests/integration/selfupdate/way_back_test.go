@@ -4,7 +4,6 @@ package selfupdate_test
 
 import (
 	"strings"
-	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
@@ -25,43 +24,46 @@ func updatingTo(
 	return []byte(strings.Replace(manifest, "      uninstall:\n", update, 1))
 }
 
-func (s *SelfUpdateSuite) TestSelfUpdate_TheBuildThatRunsNext_SaysWhetherTheUpdateTook() {
+func (s *SelfUpdateSuite) TestSelfUpdate_CoreEndsBeforeItsUpdateIsRecorded_TheBuildThatRunsDecides() {
 	for name, runs := range map[string]struct {
 		version string
 		stage   string
-		end     func(env *kit.Env)
 	}{
-		"the old build came back":             {oldBuild, "failed", (*kit.Env).CloseWithoutKilling},
-		"the new build runs":                  {newBuild, "done", (*kit.Env).CloseWithoutKilling},
-		"the old build is back after a crash": {oldBuild, "failed", (*kit.Env).CloseCrashing},
-		"the new build runs after a crash":    {newBuild, "done", (*kit.Env).CloseCrashing},
+		"the old build came back": {oldBuild, "failed"},
+		"the new build runs":      {newBuild, "done"},
 	} {
-		s.Run(name, func() { s.checkWhoRuns(runs.version, runs.stage, runs.end) })
+		s.Run(name, func() { s.checkWhoRuns(runs.version, runs.stage) })
 	}
 }
 
 func (s *SelfUpdateSuite) checkWhoRuns(
 	version string,
 	stage string,
-	end func(env *kit.Env),
 ) {
+	files := kit.NewFileServer(s.T())
+	url, release := files.ServeHalf("held", []byte("the release"))
 	storer := kit.BuildTaggedRepo(s.T(), oldBuild, updatingTo("1", "echo updated"))
-	kit.AddTaggedCommitToRepo(s.T(), storer, newBuild, updatingTo("2", "echo updated"))
-	commits := map[string]string{oldBuild: kit.TagCommit(s.T(), storer, oldBuild), newBuild: kit.TagCommit(s.T(), storer, newBuild)}
+	commits := map[string]string{oldBuild: kit.TagCommit(s.T(), storer, oldBuild)}
+	kit.AddTaggedCommitToRepo(s.T(), storer, newBuild, updatingTo("2", `curl -sf -o held "`+url+`"`))
+	commits[newBuild] = kit.TagCommit(s.T(), storer, newBuild)
 	s.Repos.Set(selfNamespace, storer)
 	defer s.Repos.Delete(selfNamespace)
+	host := &heldHost{asked: make(chan struct{}, 8)}
 	home := s.T().TempDir()
-	before := kit.BuildEnv(s.T(), s.Repos, s.CollectionRepos, home, kit.WithBuild(oldBuild, commits[oldBuild], "stable"))
+	before := kit.BuildEnv(s.T(), s.Repos, s.CollectionRepos, home,
+		kit.WithBuild(oldBuild, commits[oldBuild], "stable"), kit.WithManifoldWrapper(host.wrap))
 	jobID := kit.Begin(s.T(), before.CLIClient(s.T()), stableRow, "update")
-	kit.WaitForLastReturn(s.T(), before.TypedClient(s.T()), stableRow, 1, time.Minute)
-	kit.WaitForJob(s.T(), before.CLIClient(s.T()), jobID, kit.InStage("installing"))
-	s.Equal(commits[oldBuild], s.getDetail(before.TypedClient(s.T()), stableRow).InstalledCommit)
-	end(before)
+	kit.WaitForStep(s.T(), before.CLIClient(s.T()), stableRow)
+	host.isHeld.Store(true)
+	release()
+	<-host.asked
+	before.CloseCrashing()
 
 	after := kit.BuildEnv(s.T(), s.Repos, s.CollectionRepos, home, kit.WithBuild(version, commits[version], "stable"),
 		kit.WithManifoldWrapper(func(inner manifold.Manifold) manifold.Manifold { return noVersionCheck{Manifold: inner} }))
 
 	job := kit.WaitForJob(s.T(), after.CLIClient(s.T()), jobID, kit.Finished)
 	s.Equal(stage, job.Stage, "%+v", job.Failure)
-	s.Equal(commits[version], s.getDetail(after.TypedClient(s.T()), stableRow).InstalledCommit)
+	row := s.getDetail(after.TypedClient(s.T()), stableRow)
+	s.Equal(commits[version], row.InstalledCommit)
 }
