@@ -125,7 +125,7 @@ The handle returned from `Start` and `Attach`.
 |----------|-------------|
 | `Events() <-chan Event` | Everything that happens, in order. The last one is `ended`, and then the channel closes. The channel holds all a run can say, so nothing is dropped and a run never waits for its reader |
 | `Done() <-chan struct{}` | Closed when the execution has finished. `Outcome()` is valid after this |
-| `Outcome() ExecutionOutcome` | `success`, `failed`, `cancelled`, or `unknown` for an attached process. Empty when an attached process was released because the daemon stops |
+| `Outcome() ExecutionOutcome` | `success`, `failed`, `cancelled`, or `unknown` for an attached process. A run that Core cuts short is `cancelled` even when its last step has completed, because what follows a run isn't known to have happened. Empty when an attached process was released because the daemon stops |
 | `Left() *Process` | What still runs of the arrow's program after a `_stop`; nil when it has ended |
 
 ---

@@ -16,7 +16,6 @@ const (
 	EventKindLeft          EventKind = "left"
 	EventKindEnded         EventKind = "ended"
 	EventKindSurface       EventKind = "surface"
-	// EventKindSurfaceClosed says the run that opened the surface has ended.
 	EventKindSurfaceClosed EventKind = "surface.closed"
 )
 

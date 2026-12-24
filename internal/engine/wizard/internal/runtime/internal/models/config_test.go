@@ -2,7 +2,9 @@ package models
 
 import "testing"
 
-func TestNewConfig_Defaults(t *testing.T) {
+func TestNewConfig_Defaults(
+	t *testing.T,
+) {
 	cmd := []string{"echo", "hello"}
 	c := NewConfig(cmd)
 
