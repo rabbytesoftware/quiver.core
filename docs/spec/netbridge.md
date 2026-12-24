@@ -27,7 +27,7 @@ Defined in `netbridge.go`:
 |---|---|
 | `Reserve(ctx, owner, []PortRequest) error` | Gives each named port a number. Without a number from the person a name keeps the one it has. With one the reservation moves to it. When a number a person gave, or the one a name keeps, can't be had, the whole call is refused with a `PortTakenError` before anything has changed. The router isn't asked. Any other request that fails doesn't stop the rest; the errors are joined. |
 | `CheckNumbers(ctx, owner, []PortRequest) error` | Whether `Reserve` could give the numbers these requests choose. It changes no reservation, and it doesn't try a number the owner holds: the program that listens on it may be the owner's own. |
-| `Expose(ctx, owner, names) error` | Makes the open ports of the owner exactly the ones named: opens those, closes the rest. Calling it again with the same names changes nothing. An empty list closes everything. It returns when the router has answered, or when its context ends. |
+| `Expose(ctx, owner, names) error` | Makes the open ports of the owner exactly the ones named: opens those, closes the rest. Calling it again with the same names changes nothing. An empty list closes everything. The router is asked about all of them at once, so one that has vanished is waited for only once. It returns when the router has answered, or when its context ends. |
 | `Release(ctx, owner) error` | Gives up every port of the owner. The ones that are open are closed afterwards; the caller doesn't wait for the router. |
 | `Ports(ctx, owner) ([]ReservedPort, error)` | What the owner holds, by number. `Open` is true only while the router has said yes and the lease it granted hasn't run out. |
 | `Reassign(ctx, from, to) error` | Moves every port of one owner to another, with its number, its name and whether it is open. The router isn't asked: nothing changes for it. |
@@ -132,7 +132,7 @@ One lock covers reserving, and each command's projection is awaited before the n
 
 In both orders a port the router may have open is recorded as open. When Core dies in the middle, the next start finds it and closes it.
 
-`forwarding.go` settles one number at a time: it takes the number's turn (`core/turn`), reads what is recorded and needed at that moment, and then asks the router to open, to close, or nothing. So an older request can't undo a newer one, and one arrow never waits for the router's answer to another. An answer to a close that arrives when the port is needed again isn't recorded.
+`forwarding.go` settles each number by itself: it takes the number's turn (`core/turn`), reads what is recorded and needed at that moment, and then asks the router to open, to close, or nothing. So an older request can't undo a newer one, and one arrow never waits for the router's answer to another. The numbers of one arrow are asked about at the same time. An answer to a close that arrives when the port is needed again isn't recorded.
 
 | The router | What happens |
 |---|---|

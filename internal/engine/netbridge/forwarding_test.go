@@ -333,6 +333,7 @@ func TestARouterThatDoesNotAnswer(
 	t *testing.T,
 ) {
 	t.Run("keeps no other arrow waiting", inBubble(keepsNoOtherArrowWaiting))
+	t.Run("is asked to close every port of an arrow at once", inBubble(asksToCloseEveryPortAtOnce))
 	t.Run("a close waits for the open before it", inBubble(closesAfterTheOpenBeforeIt))
 	t.Run("leaves time for the ports to be written", inBubble(endsInParts))
 }
@@ -383,6 +384,27 @@ func keepsNoOtherArrowWaiting(
 	require.NoError(t, <-exposed)
 	synctest.Wait()
 	assert.Equal(t, []string{asksClose(free[0])}, router.Asked())
+}
+
+func asksToCloseEveryPortAtOnce(
+	t *testing.T,
+) {
+	free, answered := freePorts(t, 3), make(chan struct{})
+	router := &hookedRouter{onAsk: func(int) {}}
+	f := newFixture(t, through(router))
+	f.reserve(t, game, tcp("GAME_PORT", free[0]), tcp("ADMIN_PORT", free[1]), tcp("BACKUP_PORT", free[2]))
+	f.expose(t, game, "GAME_PORT", "ADMIN_PORT", "BACKUP_PORT")
+	router.Asked()
+	router.onAsk = func(int) { <-answered }
+
+	closed := f.exposeInTheBackground(context.Background(), game)
+
+	assert.ElementsMatch(t, []string{asksClose(free[0]), asksClose(free[1]), asksClose(free[2])}, router.Asked())
+	close(answered)
+	require.NoError(t, <-closed)
+	assert.ElementsMatch(t, []domainNetbridge.ReservedPort{
+		reserved("GAME_PORT", free[0]), reserved("ADMIN_PORT", free[1]), reserved("BACKUP_PORT", free[2]),
+	}, f.ports(t, game))
 }
 
 func closesAfterTheOpenBeforeIt(
