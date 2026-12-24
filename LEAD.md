@@ -116,3 +116,9 @@ On a974d218, to be done:
 ## 20:03Z
 On 3c198e0b, to be done:
 - internal/app/repositories/runtime/internal/savednumber/savednumber_test.go:125 and internal/engine/wizard/internal/runtime/internal/command/arithmetic_test.go:29: one level too deep for a test.
+
+## 20:07Z
+On 70b7f314, depth over the limit (2, tests 3):
+- internal/engine/wizard/internal/sighting/sighting.go:101 (isInside): a func literal inside a returned func literal, 3 levels. Name the inner comparison, or pass `own` as an argument instead of returning a closure.
+- internal/engine/wizard/internal/sighting/sighting_test.go:127: placesOf built inside t.Run, 4 levels. Build it in a helper outside the loop.
+- Still open: command/arithmetic_test.go:29 and repositories/runtime/internal/savednumber/savednumber_test.go:125, 4 levels.
