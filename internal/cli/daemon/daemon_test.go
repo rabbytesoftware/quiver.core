@@ -41,6 +41,7 @@ func newManager(t *testing.T, start func() (int, error)) (*daemon.Manager, strin
 	socket := filepath.Join(dir, "quiver.sock")
 	m := &daemon.Manager{
 		Socket:      socket,
+		Home:        dir,
 		PIDFile:     filepath.Join(dir, "quiver.pid"),
 		Start:       start,
 		BootTimeout: 2 * time.Second,

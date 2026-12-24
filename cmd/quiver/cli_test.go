@@ -147,6 +147,7 @@ func newTestManager(
 	dir := testutil.SocketDir(t)
 	return &daemon.Manager{
 		Socket:      filepath.Join(dir, "quiver.sock"),
+		Home:        dir,
 		PIDFile:     filepath.Join(dir, "quiver.pid"),
 		HomeLock:    filepath.Join(dir, "core.lock"),
 		BootTimeout: time.Second,

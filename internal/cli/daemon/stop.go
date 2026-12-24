@@ -7,22 +7,25 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 )
 
+var errNobodyHolds = errors.New("daemon: nobody holds the home of the Core that answers")
+
 func (m *Manager) HasStarted() bool {
 	_, err := os.Lstat(m.PIDFile)
-	return err == nil
+	return err == nil && filepath.Dir(m.PIDFile) == filepath.Clean(m.Home)
 }
 
 func (m *Manager) Stop(
 	ctx context.Context,
 ) error {
-	holder, err := filelock.Holder(m.HomeLock)
-	if err != nil {
+	holder, err := m.holder()
+	if err != nil || !m.HasStarted() {
 		slog.DebugContext(ctx, "daemon: whose Core this is isn't known, it is left alone", "err", err)
 		return nil
 	}
@@ -40,7 +43,18 @@ func (m *Manager) Stop(
 	return m.forget()
 }
 
-func (m *Manager) CheckSilence() error {
+func (m *Manager) holder() (int, error) {
+	lock, err := filelock.TryHold(m.HomeLock)
+	if err == nil {
+		return 0, errors.Join(errNobodyHolds, lock.Close())
+	}
+	if !errors.Is(err, filelock.ErrHeld) {
+		return 0, err
+	}
+	return filelock.Holder(m.HomeLock)
+}
+
+func (m *Manager) ForgetUnlessHeld() error {
 	lock, err := filelock.TryHold(m.HomeLock)
 	if errors.Is(err, filelock.ErrHeld) {
 		return m.notAnswering()

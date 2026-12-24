@@ -64,6 +64,7 @@ func (b *boundedBuffer) String() string {
 
 type Manager struct {
 	Socket        string
+	Home          string
 	PIDFile       string
 	Start         func() (int, error)
 	HomeLock      string
@@ -81,8 +82,10 @@ func NewManager() (*Manager, error) {
 		return nil, fmt.Errorf("daemon: resolve home dir: %w", err)
 	}
 
+	home := filepath.Join(user, ".quiver")
 	m := &Manager{
-		Socket:      gateway.LocalSocket(filepath.Join(user, ".quiver")),
+		Socket:      gateway.LocalSocket(home),
+		Home:        home,
 		PIDFile:     filepath.Join(metadata.GetHomePath(), "quiver.pid"),
 		HomeLock:    filepath.Join(metadata.GetStorePath(), paths.HomeLock),
 		BootTimeout: 15 * time.Second,

@@ -85,7 +85,7 @@ func stopIdleDaemon(
 	}
 	runtimes, err := core.ListRuntimes(ctx)
 	if _, isSilent := errors.AsType[*client.ConnError](err); isSilent {
-		return mgr.CheckSilence()
+		return mgr.ForgetUnlessHeld()
 	}
 	if err != nil || slices.ContainsFunc(runtimes, isActive) {
 		return nil

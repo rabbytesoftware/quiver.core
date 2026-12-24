@@ -73,6 +73,25 @@ func nobody(
 ) {
 }
 
+func holdNoLonger(
+	t *testing.T,
+	m *daemon.Manager,
+) {
+	t.Helper()
+	held, err := filelock.TryHold(m.HomeLock)
+	require.NoError(t, err)
+	require.NoError(t, held.Close())
+}
+
+func holdAnotherHome(
+	t *testing.T,
+	m *daemon.Manager,
+) {
+	t.Helper()
+	hold(t, m)
+	m.Home = t.TempDir()
+}
+
 func TestStop_AsksOnlyTheCoreTheCLIStarted(
 	t *testing.T,
 ) {
@@ -94,6 +113,8 @@ func TestStop_AsksOnlyTheCoreTheCLIStarted(
 		"somebody else's":         {recorded: "1", home: hold, status: http.StatusOK, body: accepted, asked: []string{}, says: "<nil>"},
 		"no number":               {recorded: "what", home: hold, status: http.StatusOK, body: accepted, asked: []string{}, says: "<nil>"},
 		"nobody knows whose":      {recorded: own, home: nobody, status: http.StatusOK, body: accepted, asked: []string{}, stays: true, says: "<nil>"},
+		"it held it once":         {recorded: own, home: holdNoLonger, status: http.StatusOK, body: accepted, asked: []string{}, stays: true, says: "<nil>"},
+		"another home's":          {recorded: own, home: holdAnotherHome, status: http.StatusOK, body: accepted, asked: []string{}, stays: true, says: "<nil>"},
 		"it refuses to shut down": {recorded: own, home: hold, status: http.StatusUnprocessableEntity, body: refused, asked: shutdown, stays: true, says: "no stop function"},
 	}
 	for name, tc := range tests {
@@ -108,7 +129,8 @@ func TestStop_AsksOnlyTheCoreTheCLIStarted(
 
 			assert.Contains(t, fmt.Sprint(err), tc.says)
 			assert.Equal(t, tc.asked, *asked)
-			assert.Equal(t, tc.stays, m.HasStarted())
+			_, err = os.Stat(m.PIDFile)
+			assert.Equal(t, tc.stays, err == nil)
 		})
 	}
 }
@@ -123,53 +145,53 @@ func TestStop_NothingListens_KeepsTheNumber(
 	assert.True(t, m.HasStarted())
 }
 
-func TestCheckSilence_NobodyRunsCore_RemovesTheLeftOver(
+func TestForgetUnlessHeld_NobodyRunsCore_RemovesTheLeftOver(
 	t *testing.T,
 ) {
 	m := newStopping(t, "1")
-	require.NoError(t, m.CheckSilence())
+	require.NoError(t, m.ForgetUnlessHeld())
 	assert.False(t, m.HasStarted())
 
 	m = newStopping(t, "1")
 	m.HomeLock = filepath.Join(t.TempDir(), "missing", "core.lock")
-	require.NoError(t, m.CheckSilence())
+	require.NoError(t, m.ForgetUnlessHeld())
 	assert.False(t, m.HasStarted())
 }
 
-func TestCheckSilence_CoreHoldsItsHome_NamesItAndChangesNothing(
+func TestForgetUnlessHeld_CoreHoldsItsHome_NamesItAndChangesNothing(
 	t *testing.T,
 ) {
 	m := newStopping(t, "1")
 	hold(t, m)
 
-	err := m.CheckSilence()
+	err := m.ForgetUnlessHeld()
 
 	require.ErrorIs(t, err, daemon.ErrNotAnswering)
 	assert.ErrorContains(t, err, "(process "+strconv.Itoa(os.Getpid())+")")
 	assert.True(t, m.HasStarted())
 }
 
-func TestCheckSilence_TheHolderIsNotNamed(
+func TestForgetUnlessHeld_TheHolderIsNotNamed(
 	t *testing.T,
 ) {
 	m := newStopping(t, "1")
 	hold(t, m)
 	require.NoError(t, os.Truncate(m.HomeLock, 0))
 
-	assert.Equal(t, daemon.ErrNotAnswering, m.CheckSilence())
+	assert.Equal(t, daemon.ErrNotAnswering, m.ForgetUnlessHeld())
 }
 
-func TestCheckSilence_TheLockCannotBeOpened_Fails(
+func TestForgetUnlessHeld_TheLockCannotBeOpened_Fails(
 	t *testing.T,
 ) {
 	m := newStopping(t, "1")
 	m.HomeLock = t.TempDir()
 
-	assert.ErrorContains(t, m.CheckSilence(), "daemon: who runs Core: ")
+	assert.ErrorContains(t, m.ForgetUnlessHeld(), "daemon: who runs Core: ")
 	assert.True(t, m.HasStarted())
 }
 
-func TestCheckSilence_TheNumberCannotBeRemoved_Fails(
+func TestForgetUnlessHeld_TheNumberCannotBeRemoved_Fails(
 	t *testing.T,
 ) {
 	testutil.RequireUnprivileged(t)
@@ -180,5 +202,26 @@ func TestCheckSilence_TheNumberCannotBeRemoved_Fails(
 	require.NoError(t, os.Chmod(folder, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
 
-	assert.ErrorContains(t, m.CheckSilence(), "daemon: remove pid file: ")
+	assert.ErrorContains(t, m.ForgetUnlessHeld(), "daemon: remove pid file: ")
+}
+
+func TestHasStarted_CoreLivesInAnotherHomeThanTheSocket_NobodysToStop(
+	t *testing.T,
+) {
+	user, elsewhere := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", user)
+	t.Setenv("USERPROFILE", user)
+	t.Setenv("QUIVER_HOME", elsewhere)
+	m, err := daemon.NewManager()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(m.PIDFile, []byte("1"), 0o600))
+	require.Equal(t, elsewhere, filepath.Dir(m.PIDFile))
+	assert.False(t, m.HasStarted())
+
+	t.Setenv("QUIVER_HOME", filepath.Join(user, ".quiver"))
+	require.NoError(t, os.MkdirAll(filepath.Join(user, ".quiver"), 0o700))
+	m, err = daemon.NewManager()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(m.PIDFile, []byte("1"), 0o600))
+	assert.True(t, m.HasStarted())
 }
