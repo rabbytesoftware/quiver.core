@@ -100,3 +100,6 @@ All reviews are now in: points 9 to 16. The newer process output is named here w
 
 ## 19:04Z
 17. lifecycle/internal/deps/install_awaiter.go: when nothing runs any more, `awaitNextEnd`, and the wait for another job's install, judge whatever `LastReturn` is there, also one of another job or of another method (an update or a custom method that failed later). A failed run may say that this install failed only when it is an install's run, of this job or of the job waited for; otherwise the state decides. Tests for a failed custom method and for a failed run of an older job.
+
+## 19:08Z
+cb491204: internal/app/repositories/lifecycle/internal/deps/needs_test.go:33, TestNeeds_AreTheRowsAnArrowNeeds nests four levels deep (loop, t.Run function, graph function); tests stop at three. Build the mocks in a helper outside the loop.
