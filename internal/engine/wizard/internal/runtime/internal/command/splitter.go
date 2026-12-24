@@ -12,6 +12,8 @@ type splitter struct {
 	isLiteral bool
 	isComment bool
 	signs     string
+	sum       arithmetic
+	awaited   *document
 	documents []*document
 	isInside  bool
 }
@@ -24,10 +26,11 @@ func (s *splitter) take(
 		return
 	}
 	isPlain := s.quote == unquoted && !s.isLiteral
+	isTabSign := s.signs == documentSign && r == tabbedSign
 	if isPlain {
 		s.noteSigns(r)
 	}
-	if s.isComment {
+	if s.isComment || isTabSign {
 		return
 	}
 	s.takeOfCommand(r)
@@ -52,14 +55,19 @@ func (s *splitter) noteSigns(
 ) {
 	isBeginning := s.text.Len() == 0 && !s.isQuoted
 	s.isComment = (s.isComment && r != '\n') || (r == comment && isBeginning)
-	if r == documentRune {
+	if s.isComment {
+		return
+	}
+	s.sum.take(r)
+	if r == documentRune && !s.sum.isOpen() {
 		s.endWord()
 		s.signs += string(r)
 		return
 	}
-	if s.signs != documentSign {
-		s.signs = ""
+	if s.signs == documentSign {
+		s.awaited = &document{isTabbed: r == tabbedSign}
 	}
+	s.signs = ""
 }
 
 func (s *splitter) takeOfCommand(
@@ -103,11 +111,12 @@ func (s *splitter) open(
 
 func (s *splitter) endWord() {
 	isWord := s.text.Len() > 0 || s.isQuoted
-	if isWord && s.signs == documentSign {
-		s.documents, s.signs = append(s.documents, newDocument(s.text.String())), ""
-		isWord = false
+	isEndOfDocument := isWord && s.awaited != nil
+	if isEndOfDocument {
+		s.awaited.end = s.text.String()
+		s.documents, s.awaited = append(s.documents, s.awaited), nil
 	}
-	if isWord {
+	if isWord && !isEndOfDocument {
 		s.words = append(s.words, word{text: s.text.String(), isQuoted: s.isQuoted, isNameRaw: s.isNameRaw})
 	}
 	s.text.Reset()
@@ -116,7 +125,7 @@ func (s *splitter) endWord() {
 
 func (s *splitter) endCommand() {
 	s.endWord()
-	s.signs = ""
+	s.signs, s.awaited = "", nil
 	if len(s.words) > 0 {
 		s.commands = append(s.commands, s.words)
 	}

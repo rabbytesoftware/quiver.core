@@ -2,19 +2,15 @@ package command
 
 import "strings"
 
-const documentSign = "<<"
+const (
+	documentSign = "<<"
+	tabbedSign   = '-'
+)
 
 type document struct {
 	end      string
 	isTabbed bool
 	line     strings.Builder
-}
-
-func newDocument(
-	word string,
-) *document {
-	end, isTabbed := strings.CutPrefix(word, "-")
-	return &document{end: end, isTabbed: isTabbed}
 }
 
 func (d *document) take(
