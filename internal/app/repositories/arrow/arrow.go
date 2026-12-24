@@ -110,6 +110,11 @@ type Arrow interface {
 		target domain.Available,
 		known *manifest.Fetched,
 	) (manifest.Fetched, error)
+	RefetchVersion(
+		ctx context.Context,
+		ns domain.Namespace,
+		release domain.Available,
+	) (manifest.Fetched, error)
 	FetchVersion(
 		ctx context.Context,
 		ns domain.Namespace,

@@ -36,3 +36,11 @@ func (a *advancer) FetchVersion(
 		Release:  domain.Available{Ref: version.Resolved.Ref, Commit: version.Resolved.Commit},
 	}, nil
 }
+
+func (a *advancer) RefetchVersion(
+	ctx context.Context,
+	ns domain.Namespace,
+	release domain.Available,
+) (manifest.Fetched, error) {
+	return a.askTarget(ctx, ns, release)
+}

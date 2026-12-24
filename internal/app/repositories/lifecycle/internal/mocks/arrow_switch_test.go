@@ -31,4 +31,13 @@ func TestMockSwitchedArrow_RemembersWhatItWasSwitchedTo(
 	}
 	_, err = arrow.FetchVersion(t.Context(), next)
 	assert.ErrorIs(t, err, assert.AnError)
+
+	again, err := arrow.RefetchVersion(t.Context(), next, domain.Available{Ref: "nightly", Commit: "c8"})
+	require.NoError(t, err)
+	assert.Equal(t, domain.Available{Ref: "nightly", Commit: "c8"}, again.Release)
+	arrow.RefetchVersionFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+		return manifest.Fetched{}, assert.AnError
+	}
+	_, err = arrow.RefetchVersion(t.Context(), next, domain.Available{})
+	assert.ErrorIs(t, err, assert.AnError)
 }

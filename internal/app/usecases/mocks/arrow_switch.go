@@ -24,3 +24,11 @@ func (m *MockArrow) GuardNames(
 	) (func(), error),
 ) {
 }
+
+func (m *MockArrow) RefetchVersion(
+	_ context.Context,
+	ns domain.Namespace,
+	release domain.Available,
+) (manifest.Fetched, error) {
+	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}, Release: release}, nil
+}

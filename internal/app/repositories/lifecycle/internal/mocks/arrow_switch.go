@@ -9,6 +9,11 @@ import (
 )
 
 type MockSwitchedArrow struct {
+	RefetchVersionFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		release domain.Available,
+	) (manifest.Fetched, error)
 	FetchVersionFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -44,4 +49,15 @@ func (m *MockSwitchedArrow) RecordUsage(
 	domain.Namespace,
 ) error {
 	return nil
+}
+
+func (m *MockSwitchedArrow) RefetchVersion(
+	ctx context.Context,
+	ns domain.Namespace,
+	release domain.Available,
+) (manifest.Fetched, error) {
+	if m.RefetchVersionFn == nil {
+		return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}, Release: release}, nil
+	}
+	return m.RefetchVersionFn(ctx, ns, release)
 }

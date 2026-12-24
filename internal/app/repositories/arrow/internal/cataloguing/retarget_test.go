@@ -329,3 +329,27 @@ func TestRetarget_EventStoreFailure_KeepsItsCause(
 		})
 	}
 }
+
+func TestANameThatCannotBeReleased_GetsNoRow(
+	t *testing.T,
+) {
+	rows := newTestAsynxArrow(t)
+	seedInstalled(t, rows, stableRow, time.Now())
+	store := storeWithNightly()
+	store.ListRepositoryFn = func(
+		context.Context,
+		domain.Namespace,
+	) ([]domain.Arrow, error) {
+		return nil, assert.AnError
+	}
+	catalog := newCataloguing(store, rows)
+
+	retargetErr := catalog.Retarget(t.Context(), stableRow, nightlyRow, releaseAt(nightlyTarget))
+	addErr := catalog.Add(t.Context(), nightlyRow)
+
+	require.ErrorIs(t, retargetErr, assert.AnError)
+	require.ErrorIs(t, addErr, assert.AnError)
+	isListed, err := rows.Exists(t.Context(), nightlyRow.String())
+	require.NoError(t, err)
+	assert.False(t, isListed)
+}

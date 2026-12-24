@@ -49,6 +49,9 @@ func (c *cataloguing) retarget(
 	if err != nil {
 		return err
 	}
+	if err := advance.ReleaseName(ctx, c.store.ListRepository, c.axArrow, to); err != nil {
+		return err
+	}
 	_, err = c.axArrow.SendWait(ctx, arrowcmds.Retarget{Previous: previous, Next: *next})
 	if isRefused(err) {
 		return apperrors.ErrAlreadyExists

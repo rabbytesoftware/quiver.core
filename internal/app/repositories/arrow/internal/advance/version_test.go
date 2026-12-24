@@ -80,6 +80,44 @@ func TestFetchVersion_Failures(
 	}
 }
 
+func hostThatAnswers(
+	err error,
+) *mocks.Manifold {
+	return &mocks.Manifold{ResolveArrowAtCommitFn: func(
+		context.Context,
+		domain.Namespace,
+		string,
+		string,
+	) (*domain.Arrow, []byte, string, error) {
+		return &domain.Arrow{}, []byte("again"), "ARROW.md", err
+	}}
+}
+
+func TestRefetchVersion_AsksTheHostAndNoCopy(
+	t *testing.T,
+) {
+	release := domain.Available{Ref: "nightly", Commit: "c9"}
+	tests := []struct {
+		name string
+		err  error
+		got  manifest.Fetched
+		want error
+	}{
+		{name: "it is read again", got: manifest.Fetched{Arrow: &domain.Arrow{Namespace: nightlyApp}, Raw: []byte("again"), Filename: "ARROW.md", Release: release}},
+		{name: "the host is silent", err: assert.AnError, want: apperrors.ErrFetchFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := hostThatAnswers(tt.err)
+
+			got, err := newTestable(storeWithNightly(nil, nil), newTestAsynxArrow(t), &mocks.Vault{}, m).RefetchVersion(t.Context(), nightlyApp, release)
+
+			require.ErrorIs(t, err, tt.want)
+			assert.Equal(t, tt.got, got)
+		})
+	}
+}
+
 func TestHeldName_TakesNoNewRow(
 	t *testing.T,
 ) {

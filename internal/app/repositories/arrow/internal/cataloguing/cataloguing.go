@@ -138,6 +138,9 @@ func (c *cataloguing) create(
 	ns domain.Namespace,
 	arrow *domain.Arrow,
 ) error {
+	if err := advance.ReleaseName(ctx, c.store.ListRepository, c.axArrow, ns); err != nil {
+		return fmt.Errorf("add arrow: %w", err)
+	}
 	stars, checkedAt := c.knownStars(ctx, ns)
 	_, err := c.axArrow.SendWait(ctx, arrowcmds.AddArrow{
 		Namespace:      ns,

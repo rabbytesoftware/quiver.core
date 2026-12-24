@@ -24,4 +24,8 @@ func TestMockArrow_FetchVersion_AnswersWithWhatWasAsked(
 		Arrow:   &domain.Arrow{Namespace: "github.com/u/r@nightly"},
 		Release: domain.Available{Ref: "nightly", Commit: "c9"},
 	}, got)
+
+	again, err := arrow.RefetchVersion(t.Context(), "github.com/u/r@nightly", domain.Available{Ref: "nightly", Commit: "c8"})
+	require.NoError(t, err)
+	assert.Equal(t, domain.Available{Ref: "nightly", Commit: "c8"}, again.Release)
 }

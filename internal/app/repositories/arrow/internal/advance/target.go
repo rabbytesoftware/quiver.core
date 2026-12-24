@@ -148,6 +148,9 @@ func (a *advancer) AddDependency(
 	if exists {
 		return identity, nil
 	}
+	if err := ReleaseName(ctx, a.store.ListRepository, a.axArrow, identity); err != nil {
+		return "", fmt.Errorf("add dependency %s: %w", identity, err)
+	}
 
 	_, err = a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
 		Namespace:    identity,

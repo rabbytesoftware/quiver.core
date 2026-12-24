@@ -59,6 +59,11 @@ type Advancer interface {
 		target domain.Available,
 		known *manifest.Fetched,
 	) (manifest.Fetched, error)
+	RefetchVersion(
+		ctx context.Context,
+		ns domain.Namespace,
+		release domain.Available,
+	) (manifest.Fetched, error)
 	FetchVersion(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -353,6 +358,9 @@ func (a *advancer) sendAdopted(
 	kind domain.SelectorKind,
 	resolved domain.Resolved,
 ) error {
+	if err := ReleaseName(ctx, a.store.ListRepository, a.axArrow, ns); err != nil {
+		return fmt.Errorf("adopt %s: %w", ns, err)
+	}
 	_, err := a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
 		Namespace:     ns,
 		ArrowMeta:     m.ArrowMeta,
