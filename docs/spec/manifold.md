@@ -131,7 +131,7 @@ fetch is still wanted, because go-git looks at the context only while it downloa
 deltas of a large repository went on long after its time was over.
 
 A server may offer `filter` and still refuse the hash of a file; it is asked for the whole snapshot
-then. A symbolic link is followed inside the repository, a linked folder on the way too. One that leads
+then. A host that fails or asks to wait at that point is not asked for anything more. A symbolic link is followed inside the repository, a linked folder on the way too. One that leads
 out of it, in a circle or to nothing is no file.
 
 **A manifest has 4 MB at most**, over HTTP and through git. A larger one is `ErrManifestTooLarge`, and

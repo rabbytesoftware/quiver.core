@@ -2,7 +2,10 @@ package scratch
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
+	"crypto/sha1"
+	"encoding/binary"
 	"strings"
 	"testing"
 
@@ -41,6 +44,58 @@ func TestScratch_Take(
 			assert.Equal(t, tc.want == nil, s.HasEncodedObject(hash) == nil)
 		})
 	}
+}
+
+func TestScratch_Take_ADeltaThatGrowsTooLarge(
+	t *testing.T,
+) {
+	const limit, base, copies = 4 << 10, "0123456789abcdef", 1 << 10
+	s, err := New(t.TempDir(), limit, noEnd)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, s.Remove()) })
+	copyAll := []byte{0x90, byte(len(base))}
+	delta := binary.AppendUvarint(binary.AppendUvarint(nil, uint64(len(base))), uint64(len(base)*copies))
+	delta = append(delta, bytes.Repeat(copyAll, copies)...)
+	require.Less(t, len(delta), limit)
+
+	err = s.Take(packWithDelta(t, base, delta))
+
+	assert.ErrorIs(t, err, ErrFull)
+	assert.ErrorContains(t, err, "one file of 16384 bytes")
+}
+
+func packWithDelta(
+	t *testing.T,
+	base string,
+	delta []byte,
+) *bytes.Buffer {
+	t.Helper()
+	pack := bytes.NewBufferString("PACK")
+	require.NoError(t, binary.Write(pack, binary.BigEndian, []uint32{2, 2}))
+	writeObject(t, pack, plumbing.BlobObject, nil, []byte(base))
+	of := plumbing.ComputeHash(plumbing.BlobObject, []byte(base))
+	writeObject(t, pack, plumbing.REFDeltaObject, of[:], delta)
+	sum := sha1.Sum(pack.Bytes())
+	pack.Write(sum[:])
+	return pack
+}
+
+func writeObject(
+	t *testing.T,
+	pack *bytes.Buffer,
+	kind plumbing.ObjectType,
+	reference []byte,
+	content []byte,
+) {
+	t.Helper()
+	first := byte(kind)<<4 | byte(len(content)&0x0f)
+	pack.WriteByte(first | 0x80)
+	pack.Write(binary.AppendUvarint(nil, uint64(len(content)>>4)))
+	pack.Write(reference)
+	packed := zlib.NewWriter(pack)
+	_, err := packed.Write(content)
+	require.NoError(t, err)
+	require.NoError(t, packed.Close())
 }
 
 func TestScratch_Take_WhatIsNoPack(

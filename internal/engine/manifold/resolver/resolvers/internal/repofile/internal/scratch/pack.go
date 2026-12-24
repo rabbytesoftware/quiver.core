@@ -60,15 +60,32 @@ func refuseLargeObjects(
 		return err
 	}
 	for range objects {
-		header, err := scanner.NextObjectHeader()
+		size, err := nextSize(scanner)
 		if err != nil {
 			return err
 		}
-		if header.Length > limit {
-			return fmt.Errorf("%w: one file of %d bytes", ErrFull, header.Length)
+		if size > uint64(limit) {
+			return fmt.Errorf("%w: one file of %d bytes", ErrFull, size)
 		}
 	}
 	return nil
+}
+
+func nextSize(
+	scanner *packfile.Scanner,
+) (uint64, error) {
+	header, err := scanner.NextObjectHeader()
+	if err != nil {
+		return 0, err
+	}
+	if !header.Type.IsDelta() {
+		return uint64(max(header.Length, 0)), nil
+	}
+	instructions := &head{}
+	if _, _, err := scanner.NextObject(instructions); err != nil {
+		return 0, err
+	}
+	return instructions.secondNumber()
 }
 
 func (s *scratch) writeIndex(

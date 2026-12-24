@@ -65,7 +65,7 @@ func (s *source) bring(
 	) (*packp.UploadPackRequest, error) {
 		return requestFor(offer, blob), nil
 	})
-	if alone == nil || ctx.Err() != nil || errors.Is(alone, scratch.ErrFull) {
+	if alone == nil || ctx.Err() != nil || errors.Is(alone, scratch.ErrFull) || isHostFailure(alone) {
 		return alone
 	}
 	whole := s.remote.fetch(ctx, s.room, func(
