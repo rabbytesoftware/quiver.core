@@ -346,3 +346,11 @@ func TestArrowDetailDTOFrom_Usage(
 	}, measured["usage"])
 	assert.NotContains(t, never, "usage")
 }
+
+func TestArrowDetailDTOFrom_Parent(
+	t *testing.T,
+) {
+	got := dto.ArrowDetailDTOFrom(&models.ArrowDetailDTO{Parent: "github.com/char2cs/crowbar@stable"})
+
+	assert.Equal(t, "github.com/char2cs/crowbar@stable", got.Parent)
+}

@@ -50,6 +50,7 @@ func ArrowListItemDTOFrom(
 		HostConfidence: a.HostConfidence,
 		CompatibleOS:   platformNames(a.CompatibleOS),
 		Stars:          a.Stars,
+		Parent:         string(a.Parent),
 	}
 }
 

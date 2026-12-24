@@ -31,4 +31,5 @@ type ArrowDetailDTO struct {
 	Methods       []domain.MethodEntry        `json:"methods"`
 	Stars         *int                        `json:"stars,omitempty"`
 	Usage         *diskusage.Usage            `json:"usage,omitempty"`
+	Parent        domain.Namespace            `json:"parent,omitempty"`
 }

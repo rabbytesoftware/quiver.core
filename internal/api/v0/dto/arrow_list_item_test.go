@@ -226,12 +226,14 @@ func TestArrowListItemDTOFrom_PlatformsStarsAndHostConfidence(
 				CompatibleOS:   []domain.OS{domain.OSDarwinARM64, domain.OSLinuxAMD64},
 				Stars:          new(1240),
 				HostConfidence: "high",
+				Parent:         "github.com/char2cs/crowbar@stable",
 			},
 			want: dto.ArrowListItemDTO{
 				Versions:       []dto.InstalledVersionItemDTO{},
 				CompatibleOS:   []string{"darwin/arm64", "linux/amd64"},
 				Stars:          new(1240),
 				HostConfidence: "high",
+				Parent:         "github.com/char2cs/crowbar@stable",
 			},
 		},
 		{

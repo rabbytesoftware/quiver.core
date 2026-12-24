@@ -100,6 +100,7 @@ type ArrowUsecase interface {
 
 type arrowUsecase struct {
 	*rowRemoval
+	*extensionParents
 
 	arrow     arrowrepo.Arrow
 	graph     graph.Graph
@@ -114,7 +115,8 @@ func NewArrowUsecase(
 	lc lifecycle.Lifecycle,
 ) ArrowUsecase {
 	return &arrowUsecase{
-		rowRemoval: &rowRemoval{arrow: arrow, graph: graph, runtime: runtime, lifecycle: lc},
+		rowRemoval:       &rowRemoval{arrow: arrow, graph: graph, runtime: runtime, lifecycle: lc},
+		extensionParents: &extensionParents{graph: graph},
 
 		arrow:     arrow,
 		graph:     graph,
@@ -156,7 +158,7 @@ func (u *arrowUsecase) List(
 	for _, view := range views {
 		u.fillStates(ctx, view.Versions)
 	}
-	return mappers.ArrowListDTOsFrom(views, domain.CurrentOS()), nil
+	return u.withParents(ctx, mappers.ArrowListDTOsFrom(views, domain.CurrentOS()))
 }
 
 func (u *arrowUsecase) fillStates(
@@ -201,6 +203,10 @@ func (u *arrowUsecase) GetDetail(
 		view.LastReturn = rt.LastReturn
 	}
 	detail := mappers.ArrowDetailDTOFrom(view)
+	detail.Parent, err = u.parentOf(ctx, detail.Namespace, detail.State)
+	if err != nil {
+		return nil, fmt.Errorf("get detail: %w", err)
+	}
 	detail.Methods, err = u.lifecycle.Methods(ctx, view.Metadata)
 	if err != nil {
 		return nil, fmt.Errorf("get detail: %w", err)

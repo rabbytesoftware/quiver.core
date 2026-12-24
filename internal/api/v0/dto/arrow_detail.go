@@ -60,5 +60,6 @@ func ArrowDetailDTOFrom(
 		Methods:         method.DTOsFrom(a.Methods),
 		Stars:           a.Stars,
 		Usage:           disk.UsageDTOFrom(a.Usage),
+		Parent:          string(a.Parent),
 	}
 }
