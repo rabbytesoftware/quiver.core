@@ -163,6 +163,15 @@ func answering(
 	}
 }
 
+func answerNext(
+	e *ExecutionImpl,
+	answer func(
+		ev Event,
+	),
+) {
+	answer(<-e.Events())
+}
+
 func silent(
 	Event,
 ) {
@@ -190,10 +199,15 @@ func TestRecord_WaitsForTheAnswerOrTheEnd(
 			t *testing.T,
 		) {
 			e := NewExecution(1)
-			go func() { tc.answer(<-e.Events()) }()
+			go answerNext(e, tc.answer)
 
 			assert.Equal(t, tc.want, e.Record(tc.ctx, domainRuntime.Process{}))
-			assert.NotPanics(t, func() { Event{}.Answer(nil) })
 		})
 	}
+}
+
+func TestAnswer_NobodyAsked_IsNothing(
+	t *testing.T,
+) {
+	assert.NotPanics(t, func() { Event{}.Answer(nil) })
 }

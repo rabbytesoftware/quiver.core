@@ -158,11 +158,15 @@ func (p *baseProcess) giveUp(
 	err := p.endFirst()
 	close(p.known)
 	if err != nil {
-		go func() { _ = p.cmd.Wait() }()
+		go p.collect()
 		return errors.Join(cause, err)
 	}
-	_ = p.cmd.Wait()
+	p.collect()
 	return cause
+}
+
+func (p *baseProcess) collect() {
+	_ = p.cmd.Wait()
 }
 
 func (p *baseProcess) kill(
@@ -328,7 +332,7 @@ func (p *baseProcess) watchExit(
 	}
 	p.noteFirstOver()
 	p.awaitRest(ctx)
-	_ = p.cmd.Wait()
+	p.collect()
 	p.noteExit(p.cmd.ProcessState.ExitCode())
 }
 
@@ -373,7 +377,7 @@ func (p *baseProcess) reap(
 	ended <-chan error,
 ) {
 	<-ended
-	_ = p.cmd.Wait()
+	p.collect()
 }
 
 func (p *baseProcess) noteExit(
