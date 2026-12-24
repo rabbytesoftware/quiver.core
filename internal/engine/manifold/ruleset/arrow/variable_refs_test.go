@@ -10,6 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/aerrors"
 )
 
 func TestVariableRefsRule_Valid_KnownVar(t *testing.T) {
@@ -576,5 +577,86 @@ func TestVariableRefsRule_Validate_FromToSteps(t *testing.T) {
 				assert.Equal(t, "unresolved_variable", errs[0].Rule)
 			})
 		}
+	}
+}
+
+func TestVariableRefsRule_ParentPath(
+	t *testing.T,
+) {
+	const inParent = "${PARENT_PATH}/x"
+	run := step.NewRunStep("", inParent, false, "", true)
+	extends := &domain.Extends{Arrow: "github.com/acme/parent", Type: "theme"}
+	unknownIn := func(field string) aerrors.RuleErrors {
+		return aerrors.RuleErrors{{
+			Field:   "targets[linux/amd64]" + field,
+			Rule:    "unresolved_variable",
+			Message: "unknown variable ${PARENT_PATH}",
+		}}
+	}
+	testCases := []struct {
+		name  string
+		arrow domain.Arrow
+		steps step.StepList
+		probe step.StepList
+		want  aerrors.RuleErrors
+	}{
+		{name: "a command of an extension", arrow: domain.Arrow{Extends: extends}, steps: step.StepList{run}},
+		{name: "a command of a whole arrow", steps: step.StepList{run}, want: unknownIn(".command")},
+		{
+			name:  "a variable of that name",
+			arrow: domain.Arrow{Variables: []domain.Variable{{Name: "PARENT_PATH", Default: "/"}}},
+			steps: step.StepList{run},
+			want:  unknownIn(".command"),
+		},
+		{name: "a preinstalled probe", arrow: domain.Arrow{Extends: extends}, probe: step.StepList{run}, want: unknownIn(".command")},
+		{
+			name:  "a url",
+			arrow: domain.Arrow{Extends: extends},
+			steps: step.StepList{step.NewFetchStep("", inParent, "a", "", "", true)},
+			want:  unknownIn(".url"),
+		},
+		{
+			name:  "the place of a download",
+			arrow: domain.Arrow{Extends: extends},
+			steps: step.StepList{step.NewFetchStep("", "a", inParent, "", "", true)},
+			want:  unknownIn(".to"),
+		},
+		{
+			name:  "a checksum",
+			arrow: domain.Arrow{Extends: extends},
+			steps: step.StepList{step.NewFetchStep("", "a", "b", "sha256sums:"+inParent, "", true)},
+			want:  unknownIn(".checksum"),
+		},
+		{
+			name:  "an archive",
+			arrow: domain.Arrow{Extends: extends},
+			steps: step.StepList{step.NewExtractStep("", inParent, "b", "", true)},
+			want:  unknownIn(".from"),
+		},
+		{
+			name:  "the place of an app",
+			arrow: domain.Arrow{Extends: extends},
+			steps: step.StepList{step.NewPortableStep("", "a", inParent, "", true)},
+			want:  unknownIn(".to"),
+		},
+		{
+			name:  "the folder of an interface",
+			arrow: domain.Arrow{Extends: extends},
+			steps: step.StepList{step.NewRunStep("", "a", false, "", true).WithUI(step.UIOptions{Static: inParent})},
+			want:  unknownIn(".ui.static"),
+		},
+		{
+			name:  "an interface of its own",
+			steps: step.StepList{step.NewRunStep("", "a", false, "", true).WithUI(step.UIOptions{Static: "web"})},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.arrow.Targets = map[domain.OS]domain.Target{domain.OSLinuxAMD64: {
+				Lifecycle: domain.TargetLifecycle{Install: tc.steps, Preinstalled: tc.probe},
+			}}
+
+			assert.Equal(t, tc.want, VariableRefsRule{}.Validate(&tc.arrow))
+		})
 	}
 }

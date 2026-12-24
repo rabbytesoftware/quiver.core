@@ -7,6 +7,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/arrow/internal/extensionrule"
 )
 
 func TestAllPrecompile_ReturnsAllRules(t *testing.T) {
@@ -33,7 +34,9 @@ func TestAllCompiled_ReturnsAllRules(t *testing.T) {
 	}
 }
 
-func TestPrecompileRuleNames(t *testing.T) {
+func TestPrecompileRuleNames(
+	t *testing.T,
+) {
 	cases := []struct {
 		rule PrecompileRule
 		want string
@@ -44,6 +47,8 @@ func TestPrecompileRuleNames(t *testing.T) {
 		{BaseIntegrityRule{}, "base_integrity"},
 		{OverrideableKeysRule{}, "overrideable_keys"},
 		{OverrideableCoverageRule{}, "overrideable_coverage"},
+		{extensionrule.ShapeRule{}, "extension_shape"},
+		{extensionrule.WildcardRule{}, "extension_wildcard"},
 	}
 	for _, tc := range cases {
 		if got := tc.rule.Name(); got != tc.want {

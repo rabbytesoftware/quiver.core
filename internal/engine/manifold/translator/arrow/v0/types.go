@@ -46,11 +46,13 @@ func (o *overrideableV0[T]) UnmarshalYAML(value *yaml.Node) error {
 }
 
 type arrowV0 struct {
-	Schema    string              `yaml:"schema"`
-	Metadata  metadataV0          `yaml:"metadata"`
-	Variables []variableV0        `yaml:"variables"`
-	Netbridge []portV0            `yaml:"netbridge"`
-	Targets   map[string]targetV0 `yaml:"targets"`
+	Schema     string              `yaml:"schema"`
+	Metadata   metadataV0          `yaml:"metadata"`
+	Variables  []variableV0        `yaml:"variables"`
+	Netbridge  []portV0            `yaml:"netbridge"`
+	Extends    *extendsV0          `yaml:"extends"`
+	Extensions extensionsV0        `yaml:"extensions"`
+	Targets    map[string]targetV0 `yaml:"targets"`
 }
 
 type metadataV0 struct {
