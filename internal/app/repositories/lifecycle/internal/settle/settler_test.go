@@ -100,8 +100,8 @@ func TestRuntimeOnUpdateEnded_FailedUpdateReleasesTheRow(t *testing.T) {
 	assert.False(t, remembered)
 	require.NoError(t, uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, nil))
 	assert.Equal(t, []string{
-		"check available", "refresh to c2", "begin update",
-		"check available", "refresh to c2", "begin update",
+		"check available", "stage c2", "begin update",
+		"check available", "stage c2", "begin update",
 	}, f.log.all())
 }
 
@@ -580,7 +580,7 @@ func TestRuntimeDrain_Begun_BracketRestoreIsRefused(t *testing.T) {
 
 	require.Error(t, uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, nil))
 
-	assert.NotContains(t, f.log.all(), "refresh to c1")
+	assert.NotContains(t, f.log.all(), "restore c1")
 }
 
 // A check held while the row settled may record a newer Available after the

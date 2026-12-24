@@ -6,9 +6,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
-
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -176,10 +175,9 @@ func (u *updater) stageAndBegin(
 	vars map[string]string,
 ) error {
 	staged, err := u.arrow.StageTarget(ctx, ns, target)
-	if err != nil {
-		return fmt.Errorf("update: %w", err)
+	if err == nil {
+		err = u.deps.SyncTargetDeps(ctx, ns, current, staged)
 	}
-	err = u.deps.SyncTargetDeps(ctx, ns, current, staged)
 	if err != nil {
 		u.settler.RestoreAbandoned(ctx, ns)
 		return fmt.Errorf("update: %w", err)
@@ -206,8 +204,6 @@ func (u *updater) begin(
 	return err
 }
 
-// rejudge checks ns again after its target could not be staged: a target the
-// fetch found empty is recorded so, and stops being offered.
 func (u *updater) rejudge(
 	ctx context.Context,
 	ns domain.Namespace,

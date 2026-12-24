@@ -3,9 +3,8 @@ package mocks
 import (
 	"context"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
-
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -145,7 +144,7 @@ func (m *MockArrow) StageTarget(
 	if m.StageTargetFn != nil {
 		return m.StageTargetFn(ctx, ns, target)
 	}
-	return m.RefreshToTarget(ctx, ns, target.Release)
+	return target.Arrow, nil
 }
 
 func (m *MockArrow) AddDependency(

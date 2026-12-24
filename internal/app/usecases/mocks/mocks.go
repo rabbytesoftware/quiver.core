@@ -4,9 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
-
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -137,7 +136,7 @@ type MockArrow struct {
 		ns domain.Namespace,
 		kind domain.SelectorKind,
 		resolved domain.Resolved,
-		manifest []byte,
+		raw []byte,
 		filename string,
 	) error
 	SearchFn func(
@@ -436,7 +435,7 @@ func (m *MockArrow) StageTarget(
 	if m.StageTargetFn != nil {
 		return m.StageTargetFn(ctx, ns, target)
 	}
-	return m.RefreshToTarget(ctx, ns, target.Release)
+	return target.Arrow, nil
 }
 
 func (m *MockArrow) AddDependency(
@@ -465,11 +464,11 @@ func (m *MockArrow) Adopt(
 	ns domain.Namespace,
 	kind domain.SelectorKind,
 	resolved domain.Resolved,
-	manifest []byte,
+	raw []byte,
 	filename string,
 ) error {
 	if m.AdoptFn != nil {
-		return m.AdoptFn(ctx, ns, kind, resolved, manifest, filename)
+		return m.AdoptFn(ctx, ns, kind, resolved, raw, filename)
 	}
 	return nil
 }
