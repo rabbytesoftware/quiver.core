@@ -2,7 +2,9 @@ package assembler
 
 import "github.com/rabbytesoftware/quiver.core/internal/domain"
 
-type AssembleOption func(*assembleOptions)
+type AssembleOption func(
+	options *assembleOptions,
+)
 
 func WithTargetRef(
 	ref string,

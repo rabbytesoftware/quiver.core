@@ -15,8 +15,10 @@ type Runtime interface {
 	settle.Runtime
 	deps.Runtime
 	jobrunner.Runtime
-	OnRuntimeEnded(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
+	OnRuntimeEnded(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
 }

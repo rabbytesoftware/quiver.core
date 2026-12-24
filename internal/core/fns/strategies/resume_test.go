@@ -351,7 +351,9 @@ func silentTransport(
 	})}
 }
 
-type roundTrip func(r *http.Request) (*http.Response, error)
+type roundTrip func(
+	r *http.Request,
+) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(
 	r *http.Request,

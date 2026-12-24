@@ -73,7 +73,9 @@ type Wizard interface {
 		ctx context.Context,
 	) error
 
-	ProcessAlive(pid int) bool
+	ProcessAlive(
+		pid int,
+	) bool
 
 	PathStatus(
 		ctx context.Context,
