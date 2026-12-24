@@ -126,6 +126,56 @@ func TestOnBegun_AnInstallEnds_MarksItInstalled(
 	assert.Equal(t, testNs(), <-marked)
 }
 
+func followedStates(
+	t *testing.T,
+	run wizard.Execution,
+	row domainRuntime.ArrowRuntime,
+) <-chan domain.ArrowState {
+	t.Helper()
+	ax, drains, states := newTestAsynxRuntime(t), shutdown.NewGroup(), make(chan domain.ArrowState, 2)
+	hooks := runtimeinternal.CatalogHooks{Drains: drains, MarkLastUsed: noopMarkLastUsed, FollowPorts: func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) {
+		row, _ := ax.Get(ctx, ns.String())
+		states <- row.State
+	}}
+	w := startsOnly(run)
+	w.AttachFn = func(
+		context.Context,
+		domainRuntime.ProcessID,
+	) wizard.Execution {
+		return run
+	}
+	require.NoError(t, runtimeinternal.RegisterReactions(ax, hooks, w))
+	t.Cleanup(func() { _ = drains.Stop(context.Background()) })
+	_, err := ax.SendWait(t.Context(), begunRow{seededRow{row: row}})
+	require.NoError(t, err)
+	return states
+}
+
+func TestOnBegun_ThePortsAreFollowedAtTheStartAndAtTheEnd(
+	t *testing.T,
+) {
+	tests := map[string]domainRuntime.ArrowRuntime{
+		"started": rowOf(domain.ArrowStateRunning, domain.MethodExecute, 0, plainSteps()),
+		"adopted": rowOf(domain.ArrowStateRunning, domain.MethodExecute, arrowPID, plainSteps()),
+	}
+	for name, row := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			run := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+			states := followedStates(t, run, row)
+
+			assert.Equal(t, domain.ArrowStateRunning, <-states)
+			run.close()
+
+			assert.Equal(t, domain.ArrowStateReady, <-states)
+		})
+	}
+}
+
 func TestOnBegun_CoreIsAlreadyStopping_ClosesThePrintoutOnly(
 	t *testing.T,
 ) {

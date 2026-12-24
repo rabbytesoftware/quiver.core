@@ -16,9 +16,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-// seedStoppedOverRun reproduces the stop takeover: the arrow is running an
-// execution ("run") when a stop begins, replacing it with a stop execution
-// ("stop") that keeps the run. It returns both execution ids.
 func seedStoppedOverRun(
 	t *testing.T,
 	ax asynx.Asynx[domainRuntime.ArrowRuntime],

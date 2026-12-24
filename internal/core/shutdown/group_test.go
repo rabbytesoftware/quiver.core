@@ -181,3 +181,30 @@ func TestLinger_EndsWithItsOwnContext(
 	require.ErrorIs(t, <-ended, context.Canceled)
 	assert.NoError(t, group.Stop(t.Context()))
 }
+
+func TestLinger_WaitLeavesItAndAStopAfterItStillGivesItHalf(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		group := shutdown.NewGroup()
+		ended := make(chan time.Duration, 1)
+		began := time.Now()
+		require.True(t, group.Linger(t.Context(), func(
+			ctx context.Context,
+		) {
+			<-ctx.Done()
+			ended <- time.Since(began)
+		}))
+		waiting, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		require.ErrorIs(t, group.Wait(waiting), context.DeadlineExceeded)
+		stopping, end := context.WithTimeout(t.Context(), 10*time.Second)
+		defer end()
+
+		require.NoError(t, group.Stop(stopping))
+
+		assert.Equal(t, 65*time.Second, <-ended)
+	})
+}

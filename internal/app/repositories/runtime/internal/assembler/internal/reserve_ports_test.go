@@ -375,3 +375,32 @@ func TestVariables_Resolve_PortsRefused(
 		})
 	}
 }
+
+func TestVariables_Resolve_APortOfAnyRunThatGoesOnIsNeverMoved(
+	t *testing.T,
+) {
+	backup := &domainRuntime.Execution{Method: "backup"}
+	testCases := map[string]domainRuntime.ArrowRuntime{
+		"a method beside the arrow":              {State: domain.ArrowStateRunning, SideRun: backup},
+		"a method beside an arrow that is ready": {State: domain.ArrowStateReady, SideRun: backup},
+		"a method that is being stopped": {
+			State:     domain.ArrowStateStopping,
+			Execution: &domainRuntime.Execution{Method: domain.MethodStop, Stops: backup},
+		},
+	}
+	for name, row := range testCases {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			nb := &mocks.Netbridge{}
+			held := []netbridge.PortRequest{{Name: "BACKUP_PORT", Preferred: 7000}}
+			require.NoError(t, nb.Reserve(t.Context(), testNsForVars().String(), held))
+			nb.Taken = []int{7000}
+
+			told, err := resolvePorts(t, nb, domain.MethodExecute, row, map[string]string{"BACKUP_PORT": "7100"})
+
+			require.NoError(t, err)
+			assert.Equal(t, "7000", told["BACKUP_PORT"])
+		})
+	}
+}

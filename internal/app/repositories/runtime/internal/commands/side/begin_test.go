@@ -26,6 +26,7 @@ func TestBegin_RunningArrow_StandsBesideIt(
 		Steps:       []domainStep.Step{step},
 		Variables:   map[string]string{"A": "b"},
 		WorkDir:     "/work",
+		Ports:       []string{"BACKUP_PORT"},
 	}
 
 	require.NoError(t, cmd.Validate(&row))
@@ -38,6 +39,7 @@ func TestBegin_RunningArrow_StandsBesideIt(
 		Steps:     []domainRuntime.StepProgress{{Step: step, Status: domainRuntime.StepStatusPending}},
 		Variables: map[string]string{"A": "b"},
 		WorkDir:   "/work",
+		Ports:     []string{"BACKUP_PORT"},
 	}
 	assert.Equal(t, want, got)
 	assert.Equal(t, "runtime.side_begun."+testNs().String(), cmd.EventName())

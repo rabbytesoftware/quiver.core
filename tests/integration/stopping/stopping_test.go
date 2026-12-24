@@ -55,7 +55,13 @@ func (s *StoppingSuite) installed(
 }
 
 func (sc *scene) starts() int {
-	sc.s.Require().Equal(http.StatusAccepted, sc.client.Execute(sc.ns, "execute", nil))
+	return sc.startsWith(nil)
+}
+
+func (sc *scene) startsWith(
+	variables map[string]string,
+) int {
+	sc.s.Require().Equal(http.StatusAccepted, sc.client.Execute(sc.ns, "execute", variables))
 	pid := sc.pid()
 	sc.s.T().Cleanup(func() { kit.KillGroup(pid) })
 	kit.WaitForOutput(sc.s.T(), sc.client, sc.ns, "execute", "serving\n", patience)
@@ -116,15 +122,10 @@ func (s *StoppingSuite) TestProgramGoesOn_TheArrowRunsAndEveryoneIsTold() {
 
 func (s *StoppingSuite) TestProgramGoesOn_AnUpdateIsRefused() {
 	const key = "quiver-test/stubborn-upgrade"
-	manifest := kit.ReadFixture(s.T(), filepath.Join("stubborn-service", "arrow.yaml"))
-	repo := kit.BuildTaggedRepo(s.T(), "v1", manifest)
-	s.Repos.Set(key, repo)
-	s.T().Cleanup(func() { s.Repos.Delete(key) })
+	next := s.release(key, kit.ReadFixture(s.T(), filepath.Join("stubborn-service", "arrow.yaml")))
 	sc := s.installed(kit.NSForGlob(key, "v*"))
 	pid := sc.starts()
-	s.Repos.Mutate(func() {
-		kit.AddTaggedCommitToRepo(s.T(), repo, "v2", append(manifest, '\n'))
-	})
+	next()
 
 	s.Equal(http.StatusUnprocessableEntity, sc.client.Execute(sc.ns, domain.MethodUpdate, nil))
 

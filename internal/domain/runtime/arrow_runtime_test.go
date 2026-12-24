@@ -19,3 +19,14 @@ func TestRun_IsTheOneThatRunsOrTheOneItStops(
 	assert.Nil(t, ArrowRuntime{Execution: run}.Run("another"))
 	assert.Nil(t, ArrowRuntime{}.Run("run"))
 }
+
+func TestRuns_AreTheMainOneTheOneBesideAndTheOneBeingStopped(
+	t *testing.T,
+) {
+	run, beside := Execution{ID: "run"}, Execution{ID: "beside"}
+	stop := Execution{ID: "stop", Stops: &run}
+
+	assert.Empty(t, ArrowRuntime{}.Runs())
+	assert.Equal(t, []Execution{beside}, ArrowRuntime{SideRun: &beside}.Runs())
+	assert.Equal(t, []Execution{stop, beside, run}, ArrowRuntime{Execution: &stop, SideRun: &beside}.Runs())
+}

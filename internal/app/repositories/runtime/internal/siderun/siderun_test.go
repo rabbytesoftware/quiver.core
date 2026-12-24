@@ -189,7 +189,15 @@ func TestSideRun_Begun_StartsTheMethodAndKeepsItsOutput(
 		return playing(domainRuntime.ExecutionOutcomeSuccess)
 	}}
 	drains := newAnnounced()
-	require.NoError(t, siderun.SideRun(ax, w, out, drains, noPorts))
+	var beside []bool
+	followPorts := func(
+		ctx context.Context,
+		followed domain.Namespace,
+	) {
+		row, err := ax.Get(ctx, followed.String())
+		beside = append(beside, err == nil && row.SideRun != nil)
+	}
+	require.NoError(t, siderun.SideRun(ax, w, out, drains, followPorts))
 	step := domainStep.NewRunStep("Copy", "copy.sh", false, "", true)
 
 	beginBackup(t, ax, step)
@@ -199,6 +207,7 @@ func TestSideRun_Begun_StartsTheMethodAndKeepsItsOutput(
 		ID: "side", Namespace: ns, Method: "backup", Steps: []domainStep.Step{step},
 		Variables: map[string]string{"TO": "/tmp"}, WorkDir: "/work", Process: domainRuntime.Process{ProcessID: program(4821)}, Beside: true, Output: wizard.Output{File: file},
 	}, asked)
+	assert.Equal(t, []bool{true, false}, beside, "its ports are looked at when it begins and when it is over")
 	assert.Equal(t, []string{"backup side"}, out.closed)
 	_, err = file.Stat()
 	assert.ErrorIs(t, err, os.ErrClosed)

@@ -473,6 +473,21 @@ func TestOnRuntimeEnded_StopsWhatNothingNeeds(
 	}
 }
 
+func TestOnRuntimeEnded_AStopThatFailedIsNotAskedAgain(
+	t *testing.T,
+) {
+	w := newServicesWorld(names{shop: {database}})
+	service := &domainRuntime.Execution{Method: domain.MethodExecute, Service: true}
+	w.set(database, domain.ArrowStateRunning, service)
+
+	w.OnRuntimeEnded(t.Context(), domainRuntime.ArrowRuntime{
+		Ref: database, State: domain.ArrowStateRunning, Execution: service,
+		LastReturn: &domainRuntime.Return{Method: domain.MethodStop, Outcome: domainRuntime.ExecutionOutcomeFailed},
+	})
+
+	assert.Empty(t, w.happened())
+}
+
 func TestOnRuntimeEnded_KeepsWhatAnotherArrowNeeds(
 	t *testing.T,
 ) {

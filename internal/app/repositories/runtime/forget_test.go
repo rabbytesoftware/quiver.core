@@ -161,5 +161,3 @@ func TestForget_WhatTheArrowPrintedGoesOnlyWithIt(
 		})
 	}
 }
-
-// ─── Read paths ───────────────────────────────────────────────────────────────

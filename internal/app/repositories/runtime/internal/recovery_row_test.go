@@ -73,6 +73,7 @@ type machine struct {
 	runs    map[int]*fakeExecution
 	drains  lingering
 	prints  *prints
+	ports   []domain.Namespace
 	asked   chan struct{}
 	closing bool
 }
@@ -234,6 +235,14 @@ func recoverRow(
 			m.closed = append(m.closed, ns)
 		},
 		Drains: m.drains,
+		FollowPorts: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.ports = append(m.ports, ns)
+		},
 	}
 	if m.prints != nil {
 		hooks.Printout = m.prints
@@ -511,6 +520,28 @@ func TestRecover_TakenBack_KeepsItsRunAndOutput(
 			assert.Equal(t, program(arrowPID), got.Execution.ProcessID)
 			assert.Equal(t, "resume "+tc.run, <-m.prints.calls)
 			assert.Equal(t, "close "+tc.run, <-m.prints.calls)
+		})
+	}
+}
+
+func TestRecover_TakenBack_IsStillAServiceWithItsPorts(
+	t *testing.T,
+) {
+	running := rowOf(domain.ArrowStateRunning, domain.MethodExecute, arrowPID, plainSteps())
+	running.Execution.Ports, running.Execution.Service = []string{"GAME_PORT"}, true
+	stopping := stoppingOf(running.Execution)
+	for name, row := range map[string]domainRuntime.ArrowRuntime{"running": running, "stopping": stopping} {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			m := &machine{alive: map[int]bool{arrowPID: true}}
+
+			_, got := recoverRow(t, m, withProcess(row, false))
+
+			assert.Equal(t, domain.ArrowStateRunning, got.State)
+			assert.True(t, got.Execution.Service)
+			assert.Equal(t, []string{"GAME_PORT"}, got.Execution.Ports)
+			assert.Equal(t, []domain.Namespace{testNs()}, m.ports)
 		})
 	}
 }
