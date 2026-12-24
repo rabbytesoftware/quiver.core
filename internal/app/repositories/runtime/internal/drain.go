@@ -90,11 +90,11 @@ func (d *drain) apply(
 	evt wizardPkg.Event,
 ) {
 	d.noteWriters(ctx, evt.Writers())
+	d.report.observe(evt)
 	if d.report.superseded {
 		evt.Answer(apperrors.ErrExecutionSuperseded)
 		return
 	}
-	d.report.observe(evt)
 	switch evt.Kind {
 	case wizardPkg.EventKindStepStarted:
 		d.step(ctx, evt, domainRuntime.StepStatusRunning)
@@ -222,10 +222,23 @@ func (d *drain) finish(
 		return
 	}
 	d.release()
-	if d.report.superseded {
-		return
+	if !d.report.superseded {
+		d.conclude(ctx, outcome, exec.Left())
 	}
-	d.conclude(ctx, outcome, exec.Left())
+	if d.report.superseded && d.report.unended != nil {
+		d.recordUnended(ctx, *d.report.unended)
+	}
+}
+
+func (d *drain) recordUnended(
+	ctx context.Context,
+	process domainRuntime.Process,
+) {
+	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordUnended{Namespace: d.ns, Process: process})
+	if err != nil {
+		slog.ErrorContext(ctx, "runtime: a program that could not be ended is not recorded",
+			"ns", d.ns, "pid", process.PID, "err", err)
+	}
 }
 
 func (d *drain) conclude(

@@ -3,6 +3,7 @@ package runtime_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1415,4 +1416,69 @@ func TestInstall_TheInstallerOfTheLastCoreCannotBeEnded_NothingBeginsUntilItIsGo
 	require.NoError(t, h.repo.BeginInstall(t.Context(), order))
 
 	(<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess)
+}
+
+func TestStop_TheProgramOfTheRunCannotBeEnded_NothingBeginsUntilItIsGone(
+	t *testing.T,
+) {
+	tests := map[string][]string{
+		"the run is over before its stop": {"runtime.stopped.", "runtime.ended."},
+		"the run is over after its stop":  {"runtime.ended.", "runtime.unended_recorded."},
+	}
+	for name, events := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			h := hostServer(t, &mocks.Netbridge{})
+			var isGone atomic.Bool
+			h.wizard.IsSameFn = func(domainRuntime.ProcessID) bool { return !isGone.Load() }
+			h.be(t, domain.ArrowStateReady, nil)
+			require.NoError(t, h.begin(t, domain.MethodExecute))
+			run := <-h.runs
+			require.NoError(t, h.begin(t, domain.MethodStop))
+			endings := []func(){func() { endWithoutItsProgram(run) }, stopped(<-h.runs)}
+			if events[0] == "runtime.ended." {
+				slices.Reverse(endings)
+			}
+
+			for i, end := range endings {
+				h.awaiting(t, events[i], end)
+			}
+
+			require.ErrorIs(t, h.begin(t, domain.MethodUpdate), apperrors.ErrProgramLeft)
+			require.ErrorIs(t, h.begin(t, domain.MethodUninstall), apperrors.ErrProgramLeft)
+			isGone.Store(true)
+			require.NoError(t, h.begin(t, domain.MethodUninstall))
+			(<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess)
+		})
+	}
+}
+
+func endWithoutItsProgram(
+	run *mocks.LiveExecution,
+) {
+	run.Emit(wizardPkg.Event{
+		Kind:    wizardPkg.EventKindUnended,
+		Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "1"}}},
+	})
+	run.End(domainRuntime.ExecutionOutcomeFailed)
+}
+
+func stopped(
+	stop *mocks.LiveExecution,
+) func() {
+	return func() { stop.End(domainRuntime.ExecutionOutcomeSuccess) }
+}
+
+func (h *serverHost) awaiting(
+	t *testing.T,
+	event string,
+	happens func(),
+) {
+	t.Helper()
+	told, stop, err := h.runtimes.Listen(event+gameServer.String(), 1)
+	require.NoError(t, err)
+	defer stop()
+	happens()
+	<-told
 }

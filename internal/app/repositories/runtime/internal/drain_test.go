@@ -11,6 +11,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -367,4 +368,31 @@ func TestDrain_AProgramThatCouldNotBeEnded_IsRememberedDuringAStop(
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateStopping, got.State)
 	assert.Equal(t, &living, got.Unended)
+}
+
+func TestDrain_AProgramThatCouldNotBeEnded_IsRememberedAfterItsRunLeftTheRow(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntimeForHooks(t)
+	seedRunningRuntimeForHooks(t, ax, testNs())
+	_, err := ax.SendWait(t.Context(), commands.EndExecution{
+		Namespace: testNs(), ExecutionID: testExecutionID, Outcome: domainRuntime.ExecutionOutcomeCancelled,
+	})
+	require.NoError(t, err)
+	before, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	living := started(43)
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	exec.emit(wizard.Event{Kind: wizard.EventKindStepFailed})
+	exec.emit(wizard.Event{Kind: wizard.EventKindUnended, Process: living})
+	exec.close()
+
+	runtimeinternal.DrainExecution(t.Context(), exec, testNs().String(), testExecutionID, domain.MethodExecute,
+		noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, ax)
+
+	want := before
+	want.Unended = &living
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
 }

@@ -16,6 +16,12 @@ func NewLiveExecution() *LiveExecution {
 	return &LiveExecution{events: make(chan wizard.Event), done: make(chan struct{})}
 }
 
+func (e *LiveExecution) Emit(
+	evt wizard.Event,
+) {
+	e.events <- evt
+}
+
 func (e *LiveExecution) End(
 	outcome domainRuntime.ExecutionOutcome,
 ) {

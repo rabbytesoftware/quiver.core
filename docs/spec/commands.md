@@ -139,6 +139,7 @@ Every command builds the next row from the current one (`carried`), so the run b
 | `side.End` | `runtime.side_ended.<ns>` | yes | `SideRun` is the run it names |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | yes | current state is transient (`installing`, `uninstalling`, `updating`, `running`, `stopping`, `draining`) |
 | `TakeNeeds` | `runtime.needs_taken.<ns>` | yes | `NeedsLeft` is set |
+| `RecordUnended` | `runtime.unended_recorded.<ns>` | yes | the row exists |
 | `MarkOutdated` | `runtime.outdated.<ns>` | yes | aggregate absent OR state is `ready` |
 
 ### `BeginInstall` (`runtime.begun`)
@@ -183,7 +184,11 @@ Records the identity of a process the wizard launched, on the run it names. When
 
 ### `stop.EndRun` (`runtime.stopped`)
 
-The run that a stop ends is over. It is marked so inside the `_stop` (`Stops.IsOver`), and its process is taken off the row. The state doesn't change: the stop decides how it ends.
+The run that a stop ends is over. It is marked so inside the `_stop` (`Stops.IsOver`), and its process is taken off the row. The state doesn't change: the stop decides how it ends. A program of that run that couldn't be ended is noted as `Unended`.
+
+### `RecordUnended` (`runtime.unended_recorded`)
+
+Notes as `Unended` a program that couldn't be ended when its run had already left the row, and changes nothing else.
 
 ### `stop.TakeBack` (`runtime.recovered`)
 
