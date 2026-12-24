@@ -6,9 +6,13 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"syscall"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
+
+const answerTimeout = 250 * time.Millisecond
 
 func isListenedOn(
 	number int,
@@ -55,10 +59,25 @@ func listenTCP(
 	address string,
 ) error {
 	listener, err := net.Listen("tcp"+family, address)
+	if errors.Is(err, fs.ErrPermission) && isAnswered(family, address) {
+		return syscall.EADDRINUSE
+	}
 	if err != nil {
 		return err
 	}
 	return listener.Close()
+}
+
+func isAnswered(
+	family string,
+	address string,
+) bool {
+	connection, err := net.DialTimeout("tcp"+family, address, answerTimeout)
+	if err != nil {
+		return false
+	}
+	_ = connection.Close()
+	return true
 }
 
 func listenUDP(

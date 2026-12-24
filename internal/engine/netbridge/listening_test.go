@@ -2,6 +2,7 @@ package netbridge_test
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"testing"
@@ -97,4 +98,17 @@ func answering(
 	answers map[string]error,
 ) func(string, string) error {
 	return func(_, address string) error { return answers[address] }
+}
+
+func TestIsAnswered(
+	t *testing.T,
+) {
+	tcpPort, _ := listenWithBoth(t, "", ":0")
+
+	assert.False(t, netbridge.IsAnswered("4", fmt.Sprintf("127.0.0.1:%d", freePorts(t, 1)[0])))
+	for _, at := range []struct{ family, address string }{
+		{"", ":%d"}, {"4", "0.0.0.0:%d"}, {"4", "127.0.0.1:%d"}, {"6", "[::]:%d"}, {"6", "[::1]:%d"},
+	} {
+		assert.True(t, netbridge.IsAnswered(at.family, fmt.Sprintf(at.address, tcpPort)), at.address)
+	}
 }
