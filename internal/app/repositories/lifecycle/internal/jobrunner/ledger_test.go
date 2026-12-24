@@ -79,19 +79,70 @@ func TestLedger_StartsOverWhenNothingIsLeft(
 	})
 }
 
+func TestLedger_AnUnrelatedWake_LeavesAnEntryItsOwnTime(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		wakes := make(chan struct{}, 1)
+		book := newLedger(nil, func() { wakes <- struct{}{} })
+		defer book.close()
+		first := &writes{began: time.Now(), fails: 2, reason: assert.AnError}
+		second := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
+		waiting := &writes{began: time.Now()}
+		book.write(t.Context(), "a", first.entry)
+		book.retry(t.Context())
+		<-wakes
+		book.retry(t.Context())
+		book.write(t.Context(), "b", second.entry)
+		book.await("c", waiting.entry)
+
+		keepTrying(t.Context(), book, wakes, "a")
+
+		assert.Equal(t, []time.Duration{0, 1 * time.Second, 3 * time.Second}, first.at)
+		assert.Equal(t, []time.Duration{1 * time.Second, 2 * time.Second}, second.at)
+		assert.Equal(t, []time.Duration{2 * time.Second}, waiting.at, "what waits for a step is asked at each wake")
+	})
+}
+
+func TestLedger_AFailedQueue_IsTriedOnceForEachPause(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		began, wakes := time.Now(), make(chan struct{}, 1)
+		book := newLedger(nil, func() { wakes <- struct{}{} })
+		defer book.close()
+		woken := []time.Duration{}
+
+		for range 3 {
+			book.later()
+			<-wakes
+			woken = append(woken, time.Since(began))
+			book.retry(t.Context())
+		}
+		book.settled()
+		synctest.Wait()
+
+		assert.Equal(t, []time.Duration{1 * time.Second, 3 * time.Second, 7 * time.Second}, woken)
+		assert.Empty(t, wakes)
+	})
+}
+
 func TestLedger_AWriteThatFailsWhileAnotherIsTriedAgain_IsKept(
 	t *testing.T,
 ) {
 	synctest.Test(t, func(t *testing.T) {
-		book := newLedger(nil, func() {})
+		wakes := make(chan struct{}, 1)
+		book := newLedger(nil, func() { wakes <- struct{}{} })
 		defer book.close()
 		ending := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
 		stage := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
 		book.write(t.Context(), "a", stage.followedBy(book, ending))
 
+		<-wakes
 		book.retry(t.Context())
 		assert.True(t, book.holds("a"), "the ending is still to be written")
 
+		<-wakes
 		book.retry(t.Context())
 		assert.False(t, book.holds("a"))
 		assert.Equal(t, []int{2, 2}, []int{len(stage.at), len(ending.at)})

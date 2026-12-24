@@ -134,6 +134,9 @@ func (r *recovery) conclude(
 	job downloadjob.Job,
 ) error {
 	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
+	if err != nil && !errors.Is(err, apperrors.ErrStateUnreadable) {
+		return fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
+	}
 	if err == nil && ranThrough(rt, job.ID) {
 		return r.recordDone(ctx, job)
 	}
@@ -240,6 +243,7 @@ func isLasting(
 	err error,
 ) bool {
 	return errors.Is(err, apperrors.ErrNotFound) ||
+		errors.Is(err, apperrors.ErrInterrupted) ||
 		errors.Is(err, apperrors.ErrFetchFailed) ||
 		errors.Is(err, apperrors.ErrInvalidManifest) ||
 		errors.Is(err, apperrors.ErrStateViolation)

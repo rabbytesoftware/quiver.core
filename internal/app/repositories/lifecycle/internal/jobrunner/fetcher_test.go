@@ -184,7 +184,7 @@ func TestFetcher_AnEndThatCannotBeWritten_IsNotFetchedAgain(
 	h.queue.unwritable.Store(true)
 
 	fetched.end <- apperrors.ErrDownloadFailed
-	for range 5 {
+	for range 2 {
 		require.Equal(t, "finish a", <-h.queue.refused)
 		h.runner.Wake()
 	}

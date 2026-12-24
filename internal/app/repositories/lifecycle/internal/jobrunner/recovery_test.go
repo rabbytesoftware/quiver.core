@@ -446,3 +446,21 @@ func TestRecovery_ARunThatWentThrough_IsDoneWhateverElseCannotBeRead(
 		})
 	}
 }
+
+func TestRecovery_HowTheOwnRunEndedCannotBeReadYet_IsAskedAgain(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.runtimes[nsOf("a")] = succeeded("a")
+	h.core.readErr = assert.AnError
+	h.core.listErr = apperrors.NewAffectedArrows(apperrors.ErrStateUnreadable, []domain.Namespace{nsOf("library")})
+	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: nsOf("a"), Verb: downloadjob.VerbUpdate}))
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+	h.start()
+	assert.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
+	h.core.ownRowCanBeRead()
+
+	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
+	assert.Empty(t, h.core.restoredOnes())
+}

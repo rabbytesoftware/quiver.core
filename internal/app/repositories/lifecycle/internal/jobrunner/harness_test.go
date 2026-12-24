@@ -185,6 +185,12 @@ func (f *fakeCore) Lives(
 	return false, f.listErr
 }
 
+func (f *fakeCore) ownRowCanBeRead() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.readErr = nil
+}
+
 func (f *fakeCore) settledTimes() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
