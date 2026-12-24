@@ -44,7 +44,9 @@ func runningWithSurface(
 	return ax, ns
 }
 
-func TestSetSurface_SetsSurfaceAndKeepsRest(t *testing.T) {
+func TestSetSurface_SetsSurfaceAndKeepsRest(
+	t *testing.T,
+) {
 	ax, ns := runningWithSurface(t)
 
 	got, err := ax.Get(context.Background(), ns.String())
@@ -58,14 +60,18 @@ func TestSetSurface_SetsSurfaceAndKeepsRest(t *testing.T) {
 	assert.Equal(t, ns.String(), cmd.AggregateID())
 }
 
-func TestSetSurface_DoesNotMutatePrevious(t *testing.T) {
+func TestSetSurface_DoesNotMutatePrevious(
+	t *testing.T,
+) {
 	cur := &domainRuntime.ArrowRuntime{Execution: &domainRuntime.Execution{ID: "e1"}}
 	next := surfacecmds.Set{ExecutionID: "e1", Surface: domainRuntime.Surface{Path: "/"}}.EmitEvent(cur)
 	assert.Nil(t, cur.Execution.Surface)
 	require.NotNil(t, next.Execution.Surface)
 }
 
-func TestSetSurface_RejectsSupersededExecution(t *testing.T) {
+func TestSetSurface_RejectsSupersededExecution(
+	t *testing.T,
+) {
 	ax, ns := runningWithSurface(t)
 	_, err := ax.Send(context.Background(), surfacecmds.Set{Namespace: ns, ExecutionID: "other"})
 	require.Error(t, err)
@@ -85,7 +91,9 @@ func TestSurface_SurvivesRecordPID(
 	assert.Equal(t, 7, got.Execution.PID)
 }
 
-func TestSurface_SurvivesAdvanceStep(t *testing.T) {
+func TestSurface_SurvivesAdvanceStep(
+	t *testing.T,
+) {
 	ax, ns := runningWithSurface(t)
 	_, err := ax.Send(context.Background(), commands.AdvanceStep{
 		Namespace: ns, ExecutionID: "e1", StepIndex: 0, ToStatus: domainRuntime.StepStatusRunning,
@@ -99,7 +107,9 @@ func TestSurface_SurvivesAdvanceStep(t *testing.T) {
 	assert.Equal(t, domainRuntime.StepStatusRunning, got.Execution.Steps[0].Status)
 }
 
-func TestSurface_EndsWithExecution(t *testing.T) {
+func TestSurface_EndsWithExecution(
+	t *testing.T,
+) {
 	ax, ns := runningWithSurface(t)
 	_, err := ax.Send(context.Background(), commands.EndExecution{
 		Namespace: ns, ExecutionID: "e1", Outcome: domainRuntime.ExecutionOutcomeSuccess,
@@ -111,7 +121,9 @@ func TestSurface_EndsWithExecution(t *testing.T) {
 	assert.Nil(t, got.Execution)
 }
 
-func TestSurface_DroppedByRestartExecution(t *testing.T) {
+func TestSurface_DroppedByRestartExecution(
+	t *testing.T,
+) {
 	ax, ns := runningWithSurface(t)
 	_, err := ax.Send(context.Background(), commands.RestartExecution{Namespace: ns, ExecutionID: "e1"})
 	require.NoError(t, err)
@@ -133,7 +145,9 @@ func TestSurface_DroppedByBeginStop(
 	assert.Nil(t, got.Execution.Surface)
 }
 
-func TestSurface_DroppedByRecordDetached(t *testing.T) {
+func TestSurface_DroppedByRecordDetached(
+	t *testing.T,
+) {
 	ax, ns := runningWithSurface(t)
 	_, err := ax.Send(context.Background(), commands.RecordDetached{Namespace: ns})
 	require.NoError(t, err)

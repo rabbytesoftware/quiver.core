@@ -2,11 +2,9 @@ package surface_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/char2cs/asynx"
-	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/require"
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
@@ -36,13 +34,6 @@ func buildAsynx(
 
 func testNs() domain.Namespace {
 	return domain.Namespace("github.com/user/repo@v1.0.0")
-}
-
-func isValidationErr(
-	err error,
-) bool {
-	return errors.Is(err, asynxModels.ErrValidation) ||
-		errors.Is(err, asynxModels.ErrPipelineFailed)
 }
 
 func seedRuntime(

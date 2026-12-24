@@ -440,7 +440,6 @@ func TestGoOnWithJobs_AQueueThatCannotBeRead_LeavesTheRenameToTheNextStart(
 
 type racedQueue struct {
 	jobQueue
-	first downloadjob.Job
 	asked int
 }
 

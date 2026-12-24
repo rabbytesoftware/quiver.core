@@ -14,7 +14,9 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func TestClearVersionOutdated_Metadata(t *testing.T) {
+func TestClearVersionOutdated_Metadata(
+	t *testing.T,
+) {
 	ns := testNs()
 	cmd := badgecmds.Clear{Namespace: ns}
 
@@ -23,7 +25,9 @@ func TestClearVersionOutdated_Metadata(t *testing.T) {
 	assert.True(t, cmd.ShouldSnapshot())
 }
 
-func TestClearVersionOutdated_FromOutdated_SetsReady(t *testing.T) {
+func TestClearVersionOutdated_FromOutdated_SetsReady(
+	t *testing.T,
+) {
 	ns := testNs()
 	ret := &domainRuntime.Return{Method: domain.MethodInstall}
 	current := &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateOutdated, LastReturn: ret}
@@ -42,7 +46,9 @@ func TestClearVersionOutdated_FromOutdated_SetsReady(t *testing.T) {
 // The guard rail that makes the reverse transition safe at all: an Outdated a
 // dependency sync put there is not a version check's to clear. The deleted
 // ClearOutdated discarded PendingDepSync; this refuses instead.
-func TestClearVersionOutdated_Validate_RejectsPendingDepSync(t *testing.T) {
+func TestClearVersionOutdated_Validate_RejectsPendingDepSync(
+	t *testing.T,
+) {
 	ns := testNs()
 	current := &domainRuntime.ArrowRuntime{
 		Ref:            ns,
@@ -72,7 +78,9 @@ func TestClearVersionOutdated_DependenciesLeftToTakeAway_HoldNothingUp(
 	}, clear.EmitEvent(current))
 }
 
-func TestClearVersionOutdated_Validate_RejectsNoAggregate(t *testing.T) {
+func TestClearVersionOutdated_Validate_RejectsNoAggregate(
+	t *testing.T,
+) {
 	cmd := badgecmds.Clear{Namespace: testNs()}
 
 	require.Error(t, cmd.Validate(nil))
@@ -83,7 +91,9 @@ func TestClearVersionOutdated_Validate_RejectsNoAggregate(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-func TestClearVersionOutdated_Validate_RejectsInFlightExecution(t *testing.T) {
+func TestClearVersionOutdated_Validate_RejectsInFlightExecution(
+	t *testing.T,
+) {
 	ns := testNs()
 	current := &domainRuntime.ArrowRuntime{
 		Ref:       ns,
@@ -97,7 +107,9 @@ func TestClearVersionOutdated_Validate_RejectsInFlightExecution(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-func TestClearVersionOutdated_Validate_RejectsOtherStates(t *testing.T) {
+func TestClearVersionOutdated_Validate_RejectsOtherStates(
+	t *testing.T,
+) {
 	ns := testNs()
 	testCases := []struct {
 		name  string
@@ -125,7 +137,9 @@ func TestClearVersionOutdated_Validate_RejectsOtherStates(t *testing.T) {
 	}
 }
 
-func TestClearVersionOutdated_ThroughAsynx_OutdatedBecomesReady(t *testing.T) {
+func TestClearVersionOutdated_ThroughAsynx_OutdatedBecomesReady(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
@@ -143,7 +157,9 @@ func TestClearVersionOutdated_ThroughAsynx_OutdatedBecomesReady(t *testing.T) {
 
 // Proven end to end through the aggregate rather than by inspecting Validate:
 // a dependency-sync Outdated survives a version check deciding drift is over.
-func TestClearVersionOutdated_ThroughAsynx_DepSyncOutdated_Refused(t *testing.T) {
+func TestClearVersionOutdated_ThroughAsynx_DepSyncOutdated_Refused(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
