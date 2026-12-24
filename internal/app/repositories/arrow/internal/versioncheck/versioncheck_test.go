@@ -8,9 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
-
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
@@ -19,9 +16,11 @@ import (
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
 	runtimeRepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -35,6 +34,18 @@ func newCheck(
 	badge := versioncheck.NewBadge(axArrow, setOutdated)
 	advancer := advance.New(r, axArrow, nil, nil, badge.Sync)
 	return versioncheck.New(r, axArrow, advancer, badge)
+}
+
+func withInstalled(
+	r *arrowStoreMocks.MockCQRS,
+	ns domain.Namespace,
+) *arrowStoreMocks.MockCQRS {
+	row := models.VersionView{Namespace: ns, Metadata: domain.Arrow{InstalledAt: time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC)}}
+	r.ListFn = func(context.Context, *bool) ([]models.ArrowView, error) {
+		return []models.ArrowView{{Versions: []models.VersionView{row}}}, nil
+	}
+	r.NeedsVersionCheckFn = func(context.Context, domain.Namespace, time.Time) (bool, error) { return true, nil }
+	return r
 }
 
 func newTestAsynxArrow(t *testing.T) asynx.Asynx[domain.Arrow] {
@@ -194,12 +205,10 @@ func TestCheckVersionNow_AggregateGone_NoOp(t *testing.T) {
 	})
 }
 
-func TestCheck_DriftFound_RecordsAvailable(t *testing.T) {
+func TestCheckInstalledVersions_DriftFound_RecordsAvailable(t *testing.T) {
 	axArrow := newTestAsynxArrow(t)
 	ns := testNs()
 	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
-	require.NoError(t, err)
-	arrow, err := axArrow.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 
 	r := &arrowStoreMocks.MockCQRS{
@@ -207,16 +216,16 @@ func TestCheck_DriftFound_RecordsAvailable(t *testing.T) {
 			return &domain.Available{Ref: "v2.0.0", Commit: "c2"}, true
 		},
 	}
-	check := newCheck(r, axArrow, nil)
+	check := newCheck(withInstalled(r, ns), axArrow, nil)
 
-	check.Check(context.Background(), arrow)
+	check.CheckInstalledVersions(context.Background())
 
 	got, err := axArrow.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, &domain.Available{Ref: "v2.0.0", Commit: "c2"}, got.Available)
 }
 
-func TestCheck_BackToCurrent_ClearsAvailable(t *testing.T) {
+func TestCheckInstalledVersions_BackToCurrent_ClearsAvailable(t *testing.T) {
 	axArrow := newTestAsynxArrow(t)
 	ns := testNs()
 	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
@@ -226,24 +235,22 @@ func TestCheck_BackToCurrent_ClearsAvailable(t *testing.T) {
 		Available: &domain.Available{Ref: "v2.0.0", Commit: "c2"},
 	})
 	require.NoError(t, err)
-	arrow, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
 
 	r := &arrowStoreMocks.MockCQRS{
 		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
 			return nil, true
 		},
 	}
-	check := newCheck(r, axArrow, nil)
+	check := newCheck(withInstalled(r, ns), axArrow, nil)
 
-	check.Check(context.Background(), arrow)
+	check.CheckInstalledVersions(context.Background())
 
 	got, err := axArrow.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.Nil(t, got.Available)
 }
 
-func TestCheck_SameAnswer_SendsNoCommand(t *testing.T) {
+func TestCheckInstalledVersions_SameAnswer_SendsNoCommand(t *testing.T) {
 	testCases := []struct {
 		name      string
 		existing  *domain.Available
@@ -267,8 +274,6 @@ func TestCheck_SameAnswer_SendsNoCommand(t *testing.T) {
 				_, err = axArrow.SendWait(context.Background(), arrowcmds.RecordAvailable{Namespace: ns, Available: tc.existing})
 				require.NoError(t, err)
 			}
-			arrow, err := axArrow.Get(context.Background(), ns.String())
-			require.NoError(t, err)
 
 			var fired atomic.Int32
 			_, err = axArrow.Subscribe(asynx.Topic("arrow.available_checked.*"), func(
@@ -284,9 +289,9 @@ func TestCheck_SameAnswer_SendsNoCommand(t *testing.T) {
 					return tc.available, true
 				},
 			}
-			check := newCheck(r, axArrow, nil)
+			check := newCheck(withInstalled(r, ns), axArrow, nil)
 
-			check.Check(context.Background(), arrow)
+			check.CheckInstalledVersions(context.Background())
 			axArrow.WaitPublish()
 
 			assert.Equal(t, int32(0), fired.Load())
@@ -294,7 +299,7 @@ func TestCheck_SameAnswer_SendsNoCommand(t *testing.T) {
 	}
 }
 
-func TestCheck_TargetMovedAgain_RecordsTheNewTarget(t *testing.T) {
+func TestCheckInstalledVersions_TargetMovedAgain_RecordsTheNewTarget(t *testing.T) {
 	axArrow := newTestAsynxArrow(t)
 	ns := testNs()
 	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
@@ -304,24 +309,22 @@ func TestCheck_TargetMovedAgain_RecordsTheNewTarget(t *testing.T) {
 		Available: &domain.Available{Ref: "nightly", Commit: "c1"},
 	})
 	require.NoError(t, err)
-	arrow, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
 
 	r := &arrowStoreMocks.MockCQRS{
 		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
 			return &domain.Available{Ref: "nightly", Commit: "c2"}, true
 		},
 	}
-	check := newCheck(r, axArrow, nil)
+	check := newCheck(withInstalled(r, ns), axArrow, nil)
 
-	check.Check(context.Background(), arrow)
+	check.CheckInstalledVersions(context.Background())
 
 	got, err := axArrow.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, &domain.Available{Ref: "nightly", Commit: "c2"}, got.Available)
 }
 
-func TestCheck_RecordFails_SyncsFromTheRow(t *testing.T) {
+func TestCheckInstalledVersions_RecordFails_SyncsFromTheRow(t *testing.T) {
 	ns := testNs()
 	axArrow := &arrowMocks.AsynxArrow{
 		GetFn: func(context.Context, string) (domain.Arrow, error) {
@@ -337,17 +340,17 @@ func TestCheck_RecordFails_SyncsFromTheRow(t *testing.T) {
 		},
 	}
 	var synced []bool
-	check := newCheck(r, axArrow, func(_ context.Context, _ domain.Namespace, outdated bool) error {
+	check := newCheck(withInstalled(r, ns), axArrow, func(_ context.Context, _ domain.Namespace, outdated bool) error {
 		synced = append(synced, outdated)
 		return nil
 	})
 
-	check.Check(context.Background(), domain.Arrow{Namespace: ns})
+	check.CheckInstalledVersions(context.Background())
 
 	assert.Equal(t, []bool{false}, synced, "the badge follows the row, which recorded nothing")
 }
 
-func TestCheck_ResolutionFailed_AbortsSilently(t *testing.T) {
+func TestCheckInstalledVersions_ResolutionFailed_AbortsSilently(t *testing.T) {
 	axArrow := newTestAsynxArrow(t)
 	ns := testNs()
 	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
@@ -357,37 +360,19 @@ func TestCheck_ResolutionFailed_AbortsSilently(t *testing.T) {
 		Available: &domain.Available{Ref: "v2.0.0", Commit: "c2"},
 	})
 	require.NoError(t, err)
-	arrow, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
 
 	r := &arrowStoreMocks.MockCQRS{
 		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
 			return nil, false
 		},
 	}
-	check := newCheck(r, axArrow, nil)
+	check := newCheck(withInstalled(r, ns), axArrow, nil)
 
-	check.Check(context.Background(), arrow)
+	check.CheckInstalledVersions(context.Background())
 
 	got, err := axArrow.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, &domain.Available{Ref: "v2.0.0", Commit: "c2"}, got.Available)
-}
-
-func TestCheck_AggregateGone_AbortsSilently(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-
-	r := &arrowStoreMocks.MockCQRS{
-		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
-			return &domain.Available{Ref: "v2.0.0", Commit: "c2"}, true
-		},
-	}
-	check := newCheck(r, axArrow, nil)
-
-	assert.NotPanics(t, func() {
-		check.Check(context.Background(), domain.Arrow{Namespace: ns})
-	})
 }
 
 func driftingCheck(
@@ -402,7 +387,7 @@ func driftingCheck(
 			return available, true
 		},
 	}
-	return newCheck(r, axArrow, runtimeRepo.SetVersionOutdated(axRuntime))
+	return newCheck(withInstalled(r, testNs()), axArrow, runtimeRepo.SetVersionOutdated(axRuntime))
 }
 
 func ahead() *domain.Available {
@@ -433,15 +418,15 @@ func runtimeState(
 	return got.State
 }
 
-func TestCheck_DriftFound_TransitionsRuntimeToOutdated(t *testing.T) {
+func TestCheckInstalledVersions_DriftFound_TransitionsRuntimeToOutdated(t *testing.T) {
 	axArrow := newTestAsynxArrow(t)
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
-	arrow := seedCatalogued(t, axArrow, ns)
+	seedCatalogued(t, axArrow, ns)
 	require.NoError(t, runtimeRepo.MarkPreinstalled(axRuntime)(context.Background(), ns))
 
 	check := driftingCheck(t, axArrow, axRuntime, ahead())
-	check.Check(context.Background(), arrow)
+	check.CheckInstalledVersions(context.Background())
 
 	assert.Equal(t, domain.ArrowStateOutdated, runtimeState(t, axRuntime, ns),
 		"the badge reads State, so State is what has to move")
@@ -451,30 +436,30 @@ func TestCheck_DriftFound_TransitionsRuntimeToOutdated(t *testing.T) {
 	assert.Equal(t, ahead(), got.Available, "the catalog record must still be written too")
 }
 
-func TestCheck_NoDrift_LeavesRuntimeReady(t *testing.T) {
+func TestCheckInstalledVersions_NoDrift_LeavesRuntimeReady(t *testing.T) {
 	axArrow := newTestAsynxArrow(t)
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
-	arrow := seedCatalogued(t, axArrow, ns)
+	seedCatalogued(t, axArrow, ns)
 	require.NoError(t, runtimeRepo.MarkPreinstalled(axRuntime)(context.Background(), ns))
 
 	check := driftingCheck(t, axArrow, axRuntime, nil)
-	check.Check(context.Background(), arrow)
+	check.CheckInstalledVersions(context.Background())
 
 	assert.Equal(t, domain.ArrowStateReady, runtimeState(t, axRuntime, ns))
 }
 
-func TestCheck_DriftResolved_TransitionsRuntimeBackToReady(t *testing.T) {
+func TestCheckInstalledVersions_DriftResolved_TransitionsRuntimeBackToReady(t *testing.T) {
 	axArrow := newTestAsynxArrow(t)
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
-	arrow := seedCatalogued(t, axArrow, ns)
+	seedCatalogued(t, axArrow, ns)
 	require.NoError(t, runtimeRepo.MarkPreinstalled(axRuntime)(context.Background(), ns))
 
-	driftingCheck(t, axArrow, axRuntime, ahead()).Check(context.Background(), arrow)
+	driftingCheck(t, axArrow, axRuntime, ahead()).CheckInstalledVersions(context.Background())
 	require.Equal(t, domain.ArrowStateOutdated, runtimeState(t, axRuntime, ns))
 
-	driftingCheck(t, axArrow, axRuntime, nil).Check(context.Background(), arrow)
+	driftingCheck(t, axArrow, axRuntime, nil).CheckInstalledVersions(context.Background())
 
 	assert.Equal(t, domain.ArrowStateReady, runtimeState(t, axRuntime, ns))
 
@@ -483,7 +468,7 @@ func TestCheck_DriftResolved_TransitionsRuntimeBackToReady(t *testing.T) {
 	assert.Nil(t, got.Available, "the catalog record reverses too, as it always did")
 }
 
-func TestCheck_AnswerUnchanged_StillReconcilesRuntime(t *testing.T) {
+func TestCheckInstalledVersions_AnswerUnchanged_StillReconcilesRuntime(t *testing.T) {
 	axArrow := newTestAsynxArrow(t)
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
@@ -495,25 +480,23 @@ func TestCheck_AnswerUnchanged_StillReconcilesRuntime(t *testing.T) {
 		Available: ahead(),
 	})
 	require.NoError(t, err)
-	arrow, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
 	require.Equal(t, domain.ArrowStateReady, runtimeState(t, axRuntime, ns))
 
 	check := driftingCheck(t, axArrow, axRuntime, ahead())
-	check.Check(context.Background(), arrow)
+	check.CheckInstalledVersions(context.Background())
 
 	assert.Equal(t, domain.ArrowStateOutdated, runtimeState(t, axRuntime, ns),
 		"a check that reconfirms the catalog's answer must still repair the runtime")
 }
 
-func TestCheck_NeverInstalled_CreatesNoRuntime(t *testing.T) {
+func TestCheckInstalledVersions_RuntimeUnknown_CreatesNone(t *testing.T) {
 	axArrow := newTestAsynxArrow(t)
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
-	arrow := seedCatalogued(t, axArrow, ns)
+	seedCatalogued(t, axArrow, ns)
 
 	check := driftingCheck(t, axArrow, axRuntime, ahead())
-	check.Check(context.Background(), arrow)
+	check.CheckInstalledVersions(context.Background())
 
 	exists, err := axRuntime.Exists(context.Background(), ns.String())
 	require.NoError(t, err)
@@ -524,54 +507,54 @@ func TestCheck_NeverInstalled_CreatesNoRuntime(t *testing.T) {
 	assert.Equal(t, ahead(), got.Available, "the catalog record is still worth writing")
 }
 
-func TestCheck_SyncNotWired_StillRecordsOnCatalog(t *testing.T) {
+func TestCheckInstalledVersions_SyncNotWired_StillRecordsOnCatalog(t *testing.T) {
 	axArrow := newTestAsynxArrow(t)
 	ns := testNs()
-	arrow := seedCatalogued(t, axArrow, ns)
+	seedCatalogued(t, axArrow, ns)
 
 	r := &arrowStoreMocks.MockCQRS{
 		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
 			return ahead(), true
 		},
 	}
-	check := newCheck(r, axArrow, nil)
+	check := newCheck(withInstalled(r, ns), axArrow, nil)
 
-	check.Check(context.Background(), arrow)
+	check.CheckInstalledVersions(context.Background())
 
 	got, err := axArrow.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, ahead(), got.Available)
 }
 
-func TestCheck_SyncFails_CatalogRecordStillWritten(t *testing.T) {
+func TestCheckInstalledVersions_SyncFails_CatalogRecordStillWritten(t *testing.T) {
 	axArrow := newTestAsynxArrow(t)
 	ns := testNs()
-	arrow := seedCatalogued(t, axArrow, ns)
+	seedCatalogued(t, axArrow, ns)
 
 	r := &arrowStoreMocks.MockCQRS{
 		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
 			return ahead(), true
 		},
 	}
-	check := newCheck(r, axArrow, func(context.Context, domain.Namespace, bool) error {
+	check := newCheck(withInstalled(r, ns), axArrow, func(context.Context, domain.Namespace, bool) error {
 		return errors.New("runtime store down")
 	})
 
-	check.Check(context.Background(), arrow)
+	check.CheckInstalledVersions(context.Background())
 
 	got, err := axArrow.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, ahead(), got.Available)
 }
 
-func TestCheck_ResolutionFailed_DoesNotTouchRuntime(t *testing.T) {
+func TestCheckInstalledVersions_ResolutionFailed_DoesNotTouchRuntime(t *testing.T) {
 	axArrow := newTestAsynxArrow(t)
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
-	arrow := seedCatalogued(t, axArrow, ns)
+	seedCatalogued(t, axArrow, ns)
 	require.NoError(t, runtimeRepo.MarkPreinstalled(axRuntime)(context.Background(), ns))
 
-	driftingCheck(t, axArrow, axRuntime, ahead()).Check(context.Background(), arrow)
+	driftingCheck(t, axArrow, axRuntime, ahead()).CheckInstalledVersions(context.Background())
 	require.Equal(t, domain.ArrowStateOutdated, runtimeState(t, axRuntime, ns))
 
 	r := &arrowStoreMocks.MockCQRS{
@@ -579,8 +562,8 @@ func TestCheck_ResolutionFailed_DoesNotTouchRuntime(t *testing.T) {
 			return nil, false
 		},
 	}
-	failing := newCheck(r, axArrow, runtimeRepo.SetVersionOutdated(axRuntime))
-	failing.Check(context.Background(), arrow)
+	failing := newCheck(withInstalled(r, ns), axArrow, runtimeRepo.SetVersionOutdated(axRuntime))
+	failing.CheckInstalledVersions(context.Background())
 
 	assert.Equal(t, domain.ArrowStateOutdated, runtimeState(t, axRuntime, ns))
 }
@@ -675,14 +658,12 @@ func rowSequence(rows ...domain.Arrow) func(context.Context, string) (domain.Arr
 	}
 }
 
-func TestCheck_RowAdvancedMeanwhile_JudgesTheCurrentRow(t *testing.T) {
+func TestCheckInstalledVersions_RowAdvancedMeanwhile_JudgesTheCurrentRow(t *testing.T) {
 	ctx := context.Background()
 	axArrow := newTestAsynxArrow(t)
 	ns := stableNs()
 	seedSelectorRow(t, axArrow, ns, domain.SelectorChannel, domain.Resolved{Ref: "v1.0.0", Commit: "c100"})
-	stale, err := axArrow.Get(ctx, ns.String())
-	require.NoError(t, err)
-	_, err = axArrow.SendWait(ctx, arrowcmds.AdvanceArrow{
+	_, err := axArrow.SendWait(ctx, arrowcmds.AdvanceArrow{
 		Namespace: ns,
 		Resolved:  domain.Resolved{Ref: "v1.1.0", Commit: "c110"},
 	})
@@ -698,12 +679,12 @@ func TestCheck_RowAdvancedMeanwhile_JudgesTheCurrentRow(t *testing.T) {
 		},
 	}
 	var synced []bool
-	check := newCheck(r, axArrow, func(_ context.Context, _ domain.Namespace, outdated bool) error {
+	check := newCheck(withInstalled(r, ns), axArrow, func(_ context.Context, _ domain.Namespace, outdated bool) error {
 		synced = append(synced, outdated)
 		return nil
 	})
 
-	check.Check(ctx, stale)
+	check.CheckInstalledVersions(ctx)
 
 	got, err := axArrow.Get(ctx, ns.String())
 	require.NoError(t, err)
@@ -711,7 +692,7 @@ func TestCheck_RowAdvancedMeanwhile_JudgesTheCurrentRow(t *testing.T) {
 	assert.Equal(t, []bool{false}, synced)
 }
 
-func TestCheck_VersionConflict_RecordsOnRetry(t *testing.T) {
+func TestCheckInstalledVersions_VersionConflict_RecordsOnRetry(t *testing.T) {
 	var sends atomic.Int32
 	var recorded atomic.Pointer[domain.Available]
 	ax := &arrowMocks.AsynxArrow{
@@ -732,19 +713,19 @@ func TestCheck_VersionConflict_RecordsOnRetry(t *testing.T) {
 		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) { return ahead(), true },
 	}
 	var synced []bool
-	check := newCheck(r, ax, func(_ context.Context, _ domain.Namespace, outdated bool) error {
+	check := newCheck(withInstalled(r, stableNs()), ax, func(_ context.Context, _ domain.Namespace, outdated bool) error {
 		synced = append(synced, outdated)
 		return nil
 	})
 
-	check.Check(context.Background(), domain.Arrow{Namespace: stableNs()})
+	check.CheckInstalledVersions(context.Background())
 
 	assert.Equal(t, int32(2), sends.Load())
 	assert.Equal(t, ahead(), recorded.Load())
 	assert.Equal(t, []bool{true}, synced)
 }
 
-func TestCheck_RetriesExhausted_SyncsFromTheRow(t *testing.T) {
+func TestCheckInstalledVersions_RetriesExhausted_SyncsFromTheRow(t *testing.T) {
 	var sends atomic.Int32
 	ax := &arrowMocks.AsynxArrow{
 		GetFn: rowSequence(domain.Arrow{SelectorKind: domain.SelectorChannel}),
@@ -757,18 +738,18 @@ func TestCheck_RetriesExhausted_SyncsFromTheRow(t *testing.T) {
 		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) { return ahead(), true },
 	}
 	var synced []bool
-	check := newCheck(r, ax, func(_ context.Context, _ domain.Namespace, outdated bool) error {
+	check := newCheck(withInstalled(r, stableNs()), ax, func(_ context.Context, _ domain.Namespace, outdated bool) error {
 		synced = append(synced, outdated)
 		return nil
 	})
 
-	check.Check(context.Background(), domain.Arrow{Namespace: stableNs()})
+	check.CheckInstalledVersions(context.Background())
 
 	assert.Equal(t, int32(3), sends.Load())
 	assert.Equal(t, []bool{false}, synced, "the row holds no Available, so the badge must not say outdated")
 }
 
-func TestCheck_AdvanceLandsWhileJudgingAnUnchangedAnswer_LeavesNoBadge(t *testing.T) {
+func TestCheckInstalledVersions_AdvanceLandsWhileJudgingAnUnchangedAnswer_LeavesNoBadge(t *testing.T) {
 	ctx := context.Background()
 	axArrow := newTestAsynxArrow(t)
 	ns := stableNs()
@@ -776,8 +757,6 @@ func TestCheck_AdvanceLandsWhileJudgingAnUnchangedAnswer_LeavesNoBadge(t *testin
 	target := domain.Available{Ref: "v1.1.0", Commit: "c110"}
 	seedSelectorRow(t, axArrow, ns, domain.SelectorChannel, installed)
 	_, err := axArrow.SendWait(ctx, arrowcmds.RecordAvailable{Namespace: ns, Available: &target, JudgedResolved: installed})
-	require.NoError(t, err)
-	stale, err := axArrow.Get(ctx, ns.String())
 	require.NoError(t, err)
 
 	var advanced atomic.Bool
@@ -794,12 +773,12 @@ func TestCheck_AdvanceLandsWhileJudgingAnUnchangedAnswer_LeavesNoBadge(t *testin
 		},
 	}
 	var synced []bool
-	check := newCheck(r, axArrow, func(_ context.Context, _ domain.Namespace, outdated bool) error {
+	check := newCheck(withInstalled(r, ns), axArrow, func(_ context.Context, _ domain.Namespace, outdated bool) error {
 		synced = append(synced, outdated)
 		return nil
 	})
 
-	check.Check(ctx, stale)
+	check.CheckInstalledVersions(ctx)
 
 	got, err := axArrow.Get(ctx, ns.String())
 	require.NoError(t, err)
@@ -807,7 +786,7 @@ func TestCheck_AdvanceLandsWhileJudgingAnUnchangedAnswer_LeavesNoBadge(t *testin
 	assert.NotContains(t, synced, true, "no outdated badge right after the update")
 }
 
-func TestCheck_NoRace_SyncsTheRecordedAnswer(t *testing.T) {
+func TestCheckInstalledVersions_NoRace_SyncsTheRecordedAnswer(t *testing.T) {
 	testCases := []struct {
 		name   string
 		answer *domain.Available
@@ -823,18 +802,16 @@ func TestCheck_NoRace_SyncsTheRecordedAnswer(t *testing.T) {
 			axArrow := newTestAsynxArrow(t)
 			ns := stableNs()
 			seedSelectorRow(t, axArrow, ns, domain.SelectorChannel, domain.Resolved{Ref: "v1.0.0", Commit: "c100"})
-			row, err := axArrow.Get(ctx, ns.String())
-			require.NoError(t, err)
 			r := &arrowStoreMocks.MockCQRS{
 				CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) { return tc.answer, true },
 			}
 			var synced []bool
-			check := newCheck(r, axArrow, func(_ context.Context, _ domain.Namespace, outdated bool) error {
+			check := newCheck(withInstalled(r, ns), axArrow, func(_ context.Context, _ domain.Namespace, outdated bool) error {
 				synced = append(synced, outdated)
 				return nil
 			})
 
-			check.Check(ctx, row)
+			check.CheckInstalledVersions(ctx)
 
 			assert.Equal(t, tc.want, synced)
 			got, err := axArrow.Get(ctx, ns.String())
@@ -844,10 +821,14 @@ func TestCheck_NoRace_SyncsTheRecordedAnswer(t *testing.T) {
 	}
 }
 
-func TestCheck_RowGone_WritesNothing(t *testing.T) {
+func TestCheckInstalledVersions_RowGone_WritesNothing(t *testing.T) {
 	var checked atomic.Bool
+	var reads atomic.Int32
 	ax := &arrowMocks.AsynxArrow{
 		GetFn: func(context.Context, string) (domain.Arrow, error) {
+			if reads.Add(1) == 1 {
+				return domain.Arrow{Namespace: stableNs()}, nil
+			}
 			return domain.Arrow{}, asynxModels.ErrNotFound
 		},
 	}
@@ -858,26 +839,24 @@ func TestCheck_RowGone_WritesNothing(t *testing.T) {
 		},
 	}
 	var synced []bool
-	check := newCheck(r, ax, func(_ context.Context, _ domain.Namespace, outdated bool) error {
+	check := newCheck(withInstalled(r, stableNs()), ax, func(_ context.Context, _ domain.Namespace, outdated bool) error {
 		synced = append(synced, outdated)
 		return nil
 	})
 
-	check.Check(context.Background(), domain.Arrow{Namespace: stableNs()})
+	check.CheckInstalledVersions(context.Background())
 
 	assert.False(t, checked.Load(), "a row that is gone is not checked")
 	assert.Empty(t, synced)
 }
 
-func TestCheck_AdvanceLandsWhileJudging_RecordsNothingStale(t *testing.T) {
+func TestCheckInstalledVersions_AdvanceLandsWhileJudging_RecordsNothingStale(t *testing.T) {
 	ctx := context.Background()
 	axArrow := newTestAsynxArrow(t)
 	axRuntime := newTestAsynxRuntime(t)
 	ns := stableNs()
 	seedSelectorRow(t, axArrow, ns, domain.SelectorChannel, domain.Resolved{Ref: "v1.0.0", Commit: "c100"})
 	require.NoError(t, runtimeRepo.MarkPreinstalled(axRuntime)(ctx, ns))
-	stale, err := axArrow.Get(ctx, ns.String())
-	require.NoError(t, err)
 
 	target := domain.Available{Ref: "v1.1.0", Commit: "c110"}
 	var advanced atomic.Bool
@@ -896,9 +875,9 @@ func TestCheck_AdvanceLandsWhileJudging_RecordsNothingStale(t *testing.T) {
 			return &target, true
 		},
 	}
-	check := newCheck(r, axArrow, runtimeRepo.SetVersionOutdated(axRuntime))
+	check := newCheck(withInstalled(r, ns), axArrow, runtimeRepo.SetVersionOutdated(axRuntime))
 
-	check.Check(ctx, stale)
+	check.CheckInstalledVersions(ctx)
 
 	got, err := axArrow.Get(ctx, ns.String())
 	require.NoError(t, err)
@@ -906,11 +885,11 @@ func TestCheck_AdvanceLandsWhileJudging_RecordsNothingStale(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateReady, runtimeState(t, axRuntime, ns), "no outdated badge")
 }
 
-func TestCheck_RowUnreadableAfterWrite_SyncsNothing(t *testing.T) {
+func TestCheckInstalledVersions_RowUnreadableAfterWrite_SyncsNothing(t *testing.T) {
 	var reads atomic.Int32
 	ax := &arrowMocks.AsynxArrow{
 		GetFn: func(context.Context, string) (domain.Arrow, error) {
-			if reads.Add(1) > 1 {
+			if reads.Add(1) > 2 {
 				return domain.Arrow{}, errors.New("event store down")
 			}
 			return domain.Arrow{SelectorKind: domain.SelectorChannel}, nil
@@ -920,12 +899,12 @@ func TestCheck_RowUnreadableAfterWrite_SyncsNothing(t *testing.T) {
 		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) { return ahead(), true },
 	}
 	var synced []bool
-	check := newCheck(r, ax, func(_ context.Context, _ domain.Namespace, outdated bool) error {
+	check := newCheck(withInstalled(r, stableNs()), ax, func(_ context.Context, _ domain.Namespace, outdated bool) error {
 		synced = append(synced, outdated)
 		return nil
 	})
 
-	check.Check(context.Background(), domain.Arrow{Namespace: stableNs()})
+	check.CheckInstalledVersions(context.Background())
 
 	assert.Empty(t, synced, "a badge is only ever derived from a row actually read")
 }

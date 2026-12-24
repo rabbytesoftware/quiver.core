@@ -1,11 +1,10 @@
 package arrow
 
 import (
-	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
-
 	"github.com/char2cs/asynx"
 
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
+	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
@@ -37,9 +36,11 @@ func NewTestableProjecting(
 ) (Arrow, error) {
 	s := newService(r, axArrow, v, m, resolveOptions(opts))
 
-	if err := arrowinternal.RegisterReactions(axArrow, r, v, hub, &s.Hooks); err != nil {
+	hooks, err := arrowinternal.RegisterReactions(axArrow, r, v, hub)
+	if err != nil {
 		return nil, err
 	}
+	s.Hooks = hooks
 
 	return s, nil
 }
