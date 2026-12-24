@@ -9,6 +9,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit"
+	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
@@ -130,14 +131,80 @@ func TestExtensionRun_EveryMethod(
 			orphan.parent = ""
 			stranded.rows[serverRow].Extensions = nil
 
-			got, tagErr := withTag.assembler().Assemble(t.Context(), mapsRow, tc.method, nil)
+			_, tagErr := withTag.assembler().Assemble(t.Context(), mapsRow, tc.method, nil)
 			_, orphanErr := orphan.assembler().Assemble(t.Context(), mapsRow, tc.method, nil)
 			_, strandedErr := stranded.assembler().Assemble(t.Context(), mapsRow, tc.method, nil)
 
-			assert.NotContains(t, got.Variables, domain.VarRef)
 			require.ErrorIs(t, tagErr, tc.wantTag)
 			assert.ErrorIs(t, orphanErr, tc.wantOrphan)
 			assert.ErrorIs(t, strandedErr, tc.wantStranded)
+		})
+	}
+}
+
+func leavingSteps() domainStep.StepList {
+	return domainStep.StepList{
+		domainStep.NewRunStep("version", "./remove ${REF}", true, "1m", true),
+		domainStep.NewSignalStep("signal", domainStep.SignalKindGraceful, "30s", false),
+		domainStep.NewRunStep("both", "./remove ${REF} ${"+libraryTool+"}", false, "1m", false),
+		domainStep.NewRunStep("folder", "rm ${PARENT_PATH}/maps", false, "1m", true),
+		domainStep.NewExtractStep("unpack", "${REF}.zip", "old", "1m", true),
+	}
+}
+
+func notRun(
+	title string,
+	exitOnFailure bool,
+) domainStep.Step {
+	return domainStep.NewRunStep(title, "", false, "", exitOnFailure)
+}
+
+func TestExtensionRun_OneThatLeavesDoesNotRunAStepWithAValueTheShellReads(
+	t *testing.T,
+) {
+	steps := leavingSteps()
+	testCases := []struct {
+		name string
+		ref  string
+		tool string
+		want []domainStep.Step
+		left []LeftOutStep
+	}{
+		{"every value is plain", "v1", "./tool", steps, nil},
+		{
+			"the version isn't", "v1;reboot", "./tool",
+			[]domainStep.Step{notRun("version", true), steps[1], notRun("both", false), steps[3], steps[4]},
+			[]LeftOutStep{{Title: "version", Names: []string{"REF"}}, {Title: "both", Names: []string{"REF"}}},
+		},
+		{
+			"the tool isn't", "v1", "--force",
+			[]domainStep.Step{steps[0], steps[1], notRun("both", false), steps[3], steps[4]},
+			[]LeftOutStep{{Title: "both", Names: []string{libraryTool}}},
+		},
+		{
+			"neither is", "v1;reboot", "--force",
+			[]domainStep.Step{notRun("version", true), steps[1], notRun("both", false), steps[3], steps[4]},
+			[]LeftOutStep{{Title: "version", Names: []string{"REF"}}, {Title: "both", Names: []string{"REF", libraryTool}}},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHousehold()
+			target := h.rows[mapsRow].Targets[platform]
+			target.Lifecycle = domain.TargetLifecycle{Stop: steps, Uninstall: steps}
+			h.rows[mapsRow].Targets[platform] = target
+			h.released(tc.ref)
+			h.exports(tc.tool)
+
+			stop, stopErr := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodStop, nil)
+			uninstall, uninstallErr := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodUninstall, nil)
+
+			require.NoError(t, stopErr)
+			require.NoError(t, uninstallErr)
+			assert.Equal(t, stop, uninstall)
+			assert.Equal(t, tc.want, uninstall.Steps)
+			assert.Equal(t, tc.left, uninstall.LeftOut)
+			assert.Equal(t, tc.ref, uninstall.Variables[domain.VarRef])
 		})
 	}
 }

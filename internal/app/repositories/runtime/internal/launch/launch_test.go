@@ -1,8 +1,11 @@
 package launch_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/char2cs/asynx"
@@ -857,4 +860,60 @@ func withoutParent(
 	domain.Namespace,
 ) (parent domain.Namespace, linked bool, err error) {
 	return "", false, nil
+}
+
+func leavingOut(
+	leftOut []assembler.LeftOutStep,
+) *runtimeMocks.MockAssembler {
+	return &runtimeMocks.MockAssembler{
+		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
+			return assembler.ResolvedExecution{LeftOut: leftOut}, nil
+		},
+	}
+}
+
+func logged(
+	t *testing.T,
+) *bytes.Buffer {
+	t.Helper()
+	text, earlier := &bytes.Buffer{}, slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(text, nil)))
+	t.Cleanup(func() { slog.SetDefault(earlier) })
+	return text
+}
+
+func TestBegin_TheLogNamesTheStepsLeftOut(
+	t *testing.T,
+) {
+	stop := func(l launch.Launch) error { return l.BeginStop(t.Context(), testNs()) }
+	uninstall := func(l launch.Launch) error { return l.BeginUninstall(t.Context(), testNs(), nil) }
+	two := []assembler.LeftOutStep{{Title: "remove", Names: []string{"REF"}}, {Title: "tidy", Names: []string{"REF", "TOOL"}}}
+	testCases := []struct {
+		name    string
+		seed    func(t *testing.T, ax asynx.Asynx[domainRuntime.ArrowRuntime], ns domain.Namespace)
+		begin   func(l launch.Launch) error
+		leftOut []assembler.LeftOutStep
+		isBegun bool
+		want    []string
+	}{
+		{"an uninstall", seedReadyRuntime, uninstall, two, true, []string{"method=uninstall step=remove names=[REF]", `method=uninstall step=tidy names="[REF TOOL]"`}},
+		{"a stop", seedRunningRuntime, stop, two[:1], true, []string{"method=stop step=remove names=[REF]"}},
+		{"none left out", seedReadyRuntime, uninstall, nil, true, []string{}},
+		{"an uninstall that is refused", seedRunningRuntime, uninstall, two, false, []string{}},
+		{"a stop that is refused", seedReadyRuntime, stop, two, false, []string{}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			axRuntime, text := newTestAsynxRuntime(t), logged(t)
+			tc.seed(t, axRuntime, testNs())
+
+			err := tc.begin(launch.New(axRuntime, leavingOut(tc.leftOut), absent))
+
+			assert.Equal(t, tc.isBegun, err == nil)
+			assert.Equal(t, len(tc.want), strings.Count(text.String(), "step not run"))
+			for _, line := range tc.want {
+				assert.Contains(t, text.String(), line)
+			}
+		})
+	}
 }

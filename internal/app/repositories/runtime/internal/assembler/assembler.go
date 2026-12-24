@@ -82,15 +82,16 @@ func (a *assemblerService) Assemble(
 	requested := run{
 		ns: ns, arrow: arrow, target: target, method: method, steps: steps, isPlanned: options.manifest != nil,
 	}
-	vars, err := a.fillIn(ctx, requested, userVars, options)
+	filled, err := a.fillIn(ctx, requested, userVars, options)
 	if err != nil {
 		return ResolvedExecution{}, err
 	}
 	return ResolvedExecution{
-		Steps:       steps,
-		Variables:   vars,
+		Steps:       filled.steps,
+		Variables:   filled.vars,
 		AvailableIn: availableIn,
-		WorkDir:     vars[domain.VarWorkdir],
+		WorkDir:     filled.vars[domain.VarWorkdir],
+		LeftOut:     filled.leftOut,
 	}, nil
 }
 
@@ -99,26 +100,39 @@ func (a *assemblerService) fillIn(
 	requested run,
 	userVars map[string]string,
 	options assembleOptions,
-) (map[string]string, error) {
+) (filling, error) {
 	isExtension, err := a.extension.is(ctx, requested)
 	if err != nil {
-		return nil, fmt.Errorf("assemble: %w", err)
+		return filling{}, fmt.Errorf("assemble: %w", err)
 	}
-	if !isExtension {
-		return a.resolve(ctx, requested, userVars, options)
-	}
-	if err := a.extension.requireAccepted(ctx, requested); err != nil {
-		return nil, fmt.Errorf("assemble: %w", err)
+	if isExtension {
+		return a.fillInExtension(ctx, requested, userVars, options)
 	}
 	vars, err := a.resolve(ctx, requested, userVars, options)
 	if err != nil {
-		return nil, err
+		return filling{}, err
 	}
-	vars, err = a.extension.filledIn(ctx, requested, vars)
+	return filling{steps: requested.steps, vars: vars}, nil
+}
+
+func (a *assemblerService) fillInExtension(
+	ctx context.Context,
+	requested run,
+	userVars map[string]string,
+	options assembleOptions,
+) (filling, error) {
+	if err := a.extension.requireAccepted(ctx, requested); err != nil {
+		return filling{}, fmt.Errorf("assemble: %w", err)
+	}
+	vars, err := a.resolve(ctx, requested, userVars, options)
 	if err != nil {
-		return nil, fmt.Errorf("assemble: %w", err)
+		return filling{}, err
 	}
-	return vars, nil
+	filled, err := a.extension.filledIn(ctx, requested, vars)
+	if err != nil {
+		return filling{}, fmt.Errorf("assemble: %w", err)
+	}
+	return filled, nil
 }
 
 func (a *assemblerService) resolve(

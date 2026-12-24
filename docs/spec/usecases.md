@@ -359,7 +359,7 @@ Before install, update, start or a custom method the assembler asks two things. 
 
 A command is a text for the shell, and a git tag may hold `;` or `$(`. So `${REF}`, `${ARROW_NAMESPACE}` and the values of dependencies are filled in only if they are plain: letters, digits and `. _ - + / @ : =`, without a hyphen in front (`plainvalue.PlainValue`). When one isn't, the same methods are refused with `ErrExtensionNotAccepted` and the rule `value_not_plain`. A dependency's value counts only when a `run` step names it; the version and the namespace always do. Folders come from Core and are filled in as they are. When a dependency's value is a path inside its own folder, the part below the folder is what has to be plain.
 
-Stop and uninstall are never refused: an extension can always go. A value that isn't plain stays in the command as it is written.
+Stop and uninstall are never refused: an extension can always go, also when its parent is uninstalled. A `run` step that names a value that isn't plain isn't run then. It counts as `completed`, the next step goes on, and the log says which step and which name (`ResolvedExecution.LeftOut`, logged by `launch`). The other steps get the value as it is, because no shell reads it.
 
 Why some values of the previous execution aren't carried on:
 

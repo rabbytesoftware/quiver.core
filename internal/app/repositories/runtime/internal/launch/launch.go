@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"strings"
 
@@ -276,7 +277,22 @@ func (l *launch) stop(
 	if errors.Is(err, asynxModels.ErrPipelineFailed) {
 		return apperrors.ErrStateViolation
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	warnOfLeftOut(ctx, ns, domain.MethodStop, resolved.LeftOut)
+	return nil
+}
+
+func warnOfLeftOut(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	leftOut []assembler.LeftOutStep,
+) {
+	for _, step := range leftOut {
+		slog.WarnContext(ctx, "runtime: step not run, its command names a value that isn't plain", "ns", ns, "method", methodOp(method), "step", step.Title, "names", step.Names)
+	}
 }
 
 func (l *launch) sendStop(
@@ -320,7 +336,11 @@ func (l *launch) uninstall(
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
 	})
-	return l.answerSendError(ctx, ns, "begin uninstall", "uninstall", err)
+	if err != nil {
+		return l.answerSendError(ctx, ns, "begin uninstall", "uninstall", err)
+	}
+	warnOfLeftOut(ctx, ns, domain.MethodUninstall, resolved.LeftOut)
+	return nil
 }
 
 func (l *launch) BeginUpdate(

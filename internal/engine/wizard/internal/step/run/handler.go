@@ -36,6 +36,10 @@ func (h *handler) Execute(
 	if req.WorkDir == "" {
 		return ErrNoWorkDir
 	}
+	written := s.Command.Resolve(req.OSArch.String())
+	if written == "" {
+		return nil
+	}
 	stepCtx := ctx
 	var cancel context.CancelFunc
 	if ts := s.Timeout.Resolve(req.OSArch.String()); ts != "" {
@@ -47,7 +51,7 @@ func (h *handler) Execute(
 		defer cancel()
 	}
 
-	command := req.Expand(s.Command.Resolve(req.OSArch.String()))
+	command := req.Expand(written)
 
 	closeSurface, err := openSurface(req, s.UI)
 	if err != nil {

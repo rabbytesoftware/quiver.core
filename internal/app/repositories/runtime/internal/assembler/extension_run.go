@@ -45,31 +45,47 @@ func (e *extensionRun) filledIn(
 	ctx context.Context,
 	requested run,
 	vars map[string]string,
-) (map[string]string, error) {
+) (filling, error) {
 	folder, err := e.family.parentFolder(ctx, requested.ns)
 	if err != nil {
-		return nil, err
+		return filling{}, err
 	}
-	filled := maps.Clone(vars)
-	maps.Copy(filled, folder)
+	filled := filling{steps: requested.steps, vars: maps.Clone(vars)}
+	maps.Copy(filled.vars, folder)
 	readByShell := e.valuesReadByShell(ctx, requested.target, vars)
 	if requested.leaves() {
-		return without(filled, readByShell), nil
+		filled.steps, filled.leftOut = e.withoutRunsNaming(requested.steps, readByShell)
+		return filled, nil
 	}
 	problems := e.problemsOf(requested, readByShell)
 	if len(problems) > 0 {
-		return nil, apperrors.NewExtensionNotAccepted(requested.ns, problems)
+		return filling{}, apperrors.NewExtensionNotAccepted(requested.ns, problems)
 	}
 	return filled, nil
 }
 
-func without(
-	vars map[string]string,
-	left map[string]string,
-) map[string]string {
-	kept := maps.Clone(vars)
-	maps.DeleteFunc(kept, func(name, _ string) bool { return left[name] != "" })
-	return kept
+func (e *extensionRun) withoutRunsNaming(
+	steps []domainStep.Step,
+	readByShell map[string]string,
+) (kept []domainStep.Step, leftOut []LeftOutStep) {
+	kept = slices.Clone(steps)
+	for i, step := range steps {
+		names := e.namesIn(step, readByShell)
+		if len(names) == 0 {
+			continue
+		}
+		kept[i] = domainStep.NewRunStep(step.Title(), "", false, "", step.ExitOnFailure())
+		leftOut = append(leftOut, LeftOutStep{Title: step.Title(), Names: names})
+	}
+	return kept, leftOut
+}
+
+func (e *extensionRun) namesIn(
+	step domainStep.Step,
+	readByShell map[string]string,
+) []string {
+	names := slices.Sorted(maps.Keys(readByShell))
+	return slices.DeleteFunc(names, func(name string) bool { return !e.isRunNaming(step, name) })
 }
 
 func (e *extensionRun) valuesReadByShell(

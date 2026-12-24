@@ -517,3 +517,15 @@ func TestHandler_Execute_NoWorkDir_IsRefused(t *testing.T) {
 	require.ErrorIs(t, err, steprun.ErrNoWorkDir)
 	assert.NoFileExists(t, marker)
 }
+
+func TestHandler_Execute_NothingWrittenStartsNothing(
+	t *testing.T,
+) {
+	started := &capturingRuntime{}
+	ui := domainstep.UIOptions{}
+
+	err := steprun.NewHandler(started).Execute(t.Context(), testReq(), domainstep.NewRunStep("left out", "", false, "", true).WithUI(ui))
+
+	require.NoError(t, err)
+	assert.Nil(t, started.got)
+}
