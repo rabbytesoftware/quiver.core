@@ -308,8 +308,8 @@ When the job is done the arrow is `{ns}` with the new selector, and the old name
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `invalid_namespace` | `selector` names nothing. A body that isn't JSON or has no `selector`, and a reserved variable, are 400 too |
-| 404 | `not_found` | The arrow isn't in the library, or the repository has no such version |
+| 400 | `invalid_namespace` | `selector` is empty or names nothing the repository has. A body that isn't JSON or has no `selector`, and a reserved variable, are 400 too |
+| 404 | `not_found` | The arrow isn't in the library, or the version it would go to can't be found |
 | 409 | `already_exists` | The new name is in the library already |
 | 422 | `arrow_running`, `method_running` | It runs, or a method runs beside it |
 | 422 | `state_violation` | It is busy, or another job of it waits |

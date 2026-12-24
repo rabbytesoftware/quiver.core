@@ -1978,13 +1978,13 @@ paths:
                   $ref: '#/definitions/download.AcceptedJobDTO'
               type: object
         "400":
-          description: Invalid namespace, a body that is not JSON, no selector, or
-            a reserved variable
+          description: Invalid namespace, a body that is not JSON, a selector that
+            names nothing the repository has, or a reserved variable
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "404":
-          description: The arrow is not in the library, or the repository has no such
-            version
+          description: The arrow is not in the library, or the version it would go
+            to cannot be found
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "409":
