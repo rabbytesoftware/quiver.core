@@ -52,9 +52,13 @@ func TestEnsure_CoreIsStarting_GoesOnOnceItIsReady(
 		return `{"status":"ok"}`
 	})
 
+	var said []string
+	m.Say = func(line string) { said = append(said, line) }
+
 	require.NoError(t, m.Ensure(t.Context()))
 
 	assert.Equal(t, int32(3), last.Load())
+	assert.Equal(t, []string{"Core is still starting: the home is held"}, said)
 }
 
 func TestEnsure_CoreIsStarting_SaysWhyWhenItIsGivenUp(

@@ -17,19 +17,29 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 )
 
-// newCLIDeps wires the command tree to the real process environment.
 func newCLIDeps() commands.Deps {
 	return commands.Deps{
 		Version: version,
 		IsTTY:   stdoutIsTTY,
-		EnsureDaemon: func(ctx context.Context) error {
+		EnsureDaemon: func(
+			ctx context.Context,
+		) error {
 			mgr, err := daemon.NewManager()
 			if err != nil {
 				return err
 			}
+			mgr.Say = sayTo(os.Stderr)
 			return mgr.Ensure(ctx)
 		},
 	}
+}
+
+func sayTo(
+	stderr io.Writer,
+) func(
+	line string,
+) {
+	return func(line string) { _, _ = fmt.Fprintln(stderr, "quiver:", line) }
 }
 
 func stdoutIsTTY() bool {

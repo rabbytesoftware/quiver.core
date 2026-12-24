@@ -18,7 +18,10 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 )
 
-const probeTimeout = 250 * time.Millisecond
+const (
+	probeTimeout = 250 * time.Millisecond
+	quietStart   = 2 * time.Second
+)
 
 // stderrCaptureLimit bounds how much of the daemon's stderr file Ensure will
 // ever read into memory, so a chatty long-lived daemon cannot grow the CLI's
@@ -69,6 +72,8 @@ type Manager struct {
 	Start         func() (int, error)
 	HomeLock      string
 	BootTimeout   time.Duration
+	Quiet         time.Duration
+	Say           func(line string)
 	CaptureStderr func() string
 
 	stderrPath string
@@ -89,6 +94,7 @@ func NewManager() (*Manager, error) {
 		PIDFile:     filepath.Join(metadata.GetHomePath(), "quiver.pid"),
 		HomeLock:    filepath.Join(metadata.GetStorePath(), paths.HomeLock),
 		BootTimeout: 15 * time.Second,
+		Quiet:       quietStart,
 	}
 	m.Start = m.startSelf
 	return m, nil

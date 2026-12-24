@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"net/http"
@@ -256,4 +257,14 @@ func TestRootCommand_HasCLICommands(t *testing.T) {
 		require.NoError(t, err, "command %q", name)
 		assert.Equal(t, name, cmd.Name())
 	}
+}
+
+func TestSayTo_WritesALineOfItsOwn(
+	t *testing.T,
+) {
+	printed := &bytes.Buffer{}
+
+	sayTo(printed)("Core is still starting: wait")
+
+	assert.Equal(t, "quiver: Core is still starting: wait\n", printed.String())
 }
