@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
@@ -19,34 +20,34 @@ func (s *runtimeRepository) EndRuns(
 		return fmt.Errorf("end the runs of job %s: %w", jobID, err)
 	}
 	for _, ns := range names {
-		if err := s.awaitEndOf(ctx, ns, jobID); err != nil {
-			return fmt.Errorf("end the runs of job %s: %w", jobID, err)
+		if err := s.stopping.Until(ctx, ns, s.overFor(ns, jobID)); err != nil {
+			return fmt.Errorf("end the runs of job %s: %s: %w", jobID, ns, err)
 		}
 	}
 	return nil
 }
 
-func (s *runtimeRepository) awaitEndOf(
+func (s *runtimeRepository) overFor(
+	ns domain.Namespace,
+	jobID string,
+) func(
+	ctx context.Context,
+) (bool, error) {
+	return func(ctx context.Context) (bool, error) { return s.isOverFor(ctx, ns, jobID) }
+}
+
+func (s *runtimeRepository) isOverFor(
 	ctx context.Context,
 	ns domain.Namespace,
 	jobID string,
-) error {
-	ended, stop, err := s.ListenEnded(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("listen to %s: %w", ns, err)
-	}
-	defer stop()
+) (bool, error) {
 	rt, err := s.GetRuntime(ctx, ns)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
 	if err != nil {
-		return fmt.Errorf("get runtime of %s: %w", ns, err)
+		slog.WarnContext(ctx, "runtime: whether a job runs something here can't be read", "ns", ns, "job", jobID, "err", err)
+		return true, nil
 	}
-	if rt == nil || rt.Execution == nil || rt.Execution.JobID != jobID {
-		return nil
-	}
-	select {
-	case <-ended:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return rt == nil || rt.Execution == nil || rt.Execution.JobID != jobID, nil
 }

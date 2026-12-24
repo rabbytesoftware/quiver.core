@@ -1,14 +1,15 @@
 package runtime_test
 
 import (
+	"cmp"
 	"context"
+	"sync"
 	"testing"
 
-	asynxModels "github.com/char2cs/asynx/models"
+	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	appMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	runtimeMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -42,9 +43,36 @@ func TestEndRuns_EndsWhatTheJobRuns(
 	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, (<-ended).LastReturn.Outcome)
 }
 
+type hookedRows struct {
+	asynx.Asynx[domainRuntime.ArrowRuntime]
+	readErr error
+	onRead  func()
+}
+
+func (r *hookedRows) Get(
+	ctx context.Context,
+	id string,
+) (domainRuntime.ArrowRuntime, error) {
+	row, err := r.Asynx.Get(ctx, id)
+	r.onRead()
+	return row, cmp.Or(r.readErr, err)
+}
+
+func (r *hookedRows) endOnRead(
+	t *testing.T,
+	ends bool,
+	over domainRuntime.ArrowRuntime,
+) {
+	t.Helper()
+	if !ends {
+		return
+	}
+	r.onRead = sync.OnceFunc(func() { writeRow(t, r, over) })
+}
+
 func notWatched(
 	t *testing.T,
-	ax *appMocks.AsynxRuntime,
+	ax asynx.Asynx[domainRuntime.ArrowRuntime],
 	listErr error,
 ) runtime.Runtime {
 	t.Helper()
@@ -61,77 +89,31 @@ func notWatched(
 func TestEndRuns_ARunThatIsNotWatchedYet_IsWaitedFor(
 	t *testing.T,
 ) {
-	running := domainRuntime.ArrowRuntime{Ref: gameServer, Execution: &domainRuntime.Execution{ID: "run", JobID: "a"}}
+	running := domainRuntime.ArrowRuntime{Ref: gameServer, State: domain.ArrowStateUpdating, Execution: &domainRuntime.Execution{ID: "run", JobID: "a"}}
+	over := domainRuntime.ArrowRuntime{Ref: gameServer, State: domain.ArrowStateReady}
 	testCases := []struct {
-		name      string
-		jobID     string
-		isOver    bool
-		readErr   error
-		listenErr error
-		listErr   error
-		want      error
+		name    string
+		jobID   string
+		isOver  bool
+		readErr error
+		listErr error
+		want    error
 	}{
 		{name: "it goes on", jobID: "a", want: context.Canceled},
-		{name: "it ends", jobID: "a", isOver: true},
-		{name: "it is one of another job", jobID: "b"},
-		{name: "it can't be read", jobID: "a", readErr: assert.AnError, want: assert.AnError},
-		{name: "it can't be heard", jobID: "a", listenErr: assert.AnError, want: assert.AnError},
+		{name: "it is over, whatever told it", jobID: "a", isOver: true},
+		{name: "it is one of another job", jobID: "b", isOver: true},
+		{name: "a row that can't be read holds nobody up", jobID: "a", isOver: true, readErr: assert.AnError},
 		{name: "what runs can't be listed", jobID: "a", listErr: assert.AnError, want: assert.AnError},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, leave := context.WithCancel(t.Context())
 			defer leave()
-			ended := make(chan asynxModels.Event[domainRuntime.ArrowRuntime], 1)
-			ax := &appMocks.AsynxRuntime{}
-			repo := notWatched(t, ax, tc.listErr)
-			ax.ListenFn = hearing(ended, tc.listenErr)
-			ax.GetFn = readingThen(running, tc.readErr, next(tc.isOver, ended, leave))
+			rows := &hookedRows{Asynx: newTestAsynxRuntime(t), readErr: tc.readErr, onRead: leave}
+			writeRow(t, rows, running)
+			rows.endOnRead(t, tc.isOver, over)
 
-			assert.ErrorIs(t, repo.EndRuns(ctx, tc.jobID), tc.want)
+			assert.ErrorIs(t, notWatched(t, rows, tc.listErr).EndRuns(ctx, tc.jobID), tc.want)
 		})
 	}
-}
-
-func hearing(
-	ended chan asynxModels.Event[domainRuntime.ArrowRuntime],
-	err error,
-) func(
-	pattern string,
-	count int,
-) (<-chan asynxModels.Event[domainRuntime.ArrowRuntime], func(), error) {
-	return func(
-		string,
-		int,
-	) (<-chan asynxModels.Event[domainRuntime.ArrowRuntime], func(), error) {
-		return ended, func() {}, err
-	}
-}
-
-func readingThen(
-	row domainRuntime.ArrowRuntime,
-	err error,
-	then func(),
-) func(
-	ctx context.Context,
-	id string,
-) (domainRuntime.ArrowRuntime, error) {
-	return func(
-		context.Context,
-		string,
-	) (domainRuntime.ArrowRuntime, error) {
-		then()
-		return row, err
-	}
-}
-
-func next(
-	isOver bool,
-	ended chan asynxModels.Event[domainRuntime.ArrowRuntime],
-	leave func(),
-) func() {
-	if isOver {
-		return func() { ended <- asynxModels.Event[domainRuntime.ArrowRuntime]{} }
-	}
-	return leave
 }

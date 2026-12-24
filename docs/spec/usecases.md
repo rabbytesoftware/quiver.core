@@ -152,7 +152,7 @@ What the runtime repository promises beyond its method names:
 | `MarkReady` | `ready` without an install having run, as for an arrow found already installed. |
 | `SettleDepSync` | Does nothing when there is nothing to clear and nothing to remember. |
 | `Inherit` | The runtime of `from` becomes the one of `to`, and `from` is forgotten. Asked again, it does what is left of it. |
-| `EndRuns` | Every run of a job is ended and waited for. A run of that job that begins later ends at once. |
+| `EndRuns` | Every run of a job is ended and waited for. A run of that job that begins later ends at once. An arrow whose runtime can't be read is skipped with a line in the log. |
 
 Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, method, vars)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. They live in `internal/launch`. The assembler they use is wrapped by `internal/assembler/planned.go`, which adds the steps the wizard plans. Validation errors are mapped to `apperrors.ErrStateViolation`, naming the operation and the state the arrow is in.
 

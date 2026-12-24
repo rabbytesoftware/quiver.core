@@ -14,6 +14,13 @@ type Stopping interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	Until(
+		ctx context.Context,
+		ns domain.Namespace,
+		isOver func(
+			ctx context.Context,
+		) (bool, error),
+	) error
 	Changed(
 		ns domain.Namespace,
 	)
@@ -35,21 +42,33 @@ func (s *stopping) Await(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	changed := s.listen(ns)
-	defer s.leave(ns, changed)
-	for {
+	return s.Until(ctx, ns, func(ctx context.Context) (bool, error) {
 		state, err := s.state(ctx, ns)
 		if err != nil {
-			return fmt.Errorf("await the end of a stop: %w", err)
+			return false, fmt.Errorf("await the end of a stop: %w", err)
 		}
-		if !isStopping(state) {
-			return nil
-		}
+		return !isStopping(state), nil
+	})
+}
+
+func (s *stopping) Until(
+	ctx context.Context,
+	ns domain.Namespace,
+	isOver func(
+		ctx context.Context,
+	) (bool, error),
+) error {
+	changed := s.listen(ns)
+	defer s.leave(ns, changed)
+	over, err := isOver(ctx)
+	for err == nil && !over {
 		err = nextChange(ctx, changed)
 		if err != nil {
 			return err
 		}
+		over, err = isOver(ctx)
 	}
+	return err
 }
 
 func nextChange(
