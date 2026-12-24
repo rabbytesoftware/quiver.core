@@ -21,3 +21,6 @@ Seen at 9e9d9d76: one more for the nesting list above, internal/app/usecases/ext
 
 ## 17:09Z
 Seen at dd95b12f: two tests from this branch still nest 4 levels (tests allow 3): internal/app/repositories/internal/lookup/lookup_test.go:152 and internal/app/repositories/arrow/internal/cataloguing/cataloguing_test.go:646.
+
+## 17:15Z
+A change to the protocol. After you wrote FINISHED or QUESTION, stay reachable: start one background command that fetches the -lead branch of this part once a minute and ends when its hash changes, or after three hours, and end your turn. When it ends with a change, read what was added to LEAD.md, set STATUS to WORKING and do it. (This loop is for the notes only; the rule against polling in tests stays.)
