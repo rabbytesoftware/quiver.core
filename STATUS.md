@@ -1,5 +1,5 @@
-WORKING points of 20:26Z
-2026-12-24T20:27:17Z
+WORKING checks of the points up to 21:00Z
+2026-12-24T21:05:53Z
 
 Open questions: none that stop anything. What I'd like looked at is under "Choices" and "Not certain".
 
