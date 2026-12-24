@@ -211,11 +211,8 @@ func TestVault_LegacyWorkDir_StillUsed(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			nsDir := t.TempDir()
-			v, err := New(t.TempDir(), nsDir, time.Hour)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = v.Close() })
-			legacy := filepath.Join(nsDir, filepath.FromSlash(tc.legacy))
+			v := newTestStore(t)
+			legacy := filepath.Join(v.namespacesPath, filepath.FromSlash(tc.legacy))
 			require.NoError(t, os.MkdirAll(legacy, 0o700))
 
 			dir, err := v.WorkDir(context.Background(), tc.ns)
@@ -228,23 +225,17 @@ func TestVault_LegacyWorkDir_StillUsed(
 func TestVault_NewWorkDir_IsOneFlatSegment(
 	t *testing.T,
 ) {
-	nsDir := t.TempDir()
-	v, err := New(t.TempDir(), nsDir, time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = v.Close() })
+	v := newTestStore(t)
 
 	dir, err := v.WorkDir(context.Background(), "github.com/u/r@feat/x")
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(nsDir, "github.com", "u", "r@feat%2Fx"), dir)
+	assert.Equal(t, filepath.Join(v.namespacesPath, "github.com", "u", "r@feat%2Fx"), dir)
 }
 
 func TestVault_LegacyWorkDir_CaseFoldedSiblingIsNotAdopted(
 	t *testing.T,
 ) {
-	nsDir := t.TempDir()
-	v, err := New(t.TempDir(), nsDir, time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = v.Close() })
+	v := newTestStore(t)
 	lower, err := v.WorkDir(context.Background(), "github.com/u/r@nightly")
 	require.NoError(t, err)
 
