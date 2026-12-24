@@ -1,10 +1,11 @@
 package recording
 
 import (
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
+	"strings"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/note"
@@ -31,26 +32,38 @@ func (r *recording) NoteWriters(
 	}
 	defer func() { _ = root.Close() }()
 
-	r.label.Run, r.label.Writers = r.run, writers
-	return note.Write(root, r.name+labelSuffix, r.label)
+	noted := r.label
+	noted.Run, noted.Writers = r.run, writers
+	if err := note.Write(root, r.name+labelSuffix, noted); err != nil {
+		return fmt.Errorf("recording: writers: %w", err)
+	}
+	r.label = noted
+	return nil
 }
 
 func Written(
 	folder string,
-) (runs []string) {
+) (runs []string, err error) {
 	root, err := os.OpenRoot(folder)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("recording: folder: %w", err)
 	}
 	defer func() { _ = root.Close() }()
 
-	labels, _ := filepath.Glob(filepath.Join(folder, "*"+labelSuffix))
-	for _, path := range labels {
-		read, err := note.Read[label](root, filepath.Base(path))
-		if err != nil || len(read.Writers) == 0 {
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return nil, fmt.Errorf("recording: folder: %w", err)
+	}
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), labelSuffix) {
+			continue
+		}
+		read, unread := note.Read[label](root, entry.Name())
+		err = errors.Join(err, unread)
+		if len(read.Writers) == 0 {
 			continue
 		}
 		runs = append(runs, read.Run)
 	}
-	return runs
+	return runs, err
 }

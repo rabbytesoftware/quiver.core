@@ -29,7 +29,7 @@ func TestNoteWriters_AreKnownAfterwardsWithWhetherTextWasDropped(
 	assert.Equal(t, writers, rec.Writers())
 	assert.Equal(t, writers, again.Writers())
 	assert.True(t, last(t, again, everything).Truncated)
-	assert.Equal(t, []string{"one"}, recording.Written(folder))
+	assertWritten(t, []string{"one"}, folder)
 }
 
 func TestNoteWriters_TheSameAgain_WritesNothing(
@@ -55,7 +55,36 @@ func TestNoteWriters_FolderIsGone_SaysSo(
 	require.NoError(t, os.RemoveAll(folder))
 
 	require.ErrorContains(t, rec.NoteWriters(writers), "recording: folder")
-	assert.Empty(t, recording.Written(folder))
+	_, err := recording.Written(folder)
+	assert.ErrorContains(t, err, "recording: folder")
+}
+
+func TestNoteWriters_CannotBeWritten_TriesAgainWithTheSameList(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	inTheWay := filepath.Join(folder, "one.json.new")
+	rec, _ := create(t, folder, "one")
+	require.NoError(t, os.Mkdir(inTheWay, 0o700))
+
+	require.ErrorContains(t, rec.NoteWriters(writers), "recording: writers")
+	assert.Empty(t, rec.Writers())
+	require.NoError(t, os.Remove(inTheWay))
+	require.NoError(t, rec.NoteWriters(writers))
+
+	assert.Equal(t, writers, rec.Writers())
+	assertWritten(t, []string{"one"}, folder)
+}
+
+func assertWritten(
+	t *testing.T,
+	want []string,
+	folder string,
+) {
+	t.Helper()
+	runs, err := recording.Written(folder)
+	require.NoError(t, err)
+	assert.Equal(t, want, runs)
 }
 
 func TestWritten_OthersAreNotNamed(
@@ -70,5 +99,18 @@ func TestWritten_OthersAreNotNamed(
 		require.NoError(t, os.WriteFile(filepath.Join(folder, name), []byte(text), 0o600))
 	}
 
-	assert.Empty(t, recording.Written(folder))
+	runs, err := recording.Written(folder)
+	require.ErrorContains(t, err, "note: read two.json")
+	assert.Empty(t, runs)
+}
+
+func TestWritten_FolderHasTheSignsOfAPattern_IsFoundAllTheSame(
+	t *testing.T,
+) {
+	folder := filepath.Join(t.TempDir(), "a[b")
+	require.NoError(t, os.Mkdir(folder, 0o700))
+	rec, _ := create(t, folder, "one")
+	require.NoError(t, rec.NoteWriters(writers))
+
+	assertWritten(t, []string{"one"}, folder)
 }

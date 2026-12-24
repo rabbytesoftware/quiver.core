@@ -49,7 +49,9 @@ func (a *archive) stillWritten(
 	folder string,
 	last *held,
 ) (left []*held) {
-	for _, id := range recording.Written(folder) {
+	written, err := recording.Written(folder)
+	warn(err)
+	for _, id := range written {
 		run, err := load(folder, id, a.half)
 		warn(err)
 		isLast := last != nil && last.ID == id
