@@ -302,7 +302,7 @@ repositories/<name>/
     commands/            ← one file per Asynx command
     store/               ← read-model store (GORM)
       internal/
-        storage/         ← GORM models + view structs
+        storage/         ← GORM models + view structs (arrow: one file per concern: loading, writing, parent row, search, deleting)
         projections/     ← Asynx projections → update read model
     upcasters/           ← Asynx event upcasters (schema migration)
     reactions.go         ← internal Asynx subscriptions
@@ -311,7 +311,7 @@ repositories/<name>/
     mocks/               ← test doubles for this repository
 ```
 
-`repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync and the stop/uninstall cascades. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, `internal/cataloguing/` adding and removing a row and marking it as asked for by the user, `internal/validation/` the answer about a manifest, `internal/versioncheck/` one version check and the outdated badge it leaves, and `internal/watch/` the periodic version check.
+`repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync and the stop/uninstall cascades. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, `internal/cataloguing/` adding and removing a row and marking it as asked for by the user, `internal/validation/` the answer about a manifest, `internal/versioncheck/` one version check and the outdated badge it leaves, and `internal/watch/` the periodic version check. Its `internal/store/` answers through one folder per question under `store/internal/`: `listing/` the catalog's list, `catalogued/` the row a namespace names, `detail/` the detail view and the preview of what has no row, `uncatalogued/` the manifest of a namespace with no row, resolved once for everyone who asks at the same time, `search/` the catalog's search, and `versionclaim/` who may run the passive version check. `store/` itself keeps the interface, the vault and manifold resolution (`resolver.go`, `held.go`) and the selectors (`selector.go`).
 
 In the runtime repository, `internal/launch/` holds the Begin* commands and the errors they answer with, `internal/draining/` the count of one-shot drains a shutdown waits for, and `internal/assembler/` what a run is made of (`planned.go` adds the exposed entries to it).
 
