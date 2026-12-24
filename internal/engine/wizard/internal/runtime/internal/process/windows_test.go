@@ -8,11 +8,15 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 )
 
 func runShellWrapped(
@@ -150,4 +154,20 @@ func TestWindowsShellCommandLine_GoEscapingWouldMangleTheProbe(t *testing.T) {
 	if got := windowsShellCommandLine([]string{desktopProbe}); strings.Contains(got, `\"`) {
 		t.Errorf("windowsShellCommandLine() = %s, want the command's own quotes left alone", got)
 	}
+}
+
+func TestStartedBy_OnlyItsOwnChildren(
+	t *testing.T,
+) {
+	begun := time.Unix(100, 0)
+	child := domainRuntime.ProcessID{PID: 8, Birth: "child"}
+	running := []proclist.Entry{
+		{ProcessID: child, Parent: 4, StartedAt: begun.Add(time.Second)},
+		{ProcessID: domainRuntime.ProcessID{PID: 12}, Parent: 8, StartedAt: begun.Add(time.Second)},
+		{ProcessID: domainRuntime.ProcessID{PID: 16}, Parent: 4, StartedAt: begun.Add(-time.Second)},
+	}
+
+	children := startedBy(4, begun, running)
+
+	assert.Equal(t, []domainRuntime.Process{{Family: domainRuntime.Family{ProcessID: child}}}, children)
 }

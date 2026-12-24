@@ -3,8 +3,11 @@
 package process
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"syscall"
+	"time"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
@@ -29,4 +32,14 @@ func hold(
 	_ domainRuntime.Process,
 ) (func(), error) {
 	return func() {}, nil
+}
+
+func (p *baseProcess) endUnidentified(
+	_ context.Context,
+	_ time.Time,
+) error {
+	if err := syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL); err != nil {
+		return fmt.Errorf("process: end the group of %d: %w", p.cmd.Process.Pid, err)
+	}
+	return nil
 }

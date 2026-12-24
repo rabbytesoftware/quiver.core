@@ -3,15 +3,19 @@
 package process
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/job"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 )
 
 func argsOf(
@@ -56,4 +60,35 @@ func awaitFirst(
 		return fmt.Errorf("process: wait for %d: %w", pid, err)
 	}
 	return nil
+}
+
+func (p *baseProcess) endUnidentified(
+	ctx context.Context,
+	begun time.Time,
+) error {
+	pid := p.cmd.Process.Pid
+	err := p.cmd.Process.Kill()
+	running, unread := proclist.New().List(ctx)
+	if unread != nil {
+		return errors.Join(err, fmt.Errorf("process: who %d started: %w", pid, unread))
+	}
+	for _, child := range startedBy(pid, begun, running) {
+		err = errors.Join(err, p.end(ctx, child))
+	}
+	return err
+}
+
+func startedBy(
+	pid int,
+	begun time.Time,
+	running []proclist.Entry,
+) []domainRuntime.Process {
+	var children []domainRuntime.Process
+	for _, entry := range running {
+		if entry.Parent != pid || entry.StartedAt.Before(begun) {
+			continue
+		}
+		children = append(children, domainRuntime.Process{Family: domainRuntime.Family{ProcessID: entry.ProcessID}})
+	}
+	return children
 }

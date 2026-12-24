@@ -2,6 +2,7 @@ package process
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/browser"
@@ -200,6 +202,130 @@ func TestNew_CannotBeRecognised_DoesNotStayRunning(
 	require.ErrorIs(t, err, os.ErrPermission)
 	require.True(t, started.IsIdentified())
 	assert.False(t, list.IsRunning(started))
+}
+
+func leavesOneThatPrints() *models.Config {
+	if runtime.GOOS == "windows" {
+		return shell("ping -t 127.0.0.1")
+	}
+	return shell("(echo here; exec tail -f /dev/null) & wait")
+}
+
+func TestNew_CannotBeRecognised_EndsWhatItStartedToo(
+	t *testing.T,
+) {
+	printed, out, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = printed.Close() })
+	config := leavesOneThatPrints()
+	config.Output = out
+	blind := func(
+		int,
+	) (domainRuntime.ProcessID, error) {
+		_, err := printed.Read(make([]byte, 1))
+		return domainRuntime.ProcessID{}, errors.Join(os.ErrPermission, err)
+	}
+
+	_, err = New(t.Context(), config, domainRuntime.Family{}, blind, open)
+
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.NoError(t, out.Close())
+	_, err = io.Copy(io.Discard, printed)
+	assert.NoError(t, err)
+}
+
+func TestNew_CancelledWhileItCannotBeRecognised_Returns(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(t.Context())
+	asked := make(chan struct{})
+	proc := newBaseProcess(ctx, longRunning(), open)
+	kill := proc.cmd.Cancel
+	proc.cmd.Cancel = func() error {
+		close(asked)
+		return kill()
+	}
+	blind := func(
+		int,
+	) (domainRuntime.ProcessID, error) {
+		cancel()
+		<-asked
+		return domainRuntime.ProcessID{}, os.ErrPermission
+	}
+
+	assert.ErrorIs(t, proc.start(ctx, blind), os.ErrPermission)
+}
+
+func TestWait_ItsEndIsSeenBeforeItsTime_SaysWhetherWeEndedIt(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		cause    error
+		isKilled bool
+		want     error
+	}{
+		"nobody ended it":                {nil, false, nil},
+		"Core ends and killed it":        {shutdown.ErrEnding, true, context.Canceled},
+		"Core ends and it went on":       {shutdown.ErrEnding, false, nil},
+		"a person cancelled":             {context.Canceled, true, context.Canceled},
+		"a person cancelled as it ended": {context.Canceled, false, context.Canceled},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			over := make(chan struct{})
+			close(over)
+			ended := &baseProcess{done: over}
+			ended.isKilled.Store(tc.isKilled)
+			if tc.cause != nil {
+				cancel(tc.cause)
+			}
+
+			assert.Equal(t, tc.want, ended.Wait(quietlyOver{Context: ctx}, unmoved(t)))
+		})
+	}
+}
+
+func TestLeft_ItCannotBeKilled_NamesIt(
+	t *testing.T,
+) {
+	started := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 7, Birth: "born"}}}
+	stubborn := &baseProcess{open: openUndying, current: started, done: make(chan struct{})}
+
+	assert.Equal(t, []domainRuntime.ProcessID{started.ProcessID}, stubborn.Left())
+}
+
+func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		before func(
+			process *baseProcess,
+		)
+		want bool
+	}{
+		"the first one runs":    {func(*baseProcess) {}, true},
+		"the first one is over": {(*baseProcess).noteFirstOver, false},
+	}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(shutdown.ErrEnding)
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			process := &baseProcess{patience: time.Minute}
+			tc.before(process)
+
+			process.noteKilled(ctx)
+
+			assert.Equal(t, tc.want, process.isKilled.Load())
+		})
+	}
 }
 
 func TestKill_CannotBeSignalled_SaysSo(

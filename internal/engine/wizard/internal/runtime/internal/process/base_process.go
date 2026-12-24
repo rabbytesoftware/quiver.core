@@ -37,12 +37,12 @@ type baseProcess struct {
 	done    chan struct{}
 	left    []domainRuntime.ProcessID
 
-	isFirstOver atomic.Bool
-	isKilled    atomic.Bool
+	isKilled atomic.Bool
 
-	mu       sync.RWMutex
-	current  domainRuntime.Process
-	exitCode int
+	mu          sync.RWMutex
+	isFirstOver bool
+	current     domainRuntime.Process
+	exitCode    int
 }
 
 func New(
@@ -105,16 +105,14 @@ func (p *baseProcess) start(
 	ctx context.Context,
 	identify Identify,
 ) error {
-	defer close(p.known)
+	begun := time.Now()
 	if err := p.cmd.Start(); err != nil {
 		return fmt.Errorf("process: start: %w", err)
 	}
 
 	identity, err := identify(p.cmd.Process.Pid)
 	if err != nil {
-		err = errors.Join(fmt.Errorf("process: identify: %w", err), p.cmd.Process.Kill())
-		_ = p.cmd.Wait()
-		return err
+		return p.giveUp(ctx, begun, err)
 	}
 	p.started.ProcessID, p.started.Group = identity, identity.PID
 	p.current = p.started
@@ -122,21 +120,55 @@ func (p *baseProcess) start(
 	if err != nil {
 		slog.WarnContext(ctx, "wizard: what a program starts can be told only by who started it", "pid", identity.PID, "err", err)
 	}
+	close(p.known)
 	go p.watchExit(ctx, release)
 	return nil
+}
+
+func (p *baseProcess) giveUp(
+	ctx context.Context,
+	begun time.Time,
+	cause error,
+) error {
+	err := errors.Join(fmt.Errorf("process: identify: %w", cause), p.endUnidentified(ctx, begun))
+	close(p.known)
+	_ = p.cmd.Wait()
+	return err
 }
 
 func (p *baseProcess) kill(
 	ctx context.Context,
 ) error {
 	<-p.known
-	if p.patience > 0 && p.isFirstOver.Load() && isToGoOnWithoutUs(ctx) {
+	p.noteKilled(ctx)
+	if !p.isKilled.Load() {
 		return nil
 	}
-	p.isKilled.Store(true)
+	return p.end(ctx, p.latest())
+}
+
+func (p *baseProcess) noteKilled(
+	ctx context.Context,
+) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	isToGoOn := p.patience > 0 && p.isFirstOver && isToGoOnWithoutUs(ctx)
+	p.isKilled.Store(!isToGoOn)
+}
+
+func (p *baseProcess) noteFirstOver() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.isFirstOver = true
+}
+
+func (p *baseProcess) end(
+	ctx context.Context,
+	process domainRuntime.Process,
+) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelGrace)
 	defer cancel()
-	err := p.open(p.latest()).Signal(ctx, domainstep.SignalKindKill)
+	err := p.open(process).Signal(ctx, domainstep.SignalKindKill)
 	if errors.Is(err, program.ErrNotRunning) {
 		return nil
 	}
@@ -158,8 +190,14 @@ func (p *baseProcess) Left() []domainRuntime.ProcessID {
 	case <-p.done:
 		return p.left
 	default:
-		return nil
+		return p.stillThere()
 	}
+}
+
+func (p *baseProcess) stillThere() []domainRuntime.ProcessID {
+	all := p.open(p.latest())
+	all.Look()
+	return all.Present()
 }
 
 func (p *baseProcess) latest() domainRuntime.Process {
@@ -200,18 +238,21 @@ func (p *baseProcess) next(
 ) (isOver bool, err error) {
 	select {
 	case <-p.done:
-		return true, nil
+		return true, p.howItEnded(ctx)
 	case process := <-p.moved:
 		moved(process)
 		return false, nil
 	case <-ctx.Done():
-		return true, p.afterItsTime(ctx)
+		return true, p.howItEnded(ctx)
 	}
 }
 
-func (p *baseProcess) afterItsTime(
+func (p *baseProcess) howItEnded(
 	ctx context.Context,
 ) error {
+	if ctx.Err() == nil {
+		return nil
+	}
 	if p.isOverWithoutUs() && isToGoOnWithoutUs(ctx) {
 		return nil
 	}
@@ -237,7 +278,7 @@ func (p *baseProcess) watchExit(
 	if err := awaitFirst(p.started.PID); err != nil {
 		slog.WarnContext(ctx, "wizard: the end of a program is looked for instead of waited for", "pid", p.started.PID, "err", err)
 	}
-	p.isFirstOver.Store(true)
+	p.noteFirstOver()
 	p.awaitRest(ctx)
 	_ = p.cmd.Wait()
 
