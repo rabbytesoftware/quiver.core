@@ -52,7 +52,7 @@ Only the Wizard imports it.
 | `Identify(pid) → ProcessID` | Who has the number now. `ErrNobody` means that it is free; any other error is somebody who can't be read. |
 | `BeganAt(pid) → (Time, error)` | When the process that has the number began, by the clock. `ErrNobody` only when the system says that there is none or that it has ended; an answer that can't be read is another error. |
 | `TakenSince(pid) → (Time, error)` | A number that was saved before then has been given anew: the start of process 1 on Linux, which is that of the machine or the container, the start of the process elsewhere. |
-| `Successors(Process) → ([]Entry, error)` | Who runs in the group of a process and began after the first one of its run. Nobody when that began before the machine started, on Linux before process 1 did, and nobody on Windows. |
+| `Successors(Process) → ([]Entry, error)` | Who runs in the group of a process and began after the first one of its run. Nobody when that began before the machine started, on Linux before process 1 did, and nobody on Windows. On Linux it is an error, and nobody is taken up, when process 1 can't be read, as under `hidepid`. |
 | `PlacesOf(pid) → []string` | The absolute paths a process can be known by: those among the arguments of its command line, and the folder it works in, which Windows doesn't say. |
 | `IsTaken(pid) → bool` | Whether the number is in use, by whomever, also by one that can't be read. Only for rows an older version saved without a birth. |
 | `Running(ctx) → ([]Entry, error)` | One list of every program the user can see: identity, start time and path. |
