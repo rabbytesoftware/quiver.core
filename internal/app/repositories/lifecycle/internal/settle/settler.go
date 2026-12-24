@@ -46,6 +46,7 @@ type Settler interface {
 	) error
 	Adopted(
 		arrow domain.Namespace,
+		commit string,
 	)
 	Answered()
 	IsDecided(
@@ -300,27 +301,38 @@ func (s *settler) Record(
 	if err != nil {
 		return fmt.Errorf("update: read %s to record its version: %w", ns, err)
 	}
-	isThere := row.Resolved.Commit == target.Commit
-	if !isThere && !s.handover.isOf(ns) {
+	if s.handover.isOf(ns) && s.handover.runs() != target.Commit {
+		return s.recordInterrupted(ctx, row, target)
+	}
+	if row.Resolved.Commit != target.Commit {
 		err = s.arrow.Advance(ctx, ns, target, s.manifests.Target(ns, target))
 	}
 	if err != nil {
 		return fmt.Errorf("update: advance %s: %w", ns, err)
 	}
 	s.forgetInstalled(ctx, ns)
-	if err := s.reconciled(ctx, ns); err != nil {
+	return s.reconciled(ctx, ns)
+}
+
+func (s *settler) recordInterrupted(
+	ctx context.Context,
+	row *domain.Arrow,
+	target domain.Available,
+) error {
+	if err := s.stageInstalled(ctx, row.Namespace); err != nil {
 		return err
 	}
-	if !isThere && s.handover.isOf(ns) {
-		return fmt.Errorf("update of %s: it runs %s and not %s: %w", ns, row.Resolved.Ref, target.Ref, apperrors.ErrInterrupted)
+	if err := s.reconciled(ctx, row.Namespace); err != nil {
+		return err
 	}
-	return nil
+	return fmt.Errorf("update of %s: %s runs and not %s: %w", row.Namespace, s.handover.runs(), target.Commit, apperrors.ErrInterrupted)
 }
 
 func (s *settler) Adopted(
 	arrow domain.Namespace,
+	commit string,
 ) {
-	s.handover.adopted(arrow)
+	s.handover.adopted(arrow, commit)
 }
 
 func (s *settler) Answered() {

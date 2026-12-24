@@ -68,7 +68,7 @@ func (c *Container) Start(
 	if err := selfarrow.EnsureRegistered(ctx, c.repos.Arrow, c.repos.Runtime, c.version, c.commit, channel); err != nil {
 		slog.WarnContext(ctx, "app: self-registration failed", "err", err)
 	}
-	c.repos.Lifecycle.StartJobs(ctx, selfarrow.Adopted(c.version))
+	c.repos.Lifecycle.StartJobs(ctx, selfarrow.Adopted(c.version), c.commit)
 	c.repos.Arrow.WatchVersions(ctx)
 	c.repos.Runtime.WatchApps(ctx)
 }

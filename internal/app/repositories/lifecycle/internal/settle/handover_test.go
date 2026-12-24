@@ -15,10 +15,9 @@ func TestHandover_HasBegun(
 	t *testing.T,
 ) {
 	tests := map[string]handoverCase{
-		"Core left":      {func(h *handover, _ context.CancelFunc) { h.leave() }, true, 0},
-		"nobody waits":   {func(_ *handover, giveUp context.CancelFunc) { giveUp() }, true, 0},
-		"Core goes on":   {func(*handover, context.CancelFunc) {}, false, handoverTimeout},
-		"Core left once": {func(h *handover, _ context.CancelFunc) { h.leave(); h.leave() }, true, 0},
+		"Core left":    {leaving, true, 0},
+		"nobody waits": {givingUp, true, 0},
+		"Core goes on": {goingOn, false, handoverTimeout},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(
@@ -30,7 +29,10 @@ func TestHandover_HasBegun(
 }
 
 type handoverCase struct {
-	moment func(h *handover, giveUp context.CancelFunc)
+	moment func(
+		h *handover,
+		giveUp context.CancelFunc,
+	)
 	want   bool
 	waited time.Duration
 }
@@ -47,16 +49,39 @@ func (c handoverCase) check(
 	assert.Equal(t, c.waited, time.Since(began))
 }
 
+func leaving(
+	h *handover,
+	_ context.CancelFunc,
+) {
+	h.leave()
+	h.leave()
+}
+
+func givingUp(
+	_ *handover,
+	giveUp context.CancelFunc,
+) {
+	giveUp()
+}
+
+func goingOn(
+	*handover,
+	context.CancelFunc,
+) {
+}
+
 func TestHandover_IsDecided(
 	t *testing.T,
 ) {
 	h := newHandover()
 	assert.True(t, h.isDecided(rollingRow), "nothing was adopted")
 
-	h.adopted(rollingRow)
+	h.adopted(rollingRow, "c1")
 
 	assert.False(t, h.isDecided(rollingRow))
 	assert.True(t, h.isDecided(domain.Namespace("github.com/user/another@stable")))
 	h.answer()
 	assert.True(t, h.isDecided(rollingRow))
+	h.adopted(rollingRow, "")
+	assert.False(t, h.isDecided(rollingRow), "nobody knows what runs")
 }

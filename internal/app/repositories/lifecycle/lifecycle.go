@@ -77,6 +77,7 @@ type Lifecycle interface {
 	StartJobs(
 		ctx context.Context,
 		adopted domain.Namespace,
+		commit string,
 	)
 	Answered()
 	StopJobs(
@@ -287,8 +288,9 @@ func isUninstalled(
 func (l *lifecycle) StartJobs(
 	ctx context.Context,
 	adopted domain.Namespace,
+	commit string,
 ) {
-	l.settler.Adopted(adopted)
+	l.settler.Adopted(adopted, commit)
 	l.jobs.Start(ctx)
 }
 

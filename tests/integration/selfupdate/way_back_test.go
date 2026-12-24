@@ -17,6 +17,17 @@ const (
 	newBuild  = "stable-26.5.2"
 )
 
+type wayBack struct {
+	end    func(env *kit.Env)
+	health func(
+		ctx context.Context,
+		running *kit.Env,
+	) error
+	isUnregistered bool
+	build          string
+	stage          string
+}
+
 func updatingTo(
 	version string,
 ) []byte {
@@ -26,27 +37,42 @@ func updatingTo(
 }
 
 func (s *SelfUpdateSuite) TestSelfUpdate_TheJobTheRowAndTheFileSayWhichBuildRuns() {
-	healthy := func(ctx context.Context, running *kit.Env) error { return running.CLIClient(s.T()).Health(ctx) }
-	silent := func(context.Context, *kit.Env) error { return assert.AnError }
-	for name, tc := range map[string]struct {
-		end    func(env *kit.Env)
-		health func(ctx context.Context, running *kit.Env) error
-		build  string
-		stage  string
-	}{
-		"the new build is healthy":                  {(*kit.Env).CloseWithoutKilling, healthy, newBuild, "done"},
-		"the new build is healthy after a crash":    {(*kit.Env).CloseCrashing, healthy, newBuild, "done"},
-		"the new build ends before it answers":      {(*kit.Env).CloseWithoutKilling, silent, oldBuild, "failed"},
-		"the way back after a crash of the old one": {(*kit.Env).CloseCrashing, silent, oldBuild, "failed"},
+	left, crashed := (*kit.Env).CloseWithoutKilling, (*kit.Env).CloseCrashing
+	for name, tc := range map[string]wayBack{
+		"the new build is healthy":                  {left, s.healthy, false, newBuild, "done"},
+		"the new build is healthy after a crash":    {crashed, s.healthy, false, newBuild, "done"},
+		"the new build can't register itself":       {left, s.healthy, true, newBuild, "done"},
+		"the new build ends before it answers":      {left, s.silent, false, oldBuild, "failed"},
+		"the way back after a crash of the old one": {crashed, s.silent, false, oldBuild, "failed"},
+		"the build that is back can't register":     {left, s.silent, true, oldBuild, "failed"},
 	} {
-		s.Run(name, func() {
-			core := s.updatedCore()
-			defer s.Repos.Delete(selfNamespace)
-
-			swapped := core.swap(tc.end, tc.health)
-
-			s.Equal(tc.build == newBuild, swapped == nil, "%v", swapped)
-			s.Equal([]string{tc.stage, core.commits[tc.build], tc.build}, core.says())
-		})
+		s.Run(name, func() { s.checkWayBack(tc) })
 	}
+}
+
+func (s *SelfUpdateSuite) checkWayBack(
+	tc wayBack,
+) {
+	core := s.updatedCore()
+	defer s.Repos.Delete(selfNamespace)
+	core.isUnregistered = tc.isUnregistered
+
+	swapped := core.swap(tc.end, tc.health)
+
+	s.Equal(tc.build == newBuild, swapped == nil, "%v", swapped)
+	s.Equal([]string{tc.stage, core.commits[tc.build], tc.build}, core.says())
+}
+
+func (s *SelfUpdateSuite) healthy(
+	ctx context.Context,
+	running *kit.Env,
+) error {
+	return running.CLIClient(s.T()).Health(ctx)
+}
+
+func (s *SelfUpdateSuite) silent(
+	context.Context,
+	*kit.Env,
+) error {
+	return assert.AnError
 }

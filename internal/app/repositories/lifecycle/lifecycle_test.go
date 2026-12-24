@@ -64,7 +64,7 @@ func (h *harness) start(
 	t.Helper()
 	require.NoError(t, h.lc.Start())
 	h.follow(t)
-	h.lc.StartJobs(context.Background(), "quiver/core")
+	h.lc.StartJobs(context.Background(), "quiver/core", "c1")
 	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
 }
 
@@ -235,7 +235,7 @@ func TestLifecycle_AProcessThatEndedLate_StopsUnneededServicesAndWakesTheJobs(
 	job := downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbUpdate, Stage: downloadjob.StageQueued}
 	require.NoError(t, h.queue.Enqueue(t.Context(), job))
 	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
-	h.lc.StartJobs(context.Background(), "quiver/core")
+	h.lc.StartJobs(context.Background(), "quiver/core", "c1")
 	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
 	current.Store(&domainRuntime.ArrowRuntime{Ref: row})
 
@@ -474,7 +474,7 @@ func TestLifecycle_CoreLeavesAfterItsOwnUpdateRan_TheNextStartSaysHowItWentOnceI
 		assert.Equal(t, downloadjob.StageInstalling, s.lastStage(t))
 
 		next := lifecycle.New(s.catalog, s.runtime, &mocks.MockGraph{}, s.queue, s.root)
-		next.StartJobs(context.Background(), row.BareNamespace())
+		next.StartJobs(context.Background(), row.BareNamespace(), "c1")
 		synctest.Wait()
 		assert.Equal(t, downloadjob.StageInstalling, s.lastStage(t), "what started can still be taken back")
 		next.Answered()
@@ -509,7 +509,7 @@ func updatedCore(
 	s := servingBehind(t, router)
 	require.NoError(t, s.lc.Start())
 	s.follow(t)
-	s.lc.StartJobs(context.Background(), row.BareNamespace())
+	s.lc.StartJobs(context.Background(), row.BareNamespace(), "c1")
 	_, _, err := s.lc.Update(t.Context(), row, nil)
 	require.NoError(t, err)
 	synctest.Wait()

@@ -773,33 +773,55 @@ func advancedWith(
 	return got
 }
 
-func TestRecord_ARowThatWasAdopted_SaysWhatRuns(
+func TestRecord_ARowThatWasAdopted_FollowsTheBuildThatRuns(
 	t *testing.T,
 ) {
 	tests := map[string]struct {
-		commit string
-		badge  error
-		want   error
+		runs  string
+		row   string
+		badge error
+		want  error
+		log   []string
 	}{
-		"the build before the update runs": {"c1", nil, apperrors.ErrInterrupted},
-		"the target runs":                  {"c2", nil, nil},
-		"its badge can't be written yet":   {"c1", assert.AnError, assert.AnError},
+		"the build before the update runs":    {"c1", "c1", nil, apperrors.ErrInterrupted, []string{"restore c1", "reconcile badge"}},
+		"the target runs":                     {"c2", "c2", nil, nil, []string{"reconcile badge"}},
+		"the target runs, but wasn't adopted": {"c2", "c1", nil, nil, []string{"advance c2", "reconcile badge"}},
+		"its badge can't be written yet":      {"c1", "c1", assert.AnError, assert.AnError, []string{"restore c1", "reconcile badge"}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
 			a, rt, log := commitFixture(true, nil)
-			a.GetFn = installedAt(tc.commit)
+			a.GetFn = installedAt(tc.row)
 			rt.ReconcileVersionBadgeFn = adding(log, "reconcile badge", tc.badge)
 			uc := newUC(a, rt, &mocks.MockGraph{})
-			uc.settler.Adopted(rollingRow.BareNamespace())
+			uc.settler.Adopted(rollingRow.BareNamespace(), tc.runs)
 
 			require.ErrorIs(t, uc.settler.Record(t.Context(), rollingRow, rollingTarget()), tc.want)
 
-			assert.Equal(t, []string{"reconcile badge"}, log.all(), "nothing is recorded over what was adopted")
+			assert.Equal(t, tc.log, log.all())
 		})
 	}
+}
+
+func TestRecord_WhatIsInstalledCannotBeRestoredYet_IsAskedAgain(
+	t *testing.T,
+) {
+	a, rt, log := commitFixture(true, nil)
+	a.StageTargetFn = func(
+		context.Context,
+		domain.Namespace,
+		manifest.Fetched,
+	) (*domain.Arrow, error) {
+		return nil, assert.AnError
+	}
+	uc := newUC(a, rt, &mocks.MockGraph{})
+	uc.settler.Adopted(rollingRow, "c1")
+
+	require.ErrorIs(t, uc.settler.Record(t.Context(), rollingRow, rollingTarget()), assert.AnError)
+
+	assert.Empty(t, log.all())
 }
 
 func TestOnUpdateEnded_ARowThatWasAdopted_IsLeftToTheBuildThatRunsNext(
@@ -831,7 +853,7 @@ func (s settlingAdopted) check(
 ) {
 	a, rt, log := commitFixture(true, nil)
 	uc := newUC(a, rt, &mocks.MockGraph{})
-	uc.settler.Adopted(s.adopted)
+	uc.settler.Adopted(s.adopted, "c1")
 	s.moment(uc.settler)
 	uc.targets.Put(rollingRow, rollingTarget())
 	outcome, stop := uc.settler.Outcome(rollingRow)

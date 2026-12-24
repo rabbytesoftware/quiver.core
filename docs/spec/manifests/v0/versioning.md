@@ -706,11 +706,14 @@ The row that a start adopts (§10.2), quiver.core's own, is the one exception to
 daemon is replaced (§10.3), and until the new daemon has answered, the swap can still be rolled back. So the daemon that
 ran the update never records it and never calls its job `done`: the settling waits, and when the daemon ends, the job stays
 `installing`. If nothing takes over within a minute, the installed manifest is put back and the job is `failed` with
-`interrupted`. The build that runs next adopts its own state, and that row is the fact: nothing is recorded over it. Once
-that daemon has answered `GET /v0/health` with `ok`, which is what the updater waits for, the job is concluded with one write: `done`
-when the row has the target's commit, and `failed` with `interrupted` when it hasn't. A new daemon that ends before it
-answered leaves the job to the build that is put back. The container says which row that is (`Lifecycle.StartJobs`), and
-the API when Core has answered (`Lifecycle.Answered`); the lifecycle knows only that the row was adopted.
+`interrupted`. The build that runs next adopts its own state. Once that daemon has answered `GET /v0/health` with `ok`,
+which is what the updater waits for, the job is concluded with one write, by the commit of the build that runs and not by
+the row, because an adoption can fail: `done` when it is the target's commit, which is then recorded if the row doesn't say
+so yet, and `failed` with `interrupted` when it is another, with the installed manifest put back. A build that doesn't know
+its own commit can't tell: it records and deletes nothing, and the job stays `installing` for a build that can, or until a
+person cancels it. A new daemon that ends before it answered leaves the job to the build that is put back. The container
+says which row that is and what runs (`Lifecycle.StartJobs`), and the API when Core has answered (`Lifecycle.Answered`);
+the lifecycle knows only that the row was adopted.
 
 ---
 
@@ -835,8 +838,8 @@ swap to clear. Steps are logged to `logs/self-update.log`.
 
 `quiver update` follows the job across the swap. When the download list closes, it waits up to four minutes for Core to
 answer again, follows the job there to its end, and says which version the row is at. The same holds for a connection that
-broke while Core went on. When Core doesn't answer, it says that the connection was lost and that the update may have gone
-on, and exits with a failure.
+broke while Core went on, and for an install or an update of any arrow. When Core doesn't answer, it says that the
+connection was lost, that the outcome is unknown and that it may have gone on, and exits with a failure.
 
 The release workflows name their tags with `.github/scripts/release-tag.sh`, pinned by
 `tests/releasetags`. A `beta/<series>` branch must name a calendar series (`26.5`) or a date

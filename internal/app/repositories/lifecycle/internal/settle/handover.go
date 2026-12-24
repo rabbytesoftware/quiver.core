@@ -12,7 +12,7 @@ import (
 const handoverTimeout = time.Minute
 
 type handover struct {
-	arrow    atomic.Pointer[domain.Namespace]
+	adoption atomic.Pointer[adoption]
 	answered atomic.Bool
 	left     chan struct{}
 	leaving  sync.Once
@@ -24,16 +24,20 @@ func newHandover() *handover {
 
 func (h *handover) adopted(
 	arrow domain.Namespace,
+	commit string,
 ) {
-	bare := arrow.BareNamespace()
-	h.arrow.Store(&bare)
+	h.adoption.Store(&adoption{arrow: arrow.BareNamespace(), commit: commit})
 }
 
 func (h *handover) isOf(
 	ns domain.Namespace,
 ) bool {
-	adopted := h.arrow.Load()
-	return adopted != nil && ns.BareNamespace() == *adopted
+	adopted := h.adoption.Load()
+	return adopted != nil && ns.BareNamespace() == adopted.arrow
+}
+
+func (h *handover) runs() string {
+	return h.adoption.Load().commit
 }
 
 func (h *handover) answer() {
@@ -43,7 +47,7 @@ func (h *handover) answer() {
 func (h *handover) isDecided(
 	ns domain.Namespace,
 ) bool {
-	return !h.isOf(ns) || h.answered.Load()
+	return !h.isOf(ns) || (h.answered.Load() && h.runs() != "")
 }
 
 func (h *handover) leave() {

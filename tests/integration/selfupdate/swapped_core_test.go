@@ -21,6 +21,8 @@ type swappedCore struct {
 	commits map[string]string
 	running *kit.Env
 	jobID   string
+
+	isUnregistered bool
 }
 
 func (s *SelfUpdateSuite) updatedCore() *swappedCore {
@@ -41,7 +43,10 @@ func (s *SelfUpdateSuite) updatedCore() *swappedCore {
 
 func (c *swappedCore) swap(
 	end func(env *kit.Env),
-	health func(ctx context.Context, running *kit.Env) error,
+	health func(
+		ctx context.Context,
+		running *kit.Env,
+	) error,
 ) error {
 	release := filepath.Join(c.suite.T().TempDir(), "quiver-new")
 	c.suite.Require().NoError(os.WriteFile(release, []byte(newBuild), 0o600))
@@ -70,8 +75,17 @@ func (c *swappedCore) start(
 	}
 	c.running = kit.BuildEnv(c.suite.T(), c.suite.Repos, c.suite.CollectionRepos, c.home,
 		kit.WithBuild(string(build), c.commits[string(build)], "stable"),
-		kit.WithManifoldWrapper(func(inner manifold.Manifold) manifold.Manifold { return noVersionCheck{Manifold: inner} }))
+		kit.WithManifoldWrapper(c.offline))
 	return startedCore{Env: c.running}, nil
+}
+
+func (c *swappedCore) offline(
+	inner manifold.Manifold,
+) manifold.Manifold {
+	if c.isUnregistered {
+		return unregistered{noVersionCheck{Manifold: inner}}
+	}
+	return noVersionCheck{Manifold: inner}
 }
 
 func (c *swappedCore) says() []string {

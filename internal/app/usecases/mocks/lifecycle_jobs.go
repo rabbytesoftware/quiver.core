@@ -78,6 +78,7 @@ func (m *MockLifecycleJobs) CancelJob(
 func (m *MockLifecycleJobs) StartJobs(
 	context.Context,
 	domain.Namespace,
+	string,
 ) {
 }
 
