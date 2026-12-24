@@ -3,3 +3,9 @@ A change to the protocol. STATUS.md may have more than two lines: after a blank 
 
 ## 16:46Z
 Your question on recovery_row.go, lifecycle: yes. A step of an install or an update that outlived Core is ended, with an interface or without one, in the background as today; the row leaves `updating` or `installing` only after that end, and the job is concluded and the manifest put back only then. If the process can't be ended, the log says so and it goes on as with an interface. An uninstall stays as it is. An app the arrow only placed on the machine, or a program that isn't the step's own, isn't touched: only the process on record, by number and birth. Killed tests for install and update without an interface, and docs/spec where the table of what happens after a crash is.
+
+## 16:47Z
+Checked af54840c (the merge and the two commits after it). Two things to fix:
+
+1. A test was lost in the merge: `TestOnRuntimeEnded_AStopThatFailedIsNotAskedAgain` (the merged side had it in `lifecycle/internal/deps/services_test.go`). The guard it covered is still in `internal/app/repositories/lifecycle/internal/deps/reactions.go` (`OnRuntimeEnded` returns for a `running` row), and no test in `reactions_test.go` covers it now. It belongs in `reactions_test.go`.
+2. Nesting over the limit: `lifecycle/internal/jobrunner/recovery.go:68` (`restoreOnce`) and `:123` (`conclude`) are at depth 3 outside a loop guard (a closure inside an `if`); `runtime/internal/recovery_row_test.go:641` (`TestRecover_ACutOffUninstall_GoesByWhoWantedTheArrow`) is at depth 4 in a test.
