@@ -8,7 +8,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
-	"github.com/rabbytesoftware/quiver.core/internal/api/libs/apierr"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
@@ -34,8 +33,6 @@ func New(
 	return &Handlers{svc: svc, disc: disc}
 }
 
-// Search matches arrows known to this machine.
-//
 // @Summary      Search arrows
 // @Description  Searches everything this machine already knows about: arrows installed, arrows pulled in as dependencies, arrows from followed collections, and every arrow Quiver has resolved recently. The search is offline and always answers — it never reaches the network.
 // @Description
@@ -55,7 +52,9 @@ func New(
 // @Failure      400    {object}  libs.ErrResponse  "Missing q, or an unknown os value"
 // @Failure      500    {object}  libs.ErrResponse  "Internal error"
 // @Router       /search [get]
-func (h *Handlers) Search(c *gin.Context) {
+func (h *Handlers) Search(
+	c *gin.Context,
+) {
 	text := strings.TrimSpace(c.Query("q"))
 	if text == "" {
 		libs.WriteErr(c, http.StatusBadRequest, "query parameter q is required", "")
@@ -74,8 +73,7 @@ func (h *Handlers) Search(c *gin.Context) {
 		Limit: parseLimit(c.Query("limit")),
 	})
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, "", err)
+		libs.WriteFailure(c, err, "")
 		return
 	}
 
@@ -86,8 +84,6 @@ func (h *Handlers) Search(c *gin.Context) {
 	libs.WriteQueryOK(c, dtos)
 }
 
-// Discover starts a network search across every configured git host.
-//
 // @Summary      Start a discovery pass
 // @Description  Searches the configured git hosts for arrows nobody on this machine has seen yet, and returns immediately with a job id. It does not wait for providers.
 // @Description
@@ -102,7 +98,9 @@ func (h *Handlers) Search(c *gin.Context) {
 // @Failure      400   {object}  libs.ErrResponse  "Missing or blank q, or a body that is not JSON"
 // @Failure      503   {object}  libs.ErrResponse  "Discovery is not configured on this daemon"
 // @Router       /search/discover [post]
-func (h *Handlers) Discover(c *gin.Context) {
+func (h *Handlers) Discover(
+	c *gin.Context,
+) {
 	if h.disc == nil {
 		libs.WriteErr(c, http.StatusServiceUnavailable, "discovery is not available", "")
 		return
@@ -122,16 +120,13 @@ func (h *Handlers) Discover(c *gin.Context) {
 
 	job, err := h.disc.Start(c.Request.Context(), text)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, "", err)
+		libs.WriteFailure(c, err, "")
 		return
 	}
 
 	libs.WriteQueryWithStatus(c, http.StatusAccepted, apidto.DiscoveryJobStartedDTOFrom(job))
 }
 
-// Job reports how a discovery pass went.
-//
 // @Summary      Read a discovery job
 // @Description  Returns the status of a discovery pass and, once it has finished, how many candidates were found, verified and skipped, plus what every host contributed.
 // @Description
@@ -147,7 +142,9 @@ func (h *Handlers) Discover(c *gin.Context) {
 // @Failure      404  {object}  libs.ErrResponse  "Unknown or already evicted job"
 // @Failure      503  {object}  libs.ErrResponse  "Discovery is not configured on this daemon"
 // @Router       /search/discover/{job} [get]
-func (h *Handlers) Job(c *gin.Context) {
+func (h *Handlers) Job(
+	c *gin.Context,
+) {
 	if h.disc == nil {
 		libs.WriteErr(c, http.StatusServiceUnavailable, "discovery is not available", "")
 		return
@@ -155,8 +152,7 @@ func (h *Handlers) Job(c *gin.Context) {
 
 	job, err := h.disc.Get(c.Request.Context(), c.Param("job"))
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, "", err)
+		libs.WriteFailure(c, err, "")
 		return
 	}
 

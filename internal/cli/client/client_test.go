@@ -366,7 +366,7 @@ func TestListRuntimes_DecodesSnapshots(t *testing.T) {
 
 func TestAPIError_NotFoundCarriesMessage(t *testing.T) {
 	srv, _ := fakeDaemon(t, http.StatusNotFound,
-		`{"success":false,"error":"not found","namespace":"github.com/user/a"}`)
+		`{"success":false,"error":"not found","code":"not_found","namespace":"github.com/user/a"}`)
 	c := newClient(t, srv)
 
 	_, err := c.GetArrow(context.Background(), "github.com/user/a")
@@ -376,6 +376,7 @@ func TestAPIError_NotFoundCarriesMessage(t *testing.T) {
 	require.True(t, errors.As(err, &apiErr))
 	assert.Equal(t, http.StatusNotFound, apiErr.Status)
 	assert.Equal(t, "not found", apiErr.Message)
+	assert.Equal(t, "not_found", apiErr.Code)
 	assert.Equal(t, "github.com/user/a", apiErr.Namespace)
 	assert.Equal(t, 1, client.ExitCode(err))
 }
@@ -398,7 +399,7 @@ func TestExitCode_NilIsZero(t *testing.T) {
 }
 
 func TestEnvelope_SuccessFalseWithOKStatusErrors(t *testing.T) {
-	srv, _ := fakeDaemon(t, http.StatusOK, `{"success":false,"error":"drifted"}`)
+	srv, _ := fakeDaemon(t, http.StatusOK, `{"success":false,"error":"drifted","code":"internal"}`)
 	c := newClient(t, srv)
 
 	_, err := c.ListArrows(context.Background(), nil)
@@ -406,6 +407,7 @@ func TestEnvelope_SuccessFalseWithOKStatusErrors(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusOK, apiErr.Status)
 	assert.Equal(t, "drifted", apiErr.Message)
+	assert.Equal(t, "internal", apiErr.Code)
 }
 
 // ─── coverage: remaining branches ───────────────────────────────────────────

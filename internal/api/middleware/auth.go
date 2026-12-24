@@ -10,7 +10,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
-	"github.com/rabbytesoftware/quiver.core/internal/api/libs/apierr"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/auth"
 )
 
@@ -63,33 +62,34 @@ func (g *AuthGate) Required() bool {
 	return g.required.Load()
 }
 
-// RequireBearer rejects a request with no valid Authorization: Bearer token,
-// unless the gate is not required.
 func (g *AuthGate) RequireBearer() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if !g.required.Load() {
-			c.Next()
-			return
-		}
+	return g.requireBearer
+}
 
-		token, ok := bearerToken(c.GetHeader("Authorization"))
-		if !ok {
-			libs.WriteErr(c, http.StatusUnauthorized, "missing or malformed bearer token", "")
-			c.Abort()
-			return
-		}
-
-		device, err := g.svc.Authenticate(c.Request.Context(), token)
-		if err != nil {
-			status, msg := apierr.StatusAndMessage(err)
-			libs.WriteErr(c, status, msg, "")
-			c.Abort()
-			return
-		}
-
-		c.Set(DeviceContextKey, device)
+func (g *AuthGate) requireBearer(
+	c *gin.Context,
+) {
+	if !g.required.Load() {
 		c.Next()
+		return
 	}
+
+	token, ok := bearerToken(c.GetHeader("Authorization"))
+	if !ok {
+		libs.WriteErr(c, http.StatusUnauthorized, "missing or malformed bearer token", "")
+		c.Abort()
+		return
+	}
+
+	device, err := g.svc.Authenticate(c.Request.Context(), token)
+	if err != nil {
+		libs.WriteFailure(c, err, "")
+		c.Abort()
+		return
+	}
+
+	c.Set(DeviceContextKey, device)
+	c.Next()
 }
 
 // RequireLoopback rejects a request whose remote address is not the daemon's

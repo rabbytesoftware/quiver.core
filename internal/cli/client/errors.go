@@ -16,6 +16,7 @@ const (
 // APIError is a non-2xx (or success=false) response from the daemon.
 type APIError struct {
 	Status    int
+	Code      string
 	Message   string
 	Namespace string
 }

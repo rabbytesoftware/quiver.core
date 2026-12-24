@@ -1,7 +1,11 @@
 package libs_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 func TestMain(m *testing.M) {
@@ -115,4 +121,92 @@ func TestWriteErr_NoNamespace(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
 	_, hasNs := env["namespace"]
 	assert.False(t, hasNs, "namespace should be omitted when empty")
+}
+
+func TestWriteFailure_WritesCodeDetailAndNamespace(t *testing.T) {
+	testCases := []struct {
+		name   string
+		err    error
+		ns     string
+		status int
+		want   string
+	}{
+		{
+			"with the arrows it is about",
+			fmt.Errorf("remove: %w", apperrors.NewAffectedArrows(
+				apperrors.ErrDependentsExist, []domain.Namespace{"github.com/acme/site@stable"},
+			)),
+			"",
+			http.StatusUnprocessableEntity,
+			"error",
+		},
+		{
+			"without a detail",
+			fmt.Errorf("get: %w", apperrors.ErrNotFound),
+			"github.com/acme/site@stable",
+			http.StatusNotFound,
+			"error_without_detail",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, w := newContext(http.MethodGet, "/")
+
+			libs.WriteFailure(c, tc.err, tc.ns)
+
+			example, err := os.ReadFile("../v0/dto/testdata/contract/" + tc.want + ".json")
+			require.NoError(t, err)
+			assert.Equal(t, tc.status, w.Code)
+			assert.JSONEq(t, string(example), w.Body.String())
+		})
+	}
+}
+
+func TestWriteErr_HasNoCode(t *testing.T) {
+	c, w := newContext(http.MethodPost, "/")
+
+	libs.WriteErr(c, http.StatusBadRequest, "body must be a json object with a q field", "")
+
+	example, err := os.ReadFile("../v0/dto/testdata/contract/error_without_code.json")
+	require.NoError(t, err)
+	assert.JSONEq(t, string(example), w.Body.String())
+}
+
+func captureLogs(
+	t *testing.T,
+) *bytes.Buffer {
+	t.Helper()
+
+	var buf bytes.Buffer
+
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	return &buf
+}
+
+func TestWriteFailure_LogsOnlyWhatIsNotTheCallersFault(t *testing.T) {
+	testCases := []struct {
+		name string
+		err  error
+		want []string
+	}{
+		{"an error nobody named", errors.New("add: something specific"), []string{"something specific", "github.com/u/r", "code=internal"}},
+		{"a remote that failed", fmt.Errorf("add: dial: %w", apperrors.ErrFetchFailed), []string{"add: dial", "code=fetch_failed"}},
+		{"a request that was wrong", fmt.Errorf("get: %w", apperrors.ErrNotFound), nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			logged := captureLogs(t)
+			c, _ := newContext(http.MethodGet, "/")
+
+			libs.WriteFailure(c, tc.err, "github.com/u/r")
+
+			for _, text := range tc.want {
+				assert.Contains(t, logged.String(), text)
+			}
+			assert.Equal(t, len(tc.want) == 0, logged.Len() == 0)
+		})
+	}
 }

@@ -3,79 +3,109 @@ package apierr
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
-// StatusAndMessage maps app-layer sentinel errors to an HTTP status code and
-// human-readable message. Supports wrapped errors via errors.Is.
-func StatusAndMessage(err error) (int, string) {
-	switch {
-	case errors.Is(err, apperrors.ErrNotFound):
-		return http.StatusNotFound, "not found"
-	case errors.Is(err, apperrors.ErrAlreadyExists):
-		return http.StatusConflict, "already exists"
-	case errors.Is(err, apperrors.ErrStateViolation):
-		var sv *apperrors.StateViolationError
-		if errors.As(err, &sv) {
-			return http.StatusUnprocessableEntity, sv.Error()
-		}
-		return http.StatusUnprocessableEntity, "state violation"
-	case errors.Is(err, apperrors.ErrMethodNotFound):
-		return http.StatusNotFound, "method not found"
-	case errors.Is(err, apperrors.ErrFetchFailed):
-		return http.StatusBadGateway, "fetch failed"
-	case errors.Is(err, apperrors.ErrInvalidNamespace):
-		return http.StatusBadRequest, "invalid namespace"
-	case errors.Is(err, apperrors.ErrDependentsExist):
-		return http.StatusUnprocessableEntity, "other arrows depend on this arrow"
-	case errors.Is(err, apperrors.ErrPlatformNotSupported):
-		return http.StatusUnprocessableEntity, "no target for the current platform"
-	case errors.Is(err, apperrors.ErrMissingVariable):
-		return http.StatusUnprocessableEntity, "required variable not provided"
-	// The next two forward the error text instead of a constant message: the
-	// name of the offending variable or field is the whole point of the
-	// rejection, and the caller cannot act on the error without it.
-	case errors.Is(err, apperrors.ErrReservedVariable):
-		return http.StatusBadRequest, err.Error()
-	case errors.Is(err, apperrors.ErrInvalidConfig):
-		return http.StatusUnprocessableEntity, err.Error()
-	default:
-		return manifestStatusAndMessage(err)
+func FailureOf(
+	err error,
+) (failure Failure) {
+	row := rowOf(err)
+	return Failure{
+		Status:  row.status,
+		Code:    row.code,
+		Message: sentenceOf(row, err),
+		Detail:  detailOf(err),
 	}
 }
 
-// manifestStatusAndMessage covers manifest, channel, and dependency-graph
-// sentinels. Split out of StatusAndMessage's switch to keep that function
-// under the cyclomatic complexity limit — every case here would otherwise
-// count against it.
-func manifestStatusAndMessage(err error) (int, string) {
-	switch {
-	case errors.Is(err, apperrors.ErrInvalidManifest):
-		return http.StatusUnprocessableEntity, "invalid manifest"
-	// The name of the offending channel or ref is the whole point of the
-	// rejection, so this forwards the error text instead of a constant
-	// message, the same reasoning ErrReservedVariable/ErrInvalidConfig use.
-	case errors.Is(err, apperrors.ErrChannelNotFound):
-		return http.StatusBadRequest, err.Error()
-	case errors.Is(err, deptree.ErrCyclicDependency):
-		return http.StatusConflict, "cyclic dependency"
-	default:
-		return authStatusAndMessage(err)
+func rowOf(
+	err error,
+) failureRow {
+	table := failureTable()
+	named := slices.IndexFunc(table, func(row failureRow) bool { return errors.Is(err, row.cause) })
+	if named < 0 {
+		return failureRow{status: http.StatusInternalServerError, code: "internal", sentence: always("internal error")}
+	}
+	return table[named]
+}
+
+func sentenceOf(
+	row failureRow,
+	err error,
+) string {
+	if row.sentence == nil {
+		return row.cause.Error()
+	}
+	return row.sentence(err)
+}
+
+func failureTable() []failureRow {
+	return []failureRow{
+		{apperrors.ErrServiceFailed, http.StatusUnprocessableEntity, "service_failed", nil},
+		{apperrors.ErrExtensionRemovalFailed, http.StatusUnprocessableEntity, "extension_removal_failed", nil},
+		{apperrors.ErrDependencyFailed, http.StatusInternalServerError, "dependency_failed", nil},
+		{apperrors.ErrExtensionParentMissing, http.StatusUnprocessableEntity, "extension_parent_missing", nil},
+		{apperrors.ErrExtensionNotAccepted, http.StatusUnprocessableEntity, "extension_not_accepted", nil},
+		{apperrors.ErrVersionNeeded, http.StatusUnprocessableEntity, "version_needed", nil},
+		{apperrors.ErrArrowRunning, http.StatusUnprocessableEntity, "arrow_running", nil},
+		{apperrors.ErrMethodRunning, http.StatusUnprocessableEntity, "method_running", nil},
+		{apperrors.ErrDownloadNotFound, http.StatusNotFound, "download_not_found", nil},
+		{apperrors.ErrDownloadAlreadyInstalling, http.StatusUnprocessableEntity, "download_already_installing", nil},
+		{apperrors.ErrDownloadFinished, http.StatusUnprocessableEntity, "download_finished", nil},
+		{apperrors.ErrDownloadNotFront, http.StatusUnprocessableEntity, "download_not_front", nil},
+		{apperrors.ErrDownloadFailed, http.StatusInternalServerError, "download_failed", nil},
+		{apperrors.ErrChecksumMismatch, http.StatusInternalServerError, "checksum_mismatch", nil},
+		{apperrors.ErrReleaseMoved, http.StatusInternalServerError, "release_moved", nil},
+		{apperrors.ErrStepFailed, http.StatusInternalServerError, "step_failed", nil},
+		{apperrors.ErrInterrupted, http.StatusInternalServerError, "interrupted", nil},
+		{apperrors.ErrOutputNotFound, http.StatusNotFound, "output_not_found", nil},
+		{apperrors.ErrSearchWordsRequired, http.StatusBadRequest, "search_words_required", nil},
+		{apperrors.ErrNotFound, http.StatusNotFound, "not_found", nil},
+		{apperrors.ErrAlreadyExists, http.StatusConflict, "already_exists", nil},
+		{apperrors.ErrStateViolation, http.StatusUnprocessableEntity, "state_violation", stateViolationText},
+		{apperrors.ErrMethodNotFound, http.StatusNotFound, "method_not_found", nil},
+		{apperrors.ErrFetchFailed, http.StatusBadGateway, "fetch_failed", nil},
+		{apperrors.ErrInvalidNamespace, http.StatusBadRequest, "invalid_namespace", nil},
+		{apperrors.ErrDependentsExist, http.StatusUnprocessableEntity, "dependents_exist", nil},
+		{apperrors.ErrPlatformNotSupported, http.StatusUnprocessableEntity, "platform_not_supported", always("no target for the current platform")},
+		{apperrors.ErrMissingVariable, http.StatusUnprocessableEntity, "missing_variable", nil},
+		{apperrors.ErrReservedVariable, http.StatusBadRequest, "reserved_variable", error.Error},
+		{apperrors.ErrInvalidConfig, http.StatusUnprocessableEntity, "invalid_config", error.Error},
+		{apperrors.ErrInvalidManifest, http.StatusUnprocessableEntity, "invalid_manifest", nil},
+		{apperrors.ErrChannelNotFound, http.StatusBadRequest, "channel_not_found", error.Error},
+		{deptree.ErrCyclicDependency, http.StatusConflict, "cyclic_dependency", always("cyclic dependency")},
+		{apperrors.ErrInvalidPairingCode, http.StatusBadRequest, "invalid_pairing_code", nil},
+		{apperrors.ErrUnauthorized, http.StatusUnauthorized, "unauthorized", nil},
+		{apperrors.ErrNoSurface, http.StatusServiceUnavailable, "no_surface", nil},
+		{apperrors.ErrExecutionSuperseded, http.StatusInternalServerError, "execution_superseded", always("internal error")},
 	}
 }
 
-// authStatusAndMessage covers the device-pairing sentinels. Split out of
-// StatusAndMessage's switch to keep that function under the cyclomatic
-// complexity limit — every case here would otherwise count against it.
-func authStatusAndMessage(err error) (int, string) {
-	switch {
-	case errors.Is(err, apperrors.ErrInvalidPairingCode):
-		return http.StatusBadRequest, "invalid or expired pairing code"
-	case errors.Is(err, apperrors.ErrUnauthorized):
-		return http.StatusUnauthorized, "unauthorized"
-	default:
-		return http.StatusInternalServerError, "internal error"
+func always(
+	text string,
+) func(error) string {
+	return func(error) string {
+		return text
 	}
+}
+
+func stateViolationText(
+	err error,
+) string {
+	if violation, ok := errors.AsType[*apperrors.StateViolationError](err); ok {
+		return violation.Error()
+	}
+	return apperrors.ErrStateViolation.Error()
+}
+
+func detailOf(
+	err error,
+) map[string]any {
+	if detailed, ok := errors.AsType[detailedError](err); ok {
+		return detailed.Detail()
+	}
+	return nil
 }

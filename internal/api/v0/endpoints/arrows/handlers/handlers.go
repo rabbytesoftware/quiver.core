@@ -9,7 +9,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
-	"github.com/rabbytesoftware/quiver.core/internal/api/libs/apierr"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
@@ -24,19 +23,18 @@ func New(svc usecases.ArrowUsecase) *Handlers {
 	return &Handlers{svc: svc}
 }
 
-// validNamespace writes a 400 and reports false when ns is malformed.
-func validNamespace(c *gin.Context, ns domain.Namespace) bool {
+func validNamespace(
+	c *gin.Context,
+	ns domain.Namespace,
+) bool {
 	err := ns.Validate()
 	if err == nil {
 		return true
 	}
-	status, msg := apierr.StatusAndMessage(fmt.Errorf("%w: %w", apperrors.ErrInvalidNamespace, err))
-	libs.WriteErr(c, status, msg, string(ns))
+	libs.WriteFailure(c, fmt.Errorf("%w: %w", apperrors.ErrInvalidNamespace, err), string(ns))
 	return false
 }
 
-// Add registers an arrow from an existing manifest in the Quiver registry.
-//
 // @Summary      Register arrow
 // @Description  Registers an arrow by its namespace. The ref after @ is the selector the row tracks; a refless namespace follows the repository's default channel. The request takes no body.
 // @Tags         arrows
@@ -47,21 +45,20 @@ func validNamespace(c *gin.Context, ns domain.Namespace) bool {
 // @Failure      409  {object}  libs.ErrResponse       "A concurrent registration of the same identity won the race (re-registering is otherwise idempotent, 201), or another identity's workdir occupies this identity's path"
 // @Failure      500  {object}  libs.ErrResponse       "Internal error"
 // @Router       /arrow/{ns} [post]
-func (h *Handlers) Add(c *gin.Context) {
+func (h *Handlers) Add(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	if !validNamespace(c, ns) {
 		return
 	}
 	if err := h.svc.Add(c.Request.Context(), ns); err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteMutationOK(c, http.StatusCreated, string(ns))
 }
 
-// AdoptInstalled registers an arrow as already installed at a declared ref.
-//
 // @Summary      Adopt installed arrow
 // @Description  Registers the arrow under the identity POST /arrow/{ns} would file it under (the ref after @ is the selector; a refless namespace follows the repository's default channel), recording it as already installed at resolved_ref instead of at what the selector points at now. For a client that installed itself and announces the build it actually runs, so the next version check offers the update that build needs. resolved_ref must be a tag or branch the repository holds and one the selector could resolve to: a member of the channel, a tag the constraint matches, the pin's own ref, or a ref at the commit. Re-adopting the same state writes nothing; adopting another state moves the row in place. The row is marked user-installed. Adopt declares the catalog state only and leaves the runtime untouched: a client that also needs the arrow's installed state detected (its preinstalled probe) must POST /arrow/{ns} first and then call /adopt.
 // @Tags         arrows
@@ -76,7 +73,9 @@ func (h *Handlers) Add(c *gin.Context) {
 // @Failure      500  {object}  libs.ErrResponse       "Internal error"
 // @Failure      502  {object}  libs.ErrResponse       "Repository unreachable"
 // @Router       /arrow/{ns}/adopt [post]
-func (h *Handlers) AdoptInstalled(c *gin.Context) {
+func (h *Handlers) AdoptInstalled(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	if !validNamespace(c, ns) {
 		return
@@ -93,15 +92,12 @@ func (h *Handlers) AdoptInstalled(c *gin.Context) {
 	}
 
 	if err := h.svc.AdoptInstalled(c.Request.Context(), ns, req.ResolvedRef); err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteMutationOK(c, http.StatusCreated, string(ns))
 }
 
-// Update advances an arrow to what its selector points at now.
-//
 // @Summary      Update arrow
 // @Description  Re-checks the arrow's selector against its repository. A row nothing is installed from advances to the available ref at once and reports its dependency changes; an installed row keeps its version and reports the ref in `available`, which the runtime update moves it to. `available` is absent when the row is current. The request takes no body.
 // @Tags         arrows
@@ -113,23 +109,21 @@ func (h *Handlers) AdoptInstalled(c *gin.Context) {
 // @Failure      409  {object}  libs.ErrResponse       "Another identity's workdir occupies this identity's path"
 // @Failure      500  {object}  libs.ErrResponse       "Internal error"
 // @Router       /arrow/{ns} [patch]
-func (h *Handlers) Update(c *gin.Context) {
+func (h *Handlers) Update(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	if !validNamespace(c, ns) {
 		return
 	}
 	result, err := h.svc.Update(c.Request.Context(), ns)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteMutationResult(c, http.StatusOK, string(ns), apidto.UpdateResultDTOFrom(result))
 }
 
-// Remove deregisters an arrow, addressed by the namespace it was registered
-// under — bare (github.com/user/repo) or versioned (…@v1.0.0).
-//
 // @Summary      Remove arrow
 // @Description  Deregisters an arrow, addressed by the namespace it was registered under (bare or versioned).
 // @Tags         arrows
@@ -138,18 +132,17 @@ func (h *Handlers) Update(c *gin.Context) {
 // @Failure      404  {object}  libs.ErrResponse       "Arrow not found"
 // @Failure      500  {object}  libs.ErrResponse       "Internal error"
 // @Router       /arrow/{ns} [delete]
-func (h *Handlers) Remove(c *gin.Context) {
+func (h *Handlers) Remove(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	if err := h.svc.Remove(c.Request.Context(), ns); err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteMutationOK(c, http.StatusOK, string(ns))
 }
 
-// List returns all registered arrows.
-//
 // @Summary      List arrows
 // @Description  Returns all registered arrows. Use the WebSocket upgrade to stream real-time updates instead.
 // @Tags         arrows
@@ -158,7 +151,9 @@ func (h *Handlers) Remove(c *gin.Context) {
 // @Success      200  {object}  libs.QueryResponse{data=[]apidto.ArrowListItemDTO}
 // @Failure      500  {object}  libs.ErrResponse
 // @Router       /arrow [get]
-func (h *Handlers) List(c *gin.Context) {
+func (h *Handlers) List(
+	c *gin.Context,
+) {
 	var userInstalled *bool
 	if param := c.Query("user_installed"); param != "" {
 		v := param == "true"
@@ -166,8 +161,7 @@ func (h *Handlers) List(c *gin.Context) {
 	}
 	items, err := h.svc.List(c.Request.Context(), userInstalled)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, "", err)
+		libs.WriteFailure(c, err, "")
 		return
 	}
 	dtos := make([]apidto.ArrowListItemDTO, 0, len(items))
@@ -177,8 +171,6 @@ func (h *Handlers) List(c *gin.Context) {
 	libs.WriteQueryOK(c, dtos)
 }
 
-// GetDetail returns the full detail view of a single arrow including runtime state.
-//
 // @Summary      Get arrow detail
 // @Description  Returns detailed information for an arrow including current state, active run, and last return. An uncatalogued namespace resolves live, the same way the manifest and readme endpoints do, and reports state "absent". Use the WebSocket upgrade to stream live updates.
 // @Tags         arrows
@@ -190,19 +182,18 @@ func (h *Handlers) List(c *gin.Context) {
 // @Failure      502  {object}  libs.ErrResponse
 // @Failure      500  {object}  libs.ErrResponse
 // @Router       /arrow/{ns} [get]
-func (h *Handlers) GetDetail(c *gin.Context) {
+func (h *Handlers) GetDetail(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	detail, err := h.svc.GetDetail(c.Request.Context(), ns)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteQueryOK(c, apidto.ArrowDetailDTOFrom(detail))
 }
 
-// GetManifest returns the raw manifest definition for an arrow.
-//
 // @Summary      Get arrow manifest
 // @Description  Returns the manifest as its author wrote it (metadata, variables, netbridge, targets, readme). Quiver's own bookkeeping for the row (selector, resolved and available refs) is on the arrow detail, not here.
 // @Tags         arrows
@@ -214,19 +205,18 @@ func (h *Handlers) GetDetail(c *gin.Context) {
 // @Failure      502  {object}  libs.ErrResponse
 // @Failure      500  {object}  libs.ErrResponse
 // @Router       /arrow/{ns}/manifest [get]
-func (h *Handlers) GetManifest(c *gin.Context) {
+func (h *Handlers) GetManifest(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	result, err := h.svc.GetManifest(c.Request.Context(), ns)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteQueryOK(c, apidto.ArrowManifestDTOFrom(result))
 }
 
-// GetReadme returns the prose documentation for an arrow.
-//
 // @Summary      Get arrow readme
 // @Description  Returns the prose surrounding the fenced manifest block when the arrow is delivered as ARROW.md. 404 if the arrow was delivered as arrow.yaml or carries no readme.
 // @Tags         arrows
@@ -238,19 +228,18 @@ func (h *Handlers) GetManifest(c *gin.Context) {
 // @Failure      502  {object}  libs.ErrResponse
 // @Failure      500  {object}  libs.ErrResponse
 // @Router       /arrow/{ns}/readme [get]
-func (h *Handlers) GetReadme(c *gin.Context) {
+func (h *Handlers) GetReadme(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	result, err := h.svc.GetReadme(c.Request.Context(), ns)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns))
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteQueryOK(c, apidto.ArrowReadmeDTOFrom(ns, result))
 }
 
-// GetDependents returns the arrows that depend on this arrow.
-//
 // @Summary      Get arrow dependents
 // @Description  Returns the namespaces of arrows that declare a dependency on this arrow, across all installed versions pointing at it.
 // @Tags         arrows
@@ -260,19 +249,18 @@ func (h *Handlers) GetReadme(c *gin.Context) {
 // @Failure      404  {object}  libs.ErrResponse
 // @Failure      500  {object}  libs.ErrResponse
 // @Router       /arrow/{ns}/dependents [get]
-func (h *Handlers) GetDependents(c *gin.Context) {
+func (h *Handlers) GetDependents(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	dependents, err := h.svc.GetDependents(c.Request.Context(), ns)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns))
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteQueryOK(c, apidto.ArrowDependentsDTOFrom(ns, dependents))
 }
 
-// GetDependencies returns the resolved, topologically ordered dependency plan for this arrow.
-//
 // @Summary      Get arrow dependencies
 // @Description  Returns the transitive dependency plan for this arrow, resolved from its manifest's tools and services, in dependency-first order.
 // @Tags         arrows
@@ -282,19 +270,18 @@ func (h *Handlers) GetDependents(c *gin.Context) {
 // @Failure      404  {object}  libs.ErrResponse
 // @Failure      500  {object}  libs.ErrResponse
 // @Router       /arrow/{ns}/dependencies [get]
-func (h *Handlers) GetDependencies(c *gin.Context) {
+func (h *Handlers) GetDependencies(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	plan, err := h.svc.GetDependencies(c.Request.Context(), ns)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns))
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteQueryOK(c, apidto.ArrowDependenciesDTOFrom(ns, plan))
 }
 
-// ListChannels reports every release channel an arrow's repository publishes.
-//
 // @Summary      List arrow channels
 // @Description  Buckets every tag the arrow's repository publishes into its release channel, plus the repository's default branch.
 // @Tags         arrows
@@ -304,19 +291,18 @@ func (h *Handlers) GetDependencies(c *gin.Context) {
 // @Failure      404  {object}  libs.ErrResponse  "Arrow not found"
 // @Failure      500  {object}  libs.ErrResponse  "Internal error"
 // @Router       /arrow/{ns}/channels [get]
-func (h *Handlers) ListChannels(c *gin.Context) {
+func (h *Handlers) ListChannels(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	channels, err := h.svc.ListChannels(c.Request.Context(), ns)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteQueryOK(c, apidto.ChannelListDTOFrom(channels))
 }
 
-// Seed uploads a raw YAML manifest for an arrow and registers it immediately.
-//
 // @Summary      Seed arrow manifest
 // @Description  Accepts a raw YAML manifest in the request body, stores it in the registry, and registers the arrow. Use this to publish a new arrow from a local manifest file.
 // @Tags         arrows
@@ -329,7 +315,9 @@ func (h *Handlers) ListChannels(c *gin.Context) {
 // @Failure      422   {object}  libs.ErrResponse       "Invalid manifest"
 // @Failure      500   {object}  libs.ErrResponse       "Internal error"
 // @Router       /arrow/{ns}/manifest [post]
-func (h *Handlers) Seed(c *gin.Context) {
+func (h *Handlers) Seed(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 
 	body, err := io.ReadAll(c.Request.Body)
@@ -339,16 +327,13 @@ func (h *Handlers) Seed(c *gin.Context) {
 	}
 
 	if err := h.svc.Seed(c.Request.Context(), ns, body); err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 
 	libs.WriteMutationOK(c, http.StatusCreated, string(ns))
 }
 
-// Validate checks a raw YAML manifest without registering it.
-//
 // @Summary      Validate arrow manifest
 // @Description  Parses and validates a raw YAML manifest. Returns validation errors and platform compatibility without writing anything to the registry.
 // @Tags         arrows
@@ -361,7 +346,9 @@ func (h *Handlers) Seed(c *gin.Context) {
 // @Failure      422   {object}  libs.QueryResponse{data=apidto.ValidationResultDTO}  "Manifest has validation errors"
 // @Failure      500   {object}  libs.ErrResponse                                  "Internal error"
 // @Router       /arrow/{ns}/manifest/validate [post]
-func (h *Handlers) Validate(c *gin.Context) {
+func (h *Handlers) Validate(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 
 	body, err := io.ReadAll(c.Request.Body)
@@ -372,15 +359,14 @@ func (h *Handlers) Validate(c *gin.Context) {
 
 	result, err := h.svc.ValidateManifest(c.Request.Context(), body)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 
 	dto := apidto.ValidationResultDTOFrom(result)
-	if result.Valid {
-		libs.WriteQueryOK(c, dto)
-	} else {
+	if !result.Valid {
 		libs.WriteQueryWithStatus(c, http.StatusUnprocessableEntity, dto)
+		return
 	}
+	libs.WriteQueryOK(c, dto)
 }

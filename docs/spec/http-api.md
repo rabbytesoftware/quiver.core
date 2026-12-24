@@ -45,6 +45,8 @@ All JSON responses share a single envelope. The same struct serialises mutation,
 | `success` | bool | `true` | `true` | `false` |
 | `error` | string\|null | omitted | omitted | error message |
 | `namespace` | string | resource ns | omitted | resource ns (if known) |
+| `code` | string | omitted | omitted | stable name of the error (if it has one) |
+| `detail` | object | omitted | omitted | what the error is about (if it says) |
 | `data` | any | omitted | result body | omitted |
 
 Examples:
@@ -64,7 +66,7 @@ Query (read success):
 Error (any verb):
 
 ```json
-{ "success": false, "error": "not found", "namespace": "github.com/valve/steamcmd" }
+{ "success": false, "error": "not found", "code": "not_found", "namespace": "github.com/valve/steamcmd" }
 ```
 
 Two endpoints break the envelope by design and are noted inline in the catalog:
@@ -76,22 +78,60 @@ Two endpoints break the envelope by design and are noted inline in the catalog:
 
 ## 4. Error Format
 
-The HTTP layer maps app-layer sentinel errors to status codes via `apierr.StatusAndMessage`. The use case layer returns wrapped sentinels (`errors.Is`-friendly); the API layer translates them.
+`libs.WriteFailure` answers an error a use case returned. `apierr.FailureOf` finds its row in one table and gives the status, the code, the sentence and the detail. The use case layer returns wrapped sentinels (`errors.Is`-friendly); a sentinel that wraps another one's failure comes first in the table, so a failed service answers `service_failed` whatever made it fail.
 
-| Sentinel | HTTP Status | `error` field |
-|---|---|---|
-| `ErrNotFound` | 404 | `"not found"` |
-| `ErrAlreadyExists` | 409 | `"already exists"` |
-| `ErrStateViolation` | 422 | `"state violation"` |
-| `ErrMethodNotFound` | 404 | `"method not found"` |
-| `ErrFetchFailed` | 502 | `"fetch failed"` |
-| `ErrInvalidNamespace` | 400 | `"invalid namespace"` |
-| `ErrDependentsExist` | 422 | `"other arrows depend on this arrow"` |
-| `ErrPlatformNotSupported` | 422 | `"no target for the current platform"` |
-| `ErrMissingVariable` | 422 | `"required variable not provided"` |
-| `ErrInvalidManifest` | 422 | `"invalid manifest"` |
-| `deptree.ErrCyclicDependency` | 409 | `"cyclic dependency"` |
-| anything else | 500 | `"internal error"` |
+Clients read `code`. It never changes once released. `error` is for people and may change.
+
+| Sentinel | HTTP status | `code` | `error` |
+|---|---|---|---|
+| `ErrNotFound` | 404 | `not_found` | `"not found"` |
+| `ErrAlreadyExists` | 409 | `already_exists` | `"already exists"` |
+| `ErrStateViolation` | 422 | `state_violation` | what was refused and the state, as `"cannot stop: arrow is ready"`, or `"state violation"` |
+| `ErrMethodNotFound` | 404 | `method_not_found` | `"method not found"` |
+| `ErrFetchFailed` | 502 | `fetch_failed` | `"fetch failed"` |
+| `ErrInvalidNamespace` | 400 | `invalid_namespace` | `"invalid namespace"` |
+| `ErrDependentsExist` | 422 | `dependents_exist` | `"other arrows depend on this arrow"` |
+| `ErrPlatformNotSupported` | 422 | `platform_not_supported` | `"no target for the current platform"` |
+| `ErrMissingVariable` | 422 | `missing_variable` | `"required variable not provided"` |
+| `ErrReservedVariable` | 400 | `reserved_variable` | the whole error text, which names the variable, setting or channel |
+| `ErrInvalidConfig` | 422 | `invalid_config` | the whole error text, which names the variable, setting or channel |
+| `ErrInvalidManifest` | 422 | `invalid_manifest` | `"invalid manifest"` |
+| `ErrChannelNotFound` | 400 | `channel_not_found` | the whole error text, which names the variable, setting or channel |
+| `deptree.ErrCyclicDependency` | 409 | `cyclic_dependency` | `"cyclic dependency"` |
+| `ErrInvalidPairingCode` | 400 | `invalid_pairing_code` | `"invalid or expired pairing code"` |
+| `ErrUnauthorized` | 401 | `unauthorized` | `"unauthorized"` |
+| `ErrNoSurface` | 503 | `no_surface` | `"arrow has no open surface"` |
+| `ErrExecutionSuperseded` | 500 | `execution_superseded` | `"internal error"` |
+| `ErrServiceFailed` | 422 | `service_failed` | `"a service of the arrow could not be started"` |
+| `ErrExtensionRemovalFailed` | 422 | `extension_removal_failed` | `"an extension could not be removed"` |
+| `ErrDependencyFailed` | in the job | `dependency_failed` | `"a dependency could not be installed"` |
+| `ErrExtensionParentMissing` | 422 | `extension_parent_missing` | `"the arrow this extends is not installed"` |
+| `ErrExtensionNotAccepted` | 422 | `extension_not_accepted` | `"the arrow this extends does not accept it"` |
+| `ErrVersionNeeded` | 422 | `version_needed` | `"other arrows need this version"` |
+| `ErrArrowRunning` | 422 | `arrow_running` | `"arrow is running"` |
+| `ErrMethodRunning` | 422 | `method_running` | `"another method is already running beside the arrow"` |
+| `ErrDownloadNotFound` | 404 | `download_not_found` | `"download not found"` |
+| `ErrDownloadAlreadyInstalling` | 422 | `download_already_installing` | `"download is already installing"` |
+| `ErrDownloadFinished` | 422 | `download_finished` | `"download has already ended"` |
+| `ErrDownloadNotFront` | 422 | `download_not_front` | `"download is not at the front of the queue"` |
+| `ErrDownloadFailed` | in the job | `download_failed` | `"a file could not be downloaded"` |
+| `ErrChecksumMismatch` | in the job | `checksum_mismatch` | `"a file is not the one the manifest names"` |
+| `ErrReleaseMoved` | in the job | `release_moved` | `"the version changed while it was downloaded"` |
+| `ErrStepFailed` | in the job | `step_failed` | `"a step of the arrow failed"` |
+| `ErrInterrupted` | in the job | `interrupted` | `"quiver stopped while the steps ran"` |
+| `ErrOutputNotFound` | 404 | `output_not_found` | `"method has no output"` |
+| `ErrSearchWordsRequired` | 400 | `search_words_required` | `"searching inside an arrow needs words"` |
+| anything else | 500 | `internal` | `"internal error"` |
+
+"In the job" means the code is in a download job's `failure` and not in an answer. The table has 500 for those rows, and for `ErrExecutionSuperseded`, which never leaves Core.
+
+`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one.
+
+A 5xx is logged with its whole chain, because the answer holds only a constant sentence. A 4xx already tells the caller what was wrong and isn't logged.
+
+A request the handler refuses by itself, such as a malformed body, is answered with `libs.WriteErr` and has no `code`. Neither has the 404 of a route that doesn't exist, which is how a client tells an older Core from a missing arrow.
+
+The provider and manifold layers have sentinels of their own. The arrow repository turns them into app-layer ones where it resolves a manifest, so a repository without a manifest answers `not_found`, an invalid one `invalid_manifest`, and a remote that can't be read `fetch_failed`. Where a row's next version is resolved, an unknown failure is `fetch_failed` too, because reading a manifest is a request to a remote.
 
 Validation endpoints (`POST /arrow/{ns}/manifest/validate`, `POST /collection/{ns}/manifest/validate`) are special: when the manifest is structurally parseable but fails rule validation, the response is **422** with the **query envelope** (`success: false`, `data: ValidationResult`) — not the error envelope. Callers read `data.errors[]` for the field-level rule failures.
 
@@ -485,8 +525,8 @@ sequenceDiagram
         Domain-->>UC: result or sentinel error
         UC-->>H: result or sentinel error
         alt error
-            H->>H: apierr.StatusAndMessage(err)
-            H-->>Client: libs.WriteErr(status, msg, ns)
+            H->>H: libs.WriteFailure(err, ns)
+            H-->>Client: status, code, error, detail
         else mutation success
             H-->>Client: libs.WriteMutationOK(status, ns)
         else query success
@@ -501,7 +541,7 @@ For async lifecycle methods, the response is decoupled from the actual execution
 flowchart LR
     A[Client: POST /v0/runtime/ns/install] --> B[Handler dispatches to UsecaseRuntime]
     B --> C{Sentinel error?}
-    C -- yes --> E[apierr.StatusAndMessage<br/>libs.WriteErr]
+    C -- yes --> E[libs.WriteFailure]
     C -- no --> S{Work started?}
     S -- no --> N[200 OK<br/>idempotent no-op,<br/>no runtime event]
     S -- yes --> D[202 Accepted<br/>mutation envelope]

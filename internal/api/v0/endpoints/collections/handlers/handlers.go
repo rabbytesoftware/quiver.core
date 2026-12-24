@@ -7,7 +7,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
-	"github.com/rabbytesoftware/quiver.core/internal/api/libs/apierr"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -30,11 +29,12 @@ func New(svc usecases.CollectionUsecase) *Handlers {
 // @Failure      409  {object}  libs.ErrResponse       "Already following"
 // @Failure      500  {object}  libs.ErrResponse       "Internal error"
 // @Router       /collection/{ns}/follow [post]
-func (h *Handlers) Follow(c *gin.Context) {
+func (h *Handlers) Follow(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	if err := h.svc.Follow(c.Request.Context(), ns); err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteMutationOK(c, http.StatusCreated, string(ns))
@@ -48,11 +48,12 @@ func (h *Handlers) Follow(c *gin.Context) {
 // @Failure      404  {object}  libs.ErrResponse       "Quiver not followed"
 // @Failure      500  {object}  libs.ErrResponse       "Internal error"
 // @Router       /collection/{ns}/follow [delete]
-func (h *Handlers) Unfollow(c *gin.Context) {
+func (h *Handlers) Unfollow(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	if err := h.svc.Unfollow(c.Request.Context(), ns); err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteMutationOK(c, http.StatusOK, string(ns))
@@ -66,7 +67,9 @@ func (h *Handlers) Unfollow(c *gin.Context) {
 // @Success      200  {object}  libs.QueryResponse{data=[]apidto.CollectionListItemDTO}
 // @Failure      500  {object}  libs.ErrResponse
 // @Router       /collection [get]
-func (h *Handlers) List(c *gin.Context) {
+func (h *Handlers) List(
+	c *gin.Context,
+) {
 	var followed *bool
 	if param := c.Query("followed"); param != "" {
 		v := param == "true"
@@ -74,8 +77,7 @@ func (h *Handlers) List(c *gin.Context) {
 	}
 	items, err := h.svc.List(c.Request.Context(), followed)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, "", err)
+		libs.WriteFailure(c, err, "")
 		return
 	}
 	dtos := make([]apidto.CollectionListItemDTO, 0, len(items))
@@ -94,12 +96,13 @@ func (h *Handlers) List(c *gin.Context) {
 // @Failure      404  {object}  libs.ErrResponse
 // @Failure      500  {object}  libs.ErrResponse
 // @Router       /collection/{ns} [get]
-func (h *Handlers) Get(c *gin.Context) {
+func (h *Handlers) Get(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	detail, err := h.svc.Get(c.Request.Context(), ns)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteQueryOK(c, apidto.CollectionDetailDTOFrom(detail))
@@ -116,7 +119,9 @@ func (h *Handlers) Get(c *gin.Context) {
 // @Failure      422  {object}  libs.ErrResponse       "Invalid manifest"
 // @Failure      500  {object}  libs.ErrResponse       "Internal error"
 // @Router       /collection/{ns}/manifest [post]
-func (h *Handlers) SeedManifest(c *gin.Context) {
+func (h *Handlers) SeedManifest(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 
 	body, err := io.ReadAll(c.Request.Body)
@@ -126,8 +131,7 @@ func (h *Handlers) SeedManifest(c *gin.Context) {
 	}
 
 	if err := h.svc.Seed(c.Request.Context(), ns, body); err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 
@@ -143,12 +147,13 @@ func (h *Handlers) SeedManifest(c *gin.Context) {
 // @Failure      404  {object}  libs.ErrResponse
 // @Failure      500  {object}  libs.ErrResponse
 // @Router       /collection/{ns}/manifest [get]
-func (h *Handlers) GetManifest(c *gin.Context) {
+func (h *Handlers) GetManifest(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	data, err := h.svc.GetManifest(c.Request.Context(), ns)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	c.Data(http.StatusOK, "application/json", data)
@@ -165,7 +170,9 @@ func (h *Handlers) GetManifest(c *gin.Context) {
 // @Failure      422        {object}  libs.QueryResponse{data=apidto.ValidationResultDTO}  "Invalid manifest"
 // @Failure      500        {object}  libs.ErrResponse
 // @Router       /collection/{ns}/manifest/validate [post]
-func (h *Handlers) ValidateManifest(c *gin.Context) {
+func (h *Handlers) ValidateManifest(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 
 	body, err := io.ReadAll(c.Request.Body)
@@ -176,14 +183,13 @@ func (h *Handlers) ValidateManifest(c *gin.Context) {
 
 	result, err := h.svc.ValidateManifest(c.Request.Context(), body)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	d := apidto.ValidationResultDTOFrom(result)
-	if result.Valid {
-		libs.WriteQueryOK(c, d)
-	} else {
+	if !result.Valid {
 		libs.WriteQueryWithStatus(c, http.StatusUnprocessableEntity, d)
+		return
 	}
+	libs.WriteQueryOK(c, d)
 }

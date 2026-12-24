@@ -724,3 +724,40 @@ func TestArrowUsecase_Update_RechecksThroughTheLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 }
+
+func TestArrowRemove_Dependents(t *testing.T) {
+	broken := errors.New("store error")
+	testCases := []struct {
+		name       string
+		dependents []domain.Namespace
+		err        error
+		want       error
+		wantText   string
+	}{
+		{
+			"names every dependent",
+			[]domain.Namespace{"github.com/acme/site@stable", "github.com/acme/shop@stable"},
+			nil,
+			apperrors.ErrDependentsExist,
+			"github.com/acme/site@stable, github.com/acme/shop@stable",
+		},
+		{"passes on a failed read", nil, broken, broken, "store error"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &ucmocks.MockGraph{
+				HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
+					return true, nil
+				},
+				GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+					return tc.dependents, tc.err
+				},
+			}
+
+			err := newArrowUC(&ucmocks.MockArrow{}, g, &ucmocks.MockRuntime{}).Remove(t.Context(), "test/arrow@v1")
+
+			require.ErrorIs(t, err, tc.want)
+			assert.ErrorContains(t, err, tc.wantText)
+		})
+	}
+}

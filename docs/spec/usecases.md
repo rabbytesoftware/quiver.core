@@ -479,20 +479,7 @@ sequenceDiagram
 
 ## 11. Error → HTTP mapping
 
-The HTTP layer (not the app layer) maps app-layer errors to status codes. The set of sentinels in `internal/app/errors/errors.go` is:
-
-| Sentinel | Typical HTTP |
-|----------|--------------|
-| `ErrInvalidNamespace` | 400 |
-| `ErrInvalidManifest` | 400 |
-| `ErrNotFound` | 404 |
-| `ErrAlreadyExists` | 409 |
-| `ErrStateViolation` | 422 |
-| `ErrDependentsExist` | 422 |
-| `ErrPlatformNotSupported` | 422 |
-| `ErrMissingVariable` | 422 |
-| `ErrMethodNotFound` | 404 |
-| `ErrFetchFailed` | 502 |
+The HTTP layer (not the app layer) turns the sentinels of `internal/app/errors/errors.go` into a status, a code and a sentence. The table is in [http-api.md](http-api.md) §4.
 
 ---
 
