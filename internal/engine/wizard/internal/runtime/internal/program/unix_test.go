@@ -78,6 +78,6 @@ func TestFollow_AnotherOneCarriesTheProgramOn_SaysWhoItIsNow(
 
 	require.NoError(t, f.open(f.child).Signal(domainstep.SignalKindKill))
 	f.requireAllGone(t)
-	ticks <- time.Time{}
+	close(ticks)
 	assert.True(t, <-ended)
 }

@@ -469,7 +469,7 @@ func TestWizard_Attach_ProcessEnds_OutcomeIsUnknown(
 	attached := w.Attach(t.Context(), domainRuntime.Process{ProcessID: child.process})
 	ticker.ticks <- time.Time{}
 	child.quit()
-	ticker.ticks <- time.Time{}
+	close(ticker.ticks)
 
 	<-attached.Done()
 	assert.Equal(t, testRecord{Outcome: domainRuntime.ExecutionOutcomeUnknown}, collectEvents(attached))
