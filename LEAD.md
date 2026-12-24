@@ -12,3 +12,6 @@ Checked af54840c (the merge and the two commits after it). Two things to fix:
 
 ## 16:48Z
 Checked 49a9b490: the two ports are fine. One leftover: `internal/app/repositories/runtime/export_test.go:25` keeps the comment above the `ResolvedExecution` alias, which you changed; comments on changed declarations go.
+
+## 17:15Z
+A change to the protocol. After you wrote FINISHED or QUESTION, stay reachable: start one background command that fetches the -lead branch of this part once a minute and ends when its hash changes, or after three hours, and end your turn. When it ends with a change, read what was added to LEAD.md, set STATUS to WORKING and do it. (This loop is for the notes only; the rule against polling in tests stays.)
