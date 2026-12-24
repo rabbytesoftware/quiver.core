@@ -43,8 +43,6 @@ func (r *pidRegistry) get(ns string) (int, bool) {
 	return pid, ok
 }
 
-// snapshot returns every PID this registry was given. A returned PID
-// may already have exited — callers must confirm liveness before acting on it.
 func (r *pidRegistry) snapshot() []int {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -20,8 +20,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-// ─── fakeExecution ────────────────────────────────────────────────────────────
-
 type fakeExecution struct {
 	events  chan wizard.Event
 	done    chan struct{}
@@ -53,10 +51,6 @@ func (e *fakeExecution) close() {
 	close(e.done)
 }
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-// testExecutionID is the execution the seeded runtimes are running, so a drain
-// stamped with it is the aggregate's current one.
 const testExecutionID = "exec-1"
 
 func newTestAsynxRuntimeForHooks(
@@ -160,8 +154,6 @@ func noopMarkLastUsed(
 ) error {
 	return nil
 }
-
-// ─── DrainExecution tests ─────────────────────────────────────────────────────
 
 func TestDrainExecution_StepStarted_SendsAdvanceStepRunning(
 	t *testing.T,
@@ -416,9 +408,6 @@ func TestDrainExecution_StepFailed_SendsAdvanceStepFailed(
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
-
-// sendStep, sendPID, sendEndExecution all log errors and don't return them.
-// We cover the "no-op" (error logged) paths by sending to a shut-down asynx.
 
 func TestSendStep_SendError_NoopAndLogged(
 	t *testing.T,

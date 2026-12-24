@@ -1,5 +1,3 @@
-// Package runtime implements the lifecycle and observation commands:
-// install, run, stop, uninstall, update, ps, status, output, watch.
 package runtime
 
 import (
@@ -10,8 +8,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/session"
 )
 
-// Commands builds the install/run/stop/uninstall/update/ps/status/output/watch
-// commands.
 type Commands interface {
 	Cmd() []*cobra.Command
 	// RunMethod executes one method — a lifecycle verb or a manifest-defined

@@ -182,8 +182,6 @@ func (e *Env) TypedClient(t *testing.T) *TypedClient {
 	return NewTypedClient(t, e.URL, e.socketPath)
 }
 
-// ProcessAlive reports whether pid is still a live OS process — a raw check,
-// for a PID the read model no longer has.
 func (e *Env) ProcessAlive(pid int) bool {
 	return e.wizard.ProcessAlive(pid)
 }
