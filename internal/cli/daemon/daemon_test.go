@@ -35,7 +35,10 @@ func listenUnix(t *testing.T, socket string) net.Listener {
 	return ln
 }
 
-func newManager(t *testing.T, start func() (int, error)) (*daemon.Manager, string) {
+func newManager(
+	t *testing.T,
+	start func() (int, error),
+) (*daemon.Manager, string) {
 	t.Helper()
 	dir := testutil.SocketDir(t)
 	socket := filepath.Join(dir, "quiver.sock")
