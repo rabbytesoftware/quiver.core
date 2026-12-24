@@ -33,3 +33,6 @@ Points on f1d160b9.
 3. internal/api/v0/starting/starting.go:113: the linter's finding (exhaustive).
 Then FINISHED with the new hash.
 Every fault that is found gets fixed, with a test, also a rare one. Nothing goes on a list of things known and left, except what the points here say to leave.
+
+## 18:20Z
+Point 3 of the last note is withdrawn: f1d160b9 already names all five states there. Points 1 and 2 stay.
