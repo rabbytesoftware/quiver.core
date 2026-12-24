@@ -48,6 +48,7 @@ func (s *StartableSuite) TestStartable_InstallThatPlacesNoApp_IsRefusedBeforeAny
 	s.awaitStartable(arrows, ns, false)
 	s.Equal([]bool{false, false}, s.listed(tc))
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, patience)
+	s.Equal([]string{"install", "update", "stop", "uninstall"}, s.methods(tc, ns))
 
 	refused := env.Client(s.T()).Execute(ns, "execute", nil)
 	defer refused.Body.Close()
@@ -77,6 +78,7 @@ func (s *StartableSuite) TestStartable_InstallThatPlacesAnApp_Starts() {
 	s.Require().Equal(http.StatusAccepted, tc.Install(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, patience)
 	s.Equal([]bool{true, true}, s.listed(tc))
+	s.Equal([]string{"install", "update", "execute", "stop", "uninstall"}, s.methods(tc, ns))
 	runs, err := env.Client(s.T()).DialRuntime(ns)
 	s.Require().NoError(err)
 	defer runs.Close()
@@ -155,4 +157,17 @@ func (s *StartableSuite) listed(
 	s.Require().Len(items, 1)
 	s.Require().Len(items[0].Versions, 1)
 	return []bool{items[0].Startable, items[0].Versions[0].Startable}
+}
+
+func (s *StartableSuite) methods(
+	tc *kit.TypedClient,
+	ns string,
+) []string {
+	detail, status := tc.GetDetail(ns)
+	s.Require().Equal(http.StatusOK, status)
+	names := make([]string, len(detail.Methods))
+	for i, method := range detail.Methods {
+		names[i] = method.Name
+	}
+	return names
 }
