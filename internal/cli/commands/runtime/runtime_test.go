@@ -2,7 +2,6 @@ package runtime_test
 
 import (
 	"bytes"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/spf13/cobra"
@@ -18,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runner"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/session"
@@ -65,6 +64,8 @@ type fakeDaemon struct {
 	// wsHold, when set, keeps every runtime WS subscription open and silent
 	// until it is closed: a command that waits on the stream never returns.
 	wsHold chan struct{}
+	jobID  string
+	queues chan download.QueueDTO
 
 	mu    sync.Mutex
 	posts []string // recorded "METHOD path" of mutations
@@ -87,8 +88,39 @@ func ok(w http.ResponseWriter, data string) {
 	_, _ = w.Write([]byte(`{"success":true,"data":` + data + `}`))
 }
 
-func (f *fakeDaemon) handler() http.Handler {
+func (f *fakeDaemon) serveSocket(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
 	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	conn, err := up.Upgrade(w, r, nil)
+	require.NoError(f.t, err)
+	defer func() { _ = conn.Close() }()
+	if r.URL.Path == "/v0/download" {
+		f.sendQueues(conn)
+		return
+	}
+	if f.wsHold != nil {
+		<-f.wsHold
+		return
+	}
+	for _, evt := range f.wsScript {
+		require.NoError(f.t, conn.WriteJSON(evt))
+	}
+}
+
+func (f *fakeDaemon) sendQueues(
+	conn *websocket.Conn,
+) {
+	if f.queues == nil {
+		return
+	}
+	for queue := range f.queues {
+		require.NoError(f.t, conn.WriteJSON(download.QueueEventDTO{Event: download.QueueEvent, QueueDTO: queue}))
+	}
+}
+
+func (f *fakeDaemon) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.fail {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -99,18 +131,7 @@ func (f *fakeDaemon) handler() http.Handler {
 		path := r.URL.EscapedPath()
 
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-			conn, err := up.Upgrade(w, r, nil)
-			require.NoError(f.t, err)
-			defer func() { _ = conn.Close() }()
-			if f.wsHold != nil {
-				<-f.wsHold
-				return
-			}
-			for _, evt := range f.wsScript {
-				raw, _ := json.Marshal(evt)
-				_ = conn.WriteMessage(websocket.TextMessage, raw)
-			}
-			time.Sleep(200 * time.Millisecond)
+			f.serveSocket(w, r)
 			return
 		}
 
@@ -131,7 +152,7 @@ func (f *fakeDaemon) handler() http.Handler {
 				status = f.mutationStatus
 			}
 			w.WriteHeader(status)
-			_, _ = w.Write([]byte(`{"success":true}`))
+			_, _ = w.Write([]byte(`{"success":true,"data":{"job_id":"` + f.jobID + `"}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"success":false,"error":"not found"}`))

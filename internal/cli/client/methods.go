@@ -9,6 +9,7 @@ import (
 	"time"
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 )
 
 // ─── system ──────────────────────────────────────────────────────────────────
@@ -190,24 +191,38 @@ func (c *Client) SeedCollectionManifest(
 
 // ─── runtime ─────────────────────────────────────────────────────────────────
 
-// ExecuteMethod triggers a lifecycle or custom method on an arrow. The bool
-// reports whether the server started asynchronous work (202) versus treating
-// the call as an idempotent no-op (200) for which no runtime events will
-// stream.
 func (c *Client) ExecuteMethod(
 	ctx context.Context,
-	ns, method string,
+	ns string,
+	method string,
 	vars map[string]string,
-) (bool, error) {
-	var body []byte
-	if len(vars) > 0 {
-		var err error
-		body, err = json.Marshal(map[string]any{"variables": vars})
-		if err != nil {
-			return false, fmt.Errorf("client: marshal variables: %w", err)
-		}
+) (jobID string, started bool, err error) {
+	body, err := variablesBody(vars)
+	if err != nil {
+		return "", false, err
 	}
-	return c.doMutation(ctx, http.MethodPost, "/v0/runtime/"+encodeNS(ns)+"/"+method, body)
+	raw, started, err := c.doMutation(ctx, http.MethodPost, "/v0/runtime/"+encodeNS(ns)+"/"+method, body)
+	if err != nil || len(raw) == 0 {
+		return "", started, err
+	}
+	var accepted download.AcceptedJobDTO
+	if err := json.Unmarshal(raw, &accepted); err != nil {
+		return "", started, fmt.Errorf("client: decode accepted job: %w", err)
+	}
+	return accepted.JobID, started, nil
+}
+
+func variablesBody(
+	vars map[string]string,
+) ([]byte, error) {
+	if len(vars) == 0 {
+		return nil, nil
+	}
+	body, err := json.Marshal(map[string]any{"variables": vars})
+	if err != nil {
+		return nil, fmt.Errorf("client: marshal variables: %w", err)
+	}
+	return body, nil
 }
 
 // GetRuntime returns the runtime snapshot for one arrow.

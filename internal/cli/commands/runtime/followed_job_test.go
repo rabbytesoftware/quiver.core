@@ -1,0 +1,102 @@
+package runtime
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
+)
+
+const subject = "install github.com/user/app"
+
+func waitingAt(
+	stage string,
+	position int,
+) download.JobDTO {
+	return download.JobDTO{ID: "a", Stage: stage, Position: &position}
+}
+
+func ended(
+	stage string,
+	failure *download.FailureDTO,
+) download.JobDTO {
+	return download.JobDTO{ID: "a", Stage: stage, Failure: failure, FinishedAt: new(time.Time{})}
+}
+
+func queuesOf(
+	jobs ...download.JobDTO,
+) <-chan download.QueueEventDTO {
+	queues := make(chan download.QueueEventDTO, len(jobs)+1)
+	queues <- download.QueueEventDTO{Event: "progress"}
+	for _, job := range jobs {
+		queues <- download.QueueEventDTO{Event: download.QueueEvent, QueueDTO: download.QueueDTO{Jobs: []download.JobDTO{job}}}
+	}
+	close(queues)
+	return queues
+}
+
+func TestFollow_UntilTheJobEnds(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		jobs  []download.JobDTO
+		shown []component.Step
+		want  error
+	}{
+		{
+			"done after its turn",
+			[]download.JobDTO{
+				waitingAt("queued", 1), waitingAt("queued", 1), waitingAt("queued", 0),
+				waitingAt("downloading", 0),
+				{ID: "a", Stage: "installing"},
+				ended("done", nil),
+			},
+			[]component.Step{
+				{Name: waitStep, State: component.StepRunning},
+				{Name: waitStep, State: component.StepDone},
+				{Name: downloadStep, State: component.StepRunning},
+				{Name: downloadStep, State: component.StepDone},
+			},
+			nil,
+		},
+		{
+			"a failed download",
+			[]download.JobDTO{waitingAt("downloading", 0), ended("failed", &download.FailureDTO{Code: "download_failed", Message: "no answer"})},
+			[]component.Step{{Name: downloadStep, State: component.StepRunning}},
+			jobError{subject: subject, message: "no answer"},
+		},
+		{"a failed step is the run's to tell", []download.JobDTO{ended("failed", &download.FailureDTO{Code: "step_failed"})}, nil, nil},
+		{"cancelled", []download.JobDTO{ended("cancelled", nil)}, nil, jobError{subject: subject, message: "cancelled"}},
+		{"not listed", []download.JobDTO{{ID: "b"}}, nil, jobError{subject: subject, message: "no longer in the download list"}},
+		{"the stream closed", nil, nil, jobError{subject: subject, message: "the download list closed"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var shown []component.Step
+			job := followedJob{id: "a", subject: subject, queues: queuesOf(tc.jobs...)}
+
+			err := job.follow(t.Context(), func(name string, state component.StepState) {
+				shown = append(shown, component.Step{Name: name, State: state})
+			})
+
+			assert.Equal(t, tc.want, err)
+			assert.Equal(t, tc.shown, shown)
+		})
+	}
+}
+
+func TestFollow_StopsWithItsContext(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := followedJob{id: "a", queues: make(chan download.QueueEventDTO)}.follow(ctx, nil)
+
+	assert.ErrorIs(t, err, context.Canceled)
+}

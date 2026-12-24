@@ -7,10 +7,10 @@ type QueueEventDTO struct {
 	QueueDTO
 }
 
-const queueEvent = "queue"
+const QueueEvent = "queue"
 
 func QueueEventDTOFrom(
 	queue downloadjob.Queue,
 ) QueueEventDTO {
-	return QueueEventDTO{Event: queueEvent, QueueDTO: QueueDTOFrom(queue)}
+	return QueueEventDTO{Event: QueueEvent, QueueDTO: QueueDTOFrom(queue)}
 }

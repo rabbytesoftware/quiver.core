@@ -1,0 +1,134 @@
+package runtime
+
+import (
+	"context"
+	"slices"
+
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+)
+
+const (
+	waitStep     = "wait for the downloads before it"
+	downloadStep = "download the files"
+
+	ownStepFailed = "step_failed"
+)
+
+type show func(
+	name string,
+	state component.StepState,
+)
+
+type followedJob struct {
+	id      string
+	subject string
+	queues  <-chan download.QueueEventDTO
+}
+
+func followJob(
+	ctx context.Context,
+	cli *client.Client,
+	id string,
+	subject string,
+) (followedJob, error) {
+	if id == "" {
+		return followedJob{}, nil
+	}
+	queues, err := cli.SubscribeDownloads(ctx)
+	if err != nil {
+		return followedJob{}, err
+	}
+	return followedJob{id: id, subject: subject, queues: queues}, nil
+}
+
+func (f followedJob) follow(
+	ctx context.Context,
+	show show,
+) error {
+	if f.id == "" {
+		return nil
+	}
+	current := ""
+	for {
+		job, err := f.next(ctx)
+		if err != nil {
+			return err
+		}
+		if job.FinishedAt != nil {
+			return f.ending(job)
+		}
+		current = changeStep(current, stepOf(job), show)
+	}
+}
+
+func (f followedJob) next(
+	ctx context.Context,
+) (download.JobDTO, error) {
+	for {
+		select {
+		case <-ctx.Done():
+			return download.JobDTO{}, ctx.Err()
+		case event, open := <-f.queues:
+			if !open {
+				return download.JobDTO{}, jobError{subject: f.subject, message: "the download list closed"}
+			}
+			if event.Event == download.QueueEvent {
+				return f.in(event.Jobs)
+			}
+		}
+	}
+}
+
+func (f followedJob) in(
+	jobs []download.JobDTO,
+) (download.JobDTO, error) {
+	at := slices.IndexFunc(jobs, func(job download.JobDTO) bool { return job.ID == f.id })
+	if at < 0 {
+		return download.JobDTO{}, jobError{subject: f.subject, message: "no longer in the download list"}
+	}
+	return jobs[at], nil
+}
+
+func (f followedJob) ending(
+	job download.JobDTO,
+) error {
+	if job.Stage == string(downloadjob.StageCancelled) {
+		return jobError{subject: f.subject, message: job.Stage}
+	}
+	if job.Failure == nil || job.Failure.Code == ownStepFailed {
+		return nil
+	}
+	return jobError{subject: f.subject, message: job.Failure.Message}
+}
+
+func stepOf(
+	job download.JobDTO,
+) string {
+	if job.Stage == string(downloadjob.StageDownloading) {
+		return downloadStep
+	}
+	if job.Position != nil && *job.Position > 0 {
+		return waitStep
+	}
+	return ""
+}
+
+func changeStep(
+	current string,
+	next string,
+	show show,
+) string {
+	if current == next {
+		return current
+	}
+	if current != "" {
+		show(current, component.StepDone)
+	}
+	if next != "" {
+		show(next, component.StepRunning)
+	}
+	return next
+}

@@ -26,9 +26,9 @@ type Client struct {
 	wsURL   string
 	socket  string
 
-	// tokenMu guards token: send (and dialRuntime, in ws.go) read it to
+	// tokenMu guards token: send (and dialStream, in ws.go) read it to
 	// build every outbound request's Authorization header, while roundtrip
-	// (and dialRuntime) write it after a 401 recovery — both can run
+	// (and dialStream) write it after a 401 recovery — both can run
 	// concurrently when a caller fires off parallel requests.
 	tokenMu        sync.RWMutex
 	token          string
@@ -205,7 +205,7 @@ func (c *Client) roundtrip(
 		// The original 401 is no longer the useful signal here: the caller
 		// asked to auto-recover and recovery itself failed, so this is a
 		// connectivity/auth-repair failure, not "the daemon rejected this
-		// specific request" — matching dialRuntime's WS-side contract for
+		// specific request" — matching dialStream's WS-side contract for
 		// the same failure shape.
 		return 0, nil, &ConnError{Server: c.baseURL, Err: pairErr}
 	}
@@ -229,21 +229,27 @@ func (c *Client) do(
 	return c.decode(status, raw, out)
 }
 
-// doMutation performs a mutating request and reports whether the server
-// accepted asynchronous work (202) rather than completing it as a no-op (200).
 func (c *Client) doMutation(
 	ctx context.Context,
-	method, path string,
+	method string,
+	path string,
 	reqBody []byte,
-) (bool, error) {
+) (accepted json.RawMessage, started bool, err error) {
 	status, raw, err := c.roundtrip(ctx, method, path, reqBody)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	if err := c.decode(status, raw, nil); err != nil {
-		return false, err
+		return nil, false, err
 	}
-	return status == http.StatusAccepted, nil
+	if status != http.StatusAccepted {
+		return nil, false, nil
+	}
+	var env envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, false, fmt.Errorf("client: decode response: %w", err)
+	}
+	return env.Data, true, nil
 }
 
 func (c *Client) decode(

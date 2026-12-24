@@ -5,9 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/clierr"
-	"github.com/rabbytesoftware/quiver.core/internal/cli/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
@@ -29,12 +27,10 @@ func (c *commands) watchCmd() *cobra.Command {
 	}
 }
 
-// streamWatch attaches to an arrow's runtime channel and renders every push
-// until the daemon closes the stream or the context is cancelled.
-//
-// It backs both `watch` and `status --watch`: the two are the same operation
-// under different names, and the manual documents both.
-func (c *commands) streamWatch(cmd *cobra.Command, ns string) error {
+func (c *commands) streamWatch(
+	cmd *cobra.Command,
+	ns string,
+) error {
 	r, err := c.rb.Build(cmd, c.sess.IsTTY())
 	if err != nil {
 		return err
@@ -48,106 +44,24 @@ func (c *commands) streamWatch(cmd *cobra.Command, ns string) error {
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
 
+	queues, err := cli.SubscribeDownloads(ctx)
+	if err != nil {
+		return err
+	}
+
 	events, err := cli.SubscribeRuntime(ctx, ns)
 	if err != nil {
 		return err
 	}
 
+	seen := newWatching(ns)
 	model := flow.NewStreaming(r.Theme(), flow.StreamOpts[output.Watch]{
 		Label: "watching " + ns,
-		Start: func() (<-chan flow.Event[output.Watch], error) {
-			return translateWatch(ctx, events, ns), nil
-		},
-		View: viewWatch(ns),
+		Start: func() (<-chan flow.Event[output.Watch], error) { return seen.stream(ctx, events, queues), nil },
+		View:  viewWatch(ns),
 	})
 
 	return r.Run(ctx, model)
-}
-
-// translateWatch converts runtime snapshots into flow events.
-//
-// A closed stream is this command's success condition rather than an error:
-// watch has no terminal result of its own, so it reports what it saw and the
-// fact that the daemon stopped pushing.
-func translateWatch(
-	ctx context.Context,
-	events <-chan apidto.ArrowRuntimeDTO,
-	ns string,
-) <-chan flow.Event[output.Watch] {
-	out := make(chan flow.Event[output.Watch])
-
-	go func() {
-		defer close(out)
-
-		acc := output.Watch{Subject: ns, Events: []apidto.ArrowRuntimeDTO{}}
-		emit := func(ev flow.Event[output.Watch]) bool {
-			select {
-			case out <- ev:
-				return true
-			case <-ctx.Done():
-				return false
-			}
-		}
-
-		lastState := ""
-		seen := map[int]string{}
-
-		for evt := range events {
-			acc.Events = append(acc.Events, evt)
-
-			if !emitWatchEvent(evt, &lastState, seen, emit) {
-				return
-			}
-		}
-
-		final := acc
-		emit(flow.Event[output.Watch]{Kind: flow.EventDone, Final: &final})
-	}()
-
-	return out
-}
-
-// emitWatchEvent reports one snapshot as a state transition plus any step
-// transitions it carries, and returns false once the consumer has gone away.
-func emitWatchEvent(
-	evt apidto.ArrowRuntimeDTO,
-	lastState *string,
-	seen map[int]string,
-	emit func(flow.Event[output.Watch]) bool,
-) bool {
-	if evt.State != *lastState {
-		*lastState = evt.State
-
-		if !emit(flow.Event[output.Watch]{
-			Kind:  flow.EventStep,
-			Name:  evt.State,
-			State: component.StepDone,
-		}) {
-			return false
-		}
-	}
-
-	if evt.ActiveRun == nil {
-		return true
-	}
-
-	for _, s := range evt.ActiveRun.Steps {
-		if seen[s.Index] == s.Status {
-			continue
-		}
-
-		seen[s.Index] = s.Status
-
-		if !emit(flow.Event[output.Watch]{
-			Kind:  flow.EventStep,
-			Name:  lifecycle.StepTitle(s),
-			State: stepState(s.Status),
-		}) {
-			return false
-		}
-	}
-
-	return true
 }
 
 // viewWatch renders the transitions seen so far, and closes with the reason

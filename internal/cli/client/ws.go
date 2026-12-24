@@ -13,38 +13,41 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 )
 
-// SubscribeRuntime opens the runtime WebSocket channel for a namespace (or
-// glob) and streams pushed snapshots. The returned channel closes when the
-// context is cancelled or the server closes the connection. Subscribe before
-// firing the method POST so no step events are missed.
+const handshakeTimeout = 10 * time.Second
+
 func (c *Client) SubscribeRuntime(
 	ctx context.Context,
 	ns string,
 ) (<-chan apidto.ArrowRuntimeDTO, error) {
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
-	if c.socket != "" {
-		socket := c.socket
-		dialer.NetDialContext = func(dctx context.Context, _, _ string) (net.Conn, error) {
-			return gateway.Dial(dctx, socket)
-		}
-	}
+	return subscribe[apidto.ArrowRuntimeDTO](ctx, c, "/v0/runtime/"+encodeNS(ns))
+}
 
-	url := c.wsURL + "/v0/runtime/" + encodeNS(ns)
-	conn, err := c.dialRuntime(ctx, dialer, url)
+func subscribe[T any](
+	ctx context.Context,
+	c *Client,
+	path string,
+) (<-chan T, error) {
+	conn, err := c.dialStream(ctx, c.dialer(), c.wsURL+path)
 	if err != nil {
 		return nil, err
 	}
-
-	events := make(chan apidto.ArrowRuntimeDTO)
-	go pumpRuntime(ctx, conn, events)
+	events := make(chan T)
+	go pump(ctx, conn, events)
 	return events, nil
 }
 
-// dialRuntime dials url, attaching an Authorization: Bearer header when a
-// token is set. On a 401 handshake response it retries once through
-// onUnauthorized for a fresh token, mirroring roundtrip's contract for HTTP
-// requests — see UnauthorizedHandler's doc comment.
-func (c *Client) dialRuntime(
+func (c *Client) dialer() websocket.Dialer {
+	dialer := websocket.Dialer{HandshakeTimeout: handshakeTimeout}
+	if c.socket == "" {
+		return dialer
+	}
+	dialer.NetDialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return gateway.Dial(ctx, c.socket)
+	}
+	return dialer
+}
+
+func (c *Client) dialStream(
 	ctx context.Context,
 	dialer websocket.Dialer,
 	url string,
@@ -85,39 +88,41 @@ func authHeader(token string) http.Header {
 	return http.Header{"Authorization": []string{"Bearer " + token}}
 }
 
-// pumpRuntime reads frames until the connection dies or ctx is cancelled.
-func pumpRuntime(
+func pump[T any](
 	ctx context.Context,
 	conn *websocket.Conn,
-	events chan<- apidto.ArrowRuntimeDTO,
+	events chan<- T,
 ) {
 	defer close(events)
 	defer func() { _ = conn.Close() }()
 
-	// Close the connection when ctx is cancelled so ReadMessage unblocks.
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = conn.Close()
-		case <-done:
-		}
-	}()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 
 	for {
 		_, frame, err := conn.ReadMessage()
 		if err != nil {
 			return
 		}
-		var dto apidto.ArrowRuntimeDTO
-		if err := json.Unmarshal(frame, &dto); err != nil {
-			continue
-		}
-		select {
-		case events <- dto:
-		case <-ctx.Done():
+		if !deliver(ctx, frame, events) {
 			return
 		}
+	}
+}
+
+func deliver[T any](
+	ctx context.Context,
+	frame []byte,
+	events chan<- T,
+) bool {
+	var event T
+	if json.Unmarshal(frame, &event) != nil {
+		return true
+	}
+	select {
+	case events <- event:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
