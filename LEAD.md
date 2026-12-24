@@ -182,3 +182,6 @@ From the review of the text at 7c82d6d6; with 50 to 57 this is all of it. The ne
 60. reading/reading.go:75-86: when a trim passed a slow follower, `Read` answers from a later place and the stream goes on as if nothing was missing, though docs/spec/websocket.md promises no gap. End that connection without `ended`, so that the client asks again and learns that the text is cut. Test.
 A move that is repeated, or ended in the middle, is mended in claude/atlantis-switch already (`Rename` clears only what it moves; `Move` links first and leaves the old names last). Leave leaving.go and move.go as they are; they are joined later.
 Then the full checks, the job `test-coverage` as described at 49, one reader who wrote nothing, and FINISHED with the hash.
+
+## 21:18Z
+On 320edf90: internal/engine/wizard/internal/runtime/internal/process/base_process_test.go:259 (TestNew_TheStartIsGivenUpWhileTheRunEnds_AsksForNobody) is 4 levels deep, tests may have 3. Name that function outside, or in a helper.
