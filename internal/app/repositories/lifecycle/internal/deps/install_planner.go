@@ -79,7 +79,7 @@ func (p *installPlanner) planMissing(
 	if err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: resolve deps: %w", err)
 	}
-	missing, err := p.OrdersOf(ctx, downloadjob.Job{}, namespacesOf(plan))
+	missing, err := p.ordersOfThose(ctx, downloadjob.Job{}, namespacesOf(plan), needsInstall)
 	if err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}

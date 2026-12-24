@@ -524,6 +524,8 @@ sequenceDiagram
 - **One download at a time.** The next one starts while the previous job installs.
 - **The version moved while downloading:** the job is planned once more for the new one (`Replan`). If it moves again it fails with `release_moved`.
 - **A wrong checksum:** first the version is checked. If it moved, the job is planned for the new one. If not, the manifest is read again and the job is planned once more. A second failure is `checksum_mismatch`.
+- **The git host doesn't answer after the download:** the version and the manifest that were read before count, for an install and for an update. The log says so.
+- **A dependency another job is installing** is neither fetched nor counted by this job. It waits for that install, as it waits for its own steps.
 - **A dependency that fails** ends the job with `dependency_failed`. The ones before it stay installed, and become orphans when the arrow is uninstalled.
 - **The network or the disk fails:** `download_failed`. The files stay, so asking again continues from there.
 

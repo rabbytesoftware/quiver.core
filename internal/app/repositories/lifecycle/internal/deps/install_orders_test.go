@@ -84,6 +84,25 @@ func TestOrders_EachMissingArrowInOrder_ThenTheArrowItself(
 	assert.Equal(t, []domainRuntime.RunOrder{order(knownDep), unknown}, orders)
 }
 
+func TestOrders_WhatAnotherJobIsInstalling_IsNotFetchedAgain(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.graph.ResolveFn = func(context.Context, domain.Namespace) (models.Plan, error) {
+		return models.Plan{{Namespace: knownDep}}, nil
+	}
+	l.states[knownDep] = domain.ArrowStateInstalling
+
+	orders, err := l.deps().Orders(t.Context(), installJob())
+
+	require.NoError(t, err)
+	assert.Equal(t, []domainRuntime.RunOrder{orderFor(installJob(), rollingRow, installJob().Variables)}, orders)
+	l.states[rollingRow] = domain.ArrowStateInstalling
+	orders, err = l.deps().Orders(t.Context(), installJob())
+	require.NoError(t, err)
+	assert.Empty(t, orders)
+}
+
 func TestOrders_Unreadable(
 	t *testing.T,
 ) {

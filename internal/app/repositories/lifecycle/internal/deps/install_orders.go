@@ -28,11 +28,11 @@ func (o *installOrders) Orders(
 	if err != nil {
 		return nil, fmt.Errorf("install: %w", err)
 	}
-	needed, err := stateNeedsInstall(ctx, o.runtime, job.Namespace)
+	missing, err := stateIs(ctx, o.runtime, job.Namespace, needsFiles)
 	if err != nil {
 		return nil, fmt.Errorf("install: %w", err)
 	}
-	if needed {
+	if missing {
 		orders = append(orders, orderFor(job, job.Namespace, job.Variables))
 	}
 	return orders, nil
@@ -43,28 +43,38 @@ func (o *installOrders) OrdersOf(
 	job downloadjob.Job,
 	declared []domain.Namespace,
 ) ([]domainRuntime.RunOrder, error) {
+	return o.ordersOfThose(ctx, job, declared, needsFiles)
+}
+
+func (o *installOrders) ordersOfThose(
+	ctx context.Context,
+	job downloadjob.Job,
+	declared []domain.Namespace,
+	wanted func(state domain.ArrowState) bool,
+) ([]domainRuntime.RunOrder, error) {
 	orders := make([]domainRuntime.RunOrder, 0, len(declared))
 	for _, ns := range declared {
-		missing, err := o.missingOrders(ctx, job, ns)
+		found, err := o.orderIf(ctx, job, ns, wanted)
 		if err != nil {
 			return nil, err
 		}
-		orders = append(orders, missing...)
+		orders = append(orders, found...)
 	}
 	return orders, nil
 }
 
-func (o *installOrders) missingOrders(
+func (o *installOrders) orderIf(
 	ctx context.Context,
 	job downloadjob.Job,
 	declared domain.Namespace,
+	wanted func(state domain.ArrowState) bool,
 ) ([]domainRuntime.RunOrder, error) {
 	order, err := o.depOrder(ctx, job, declared)
 	if err != nil {
 		return nil, err
 	}
-	needed, err := stateNeedsInstall(ctx, o.runtime, order.Namespace)
-	if err != nil || !needed {
+	holds, err := stateIs(ctx, o.runtime, order.Namespace, wanted)
+	if err != nil || !holds {
 		return nil, err
 	}
 	return []domainRuntime.RunOrder{order}, nil

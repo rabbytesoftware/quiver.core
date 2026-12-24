@@ -53,6 +53,12 @@ func TestPlanInstall_AnInstalledArrow_IsOnlyNeededForWhatItMisses(
 	l.graph.ResolveFn = func(context.Context, domain.Namespace) (models.Plan, error) {
 		return models.Plan{{Namespace: readyDep}}, nil
 	}
+	l.states[readyDep] = domain.ArrowStateInstalling
+	_, needed, err = l.deps().PlanInstall(t.Context(), rollingRow, nil)
+	require.NoError(t, err)
+	assert.True(t, needed, "it waits for the other job")
+
+	l.states[readyDep] = domain.ArrowStateReady
 	target, needed, err = l.deps().PlanInstall(t.Context(), rollingRow, nil)
 	require.NoError(t, err)
 	assert.False(t, needed)
