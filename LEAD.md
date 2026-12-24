@@ -34,3 +34,8 @@ V4 internal/app/repositories/internal/lookup/lookup.go:95: one guard returns an 
 V5 ruleset/arrow/internal/extensionrule/wildcard_rule.go:50: the rule's id is a named constant, as in shape_rule.go.
 V6 internal/app/usecases/discovery_test.go:19: the old comment is false now and goes.
 Short closures on one line stay as they are. Then the checks on the packages you touched, the linter for the whole part, and FINISHED with the new hash. If you have already been told that somebody merges your hash: they take the new one.
+
+## 17:27Z
+The behaviour, read at fd2a55d9; these join V1 to V6.
+V7 internal/engine/manifold/ruleset/arrow/internal/extensionrule/shape_rule.go looks only at the shape of `extends` and the keys of a parent's types. A manifest that extends something and has variables, extensions of its own, expose, a preinstalled step, elevated or ui on a step, or a fetch, extract or portable step that writes outside its own folder (`../x`, a full path, the parent's folder) is valid on its own today, and is written on a row when the parent isn't in the library. All that no extension may have, whatever its parent allows, is refused by validation, with the method and the step, for every system the manifest serves. The rule has one owner: extensionfit and the ruleset use the same functions. A manifold case for each forbidden part.
+V8 internal/app/usecases/search.go: with `extends`, arrows of the library come back without the check. They go through the same check as the others, before the limit is applied. Test: an extension added before its parent, whose parent then doesn't accept it.
