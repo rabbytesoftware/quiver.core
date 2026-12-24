@@ -14,7 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 )
 
-const lostConnection = subject + ": the connection to Core was lost, and this may have gone on without it"
+const lostConnection = subject + ": the connection to Core was lost: how it went is unknown, and it may have gone on"
 
 type fakeReturningCore struct {
 	silentFor  int

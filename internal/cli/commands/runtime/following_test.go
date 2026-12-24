@@ -178,7 +178,7 @@ func TestFollowing_TheListCloses_CoreIsAskedAgain(
 			output.Run{Outcome: "success", Version: "v2"},
 			"",
 		},
-		"it doesn't answer":         {&fakeReturningCore{silentFor: 1000}, nil, output.Run{}, "install github.com/user/app: the connection to Core was lost, and this may have gone on without it"},
+		"it doesn't answer":         {&fakeReturningCore{silentFor: 1000}, nil, output.Run{}, "install github.com/user/app: the connection to Core was lost: how it went is unknown, and it may have gone on"},
 		"the runtime can't be read": {&fakeReturningCore{queues: listed(queuesOf(ended("done", nil)))}, assert.AnError, output.Run{}, assert.AnError.Error()},
 		"its version can't be read": {&fakeReturningCore{queues: listed(queuesOf(ended("done", nil))), versionErr: assert.AnError}, nil, output.Run{}, "which version github.com/user/app is at: " + assert.AnError.Error()},
 	}
@@ -205,7 +205,12 @@ func lastAfterALoss(
 	) {
 		run := followingOf(download.JobDTO{}, returned("success"))
 		run.job.queues, run.core = queuesOf(), core
-		run.read = func(context.Context, string) (apidto.ArrowRuntimeDTO, error) { return returned("success"), unread }
+		run.read = func(
+			context.Context,
+			string,
+		) (apidto.ArrowRuntimeDTO, error) {
+			return returned("success"), unread
+		}
 		last = lastOf(run.stream(t.Context()))
 	})
 	return last

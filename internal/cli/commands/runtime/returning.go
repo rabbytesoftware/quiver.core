@@ -16,7 +16,7 @@ const (
 	askingAgain   = 500 * time.Millisecond
 	mostReturns   = 5
 	returnStep    = "wait for Core to answer again"
-	connection    = "the connection to Core was lost, and this may have gone on without it"
+	connection    = "the connection to Core was lost: how it went is unknown, and it may have gone on"
 )
 
 type returning struct {
