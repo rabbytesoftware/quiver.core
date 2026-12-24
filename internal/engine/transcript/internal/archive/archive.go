@@ -171,9 +171,12 @@ func (a *archive) recover(
 	if err != nil {
 		return err
 	}
+	if err := nameLatest(a.pathOf(slot), run); err != nil {
+		return err
+	}
 	a.latest[slot] = found
 	delete(a.lost, slot)
-	return nameLatest(a.pathOf(slot), run)
+	return nil
 }
 
 func (a *archive) Finish(

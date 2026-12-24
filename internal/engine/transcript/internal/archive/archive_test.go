@@ -195,6 +195,47 @@ func TestFinish_OnlyTheRunThatIsMeant(
 	assert.ErrorIs(t, a.Resume(serve, "another"), archive.ErrNoRun)
 }
 
+func TestResume_CannotBeNamed_TriesAgain(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	place := filepath.Join(folder, owner, "_execute")
+	inTheWay := filepath.Join(place, "latest.json.new")
+	begin(t, archive.New(folder, half, nobodyRuns), serve, "one", "serving")
+	require.NoError(t, os.WriteFile(filepath.Join(place, "latest.json"), []byte("{"), 0o600))
+	a := archive.New(folder, half, nobodyRuns)
+	require.NoError(t, os.Mkdir(inTheWay, 0o700))
+
+	require.ErrorContains(t, a.Resume(serve, "one"), "note: write")
+	_, _, err := a.Hold(serve)
+	require.ErrorIs(t, err, archive.ErrNoRun)
+	require.NoError(t, os.Remove(inTheWay))
+	require.NoError(t, a.Resume(serve, "one"))
+
+	id, text := read(t, archive.New(folder, half, nobodyRuns), serve)
+	assert.Equal(t, []string{"one", "serving"}, []string{id, text})
+}
+
+func TestResume_CannotBeNamed_TheRunIsStillLost(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	inTheWay := filepath.Join(folder, owner, "_execute", "latest.json.new")
+	a := archive.New(folder, half, nobodyRuns)
+	lose(t, folder, a)
+	require.NoError(t, os.Mkdir(inTheWay, 0o700))
+
+	require.ErrorContains(t, a.Resume(serve, "one"), "note: write")
+
+	_, _, err := a.Hold(serve)
+	_, isLost := errors.AsType[*archive.LostError](err)
+	assert.True(t, isLost)
+	require.NoError(t, os.Remove(inTheWay))
+	require.NoError(t, a.Resume(serve, "one"))
+	id, _ := read(t, a, serve)
+	assert.Equal(t, "one", id)
+}
+
 func TestTick_LimitCannotBeKept_SaysSo(
 	t *testing.T,
 ) {
