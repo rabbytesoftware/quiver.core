@@ -90,20 +90,15 @@ func resolveOptions(
 	return o
 }
 
-// markIfPreinstalled runs ns's preinstalled lifecycle and, on a detection,
-// lands its runtime at Ready -- before the catalog row exists at all. The
-// ordering is the entire invariant: nothing can read the arrow until the
-// catalog row is written, so a runtime marked Ready first can never be
-// observed alongside an Absent one.
-//
-// The negative-probe branch clears any orphan Ready runtime a prior, aborted
-// Add left behind -- the one place such an orphan can still be observed,
-// since the row it belongs to was never written.
 func (s *arrowService) markIfPreinstalled(
 	ctx context.Context,
 	ns domain.Namespace,
 	arrow *domain.Arrow,
 ) error {
+	isExtension := arrow != nil && arrow.Extends != nil
+	if isExtension {
+		return nil
+	}
 	steps := s.preinstalledSteps(arrow)
 	if len(steps) == 0 && !s.runsWithoutInstall(arrow) {
 		return nil

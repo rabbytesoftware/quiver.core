@@ -9,16 +9,15 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
-// RefreshManifest replaces an existing row's manifest with its update
-// target's, leaving Resolved and Available alone: the update that runs the
-// new manifest's steps has not committed yet.
 type RefreshManifest struct {
-	Namespace domain.Namespace
-	ArrowMeta domain.ArrowMeta
-	Variables []domain.Variable
-	Netbridge []netbridge.PortDef
-	Targets   map[domain.OS]domain.Target
-	Readme    string
+	Namespace  domain.Namespace
+	ArrowMeta  domain.ArrowMeta
+	Variables  []domain.Variable
+	Netbridge  []netbridge.PortDef
+	Targets    map[domain.OS]domain.Target
+	Extends    *domain.Extends
+	Extensions []domain.ExtensionType
+	Readme     string
 }
 
 func (c RefreshManifest) AggregateID() string {
@@ -50,6 +49,8 @@ func (c RefreshManifest) EmitEvent(
 	next.Variables = c.Variables
 	next.Netbridge = c.Netbridge
 	next.Targets = c.Targets
+	next.Extends = c.Extends
+	next.Extensions = c.Extensions
 	next.Readme = c.Readme
 	return next
 }

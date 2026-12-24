@@ -16,6 +16,8 @@ type AddArrow struct {
 	Variables      []domain.Variable
 	Netbridge      []netbridge.PortDef
 	Targets        map[domain.OS]domain.Target
+	Extends        *domain.Extends
+	Extensions     []domain.ExtensionType
 	Readme         string
 	DirectInstall  bool
 	SelectorKind   domain.SelectorKind
@@ -54,6 +56,8 @@ func (c AddArrow) EmitEvent(
 		Variables:      c.Variables,
 		Netbridge:      c.Netbridge,
 		Targets:        c.Targets,
+		Extends:        c.Extends,
+		Extensions:     c.Extensions,
 		Readme:         c.Readme,
 		UserInstalled:  c.DirectInstall,
 		SelectorKind:   c.SelectorKind,

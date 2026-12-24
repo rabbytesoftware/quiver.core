@@ -21,6 +21,7 @@ func TestSearch(
 		Namespace: "github.com/user/pkg@v1.0.0",
 		ArrowMeta: domain.ArrowMeta{Name: "Searchable Pkg"},
 		Targets:   map[domain.OS]domain.Target{domain.OSLinuxAMD64: {}},
+		Extends:   &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"},
 	}
 	hit := models.CatalogHit{
 		Namespace:  "github.com/user/pkg",
@@ -36,6 +37,16 @@ func TestSearch(
 	}{
 		{name: "a match", query: models.SearchQuery{Text: "Searchable"}, want: []models.CatalogHit{hit}},
 		{name: "no match", query: models.SearchQuery{Text: "absent"}, want: []models.CatalogHit{}},
+		{
+			name:  "an extension of the arrow asked about",
+			query: models.SearchQuery{Text: "Searchable", Extends: "github.com/char2cs/crowbar", ExtensionType: "theme"},
+			want:  []models.CatalogHit{hit},
+		},
+		{
+			name:  "an extension of another type",
+			query: models.SearchQuery{Text: "Searchable", Extends: "github.com/char2cs/crowbar", ExtensionType: "extension"},
+			want:  []models.CatalogHit{},
+		},
 		{name: "a match on another system", query: models.SearchQuery{Text: "Searchable", OS: domain.OSWindowsAMD64}, want: []models.CatalogHit{}},
 	}
 
