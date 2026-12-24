@@ -1,5 +1,5 @@
-WORKING a download that stalls
-2026-12-24T17:46:21Z
+WORKING merge of 9e9e0424
+2026-12-24T17:48:16Z
 
 Report. Branch claude/atlantis-downloads at bb9776fc.
 
