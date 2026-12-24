@@ -24,8 +24,8 @@ Package: `internal/engine/vault`
 | `pathsafe.go` | Identity-safe percent-encoding of identity-derived filenames and directories (§4.1) |
 | `folders.go` | Which folder a row has: the record first, then the usual name, then a free one (§7.1) |
 | `rehome.go` | Giving the folder of one row to another version of it (§7.2) |
-| `internal/folderrecord/` | `folders.json`: read, and replaced in one step |
-| `manifest.go` | Arrow manifest read/write/delete, collection JSON envelope read/write/delete, list versions, list cached collections, atomic write helper, namespace path acquisition |
+| `internal/folderrecord/` | `folders.json`: read and checked, changed under a lock, replaced in one step, and its copy |
+| `manifest.go` | Arrow manifest read/write/delete, collection JSON envelope read/write/delete, list versions, atomic write helper, namespace path acquisition |
 | `vault_entry.go` | `ManifestFile`, `CollectionVaultEntry`, `VaultMetadata` |
 | `sweep.go` | TTL sweep over arrow meta files and cached collections |
 | `cached_collection.go` | Which `collection.json` files are cached collections (§6.3) |
@@ -47,7 +47,7 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 | `GetCollection(ctx, ns) (*CollectionVaultEntry, string, error)` | Read cached `Collection` aggregate JSON. Same `ErrStale` / `ErrNotCached` semantics. Returns the on-disk path. |
 | `PutCollection(ctx, ns, collection) (string, error)` | Write a collection envelope as `collection.json` inside the namespace workdir. Returns the path written. |
 | `DeleteCollection(ctx, ns) error` | Idempotent delete of `collection.json`. |
-| `ListCachedCollections(ctx) ([]Namespace, error)` | Walk `namespacesPath` and list every namespace that contains a `collection.json`. |
+| `ListCachedCollections(ctx) ([]Namespace, error)` | List every cached collection (§6.3). |
 | `WorkDir(ctx, ns) (string, error)` | Return the namespace workdir path, creating it on first call. Single source of truth — callers must not compute paths themselves. |
 | `Usage(ctx, ns) (diskusage.Usage, error)` | The bytes and files in `ns`'s own workdir right now, with the time the count began. Never creates the workdir: one that doesn't exist takes no space. A link counts as itself, a workdir that is itself a link is measured where it points, and what disappears or can't be read while counting is skipped. A workdir that can't be read itself, or that is a link to nothing, is an error and never 0. The walk is `fns.Footprint`, and it ends with `ctx`. |
 | `DeleteWorkDir(ctx, ns) error` | Remove the workdir tree. The cache (manifest + meta) is preserved. Prunes empty parent directories up to (but not including) `namespacesPath`, clearing macOS Finder metadata as needed. A recorded row is marked as being removed first, and forgotten once its folder is gone; when the folder can't be deleted (a file open on Windows) the mark stays, and the error is returned. A row that owns no folder deletes nothing. |
@@ -287,14 +287,14 @@ stateDiagram-v2
     Idle --> Sweeping: ticker fires (sweep_interval)
     Sweeping --> SweepingArrows: sweep()
     SweepingArrows --> SweepingCollections: read meta files in vaultPath
-    SweepingCollections --> Idle: walk namespacesPath\nfor collection.json
+    SweepingCollections --> Idle: cached collections\nin namespacesPath
     Idle --> [*]: ctx.Done()
 ```
 
 Per tick:
 
 1. `sweepArrows` lists `vaultPath`, finds every `*.meta.json`, reads it, and calls `deleteArrow` for any whose `CachedAt + ttl` is in the past. Both manifest and meta files are removed; the encoded namespace is `url.PathUnescape`d to recover the key.
-2. `sweepQuivers` (despite the name — it operates on collections) walks `namespacesPath` until it hits files named `collection.json`, reads only the `cached_at` field, and deletes envelopes past TTL.
+2. `sweepCollections` goes over the cached collections and deletes the envelopes past TTL. `cachedCollections` finds them, for `ListCachedCollections` too: a `collection.json` three or four folders deep that holds a `collection` and a `cached_at`, in the folder its collection has. It doesn't look inside a folder with an `@` in its name, which is a row's own. An arrow may keep a `collection.json` of its own, and that is never listed, refetched over, or deleted.
 
 Sweep ignores read errors silently. The sweep goroutine has no retry — the next tick reattempts.
 

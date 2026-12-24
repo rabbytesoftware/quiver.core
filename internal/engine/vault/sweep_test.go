@@ -341,14 +341,6 @@ func TestSweepArrows_VaultPathIsFile_NoPanic(t *testing.T) {
 	assert.NotPanics(t, s.sweepArrows)
 }
 
-func TestReadQuiverCachedAt_MissingFile_Error(t *testing.T) {
-	_, err := readQuiverCachedAt(filepath.Join(t.TempDir(), "nope.json"))
-
-	assert.Error(t, err)
-}
-
-// A sweep that started before the vault closed finds the index gone. That is
-// shutdown, not a failure: the rows it would have evicted go with the process.
 func TestSweep_AfterClose_IsSilentAndSafe(t *testing.T) {
 	v, err := NewWithClock(t.TempDir(), t.TempDir(), time.Hour, time.Now)
 	require.NoError(t, err)

@@ -1,7 +1,6 @@
 package vault
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -1117,53 +1116,6 @@ func TestHelperListVersions_SkipsMalformedEncoding(t *testing.T) {
 	assert.Empty(t, versions)
 }
 
-// listCachedQuivers
-
-func TestListCachedCollections_ReturnsAllQuivers(t *testing.T) {
-	s := newTestStore(t)
-	ns1 := domain.Namespace("example.com/org/repo-a")
-	ns2 := domain.Namespace("example.com/org/repo-b")
-
-	_, err := putCollection(s, ns1, &domain.Collection{Meta: domain.CollectionMeta{Name: "a"}})
-	require.NoError(t, err)
-	_, err = putCollection(s, ns2, &domain.Collection{Meta: domain.CollectionMeta{Name: "b"}})
-	require.NoError(t, err)
-
-	got, err := listCachedQuivers(s)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []domain.Namespace{ns1, ns2}, got)
-}
-
-func TestListCachedCollections_Empty(t *testing.T) {
-	s := newTestStore(t)
-
-	got, err := listCachedQuivers(s)
-	require.NoError(t, err)
-	assert.Empty(t, got)
-}
-
-func TestListCachedCollections_NonexistentDir_ReturnsEmpty(t *testing.T) {
-	s := newTestStore(t)
-	s.namespacesPath = filepath.Join(t.TempDir(), "nonexistent")
-
-	got, err := listCachedQuivers(s)
-	require.NoError(t, err)
-	assert.Empty(t, got)
-}
-
-func TestListCachedCollections_IgnoresDirsWithoutQuiverJSON(t *testing.T) {
-	s := newTestStore(t)
-	ns := mocks.Namespace()
-
-	// Create a namespace dir without quiver.json (arrow only)
-	require.NoError(t, putArrow(s, ns, testFile))
-	// No putQuiver call — dir exists but has no quiver.json
-
-	got, err := listCachedQuivers(s)
-	require.NoError(t, err)
-	assert.Empty(t, got)
-}
-
 // namespaceLock double-check path (key inserted between RUnlock and Lock)
 
 func TestNamespaceLock_DoubleCheckPath(t *testing.T) {
@@ -1192,52 +1144,6 @@ func TestNamespaceLock_DoubleCheckPath(t *testing.T) {
 	// All goroutines must have gotten the same lock instance
 	assert.Equal(t, 1, len(s.locks))
 	assert.NotNil(t, s.locks[key])
-}
-
-func TestListCachedCollections_ViaVault(t *testing.T) {
-	v := newTestVault(t)
-	ns := domain.Namespace("github.com/org/quiver@v1")
-	_, err := v.PutCollection(context.Background(), ns, mocks.Quiver())
-	require.NoError(t, err)
-
-	got, err := v.ListCachedCollections(context.Background())
-
-	require.NoError(t, err)
-	assert.Len(t, got, 1)
-}
-
-func TestListCachedQuivers_NamespacesPathIsFile_Error(t *testing.T) {
-	s := newTestStore(t)
-	blocker := filepath.Join(t.TempDir(), "blocker")
-	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
-	s.namespacesPath = blocker
-
-	got, err := listCachedQuivers(s)
-
-	require.Error(t, err)
-	assert.Empty(t, got)
-}
-
-func TestListCachedQuivers_SkipsTopLevelFiles(t *testing.T) {
-	s := newTestStore(t)
-	require.NoError(t, os.WriteFile(filepath.Join(s.namespacesPath, "stray.txt"), []byte("x"), 0o600))
-
-	got, err := listCachedQuivers(s)
-
-	require.NoError(t, err)
-	assert.Empty(t, got)
-}
-
-func TestFindQuiversUnder_SkipsFilesAndWorkdirs(t *testing.T) {
-	s := newTestStore(t)
-	base := filepath.Join(s.namespacesPath, "github.com")
-	require.NoError(t, os.MkdirAll(filepath.Join(base, "workdir"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(base, "notes.txt"), []byte("x"), 0o600))
-
-	got, err := findQuiversUnder(base, "github.com")
-
-	require.NoError(t, err)
-	assert.Empty(t, got)
 }
 
 func TestPutArrow_DefaultFlag_SurvivesAnOverwriteThatDoesNotSetIt(t *testing.T) {

@@ -298,8 +298,18 @@ func (s *store) PutCollection(
 	return putCollection(s, ns, quiver)
 }
 
-func (s *store) ListCachedCollections(_ context.Context) ([]domain.Namespace, error) {
-	return listCachedQuivers(s)
+func (s *store) ListCachedCollections(
+	_ context.Context,
+) ([]domain.Namespace, error) {
+	cached, err := s.cachedCollections()
+	if err != nil {
+		return []domain.Namespace{}, err
+	}
+	names := make([]domain.Namespace, len(cached))
+	for i, collection := range cached {
+		names[i] = collection.ns
+	}
+	return names, nil
 }
 
 func (s *store) DeleteArrow(

@@ -347,80 +347,10 @@ func putCollection(
 	return path, nil
 }
 
-func listCachedQuivers(s *store) ([]domain.Namespace, error) {
-	// Checked explicitly because os.ReadDir does not agree across platforms on
-	// what a regular file is: Linux reports ENOTDIR, while Windows opens it and
-	// returns no entries, so a corrupted namespaces path would read as "no
-	// collections cached" there instead of failing.
-	info, err := os.Stat(s.namespacesPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return []domain.Namespace{}, nil
-	}
-	if err != nil {
-		return []domain.Namespace{}, fmt.Errorf("vault list quivers: %w", err)
-	}
-	if !info.IsDir() {
-		return []domain.Namespace{}, fmt.Errorf(
-			"vault list quivers: %s is not a directory", s.namespacesPath,
-		)
-	}
-
-	entries, err := os.ReadDir(s.namespacesPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return []domain.Namespace{}, nil
-	}
-	if err != nil {
-		return []domain.Namespace{}, fmt.Errorf("vault list quivers: %w", err)
-	}
-
-	var result []domain.Namespace
-	for _, top := range entries {
-		if !top.IsDir() {
-			continue
-		}
-		found, err := findQuiversUnder(filepath.Join(s.namespacesPath, top.Name()), top.Name())
-		if err != nil {
-			return []domain.Namespace{}, err
-		}
-		result = append(result, found...)
-	}
-
-	if result == nil {
-		return []domain.Namespace{}, nil
-	}
-	return result, nil
-}
-
-func findQuiversUnder(dir, relPath string) ([]domain.Namespace, error) {
-	quiverPath := filepath.Join(dir, quiverFilename)
-	if _, err := os.Stat(quiverPath); err == nil {
-		return []domain.Namespace{collectionNamespace(filepath.ToSlash(relPath), quiverPath)}, nil
-	}
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, fmt.Errorf("vault list quivers: read dir %s: %w", dir, err)
-	}
-
-	var result []domain.Namespace
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		if e.Name() == "workdir" {
-			continue
-		}
-		childRel := relPath + "/" + e.Name()
-		found, err := findQuiversUnder(filepath.Join(dir, e.Name()), childRel)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, found...)
-	}
-	return result, nil
-}
-
-func deleteCollection(s *store, ns domain.Namespace) error {
+func deleteCollection(
+	s *store,
+	ns domain.Namespace,
+) error {
 	mu, dir, err := acquireNamespace(s, ns)
 	if err != nil {
 		return err
@@ -429,29 +359,9 @@ func deleteCollection(s *store, ns domain.Namespace) error {
 	defer mu.Unlock()
 
 	quiverPath := filepath.Join(dir, quiverFilename)
-	err = os.Remove(quiverPath) // #nosec G304 -- path is sanitised by acquireNamespace()
+	err = os.Remove(quiverPath)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
-}
-
-// collectionNamespace names the collection cached at rel: decoded from the
-// directory, or read from the file when the directory name was capped.
-func collectionNamespace(
-	rel string,
-	quiverPath string,
-) domain.Namespace {
-	if !isHashed(rel) {
-		return decodeNSDir(rel)
-	}
-	data, err := os.ReadFile(quiverPath) // #nosec G304 -- path comes from a walk under namespacesPath
-	if err != nil {
-		return decodeNSDir(rel)
-	}
-	var onDisk quiverOnDisk
-	if json.Unmarshal(data, &onDisk) != nil || onDisk.Collection == nil || onDisk.Collection.Namespace == "" {
-		return decodeNSDir(rel)
-	}
-	return onDisk.Collection.Namespace
 }

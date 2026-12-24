@@ -331,7 +331,7 @@ The vault stores the **resolved** aggregate, not the raw YAML — derivation has
 | `Vault.DeleteCollection(ctx, ns)` | Idempotent removal of `collection.json`. Workdir trees and arrow caches are not touched. |
 | `Vault.ListCachedCollections(ctx)` | Walks `namespacesPath` for any directory containing `collection.json` and returns its namespace. Used by `List(followed=false)` to surface cached-but-not-followed collections. |
 
-Sweep behaviour: `sweepQuivers` walks `namespacesPath`, reads only the `cached_at` field of each `collection.json`, and deletes entries older than `ttl`. Arrow workdirs derived under the collection are not affected by collection sweeping — they are independent vault entries with their own TTLs.
+Sweep behaviour: `sweepCollections` deletes the cached collections older than `ttl`. It never looks inside an arrow's workdir, and leaves a `collection.json` that isn't a cached collection alone ([vault.md](../../vault.md) §6.3).
 
 ---
 

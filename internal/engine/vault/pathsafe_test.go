@@ -174,7 +174,9 @@ func TestVault_BareNamespaceClimbingOut_Rejected(t *testing.T) {
 	require.ErrorIs(t, v.PutArrow(context.Background(), ns, testManifest), ErrInvalidNamespace)
 }
 
-func TestVault_SelectorCollection_RoundTrips(t *testing.T) {
+func TestVault_SelectorCollection_RoundTrips(
+	t *testing.T,
+) {
 	nsDir := t.TempDir()
 	base := time.Now()
 	v, err := NewWithClock(t.TempDir(), nsDir, time.Hour, func() time.Time { return base })
@@ -193,7 +195,7 @@ func TestVault_SelectorCollection_RoundTrips(t *testing.T) {
 	later, err := NewWithClock(t.TempDir(), nsDir, time.Hour, func() time.Time { return base.Add(2 * time.Hour) })
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = later.Close() })
-	later.(*store).sweepQuivers()
+	later.(*store).sweepCollections()
 	assert.NoFileExists(t, path)
 }
 
@@ -365,7 +367,9 @@ func TestVault_BareNamespaceClimbingOut_LegacyLayoutRejected(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidNamespace)
 }
 
-func TestVault_LongSelectorCollection_ListsAndSweeps(t *testing.T) {
+func TestVault_LongSelectorCollection_ListsAndSweeps(
+	t *testing.T,
+) {
 	nsDir := t.TempDir()
 	base := time.Now()
 	v, err := NewWithClock(t.TempDir(), nsDir, time.Hour, func() time.Time { return base })
@@ -383,19 +387,8 @@ func TestVault_LongSelectorCollection_ListsAndSweeps(t *testing.T) {
 	later, err := NewWithClock(t.TempDir(), nsDir, time.Hour, func() time.Time { return base.Add(2 * time.Hour) })
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = later.Close() })
-	later.(*store).sweepQuivers()
+	later.(*store).sweepCollections()
 	assert.NoFileExists(t, path)
-}
-
-func TestCollectionNamespace_UnreadableCappedFileFallsBackToTheName(t *testing.T) {
-	dir := t.TempDir()
-	rel := "github.com/u/c@x" + hashedMarker + "abc"
-	missing := filepath.Join(dir, "missing.json")
-	corrupt := filepath.Join(dir, "corrupt.json")
-	require.NoError(t, os.WriteFile(corrupt, []byte("{"), 0o600))
-
-	assert.Equal(t, decodeNSDir(rel), collectionNamespace(rel, missing))
-	assert.Equal(t, decodeNSDir(rel), collectionNamespace(rel, corrupt))
 }
 
 func caseInsensitive(t *testing.T, dir string) bool {
