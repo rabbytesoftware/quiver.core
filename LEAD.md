@@ -22,3 +22,8 @@ At 0092cb86:
 1. Files can be lost when switching an arrow that is not installed. retarget.go Rename -> moving.go row/rename calls arrow.Retarget then arrow.Remove(from), with no vault.Rehome. Uninstall keeps the arrow's folder (only forgetting the row deletes it), so whatever is still in x@stable's folder is deleted by Remove(from). Rehome before the row is renamed (it must stay safe to repeat), and test a switch of an uninstalled arrow that has a file in its folder.
 2. moving.go row() reads the target manifest (targets.of) only at move 5, after the folder, ports, output and state have left the old name. If it fails there, neither name is usable while the job retries. Reading it before the first move avoids that.
 3. arrow/internal/door/door.go declares more than one type (EnterFn beside Door/door).
+
+## 17:51Z
+At 6b86510b, files split out without a _test.go beside them:
+- internal/app/repositories/lifecycle/internal/deps/internal/installation/installation.go
+- internal/engine/vault/internal/index/arrow_row.go, os_row.go, tag_row.go
