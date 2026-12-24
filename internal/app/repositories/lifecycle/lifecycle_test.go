@@ -160,6 +160,68 @@ func TestLifecycle_WhatWasInstalledIsKeptUntilItIsUninstalled(
 	assert.NoFileExists(t, kept)
 }
 
+type recoveredCase struct {
+	name    string
+	left    domain.ArrowState
+	now     domain.ArrowState
+	readErr error
+	isGone  bool
+}
+
+func TestLifecycle_AnArrowThatIsGoneAfterARestart_KeepsNoManifest(
+	t *testing.T,
+) {
+	testCases := []recoveredCase{
+		{name: "its uninstall was cut off", left: domain.ArrowStateAbsent, now: domain.ArrowStateAbsent, isGone: true},
+		{name: "it is still installed", left: domain.ArrowStateReady, now: domain.ArrowStateReady},
+		{name: "it is updated again meanwhile", left: domain.ArrowStateAbsent, now: domain.ArrowStateUpdating},
+		{name: "its row can't be read", left: domain.ArrowStateAbsent, readErr: assert.AnError},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			checkRecovered(t, tc)
+		})
+	}
+}
+
+func checkRecovered(
+	t *testing.T,
+	tc recoveredCase,
+) {
+	recovered := make(chan func(
+		context.Context,
+		domainRuntime.ArrowRuntime,
+	), 1)
+	rt := &mocks.MockRuntime{
+		OnRuntimeRecoveredFn: func(fn func(
+			context.Context,
+			domainRuntime.ArrowRuntime,
+		),
+		) error {
+			recovered <- fn
+			return nil
+		},
+		GetStateFn: func(
+			context.Context,
+			domain.Namespace,
+		) (domain.ArrowState, error) {
+			return tc.now, tc.readErr
+		},
+	}
+	h := newLifecycle(t, &mocks.MockArrow{}, rt, &mocks.MockGraph{})
+	require.NoError(t, h.lc.Start())
+	kept := filepath.Join(h.root, vault.FolderName(row), "installed.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(kept), 0o750))
+	require.NoError(t, os.WriteFile(kept, []byte("{}"), 0o600))
+
+	(<-recovered)(t.Context(), domainRuntime.ArrowRuntime{Ref: row, State: tc.left})
+
+	_, err := os.Stat(kept)
+	assert.Equal(t, tc.isGone, os.IsNotExist(err))
+}
+
 func TestLifecycle_StopUnneededServices(
 	t *testing.T,
 ) {

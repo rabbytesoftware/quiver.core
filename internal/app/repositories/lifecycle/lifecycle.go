@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
@@ -237,6 +238,9 @@ func (l *lifecycle) Start() error {
 	if err := l.runtime.OnRuntimeEnded(l.onRuntimeEnded); err != nil {
 		return fmt.Errorf("lifecycle: subscribe runtime ended: %w", err)
 	}
+	if err := l.runtime.OnRuntimeRecovered(l.onRuntimeRecovered); err != nil {
+		return fmt.Errorf("lifecycle: subscribe runtime recovered: %w", err)
+	}
 	wake := func(context.Context, downloadjob.Queue) { l.jobs.Wake() }
 	if err := l.queue.OnChanged(wake); err != nil {
 		return fmt.Errorf("lifecycle: subscribe queue changed: %w", err)
@@ -252,6 +256,24 @@ func (l *lifecycle) onRuntimeEnded(
 		l.ForgetInstalled(ctx, rt.Ref)
 	}
 	l.deps.OnRuntimeEnded(ctx, rt)
+}
+
+func (l *lifecycle) onRuntimeRecovered(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
+	if rt.State != domain.ArrowStateAbsent {
+		return
+	}
+	state, err := l.runtime.GetState(ctx, rt.Ref)
+	if err != nil {
+		slog.WarnContext(ctx, "lifecycle: the manifest kept for a restore stays", "ns", rt.Ref, "err", err)
+		return
+	}
+	if state != domain.ArrowStateAbsent {
+		return
+	}
+	l.ForgetInstalled(ctx, rt.Ref)
 }
 
 func isUninstalled(

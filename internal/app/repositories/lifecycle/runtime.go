@@ -23,4 +23,10 @@ type Runtime interface {
 			rt domainRuntime.ArrowRuntime,
 		),
 	) error
+	OnRuntimeRecovered(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
 }
