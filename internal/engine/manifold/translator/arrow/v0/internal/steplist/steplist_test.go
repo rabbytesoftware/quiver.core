@@ -4,8 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -164,14 +165,24 @@ func TestStepList_FromTo_AmbiguousOSArch_ReturnsError(
 
 			_, err := steplist.StepList(steps, domain.OSLinuxAMD64)
 
-			var ambig *models.AmbiguousTargetError
-			if !errors.As(err, &ambig) {
-				t.Fatalf("expected *AmbiguousTargetError for tied OSArch keys, got %v", err)
-			}
-			if !tieKeysMatch(ambig.Key1, ambig.Key2, "linux/*", "*/amd64") {
-				t.Errorf("tied keys = %q, %q, want linux/* and */amd64 in either order", ambig.Key1, ambig.Key2)
-			}
+			requireTie(t, err, "linux/*", "*/amd64")
 		})
+	}
+}
+
+func requireTie(
+	t *testing.T,
+	err error,
+	wantA string,
+	wantB string,
+) {
+	t.Helper()
+	var ambig *models.AmbiguousTargetError
+	if !errors.As(err, &ambig) {
+		t.Fatalf("expected *AmbiguousTargetError for tied OSArch keys, got %v", err)
+	}
+	if !tieKeysMatch(ambig.Key1, ambig.Key2, wantA, wantB) {
+		t.Errorf("tied keys = %q, %q, want %s and %s in either order", ambig.Key1, ambig.Key2, wantA, wantB)
 	}
 }
 
@@ -202,9 +213,7 @@ func TestStepList_EveryField_AmbiguousOSArch_NamesTheField(
 	for _, tc := range testCases {
 		t.Run(fmt.Sprintf("%T %s", tc.step, tc.name), func(t *testing.T) {
 			_, err := steplist.StepList(step.StepList{tc.step}, domain.OSLinuxAMD64)
-			if err == nil || !strings.Contains(err.Error(), ": "+tc.name+": ") {
-				t.Fatalf("error = %v, want one naming %q", err, tc.name)
-			}
+			require.ErrorContains(t, err, ": "+tc.name+": ")
 		})
 	}
 }

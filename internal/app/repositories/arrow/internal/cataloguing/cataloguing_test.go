@@ -453,15 +453,11 @@ func TestMarkUserInstalled(
 	t *testing.T,
 ) {
 	testCases := []struct {
-		name          string
-		seed          bool
-		alreadyOwned  bool
-		wantErr       bool
-		wantUserOwned bool
+		name string
+		seed func(t *testing.T, axArrow asynx.Asynx[domain.Arrow], ns domain.Namespace)
 	}{
-		{name: "a dependency row becomes the user's", seed: true, wantUserOwned: true},
-		{name: "an already owned row is left alone", seed: true, alreadyOwned: true, wantUserOwned: true},
-		{name: "an unknown arrow is an error", wantErr: true},
+		{name: "a dependency row becomes the user's", seed: seedDependencyRow},
+		{name: "an already owned row is left alone", seed: seedOwnedRow},
 	}
 
 	for _, tc := range testCases {
@@ -469,26 +465,34 @@ func TestMarkUserInstalled(
 			axArrow := newTestAsynxArrow(t)
 			cat := newCataloguing(&arrowStoreMocks.MockCQRS{}, axArrow)
 			ns := testNs()
-			if tc.seed {
-				seedDependencyRow(t, axArrow, ns)
-			}
-			if tc.alreadyOwned {
-				_, err := axArrow.SendWait(context.Background(), arrowcmds.SetUserInstalled{Namespace: ns})
-				require.NoError(t, err)
-			}
+			tc.seed(t, axArrow, ns)
 
-			err := cat.MarkUserInstalled(context.Background(), ns)
-			if tc.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
+			require.NoError(t, cat.MarkUserInstalled(context.Background(), ns))
 
 			got, err := axArrow.Get(context.Background(), ns.String())
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantUserOwned, got.UserInstalled)
+			assert.True(t, got.UserInstalled)
 		})
 	}
+}
+
+func seedOwnedRow(
+	t *testing.T,
+	axArrow asynx.Asynx[domain.Arrow],
+	ns domain.Namespace,
+) {
+	t.Helper()
+	seedDependencyRow(t, axArrow, ns)
+	_, err := axArrow.SendWait(context.Background(), arrowcmds.SetUserInstalled{Namespace: ns})
+	require.NoError(t, err)
+}
+
+func TestMarkUserInstalled_UnknownArrow_ReturnsError(
+	t *testing.T,
+) {
+	cat := newCataloguing(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t))
+
+	require.Error(t, cat.MarkUserInstalled(context.Background(), testNs()))
 }
 
 func TestAdd_DetectionFails_AddsNothing(
@@ -527,16 +531,20 @@ func TestMarkUserInstalled_WriteFails(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			axArrow := &arrowMocks.AsynxArrow{
-				GetFn: func(context.Context, string) (domain.Arrow, error) { return domain.Arrow{}, nil },
-				SendWaitFn: func(context.Context, asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
-					return asynxModels.Event[domain.Arrow]{}, tc.sendErr
-				},
-			}
-
-			err := newCataloguing(&arrowStoreMocks.MockCQRS{}, axArrow).MarkUserInstalled(context.Background(), testNs())
+			err := newCataloguing(&arrowStoreMocks.MockCQRS{}, writesFailing(tc.sendErr)).MarkUserInstalled(context.Background(), testNs())
 
 			require.ErrorIs(t, err, tc.wantErr)
 		})
+	}
+}
+
+func writesFailing(
+	err error,
+) *arrowMocks.AsynxArrow {
+	return &arrowMocks.AsynxArrow{
+		GetFn: func(context.Context, string) (domain.Arrow, error) { return domain.Arrow{}, nil },
+		SendWaitFn: func(context.Context, asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
+			return asynxModels.Event[domain.Arrow]{}, err
+		},
 	}
 }

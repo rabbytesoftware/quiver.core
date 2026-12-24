@@ -17,7 +17,7 @@ func StepList(
 	}
 	resolved := make(step.StepList, 0, len(steps))
 	for i, s := range steps {
-		r, err := resolveNumbered(i, s, os)
+		r, err := resolveNamingIndex(i, s, os)
 		if err != nil {
 			return nil, err
 		}
@@ -26,7 +26,7 @@ func StepList(
 	return resolved, nil
 }
 
-func resolveNumbered(
+func resolveNamingIndex(
 	i int,
 	s step.Step,
 	os domain.OS,

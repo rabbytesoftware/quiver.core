@@ -110,14 +110,18 @@ func TestKnown_AnswersWhetherTheCatalogHasTheArrow(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			known, err := lookup.Known(&ucmocks.MockArrow{
-				GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-					return &domain.Arrow{}, tc.getErr
-				},
-			})(context.Background(), domain.Namespace("github.com/u/r"))
+			known, err := lookup.Known(getAnswering(tc.getErr))(context.Background(), domain.Namespace("github.com/u/r"))
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, known)
 		})
+	}
+}
+
+func getAnswering(
+	err error,
+) *ucmocks.MockArrow {
+	return &ucmocks.MockArrow{
+		GetFn: func(context.Context, domain.Namespace) (*domain.Arrow, error) { return &domain.Arrow{}, err },
 	}
 }

@@ -52,13 +52,7 @@ func TestRetire(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			var db *gormdb.DB
-			if tc.withFile {
-				var err error
-				db, err = adapterSqlite.OpenDB(filepath.Join(dir, fileName))
-				require.NoError(t, err)
-				require.NoError(t, db.Exec("CREATE TABLE t (id INTEGER)").Error)
-			}
+			db := legacyDB(t, dir, tc.withFile)
 
 			assert.Nil(t, legacydevice.Retire(db, dir))
 
@@ -66,6 +60,21 @@ func TestRetire(
 			assert.Equal(t, tc.wantMigrated, err == nil)
 		})
 	}
+}
+
+func legacyDB(
+	t *testing.T,
+	dir string,
+	present bool,
+) *gormdb.DB {
+	t.Helper()
+	if !present {
+		return nil
+	}
+	db, err := adapterSqlite.OpenDB(filepath.Join(dir, fileName))
+	require.NoError(t, err)
+	require.NoError(t, db.Exec("CREATE TABLE t (id INTEGER)").Error)
+	return db
 }
 
 func TestRetire_FileGone_StillReleasesTheHandle(

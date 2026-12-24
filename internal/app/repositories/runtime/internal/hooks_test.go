@@ -694,9 +694,7 @@ func TestHooks_CallBackWithTheRuntimeOfTheirEvent(
 			axRuntime := newTestAsynxRuntimeForHooks(t)
 			ns := domain.Namespace("github.com/user/repo@v1.0.0")
 			called := make(chan domainRuntime.ArrowRuntime, 1)
-			require.NoError(t, tc.register(runtimeinternal.NewHooks(axRuntime), func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-				called <- rt
-			}))
+			require.NoError(t, tc.register(runtimeinternal.NewHooks(axRuntime), sendTo(called)))
 
 			_, err := axRuntime.Send(context.Background(), emitNamedCmd{ns: ns, eventName: tc.topic + ns.String()})
 			require.NoError(t, err)
@@ -704,4 +702,10 @@ func TestHooks_CallBackWithTheRuntimeOfTheirEvent(
 			assert.Equal(t, ns, (<-called).Ref)
 		})
 	}
+}
+
+func sendTo(
+	called chan<- domainRuntime.ArrowRuntime,
+) func(context.Context, domainRuntime.ArrowRuntime) {
+	return func(_ context.Context, rt domainRuntime.ArrowRuntime) { called <- rt }
 }

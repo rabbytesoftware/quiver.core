@@ -292,25 +292,10 @@ func TestCheckInstalledVersions_SameAnswer_SendsNoCommand(
 			ns := testNs()
 			_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
 			require.NoError(t, err)
-			if tc.existing != nil {
-				_, err = axArrow.SendWait(context.Background(), arrowcmds.RecordAvailable{Namespace: ns, Available: tc.existing})
-				require.NoError(t, err)
-			}
+			recordExisting(t, axArrow, ns, tc.existing)
+			fired := countAvailableChecked(t, axArrow)
 
-			var fired atomic.Int32
-			_, err = axArrow.Subscribe(asynx.Topic("arrow.available_checked.*"), func(
-				context.Context,
-				asynxModels.Event[domain.Arrow],
-			) {
-				fired.Add(1)
-			})
-			require.NoError(t, err)
-
-			r := &arrowStoreMocks.MockCQRS{
-				CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
-					return tc.available, true
-				},
-			}
+			r := &arrowStoreMocks.MockCQRS{CheckDriftFn: driftIs(tc.available)}
 			check := newCheck(withInstalled(r, ns), axArrow, nil)
 
 			check.CheckInstalledVersions(context.Background())
@@ -319,6 +304,42 @@ func TestCheckInstalledVersions_SameAnswer_SendsNoCommand(
 			assert.Equal(t, int32(0), fired.Load())
 		})
 	}
+}
+
+func recordExisting(
+	t *testing.T,
+	axArrow asynx.Asynx[domain.Arrow],
+	ns domain.Namespace,
+	existing *domain.Available,
+) {
+	t.Helper()
+	if existing == nil {
+		return
+	}
+	_, err := axArrow.SendWait(context.Background(), arrowcmds.RecordAvailable{Namespace: ns, Available: existing})
+	require.NoError(t, err)
+}
+
+func countAvailableChecked(
+	t *testing.T,
+	axArrow asynx.Asynx[domain.Arrow],
+) *atomic.Int32 {
+	t.Helper()
+	var fired atomic.Int32
+	_, err := axArrow.Subscribe(asynx.Topic("arrow.available_checked.*"), func(
+		context.Context,
+		asynxModels.Event[domain.Arrow],
+	) {
+		fired.Add(1)
+	})
+	require.NoError(t, err)
+	return &fired
+}
+
+func driftIs(
+	available *domain.Available,
+) func(context.Context, domain.Arrow) (*domain.Available, bool) {
+	return func(context.Context, domain.Arrow) (*domain.Available, bool) { return available, true }
 }
 
 func TestCheckInstalledVersions_TargetMovedAgain_RecordsTheNewTarget(
@@ -641,32 +662,54 @@ func TestCheckInstalledVersions(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			axArrow := newTestAsynxArrow(t)
-			for _, ns := range []domain.Namespace{installed, claimedElsewhere, catalogued} {
-				seedCatalogued(t, axArrow, ns)
-			}
+			seedCatalogued(t, axArrow, installed)
+			seedCatalogued(t, axArrow, claimedElsewhere)
+			seedCatalogued(t, axArrow, catalogued)
 			var checked []domain.Namespace
-			r := &arrowStoreMocks.MockCQRS{
-				ListFn: func(context.Context, *bool) ([]models.ArrowView, error) { return views, tc.listErr },
-				NeedsVersionCheckFn: func(_ context.Context, ns domain.Namespace, _ time.Time) (bool, error) {
-					return ns != claimedElsewhere, nil
-				},
-				CheckDriftFn: func(_ context.Context, a domain.Arrow) (*domain.Available, bool) {
-					checked = append(checked, a.Namespace)
-					return nil, true
-				},
-			}
+			r := recordingChecks(&checked, claimedElsewhere)
+			r.ListFn = listing(views, tc.listErr)
 			check := newCheck(r, axArrow, nil)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			if tc.cancel {
-				cancel()
-			}
 
-			check.CheckInstalledVersions(ctx)
+			check.CheckInstalledVersions(sweepContext(t, tc.cancel))
 
 			assert.Equal(t, tc.want, checked)
 		})
 	}
+}
+
+func recordingChecks(
+	checked *[]domain.Namespace,
+	claimedElsewhere domain.Namespace,
+) *arrowStoreMocks.MockCQRS {
+	return &arrowStoreMocks.MockCQRS{
+		NeedsVersionCheckFn: func(_ context.Context, ns domain.Namespace, _ time.Time) (bool, error) {
+			return ns != claimedElsewhere, nil
+		},
+		CheckDriftFn: func(_ context.Context, a domain.Arrow) (*domain.Available, bool) {
+			*checked = append(*checked, a.Namespace)
+			return nil, true
+		},
+	}
+}
+
+func listing(
+	views []models.ArrowView,
+	err error,
+) func(context.Context, *bool) ([]models.ArrowView, error) {
+	return func(context.Context, *bool) ([]models.ArrowView, error) { return views, err }
+}
+
+func sweepContext(
+	t *testing.T,
+	stopped bool,
+) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if stopped {
+		cancel()
+	}
+	return ctx
 }
 
 func TestCheckInstalledVersions_RowGoneSinceListing_IsSkipped(
@@ -862,14 +905,9 @@ func TestCheckInstalledVersions_NoRace_SyncsTheRecordedAnswer(
 			axArrow := newTestAsynxArrow(t)
 			ns := stableNs()
 			seedSelectorRow(t, axArrow, ns, domain.SelectorChannel, domain.Resolved{Ref: "v1.0.0", Commit: "c100"})
-			r := &arrowStoreMocks.MockCQRS{
-				CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) { return tc.answer, true },
-			}
+			r := &arrowStoreMocks.MockCQRS{CheckDriftFn: driftIs(tc.answer)}
 			var synced []bool
-			check := newCheck(withInstalled(r, ns), axArrow, func(_ context.Context, _ domain.Namespace, outdated bool) error {
-				synced = append(synced, outdated)
-				return nil
-			})
+			check := newCheck(withInstalled(r, ns), axArrow, recordSyncs(&synced))
 
 			check.CheckInstalledVersions(ctx)
 
@@ -878,6 +916,15 @@ func TestCheckInstalledVersions_NoRace_SyncsTheRecordedAnswer(
 			require.NoError(t, err)
 			assert.Equal(t, tc.answer, got.Available)
 		})
+	}
+}
+
+func recordSyncs(
+	synced *[]bool,
+) func(context.Context, domain.Namespace, bool) error {
+	return func(_ context.Context, _ domain.Namespace, outdated bool) error {
+		*synced = append(*synced, outdated)
+		return nil
 	}
 }
 
@@ -995,30 +1042,53 @@ func TestCheckStale(
 			axArrow := newTestAsynxArrow(t)
 			arrow := seedCatalogued(t, axArrow, testNs())
 			var claimedFrom time.Time
-			r := &arrowStoreMocks.MockCQRS{
-				NeedsVersionCheckFn: func(_ context.Context, _ domain.Namespace, last time.Time) (bool, error) {
-					claimedFrom = last
-					return tc.claimed, tc.claimErr
-				},
-				CheckDriftFn: func(ctx context.Context, _ domain.Arrow) (*domain.Available, bool) {
-					return ahead(), ctx.Err() == nil
-				},
-			}
+			r := claimAnswering(&claimedFrom, tc.claimed, tc.claimErr)
 			landed := make(chan bool, 1)
-			check := newCheck(r, axArrow, func(_ context.Context, _ domain.Namespace, outdated bool) error {
-				landed <- outdated
-				return nil
-			})
+			check := newCheck(r, axArrow, sendSyncs(landed))
 
 			check.CheckStale(ctx, arrow, at)
 			cancel()
 
 			assert.Equal(t, at, claimedFrom)
-			if tc.claimed && tc.claimErr == nil {
-				assert.True(t, <-landed, "the check outlives the request that started it")
-				return
-			}
-			assert.Empty(t, landed)
+			requireLanded(t, landed, tc.claimed && tc.claimErr == nil)
 		})
 	}
+}
+
+func claimAnswering(
+	claimedFrom *time.Time,
+	claimed bool,
+	claimErr error,
+) *arrowStoreMocks.MockCQRS {
+	return &arrowStoreMocks.MockCQRS{
+		NeedsVersionCheckFn: func(_ context.Context, _ domain.Namespace, last time.Time) (bool, error) {
+			*claimedFrom = last
+			return claimed, claimErr
+		},
+		CheckDriftFn: func(ctx context.Context, _ domain.Arrow) (*domain.Available, bool) {
+			return ahead(), ctx.Err() == nil
+		},
+	}
+}
+
+func sendSyncs(
+	landed chan<- bool,
+) func(context.Context, domain.Namespace, bool) error {
+	return func(_ context.Context, _ domain.Namespace, outdated bool) error {
+		landed <- outdated
+		return nil
+	}
+}
+
+func requireLanded(
+	t *testing.T,
+	landed <-chan bool,
+	want bool,
+) {
+	t.Helper()
+	if want {
+		require.True(t, <-landed, "the check outlives the request that started it")
+		return
+	}
+	require.Empty(t, landed)
 }

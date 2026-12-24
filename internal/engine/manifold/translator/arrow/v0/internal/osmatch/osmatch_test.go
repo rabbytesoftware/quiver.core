@@ -4,6 +4,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/models"
@@ -28,9 +31,7 @@ func TestMatches(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := osmatch.Matches(tc.key, domain.OSLinuxAMD64); got != tc.want {
-				t.Fatalf("Matches(%q) = %v, want %v", tc.key, got, tc.want)
-			}
+			assert.Equal(t, tc.want, osmatch.Matches(tc.key, domain.OSLinuxAMD64))
 		})
 	}
 }
@@ -68,12 +69,8 @@ func TestValue(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := osmatch.Value(step.Overrideable[string]{Default: "default", OSArch: tc.osArch}, domain.OSLinuxAMD64)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if got != tc.want {
-				t.Fatalf("Value = %q, want %q", got, tc.want)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
 		})
 	}
 }

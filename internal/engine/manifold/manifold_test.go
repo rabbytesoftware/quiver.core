@@ -1139,17 +1139,28 @@ func TestListChannels_AreTheSnapshotsChannels(
 		t.Run(tc.name, func(t *testing.T) {
 			m, ok := NewWithResolvers(&stubResolver{}, &stubConstraintResolver{refs: &tc.snap, refsErr: tc.snapErr}, nil).(*manifold)
 			require.True(t, ok)
-			ns := domain.Namespace("github.com/acme/tool")
 
-			channels, err := m.ListChannels(context.Background(), ns)
-			if tc.snapErr != nil {
-				require.ErrorIs(t, err, tc.snapErr)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, ChannelsOf(tc.snap), channels)
+			channels, err := m.ListChannels(context.Background(), domain.Namespace("github.com/acme/tool"))
+
+			requireChannels(t, ChannelsOf(tc.snap), tc.snapErr, channels, err)
 		})
 	}
+}
+
+func requireChannels(
+	t *testing.T,
+	want []ChannelInfo,
+	wantErr error,
+	got []ChannelInfo,
+	err error,
+) {
+	t.Helper()
+	if wantErr != nil {
+		require.ErrorIs(t, err, wantErr)
+		return
+	}
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
 }
 
 func TestListChannels_SnapshotError_Propagates(t *testing.T) {

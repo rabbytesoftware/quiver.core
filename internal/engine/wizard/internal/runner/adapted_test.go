@@ -48,11 +48,20 @@ func TestAdapted_Execute(
 			err := adapted[domainstep.RunStep]{handler: handler}.execute(context.Background(), wizstep.Request{}, tc.step)
 
 			assert.Equal(t, tc.wantRan, handler.ran)
-			if tc.wantErr != "" {
-				assert.EqualError(t, err, tc.wantErr)
-				return
-			}
-			assert.NoError(t, err)
+			assertRefusal(t, tc.wantErr, err)
 		})
 	}
+}
+
+func assertRefusal(
+	t *testing.T,
+	want string,
+	err error,
+) {
+	t.Helper()
+	if want == "" {
+		assert.NoError(t, err)
+		return
+	}
+	assert.EqualError(t, err, want)
 }

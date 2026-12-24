@@ -522,8 +522,7 @@ func TestBeginUpdate_RefVariable(
 		t.Run(tc.name, func(t *testing.T) {
 			ax := newTestAsynxRuntime(t)
 			ns := domain.Namespace("github.com/user/crowbar@stable")
-			arrow := updatableArrow(ns, tc.available)
-			getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
+			getArrow := alwaysArrow(updatableArrow(ns, tc.available))
 			repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64), absent)
 			seedReadyRuntime(t, ax, ns)
 
@@ -535,6 +534,12 @@ func TestBeginUpdate_RefVariable(
 			assert.Equal(t, tc.wantRef, got.Execution.Variables[domain.VarRef])
 		})
 	}
+}
+
+func alwaysArrow(
+	arrow *domain.Arrow,
+) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	return func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
 }
 
 func TestBeginUpdate_CatalogReadFails_ReturnsError(

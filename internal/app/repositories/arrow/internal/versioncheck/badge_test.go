@@ -31,17 +31,27 @@ func TestBadge_Sync(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			var synced []bool
-			badge := versioncheck.NewBadge(&arrowMocks.AsynxArrow{
-				GetFn: func(context.Context, string) (domain.Arrow, error) { return tc.row, tc.readErr },
-			}, func(_ context.Context, _ domain.Namespace, outdated bool) error {
-				synced = append(synced, outdated)
-				return nil
-			})
-			badge.HoldBadgeWhile(func(ns domain.Namespace) bool { return tc.settling && ns == testNs() })
+			badge := versioncheck.NewBadge(rowReading(tc.row, tc.readErr), recordSyncs(&synced))
+			badge.HoldBadgeWhile(settlesTestNs(tc.settling))
 
 			badge.Sync(context.Background(), testNs())
 
 			assert.Equal(t, tc.want, synced)
 		})
 	}
+}
+
+func rowReading(
+	row domain.Arrow,
+	err error,
+) *arrowMocks.AsynxArrow {
+	return &arrowMocks.AsynxArrow{
+		GetFn: func(context.Context, string) (domain.Arrow, error) { return row, err },
+	}
+}
+
+func settlesTestNs(
+	settling bool,
+) func(domain.Namespace) bool {
+	return func(ns domain.Namespace) bool { return settling && ns == testNs() }
 }

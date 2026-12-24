@@ -418,19 +418,26 @@ func TestProjectUsage_WritesReadModelAndAnnounces(
 ) {
 	for _, topic := range []string{"arrow.user_installed.", "arrow.last_used."} {
 		t.Run(topic, func(t *testing.T) {
-			ns := testNs()
-			axArrow := newTestAsynxArrow(t)
-			t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-			hub := &recordingHub{}
-			registerHooks(t, &arrowStoreMocks.MockCQRS{}, axArrow, nil, hub)
-
-			_, err := axArrow.Send(context.Background(), emitArrowCmd{ns: ns, eventName: topic + ns.String()})
-			require.NoError(t, err)
-			axArrow.WaitPublish()
-
-			assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, hub.kinds())
+			assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, announcedOn(t, topic))
 		})
 	}
+}
+
+func announcedOn(
+	t *testing.T,
+	topic string,
+) []apphub.CatalogEventKind {
+	t.Helper()
+	ns := testNs()
+	axArrow := newTestAsynxArrow(t)
+	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
+	hub := &recordingHub{}
+	registerHooks(t, &arrowStoreMocks.MockCQRS{}, axArrow, nil, hub)
+
+	_, err := axArrow.Send(context.Background(), emitArrowCmd{ns: ns, eventName: topic + ns.String()})
+	require.NoError(t, err)
+	axArrow.WaitPublish()
+	return hub.kinds()
 }
 
 func TestRegisterReactions_SubscriptionRefused_ReturnsError(

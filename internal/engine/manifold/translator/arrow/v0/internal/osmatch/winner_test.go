@@ -3,6 +3,8 @@ package osmatch
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -29,9 +31,7 @@ func TestWinner_Against(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.from.against(tc.key, domain.OSLinuxAMD64); got != tc.want {
-				t.Fatalf("against(%q) = %+v, want %+v", tc.key, got, tc.want)
-			}
+			assert.Equal(t, tc.want, tc.from.against(tc.key, domain.OSLinuxAMD64))
 		})
 	}
 }

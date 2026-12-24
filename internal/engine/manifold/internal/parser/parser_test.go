@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/compiler"
@@ -477,12 +480,8 @@ func TestParser_Collection_AuthoredPathRefIsReplacedByTheCollectionRef(
 				},
 			}, compiler.New(), ruleset.New())
 			manifest, err := m.Collection([]byte("any"), domain.Namespace(tc.collection))
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if manifest.Arrows[0].Namespace != tc.want {
-				t.Errorf("Namespace = %q, want %q", manifest.Arrows[0].Namespace, tc.want)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, manifest.Arrows[0].Namespace)
 		})
 	}
 }

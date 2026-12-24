@@ -124,16 +124,27 @@ func TestNewPlanned_ErrorsPassThrough(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			inner := &runtimeMocks.MockAssembler{
-				AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
-					return assembler.ResolvedExecution{}, tc.assembleErr
-				},
-			}
-			getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, tc.arrowErr }
+			planned := assembler.NewPlanned(assemblingFails(tc.assembleErr), readingFails(tc.arrowErr), domain.OSDarwinARM64)
 
-			_, err := assembler.NewPlanned(inner, getArrow, domain.OSDarwinARM64).Assemble(t.Context(), "github.com/user/tool@v1.0.0", domain.MethodInstall, nil)
+			_, err := planned.Assemble(t.Context(), "github.com/user/tool@v1.0.0", domain.MethodInstall, nil)
 
 			require.ErrorIs(t, err, assert.AnError)
 		})
 	}
+}
+
+func assemblingFails(
+	err error,
+) *runtimeMocks.MockAssembler {
+	return &runtimeMocks.MockAssembler{
+		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
+			return assembler.ResolvedExecution{}, err
+		},
+	}
+}
+
+func readingFails(
+	err error,
+) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	return func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, err }
 }

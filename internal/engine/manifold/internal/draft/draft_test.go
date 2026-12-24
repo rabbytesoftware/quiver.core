@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/internal/draft"
@@ -37,9 +39,7 @@ func TestElsewhere(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := draft.Elsewhere(tc.arrow, tc.ref); got != tc.want {
-				t.Fatalf("Elsewhere = %v, want %v", got, tc.want)
-			}
+			assert.Equal(t, tc.want, draft.Elsewhere(tc.arrow, tc.ref))
 		})
 	}
 }

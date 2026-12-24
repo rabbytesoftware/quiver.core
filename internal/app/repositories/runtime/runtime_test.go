@@ -802,36 +802,34 @@ func TestOnRuntimePreinstalled_FiresOnMarkReady(
 	}
 }
 
-func TestMarkOutdated_GenericError_ReturnsError(t *testing.T) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-	ns := testNs()
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
+func TestMarkOutdated_GenericError_ReturnsError(
+	t *testing.T,
+) {
+	sendErr := errors.New("event store down")
+	ax := &appMocks.AsynxRuntime{
+		SendFn: func(context.Context, asynxModels.Command[domainRuntime.ArrowRuntime]) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
+			return asynxModels.Event[domainRuntime.ArrowRuntime]{}, sendErr
+		},
+	}
+	repo := newRepoWithAssembler(t, ax, successAssembler())
 
-	// Seed ready so validation passes, then shut down to trigger generic error.
-	_, seedErr := axRuntime.Send(context.Background(), setRuntimeStateCmd{ns: ns, state: domain.ArrowStateReady})
-	require.NoError(t, seedErr)
-	_ = axRuntime.Shutdown(context.Background())
-
-	err = lc.MarkOutdated(context.Background(), ns, nil, nil)
-	_ = err // either error or no-op after shutdown; just don't panic
+	require.ErrorIs(t, repo.MarkOutdated(context.Background(), testNs(), nil, nil), sendErr)
 }
 
-// ─── ListenEnded error path ───────────────────────────────────────────────────
+func TestListenEnded_Error_ReturnsError(
+	t *testing.T,
+) {
+	listenErr := errors.New("bus closed")
+	ax := &appMocks.AsynxRuntime{
+		ListenFn: func(string, int) (<-chan asynxModels.Event[domainRuntime.ArrowRuntime], func(), error) {
+			return nil, nil, listenErr
+		},
+	}
+	repo := newRepoWithAssembler(t, ax, successAssembler())
 
-func TestListenEnded_Error_ReturnsError(t *testing.T) {
-	axRuntime := newTestAsynxRuntime(t)
-	cat := &runtimeMocks.MockArrow{}
-	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
-	require.NoError(t, err)
+	_, _, err := repo.ListenEnded(context.Background(), testNs())
 
-	_ = axRuntime.Shutdown(context.Background())
-
-	_, _, err = lc.ListenEnded(context.Background(), testNs())
-	_ = err
+	require.ErrorIs(t, err, listenErr)
 }
 
 // ─── BeginExecution ───────────────────────────────────────────────────────────
