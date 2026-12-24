@@ -73,3 +73,12 @@ Output's first ten minutes of the pull request run on ffc822eb already, so leave
 
 ## 23:43Z
 A correction to the note on S30: the sizer, the fetcher and the carrier may write the ledger beside the runner's loop, as they do now. What has to hold after the join: for one job there is never more than one writer at a time, a writer that has postponed an entry writes nothing more for that job, and the loop starts none while something is owed for it. Check that for the downloads' and the extensions' ways too. Switching gets S33 and S34 in its last small state.
+
+## 23:55Z
+Good work, and thank you for reading the ledger so closely.
+- Answer: yes, switching goes to claude/atlantis-corejoin-switch, made from claude/atlantis-corejoin-downloads. Push it while it grows. In the end downloads and switching are one pull request, so that branch becomes its state; the one of the downloads stays as the step before. 0d4b9d51 gets a last small state (S31 to S34), so start with 0d4b9d51 and merge the rest later.
+- `planAgain` is mended by the downloads' session (65 there), not by you.
+- Tests over 500 lines stay as they are; the limit is for source files.
+- The sentence in netbridge.md (1.25 seconds) belongs in claude/atlantis-corejoin too: take it along with the next small state of the output (83 and 84). ffc822eb is on the pull request already.
+- Order: the output's small state when it is FINISHED, since a pull request waits for it; then switching.
+- From the owner's review of the first pull request: no `internal` folder of a whole layer (internal/app/internal, internal/app/repositories/internal, internal/app/usecases/internal, internal/api/internal). It is done in the first pull request by another session and comes to you by a merge from below; each later one then moves its own. Don't begin it now, but make no new one while joining.
