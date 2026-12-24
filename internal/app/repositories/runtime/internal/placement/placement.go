@@ -38,25 +38,36 @@ func (p *placement) RunEnded(
 	ctx context.Context,
 	run Run,
 ) error {
-	isDone := run.Outcome == domainRuntime.ExecutionOutcomeSuccess
-	switch run.Method {
-	case domain.MethodExecute:
+	if run.Method == domain.MethodExecute {
 		return p.startEnded(ctx, run)
-	case domain.MethodInstall:
-		if !isDone {
-			return p.RunInterrupted(ctx, run)
-		}
+	}
+	if run.Outcome != domainRuntime.ExecutionOutcomeSuccess {
+		return p.runFailed(ctx, run)
+	}
+	return p.runSucceeded(ctx, run)
+}
+
+func (p *placement) runSucceeded(
+	ctx context.Context,
+	run Run,
+) error {
+	switch run.Method {
+	case domain.MethodInstall, domain.MethodUpdate:
 		return p.recordPlaced(ctx, run)
-	case domain.MethodUpdate:
-		if !isDone {
-			return p.correct(ctx, run)
-		}
-		return p.recordPlaced(ctx, run)
-	case domain.MethodUninstall:
-		if !isDone {
-			return p.correct(ctx, run)
-		}
+	default:
 		return nil
+	}
+}
+
+func (p *placement) runFailed(
+	ctx context.Context,
+	run Run,
+) error {
+	switch run.Method {
+	case domain.MethodInstall:
+		return p.RunInterrupted(ctx, run)
+	case domain.MethodUpdate, domain.MethodUninstall:
+		return p.correct(ctx, run)
 	default:
 		return nil
 	}

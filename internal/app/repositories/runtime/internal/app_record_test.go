@@ -135,6 +135,7 @@ func TestRecoverTransients_TellsWhatAnInterruptedRunLeft(
 	t *testing.T,
 ) {
 	const ns = domain.Namespace("github.com/user/repo@v1.0.0")
+	listed := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	testCases := []struct {
 		name string
 		err  error
@@ -155,14 +156,9 @@ func TestRecoverTransients_TellsWhatAnInterruptedRunLeft(
 			require.NoError(t, err)
 			apps := &placedApps{err: tc.err}
 
-			runtimeinternal.RecoverTransients(
-				context.Background(),
-				func(context.Context) ([]models.ArrowView, error) { return []models.ArrowView{makeArrowView(ns)}, nil },
-				func(context.Context) ([]domain.Namespace, error) { return nil, nil },
-				ax,
-				&mocks.Wizard{},
-				runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{Placement: apps, Drains: shutdown.NewGroup()}),
-			)
+			hooks := runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{Placement: apps, Drains: shutdown.NewGroup()})
+
+			runtimeinternal.RecoverTransients(context.Background(), listed.listFn(), noStored, ax, &mocks.Wizard{}, hooks)
 
 			got, err := ax.Get(context.Background(), ns.String())
 			require.NoError(t, err)
@@ -208,4 +204,10 @@ func (c seedRow) EmitEvent(
 	*domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
 	return c.row
+}
+
+func noStored(
+	context.Context,
+) ([]domain.Namespace, error) {
+	return nil, nil
 }

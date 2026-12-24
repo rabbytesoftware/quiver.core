@@ -49,9 +49,3 @@ type RefreshManifestFn func(
 	ns domain.Namespace,
 	method string,
 ) error
-
-type RecordAppFn func(
-	ctx context.Context,
-	ns domain.Namespace,
-	placed *bool,
-) error
