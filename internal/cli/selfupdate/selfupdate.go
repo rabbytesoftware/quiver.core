@@ -78,21 +78,15 @@ func New(
 	}, nil
 }
 
-// Run replaces the daemon's binary with newBin. The new binary is opened
-// first: the file may be removed while the daemon is still shutting down.
-//
-// Nothing is swapped until the old daemon is gone. After that every failure
-// puts the old binary back and starts it again, so the machine is never left
-// without a daemon because an update did not take.
 func (u *Updater) Run(
 	ctx context.Context,
 	newBin string,
 ) error {
-	src, err := os.Open(newBin) // #nosec G304 -- the path the update's own fetch step wrote
+	src, err := os.Open(newBin)
 	if err != nil {
 		return fmt.Errorf("selfupdate: open new binary: %w", err)
 	}
-	defer src.Close() //nolint:errcheck // read only
+	defer func() { _ = src.Close() }()
 
 	proc, err := u.Shutdown(ctx)
 	if err != nil {
@@ -189,10 +183,6 @@ func (u *Updater) poll(
 	return true
 }
 
-// swap moves the current binary aside and puts src in its place. The copy goes
-// to a temporary name in the same directory first, so the final step is one
-// rename and cannot leave a half-written binary at the self path. It returns
-// the aside path, empty when there was nothing to move.
 func (u *Updater) swap(
 	src io.Reader,
 ) (string, error) {
@@ -203,7 +193,7 @@ func (u *Updater) swap(
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(staged) //nolint:errcheck // already gone once it replaced the self path
+	defer func() { _ = os.Remove(staged) }()
 
 	aside := ""
 	if _, err := os.Stat(u.Self); err == nil {
@@ -229,7 +219,7 @@ func stage(
 	}
 	_, copyErr := io.Copy(tmp, src)
 	closeErr := tmp.Close()
-	chmodErr := os.Chmod(tmp.Name(), 0o755) // #nosec G302 -- the staged file becomes the daemon's executable
+	chmodErr := os.Chmod(tmp.Name(), 0o755)
 	if err := errors.Join(copyErr, closeErr, chmodErr); err != nil {
 		_ = os.Remove(tmp.Name())
 		return "", fmt.Errorf("selfupdate: stage new binary: %w", err)

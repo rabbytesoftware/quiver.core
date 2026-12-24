@@ -348,6 +348,15 @@ A shutdown that comes this early ends the wait for the folder at once. Data that
 
 The server then takes no more connections and answers every one it has already accepted, for 2 seconds at most. The ones after that go to the API itself, so no request, and above all no request to stop, is lost in between. `http.Server.Shutdown` isn't used for this: it drops a request that it reads after it was called.
 
+### How a Core replaces itself
+
+An update runs the new binary as `quiver self-update`, which detaches itself, because the Core that started it is what it has to stop. It opens the new binary first, since that file can go while the old Core ends. Then:
+
+1. It asks for `POST /system/shutdown` and gets the program, its arguments and `started_by`. Nothing is swapped before that process and its socket are gone.
+2. The binary is copied beside the old one, the old one is moved aside, and the last step is one rename, so there is never half a binary at the path.
+3. It starts the new Core with the same arguments, and with `QUIVER_STARTED_BY` when the old one had an id, on every system.
+4. It asks for `/health`. A Core that says `starting` is waited for as long as it says so: it may be migrating. One that says nothing for 30 seconds is ended, and any failure from step 2 on puts the old binary back and starts it the same way.
+
 ### Who ends an idle Core
 
 The CLI starts a Core when none answers, and ends it after a command once nothing runs. `quiver.pid` says: the CLI started the Core with this number, and may end it when it is idle. A Core the desktop app or a service manager started has no such file, and lives on.

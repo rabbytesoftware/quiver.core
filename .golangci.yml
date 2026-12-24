@@ -81,6 +81,10 @@ linters:
           - gosec
         path: internal/cli/selfupdate/launch\.go
         text: '(G204|G702):'
+      - linters:
+          - gosec
+        path: internal/cli/selfupdate/selfupdate\.go
+        text: '(G302|G304):'
     paths:
       - third_party$
       - builtin$

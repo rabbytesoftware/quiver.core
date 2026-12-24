@@ -25,7 +25,9 @@ func TestLaunch_FallsBackToTheNextAttemptWhenOneIsRefused(
 	require.NoError(t, err)
 }
 
-func TestLaunch_EveryAttemptRefusedReportsThem(t *testing.T) {
+func TestLaunch_EveryAttemptRefusedReportsThem(
+	t *testing.T,
+) {
 	refused := &syscall.SysProcAttr{Chroot: "/nonexistent-dir-for-test"}
 
 	_, err := launch(os.Args[0], nil, nil, []*syscall.SysProcAttr{refused, refused})

@@ -20,9 +20,9 @@ import (
 
 const helperEnv = "QUIVER_SELFUPDATE_TEST_HELPER"
 
-// TestHelperProcess is the child the real start, detach and kill paths launch:
-// the test binary itself, so no external program is needed.
-func TestHelperProcess(t *testing.T) {
+func TestHelperProcess(
+	t *testing.T,
+) {
 	switch os.Getenv(helperEnv) {
 	case "sleep":
 		time.Sleep(time.Minute)
@@ -194,7 +194,9 @@ func TestNew_WhatItStartsKnowsWhoStartedTheOneBefore(
 	assert.Equal(t, "0f8b", string(got))
 }
 
-func TestNew_StartReportsAMissingExecutable(t *testing.T) {
+func TestNew_StartReportsAMissingExecutable(
+	t *testing.T,
+) {
 	u := newUpdater(t, "unused")
 
 	_, err := u.Start(filepath.Join(t.TempDir(), "nope"), nil, "")

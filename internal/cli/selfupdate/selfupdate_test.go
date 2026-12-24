@@ -171,7 +171,9 @@ func TestUpdater_Run_KeepsReadingTheNewBinaryAfterItIsRemoved(t *testing.T) {
 	assert.Equal(t, "new", w.content())
 }
 
-func TestUpdater_Run_UnhealthyNewDaemonRollsBack(t *testing.T) {
+func TestUpdater_Run_UnhealthyNewDaemonRollsBack(
+	t *testing.T,
+) {
 	w := newWorld(t)
 	w.healthy = func(int) bool { return false }
 
