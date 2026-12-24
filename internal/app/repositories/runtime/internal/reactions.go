@@ -7,6 +7,7 @@ import (
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/later"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -153,7 +154,7 @@ func follow(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w attacher,
 ) {
-	run := *rt.Execution
+	ctx, run := later.WithoutTurn(ctx), *rt.Execution
 	if hooks.Printout != nil {
 		hooks.Printout.Resume(ctx, rt.Ref, run.Method, run.ID)
 	}

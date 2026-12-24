@@ -32,6 +32,9 @@ type Recovery interface {
 			ctx context.Context,
 		),
 	)
+	Drop(
+		ns domain.Namespace,
+	)
 	Resume(
 		ctx context.Context,
 	) error

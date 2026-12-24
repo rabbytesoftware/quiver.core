@@ -66,6 +66,16 @@ func (u *Unsettled) Settle(
 	return u.causeOf(row)
 }
 
+func (u *Unsettled) Drop(
+	ns domain.Namespace,
+) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if row := u.rows[ns]; row != nil {
+		_ = row.take()
+	}
+}
+
 func (u *Unsettled) rowOf(
 	ns domain.Namespace,
 ) *row {

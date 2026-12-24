@@ -278,7 +278,10 @@ func (d *drain) closeRun(
 	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
 		return
 	}
-	d.putOff(ctx, "end", err, func(ctx context.Context) { d.closeRun(ctx, outcome, left) })
+	d.putOff(ctx, "end", err, func(ctx context.Context) {
+		d.closeRun(ctx, outcome, left)
+		d.hooks.portsMayChange(ctx, d.ns)
+	})
 	if err != nil || isOfTheStop {
 		return
 	}

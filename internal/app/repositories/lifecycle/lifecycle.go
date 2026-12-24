@@ -125,7 +125,7 @@ func New(
 	inFlight := commits.New()
 	held := holding.New(downloadsRoot)
 	settler := settle.New(arrow, runtime, targets, inFlight, held)
-	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held}
+	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, restore: settler.RestoreInterrupted}
 	services := service.New(arrow, runtime, graph)
 	dependencies := deps.New(arrow, runtime, graph, targets, services, withdrawing.Withdraw, settler.OnUpdateEnded)
 	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, held)

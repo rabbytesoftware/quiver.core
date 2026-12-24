@@ -11,4 +11,5 @@ func TestHoldsTurn(
 ) {
 	assert.False(t, HoldsTurn(t.Context()))
 	assert.True(t, HoldsTurn(withTurn(t.Context())))
+	assert.False(t, HoldsTurn(WithoutTurn(withTurn(t.Context()))))
 }

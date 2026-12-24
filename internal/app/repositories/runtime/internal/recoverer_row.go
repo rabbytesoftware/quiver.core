@@ -350,7 +350,7 @@ func (r *recoverer) end(
 		gone(ctx)
 		return
 	}
-	r.hooks.Drains.Linger(context.WithoutCancel(ctx), func(
+	r.hooks.Drains.Linger(later.WithoutTurn(context.WithoutCancel(ctx)), func(
 		ctx context.Context,
 	) {
 		err := r.endLeft(ctx, ns, *process)

@@ -179,6 +179,12 @@ func (r *recoverer) putOffUnlessRefused(
 	return true
 }
 
+func (r *recoverer) Drop(
+	ns domain.Namespace,
+) {
+	r.unsettled.Drop(ns)
+}
+
 func (r *recoverer) Resume(
 	ctx context.Context,
 ) error {

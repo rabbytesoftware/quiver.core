@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
@@ -115,10 +116,13 @@ func TestWithdraw_AQueueThatCannotBeRead(
 
 func unreadableFor(
 	reason error,
+	living []domain.Namespace,
 ) *mocks.MockRuntime {
-	return &mocks.MockRuntime{GetRuntimeFn: func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+	rt := &mocks.MockRuntime{GetRuntimeFn: func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
 		return nil, reason
 	}}
+	rt.JobRunsFn = func(context.Context, string) (found, unread []domain.Namespace, err error) { return living, nil, nil }
+	return rt
 }
 
 func TestCancel_AJobWhoseRowCannotBeRead_EndsEvenWhileItInstalls(
@@ -126,18 +130,20 @@ func TestCancel_AJobWhoseRowCannotBeRead_EndsEvenWhileItInstalls(
 ) {
 	tests := map[string]struct {
 		readErr error
+		living  []domain.Namespace
 		want    downloadjob.Stage
 		err     error
 	}{
-		"nobody can read the row":   {apperrors.ErrStateUnreadable, downloadjob.StageCancelled, nil},
-		"the row can't be read yet": {assert.AnError, downloadjob.StageInstalling, apperrors.ErrDownloadAlreadyInstalling},
-		"the row can be read":       {nil, downloadjob.StageInstalling, apperrors.ErrDownloadAlreadyInstalling},
+		"nobody can read the row":   {apperrors.ErrStateUnreadable, nil, downloadjob.StageCancelled, nil},
+		"the row can't be read yet": {assert.AnError, nil, downloadjob.StageInstalling, apperrors.ErrDownloadAlreadyInstalling},
+		"the row can be read":       {nil, nil, downloadjob.StageInstalling, apperrors.ErrDownloadAlreadyInstalling},
+		"a dependency still runs":   {apperrors.ErrStateUnreadable, []domain.Namespace{"a/library@v1"}, downloadjob.StageInstalling, apperrors.ErrDownloadAlreadyInstalling},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			h := newLifecycle(t, &mocks.MockArrow{}, unreadableFor(tc.readErr), &mocks.MockGraph{})
+			h := newLifecycle(t, &mocks.MockArrow{}, unreadableFor(tc.readErr, tc.living), &mocks.MockGraph{})
 			require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: row}))
 			h.advance(t, []downloadjob.Stage{downloadjob.StageInstalling})
 
@@ -149,4 +155,30 @@ func TestCancel_AJobWhoseRowCannotBeRead_EndsEvenWhileItInstalls(
 			require.ErrorIs(t, h.lc.CancelJob(t.Context(), "b"), apperrors.ErrDownloadNotFound)
 		})
 	}
+}
+
+func TestCancel_AnUpdateWhoseRowCannotBeRead_PutsTheInstalledManifestBack(
+	t *testing.T,
+) {
+	staged := []domain.Available{}
+	arrow := &mocks.MockArrow{StageTargetFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+		target manifest.Fetched,
+	) (*domain.Arrow, error) {
+		staged = append(staged, target.Release)
+		return &domain.Arrow{Namespace: ns}, nil
+	}}
+	arrow.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: row, Resolved: domain.Resolved{Ref: "v1", Commit: "abc"}}, nil
+	}
+	h := newLifecycle(t, arrow, unreadableFor(apperrors.ErrStateUnreadable, nil), &mocks.MockGraph{})
+	installed := manifest.Fetched{Release: domain.Available{Ref: "v1", Commit: "abc"}, Arrow: &domain.Arrow{Namespace: row}}
+	require.NoError(t, holding.New(h.root).KeepInstalled(row, installed))
+	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbUpdate}))
+	h.advance(t, []downloadjob.Stage{downloadjob.StageInstalling})
+
+	require.NoError(t, h.lc.CancelJob(t.Context(), "a"))
+
+	assert.Equal(t, []domain.Available{installed.Release}, staged)
 }

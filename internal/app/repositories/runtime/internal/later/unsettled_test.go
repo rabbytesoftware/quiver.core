@@ -89,3 +89,16 @@ func TestUnsettled_IsDoneEvenIfTheOrderIsGivenUp(
 
 	assert.NoError(t, given)
 }
+
+func TestUnsettled_WhatIsDropped_IsNeverDone(
+	t *testing.T,
+) {
+	u := later.Unsettled{}
+	u.Drop("a/app@v1")
+	u.Add("a/app@v1", assert.AnError, func(context.Context) { t.Error("done although it was dropped") })
+
+	u.Drop("a/app@v1")
+
+	require.NoError(t, u.Settle(t.Context(), "a/app@v1"))
+	assert.Empty(t, u.All())
+}

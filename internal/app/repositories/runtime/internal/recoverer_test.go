@@ -854,3 +854,26 @@ func TestRecover_ProgramsThatOutlivedTheirSteps_AreKnownAlthoughTheRunHadNotEnde
 	assert.Equal(t, domain.ArrowStateAbsent, got.State)
 	assert.Equal(t, domainRuntime.Processes{started(43), started(44)}, got.Unended)
 }
+
+func TestPutOff_AProgramFollowedFromARepeatedWrite_WakesAgainWhenItsEndFails(
+	t *testing.T,
+) {
+	store, woken := &refusingStore{Asynx: newTestAsynxRuntime(t)}, make(chan struct{}, 8)
+	row := withProcess(rowOf(domain.ArrowStateRunning, domain.MethodExecute, arrowPID, plainSteps()), false)
+	_, err := store.SendWait(t.Context(), seededRow{row: row})
+	require.NoError(t, err)
+	hurtReading(store, true)
+	drains, w, exec := shutdown.NewGroup(), (&machine{alive: map[int]bool{arrowPID: true}}).wizard(), newFakeExecution(domainRuntime.ExecutionOutcomeUnknown)
+	w.AttachFn = func(context.Context, domainRuntime.Process) wizard.Execution { return exec }
+	recovery := recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, store, w,
+		withHooks(runtimeinternal.CatalogHooks{Drains: drains}), withLateEnds(func(context.Context) { woken <- struct{}{} }))
+	hurtReading(store, false)
+	require.NoError(t, recovery.Settle(t.Context(), testNs()))
+
+	hurtWriting(store, true)
+	exec.close()
+
+	<-woken
+	require.NoError(t, drains.Stop(t.Context()))
+	require.Error(t, recovery.Settle(t.Context(), testNs()))
+}

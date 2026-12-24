@@ -402,7 +402,15 @@ func TestDrain_AProgramThatCouldNotBeEnded_IsRememberedAfterItsRunLeftTheRow(
 }
 
 type putOffs struct {
-	again []func(ctx context.Context)
+	again    []func(ctx context.Context)
+	followed int
+}
+
+func (p *putOffs) follow(
+	context.Context,
+	domain.Namespace,
+) {
+	p.followed++
 }
 
 func (p *putOffs) add(
@@ -452,11 +460,12 @@ func TestDrain_AnEndThatCannotBeWritten_IsWrittenLater(
 			exec.emit(wizard.Event{Kind: wizard.EventKindUnended, Process: living})
 			exec.close()
 			runtimeinternal.DrainExecutionWithHooks(t.Context(), exec, testNs().String(), testExecutionID, domain.MethodExecute,
-				runtimeinternal.CatalogHooks{PutOff: waiting.add}, store)
+				runtimeinternal.CatalogHooks{PutOff: waiting.add, FollowPorts: waiting.follow}, store)
 			waiting.doAgain(t.Context())
 			require.Len(t, waiting.again, 2, "both fail again and are kept")
 
 			hurtWriting(store, false)
+			before := waiting.followed
 			waiting.doAgain(t.Context())
 
 			got, err := store.Get(t.Context(), testNs().String())
@@ -464,6 +473,7 @@ func TestDrain_AnEndThatCannotBeWritten_IsWrittenLater(
 			assert.Equal(t, tc.want, got.State)
 			assert.Equal(t, domainRuntime.Processes{living}, got.Unended)
 			assert.Empty(t, waiting.again)
+			assert.Equal(t, before+1, waiting.followed, "its ports are looked at once it is off the row")
 		})
 	}
 }

@@ -19,6 +19,10 @@ type withdrawer struct {
 	abandon func(
 		ns domain.Namespace,
 	)
+	restore func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 }
 
 func (w *withdrawer) Withdraw(
@@ -64,14 +68,44 @@ func (w *withdrawer) cancel(
 	if !errors.Is(refused, apperrors.ErrDownloadAlreadyInstalling) {
 		return refused
 	}
-	_, err := w.runtime.GetRuntime(ctx, job.Namespace)
-	if !errors.Is(err, apperrors.ErrStateUnreadable) {
+	isLost, err := w.isLost(ctx, job)
+	if err != nil {
+		return err
+	}
+	if !isLost {
 		return refused
 	}
+	return w.giveUp(ctx, job)
+}
+
+func (w *withdrawer) isLost(
+	ctx context.Context,
+	job downloadjob.Job,
+) (bool, error) {
+	if _, err := w.runtime.GetRuntime(ctx, job.Namespace); !errors.Is(err, apperrors.ErrStateUnreadable) {
+		return false, nil
+	}
+	living, _, err := w.runtime.JobRuns(ctx, job.ID)
+	if err != nil {
+		return false, fmt.Errorf("what still runs for %s: %w", job.ID, err)
+	}
+	return len(living) == 0, nil
+}
+
+func (w *withdrawer) giveUp(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
 	if err := w.queue.Finish(ctx, job.ID, downloadjob.Ending{Outcome: downloadjob.StageCancelled}); err != nil {
 		return err
 	}
 	w.abandon(job.Namespace)
+	if job.Verb != downloadjob.VerbUpdate {
+		return nil
+	}
+	if err := w.restore(ctx, job.Namespace); err != nil {
+		slog.WarnContext(ctx, "cancel: what was installed is restored without its badge, or at the next start", "ns", job.Namespace, "err", err)
+	}
 	return nil
 }
 

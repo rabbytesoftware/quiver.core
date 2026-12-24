@@ -28,6 +28,7 @@ func (s *runtimeRepository) Forget(
 	if err != nil {
 		return err
 	}
+	s.recovery.Drop(ns)
 	s.stopping.Changed(ns)
 	s.printout.Remove(ctx, ns)
 	return nil

@@ -108,8 +108,11 @@ func (s *sideRun) write(
 	if err == nil {
 		return
 	}
-	again := func(ctx context.Context) { s.write(ctx, cmd) }
-	s.putOff(ctx, domain.Namespace(cmd.AggregateID()), fmt.Errorf("write %s: %w", cmd.EventName(), err), again)
+	ns := domain.Namespace(cmd.AggregateID())
+	s.putOff(ctx, ns, fmt.Errorf("write %s: %w", cmd.EventName(), err), func(ctx context.Context) {
+		s.write(ctx, cmd)
+		s.followPorts(ctx, ns)
+	})
 }
 
 func (s *sideRun) send(
