@@ -43,8 +43,14 @@ func explain(
 func mayHaveOpened(
 	refusal error,
 ) bool {
-	_, isFault := errors.AsType[*soap.SOAPFaultError](refusal)
-	return !isFault
+	return !isFault(refusal)
+}
+
+func isFault(
+	err error,
+) bool {
+	_, is := errors.AsType[*soap.SOAPFaultError](err)
+	return is
 }
 
 func wantsPermanent(

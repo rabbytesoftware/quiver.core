@@ -78,9 +78,15 @@ func (m *mockUPnPIGD) DeletePortMappingCtx(
 func upnpThrough(
 	igds ...upnpIGD,
 ) *upnpStrategy {
+	return upnpIn(athome(igds...))
+}
+
+func upnpIn(
+	around *surroundings,
+) *upnpStrategy {
 	return &upnpStrategy{
-		discover: func(context.Context) ([]upnpIGD, error) { return igds, nil },
-		localIPs: func() ([]string, error) { return []string{ownIP, "10.0.0.4"}, nil },
+		gateways: newGateways(around.search, around.addresses),
+		localIPs: around.addresses,
 		now:      time.Now,
 		added:    newGrants(),
 	}
@@ -92,10 +98,7 @@ var (
 )
 
 func upnpWithoutNetwork() *upnpStrategy {
-	return &upnpStrategy{
-		discover: func(context.Context) ([]upnpIGD, error) { return nil, errNetwork },
-		localIPs: func() ([]string, error) { return nil, errNetwork },
-	}
+	return upnpIn(&surroundings{err: errNetwork})
 }
 
 func TestNewUPnP(
@@ -105,7 +108,8 @@ func TestNewUPnP(
 
 	require.True(t, isUPnP)
 	assert.Equal(t, "UPnP", s.Name())
-	assert.NotNil(t, s.discover)
+	assert.NotNil(t, s.gateways.search)
+	assert.NotNil(t, s.gateways.localIPs)
 	assert.NotNil(t, s.localIPs)
 }
 
@@ -239,16 +243,68 @@ func TestUPnP_Reverse_ARouterThatDoesNotSayWhose(
 func TestUPnP_Reverse_OnAnotherNetworkNothingIsItsOwn(
 	t *testing.T,
 ) {
-	igd := &mockUPnPIGD{entry: upnpEntry{err: errNetwork}}
-	s := upnpThrough(igd)
-	_, err := s.Forward(t.Context(), 8080, netbridge.ProtocolTCP, time.Hour)
-	require.NoError(t, err)
-	igd.asked = nil
-	s.localIPs = func() ([]string, error) { return []string{"172.16.0.9"}, nil }
+	testCases := []struct {
+		name string
+		move func(around *surroundings, elsewhere upnpIGD)
+	}{
+		{name: "this computer has another address", move: func(around *surroundings, elsewhere upnpIGD) {
+			around.reach(homeRouter, elsewhere)
+			around.ips = []string{"172.16.0.9"}
+		}},
+		{name: "the same address behind another router", move: func(around *surroundings, elsewhere upnpIGD) {
+			around.reach("192.168.1.254", elsewhere)
+		}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			elsewhere := &mockUPnPIGD{entry: upnpEntry{err: errNetwork}}
+			around := athome(&mockUPnPIGD{})
+			s := upnpIn(around)
+			_, err := s.Forward(t.Context(), 8080, netbridge.ProtocolTCP, time.Hour)
+			require.NoError(t, err)
 
-	require.ErrorIs(t, s.Reverse(t.Context(), 8080, netbridge.ProtocolTCP), errNetwork)
+			tc.move(around, elsewhere)
+			require.True(t, s.Available(t.Context()))
 
-	assert.Empty(t, igd.asked)
+			require.ErrorIs(t, s.Reverse(t.Context(), 8080, netbridge.ProtocolTCP), errNetwork)
+			assert.Empty(t, elsewhere.asked)
+		})
+	}
+}
+
+func TestUPnP_SearchesOnceForWhatItAsksOften(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name     string
+		igd      *mockUPnPIGD
+		searches int
+	}{
+		{name: "a router that refuses", igd: &mockUPnPIGD{entry: upnpEntry{client: ownIP, description: "quiver"}, deleteErr: fault(501)}, searches: 1},
+		{name: "a router that is silent", igd: &mockUPnPIGD{entry: upnpEntry{err: errNetwork}}, searches: 2},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			around := athome(tc.igd)
+			s := upnpIn(around)
+			require.True(t, s.Available(t.Context()))
+
+			failsToClose(t, s, 4)
+
+			assert.Equal(t, tc.searches, around.searches)
+		})
+	}
+}
+
+func failsToClose(
+	t *testing.T,
+	s *upnpStrategy,
+	times int,
+) {
+	t.Helper()
+	for range times {
+		require.Error(t, s.Reverse(t.Context(), 8080, netbridge.ProtocolTCP))
+	}
 }
 
 func TestUPnP_Reverse_WhatWasTakenBackIsNoLongerItsOwn(
@@ -268,7 +324,7 @@ func TestUPnP_WhatCannotBeAsked(
 ) {
 	igd := &mockUPnPIGD{entry: upnpEntry{client: ownIP, description: "quiver"}}
 	addressless := upnpThrough(igd)
-	addressless.localIPs = upnpWithoutNetwork().localIPs
+	addressless.gateways.localIPs = upnpWithoutNetwork().localIPs
 	testCases := []struct {
 		name string
 		s    *upnpStrategy

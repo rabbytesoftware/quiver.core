@@ -137,7 +137,7 @@ In both orders a port the router may have open is recorded as open. When Core di
 | The router | What happens |
 |---|---|
 | Refuses to open | The port stays recorded and needed, and is asked for again when it is due |
-| Refuses to close, or doesn't answer | The port stays recorded as open, but is never renewed. It is asked to close again at every look (§7), and at the next start. A new router is looked for, and a warning is logged, only once in the time of a lease: a router that refuses every close would otherwise cause a search and a warning every half minute. As long as no router is known, every look does search. When the lease has certainly run out it counts as closed |
+| Refuses to close, or doesn't answer | The port stays recorded as open, but is never renewed. It is asked to close again at every look (§7), and at the next start. A new router is looked for, and a warning is logged, only once in the time of a lease: a router that refuses every close would otherwise cause a search and a warning every half minute. As long as no router is known, every look does search. A gateway that stops answering in that time is looked for as well (§6). When the lease has certainly run out it counts as closed |
 | Never opened it | Nothing is asked when it closes: a mapping of that number is another device's |
 
 Whoever asks stops waiting as soon as its context ends. What a context ended before it was done is never recorded as done: a port whose closing was interrupted stays recorded as open.
@@ -145,6 +145,11 @@ Whoever asks stops waiting as soon as its context ends. What a context ended bef
 `internal/router` talks to the router:
 
 - It looks for one when the first port has to be opened or closed, never at start: a Quiver whose arrows need no ports asks nothing of the network. Each protocol has 5 seconds to answer. One that was found is kept until it refuses: when every known way refuses, it searches again and asks once more. So a router that was replaced, or got another address, is found without a restart.
+- UPnP keeps the gateway its own search found (`strategies/gateways.go`), because a search takes seconds and a port that isn't closed is asked for at every look. The next question searches again when:
+  - The gateway left the last one unanswered. A refusal is an answer. When the search finds it where it was and it stays silent, it is asked without another search, until the router looks for one itself.
+  - This computer no longer has the address the gateway was found from.
+
+  So a replaced router is found at the first question after one that stayed unanswered. It takes up to a lease when it was replaced while the old one was silent already, or when it has the old one's address and refuses.
 - **Open** asks each protocol in order and stops at the first that says yes. It remembers until when the router said the port stays open, counted from the moment before it asked, on the wall clock: a computer that slept has lost its leases too.
 - **Close** asks every protocol, because the one that opened the port may have been another process, and each of them has to say yes.
 - One try, over all protocols, has 20 seconds.
@@ -157,12 +162,12 @@ A refusal can be clear or in doubt. It is in doubt when the router didn't answer
 
 | Strategy | File | Found when | Mapping |
 |---|---|---|---|
-| UPnP | `upnp.go` | A gateway answers with a WAN connection | `AddPortMapping` with the lease, in whole seconds. |
+| UPnP | `upnp.go` | A gateway answers with a WAN connection | `AddPortMapping` with the lease, in whole seconds, to the address of this computer that the gateway answered to. |
 | NAT-PMP | `natpmp.go` | The default gateway answers `GetExternalAddress` | `AddPortMapping` with the lease. The router says how long it grants, which may be less. It may also hand out another external port than the one asked for: that mapping is given back and counts as refused, because the arrow would be told a number that doesn't reach it. |
 
 `tcp/udp` is two mappings, and both must succeed.
 
-Quiver deletes only what it made. Before a UPnP mapping is deleted it is read, and it is left alone unless it points at this computer and its description is Quiver's. A mapping that is gone is a success. Some routers don't say whose a mapping is, or don't know how to be asked. Then Quiver deletes a mapping that this process added, for that number and protocol, as long as the time the router granted for it runs and this computer still has the address the mapping points at (`grants.go`). The memory belongs to the network it was made on: on another one, with another address, the number may be another device's. Two networks that give this computer the same address can't be told apart. After a restart nothing is known about it, so it isn't deleted, and the lease ends it. The strategies are made once, when Netbridge is built, so a new search for a router forgets nothing. NAT-PMP keeps mappings apart by device itself.
+Quiver deletes only what it made. Before a UPnP mapping is deleted it is read, and it is left alone unless it points at this computer and its description is Quiver's. A mapping that is gone is a success. Some routers don't say whose a mapping is, or don't know how to be asked. Then Quiver deletes a mapping that this process added, for that number and protocol, as long as the time the router granted for it runs and this computer is still on the network it was made on (`grants.go`): on another one the number may be another device's. A network is recognised by two addresses together, the one the gateway sees this computer at and the gateway's own (`network.go`). Two networks where both are the same can't be told apart. After a restart nothing is known about it, so it isn't deleted, and the lease ends it. The strategies are made once, when Netbridge is built, so a new search for a router forgets nothing. NAT-PMP keeps mappings apart by device itself.
 
 Some UPnP routers only open ports for good (fault 725). Those ports stay closed: Quiver always asks for a limited time, so that nothing stays open after it is gone. The reason is logged once.
 

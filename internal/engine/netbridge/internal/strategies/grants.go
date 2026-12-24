@@ -1,7 +1,6 @@
 package strategies
 
 import (
-	"slices"
 	"sync"
 	"time"
 )
@@ -35,10 +34,10 @@ func (g *grants) drop(
 func (g *grants) runs(
 	added mapping,
 	now time.Time,
-	addresses []string,
+	on network,
 ) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	granted, isKept := g.kept[added]
-	return isKept && now.Before(granted.until) && slices.Contains(addresses, granted.client)
+	return isKept && now.Before(granted.until) && granted.network == on
 }

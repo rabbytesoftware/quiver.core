@@ -120,3 +120,48 @@ func TestRouter_Close_EveryOneHasToSayYes(
 	assert.Equal(t, []string{closes, closes, closes}, first.Asked())
 	assert.Equal(t, []string{closes, closes, closes}, second.Asked())
 }
+
+func searched(
+	times *int,
+	known ...strategies.Strategy,
+) func(context.Context) []strategies.Strategy {
+	return func(context.Context) []strategies.Strategy {
+		*times++
+		return known
+	}
+}
+
+func TestRouter_Close_ThatIsRefused_SearchesOnceALease(
+	t *testing.T,
+) {
+	at, gateway, searches := newClock(), &mocks.Router{}, 0
+	gateway.Refuse(errRefusal)
+	r := router.New(searched(&searches, gateway), time.Hour, at.now)
+	first := r.Close(t.Context(), 9000, tcp)
+	require.ErrorIs(t, first, errRefusal)
+	require.NotErrorIs(t, first, router.ErrRefusedAgain)
+
+	for range 3 {
+		at.pass(15 * time.Minute)
+		require.ErrorIs(t, r.Close(t.Context(), 9000, tcp), router.ErrRefusedAgain)
+	}
+	assert.Equal(t, 1, searches)
+
+	at.pass(15 * time.Minute)
+	require.NotErrorIs(t, r.Close(t.Context(), 9000, tcp), router.ErrRefusedAgain)
+	assert.Equal(t, 2, searches)
+	gateway.Refuse(nil)
+	require.NoError(t, r.Close(t.Context(), 9000, tcp))
+}
+
+func TestRouter_Close_WithoutARouter_SearchesEveryTime(
+	t *testing.T,
+) {
+	at, searches := newClock(), 0
+	r := router.New(searched(&searches), time.Hour, at.now)
+
+	require.NotErrorIs(t, r.Close(t.Context(), 9000, tcp), router.ErrRefusedAgain)
+	require.ErrorIs(t, r.Close(t.Context(), 9000, tcp), router.ErrRefusedAgain)
+
+	assert.Equal(t, 2, searches)
+}

@@ -3,6 +3,6 @@ package strategies
 import "time"
 
 type grant struct {
-	client string
-	until  time.Time
+	network network
+	until   time.Time
 }

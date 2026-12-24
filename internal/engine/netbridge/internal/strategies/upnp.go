@@ -21,7 +21,7 @@ const (
 )
 
 type upnpStrategy struct {
-	discover func(ctx context.Context) ([]upnpIGD, error)
+	gateways *gateways
 	localIPs func() ([]string, error)
 	now      func() time.Time
 	added    *grants
@@ -29,7 +29,7 @@ type upnpStrategy struct {
 
 func NewUPnP() Strategy {
 	return &upnpStrategy{
-		discover: discoverIGDs,
+		gateways: newGateways(discoverIGDs, getLocalIPs),
 		localIPs: getLocalIPs,
 		now:      time.Now,
 		added:    newGrants(),
@@ -43,12 +43,8 @@ func (s *upnpStrategy) Name() string {
 func (s *upnpStrategy) Available(
 	ctx context.Context,
 ) bool {
-	igds, err := s.discover(ctx)
-	if err != nil {
-		return false
-	}
-
-	return len(igds) > 0
+	_, err := s.gateways.again(ctx)
+	return err == nil
 }
 
 func (s *upnpStrategy) Forward(
@@ -57,11 +53,7 @@ func (s *upnpStrategy) Forward(
 	protocol netbridge.Protocol,
 	lease time.Duration,
 ) (time.Duration, error) {
-	igd, err := s.gateway(ctx)
-	if err != nil {
-		return 0, err
-	}
-	ips, err := s.localIPs()
+	gateway, err := s.gateways.known(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -73,7 +65,7 @@ func (s *upnpStrategy) Forward(
 	protocols := upnpProtocols(protocol)
 	refused := make([]error, len(protocols))
 	for i, proto := range protocols {
-		refused[i] = s.add(ctx, igd, mapping{number: number, protocol: proto}, ips[0], granted)
+		refused[i] = s.add(ctx, gateway, mapping{number: number, protocol: proto}, granted)
 	}
 	err = explain(refused)
 	if err != nil {
@@ -84,20 +76,30 @@ func (s *upnpStrategy) Forward(
 
 func (s *upnpStrategy) add(
 	ctx context.Context,
-	igd upnpIGD,
+	gateway internetGateway,
 	wanted mapping,
-	client string,
 	seconds uint32,
 ) error {
 	began := s.now().Round(0)
-	err := igd.AddPortMappingCtx(
-		ctx, "", wanted.number, wanted.protocol, wanted.number, client, true, mappingDescription, seconds,
+	err := gateway.AddPortMappingCtx(
+		ctx, "", wanted.number, wanted.protocol, wanted.number, gateway.network.client, true, mappingDescription, seconds,
 	)
 	if err != nil {
+		s.hear(gateway, err)
 		return err
 	}
-	s.added.keep(wanted, grant{client: client, until: began.Add(time.Duration(seconds) * time.Second)})
+	s.added.keep(wanted, grant{network: gateway.network, until: began.Add(time.Duration(seconds) * time.Second)})
 	return nil
+}
+
+func (s *upnpStrategy) hear(
+	gateway internetGateway,
+	err error,
+) {
+	if err == nil || isFault(err) {
+		return
+	}
+	s.gateways.doubt(gateway)
 }
 
 func (s *upnpStrategy) Reverse(
@@ -105,7 +107,7 @@ func (s *upnpStrategy) Reverse(
 	port int,
 	protocol netbridge.Protocol,
 ) error {
-	igd, err := s.gateway(ctx)
+	gateway, err := s.gateways.known(ctx)
 	if err != nil {
 		return err
 	}
@@ -114,24 +116,25 @@ func (s *upnpStrategy) Reverse(
 		return err
 	}
 	for _, proto := range upnpProtocols(protocol) {
-		err = errors.Join(err, s.takeBack(ctx, igd, mapping{number: number, protocol: proto}))
+		err = errors.Join(err, s.takeBack(ctx, gateway, mapping{number: number, protocol: proto}))
 	}
 	return err
 }
 
 func (s *upnpStrategy) takeBack(
 	ctx context.Context,
-	igd upnpIGD,
+	gateway internetGateway,
 	open mapping,
 ) error {
-	own, err := s.isOwn(ctx, igd, open)
+	own, err := s.isOwn(ctx, gateway, open)
 	if err != nil {
 		return fmt.Errorf("upnp: read who opened port %d: %w", open.number, err)
 	}
 	if !own {
 		return nil
 	}
-	err = igd.DeletePortMappingCtx(ctx, "", open.number, open.protocol)
+	err = gateway.DeletePortMappingCtx(ctx, "", open.number, open.protocol)
+	s.hear(gateway, err)
 	if err != nil && faultCode(err) != noSuchEntry {
 		return err
 	}
@@ -141,35 +144,23 @@ func (s *upnpStrategy) takeBack(
 
 func (s *upnpStrategy) isOwn(
 	ctx context.Context,
-	igd upnpIGD,
+	gateway internetGateway,
 	open mapping,
 ) (bool, error) {
-	_, client, _, description, _, err := igd.GetSpecificPortMappingEntryCtx(ctx, "", open.number, open.protocol)
+	_, client, _, description, _, err := gateway.GetSpecificPortMappingEntryCtx(ctx, "", open.number, open.protocol)
+	s.hear(gateway, err)
 	if faultCode(err) == noSuchEntry {
 		return false, nil
 	}
-	ips, unknown := s.localIPs()
-	if err != nil && s.added.runs(open, s.now().Round(0), ips) {
+	ips, ipsErr := s.localIPs()
+	if err != nil && s.added.runs(open, s.now().Round(0), gateway.network) {
 		return true, nil
 	}
-	err = errors.Join(err, unknown)
+	err = errors.Join(err, ipsErr)
 	if err != nil {
 		return false, err
 	}
 	return slices.Contains(ips, client) && strings.Contains(strings.ToLower(description), mappingDescription), nil
-}
-
-func (s *upnpStrategy) gateway(
-	ctx context.Context,
-) (upnpIGD, error) {
-	igds, err := s.discover(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(igds) == 0 {
-		return nil, ErrNoIGD
-	}
-	return igds[0], nil
 }
 
 func portNumber(
@@ -202,7 +193,9 @@ func upnpProtocols(
 	}
 }
 
-func discoverIGDs(ctx context.Context) ([]upnpIGD, error) {
+func discoverIGDs(
+	ctx context.Context,
+) ([]internetGateway, error) {
 	clients, errs, err := internetgateway2.NewWANIPConnection1ClientsCtx(ctx)
 	if err != nil {
 		return nil, err
@@ -212,9 +205,12 @@ func discoverIGDs(ctx context.Context) ([]upnpIGD, error) {
 		return nil, errs[0]
 	}
 
-	result := make([]upnpIGD, len(clients))
+	result := make([]internetGateway, len(clients))
 	for i, c := range clients {
-		result[i] = c
+		result[i] = internetGateway{
+			upnpIGD: c,
+			network: network{client: c.LocalAddr().String(), gateway: c.Location.Hostname()},
+		}
 	}
 
 	return result, nil
