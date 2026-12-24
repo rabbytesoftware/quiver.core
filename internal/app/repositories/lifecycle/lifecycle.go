@@ -155,7 +155,7 @@ func New(
 	services := service.New(arrow, entered, graph)
 	ends := &updateEnd{settler: settler}
 	dependencies := deps.New(arrow, entered, graph, targets, services, withdrawing.Withdraw, ends.OnUpdateEnded)
-	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, held)
+	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, held, queue)
 	switching := retarget.New(
 		arrow, runtime, folders, ports, dependencies, targetDeps, held, queue, names, needs, settler.Settling,
 	)

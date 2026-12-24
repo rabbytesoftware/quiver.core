@@ -9,6 +9,7 @@ import (
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	downloadqueueinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/meter"
@@ -39,6 +40,11 @@ type DownloadQueue interface {
 	RecordSteps(
 		ctx context.Context,
 		id string,
+	) error
+	RecordFailure(
+		ctx context.Context,
+		id string,
+		reason error,
 	) error
 	Finish(
 		ctx context.Context,
@@ -157,6 +163,17 @@ func (d *downloadQueue) RecordSteps(
 	id string,
 ) error {
 	return d.send(ctx, "record steps", commands.RecordSteps{ID: id})
+}
+
+func (d *downloadQueue) RecordFailure(
+	ctx context.Context,
+	id string,
+	reason error,
+) error {
+	code, sentence, detail := apperrors.Describe(reason)
+	return d.send(ctx, "record failure", commands.RecordFailure{ID: id, Reason: downloadjob.Ending{
+		Outcome: downloadjob.StageFailed, Code: code, Message: sentence, Detail: detail,
+	}})
 }
 
 func (d *downloadQueue) Finish(

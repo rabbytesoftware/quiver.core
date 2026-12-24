@@ -328,9 +328,20 @@ func (r *retarget) run(
 	}
 	err = r.runWith(ctx, job, target, plan.added)
 	if err != nil && ctx.Err() == nil {
+		r.recordFailure(ctx, job, err)
 		r.takeBack(ctx, job)
 	}
 	return err
+}
+
+func (r *retarget) recordFailure(
+	ctx context.Context,
+	job downloadjob.Job,
+	reason error,
+) {
+	if err := r.jobs.RecordFailure(ctx, job.ID, reason); err != nil {
+		slog.WarnContext(ctx, "switch: write down why it failed", "ns", job.Namespace, "reason", reason, "err", err)
+	}
 }
 
 func (r *retarget) runWith(

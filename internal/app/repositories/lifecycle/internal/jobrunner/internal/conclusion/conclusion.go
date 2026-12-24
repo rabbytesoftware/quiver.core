@@ -65,14 +65,48 @@ func (c *conclusion) interrupt(
 	job downloadjob.Job,
 	reason error,
 ) error {
-	err := c.restore(ctx, job)
+	ending, err := c.endingAfter(ctx, job, reason)
+	if err != nil {
+		return err
+	}
+	err = c.restore(ctx, job)
 	if err != nil && !isLasting(err, job) {
 		return &unfinishedError{cause: err}
 	}
 	if err != nil {
 		slog.WarnContext(ctx, "job runner: what was installed could not be restored", "job", job.ID, "ns", job.Namespace, "err", err)
 	}
-	return c.finish(ctx, job, EndingOf(reason))
+	return c.finish(ctx, job, ending)
+}
+
+func (c *conclusion) endingAfter(
+	ctx context.Context,
+	job downloadjob.Job,
+	reason error,
+) (downloadjob.Ending, error) {
+	if !errors.Is(reason, apperrors.ErrInterrupted) {
+		return EndingOf(reason), nil
+	}
+	stored, err := c.stored(ctx, job.ID)
+	if err != nil {
+		return downloadjob.Ending{}, err
+	}
+	if stored.Reason == nil {
+		return EndingOf(reason), nil
+	}
+	return *stored.Reason, nil
+}
+
+func (c *conclusion) stored(
+	ctx context.Context,
+	jobID string,
+) (downloadjob.Job, error) {
+	queue, err := c.queue.Queue(context.WithoutCancel(ctx))
+	if err != nil {
+		return downloadjob.Job{}, fmt.Errorf("read the job: %w", err)
+	}
+	job, _ := queue.Find(jobID)
+	return job, nil
 }
 
 func (c *conclusion) restore(
@@ -125,11 +159,10 @@ func (c *conclusion) EndedWell(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (bool, error) {
-	queue, err := c.queue.Queue(context.WithoutCancel(ctx))
+	stored, err := c.stored(ctx, job.ID)
 	if err != nil {
-		return false, fmt.Errorf("read the job: %w", err)
+		return false, err
 	}
-	stored, _ := queue.Find(job.ID)
 	if stored.Stepped {
 		return true, nil
 	}

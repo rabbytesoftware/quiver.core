@@ -285,6 +285,8 @@ Triggered when the user follows a collection through the API. The use case layer
 | `Enqueue` | `download.enqueued.local` | yes | that arrow has a job that isn't finished |
 | `AdvanceStage` | `download.advanced.local` | yes | the change isn't one a job can make. `downloading` is also refused while another job downloads or the queue is paused, and `installing` while the job that downloads is paused |
 | `Replan` | `download.replanned.local` | yes | its steps started |
+| `RecordSteps` | `download.stepped.local` | yes | its steps don't run |
+| `RecordFailure` | `download.failing.local` | yes | its steps don't run |
 | `Pause` / `Resume` | `download.paused.local` / `download.resumed.local` | yes | the job isn't at the front, or its steps started |
 | `Move` | `download.moved.local` | yes | its steps started |
 | `Cancel` | `download.cancelled.local` | yes | its steps started |

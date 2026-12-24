@@ -47,6 +47,7 @@ type world struct {
 	outcome    domainRuntime.ExecutionOutcome
 	failing    map[string]error
 	calls      []string
+	reasons    []error
 	onCall     func(
 		name string,
 	)
@@ -322,7 +323,9 @@ func TestCarryOut_WhatFailsBeforeTheMoves_TakesBackWhatItAdded(
 			assert.Equal(t, map[domain.Namespace]*domain.Arrow{stable: &before}, w.rows)
 			assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
 			assert.Equal(t, []domain.Namespace{redis}, w.installs)
-			assert.Equal(t, []string{"retire for stable", "badge stable"}, w.calls[len(w.calls)-2:])
+			assert.Equal(t, []string{"record failure", "retire for stable", "badge stable"}, w.calls[len(w.calls)-3:])
+			require.Len(t, w.reasons, 1)
+			require.ErrorIs(t, w.reasons[0], tt.want)
 			assert.True(t, w.names.areFree())
 			assert.Empty(t, w.needed)
 		})

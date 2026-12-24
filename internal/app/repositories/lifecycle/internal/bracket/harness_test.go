@@ -13,12 +13,13 @@ import (
 )
 
 type harness struct {
-	targets *targets
-	commits *mocks.Commits
-	settler settle.Settler
-	deps    deps.Deps
-	updater Updater
-	kept    *mocks.Manifests
+	targets  *targets
+	commits  *mocks.Commits
+	settler  settle.Settler
+	deps     deps.Deps
+	updater  Updater
+	kept     *mocks.Manifests
+	failures *mocks.Failures
 }
 
 func newUC(
@@ -26,10 +27,10 @@ func newUC(
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) *harness {
-	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits(), kept: &mocks.Manifests{}}
+	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits(), kept: &mocks.Manifests{}, failures: &mocks.Failures{}}
 	h.settler = settle.New(a, rt, h.targets, h.commits, deps.NewTargetDeps(a, rt, g, withdrawNothing), h.kept)
 	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
-	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, h.kept)
+	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, h.kept, h.failures)
 	return h
 }
 

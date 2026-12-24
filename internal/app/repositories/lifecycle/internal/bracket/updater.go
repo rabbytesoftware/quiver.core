@@ -3,6 +3,7 @@ package bracket
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
@@ -56,6 +57,7 @@ type updater struct {
 
 	targets  Targets
 	services Services
+	failures Failures
 }
 
 func NewUpdater(
@@ -67,6 +69,7 @@ func NewUpdater(
 	deps Deps,
 	services Services,
 	manifests Manifests,
+	failures Failures,
 ) Updater {
 	return &updater{
 		updatePlanner: &updatePlanner{
@@ -74,6 +77,7 @@ func NewUpdater(
 		},
 		targets:  targets,
 		services: services,
+		failures: failures,
 	}
 }
 
@@ -171,9 +175,23 @@ func (u *updater) begin(
 	}
 	began, err := u.stageAndBegin(ctx, job, current, target)
 	if err != nil && !began {
+		u.recordFailure(ctx, job, err)
 		u.settler.RestoreAbandoned(ctx, job.Namespace)
 	}
 	return err
+}
+
+func (u *updater) recordFailure(
+	ctx context.Context,
+	job downloadjob.Job,
+	reason error,
+) {
+	if ctx.Err() != nil {
+		return
+	}
+	if err := u.failures.RecordFailure(ctx, job.ID, reason); err != nil {
+		slog.WarnContext(ctx, "update: write down why it failed", "ns", job.Namespace, "reason", reason, "err", err)
+	}
 }
 
 func (u *updater) keepInstalled(

@@ -50,7 +50,7 @@ func newDetachedUC(
 	}
 	h.settler = New(a, rt, h.targets, h.commits, deps.NewTargetDeps(a, rt, g, withdrawNothing), &mocks.Manifests{}).(*settler)
 	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
-	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, &mocks.Manifests{})
+	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, &mocks.Manifests{}, &mocks.Failures{})
 	return h
 }
 

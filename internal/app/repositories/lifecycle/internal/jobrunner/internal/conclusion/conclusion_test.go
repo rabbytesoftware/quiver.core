@@ -92,6 +92,7 @@ func TestConclude(
 	interrupted := &downloadjob.Ending{
 		Outcome: downloadjob.StageFailed, Code: "interrupted", Message: "quiver stopped while the steps ran",
 	}
+	known := &downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: "dependency_failed"}
 	refused := &downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: "state_violation", Message: "state violation"}
 	on := func(ns domain.Namespace) map[domain.Namespace]*domainRuntime.ArrowRuntime {
 		return map[domain.Namespace]*domainRuntime.ArrowRuntime{ns: endedWell()}
@@ -143,6 +144,10 @@ func TestConclude(
 		{
 			name: "a switch whose app ran since its steps ended", job: switching,
 			core: core{queue: downloadjob.Queue{Jobs: []downloadjob.Job{{ID: "a", Stepped: true}}}}, calls: []string{"record"}, ending: done,
+		},
+		{
+			name: "an update whose failure was known before Core ended", job: update, calls: []string{"restore"}, ending: known,
+			core: core{queue: downloadjob.Queue{Jobs: []downloadjob.Job{{ID: "a", Reason: known}}}},
 		},
 		{name: "the queue can't be read", job: switching, core: core{queueErr: assert.AnError}, isAgain: true},
 		{name: "the runtime can't be read", job: switching, core: core{readErr: assert.AnError}, isAgain: true},

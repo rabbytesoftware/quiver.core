@@ -22,6 +22,11 @@ type Queue interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (downloadjob.Job, bool, error)
+	RecordFailure(
+		ctx context.Context,
+		id string,
+		reason error,
+	) error
 	OnChanged(
 		react func(ctx context.Context, queue downloadjob.Queue),
 	) error

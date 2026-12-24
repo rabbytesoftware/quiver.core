@@ -23,6 +23,7 @@ type Job struct {
 	Retired    []domain.Namespace `json:"retired,omitempty" yaml:"retired,omitempty"`
 	QueuedAt   time.Time          `json:"queuedAt" yaml:"queuedAt"`
 	FinishedAt time.Time          `json:"finishedAt,omitzero" yaml:"finishedAt,omitempty"`
+	Reason     *Ending            `json:"reason,omitempty" yaml:"reason,omitempty"`
 	Ending     *Ending            `json:"ending,omitempty" yaml:"ending,omitempty"`
 }
 

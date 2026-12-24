@@ -21,6 +21,15 @@ func (w *world) Find(
 	return job, isWaiting, w.failing["jobs"]
 }
 
+func (w *world) RecordFailure(
+	_ context.Context,
+	_ string,
+	reason error,
+) error {
+	w.reasons = append(w.reasons, reason)
+	return w.call("record failure")
+}
+
 func withAnInstall(
 	w *world,
 ) {

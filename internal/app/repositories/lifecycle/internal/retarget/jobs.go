@@ -12,4 +12,9 @@ type Jobs interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (downloadjob.Job, bool, error)
+	RecordFailure(
+		ctx context.Context,
+		jobID string,
+		reason error,
+	) error
 }
