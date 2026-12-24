@@ -49,11 +49,11 @@ func (s *DownloadsSuite) TestRestart_AKilledDownloadContinuesWhereItStopped() {
 }
 
 func (s *DownloadsSuite) TestRestart_KilledWhileInstalling_TheJobWasInterrupted() {
-	busy := filepath.Join(s.T().TempDir(), "busy")
-	s.Require().NoError(os.WriteFile(busy, nil, 0o600))
+	files := kit.NewFileServer(s.T())
+	url, release := files.ServeHalf("held", contentOf("held"))
 	ns := kit.NSFor("quiver-test/slow", "v1")
 	arrows := s.manifestFolder(map[string]string{
-		"slow": installing(runStep(`while [ -e "` + busy + `" ]; do sleep 0.1; done`)),
+		"slow": installing(runStep(`curl -sf -o held "` + url + `"`)),
 	})
 	home := s.T().TempDir()
 	daemon := kit.StartDaemon(s.T(), home, arrows)
@@ -62,7 +62,7 @@ func (s *DownloadsSuite) TestRestart_KilledWhileInstalling_TheJobWasInterrupted(
 	kit.WaitForJob(s.T(), daemon.Client, jobID, kit.InStage("installing"))
 
 	daemon.Kill()
-	s.Require().NoError(os.Remove(busy))
+	release()
 	restarted := kit.StartDaemon(s.T(), home, arrows)
 
 	job := kit.WaitForJob(s.T(), restarted.Client, jobID, kit.Finished)
