@@ -82,7 +82,7 @@ func TestRuntimeUsecase_ReservedVariable_RejectedOnEveryEntryPoint(t *testing.T)
 			t.Run(entry+"/"+name, func(t *testing.T) {
 				reached := false
 				rt := &ucmocks.MockRuntime{
-					BeginInstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
+					BeginInstallFn: func(_ context.Context, _ domainRuntime.RunOrder) error {
 						reached = true
 						return nil
 					},
@@ -94,7 +94,7 @@ func TestRuntimeUsecase_ReservedVariable_RejectedOnEveryEntryPoint(t *testing.T)
 						reached = true
 						return nil
 					},
-					BeginUpdateFn: func(context.Context, domain.Namespace, map[string]string, string) error {
+					BeginUpdateFn: func(context.Context, domainRuntime.RunOrder) error {
 						reached = true
 						return nil
 					},
@@ -136,7 +136,8 @@ func TestRuntimeUsecase_NonReservedVariable_ReachesTheRepository(t *testing.T) {
 		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
 			return domain.ArrowStateAbsent, nil
 		},
-		BeginInstallFn: func(_ context.Context, _ domain.Namespace, vars map[string]string) error {
+		BeginInstallFn: func(_ context.Context, order domainRuntime.RunOrder) error {
+			vars := order.Variables
 			gotInstall = vars
 			return nil
 		},

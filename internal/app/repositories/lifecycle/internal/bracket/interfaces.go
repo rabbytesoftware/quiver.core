@@ -5,6 +5,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Arrow interface {
@@ -45,9 +46,7 @@ type Runtime interface {
 	) error
 	BeginUpdate(
 		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-		targetRef string,
+		order domainRuntime.RunOrder,
 	) error
 	Forget(
 		ctx context.Context,

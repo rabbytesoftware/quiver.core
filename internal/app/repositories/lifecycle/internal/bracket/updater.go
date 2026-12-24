@@ -8,6 +8,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 // restoreTimeout bounds reading a row back after its caller gave up, which
@@ -190,7 +191,13 @@ func (u *updater) stageAndBegin(
 		return fmt.Errorf("update: %w", err)
 	}
 	undo := u.targets.Put(ns, available)
-	if err := u.runtime.BeginUpdate(ctx, ns, vars, available.Ref); err != nil {
+	err = u.runtime.BeginUpdate(ctx, domainRuntime.RunOrder{
+		Namespace: ns,
+		Method:    domain.MethodUpdate,
+		Variables: vars,
+		TargetRef: available.Ref,
+	})
+	if err != nil {
 		if began = ctx.Err() != nil && u.updateBegan(ctx, ns); !began {
 			undo()
 		}

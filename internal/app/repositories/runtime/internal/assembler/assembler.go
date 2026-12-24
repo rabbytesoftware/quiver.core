@@ -1,6 +1,7 @@
 package assembler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -42,20 +43,6 @@ type Assembler interface {
 	) (ResolvedExecution, error)
 }
 
-// AssembleOption adjusts a single Assemble call.
-type AssembleOption func(*assembleOptions)
-
-type assembleOptions struct {
-	targetRef string
-}
-
-// WithTargetRef sets ${REF} to the ref an update is moving to, overriding the installed one.
-func WithTargetRef(ref string) AssembleOption {
-	return func(o *assembleOptions) {
-		o.targetRef = ref
-	}
-}
-
 type assemblerService struct {
 	getArrow    GetArrowFn
 	getDepArrow GetArrowFn
@@ -93,19 +80,12 @@ func (a *assemblerService) Assemble(
 	userVars map[string]string,
 	opts ...AssembleOption,
 ) (ResolvedExecution, error) {
-	var o assembleOptions
-	for _, apply := range opts {
-		apply(&o)
+	options := assembleOptionsOf(opts)
+	arrow, err := options.arrowOf(ctx, ns, a.getArrow)
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return ResolvedExecution{}, fmt.Errorf("assemble: %w", apperrors.ErrNotFound)
 	}
-
-	arrow, err := a.getArrow(ctx, ns)
 	if err != nil {
-		if errors.Is(err, asynxModels.ErrNotFound) {
-			return ResolvedExecution{}, fmt.Errorf(
-				"assemble: %w", apperrors.ErrNotFound,
-			)
-		}
-
 		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
 
@@ -113,15 +93,12 @@ func (a *assemblerService) Assemble(
 	if err != nil {
 		return ResolvedExecution{}, err
 	}
-
-	steps, availableIn, err := assemblerinternal.StepsForMethod(
-		target,
-		method,
-	)
+	steps, availableIn, err := assemblerinternal.StepsForMethod(target, method)
 	if err != nil {
 		return ResolvedExecution{}, err
 	}
 
+	resources := options.resourcesOf(a)
 	vars, err := assemblerinternal.ResolveVariables(
 		ctx,
 		ns,
@@ -130,28 +107,20 @@ func (a *assemblerService) Assemble(
 		a.os,
 		a.getDepArrow,
 		a.axRuntime,
-		a.vault,
-		a.netbridge,
-		a.surfaces,
+		resources.vault,
+		resources.netbridge,
+		resources.surfaces,
 		userVars,
-		// The steps this method is about to run: only the variables THEY
-		// expand are required of the caller.
 		steps,
 	)
 	if err != nil {
 		return ResolvedExecution{}, err
 	}
-	if o.targetRef != "" {
-		vars[domain.VarRef] = o.targetRef
+	workDir, err := resources.workDir(ctx, ns)
+	if err != nil {
+		return ResolvedExecution{}, assemblerinternal.WorkDirError(ns, err)
 	}
-
-	var workDir string
-	if a.vault != nil {
-		workDir, err = a.vault.WorkDir(ctx, ns)
-		if err != nil {
-			return ResolvedExecution{}, assemblerinternal.WorkDirError(ns, err)
-		}
-	}
+	vars[domain.VarRef] = cmp.Or(options.targetRef, vars[domain.VarRef])
 
 	return ResolvedExecution{
 		Steps:       steps,

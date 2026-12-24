@@ -227,7 +227,7 @@ func newRaceFixture() *raceFixture {
 		defer f.stateMu.Unlock()
 		return f.state, nil
 	}
-	f.patch.runtime.BeginInstallFn = func(context.Context, domain.Namespace, map[string]string) error {
+	f.patch.runtime.BeginInstallFn = func(context.Context, domainRuntime.RunOrder) error {
 		f.log.add("begin install")
 		f.setState(domain.ArrowStateInstalling)
 		return nil
@@ -307,7 +307,7 @@ func TestArrowUpdate_AdvanceDuringInstall_AdvancesNothing(t *testing.T) {
 	f := newRaceFixture()
 	entered := make(chan struct{})
 	wait, release := block(entered)
-	f.patch.runtime.BeginInstallFn = func(context.Context, domain.Namespace, map[string]string) error {
+	f.patch.runtime.BeginInstallFn = func(context.Context, domainRuntime.RunOrder) error {
 		wait()
 		f.log.add("begin install")
 		f.setState(domain.ArrowStateInstalling)

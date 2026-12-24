@@ -100,7 +100,9 @@ func TestRuntime_ExecutionEnd_ReconcilesTheBadgeExceptAfterAnUpdate(t *testing.T
 			return r.BeginExecution(context.Background(), ns, domain.MethodExecute, nil)
 		}, want: 1},
 		{name: "update", begin: func(r runtime.Runtime, ns domain.Namespace) error {
-			return r.BeginUpdate(context.Background(), ns, nil, "v1.3.0")
+			return r.BeginUpdate(context.Background(), domainRuntime.RunOrder{
+				Namespace: ns, Method: domain.MethodUpdate, TargetRef: "v1.3.0",
+			})
 		}, want: 0},
 	}
 

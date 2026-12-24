@@ -210,7 +210,7 @@ func TestRuntimeInstall_NoDeps_Success(t *testing.T) {
 		},
 	}
 	rt := &mocks.MockRuntime{
-		BeginInstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
+		BeginInstallFn: func(_ context.Context, _ domainRuntime.RunOrder) error {
 			beginCalled = true
 			return nil
 		},
@@ -237,7 +237,7 @@ func TestRuntimeInstall_ReadyArrow_IsIdempotent(t *testing.T) {
 		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
 			return domain.ArrowStateReady, nil
 		},
-		BeginInstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
+		BeginInstallFn: func(_ context.Context, _ domainRuntime.RunOrder) error {
 			t.Fatal("BeginInstall must not be called when arrow is already Ready")
 			return nil
 		},
@@ -323,7 +323,8 @@ func TestRuntimeInstall_DepAlreadyInstalled(t *testing.T) {
 			}
 			return domain.ArrowStateAbsent, nil
 		},
-		BeginInstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
+		BeginInstallFn: func(_ context.Context, order domainRuntime.RunOrder) error {
+			ns := order.Namespace
 			if ns == mainNs {
 				beginCalled = true
 			}
@@ -821,7 +822,7 @@ func TestRuntimeInstall_AddDependencyError_ReturnsError(t *testing.T) {
 	}
 	beginCalled := false
 	rt := &mocks.MockRuntime{
-		BeginInstallFn: func(context.Context, domain.Namespace, map[string]string) error {
+		BeginInstallFn: func(context.Context, domainRuntime.RunOrder) error {
 			beginCalled = true
 			return nil
 		},
@@ -887,7 +888,8 @@ func TestRuntimeInstall_DependencyIdentity_UsedForBeginInstall(t *testing.T) {
 				GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
 					return domain.ArrowStateAbsent, nil
 				},
-				BeginInstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
+				BeginInstallFn: func(_ context.Context, order domainRuntime.RunOrder) error {
+					ns := order.Namespace
 					if ns != mainNs {
 						beganOn = ns
 					}
@@ -1289,7 +1291,7 @@ func TestInstallOneDep_BeginExecutionNonStateViolation_ReturnsError(t *testing.T
 		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
 			return domain.ArrowStateAbsent, nil
 		},
-		BeginInstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
+		BeginInstallFn: func(_ context.Context, _ domainRuntime.RunOrder) error {
 			return beErr
 		},
 	}
@@ -1820,7 +1822,8 @@ func TestRuntimeInstall_ResolvesBareNamespaceToTheCataloguedRef(t *testing.T) {
 		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
 			return domain.ArrowStateAbsent, nil
 		},
-		BeginInstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
+		BeginInstallFn: func(_ context.Context, order domainRuntime.RunOrder) error {
+			ns := order.Namespace
 			begunOn = ns
 			return nil
 		},
@@ -1881,7 +1884,8 @@ func TestRuntimeInstall_OutdatedRow_InstallsItsOwnIdentity(t *testing.T) {
 		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
 			return domain.ArrowStateAbsent, nil
 		},
-		BeginInstallFn: func(_ context.Context, got domain.Namespace, _ map[string]string) error {
+		BeginInstallFn: func(_ context.Context, order domainRuntime.RunOrder) error {
+			got := order.Namespace
 			begunOn = got
 			return nil
 		},
@@ -1942,7 +1946,7 @@ func TestRuntimeInstall_RuntimeFailures(t *testing.T) {
 				GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
 					return domain.ArrowStateAbsent, tc.stateErr
 				},
-				BeginInstallFn: func(context.Context, domain.Namespace, map[string]string) error { return tc.beginErr },
+				BeginInstallFn: func(context.Context, domainRuntime.RunOrder) error { return tc.beginErr },
 			}
 
 			_, err := newUC(a, rt, &mocks.MockGraph{}).Install(context.Background(), ns, nil)

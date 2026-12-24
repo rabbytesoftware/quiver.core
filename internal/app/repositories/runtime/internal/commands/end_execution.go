@@ -27,7 +27,9 @@ func (c EndExecution) Validate(current *domainRuntime.ArrowRuntime) error {
 	return requireCurrentExecution("end execution", current, c.ExecutionID)
 }
 
-func (c EndExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+func (c EndExecution) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
 	exec := current.Execution
 
 	ret := domainRuntime.Return{
@@ -36,6 +38,7 @@ func (c EndExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRunti
 		Outcome:     c.Outcome,
 		Steps:       exec.Steps,
 		Variables:   exec.Variables,
+		JobID:       exec.JobID,
 	}
 
 	newState := stateAfterEnd(exec.Method, c.Outcome)

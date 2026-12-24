@@ -16,6 +16,8 @@ type BeginUpdate struct {
 	Steps       []domainStep.Step
 	Variables   map[string]string
 	WorkDir     string
+	JobID       string
+	Holding     string
 }
 
 func (c BeginUpdate) AggregateID() string  { return c.Namespace.String() }
@@ -32,7 +34,9 @@ func (c BeginUpdate) Validate(current *domainRuntime.ArrowRuntime) error {
 	return nil
 }
 
-func (c BeginUpdate) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+func (c BeginUpdate) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
 	return domainRuntime.ArrowRuntime{
 		Ref:   c.Namespace,
 		State: domain.ArrowStateUpdating,
@@ -42,6 +46,8 @@ func (c BeginUpdate) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntim
 			Steps:     initialSteps(c.Steps),
 			Variables: c.Variables,
 			WorkDir:   c.WorkDir,
+			JobID:     c.JobID,
+			Holding:   c.Holding,
 		},
 		LastReturn:     preserveLastReturn(current),
 		PendingDepSync: nil,

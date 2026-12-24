@@ -73,7 +73,7 @@ func TestLifecycle_VerbsReachTheRuntime(t *testing.T) {
 		},
 	}
 	rt := &mocks.MockRuntime{
-		BeginInstallFn: func(context.Context, domain.Namespace, map[string]string) error {
+		BeginInstallFn: func(context.Context, domainRuntime.RunOrder) error {
 			record("install")
 			return nil
 		},

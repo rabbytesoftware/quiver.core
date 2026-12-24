@@ -51,8 +51,7 @@ type Runtime interface {
 	) (*domainRuntime.ArrowRuntime, error)
 	BeginInstall(
 		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
+		order domainRuntime.RunOrder,
 	) error
 	BeginExecution(
 		ctx context.Context,

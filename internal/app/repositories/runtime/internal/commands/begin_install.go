@@ -16,6 +16,8 @@ type BeginInstall struct {
 	Steps       []domainStep.Step
 	Variables   map[string]string
 	WorkDir     string
+	JobID       string
+	Holding     string
 }
 
 func (c BeginInstall) AggregateID() string  { return c.Namespace.String() }
@@ -37,7 +39,9 @@ func (c BeginInstall) Validate(current *domainRuntime.ArrowRuntime) error {
 	return fmt.Errorf("begin install: %w", asynxModels.ErrValidation)
 }
 
-func (c BeginInstall) EmitEvent(_ *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+func (c BeginInstall) EmitEvent(
+	_ *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
 	return domainRuntime.ArrowRuntime{
 		Ref:   c.Namespace,
 		State: domain.ArrowStateInstalling,
@@ -47,6 +51,8 @@ func (c BeginInstall) EmitEvent(_ *domainRuntime.ArrowRuntime) domainRuntime.Arr
 			Steps:     initialSteps(c.Steps),
 			Variables: c.Variables,
 			WorkDir:   c.WorkDir,
+			JobID:     c.JobID,
+			Holding:   c.Holding,
 		},
 	}
 }

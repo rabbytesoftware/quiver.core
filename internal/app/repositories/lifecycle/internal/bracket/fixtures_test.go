@@ -76,7 +76,7 @@ func newBracketFixture(state domain.ArrowState, available *domain.Available) *br
 			f.setState(domain.ArrowStateReady)
 			return nil
 		},
-		BeginUpdateFn: func(context.Context, domain.Namespace, map[string]string, string) error {
+		BeginUpdateFn: func(context.Context, domainRuntime.RunOrder) error {
 			f.log.add("begin update")
 			return nil
 		},

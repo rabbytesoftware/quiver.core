@@ -36,7 +36,8 @@ func TestRuntimeExecute_Update_OutdatedRow_RunsTheBracketInOrder(t *testing.T) {
 			target := rollingTarget()
 			f := newBracketFixture(tc.state, &target)
 			var vars map[string]string
-			f.runtime.BeginUpdateFn = func(_ context.Context, _ domain.Namespace, got map[string]string, _ string) error {
+			f.runtime.BeginUpdateFn = func(_ context.Context, order domainRuntime.RunOrder) error {
+				got := order.Variables
 				f.log.add("begin update")
 				vars = got
 				return nil
@@ -71,7 +72,8 @@ func TestRuntimeExecute_Update_NewerAvailableDuringStaging_KeepsTheStagedTarget(
 		return refresh(ctx, ns, target)
 	}
 	var targetRef string
-	f.runtime.BeginUpdateFn = func(_ context.Context, _ domain.Namespace, _ map[string]string, ref string) error {
+	f.runtime.BeginUpdateFn = func(_ context.Context, order domainRuntime.RunOrder) error {
+		ref := order.TargetRef
 		targetRef = ref
 		return nil
 	}
@@ -154,7 +156,7 @@ func TestRuntimeUpdate_Failures_StartNothing(t *testing.T) {
 		{
 			name: "a rejected bracket keeps its state violation",
 			prepare: func(f *bracketFixture) {
-				f.runtime.BeginUpdateFn = func(context.Context, domain.Namespace, map[string]string, string) error {
+				f.runtime.BeginUpdateFn = func(context.Context, domainRuntime.RunOrder) error {
 					return apperrors.ErrStateViolation
 				}
 			},
@@ -205,7 +207,8 @@ func TestRuntimeExecute_Update_TargetGainsADependency_InstallsItFirst(t *testing
 		return &domainRuntime.ArrowRuntime{Ref: ns, State: f.currentState(), PendingDepSync: pending}, nil
 	}
 	f.runtime.ListenEndedFn = endedWith(domainRuntime.ExecutionOutcomeSuccess)
-	f.runtime.BeginInstallFn = func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
+	f.runtime.BeginInstallFn = func(_ context.Context, order domainRuntime.RunOrder) error {
+		ns := order.Namespace
 		f.log.add("install " + ns.String())
 		return nil
 	}
@@ -357,7 +360,7 @@ func TestRuntimeExecute_Update_Failures(t *testing.T) {
 		{
 			name: "update cannot begin",
 			arrange: func(f *bracketFixture) {
-				f.runtime.BeginUpdateFn = func(context.Context, domain.Namespace, map[string]string, string) error {
+				f.runtime.BeginUpdateFn = func(context.Context, domainRuntime.RunOrder) error {
 					f.log.add("begin update")
 					return boom
 				}
@@ -444,7 +447,7 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 		{
 			name: "the update cannot begin",
 			arrange: func(f *bracketFixture, _ context.CancelFunc) {
-				f.runtime.BeginUpdateFn = func(context.Context, domain.Namespace, map[string]string, string) error {
+				f.runtime.BeginUpdateFn = func(context.Context, domainRuntime.RunOrder) error {
 					return boom
 				}
 			},
@@ -454,7 +457,7 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 		{
 			name: "the caller gives up after staging",
 			arrange: func(f *bracketFixture, cancel context.CancelFunc) {
-				f.runtime.BeginUpdateFn = func(ctx context.Context, _ domain.Namespace, _ map[string]string, _ string) error {
+				f.runtime.BeginUpdateFn = func(ctx context.Context, _ domainRuntime.RunOrder) error {
 					cancel()
 					return ctx.Err()
 				}
@@ -506,7 +509,7 @@ func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunBegan_RestoresNothing(t *
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	f.runtime.BeginUpdateFn = func(ctx context.Context, _ domain.Namespace, _ map[string]string, _ string) error {
+	f.runtime.BeginUpdateFn = func(ctx context.Context, _ domainRuntime.RunOrder) error {
 		f.setState(domain.ArrowStateUpdating)
 		cancel()
 		return ctx.Err()
@@ -533,7 +536,8 @@ func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunEnded_RestoresNothing(t *
 	uc := f.usecase()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	f.runtime.BeginUpdateFn = func(ctx context.Context, ns domain.Namespace, _ map[string]string, _ string) error {
+	f.runtime.BeginUpdateFn = func(ctx context.Context, order domainRuntime.RunOrder) error {
+		ns := order.Namespace
 		_, _ = uc.targets.Take(ns)
 		cancel()
 		return ctx.Err()
@@ -557,7 +561,7 @@ func TestRuntimeExecute_Update_SelfRowAbandonedBeforeAcceptance_Restores(t *test
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	f.runtime.BeginUpdateFn = func(ctx context.Context, _ domain.Namespace, _ map[string]string, _ string) error {
+	f.runtime.BeginUpdateFn = func(ctx context.Context, _ domainRuntime.RunOrder) error {
 		cancel()
 		return ctx.Err()
 	}
@@ -653,7 +657,7 @@ func holdFirstBracket(t *testing.T, f *bracketFixture, uc *harness) (waiting <-c
 func TestRuntimeExecute_Update_SecondBracketWaitsForTheFirst(t *testing.T) {
 	first := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 	f := newBracketFixture(domain.ArrowStateReady, &first)
-	f.runtime.BeginUpdateFn = func(context.Context, domain.Namespace, map[string]string, string) error {
+	f.runtime.BeginUpdateFn = func(context.Context, domainRuntime.RunOrder) error {
 		f.log.add("begin update")
 		f.setState(domain.ArrowStateUpdating)
 		return nil
@@ -845,13 +849,15 @@ func (d *depRows) runtime() *mocks.MockRuntime {
 			ch <- domainRuntime.ArrowRuntime{}
 			return ch, func() {}, nil
 		},
-		BeginInstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
+		BeginInstallFn: func(_ context.Context, order domainRuntime.RunOrder) error {
+			ns := order.Namespace
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			d.installs = append(d.installs, ns)
 			return nil
 		},
-		BeginUpdateFn: func(_ context.Context, ns domain.Namespace, _ map[string]string, _ string) error {
+		BeginUpdateFn: func(_ context.Context, order domainRuntime.RunOrder) error {
+			ns := order.Namespace
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			d.updates = append(d.updates, ns)

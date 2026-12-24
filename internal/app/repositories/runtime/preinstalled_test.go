@@ -77,7 +77,7 @@ func TestMarkPreinstalled_MidInstall_ReturnsStateViolation(t *testing.T) {
 		f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows,
 		func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
-	require.NoError(t, repo.BeginInstall(ctx, ns, nil))
+	require.NoError(t, repo.BeginInstall(ctx, installOrder(ns)))
 
 	markErr := runtime.MarkPreinstalled(ax)(ctx, ns)
 

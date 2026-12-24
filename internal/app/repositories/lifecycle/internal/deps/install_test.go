@@ -42,7 +42,7 @@ func TestRuntimeInstall_BracketRefused_BeginsNothing(t *testing.T) {
 			began := false
 			a := &mocks.MockArrow{ExistsFn: func(context.Context, domain.Namespace) (bool, error) { return true, nil }}
 			rt := &mocks.MockRuntime{
-				BeginInstallFn: func(context.Context, domain.Namespace, map[string]string) error {
+				BeginInstallFn: func(context.Context, domainRuntime.RunOrder) error {
 					began = true
 					return nil
 				},
@@ -91,7 +91,7 @@ func TestInstallOneDep_StateUnderTheBracket(t *testing.T) {
 					ch <- domainRuntime.ArrowRuntime{}
 					return ch, func() {}, nil
 				},
-				BeginInstallFn: func(context.Context, domain.Namespace, map[string]string) error {
+				BeginInstallFn: func(context.Context, domainRuntime.RunOrder) error {
 					began = true
 					return nil
 				},
@@ -196,7 +196,7 @@ func TestRuntimeInstall_AbsentRowWithAvailable_InstallsTheTarget(t *testing.T) {
 			}
 			rt := &mocks.MockRuntime{
 				GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) { return tc.state, nil },
-				BeginInstallFn: func(context.Context, domain.Namespace, map[string]string) error {
+				BeginInstallFn: func(context.Context, domainRuntime.RunOrder) error {
 					calls = append(calls, "begin install")
 					return nil
 				},

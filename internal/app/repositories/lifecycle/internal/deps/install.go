@@ -121,7 +121,11 @@ func (d *deps) beginInstallHeld(
 	if !needsInstall(state) {
 		return false, nil
 	}
-	return true, d.runtime.BeginInstall(ctx, ns, vars)
+	return true, d.runtime.BeginInstall(ctx, domainRuntime.RunOrder{
+		Namespace: ns,
+		Method:    domain.MethodInstall,
+		Variables: vars,
+	})
 }
 
 // installPlan catalogues every dependency in plan before installing any, so

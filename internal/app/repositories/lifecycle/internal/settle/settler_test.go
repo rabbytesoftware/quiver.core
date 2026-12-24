@@ -573,7 +573,7 @@ func TestRuntimeDrain_Begun_BracketRestoreIsRefused(t *testing.T) {
 		return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: "c1"}}, nil
 	}
 	uc := f.usecase()
-	f.runtime.BeginUpdateFn = func(context.Context, domain.Namespace, map[string]string, string) error {
+	f.runtime.BeginUpdateFn = func(context.Context, domainRuntime.RunOrder) error {
 		require.NoError(t, uc.Drain(context.Background()))
 		return errors.New("refused")
 	}
@@ -644,7 +644,7 @@ func TestRuntimeExecute_Update_RestoreAfterFailure_ReconcilesTheBadge(t *testing
 		}
 		return refresh(ctx, ns, a)
 	}
-	f.runtime.BeginUpdateFn = func(context.Context, domain.Namespace, map[string]string, string) error {
+	f.runtime.BeginUpdateFn = func(context.Context, domainRuntime.RunOrder) error {
 		return errors.New("refused")
 	}
 	reconciled := 0

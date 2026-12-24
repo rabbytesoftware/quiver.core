@@ -9,6 +9,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/auth"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -475,11 +476,7 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
-	BeginInstallFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) error
+	BeginInstallFn   func(ctx context.Context, order domainRuntime.RunOrder) error
 	BeginExecutionFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -495,12 +492,7 @@ type MockRuntime struct {
 		ns domain.Namespace,
 		vars map[string]string,
 	) error
-	BeginUpdateFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-		targetRef string,
-	) error
+	BeginUpdateFn   func(ctx context.Context, order domainRuntime.RunOrder) error
 	RuntimeExistsFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -589,9 +581,34 @@ type MockRuntime struct {
 	ForgetErr           error
 }
 
-func (m *MockRuntime) BeginInstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {
+func (m *MockRuntime) Prepare(
+	context.Context,
+	domainRuntime.RunOrder,
+) error {
+	return nil
+}
+
+func (m *MockRuntime) Fetch(
+	context.Context,
+	domainRuntime.RunOrder,
+	func(progress downloadjob.Progress),
+) error {
+	return nil
+}
+
+func (m *MockRuntime) FetchSize(
+	context.Context,
+	domainRuntime.RunOrder,
+) (downloadjob.Size, error) {
+	return downloadjob.Size{}, nil
+}
+
+func (m *MockRuntime) BeginInstall(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
 	if m.BeginInstallFn != nil {
-		return m.BeginInstallFn(ctx, ns, vars)
+		return m.BeginInstallFn(ctx, order)
 	}
 	return nil
 }
@@ -622,9 +639,12 @@ func (m *MockRuntime) BeginUninstall(ctx context.Context, ns domain.Namespace, v
 	return nil
 }
 
-func (m *MockRuntime) BeginUpdate(ctx context.Context, ns domain.Namespace, vars map[string]string, targetRef string) error {
+func (m *MockRuntime) BeginUpdate(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
 	if m.BeginUpdateFn != nil {
-		return m.BeginUpdateFn(ctx, ns, vars, targetRef)
+		return m.BeginUpdateFn(ctx, order)
 	}
 	return nil
 }

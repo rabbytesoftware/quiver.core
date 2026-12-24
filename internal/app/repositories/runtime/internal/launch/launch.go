@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/char2cs/asynx"
@@ -22,10 +23,13 @@ import (
 const stopAttempts = 5
 
 type Launch interface {
+	Prepare(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error
 	BeginInstall(
 		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
+		order domainRuntime.RunOrder,
 	) error
 	BeginExecution(
 		ctx context.Context,
@@ -44,9 +48,7 @@ type Launch interface {
 	) error
 	BeginUpdate(
 		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-		targetRef string,
+		order domainRuntime.RunOrder,
 	) error
 	Reassemble(
 		ctx context.Context,
@@ -70,23 +72,60 @@ func New(
 	return &launch{axRuntime: axRuntime, assembler: asm, state: state}
 }
 
+func (l *launch) Prepare(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	op := methodOp(order.Method)
+	state, err := l.state(ctx, order.Namespace)
+	if err != nil {
+		return fmt.Errorf("prepare %s: %w", op, err)
+	}
+	if !slices.Contains(statesBefore(order.Method), state) {
+		return apperrors.NewStateViolation(op, string(state))
+	}
+	if _, err := l.assemble(ctx, order, assembler.ClaimingNothing()); err != nil {
+		return fmt.Errorf("prepare %s: %w", op, err)
+	}
+	return nil
+}
+
+func statesBefore(
+	method string,
+) []domain.ArrowState {
+	if method == domain.MethodInstall {
+		return []domain.ArrowState{domain.ArrowStateAbsent, domain.ArrowStateRemoved}
+	}
+	return []domain.ArrowState{domain.ArrowStateReady, domain.ArrowStateOutdated, domain.ArrowStateRunning}
+}
+
+func (l *launch) assemble(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+	opts ...assembler.AssembleOption,
+) (assembler.ResolvedExecution, error) {
+	opts = append(opts, assembler.WithManifest(order.Manifest), assembler.WithTargetRef(order.TargetRef))
+	return l.assembler.Assemble(ctx, order.Namespace, order.Method, order.Variables, opts...)
+}
+
 func (l *launch) BeginInstall(
 	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
+	order domainRuntime.RunOrder,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodInstall, vars)
+	resolved, err := l.assemble(ctx, order)
 	if err != nil {
 		return fmt.Errorf("begin install: %w", err)
 	}
 	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginInstall{
-		Namespace:   ns,
+		Namespace:   order.Namespace,
 		ExecutionID: uuid.NewString(),
 		Steps:       resolved.Steps,
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
+		JobID:       order.JobID,
+		Holding:     order.Holding,
 	})
-	return l.sent(ctx, ns, "begin install", "install", err)
+	return l.sent(ctx, order.Namespace, "begin install", "install", err)
 }
 
 func (l *launch) BeginExecution(
@@ -176,22 +215,22 @@ func (l *launch) BeginUninstall(
 
 func (l *launch) BeginUpdate(
 	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-	targetRef string,
+	order domainRuntime.RunOrder,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUpdate, vars, assembler.WithTargetRef(targetRef))
+	resolved, err := l.assemble(ctx, order)
 	if err != nil {
 		return fmt.Errorf("begin update: %w", err)
 	}
 	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginUpdate{
-		Namespace:   ns,
+		Namespace:   order.Namespace,
 		ExecutionID: uuid.NewString(),
 		Steps:       resolved.Steps,
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
+		JobID:       order.JobID,
+		Holding:     order.Holding,
 	})
-	return l.sent(ctx, ns, "begin update", "update", err)
+	return l.sent(ctx, order.Namespace, "begin update", "update", err)
 }
 
 func (l *launch) Reassemble(
