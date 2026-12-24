@@ -115,12 +115,22 @@ func (h *Handlers) Cancel(
 func (h *Handlers) Move(
 	c *gin.Context,
 ) {
-	var req download.MoveRequestDTO
-	if err := c.ShouldBindJSON(&req); err != nil || req.Position == nil || *req.Position < 0 {
+	position, ok := positionOf(c)
+	if !ok {
 		libs.WriteErr(c, http.StatusBadRequest, "position is required and starts at 0", "")
 		return
 	}
-	control(c, func(ctx context.Context, id string) error { return h.svc.Move(ctx, id, *req.Position) })
+	control(c, func(ctx context.Context, id string) error { return h.svc.Move(ctx, id, position) })
+}
+
+func positionOf(
+	c *gin.Context,
+) (position int, ok bool) {
+	req := download.MoveRequestDTO{}
+	if err := c.ShouldBindJSON(&req); err != nil || req.Position == nil {
+		return 0, false
+	}
+	return *req.Position, *req.Position >= 0
 }
 
 func control(

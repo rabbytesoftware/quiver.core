@@ -18,17 +18,8 @@ func downloadsDef(
 		Overflow:  apiws.OverflowDisconnect,
 		Namespace: func(apphub.DownloadEvent) string { return "" },
 		Serialize: serializeDownload,
-		Replay:    replayOf(downloads),
+		Replay:    func(string) []apphub.DownloadEvent { return currentQueue(downloads) },
 	}
-}
-
-func replayOf(
-	downloads usecases.DownloadUsecase,
-) func(key string) []apphub.DownloadEvent {
-	if downloads == nil {
-		return nil
-	}
-	return func(string) []apphub.DownloadEvent { return currentQueue(downloads) }
 }
 
 func serializeDownload(

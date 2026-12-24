@@ -27,3 +27,33 @@ func TestDownloadUsecase_EveryCallReachesTheQueue(
 	assert.Equal(t, downloadjob.Queue{Paused: true}, current)
 	assert.Equal(t, []string{"pause a", "resume a", "move b 2", "cancel b", "clear finished"}, queue.Calls)
 }
+
+func TestDownloadUsecase_ARefusalSaysWhatWasTried(
+	t *testing.T,
+) {
+	uc := NewDownloadUsecase(&ucmocks.MockDownloadQueue{Err: assert.AnError})
+	read := func() error {
+		_, err := uc.Queue(t.Context())
+		return err
+	}
+	testCases := []struct {
+		name string
+		call func() error
+		want string
+	}{
+		{"read", read, "read downloads: "},
+		{"pause", func() error { return uc.Pause(t.Context(), "a") }, "pause download: "},
+		{"resume", func() error { return uc.Resume(t.Context(), "a") }, "resume download: "},
+		{"move", func() error { return uc.Move(t.Context(), "a", 0) }, "move download: "},
+		{"cancel", func() error { return uc.Cancel(t.Context(), "a") }, "cancel download: "},
+		{"clear", func() error { return uc.ClearFinished(t.Context()) }, "clear finished downloads: "},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.call()
+
+			require.ErrorIs(t, err, assert.AnError)
+			assert.EqualError(t, err, tc.want+assert.AnError.Error())
+		})
+	}
+}

@@ -25,17 +25,33 @@ type CollectionEvent struct {
 }
 
 type WebSocketHub interface {
-	BroadcastArrow(ArrowEvent)
-	BroadcastArrowRuntime(runtime domainRuntime.ArrowRuntime)
-	BroadcastCollection(CollectionEvent)
-	BroadcastDownloads(DownloadEvent)
+	BroadcastArrow(
+		evt ArrowEvent,
+	)
+	BroadcastArrowRuntime(
+		rt domainRuntime.ArrowRuntime,
+	)
+	BroadcastCollection(
+		evt CollectionEvent,
+	)
+	BroadcastDownloads(
+		evt DownloadEvent,
+	)
 }
 
 type Subscriber interface {
-	PushArrow(ArrowEvent)
-	PushArrowRuntime(domainRuntime.ArrowRuntime)
-	PushCollection(CollectionEvent)
-	PushDownloads(DownloadEvent)
+	PushArrow(
+		evt ArrowEvent,
+	)
+	PushArrowRuntime(
+		rt domainRuntime.ArrowRuntime,
+	)
+	PushCollection(
+		evt CollectionEvent,
+	)
+	PushDownloads(
+		evt DownloadEvent,
+	)
 }
 
 // Hub fans out domain broadcasts to all registered Subscribers.

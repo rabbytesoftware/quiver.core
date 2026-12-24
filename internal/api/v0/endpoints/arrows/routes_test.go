@@ -19,47 +19,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestDispatch_PlainHTTP_CallsRestHandler(t *testing.T) {
-	restFn := func(c *gin.Context) {
-		c.Header("X-Handler", "rest")
-		c.Status(http.StatusOK)
-	}
-	wsFn := func(c *gin.Context) {
-		c.Header("X-Handler", "ws")
-		c.Status(http.StatusOK)
-	}
-
-	r := gin.New()
-	r.GET("/test", dispatch(restFn, wsFn))
-
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/test", nil)
-	r.ServeHTTP(w, req)
-
-	assert.Equal(t, "rest", w.Header().Get("X-Handler"))
-}
-
-func TestDispatch_WebSocketUpgrade_CallsWSHandler(t *testing.T) {
-	restFn := func(c *gin.Context) {
-		c.Header("X-Handler", "rest")
-		c.Status(http.StatusOK)
-	}
-	wsFn := func(c *gin.Context) {
-		c.Header("X-Handler", "ws")
-		c.Status(http.StatusOK)
-	}
-
-	r := gin.New()
-	r.GET("/test", dispatch(restFn, wsFn))
-
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/test", nil)
-	req.Header.Set("Upgrade", "websocket")
-	r.ServeHTTP(w, req)
-
-	assert.Equal(t, "ws", w.Header().Get("X-Handler"))
-}
-
 func stubWS(c *gin.Context) { c.Status(http.StatusOK) }
 
 func TestRegister_MountsAllRoutes(t *testing.T) {

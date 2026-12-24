@@ -36,7 +36,7 @@ func New(svc usecases.RuntimeUsecase) *Handlers {
 // @Failure      400     {object}  libs.ErrResponse                  "Invalid request, or a reserved variable was set"
 // @Failure      404     {object}  libs.ErrResponse                  "Arrow not found"
 // @Failure      409     {object}  libs.ErrResponse                  "Arrow already running, a cyclic dependency, or another identity's workdir occupies this identity's path (no step runs)"
-// @Failure      422     {object}  libs.ErrResponse                  "State violation, e.g. an update while the previous one is still settling"
+// @Failure      422     {object}  libs.ErrResponse                  "State violation, or download_already_installing: an uninstall while a download job still installs or records the arrow"
 // @Failure      500     {object}  libs.ErrResponse                  "Internal error"
 // @Router       /runtime/{ns}/{method} [post]
 func (h *Handlers) Execute(
@@ -88,22 +88,28 @@ func (h *Handlers) begin(
 	method string,
 	variables map[string]string,
 ) {
-	var err error
-	switch method {
-	case "uninstall":
-		err = h.svc.Uninstall(c.Request.Context(), ns, variables)
-	case "execute":
-		err = h.svc.Execute(c.Request.Context(), ns, domain.MethodExecute, variables)
-	case "stop":
-		err = h.svc.Stop(c.Request.Context(), ns)
-	default:
-		err = h.svc.Execute(c.Request.Context(), ns, method, variables)
-	}
-	if err != nil {
+	if err := h.run(c.Request.Context(), ns, method, variables); err != nil {
 		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	libs.WriteMutationOK(c, http.StatusAccepted, string(ns))
+}
+
+func (h *Handlers) run(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	variables map[string]string,
+) error {
+	switch method {
+	case "uninstall":
+		return h.svc.Uninstall(ctx, ns, variables)
+	case "execute":
+		return h.svc.Execute(ctx, ns, domain.MethodExecute, variables)
+	case "stop":
+		return h.svc.Stop(ctx, ns)
+	}
+	return h.svc.Execute(ctx, ns, method, variables)
 }
 
 // @Summary      Get runtime

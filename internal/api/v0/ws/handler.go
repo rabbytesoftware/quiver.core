@@ -10,6 +10,7 @@ import (
 	apiws "github.com/rabbytesoftware/quiver.core/internal/api/ws"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -72,7 +73,7 @@ func NewHandler(
 			},
 		}),
 		Runtime: apiws.NewBroadcaster(apiws.StreamDef[domainRuntime.ArrowRuntime]{
-			KeyMatch: apiws.NamespaceMatch,
+			KeyMatch: selectsNamespace,
 			Namespace: func(rt domainRuntime.ArrowRuntime) string {
 				return rt.Ref.String()
 			},
@@ -178,4 +179,11 @@ func (h *Handler) PushDownloads(
 	e apphub.DownloadEvent,
 ) {
 	h.Downloads.Push(e)
+}
+
+func selectsNamespace(
+	pattern string,
+	value string,
+) bool {
+	return domain.Namespace(value).IsSelectedBy(pattern)
 }
