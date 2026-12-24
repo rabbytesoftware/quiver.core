@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -14,6 +16,8 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
+
+const anyArrow = domain.Namespace("host/owner/name")
 
 type family struct {
 	parentOf  ParentOfFn
@@ -88,16 +92,31 @@ func (f *family) installedParent(
 func (f *family) parentFolder(
 	ctx context.Context,
 	extension domain.Namespace,
-) (parent domain.Namespace, folder string, err error) {
+) (string, error) {
 	parent, linked, err := f.parentOf(ctx, extension)
 	if err != nil || !linked || f.vault == nil {
-		return "", "", err
+		return "", err
 	}
-	folder, err = f.vault.WorkDirPath(parent)
+	folder, err := f.vault.WorkDirPath(parent)
 	if err != nil {
-		return "", "", fmt.Errorf("folder of %s: %w", parent, err)
+		return "", fmt.Errorf("folder of %s: %w", parent, err)
 	}
-	return parent, folder, nil
+	return folder, nil
+}
+
+func (f *family) nameOf(
+	folder string,
+) string {
+	path := filepath.ToSlash(folder)
+	if f.vault == nil {
+		return path
+	}
+	known, err := f.vault.WorkDirPath(anyArrow)
+	if err != nil {
+		return path
+	}
+	root, _ := strings.CutSuffix(filepath.ToSlash(known), string(anyArrow))
+	return strings.TrimPrefix(path, root)
 }
 
 func parentMissing(

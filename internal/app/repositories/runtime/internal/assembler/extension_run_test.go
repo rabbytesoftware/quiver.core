@@ -1,6 +1,7 @@
 package assembler
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -95,20 +96,42 @@ func TestExtensionRun_WhatIsFilledIn(
 	}
 }
 
+const oddHome = "/Users/Ada Lovelace/github.com/acme/server@v1;x/namespaces/"
+
+type homeVault struct {
+	*mocks.Vault
+
+	folder string
+}
+
+func (v *homeVault) WorkDirPath(
+	ns domain.Namespace,
+) (string, error) {
+	if ns == anyArrow {
+		return oddHome + ns.String(), nil
+	}
+	return oddHome + v.folder, nil
+}
+
+func (v *homeVault) WorkDir(
+	_ context.Context,
+	ns domain.Namespace,
+) (string, error) {
+	return v.WorkDirPath(ns)
+}
+
 func TestExtensionRun_AFolder(
 	t *testing.T,
 ) {
-	const home = "/Users/Ada Lovelace/quiver/github.com/acme/"
 	testCases := []struct {
 		name    string
 		folder  string
 		isPlain bool
 	}{
-		{"the home of the user is not looked at", home + "server@stable", true},
-		{"a name Core escaped", home + "server@feat%2Fnew", true},
-		{"a second command", home + "server@v1;reboot", false},
-		{"a command inside", home + "server@v$(reboot)", false},
-		{"somewhere else", "/elsewhere;x", false},
+		{"a release", "github.com/acme/server@stable", true},
+		{"a name Core escaped", "github.com/acme/server@feat%2Fnew", true},
+		{"a second command", "github.com/acme/server@v1;reboot", false},
+		{"a command inside", "github.com/acme/server@v$(reboot)", false},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -127,12 +150,12 @@ func assertFolder(
 ) {
 	t.Helper()
 	h := newHousehold()
-	h.vault.WorkDirValue = folder
 	h.rows[mapsRow] = mapsWith(command)
 	h.exports("./bin/tool")
+	built := New(h.getArrow, h.getArrow, h, &homeVault{Vault: h.vault, folder: folder}, &mocks.Netbridge{}, nil, platform, h.parentOf)
 
-	_, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
-	left, leavingErr := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodUninstall, nil)
+	_, err := built.Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
+	left, leavingErr := built.Assemble(t.Context(), mapsRow, domain.MethodUninstall, nil)
 
 	require.NoError(t, leavingErr, command)
 	assert.Equal(t, isPlain, err == nil, command)

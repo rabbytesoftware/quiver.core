@@ -11,8 +11,8 @@ import (
 func (v *variables) DependencyFolders(
 	ctx context.Context,
 	target domain.Target,
-) map[string]domain.Namespace {
-	folders := make(map[string]domain.Namespace, len(target.Tools)+len(target.Services))
+) []string {
+	folders := make([]string, 0, len(target.Tools)+len(target.Services))
 	if v.vault == nil {
 		return folders
 	}
@@ -21,7 +21,7 @@ func (v *variables) DependencyFolders(
 		if !isKnown {
 			continue
 		}
-		folders[folder] = edge.Namespace
+		folders = append(folders, folder)
 	}
 	return folders
 }

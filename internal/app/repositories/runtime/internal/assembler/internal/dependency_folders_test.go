@@ -22,12 +22,12 @@ func TestDependencyFolders(
 		name  string
 		row   *domain.Arrow
 		vault vault.Vault
-		want  map[string]domain.Namespace
+		want  []string
 	}{
-		{"the folder of each", &domain.Arrow{}, &mocks.Vault{WorkDirValue: "/quiver"}, map[string]domain.Namespace{"/quiver": "github.com/acme/service"}},
-		{"none without a vault", &domain.Arrow{}, nil, map[string]domain.Namespace{}},
-		{"none of a dependency without a row", nil, &mocks.Vault{WorkDirValue: "/quiver"}, map[string]domain.Namespace{}},
-		{"none that has no path", &domain.Arrow{}, &mocks.Vault{WorkDirErr: vault.ErrInvalidNamespace}, map[string]domain.Namespace{}},
+		{"one for each", &domain.Arrow{}, &mocks.Vault{WorkDirValue: "/quiver"}, []string{"/quiver", "/quiver"}},
+		{"none without a vault", &domain.Arrow{}, nil, []string{}},
+		{"none of a dependency without a row", nil, &mocks.Vault{WorkDirValue: "/quiver"}, []string{}},
+		{"none that has no path", &domain.Arrow{}, &mocks.Vault{WorkDirErr: vault.ErrInvalidNamespace}, []string{}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
