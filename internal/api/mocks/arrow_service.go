@@ -9,6 +9,8 @@ import (
 )
 
 type ArrowService struct {
+	ArrowSwitch
+
 	AddErr                 error
 	UpdateResult           models.UpdateResult
 	UpdateErr              error

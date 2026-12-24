@@ -790,6 +790,101 @@
                 }
             }
         },
+        "/arrow/{ns}/switch": {
+            "post": {
+                "description": "Makes an installed arrow follow another selector in place: a channel, a constraint, a tag, a branch or a commit of the same repository. The row gets a new name (app@stable becomes app@nightly) and keeps its folder, ports, output and history. The switch is a job of the download queue: the 202 carries data.job_id, and asking for the same switch again before the job ends answers with the same one. The new version's update steps run, or its install steps when it has none. An arrow that is only in the library is renamed at once and answers 200. Every rule is asked again when the job's turn comes; a refusal then fails the job with the same code and changes nothing.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "arrows"
+                ],
+                "summary": "Switch arrow to another version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace (e.g. github.com/user/repo@stable)",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The selector to follow, and values for the new version's variables",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/switching.RequestDTO"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Nothing was installed: the row has its new name",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "The switch is in the download queue",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.MutationResultResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/download.AcceptedJobDTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace, a body that is not JSON, no selector, or a reserved variable",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "The arrow is not in the library, or the repository has no such version",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "The new name is already in the library",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "arrow_running, method_running, version_needed (another arrow names this version), state_violation (the arrow is busy), or what an update is refused for: a missing value, a port that is taken, no target for this platform",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Repository unreachable",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/arrow/{ns}/usage": {
             "get": {
                 "description": "Counts the bytes and files of the arrow's own folder now and answers with the result. Nothing is stored: the usage on the arrow detail changes after an install, an update or a switch.",
@@ -4644,6 +4739,20 @@
                 "warnings": {
                     "type": "array",
                     "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "switching.RequestDTO": {
+            "type": "object",
+            "properties": {
+                "selector": {
+                    "type": "string"
+                },
+                "variables": {
+                    "type": "object",
+                    "additionalProperties": {
                         "type": "string"
                     }
                 }

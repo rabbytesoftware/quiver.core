@@ -1373,6 +1373,15 @@ definitions:
           type: string
         type: array
     type: object
+  switching.RequestDTO:
+    properties:
+      selector:
+        type: string
+      variables:
+        additionalProperties:
+          type: string
+        type: object
+    type: object
   usecases.Config:
     properties:
       api:
@@ -1925,6 +1934,79 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Get arrow readme
+      tags:
+      - arrows
+  /arrow/{ns}/switch:
+    post:
+      consumes:
+      - application/json
+      description: 'Makes an installed arrow follow another selector in place: a channel,
+        a constraint, a tag, a branch or a commit of the same repository. The row
+        gets a new name (app@stable becomes app@nightly) and keeps its folder, ports,
+        output and history. The switch is a job of the download queue: the 202 carries
+        data.job_id, and asking for the same switch again before the job ends answers
+        with the same one. The new version''s update steps run, or its install steps
+        when it has none. An arrow that is only in the library is renamed at once
+        and answers 200. Every rule is asked again when the job''s turn comes; a refusal
+        then fails the job with the same code and changes nothing.'
+      parameters:
+      - description: Arrow namespace (e.g. github.com/user/repo@stable)
+        in: path
+        name: ns
+        required: true
+        type: string
+      - description: The selector to follow, and values for the new version's variables
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/switching.RequestDTO'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 'Nothing was installed: the row has its new name'
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "202":
+          description: The switch is in the download queue
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.MutationResultResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/download.AcceptedJobDTO'
+              type: object
+        "400":
+          description: Invalid namespace, a body that is not JSON, no selector, or
+            a reserved variable
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "404":
+          description: The arrow is not in the library, or the repository has no such
+            version
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "409":
+          description: The new name is already in the library
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: 'arrow_running, method_running, version_needed (another arrow
+            names this version), state_violation (the arrow is busy), or what an update
+            is refused for: a missing value, a port that is taken, no target for this
+            platform'
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "502":
+          description: Repository unreachable
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Switch arrow to another version
       tags:
       - arrows
   /arrow/{ns}/usage:

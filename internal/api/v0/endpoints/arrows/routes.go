@@ -27,5 +27,6 @@ func Register(
 	rg.GET("/arrow/:ns/usage", h.MeasureUsage)
 	rg.POST("/arrow/:ns/manifest", h.Seed)
 	rg.POST("/arrow/:ns/adopt", h.AdoptInstalled)
+	rg.POST("/arrow/:ns/switch", h.Switch)
 	rg.POST("/arrow/:ns/manifest/validate", h.Validate)
 }
