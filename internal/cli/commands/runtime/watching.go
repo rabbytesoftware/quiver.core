@@ -63,8 +63,8 @@ func (w *watching) next(
 	case event, open := <-w.events:
 		w.onRuntime(event, show)
 		return open
-	case event := <-w.queues:
-		w.onEvent(event, show)
+	case event, open := <-w.queues:
+		w.onEvent(event, open, show)
 		return true
 	}
 }
@@ -86,9 +86,10 @@ func (w *watching) onRuntime(
 
 func (w *watching) onEvent(
 	event download.QueueEventDTO,
+	open bool,
 	show show,
 ) {
-	if event.Event == "" {
+	if !open {
 		w.queues = nil
 		return
 	}
