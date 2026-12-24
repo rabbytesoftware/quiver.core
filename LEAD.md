@@ -10,3 +10,6 @@ Tests: lifecycle/internal/deps/leaving_test.go:92 and :126, arrow/internal/catal
 A named function for the inner part is enough in each.
 
 For the switch: it removes the old row after Rehome. Removing a row orders its folder's removal, and the moved folder still carries the old row's usual name. Make sure a test shows the new row's folder and its files survive that Remove, also when it is repeated after Core stopped between the moves.
+
+## 17:12Z
+At 6d6747ce: internal/app/repositories/graph/services.go (split out in the merge 96adf836) has no services_test.go beside it. Its tests are in graph/graph_test.go (TestServices_*, TestServiceDependents_*); move them to graph/services_test.go.
