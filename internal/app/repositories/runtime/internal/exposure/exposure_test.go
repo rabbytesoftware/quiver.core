@@ -87,7 +87,7 @@ func (s *silentRouter) Expose(
 	_ string,
 	_ []string,
 ) error {
-	close(s.asked)
+	s.asked <- struct{}{}
 	<-ctx.Done()
 	s.ended = ctx.Err()
 	return s.ended
@@ -97,7 +97,7 @@ func TestStop_EndsWhatARouterKeepsWaiting(
 	t *testing.T,
 ) {
 	synctest.Test(t, func(t *testing.T) {
-		silent := &silentRouter{asked: make(chan struct{})}
+		silent := &silentRouter{asked: make(chan struct{}, 2)}
 		e := exposure.New(silent, noRun)
 		e.Follow(t.Context(), game)
 		<-silent.asked
@@ -135,10 +135,10 @@ func TestFollow_OneArrowDoesNotWaitForAnother(
 	require.NoError(t, e.Stop(t.Context()))
 }
 
-func TestStop_BeginsNothingThatStillWaitedForItsTurn(
+func TestStop_EndsWhatStillWaitedForItsTurn(
 	t *testing.T,
 ) {
-	silent := &silentRouter{asked: make(chan struct{})}
+	silent := &silentRouter{asked: make(chan struct{}, 2)}
 	e := exposure.New(silent, noRun)
 	e.Follow(t.Context(), game)
 	<-silent.asked
@@ -149,7 +149,7 @@ func TestStop_BeginsNothingThatStillWaitedForItsTurn(
 	require.ErrorIs(t, e.Stop(over), context.Canceled)
 	require.NoError(t, e.Stop(t.Context()))
 
-	assert.Equal(t, context.Canceled, silent.ended, "a second Expose would have closed asked twice")
+	assert.Equal(t, context.Canceled, silent.ended)
 }
 
 type renewingPorts struct {

@@ -78,8 +78,10 @@ func TestTake_NothingForAContextThatIsOver(
 	over, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, err := turns.Take(over, "a")
+	for range 64 {
+		_, err := turns.Take(over, "a")
+		require.ErrorIs(t, err, context.Canceled)
+	}
 
-	require.ErrorIs(t, err, context.Canceled)
 	assert.Zero(t, turn.Keys(turns))
 }
