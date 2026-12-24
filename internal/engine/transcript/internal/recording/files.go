@@ -54,11 +54,25 @@ func empty(
 	root *os.Root,
 	name string,
 ) error {
-	file, err := root.OpenFile(name, os.O_WRONLY|os.O_TRUNC, 0o600)
+	file, err := openToEmpty(root, name)
 	if err != nil {
+		return err
+	}
+	if err := errors.Join(file.Truncate(0), file.Close()); err != nil {
 		return fmt.Errorf("recording: empty: %w", err)
 	}
-	return file.Close()
+	return nil
+}
+
+func openToEmpty(
+	root *os.Root,
+	name string,
+) (*os.File, error) {
+	file, err := root.OpenFile(name, os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("recording: empty: %w", err)
+	}
+	return file, nil
 }
 
 func create(

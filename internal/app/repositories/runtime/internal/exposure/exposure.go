@@ -90,6 +90,12 @@ func (e *exposure) renewAfterTheEarly(
 	if e.early.Wait(ctx) != nil {
 		return
 	}
+	e.work.Go(ctx, e.renew)
+}
+
+func (e *exposure) renew(
+	ctx context.Context,
+) {
 	e.nb.StartRenewal(context.WithoutCancel(ctx))
 }
 

@@ -25,33 +25,54 @@ const (
 	expired   time.Duration = -1
 )
 
-// Sequence runs every phase in order, each under its own Timeout, and returns
-// every failure joined together, prefixed with prefix and the phase name.
-//
-// A failed phase never skips the ones after it: an aborted sequence would leave
-// aggregates accepting writes or database handles open and leaking.
 func Sequence(
 	prefix string,
 	phases []Phase,
 ) error {
-	return run(prefix, phases, func(p Phase) time.Duration { return p.Timeout })
+	return run(prefix, phases, func(
+		at int,
+	) time.Duration {
+		return phases[at].Timeout
+	})
 }
 
-// Split runs every phase in order under an equal share of the time left on ctx,
-// each share derived from context.Background() so no phase can spend a sibling's.
-// The shares add up to what ctx had left, so the sequence still finishes inside
-// the caller's own deadline instead of overrunning it three times over.
-//
-// A ctx carrying no deadline leaves every phase unbounded. A ctx already done
-// gives every phase a share that has already run out, so no phase starts and the
-// sequence reports the expiry once per phase.
 func Split(
 	ctx context.Context,
 	prefix string,
 	phases []Phase,
 ) error {
-	share := shareOf(ctx, len(phases))
-	return run(prefix, phases, func(Phase) time.Duration { return share })
+	return run(prefix, phases, sharesOf(ctx, len(phases)))
+}
+
+func sharesOf(
+	ctx context.Context,
+	phases int,
+) func(
+	at int,
+) time.Duration {
+	first := shareOf(ctx, phases)
+	hasNothingToShare := first == unbounded || first == expired
+	if hasNothingToShare {
+		return alike(first)
+	}
+	deadline, _ := ctx.Deadline()
+	return func(
+		at int,
+	) time.Duration {
+		return partOf(deadline, phases-at)
+	}
+}
+
+func alike(
+	share time.Duration,
+) func(
+	at int,
+) time.Duration {
+	return func(
+		int,
+	) time.Duration {
+		return share
+	}
 }
 
 func Share(
@@ -76,17 +97,18 @@ func CloseAll(closers ...io.Closer) {
 func run(
 	prefix string,
 	phases []Phase,
-	budget func(p Phase) time.Duration,
-) error {
-	var errs []error
-
-	for _, p := range phases {
-		if err := runPhase(budget(p), p.Run); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %s: %w", prefix, p.Name, err))
+	budget func(
+		at int,
+	) time.Duration,
+) (failed error) {
+	for at, p := range phases {
+		err := runPhase(budget(at), p.Run)
+		if err == nil {
+			continue
 		}
+		failed = errors.Join(failed, fmt.Errorf("%s: %s: %w", prefix, p.Name, err))
 	}
-
-	return errors.Join(errs...)
+	return failed
 }
 
 // runPhase enforces the deadline itself rather than trusting fn to observe it:
@@ -144,9 +166,16 @@ func shareOf(
 		return unbounded
 	}
 
-	share := time.Until(deadline) / time.Duration(phases)
-	if share <= 0 {
+	return partOf(deadline, phases)
+}
+
+func partOf(
+	deadline time.Time,
+	parts int,
+) time.Duration {
+	part := time.Until(deadline) / time.Duration(parts)
+	if part <= 0 {
 		return expired
 	}
-	return share
+	return part
 }

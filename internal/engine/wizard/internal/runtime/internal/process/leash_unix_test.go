@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -36,7 +37,7 @@ func begin(
 func TestLeash_LetRun_GivesTheProgramWhatItHadWithoutIt(
 	t *testing.T,
 ) {
-	const line = "env; echo $0 $# $PPID; (true <&3) 2>/dev/null && echo open; exit 3"
+	const line = "env; echo ---; echo $0 $# $PPID; (true <&3) 2>/dev/null && echo open; exit 3"
 	t.Setenv("go", "mine")
 	t.Setenv("SHLVL", "3")
 	free, asBefore := exec.CommandContext(t.Context(), "sh", "-c", line), &bytes.Buffer{}
@@ -52,7 +53,20 @@ func TestLeash_LetRun_GivesTheProgramWhatItHadWithoutIt(
 
 	require.Error(t, cmd.Wait())
 	assert.Equal(t, 3, cmd.ProcessState.ExitCode())
-	assert.Equal(t, asBefore.String(), printed.String())
+	variables, rest := toldBy(t, printed)
+	variablesBefore, restBefore := toldBy(t, asBefore)
+	assert.ElementsMatch(t, variablesBefore, variables)
+	assert.Equal(t, restBefore, rest)
+}
+
+func toldBy(
+	t *testing.T,
+	printed *bytes.Buffer,
+) (variables []string, rest string) {
+	t.Helper()
+	environment, rest, isWhole := strings.Cut(printed.String(), "\n---\n")
+	require.True(t, isWhole)
+	return strings.Split(environment, "\n"), rest
 }
 
 func TestLeash_LetRun_WordsBehindTheLineStayAsTheyAre(

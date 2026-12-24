@@ -63,6 +63,7 @@ type recording struct {
 	label     label
 	older     string
 	strays    []string
+	count     int64
 	oldest    int64
 	olderEnd  int64
 	base      int64

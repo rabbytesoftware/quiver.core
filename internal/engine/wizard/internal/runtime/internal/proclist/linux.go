@@ -22,7 +22,7 @@ const (
 	procFolder  = "/proc"
 	bootFile    = "sys/kernel/random/boot_id"
 	statFile    = "stat"
-	firstNumber = "1"
+	firstNumber = 1
 	bootLine    = "\nbtime "
 )
 
@@ -87,7 +87,7 @@ func (l linux) TakenSince(
 	if err != nil {
 		return time.Time{}, err
 	}
-	first, err := l.statOf(firstNumber)
+	first, err := l.statOf(strconv.Itoa(firstNumber))
 	if err != nil {
 		return time.Unix(booted, 0), nil
 	}
@@ -108,8 +108,13 @@ func (l linux) Successors(
 	if process.Group <= 0 {
 		return nil, nil
 	}
+	firstOfAll, err := l.Identify(firstNumber)
+	if err != nil {
+		return nil, fmt.Errorf("proclist: since when numbers are given: %w", err)
+	}
 	first := process.FirstOne()
-	if l.isOfAnEarlierStart(first) {
+	isOfAnEarlierStart := !beganAfter(first, firstOfAll)
+	if isOfAnEarlierStart {
 		return nil, nil
 	}
 	members, err := l.membersOf(process.Group)
@@ -117,14 +122,6 @@ func (l linux) Successors(
 		return nil, fmt.Errorf("proclist: group %d: %w", process.Group, err)
 	}
 	return successorsOf(members, first), nil
-}
-
-func (l linux) isOfAnEarlierStart(
-	process domainRuntime.ProcessID,
-) bool {
-	boot, bootErr := l.boot()
-	firstOfAll, err := l.statOf(firstNumber)
-	return errors.Join(bootErr, err) == nil && !beganAfter(process, firstOfAll.identity(boot))
 }
 
 func (l linux) Family(

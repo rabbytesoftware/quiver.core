@@ -104,7 +104,7 @@ func TestMoveAndRemove_AnOlderHalfThatWaitsForItsName_GoesAlong(
 	mend()
 
 	require.NoError(t, rec.Move(to))
-	assert.Equal(t, map[string]string{"one.log": "", "one.old-2": "23456789ab"}, filesIn(t, to))
+	assert.Equal(t, map[string]string{"one.log": "", "one.old-1-2": "23456789ab"}, filesIn(t, to))
 	assert.Equal(t, recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true}, last(t, rec, everything))
 
 	remove(t, rec)
