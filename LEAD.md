@@ -55,3 +55,6 @@ Checked on d5462f07 (paths under internal/).
 - Small: `app/repositories/runtime/internal/assembler/extension_run.go` (`nameIn`) cuts at the first `/<host>/` in the path. If the directory above the vault holds that segment too, parts of it are judged and can be refused. Cut at the folder's own start.
 - Rules: old comments stay on the methods of the `Store` interface you changed (`app/repositories/arrow/internal/store/store.go`, lines 58 to 155).
 - Third level of nesting that is not a one-line guard: `engine/manifold/versioning/internal/drift/releases.go:21`, `app/repositories/discovery/discovery.go:321`. Fourth level in tests: `advance/accepted_test.go:152`, `lifecycle/internal/deps/joining_test.go:129`, `runtime/internal/assembler/extension_run_test.go:117`.
+
+## 18:35Z
+Checked on 534b726b: the release and folder-name points are fixed. Left: `internal/app/repositories/runtime/internal/assembler/extension_run_test.go:139` (`TestExtensionRun_AFolder`) still goes four levels deep (table loop, subtest, inner loop). `discovery.go` is fine as it is.
