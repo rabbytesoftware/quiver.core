@@ -34,13 +34,10 @@ func (c ClearSurface) Validate(
 func (c ClearSurface) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	next := *current.Execution
-	next.Surface = nil
-	return domainRuntime.ArrowRuntime{
-		Ref:            current.Ref,
-		State:          current.State,
-		Execution:      &next,
-		LastReturn:     current.LastReturn,
-		PendingDepSync: current.PendingDepSync,
-	}
+	run := *current.Execution
+	run.Surface = nil
+
+	next := *current
+	next.Execution = &run
+	return next
 }

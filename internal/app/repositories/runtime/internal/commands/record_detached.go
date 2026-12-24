@@ -38,11 +38,13 @@ func (c RecordDetached) Validate(current *domainRuntime.ArrowRuntime) error {
 	return nil
 }
 
-func (c RecordDetached) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	return domainRuntime.ArrowRuntime{
-		Ref:        current.Ref,
-		State:      domain.ArrowStateDetached,
-		Execution:  nil,
-		LastReturn: current.LastReturn,
-	}
+func (c RecordDetached) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	next := carried(current)
+	next.Ref = c.Namespace
+	next.State = domain.ArrowStateDetached
+	next.Execution = nil
+	next.PendingDepSync = nil
+	return next
 }

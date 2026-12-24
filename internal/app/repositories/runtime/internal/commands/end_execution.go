@@ -27,26 +27,20 @@ func (c EndExecution) Validate(current *domainRuntime.ArrowRuntime) error {
 	return requireCurrentExecution("end execution", current, c.ExecutionID)
 }
 
-func (c EndExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	exec := current.Execution
+func (c EndExecution) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	run := current.Execution
 
-	ret := domainRuntime.Return{
-		ExecutionID: exec.ID,
-		Method:      exec.Method,
-		Outcome:     c.Outcome,
-		Steps:       exec.Steps,
-		Variables:   exec.Variables,
+	next := *current
+	next.State = stateAfterEnd(run.Method, c.Outcome)
+	next.Execution = nil
+	next.LastReturn = returnOf(*run, c.Outcome)
+	if run.Method == domain.MethodStop {
+		return next
 	}
-
-	newState := stateAfterEnd(exec.Method, c.Outcome)
-
-	return domainRuntime.ArrowRuntime{
-		Ref:            c.Namespace,
-		State:          newState,
-		Execution:      nil,
-		LastReturn:     &ret,
-		PendingDepSync: current.PendingDepSync,
-	}
+	next.Process = nil
+	return next
 }
 
 func stateAfterEnd(method string, outcome domainRuntime.ExecutionOutcome) domain.ArrowState {

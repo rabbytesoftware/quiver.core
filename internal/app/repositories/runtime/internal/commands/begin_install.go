@@ -37,16 +37,20 @@ func (c BeginInstall) Validate(current *domainRuntime.ArrowRuntime) error {
 	return fmt.Errorf("begin install: %w", asynxModels.ErrValidation)
 }
 
-func (c BeginInstall) EmitEvent(_ *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	return domainRuntime.ArrowRuntime{
-		Ref:   c.Namespace,
-		State: domain.ArrowStateInstalling,
-		Execution: &domainRuntime.Execution{
-			ID:        c.ExecutionID,
-			Method:    domain.MethodInstall,
-			Steps:     initialSteps(c.Steps),
-			Variables: c.Variables,
-			WorkDir:   c.WorkDir,
-		},
+func (c BeginInstall) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	next := carried(current)
+	next.Ref = c.Namespace
+	next.State = domain.ArrowStateInstalling
+	next.Execution = &domainRuntime.Execution{
+		ID:        c.ExecutionID,
+		Method:    domain.MethodInstall,
+		Steps:     initialSteps(c.Steps),
+		Variables: c.Variables,
+		WorkDir:   c.WorkDir,
 	}
+	next.LastReturn = nil
+	next.PendingDepSync = nil
+	return next
 }

@@ -1,6 +1,8 @@
 package commands
 
 import (
+	"time"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -9,6 +11,7 @@ type RecordPID struct {
 	Namespace   domain.Namespace
 	ExecutionID string
 	PID         int
+	StartedAt   time.Time
 }
 
 func (c RecordPID) AggregateID() string {
@@ -31,18 +34,18 @@ func (c RecordPID) Validate(current *domainRuntime.ArrowRuntime) error {
 	return requireCurrentExecution("record pid", current, c.ExecutionID)
 }
 
-func (c RecordPID) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	var exec *domainRuntime.Execution
-	if current.Execution != nil {
-		copy := *current.Execution
-		copy.PID = c.PID
-		exec = &copy
+func (c RecordPID) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	run := *current.Execution
+	run.PID = c.PID
+	run.StartedAt = c.StartedAt
+
+	next := *current
+	next.Execution = &run
+	if current.State != domain.ArrowStateRunning {
+		return next
 	}
-	return domainRuntime.ArrowRuntime{
-		Ref:            current.Ref,
-		State:          current.State,
-		Execution:      exec,
-		LastReturn:     current.LastReturn,
-		PendingDepSync: current.PendingDepSync,
-	}
+	next.Process = &domainRuntime.Process{PID: c.PID, StartedAt: c.StartedAt, HasInterface: run.HasInterface()}
+	return next
 }

@@ -16,6 +16,7 @@ type AdvanceStep struct {
 	ToStatus    domainRuntime.StepStatus
 	Error       *string
 	Note        *string
+	Output      string
 }
 
 func (c AdvanceStep) AggregateID() string {
@@ -44,21 +45,17 @@ func (c AdvanceStep) Validate(current *domainRuntime.ArrowRuntime) error {
 	return nil
 }
 
-func (c AdvanceStep) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	steps := make([]domainRuntime.StepProgress, len(current.Execution.Steps))
-	copy(steps, current.Execution.Steps)
-	steps[c.StepIndex].Status = c.ToStatus
-	steps[c.StepIndex].Error = c.Error
-	steps[c.StepIndex].Note = c.Note
+func (c AdvanceStep) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	run := advanced(*current.Execution, c.StepIndex, stepChange{
+		status: c.ToStatus,
+		err:    c.Error,
+		note:   c.Note,
+		output: c.Output,
+	})
 
-	updatedRun := *current.Execution
-	updatedRun.Steps = steps
-
-	return domainRuntime.ArrowRuntime{
-		Ref:            current.Ref,
-		State:          current.State,
-		Execution:      &updatedRun,
-		LastReturn:     current.LastReturn,
-		PendingDepSync: current.PendingDepSync,
-	}
+	next := *current
+	next.Execution = &run
+	return next
 }
