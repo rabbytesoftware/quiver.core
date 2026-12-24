@@ -37,7 +37,7 @@ func (s source) lostItsChecksum() bool {
 func (s source) heldIn(
 	folder string,
 ) heldFile {
-	return heldFile{folder: folder, url: s.url, checksum: s.checksum}
+	return heldFile{folder: folder, owner: ownerOf(folder), url: s.url, checksum: s.checksum}
 }
 
 func (s source) verify(

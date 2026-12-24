@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path"
@@ -80,7 +79,11 @@ func (h *handler) Execute(
 	}
 	defer func() { _ = os.Remove(staged) }()
 
-	if err := stage(ctx, req, from, timeout, staged); err != nil {
+	taken, err := takeHeld(ctx, req, from, staged, dst)
+	if err == nil && !taken {
+		err = downloadTo(ctx, from, timeout, staged)
+	}
+	if err != nil {
 		return err
 	}
 	keepMode(staged, dst)
@@ -91,31 +94,21 @@ func (h *handler) Execute(
 	return nil
 }
 
-func stage(
+func takeHeld(
 	ctx context.Context,
 	req wizstep.Request,
 	from source,
-	timeout time.Duration,
 	staged string,
-) error {
+	dst string,
+) (bool, error) {
+	if req.Holding == "" || !from.known() {
+		return false, nil
+	}
 	held := from.heldIn(req.Holding)
-	if _, whole := held.whole(); whole && req.Holding != "" {
-		return takeHeld(ctx, from, held, staged)
+	if _, whole := held.whole(); !whole {
+		return false, nil
 	}
-	return downloadTo(ctx, from, timeout, staged)
-}
-
-func takeHeld(
-	ctx context.Context,
-	from source,
-	held heldFile,
-	staged string,
-) error {
-	copied, err := held.placeAt(staged)
-	if err != nil || !copied {
-		return err
-	}
-	return from.verify(ctx, staged)
+	return true, held.takeTo(ctx, staged, dst)
 }
 
 func downloadTo(
@@ -162,7 +155,7 @@ func verifyChecksum(
 	defer rc.Close() //nolint:errcheck
 
 	digest := sha256.New()
-	if _, err := io.Copy(digest, rc); err != nil {
+	if err := copyUntilCancelled(ctx, digest, rc); err != nil {
 		return fmt.Errorf("download: checksum: read %s: %w", file, err)
 	}
 
@@ -194,6 +187,12 @@ func expectedDigest(
 		return "", fmt.Errorf("download: checksum: %q: %w", algorithm, ErrUnsupportedChecksumAlgorithm)
 	}
 	return digest, nil
+}
+
+func hasLiteralDigest(
+	checksum string,
+) bool {
+	return checksum != "" && !strings.HasPrefix(strings.TrimSpace(checksum), sha256SumsPrefix)
 }
 
 func publishedDigest(

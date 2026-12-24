@@ -208,28 +208,6 @@ func TestFetchAhead_TwoStepsOfTheSameFile_ShareIt(
 	assert.Equal(t, downloadjob.Progress{Files: 1, Received: size, Total: &size}, reported[len(reported)-1])
 }
 
-func TestHandler_Execute_HeldFileChangedByAnEarlierStep_DownloadsAgain(
-	t *testing.T,
-) {
-	server, url := newMirror(t, map[string][]byte{"/tool": []byte("tool")})
-	req := aheadRequest(t, nil)
-	first, second := fetchStep(url+"/tool", "one", ""), fetchStep(url+"/tool", "two", "")
-	fetchAll(t, req, first, second)
-	require.NoError(t, newTestHandler().Execute(t.Context(), req, first))
-	placed, err := os.OpenFile(filepath.Join(req.WorkDir, "one"), os.O_APPEND|os.O_WRONLY, 0)
-	require.NoError(t, err)
-	_, err = placed.WriteString(" changed")
-	require.NoError(t, err)
-	require.NoError(t, placed.Close())
-
-	require.NoError(t, newTestHandler().Execute(t.Context(), req, second))
-
-	got, err := os.ReadFile(filepath.Join(req.WorkDir, "two"))
-	require.NoError(t, err)
-	assert.Equal(t, "tool", string(got))
-	assert.Equal(t, 2, server.asksOf("/tool")-1, "the second step asks for the size and the file")
-}
-
 func TestFetchAhead_LeavesToTheStepWhatItCannotKnow(
 	t *testing.T,
 ) {
@@ -374,32 +352,26 @@ func TestFetchAhead_HoldingFolderCannotBeMade(
 	require.ErrorAs(t, err, &refused)
 }
 
-func TestSizeAhead_CountsWhatIsHeldAndWhatIsMissing(
+func TestFetchAhead_EveryPlaceGetsAFileOfItsOwn(
 	t *testing.T,
 ) {
-	_, url := newMirror(t, map[string][]byte{"/one": []byte("one"), "/three": []byte("three")})
+	server, url := newMirror(t, map[string][]byte{"/tool": []byte("tool")})
 	req := aheadRequest(t, nil)
-	one, three := fetchStep(url+"/one", "one", ""), fetchStep(url+"/three", "three", "")
-	fetchAll(t, req, one)
+	first, second := fetchStep(url+"/tool", "one", ""), fetchStep(url+"/tool", "two", "")
+	fetchAll(t, req, first, second)
+	for _, s := range []domainstep.FetchStep{first, second} {
+		require.NoError(t, newTestHandler().Execute(t.Context(), req, s))
+	}
 
-	size, err := stepdownload.SizeAhead(t.Context(), req, []domainstep.Step{one, three})
+	changed, err := os.OpenFile(filepath.Join(req.WorkDir, "one"), os.O_APPEND|os.O_WRONLY, 0)
 	require.NoError(t, err)
-	both := int64(len("onethree"))
-	assert.Equal(t, downloadjob.Size{Files: 2, Held: int64(len("one")), Total: &both}, size)
-
-	size, err = stepdownload.SizeAhead(t.Context(), req, []domainstep.Step{one, fetchStep(url+"/gone", "gone", "")})
+	_, err = changed.WriteString(" changed")
 	require.NoError(t, err)
-	assert.Equal(t, downloadjob.Size{Files: 2, Held: int64(len("one"))}, size)
-}
+	require.NoError(t, changed.Close())
 
-func TestSizeAhead_Stopped(
-	t *testing.T,
-) {
-	_, url := newMirror(t, map[string][]byte{"/one": []byte("one")})
-	ctx, stop := context.WithCancel(t.Context())
-	stop()
-
-	_, err := stepdownload.SizeAhead(ctx, aheadRequest(t, nil), []domainstep.Step{fetchStep(url+"/one", "one", "")})
-
-	require.ErrorIs(t, err, context.Canceled)
+	got, err := os.ReadFile(filepath.Join(req.WorkDir, "two"))
+	require.NoError(t, err)
+	assert.Equal(t, "tool", string(got))
+	assert.Equal(t, 1, server.asksOf("/tool"))
+	assert.Empty(t, heldNames(t, req), "the last place got the held file itself")
 }

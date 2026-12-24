@@ -12,9 +12,10 @@ import (
 const unresolvedReference = "${"
 
 type aheadFile struct {
-	held     heldFile
-	timeout  time.Duration
-	required bool
+	held         heldFile
+	destinations []string
+	timeout      time.Duration
+	required     bool
 }
 
 func filesAhead(
@@ -42,6 +43,7 @@ func withFileOf(
 		return append(files, file)
 	}
 	files[same].required = files[same].required || file.required
+	files[same].destinations = append(files[same].destinations, file.destinations...)
 	return files
 }
 
@@ -61,7 +63,12 @@ func aheadFileOf(
 	if err != nil {
 		return aheadFile{}, false
 	}
-	return aheadFile{held: source.heldIn(req.Holding), timeout: timeout, required: fetch.ExitOnFailure()}, true
+	return aheadFile{
+		held:         source.heldIn(req.Holding),
+		destinations: []string{req.ResolvePath(fetch.To.Resolve(req.OSArch.String()))},
+		timeout:      timeout,
+		required:     fetch.ExitOnFailure(),
+	}, true
 }
 
 func timeoutOf(

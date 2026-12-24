@@ -13,8 +13,6 @@ import (
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
 )
 
-const holdingMode = 0o750
-
 func FetchAhead(
 	ctx context.Context,
 	req wizstep.Request,
@@ -56,9 +54,13 @@ func (f aheadFile) hold(
 	ctx context.Context,
 	report func(received int64, total *int64),
 ) error {
-	if size, whole := f.held.whole(); whole {
+	size, held, err := f.alreadyHeld(ctx)
+	if err != nil {
+		return err
+	}
+	if held {
 		report(size, &size)
-		return nil
+		return f.held.promise(f.destinations)
 	}
 	if f.timeout > 0 {
 		limited, cancel := context.WithTimeout(ctx, f.timeout)
@@ -71,7 +73,33 @@ func (f aheadFile) hold(
 	if err := f.verify(ctx); err != nil {
 		return err
 	}
-	return f.held.keep()
+	return f.held.keep(f.destinations)
+}
+
+func (f aheadFile) alreadyHeld(
+	ctx context.Context,
+) (size int64, held bool, err error) {
+	if size, whole := f.held.whole(); whole {
+		return size, true, nil
+	}
+	if !f.held.isThere() {
+		return 0, false, nil
+	}
+	if !hasLiteralDigest(f.held.checksum) {
+		return 0, false, f.held.forget()
+	}
+	err = verifyChecksum(ctx, f.held.path(), f.held.checksum, f.held.url)
+	if errors.Is(err, ErrChecksumMismatch) {
+		return 0, false, f.held.forget()
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if err := f.held.sealAs(f.held.path(), nil); err != nil {
+		return 0, false, err
+	}
+	size, held = f.held.whole()
+	return size, held, nil
 }
 
 func (f aheadFile) verify(
@@ -82,7 +110,7 @@ func (f aheadFile) verify(
 	}
 	err := verifyChecksum(ctx, f.held.partial(), f.held.checksum, f.held.url)
 	if errors.Is(err, ErrChecksumMismatch) {
-		f.held.discard()
+		return errors.Join(err, fns.DiscardPartial(f.held.partial()))
 	}
 	return err
 }
