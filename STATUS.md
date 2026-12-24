@@ -1,5 +1,5 @@
-WORKING windows fixes of #284, #285 and #286
-2026-12-24T18:43:21Z
+WORKING checks of 68f90425
+2026-12-24T18:52:36Z
 
 Report, code only.
 
@@ -21,5 +21,24 @@ Not done or not certain
 - internal/placement has four files that only declare a type, and runtime/record_app_fn.go, without a test file. They come from the part as it was finished; not touched.
 - macOS and Windows are vetted only, never run.
 
+Windows fixes of the pull requests
+- claude/atlantis-pr-misc 1414726d, on 00d95bf3 (#284): .gitattributes with `* text=auto eol=lf` and `*.png binary`.
+- claude/atlantis-pr-disk 9dec152c, on 68d318a2 (#285), with pr-misc merged: footprint_test.go says what each system counts, vault.md too.
+- claude/atlantis-pr-internet 62dbe360, on b0d0bf46 (#286), with pr-disk merged.
+- Merged into claude/atlantis-corejoin as 68f90425, without a conflict.
+
+Why
+- With core.autocrlf=true the contract tests failed on Linux as they do on Windows, and so did three tests of tests/releasetags that read a script of a workflow. The rule covers every text file, so both are gone. No file in the repository was stored with CRLF; nothing was renormalized.
+- Footprint: the code stays. Skipping the removed file on Windows needs a stat, so an open and a close, for every file, which is not free in a large folder. The test expects 43 bytes in 4 files on Windows and 23 in 3 elsewhere. It lost "IsSkipped" in its name.
+- The Windows logs of #284, #285 and #286 show no failure but these two causes.
+
+Checks, each branch in a clone with core.autocrlf=true
+- No file with CRLF after the checkout.
+- go test ./...: pr-misc 240 packages passed, 0 failed; pr-disk 250 passed, 0 failed; pr-internet 260 passed, 1 failed, engine/netbridge with the two IPv6 tests.
+- gofmt, vet for linux, windows and darwin, golangci-lint against the head of the pull request (0 findings), build-docs (no difference): clean on all three.
+- Not run: any of it on Windows itself. That 43 in 4 is right there comes from the failed job, not from a run of the new test.
+- The macOS jobs of #284 and #286 had not finished when this was written.
+- The full checks on 68f90425 are running.
+
 Join
-- Nothing merged yet; waiting for the first part.
+- No part merged yet.
