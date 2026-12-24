@@ -15,3 +15,10 @@ Both causes are right; I read `fetchManifest` and `fetchFile` against them. The 
 9. A host that answers 429 or 403 with a time to wait: the refresh doesn't go on asking it for the remaining repositories, keeps what it had, and tries again after that time or at the next refresh.
 10. The children of the race test, and any other test, ask no real host. Find all that do, also in tests/integration and cmd/, and give them a host of the test.
 Separate commits, each with a test that fails without it. The 3,000 runs count with the final code.
+
+## 21:08Z
+Very good work on both causes. Your three questions:
+1. What a person names keeps its way through git, also when the host of raw files refuses or is blocked: adding, installing, updating worked there before and goes on working. What Core reads by itself (6) never takes it. So the resolver is told which of the two it is, by its caller, in one place. Ask for the one file only (`filter=blob:none` and then that blob) where the server knows it, else the whole clone within the bounds of 7. The spec says exactly that.
+2. Solved together with it: the clone goes to a folder and has its bounds (7).
+3. Mend it here too, in a commit of its own: the log goes on in the file when nobody reads stdout any more, and the other way round when the disk is full. Test both.
+6 to 10 go on as you have begun. The 3,000 runs once more at the end, since the code changes again.
