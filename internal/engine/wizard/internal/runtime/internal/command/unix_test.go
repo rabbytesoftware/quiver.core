@@ -15,7 +15,7 @@ func TestLaunched_TheWayAUnixShellWritesThem(
 ) {
 	t.Setenv("QUIVER_WORDS_BROWSER", "/opt/browser/browser")
 
-	assert.Equal(t, []string{"/opt/browser/browser", "x"}, command.Launched("$QUIVER_WORDS_BROWSER 'x'"))
+	assert.Equal(t, []string{"/opt/browser/browser"}, command.Launched("$QUIVER_WORDS_BROWSER 'x'"))
 	assert.Equal(t, []string{"/opt/browser/browser"}, command.Launched(`"${QUIVER_WORDS_BROWSER}"`))
-	assert.Equal(t, []string{"/opt/a browser", "/opt/a", "browser"}, command.Launched(`/opt/a\ browser`))
+	assert.Equal(t, []string{"/opt/a browser"}, command.Launched(`/opt/a\ browser`))
 }

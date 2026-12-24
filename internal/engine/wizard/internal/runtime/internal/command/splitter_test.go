@@ -16,16 +16,16 @@ func takeAll(
 	s.endCommand()
 }
 
-func TestSplitter_Take_JoinsWhatIsQuotedAndLeavesOutWhatIsEmpty(
+func TestSplitter_Take_JoinsWhatIsQuoted(
 	t *testing.T,
 ) {
-	tests := map[string][][]string{
+	tests := map[string][][]word{
 		"":                 nil,
 		" ; ":              nil,
-		`one "two three"`:  {{"one", "two three"}},
-		`o"n"e`:            {{"one"}},
-		"one&&two > three": {{"one"}, {"two", "three"}},
-		`a "" b`:           {{"a", "b"}},
+		`one "two three"`:  {{{text: "one"}, {text: "two three", isQuoted: true}}},
+		`o"n"e`:            {{{text: "one", isQuoted: true}}},
+		"one&&two > three": {{{text: "one"}}, {{text: "two"}, {text: "three"}}},
+		`a "" b`:           {{{text: "a"}, {isQuoted: true}, {text: "b"}}},
 	}
 	for line, want := range tests {
 		t.Run(line, func(
