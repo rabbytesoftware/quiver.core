@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"path/filepath"
+	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/discover"
@@ -12,9 +13,10 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/userpath"
 )
 
-// A PATH list entry can neither hold its separator nor a quote, and a `%` would
-// be expanded inside the REG_EXPAND_SZ user Path.
-const pathDirReserved = `;"%`
+const (
+	pathListReserved = `;"`
+	expandedInPath   = "%"
+)
 
 type pathDir struct {
 	scan   discover.Scan
@@ -68,7 +70,8 @@ func (p *pathDir) refusal(
 	workdir string,
 	target string,
 ) (string, error) {
-	if fsguard.UnsafePath(target, pathDirReserved) {
+	belowWorkdir := strings.TrimPrefix(target, workdir)
+	if fsguard.UnsafePath(target, pathListReserved) || fsguard.UnsafePath(belowWorkdir, expandedInPath) {
 		return models.ReasonUnsafePath, nil
 	}
 

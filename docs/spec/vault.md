@@ -164,8 +164,10 @@ escaped at all (`repo@v1.*`). If the old path holds only letters, digits, `. _ -
 `/`, the workdir stays where it is. Otherwise `openedFolder` renames it to its new name when it
 is first asked for: in one step, under a lock, and never over a folder that exists. If it can't
 be renamed, the vault answers with the error and not with the old path. What names the old path
-outside the vault, such as a link in `~/.quiver/bin`, is written again by the arrow's next
-install or update. Every existence check reads directory entries, so a case-folded sibling identity
+outside the vault, such as a link in `~/.quiver/bin`, points at nothing until the arrow is
+updated, or uninstalled and installed again. An old spelling that is the name of another
+identity (`repo@x%41`, the folder of `@xA`) is never looked for. A collection's folder counts as
+made only when `collection.json` is in it, because an arrow inside the collection makes it too. Every existence check reads directory entries, so a case-folded sibling identity
 is never mistaken for it. When the new path exists only through case folding — on macOS or
 Windows, `repo@v1.0` landing in the directory an earlier layout gave `repo@V1.0` — it is
 another identity's workdir, and `WorkDir` refuses it (`ErrWorkDirCollision`) rather than

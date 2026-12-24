@@ -221,7 +221,14 @@ func earlierIdentityDirs(
 ) []string {
 	current := identityDir(ns)
 	dirs := slices.Compact([]string{olderIdentityDir(ns), legacyIdentityDir(ns), string(ns)})
-	return slices.DeleteFunc(dirs, func(rel string) bool { return rel == current })
+	return slices.DeleteFunc(dirs, func(rel string) bool { return rel == current || isNameOfAnother(ns, rel) })
+}
+
+func isNameOfAnother(
+	ns domain.Namespace,
+	rel string,
+) bool {
+	return !isHashed(rel) && decodeNSDir(rel) != ns
 }
 
 func olderIdentityDir(

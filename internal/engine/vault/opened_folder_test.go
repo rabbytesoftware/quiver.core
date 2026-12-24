@@ -115,6 +115,48 @@ func TestOpenedFolder_OneThatCannotBeRenamedIsNotHandedOut(
 	assert.Empty(t, folder)
 }
 
+func TestOpenedFolder_ACollectionIsFoundBesideTheNewFolderOfItsArrow(
+	t *testing.T,
+) {
+	s := newTestStore(t)
+	const collection = domain.Namespace("github.com/Acme/tools")
+	old := filepath.Join(s.namespacesPath, "github.com", "Acme", "tools")
+	require.NoError(t, os.MkdirAll(old, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(old, quiverFilename), []byte("{}"), 0o600))
+	_, err := s.WorkDir(t.Context(), "github.com/Acme/tools/one@v1")
+	require.NoError(t, err)
+
+	folder, err := s.openedFolder(collection)
+
+	require.NoError(t, err)
+	assert.Equal(t, old, folder)
+}
+
+func TestOpenedFolder_ANameThatLooksLikeAnotherOnesIsNotShared(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		one   domain.Namespace
+		other domain.Namespace
+	}{
+		{"in the selector", "github.com/acme/tool@xA", "github.com/acme/tool@x%41"},
+		{"in the owner", "github.com/Acme/tool@v1", "github.com/%41cme/tool@v1"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestStore(t)
+			one, err := s.WorkDir(t.Context(), tc.one)
+			require.NoError(t, err)
+
+			other, err := s.WorkDir(t.Context(), tc.other)
+
+			require.NoError(t, err)
+			assert.NotEqual(t, one, other)
+		})
+	}
+}
+
 func TestRenamed_WhatCannotBeRenamed(
 	t *testing.T,
 ) {

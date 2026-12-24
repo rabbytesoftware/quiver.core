@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -33,18 +34,27 @@ func (s *store) folderOnDisk(
 	if err != nil {
 		return "", err
 	}
-	if hasExactEntry(path) {
+	isMade := hasExactEntry(path)
+	if isMade && holdsOwnFiles(ns, path) {
 		return current, nil
 	}
-	for _, rel := range earlierIdentityDirs(ns) {
-		if s.existsExactly(rel) {
-			return rel, nil
-		}
+	earlier := slices.DeleteFunc(earlierIdentityDirs(ns), func(rel string) bool {
+		return !s.existsExactly(rel) || isMade && !isPlainPath(rel)
+	})
+	if len(earlier) > 0 {
+		return earlier[0], nil
 	}
-	if exists(path) {
+	if !isMade && exists(path) {
 		return "", ErrWorkDirCollision
 	}
 	return current, nil
+}
+
+func holdsOwnFiles(
+	ns domain.Namespace,
+	path string,
+) bool {
+	return ns.Ref() != "" || hasExactEntry(filepath.Join(path, quiverFilename))
 }
 
 func (s *store) renamed(

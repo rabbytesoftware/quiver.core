@@ -112,6 +112,21 @@ func TestPathDir_Place_Refusals(t *testing.T) {
 	}
 }
 
+func TestPathDir_Place_TheEscapesOfTheWorkdirAreNoVariables(
+	t *testing.T,
+) {
+	f := newPathDirFixture(t)
+	req, wd := f.Request(t, "github.com/%41cme/%54ool@v1.%2A")
+	target := filepath.Join(wd, "tool.exe")
+	mocks.WriteFile(t, target, "x", 0o644)
+
+	got, err := f.place(req, models.Candidate{Name: "tool", Target: target})
+
+	require.NoError(t, err)
+	assert.Equal(t, models.Placement{Location: wd}, got)
+	assert.Contains(t, f.entries(), wd)
+}
+
 func TestPathDir_Place_WriteError(t *testing.T) {
 	boom := errors.New("boom")
 	f := newPathDirFixture(t)
