@@ -1606,6 +1606,259 @@ const docTemplate = `{
                 }
             }
         },
+        "/download": {
+            "get": {
+                "description": "Returns the jobs of the queue: the ones installing first, then the ones waiting in the order they will download, then the last finished ones. Use the WebSocket upgrade on the same route to follow the queue instead.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "downloads"
+                ],
+                "summary": "Read the download queue",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.QueryResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/download.QueueDTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "description": "Forgets the jobs that are done, failed or cancelled, and deletes the files a failed one kept.",
+                "tags": [
+                    "downloads"
+                ],
+                "summary": "Clear the finished downloads",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/download/{job}": {
+            "delete": {
+                "description": "Takes a waiting job out of the queue and deletes its files. A job whose steps have started can no longer be cancelled.",
+                "tags": [
+                    "downloads"
+                ],
+                "summary": "Cancel a download",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "job",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "No such job",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "The job is installing already, or is finished",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/download/{job}/move": {
+            "post": {
+                "description": "Puts a waiting job at another place of the queue. Position 0 downloads it now, and also ends a pause. A position past the end means last.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "downloads"
+                ],
+                "summary": "Move a download",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "job",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The new place",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/download.MoveRequestDTO"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "No position, or a negative one",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "No such job",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "The job is installing already, or is finished",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/download/{job}/pause": {
+            "post": {
+                "description": "Stops the current download and keeps what it had. Only the job at the front of the queue can be paused.",
+                "tags": [
+                    "downloads"
+                ],
+                "summary": "Pause the download queue",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "job",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "No such job",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "The job is not at the front, is installing already, or is finished",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/download/{job}/resume": {
+            "post": {
+                "description": "Lets a paused queue go on from where it was. Only the job at the front of the queue can be resumed.",
+                "tags": [
+                    "downloads"
+                ],
+                "summary": "Resume the download queue",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "job",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "No such job",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "The job is not at the front, is installing already, or is finished",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
                 "description": "Returns {\"status\":\"ok\"} when the daemon is running.",
@@ -1789,7 +2042,7 @@ const docTemplate = `{
         },
         "/runtime/{ns}/{method}": {
             "post": {
-                "description": "Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.",
+                "description": "Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. An install or an update becomes a job of the download queue: the 202 carries data.job_id, and asking again before that job ends answers with the same one. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1829,9 +2082,21 @@ const docTemplate = `{
                         }
                     },
                     "202": {
-                        "description": "Method accepted",
+                        "description": "Method accepted; data is there for an install and an update",
                         "schema": {
-                            "$ref": "#/definitions/libs.MutationResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.MutationResultResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/download.AcceptedJobDTO"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
@@ -2339,6 +2604,18 @@ const docTemplate = `{
                 }
             }
         },
+        "config.Downloads": {
+            "type": "object",
+            "properties": {
+                "history": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "progress_interval": {
+                    "type": "string"
+                }
+            }
+        },
         "config.Logger": {
             "type": "object",
             "properties": {
@@ -2840,6 +3117,110 @@ const docTemplate = `{
                 "VariableTypeBoolean",
                 "VariableTypeSelect"
             ]
+        },
+        "download.AcceptedJobDTO": {
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "download.FailureDTO": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "detail": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "download.JobDTO": {
+            "type": "object",
+            "properties": {
+                "failure": {
+                    "$ref": "#/definitions/download.FailureDTO"
+                },
+                "files": {
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "namespace": {
+                    "type": "string"
+                },
+                "position": {
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "queued_at": {
+                    "type": "string"
+                },
+                "received": {
+                    "type": "integer"
+                },
+                "stage": {
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "downloading",
+                        "installing",
+                        "done",
+                        "failed",
+                        "cancelled"
+                    ]
+                },
+                "switch_to": {
+                    "type": "string"
+                },
+                "target_ref": {
+                    "type": "string"
+                },
+                "total": {
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "verb": {
+                    "type": "string",
+                    "enum": [
+                        "install",
+                        "update",
+                        "switch"
+                    ]
+                }
+            }
+        },
+        "download.MoveRequestDTO": {
+            "type": "object",
+            "properties": {
+                "position": {
+                    "type": "integer"
+                }
+            }
+        },
+        "download.QueueDTO": {
+            "type": "object",
+            "properties": {
+                "jobs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/download.JobDTO"
+                    }
+                },
+                "paused": {
+                    "type": "boolean"
+                }
+            }
         },
         "dto.AdoptRequestDTO": {
             "type": "object",
@@ -3930,6 +4311,9 @@ const docTemplate = `{
                 "auth": {
                     "$ref": "#/definitions/config.Auth"
                 },
+                "downloads": {
+                    "$ref": "#/definitions/config.Downloads"
+                },
                 "logger": {
                     "$ref": "#/definitions/config.Logger"
                 },
@@ -4138,6 +4522,9 @@ const docTemplate = `{
                 },
                 "auth": {
                     "$ref": "#/definitions/config.Auth"
+                },
+                "downloads": {
+                    "$ref": "#/definitions/config.Downloads"
                 },
                 "logger": {
                     "$ref": "#/definitions/config.Logger"
