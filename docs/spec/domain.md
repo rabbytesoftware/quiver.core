@@ -406,7 +406,7 @@ recovered on process restart.
 | `Execution`      | `*Execution`    | Non-nil only while a method is in flight.                       |
 | `LastReturn`     | `*Return`       | The most recent finished execution's outcome.                   |
 | `SideRun`        | `*Execution`    | The method that runs beside the running arrow, one at a time.   |
-| `Unended`        | `*Process`      | A program of an earlier run that could not be ended. Nothing begins while it lives. |
+| `Unended`        | `Processes`     | The programs of earlier runs that could not be ended, one entry each: the arrow's own run and a method beside it can leave one each. Nothing begins while any of them lives. A row that still holds a single process is read as a list of one. |
 | `NeedsLeft`      | `bool`          | The arrow was uninstalled, and what only it needed is still to be taken away. |
 | `LastSideReturn` | `*Return`       | How the last run beside the arrow ended.                        |
 | `Process`        | `*Process`      | The arrow's own process, kept until it has ended.               |

@@ -24,6 +24,14 @@ func (s *DownloadsSuite) manifestFolder(
 	return folder
 }
 
+func (s *DownloadsSuite) forgetManifests(
+	home string,
+) {
+	vault := filepath.Join(home, "vault")
+	s.Require().DirExists(vault)
+	s.Require().NoError(os.RemoveAll(vault))
+}
+
 func (s *DownloadsSuite) TestRestart_AKilledDownloadContinuesWhereItStopped() {
 	files := kit.NewFileServer(s.T())
 	library, app := contentOf("library"), contentOf("app")
@@ -226,14 +234,17 @@ func (s *DownloadsSuite) TestRestart_AStateNobodyCanRead_IsSaidAndTheArrowCanBeA
 	kit.WaitForStep(s.T(), daemon.Client, ns)
 	daemon.Kill()
 	kit.SpoilRuntime(s.T(), home, ns)
+	s.forgetManifests(home)
 
-	daemon = kit.StartDaemon(s.T(), home, after)
+	daemon = kit.StartDaemon(s.T(), home, s.manifestFolder(nil))
 
 	job := kit.WaitForJob(s.T(), daemon.Client, jobID, kit.Finished)
 	s.Require().NotNil(job.Failure)
 	s.Equal("state_unreadable", job.Failure.Code)
 	s.Equal(map[string]any{"namespaces": []any{ns}}, job.Failure.Detail)
 	s.Require().NoError(daemon.RemoveArrow(s.T().Context(), ns))
+	daemon.Kill()
+	daemon = kit.StartDaemon(s.T(), home, after)
 	s.Require().NoError(daemon.AddArrow(s.T().Context(), ns))
 	again := kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, ns, "install"), kit.Finished)
 	s.Equal("done", again.Stage, "%+v", again.Failure)
@@ -308,7 +319,7 @@ func (s *DownloadsSuite) TestRestart_AnotherRowNobodyCanRead_AndNoManifestToFetc
 	kit.WaitForStep(s.T(), daemon.Client, appNS)
 	daemon.Kill()
 	kit.SpoilRuntime(s.T(), home, strangerNS)
-	s.Require().NoError(os.RemoveAll(filepath.Join(home, ".quiver", "vault")))
+	s.forgetManifests(home)
 
 	daemon = kit.StartDaemon(s.T(), home, s.manifestFolder(nil))
 
