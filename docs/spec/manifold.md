@@ -118,8 +118,8 @@ so Fletcher may synthesize for it until the cache expires. The declared manifest
 next re-resolve (vault TTL, refresh or update), so this only delays the switch.
 
 **What a fetch through git costs** (`resolvers/internal/repofile`). The repository is never held in
-memory: what arrives goes to disk, and memory takes the index and the deltas being resolved (Kubernetes
-whole: 135 MB, one file of Chromium: 135 MB). A server that offers `filter` and `allow-reachable-sha1-in-want` (GitHub and
+memory: what arrives goes to disk, and memory takes the index and the deltas being resolved (all of
+Kubernetes: 146 MB, one file of Chromium: 53 MB). A server that offers `filter` and `allow-reachable-sha1-in-want` (GitHub and
 GitLab do) is asked for the commit and its trees without any file, and then for the file. Any
 other server sends the whole snapshot of that one commit. Either goes to a folder of its own under
 `~/.quiver/clones`, which is removed however the fetch ends. Whoever fetches holds a lock beside its
