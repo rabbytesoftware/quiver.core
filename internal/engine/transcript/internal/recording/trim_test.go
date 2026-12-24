@@ -118,7 +118,7 @@ func TestTick_LabelCannotBeWritten_StillKeepsTheLimit(
 	assert.Equal(t, recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true}, last(t, rec, everything))
 }
 
-func TestTick_LabelCouldNotBeWritten_TriesAgainWithTheNextHalf(
+func TestTick_LabelCouldNotBeWritten_TriesAgainThoughNothingMoreIsPrinted(
 	t *testing.T,
 ) {
 	folder := t.TempDir()
@@ -128,7 +128,6 @@ func TestTick_LabelCouldNotBeWritten_TriesAgainWithTheNextHalf(
 	write(t, file, "0123456789ab")
 	require.ErrorContains(t, rec.Tick(), "recording: dropped")
 	require.NoError(t, os.Remove(inTheWay))
-	write(t, file, "0123456789ab")
 	require.NoError(t, rec.Tick())
 
 	again, err := recording.Load(folder, "one", half)
