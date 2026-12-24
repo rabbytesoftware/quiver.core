@@ -1,5 +1,5 @@
-FINISHED 68f90425
-2026-12-24T18:54:29Z
+WORKING waiting for output
+2026-12-24T18:56:00Z
 
 Report, code only.
 
@@ -45,4 +45,4 @@ Checks on 68f90425
 - tests/integration with -race: 23 packages passed. The merge changes .gitattributes, one document and one unit test file, so Go answered 22 of them, and the unchanged unit packages, from its cache of the runs above.
 
 Join
-- No part merged yet; none is named yet. FINISHED is for the note of 18:43Z only.
+- No part merged yet; none is named yet.
