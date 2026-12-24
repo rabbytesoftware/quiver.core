@@ -32,7 +32,7 @@ func settled(
 	t.Helper()
 	ports.OnExpose = func(owner string, names []string) { told = append(told, exposed{owner: owner, names: names}) }
 	e := exposure.New(ports, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) { return rt, readErr })
-	e.Follow(game)
+	e.Follow(t.Context(), game)
 	require.NoError(t, e.Stop(t.Context()))
 	return told
 }
@@ -91,7 +91,7 @@ func TestStop_EndsWhatARouterKeepsWaiting(
 		e := exposure.New(silent, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
 			return &domainRuntime.ArrowRuntime{}, nil
 		})
-		e.Follow(game)
+		e.Follow(t.Context(), game)
 		<-silent.asked
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
@@ -112,10 +112,10 @@ func TestStop_BeginsNothingThatStillWaitedForItsTurn(
 	e := exposure.New(silent, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
 		return &domainRuntime.ArrowRuntime{}, nil
 	})
-	e.Follow(game)
+	e.Follow(t.Context(), game)
 	<-silent.asked
-	e.Follow("github.com/acme/other@stable")
-	e.Recover([]domain.Namespace{game, "github.com/acme/other@stable"})
+	e.Follow(t.Context(), "github.com/acme/other@stable")
+	e.Recover(t.Context(), []domain.Namespace{game, "github.com/acme/other@stable"})
 	over, cancel := context.WithCancel(t.Context())
 	cancel()
 
@@ -125,6 +125,37 @@ func TestStop_BeginsNothingThatStillWaitedForItsTurn(
 	assert.Empty(t, silent.Calls())
 }
 
+type renewingPorts struct {
+	mocks.Netbridge
+	renewing chan context.Context
+}
+
+func (r *renewingPorts) StartRenewal(
+	ctx context.Context,
+) {
+	r.renewing <- ctx
+}
+
+func TestRecover_OutlivesWhoeverAskedForIt(
+	t *testing.T,
+) {
+	var told []string
+	ports := &renewingPorts{renewing: make(chan context.Context, 1)}
+	ports.OnExpose = func(owner string, _ []string) { told = append(told, owner) }
+	e := exposure.New(ports, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+		return &domainRuntime.ArrowRuntime{}, nil
+	})
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	e.Recover(over, []domain.Namespace{game})
+	renewing := <-ports.renewing
+	require.NoError(t, e.Stop(t.Context()))
+
+	require.NoError(t, renewing.Err(), "the renewal ends with StopRenewal, not with the work that started it")
+	assert.Equal(t, []string{game.String()}, told)
+}
+
 func TestStopRenewal_SaysWhenItHasNotEnded(
 	t *testing.T,
 ) {
@@ -132,7 +163,7 @@ func TestStopRenewal_SaysWhenItHasNotEnded(
 	e := exposure.New(ports, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) { return nil, nil })
 
 	require.ErrorIs(t, e.StopRenewal(t.Context()), context.DeadlineExceeded)
-	e.Recover(nil)
+	e.Recover(t.Context(), nil)
 
 	require.NoError(t, e.Stop(t.Context()))
 	assert.Equal(t, []string{"stop renewal"}, ports.Calls())
@@ -147,8 +178,8 @@ func TestFollow_AfterStopTellsNothing(
 	})
 	require.NoError(t, e.Stop(t.Context()))
 
-	e.Follow(game)
-	e.Recover([]domain.Namespace{game})
+	e.Follow(t.Context(), game)
+	e.Recover(t.Context(), []domain.Namespace{game})
 
 	require.NoError(t, e.Stop(t.Context()))
 	assert.Empty(t, ports.Calls())

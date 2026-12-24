@@ -56,7 +56,7 @@ func onBegun(
 		PID:       rt.Execution.PID,
 	}
 	exec := w.Start(context.WithoutCancel(ctx), request)
-	followPorts(hooks, rt.Ref)
+	followPorts(ctx, hooks, rt.Ref)
 
 	done, ok := tryAddDrain(rt.Execution.Method)
 	if !ok {
@@ -64,7 +64,7 @@ func onBegun(
 	}
 	go func() {
 		defer done()
-		defer followPorts(hooks, rt.Ref)
+		defer followPorts(ctx, hooks, rt.Ref)
 		superviseExecution(
 			context.WithoutCancel(ctx),
 			exec,
@@ -78,11 +78,12 @@ func onBegun(
 }
 
 func followPorts(
+	ctx context.Context,
 	hooks CatalogHooks,
 	ns domain.Namespace,
 ) {
 	if hooks.FollowPorts != nil {
-		hooks.FollowPorts(ns)
+		hooks.FollowPorts(ctx, ns)
 	}
 }
 

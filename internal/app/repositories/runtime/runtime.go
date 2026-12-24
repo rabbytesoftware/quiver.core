@@ -278,7 +278,7 @@ func (s *runtimeRepository) Start(
 		opts = append(opts, runtimeinternal.WithCloseSurface(s.closeSurface))
 	}
 	known := runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, opts...)
-	s.exposure.Recover(known)
+	s.exposure.Recover(ctx, known)
 }
 
 func (s *runtimeRepository) Shutdown(

@@ -15,9 +15,11 @@ const stopParts = 2
 
 type Exposure interface {
 	Follow(
+		ctx context.Context,
 		ns domain.Namespace,
 	)
 	Recover(
+		ctx context.Context,
 		known []domain.Namespace,
 	)
 	StopRenewal(
@@ -36,28 +38,29 @@ type exposure struct {
 	stopped        bool
 	renewalStopped bool
 	following      sync.WaitGroup
-	lifetime       context.Context
-	interrupt      context.CancelFunc
+	interrupting   sync.Once
+	interrupted    chan struct{}
 }
 
 func New(
 	ports Ports,
 	current CurrentFn,
 ) Exposure {
-	lifetime, interrupt := context.WithCancel(context.Background())
-	return &exposure{ports: ports, current: current, lifetime: lifetime, interrupt: interrupt}
+	return &exposure{ports: ports, current: current, interrupted: make(chan struct{})}
 }
 
 func (e *exposure) Follow(
+	ctx context.Context,
 	ns domain.Namespace,
 ) {
-	e.inBackground(func(ctx context.Context) { e.settle(ctx, ns) })
+	e.inBackground(ctx, func(ctx context.Context) { e.settle(ctx, ns) })
 }
 
 func (e *exposure) Recover(
+	ctx context.Context,
 	known []domain.Namespace,
 ) {
-	e.inBackground(func(ctx context.Context) { e.recover(ctx, known) })
+	e.inBackground(ctx, func(ctx context.Context) { e.recover(ctx, known) })
 }
 
 func (e *exposure) recover(
@@ -71,6 +74,7 @@ func (e *exposure) recover(
 }
 
 func (e *exposure) inBackground(
+	ctx context.Context,
 	work func(ctx context.Context),
 ) {
 	e.mu.Lock()
@@ -78,7 +82,23 @@ func (e *exposure) inBackground(
 	if e.stopped {
 		return
 	}
-	e.following.Go(func() { work(e.lifetime) })
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	e.following.Go(func() { e.cancelWhenInterrupted(ctx, cancel) })
+	e.following.Go(func() {
+		defer cancel()
+		work(ctx)
+	})
+}
+
+func (e *exposure) cancelWhenInterrupted(
+	ctx context.Context,
+	cancel context.CancelFunc,
+) {
+	select {
+	case <-e.interrupted:
+		cancel()
+	case <-ctx.Done():
+	}
 }
 
 func (e *exposure) startRenewal(
@@ -89,7 +109,7 @@ func (e *exposure) startRenewal(
 	if e.renewalStopped || ctx.Err() != nil {
 		return
 	}
-	e.ports.StartRenewal(ctx)
+	e.ports.StartRenewal(context.WithoutCancel(ctx))
 }
 
 func (e *exposure) StopRenewal(
@@ -144,7 +164,7 @@ func (e *exposure) Stop(
 	closing, release := shutdown.Share(ctx, stopParts)
 	defer release()
 	err := shutdown.WaitFor(closing, e.following.Wait)
-	e.interrupt()
+	e.interrupting.Do(func() { close(e.interrupted) })
 	return errors.Join(err, shutdown.WaitFor(ctx, e.following.Wait))
 }
 
