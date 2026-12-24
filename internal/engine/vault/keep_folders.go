@@ -58,7 +58,8 @@ func (s *store) keepEach(
 ) (kept int) {
 	for _, ns := range rows {
 		folder, isFound := s.earlierOf(*folders, ns, isKept)
-		if !isFound || isTaken(*folders, ns, folder) {
+		canRecord := isFound && folderrecord.IsVersionFolder(folder)
+		if !canRecord || isTaken(*folders, ns, folder) {
 			continue
 		}
 		folders.Give(ns, folderrecord.Entry{Folder: folder})
@@ -113,7 +114,7 @@ func (s *store) lookForEarlier(
 		return "", false, nil
 	}
 	isOther := func(name string) bool { return !isKept(folders, name) }
-	if len(slices.DeleteFunc(pathsafe.Folders(ns), isOther)) == 0 {
+	if len(slices.DeleteFunc(folderNames(ns), isOther)) == 0 {
 		return "", false, nil
 	}
 	for _, candidate := range slices.DeleteFunc(s.ownNames(ns), isOther) {
@@ -133,7 +134,7 @@ func (s *store) ownNames(
 	if err == nil && isThere {
 		return []string{usual}
 	}
-	return pathsafe.Folders(ns)
+	return folderNames(ns)
 }
 
 func isTaken(

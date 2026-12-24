@@ -57,6 +57,11 @@ type Vault interface {
 		ns domain.Namespace,
 	) error
 
+	OrderRemoval(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+
 	DeleteWorkDir(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -80,6 +85,9 @@ type Vault interface {
 		ctx context.Context,
 		from domain.Namespace,
 		to domain.Namespace,
+		catalog func(
+			ctx context.Context,
+		) ([]domain.Namespace, error),
 	) error
 
 	DeleteCollection(

@@ -1713,7 +1713,7 @@ func (c switchedCatalog) move(
 ) {
 	t.Helper()
 	moves := []func(ctx context.Context) error{
-		func(ctx context.Context) error { return c.vault.Rehome(ctx, switchFrom, switchTo) },
+		func(ctx context.Context) error { return c.vault.Rehome(ctx, switchFrom, switchTo, c.ListRows) },
 		func(ctx context.Context) error { return c.Retarget(ctx, switchFrom, switchTo, switchRelease) },
 		func(ctx context.Context) error { return c.Remove(ctx, switchFrom) },
 	}
@@ -1758,7 +1758,7 @@ func TestRetarget_CoreStoppedAfterAnyMove_KeepsTheFiles(
 			catalog := newSwitchedCatalog(t)
 			catalog.move(t, done)
 
-			require.NoError(t, catalog.vault.Rehome(ctx, switchFrom, switchTo))
+			require.NoError(t, catalog.vault.Rehome(ctx, switchFrom, switchTo, catalog.ListRows))
 			require.NoError(t, catalog.Retarget(ctx, switchFrom, switchTo, switchRelease))
 			removeErr := catalog.Remove(ctx, switchFrom)
 
@@ -1791,9 +1791,9 @@ func TestRetarget_UndoneBeforeTheNewRow_KeepsTheFiles(
 ) {
 	ctx := context.Background()
 	catalog := newSwitchedCatalog(t)
-	require.NoError(t, catalog.vault.Rehome(ctx, switchFrom, switchTo))
+	require.NoError(t, catalog.vault.Rehome(ctx, switchFrom, switchTo, catalog.ListRows))
 
-	require.NoError(t, catalog.vault.Rehome(ctx, switchTo, switchFrom))
+	require.NoError(t, catalog.vault.Rehome(ctx, switchTo, switchFrom, catalog.ListRows))
 
 	catalog.requireFilesOf(t, switchFrom)
 }

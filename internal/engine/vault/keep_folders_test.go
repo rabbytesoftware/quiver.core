@@ -95,6 +95,14 @@ func TestKeepFolders(
 			rows:   []domain.Namespace{"github.com/u/..", innerRow},
 			want:   map[domain.Namespace]folderrecord.Entry{innerRow: {Folder: innerRow.String()}},
 		},
+		{
+			name:   "a row without a version, whose folder holds another's",
+			onDisk: []domain.Namespace{"github.com/u/r", "github.com/u/r/tools@feat/x"},
+			rows:   []domain.Namespace{"github.com/u/r", "github.com/u/r/tools@feat/x"},
+			want: map[domain.Namespace]folderrecord.Entry{
+				"github.com/u/r/tools@feat/x": {Folder: "github.com/u/r/tools@feat/x"},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -310,7 +318,7 @@ func TestNestedFolders_InnerSwitched_KeepsItsFiles(
 	inner := earlierFolder(t, nsDir, innerRow)
 	v := openVault(t, nsDir, outerRow, innerRow)
 
-	require.NoError(t, v.Rehome(ctx, innerRow, nextRow))
+	require.NoError(t, v.Rehome(ctx, innerRow, nextRow, rowsOf()))
 	require.NoError(t, v.DeleteWorkDir(ctx, innerRow, rowsOf()))
 	require.NoError(t, v.DeleteWorkDir(ctx, outerRow, rowsOf()))
 
@@ -327,7 +335,7 @@ func TestNestedFolders_OuterSwitched_KeepsBoth(
 	inner := earlierFolder(t, nsDir, innerRow)
 	v := openVault(t, nsDir, outerRow, innerRow)
 
-	require.NoError(t, v.Rehome(ctx, outerRow, stableRow))
+	require.NoError(t, v.Rehome(ctx, outerRow, stableRow, rowsOf()))
 	require.NoError(t, v.DeleteWorkDir(ctx, outerRow, rowsOf()))
 
 	assert.Equal(t, []string{outer, inner}, dirsOf(t, v, stableRow, innerRow))
@@ -347,7 +355,7 @@ func TestRehome_NewNameWhoseFolderHoldsOnlyAnotherOne_IsFree(
 	require.NoError(t, os.Remove(filepath.Join(outer, saveFile)))
 	dir := workDirWithSave(t, v, stableRow)
 
-	require.NoError(t, v.Rehome(ctx, stableRow, outerRow))
+	require.NoError(t, v.Rehome(ctx, stableRow, outerRow, rowsOf()))
 
 	assert.Equal(t, []string{dir, inner}, dirsOf(t, v, outerRow, innerRow))
 	requireSaveOf(t, inner, innerRow)

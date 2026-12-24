@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
 )
 
 const (
@@ -61,14 +60,8 @@ func EarlierFolders(
 	current := Folder(ns)
 	folders := slices.Compact([]string{escapedFolder(ns), string(ns)})
 	return slices.DeleteFunc(folders, func(folder string) bool {
-		return folder == current || !folderrecord.IsArrowFolder(folder)
+		return folder == current
 	})
-}
-
-func Folders(
-	ns domain.Namespace,
-) []string {
-	return append([]string{Folder(ns)}, EarlierFolders(ns)...)
 }
 
 func NamespaceOf(

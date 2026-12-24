@@ -12,18 +12,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
-type (
-	Plan           = models.Plan
-	PlanEntry      = models.PlanEntry
-	ConstrainedDep = models.ConstrainedDep
-	DepDiff        = models.DepDiff
-)
-
 type Graph interface {
 	Resolve(
 		ctx context.Context,
 		ns domain.Namespace,
-	) (Plan, error)
+	) (models.Plan, error)
 
 	GetDependents(
 		ctx context.Context,
@@ -48,7 +41,7 @@ type Graph interface {
 	DiffDeps(
 		current *domain.Arrow,
 		next *domain.Arrow,
-	) DepDiff
+	) models.DepDiff
 
 	Declared(
 		arrow *domain.Arrow,
@@ -58,14 +51,20 @@ type Graph interface {
 type graphService struct {
 	os              domain.OS
 	edgeStore       store.DepEdgeStore
-	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
-	depTree         deptree.DepTree
+	resolveManifest func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
+	depTree deptree.DepTree
 }
 
 func New(
 	db *gorm.DB,
 	os domain.OS,
-	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error),
+	resolveManifest func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error),
 ) (Graph, error) {
 	edgeStore, err := store.NewDepEdgeStore(db)
 	if err != nil {
@@ -78,7 +77,10 @@ func New(
 func newGraph(
 	os domain.OS,
 	edgeStore store.DepEdgeStore,
-	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error),
+	resolveManifest func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error),
 ) Graph {
 	return &graphService{
 		os:              os,

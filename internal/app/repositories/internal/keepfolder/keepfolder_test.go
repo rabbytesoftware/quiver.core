@@ -51,11 +51,14 @@ func catalogOf(
 	versions ...models.VersionView,
 ) *ucmocks.MockArrow {
 	views := make([]models.ArrowView, len(versions))
+	rows := make([]domain.Namespace, len(versions))
 	for i, version := range versions {
 		views[i] = models.ArrowView{Versions: []models.VersionView{version}}
+		rows[i] = version.Namespace
 	}
 	return &ucmocks.MockArrow{
-		ListFn: func(context.Context, *bool) ([]models.ArrowView, error) { return views, err },
+		ListRowsFn: func(context.Context) ([]domain.Namespace, error) { return rows, nil },
+		ListFn:     func(context.Context, *bool) ([]models.ArrowView, error) { return views, err },
 	}
 }
 
@@ -97,6 +100,37 @@ func TestKeepFolder_Failures(
 
 			require.ErrorIs(t, err, full)
 			assert.Equal(t, tt.wantCatalog, tt.folders.catalog)
+		})
+	}
+}
+
+func TestKeepFolder_RowsThatCannotBeRead(
+	t *testing.T,
+) {
+	full := errors.New("disk full")
+	tests := []struct {
+		name    string
+		rows    []domain.Namespace
+		rowsErr error
+		want    askedFolders
+	}{
+		{
+			name: "a row that can't be decoded may own its folder",
+			rows: []domain.Namespace{game, insideOne},
+			want: askedFolders{unknown: []domain.Namespace{insideOne}, catalog: []domain.Namespace{game, insideOne}},
+		},
+		{name: "names that can't be read", rowsErr: full},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			folders := askedFolders{}
+			catalog := catalogOf(nil, models.VersionView{Namespace: game})
+			catalog.ListRowsFn = func(context.Context) ([]domain.Namespace, error) { return tt.rows, tt.rowsErr }
+
+			err := keepfolder.KeepFolder(context.Background(), catalog, runsOf(nil), &folders)
+
+			require.ErrorIs(t, err, tt.rowsErr)
+			assert.Equal(t, tt.want, folders)
 		})
 	}
 }

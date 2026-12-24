@@ -209,7 +209,7 @@ func (s *store) isClaimed(
 		if err != nil {
 			return false, fmt.Errorf("recorded folder %s: %w", folder, err)
 		}
-		if claimed.Take(path) {
+		if claimed.Includes(path) {
 			return true, nil
 		}
 	}
@@ -235,7 +235,7 @@ func (s *store) earlierPlace(
 	folders folderrecord.Folders,
 	ns domain.Namespace,
 ) (earlier place, found bool, err error) {
-	for _, rel := range pathsafe.EarlierFolders(ns) {
+	for _, rel := range earlierFolderNames(ns) {
 		earlier, found, err = s.unclaimedPlace(folders, rel)
 		if err != nil || found {
 			return earlier, found, err

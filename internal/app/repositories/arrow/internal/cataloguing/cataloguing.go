@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
+
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
@@ -41,6 +43,7 @@ type Cataloguing interface {
 type cataloguing struct {
 	store              arrowstore.Store
 	axArrow            asynx.Asynx[domain.Arrow]
+	folders            Folders
 	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error
 	knownStars         func(ctx context.Context, ns domain.Namespace) (*int, time.Time)
 }
@@ -48,12 +51,14 @@ type cataloguing struct {
 func New(
 	store arrowstore.Store,
 	axArrow asynx.Asynx[domain.Arrow],
+	folders Folders,
 	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
 	knownStars func(ctx context.Context, ns domain.Namespace) (*int, time.Time),
 ) Cataloguing {
 	return &cataloguing{
 		store:              store,
 		axArrow:            axArrow,
+		folders:            folders,
 		markIfPreinstalled: markIfPreinstalled,
 		knownStars:         knownStars,
 	}
@@ -139,8 +144,25 @@ func (c *cataloguing) Remove(
 	if !exists {
 		return fmt.Errorf("remove: %w", apperrors.ErrNotFound)
 	}
-
+	if err := c.orderRemoval(ctx, ns); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
 	return apperrors.FromForget(c.axArrow.Forget(ctx, ns.String()))
+}
+
+func (c *cataloguing) orderRemoval(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if c.folders == nil {
+		return nil
+	}
+	err := c.folders.OrderRemoval(ctx, ns)
+	hasNoFolder := errors.Is(err, vault.ErrInvalidNamespace)
+	if err == nil || hasNoFolder {
+		return nil
+	}
+	return fmt.Errorf("order the removal of its folder: %w: %w", apperrors.ErrWorkDirUnavailable, err)
 }
 
 func (c *cataloguing) MarkUserInstalled(

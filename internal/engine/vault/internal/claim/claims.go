@@ -23,13 +23,13 @@ func isMissing(
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
-func (c Claims) Take(
+func (c Claims) Includes(
 	path string,
 ) bool {
 	return slices.ContainsFunc(c, func(claimed string) bool { return SamePlace(claimed, path) })
 }
 
-func (c Claims) Hold(
+func (c Claims) Covers(
 	path string,
 ) bool {
 	return slices.ContainsFunc(c, func(claimed string) bool { return isInside(path, claimed) })
@@ -77,7 +77,7 @@ func (c Claims) RemoveOthers(
 func (c Claims) removeUnlessTaken(
 	path string,
 ) error {
-	if c.Take(path) {
+	if c.Includes(path) {
 		return nil
 	}
 	return c.RemoveOthers(path)

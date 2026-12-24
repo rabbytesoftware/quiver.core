@@ -236,7 +236,7 @@ func TestVault_UnreadableFolderRecord_HandsOutAndDeletesNothing(
 			_, workDirErr := v.WorkDir(ctx, stableRow)
 			require.ErrorIs(t, workDirErr, ErrFoldersUnreadable)
 			require.NoError(t, v.PutArrow(ctx, stableRow, testManifest))
-			require.ErrorIs(t, v.Rehome(ctx, stableRow, nightlyRow), ErrFoldersUnreadable)
+			require.ErrorIs(t, v.Rehome(ctx, stableRow, nightlyRow, rowsOf()), ErrFoldersUnreadable)
 			require.ErrorIs(t, v.DeleteWorkDir(ctx, stableRow, rowsOf()), ErrFoldersUnreadable)
 			_, collectionErr := v.PutCollection(ctx, stableRow, &domain.Collection{Namespace: stableRow})
 			require.ErrorIs(t, collectionErr, ErrFoldersUnreadable)
@@ -254,7 +254,7 @@ func TestWorkDir_FreeNameThatCannotBeRecorded_IsNotHandedOut(
 	nsDir := t.TempDir()
 	v := openVault(t, nsDir)
 	workDirWithSave(t, v, stableRow)
-	require.NoError(t, v.Rehome(context.Background(), stableRow, nightlyRow))
+	require.NoError(t, v.Rehome(context.Background(), stableRow, nightlyRow, rowsOf()))
 	blockRecord(t, nsDir)
 
 	_, err := v.WorkDir(context.Background(), stableRow)
@@ -285,7 +285,7 @@ func TestWorkDir_FolderOfAnotherSpelling(
 	sameFolder := caseInsensitive(t, nsDir)
 	v := openVault(t, nsDir)
 	workDirWithSave(t, v, stableRow)
-	require.NoError(t, v.Rehome(context.Background(), stableRow, nightlyRow))
+	require.NoError(t, v.Rehome(context.Background(), stableRow, nightlyRow, rowsOf()))
 
 	other, err := v.WorkDir(context.Background(), "github.com/U/r@stable")
 	require.NoError(t, err)
@@ -304,7 +304,7 @@ func TestWorkDir_LegacyFolderOfAnother_IsNotTakenOver(
 	require.NoError(t, os.MkdirAll(legacy, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(legacy, saveFile), []byte(row), 0o600))
 	v := openVault(t, nsDir, row)
-	require.NoError(t, v.Rehome(context.Background(), row, nightlyRow))
+	require.NoError(t, v.Rehome(context.Background(), row, nightlyRow, rowsOf()))
 
 	moved, err := v.WorkDir(context.Background(), nightlyRow)
 	require.NoError(t, err)
@@ -323,7 +323,7 @@ func TestWorkDir_LegacyFolderBesideAUsualNameThatIsTaken_IsLeftAlone(
 	v := openVault(t, nsDir)
 	row := domain.Namespace("github.com/u/r@release/1.0")
 	usual := workDirWithSave(t, v, row)
-	require.NoError(t, v.Rehome(context.Background(), row, nightlyRow))
+	require.NoError(t, v.Rehome(context.Background(), row, nightlyRow, rowsOf()))
 	legacy := filepath.Join(nsDir, "github.com", "u", "r@release", "1.0")
 	require.NoError(t, os.MkdirAll(legacy, 0o700))
 	writeFile(t, filepath.Join(legacy, saveFile), "somebody else's")
@@ -341,7 +341,7 @@ func TestPutArrow_MakesAndRecordsNoFolder(
 	nsDir := t.TempDir()
 	v := openVault(t, nsDir)
 	dir := workDirWithSave(t, v, stableRow)
-	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
+	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow, rowsOf()))
 	before := readFolderRecord(t, nsDir)
 
 	require.NoError(t, v.PutArrow(ctx, stableRow, testManifest))
@@ -397,7 +397,7 @@ func TestFolderLocks_HoldBetweenProcesses(
 		name string
 		work func(v Vault) error
 	}{
-		{name: "a switch", work: func(v Vault) error { return v.Rehome(context.Background(), stableRow, nightlyRow) }},
+		{name: "a switch", work: func(v Vault) error { return v.Rehome(context.Background(), stableRow, nightlyRow, rowsOf()) }},
 		{name: "a folder that is handed out for the first time", work: func(v Vault) error {
 			_, err := v.WorkDir(context.Background(), stableRow)
 			return err
@@ -434,7 +434,7 @@ func TestFolderLocks_ThatCannotBeTaken_ChangeNothing(
 
 	_, err := v.WorkDir(ctx, nightlyRow)
 	require.ErrorContains(t, err, "hold")
-	require.ErrorContains(t, v.Rehome(ctx, stableRow, nightlyRow), "hold")
+	require.ErrorContains(t, v.Rehome(ctx, stableRow, nightlyRow, rowsOf()), "hold")
 	require.ErrorContains(t, v.DeleteWorkDir(ctx, stableRow, rowsOf()), "hold")
 
 	assert.Equal(t, []string{dir}, dirsOf(t, v, stableRow))
@@ -466,4 +466,24 @@ func TestWorkDir_WaitsForARemovalOfTheSameRow(
 
 	assert.NotEmpty(t, isFree)
 	assert.NotContains(t, isFree, true)
+}
+
+func TestWorkDir_NameInsideAnother_KeepsItsFiles(
+	t *testing.T,
+) {
+	v := newTestVault(t)
+	ctx := context.Background()
+	outer := domain.Namespace("github.com/u/crowbar@release")
+	inner := domain.Namespace("github.com/u/crowbar@release/1.0")
+
+	innerDir, err := v.WorkDir(ctx, inner)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(innerDir, "installed.bin"), []byte("bits"), 0o600))
+	_, err = v.WorkDir(ctx, outer)
+	require.NoError(t, err)
+
+	require.NoError(t, v.DeleteWorkDir(ctx, outer, rowsOf()))
+
+	_, statErr := os.Stat(filepath.Join(innerDir, "installed.bin"))
+	assert.NoError(t, statErr, "removing crowbar@release must not delete crowbar@release/1.0's workdir")
 }

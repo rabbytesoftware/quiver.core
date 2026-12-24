@@ -12,6 +12,9 @@ import (
 )
 
 type MockCQRS struct {
+	ListRowsFn func(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
 	ListFn              func(ctx context.Context, userInstalled *bool) ([]models.ArrowView, error)
 	ListRepositoryFn    func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
 	GetFn               func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)

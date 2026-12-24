@@ -21,6 +21,7 @@ type Vault struct {
 	PutArrowNotFoundNamespaces []domain.Namespace
 	PutArrowNotFoundCommits    []string
 
+	OrderRemovalErr  error
 	DeleteArrowErr   error
 	DeleteArrowCalls int
 	ListVersionsResp []string
@@ -109,6 +110,13 @@ func (m *Vault) WorkDir(
 	return m.WorkDirValue, m.WorkDirErr
 }
 
+func (m *Vault) OrderRemoval(
+	_ context.Context,
+	_ domain.Namespace,
+) error {
+	return m.OrderRemovalErr
+}
+
 func (m *Vault) DeleteWorkDir(
 	_ context.Context,
 	_ domain.Namespace,
@@ -138,6 +146,9 @@ func (m *Vault) Rehome(
 	_ context.Context,
 	_ domain.Namespace,
 	_ domain.Namespace,
+	_ func(
+		ctx context.Context,
+	) ([]domain.Namespace, error),
 ) error {
 	return nil
 }

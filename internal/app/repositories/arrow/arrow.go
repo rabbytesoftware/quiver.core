@@ -53,6 +53,9 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
+	ListRows(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
 	ListRepository(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -252,7 +255,7 @@ func newService(
 	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge)
 	s.StarCheck = starcheck.New(r, axArrow, v, m, time.Now)
 	s.Measuring = measuring.New(r, axArrow, v)
-	s.Cataloguing = cataloguing.New(r, axArrow, s.markIfPreinstalled, s.KnownStars)
+	s.Cataloguing = cataloguing.New(r, axArrow, v, s.markIfPreinstalled, s.KnownStars)
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s
 }
@@ -344,6 +347,12 @@ func (s *arrowService) ResolveManifest(
 	ns domain.Namespace,
 ) (*domain.Arrow, error) {
 	return s.store.ResolveManifest(ctx, ns)
+}
+
+func (s *arrowService) ListRows(
+	ctx context.Context,
+) ([]domain.Namespace, error) {
+	return s.store.ListRows(ctx)
 }
 
 func (s *arrowService) ListRepository(

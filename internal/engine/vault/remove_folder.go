@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/claim"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/pathsafe"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/nested"
 )
 
 func (s *store) DeleteWorkDir(
@@ -49,7 +50,10 @@ func (s *store) FinishRemovals(
 	catalog []domain.Namespace,
 ) error {
 	folders, err := s.readFolders()
-	if err != nil {
+	if err != nil || len(folders.Removals) == 0 {
+		return err
+	}
+	if err := s.dropOrders(catalog); err != nil {
 		return err
 	}
 	failures := make([]error, 0, len(folders.Removals))
@@ -79,94 +83,6 @@ func (s *store) readFolders() (folderrecord.Folders, error) {
 		return folderrecord.Folders{}, fmt.Errorf("vault: %w", err)
 	}
 	return folders, nil
-}
-
-func (s *store) orderRemoval(
-	ns domain.Namespace,
-) (ordered []folderrecord.Removal, err error) {
-	s.foldersMu.Lock()
-	defer s.foldersMu.Unlock()
-	err = s.folders.Change(func(folders *folderrecord.Folders) (isChanged bool, err error) {
-		ordered, isChanged, err = s.orderIn(folders, ns)
-		return isChanged, err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("vault: %w", err)
-	}
-	return ordered, nil
-}
-
-func (s *store) orderIn(
-	folders *folderrecord.Folders,
-	ns domain.Namespace,
-) (ordered []folderrecord.Removal, isChanged bool, err error) {
-	found, err := s.removalsOf(*folders, ns)
-	if err != nil {
-		return nil, false, err
-	}
-	_, isRecorded := folders.Rows[ns]
-	delete(folders.Rows, ns)
-	for _, removal := range found {
-		folders.Order(removal)
-	}
-	isOfAnother := func(removal folderrecord.Removal) bool { return removal.Row != ns }
-	return slices.DeleteFunc(slices.Clone(folders.Removals), isOfAnother), isRecorded || len(found) > 0, nil
-}
-
-func (s *store) removalsOf(
-	folders folderrecord.Folders,
-	ns domain.Namespace,
-) ([]folderrecord.Removal, error) {
-	found, err := s.lookUp(folders, ns)
-	if errors.Is(err, ErrFoldersNotKept) {
-		return s.unprovenRemovals(ns), nil
-	}
-	hasNoFolder := errors.Is(err, ErrWorkDirCollision) || found.removing || found.spare
-	if hasNoFolder {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	removals := []folderrecord.Removal{{Folder: found.rel, Row: ns, MovedFrom: folders.Rows[ns].MovedFrom}}
-	usual, isLeft, err := s.leftUnderItsName(folders, ns)
-	if err != nil {
-		return nil, err
-	}
-	if isLeft {
-		removals = append(removals, folderrecord.Removal{Folder: usual, Row: ns})
-	}
-	return slices.DeleteFunc(removals, s.isGone), nil
-}
-
-func (s *store) leftUnderItsName(
-	folders folderrecord.Folders,
-	ns domain.Namespace,
-) (usual string, isLeft bool, err error) {
-	usual = pathsafe.Folder(ns)
-	path, err := s.underNamespaces(usual)
-	if err != nil {
-		return "", false, err
-	}
-	isClaimed, err := s.isClaimed(folders, path)
-	return usual, !isClaimed && hasExactEntry(path), err
-}
-
-func (s *store) unprovenRemovals(
-	ns domain.Namespace,
-) []folderrecord.Removal {
-	folders := pathsafe.Folders(ns)
-	removals := make([]folderrecord.Removal, len(folders))
-	for i, folder := range folders {
-		removals[i] = folderrecord.Removal{Folder: folder, Row: ns, Unproven: true}
-	}
-	return slices.DeleteFunc(removals, s.isGone)
-}
-
-func (s *store) isGone(
-	removal folderrecord.Removal,
-) bool {
-	return !exists(filepath.Join(s.namespacesPath, filepath.FromSlash(removal.Folder)))
 }
 
 func (s *store) finishRemoval(
@@ -203,7 +119,7 @@ func (s *store) removeOwn(
 	named claim.Claims,
 ) (left claim.Claims, err error) {
 	others := slices.Concat(recorded, named)
-	isAnothers := others.Take(path) || (removal.Unproven && others.Hold(path))
+	isAnothers := others.Includes(path) || (removal.Unproven && others.Covers(path))
 	if isAnothers {
 		return claim.Claims{path}, nil
 	}
@@ -212,8 +128,29 @@ func (s *store) removeOwn(
 	}
 	s.removeEmpty(path)
 	return slices.DeleteFunc(claim.OnDisk(named.Inside(path)), func(folder string) bool {
-		return recorded.Take(folder) || recorded.Hold(folder)
+		return recorded.Includes(folder) || recorded.Covers(folder)
 	}), nil
+}
+
+func (s *store) removeReplaced(
+	ctx context.Context,
+	ns domain.Namespace,
+	folder string,
+	catalog func(
+		ctx context.Context,
+	) ([]domain.Namespace, error),
+) {
+	rows, catalogErr := catalog(ctx)
+	folders, recordErr := s.readFolders()
+	if err := errors.Join(catalogErr, recordErr); err != nil {
+		slog.WarnContext(ctx, "vault: an empty folder stays, it isn't known who else may own it", "ns", ns, "folder", folder, "err", err)
+		return
+	}
+	others := slices.Concat(s.recordedIn(folders), s.namedIn(rows, ns))
+	if others.Includes(folder) {
+		return
+	}
+	removeIfEmpty(folder)
 }
 
 func (s *store) recordedIn(
@@ -235,7 +172,7 @@ func (s *store) namedIn(
 		if ns == giver {
 			continue
 		}
-		names = append(names, pathsafe.Folders(ns)...)
+		names = append(names, folderNames(ns)...)
 	}
 	return s.onDisk(names)
 }
@@ -277,5 +214,35 @@ func (s *store) removeEmpty(
 	}
 	for dir != s.namespacesPath && removeIfEmpty(dir) {
 		dir = filepath.Dir(dir)
+	}
+}
+
+func removeIfEmpty(
+	dir string,
+) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	hasFiles, err := nested.Inside{}.HasOthers(dir, isFinderFile)
+	if err != nil || hasFiles {
+		return false
+	}
+	removeFinderFiles(dir)
+	return os.Remove(dir) == nil
+}
+
+func removeFinderFiles(
+	dir string,
+) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !isFinderFile(entry.Name()) {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, entry.Name()))
 	}
 }

@@ -55,10 +55,11 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 | `ListCachedCollections(ctx) ([]Namespace, error)` | List every cached collection (§6.3). A list of folders that can't be read is an error, not a shorter list. |
 | `WorkDir(ctx, ns) (string, error)` | Return the namespace workdir path, creating it on first call. Single source of truth — callers must not compute paths themselves. |
 | `Usage(ctx, ns) (diskusage.Usage, error)` | The bytes and files in `ns`'s own workdir right now, with the time the count began. Never creates the workdir: one that doesn't exist takes no space. A link counts as itself, a workdir that is itself a link is measured where it points, and what disappears or can't be read while counting is skipped. A workdir that can't be read itself, or that is a link to nothing, is an error and never 0. The walk is `fns.Footprint`, and it ends with `ctx`. The recorded folder of another row inside it isn't counted (§7.3). |
+| `OrderRemoval(ctx, ns) error` | Write down that the folder of `ns` has to go, before the catalog forgets the row (§7.4). Nothing is deleted. |
 | `DeleteWorkDir(ctx, ns, catalog) error` | Remove the workdir tree of a row that left the catalog. `catalog` answers the rows that are in it now, and is asked only when there is something to remove. The removal is written down first and then carried out; what another row could own stays (§7.4). The cache (manifest + meta) is preserved. Prunes empty parent directories up to (but not including) `namespacesPath`, clearing macOS Finder metadata as needed. When the folder can't be deleted (a file open on Windows) or `catalog` fails, the error is returned and the next start tries again. A row that owns no folder deletes nothing. |
 | `KeepFolders(ctx, used, unknown) error` | Record the folders of the rows in `used` that an earlier layout put inside one another. The rows in `unknown`, of which nobody could say whether they were used, get no such folder until the next start (§7.3). |
-| `FinishRemovals(ctx, catalog) error` | Carry out the removals that are still to be done, given the rows in the catalog. One that fails holds no other up (§7.4). |
-| `Rehome(ctx, from, to) error` | Give the folder of `from` to `to`, another version of the same arrow (§7.2). The folder itself isn't touched. |
+| `FinishRemovals(ctx, catalog) error` | Carry out the removals that are still to be done, given the rows in the catalog, and drop those of a row that is in it. One that fails holds no other up (§7.4). |
+| `Rehome(ctx, from, to, catalog) error` | Give the folder of `from` to `to`, another version of the same arrow (§7.2). The folder itself isn't touched. `catalog` is asked only when `to` had an empty folder, to tell whether that one may be removed. |
 | `FindStars(ctx, ns) (*int, error)` | The stars the newest indexed find of `ns`'s repository carries, whatever ref or path `ns` names. Nil when no search learned them: the index keeps 0 for "never learned", so 0 is never an answer. |
 | `SearchArrows(ctx, query) ([]IndexRow, error)` | Search the index built from every manifest that was cached. A row outlives the manifest it was built from, so a hit doesn't mean `GetArrow` succeeds. |
 | `ForgetArrow(ctx, ns) error` | Drop every indexed ref of the namespace. The cached manifests stay. |
@@ -394,7 +395,7 @@ files and says to put a good copy back and to delete neither. It is given when
 
 A home without either file has no such rows: that is every home before its first start with this
 build. When both are lost later, a switched arrow gets a new, empty folder, and its files belong to
-the row whose name the folder has. Nothing can repair that, but `folders.json.lock` is still there
+the row whose name the folder has. A folder that was moved can't be told from its old row's then: nothing on disk says so, and nothing can repair it. But `folders.json.lock` is still there
 then, so the next change writes in the log that the list is gone.
 
 ### 7.2 Giving a folder to another version
@@ -407,7 +408,7 @@ nothing.
 | State | Answer |
 |---|---|
 | `to` has the folder of `from` already | Done, nothing changes. A stopped switch calls it again. |
-| `to` has no folder, or an empty one | The folder is given; the empty one is removed. |
+| `to` has no folder, or an empty one | The folder is given; the empty one is removed, unless another row could own it (§7.4) or the catalog can't be read. |
 | `to` isn't recorded, and a folder with its name has files | The folder is given. The other folder stays as it is: it is what an earlier removal couldn't delete. |
 | `to` keeps files in a recorded folder | `ErrWorkDirTaken`, nothing changes. |
 | The folder of `to` still has to go (§7.4) | The folder is given. What the removal left goes at a later start. |
@@ -456,7 +457,10 @@ and §7.4 still keeps the folder from being deleted.
 A row with a `/` in its selector is recorded as soon as it gets a folder, whatever its name, so a
 later start never takes it for a row of the earlier layout.
 
-One row never stops the others. When it can't be read whether a row was used, or its folder can't be
+One row never stops the others. A row without a ref has the folder of the whole repository, which can't
+be recorded for one arrow: it is left out, and the arrows inside that folder are recorded. A row of the
+catalog that can't be decoded is left out of the catalog's list with a line in the log; its name still
+counts as one that could own its folder. When it can't be read whether a row was used, or its folder can't be
 looked into, the log says so and only that row gets `ErrFoldersNotKept`, until the next start. When
 the list can't be read or written, that is the answer for every row whose folder is inside another
 one. On a filesystem that tells upper from lower case, two rows whose nested folders differ only in
@@ -473,9 +477,9 @@ that differ only in case count as the same.
 
 A removal has two steps:
 
-1. The row loses its entry, and its folder is written to `removals`. So does a folder with the row's
+1. `OrderRemoval`, before the catalog forgets the row: the row loses its entry, and its folder is written to `removals`. When that can't be written, the arrow isn't removed and the answer says why. So does a folder with the row's
    usual name that nobody has: the one a switch to that row left alone (§7.2).
-2. The catalog is read, and what nobody else could own is deleted.
+2. `DeleteWorkDir`, after the catalog forgot the row: the catalog is read, and what nobody else could own is deleted.
 
 | The folder | What happens |
 |---|---|
@@ -486,17 +490,16 @@ A removal has two steps:
 | Something can't be deleted, or the catalog can't be read | The error is returned, and the line stays. |
 
 What stays is named in the log. `FinishRemovals` tries every line again at the next start, after
-`KeepFolders`, so a folder goes once the last row that could own it is gone. A row that is in the
-catalog again has its line skipped, and gets the folder back when it needs one.
+`KeepFolders`, so a folder goes once the last row that could own it is gone. The line of
+a row that is in the catalog, because it was added again or because Core stopped before the catalog
+forgot it, is dropped and the row has its folder again.
 
 After a switch the row in `moved_from` has given its folder away, so its name doesn't keep the folder
 from being removed. Only the last of several switches is known: after `a` → `b` → `c`, with `a` added
 again, removing `c` leaves the folder until `a` is removed too.
 
 What this leaves on disk: a subfolder that an arrow made for itself and that has the name of another
-row in the catalog, until that row is removed; and the folder of a row that was removed when Core
-stopped after the catalog forgot the row and before the removal was written down. Nothing asks for the
-second one again, but a row with that name that is added later gets it.
+row in the catalog, until that row is removed.
 
 A link on the way to such a folder is left alone.
 
@@ -515,8 +518,8 @@ The previous spec carried `IndirectDependencies` as a field on `VaultEntry` and 
 | `s.mu` (`sync.RWMutex`) | The map of per-namespace mutexes | `namespaceLock` getter/creator |
 | Per-namespace `sync.Mutex` (lazy) | One per namespace key | All Get/Put/Delete operations on that namespace |
 | `folders.json.lock`, a lock of the operating system | `folders.json`, between processes | Every change of the record; taken after `s.foldersMu` |
-| Per-namespace folder `sync.Mutex` (lazy) | The folder of one row | `WorkDir`, `DeleteWorkDir`, `FinishRemovals`, and `Rehome` for both rows, in the order of their names |
-| `folders.json.locks/<n>`, locks of the operating system | The folder of one row, between processes. 16 files, by a hash of the row's name, so there isn't one for every row there ever was | `DeleteWorkDir`, `FinishRemovals`, `Rehome`, and `WorkDir` when it makes or records the folder; taken after the mutexes, in the order of the files' names |
+| Per-namespace folder `sync.Mutex` (lazy) | The folder of one row | `WorkDir`, `OrderRemoval`, `DeleteWorkDir`, `FinishRemovals`, and `Rehome` for both rows, in the order of their names |
+| `folders.json.locks/<n>`, locks of the operating system | The folder of one row, between processes. 16 files, by a hash of the row's name, so there isn't one for every row there ever was | `OrderRemoval`, `DeleteWorkDir`, `FinishRemovals`, `Rehome`, and `WorkDir` when it makes or records the folder; taken after the mutexes, in the order of the files' names |
 | `s.foldersMu` | `folders.json` | Every search for a folder and every change of the record; taken last |
 
 Both reads (`GetArrow`, `GetCollection`) and writes (`PutArrow`, `PutCollection`, `DeleteArrow`, `DeleteCollection`) acquire the per-namespace mutex — there is no read/write distinction at the vault level. The shared `s.mu` is only used to serialise lazy creation of new per-namespace mutexes.
@@ -535,6 +538,7 @@ Every `Put*` writes to a temp file in the destination directory and `os.Rename`s
 | Manifest adopted from raw bytes (seed, collection-local arrow, core self-registration) | `DeleteArrow` → `PutArrow` | `arrow.Adopt` (`replaceCachedManifest`) |
 | Arrow proven by discovery (tagged or unmarked pass), at the search's default branch | `PutArrow` with `Meta` | `discovery.verifyOne` |
 | Discovery candidate that definitively has no manifest (including one Fletcher refuses to build) | `PutArrowNotFound` | `discovery.verifyOne` |
+| Arrow about to be removed | `OrderRemoval` | `cataloguing.Remove` |
 | Arrow removed (`Forget`) | `DeleteWorkDir` | `OnForget` projection in `arrow/internal/reactions.go` |
 | Update staged / row advanced | `DeleteArrow(ns)` → `PutArrow(ns, manifest at target commit)` under the same identity | `arrow.RefreshToTarget`, `arrow.Advance` |
 | Collection followed / fetched | `PutCollection` | `collection.Get` (`fetchAndCache`, `resolveStale`) |

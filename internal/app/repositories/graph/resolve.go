@@ -3,13 +3,14 @@ package graph
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 func (g *graphService) Resolve(
 	ctx context.Context,
 	ns domain.Namespace,
-) (Plan, error) {
+) (models.Plan, error) {
 	types := make(map[domain.Namespace]domain.DepType)
 	ordered, err := g.depTree.Resolve(ctx, ns, func(
 		ctx context.Context,
@@ -43,12 +44,12 @@ func planOf(
 	root domain.Namespace,
 	ordered []domain.Namespace,
 	types map[domain.Namespace]domain.DepType,
-) (plan Plan) {
+) (plan models.Plan) {
 	for _, dep := range ordered {
 		if dep == root {
 			continue
 		}
-		plan = append(plan, PlanEntry{Namespace: dep, Type: typeOf(dep, types)})
+		plan = append(plan, models.PlanEntry{Namespace: dep, Type: typeOf(dep, types)})
 	}
 	return plan
 }

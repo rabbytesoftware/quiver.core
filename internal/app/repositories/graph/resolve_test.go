@@ -5,10 +5,11 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -201,7 +202,7 @@ func TestResolve_DeclaredAsToolAndService_IsAService(
 	plan, err := g.Resolve(context.Background(), root)
 
 	require.NoError(t, err)
-	assert.ElementsMatch(t, graph.Plan{
+	assert.ElementsMatch(t, models.Plan{
 		{Namespace: redis, Type: domain.ServiceDep},
 		{Namespace: steam, Type: domain.ToolDep},
 	}, plan)

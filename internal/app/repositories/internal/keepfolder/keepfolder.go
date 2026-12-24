@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -19,22 +20,22 @@ func KeepFolder(
 	if err != nil {
 		return fmt.Errorf("folders of the catalog: %w", err)
 	}
+	rows, err := catalog.ListRows(ctx)
+	if err != nil {
+		return fmt.Errorf("rows of the catalog: %w", err)
+	}
 	versions := []models.VersionView{}
 	for _, arrow := range arrows {
 		versions = append(versions, arrow.Versions...)
 	}
-	rows := make([]domain.Namespace, len(versions))
-	for i, version := range versions {
-		rows[i] = version.Namespace
-	}
-	ran := ranVersions(ctx, versions, rows, runs)
+	found := evidenceOf(ctx, versions, rows, runs)
 	return errors.Join(
-		folders.KeepFolders(ctx, ran.used, ran.unknown),
+		folders.KeepFolders(ctx, found.used, found.unknown),
 		folders.FinishRemovals(ctx, rows),
 	)
 }
 
-func ranVersions(
+func evidenceOf(
 	ctx context.Context,
 	versions []models.VersionView,
 	rows []domain.Namespace,
@@ -44,5 +45,15 @@ func ranVersions(
 	for _, version := range versions {
 		found.add(ctx, version, rows, runs)
 	}
+	found.unknown = append(found.unknown, unreadable(versions, rows)...)
 	return found
+}
+
+func unreadable(
+	versions []models.VersionView,
+	rows []domain.Namespace,
+) []domain.Namespace {
+	return slices.DeleteFunc(slices.Clone(rows), func(row domain.Namespace) bool {
+		return slices.ContainsFunc(versions, func(version models.VersionView) bool { return version.Namespace == row })
+	})
 }

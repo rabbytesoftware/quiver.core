@@ -33,6 +33,7 @@ func newCataloguing(
 	return cataloguing.New(
 		r,
 		axArrow,
+		&mocks.Vault{},
 		func(context.Context, domain.Namespace, *domain.Arrow) error { return nil },
 		func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
 	)
@@ -154,6 +155,7 @@ func TestAdd_ANewRowStartsWithTheStarsKnown(
 	cat := cataloguing.New(
 		r,
 		axArrow,
+		&mocks.Vault{},
 		func(context.Context, domain.Namespace, *domain.Arrow) error { return nil },
 		func(_ context.Context, ns domain.Namespace) (*int, time.Time) {
 			asked <- ns
@@ -551,6 +553,7 @@ func TestAdd_DetectionFails_AddsNothing(
 	cat := cataloguing.New(
 		r,
 		axArrow,
+		&mocks.Vault{},
 		func(context.Context, domain.Namespace, *domain.Arrow) error { return broken },
 		func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
 	)

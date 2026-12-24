@@ -42,7 +42,7 @@ func TestDeleteWorkDir_FilesThatCannotBeDeleted_StayOrdered(
 	nsDir := t.TempDir()
 	v := openVault(t, nsDir)
 	dir := workDirWithSave(t, v, stableRow)
-	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
+	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow, rowsOf()))
 	release := holdFile(t, dir)
 
 	require.Error(t, v.DeleteWorkDir(ctx, nightlyRow, rowsOf()))
@@ -58,24 +58,6 @@ func TestDeleteWorkDir_FilesThatCannotBeDeleted_StayOrdered(
 	assert.Empty(t, orderedRemovals(t, nsDir))
 }
 
-func TestDeleteWorkDir_RecordThatCannotBeReplaced_DeletesNothing(
-	t *testing.T,
-) {
-	ctx := context.Background()
-	nsDir := t.TempDir()
-	v := openVault(t, nsDir)
-	dir := workDirWithSave(t, v, stableRow)
-	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
-	release := blockRecord(t, nsDir)
-
-	require.Error(t, v.DeleteWorkDir(ctx, nightlyRow, rowsOf()))
-
-	requireSaveOf(t, dir, stableRow)
-	release()
-	require.NoError(t, v.DeleteWorkDir(ctx, nightlyRow, rowsOf()))
-	assert.Empty(t, recordedRows(t, nsDir))
-}
-
 func TestDeleteWorkDir_RecordLostAfterASwitch_KeepsTheFilesOfTheOther(
 	t *testing.T,
 ) {
@@ -83,7 +65,7 @@ func TestDeleteWorkDir_RecordLostAfterASwitch_KeepsTheFilesOfTheOther(
 	nsDir := t.TempDir()
 	v := openVault(t, nsDir)
 	dir := workDirWithSave(t, v, stableRow)
-	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
+	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow, rowsOf()))
 	record := filepath.Join(nsDir, "folders.json")
 	require.NoError(t, os.Remove(record))
 	restarted := openVaultBeforeStart(t, nsDir)
@@ -326,7 +308,7 @@ func TestDeleteWorkDir_AfterASwitch_TheRowItCameFromDoesNotCount(
 	nsDir := t.TempDir()
 	v := openVault(t, nsDir)
 	dir := workDirWithSave(t, v, stableRow)
-	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
+	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow, rowsOf()))
 
 	require.NoError(t, v.DeleteWorkDir(ctx, nightlyRow, rowsOf(stableRow)))
 
@@ -342,7 +324,7 @@ func TestDeleteWorkDir_FolderLeftUnderItsOwnName_GoesToo(
 	v := openVault(t, nsDir)
 	dir := workDirWithSave(t, v, stableRow)
 	left := workDirWithSave(t, v, nightlyRow)
-	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow))
+	require.NoError(t, v.Rehome(ctx, stableRow, nightlyRow, rowsOf()))
 	requireSaveOf(t, left, nightlyRow)
 
 	require.NoError(t, v.DeleteWorkDir(ctx, nightlyRow, rowsOf()))
@@ -370,28 +352,6 @@ func TestDeleteWorkDir_CatalogThatCannotBeRead_DeletesLater(
 	assert.Empty(t, orderedRemovals(t, nsDir))
 }
 
-func TestFinishRemovals_RowThatIsBack_HasItsFilesAgain(
-	t *testing.T,
-) {
-	ctx := context.Background()
-	nsDir := t.TempDir()
-	v := openVault(t, nsDir)
-	dir := workDirWithSave(t, v, stableRow)
-	release := holdFile(t, dir)
-	require.Error(t, v.DeleteWorkDir(ctx, stableRow, rowsOf()))
-	release()
-	writeFile(t, filepath.Join(dir, saveFile), stableRow.String())
-	restarted := openVault(t, nsDir)
-
-	require.NoError(t, restarted.FinishRemovals(ctx, []domain.Namespace{stableRow}))
-	require.Len(t, orderedRemovals(t, nsDir), 1)
-	require.Equal(t, []string{dir}, dirsOf(t, restarted, stableRow))
-
-	assert.Empty(t, orderedRemovals(t, nsDir))
-	assert.Equal(t, map[domain.Namespace]folderrecord.Entry{stableRow: {Folder: stableRow.String()}}, recordedRows(t, nsDir))
-	requireSaveOf(t, dir, stableRow)
-}
-
 func TestFinishRemovals_OneThatFails_HoldsNoOtherUp(
 	t *testing.T,
 ) {
@@ -417,7 +377,10 @@ func TestFinishRemovals_ListOrLocksThatCannotBeUsed_DeleteNothing(
 ) {
 	tests := []struct {
 		name    string
-		arrange func(t *testing.T, nsDir string)
+		arrange func(
+			t *testing.T,
+			nsDir string,
+		)
 		wantErr string
 	}{
 		{
@@ -456,6 +419,76 @@ func TestFinishRemovals_ListOrLocksThatCannotBeUsed_DeleteNothing(
 
 			require.ErrorContains(t, err, tt.wantErr)
 			requireSaveOf(t, kept, betaRow)
+		})
+	}
+}
+
+func TestRemoveIfEmpty(
+	t *testing.T,
+) {
+	tests := []struct {
+		name  string
+		files []string
+		want  bool
+	}{
+		{name: "nothing in it", want: true},
+		{name: "only what the Finder left", files: []string{".DS_Store", "._save"}, want: true},
+		{name: "a file", files: []string{".DS_Store", "save"}},
+		{name: "a name too short to be the Finder's", files: []string{"._"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeEmptyFiles(t, dir, tt.files)
+
+			assert.Equal(t, tt.want, removeIfEmpty(dir))
+
+			left, _ := os.ReadDir(dir)
+			assert.Equal(t, tt.want, len(left) == 0)
+			assert.Equal(t, !tt.want, exists(dir))
+		})
+	}
+}
+
+func TestRemoveIfEmpty_WhatIsNoFolder_Stays(
+	t *testing.T,
+) {
+	file := filepath.Join(t.TempDir(), "file")
+	writeFile(t, file, "")
+
+	assert.False(t, removeIfEmpty(file))
+	assert.False(t, removeIfEmpty(filepath.Join(filepath.Dir(file), "none")))
+	assert.FileExists(t, file)
+}
+
+func TestRehome_EmptyFolderAnotherRowCouldOwn_Stays(
+	t *testing.T,
+) {
+	loud, sameFolder := domain.Namespace("github.com/u/r@Nightly"), domain.Namespace("github.com/u/r@%4Eightly")
+	tests := []struct {
+		name    string
+		catalog func(ctx context.Context) ([]domain.Namespace, error)
+		isKept  bool
+	}{
+		{name: "nobody", catalog: rowsOf(stableRow, loud, betaRow)},
+		{name: "a row whose earlier folder has that name", catalog: rowsOf(sameFolder), isKept: true},
+		{
+			name:    "a catalog that can't be read",
+			catalog: func(context.Context) ([]domain.Namespace, error) { return nil, errors.New("disk full") },
+			isKept:  true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			v := openVault(t, t.TempDir())
+			dir := workDirWithSave(t, v, stableRow)
+			empty := dirsOf(t, v, loud)[0]
+
+			require.NoError(t, v.Rehome(ctx, stableRow, loud, tt.catalog))
+
+			assert.Equal(t, []string{dir}, dirsOf(t, v, loud))
+			assert.Equal(t, tt.isKept, exists(empty))
 		})
 	}
 }

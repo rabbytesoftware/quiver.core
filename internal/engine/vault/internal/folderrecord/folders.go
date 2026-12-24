@@ -55,3 +55,15 @@ func (f *Folders) Forget(
 ) {
 	f.Removals = slices.DeleteFunc(f.Removals, func(removal Removal) bool { return removal.Folder == folder })
 }
+
+func (f *Folders) Drop(
+	removal Removal,
+) {
+	f.Forget(removal.Folder)
+	_, hasFolder := f.Rows[removal.Row]
+	isUnowned := hasFolder || removal.Unproven || !IsVersionFolder(removal.Folder)
+	if isUnowned {
+		return
+	}
+	f.Rows[removal.Row] = Entry{Folder: removal.Folder, MovedFrom: removal.MovedFrom}
+}

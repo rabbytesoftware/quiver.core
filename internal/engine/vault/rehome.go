@@ -10,9 +10,12 @@ import (
 )
 
 func (s *store) Rehome(
-	_ context.Context,
+	ctx context.Context,
 	from domain.Namespace,
 	to domain.Namespace,
+	catalog func(
+		ctx context.Context,
+	) ([]domain.Namespace, error),
 ) error {
 	if !namesRow(from) || !namesRow(to) {
 		return ErrInvalidNamespace
@@ -25,8 +28,12 @@ func (s *store) Rehome(
 		return err
 	}
 	defer release()
-	if err := s.moveFolder(from, to); err != nil {
+	replaced, err := s.moveFolder(from, to)
+	if err != nil {
 		return fmt.Errorf("vault: rehome %s to %s: %w", from, to, err)
+	}
+	if replaced.path != "" {
+		s.removeReplaced(ctx, to, replaced.path, catalog)
 	}
 	return nil
 }
@@ -40,18 +47,14 @@ func namesRow(
 func (s *store) moveFolder(
 	from domain.Namespace,
 	to domain.Namespace,
-) error {
+) (replaced place, err error) {
 	s.foldersMu.Lock()
 	defer s.foldersMu.Unlock()
-	replaced := place{}
-	err := s.folders.Change(func(folders *folderrecord.Folders) (changed bool, err error) {
+	err = s.folders.Change(func(folders *folderrecord.Folders) (changed bool, err error) {
 		replaced, changed, err = s.giveFolder(folders, from, to)
 		return changed, err
 	})
-	if err == nil && replaced.path != "" {
-		removeIfEmpty(replaced.path)
-	}
-	return err
+	return replaced, err
 }
 
 func (s *store) giveFolder(

@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
 )
 
@@ -86,6 +87,53 @@ func TestFolders_Change(
 			tt.change(&got)
 
 			assert.Equal(t, want, got)
+		})
+	}
+}
+
+func TestFolders_Drop(
+	t *testing.T,
+) {
+	const row = domain.Namespace("github.com/u/r@nightly")
+	folder := "github.com/u/r@stable"
+	tests := []struct {
+		name    string
+		rows    map[domain.Namespace]folderrecord.Entry
+		removal folderrecord.Removal
+		want    map[domain.Namespace]folderrecord.Entry
+	}{
+		{
+			name:    "the row's own folder",
+			rows:    map[domain.Namespace]folderrecord.Entry{},
+			removal: folderrecord.Removal{Folder: folder, Row: row, MovedFrom: "github.com/u/r@stable"},
+			want:    map[domain.Namespace]folderrecord.Entry{row: {Folder: folder, MovedFrom: "github.com/u/r@stable"}},
+		},
+		{
+			name:    "the row has another one",
+			rows:    map[domain.Namespace]folderrecord.Entry{row: {Folder: "github.com/u/r@beta"}},
+			removal: folderrecord.Removal{Folder: folder, Row: row},
+			want:    map[domain.Namespace]folderrecord.Entry{row: {Folder: "github.com/u/r@beta"}},
+		},
+		{
+			name:    "nobody knows whether it was the row's",
+			rows:    map[domain.Namespace]folderrecord.Entry{},
+			removal: folderrecord.Removal{Folder: folder, Row: row, Unproven: true},
+			want:    map[domain.Namespace]folderrecord.Entry{},
+		},
+		{
+			name:    "a row without a version",
+			rows:    map[domain.Namespace]folderrecord.Entry{},
+			removal: folderrecord.Removal{Folder: "github.com/u/r", Row: "github.com/u/r"},
+			want:    map[domain.Namespace]folderrecord.Entry{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			folders := folderrecord.Folders{Rows: tt.rows, Removals: []folderrecord.Removal{tt.removal}}
+
+			folders.Drop(tt.removal)
+
+			assert.Equal(t, folderrecord.Folders{Rows: tt.want, Removals: []folderrecord.Removal{}}, folders)
 		})
 	}
 }

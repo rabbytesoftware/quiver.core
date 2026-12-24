@@ -1,8 +1,10 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
 
 	gormdb "gorm.io/gorm"
@@ -20,16 +22,10 @@ func loadVersions(
 	db *gormdb.DB,
 	namespaces []string,
 ) (map[string][]VersionRef, error) {
-	q := db.Order("namespace").Order(versionOrder)
-	if namespaces != nil {
-		q = q.Where("namespace IN ?", namespaces)
+	rows, err := loadVersionRows(db, namespaces)
+	if err != nil {
+		return nil, err
 	}
-
-	var rows []arrowVersionRow
-	if err := q.Find(&rows).Error; err != nil {
-		return nil, fmt.Errorf("storage: load versions: %w", err)
-	}
-
 	grouped := make(map[string][]VersionRef, len(rows))
 	for _, row := range rows {
 		version, err := versionOf(row)
@@ -39,6 +35,61 @@ func loadVersions(
 		grouped[row.Namespace] = append(grouped[row.Namespace], version)
 	}
 	return grouped, nil
+}
+
+func loadVersionRows(
+	db *gormdb.DB,
+	namespaces []string,
+) (rows []arrowVersionRow, err error) {
+	q := db.Order("namespace").Order(versionOrder)
+	if namespaces != nil {
+		q = q.Where("namespace IN ?", namespaces)
+	}
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("storage: load versions: %w", err)
+	}
+	return rows, nil
+}
+
+func readableVersions(
+	ctx context.Context,
+	rows []arrowVersionRow,
+) map[string][]VersionRef {
+	grouped := make(map[string][]VersionRef, len(rows))
+	for _, row := range rows {
+		version, err := versionOf(row)
+		if err != nil {
+			slog.WarnContext(ctx, "storage: a row of the catalog can't be read, it is left out", "ns", rowName(row), "err", err)
+			continue
+		}
+		grouped[row.Namespace] = append(grouped[row.Namespace], version)
+	}
+	return grouped
+}
+
+func loadRowNames(
+	db *gormdb.DB,
+) ([]domain.Namespace, error) {
+	rows := []arrowVersionRow{}
+	err := db.Select("namespace", "ref").Order("namespace").Order(versionOrder).Find(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("storage: load the names of the rows: %w", err)
+	}
+	names := make([]domain.Namespace, len(rows))
+	for i, row := range rows {
+		names[i] = rowName(row)
+	}
+	return names, nil
+}
+
+func rowName(
+	row arrowVersionRow,
+) domain.Namespace {
+	bare := domain.Namespace(row.Namespace)
+	if row.Ref == "" {
+		return bare
+	}
+	return bare.WithRef(row.Ref)
 }
 
 func loadRepository(

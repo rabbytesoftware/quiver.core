@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/auth"
@@ -13,6 +12,9 @@ import (
 )
 
 type MockArrow struct {
+	ListRowsFn func(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
 	ListFn func(
 		ctx context.Context,
 		userInstalled *bool,
@@ -874,7 +876,7 @@ type MockGraph struct {
 	ResolveFn func(
 		ctx context.Context,
 		ns domain.Namespace,
-	) (graph.Plan, error)
+	) (models.Plan, error)
 	GetDependentsFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -895,13 +897,13 @@ type MockGraph struct {
 	DiffDepsFn func(
 		old *domain.Arrow,
 		new *domain.Arrow,
-	) graph.DepDiff
+	) models.DepDiff
 }
 
 func (m *MockGraph) Resolve(
 	ctx context.Context,
 	ns domain.Namespace,
-) (graph.Plan, error) {
+) (models.Plan, error) {
 	if m.ResolveFn != nil {
 		return m.ResolveFn(ctx, ns)
 	}
@@ -942,11 +944,11 @@ func (m *MockGraph) RemoveDependencies(
 func (m *MockGraph) DiffDeps(
 	old *domain.Arrow,
 	new *domain.Arrow,
-) graph.DepDiff {
+) models.DepDiff {
 	if m.DiffDepsFn != nil {
 		return m.DiffDepsFn(old, new)
 	}
-	return graph.DepDiff{}
+	return models.DepDiff{}
 }
 
 type MockCascade struct {
@@ -1285,6 +1287,10 @@ func (m *MockRecommendation) OnHomeRefreshed(
 }
 
 type MockLifecycle struct {
+	RemoveFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	DependentsFn func(
 		ctx context.Context,
 		ns domain.Namespace,

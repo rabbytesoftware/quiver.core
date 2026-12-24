@@ -38,7 +38,10 @@ func TestFolderRecord_Hold_Failure(
 ) {
 	tests := []struct {
 		name    string
-		arrange func(t *testing.T, dir string)
+		arrange func(
+			t *testing.T,
+			dir string,
+		)
 	}{
 		{name: "a file in the way of the folder", arrange: writes("folders.json.locks", "")},
 		{name: "a folder in the way of the second lock", arrange: makes("folders.json.locks", "8")},

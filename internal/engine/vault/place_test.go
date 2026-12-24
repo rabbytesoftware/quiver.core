@@ -2,7 +2,6 @@ package vault
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -89,42 +88,4 @@ func writeEmptyFiles(
 	for _, name := range names {
 		writeFile(t, filepath.Join(dir, name), "")
 	}
-}
-
-func TestRemoveIfEmpty(
-	t *testing.T,
-) {
-	tests := []struct {
-		name  string
-		files []string
-		want  bool
-	}{
-		{name: "nothing in it", want: true},
-		{name: "only what the Finder left", files: []string{".DS_Store", "._save"}, want: true},
-		{name: "a file", files: []string{".DS_Store", "save"}},
-		{name: "a name too short to be the Finder's", files: []string{"._"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			writeEmptyFiles(t, dir, tt.files)
-
-			assert.Equal(t, tt.want, removeIfEmpty(dir))
-
-			left, _ := os.ReadDir(dir)
-			assert.Equal(t, tt.want, len(left) == 0)
-			assert.Equal(t, !tt.want, exists(dir))
-		})
-	}
-}
-
-func TestRemoveIfEmpty_WhatIsNoFolder_Stays(
-	t *testing.T,
-) {
-	file := filepath.Join(t.TempDir(), "file")
-	writeFile(t, file, "")
-
-	assert.False(t, removeIfEmpty(file))
-	assert.False(t, removeIfEmpty(filepath.Join(filepath.Dir(file), "none")))
-	assert.FileExists(t, file)
 }

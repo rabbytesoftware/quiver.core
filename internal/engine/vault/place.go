@@ -90,36 +90,6 @@ func exists(
 	return !errors.Is(err, os.ErrNotExist)
 }
 
-func removeIfEmpty(
-	dir string,
-) bool {
-	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() {
-		return false
-	}
-	hasFiles, err := nested.Inside{}.HasOthers(dir, isFinderFile)
-	if err != nil || hasFiles {
-		return false
-	}
-	removeFinderFiles(dir)
-	return os.Remove(dir) == nil
-}
-
-func removeFinderFiles(
-	dir string,
-) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		if !isFinderFile(entry.Name()) {
-			continue
-		}
-		_ = os.Remove(filepath.Join(dir, entry.Name()))
-	}
-}
-
 func isFinderFile(
 	name string,
 ) bool {

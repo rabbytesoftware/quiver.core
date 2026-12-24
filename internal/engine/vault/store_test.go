@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/pathsafe"
 )
 
 func assertWindowsSafe(
@@ -241,4 +242,48 @@ func TestVault_IdentitySegment_FitsWindowsPaths(
 	dir, err = v.WorkDir(context.Background(), short)
 	require.NoError(t, err)
 	assert.Equal(t, "r@release-2026-09-27.1", filepath.Base(dir), "a plain ref keeps its spelling")
+}
+
+func TestIdentities_DifferingOnlyByCaseShareDisk(
+	t *testing.T,
+) {
+	s := newTestStore(t)
+	upper := domain.Namespace("github.com/u/crowbar@Nightly")
+	lower := domain.Namespace("github.com/u/crowbar@nightly")
+
+	upperDir, err := s.namespacePath(upper)
+	require.NoError(t, err)
+	lowerDir, err := s.namespacePath(lower)
+	require.NoError(t, err)
+	assert.False(t, strings.EqualFold(upperDir, lowerDir),
+		"two identities must never map to workdirs a case-insensitive filesystem treats as one: %s vs %s", upperDir, lowerDir)
+	assert.False(t, strings.EqualFold(s.manifestFilePath(upper, "ARROW.md"), s.manifestFilePath(lower, "ARROW.md")),
+		"two identities must never share a manifest cache file on a case-insensitive filesystem")
+}
+
+func TestIdentities_GlobAndItsEscapeStayApart(
+	t *testing.T,
+) {
+	s := newTestStore(t)
+	glob := domain.Namespace("github.com/u/crowbar@v1.*")
+	literal := domain.Namespace("github.com/u/crowbar@v1.%2A")
+
+	globDir, err := s.namespacePath(glob)
+	require.NoError(t, err)
+	literalDir, err := s.namespacePath(literal)
+	require.NoError(t, err)
+	assert.NotEqual(t, globDir, literalDir)
+	assert.NotEqual(t, s.manifestFilePath(glob, "ARROW.md"), s.manifestFilePath(literal, "ARROW.md"))
+	assert.Equal(t, glob, pathsafe.NamespaceOf(strings.TrimPrefix(filepath.ToSlash(globDir), filepath.ToSlash(s.namespacesPath)+"/")))
+	assert.Equal(t, literal, pathsafe.NamespaceOf(strings.TrimPrefix(filepath.ToSlash(literalDir), filepath.ToSlash(s.namespacesPath)+"/")))
+}
+
+func TestPutArrow_LongSelectorIsCachable(
+	t *testing.T,
+) {
+	v := newTestVault(t)
+	ns := domain.Namespace("github.com/u/crowbar@release-" + strings.Repeat("x", 240))
+
+	err := v.PutArrow(context.Background(), ns, ManifestFile{Content: []byte("# m"), Filename: "ARROW.md"})
+	assert.NoError(t, err, "a 248-character tag is a legal git ref")
 }

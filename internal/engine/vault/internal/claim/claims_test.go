@@ -82,8 +82,8 @@ func TestClaims_TakeAndHold(
 		t.Run(tt.path, func(t *testing.T) {
 			path := under(root, tt.path)[0]
 
-			assert.Equal(t, tt.wantTaken, claims.Take(path))
-			assert.Equal(t, tt.wantHeld, claims.Hold(path))
+			assert.Equal(t, tt.wantTaken, claims.Includes(path))
+			assert.Equal(t, tt.wantHeld, claims.Covers(path))
 		})
 	}
 }

@@ -60,7 +60,7 @@ func check(
 ) error {
 	owners := make(map[string]domain.Namespace, len(entries)+len(removals))
 	for ns, entry := range entries {
-		if !strings.Contains(entry.Folder, "@") {
+		if !IsVersionFolder(entry.Folder) {
 			return notOneArrow(ns, entry.Folder)
 		}
 		if err := own(owners, ns, entry.Folder); err != nil {
@@ -106,6 +106,12 @@ func IsArrowFolder(
 		filepath.IsLocal(filepath.FromSlash(folder)) &&
 		len(names) >= shallowestFolder &&
 		!isRecord(names[0])
+}
+
+func IsVersionFolder(
+	folder string,
+) bool {
+	return strings.Contains(folder, "@")
 }
 
 func isRecord(

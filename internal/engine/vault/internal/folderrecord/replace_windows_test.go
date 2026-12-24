@@ -17,7 +17,10 @@ func TestReplaceFile(
 ) {
 	tests := []struct {
 		name    string
-		arrange func(t *testing.T, to string)
+		arrange func(
+			t *testing.T,
+			to string,
+		)
 	}{
 		{name: "nothing there yet", arrange: func(*testing.T, string) {}},
 		{

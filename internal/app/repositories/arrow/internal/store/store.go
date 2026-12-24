@@ -27,6 +27,9 @@ type Store interface {
 		ctx context.Context,
 		userInstalled *bool,
 	) ([]models.ArrowView, error)
+	ListRows(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
 	ListRepository(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -215,6 +218,12 @@ func (r *storeService) List(
 	userInstalled *bool,
 ) ([]models.ArrowView, error) {
 	return listing.Listing(ctx, r.db, userInstalled)
+}
+
+func (r *storeService) ListRows(
+	ctx context.Context,
+) ([]domain.Namespace, error) {
+	return r.db.FindRows(ctx)
 }
 
 func (r *storeService) ListRepository(

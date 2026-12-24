@@ -149,7 +149,7 @@ func TestCacheName_CutsLongNames(
 	assert.False(t, IsCut(CacheName("github.com/u/r@v1.2.0")))
 }
 
-func TestFolders(
+func TestFolder_AndEarlierFolders(
 	t *testing.T,
 ) {
 	tests := []struct {
@@ -162,11 +162,10 @@ func TestFolders(
 		{name: "a branch", ns: "h/u/r@feat/x", want: []string{"h/u/r@feat%2Fx", "h/u/r@feat/x"}},
 		{name: "upper case", ns: "h/u/r@V1", want: []string{"h/u/r@%561", "h/u/r@V1"}},
 		{name: "both earlier names", ns: "h/u/r@v1.*", want: []string{"h/u/r@v1.%2A", "h/u/r@v1.*"}},
-		{name: "a name that climbs is none", ns: "h/u/r@x/../y", want: []string{"h/u/r@x%2F..%2Fy", "h/u/r@x/.%2E/y"}},
+		{name: "a name that climbs", ns: "h/u/r@x/../y", want: []string{"h/u/r@x%2F..%2Fy", "h/u/r@x/.%2E/y", "h/u/r@x/../y"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, Folders(tt.ns))
 			assert.Equal(t, tt.want[0], Folder(tt.ns))
 			assert.Equal(t, tt.want[1:], EarlierFolders(tt.ns))
 		})
