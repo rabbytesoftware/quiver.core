@@ -63,3 +63,11 @@ S5. own_switcher.go:53-61: a switch to the channel the row already follows answe
 S6. arrow/internal/commands/retarget.go:47 drops the measured size. It is carried over with the rest.
 S7. api/v0/endpoints/arrows/handlers/switch.go:54 (under internal/) answers the selector that was asked for; a short commit names a row that doesn't exist. Answer the row that was made.
 The checks for extensions and the move of their links come at the joining, in `admit` and in the list of moves; leave the places clear for it.
+
+## 19:47Z
+From the review of the code of a9381073; with the points of 19:41Z and S1 to S7 this is all of it. lifecycle/ = internal/app/repositories/lifecycle/.
+S8. Data can be lost: lifecycle/internal/retarget/internal/moving/renames.go:96-119, from moving.go:209. When the removal of the old row of a renamed arrow A fails, or Core ends before it, both rows stay listed and B says it was switched from A. The person can add or install A again; it is listed, so `ReleaseName` isn't called. At the next start `FinishRenames` finds a written half, `Rehome` does nothing when A's new folder has no files, and `removeOld(A)` removes the row of an installed arrow without its uninstall. A listed A that is added or installed again belongs to the person: the mark goes then, and before a removal the runtime of A is looked at. Tests: A added again, and A installed without files in its folder, each with a restart.
+S9. internal/cli/commands/runtime/followed_job.go:42-56: when the job fails or is cancelled during "download the files" or "wait for the downloads before it", that step is never closed and goes on spinning. The end of the job closes the step that is open, as failed or as cancelled.
+S10. To S7: a commit in capitals is stored in small letters (arrow/internal/store/selector.go:202), so test that name as well as the short one.
+S11. runtime/internal/commands holds 20 source files, and inherit_state.go was added to it; at most 15. Group them by what they are for.
+S12. Interfaces have one to three methods: `Retarget` has 14 and `Installation` 10. Split what this part made by who uses it; interfaces that develop has already stay.
