@@ -28,13 +28,34 @@ func (n *netbridgeService) Expose(
 	if err != nil {
 		return fmt.Errorf("expose the ports of %s: %w", owner, err)
 	}
-	var asked []<-chan error
-	for _, port := range slices.DeleteFunc(held, isClosed) {
-		asked = append(asked, n.settle(ctx, port))
+	open := slices.DeleteFunc(held, isClosed)
+	unneeded := slices.DeleteFunc(slices.Clone(open), func(port ports.PortAllocation) bool { return n.isWanted(port.Port) })
+	needed := slices.DeleteFunc(open, func(port ports.PortAllocation) bool { return slices.Contains(unneeded, port) })
+	return errors.Join(n.settleAtOnce(ctx, unneeded), n.settleInOrder(ctx, needed))
+}
+
+func (n *netbridgeService) settleAtOnce(
+	ctx context.Context,
+	unneeded []ports.PortAllocation,
+) error {
+	asked := make([]<-chan error, len(unneeded))
+	for i, port := range unneeded {
+		asked[i] = n.settle(ctx, port)
 	}
-	var failed []error
-	for _, settled := range asked {
-		failed = append(failed, answerOf(ctx, settled))
+	failed := make([]error, len(asked))
+	for i, settled := range asked {
+		failed[i] = answerOf(ctx, settled)
+	}
+	return errors.Join(failed...)
+}
+
+func (n *netbridgeService) settleInOrder(
+	ctx context.Context,
+	needed []ports.PortAllocation,
+) error {
+	failed := make([]error, len(needed))
+	for i, port := range needed {
+		failed[i] = answerOf(ctx, n.settle(ctx, port))
 	}
 	return errors.Join(failed...)
 }

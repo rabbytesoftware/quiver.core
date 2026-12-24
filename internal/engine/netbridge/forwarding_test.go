@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -326,6 +327,7 @@ func TestARouterThatDoesNotAnswer(
 ) {
 	t.Run("keeps no other arrow waiting", inBubble(keepsNoOtherArrowWaiting))
 	t.Run("is asked to close every port of an arrow at once", inBubble(asksToCloseEveryPortAtOnce))
+	t.Run("is asked to open one port of an arrow after another", inBubble(asksToOpenOnePortAfterAnother))
 	t.Run("a close waits for the open before it", inBubble(closesAfterTheOpenBeforeIt))
 	t.Run("leaves time for the ports to be written", inBubble(endsInParts))
 }
@@ -396,6 +398,42 @@ func asksToCloseEveryPortAtOnce(
 	require.NoError(t, <-closed)
 	assert.ElementsMatch(t, []domainNetbridge.ReservedPort{
 		reserved("GAME_PORT", free[0]), reserved("ADMIN_PORT", free[1]), reserved("BACKUP_PORT", free[2]),
+	}, f.ports(t, game))
+}
+
+type crampedRouter struct {
+	mocks.Router
+	busy   sync.Mutex
+	answer chan struct{}
+}
+
+func (r *crampedRouter) Forward(
+	ctx context.Context,
+	port int,
+	protocol domainNetbridge.Protocol,
+	lease time.Duration,
+) (time.Duration, error) {
+	if !r.busy.TryLock() {
+		return 0, errRouter
+	}
+	defer r.busy.Unlock()
+	<-r.answer
+	return r.Router.Forward(ctx, port, protocol, lease)
+}
+
+func asksToOpenOnePortAfterAnother(
+	t *testing.T,
+) {
+	free, cramped := freePorts(t, 3), &crampedRouter{answer: make(chan struct{})}
+	f := newFixture(t, through(cramped))
+	f.reserve(t, game, tcp("GAME_PORT", free[0]), tcp("ADMIN_PORT", free[1]), tcp("BACKUP_PORT", free[2]))
+
+	opened := f.exposeInTheBackground(context.Background(), game, "GAME_PORT", "ADMIN_PORT", "BACKUP_PORT")
+	close(cramped.answer)
+
+	require.NoError(t, <-opened)
+	assert.ElementsMatch(t, []domainNetbridge.ReservedPort{
+		open("GAME_PORT", free[0]), open("ADMIN_PORT", free[1]), open("BACKUP_PORT", free[2]),
 	}, f.ports(t, game))
 }
 
