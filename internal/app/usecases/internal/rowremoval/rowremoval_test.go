@@ -1,4 +1,4 @@
-package usecases
+package rowremoval_test
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/rowremoval"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -43,7 +44,7 @@ func (l *library) errorIf(
 	return assert.AnError
 }
 
-func (l *library) usecase() ArrowUsecase {
+func (l *library) removal() rowremoval.RowRemoval {
 	arrow := &ucmocks.MockArrow{RemoveFn: func(_ context.Context, ns domain.Namespace) error {
 		l.removed = append(l.removed, ns)
 		if ns == l.gone {
@@ -65,7 +66,7 @@ func (l *library) usecase() ArrowUsecase {
 			return l.extensions, l.errorIf("extensions")
 		},
 	}}
-	return NewArrowUsecase(arrow, graph, runtime, lifecycle.New(arrow, runtime, graph, &l.queue, ""))
+	return rowremoval.New(arrow, graph, runtime, lifecycle.New(arrow, runtime, graph, &l.queue, ""))
 }
 
 func lastRun(
@@ -111,7 +112,7 @@ func TestRowRemoval_OnlyOfWhatIsNotInstalled(
 		t.Run(tc.name, func(t *testing.T) {
 			library := &library{rows: map[domain.Namespace]libraryRow{serverRow: tc.row}}
 
-			err := library.usecase().Remove(t.Context(), serverRow)
+			err := library.removal().Remove(t.Context(), serverRow)
 
 			requireRefusal(t, tc.want, err)
 			assert.Equal(t, tc.want == nil, len(library.removed) == 1)
@@ -144,7 +145,7 @@ func TestRowRemoval_AnInstalledExtensionKeepsTheParent(
 		extensions: []domain.Namespace{mapsRow, skinsRow, "github.com/acme/idle@stable"},
 	}
 
-	err := library.usecase().Remove(t.Context(), serverRow)
+	err := library.removal().Remove(t.Context(), serverRow)
 
 	requireRefusal(t, apperrors.NewAffectedArrows(apperrors.ErrArrowInstalled, []domain.Namespace{mapsRow, skinsRow}), err)
 	assert.Empty(t, library.removed)
@@ -161,7 +162,7 @@ func TestRowRemoval_TakesTheRowsOfItsExtensions(
 		}}},
 	}
 
-	err := library.usecase().Remove(t.Context(), serverRow)
+	err := library.removal().Remove(t.Context(), serverRow)
 
 	assert.NoError(t, err)
 	assert.Equal(t, []string{"cancel a", "cancel b"}, library.queue.Calls)
@@ -173,7 +174,7 @@ func TestRowRemoval_AnExtensionWithoutARowKeepsNobody(
 ) {
 	library := &library{extensions: []domain.Namespace{mapsRow, skinsRow}, gone: mapsRow}
 
-	assert.NoError(t, library.usecase().Remove(t.Context(), serverRow))
+	assert.NoError(t, library.removal().Remove(t.Context(), serverRow))
 	assert.Equal(t, []domain.Namespace{mapsRow, skinsRow, serverRow}, library.removed)
 }
 
@@ -199,7 +200,7 @@ func TestRowRemoval_StopsAtWhatItCannotReadOrRemove(
 				failing:    tc.failing,
 			}
 
-			err := library.usecase().Remove(t.Context(), serverRow)
+			err := library.removal().Remove(t.Context(), serverRow)
 
 			assert.ErrorIs(t, err, assert.AnError)
 			assert.Equal(t, tc.wantRemoved, library.removed)

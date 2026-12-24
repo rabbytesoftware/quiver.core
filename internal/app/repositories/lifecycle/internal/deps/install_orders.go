@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/joining"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -14,7 +15,7 @@ type installOrders struct {
 	arrow   Arrow
 	runtime Runtime
 	graph   Graph
-	joining *joining
+	joining joining.Joining
 }
 
 func (o *installOrders) Orders(
@@ -78,7 +79,7 @@ func (o *installOrders) orderIf(
 	if err != nil || !holds {
 		return nil, err
 	}
-	order, err = o.joining.joined(ctx, declared, order)
+	order, err = o.joining.Joined(ctx, declared, order)
 	if err != nil {
 		return nil, err
 	}

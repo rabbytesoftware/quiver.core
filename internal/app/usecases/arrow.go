@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/parentage"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/rowremoval"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 )
@@ -100,7 +101,7 @@ type ArrowUsecase interface {
 }
 
 type arrowUsecase struct {
-	*rowRemoval
+	rowremoval.RowRemoval
 
 	arrow     arrowrepo.Arrow
 	graph     graph.Graph
@@ -116,7 +117,7 @@ func NewArrowUsecase(
 	lc lifecycle.Lifecycle,
 ) ArrowUsecase {
 	return &arrowUsecase{
-		rowRemoval: &rowRemoval{arrow: arrow, graph: graph, runtime: runtime, lifecycle: lc},
+		RowRemoval: rowremoval.New(arrow, graph, runtime, lc),
 
 		arrow:     arrow,
 		graph:     graph,

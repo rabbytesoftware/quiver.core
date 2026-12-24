@@ -67,7 +67,12 @@ func accepts(
 	name string,
 	otherwise error,
 ) advance.FitCheck {
-	return func(_ context.Context, _ domain.Namespace, _ *domain.Arrow, brought *domain.Arrow) error {
+	return func(
+		_ context.Context,
+		_ domain.Namespace,
+		_ *domain.Arrow,
+		brought *domain.Arrow,
+	) error {
 		if brought.Name == name {
 			return nil
 		}

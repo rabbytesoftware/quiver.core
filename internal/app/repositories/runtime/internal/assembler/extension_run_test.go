@@ -110,25 +110,34 @@ func TestExtensionRun_AFolder(
 		{"a command inside", home + "server@v$(reboot)", false},
 		{"somewhere else", "/elsewhere;x", false},
 	}
-	commands := map[string]string{"./add ${PARENT_PATH}": "PARENT_PATH", addTool: libraryTool, "./add ${INSTALL_PATH}": "INSTALL_PATH"}
 	for _, tc := range testCases {
-		for command, name := range commands {
-			t.Run(tc.name+" in "+name, func(t *testing.T) {
-				h := newHousehold()
-				h.vault.WorkDirValue = tc.folder
-				h.rows[mapsRow] = mapsWith(command)
-				h.exports("./bin/tool")
-
-				_, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
-				left, leavingErr := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodUninstall, nil)
-
-				require.NoError(t, leavingErr)
-				assert.Equal(t, tc.isPlain, err == nil)
-				assert.Equal(t, tc.isPlain, !errors.Is(err, apperrors.ErrExtensionNotAccepted))
-				assert.Equal(t, tc.isPlain, len(left.LeftOut) == 0)
-			})
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			for _, command := range []string{"./add ${PARENT_PATH}", addTool, "./add ${INSTALL_PATH}"} {
+				assertFolder(t, tc.folder, command, tc.isPlain)
+			}
+		})
 	}
+}
+
+func assertFolder(
+	t *testing.T,
+	folder string,
+	command string,
+	isPlain bool,
+) {
+	t.Helper()
+	h := newHousehold()
+	h.vault.WorkDirValue = folder
+	h.rows[mapsRow] = mapsWith(command)
+	h.exports("./bin/tool")
+
+	_, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
+	left, leavingErr := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodUninstall, nil)
+
+	require.NoError(t, leavingErr, command)
+	assert.Equal(t, isPlain, err == nil, command)
+	assert.Equal(t, isPlain, !errors.Is(err, apperrors.ErrExtensionNotAccepted), command)
+	assert.Equal(t, isPlain, len(left.LeftOut) == 0, command)
 }
 
 func TestExtensionRun_EveryMethod(

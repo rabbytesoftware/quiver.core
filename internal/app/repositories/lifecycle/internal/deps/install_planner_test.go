@@ -206,3 +206,40 @@ func TestRefresh_ARowThatCannotBeRead(
 
 	require.ErrorIs(t, l.deps().Refresh(t.Context(), installJob()), assert.AnError)
 }
+
+func (l *library) refuseAhead(
+	refusal error,
+) {
+	ahead := &domain.Available{Ref: "v2", Commit: "c2"}
+	l.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: ns, Resolved: recordedAt, Available: ahead}, nil
+	}
+	l.arrow.CheckAvailableFn = func(context.Context, domain.Namespace) (*domain.Available, error) { return ahead, nil }
+	l.arrow.AdvanceFn = func(context.Context, domain.Namespace, domain.Available) error { return refusal }
+}
+
+func TestPlanInstall_ANewestReleaseItsParentRefuses(
+	t *testing.T,
+) {
+	refusal := apperrors.NewExtensionNotAccepted(rollingRow, nil)
+	testCases := []struct {
+		name string
+		want error
+	}{
+		{"an older one fits", nil},
+		{"none fits", refusal},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			l, record := newLibrary(), &extensionRecord{refusal: tc.want}
+			l.refuseAhead(refusal)
+
+			_, needed, err := l.depsWith(record).PlanInstall(t.Context(), rollingRow, nil)
+
+			assert.Equal(t, tc.want == nil, needed)
+			assert.ErrorIs(t, err, tc.want)
+			require.Len(t, record.older, 1)
+			assert.ErrorIs(t, record.older[0], refusal)
+		})
+	}
+}

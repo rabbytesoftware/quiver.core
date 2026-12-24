@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/joining"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -101,10 +102,12 @@ func New(
 	withdraw func(ctx context.Context, ns domain.Namespace) error,
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) Deps {
-	joining := &joining{arrow: arrow, runtime: runtime, brackets: brackets, extensions: extensions}
+	waits := func(ctx context.Context, ns domain.Namespace) (bool, error) {
+		return stateIs(ctx, runtime, ns, needsFiles)
+	}
 	return &deps{
 		installPlanner: &installPlanner{
-			installOrders: &installOrders{arrow: arrow, runtime: runtime, graph: graph, joining: joining},
+			installOrders: &installOrders{arrow: arrow, runtime: runtime, graph: graph, joining: joining.New(arrow, brackets, extensions, waits)},
 			brackets:      brackets,
 			extensions:    extensions,
 		},

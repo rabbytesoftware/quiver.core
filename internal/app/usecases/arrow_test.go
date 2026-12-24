@@ -898,6 +898,11 @@ func TestArrowUsecase_MeasureUsage(
 	assert.ErrorIs(t, refused, apperrors.ErrStateViolation)
 }
 
+const (
+	serverRow = domain.Namespace("github.com/acme/server@stable")
+	mapsRow   = domain.Namespace("github.com/acme/maps@stable")
+)
+
 func TestArrow_ListAndDetailNameTheParentOfAnExtension(
 	t *testing.T,
 ) {

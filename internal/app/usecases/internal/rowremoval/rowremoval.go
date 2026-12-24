@@ -1,4 +1,4 @@
-package usecases
+package rowremoval
 
 import (
 	"context"
@@ -15,11 +15,27 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
+type RowRemoval interface {
+	Remove(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+}
+
 type rowRemoval struct {
 	arrow     arrowrepo.Arrow
 	graph     graph.Graph
 	runtime   runtimerepo.Runtime
 	lifecycle lifecycle.Lifecycle
+}
+
+func New(
+	arrow arrowrepo.Arrow,
+	graph graph.Graph,
+	runtime runtimerepo.Runtime,
+	lifecycle lifecycle.Lifecycle,
+) RowRemoval {
+	return &rowRemoval{arrow: arrow, graph: graph, runtime: runtime, lifecycle: lifecycle}
 }
 
 func (r *rowRemoval) Remove(

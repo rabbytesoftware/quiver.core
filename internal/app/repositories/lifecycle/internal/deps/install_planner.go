@@ -48,7 +48,7 @@ func (p *installPlanner) PlanInstall(
 	if !needed {
 		return p.planMissing(ctx, ns)
 	}
-	if err := p.joining.join(ctx, ns); err != nil {
+	if err := p.joining.Join(ctx, ns); err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
 	if _, err := p.graph.Resolve(ctx, ns); err != nil {

@@ -1,4 +1,4 @@
-package deps
+package joining
 
 import (
 	"context"
@@ -8,14 +8,35 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type joining struct {
-	arrow      Arrow
-	runtime    Runtime
-	brackets   Brackets
-	extensions Extensions
+type Joining interface {
+	Join(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	Joined(
+		ctx context.Context,
+		declared domain.Namespace,
+		order domainRuntime.RunOrder,
+	) (domainRuntime.RunOrder, error)
 }
 
-func (j *joining) join(
+type joining struct {
+	arrow      Arrow
+	brackets   Brackets
+	extensions Extensions
+	waits      WaitsFn
+}
+
+func New(
+	arrow Arrow,
+	brackets Brackets,
+	extensions Extensions,
+	waits WaitsFn,
+) Joining {
+	return &joining{arrow: arrow, brackets: brackets, extensions: extensions, waits: waits}
+}
+
+func (j *joining) Join(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
@@ -24,19 +45,19 @@ func (j *joining) join(
 		return err
 	}
 	defer closeBracket()
-	waits, err := stateIs(ctx, j.runtime, ns, needsFiles)
+	waits, err := j.waits(ctx, ns)
 	if err != nil || !waits {
 		return err
 	}
 	return j.extensions.JoinParent(ctx, ns)
 }
 
-func (j *joining) joined(
+func (j *joining) Joined(
 	ctx context.Context,
 	declared domain.Namespace,
 	order domainRuntime.RunOrder,
 ) (domainRuntime.RunOrder, error) {
-	waits, err := stateIs(ctx, j.runtime, order.Namespace, needsFiles)
+	waits, err := j.waits(ctx, order.Namespace)
 	if err != nil || !waits {
 		return order, err
 	}
@@ -54,7 +75,7 @@ func (j *joining) joined(
 	if err != nil {
 		return order, fmt.Errorf("add dep %s: %w", declared, err)
 	}
-	return order, j.join(ctx, order.Namespace)
+	return order, j.Join(ctx, order.Namespace)
 }
 
 func (j *joining) manifestOf(

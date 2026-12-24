@@ -7,7 +7,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -144,5 +146,86 @@ func failingFor(
 			return "", assert.AnError
 		}
 		return domain.ArrowStateAbsent, nil
+	}
+}
+
+type extensionRecord struct {
+	Extensions
+
+	joined  []domain.Namespace
+	older   []error
+	refusal error
+}
+
+func (r *extensionRecord) JoinParent(
+	_ context.Context,
+	ns domain.Namespace,
+) error {
+	r.joined = append(r.joined, ns)
+	return r.refusal
+}
+
+func (r *extensionRecord) JoinWithOlder(
+	_ context.Context,
+	_ domain.Namespace,
+	refusal error,
+) error {
+	r.older = append(r.older, refusal)
+	return r.refusal
+}
+
+func extending(
+	ns domain.Namespace,
+) *domain.Arrow {
+	return &domain.Arrow{Namespace: ns, Resolved: recordedAt, Extends: &domain.Extends{Arrow: "github.com/acme/server", Type: "map"}}
+}
+
+func (l *library) depsWith(
+	record *extensionRecord,
+) *deps {
+	return New(l.arrow, l.runtime, l.graph, bracket.NewTargets(), nil, record, nil, nil).(*deps)
+}
+
+func TestOrders_ADependencyThatIsAnExtensionJoinsItsParent(
+	t *testing.T,
+) {
+	added := unknownDep + "@stable"
+	testCases := []struct {
+		name       string
+		change     func(l *library)
+		refusal    error
+		wantJoined []domain.Namespace
+		wantErr    error
+	}{
+		{"none is one", func(*library) {}, nil, nil, nil},
+		{"one with a row", func(l *library) {
+			l.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) { return extending(ns), nil }
+		}, nil, []domain.Namespace{knownDep}, nil},
+		{"one without a row is added first", func(l *library) {
+			l.arrow.ResolveManifestFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) { return extending(added), nil }
+			l.arrow.AddDependencyFn = func(context.Context, domain.Namespace) (domain.Namespace, error) { return added, nil }
+		}, nil, []domain.Namespace{added}, nil},
+		{"one its parent refuses", func(l *library) {
+			l.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) { return extending(ns), nil }
+		}, apperrors.ErrExtensionParentMissing, []domain.Namespace{knownDep}, apperrors.ErrExtensionParentMissing},
+		{"one that cannot be added", func(l *library) {
+			l.arrow.ResolveManifestFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) { return extending(added), nil }
+			l.arrow.AddDependencyFn = func(context.Context, domain.Namespace) (domain.Namespace, error) { return "", assert.AnError }
+		}, nil, nil, assert.AnError},
+		{"one that cannot be read", func(l *library) {
+			l.arrow.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, assert.AnError }
+		}, nil, nil, assert.AnError},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			l, record := newLibrary(), &extensionRecord{refusal: tc.refusal}
+			tc.change(l)
+
+			orders, err := l.depsWith(record).Orders(t.Context(), installJob())
+
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.wantErr == nil, len(orders) == 3)
+			assert.Equal(t, tc.wantJoined, record.joined)
+		})
 	}
 }

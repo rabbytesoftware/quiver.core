@@ -16,15 +16,22 @@ func Releases(
 		channel, _ := sel.FindChannel(selector, snap)
 		return taggedIn(channel.Members, snap)
 	case domain.SelectorConstraint:
-		matched, err := resolvers.Matches(sel.SortedTags(snap), selector)
-		if err != nil {
-			return nil
-		}
-		return taggedIn(matched, snap)
+		return matching(selector, snap)
 	case domain.SelectorPin, domain.SelectorTagPin, domain.SelectorBranchPin,
 		domain.SelectorPointerChannel, domain.SelectorBranchChannel, domain.SelectorCommit:
 	}
 	return nil
+}
+
+func matching(
+	pattern string,
+	snap domain.RefSnapshot,
+) []domain.Available {
+	matched, err := resolvers.Matches(sel.SortedTags(snap), pattern)
+	if err != nil {
+		return nil
+	}
+	return taggedIn(matched, snap)
 }
 
 func taggedIn(
