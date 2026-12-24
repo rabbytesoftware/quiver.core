@@ -328,7 +328,7 @@ sequenceDiagram
     ProcCtx-->>Wizard: per-step goroutines unwind
     Wizard->>Wizard: WaitGroup.Wait
     Wizard-->>RuntimeRepo: nil or ctx.Err()
-    RuntimeRepo->>RuntimeRepo: drainWg.Wait
+    RuntimeRepo->>RuntimeRepo: draining.Wait
     RuntimeRepo->>RuntimeRepo: axRuntime.Shutdown
 ```
 

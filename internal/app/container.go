@@ -353,7 +353,7 @@ func newAuthStores(
 // The cost of reverting is real, not zero. Per asynx's ShardingOpts docs,
 // WorkersPerShard 1 serializes load-validate-write per shard so same-aggregate
 // commands cannot conflict; above 1 the loser of a race returns
-// ErrPipelineFailed. Every call site in arrow.go and runtime.go maps that to
+// ErrPipelineFailed. Every call site in the two repositories maps that to
 // apperrors.ErrStateViolation, and BeginStop is the only one that retries.
 //
 // This revert widens the deadlock window rather than closing it: the circular
