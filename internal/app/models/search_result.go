@@ -26,6 +26,7 @@ type SearchQuery struct {
 type CatalogHit struct {
 	Namespace  domain.Namespace
 	Metadata   domain.Arrow
+	Versions   []domain.Arrow
 	Refs       []string
 	Provenance string
 }

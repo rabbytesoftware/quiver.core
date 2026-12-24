@@ -26,9 +26,14 @@ func TestArrowService_ReadsParentsAndHeldManifestsFromItsStore(
 	store.HeldManifestFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, bool) {
 		return held, ns == held.Namespace
 	}
+	store.VersionsFn = store.ParentVersionsFn
 	cat := arrowRepo.NewTestable(store, newTestAsynxArrow(t), nil, nil)
 
 	gotVersions, err := cat.ParentVersions(t.Context(), crowbar)
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Equal(t, versions, gotVersions)
+
+	gotVersions, err = cat.Versions(t.Context(), crowbar)
 	require.ErrorIs(t, err, assert.AnError)
 	assert.Equal(t, versions, gotVersions)
 

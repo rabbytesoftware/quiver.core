@@ -71,7 +71,11 @@ func (a Arrow) CompatibleOS() []OS {
 func (a Arrow) ExtensionType(
 	key string,
 ) (accepted ExtensionType, found bool) {
-	position := slices.IndexFunc(a.Extensions, func(accepted ExtensionType) bool { return accepted.Key == key })
+	position := slices.IndexFunc(a.Extensions, func(
+		accepted ExtensionType,
+	) bool {
+		return accepted.Key == key
+	})
 	if position < 0 {
 		return ExtensionType{}, false
 	}

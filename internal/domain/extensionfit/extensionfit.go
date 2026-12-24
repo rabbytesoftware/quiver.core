@@ -144,9 +144,13 @@ func unlistedInMethod(
 
 func isInsideFolder(
 	ports []string,
-) func(path string) bool {
+) func(
+	path string,
+) bool {
 	names := append([]string{domain.VarRef, domain.VarPlatform, domain.VarArrowNamespace}, ports...)
-	return func(path string) bool {
+	return func(
+		path string,
+	) bool {
 		return ownfolder.IsInside(path, names)
 	}
 }

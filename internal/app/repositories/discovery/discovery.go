@@ -317,7 +317,7 @@ func (d *discovery) verifyInto(
 		if !takesAnother(ctx, &counted, goal, slots) {
 			break
 		}
-		wg.Go(func() { d.verifyInSlot(ctx, candidate, stream, &counted, slots) })
+		wg.Go(func() { d.countInSlot(ctx, candidate, stream, &counted, slots) })
 	}
 
 	wg.Wait()
@@ -340,7 +340,7 @@ func takesAnother(
 	return false
 }
 
-func (d *discovery) verifyInSlot(
+func (d *discovery) countInSlot(
 	ctx context.Context,
 	candidate provider.Candidate,
 	stream *stream,

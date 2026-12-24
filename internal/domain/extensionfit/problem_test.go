@@ -21,8 +21,8 @@ func TestProblem_JSON(
 	}{
 		{
 			name: "about a step",
-			in:   extensionfit.Problem{Rule: extensionfit.RuleRunNotAllowed, Method: "install", Step: &first, Text: "id"},
-			want: `{"rule":"run_not_allowed","method":"install","step":0,"text":"id"}`,
+			in:   extensionfit.Problem{Rule: extensionfit.RuleStepNotAllowed, Method: "install", Step: &first, Text: "id"},
+			want: `{"rule":"step_not_allowed","method":"install","step":0,"text":"id"}`,
 		},
 		{
 			name: "about the whole extension",

@@ -64,7 +64,7 @@ func notAccepted(
 	step int,
 ) []extensionfit.Problem {
 	return []extensionfit.Problem{
-		{Rule: extensionfit.RuleRunNotAllowed, Method: "install", Step: &step, Text: notAcceptedRun},
+		{Rule: extensionfit.RuleStepNotAllowed, Method: "install", Step: &step, Text: notAcceptedRun},
 	}
 }
 

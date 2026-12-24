@@ -17,6 +17,9 @@ func TestMockArrow_KnowsNoParentAndHoldsNothing(
 	parents, err := arrow.ParentVersions(t.Context(), "github.com/u/r")
 	require.NoError(t, err)
 	assert.Empty(t, parents)
+	versions, err := arrow.Versions(t.Context(), "github.com/u/r")
+	require.NoError(t, err)
+	assert.Empty(t, versions)
 	_, held := arrow.HeldManifest(t.Context(), "github.com/u/r@v1")
 	assert.False(t, held)
 }

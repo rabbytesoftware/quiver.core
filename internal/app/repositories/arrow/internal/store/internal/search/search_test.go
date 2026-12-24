@@ -26,6 +26,7 @@ func TestSearch(
 	hit := models.CatalogHit{
 		Namespace:  "github.com/user/pkg",
 		Metadata:   arrow,
+		Versions:   []domain.Arrow{arrow},
 		Refs:       []string{"v1.0.0"},
 		Provenance: models.ProvenanceDependency,
 	}

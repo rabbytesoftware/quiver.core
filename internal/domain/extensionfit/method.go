@@ -24,7 +24,11 @@ func methodsOf(
 		{name: domain.RuleStop, rule: domain.RuleStop, steps: target.Lifecycle.Stop},
 		{name: domain.RuleUninstall, rule: domain.RuleUninstall, steps: target.Lifecycle.Uninstall},
 	}
-	written := slices.DeleteFunc(lifecycle, func(m method) bool { return len(m.steps) == 0 })
+	written := slices.DeleteFunc(lifecycle, func(
+		m method,
+	) bool {
+		return len(m.steps) == 0
+	})
 	for _, name := range slices.Sorted(maps.Keys(target.Methods)) {
 		written = append(written, method{name: name, rule: domain.RuleCustomMethods, steps: target.Methods[name].Steps})
 	}

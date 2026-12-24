@@ -7,6 +7,10 @@ import (
 )
 
 type Extensions interface {
+	Versions(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Arrow, error)
 	ParentVersions(
 		ctx context.Context,
 		parent domain.Namespace,
@@ -20,6 +24,13 @@ type Extensions interface {
 		ns domain.Namespace,
 		accepts func(extension domain.Arrow) bool,
 	) (bool, error)
+}
+
+func (s *arrowService) Versions(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	return s.store.Versions(ctx, ns)
 }
 
 func (s *arrowService) ParentVersions(

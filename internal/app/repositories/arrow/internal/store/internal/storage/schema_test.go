@@ -70,7 +70,6 @@ func TestNewSchema_ColumnsAreStable(
 			columns: []string{
 				"namespace", "name", "description", "license", "url",
 				"icon", "banner", "provenance", "user_installed", "updated_at",
-				"extends", "extension_type",
 			},
 		},
 		{
@@ -79,6 +78,7 @@ func TestNewSchema_ColumnsAreStable(
 			columns: []string{
 				"namespace", "ref", "installed_at", "last_used_at",
 				"last_version_check_at", "user_installed", "manifest",
+				"extends", "extension_type",
 			},
 		},
 		{
@@ -145,9 +145,9 @@ func TestNewSchema_LibraryOfAnOlderCore_KeepsItsRows(
 	whole := testArrow("github.com/user/chromium@v1.0.0")
 	require.NoError(t, s.SaveVersion(t.Context(), whole.Namespace, whole))
 	for _, statement := range []string{
-		`DROP INDEX idx_catalog_arrows_extends`,
-		`ALTER TABLE catalog_arrows DROP COLUMN extends`,
-		`ALTER TABLE catalog_arrows DROP COLUMN extension_type`,
+		`DROP INDEX idx_catalog_arrow_versions_extends`,
+		`ALTER TABLE catalog_arrow_versions DROP COLUMN extends`,
+		`ALTER TABLE catalog_arrow_versions DROP COLUMN extension_type`,
 	} {
 		require.NoError(t, db.Exec(statement).Error)
 	}

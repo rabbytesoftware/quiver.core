@@ -437,8 +437,8 @@ declares, as far as a port has a plain name: letters, digits and `_`, no digit f
 built-in name. It starts with a letter, a digit, `_` or such a name, and never has two dots in a
 row. So it can't take in a space, a slash, a character the shell reads, an option or `..`. The
 whole text has to fit, not a part of it. It is compared with what the author of the extension
-wrote, before names are filled in, so it says nothing about the value a name gets. Where a step has one text a platform, the one for this
-computer counts. A value of another arrow (`${namespace.NAME}`) is never part of a `*`, because
+wrote, before names are filled in, so it says nothing about the value a name gets. Where a step
+has one text a platform, the one for this computer counts. A value of another arrow (`${namespace.NAME}`) is never part of a `*`, because
 that arrow decides what it holds.
 
 **What no extension may have**, whatever the type says. All but the last of these make the
@@ -449,6 +449,7 @@ extension's manifest invalid by itself, on every system it serves:
   `${PLATFORM}`, `${ARROW_NAMESPACE}` or a port of its own inside;
 - `preinstalled` steps, `variables`, `expose`, or `extensions` of its own;
 - `elevated` or `ui` on a step;
+- a `netbridge` port without a plain name, as above;
 - `netbridge` unless the type allows `ports`, and `tools` or `services` unless it allows
   `dependencies`.
 
@@ -462,10 +463,9 @@ once, with a fixed rule:
 | `variables_not_allowed`, `extensions_not_allowed`, `expose_not_allowed` | A part no extension may have |
 | `ports_not_allowed`, `dependencies_not_allowed` | A part this type doesn't allow, or a port without a plain name |
 | `method_not_allowed` | A method the type doesn't list, or `preinstalled` |
-| `fetch_not_allowed`, `run_not_allowed` | A step that fits no text |
 | `outside_folder` | A path outside the extension's own folder |
 | `elevated_not_allowed`, `ui_not_allowed` | A key no step of an extension may have |
-| `step_not_allowed` | A type of step no manifest writes |
+| `step_not_allowed` | A `fetch` or `run` step that fits no text, or a type of step no manifest writes |
 | `value_not_plain` | A `run` step names a value that holds a character a shell reads, or a folder whose name does, or a name that has no value. Only a run is refused with it, not the manifest ([usecases.md §4](../../usecases.md#an-extensions-run)) |
 
 A problem about a step also has `method`, `step` (its place in the method, from 0) and `text`

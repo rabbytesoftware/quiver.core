@@ -8,19 +8,10 @@ type arrowRow struct {
 	Provenance    string `gorm:"column:provenance"`
 	UserInstalled bool   `gorm:"column:user_installed"`
 	UpdatedAt     int64  `gorm:"column:updated_at"`
-	Extends       string `gorm:"column:extends;not null;default:'';index"`
-	ExtensionType string `gorm:"column:extension_type;not null;default:''"`
 }
 
 func (arrowRow) TableName() string { return "catalog_arrows" }
 
-// arrowVersionRow is one namespace@ref. Manifest holds the whole domain.Arrow as
-// JSON: compiled targets are deeply nested and never queried, so normalising
-// them would be a large schema for no query benefit.
-//
-// LastVersionCheckAt lives outside that blob on purpose: it throttles the
-// passive version-drift check and must be readable/writable without waiting
-// on the event/projection pipeline a manifest rewrite goes through.
 type arrowVersionRow struct {
 	Namespace          string `gorm:"primaryKey;column:namespace"`
 	Ref                string `gorm:"primaryKey;column:ref"`
@@ -29,6 +20,8 @@ type arrowVersionRow struct {
 	LastVersionCheckAt int64  `gorm:"column:last_version_check_at"`
 	UserInstalled      bool   `gorm:"column:user_installed"`
 	Manifest           []byte `gorm:"column:manifest"`
+	Extends            string `gorm:"column:extends;not null;default:'';index"`
+	ExtensionType      string `gorm:"column:extension_type;not null;default:''"`
 }
 
 func (arrowVersionRow) TableName() string { return "catalog_arrow_versions" }
