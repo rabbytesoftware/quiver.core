@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log"
 	"log/slog"
 	"testing"
 
@@ -106,13 +107,24 @@ func TestSyncPortEvent(
 	}
 }
 
+func captureLog(
+	t *testing.T,
+) *bytes.Buffer {
+	t.Helper()
+	logged, earlier, writer, flags := &bytes.Buffer{}, slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(earlier)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+	})
+	return logged
+}
+
 func TestHandlePortEvent_AFailedWriteIsLogged(
 	t *testing.T,
 ) {
-	var logged bytes.Buffer
-	earlier := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
-	defer slog.SetDefault(earlier)
+	logged := captureLog(t)
 	boom := errors.New("disk gone")
 	broken := &mocks.BrokenReadModel{Err: boom}
 

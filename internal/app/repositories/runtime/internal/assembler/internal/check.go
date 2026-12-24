@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -40,7 +39,7 @@ func (v *variables) checkNumbers(
 	err = v.nb.CheckNumbers(ctx, arrow.Namespace.String(), requests)
 	taken, isTaken := errors.AsType[*netbridge.PortTakenError](err)
 	if isTaken {
-		return fmt.Errorf("check ports: %w", apperrors.NewPortTaken(taken.Name, taken.Number))
+		return fmt.Errorf("check ports: %w", refusalOf(taken))
 	}
 	if err != nil {
 		return fmt.Errorf("check ports: %w", err)

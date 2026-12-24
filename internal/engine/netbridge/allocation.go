@@ -162,42 +162,51 @@ func (n *netbridgeService) isFree(
 	request netbridge.PortRequest,
 	number int,
 ) (bool, error) {
-	unclaimed, err := n.isUnclaimed(ctx, owner, request, number, nil)
-	if err != nil || !unclaimed {
+	claimed, err := n.claimOn(ctx, owner, request, number, nil)
+	if err != nil || claimed != unclaimed {
 		return false, err
 	}
 	return !isListenedOn(number, request.Protocol) && mayListen(number, request.Protocol), nil
 }
 
-func (n *netbridgeService) isUnclaimed(
+func (n *netbridgeService) claimOn(
 	ctx context.Context,
 	owner string,
 	request netbridge.PortRequest,
 	number int,
 	leaving []ports.PortAllocation,
-) (bool, error) {
+) (claim, error) {
 	if number < netbridge.MinPort || number > netbridge.MaxPort {
-		return false, fmt.Errorf("%w: %d", ErrPortOutOfRange, number)
+		return claimedByAnother, fmt.Errorf("%w: %d", ErrPortOutOfRange, number)
 	}
 	err := n.catchUp(ctx, number)
 	if err != nil {
-		return false, err
+		return claimedByAnother, err
 	}
 	known, err := n.readModel.FindByPort(ctx, number)
 	if err != nil {
-		return false, err
+		return claimedByAnother, err
 	}
-	return known == nil || n.isAvailable(*known, owner, request, leaving), nil
+	if known == nil {
+		return unclaimed, nil
+	}
+	return n.claimOf(*known, owner, request, leaving), nil
 }
 
-func (n *netbridgeService) isAvailable(
+func (n *netbridgeService) claimOf(
 	known ports.PortAllocation,
 	owner string,
 	request netbridge.PortRequest,
 	leaving []ports.PortAllocation,
-) bool {
+) claim {
 	hasNoOtherUse := known.Name == "" || known.Name == request.Name || slices.Contains(leaving, known)
-	return known.OwnerKey == owner && hasNoOtherUse && !n.closesFirst(known, request.Protocol)
+	if known.OwnerKey != owner || !hasNoOtherUse {
+		return claimedByAnother
+	}
+	if n.closesFirst(known, request.Protocol) {
+		return notClosedYet
+	}
+	return unclaimed
 }
 
 func (n *netbridgeService) catchUp(

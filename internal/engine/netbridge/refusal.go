@@ -88,7 +88,10 @@ func (n *netbridgeService) refuseToKeep(
 	if n.needs(held.Port) {
 		return nil
 	}
-	if n.closesFirst(held, request.Protocol) || isListenedOnByAnother(held.Port, request.Protocol, untried) {
+	if n.closesFirst(held, request.Protocol) {
+		return &netbridge.PortTakenError{Name: request.Name, Number: held.Port, NotClosedYet: true}
+	}
+	if isListenedOnByAnother(held.Port, request.Protocol, untried) {
 		return &netbridge.PortTakenError{Name: request.Name, Number: held.Port}
 	}
 	return nil
@@ -111,12 +114,15 @@ func (n *netbridgeService) refuseToMove(
 	if request.Chosen == 0 {
 		return nil
 	}
-	unclaimed, err := n.isUnclaimed(ctx, owner, request, request.Chosen, known.leaving)
+	claimed, err := n.claimOn(ctx, owner, request, request.Chosen, known.leaving)
 	if err != nil {
 		return err
 	}
 	isTwice := slices.ContainsFunc(before, func(other netbridge.PortRequest) bool { return other.Chosen == request.Chosen })
-	if isTwice || !unclaimed || isListenedOnByAnother(request.Chosen, request.Protocol, known.untried) {
+	if claimed == notClosedYet && !isTwice {
+		return &netbridge.PortTakenError{Name: request.Name, Number: request.Chosen, NotClosedYet: true}
+	}
+	if isTwice || claimed == claimedByAnother || isListenedOnByAnother(request.Chosen, request.Protocol, known.untried) {
 		return &netbridge.PortTakenError{Name: request.Name, Number: request.Chosen}
 	}
 	return nil

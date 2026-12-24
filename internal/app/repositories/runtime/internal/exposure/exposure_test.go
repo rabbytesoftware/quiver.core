@@ -1,8 +1,12 @@
 package exposure_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
+	"log/slog"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -194,21 +198,74 @@ func TestFollow_OneArrowDoesNotWaitForAnother(
 	require.NoError(t, e.Stop(t.Context()))
 }
 
+type stubbornRouter struct {
+	mocks.Netbridge
+	asked int
+	letGo chan struct{}
+}
+
+func (s *stubbornRouter) Expose(
+	context.Context,
+	string,
+	[]string,
+) error {
+	s.asked++
+	<-s.letGo
+	return nil
+}
+
 func TestStop_EndsWhatStillWaitedForItsTurn(
 	t *testing.T,
 ) {
-	silent := &silentRouter{asked: make(chan struct{}, 2)}
-	e := exposure.New(silent, noRun)
-	e.Follow(t.Context(), game)
-	<-silent.asked
-	e.Follow(t.Context(), game)
-	over, cancel := context.WithCancel(t.Context())
-	cancel()
+	synctest.Test(t, func(t *testing.T) {
+		stubborn := &stubbornRouter{letGo: make(chan struct{})}
+		e := exposure.New(stubborn, noRun)
+		e.Follow(t.Context(), game)
+		synctest.Wait()
+		e.Follow(t.Context(), game)
+		synctest.Wait()
+		over, cancel := context.WithCancel(t.Context())
+		cancel()
 
-	require.ErrorIs(t, e.Stop(over), context.Canceled)
-	require.NoError(t, e.Stop(t.Context()))
+		require.ErrorIs(t, e.Stop(over), context.Canceled)
+		synctest.Wait()
+		close(stubborn.letGo)
+		require.NoError(t, e.Stop(t.Context()))
 
-	assert.Equal(t, context.Canceled, silent.ended)
+		assert.Equal(t, 1, stubborn.asked)
+	})
+}
+
+func captureLog(
+	t *testing.T,
+) *bytes.Buffer {
+	t.Helper()
+	logged, earlier, writer, flags := &bytes.Buffer{}, slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(earlier)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+	})
+	return logged
+}
+
+func TestSettle_SaysThatItsTurnDidNotCome(
+	t *testing.T,
+) {
+	logged := captureLog(t)
+	synctest.Test(t, func(t *testing.T) {
+		stubborn := &stubbornRouter{letGo: make(chan struct{})}
+		e := exposure.New(stubborn, noRun)
+		e.Follow(t.Context(), game)
+		synctest.Wait()
+
+		require.NoError(t, e.Settle(t.Context(), game))
+
+		assert.Equal(t, 1, strings.Count(logged.String(), "runtime: ports not settled"), logged.String())
+		close(stubborn.letGo)
+		require.NoError(t, e.Stop(t.Context()))
+	})
 }
 
 type renewingPorts struct {

@@ -28,11 +28,42 @@ func (n *netbridgeService) Expose(
 	if err != nil {
 		return fmt.Errorf("expose the ports of %s: %w", owner, err)
 	}
-	var failed []error
-	for _, port := range held {
-		failed = append(failed, n.settle(ctx, port))
+	open := slices.DeleteFunc(held, isClosed)
+	unneeded := slices.DeleteFunc(slices.Clone(open), func(port ports.PortAllocation) bool { return n.isWanted(port.Port) })
+	needed := slices.DeleteFunc(open, func(port ports.PortAllocation) bool { return slices.Contains(unneeded, port) })
+	return errors.Join(n.settleAtOnce(ctx, unneeded), n.settleInOrder(ctx, needed))
+}
+
+func (n *netbridgeService) settleAtOnce(
+	ctx context.Context,
+	unneeded []ports.PortAllocation,
+) error {
+	asked := make([]<-chan error, len(unneeded))
+	for i, port := range unneeded {
+		asked[i] = n.settle(ctx, port)
+	}
+	failed := make([]error, len(asked))
+	for i, settled := range asked {
+		failed[i] = answerOf(ctx, settled)
 	}
 	return errors.Join(failed...)
+}
+
+func (n *netbridgeService) settleInOrder(
+	ctx context.Context,
+	needed []ports.PortAllocation,
+) error {
+	failed := make([]error, len(needed))
+	for i, port := range needed {
+		failed[i] = answerOf(ctx, n.settle(ctx, port))
+	}
+	return errors.Join(failed...)
+}
+
+func isClosed(
+	port ports.PortAllocation,
+) bool {
+	return !port.Open
 }
 
 func (n *netbridgeService) want(
@@ -83,15 +114,19 @@ func (n *netbridgeService) isWanted(
 func (n *netbridgeService) settle(
 	ctx context.Context,
 	port ports.PortAllocation,
-) error {
-	if !port.Open {
-		return nil
-	}
+) <-chan error {
 	settled := make(chan error, 1)
 	started := n.asking.Go(ctx, func(ctx context.Context) { settled <- n.settleInTurn(ctx, port.Port) })
 	if !started {
-		return ErrStopped
+		settled <- ErrStopped
 	}
+	return settled
+}
+
+func answerOf(
+	ctx context.Context,
+	settled <-chan error,
+) error {
 	select {
 	case err := <-settled:
 		return err
@@ -235,10 +270,10 @@ func (n *netbridgeService) renewIfDue(
 	ctx context.Context,
 	port ports.PortAllocation,
 ) {
-	if !n.router.IsDue(port.Port) {
+	if isClosed(port) || !n.router.IsDue(port.Port) {
 		return
 	}
-	logUnsettled(ctx, port, n.settle(ctx, port))
+	logUnsettled(ctx, port, answerOf(ctx, n.settle(ctx, port)))
 }
 
 func logUnsettled(

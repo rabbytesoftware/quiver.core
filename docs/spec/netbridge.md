@@ -27,7 +27,7 @@ Defined in `netbridge.go`:
 |---|---|
 | `Reserve(ctx, owner, []PortRequest) error` | Gives each named port a number. Without a number from the person a name keeps the one it has. With one the reservation moves to it. When a number a person gave, or the one a name keeps, can't be had, the whole call is refused with a `PortTakenError` before anything has changed. The router isn't asked. Any other request that fails doesn't stop the rest; the errors are joined. |
 | `CheckNumbers(ctx, owner, []PortRequest) error` | Whether `Reserve` could give the numbers these requests choose. It changes no reservation, and it doesn't try a number the owner holds: the program that listens on it may be the owner's own. |
-| `Expose(ctx, owner, names) error` | Makes the open ports of the owner exactly the ones named: opens those, closes the rest. Calling it again with the same names changes nothing. An empty list closes everything. It returns when the router has answered, or when its context ends. |
+| `Expose(ctx, owner, names) error` | Makes the open ports of the owner exactly the ones named: opens those, closes the rest. Calling it again with the same names changes nothing. An empty list closes everything. The router is asked to close all of them at once, so one that has vanished is waited for only once, and then to open one after another. It returns when the router has answered, or when its context ends. |
 | `Release(ctx, owner) error` | Gives up every port of the owner. The ones that are open are closed afterwards; the caller doesn't wait for the router. |
 | `Ports(ctx, owner) ([]ReservedPort, error)` | What the owner holds, by number. `Open` is true only while the router has said yes and the lease it granted hasn't run out. |
 | `Reassign(ctx, from, to) error` | Moves every port of one owner to another, with its number, its name and whether it is open. The router isn't asked: nothing changes for it. |
@@ -48,7 +48,7 @@ From `internal/domain/netbridge`:
 | `Protocol` | `tcp`, `udp`, `tcp/udp` | `tcp/udp` is two mappings and two binds. |
 | `PortDef` | `Name`, `Protocol`, `Default`, `Required` | What the manifest declares. `Default` 0 means no preference. `Validate()` checks name, range and protocol; unique names are checked by the manifold ruleset (`ruleset/arrow/netbridge.go`). |
 | `PortRequest` | `Name`, `Protocol`, `Preferred`, `Chosen` | One port to reserve. `Preferred` is tried first and may be replaced by another number. `Chosen` is the number a person gave: it is this one or none. 0 means not given, for both. |
-| `PortTakenError` | `Name`, `Number` | A number that can't be had: a person gave it, or the name holds it and another program listens on it. |
+| `PortTakenError` | `Name`, `Number`, `NotClosedYet` | A number that can't be had: a person gave it, or the name holds it and another program listens on it. `NotClosedYet` says that nobody else has it: the owner opened it for another protocol, and the router hasn't closed that yet. |
 | `ReservedPort` | `Name`, `Protocol`, `Number`, `Open` | One port as it is now. |
 
 `PortAllocation` (`internal/ports/port_allocation.go`) is the aggregate, private to the engine:
@@ -102,7 +102,7 @@ flowchart TD
     J --> I
 ```
 
-A number a name holds never moves without a number from the person. The person may have written it in the arrow's own files, in the settings of a friend's game or in a router, and Quiver can't change it there. So when another program listens on it, the run is refused and says which number it is. The person closes that program, or gives another number. A manifest that changes the protocol of a port keeps its number too: the reservation gets the new protocol, once the router has closed the number for the old one. Until then the run is refused. An update stops the arrow itself, so it waits for that answer before it goes on (§9). With forwarding off no router is ever asked to close it, so then it isn't waited for.
+A number a name holds never moves without a number from the person. The person may have written it in the arrow's own files, in the settings of a friend's game or in a router, and Quiver can't change it there. So when another program listens on it, the run is refused and says which number it is. The person closes that program, or gives another number. A manifest that changes the protocol of a port keeps its number too: the reservation gets the new protocol, once the router has closed the number for the old one. Until then the run is refused, and the refusal says so (`NotClosedYet`). An update stops the arrow itself, so it waits for that answer before it goes on (§9). With forwarding off no router is ever asked to close it, so then it isn't waited for.
 
 That wait can last. Quiver counts a number as closed when a router says so, or when Core has seen the whole lease go by. On another network, or with a router that can't be asked, and with Core never on for a whole lease, neither happens. Another number from the person is the way out.
 
@@ -134,7 +134,7 @@ One lock covers reserving, and each command's projection is awaited before the n
 
 In both orders a port the router may have open is recorded as open. When Core dies in the middle, the next start finds it and closes it.
 
-`forwarding.go` settles one number at a time: it takes the number's turn (`core/turn`), reads what is recorded and needed at that moment, and then asks the router to open, to close, or nothing. So an older request can't undo a newer one, and one arrow never waits for the router's answer to another. An answer to a close that arrives when the port is needed again isn't recorded.
+`forwarding.go` settles each number by itself: it takes the number's turn (`core/turn`), reads what is recorded and needed at that moment, and then asks the router to open, to close, or nothing. So an older request can't undo a newer one, and one arrow never waits for the router's answer to another. One arrow's numbers are closed at the same time, and then opened one after another: a cheap router may drop a second question, and a port that is refused isn't asked for again before half a lease. An answer to a close that arrives when the port is needed again isn't recorded.
 
 | The router | What happens |
 |---|---|
@@ -152,6 +152,8 @@ Whoever asks stops waiting as soon as its context ends. What a context ended bef
   - This computer no longer has the address the gateway was found from.
 
   So a replaced router is found at the first question after one that stayed unanswered. It takes up to a lease when it was replaced while the old one was silent already, or when it has the old one's address and refuses.
+- One search runs at a time, and whoever needs one meanwhile takes its answer.
+- Several gateways can answer: a computer with two network cards may have two routers. The gateway asked is, among those found, the one this process opened that port at while the lease it granted runs; else the one kept from before; else the first that answered. One that left a question unanswered and is found again isn't kept while another is found. So a close goes to the router that has the mapping, and not to one that knows nothing of it. A gateway that refuses to open a port is no longer kept from before, so the next search may take another. After a restart Quiver doesn't know at which of two gateways a port was opened.
 - **Open** asks each protocol in order and stops at the first that says yes. It remembers until when the router said the port stays open, counted from the moment before it asked, on the wall clock: a computer that slept has lost its leases too.
 - **Close** asks every protocol, because the one that opened the port may have been another process, and each of them has to say yes.
 - One try, over all protocols, has 20 seconds.
@@ -270,7 +272,7 @@ The builder (`builder.go`) needs an event store and a snapshot store. The rest i
 |---|---|
 | `ErrNoPortAvailable` | No number in the range is free. |
 | `ErrPortOutOfRange` | A number is outside 1–65535. |
-| `*netbridge.PortTakenError` (`internal/domain/netbridge`) | A number a person gave is held by another arrow or name, or another program listens on it. Or that happened to the number a name holds. The app layer answers `port_taken`. |
+| `*netbridge.PortTakenError` (`internal/domain/netbridge`) | A number a person gave is held by another arrow or name, or another program listens on it. Or that happened to the number a name holds. Or the owner's own earlier opening, for another protocol, isn't closed on the router yet (`NotClosedYet`). The app layer answers `port_taken`. |
 | `ErrStopped` | A router should be asked after `Shutdown`. |
 | `ErrBuildFailed` | A store is missing, or the aggregate can't be built. |
 
@@ -285,6 +287,7 @@ internal/engine/netbridge/
 ├── netbridge.go          # The interface, what an owner holds, and recording
 ├── allocation.go         # Reserve: which name gets which number
 ├── refusal.go            # Which numbers can't be had, for Reserve and CheckNumbers
+├── claim.go              # Whether a number is free, someone else's, or the owner's and not closed yet
 ├── numbers.go            # What an owner holds, leaves and may have in use while its numbers are judged
 ├── forwarding.go         # Expose: opens, closes and renews
 ├── listening.go          # Whether a program listens on a number

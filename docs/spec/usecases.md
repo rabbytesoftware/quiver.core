@@ -363,6 +363,7 @@ A number the caller gives under a port's name isn't a variable but a wish to the
 |---|---|
 | Nothing, or an empty text | The port keeps the number it has. When another program listens on that one now while the arrow is idle, `ErrPortTaken`, with the port's name and number: it never moves by itself |
 | A number another arrow or name holds, or on which a program listens | `ErrPortTaken`, with the port's name and number |
+| Any number, or none, when this version uses another protocol for the port and the router hasn't closed the arrow's own earlier opening of that number yet | `ErrPortTaken`, with the port's name and number. The sentence says that it isn't closed yet, not that it is in use |
 | Something that is no number from 1 to 65535 | `ErrInvalidConfig` |
 | Any number, while a run of the arrow uses that port | The port keeps its number, and the method is told that one |
 | Any number, or none, for `_stop` or `_uninstall` | The port keeps its number, whoever listens on it: neither opens a port |

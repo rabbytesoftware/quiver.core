@@ -1,9 +1,12 @@
 package netbridge_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"log/slog"
 	"math/rand/v2"
 	"net"
 	"path/filepath"
@@ -220,6 +223,20 @@ func (f fixture) tickAfter(
 	*f.now = f.now.Add(d)
 	f.ticks <- *f.now
 	synctest.Wait()
+}
+
+func captureLog(
+	t *testing.T,
+) *bytes.Buffer {
+	t.Helper()
+	logged, earlier, writer, flags := &bytes.Buffer{}, slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(earlier)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+	})
+	return logged
 }
 
 func inBubble(

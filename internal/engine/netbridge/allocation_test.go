@@ -310,8 +310,7 @@ func keepsWhatIsNotClosedFromOthers(
 
 	err := f.Reserve(context.Background(), database, []domainNetbridge.PortRequest{chosen("DATABASE_PORT", free[0])})
 
-	_, isTaken := errors.AsType[*domainNetbridge.PortTakenError](err)
-	assert.True(t, isTaken)
+	assert.Equal(t, &domainNetbridge.PortTakenError{Name: "DATABASE_PORT", Number: free[0]}, takenIn(t, err))
 }
 
 func keepsWhatIsNotClosedFromAnotherProtocol(
@@ -323,8 +322,7 @@ func keepsWhatIsNotClosedFromAnotherProtocol(
 
 	err := f.Reserve(context.Background(), game, []domainNetbridge.PortRequest{udp})
 
-	_, isTaken := errors.AsType[*domainNetbridge.PortTakenError](err)
-	assert.True(t, isTaken)
+	assert.Equal(t, &domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: free[0], NotClosedYet: true}, takenIn(t, err))
 	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[1])}, f.ports(t, game))
 }
 
@@ -340,7 +338,7 @@ func keepsItsNumberForAnotherProtocol(
 
 	err := f.Reserve(t.Context(), game, []domainNetbridge.PortRequest{udp})
 
-	assert.Equal(t, &domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: free[0]}, takenIn(t, err))
+	assert.Equal(t, &domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: free[0], NotClosedYet: true}, takenIn(t, err))
 	assert.Equal(t, []domainNetbridge.ReservedPort{reserved("GAME_PORT", free[0])}, f.ports(t, game))
 }
 
