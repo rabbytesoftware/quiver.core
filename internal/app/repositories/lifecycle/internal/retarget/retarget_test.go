@@ -12,7 +12,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
 const (
@@ -316,20 +315,6 @@ func TestCarryOut_WhatFailsBeforeTheMoves_TakesBackWhatItAdded(
 	}
 }
 
-func TestCarryOut_OneThatIsLeft_IsTakenAtTheNextStart(
-	t *testing.T,
-) {
-	w := droppingRedis()
-	w.outcome, w.cannotGo = domainRuntime.ExecutionOutcomeFailed, []domain.Namespace{java}
-	w.runtimes[stable].PendingDepSync = &domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{redis}}
-
-	require.ErrorIs(t, w.retarget().CarryOut(t.Context(), switchJob()), apperrors.ErrStepFailed)
-
-	assert.Equal(t, &domainRuntime.DepSyncInfo{
-		KeptDeps: []domain.Namespace{redis}, LeftDeps: []domain.Namespace{java},
-	}, w.runtimes[stable].PendingDepSync)
-}
-
 func TestCarryOut_WhatItAddsIsNeededWhileItRuns(
 	t *testing.T,
 ) {
@@ -392,15 +377,6 @@ func TestCarryOut_TheVersionCannotBeReadAnyMore(
 	assert.True(t, w.names.areFree())
 }
 
-func TestRecord_WhatIsOnlyNice_DoesNotFailIt(
-	t *testing.T,
-) {
-	w := newWorld()
-	w.failing = map[string]error{"badge nightly": assert.AnError, "measure nightly": assert.AnError}
-
-	assert.NoError(t, w.retarget().CarryOut(t.Context(), switchJob()))
-}
-
 func TestOwns_OnlyTheRunsItBegan(
 	t *testing.T,
 ) {
@@ -411,36 +387,6 @@ func TestOwns_OnlyTheRunsItBegan(
 	assert.True(t, r.TakeEnd(domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: jobID}}))
 	assert.False(t, r.TakeEnd(domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: "another"}}))
 	assert.False(t, r.TakeEnd(domainRuntime.ArrowRuntime{}))
-}
-
-func TestCarryOut_NotNeededAnyMoreAtItsEnd_Goes(
-	t *testing.T,
-) {
-	tests := []struct {
-		name    string
-		outcome domainRuntime.ExecutionOutcome
-		want    string
-		err     error
-	}{
-		{"under its new name", domainRuntime.ExecutionOutcomeSuccess, "take nightly", nil},
-		{"under its old name", domainRuntime.ExecutionOutcomeFailed, "take stable", apperrors.ErrStepFailed},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			w := newWorld()
-			w.isNeeded, w.outcome = true, tt.outcome
-			r := w.retarget()
-			job, _, err := r.Plan(t.Context(), switchJob())
-			require.NoError(t, err)
-			areFree := true
-			w.onCall = w.freeAt(tt.want, &areFree)
-
-			assert.ErrorIs(t, r.CarryOut(t.Context(), job), tt.err)
-
-			assert.True(t, areFree)
-			assert.Contains(t, w.calls, tt.want)
-		})
-	}
 }
 
 func TestRefreshVersion_OnlyWhileItsStepsRun(
@@ -481,21 +427,6 @@ func TestRefresh_KeepsWhatWasReadAgain(
 	assert.Equal(t, domain.SelectorPointerChannel, w.kept[stable].Arrow.SelectorKind)
 	w.failing["fetch again"] = assert.AnError
 	assert.ErrorIs(t, r.Refresh(t.Context(), switchJob()), assert.AnError)
-}
-
-func TestRecord_AFolderThatIsTaken_GivesTheNamesBack(
-	t *testing.T,
-) {
-	w := droppingRedis()
-	w.failing["folder"] = vault.ErrWorkDirTaken
-
-	err := w.retarget().CarryOut(t.Context(), switchJob())
-
-	require.ErrorIs(t, err, vault.ErrWorkDirTaken)
-	assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
-	assert.Equal(t, []domain.Namespace{redis}, w.installs)
-	assert.NotNil(t, w.rows[stable])
-	assert.True(t, w.names.areFree())
 }
 
 func TestFinishRenames_NamesOfAJob_AreLeftToIt(

@@ -338,14 +338,13 @@ func TestGoOn_NothingWasMovedYet_NothingIsTakenBack(
 func TestTakeAway(
 	t *testing.T,
 ) {
+	kept := []domain.Namespace{"h/u/kept@v1"}
 	l := newLibrary()
-	kept := domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{"h/u/kept@v1"}}
 
 	require.NoError(t, l.moving().TakeAway(t.Context(), stable, []domain.Namespace{redis}, kept))
-	assert.Nil(t, l.pending)
+	assert.Equal(t, &domainRuntime.DepSyncInfo{KeptDeps: kept}, l.pending)
 
 	l.left, l.failing["retire"], l.failing["settle"] = []domain.Namespace{redis}, assert.AnError, assert.AnError
 	require.ErrorIs(t, l.moving().TakeAway(t.Context(), stable, []domain.Namespace{redis}, kept), assert.AnError)
-	kept.LeftDeps = []domain.Namespace{redis}
-	assert.Equal(t, &kept, l.pending)
+	assert.Equal(t, &domainRuntime.DepSyncInfo{LeftDeps: []domain.Namespace{redis}, KeptDeps: kept}, l.pending)
 }

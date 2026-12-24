@@ -2,7 +2,6 @@ package retarget
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -318,7 +317,7 @@ func (r *retarget) run(
 	}
 	err = r.runWith(ctx, job, target, plan.added)
 	if err != nil && ctx.Err() == nil {
-		r.takeBack(ctx, job, plan.added)
+		r.takeBack(ctx, job)
 	}
 	return err
 }
@@ -331,6 +330,9 @@ func (r *retarget) runWith(
 ) error {
 	drop := r.needs.Add(added)
 	defer drop()
+	if err := r.noteAdded(ctx, job.Namespace, added); err != nil {
+		return err
+	}
 	if err := r.deps.InstallAdded(ctx, job, added); err != nil {
 		return err
 	}
@@ -339,6 +341,26 @@ func (r *retarget) runWith(
 	}
 	r.markBegun(job.ID)
 	return r.deps.RunAwaited(ctx, orderAt(job, target.Arrow), r.runtime.BeginUpdate)
+}
+
+func (r *retarget) noteAdded(
+	ctx context.Context,
+	ns domain.Namespace,
+	added []domain.Namespace,
+) error {
+	if len(added) == 0 {
+		return nil
+	}
+	rt, err := r.runtime.GetRuntime(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get runtime of %s: %w", ns, err)
+	}
+	pending := rt.PendingDeps()
+	pending.AddedDeps = slices.Concat(pending.AddedDeps, added)
+	if err := r.runtime.SettleDepSync(ctx, ns, pending); err != nil {
+		return fmt.Errorf("note what the new version adds: %w", err)
+	}
+	return nil
 }
 
 func (r *retarget) markBegun(
@@ -367,55 +389,6 @@ func (r *retarget) Hold(
 	job downloadjob.Job,
 ) error {
 	return r.grip.take(ctx, job)
-}
-
-func (r *retarget) Record(
-	ctx context.Context,
-	job downloadjob.Job,
-) error {
-	if err := r.grip.take(ctx, job); err != nil {
-		return fmt.Errorf("switch: %w", err)
-	}
-	err := r.move(ctx, job)
-	if _, isAbandoned := errors.AsType[*moving.AbandonedError](err); isAbandoned {
-		r.undo(ctx, job)
-		return fmt.Errorf("switch: %w", err)
-	}
-	if err != nil {
-		return fmt.Errorf("switch: %w", err)
-	}
-	r.letGo(ctx, job, job.SwitchTo)
-	if err := r.arrow.RecordUsage(ctx, job.SwitchTo); err != nil {
-		slog.WarnContext(ctx, "switch: measure the folder", "ns", job.SwitchTo, "err", err)
-	}
-	return nil
-}
-
-func (r *retarget) move(
-	ctx context.Context,
-	job downloadjob.Job,
-) error {
-	return r.moving.GoOn(ctx, job, func(ctx context.Context) (models.Release, error) {
-		target, err := r.targets.of(ctx, job)
-		if err != nil {
-			return models.Release{}, err
-		}
-		return releaseOf(target), nil
-	})
-}
-
-func (r *retarget) letGo(
-	ctx context.Context,
-	job downloadjob.Job,
-	ns domain.Namespace,
-) {
-	r.grip.release(job.ID)
-	if err := r.runtime.ReconcileVersionBadge(ctx, ns); err != nil {
-		slog.WarnContext(ctx, "switch: reconcile the badge", "ns", ns, "err", err)
-	}
-	if job.Needed {
-		r.deps.TakeUnneeded(ctx, ns)
-	}
 }
 
 func releaseOf(

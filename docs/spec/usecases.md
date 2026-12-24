@@ -642,11 +642,11 @@ An update never creates a new aggregate. `PATCH /v0/arrow/{ns}` (`ArrowUsecase.U
 **What runs.** The files are downloaded while the arrow stays as it is. Then the job:
 
 1. holds both names (`lifecycle/internal/hold`): it waits for the requests that are inside and refuses every later one for either name. That counts for Core's own steps too: a service isn't started or stopped, an install of another arrow doesn't install one, and a cascade takes nothing away under a held name (`entered_runtime.go`). When the arrow was installed as a dependency and nothing installed needs it any more at the end, because the cascade had to leave it for that reason, it is taken away then;
-2. installs what the new version adds as dependencies, each with its own first. Until the steps ended these can't be uninstalled;
+2. writes what the new version adds as dependencies on the arrow's runtime (`AddedDeps`, [commands.md](commands.md)) and installs them, each with its own first. Until the steps ended these can't be uninstalled;
 3. runs the `update:` steps of the new version, or its `install:` steps when it has none, with the new release as `${REF}`, in the arrow's folder and still under the old name;
 4. reads the manifest of the new version, which the job kept, does the moves, and lets the names go. When it can't be read, nothing is moved yet.
 
-When anything before the moves fails, the row was never touched. What was installed only for the switch is taken away with `Retire`, and the names are let go.
+When anything before the moves fails, the row was never touched. What was installed only for the switch is taken away with `Retire`, and the names are let go. Which ones that are stands on the runtime, so it is known after a restart too, also when the new version can't be read any more.
 
 **Cancelling it** (`lifecycle.CancelJob`, `retarget/internal/stepping`). A switch can be ended from its start until its steps ended well, also while it waits for the install of another job or for the names. `Runtime.EndRuns` ends every run of the job, the install of a dependency too, and waits for them. Then the arrow's last return decides: steps that ended well in the same moment are followed by the moves, and anything else is undone as after a failure, with the job `cancelled`. As long as it can't be read how the steps ended, nothing is undone and the names stay held; the job runner asks again later.
 
@@ -664,7 +664,7 @@ When anything before the moves fails, the row was never touched. What was instal
 A move that fails is judged (`moving/lasting.go`):
 
 - **It can pass later**, such as a file that is in use or a disk that doesn't answer. It is logged and the moves are tried again from the first, later or when the same switch is asked again. Until then the job stays `installing` and the names stay held.
-- **It never can**, such as a new name that keeps files of its own (`work_dir_taken`) or that another arrow took. The moves that are done are undone, the job ends as `failed` with that error, and the names are let go. The arrow is usable under its old name, which holds its files again. What the steps wrote into the folder stays there. They are undone from the last to the first. When a move can't be undone yet, nothing is given up: all of it is tried again later. A version that can't be read any more after a restart counts here too, unless the new row is written: that one needs nothing from the host.
+- **It never can**, such as a new name that keeps files of its own (`work_dir_taken`) or that another arrow took. The moves that are done are undone, the job ends as `failed` with that error, and the names are let go. The arrow is usable under its old name, which holds its files again. What the steps wrote into the folder stays there, and so do the dependencies they were installed with: from the moment the steps ended well those are `KeptDeps` of the arrow, until an update or another switch of it is done. They are undone from the last to the first. When a move can't be undone yet, nothing is given up: all of it is tried again later. A version that can't be read any more after a restart counts here too, unless the new row is written: that one needs nothing from the host.
 
 Once the new row is written the switch always goes on. The folder is measured again after the last move.
 

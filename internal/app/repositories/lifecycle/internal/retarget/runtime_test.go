@@ -41,6 +41,9 @@ func (w *world) BeginUpdate(
 	if err := w.call("run"); err != nil {
 		return err
 	}
+	if w.outcome == domainRuntime.ExecutionOutcomeSuccess {
+		w.runtimes[order.Namespace].PendingDepSync = pendingOrNone(domainRuntime.DepSyncInfo{KeptDeps: w.runtimes[order.Namespace].PendingDeps().All()})
+	}
 	w.runtimes[order.Namespace].LastReturn = &domainRuntime.Return{ExecutionID: "run", JobID: order.JobID, Outcome: w.outcome}
 	return nil
 }
@@ -70,8 +73,17 @@ func (w *world) Inherit(
 		return nil
 	}
 	delete(w.runtimes, from)
-	w.runtimes[to] = &domainRuntime.ArrowRuntime{Ref: to, State: domain.ArrowStateReady, LastReturn: left.LastReturn}
+	w.runtimes[to] = &domainRuntime.ArrowRuntime{Ref: to, State: domain.ArrowStateReady, LastReturn: left.LastReturn, PendingDepSync: left.PendingDepSync}
 	return nil
+}
+
+func pendingOrNone(
+	pending domainRuntime.DepSyncInfo,
+) *domainRuntime.DepSyncInfo {
+	if len(pending.All()) == 0 {
+		return nil
+	}
+	return &pending
 }
 
 func (w *world) SettleDepSync(
@@ -79,7 +91,7 @@ func (w *world) SettleDepSync(
 	ns domain.Namespace,
 	pending domainRuntime.DepSyncInfo,
 ) error {
-	w.runtimes[ns].PendingDepSync = &pending
+	w.runtimes[ns].PendingDepSync = pendingOrNone(pending)
 	return w.failing["settle"]
 }
 

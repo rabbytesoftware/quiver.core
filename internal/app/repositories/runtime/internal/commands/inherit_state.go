@@ -51,6 +51,6 @@ func (c InheritState) EmitEvent(
 	next := c.Left
 	next.Ref = c.Namespace
 	next.State = domain.ArrowStateReady
-	next.PendingDepSync = nil
+	next.PendingDepSync = pendingOrNone(domainRuntime.DepSyncInfo{KeptDeps: c.Left.PendingDeps().KeptDeps})
 	return next
 }

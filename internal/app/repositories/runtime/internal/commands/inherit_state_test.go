@@ -20,7 +20,7 @@ func everyFieldSet() domainRuntime.ArrowRuntime {
 		Ref:            testNs(),
 		State:          domain.ArrowStateOutdated,
 		LastReturn:     &domainRuntime.Return{ExecutionID: "run", JobID: "job-1"},
-		PendingDepSync: &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{"github.com/user/java@v21"}},
+		PendingDepSync: &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{"github.com/user/java@v21"}, KeptDeps: []domain.Namespace{"github.com/user/redis@v7"}},
 		LastSideReturn: &domainRuntime.Return{ExecutionID: "beside"},
 		Execution:      &domainRuntime.Execution{Ports: []string{"GAME"}, Service: true, IsOver: true, Stops: &domainRuntime.Execution{ID: "stopped"}, Family: family},
 		SideRun:        &domainRuntime.Execution{ID: "beside"},
@@ -40,7 +40,7 @@ func TestInheritState_CarriesEveryFieldButTheUpdateOnes(
 	got := commands.InheritState{Namespace: heir, Left: left}.EmitEvent(nil)
 
 	want := left
-	want.Ref, want.State, want.PendingDepSync = heir, domain.ArrowStateReady, nil
+	want.Ref, want.State, want.PendingDepSync = heir, domain.ArrowStateReady, &domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{"github.com/user/redis@v7"}}
 	assert.Equal(t, want, got)
 }
 

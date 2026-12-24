@@ -241,7 +241,7 @@ Takes the badge away once nothing newer is ahead. It is refused while dependenci
 
 ### `InheritState` (`runtime.inherited`)
 
-Writes the runtime of the name an arrow was switched to. `Runtime.Inherit(from, to)` sends it with the old runtime and then forgets that one. Everything is carried over: the last returns, the process on record, and which programs were left running. Only `Ref`, `State` (`ready`) and `PendingDepSync` (none: a switch settles its dependencies itself) are new. The heir has the last run of the old one, and that is how a repeated `Inherit` finds that only the forgetting is left. An heir that is installed and has another last run is another arrow: `ErrAlreadyExists`.
+Writes the runtime of the name an arrow was switched to. `Runtime.Inherit(from, to)` sends it with the old runtime and then forgets that one. Everything is carried over: the last returns, the process on record, and which programs were left running. Only `Ref`, `State` (`ready`) and `PendingDepSync` are new. Of that only the `KeptDeps` stay, so they are still there when the switch has to be taken back; one that is done clears them with its last move. The heir has the last run of the old one, and that is how a repeated `Inherit` finds that only the forgetting is left. An heir that is installed and has another last run is another arrow: `ErrAlreadyExists`.
 
 ### `SettleDepSync` (`runtime.deps_settled`)
 
@@ -256,7 +256,7 @@ It has four lists:
 | `AddedDeps` | What the target needs and isn't installed yet | When the update begins |
 | `RemovedDeps` | What to look at once the update is over | When it is settled |
 | `LeftDeps` | What nothing needs and couldn't be taken away yet, such as one that is running without Quiver | When it could be: at the next start of Core, or with the next update or uninstall |
-| `KeptDeps` | What the files on disk may need, because the steps of an update succeeded and no release was committed for them. Nothing takes one away while the arrow is installed, a person included ([usecases.md §2.4](usecases.md)) | When an update of the arrow commits, or the arrow is installed again |
+| `KeptDeps` | What the files on disk may need, because the steps of an update or a switch succeeded and no release was committed for them. Nothing takes one away while the arrow is installed, a person included ([usecases.md §2.4](usecases.md)) | When an update of the arrow commits, a switch of it is done, or it is installed again |
 
 Every other runtime command keeps `PendingDepSync` as it is, so a crash, a stop or a run in between can't lose it. `BeginInstall` moves all four lists to `RemovedDeps`. A test runs through all of them.
 

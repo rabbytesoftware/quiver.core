@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget/internal/moving"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -88,26 +90,69 @@ func (r *retarget) undo(
 	ctx context.Context,
 	job downloadjob.Job,
 ) {
-	_, added, _, err := r.compare(ctx, job)
-	if err != nil {
-		slog.WarnContext(ctx, "switch: what was installed only for it can't be told, it stays", "ns", job.Namespace, "err", err)
-	}
-	if len(added) > 0 {
-		r.takeBack(ctx, job, added)
-	}
+	r.takeBack(ctx, job)
 	r.letGo(ctx, job, job.Namespace)
 }
 
 func (r *retarget) takeBack(
 	ctx context.Context,
 	job downloadjob.Job,
-	added []domain.Namespace,
 ) {
 	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
 	if err == nil {
-		err = r.moving.TakeAway(ctx, job.Namespace, added, rt.PendingDeps())
+		pending := rt.PendingDeps()
+		err = r.moving.TakeAway(ctx, job.Namespace, pending.Unkept(), pending.KeptDeps)
 	}
 	if err != nil {
-		slog.WarnContext(ctx, "switch: take away what was installed only for it", "ns", job.Namespace, "added", added, "err", err)
+		slog.WarnContext(ctx, "switch: take away what was installed only for it", "ns", job.Namespace, "err", err)
+	}
+}
+
+func (r *retarget) Record(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	if err := r.grip.take(ctx, job); err != nil {
+		return fmt.Errorf("switch: %w", err)
+	}
+	err := r.move(ctx, job)
+	if _, isAbandoned := errors.AsType[*moving.AbandonedError](err); isAbandoned {
+		r.undo(ctx, job)
+		return fmt.Errorf("switch: %w", err)
+	}
+	if err != nil {
+		return fmt.Errorf("switch: %w", err)
+	}
+	r.letGo(ctx, job, job.SwitchTo)
+	if err := r.arrow.RecordUsage(ctx, job.SwitchTo); err != nil {
+		slog.WarnContext(ctx, "switch: measure the folder", "ns", job.SwitchTo, "err", err)
+	}
+	return nil
+}
+
+func (r *retarget) move(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	return r.moving.GoOn(ctx, job, func(ctx context.Context) (models.Release, error) {
+		target, err := r.targets.of(ctx, job)
+		if err != nil {
+			return models.Release{}, err
+		}
+		return releaseOf(target), nil
+	})
+}
+
+func (r *retarget) letGo(
+	ctx context.Context,
+	job downloadjob.Job,
+	ns domain.Namespace,
+) {
+	r.grip.release(job.ID)
+	if err := r.runtime.ReconcileVersionBadge(ctx, ns); err != nil {
+		slog.WarnContext(ctx, "switch: reconcile the badge", "ns", ns, "err", err)
+	}
+	if job.Needed {
+		r.deps.TakeUnneeded(ctx, ns)
 	}
 }

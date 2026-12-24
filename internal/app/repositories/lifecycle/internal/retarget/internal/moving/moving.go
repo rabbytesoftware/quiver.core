@@ -32,7 +32,7 @@ type Moving interface {
 		ctx context.Context,
 		owner domain.Namespace,
 		names []domain.Namespace,
-		pending domainRuntime.DepSyncInfo,
+		kept []domain.Namespace,
 	) error
 	FinishRenames(
 		ctx context.Context,
@@ -105,7 +105,7 @@ func (m *moving) leaveOld(
 	if err := m.removeOld(ctx, job.Namespace); err != nil {
 		return fmt.Errorf("remove the old row %s: %w", job.Namespace, err)
 	}
-	return m.TakeAway(ctx, job.SwitchTo, job.Retired, domainRuntime.DepSyncInfo{})
+	return m.TakeAway(ctx, job.SwitchTo, job.Retired, nil)
 }
 
 func (m *moving) stay(
@@ -213,18 +213,27 @@ func (m *moving) TakeAway(
 	ctx context.Context,
 	owner domain.Namespace,
 	names []domain.Namespace,
-	pending domainRuntime.DepSyncInfo,
+	kept []domain.Namespace,
 ) error {
-	left, err := m.deps.Retire(ctx, owner, names, pending.KeptDeps)
-	if err != nil {
-		slog.WarnContext(ctx, "switch: dependencies stay until the next start", "ns", owner, "left", left, "err", err)
-	}
-	if len(left) == 0 {
-		return nil
-	}
-	pending.LeftDeps = append(pending.LeftDeps, left...)
+	pending := domainRuntime.DepSyncInfo{LeftDeps: m.retire(ctx, owner, names, kept), KeptDeps: kept}
 	if err := m.runtime.SettleDepSync(ctx, owner, pending); err != nil {
 		return fmt.Errorf("remember what %s left: %w", owner, err)
 	}
 	return nil
+}
+
+func (m *moving) retire(
+	ctx context.Context,
+	owner domain.Namespace,
+	names []domain.Namespace,
+	kept []domain.Namespace,
+) (left []domain.Namespace) {
+	if len(names) == 0 {
+		return nil
+	}
+	left, err := m.deps.Retire(ctx, owner, names, kept)
+	if err != nil {
+		slog.WarnContext(ctx, "switch: dependencies stay until the next start", "ns", owner, "left", left, "err", err)
+	}
+	return left
 }
