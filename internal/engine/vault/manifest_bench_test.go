@@ -41,7 +41,6 @@ func BenchmarkGetArrow(b *testing.B) {
 	}
 }
 
-// Benchmarks for getQuiver
 func BenchmarkGetCollection(b *testing.B) {
 	s := newBenchStore(b)
 	ns := mocks.Namespace()
@@ -69,7 +68,6 @@ func BenchmarkPutArrow(b *testing.B) {
 	}
 }
 
-// Benchmarks for putQuiver
 func BenchmarkPutCollection(b *testing.B) {
 	s := newBenchStore(b)
 	ns := mocks.Namespace()
@@ -93,7 +91,6 @@ func BenchmarkDeleteArrow(b *testing.B) {
 	}
 }
 
-// Benchmarks for deleteQuiver
 func BenchmarkDeleteCollection(b *testing.B) {
 	s := newBenchStore(b)
 	manifest := mocks.Quiver()
