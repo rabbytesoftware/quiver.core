@@ -27,3 +27,6 @@ Layout only, checked on afd9dfd2. Please tidy before the last commit:
 
 - Third level of nesting that is not a one-line guard, in `internal/engine/vault/pathsafe.go`: `:103` (`olderEncodeRefSegment`), `:160` (`escapeComponent`), `:242` (`earlierIdentityDirs`). Extract a function or use `slices`.
 - `internal/engine/vault/opened_folder_test.go`, `filesOf`: the function literal given to `filepath.WalkDir` needs one parameter per line.
+
+## 17:47Z
+Layout only, checked on eacd394e: `internal/app/repositories/runtime/internal/launch/launch_test.go:915` (`TestBegin_TheLogNamesTheStepsLeftOut`) goes four levels deep. Please tidy it with the other two deep spots before the last commit.
