@@ -91,7 +91,7 @@ func (p *updatePlanner) keptTarget(
 	return target, nil
 }
 
-func (p *updatePlanner) Orders(
+func (p *updatePlanner) PrepareOrders(
 	ctx context.Context,
 	job downloadjob.Job,
 ) ([]domainRuntime.RunOrder, error) {

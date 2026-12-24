@@ -20,7 +20,7 @@ type Deps interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) (target domain.Available, needed bool, err error)
-	Orders(
+	PrepareOrders(
 		ctx context.Context,
 		job downloadjob.Job,
 	) ([]domainRuntime.RunOrder, error)

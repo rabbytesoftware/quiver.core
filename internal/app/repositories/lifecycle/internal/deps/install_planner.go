@@ -187,7 +187,7 @@ func (p *installPlanner) Refresh(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	orders, err := p.Orders(ctx, job)
+	orders, err := p.PrepareOrders(ctx, job)
 	if err != nil {
 		return err
 	}

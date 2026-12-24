@@ -16,7 +16,7 @@ type installOrders struct {
 	graph   Graph
 }
 
-func (o *installOrders) Orders(
+func (o *installOrders) PrepareOrders(
 	ctx context.Context,
 	job downloadjob.Job,
 ) ([]domainRuntime.RunOrder, error) {

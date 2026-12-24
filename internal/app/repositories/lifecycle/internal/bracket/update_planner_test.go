@@ -116,7 +116,7 @@ func gaining(
 	}
 }
 
-func TestOrders_WhatTheTargetGainsComesFirst(
+func TestPrepareOrders_WhatTheTargetGainsComesFirst(
 	t *testing.T,
 ) {
 	f := availableFixture(domain.ArrowStateReady)
@@ -126,7 +126,7 @@ func TestOrders_WhatTheTargetGainsComesFirst(
 		return map[domain.Namespace]domain.ArrowState{rollingRow: domain.ArrowStateReady}[ns], nil
 	}
 
-	orders, err := f.usecase().updater.Orders(t.Context(), updateJob(rollingRow, rollingTarget(), nil))
+	orders, err := f.usecase().updater.PrepareOrders(t.Context(), updateJob(rollingRow, rollingTarget(), nil))
 
 	require.NoError(t, err)
 	assert.Equal(t, []domainRuntime.RunOrder{
@@ -138,7 +138,7 @@ func TestOrders_WhatTheTargetGainsComesFirst(
 	}, orders)
 }
 
-func TestOrders_Unreadable(
+func TestPrepareOrders_Unreadable(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -160,7 +160,7 @@ func TestOrders_Unreadable(
 			f := availableFixture(domain.ArrowStateReady)
 			tc.arrange(f)
 
-			orders, err := f.usecase().updater.Orders(t.Context(), updateJob(rollingRow, rollingTarget(), nil))
+			orders, err := f.usecase().updater.PrepareOrders(t.Context(), updateJob(rollingRow, rollingTarget(), nil))
 
 			require.ErrorIs(t, err, tc.want)
 			assert.Empty(t, orders)
@@ -216,7 +216,7 @@ func checkJudge(
 	assert.Equal(t, tc.want, target)
 }
 
-func TestOrders_TheManifestOfTheTargetIsKeptWithTheJob(
+func TestPrepareOrders_TheManifestOfTheTargetIsKeptWithTheJob(
 	t *testing.T,
 ) {
 	f := availableFixture(domain.ArrowStateReady)
@@ -239,8 +239,8 @@ func TestOrders_TheManifestOfTheTargetIsKeptWithTheJob(
 	uc.kept.TargetFn = func(domain.Namespace, domain.Available) *manifest.Fetched { return kept }
 	job := updateJob(rollingRow, rollingTarget(), nil)
 
-	_, first := uc.updater.Orders(t.Context(), job)
-	_, second := uc.updater.Orders(t.Context(), job)
+	_, first := uc.updater.PrepareOrders(t.Context(), job)
+	_, second := uc.updater.PrepareOrders(t.Context(), job)
 
 	require.NoError(t, first)
 	require.NoError(t, second)
@@ -248,13 +248,13 @@ func TestOrders_TheManifestOfTheTargetIsKeptWithTheJob(
 	assert.Equal(t, rollingTarget(), known[1].Release, "what was read before counts when the host is silent")
 }
 
-func TestOrders_AManifestThatCannotBeKept_IsAFailure(
+func TestPrepareOrders_AManifestThatCannotBeKept_IsAFailure(
 	t *testing.T,
 ) {
 	uc := availableFixture(domain.ArrowStateReady).usecase()
 	uc.kept.KeepTargetFn = func(domain.Namespace, manifest.Fetched) error { return assert.AnError }
 
-	_, err := uc.updater.Orders(t.Context(), updateJob(rollingRow, rollingTarget(), nil))
+	_, err := uc.updater.PrepareOrders(t.Context(), updateJob(rollingRow, rollingTarget(), nil))
 
 	require.ErrorIs(t, err, assert.AnError)
 }

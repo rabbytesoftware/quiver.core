@@ -222,7 +222,7 @@ func (f *fetcher) fetch(
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", apperrors.ErrDownloadFailed, err)
 	}
-	orders, err = f.performers[job.Verb].Orders(ctx, job)
+	orders, err = f.performers[job.Verb].PrepareOrders(ctx, job)
 	if err != nil {
 		return nil, err
 	}

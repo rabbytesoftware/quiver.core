@@ -56,7 +56,7 @@ type verdict struct {
 	err    error
 }
 
-func (f *fakeCore) Orders(
+func (f *fakeCore) PrepareOrders(
 	_ context.Context,
 	job downloadjob.Job,
 ) ([]domainRuntime.RunOrder, error) {
