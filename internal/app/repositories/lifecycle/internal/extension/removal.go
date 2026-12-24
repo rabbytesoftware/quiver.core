@@ -94,55 +94,110 @@ func (r *removal) removeExtensions(
 ) error {
 	removed := []domain.Namespace{}
 	for {
-		next, err := r.nextOf(ctx, parent, mayGo, removed)
-		if err != nil || next == "" {
+		if err := mayGo(ctx); err != nil {
 			return err
 		}
-		if err := r.uninstall(ctx, next); err != nil {
-			return &RemovalError{extension: next, removed: removed, cause: err}
+		remaining, err := r.removeNext(ctx, parent, removed)
+		if err != nil {
+			return err
 		}
-		removed = append(removed, next)
+		if len(remaining) == len(removed) {
+			return nil
+		}
+		removed = remaining
 	}
 }
 
-func (r *removal) nextOf(
+func (r *removal) removeNext(
 	ctx context.Context,
 	parent domain.Namespace,
-	mayGo func(ctx context.Context) error,
 	removed []domain.Namespace,
-) (domain.Namespace, error) {
-	if err := mayGo(ctx); err != nil {
-		return "", err
-	}
+) (gone []domain.Namespace, err error) {
 	linked, err := r.graph.ExtensionsOf(ctx, parent)
 	if err != nil {
-		return "", err
+		return nil, fmt.Errorf("remove the extensions of %s: %w", parent, err)
 	}
-	if err := r.withdraw(ctx, parent); err != nil {
-		return "", err
+	installed, err := r.installedOf(ctx, linked)
+	if err != nil {
+		return nil, err
 	}
-	for _, extension := range linked {
-		if err := r.withdraw(ctx, extension); err != nil {
-			return "", &RemovalError{extension: extension, removed: removed, cause: err}
-		}
+	if err := r.requireUnneeded(ctx, installed, removed); err != nil {
+		return nil, err
 	}
-	return r.firstInstalled(ctx, linked)
+	if err := r.cancelJobs(ctx, parent, linked, removed); err != nil {
+		return nil, err
+	}
+	if len(installed) == 0 {
+		return removed, nil
+	}
+	if err := r.uninstall(ctx, installed[0]); err != nil {
+		return nil, &RemovalError{extension: installed[0], removed: removed, cause: err}
+	}
+	return append(removed, installed[0]), nil
 }
 
-func (r *removal) firstInstalled(
+func (r *removal) installedOf(
 	ctx context.Context,
 	linked []domain.Namespace,
-) (domain.Namespace, error) {
+) ([]domain.Namespace, error) {
+	installed := make([]domain.Namespace, 0, len(linked))
 	for _, extension := range linked {
 		state, err := r.runtime.GetState(ctx, extension)
 		if err != nil {
-			return "", fmt.Errorf("get state of %s: %w", extension, err)
+			return nil, fmt.Errorf("get state of %s: %w", extension, err)
 		}
 		if state.IsInstalled() {
-			return extension, nil
+			installed = append(installed, extension)
 		}
 	}
-	return "", nil
+	return installed, nil
+}
+
+func (r *removal) requireUnneeded(
+	ctx context.Context,
+	installed []domain.Namespace,
+	removed []domain.Namespace,
+) error {
+	for _, extension := range installed {
+		needed, err := r.graph.HasDependents(ctx, extension, "")
+		if err != nil {
+			return fmt.Errorf("who needs %s: %w", extension, err)
+		}
+		if needed {
+			return r.refuseNeeded(ctx, extension, removed)
+		}
+	}
+	return nil
+}
+
+func (r *removal) refuseNeeded(
+	ctx context.Context,
+	extension domain.Namespace,
+	removed []domain.Namespace,
+) error {
+	dependents, err := r.graph.GetDependents(ctx, extension)
+	if err != nil {
+		return fmt.Errorf("who needs %s: %w", extension, err)
+	}
+	cause := apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents)
+	return &RemovalError{extension: extension, removed: removed, cause: cause}
+}
+
+func (r *removal) cancelJobs(
+	ctx context.Context,
+	parent domain.Namespace,
+	linked []domain.Namespace,
+	removed []domain.Namespace,
+) error {
+	if err := r.withdraw(ctx, parent); err != nil {
+		return fmt.Errorf("uninstall: %w", err)
+	}
+	for _, extension := range linked {
+		if err := r.withdraw(ctx, extension); err != nil {
+			return &RemovalError{extension: extension, removed: removed, cause: err}
+		}
+	}
+	return nil
 }
 
 func (r *removal) uninstall(

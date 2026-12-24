@@ -191,6 +191,15 @@ func TestRequireNoneStranded(
 		{"all still fit", func(*family) {}, acceptedRun, nil},
 		{"one that isn't installed is not asked", func(family *family) { family.linked = []domain.Namespace{idle} }, "./other", nil},
 		{
+			"one that is being installed is asked too",
+			func(family *family) {
+				family.linked = []domain.Namespace{idle}
+				family.states[idle] = domain.ArrowStateInstalling
+			},
+			acceptedRun,
+			&StrandedError{[]string{idle.String()}, notAccepted(0)},
+		},
+		{
 			"one no longer fits",
 			func(family *family) { family.rows[skins] = extensionRunning(skins, notAcceptedRun) },
 			acceptedRun,

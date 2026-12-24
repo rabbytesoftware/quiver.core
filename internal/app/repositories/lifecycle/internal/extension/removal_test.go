@@ -2,6 +2,7 @@ package extension
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -55,7 +56,7 @@ func TestRemoveWithParent_Order(
 			func(family *family) {
 				family.errors["withdraw "+server.String()] = apperrors.ErrDownloadAlreadyInstalling
 			},
-			nil, apperrors.ErrDownloadAlreadyInstalling,
+			nil, fmt.Errorf("uninstall: %w", apperrors.ErrDownloadAlreadyInstalling),
 		},
 		{
 			"the first one fails",
@@ -83,6 +84,12 @@ func TestRemoveWithParent_Order(
 			nil, &RemovalError{idle, []domain.Namespace{}, apperrors.ErrDownloadAlreadyInstalling},
 		},
 		{
+			"another arrow needs the last one, so none goes",
+			func(family *family) { family.needed = skins },
+			nil,
+			&RemovalError{skins, []domain.Namespace{}, apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, []domain.Namespace{app})},
+		},
+		{
 			"the parent cannot leave",
 			func(family *family) { family.errors["leave"] = assert.AnError },
 			[]string{uninstallMaps, uninstallSkins, "leave"},
@@ -105,10 +112,13 @@ func TestRemoveWithParent_Order(
 func TestRemoveWithParent_WhatCannotBeReadKeepsTheParent(
 	t *testing.T,
 ) {
-	for _, unreadable := range []string{"extensions", "state", "runtime", "await"} {
+	for _, unreadable := range []string{"extensions", "state", "runtime", "await", "dependents", "names"} {
 		t.Run(unreadable, func(t *testing.T) {
 			family := newFamily()
 			family.errors[unreadable] = assert.AnError
+			if unreadable == "names" {
+				family.needed = maps
+			}
 
 			err := family.remove(t.Context(), family.extensions())
 

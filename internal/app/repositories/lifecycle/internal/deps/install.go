@@ -75,11 +75,17 @@ func (d *deps) installOneDep(
 	depNs domain.Namespace,
 ) error {
 	err := d.installAwaited(ctx, orderFor(job, depNs, nil))
-	if err == nil || ctx.Err() != nil {
+	if err == nil || ctx.Err() != nil || isRefusedByParent(err) {
 		return err
 	}
 	failed := apperrors.NewAffectedArrows(apperrors.ErrDependencyFailed, []domain.Namespace{depNs})
 	return fmt.Errorf("%w: %w", failed, err)
+}
+
+func isRefusedByParent(
+	err error,
+) bool {
+	return errors.Is(err, apperrors.ErrExtensionParentMissing) || errors.Is(err, apperrors.ErrExtensionNotAccepted)
 }
 
 func (d *deps) installAwaited(

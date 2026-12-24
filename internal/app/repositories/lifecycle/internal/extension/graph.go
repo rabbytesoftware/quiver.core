@@ -16,6 +16,15 @@ type Graph interface {
 		ctx context.Context,
 		extension domain.Namespace,
 	) error
+	HasDependents(
+		ctx context.Context,
+		ns domain.Namespace,
+		excludeNs domain.Namespace,
+	) (bool, error)
+	GetDependents(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
 	ExtensionsOf(
 		ctx context.Context,
 		parent domain.Namespace,

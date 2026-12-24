@@ -2,7 +2,9 @@ package usecases
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
@@ -35,7 +37,7 @@ func (r *rowRemoval) Remove(
 	if err := r.requireRemovable(ctx, ns, extensions); err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
-	return r.removeRows(ctx, append(extensions, ns))
+	return r.removeRows(ctx, ns, extensions)
 }
 
 func (r *rowRemoval) requireRemovable(
@@ -123,17 +125,22 @@ func (r *rowRemoval) requireUnneeded(
 
 func (r *rowRemoval) removeRows(
 	ctx context.Context,
-	rows []domain.Namespace,
+	ns domain.Namespace,
+	extensions []domain.Namespace,
 ) error {
-	for _, ns := range rows {
-		if err := r.lifecycle.Withdraw(ctx, ns); err != nil {
-			return fmt.Errorf("remove %s: %w", ns, err)
+	for _, row := range append(slices.Clone(extensions), ns) {
+		if err := r.lifecycle.Withdraw(ctx, row); err != nil {
+			return fmt.Errorf("remove %s: %w", row, err)
 		}
 	}
-	for _, ns := range rows {
-		if err := r.arrow.Remove(ctx, ns); err != nil {
-			return fmt.Errorf("remove %s: %w", ns, err)
+	for _, extension := range extensions {
+		err := r.arrow.Remove(ctx, extension)
+		if err != nil && !errors.Is(err, apperrors.ErrNotFound) {
+			return fmt.Errorf("remove %s: %w", extension, err)
 		}
+	}
+	if err := r.arrow.Remove(ctx, ns); err != nil {
+		return fmt.Errorf("remove %s: %w", ns, err)
 	}
 	return nil
 }

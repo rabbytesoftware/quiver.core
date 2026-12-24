@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	app         = domain.Namespace("github.com/acme/app@stable")
 	server      = domain.Namespace("github.com/acme/server@stable")
 	maps        = domain.Namespace("github.com/acme/maps@stable")
 	skins       = domain.Namespace("github.com/acme/skins@stable")
@@ -23,6 +24,7 @@ type family struct {
 	states   map[domain.Namespace]domain.ArrowState
 	rows     map[domain.Namespace]domain.Arrow
 	linked   []domain.Namespace
+	needed   domain.Namespace
 	reasons  map[domain.Namespace]string
 	errors   map[string]error
 	calls    []string
@@ -125,6 +127,21 @@ func (f *family) ExtensionsOf(
 	domain.Namespace,
 ) ([]domain.Namespace, error) {
 	return f.linked, f.errors["extensions"]
+}
+
+func (f *family) HasDependents(
+	_ context.Context,
+	ns domain.Namespace,
+	_ domain.Namespace,
+) (bool, error) {
+	return ns == f.needed, f.errors["dependents"]
+}
+
+func (f *family) GetDependents(
+	context.Context,
+	domain.Namespace,
+) ([]domain.Namespace, error) {
+	return []domain.Namespace{app}, f.errors["names"]
 }
 
 func (f *family) GetState(

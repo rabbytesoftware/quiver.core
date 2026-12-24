@@ -246,3 +246,27 @@ func checkFreshTarget(
 	assert.True(t, began)
 	assert.Equal(t, append(want, "resolve deps", "resolve deps", "begin install"), calls)
 }
+
+func TestInstallOneDep_AnExtensionKeepsTheReasonOfItsRefusal(
+	t *testing.T,
+) {
+	missing := apperrors.NewAffectedArrows(apperrors.ErrExtensionParentMissing, []domain.Namespace{"github.com/acme/server"})
+	notAccepted := apperrors.NewExtensionNotAccepted(knownDep, nil)
+	testCases := map[string]error{
+		apperrors.CodeExtensionParentMissing: missing,
+		apperrors.CodeExtensionNotAccepted:   notAccepted,
+		apperrors.CodeDependencyFailed:       assert.AnError,
+	}
+	for wantCode, refused := range testCases {
+		t.Run(wantCode, func(t *testing.T) {
+			l := newLibrary()
+			l.runtime.BeginInstallFn = func(context.Context, domainRuntime.RunOrder) error { return refused }
+
+			err := l.deps().installOneDep(t.Context(), installJob(), knownDep)
+
+			code, _, _ := apperrors.Describe(err)
+			assert.Equal(t, wantCode, code)
+			assert.ErrorIs(t, err, refused)
+		})
+	}
+}

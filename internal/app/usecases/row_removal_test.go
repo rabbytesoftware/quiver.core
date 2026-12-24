@@ -31,6 +31,7 @@ type library struct {
 	queue      ucmocks.MockDownloadQueue
 	removed    []domain.Namespace
 	failing    string
+	gone       domain.Namespace
 }
 
 func (l *library) errorIf(
@@ -45,6 +46,9 @@ func (l *library) errorIf(
 func (l *library) usecase() ArrowUsecase {
 	arrow := &ucmocks.MockArrow{RemoveFn: func(_ context.Context, ns domain.Namespace) error {
 		l.removed = append(l.removed, ns)
+		if ns == l.gone {
+			return apperrors.ErrNotFound
+		}
 		return l.errorIf("remove")
 	}}
 	runtime := &ucmocks.MockRuntime{
@@ -161,6 +165,15 @@ func TestRowRemoval_TakesTheRowsOfItsExtensions(
 
 	assert.NoError(t, err)
 	assert.Equal(t, []string{"cancel a", "cancel b"}, library.queue.Calls)
+	assert.Equal(t, []domain.Namespace{mapsRow, skinsRow, serverRow}, library.removed)
+}
+
+func TestRowRemoval_AnExtensionWithoutARowKeepsNobody(
+	t *testing.T,
+) {
+	library := &library{extensions: []domain.Namespace{mapsRow, skinsRow}, gone: mapsRow}
+
+	assert.NoError(t, library.usecase().Remove(t.Context(), serverRow))
 	assert.Equal(t, []domain.Namespace{mapsRow, skinsRow, serverRow}, library.removed)
 }
 

@@ -553,7 +553,7 @@ sequenceDiagram
 
 An update never creates a new aggregate. `PATCH /v0/arrow/{ns}` (`ArrowUsecase.Update`) only re-resolves and records `Available`, advancing the row in place when nothing is installed from it. `POST /v0/runtime/{ns}/update` (`RuntimeUsecase.Update`, which answers with the job; `Execute` with `_update` reaches the same one) is the only path that runs update steps. The target's manifest is read without touching the row, its files are downloaded while the app keeps running, and then the job opens a per-row bracket, stops the app, stages the target manifest, runs its `update:` steps, and on success re-resolves the target once more before `arrow.Advance` stamps it. The full sequence, and why a target that moved mid-update is never stamped, is in [manifests/v0/versioning.md §8](manifests/v0/versioning.md).
 
-An arrow with extensions is asked about first: each installed one is checked against the target's manifest. If any would stop fitting, the update isn't started and `extension_not_accepted` names them all. It is asked again when the job begins, and then the job fails with that code. The extensions stay as they are and none of their steps run.
+An arrow with extensions is asked about first: each one that is installed or being installed is checked against the target's manifest. If any would stop fitting, the update isn't started and `extension_not_accepted` names them all. It is asked again when the job begins, and then the job fails with that code. The extensions stay as they are and none of their steps run.
 
 ---
 
@@ -596,9 +596,10 @@ A dependency that was running is only stopped here. When its stop has ended, `ma
 
 One request uninstalls an arrow and its extensions. `lifecycle/internal/extension/removal.go` goes through these steps, and starts again at the first one after each extension:
 
-1. May the arrow go? If it runs or another arrow needs it, the request is refused and every extension stays.
-2. Cancel the waiting or downloading jobs of the arrow and of its extensions.
-3. Uninstall the first extension that is installed, and wait for its end.
+1. May the arrow go? If it runs or another arrow needs it, the request is refused and every extension that is still there stays.
+2. Does another arrow need one of the extensions? Then `extension_removal_failed` names it, as uninstalling that extension alone would be refused.
+3. Cancel the waiting or downloading jobs of the arrow and of its extensions.
+4. Uninstall the first extension that is installed, and wait for its end.
 
 When none is left, the arrow's own uninstall begins and the request is answered. So the request stays open meanwhile, and its answer says whether the arrow began to uninstall. A client that goes away changes nothing: the work goes on, and a shutdown waits for it (`Drain`, half of the time it has) before it stops it. A second request for the same arrow waits for the first.
 

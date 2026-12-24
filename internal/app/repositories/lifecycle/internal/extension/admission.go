@@ -98,11 +98,31 @@ func (a *admission) installedRow(
 	ctx context.Context,
 	ns domain.Namespace,
 ) ([]domain.Arrow, error) {
+	return a.rowIf(ctx, ns, isUsable)
+}
+
+func isUsable(
+	state domain.ArrowState,
+) bool {
+	return state.IsInstalled() && state != domain.ArrowStateUninstalling
+}
+
+func isUsableSoon(
+	state domain.ArrowState,
+) bool {
+	return isUsable(state) || state == domain.ArrowStateInstalling
+}
+
+func (a *admission) rowIf(
+	ctx context.Context,
+	ns domain.Namespace,
+	wanted func(state domain.ArrowState) bool,
+) ([]domain.Arrow, error) {
 	state, err := a.runtime.GetState(ctx, ns)
 	if err != nil {
 		return nil, fmt.Errorf("get state of %s: %w", ns, err)
 	}
-	if !state.IsInstalled() || state == domain.ArrowStateUninstalling {
+	if !wanted(state) {
 		return nil, nil
 	}
 	row, err := a.arrow.Get(ctx, ns)
@@ -144,7 +164,7 @@ func (a *admission) problemsWith(
 	parent domain.Arrow,
 	extension domain.Namespace,
 ) ([]extensionfit.Problem, error) {
-	installed, err := a.installedRow(ctx, extension)
+	installed, err := a.rowIf(ctx, extension, isUsableSoon)
 	if err != nil || len(installed) == 0 {
 		return nil, err
 	}
