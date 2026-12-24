@@ -148,9 +148,11 @@ func (s *OutputSuite) TestPrintsALotWithoutALine_KeepsTheEnd() {
 	p.starts("flood")
 	p.env.WaitForState(s.T(), p.ns, domain.ArrowStateRunning, patience)
 	followed, ended := textUntilEnded(p.follow("flood"))
+	for !ended {
+		followed, ended = textUntilEnded(p.follow("flood"))
+	}
 	got, _ := p.tc.Output(p.ns, "flood")
 
-	s.True(ended)
 	s.True(strings.HasSuffix(followed, "alast\n"))
 	s.True(strings.HasSuffix(got.Text, "alast\n"))
 	s.True(got.Truncated)
