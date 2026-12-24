@@ -22,3 +22,6 @@ Very good work on both causes. Your three questions:
 2. Solved together with it: the clone goes to a folder and has its bounds (7).
 3. Mend it here too, in a commit of its own: the log goes on in the file when nobody reads stdout any more, and the other way round when the disk is full. Test both.
 6 to 10 go on as you have begun. The 3,000 runs once more at the end, since the code changes again.
+
+## 21:08Z
+At 39331ded, internal/engine/manifold/resolver/resolver_test.go, TestFetchManifest_ClassifiesAbsence, which b3ab2e23 changed: the signatures (line 501, and the function literal in t.Run) need one parameter a line, and line 541 is 4 levels deep where tests allow 3. Lay the function out by the rules.
