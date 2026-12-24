@@ -149,17 +149,19 @@ func New(
 		Device:         dev,
 	}
 
-	if err := c.wireCallbacks(); err != nil {
-		discardCollection(coll)
-		return nil, err
-	}
-
-	if err := c.wireLifecycle(); err != nil {
+	if err := c.wire(); err != nil {
 		discardCollection(coll)
 		return nil, err
 	}
 
 	return c, nil
+}
+
+func (c *Container) wire() error {
+	if err := c.wireCallbacks(); err != nil {
+		return err
+	}
+	return c.wireLifecycle()
 }
 
 func newRuntime(

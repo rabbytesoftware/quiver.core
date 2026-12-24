@@ -126,14 +126,13 @@ func eventWriter(
 	w io.Writer,
 	format tui.Format,
 ) (func(event outputdto.EventDTO) error, error) {
-	switch format {
-	case tui.FormatTable:
+	if format == tui.FormatTable {
 		return textWriter(w), nil
-	case tui.FormatJSON:
-		return jsonWriter(w), nil
-	default:
-		return nil, tui.Usage("--follow writes text or json")
 	}
+	if format == tui.FormatJSON {
+		return jsonWriter(w), nil
+	}
+	return nil, tui.Usage("--follow writes text or json")
 }
 
 func jsonWriter(

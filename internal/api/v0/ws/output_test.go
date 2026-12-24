@@ -54,6 +54,17 @@ func followServer(
 	return "ws" + srv.URL[len("http"):] + "/v0/runtime/github.com%2Fuser%2Frepo/output"
 }
 
+func follow(
+	t *testing.T,
+	url string,
+) *websocket.Conn {
+	t.Helper()
+	conn, resp, err := websocket.DefaultDialer.Dial(url, nil)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	return conn
+}
+
 func readText(
 	t *testing.T,
 	conn *websocket.Conn,
@@ -68,8 +79,7 @@ func TestOutput_FollowsARunToItsEnd(
 	t *testing.T,
 ) {
 	f := &followed{parts: make(chan string)}
-	conn, _, err := websocket.DefaultDialer.Dial(followServer(t, f)+"?tail=9", nil)
-	require.NoError(t, err)
+	conn := follow(t, followServer(t, f)+"?tail=9")
 	defer func() { _ = conn.Close() }()
 
 	f.parts <- "one\n"
@@ -92,13 +102,12 @@ func TestOutput_CoreStops_NeverSaysTheRunEnded(
 	t *testing.T,
 ) {
 	f := &followed{parts: make(chan string), err: context.Canceled}
-	conn, _, err := websocket.DefaultDialer.Dial(followServer(t, f), nil)
-	require.NoError(t, err)
+	conn := follow(t, followServer(t, f))
 	defer func() { _ = conn.Close() }()
 
 	close(f.parts)
 
-	_, _, err = conn.ReadMessage()
+	_, _, err := conn.ReadMessage()
 	require.Error(t, err)
 	assert.False(t, websocket.IsCloseError(err, websocket.CloseNormalClosure))
 }
@@ -107,8 +116,7 @@ func TestOutput_ClientLeaves_StopsFollowing(
 	t *testing.T,
 ) {
 	f := &followed{parts: make(chan string)}
-	conn, _, err := websocket.DefaultDialer.Dial(followServer(t, f), nil)
-	require.NoError(t, err)
+	conn := follow(t, followServer(t, f))
 	f.parts <- "one\n"
 
 	require.NoError(t, conn.Close())
