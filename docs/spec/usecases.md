@@ -276,11 +276,12 @@ An arrow's services run while it runs. `lifecycle/internal/deps/services.go` sta
 |---|---|
 | `_execute` | The arrow's state is checked first, and that its run can be assembled: every variable is given and every port number can be had (`runtime.CheckExecution`). So a start that is refused starts no service. Then every service is started, each after its own, and then the arrow. A tool isn't running, so the services a tool names aren't started. |
 | A service already runs, or is `detached` | Left as it is. |
-| It is stopping | The start waits until it has left that state, however it does: by ending, by a reset or by recovery. The caller giving up ends the wait too (`runtime.AwaitStopped`). |
+| It is stopping | The start waits until it has left that state, however it does: by ending, by a reset, by recovery, or because its stop failed. In that last case it runs again and is left as it is. The caller giving up ends the wait too (`runtime.AwaitStopped`). |
 | It runs one of its own methods, or is being installed or updated | `ErrServiceFailed` at once. |
 | It can't be started, or isn't installed | The arrow isn't started. The answer is `ErrServiceFailed` with the service's name, and the services started for this are stopped again. |
 | The arrow can't begin, or ends at once | The same: its services are stopped again. |
 | Any run ends, a runtime is reset, or Core has recovered its rows | Every running service that Quiver started is stopped, unless an arrow that names it is `running`, `stopping`, `draining` or `detached`. An arrow that is stopping counts, so its stop steps can still use the service. |
+| The stop of a service failed | It runs on, still as a service. It isn't asked again at once, which would never end, but the next time any run ends. |
 | A person started the service | It is never stopped here. `Execution.Service` tells the two apart. |
 
 While an arrow is being started, every service it will need is held, and a held service isn't stopped. Without that, a run that ends elsewhere could stop a service whose arrow hasn't begun yet. Holds are counted, because two arrows can start at the same moment, and are only in memory. One lock covers each decision to start or stop a service. It is never held while something is waited for.

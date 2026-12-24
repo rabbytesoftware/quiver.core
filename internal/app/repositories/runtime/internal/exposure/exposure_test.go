@@ -62,6 +62,15 @@ func TestFollow(
 		want    []exposed
 	}{
 		{name: "a run that goes on", nb: &mocks.Netbridge{}, runtime: running, want: []exposed{{owner: game.String(), names: []string{"GAME_PORT"}}}},
+		{name: "a run with another beside it", nb: &mocks.Netbridge{}, runtime: &domainRuntime.ArrowRuntime{
+			State:     domain.ArrowStateRunning,
+			Execution: &domainRuntime.Execution{Ports: []string{"GAME_PORT", "SHARED_PORT"}},
+			SideRun:   &domainRuntime.Execution{Ports: []string{"BACKUP_PORT", "SHARED_PORT"}},
+		}, want: []exposed{{owner: game.String(), names: []string{"BACKUP_PORT", "GAME_PORT", "SHARED_PORT"}}}},
+		{name: "a run that is being stopped", nb: &mocks.Netbridge{}, runtime: &domainRuntime.ArrowRuntime{
+			State:     domain.ArrowStateStopping,
+			Execution: &domainRuntime.Execution{Stops: running.Execution},
+		}, want: []exposed{{owner: game.String(), names: []string{"GAME_PORT"}}}},
 		{name: "no run", nb: &mocks.Netbridge{}, runtime: &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}, want: []exposed{{owner: game.String()}}},
 		{name: "a program that survived Core", nb: &mocks.Netbridge{}, runtime: &domainRuntime.ArrowRuntime{State: domain.ArrowStateDetached}, want: []exposed{{owner: game.String()}}},
 		{name: "an arrow that was reset", nb: &mocks.Netbridge{}, want: []exposed{{owner: game.String()}}},
@@ -219,10 +228,80 @@ func TestStartRenewal_OutlivesWhoeverAskedForIt(
 	nb := &renewingPorts{}
 	over, cancel := context.WithCancel(t.Context())
 
-	exposure.New(nb, noRun).StartRenewal(over)
+	e := exposure.New(nb, noRun)
+	e.StartRenewal(over)
 	cancel()
+	require.NoError(t, e.Stop(t.Context()))
 
 	assert.NoError(t, nb.renewing.Err(), "the renewal ends with StopRenewal")
+}
+
+func TestStartRenewal_WaitsUntilWhatWasFollowedBeforeIsTold(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		answered := make(chan struct{})
+		nb := &mocks.Netbridge{OnExpose: func(
+			string,
+			[]string,
+		) {
+			<-answered
+		}}
+		e := exposure.New(nb, noRun)
+		e.Follow(t.Context(), game)
+
+		e.StartRenewal(t.Context())
+		synctest.Wait()
+		assert.Empty(t, nb.Calls())
+
+		close(answered)
+		synctest.Wait()
+		assert.Equal(t, []string{"start renewal"}, nb.Calls())
+		require.NoError(t, e.Stop(t.Context()))
+	})
+}
+
+func TestStartRenewal_CoreStopsMeanwhile_NeverStarts(
+	t *testing.T,
+) {
+	silent := &silentRouter{asked: make(chan struct{}, 1)}
+	e := exposure.New(silent, noRun)
+	e.Follow(t.Context(), game)
+	<-silent.asked
+	e.StartRenewal(t.Context())
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.ErrorIs(t, e.Stop(over), context.Canceled)
+	require.NoError(t, e.Stop(t.Context()))
+
+	assert.Empty(t, silent.Calls())
+}
+
+func TestFollow_AfterTheRenewalStarted_IsStillTold(
+	t *testing.T,
+) {
+	told := make(chan string, 1)
+	nb := &mocks.Netbridge{OnExpose: func(
+		owner string,
+		_ []string,
+	) {
+		told <- owner
+	}}
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		e := exposure.New(nb, noRun)
+		e.StartRenewal(t.Context())
+		synctest.Wait()
+
+		e.Follow(t.Context(), game)
+
+		require.NoError(t, e.Stop(t.Context()))
+	})
+	assert.Equal(t, game.String(), <-told)
 }
 
 func TestStopRenewal_SaysWhenItHasNotEnded(

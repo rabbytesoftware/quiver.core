@@ -1140,6 +1140,7 @@ type serverHost struct {
 	nb       *mocks.Netbridge
 	exposed  chan []string
 	runs     chan *mocks.LiveExecution
+	wizard   *mocks.Wizard
 }
 
 func using(
@@ -1179,9 +1180,10 @@ func hostServer(
 	if nb.OnExpose == nil {
 		nb.OnExpose = func(_ string, names []string) { h.exposed <- names }
 	}
+	h.wizard = &mocks.Wizard{StartFn: h.start}
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return &h.arrow, nil }
 	repo, err := runtime.New(
-		getArrow, getArrow, h.runtimes, &mocks.Wizard{StartFn: h.start}, nil, nb, nil,
+		getArrow, getArrow, h.runtimes, h.wizard, nil, nb, nil,
 		func(context.Context, domain.Namespace, time.Time) error { return nil },
 		func(context.Context, domain.Namespace) error { return nil },
 		func(context.Context, domain.Namespace, time.Time) error { return nil },
@@ -1364,6 +1366,83 @@ func TestPorts_StayOpenWhileTheArrowStops(
 	assert.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
 	(<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess)
 
+	assert.Empty(t, <-h.exposed)
+}
+
+func TestPorts_StayOpenWhenTheStopDidNotEndTheProgram(
+	t *testing.T,
+) {
+	h := hostServer(t, &mocks.Netbridge{})
+	h.be(t, domain.ArrowStateReady, nil)
+	require.NoError(t, h.begin(t, domain.MethodExecute))
+	require.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
+	program := <-h.runs
+	require.NoError(t, h.begin(t, domain.MethodStop))
+	require.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
+
+	(<-h.runs).EndLeaving(domainRuntime.Process{ProcessID: domainRuntime.ProcessID{PID: 42, Birth: "1"}})
+	assert.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
+
+	program.End(domainRuntime.ExecutionOutcomeSuccess)
+	assert.Empty(t, <-h.exposed)
+}
+
+func TestPorts_ARunBesideOpensItsOwnAndLeavesTheOthers(
+	t *testing.T,
+) {
+	h := hostServer(t, &mocks.Netbridge{})
+	backup := h.arrow.Targets[domain.OSDarwinARM64].Methods["backup"]
+	backup.AvailableIn = []domain.ArrowState{domain.ArrowStateRunning}
+	h.arrow.Targets[domain.OSDarwinARM64].Methods["backup"] = backup
+	h.be(t, domain.ArrowStateReady, nil)
+	require.NoError(t, h.begin(t, domain.MethodExecute))
+	require.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
+	<-h.runs
+
+	require.NoError(t, h.begin(t, "backup"))
+	assert.Equal(t, []string{"BACKUP_PORT", "GAME_PORT"}, <-h.exposed)
+	(<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess)
+
+	assert.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
+}
+
+func TestStart_AServiceThatIsTakenBackKeepsItsPortsBeforeTheRenewal(
+	t *testing.T,
+) {
+	h := hostServer(t, &mocks.Netbridge{})
+	server := domainRuntime.ProcessID{PID: 42, Birth: "1"}
+	h.wizard.IsSameFn = func(
+		process domainRuntime.ProcessID,
+	) bool {
+		return process == server
+	}
+	h.wizard.AttachFn = func(
+		ctx context.Context,
+		_ domainRuntime.ProcessID,
+	) wizardPkg.Execution {
+		return h.start(ctx, wizardPkg.RunRequest{})
+	}
+	var renewingWhenTold []string
+	h.nb.OnExpose = func(
+		_ string,
+		names []string,
+	) {
+		renewingWhenTold = h.nb.Calls()
+		h.exposed <- names
+	}
+	h.be(t, domain.ArrowStateRunning, &domainRuntime.Execution{
+		ID: "run", Method: domain.MethodExecute, ProcessID: server, Ports: []string{"GAME_PORT"}, Service: true,
+	})
+
+	h.repo.Start(t.Context())
+
+	assert.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
+	assert.Empty(t, renewingWhenTold)
+	services, err := h.repo.ServiceRuns(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []domain.Namespace{gameServer}, services)
+
+	(<-h.runs).End(domainRuntime.ExecutionOutcomeUnknown)
 	assert.Empty(t, <-h.exposed)
 }
 

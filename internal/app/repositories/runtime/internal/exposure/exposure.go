@@ -42,6 +42,7 @@ type exposure struct {
 	nb      Ports
 	current CurrentFn
 	turns   turn.Turn[domain.Namespace]
+	early   shutdown.Group
 	work    shutdown.Group
 }
 
@@ -49,14 +50,24 @@ func New(
 	nb Ports,
 	current CurrentFn,
 ) Exposure {
-	return &exposure{nb: nb, current: current, turns: turn.New[domain.Namespace](), work: shutdown.NewGroup()}
+	return &exposure{
+		nb:      nb,
+		current: current,
+		turns:   turn.New[domain.Namespace](),
+		early:   shutdown.NewGroup(),
+		work:    shutdown.NewGroup(),
+	}
 }
 
 func (e *exposure) Follow(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {
-	e.work.Go(context.WithoutCancel(ctx), func(ctx context.Context) { e.settle(ctx, ns) })
+	ctx = context.WithoutCancel(ctx)
+	settle := func(ctx context.Context) { e.settle(ctx, ns) }
+	if !e.early.Go(ctx, settle) {
+		e.work.Go(ctx, settle)
+	}
 }
 
 func (e *exposure) Settle(
@@ -72,6 +83,15 @@ func (e *exposure) Settle(
 func (e *exposure) StartRenewal(
 	ctx context.Context,
 ) {
+	e.work.Go(context.WithoutCancel(ctx), e.renewAfterTheEarly)
+}
+
+func (e *exposure) renewAfterTheEarly(
+	ctx context.Context,
+) {
+	if e.early.Wait(ctx) != nil {
+		return
+	}
 	e.nb.StartRenewal(context.WithoutCancel(ctx))
 }
 
@@ -126,6 +146,6 @@ func (e *exposure) Stop(
 ) error {
 	closing, release := shutdown.Share(ctx, stopParts)
 	defer release()
-	err := e.work.Wait(closing)
-	return errors.Join(err, e.work.Stop(ctx))
+	err := errors.Join(e.early.Wait(closing), e.work.Wait(closing))
+	return errors.Join(err, e.early.Stop(ctx), e.work.Stop(ctx))
 }
