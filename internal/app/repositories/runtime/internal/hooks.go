@@ -3,271 +3,13 @@ package runtimeinternal
 import (
 	"context"
 	"errors"
-	"log/slog"
-	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
-
-// drainExecution translates one wizard execution's events into commands on the
-// runtime aggregate and then ends it. It writes only while the aggregate is still
-// running that execution: a stop or an update may take the arrow over mid-run,
-// and from that point the events of the superseded run describe a run nobody is
-// waiting on. Writing them anyway would land another execution's step progress
-// — and its end — on the one that replaced it.
-func drainExecution(
-	ctx context.Context,
-	exec wizardPkg.Execution,
-	ns string,
-	executionID string,
-	method string,
-	hooks CatalogHooks,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-) {
-	report := drainEvents(ctx, exec, ns, executionID, hooks, axRuntime)
-	finishExecution(ctx, exec, report, ns, executionID, method, hooks, axRuntime)
-}
-
-func drainEvents(
-	ctx context.Context,
-	exec wizardPkg.Execution,
-	ns string,
-	executionID string,
-	hooks CatalogHooks,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-) drainReport {
-	var report drainReport
-	for evt := range exec.Events() {
-		if report.superseded {
-			continue
-		}
-		report.observe(evt)
-		switch evt.Kind {
-		case wizardPkg.EventKindStepStarted:
-			report.superseded = sendStep(ctx, axRuntime, ns, executionID, evt.StepIndex, domainRuntime.StepStatusRunning, nil, "")
-		case wizardPkg.EventKindStepCompleted:
-			report.superseded = sendStep(ctx, axRuntime, ns, executionID, evt.StepIndex, domainRuntime.StepStatusCompleted, nil, evt.Note)
-		case wizardPkg.EventKindStepFailed:
-			report.superseded = sendStep(ctx, axRuntime, ns, executionID, evt.StepIndex, domainRuntime.StepStatusFailed, evt.Err, "")
-		case wizardPkg.EventKindPID:
-			report.superseded = sendPID(ctx, axRuntime, ns, executionID, evt.PID)
-		case wizardPkg.EventKindSurface:
-			if evt.Surface == nil {
-				continue
-			}
-			report.superseded = sendSurface(ctx, axRuntime, ns, executionID, *evt.Surface)
-			report.surfaceReleased = false
-			if !report.superseded {
-				go probeSurface(ctx, hooks, axRuntime, ns, executionID, *evt.Surface,
-					surfaceProbeInterval, surfaceProbeMaxInterval)
-			}
-		case wizardPkg.EventKindSurfaceClosed:
-			report.superseded = closeSurface(ctx, hooks, axRuntime, ns, executionID)
-			report.surfaceReleased = !report.superseded
-		case wizardPkg.EventKindEnded:
-		}
-	}
-	return report
-}
-
-func finishExecution(
-	ctx context.Context,
-	exec wizardPkg.Execution,
-	report drainReport,
-	ns string,
-	executionID string,
-	method string,
-	hooks CatalogHooks,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-) {
-	if report.superseded {
-		return
-	}
-	// onEnd fires AFTER the loop — exec.Outcome() is authoritative.
-	outcome := exec.Outcome()
-	if !onEnd(ctx, hooks, axRuntime, ns, executionID, method, outcome) {
-		return
-	}
-	if hooks.CloseSurface != nil && !report.surfaceReleased {
-		hooks.CloseSurface(domain.Namespace(ns))
-	}
-	if method == domain.MethodUpdate {
-		return
-	}
-	reconcileVersionBadge(ctx, hooks, ns)
-}
-
-// reconcileVersionBadge re-derives the outdated badge after an execution
-// ends. EndExecution puts the arrow back at ready without consulting
-// anything else, so an arrow whose catalog record still says a newer
-// release exists reads ready until the next TTL-gated version check, up to
-// an hour later.
-//
-// A re-derivation, not a fresh check: Arrow.Available already holds the
-// answer, so this skips the network round trip and just re-projects it onto
-// runtime state. An update's end is left to the update bracket, which
-// re-derives the badge once its commit (or restore) has landed: read here,
-// the row still names the target it is about to stamp, and the runtime would
-// read outdated between the update and its commit.
-//
-// Runs unconditionally, regardless of outcome or method: the aggregate read
-// is its own short-circuit. Called only after EndExecution's Send returns,
-// so the dispatcher's per-aggregate ordering puts the ready broadcast before
-// the outdated one that follows it.
-func reconcileVersionBadge(
-	ctx context.Context,
-	hooks CatalogHooks,
-	ns string,
-) {
-	if hooks.ReconcileVersionBadge == nil {
-		return
-	}
-	if err := hooks.ReconcileVersionBadge(ctx, domain.Namespace(ns)); err != nil {
-		slog.WarnContext(ctx, "runtime: reconcile version badge after execution", "ns", ns, "err", err)
-	}
-}
-
-// sendStep reports whether the aggregate has moved on to another execution.
-func sendStep(
-	ctx context.Context,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	ns string,
-	executionID string,
-	stepIndex int,
-	status domainRuntime.StepStatus,
-	stepErr error,
-	note string,
-) bool {
-	var errStr *string
-	if stepErr != nil {
-		s := stepErr.Error()
-		errStr = &s
-	}
-	var noteStr *string
-	if note != "" {
-		noteStr = &note
-	}
-	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.AdvanceStep{
-		Namespace:   domain.Namespace(ns),
-		ExecutionID: executionID,
-		StepIndex:   stepIndex,
-		ToStatus:    status,
-		Error:       errStr,
-		Note:        noteStr,
-	})
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
-		slog.DebugContext(ctx, "runtime: step dropped, execution superseded", "ns", ns, "step", stepIndex)
-		return true
-	}
-	slog.ErrorContext(ctx, "runtime: sendStep failed", "ns", ns, "step", stepIndex, "err", err)
-	return false
-}
-
-// sendPID reports whether the aggregate has moved on to another execution.
-func sendPID(
-	ctx context.Context,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	ns string,
-	executionID string,
-	pid int,
-) bool {
-	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.RecordPID{
-		Namespace:   domain.Namespace(ns),
-		ExecutionID: executionID,
-		PID:         pid,
-	})
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
-		slog.DebugContext(ctx, "runtime: pid dropped, execution superseded", "ns", ns, "pid", pid)
-		return true
-	}
-	slog.ErrorContext(ctx, "runtime: sendPID failed", "ns", ns, "pid", pid, "err", err)
-	return false
-}
-
-// sendEndExecution reports whether the end actually landed on the aggregate.
-// A superseded end, and a send that failed outright, both leave the runtime
-// describing something other than the execution that just finished, so nothing
-// downstream of the end should read the aggregate as if it had moved.
-func sendEndExecution(
-	ctx context.Context,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	ns string,
-	executionID string,
-	outcome domainRuntime.ExecutionOutcome,
-) bool {
-	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.EndExecution{
-		Namespace:   domain.Namespace(ns),
-		ExecutionID: executionID,
-		Outcome:     outcome,
-	})
-	if err == nil {
-		return true
-	}
-	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
-		slog.DebugContext(ctx, "runtime: end dropped, execution superseded", "ns", ns, "outcome", outcome)
-		return false
-	}
-	slog.ErrorContext(ctx, "runtime: sendEndExecution failed", "ns", ns, "outcome", outcome, "err", err)
-	return false
-}
-
-// onEnd reports whether EndExecution committed.
-func onEnd(
-	ctx context.Context,
-	hooks CatalogHooks,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	ns string,
-	executionID string,
-	method string,
-	outcome domainRuntime.ExecutionOutcome,
-) bool {
-	if outcome == domainRuntime.ExecutionOutcomeSuccess {
-		stampCatalog(ctx, hooks, ns, method)
-	}
-	return sendEndExecution(ctx, axRuntime, ns, executionID, outcome)
-}
-
-// stampCatalog records what a succeeded lifecycle did to disk: install
-// stamps the ref landing, uninstall clears it, execute stamps last-used.
-// Writes happen before EndExecution commits so a lost shutdown loses both
-// together (see repositories/container.go).
-func stampCatalog(
-	ctx context.Context,
-	hooks CatalogHooks,
-	ns string,
-	method string,
-) {
-	nsVal := domain.Namespace(ns)
-
-	switch method {
-	case domain.MethodInstall:
-		if err := hooks.MarkInstalled(ctx, nsVal, time.Now().UTC()); err != nil {
-			slog.ErrorContext(ctx, "runtime: MarkInstalled failed", "ns", ns, "err", err)
-		}
-	case domain.MethodUninstall:
-		if err := hooks.MarkUninstalled(ctx, nsVal); err != nil {
-			slog.ErrorContext(ctx, "runtime: MarkUninstalled failed", "ns", ns, "err", err)
-		}
-	case domain.MethodExecute:
-		if err := hooks.MarkLastUsed(ctx, nsVal, time.Now().UTC()); err != nil {
-			slog.ErrorContext(ctx, "runtime: MarkLastUsed failed", "ns", ns, "err", err)
-		}
-	}
-}
 
 type Hooks interface {
 	OnRuntimeEnded(
@@ -302,6 +44,12 @@ type Hooks interface {
 	) error
 	OnRuntimePreinstalled(
 		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	) error
+	OnSideChanged(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
 	) error
 }
 
@@ -385,6 +133,19 @@ func (h *hooks) OnRuntimePreinstalled(
 	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) error {
 	return h.onDurable("runtime.preinstalled.*", fn)
+}
+
+func (h *hooks) OnSideChanged(
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
+) error {
+	return errors.Join(
+		h.onDurable("runtime.side_begun.*", fn),
+		h.onDurable("runtime.side_advanced.*", fn),
+		h.onDurable("runtime.side_ended.*", fn),
+	)
 }
 
 func (h *hooks) onDurable(

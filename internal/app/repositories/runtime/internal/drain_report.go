@@ -10,6 +10,7 @@ type drainReport struct {
 	superseded       bool
 	checksumMismatch bool
 	surfaceReleased  bool
+	goesOn           bool
 	foundNoApp       bool
 }
 

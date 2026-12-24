@@ -92,7 +92,7 @@ type targetV0 struct {
 	Services     []string                          `yaml:"services"`
 	Exports      map[string]overrideableV0[string] `yaml:"exports"`
 	Lifecycle    lifecycleV0                       `yaml:"lifecycle"`
-	Methods      map[string]methodV0               `yaml:"methods"`
+	Methods      methodsV0                         `yaml:"methods"`
 	Expose       exposeV0                          `yaml:"expose"`
 }
 
@@ -104,6 +104,7 @@ type exposeV0 struct {
 type exposeEntryV0 struct {
 	Name       string   `yaml:"name"`
 	Path       string   `yaml:"path"`
+	Process    string   `yaml:"process"`
 	Icon       string   `yaml:"icon"`
 	Categories []string `yaml:"categories"`
 }

@@ -17,7 +17,9 @@ type StepProgressDTO struct {
 	Output string  `json:"output,omitempty" yaml:"output,omitempty"`
 }
 
-func StepProgressDTOFrom(sp domainRuntime.StepProgress) StepProgressDTO {
+func StepProgressDTOFrom(
+	sp domainRuntime.StepProgress,
+) StepProgressDTO {
 	title, stepType := stepMeta(sp.Step)
 	return StepProgressDTO{
 		Index:  sp.Index,
@@ -26,6 +28,7 @@ func StepProgressDTOFrom(sp domainRuntime.StepProgress) StepProgressDTO {
 		Type:   stepType,
 		Error:  sp.Error,
 		Note:   sp.Note,
+		Output: sp.Output,
 	}
 }
 

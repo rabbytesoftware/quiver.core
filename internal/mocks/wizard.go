@@ -8,14 +8,34 @@ import (
 )
 
 type Wizard struct {
-	StartFn        func(ctx context.Context, req wizard.RunRequest) wizard.Execution
-	ProbeFn        func(ctx context.Context, req wizard.RunRequest) error
-	ShutdownFn     func(ctx context.Context) error
-	ProcessAliveFn func(pid int) bool
-	PathStatusFn   func(ctx context.Context) (wizard.PathStatus, error)
-	SetupPathFn    func(ctx context.Context) (wizard.PathStatus, error)
-	HasAppFn       func(ctx context.Context, workdir string) (bool, error)
-	BlockStart     chan struct{}
+	StartFn    func(ctx context.Context, req wizard.RunRequest) wizard.Execution
+	ProbeFn    func(ctx context.Context, req wizard.RunRequest) error
+	ShutdownFn func(ctx context.Context) error
+	IsTakenFn  func(
+		pid int,
+	) bool
+	PathStatusFn func(ctx context.Context) (wizard.PathStatus, error)
+	SetupPathFn  func(ctx context.Context) (wizard.PathStatus, error)
+	IsSameFn     func(
+		process domainRuntime.ProcessID,
+	) bool
+	AttachFn func(
+		ctx context.Context,
+		process domainRuntime.Process,
+	) wizard.Execution
+	DetectFn func(
+		ctx context.Context,
+		requests []wizard.DetectRequest,
+	) ([]wizard.Detection, error)
+	EndProcessFn func(
+		ctx context.Context,
+		process domainRuntime.Process,
+	) error
+	HasAppFn func(
+		ctx context.Context,
+		workdir string,
+	) (bool, error)
+	BlockStart chan struct{}
 }
 
 func (m *Wizard) Start(
@@ -50,11 +70,52 @@ func (m *Wizard) Shutdown(ctx context.Context) error {
 	return nil
 }
 
-func (m *Wizard) ProcessAlive(pid int) bool {
-	if m.ProcessAliveFn != nil {
-		return m.ProcessAliveFn(pid)
+func (m *Wizard) IsTaken(
+	pid int,
+) bool {
+	if m.IsTakenFn != nil {
+		return m.IsTakenFn(pid)
 	}
 	return false
+}
+
+func (m *Wizard) IsSameProcess(
+	process domainRuntime.ProcessID,
+) bool {
+	if m.IsSameFn != nil {
+		return m.IsSameFn(process)
+	}
+	return false
+}
+
+func (m *Wizard) Attach(
+	ctx context.Context,
+	process domainRuntime.Process,
+) wizard.Execution {
+	if m.AttachFn != nil {
+		return m.AttachFn(ctx, process)
+	}
+	return NewDoneExecution(domainRuntime.ExecutionOutcomeUnknown)
+}
+
+func (m *Wizard) Detect(
+	ctx context.Context,
+	requests []wizard.DetectRequest,
+) ([]wizard.Detection, error) {
+	if m.DetectFn != nil {
+		return m.DetectFn(ctx, requests)
+	}
+	return nil, nil
+}
+
+func (m *Wizard) EndProcess(
+	ctx context.Context,
+	process domainRuntime.Process,
+) error {
+	if m.EndProcessFn != nil {
+		return m.EndProcessFn(ctx, process)
+	}
+	return nil
 }
 
 func (m *Wizard) PathStatus(
@@ -109,3 +170,7 @@ func NewDoneExecution(
 func (e *doneExecution) Events() <-chan wizard.Event             { return e.events }
 func (e *doneExecution) Done() <-chan struct{}                   { return e.done }
 func (e *doneExecution) Outcome() domainRuntime.ExecutionOutcome { return e.outcome }
+
+func (e *doneExecution) Left() *domainRuntime.Process {
+	return nil
+}

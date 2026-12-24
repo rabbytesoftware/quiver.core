@@ -7,28 +7,24 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/placement"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-func recordApp(
+func (d *drain) recordApp(
 	ctx context.Context,
-	exec wizardPkg.Execution,
-	report drainReport,
-	req wizardPkg.RunRequest,
-	hooks CatalogHooks,
+	outcome domainRuntime.ExecutionOutcome,
 ) {
-	if hooks.Placement == nil || report.superseded {
+	if d.hooks.Placement == nil {
 		return
 	}
-	err := hooks.Placement.RunEnded(ctx, placement.Run{
-		Namespace:  req.Namespace,
-		Method:     req.Method,
-		WorkDir:    req.WorkDir,
-		Outcome:    exec.Outcome(),
-		FoundNoApp: report.foundNoApp,
+	err := d.hooks.Placement.RunEnded(ctx, placement.Run{
+		Namespace:  d.ns,
+		Method:     d.method,
+		WorkDir:    d.workDir,
+		Outcome:    outcome,
+		FoundNoApp: d.report.foundNoApp,
 	})
 	if err != nil {
-		slog.WarnContext(ctx, "runtime: whether an app was placed isn't recorded", "ns", req.Namespace, "err", err)
+		slog.WarnContext(ctx, "runtime: whether an app was placed isn't recorded", "ns", d.ns, "err", err)
 	}
 }
 

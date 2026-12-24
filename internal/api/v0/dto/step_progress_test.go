@@ -126,3 +126,15 @@ func TestReturnDTOFrom_CarriesTheExecutionID(t *testing.T) {
 	require.NotNil(t, d)
 	assert.Equal(t, "exec-1", d.ExecutionID)
 }
+
+func TestStepProgressDTOFrom_FailedStep_CarriesItsLastLines(
+	t *testing.T,
+) {
+	got := dto.StepProgressDTOFrom(domainRuntime.StepProgress{
+		Index: 1, Status: domainRuntime.StepStatusFailed, Error: new("exit status 1"), Output: "No space left on device\n",
+	})
+
+	assert.Equal(t, dto.StepProgressDTO{
+		Index: 1, Status: "failed", Error: new("exit status 1"), Output: "No space left on device\n",
+	}, got)
+}

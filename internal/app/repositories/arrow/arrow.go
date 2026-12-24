@@ -11,6 +11,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
@@ -89,6 +90,16 @@ type Arrow interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) (*domain.Arrow, error)
+	FetchTarget(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+	) (manifest.Fetched, error)
+	StageTarget(
+		ctx context.Context,
+		ns domain.Namespace,
+		target manifest.Fetched,
+	) (*domain.Arrow, error)
 	AddDependency(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -98,7 +109,7 @@ type Arrow interface {
 		ns domain.Namespace,
 		kind domain.SelectorKind,
 		resolved domain.Resolved,
-		manifest []byte,
+		raw []byte,
 		filename string,
 	) error
 	AdoptInstalled(
@@ -166,20 +177,26 @@ type Arrow interface {
 	Shutdown(
 		ctx context.Context,
 	) error
-	OnArrowAdded(fn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		arrow domain.Arrow,
-	) error) error
-	OnArrowUpdated(fn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		arrow *domain.Arrow,
-	) error) error
-	OnArrowRemoved(fn func(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error) error
+	OnArrowAdded(
+		fn func(
+			ctx context.Context,
+			ns domain.Namespace,
+			arrow domain.Arrow,
+		) error,
+	) error
+	OnArrowUpdated(
+		fn func(
+			ctx context.Context,
+			ns domain.Namespace,
+			arrow *domain.Arrow,
+		) error,
+	) error
+	OnArrowRemoved(
+		fn func(
+			ctx context.Context,
+			ns domain.Namespace,
+		) error,
+	) error
 }
 
 type arrowService struct {

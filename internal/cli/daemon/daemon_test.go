@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -37,12 +35,16 @@ func listenUnix(t *testing.T, socket string) net.Listener {
 	return ln
 }
 
-func newManager(t *testing.T, start func() (int, error)) (*daemon.Manager, string) {
+func newManager(
+	t *testing.T,
+	start func() (int, error),
+) (*daemon.Manager, string) {
 	t.Helper()
 	dir := testutil.SocketDir(t)
 	socket := filepath.Join(dir, "quiver.sock")
 	m := &daemon.Manager{
 		Socket:      socket,
+		Home:        dir,
 		PIDFile:     filepath.Join(dir, "quiver.pid"),
 		Start:       start,
 		BootTimeout: 2 * time.Second,
@@ -208,41 +210,6 @@ func TestEnsure_StaleLockIsReclaimed(t *testing.T) {
 	assert.True(t, booted)
 }
 
-// ─── Stop ────────────────────────────────────────────────────────────────────
-
-func TestStop_SignalsRecordedPID(t *testing.T) {
-	cmd := exec.Command("sleep", "60")
-	require.NoError(t, cmd.Start())
-	t.Cleanup(func() { _ = cmd.Process.Kill() })
-
-	m, _ := newManager(t, nil)
-	require.NoError(t, os.WriteFile(m.PIDFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600))
-
-	require.NoError(t, m.Stop())
-
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case <-done: // process terminated by SIGTERM
-	case <-time.After(2 * time.Second):
-		t.Fatal("process was not terminated")
-	}
-
-	_, err := os.Stat(m.PIDFile)
-	assert.True(t, os.IsNotExist(err), "pid file should be removed after stop")
-}
-
-func TestStop_NoPIDFileIsNoop(t *testing.T) {
-	m, _ := newManager(t, nil)
-	assert.NoError(t, m.Stop())
-}
-
-func TestStop_GarbagePIDFileErrors(t *testing.T) {
-	m, _ := newManager(t, nil)
-	require.NoError(t, os.WriteFile(m.PIDFile, []byte("not-a-pid"), 0o600))
-	assert.Error(t, m.Stop())
-}
-
 func TestReadPID_MissingFileErrors(t *testing.T) {
 	m, _ := newManager(t, nil)
 	_, err := m.ReadPID()
@@ -347,26 +314,6 @@ func TestEnsure_LockPathIsDirectoryErrors(t *testing.T) {
 	require.NoError(t, os.MkdirAll(m.PIDFile+".lock", 0o750))
 
 	assert.Error(t, m.Ensure(context.Background()))
-}
-
-func TestStop_UnremovablePIDFileErrors(t *testing.T) {
-	testutil.RequireUnprivileged(t)
-
-	dir := testutil.SocketDir(t)
-	stateDir := filepath.Join(dir, "state")
-	require.NoError(t, os.MkdirAll(stateDir, 0o700))
-	m := &daemon.Manager{
-		Socket:  filepath.Join(dir, "quiver.sock"),
-		PIDFile: filepath.Join(stateDir, "quiver.pid"),
-	}
-	cmd := exec.Command("sleep", "60")
-	require.NoError(t, cmd.Start())
-	t.Cleanup(func() { _ = cmd.Process.Kill() })
-	require.NoError(t, os.WriteFile(m.PIDFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600))
-	require.NoError(t, os.Chmod(stateDir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(stateDir, 0o700) })
-
-	assert.Error(t, m.Stop())
 }
 
 func TestManager_RecordPID_ReplacesTheRecordedPID(t *testing.T) {

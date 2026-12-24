@@ -3,40 +3,53 @@ package runtimeinternal
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	"github.com/char2cs/asynx"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/placement"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-type RecoveryOption func(*recoveryOptions)
+const recoveriesAtOnce = 8
 
-type recoveryOptions struct {
-	closeSurface func(ns domain.Namespace)
-	placement    placement.Placement
+type RecoveryOption func(
+	r *recovery,
+)
+
+type recovery struct {
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
+	processes processes
+	attacher  attacher
+	hooks     CatalogHooks
+	recovered chan struct{}
+	endedLate func(
+		ctx context.Context,
+	)
 }
 
-// WithCloseSurface releases what a surface held (its socket file) for a run
-// recovery finds dead. Nothing else would: the execution that opened it ended
-// with the daemon that ran it.
-func WithCloseSurface(
-	closeSurface func(ns domain.Namespace),
+func WithHooks(
+	hooks CatalogHooks,
 ) RecoveryOption {
-	return func(o *recoveryOptions) {
-		o.closeSurface = closeSurface
+	return func(
+		r *recovery,
+	) {
+		r.hooks = hooks
 	}
 }
 
-func WithPlacement(
-	apps placement.Placement,
+func WithLateEnds(
+	endedLate func(
+		ctx context.Context,
+	),
 ) RecoveryOption {
-	return func(o *recoveryOptions) {
-		o.placement = apps
+	return func(
+		r *recovery,
+	) {
+		r.endedLate = endedLate
 	}
 }
 
@@ -48,160 +61,73 @@ func RecoverTransients(
 	w wizardPkg.Wizard,
 	opts ...RecoveryOption,
 ) {
-	var o recoveryOptions
+	r := &recovery{
+		axRuntime: axRuntime,
+		processes: w,
+		attacher:  w,
+		recovered: make(chan struct{}),
+		endedLate: func(context.Context) {},
+	}
+	defer close(r.recovered)
 	for _, opt := range opts {
-		opt(&o)
+		opt(r)
 	}
+
+	var rows errgroup.Group
+	rows.SetLimit(recoveriesAtOnce)
 	for _, ns := range collectRecoveryNamespaces(ctx, listArrows, listRuntimeAggregates) {
-		recoverRow(ctx, ns, axRuntime, w, o)
+		rows.Go(r.recovering(ctx, ns))
 	}
+	_ = rows.Wait()
 }
 
-func recoverRow(
+func (r *recovery) recovering(
 	ctx context.Context,
 	ns domain.Namespace,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	w wizardPkg.Wizard,
-	o recoveryOptions,
-) {
-	if err := axRuntime.Preload(ctx, ns.String()); err != nil {
-		return
-	}
-	rt, err := axRuntime.Get(ctx, ns.String())
-	if err != nil || rt.Ref == "" {
-		return
-	}
-	switch rt.State {
-	case domain.ArrowStateRunning:
-		recoverRunning(ctx, ns, rt, axRuntime, w, o.closeSurface)
-	case domain.ArrowStateInstalling,
-		domain.ArrowStateUninstalling,
-		domain.ArrowStateUpdating,
-		domain.ArrowStateStopping,
-		domain.ArrowStateDraining:
-		recordInterruptedApp(ctx, rt, o.placement)
-		sendRecoverInterrupted(ctx, ns, rt.State, axRuntime)
-	case domain.ArrowStateAbsent,
-		domain.ArrowStateReady,
-		domain.ArrowStateDetached,
-		domain.ArrowStateRemoved,
-		domain.ArrowStateOutdated:
+) func() error {
+	return func() error {
+		r.row(ctx, ns)
+		return nil
 	}
 }
 
-// collectRecoveryNamespaces merges catalog namespaces with runtime-store aggregate
-// namespaces, deduplicated. Either source failing is logged and skipped, never fatal.
 func collectRecoveryNamespaces(
 	ctx context.Context,
 	listArrows func(ctx context.Context) ([]models.ArrowView, error),
 	listRuntimeAggregates func(ctx context.Context) ([]domain.Namespace, error),
 ) []domain.Namespace {
-	seen := make(map[string]struct{})
-	var out []domain.Namespace
-
-	add := func(ns domain.Namespace) {
-		key := ns.String()
-		if _, ok := seen[key]; ok {
-			return
-		}
-		seen[key] = struct{}{}
-		out = append(out, ns)
-	}
-
-	if items, err := listArrows(ctx); err != nil {
-		slog.WarnContext(ctx, "crash recovery: list catalog", "err", err)
-	} else {
-		for _, vm := range items {
-			for _, ver := range vm.Versions {
-				add(ver.Namespace)
-			}
-		}
-	}
-
-	if aggs, err := listRuntimeAggregates(ctx); err != nil {
+	found := cataloguedNamespaces(ctx, listArrows)
+	stored, err := listRuntimeAggregates(ctx)
+	if err != nil {
 		slog.WarnContext(ctx, "crash recovery: list runtime store", "err", err)
-	} else {
-		for _, ns := range aggs {
-			add(ns)
-		}
 	}
-
-	return out
+	found = append(found, stored...)
+	slices.Sort(found)
+	return slices.Compact(found)
 }
 
-func recoverRunning(
+func cataloguedNamespaces(
 	ctx context.Context,
-	ns domain.Namespace,
-	rt domainRuntime.ArrowRuntime,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	w wizardPkg.Wizard,
-	closeSurface func(ns domain.Namespace),
-) {
-	pid := 0
-	if rt.Execution != nil {
-		pid = rt.Execution.PID
+	listArrows func(
+		ctx context.Context,
+	) ([]models.ArrowView, error),
+) (found []domain.Namespace) {
+	views, err := listArrows(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "crash recovery: list catalog", "err", err)
 	}
-
-	if pid > 0 && w.ProcessAlive(pid) {
-		cmd := runtimecmds.RecordDetached{Namespace: ns}
-		if _, err := axRuntime.SendWait(ctx, cmd); err != nil {
-			slog.WarnContext(
-				ctx,
-				"crash recovery: failed to recover live process",
-				"ns", ns,
-				"pid", pid,
-				"event", cmd.EventName(),
-				"err", err,
-			)
-			return
-		}
-
-		slog.InfoContext(
-			ctx,
-			"crash recovery: recovered live process",
-			"ns", ns,
-			"pid", pid,
-			"event", cmd.EventName(),
-		)
-
-		return
+	for _, view := range views {
+		found = append(found, namespacesOf(view)...)
 	}
-
-	sendRecoverInterrupted(
-		ctx,
-		ns,
-		domain.ArrowStateRunning,
-		axRuntime,
-	)
-	if closeSurface != nil && rt.Execution != nil && rt.Execution.Surface != nil {
-		closeSurface(ns)
-	}
+	return found
 }
 
-func sendRecoverInterrupted(
-	ctx context.Context,
-	ns domain.Namespace,
-	from domain.ArrowState,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-) {
-	if _, err := axRuntime.SendWait(
-		ctx,
-		runtimecmds.RecoverInterrupted{Namespace: ns},
-	); err != nil {
-		slog.WarnContext(
-			ctx,
-			"crash recovery: failed to recover",
-			"ns", ns,
-			"from", from,
-			"err", err,
-		)
-
-		return
+func namespacesOf(
+	view models.ArrowView,
+) []domain.Namespace {
+	found := make([]domain.Namespace, len(view.Versions))
+	for i, version := range view.Versions {
+		found[i] = version.Namespace
 	}
-	slog.InfoContext(
-		ctx,
-		"crash recovery: recovered",
-		"ns", ns,
-		"from", from,
-	)
+	return found
 }

@@ -65,7 +65,7 @@ channels:
 
   runtime:
     address: /v0/runtime
-    description: ArrowRuntime — all arrows. Triggered by runtime.Begin, runtime.Advance, runtime.MarkStopping, runtime.End.
+    description: ArrowRuntime — all arrows. Triggered by every change of a run, of the run beside the arrow, and of the arrow's state.
     messages:
       runtime:
         $ref: '#/components/messages/ArrowRuntimeMessage'
@@ -80,6 +80,20 @@ channels:
       runtime:
         $ref: '#/components/messages/ArrowRuntimeMessage'
 
+  output:
+    address: /v0/runtime/{namespace}/output
+    description: >
+      What one method of one arrow prints. The first message is the tail, what is
+      printed later follows it, and ended is the last message. A connection that
+      closes without ended was cut: connect again. Query: method (execute by
+      default) and tail (200 lines by default, 5000 at most).
+    parameters:
+      namespace:
+        $ref: '#/components/parameters/Namespace'
+    messages:
+      output:
+        $ref: '#/components/messages/OutputMessage'
+
   consoleLogs:
     address: /v0/console/logs
     description: >
@@ -92,6 +106,12 @@ channels:
         $ref: '#/components/messages/ConsoleLogMessage'
 
 operations:
+  receiveOutput:
+    action: receive
+    channel:
+      $ref: '#/channels/output'
+    summary: Output of one method, the tail then live
+
   receiveConsoleLogs:
     action: receive
     channel:
@@ -160,6 +180,12 @@ components:
       payload:
         $ref: '#/components/schemas/ConsoleFrame'
 
+    OutputMessage:
+      name: Output
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OutputEvent'
+
     ArrowRuntimeMessage:
       name: ArrowRuntime
       contentType: application/json
@@ -167,6 +193,25 @@ components:
         $ref: '#/components/schemas/ArrowRuntime'
 
   schemas:
+    OutputEvent:
+      type: object
+      required:
+        - event
+        - method
+        - execution_id
+      properties:
+        event:
+          type: string
+          enum: [output, ended]
+        method:
+          type: string
+          description: The method, without an underscore.
+        execution_id:
+          type: string
+        text:
+          type: string
+          description: What was printed. Only on output.
+
     ConsoleFrame:
       type: object
       required:
@@ -319,6 +364,9 @@ components:
           type:
             - string
             - "null"
+        output:
+          type: string
+          description: The last lines a failed run step printed.
         note:
           type: string
           description: Present on a completed step that did nothing worth failing over, such as an auto expose entry that found nothing to expose.
@@ -383,6 +431,7 @@ components:
             - success
             - failed
             - cancelled
+            - unknown
         steps:
           type: array
           items:
@@ -415,7 +464,7 @@ components:
             - uninstalling
             - removed
             - outdated
-        execution:
+        active_run:
           anyOf:
             - type: "null"
             - $ref: '#/components/schemas/Execution'
@@ -425,6 +474,12 @@ components:
             - type: "null"
             - $ref: '#/components/schemas/LastReturn'
           description: Last completed execution, null if no execution has ever completed
+        side_run:
+          $ref: '#/components/schemas/Execution'
+          description: The method that runs beside the running arrow. Absent when there is none.
+        last_side_return:
+          $ref: '#/components/schemas/LastReturn'
+          description: How the last run beside the arrow ended.
 
     CollectionEvent:
       type: object

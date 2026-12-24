@@ -12,6 +12,7 @@ import (
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/placement"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -122,7 +123,7 @@ func TestRecoverTransients_TellsWhatAnInterruptedRunLeft(
 				func(context.Context) ([]domain.Namespace, error) { return nil, nil },
 				ax,
 				&mocks.Wizard{},
-				runtimeinternal.WithPlacement(apps),
+				runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{Placement: apps, Drains: shutdown.NewGroup()}),
 			)
 
 			got, err := ax.Get(context.Background(), ns.String())

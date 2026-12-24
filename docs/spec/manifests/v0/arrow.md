@@ -321,6 +321,31 @@ An Arrow's **origin** is derived from it: `inferred` when `generator.name` is no
 `declared` otherwise. Hand-written manifests should omit `generator:`; the API reports any
 manifest carrying it as inferred.
 
+### 3.3 `netbridge:` — ports
+
+| Field | Meaning |
+|-------|---------|
+| `name` | The variable steps and the program read the number from, as `${NAME}` |
+| `protocol` | `tcp`, `udp` or `tcp/udp` |
+| `default` | The number to prefer. Another one is given when it is taken, so a program must read the variable. A number the person gives when starting is the one that is used, or the run is refused |
+| `required` | Whether a run is refused when there is no number for it |
+
+A port has a number and, while something needs it, an opening to the internet. The number is
+reserved the first time a method uses the port, belongs to the Arrow under that name for as
+long as the Arrow is there, and is a variable of every method. Whether other computers on the
+internet can reach it depends on what runs:
+
+| Method | Opens |
+|--------|-------|
+| `execute` | Every declared port, except one that a custom method names and the steps of `install`, `update` and `execute` don't |
+| A custom method | The ports its steps name |
+| `install`, `update`, `stop`, `uninstall` | None. A step may still write a number into a file |
+
+A port is open from the moment the run has begun until it has ended, however it ended. A
+client asks the person before a method that opens one, and names the ports, so give them names
+a person can read. A router may refuse: the program then runs as always and can be reached
+from this computer and the local network.
+
 ---
 
 ## 4. Targets
@@ -632,9 +657,16 @@ tools:
 
 ### 7.2 `services:` — runtime service dependencies
 
-`services:` lists service Arrows that must be running alongside this Arrow during execution.
-Declaring an Arrow in `services:` implies install-time installation as well. The same
-namespace must not appear in both `tools:` and `services:` within the same target —
+`services:` lists service Arrows that run alongside this Arrow during execution. They are
+installed with it and nothing more: installing, updating or switching starts none.
+
+Starting the Arrow starts its services first, in the order listed, each after its own. They
+stop when the Arrow has ended, however it ended, unless another running Arrow needs them or
+the person started them. A service that can't be started stops the start. Quiver knows that a
+service runs, not that it is ready to answer: an Arrow that needs an answer from it must wait
+for one itself.
+
+The same namespace must not appear in both `tools:` and `services:` within the same target —
 `ToolsServicesRule` raises `tools_services_overlap`.
 
 ```yaml
@@ -643,7 +675,7 @@ services:
 ```
 
 A target that declares any `services:` must also define both `execute:` and `stop:` —
-otherwise the consumer would have no way to bracket the service's lifetime. This is enforced
+the time between them is when its services run. This is enforced
 by `ServiceConsumerLifecycleRule`.
 
 ### 7.3 `exports:` — named values exposed to dependents
@@ -721,6 +753,7 @@ targets:
 | `path` | yes | `auto` (Quiver resolves the target at install time, see below) or a value starting with `${INSTALL_PATH}` or `${WORKDIR}`. Must not contain `..`. |
 | `icon` | no | Empty (no icon), an `http://`/`https://` URL, or a path starting with `${INSTALL_PATH}` or `${WORKDIR}` with no `..`. `auto` is **not** accepted for `icon` — it is only meaningful for `path`. |
 | `categories` | no | Free-form desktop menu categories. |
+| `process` | no | `desktop` only. The program that is the running app, starting with `${INSTALL_PATH}` or `${WORKDIR}` (on Windows also with the external roots `path` accepts there), with no `..`. See below. |
 
 Per-OS meaning:
 
@@ -737,6 +770,13 @@ Per-OS meaning:
   `~/Applications` if that is not writable; `path` must end in `.app` unless it is `auto`.
   Linux: a `.desktop` file in `~/.local/share/applications`. Windows: a `.lnk` Start Menu
   shortcut under `Programs\Quiver\`.
+
+**`process`.** Quiver notices an app the person opened outside it by comparing the path of each
+running program with the one it placed: the executable of the `.app` on macOS, the resolved
+`path` elsewhere. A name alone never counts. When `path` is a launcher that starts something
+else, or an AppImage that unpacks itself first, the running program has another path, and
+`process` names it. Without it such an app isn't noticed. If an arrow has more than one desktop
+entry, only the first is noticed without `process`.
 
 **`path: auto`.** Resolved against the installed workdir when the entries are applied:
 
@@ -919,6 +959,39 @@ All steps also accept these common fields:
 When `elevated: true`, the command runs with platform-specific privilege escalation (sudo on
 Linux/macOS, UAC on Windows). `elevated` is Overrideable — different platforms can opt in or
 out independently.
+
+Whether the step succeeded is told by the exit code of the command itself. How long it lasts
+depends on the method.
+
+- **In `execute`** the step lasts until the command has ended and nothing it started still runs, or
+  until its `timeout`. So a command that leaves its program in the background (`./server &`,
+  `start /b`, a launcher that ends once the program is up) keeps the arrow running, and a stop ends
+  that program too. The person's default browser is the exception: when the arrow opens a page in
+  it, the browser neither keeps the arrow running nor is it ended with it.
+- **In every other method** the step waits for what the command left behind for 30 seconds at most,
+  and never longer than its `timeout`. After that those programs are left alone, neither ended nor
+  counted, and the method goes on. An uninstaller that hands over to a copy of itself is waited for
+  this way. An app that the arrow placed doesn't hold the step: it is shown as running afterwards.
+
+An earlier step of `execute` that leaves a program behind therefore holds the next one. This never
+reaches its second step while the server runs:
+
+```yaml
+execute:
+  - type: run
+    command: ./server &
+  - type: run
+    command: ./open-window
+```
+
+Start both in one step (`./server & ./open-window`), and the arrow runs until both have ended.
+
+On macOS and Linux a program that detaches itself with `setsid`, as daemons do, isn't seen any
+more: the step can end while it runs, and a stop doesn't reach it. Start such a program in the
+foreground (most have a flag for it, `--foreground` or `--no-daemon`), or end it with a step of your
+own in `stop`. On Windows the same is true of a program that leaves its job
+(`CREATE_BREAKAWAY_FROM_JOB`), and of one that a service, the task scheduler or Explorer starts for
+the command.
 
 ##### `ui`: an interface for as long as the run lives
 
@@ -1118,9 +1191,32 @@ The `signal` value is an enum (`step.SignalKind`):
 
 | Value | Linux / macOS | Windows |
 |-------|---------------|---------|
-| `graceful` | `SIGTERM` | `Stop-Process` |
-| `kill` | `SIGKILL` | `taskkill /F` |
-| `interrupt` | `SIGINT` | `GenerateConsoleCtrlEvent` |
+| `graceful` | `SIGTERM` | The program is ended |
+| `kill` | `SIGKILL` | The program is ended |
+| `interrupt` | `SIGINT` | The program is ended |
+
+Windows can't ask a program to quit from outside. If it has to save something first, use a `run`
+step that tells it so before the `signal` step.
+
+The signal goes to the arrow's program: the process of its `execute` step and what that process
+started.
+
+In `stop:` the step waits for the program to end, and `timeout` is how long: 30 seconds when it
+isn't given. If the program still runs after that, the step has failed. With
+`exit_on_failure: false` the next step runs, so a manifest that wants to insist says so itself:
+
+```yaml
+stop:
+  - type: signal
+    signal: graceful
+    timeout: 10s
+    exit_on_failure: false
+  - type: signal
+    signal: kill
+```
+
+Quiver never ends a program by force on its own. If it still runs after the last step, the stop
+has failed, and the arrow stays `running`.
 
 #### `dependencies` — synthetic, never written by hand
 
@@ -1209,6 +1305,9 @@ methods:
     steps: [steps]           # required
 ```
 
+Clients list custom methods in the order the manifest has them. In a target with a `base:`
+the base's come first, and then the ones the target adds.
+
 ### 9.2 Per-target autonomy
 
 Each target declares only the methods that are meaningful for it. There is no cross-target
@@ -1226,6 +1325,11 @@ other value is `invalid_state`.
 The runtime enforces `available_in` at invocation time — invoking a method from a state not
 in its list returns an error to the caller.
 
+A method invoked while the arrow is `running` runs beside it. The arrow's own run and its ports go
+on untouched, and `signal` steps reach the arrow's process. One method runs beside an arrow at a
+time, and it can't have a step with a `ui` node. When Core stops, such a method is ended and
+recorded as cancelled.
+
 ---
 
 ## 10. Variable resolution pipeline
@@ -1240,8 +1344,8 @@ ones.
 | 1 (lowest) | Built-in runtime variables | `${INSTALL_PATH}`, `${WORKDIR}`, `${ARROW_NAMESPACE}`, `${PLATFORM}`, `${REF}` |
 | 2 | Dependency exports + their built-ins | `${github.com/valve/steamcmd.steamcmd}` |
 | 3 | Manifest-level `variables:` defaults | `variables[].default` |
-| 4 | Netbridge port allocations | Port `name` → allocated port number as string |
-| 5 | Stored variables | Most recent completed execution — answers only: never a built-in such as `${REF}` or a dependency's value, which are computed for every run |
+| 4 | Stored variables | Most recent completed execution — answers only: never a built-in such as `${REF}` or a dependency's value, which are computed for every run |
+| 5 | Ports | Port `name` → its number as string, for every port the Arrow holds |
 | 6 (highest) | User-provided overrides | Key-value pairs from the request body |
 
 ### 10.1 Built-in variables
@@ -1373,7 +1477,7 @@ is a separate `*.go` file under `internal/engine/manifold/ruleset/arrow/`.
 | `timeout_format` | `timeout_format.go` | Every `timeout` matches `^\d+[sm]$` |
 | `method_states` | `method_states.go` | Every `available_in` value is `ready` or `running` |
 | `no_dependencies_step` | `no_dependencies_step.go` | `type: dependencies` may not appear in any manifest step list |
-| `expose_entries` | `expose_entries.go` | Every `expose` entry's `path` is `auto` or workdir-anchored with no `..`; `icon` is empty, an http(s) URL, or workdir-anchored with no `..` (`invalid_expose_icon`); `name` matches `^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`; darwin `desktop` paths end in `.app` unless `auto`; no duplicate `name` within a kind |
+| `expose_entries` | `expose_entries.go` | Every `expose` entry's `path` is `auto` or workdir-anchored with no `..`; `icon` is empty, an http(s) URL, or workdir-anchored with no `..` (`invalid_expose_icon`); `process` is only on `desktop` entries and anchored like `path` (`invalid_process`); `name` matches `^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`; darwin `desktop` paths end in `.app` unless `auto`; no duplicate `name` within a kind |
 | `run_ui` | `run_ui.go` | For the `ui` node of a `run` step: none in `preinstalled`; `listen` and `static` are mutually exclusive; every `listen` kind is `unix` or `pipe` and the list includes `unix` (v0 provisions no pipe); `static` is a local relative path; `path` starts with `/`; `${ARROW_UI_LISTEN}` in a `run` command only when that run's own `ui` listens |
 | `portable_name` | `portable_name.go` | A `portable` step's optional `name` matches `^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`, does not end in a dot, and is not a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, any case, with or without an extension) (`invalid_name`) |
 

@@ -91,6 +91,10 @@ func NewRunner(out io.Writer, format Format, tty bool, opts ...Option) Runner {
 // Theme returns the theme command models must render with.
 func (r Runner) Theme() theme.Theme { return r.theme }
 
+func (r Runner) Format() Format {
+	return r.format
+}
+
 // Run executes m and writes its result in the configured format.
 func (r Runner) Run(ctx context.Context, m CommandModel) error {
 	opts := []tea.ProgramOption{tea.WithContext(ctx), tea.WithOutput(r.out)}

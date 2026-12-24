@@ -31,23 +31,22 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 )
 
+const stoppingParts = 4
+
 type Container struct {
 	Arrow      usecases.ArrowUsecase
 	Runtime    usecases.RuntimeUsecase
+	Output     usecases.OutputUsecase
 	Surface    usecases.SurfaceUsecase
 	Collection usecases.CollectionUsecase
 	Search     usecases.SearchUsecase
-	// Discovery is nil when the container was built without a vault or a
-	// manifold: there is nothing for a discovery pass to parse with or write
-	// to, so the routes report it rather than half-running.
-	Discovery usecases.DiscoveryUsecase
-	Config    usecases.ConfigUsecase
-	Auth      usecases.AuthUsecase
-	Path      usecases.PathUsecase
-	System    usecases.SystemUsecase
-	// Home is nil when the container was built without discovery.
-	Home usecases.HomeUsecase
-	Hub  *hub.Hub
+	Discovery  usecases.DiscoveryUsecase
+	Config     usecases.ConfigUsecase
+	Auth       usecases.AuthUsecase
+	Path       usecases.PathUsecase
+	System     usecases.SystemUsecase
+	Home       usecases.HomeUsecase
+	Hub        *hub.Hub
 
 	repos    *repositories.Container
 	arrowsDB *gormdb.DB
@@ -58,17 +57,9 @@ type Container struct {
 	homeDir  string
 }
 
-// Start recovers any in-flight forget cascade, starts the runtime usecase,
-// promotes the running binary to the stable self-install path, and only then
-// registers this build into its own arrow catalog. Promotion must precede
-// registration: after a self-update the process may be exec'd out of a
-// self-arrow row's vault workdir, and EnsureRegistered removes the rows
-// earlier builds filed under other identities along with their workdirs, so
-// registering first can leave promotion nothing to copy and revert the next
-// cold start to the previous version. Failures beyond the first two
-// steps are logged, not fatal — they must never block a self-update that
-// already succeeded.
-func (c *Container) Start(ctx context.Context) {
+func (c *Container) Start(
+	ctx context.Context,
+) {
 	c.repos.RecoverForgetCascade(ctx)
 	c.Runtime.Start(ctx)
 	c.promoteRunningBinary(ctx)
@@ -77,6 +68,7 @@ func (c *Container) Start(ctx context.Context) {
 		slog.WarnContext(ctx, "app: self-registration failed", "err", err)
 	}
 	c.repos.Arrow.WatchVersions(ctx)
+	c.repos.Runtime.WatchApps(ctx)
 }
 
 // StartRecommendation launches the home refresh loop: it refreshes once at once
@@ -104,7 +96,10 @@ func (c *Container) Shutdown(
 ) error {
 	var errs []error
 
-	c.stopWatchingVersions()
+	c.stopWatching(ctx)
+	if err := c.stopRenewal(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("app container: renewal of ports: %w", err))
+	}
 
 	if err := c.DrainUpdates(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("app container: %w", err))
@@ -125,12 +120,26 @@ func (c *Container) Shutdown(
 	return errors.Join(errs...)
 }
 
-// stopWatchingVersions ends the version check before anything drains: a
-// check writes to both aggregates.
-func (c *Container) stopWatchingVersions() {
+func (c *Container) stopRenewal(
+	ctx context.Context,
+) error {
+	if c.repos == nil {
+		return nil
+	}
+	part, release := shutdown.Share(ctx, stoppingParts)
+	defer release()
+	return c.repos.Runtime.StopRenewal(part)
+}
+
+func (c *Container) stopWatching(
+	ctx context.Context,
+) {
 	if c.repos == nil {
 		return
 	}
+	part, release := shutdown.Share(ctx, stoppingParts)
+	defer release()
+	c.repos.Runtime.StopWatchingApps(part)
 	c.repos.Arrow.StopWatchingVersions()
 }
 
@@ -224,6 +233,7 @@ func New(
 		engines.Wizard,
 		engines.Surface,
 		engines.Netbridge,
+		engines.Transcript,
 		os,
 		h,
 		engines.Providers,
@@ -246,7 +256,7 @@ func New(
 		return nil, fmt.Errorf("app container: hub projections: %w", err)
 	}
 
-	uc, err := usecases.New(repos, engines.Manifold, engines.Vault, engines.Wizard, cfg.stop)
+	uc, err := usecases.New(repos, engines.Manifold, engines.Vault, engines.Wizard, usecases.NewSystemUsecase(cfg.stop, cfg.startedBy))
 	if err != nil {
 		discardRepos(repos, db, deviceDB)
 		return nil, fmt.Errorf("app container: usecases: %w", err)
@@ -274,6 +284,7 @@ func assemble(
 	return &Container{
 		Arrow:      uc.Arrow,
 		Runtime:    uc.Runtime,
+		Output:     uc.Output,
 		Collection: uc.Collection,
 		Search:     uc.Search,
 		Discovery:  uc.Discovery,

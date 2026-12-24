@@ -890,7 +890,9 @@ targets:
 	}
 }
 
-func TestMap_Expose_PopulatesField(t *testing.T) {
+func TestMap_Expose_PopulatesField(
+	t *testing.T,
+) {
 	yamlData := []byte(`
 schema: "arrow@v0"
 metadata:
@@ -904,6 +906,7 @@ targets:
       desktop:
         - name: MyApp
           path: auto
+          process: "${INSTALL_PATH}/lib/real"
           icon: "${INSTALL_PATH}/icon.png"
           categories: [Utility, Development]
     lifecycle:
@@ -926,7 +929,7 @@ targets:
 		t.Fatalf("Expose.Desktop = %+v, want one entry", expose.Desktop)
 	}
 	got := expose.Desktop[0]
-	if got.Name != "MyApp" || got.Path != "auto" || got.Icon != "${INSTALL_PATH}/icon.png" {
+	if got.Name != "MyApp" || got.Path != "auto" || got.Process != "${INSTALL_PATH}/lib/real" || got.Icon != "${INSTALL_PATH}/icon.png" {
 		t.Fatalf("Expose.Desktop[0] = %+v, want MyApp/auto/icon", got)
 	}
 	if len(got.Categories) != 2 || got.Categories[0] != "Utility" || got.Categories[1] != "Development" {

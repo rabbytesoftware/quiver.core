@@ -14,10 +14,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
@@ -31,42 +29,25 @@ const (
 	// about 54s.
 	stopTimeout   = 90 * time.Second
 	healthTimeout = 30 * time.Second
-	// killTimeout is how long a killed daemon gets to disappear before its
-	// binary is replaced. A zombie still counts as alive until its parent, this
-	// process, exits, so it is not waited on for long.
-	killTimeout  = 5 * time.Second
-	pollInterval = 200 * time.Millisecond
+	killTimeout   = 5 * time.Second
+	pollInterval  = 200 * time.Millisecond
 )
 
-// Updater holds what a swap needs from the machine, so a test can replace the
-// processes with fakes.
 type Updater struct {
-	// Self is the path the daemon is started from.
-	Self string
-	// Shutdown asks the running daemon to stop and names it.
-	Shutdown func(ctx context.Context) (dto.ShutdownDTO, error)
-	// Alive reports whether a process exists.
-	Alive func(pid int) bool
-	// Listening reports whether anything accepts connections on the socket.
+	Self      string
+	Shutdown  func(ctx context.Context) (dto.ShutdownDTO, error)
+	Alive     func(pid int) bool
 	Listening func(ctx context.Context) bool
-	// Healthy reports whether the daemon answers its health check.
-	Healthy func(ctx context.Context) bool
-	// Start launches a detached daemon and returns its pid.
-	Start func(exe string, args []string) (int, error)
-	// Kill ends a process this updater started.
-	Kill func(pid int)
-	// Started, when set, is told the pid of every daemon left running.
-	Started func(pid int)
-	// Socket names the socket Shutdown talks to, for error messages.
-	Socket string
+	Health    func(ctx context.Context) error
+	Start     func(exe string, args []string, startedBy string) (Daemon, error)
+	Started   func(pid int)
+	Socket    string
 
 	StopTimeout   time.Duration
 	HealthTimeout time.Duration
 	Poll          time.Duration
 }
 
-// New builds an Updater for the daemon listening on socket and started from
-// self.
 func New(
 	socket string,
 	self string,
@@ -89,73 +70,23 @@ func New(
 			_ = conn.Close()
 			return true
 		},
-		Healthy: func(ctx context.Context) bool { return c.Health(ctx) == nil },
-		Start:   startDetached,
-		Kill: func(pid int) {
-			if proc, err := os.FindProcess(pid); err == nil {
-				_ = proc.Kill()
-			}
-		},
+		Health:        c.Health,
+		Start:         startDetached,
 		StopTimeout:   stopTimeout,
 		HealthTimeout: healthTimeout,
 		Poll:          pollInterval,
 	}, nil
 }
 
-// Detach starts the update as a process of its own, with no stdio so the
-// caller's run step sees both pipes close and ends, and returns at once.
-func Detach(
-	exe string,
-	args ...string,
-) error {
-	_, err := launch(exe, args, detachAttempts())
-	return err
-}
-
-func startDetached(
-	exe string,
-	args []string,
-) (int, error) {
-	return launch(exe, args, detachAttempts())
-}
-
-// launch starts exe with the first attributes that let it start: a detach
-// that asks for more (leaving a job on Windows) may be refused where a plainer
-// one is not.
-func launch(
-	exe string,
-	args []string,
-	attempts []*syscall.SysProcAttr,
-) (int, error) {
-	var errs []error
-	for _, attrs := range attempts {
-		cmd := exec.Command(exe, args...) // #nosec G204 G702 -- this binary's own path, or the daemon's own recorded command line
-		cmd.SysProcAttr = attrs
-		if err := cmd.Start(); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		pid := cmd.Process.Pid
-		return pid, cmd.Process.Release()
-	}
-	return 0, fmt.Errorf("selfupdate: start %s: %w", exe, errors.Join(errs...))
-}
-
-// Run replaces the daemon's binary with newBin. The new binary is opened
-// first: the file may be removed while the daemon is still shutting down.
-//
-// Nothing is swapped until the old daemon is gone. After that every failure
-// puts the old binary back and starts it again, so the machine is never left
-// without a daemon because an update did not take.
 func (u *Updater) Run(
 	ctx context.Context,
 	newBin string,
 ) error {
-	src, err := os.Open(newBin) // #nosec G304 -- the path the update's own fetch step wrote
+	src, err := os.Open(newBin)
 	if err != nil {
 		return fmt.Errorf("selfupdate: open new binary: %w", err)
 	}
-	defer src.Close() //nolint:errcheck // read only
+	defer func() { _ = src.Close() }()
 
 	proc, err := u.Shutdown(ctx)
 	if err != nil {
@@ -173,7 +104,7 @@ func (u *Updater) Run(
 		return errors.Join(err, u.restart(proc))
 	}
 
-	if err := u.startAndCheck(ctx, proc.Args); err != nil {
+	if err := u.startAndCheck(ctx, proc); err != nil {
 		return errors.Join(err, u.rollback(ctx, aside, proc))
 	}
 
@@ -195,19 +126,45 @@ func (u *Updater) waitGone(
 
 func (u *Updater) startAndCheck(
 	ctx context.Context,
-	args []string,
+	proc dto.ShutdownDTO,
 ) error {
-	pid, err := u.Start(u.Self, args)
+	started, err := u.Start(u.Self, proc.Args, proc.StartedBy)
 	if err != nil {
 		return err
 	}
-	if !u.poll(ctx, u.HealthTimeout, func() bool { return u.Healthy(ctx) }) {
-		u.Kill(pid)
-		u.poll(ctx, killTimeout, func() bool { return !u.Alive(pid) })
-		return fmt.Errorf("selfupdate: new daemon %d not healthy after %s", pid, u.HealthTimeout)
+	if err := u.awaitHealth(ctx); err != nil {
+		started.End(killTimeout)
+		return fmt.Errorf("selfupdate: new daemon %d not healthy: %w", started.PID(), err)
 	}
-	u.recorded(pid)
+	u.recorded(started)
 	return nil
+}
+
+func (u *Updater) awaitHealth(
+	ctx context.Context,
+) error {
+	deadline := time.Now().Add(u.HealthTimeout)
+	for {
+		err := u.Health(ctx)
+		if err == nil {
+			return nil
+		}
+		deadline = u.extended(deadline, err)
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return err
+		}
+		time.Sleep(u.Poll)
+	}
+}
+
+func (u *Updater) extended(
+	deadline time.Time,
+	silence error,
+) time.Time {
+	if !client.IsStarting(silence) {
+		return deadline
+	}
+	return time.Now().Add(u.HealthTimeout)
 }
 
 // poll reports whether cond became true before timeout.
@@ -226,10 +183,6 @@ func (u *Updater) poll(
 	return true
 }
 
-// swap moves the current binary aside and puts src in its place. The copy goes
-// to a temporary name in the same directory first, so the final step is one
-// rename and cannot leave a half-written binary at the self path. It returns
-// the aside path, empty when there was nothing to move.
 func (u *Updater) swap(
 	src io.Reader,
 ) (string, error) {
@@ -240,7 +193,7 @@ func (u *Updater) swap(
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(staged) //nolint:errcheck // already gone once it replaced the self path
+	defer func() { _ = os.Remove(staged) }()
 
 	aside := ""
 	if _, err := os.Stat(u.Self); err == nil {
@@ -266,7 +219,7 @@ func stage(
 	}
 	_, copyErr := io.Copy(tmp, src)
 	closeErr := tmp.Close()
-	chmodErr := os.Chmod(tmp.Name(), 0o755) // #nosec G302 -- the staged file becomes the daemon's executable
+	chmodErr := os.Chmod(tmp.Name(), 0o755)
 	if err := errors.Join(copyErr, closeErr, chmodErr); err != nil {
 		_ = os.Remove(tmp.Name())
 		return "", fmt.Errorf("selfupdate: stage new binary: %w", err)
@@ -311,18 +264,18 @@ func (u *Updater) rollback(
 func (u *Updater) restart(
 	proc dto.ShutdownDTO,
 ) error {
-	pid, err := u.Start(proc.Exe, proc.Args)
+	started, err := u.Start(proc.Exe, proc.Args, proc.StartedBy)
 	if err != nil {
 		return err
 	}
-	u.recorded(pid)
+	u.recorded(started)
 	return nil
 }
 
 func (u *Updater) recorded(
-	pid int,
+	started Daemon,
 ) {
 	if u.Started != nil {
-		u.Started(pid)
+		u.Started(started.PID())
 	}
 }

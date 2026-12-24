@@ -515,7 +515,7 @@ There is no version upcasting — an unknown version returns an error and the ma
 `arrow/v0/mapper.go` walks the YAML struct (`arrowV0`) and produces:
 
 - A `*domain.Arrow` carrying only the version-independent shell: metadata, variables, netbridge ports. `Targets` is left empty — the compiler fills it.
-- A `map[string]PrecompiledTarget` keyed by the YAML target key (`*`, `linux/*`, `linux/amd64`, `_base`, etc.). Each `PrecompiledTarget` keeps `base`, requirements, tools, services, exports as `Overrideable[string]`, lifecycle (with overrideables), and methods.
+- A `map[string]PrecompiledTarget` keyed by the YAML target key (`*`, `linux/*`, `linux/amd64`, `_base`, etc.). Each `PrecompiledTarget` keeps `base`, requirements, tools, services, exports as `Overrideable[string]`, lifecycle (with overrideables), and methods with the order the file has them in (`methods_v0.go` reads the YAML mapping itself, because a Go map would lose it).
 - Pre-refactor manifests (no top-level `targets:`) are rejected with an explanatory error; there is no migration shim.
 - Step kinds: `run`, `fetch`, `signal`. The synthetic `dependencies` step is rejected if seen in a manifest — the runtime injects it.
 
@@ -530,7 +530,7 @@ For a given OS:
 3. **Rank by specificity** — `*` = 1, glob containing `*` = 2, exact = 3. Higher wins.
 4. **Tie at the top rank** is `AmbiguousTargetError` — fail compile.
 5. **No match** is `ErrNoTargetForOS` — silently omitted from `Targets` (some OSes simply aren't supported).
-6. **Flatten the base chain** — walk `base:` references depth-first, merging parent into child (requirements field-wise, namespaces child-wins, exports/methods merged maps, step lists child-wins-if-non-nil). Cycles produce a hard error.
+6. **Flatten the base chain** — walk `base:` references depth-first, merging parent into child (requirements field-wise, namespaces child-wins, exports/methods merged maps, step lists child-wins-if-non-nil). In the order of the methods the parent's come first and then the ones the child adds. Cycles produce a hard error.
 7. **Resolve overrideables** — for each `Overrideable[T]`, run the same specificity algorithm against the OS, falling back to `Default` when nothing matches. Tools/services become `DependencyEdge` carrying their `Constraint` from `namespace@ref`. A step's fields go through the same algorithm and keep only the chosen value, as a `Default` with no OS keys, so nothing later can resolve them for another OS.
 
 | Package | What it does |

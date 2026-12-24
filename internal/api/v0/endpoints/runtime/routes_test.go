@@ -15,7 +15,9 @@ import (
 
 func stubWS(c *gin.Context) { c.Status(http.StatusOK) }
 
-func TestRegister_MountsAllRoutes(t *testing.T) {
+func TestRegister_MountsAllRoutes(
+	t *testing.T,
+) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.UseRawPath = true
@@ -26,7 +28,7 @@ func TestRegister_MountsAllRoutes(t *testing.T) {
 			State: domain.ArrowStateReady,
 		},
 	}
-	Register(r.Group(""), svc, stubWS)
+	Register(r.Group(""), svc, &mocks.OutputService{}, stubWS, stubWS)
 
 	routes := []struct {
 		method string
@@ -45,12 +47,14 @@ func TestRegister_MountsAllRoutes(t *testing.T) {
 	}
 }
 
-func TestRegister_GetWithoutUpgradeServesREST(t *testing.T) {
+func TestRegister_GetWithoutUpgradeServesREST(
+	t *testing.T,
+) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.UseRawPath = true
 	r.UnescapePathValues = true
-	Register(r.Group(""), &mocks.RuntimeService{}, stubWS)
+	Register(r.Group(""), &mocks.RuntimeService{}, &mocks.OutputService{}, stubWS, stubWS)
 
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/runtime", nil))
@@ -59,7 +63,9 @@ func TestRegister_GetWithoutUpgradeServesREST(t *testing.T) {
 	assert.Contains(t, w.Body.String(), `"success":true`)
 }
 
-func TestRegister_GetNsWithoutUpgradeServesREST(t *testing.T) {
+func TestRegister_GetNsWithoutUpgradeServesREST(
+	t *testing.T,
+) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.UseRawPath = true
@@ -70,7 +76,7 @@ func TestRegister_GetNsWithoutUpgradeServesREST(t *testing.T) {
 			State: domain.ArrowStateReady,
 		},
 	}
-	Register(r.Group(""), svc, stubWS)
+	Register(r.Group(""), svc, &mocks.OutputService{}, stubWS, stubWS)
 
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/runtime/github.com%2Fuser%2Frepo", nil))
@@ -79,20 +85,35 @@ func TestRegister_GetNsWithoutUpgradeServesREST(t *testing.T) {
 	assert.Contains(t, w.Body.String(), `"state":"ready"`)
 }
 
-func TestRegister_GetWithUpgradeServesWS(t *testing.T) {
+func TestRegister_GetWithUpgradeServesWS(
+	t *testing.T,
+) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.UseRawPath = true
 	r.UnescapePathValues = true
-	Register(r.Group(""), &mocks.RuntimeService{}, func(c *gin.Context) {
-		c.String(http.StatusTeapot, "ws-handler")
-	})
+	Register(r.Group(""), &mocks.RuntimeService{}, &mocks.OutputService{}, answers("runtime"), answers("output"))
 
-	req := httptest.NewRequest(http.MethodGet, "/runtime", nil)
-	req.Header.Set("Upgrade", "websocket")
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	for path, want := range map[string]string{
+		"/runtime": "runtime", "/runtime/github.com%2Fuser%2Frepo": "runtime",
+		"/runtime/github.com%2Fuser%2Frepo/output": "output",
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Upgrade", "websocket")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
 
-	assert.Equal(t, http.StatusTeapot, w.Code)
-	assert.Equal(t, "ws-handler", w.Body.String())
+		assert.Equal(t, http.StatusTeapot, w.Code)
+		assert.Equal(t, want, w.Body.String())
+	}
+}
+
+func answers(
+	name string,
+) gin.HandlerFunc {
+	return func(
+		c *gin.Context,
+	) {
+		c.String(http.StatusTeapot, name)
+	}
 }

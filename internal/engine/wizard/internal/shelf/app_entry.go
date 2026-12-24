@@ -26,24 +26,39 @@ func (s *shelf) AppEntry(
 	if err != nil {
 		return "", err
 	}
-	clean := filepath.Clean(workdir)
-	if ownership.WorkdirOwner(l.Namespaces, clean) == "" {
-		return "", ErrNotAWorkdir
-	}
-
-	data, err := os.ReadFile(filepath.Join(clean, appMarker)) // #nosec G304 -- the shelf's own marker inside a validated workdir
+	target, err := appTarget(l, filepath.Clean(workdir))
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrNoApp, err)
-	}
-	target := filepath.Clean(strings.TrimSpace(string(data)))
-	if !appAllowed(l, clean, target) {
-		return "", fmt.Errorf("%w: %s is outside the arrow", ErrNoApp, target)
+		return "", err
 	}
 	exe, err := appExecutable(target)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNoApp, err)
 	}
 	return exe, nil
+}
+
+func appTarget(
+	l models.Layout,
+	workdir string,
+) (string, error) {
+	if ownership.WorkdirOwner(l.Namespaces, workdir) == "" {
+		return "", ErrNotAWorkdir
+	}
+	root, err := os.OpenRoot(workdir)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNoApp, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	data, err := root.ReadFile(appMarker)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNoApp, err)
+	}
+	target := filepath.Clean(strings.TrimSpace(string(data)))
+	if !appAllowed(l, workdir, target) {
+		return "", fmt.Errorf("%w: %s is outside the arrow", ErrNoApp, target)
+	}
+	return target, nil
 }
 
 func (s *shelf) recordApp(
@@ -82,16 +97,29 @@ func appAllowed(
 	if workfs.Inside(workdir, target) {
 		return true
 	}
-	for _, dir := range l.External {
-		if _, ok := fsguard.ResolveInside(dir, target); ok && fsguard.HasSuffixFold(target, ".exe") {
-			return true
-		}
+	if isExternal(l, target) {
+		return true
 	}
 	if !strings.EqualFold(filepath.Ext(target), models.BundleExt) {
 		return false
 	}
 	for _, apps := range l.Apps {
 		if filepath.Dir(target) == filepath.Clean(apps) {
+			return true
+		}
+	}
+	return false
+}
+
+func isExternal(
+	l models.Layout,
+	target string,
+) bool {
+	if !fsguard.HasSuffixFold(target, ".exe") {
+		return false
+	}
+	for _, dir := range l.External {
+		if _, ok := fsguard.ResolveInside(dir, target); ok {
 			return true
 		}
 	}

@@ -3,7 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
-	"log/slog"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -25,6 +25,7 @@ type Runner interface {
 	Run(
 		ctx context.Context,
 		req models.RunRequest,
+		target models.Target,
 		exec *models.ExecutionImpl,
 	) domainRuntime.ExecutionOutcome
 	Execute(
@@ -39,6 +40,7 @@ type runner struct {
 	dispatch map[domainstep.StepType]dispatchFn
 	shelf    shelf.Shelf
 	exposer  stepexpose.Handler
+	patience time.Duration
 }
 
 func New(
@@ -46,16 +48,18 @@ func New(
 	sh shelf.Shelf,
 	depExec stepdeps.Executor,
 	extractMaxBytes int64,
+	patience time.Duration,
 ) Runner {
 	r := &runner{
 		dispatch: make(map[domainstep.StepType]dispatchFn),
 		shelf:    sh,
 		exposer:  stepexpose.NewHandler(sh),
+		patience: patience,
 	}
 
 	adapt(r.dispatch, domainstep.StepTypeRun, steprun.NewHandler(rt))
 	adapt(r.dispatch, domainstep.StepTypeFetch, stepdownload.NewHandler())
-	adapt(r.dispatch, domainstep.StepTypeSignal, stepsignal.NewHandler(rt))
+	adapt(r.dispatch, domainstep.StepTypeSignal, stepsignal.NewHandler())
 	adapt(r.dispatch, domainstep.StepTypeDependencies, stepdeps.NewHandler(depExec))
 	adapt(r.dispatch, domainstep.StepTypeExtract, stepextract.NewHandler(extractMaxBytes))
 	adapt(r.dispatch, domainstep.StepTypePortable, stepportable.NewHandler(extractMaxBytes))
@@ -67,63 +71,11 @@ func New(
 func (r *runner) Run(
 	ctx context.Context,
 	req models.RunRequest,
+	target models.Target,
 	exec *models.ExecutionImpl,
 ) domainRuntime.ExecutionOutcome {
-	outcome := domainRuntime.ExecutionOutcomeSuccess
-	for i := 0; i < len(req.Steps) && outcome == domainRuntime.ExecutionOutcomeSuccess; {
-		i, outcome = r.runFrom(ctx, req, i, exec)
-	}
-
-	if outcome == domainRuntime.ExecutionOutcomeSuccess && ctx.Err() != nil {
-		return domainRuntime.ExecutionOutcomeCancelled
-	}
-	return outcome
-}
-
-func (r *runner) runFrom(
-	ctx context.Context,
-	req models.RunRequest,
-	i int,
-	exec *models.ExecutionImpl,
-) (int, domainRuntime.ExecutionOutcome) {
-	if ctx.Err() != nil {
-		return i, domainRuntime.ExecutionOutcomeCancelled
-	}
-
-	batch := leadingExposeSteps(req.Steps[i:])
-	if len(batch) == 0 {
-		return i + 1, r.runStep(ctx, req, i, exec)
-	}
-
-	r.expose(ctx, req, i, batch, exec)
-	return i + len(batch), domainRuntime.ExecutionOutcomeSuccess
-}
-
-func (r *runner) runStep(
-	ctx context.Context,
-	req models.RunRequest,
-	i int,
-	exec *models.ExecutionImpl,
-) domainRuntime.ExecutionOutcome {
-	s := req.Steps[i]
-	exec.Emit(models.Event{Kind: models.EventKindStepStarted, StepIndex: i})
-	err := r.Execute(ctx, req, s, exec.Emit)
-
-	if err == nil {
-		exec.Emit(models.Event{Kind: models.EventKindStepCompleted, StepIndex: i})
-		return domainRuntime.ExecutionOutcomeSuccess
-	}
-
-	if ctx.Err() != nil {
-		return domainRuntime.ExecutionOutcomeCancelled
-	}
-
-	exec.Emit(models.Event{Kind: models.EventKindStepFailed, StepIndex: i, Err: err})
-	if s.ExitOnFailure() {
-		return domainRuntime.ExecutionOutcomeFailed
-	}
-	slog.WarnContext(ctx, "wizard: non-fatal step failed", "ns", req.Namespace, "step", i, "type", s.Type(), "err", err)
-	return domainRuntime.ExecutionOutcomeSuccess
+	run := &run{runner: r, req: req, target: target, exec: exec}
+	return run.steps(ctx)
 }
 
 func (r *runner) Execute(
@@ -132,16 +84,68 @@ func (r *runner) Execute(
 	s domainstep.Step,
 	emit func(models.Event),
 ) error {
+	return r.execute(ctx, r.stepRequest(req, nil, emit), s)
+}
+
+func (r *runner) execute(
+	ctx context.Context,
+	sr wizstep.Request,
+	s domainstep.Step,
+) error {
 	fn, ok := r.dispatch[s.Type()]
 	if !ok {
 		return models.ErrUnknownStepType
 	}
-
-	sr := stepRequest(req, emit)
+	sr.Own = r.shelf.Own(ctx, sr.WorkDir)
 	if err := r.provisionApp(ctx, &sr, s); err != nil {
 		return err
 	}
 	return fn(ctx, sr, s)
+}
+
+func (r *runner) stepRequest(
+	req models.RunRequest,
+	target models.Target,
+	emit func(
+		models.Event,
+	),
+) wizstep.Request {
+	return wizstep.Request{
+		NSKey:   req.Namespace.String(),
+		WorkDir: req.WorkDir,
+		Vars:    req.Variables,
+		OSArch:  domain.CurrentOS(),
+		Target:  target,
+		Output:  req.Output.File,
+		Emit:    emit,
+		Placed: func(ctx context.Context) []string {
+			return r.shelf.Expected(ctx, req.WorkDir, desktopOf(req.Steps))
+		},
+		Patience: r.patienceOf(req.Method),
+	}
+}
+
+func (r *runner) patienceOf(
+	method string,
+) time.Duration {
+	if method == domain.MethodExecute {
+		return 0
+	}
+	return r.patience
+}
+
+func desktopOf(
+	steps []domainstep.Step,
+) []domain.ExposeEntry {
+	var entries []domain.ExposeEntry
+	for _, s := range steps {
+		expose, isExpose := s.(domainstep.ExposeStep)
+		if !isExpose || expose.Kind != string(domain.ExposeKindDesktop) {
+			continue
+		}
+		entries = append(entries, domain.ExposeEntry{Name: expose.Name, Path: expose.Path})
+	}
+	return entries
 }
 
 func (r *runner) provisionApp(
@@ -163,72 +167,6 @@ func (r *runner) provisionApp(
 	vars[domain.VarArrowApp] = app
 	sr.Vars = vars
 	return nil
-}
-
-func stepRequest(
-	req models.RunRequest,
-	emit func(models.Event),
-) wizstep.Request {
-	return wizstep.Request{
-		NSKey:   req.Namespace.String(),
-		WorkDir: req.WorkDir,
-		Vars:    req.Variables,
-		OSArch:  domain.CurrentOS(),
-		PID:     req.PID,
-		Emit:    emit,
-	}
-}
-
-func leadingExposeSteps(
-	steps []domainstep.Step,
-) []domainstep.ExposeStep {
-	var batch []domainstep.ExposeStep
-	next, ok := exposeStepAt(steps, 0)
-	for ok {
-		batch = append(batch, next)
-		next, ok = exposeStepAt(steps, len(batch))
-	}
-	return batch
-}
-
-func exposeStepAt(
-	steps []domainstep.Step,
-	i int,
-) (domainstep.ExposeStep, bool) {
-	if i >= len(steps) {
-		return domainstep.ExposeStep{}, false
-	}
-	s, ok := steps[i].(domainstep.ExposeStep)
-	return s, ok
-}
-
-func (r *runner) expose(
-	ctx context.Context,
-	req models.RunRequest,
-	first int,
-	batch []domainstep.ExposeStep,
-	exec *models.ExecutionImpl,
-) {
-	results := r.exposer.Expose(ctx, stepRequest(req, exec.Emit), batch)
-	for k, res := range results {
-		reportExposed(ctx, req, first+k, res, exec)
-	}
-}
-
-func reportExposed(
-	ctx context.Context,
-	req models.RunRequest,
-	i int,
-	res stepexpose.Result,
-	exec *models.ExecutionImpl,
-) {
-	exec.Emit(models.Event{Kind: models.EventKindStepStarted, StepIndex: i})
-	if res.Err == nil {
-		exec.Emit(models.Event{Kind: models.EventKindStepCompleted, StepIndex: i, Note: res.Note})
-		return
-	}
-	exec.Emit(models.Event{Kind: models.EventKindStepFailed, StepIndex: i, Err: res.Err})
-	slog.WarnContext(ctx, "wizard: expose step failed", "ns", req.Namespace, "step", i, "err", res.Err)
 }
 
 func adapt[S domainstep.Step](

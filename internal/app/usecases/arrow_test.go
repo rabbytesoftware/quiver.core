@@ -409,6 +409,61 @@ func TestArrowGetDetail_WithoutRuntime(t *testing.T) {
 	}
 }
 
+func TestArrowGetDetail_Methods(
+	t *testing.T,
+) {
+	installed := domain.Arrow{Namespace: "test/arrow@v1"}
+	unreadable := errors.New("graph")
+	testCases := []struct {
+		name    string
+		methods []domain.MethodEntry
+		err     error
+	}{
+		{name: "listed", methods: []domain.MethodEntry{{Name: domain.MethodInstall}, {Name: "backup"}}},
+		{name: "unreadable", err: unreadable},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var asked domain.Arrow
+			lc := lifecycleAnswering(&asked, tc.methods, tc.err)
+
+			detail, err := NewArrowUsecase(arrowShowing(installed), &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc).GetDetail(t.Context(), "test/arrow")
+
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, installed, asked)
+			assert.Equal(t, tc.methods, methodsOf(detail))
+		})
+	}
+}
+
+func arrowShowing(
+	arrow domain.Arrow,
+) *ucmocks.MockArrow {
+	return &ucmocks.MockArrow{GetDetailFn: func(context.Context, domain.Namespace) (*models.ArrowDetailView, error) {
+		return &models.ArrowDetailView{Metadata: arrow}, nil
+	}}
+}
+
+func lifecycleAnswering(
+	asked *domain.Arrow,
+	methods []domain.MethodEntry,
+	err error,
+) *ucmocks.MockLifecycle {
+	return &ucmocks.MockLifecycle{MethodsFn: func(_ context.Context, arrow domain.Arrow) ([]domain.MethodEntry, error) {
+		*asked = arrow
+		return methods, err
+	}}
+}
+
+func methodsOf(
+	detail *models.ArrowDetailDTO,
+) []domain.MethodEntry {
+	if detail == nil {
+		return nil
+	}
+	return detail.Methods
+}
+
 func TestArrowGetDetail_GetDetailError(t *testing.T) {
 	expected := errors.New("detail error")
 	a := &ucmocks.MockArrow{
@@ -767,6 +822,51 @@ func TestArrowRemove_DependentsUnreadable(
 	assert.ErrorIs(t, err, broken)
 	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
 }
+
+func TestArrowRemove_MethodRunsBeside_IsRefused(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		row  *domainRuntime.ArrowRuntime
+		fail error
+		want error
+	}{
+		"a method still runs": {
+			row:  &domainRuntime.ArrowRuntime{SideRun: &domainRuntime.Execution{Method: "backup"}},
+			want: apperrors.ErrMethodRunning,
+		},
+		"the runtime can't be read": {fail: errBeside, want: errBeside},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			rt := &ucmocks.MockRuntime{GetRuntimeFn: answers(tc.row, tc.fail)}
+
+			err := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, rt).Remove(t.Context(), "test/arrow@v1")
+
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func answers(
+	row *domainRuntime.ArrowRuntime,
+	err error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return row, err
+	}
+}
+
+var errBeside = errors.New("read failed")
 
 type measuredArrow struct {
 	ucmocks.MockArrow

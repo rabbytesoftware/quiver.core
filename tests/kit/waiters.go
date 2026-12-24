@@ -16,11 +16,18 @@
 package kit
 
 import (
+	"context"
 	"fmt"
+	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	outputdto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 )
 
 // pollTick is the retry cadence of the REST-backed waiters in this file. It is a
@@ -123,4 +130,92 @@ func WaitForLastReturn(
 			return detail.LastReturn != nil && len(detail.LastReturn.Steps) >= minSteps
 		},
 	)
+}
+
+func WaitForRuntime(
+	t *testing.T,
+	tc *TypedClient,
+	ns string,
+	want string,
+	timeout time.Duration,
+	cond func(
+		rt dto.ArrowRuntimeDTO,
+	) bool,
+) dto.ArrowRuntimeDTO {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	changed, leave := tc.states.subscribe()
+	defer leave()
+
+	rt, status := tc.Runtime(ns)
+	for status != http.StatusOK || !cond(rt) {
+		require.True(t, isTold(ctx, changed, nil),
+			"WaitForRuntime(%s): timeout after %s waiting for %s (last: status=%d %+v)", ns, timeout, want, status, rt)
+		rt, status = tc.Runtime(ns)
+	}
+	return rt
+}
+
+func WaitForOutput(
+	t *testing.T,
+	tc *TypedClient,
+	ns string,
+	method string,
+	want string,
+	timeout time.Duration,
+) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	changed, leave := tc.states.subscribe()
+	defer leave()
+
+	for !tc.prints(ctx, ns, method, want) {
+		require.True(t, isTold(ctx, changed, nil),
+			"WaitForOutput(%s %s): timeout after %s waiting for %q", ns, method, timeout, want)
+	}
+}
+
+func (tc *TypedClient) prints(
+	ctx context.Context,
+	ns string,
+	method string,
+	want string,
+) bool {
+	conn, err := tc.raw.DialOutput(ns, method)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = conn.Close() }()
+	expires, _ := ctx.Deadline()
+	if err := conn.SetReadDeadline(expires); err != nil {
+		return false
+	}
+
+	printed := ""
+	for !strings.Contains(printed, want) {
+		var event outputdto.EventDTO
+		if err := conn.ReadJSON(&event); err != nil || event.Text == nil {
+			return false
+		}
+		printed += *event.Text
+	}
+	return true
+}
+
+func (w *stateWatcher) subscribe() (<-chan struct{}, func()) {
+	changed := make(chan struct{}, 1)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.subs = append(w.subs, changed)
+	return changed, func() { w.unsubscribe(changed) }
+}
+
+func (w *stateWatcher) unsubscribe(
+	changed chan struct{},
+) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.subs = slices.DeleteFunc(w.subs, func(other chan struct{}) bool { return other == changed })
 }

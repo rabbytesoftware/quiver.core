@@ -1,0 +1,28 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.stubborn-service
+  description: Arrow whose program goes on when it is asked to quit
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          command: echo installed
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+      update:
+        - type: run
+          command: echo updated
+          title: Update
+      execute:
+        - type: run
+          command: trap '' TERM; echo serving; exec sleep 3600
+          title: Serve
+      stop:
+        - type: signal
+          signal: graceful
+          timeout: 1s
+          title: Ask

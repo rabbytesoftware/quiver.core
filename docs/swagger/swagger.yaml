@@ -26,6 +26,8 @@ definitions:
     type: object
   config.Arrows:
     properties:
+      app_watch_interval:
+        type: string
       auto_retry:
         $ref: '#/definitions/config.ArrowAutoRetry'
       extract_max_bytes:
@@ -80,6 +82,14 @@ definitions:
       ephemeral_port_start:
         maximum: 65535
         minimum: 1
+        type: integer
+      lease:
+        type: string
+    type: object
+  config.Output:
+    properties:
+      max_bytes:
+        minimum: 2
         type: integer
     type: object
   config.Recommendation:
@@ -293,6 +303,8 @@ definitions:
         type: string
       path:
         type: string
+      process:
+        type: string
     type: object
   domain.Method:
     properties:
@@ -323,6 +335,10 @@ definitions:
         $ref: '#/definitions/domain.Expose'
       lifecycle:
         $ref: '#/definitions/domain.TargetLifecycle'
+      method_order:
+        items:
+          type: string
+        type: array
       methods:
         additionalProperties:
           $ref: '#/definitions/domain.Method'
@@ -1036,6 +1052,8 @@ definitions:
         type: string
       pid:
         type: integer
+      started_by:
+        type: string
     type: object
   dto.StepProgressDTO:
     properties:
@@ -1126,6 +1144,8 @@ definitions:
         $ref: '#/definitions/config.Manifold'
       netbridge:
         $ref: '#/definitions/config.Netbridge'
+      output:
+        $ref: '#/definitions/config.Output'
       recommendation:
         $ref: '#/definitions/config.Recommendation'
       search:
@@ -1140,6 +1160,15 @@ definitions:
       label:
         type: string
       plural:
+        type: string
+    type: object
+  health.DTO:
+    properties:
+      reason:
+        type: string
+      started_by:
+        type: string
+      status:
         type: string
     type: object
   libs.ErrResponse:
@@ -1236,6 +1265,19 @@ definitions:
     - ProtocolTCP
     - ProtocolUDP
     - ProtocolTCPUDP
+  output.DTO:
+    properties:
+      execution_id:
+        type: string
+      method:
+        type: string
+      running:
+        type: boolean
+      text:
+        type: string
+      truncated:
+        type: boolean
+    type: object
   platform.DTO:
     properties:
       platform:
@@ -1264,6 +1306,8 @@ definitions:
         $ref: '#/definitions/config.Manifold'
       netbridge:
         $ref: '#/definitions/config.Netbridge'
+      output:
+        $ref: '#/definitions/config.Output'
       recommendation:
         $ref: '#/definitions/config.Recommendation'
       search:
@@ -2327,16 +2371,22 @@ paths:
       - console
   /health:
     get:
-      description: Returns {"status":"ok"} when the daemon is running.
+      description: Returns {"status":"ok"} once Core is ready. From the moment Core
+        answers at all until then it returns 503 with {"status":"starting","reason":"..."},
+        where reason says what it waits for. On the local socket both answers also
+        carry started_by, the id the program that started Core gave it, when it gave
+        one. Neither answer has the envelope of the other endpoints.
       produces:
       - application/json
       responses:
         "200":
-          description: Daemon is healthy
+          description: Core is ready
           schema:
-            additionalProperties:
-              type: string
-            type: object
+            $ref: '#/definitions/health.DTO'
+        "503":
+          description: Core is starting
+          schema:
+            $ref: '#/definitions/health.DTO'
       summary: Health check
       tags:
       - system
@@ -2499,7 +2549,9 @@ paths:
             $ref: '#/definitions/libs.ErrResponse'
         "422":
           description: State violation, e.g. an update while the previous one is still
-            settling, or a start of an arrow that installed no app (no_app)
+            settling, a service of the arrow could not be started, the arrow installed
+            no app to start (no_app), or a port number that was asked for is already
+            in use
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "500":
@@ -2507,6 +2559,49 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Execute method
+      tags:
+      - runtime
+  /runtime/{ns}/output:
+    get:
+      description: Returns what the last run of a method printed, normal and error
+        output together, in the order it was written. Without method, the last run
+        of execute. Use the WebSocket upgrade on the same route to follow a run while
+        it prints.
+      parameters:
+      - description: Arrow namespace
+        in: path
+        name: ns
+        required: true
+        type: string
+      - description: Method name (default execute)
+        in: query
+        name: method
+        type: string
+      - description: How many of the last lines (default 200, at most 5000)
+        in: query
+        name: tail
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/output.DTO'
+              type: object
+        "404":
+          description: Arrow not found, or the method never ran (output_not_found)
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Read output
       tags:
       - runtime
   /search:

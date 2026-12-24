@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/placement"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -24,5 +25,26 @@ type CatalogHooks struct {
 	) ([]domainStep.Step, error)
 	SurfaceReady func(ctx context.Context, ns domain.Namespace, s domainRuntime.Surface) bool
 	CloseSurface func(ns domain.Namespace)
+	Printout     Printout
+	Drains       shutdown.Group
+	FollowPorts  func(ctx context.Context, ns domain.Namespace)
+	StateChanged func(ns domain.Namespace)
 	Placement    placement.Placement
+}
+
+func (h CatalogHooks) portsMayChange(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if h.FollowPorts != nil {
+		h.FollowPorts(ctx, ns)
+	}
+}
+
+func (h CatalogHooks) stateChanged(
+	ns domain.Namespace,
+) {
+	if h.StateChanged != nil {
+		h.StateChanged(ns)
+	}
 }

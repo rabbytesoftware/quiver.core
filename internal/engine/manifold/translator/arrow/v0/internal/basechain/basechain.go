@@ -2,6 +2,7 @@ package basechain
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -51,6 +52,7 @@ func mergeTargets(
 		Exports:      mergeExports(parent.Exports, child.Exports),
 		Lifecycle:    mergeLifecycle(parent.Lifecycle, child.Lifecycle),
 		Methods:      mergeMethods(parent.Methods, child.Methods),
+		MethodOrder:  mergeMethodOrder(parent.MethodOrder, child.MethodOrder),
 		Expose:       mergeExpose(parent.Expose, child.Expose),
 	}
 }
@@ -148,6 +150,16 @@ func mergeMethods(
 		result[k] = v
 	}
 	return result
+}
+
+func mergeMethodOrder(
+	parent []string,
+	child []string,
+) []string {
+	added := slices.DeleteFunc(slices.Clone(child), func(name string) bool {
+		return slices.Contains(parent, name)
+	})
+	return slices.Concat(parent, added)
 }
 
 func mergeStepList(

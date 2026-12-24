@@ -2,8 +2,7 @@ package host_test
 
 import (
 	"context"
-	"runtime"
-	"strings"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,11 +11,16 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/host"
 )
 
-func TestExecCommander_Run_ReturnsOutput(t *testing.T) {
-	out, err := host.NewCommander().Run(context.Background(), "go", "env", "GOOS")
+func TestExecCommander_Run_ReturnsOutput(
+	t *testing.T,
+) {
+	program, err := os.Executable()
+	require.NoError(t, err)
+
+	out, err := host.NewCommander().Run(t.Context(), program, "-test.list=^"+t.Name()+"$")
 
 	require.NoError(t, err)
-	assert.Equal(t, runtime.GOOS, strings.TrimSpace(string(out)))
+	assert.Contains(t, string(out), t.Name())
 }
 
 func TestExecCommander_Run_MissingBinary(t *testing.T) {

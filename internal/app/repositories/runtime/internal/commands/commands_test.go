@@ -13,6 +13,7 @@ import (
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -493,12 +494,13 @@ func TestRecoverInterrupted_Running_SetsReady(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-func TestRecoverInterrupted_Stopping_SetsReady(t *testing.T) {
+func TestRecoverInterrupted_Stopping_SetsReady(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/recover-stopping@v1.0.0")
 	seedReadyRuntime(t, ax, ns)
 
-	// Execute first
 	_, err := ax.Send(context.Background(), commands.BeginExecution{
 		Namespace:   ns,
 		Method:      domain.MethodExecute,
@@ -506,8 +508,7 @@ func TestRecoverInterrupted_Stopping_SetsReady(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Stop via dedicated command
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.NoError(t, err)
 
 	_, err = ax.SendWait(context.Background(), commands.RecoverInterrupted{Namespace: ns})
@@ -753,7 +754,9 @@ func TestRecordDetached_NotFromRunning_Fails(t *testing.T) {
 
 // ─── RecordPID ───────────────────────────────────────────────────────────────
 
-func TestRecordPID_WhileRunning_SetsPID(t *testing.T) {
+func TestRecordPID_WhileRunning_SetsPID(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
@@ -767,7 +770,7 @@ func TestRecordPID_WhileRunning_SetsPID(t *testing.T) {
 
 	_, err = ax.Send(context.Background(), commands.RecordPID{
 		Namespace: ns,
-		PID:       12345,
+		Process:   started(12345),
 	})
 	require.NoError(t, err)
 
@@ -777,27 +780,31 @@ func TestRecordPID_WhileRunning_SetsPID(t *testing.T) {
 	assert.Equal(t, 12345, got.Execution.PID)
 }
 
-func TestRecordPID_NoActiveExecution_Fails(t *testing.T) {
+func TestRecordPID_NoActiveExecution_Fails(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
 
 	_, err := ax.Send(context.Background(), commands.RecordPID{
 		Namespace: ns,
-		PID:       12345,
+		Process:   started(12345),
 	})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 }
 
-func TestRecordPID_WhileInstalling_SetsPID(t *testing.T) {
+func TestRecordPID_WhileInstalling_SetsPID(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	seedRuntime(t, ax, ns, nil)
 
 	_, err := ax.Send(context.Background(), commands.RecordPID{
 		Namespace: ns,
-		PID:       99999,
+		Process:   started(99999),
 	})
 	require.NoError(t, err)
 
@@ -924,13 +931,15 @@ func TestRecordDetached_NilCurrent_Fails(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-func TestRecordPID_NilCurrent_Fails(t *testing.T) {
+func TestRecordPID_NilCurrent_Fails(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/pidnil@v1.0.0")
 
 	_, err := ax.Send(context.Background(), commands.RecordPID{
 		Namespace: ns,
-		PID:       999,
+		Process:   started(999),
 	})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
@@ -1109,7 +1118,9 @@ func TestBeginUninstall_PreservesLastReturn(t *testing.T) {
 
 // ─── BeginStop ───────────────────────────────────────────────────────────────
 
-func TestBeginStop_FromRunning_SetsStopping(t *testing.T) {
+func TestBeginStop_FromRunning_SetsStopping(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/stop-running@v1")
 	seedReadyRuntime(t, ax, ns)
@@ -1119,7 +1130,7 @@ func TestBeginStop_FromRunning_SetsStopping(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
@@ -1129,7 +1140,9 @@ func TestBeginStop_FromRunning_SetsStopping(t *testing.T) {
 	assert.Equal(t, domain.MethodStop, got.Execution.Method)
 }
 
-func TestBeginStop_CarriesPIDFromRunning(t *testing.T) {
+func TestBeginStop_CarriesPIDFromRunning(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/stop-pid@v1")
 	seedReadyRuntime(t, ax, ns)
@@ -1138,10 +1151,10 @@ func TestBeginStop_CarriesPIDFromRunning(t *testing.T) {
 		Namespace: ns, Method: domain.MethodExecute,
 	})
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, PID: 42})
+	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, Process: started(42)})
 	require.NoError(t, err)
 
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
@@ -1150,7 +1163,9 @@ func TestBeginStop_CarriesPIDFromRunning(t *testing.T) {
 	assert.Equal(t, 42, got.Execution.PID, "PID must be carried into stop execution")
 }
 
-func TestBeginStop_FromDetached_SetsStopping(t *testing.T) {
+func TestBeginStop_FromDetached_SetsStopping(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/stop-detached@v1")
 	seedReadyRuntime(t, ax, ns)
@@ -1162,7 +1177,7 @@ func TestBeginStop_FromDetached_SetsStopping(t *testing.T) {
 	_, err = ax.SendWait(context.Background(), commands.RecordDetached{Namespace: ns})
 	require.NoError(t, err)
 
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
@@ -1170,17 +1185,21 @@ func TestBeginStop_FromDetached_SetsStopping(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateStopping, got.State)
 }
 
-func TestBeginStop_NotFromRunning_Fails(t *testing.T) {
+func TestBeginStop_NotFromRunning_Fails(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/stop-ready@v1")
 	seedReadyRuntime(t, ax, ns)
 
-	_, err := ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err := ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 }
 
-func TestBeginStop_AlreadyStopping_Fails(t *testing.T) {
+func TestBeginStop_AlreadyStopping_Fails(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/stop-stopping@v1")
 	seedReadyRuntime(t, ax, ns)
@@ -1189,11 +1208,10 @@ func TestBeginStop_AlreadyStopping_Fails(t *testing.T) {
 		Namespace: ns, Method: domain.MethodExecute,
 	})
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.NoError(t, err)
 
-	// Double-stop must fail
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 }
@@ -1397,7 +1415,9 @@ func TestAdvanceStep_IndexOutsideTheExecution_Fails(t *testing.T) {
 	}
 }
 
-func TestRecordPID_ForeignExecution_IsSuperseded(t *testing.T) {
+func TestRecordPID_ForeignExecution_IsSuperseded(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/pid-foreign@v1")
 	seedRunningWithID(t, ax, ns, "current")
@@ -1405,7 +1425,7 @@ func TestRecordPID_ForeignExecution_IsSuperseded(t *testing.T) {
 	_, err := ax.Send(context.Background(), commands.RecordPID{
 		Namespace:   ns,
 		ExecutionID: "gone",
-		PID:         4242,
+		Process:     started(4242),
 	})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrExecutionSuperseded)
@@ -1448,7 +1468,9 @@ func TestEndExecution_NoRuntime_IsNotSuperseded(t *testing.T) {
 	assert.NotErrorIs(t, err, apperrors.ErrExecutionSuperseded)
 }
 
-func TestBeginCommands_CarryTheExecutionID(t *testing.T) {
+func TestBeginCommands_CarryTheExecutionID(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/begin-ids@v1")
 
@@ -1475,7 +1497,7 @@ func TestBeginCommands_CarryTheExecutionID(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "run", got.Execution.ID)
 
-	_, err = ax.Send(context.Background(), commands.BeginStop{Namespace: ns, ExecutionID: "stop"})
+	_, err = ax.Send(context.Background(), stop.Begin{Namespace: ns, ExecutionID: "stop"})
 	require.NoError(t, err)
 	got, err = ax.Get(context.Background(), ns.String())
 	require.NoError(t, err)
@@ -1571,11 +1593,13 @@ func TestBeginInstall_WhileExecuting_Fails(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-func TestBeginStop_NoRuntime_Fails(t *testing.T) {
+func TestBeginStop_NoRuntime_Fails(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/stop-missing@v1")
 
-	_, err := ax.Send(context.Background(), commands.BeginStop{Namespace: ns})
+	_, err := ax.Send(context.Background(), stop.Begin{Namespace: ns})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 }
@@ -1600,13 +1624,9 @@ func TestBeginUninstall_ReadyWithExecution_Fails(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-// AdvanceStep, RecordPID and EndExecution each rebuild ArrowRuntime field by
-// field rather than copying it, so any field they forget is silently dropped on
-// the next event. PendingDepSync is only ever set while an arrow is outdated,
-// which today is a state with no live execution — so nothing reaches these
-// commands with one set, and a regression here would stay invisible until some
-// future command made that combination reachable. Pin it now instead.
-func TestCommands_EmitEvent_PreservePendingDepSync(t *testing.T) {
+func TestCommands_EmitEvent_PreservePendingDepSync(
+	t *testing.T,
+) {
 	const ns = domain.Namespace("github.com/org/app@v1")
 
 	pending := &domainRuntime.DepSyncInfo{
@@ -1644,7 +1664,7 @@ func TestCommands_EmitEvent_PreservePendingDepSync(t *testing.T) {
 		},
 		{
 			name: "RecordPID",
-			cmd:  commands.RecordPID{Namespace: ns, ExecutionID: "exec-1", PID: 4242},
+			cmd:  commands.RecordPID{Namespace: ns, ExecutionID: "exec-1", Process: started(4242)},
 		},
 		{
 			name: "EndExecution",

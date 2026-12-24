@@ -1,0 +1,55 @@
+package commands
+
+import (
+	"fmt"
+
+	asynxModels "github.com/char2cs/asynx/models"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
+
+type AdoptProcess struct {
+	Namespace   domain.Namespace
+	ExecutionID string
+	Process     domainRuntime.Process
+}
+
+func (c AdoptProcess) AggregateID() string {
+	return c.Namespace.String()
+}
+
+func (c AdoptProcess) EventName() string {
+	return "runtime.begun." + c.Namespace.String()
+}
+
+func (c AdoptProcess) ShouldSnapshot() bool {
+	return true
+}
+
+func (c AdoptProcess) Validate(
+	current *domainRuntime.ArrowRuntime,
+) error {
+	if current == nil || current.Execution != nil || !c.Process.IsIdentified() {
+		return fmt.Errorf("adopt process: %w", asynxModels.ErrValidation)
+	}
+	resting := current.State == domain.ArrowStateReady || current.State == domain.ArrowStateDetached
+	if !resting && !isVersionDriftOutdated(current) {
+		return fmt.Errorf("adopt process: %w", asynxModels.ErrValidation)
+	}
+	return nil
+}
+
+func (c AdoptProcess) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	next := *current
+	next.State = domain.ArrowStateRunning
+	next.Execution = &domainRuntime.Execution{
+		ID:     c.ExecutionID,
+		Method: domain.MethodExecute,
+		Family: c.Process.Family,
+	}
+	next.Process = &c.Process
+	return next
+}

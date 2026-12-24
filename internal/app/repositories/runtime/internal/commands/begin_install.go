@@ -5,6 +5,7 @@ import (
 
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -37,16 +38,21 @@ func (c BeginInstall) Validate(current *domainRuntime.ArrowRuntime) error {
 	return fmt.Errorf("begin install: %w", asynxModels.ErrValidation)
 }
 
-func (c BeginInstall) EmitEvent(_ *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	return domainRuntime.ArrowRuntime{
-		Ref:   c.Namespace,
-		State: domain.ArrowStateInstalling,
-		Execution: &domainRuntime.Execution{
-			ID:        c.ExecutionID,
-			Method:    domain.MethodInstall,
-			Steps:     initialSteps(c.Steps),
-			Variables: c.Variables,
-			WorkDir:   c.WorkDir,
-		},
+func (c BeginInstall) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	next := row.Carried(current)
+	next.Ref = c.Namespace
+	next.State = domain.ArrowStateInstalling
+	next.Execution = &domainRuntime.Execution{
+		ID:        c.ExecutionID,
+		Method:    domain.MethodInstall,
+		Steps:     row.Pending(c.Steps),
+		Variables: c.Variables,
+		WorkDir:   c.WorkDir,
 	}
+	next.LastReturn = nil
+	next.PendingDepSync = nil
+	next.Process = nil
+	return next
 }

@@ -1,0 +1,31 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.killed-service
+  description: Arrow whose methods last until they are ended, for killing Core in the middle of each
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          command: echo installed
+          title: Install
+      uninstall:
+        - type: run
+          command: sleep 3600
+          title: Uninstall
+      execute:
+        - type: run
+          command: echo serving; sleep 3600
+          title: Serve
+      stop:
+        - type: run
+          command: sleep 3600
+          title: Save
+    methods:
+      backup:
+        available_in:
+          - running
+        steps:
+          - type: run
+            command: echo saving; sleep 3600
+            title: Back up

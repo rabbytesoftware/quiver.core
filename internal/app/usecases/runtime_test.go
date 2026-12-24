@@ -46,15 +46,24 @@ func TestRuntimeRuntimeExists_DelegatesToRuntime(t *testing.T) {
 	}
 }
 
-func TestRuntimeStart_DelegatesToRuntime(t *testing.T) {
-	called := false
-	rt := &ucmocks.MockRuntime{
-		StartFn: func(_ context.Context) { called = true },
-	}
-	newUC(&ucmocks.MockArrow{}, rt, &ucmocks.MockGraph{}).Start(context.Background())
-	if !called {
-		t.Fatal("expected runtime.Start to be called")
-	}
+func TestRuntimeStart_StopsUnneededServicesOnceRowsAreRecoveredAndAfterEachLateEnd(
+	t *testing.T,
+) {
+	var calls []string
+	rt := &ucmocks.MockRuntime{StartFn: func(
+		ctx context.Context,
+		endedLate func(
+			ctx context.Context,
+		),
+	) {
+		calls = append(calls, "recover")
+		endedLate(ctx)
+	}}
+	lc := &ucmocks.MockLifecycle{StopUnneededFn: func(context.Context) { calls = append(calls, "stop unneeded services") }}
+
+	NewRuntimeUsecase(&ucmocks.MockArrow{}, rt, lc).Start(t.Context())
+
+	assert.Equal(t, []string{"recover", "stop unneeded services", "stop unneeded services"}, calls)
 }
 
 // Every built-in is a fact about the execution, so a request that sets one is

@@ -125,22 +125,30 @@ Moves the row to a new version in place: replaces the manifest fields with the m
 
 ## ArrowRuntime Commands
 
-`ArrowRuntime` carries the live execution context for an Arrow: the current `State` (one of `absent`, `installing`, `ready`, `running`, `stopping`, `detached`, `uninstalling`, `updating`, `outdated`, `draining`, `removed`), an optional `Execution` block (method name, step progress array, variables, PID, work directory), the most recent `LastReturn` (method, outcome, completed steps, variables snapshot), and an optional `PendingDepSync` describing dependency drift discovered while the arrow was idle.
+`ArrowRuntime` carries the live execution context for an Arrow: the current `State` (one of `absent`, `installing`, `ready`, `running`, `stopping`, `detached`, `uninstalling`, `updating`, `outdated`, `draining`, `removed`), an optional `Execution` block (method name, step progress array, variables, the process of the step that runs, work directory), the most recent `LastReturn` (method, outcome, completed steps, variables snapshot), the arrow's own `Process`, an optional `SideRun` beside the arrow with its `LastSideReturn`, and an optional `PendingDepSync` describing dependency drift discovered while the arrow was idle.
 
 Lifecycle methods are constants in the `domain` package: `MethodInstall`, `MethodUninstall`, `MethodUpdate`, `MethodStop`, plus the user-supplied method name passed to `BeginExecution`. Each `Begin*` command produces the event `runtime.begun.<ns>` so subscribers can observe execution start uniformly regardless of method.
+
+Every command builds the next row from the current one (`carried`), so the run beside the arrow and the arrow's process stay on it.
 
 | Command | Event Name | Snapshot | Validates |
 |---|---|---|---|
 | `BeginInstall` | `runtime.begun.<ns>` | yes | `current == nil` OR `Execution == nil` AND state is `absent`/`removed` |
-| `BeginUninstall` | `runtime.begun.<ns>` | yes | state is `ready`, `Execution == nil` |
-| `BeginExecution` | `runtime.begun.<ns>` | yes | `Execution == nil`; state matches `AvailableIn` (default `ready` when empty) |
-| `BeginStop` | `runtime.begun.<ns>` | yes | state is `running` or `detached`; not already stopping |
-| `BeginUpdate` | `runtime.begun.<ns>` | yes | state is `outdated` or `ready` |
-| `EndExecution` | `runtime.ended.<ns>` | yes | `Execution != nil` |
-| `AdvanceStep` | `runtime.step_advanced.<ns>` | yes | `Execution != nil` |
+| `BeginUninstall` | `runtime.begun.<ns>` | yes | state is `ready` or `outdated`, `Execution == nil`, no `SideRun` |
+| `BeginExecution` | `runtime.begun.<ns>` | yes | `Execution == nil`; state matches `AvailableIn` (default `ready` when empty); for a custom method, no `SideRun` |
+| `stop.Begin` | `runtime.begun.<ns>` | yes | state is `running` or `detached`; not already stopping |
+| `BeginUpdate` | `runtime.begun.<ns>` | yes | state is `outdated` or `ready`, no `SideRun` |
+| `EndExecution` | `runtime.ended.<ns>` | yes | `Execution` is the run it names |
+| `stop.EndRun` | `runtime.stopped.<ns>` | yes | a stop holds the row, and the run it names is the one being stopped |
+| `stop.TakeBack` | `runtime.recovered.<ns>` | yes | state is `stopping`, with an `Execution` and a `Process` |
+| `AdvanceStep` | `runtime.step_advanced.<ns>` | yes | the run it names is the row's, or the one being stopped |
 | `RestartExecution` | `runtime.step_advanced.<ns>` | yes | `Execution != nil` and its id is the current one |
-| `RecordPID` | `runtime.pid_recorded.<ns>` | yes | `Execution != nil` |
+| `RecordPID` | `runtime.pid_recorded.<ns>` | yes | the run it names is the row's, or the one being stopped |
 | `RecordDetached` | `runtime.detached.<ns>` | yes | current state has a transition to `detached` |
+| `AdoptProcess` | `runtime.begun.<ns>` | yes | the arrow is at rest: `ready`, `detached`, or `outdated` without a `PendingDepSync` |
+| `side.Begin` | `runtime.side_begun.<ns>` | yes | state is `running`, no `SideRun`, and none of its steps opens an interface |
+| `side.Advance` | `runtime.side_advanced.<ns>` | yes | `SideRun` is the run it names |
+| `side.End` | `runtime.side_ended.<ns>` | yes | `SideRun` is the run it names |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | yes | current state is transient (`installing`, `uninstalling`, `updating`, `running`, `stopping`, `draining`) |
 | `MarkOutdated` | `runtime.outdated.<ns>` | yes | aggregate absent OR state is `ready` |
 
@@ -156,9 +164,11 @@ Starts the uninstall lifecycle. Validation requires `State == ready` and no in-f
 
 Starts a custom or built-in `_execute`-style method from `ready` (or another whitelist supplied via the `AvailableIn` field). Validation rejects nil aggregates and any in-flight execution. When `AvailableIn` is empty the only allowed source state is `ready`; otherwise the current state must appear in the list — the use case layer populates `AvailableIn` from `method.AvailableIn` in the manifest. The emitted aggregate sets `State = running` and seeds `Execution` with the requested method.
 
-### `BeginStop` (`runtime.begun`)
+It also records `Ports`, the names of the ports this run opens, and `Service`, which is true only when Quiver started the arrow because another one needs it (`runtime.BeginService`). A stop replaces the execution but carries both along: its ports stay open until the arrow has stopped, and the stop of a service is still the stop of a service.
 
-Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, replaces `Execution` with the `_stop` method block, and preserves the prior PID so the reaction can locate the process. The repository tries the send up to five times on `ErrPipelineFailed`, then surfaces `ErrStateViolation`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. The running execution's own `AdvanceStep`/`RecordPID` never conflict with it, because Asynx runs the commands of an aggregate one at a time.
+### `stop.Begin` (`runtime.begun`)
+
+Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, and replaces `Execution` with the `_stop` method block, which carries the run it ends in `Stops`. A method that runs beside the arrow is left to finish or fail. The repository tries the send up to five times on `ErrPipelineFailed`, then surfaces `ErrStateViolation`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. The running execution's own `AdvanceStep`/`RecordPID` never conflict with it, because Asynx runs the commands of an aggregate one at a time.
 
 ### `BeginUpdate` (`runtime.begun`)
 
@@ -166,27 +176,43 @@ Starts the update lifecycle. Validation requires `State == outdated` or `State =
 
 ### `EndExecution` (`runtime.ended`)
 
-Terminates whatever execution is in progress and records its outcome (`success`, `failed`, `cancelled`). Validation requires `Execution != nil`. The emitted aggregate clears `Execution`, packs the just-finished method, outcome, steps, and variable snapshot into `LastReturn`, and chooses the next state via a method-and-outcome lookup: install success → `ready`, install non-success → `absent`, uninstall success → `absent`, uninstall non-success → `ready`, all other methods → `ready`.
+Terminates whatever execution is in progress and records its outcome (`success`, `failed`, `cancelled`, or `unknown` when Core couldn't see how the process ended). Validation requires `Execution != nil`. The emitted aggregate clears `Execution`, packs the just-finished method, outcome, steps, and variable snapshot into `LastReturn`, and chooses the next state via a method-and-outcome lookup: install success → `ready`, install non-success → `absent`, uninstall success → `absent`, uninstall non-success → `ready`, all other methods → `ready`. A `_stop` that didn't end the program carries what still runs in `Left`: the row is then `running` again with the run that was being stopped, and `LastReturn` is the failed stop.
 
 ### `AdvanceStep` (`runtime.step_advanced`)
 
-Records that one step inside the active execution changed status (`pending → running`, `running → completed`, `running → failed`). Carries an optional error string for failed steps and an optional note for completed ones. Fires many times per execution; this is the real-time progress feed for the WebSocket hub. It snapshots like every command: a snapshot is one upserted row, so frequency costs nothing.
+Records that one step inside the active execution changed status (`pending → running`, `running → completed`, `running → failed`). Carries an optional error string and the last lines of its output for a failed `run` step, and an optional note for completed ones. Fires many times per execution; this is the real-time progress feed for the WebSocket hub. It snapshots like every command: a snapshot is one upserted row, so frequency costs nothing.
 
 ### `RestartExecution` (`runtime.step_advanced`)
 
-Replaces the active execution's steps with fresh ones, all `pending`, and clears its PID; the execution's id, method, variables and work directory, the state and `LastReturn` stay. Sent by the drain goroutine when an install or update failed on a checksum mismatch and the manifest, refreshed from its host, produced different steps (see [usecases.md](./usecases.md#drain-goroutine--wizard--asynx-bridge)). It carries the `runtime.step_advanced` event name so the step-progress subscribers, and through them the WebSocket hub, republish the reset snapshot. A stale execution id is rejected with `ErrExecutionSuperseded`, like every other progress command.
+Replaces the active execution's steps with fresh ones, all `pending`, and clears its PID; the execution's id, method, variables, work directory, `Ports` and `Service`, the state and `LastReturn` stay. Sent by the drain goroutine when an install or update failed on a checksum mismatch and the manifest, refreshed from its host, produced different steps (see [usecases.md](./usecases.md#drain-goroutine--wizard--asynx-bridge)). It carries the `runtime.step_advanced` event name so the step-progress subscribers, and through them the WebSocket hub, republish the reset snapshot. A stale execution id is rejected with `ErrExecutionSuperseded`, like every other progress command.
 
 ### `RecordPID` (`runtime.pid_recorded`)
 
-Captures the OS process ID that the wizard launched. Stored on the active `Execution` so a later `BeginStop` can recover it.
+Records the identity of a process the wizard launched, on the run it names. When the run is the arrow's own it is also the arrow's `Process`; a program that a stop step starts changes only the run. `AdvanceStep` takes it away when that step is over.
+
+### `stop.EndRun` (`runtime.stopped`)
+
+The run that a stop ends is over. It is marked so inside the `_stop` (`Stops.IsOver`), and its process is taken off the row. The state doesn't change: the stop decides how it ends.
+
+### `stop.TakeBack` (`runtime.recovered`)
+
+Core was killed while an arrow was being stopped, and the arrow's process still runs. The row is `running` again with the run that was being stopped, so its output and its id stay the same.
+
+### `AdoptProcess` (`runtime.begun`)
+
+Makes a resting arrow `running` with a process Core didn't start: an app that was opened outside Quiver. The run is an `_execute` with no steps. The reaction attaches to the process and starts nothing.
+
+### `side.Begin`, `side.Advance`, `side.End` (`runtime.side_*`)
+
+The run of a method beside a running arrow, one at a time. They change `SideRun` and `LastSideReturn` and nothing else: not the state, not `Execution`, not `LastReturn`. Their events have names of their own, so what reacts to an arrow starting or ending never hears them.
 
 ### `RecordDetached` (`runtime.detached`)
 
-Transitions an arrow whose process survived a Quiver restart into the `detached` state. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate clears `Execution` (Quiver no longer monitors the process) but keeps `LastReturn` for diagnostics. The user must explicitly stop and restart the arrow to bring it back under Quiver's supervision.
+Marks a row that an earlier version saved without births as `detached` when its number is in use. No row saved by this version becomes detached: its process is followed again. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate clears `Execution` (Quiver no longer monitors the process) but keeps `LastReturn` for diagnostics. The user must explicitly stop and restart the arrow to bring it back under Quiver's supervision.
 
 ### `RecoverInterrupted` (`runtime.recovered`)
 
-Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted); `running`/`stopping`/`draining` → `ready` (the process is gone — the alive-PID branch uses `RecordDetached` instead). Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
+Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted); `running`/`stopping`/`draining` → `ready` (the process is gone or was ended; one that still runs is followed again). Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
 
 ### `MarkOutdated` (`runtime.outdated`)
 
@@ -210,20 +236,17 @@ Triggered when the user follows a collection through the API. The use case layer
 
 ## PortAllocation Commands
 
-`PortAllocation` is the netbridge engine's aggregate. Each port (TCP or UDP, specific number) is a distinct aggregate identified by the port string. The aggregate carries the port number, protocol, owner key (the consumer that holds the lease), and a flag indicating whether external port forwarding has been configured. Both commands snapshot, like every command (see Snapshot Policy).
+`PortAllocation` is the netbridge engine's aggregate. Each port number is one aggregate, identified by that number. It carries the protocol, the owner, the name the manifest gives the port, and whether it should be open on the router. Every command snapshots (see Snapshot Policy).
 
 | Command | Event Name | Snapshot | Validates |
 |---|---|---|---|
-| `AllocatePort` | `port.Allocated` | yes | `current == nil` or zero-valued (port currently unallocated) |
-| `DeallocatePort` | `port.Deallocated` | yes | `current != nil` (port currently allocated) |
+| `AllocatePort` | `port.Allocated` | yes | the number is not allocated |
+| `OpenPort` | `port.Opened` | yes | allocated, and closed |
+| `ClosePort` | `port.Closed` | yes | allocated, and open |
+| `ReassignPort` | `port.Reassigned` | yes | allocated |
+| `DeallocatePort` | `port.Deallocated` | yes | allocated |
 
-### `AllocatePort` (`port.Allocated`)
-
-Records that a caller leased a specific port. Validation rejects the command if a non-zero allocation already exists for that port. The emitted aggregate stores the port, protocol, owner key, and forwarding flag.
-
-### `DeallocatePort` (`port.Deallocated`)
-
-Releases a port. Validation requires an existing allocation. The emitted aggregate is the zero value of `PortAllocation`, which the kernel treats as "available" for the next `AllocatePort`.
+`AllocatePort` gives a number to an owner under a name, closed. `OpenPort` is recorded before the router is asked and `ClosePort` after it, so a port the router may have open is always recorded as open. `ReassignPort` changes the owner, gives a name to a port that has none, or takes the name off a number that was given up while the router may still have it open; whether it is open stays. `DeallocatePort` emits the zero value, which counts as free for the next `AllocatePort`. The rules around them are in [netbridge.md](netbridge.md).
 
 ---
 

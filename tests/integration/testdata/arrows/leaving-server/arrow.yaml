@@ -1,0 +1,42 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.leaving-server
+  description: Arrow with a port whose program ends when it is let go
+netbridge:
+  - name: GAME_PORT
+    protocol: tcp
+    default: 9200
+    required: true
+variables:
+  - name: GATES
+    description: Folder with the pipes the program is held by
+    type: string
+    default: "."
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          command: echo installed
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+      update:
+        - type: run
+          command: echo updated on ${GAME_PORT}
+          title: Update
+      execute:
+        - type: run
+          command: |
+            trap 'echo asked > "${GATES}/asked"; cat "${GATES}/leave"; exit 0' TERM
+            echo serving
+            sleep 3600 &
+            wait
+          title: Serve
+      stop:
+        - type: signal
+          signal: graceful
+          timeout: 60s
+          title: Ask
