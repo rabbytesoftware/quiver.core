@@ -123,7 +123,7 @@ func TestOutput_FollowIsCutOff_Fails(
 
 	_, err := d.run(t, "table", testNS, "--follow")
 
-	require.EqualError(t, err, "the connection ended while the method was still running")
+	require.EqualError(t, err, "the connection ended before the output did; run it again")
 }
 
 func TestOutput_CannotBeShown_SaysWhy(

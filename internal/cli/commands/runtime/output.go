@@ -17,7 +17,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/theme"
 )
 
-var errOutputCut = errors.New("the connection ended while the method was still running")
+var errOutputCut = errors.New("the connection ended before the output did; run it again")
 
 func (c *commands) outputCmd() *cobra.Command {
 	var asked outputFlags
