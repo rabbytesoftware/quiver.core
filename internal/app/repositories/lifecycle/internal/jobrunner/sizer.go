@@ -73,9 +73,9 @@ func (s *sizer) ask(
 	ctx context.Context,
 	job downloadjob.Job,
 ) {
-	asking, one := newTask(ctx, job)
+	asking, question := newTask(ctx, job)
 	s.mu.Lock()
-	s.asking[job.ID] = one
+	s.asking[job.ID] = question
 	s.mu.Unlock()
 	if !s.crew.spawn(ctx, func() { s.size(ctx, asking, job) }) {
 		s.ended(job.ID)
@@ -177,10 +177,10 @@ func (s *sizer) forget(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	maps.DeleteFunc(s.sized, func(jobID string, _ sizes) bool { return isGone(jobID) })
-	for jobID, one := range s.asking {
+	for jobID, question := range s.asking {
 		if !isGone(jobID) {
 			continue
 		}
-		one.stop(nil)
+		question.stop(nil)
 	}
 }

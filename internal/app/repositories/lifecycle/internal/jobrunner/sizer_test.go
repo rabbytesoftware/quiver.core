@@ -11,7 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
-func TestSizing_AWaitingJobShowsItsSizeWhileAnotherDownloads(
+func TestSizer_AWaitingJobShowsItsSizeWhileAnotherDownloads(
 	t *testing.T,
 ) {
 	h := newHarness(t)
@@ -29,7 +29,7 @@ func TestSizing_AWaitingJobShowsItsSizeWhileAnotherDownloads(
 	assert.Equal(t, fileSize, *sized.Total)
 }
 
-func TestSizing_NothingToFetch_DoesNotWaitForAPauseNorItsTurn(
+func TestSizer_NothingToFetch_DoesNotWaitForAPauseNorItsTurn(
 	t *testing.T,
 ) {
 	h := newHarness(t)
@@ -46,7 +46,7 @@ func TestSizing_NothingToFetch_DoesNotWaitForAPauseNorItsTurn(
 	assert.Equal(t, downloadjob.StageDownloading, h.stages()["a"])
 }
 
-func TestSizing_NoJobWaitsBehindTheSizesOfAnother(
+func TestSizer_NoJobWaitsBehindTheSizesOfAnother(
 	t *testing.T,
 ) {
 	h := newHarness(t)
@@ -64,7 +64,7 @@ func TestSizing_NoJobWaitsBehindTheSizesOfAnother(
 	assert.Equal(t, downloadjob.StageQueued, h.stages()["a"])
 }
 
-func TestSizing_NothingToFetch_IsJudgedBeforeItsSteps(
+func TestSizer_NothingToFetch_IsJudgedBeforeItsSteps(
 	t *testing.T,
 ) {
 	moved := verdict{target: domain.Available{Ref: "v2", Commit: "c2"}, moved: true}
@@ -79,7 +79,7 @@ func TestSizing_NothingToFetch_IsJudgedBeforeItsSteps(
 	assert.Equal(t, moved.target, h.reach("a", downloadjob.StageDone).Target)
 }
 
-func TestSizing_AJobThatIsCancelledIsNoLongerAsked(
+func TestSizer_AJobThatIsCancelledIsNoLongerAsked(
 	t *testing.T,
 ) {
 	h := newHarness(t)
@@ -93,7 +93,7 @@ func TestSizing_AJobThatIsCancelledIsNoLongerAsked(
 	assert.Equal(t, "size a", <-h.core.stopped)
 }
 
-func TestSizing_AServerThatDoesNotAnswer_LeavesTheAnswerToTheDownload(
+func TestSizer_AServerThatDoesNotAnswer_LeavesTheAnswerToTheDownload(
 	t *testing.T,
 ) {
 	h := newHarness(t)
@@ -107,7 +107,7 @@ func TestSizing_AServerThatDoesNotAnswer_LeavesTheAnswerToTheDownload(
 	assert.Nil(t, h.reach("a", downloadjob.StageDone).Total)
 }
 
-func TestSizing_AJobThatCannotBeReadAgainFails(
+func TestSizer_AJobThatCannotBeReadAgainFails(
 	t *testing.T,
 ) {
 	h := newHarness(t)

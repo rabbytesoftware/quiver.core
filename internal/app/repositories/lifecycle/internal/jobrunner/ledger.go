@@ -39,14 +39,13 @@ func (l *ledger) write(
 	jobID string,
 	entry func(ctx context.Context) error,
 ) {
+	l.forget(jobID)
 	err := entry(ctx)
 	if err == nil {
-		l.written(jobID)
 		return
 	}
 	if isRefusal(err) {
 		slog.InfoContext(ctx, "job runner: a job went on without this", "job", jobID, "err", err)
-		l.written(jobID)
 		return
 	}
 	slog.ErrorContext(ctx, "job runner: the queue could not be written, trying again later", "job", jobID, "err", err)
@@ -65,7 +64,7 @@ func isRefusal(
 		errors.Is(err, apperrors.ErrStateViolation)
 }
 
-func (l *ledger) written(
+func (l *ledger) forget(
 	jobID string,
 ) {
 	l.mu.Lock()

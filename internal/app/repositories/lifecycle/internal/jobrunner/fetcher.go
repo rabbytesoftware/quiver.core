@@ -59,7 +59,8 @@ func (f *fetcher) stopReplaced(
 		return false
 	}
 	front, waiting := queue.Front()
-	if waiting && !queue.Paused && f.fetching.isFor(front.ID) {
+	mayGoOn := waiting && !queue.Paused && f.fetching.jobID == front.ID
+	if mayGoOn {
 		return false
 	}
 	f.fetching.stop(nil)
@@ -90,21 +91,27 @@ func (f *fetcher) start(
 	if queue.Paused || !waiting {
 		return nil
 	}
-	known, ready := f.sizer.known(front.ID)
-	if !ready || f.isBusy() || f.ledger.holds(front.ID) || f.carrier.carries(front.ID) {
+	known, sized := f.sizer.known(front.ID)
+	if !sized || f.isTaken(front.ID) {
 		return nil
 	}
 	if err := f.enterDownloading(ctx, front); err != nil {
 		return err
 	}
-	fetching, one := newTask(ctx, front)
+	fetching, download := newTask(ctx, front)
 	f.mu.Lock()
-	f.fetching = one
+	f.fetching = download
 	f.mu.Unlock()
 	if !f.crew.spawn(ctx, func() { f.download(ctx, fetching, front, known) }) {
 		f.ended()
 	}
 	return nil
+}
+
+func (f *fetcher) isTaken(
+	jobID string,
+) bool {
+	return f.isBusy() || f.ledger.holds(jobID) || f.carrier.carries(jobID)
 }
 
 func (f *fetcher) isBusy() bool {

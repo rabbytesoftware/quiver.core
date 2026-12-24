@@ -20,9 +20,3 @@ func newTask(
 	doing, stop := context.WithCancelCause(ctx)
 	return doing, &task{jobID: job.ID, namespace: job.Namespace, stop: stop}
 }
-
-func (t *task) isFor(
-	jobID string,
-) bool {
-	return t != nil && t.jobID == jobID
-}

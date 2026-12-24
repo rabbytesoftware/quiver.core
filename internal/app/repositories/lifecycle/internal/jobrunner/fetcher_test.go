@@ -15,7 +15,7 @@ import (
 
 const fileURL = "https://acme.test/app.zip"
 
-func TestFetching_AMoveStopsTheCurrentDownload(
+func TestFetcher_AMoveStopsTheCurrentDownload(
 	t *testing.T,
 ) {
 	h := newHarness(t)
@@ -34,7 +34,7 @@ func TestFetching_AMoveStopsTheCurrentDownload(
 	assert.Contains(t, both, "fetch v1 a", "the one it replaced continues afterwards")
 }
 
-func TestFetching_APauseHoldsTheQueueUntilItIsResumed(
+func TestFetcher_APauseHoldsTheQueueUntilItIsResumed(
 	t *testing.T,
 ) {
 	h := newHarness(t)
@@ -55,7 +55,7 @@ func TestFetching_APauseHoldsTheQueueUntilItIsResumed(
 	}, h.stages())
 }
 
-func TestFetching_ACancelStartsTheNextOne(
+func TestFetcher_ACancelStartsTheNextOne(
 	t *testing.T,
 ) {
 	h := newHarness(t)
@@ -76,7 +76,7 @@ type lateStopCase struct {
 	stop func(h *harness) error
 }
 
-func TestFetching_AStopThatMeetsTheEndOfTheDownload(
+func TestFetcher_AStopThatMeetsTheEndOfTheDownload(
 	t *testing.T,
 ) {
 	testCases := []lateStopCase{
@@ -109,7 +109,7 @@ func checkLateStop(
 	assert.Empty(t, h.core.works, "a stop that was accepted keeps the steps from running")
 }
 
-func TestFetching_AVersionThatMovedIsPlannedOnceMore(
+func TestFetcher_AVersionThatMovedIsPlannedOnceMore(
 	t *testing.T,
 ) {
 	moved := verdict{target: domain.Available{Ref: "v2", Commit: "c2"}, moved: true}
@@ -129,7 +129,7 @@ func TestFetching_AVersionThatMovedIsPlannedOnceMore(
 	}, failed.Ending)
 }
 
-func TestFetching_AFileThatFailsItsChecksumIsPlannedOnceMore(
+func TestFetcher_AFileThatFailsItsChecksumIsPlannedOnceMore(
 	t *testing.T,
 ) {
 	mismatch := apperrors.NewFileError(apperrors.ErrChecksumMismatch, fileURL, apperrors.ErrChecksumMismatch)
@@ -146,7 +146,7 @@ func TestFetching_AFileThatFailsItsChecksumIsPlannedOnceMore(
 	assert.Equal(t, []string{"a"}, h.core.refresh)
 }
 
-func TestFetching_WhatEndsTheJobAsFailed(
+func TestFetcher_WhatEndsTheJobAsFailed(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -174,7 +174,7 @@ func TestFetching_WhatEndsTheJobAsFailed(
 	}
 }
 
-func TestFetching_AnEndThatCannotBeWritten_IsNotFetchedAgain(
+func TestFetcher_AnEndThatCannotBeWritten_IsNotFetchedAgain(
 	t *testing.T,
 ) {
 	h := newHarness(t)
@@ -195,7 +195,7 @@ func TestFetching_AnEndThatCannotBeWritten_IsNotFetchedAgain(
 	assert.Empty(t, h.core.works)
 }
 
-func TestFetching_AMismatchOfAVersionThatMoved_IsFetchedOnceAtTheNewOne(
+func TestFetcher_AMismatchOfAVersionThatMoved_IsFetchedOnceAtTheNewOne(
 	t *testing.T,
 ) {
 	moved := verdict{target: domain.Available{Ref: "v2", Commit: "c2"}, moved: true}
@@ -212,7 +212,7 @@ func TestFetching_AMismatchOfAVersionThatMoved_IsFetchedOnceAtTheNewOne(
 	assert.Empty(t, h.core.refresh, "what moved is planned again, not read again")
 }
 
-func TestFetching_AFolderThatCannotBeMade_FailsTheJob(
+func TestFetcher_AFolderThatCannotBeMade_FailsTheJob(
 	t *testing.T,
 ) {
 	h := newHarness(t)

@@ -296,8 +296,8 @@ func (h *harness) next(
 func (h *harness) nextTwo() map[string]work {
 	started := make(map[string]work, 2)
 	for range 2 {
-		one := <-h.core.works
-		started[one.verb+" "+one.job] = one
+		begun := <-h.core.works
+		started[begun.verb+" "+begun.job] = begun
 	}
 	return started
 }

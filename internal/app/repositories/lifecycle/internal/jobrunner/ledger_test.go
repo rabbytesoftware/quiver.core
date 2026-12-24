@@ -79,6 +79,32 @@ func TestLedger_StartsOverWhenNothingIsLeft(
 	})
 }
 
+func TestLedger_AWriteThatFailsWhileAnotherIsTriedAgain_IsKept(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		book := newLedger(nil, func() {})
+		defer book.close()
+		ending := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
+		stage := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
+		beginSteps := func(ctx context.Context) error {
+			if err := stage.entry(ctx); err != nil {
+				return err
+			}
+			book.write(ctx, "a", ending.entry)
+			return nil
+		}
+		book.write(t.Context(), "a", beginSteps)
+
+		book.retry(t.Context())
+		assert.True(t, book.holds("a"), "the ending is still to be written")
+
+		book.retry(t.Context())
+		assert.False(t, book.holds("a"))
+		assert.Equal(t, []int{2, 2}, []int{len(stage.at), len(ending.at)})
+	})
+}
+
 func TestLedger_ARefusalIsNotTriedAgain(
 	t *testing.T,
 ) {

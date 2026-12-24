@@ -23,7 +23,7 @@ func installing(
 	return h, h.next("install", "a")
 }
 
-func TestCarrying_StepsThatFailedFailTheJob(
+func TestCarrier_StepsThatFailedFailTheJob(
 	t *testing.T,
 ) {
 	h, steps := installing(t)
@@ -35,7 +35,7 @@ func TestCarrying_StepsThatFailedFailTheJob(
 	}, h.reach("a", downloadjob.StageFailed).Ending)
 }
 
-func TestCarrying_AnAbandonedArrowLeavesItsJobInterrupted(
+func TestCarrier_AnAbandonedArrowLeavesItsJobInterrupted(
 	t *testing.T,
 ) {
 	h, _ := installing(t)
@@ -46,7 +46,7 @@ func TestCarrying_AnAbandonedArrowLeavesItsJobInterrupted(
 	assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
 }
 
-func TestCarrying_AJobIsPutAwayOnlyWhenItsEndIsWritten(
+func TestCarrier_AJobIsPutAwayOnlyWhenItsEndIsWritten(
 	t *testing.T,
 ) {
 	h, steps := installing(t)
@@ -64,7 +64,7 @@ func TestCarrying_AJobIsPutAwayOnlyWhenItsEndIsWritten(
 	assert.Empty(t, h.core.works, "the steps ran once")
 }
 
-func TestCarrying_StepsWaitForTheStageThatCouldNotBeWritten(
+func TestCarrier_StepsWaitForTheStageThatCouldNotBeWritten(
 	t *testing.T,
 ) {
 	h := newHarness(t)
@@ -100,7 +100,7 @@ func (q stoppingQueue) Advance(
 	return q.jobQueue.Advance(ctx, id, stage)
 }
 
-func TestCarrying_AStopJustBeforeTheSteps_LeavesNobodyWaiting(
+func TestCarrier_AStopJustBeforeTheSteps_LeavesNobodyWaiting(
 	t *testing.T,
 ) {
 	h := newHarness(t)
