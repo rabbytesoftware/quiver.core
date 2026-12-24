@@ -22,7 +22,7 @@ func TestAllocatePort_EventName(
 	t *testing.T,
 ) {
 	cmd := AllocatePort{}
-	assert.Equal(t, "port.Allocated", cmd.EventName())
+	assert.Equal(t, ports.EventAllocated, cmd.EventName())
 }
 
 func TestAllocatePort_ShouldSnapshot(

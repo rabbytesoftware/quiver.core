@@ -11,6 +11,8 @@ import (
 
 	eventstore "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/projections"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/renewal"
@@ -35,6 +37,7 @@ type Builder struct {
 
 const (
 	defaultLease         = time.Hour
+	renewalCheck         = 30 * time.Second
 	strategyProbeTimeout = 5 * time.Second
 )
 
@@ -163,6 +166,9 @@ func (b *Builder) assemble(
 		ownsReadModel: owned,
 		portStart:     portStart,
 		portEnd:       portEnd,
+		wanted:        make(map[int]struct{}),
+		turns:         turn.New[int](),
+		asking:        shutdown.NewGroup(),
 	}
 	nb.renewal = renewal.New(nb.renewAll, func() (<-chan time.Time, func()) {
 		return b.openTicker(lease)
@@ -182,13 +188,13 @@ func (b *Builder) buildAggregate(
 		})
 	hosted, isHosted := rm.(store.HostedPortStore)
 	if isHosted {
-		return builder.WithSyncProjection("port.*", projections.SyncPortEvent(hosted)).Build()
+		return builder.WithSyncProjection(ports.AnyEvent, projections.SyncPortEvent(hosted)).Build()
 	}
 	ax, err := builder.Build()
 	if err != nil {
 		return nil, err
 	}
-	_, err = ax.Subscribe("port.*", projections.HandlePortEvent(rm))
+	_, err = ax.Subscribe(ports.AnyEvent, projections.HandlePortEvent(rm))
 	return ax, err
 }
 
@@ -237,7 +243,7 @@ func (b *Builder) openTicker(
 	if b.renewalTicks != nil {
 		return b.renewalTicks, func() {}
 	}
-	ticker := time.NewTicker(max(lease/2, time.Second))
+	ticker := time.NewTicker(min(max(lease/2, time.Second), renewalCheck))
 	return ticker.C, ticker.Stop
 }
 

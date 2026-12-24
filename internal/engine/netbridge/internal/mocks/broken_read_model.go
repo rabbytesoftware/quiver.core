@@ -39,3 +39,17 @@ func (b *BrokenReadModel) FindAll(
 ) ([]ports.PortAllocation, error) {
 	return nil, b.Err
 }
+
+func (b *BrokenReadModel) Save(
+	_ context.Context,
+	_ ports.PortAllocation,
+) error {
+	return b.Err
+}
+
+func (b *BrokenReadModel) Delete(
+	_ context.Context,
+	_ int,
+) error {
+	return b.Err
+}

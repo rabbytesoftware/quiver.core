@@ -19,7 +19,7 @@ func (c ReassignPort) AggregateID() string {
 }
 
 func (c ReassignPort) EventName() string {
-	return "port.Reassigned"
+	return ports.EventReassigned
 }
 
 func (c ReassignPort) ShouldSnapshot() bool {

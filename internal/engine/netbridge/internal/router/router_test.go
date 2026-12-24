@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -15,25 +16,14 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/strategies"
 )
 
+const (
+	tcp       = netbridge.ProtocolTCP
+	opens9000 = "open 9000 tcp for 1h0m0s"
+	opens9001 = "open 9001 tcp for 1h0m0s"
+	closes    = "close 9000 tcp"
+)
+
 var errRefusal = errors.New("not today")
-
-type clock struct {
-	at time.Time
-}
-
-func (c *clock) now() time.Time {
-	return c.at
-}
-
-func newClock() *clock {
-	return &clock{at: time.Date(2026, time.December, 23, 12, 0, 0, 0, time.UTC)}
-}
-
-func found(
-	known ...strategies.Strategy,
-) func(context.Context) []strategies.Strategy {
-	return func(context.Context) []strategies.Strategy { return known }
-}
 
 func TestRouter_Open_AsksTheNextOneAfterARefusal(
 	t *testing.T,
@@ -42,10 +32,10 @@ func TestRouter_Open_AsksTheNextOneAfterARefusal(
 	first.Refuse(errRefusal)
 	r := router.New(found(first, second, third), time.Hour, newClock().now)
 
-	require.NoError(t, r.Open(context.Background(), 9000, netbridge.ProtocolTCP))
+	require.NoError(t, r.Open(t.Context(), 9000, tcp))
 
-	assert.Equal(t, []string{"open 9000 tcp for 1h0m0s"}, first.Asked())
-	assert.Equal(t, []string{"open 9000 tcp for 1h0m0s"}, second.Asked())
+	assert.Equal(t, []string{opens9000}, first.Asked())
+	assert.Equal(t, []string{opens9000}, second.Asked())
 	assert.Empty(t, third.Asked())
 	assert.True(t, r.IsOpen(9000))
 	assert.False(t, r.IsOpen(9001))
@@ -58,181 +48,121 @@ func TestRouter_Open_Refused(
 	refusing.Refuse(errRefusal)
 	r := router.New(found(refusing), time.Hour, newClock().now)
 
-	err := r.Open(context.Background(), 9000, netbridge.ProtocolTCP)
+	err := r.Open(t.Context(), 9000, tcp)
 
 	require.ErrorIs(t, err, router.ErrRefused)
 	require.ErrorIs(t, err, errRefusal)
 	assert.False(t, r.IsOpen(9000))
 }
 
-func TestRouter_IsOpen_UntilTheLeaseRunsOut(
+func TestRouter_WhenAllKnownOnesRefuse_LooksAgainAndAsksOnceMore(
 	t *testing.T,
 ) {
-	at := newClock()
-	gateway := &mocks.Router{}
-	r := router.New(found(gateway), time.Hour, at.now)
-	require.NoError(t, r.Open(context.Background(), 9000, netbridge.ProtocolTCP))
-	gateway.Refuse(errRefusal)
+	old, replaced := &mocks.Router{}, &mocks.Router{}
+	r := router.New(inTurn([]strategies.Strategy{old}, []strategies.Strategy{replaced}), time.Hour, newClock().now)
+	require.NoError(t, r.Open(t.Context(), 9000, tcp))
+	old.Refuse(errRefusal)
+	old.Asked()
 
-	at.at = at.at.Add(30 * time.Minute)
-	require.Error(t, r.Open(context.Background(), 9000, netbridge.ProtocolTCP))
-	assert.True(t, r.IsOpen(9000), "the first lease still has half an hour")
+	require.NoError(t, r.Open(t.Context(), 9001, tcp))
+	require.NoError(t, r.Close(t.Context(), 9001, tcp))
 
-	at.at = at.at.Add(30 * time.Minute)
-	assert.False(t, r.IsOpen(9000))
-
-	gateway.Refuse(nil)
-	require.NoError(t, r.Open(context.Background(), 9000, netbridge.ProtocolTCP))
-	assert.True(t, r.IsOpen(9000))
+	assert.Equal(t, []string{opens9001}, old.Asked())
+	assert.Equal(t, []string{opens9001, "close 9001 tcp"}, replaced.Asked())
 }
 
-func TestRouter_Close_AsksAllOfThem(
+func TestRouter_Close_LooksAgainToo(
 	t *testing.T,
 ) {
-	first, second := &mocks.Router{}, &mocks.Router{}
-	r := router.New(found(first, second), time.Hour, newClock().now)
-	require.NoError(t, r.Open(context.Background(), 9000, netbridge.ProtocolUDP))
-	first.Asked()
-	second.Refuse(errRefusal)
+	old, replaced := &mocks.Router{}, &mocks.Router{}
+	r := router.New(inTurn([]strategies.Strategy{old}, []strategies.Strategy{replaced}), time.Hour, newClock().now)
+	require.NoError(t, r.Open(t.Context(), 9000, tcp))
+	old.Refuse(errRefusal)
 
-	require.NoError(t, r.Close(context.Background(), 9000, netbridge.ProtocolUDP))
+	require.NoError(t, r.Close(t.Context(), 9000, tcp))
 
-	assert.Equal(t, []string{"close 9000 udp"}, first.Asked())
-	assert.Equal(t, []string{"close 9000 udp"}, second.Asked())
-	assert.False(t, r.IsOpen(9000))
-}
-
-func TestRouter_Close_Refused(
-	t *testing.T,
-) {
-	gateway := &mocks.Router{}
-	r := router.New(found(gateway), time.Hour, newClock().now)
-	require.NoError(t, r.Open(context.Background(), 9000, netbridge.ProtocolTCP))
-	gateway.Refuse(errRefusal)
-
-	err := r.Close(context.Background(), 9000, netbridge.ProtocolTCP)
-
-	require.ErrorIs(t, err, errRefusal)
-	assert.False(t, r.IsOpen(9000))
+	assert.Equal(t, []string{closes}, replaced.Asked())
+	assert.False(t, r.MayBeOpen(9000))
 }
 
 func TestRouter_LooksForARouterUntilThereIsOne(
 	t *testing.T,
 ) {
 	gateway := &mocks.Router{}
-	answers := [][]strategies.Strategy{nil, {gateway}}
-	r := router.New(func(context.Context) []strategies.Strategy {
-		answer := answers[0]
-		answers = answers[1:]
-		return answer
-	}, time.Hour, newClock().now)
+	r := router.New(inTurn(nil, []strategies.Strategy{gateway}), time.Hour, newClock().now)
 
-	require.ErrorIs(t, r.Open(context.Background(), 9000, netbridge.ProtocolTCP), router.ErrRefused)
-	require.NoError(t, r.Open(context.Background(), 9000, netbridge.ProtocolTCP))
-	require.NoError(t, r.Open(context.Background(), 9001, netbridge.ProtocolTCP))
+	require.ErrorIs(t, r.Open(t.Context(), 9000, tcp), router.ErrRefused)
+	require.NoError(t, r.Open(t.Context(), 9000, tcp))
+	require.NoError(t, r.Open(t.Context(), 9001, tcp))
 
-	assert.Equal(t, []string{"open 9000 tcp for 1h0m0s", "open 9001 tcp for 1h0m0s"}, gateway.Asked())
+	assert.Equal(t, []string{opens9000, opens9001}, gateway.Asked())
 }
 
 func TestRouter_LooksAgainAfterASearchThatWasCutShort(
 	t *testing.T,
 ) {
 	partly, wholly := &mocks.Router{}, &mocks.Router{}
-	answers := [][]strategies.Strategy{{partly}, {wholly}}
-	ctx, cancel := context.WithCancel(context.Background())
-	r := router.New(func(context.Context) []strategies.Strategy {
+	partly.Refuse(errRefusal)
+	ctx, cancel := context.WithCancel(t.Context())
+	next := inTurn([]strategies.Strategy{partly}, []strategies.Strategy{wholly})
+	r := router.New(func(ctx context.Context) []strategies.Strategy {
 		cancel()
-		answer := answers[0]
-		answers = answers[1:]
-		return answer
+		return next(ctx)
 	}, time.Hour, newClock().now)
 
-	_ = r.Open(ctx, 9000, netbridge.ProtocolTCP)
-	require.NoError(t, r.Open(context.Background(), 9001, netbridge.ProtocolTCP))
+	require.Error(t, r.Open(ctx, 9000, tcp))
+	require.NoError(t, r.Open(t.Context(), 9001, tcp))
 
-	assert.Equal(t, []string{"open 9001 tcp for 1h0m0s"}, wholly.Asked())
+	assert.Equal(t, []string{opens9000}, partly.Asked())
+	assert.Equal(t, []string{opens9001}, wholly.Asked())
 }
 
-type silentGateway struct {
-	mocks.Router
-	asked    chan struct{}
-	answered chan struct{}
-}
-
-func newSilentGateway() *silentGateway {
-	return &silentGateway{asked: make(chan struct{}, 1), answered: make(chan struct{})}
-}
-
-func (s *silentGateway) Forward(
-	ctx context.Context,
-	port int,
-	protocol netbridge.Protocol,
-	lease time.Duration,
-) error {
-	s.asked <- struct{}{}
-	<-s.answered
-	return s.Router.Forward(ctx, port, protocol, lease)
-}
-
-func askedInVain(
-	t *testing.T,
-	r router.Router,
-	gateway *silentGateway,
-) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	opened := make(chan error, 1)
-	go func() { opened <- r.Open(ctx, 9000, netbridge.ProtocolTCP) }()
-	<-gateway.asked
-	cancel()
-
-	err := <-opened
-	require.ErrorIs(t, err, router.ErrRefused)
-	require.ErrorIs(t, err, context.Canceled)
-	assert.False(t, r.IsOpen(9000))
-}
-
-func TestRouter_ThatDoesNotAnswer_IsNotWaitedForAfterACancel(
+func TestRouter_TwoAtTheSameMoment_SearchOnce(
 	t *testing.T,
 ) {
-	gateway := newSilentGateway()
-	r := router.New(found(gateway), time.Hour, newClock().now)
-	askedInVain(t, r, gateway)
+	synctest.Test(t, func(t *testing.T) {
+		gateway := &mocks.Router{}
+		searches, answered := 0, make(chan struct{})
+		r := router.New(func(context.Context) []strategies.Strategy {
+			searches++
+			<-answered
+			return []strategies.Strategy{gateway}
+		}, time.Hour, newClock().now)
+		opened := make(chan error, 2)
+		go func() { opened <- r.Open(t.Context(), 9000, tcp) }()
+		go func() { opened <- r.Open(t.Context(), 9001, tcp) }()
+		synctest.Wait()
 
-	closed := make(chan error, 1)
-	go func() { closed <- r.Close(context.Background(), 9000, netbridge.ProtocolTCP) }()
-	close(gateway.answered)
+		close(answered)
 
-	require.NoError(t, <-closed)
-	assert.Equal(t, []string{"open 9000 tcp for 1h0m0s", "close 9000 tcp"}, gateway.Asked(), "a close is asked after the open that was given up")
+		require.NoError(t, errors.Join(<-opened, <-opened))
+		assert.Equal(t, 1, searches)
+		assert.ElementsMatch(t, []string{opens9000, opens9001}, gateway.Asked())
+	})
 }
 
-func TestRouter_Stop_WaitsForWhatWasGivenUp(
+func TestRouter_ASearchIsNotWaitedForAfterACancel(
 	t *testing.T,
 ) {
-	gateway := newSilentGateway()
-	r := router.New(found(gateway), time.Hour, newClock().now)
-	askedInVain(t, r, gateway)
-	over, cancel := context.WithCancel(context.Background())
-	cancel()
+	synctest.Test(t, func(t *testing.T) {
+		answered := make(chan struct{})
+		r := router.New(func(context.Context) []strategies.Strategy {
+			<-answered
+			return nil
+		}, time.Hour, newClock().now)
+		first, second := make(chan error, 1), make(chan error, 1)
+		go func() { first <- r.Open(t.Context(), 9000, tcp) }()
+		synctest.Wait()
+		waiting, giveUp := context.WithCancel(t.Context())
+		go func() { second <- r.Open(waiting, 9001, tcp) }()
+		synctest.Wait()
 
-	require.ErrorIs(t, r.Stop(over), context.Canceled)
-	close(gateway.answered)
+		giveUp()
 
-	require.NoError(t, r.Stop(context.Background()))
-	assert.Equal(t, []string{"open 9000 tcp for 1h0m0s"}, gateway.Asked())
-}
-
-func TestRouter_Stop_AsksNothingMore(
-	t *testing.T,
-) {
-	gateway := &mocks.Router{}
-	r := router.New(found(gateway), time.Hour, newClock().now)
-	require.NoError(t, r.Stop(context.Background()))
-
-	require.ErrorIs(t, r.Open(context.Background(), 9000, netbridge.ProtocolTCP), router.ErrRefused)
-	require.ErrorIs(t, r.Close(context.Background(), 9000, netbridge.ProtocolTCP), router.ErrRefused)
-	assert.Empty(t, gateway.Asked())
+		require.ErrorIs(t, <-second, router.ErrRefused)
+		close(answered)
+		require.ErrorIs(t, <-first, router.ErrRefused)
+	})
 }
 
 func TestRouter_NothingIsAskedForAContextThatIsOver(
@@ -240,10 +170,64 @@ func TestRouter_NothingIsAskedForAContextThatIsOver(
 ) {
 	gateway := &mocks.Router{}
 	r := router.New(found(gateway), time.Hour, newClock().now)
-	over, cancel := context.WithCancel(context.Background())
+	over, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	require.ErrorIs(t, r.Open(over, 9000, netbridge.ProtocolTCP), context.Canceled)
-	require.NoError(t, r.Stop(context.Background()))
+	require.ErrorIs(t, r.Open(over, 9000, tcp), context.Canceled)
+	require.ErrorIs(t, r.Close(over, 9000, tcp), context.Canceled)
+
 	assert.Empty(t, gateway.Asked())
+}
+
+type interruptingGateway struct {
+	mocks.Router
+	interrupt context.CancelFunc
+}
+
+func (g *interruptingGateway) Forward(
+	context.Context,
+	int,
+	netbridge.Protocol,
+	time.Duration,
+) (time.Duration, error) {
+	g.interrupt()
+	return 0, errRefusal
+}
+
+func TestRouter_InterruptedWhileAsking_DoesNotLookAgain(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(t.Context())
+	gateway := &interruptingGateway{interrupt: func() {}}
+	searches := 0
+	r := router.New(func(context.Context) []strategies.Strategy {
+		searches++
+		return []strategies.Strategy{gateway}
+	}, time.Hour, newClock().now)
+	require.ErrorIs(t, r.Open(ctx, 9000, tcp), errRefusal)
+	gateway.interrupt = cancel
+
+	require.ErrorIs(t, r.Open(ctx, 9000, tcp), context.Canceled)
+
+	assert.Equal(t, 1, searches)
+}
+
+func TestRouter_Close_EveryOneHasToSayYes(
+	t *testing.T,
+) {
+	first, second := &mocks.Router{}, &mocks.Router{}
+	r := router.New(found(first, second), time.Hour, newClock().now)
+	require.NoError(t, r.Open(t.Context(), 9000, tcp))
+	first.Asked()
+	second.Refuse(errRefusal)
+
+	require.ErrorIs(t, r.Close(t.Context(), 9000, tcp), errRefusal)
+	assert.False(t, r.IsOpen(9000), "it isn't told as open once it has to be closed")
+	assert.True(t, r.MayBeOpen(9000))
+
+	second.Refuse(nil)
+	require.NoError(t, r.Close(t.Context(), 9000, tcp))
+	assert.False(t, r.MayBeOpen(9000))
+	assert.Equal(t, []string{closes, closes, closes}, first.Asked())
+	assert.Equal(t, []string{closes, closes, closes}, second.Asked())
 }

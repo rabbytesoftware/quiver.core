@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/huin/goupnp/dcps/internetgateway2"
@@ -13,40 +15,20 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
-var ErrNoIGD = errors.New("upnp: no internet gateway device found")
-
-const maxUPnPLease = 7 * 24 * time.Hour
-
-type upnpIGD interface {
-	AddPortMappingCtx(
-		ctx context.Context,
-		remoteHost string,
-		externalPort uint16,
-		protocol string,
-		internalPort uint16,
-		internalClient string,
-		enabled bool,
-		description string,
-		leaseDuration uint32,
-	) error
-	DeletePortMappingCtx(
-		ctx context.Context,
-		remoteHost string,
-		externalPort uint16,
-		protocol string,
-	) error
-}
+const (
+	maxUPnPLease       = 7 * 24 * time.Hour
+	mappingDescription = "quiver"
+)
 
 type upnpStrategy struct {
 	discover func(ctx context.Context) ([]upnpIGD, error)
-	localIP  func() (string, error)
+	localIPs func() ([]string, error)
 }
 
-// NewUPnP returns a UPnP port-forwarding strategy.
 func NewUPnP() Strategy {
 	return &upnpStrategy{
 		discover: discoverIGDs,
-		localIP:  getLocalIP,
+		localIPs: getLocalIPs,
 	}
 }
 
@@ -70,23 +52,30 @@ func (s *upnpStrategy) Forward(
 	port int,
 	protocol netbridge.Protocol,
 	lease time.Duration,
-) error {
+) (time.Duration, error) {
 	igd, err := s.gateway(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	ip, err := s.localIP()
+	ips, err := s.localIPs()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	number, err := portNumber(port)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	for _, proto := range upnpProtocols(protocol) {
-		err = errors.Join(err, igd.AddPortMappingCtx(ctx, "", number, proto, number, ip, true, "quiver", upnpLease(lease)))
+	granted := upnpLease(lease)
+	protocols := upnpProtocols(protocol)
+	refused := make([]error, len(protocols))
+	for i, proto := range protocols {
+		refused[i] = igd.AddPortMappingCtx(ctx, "", number, proto, number, ips[0], true, mappingDescription, granted)
 	}
-	return err
+	err = explain(refused)
+	if err != nil {
+		return 0, err
+	}
+	return time.Duration(granted) * time.Second, nil
 }
 
 func (s *upnpStrategy) Reverse(
@@ -103,9 +92,49 @@ func (s *upnpStrategy) Reverse(
 		return err
 	}
 	for _, proto := range upnpProtocols(protocol) {
-		err = errors.Join(err, igd.DeletePortMappingCtx(ctx, "", number, proto))
+		err = errors.Join(err, s.takeBack(ctx, igd, number, proto))
 	}
 	return err
+}
+
+func (s *upnpStrategy) takeBack(
+	ctx context.Context,
+	igd upnpIGD,
+	number uint16,
+	proto string,
+) error {
+	own, err := s.isOwn(ctx, igd, number, proto)
+	if err != nil {
+		return fmt.Errorf("upnp: read who opened port %d: %w", number, err)
+	}
+	if !own {
+		return nil
+	}
+	err = igd.DeletePortMappingCtx(ctx, "", number, proto)
+	if faultCode(err) == noSuchEntry {
+		return nil
+	}
+	return err
+}
+
+func (s *upnpStrategy) isOwn(
+	ctx context.Context,
+	igd upnpIGD,
+	number uint16,
+	proto string,
+) (bool, error) {
+	_, client, _, description, _, err := igd.GetSpecificPortMappingEntryCtx(ctx, "", number, proto)
+	if faultCode(err) == noSuchEntry {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	ips, err := s.localIPs()
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(ips, client) && strings.Contains(strings.ToLower(description), mappingDescription), nil
 }
 
 func (s *upnpStrategy) gateway(
@@ -136,7 +165,9 @@ func upnpLease(
 	return uint32(min(max(lease, time.Second), maxUPnPLease).Seconds())
 }
 
-func upnpProtocols(p netbridge.Protocol) []string {
+func upnpProtocols(
+	p netbridge.Protocol,
+) []string {
 	switch p {
 	case netbridge.ProtocolTCP:
 		return []string{"TCP"}
@@ -167,22 +198,21 @@ func discoverIGDs(ctx context.Context) ([]upnpIGD, error) {
 	return result, nil
 }
 
-func getLocalIP() (string, error) {
+func getLocalIPs() ([]string, error) {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-
+	var ips []string
 	for _, addr := range addrs {
 		ipnet, ok := addr.(*net.IPNet)
-		if !ok || ipnet.IP.IsLoopback() {
+		if !ok || ipnet.IP.IsLoopback() || ipnet.IP.To4() == nil {
 			continue
 		}
-
-		if ipv4 := ipnet.IP.To4(); ipv4 != nil {
-			return ipv4.String(), nil
-		}
+		ips = append(ips, ipnet.IP.String())
 	}
-
-	return "", errors.New("no non-loopback IPv4 address found")
+	if len(ips) == 0 {
+		return nil, errors.New("no non-loopback IPv4 address found")
+	}
+	return ips, nil
 }

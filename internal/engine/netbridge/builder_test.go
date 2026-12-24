@@ -2,25 +2,19 @@ package netbridge
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/char2cs/asynx"
 	asynxstore "github.com/char2cs/asynx/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/mocks"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/strategies"
 )
 
@@ -132,42 +126,34 @@ func TestDiscoverStrategies_LeavesOutOneThatNeverAnswers(
 	})
 }
 
-func TestOpenTicker_TicksAtHalfTheLease(
+func TestOpenTicker(
 	t *testing.T,
 ) {
-	synctest.Test(t, func(t *testing.T) {
-		started := time.Now()
-
-		ticks, stop := New().openTicker(time.Hour)
-		defer stop()
-
-		assert.Equal(t, 30*time.Minute, (<-ticks).Sub(started))
-	})
+	testCases := []struct {
+		name  string
+		lease time.Duration
+		want  time.Duration
+	}{
+		{name: "often enough for a router that grants less than was asked", lease: time.Hour, want: 30 * time.Second},
+		{name: "half of a short lease", lease: 20 * time.Second, want: 10 * time.Second},
+		{name: "at most once a second", lease: time.Millisecond, want: time.Second},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, ticksFirstAfter(tc.lease, tc.want))
+		})
+	}
 }
 
-func TestReserve_MoreTakenPortsThanAttempts(
-	t *testing.T,
-) {
-	events, snapshots := asynxstore.New(), asynxstore.NewSnapshots()
-	ax, err := asynx.New[ports.PortAllocation]().WithEventStore(events).WithSnapshotStore(snapshots).Build()
-	require.NoError(t, err)
-	var failed error
-	for port := testEphemeralPortStart; port < testEphemeralPortStart+maxAllocateAttempts+40; port++ {
-		_, err = ax.Send(context.Background(), commands.AllocatePort{Port: port, OwnerKey: strconv.Itoa(port)})
-		failed = errors.Join(failed, err)
+func ticksFirstAfter(
+	lease time.Duration,
+	want time.Duration,
+) func(t *testing.T) {
+	return func(t *testing.T) {
+		started := time.Now()
+		ticks, stop := New().openTicker(lease)
+		defer stop()
+
+		assert.Equal(t, want, (<-ticks).Sub(started))
 	}
-	require.NoError(t, failed)
-	nb, err := New().
-		WithEventStore(events).
-		WithSnapshotStore(snapshots).
-		WithStore(store.NewPortMemory()).
-		WithEphemeralPortRange(testEphemeralPortStart, testEphemeralPortStart+maxAllocateAttempts+39).
-		Build(context.Background())
-	require.NoError(t, err)
-
-	err = nb.Reserve(context.Background(), "owner", []netbridge.PortRequest{
-		{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP},
-	})
-
-	require.ErrorIs(t, err, ErrNoPortAvailable)
 }

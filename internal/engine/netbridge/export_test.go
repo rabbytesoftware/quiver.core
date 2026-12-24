@@ -1,3 +1,7 @@
 package netbridge
 
-var FreePorts = freePorts
+var (
+	IsListenedOn = isListenedOn
+	MayListen    = mayListen
+	IsTaken      = isTaken
+)

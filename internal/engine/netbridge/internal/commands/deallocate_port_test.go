@@ -20,7 +20,7 @@ func TestDeallocatePort_EventName(
 	t *testing.T,
 ) {
 	cmd := DeallocatePort{}
-	assert.Equal(t, "port.Deallocated", cmd.EventName())
+	assert.Equal(t, ports.EventDeallocated, cmd.EventName())
 }
 
 func TestDeallocatePort_ShouldSnapshot(

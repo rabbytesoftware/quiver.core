@@ -6,248 +6,228 @@ import (
 	"testing"
 	"time"
 
+	"github.com/huin/goupnp/soap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
-func TestUPnP_Constructor(
-	t *testing.T,
-) {
-	s := NewUPnP()
-	assert.NotNil(t, s)
-	strategy, ok := s.(*upnpStrategy)
-	assert.True(t, ok)
-	assert.NotNil(t, strategy.discover)
-	assert.NotNil(t, strategy.localIP)
+const ownIP = "192.168.1.100"
+
+type upnpAsked struct {
+	action      string
+	port        uint16
+	protocol    string
+	client      string
+	description string
+	lease       uint32
 }
 
-func TestUPnP_Name(
-	t *testing.T,
-) {
-	s := NewUPnP()
-	assert.Equal(t, "UPnP", s.Name())
+type upnpEntry struct {
+	client      string
+	description string
+	err         error
 }
 
-func TestUPnP_Available_DiscoverError(
-	t *testing.T,
-) {
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return nil, errors.New("discover failed")
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	assert.False(t, s.Available(context.Background()))
+type mockUPnPIGD struct {
+	addErrs   []error
+	entry     upnpEntry
+	deleteErr error
+	asked     []upnpAsked
 }
 
-func TestUPnP_Available_NoIGDs(
-	t *testing.T,
-) {
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{}, nil
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
+func (m *mockUPnPIGD) AddPortMappingCtx(
+	_ context.Context,
+	_ string,
+	externalPort uint16,
+	protocol string,
+	_ uint16,
+	internalClient string,
+	_ bool,
+	description string,
+	leaseDuration uint32,
+) error {
+	m.asked = append(m.asked, upnpAsked{"add", externalPort, protocol, internalClient, description, leaseDuration})
+	if len(m.addErrs) == 0 {
+		return nil
 	}
-
-	assert.False(t, s.Available(context.Background()))
+	refusal := m.addErrs[0]
+	m.addErrs = m.addErrs[1:]
+	return refusal
 }
 
-func TestUPnP_Available_Success(
-	t *testing.T,
-) {
-	mockIGD := &mockUPnPIGD{}
-
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{mockIGD}, nil
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	assert.True(t, s.Available(context.Background()))
+func (m *mockUPnPIGD) GetSpecificPortMappingEntryCtx(
+	_ context.Context,
+	_ string,
+	_ uint16,
+	_ string,
+) (uint16, string, bool, string, uint32, error) {
+	return 0, m.entry.client, true, m.entry.description, 0, m.entry.err
 }
 
-func TestUPnP_Forward_DiscoverError(
-	t *testing.T,
-) {
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return nil, errors.New("discover failed")
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
-	assert.Error(t, err)
+func (m *mockUPnPIGD) DeletePortMappingCtx(
+	_ context.Context,
+	_ string,
+	externalPort uint16,
+	protocol string,
+) error {
+	m.asked = append(m.asked, upnpAsked{action: "delete", port: externalPort, protocol: protocol})
+	return m.deleteErr
 }
 
-func TestUPnP_Forward_NoIGDs(
-	t *testing.T,
-) {
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{}, nil
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
-	assert.Error(t, err)
-	assert.Equal(t, ErrNoIGD, err)
-}
-
-func TestUPnP_Forward_LocalIPError(
-	t *testing.T,
-) {
-	mockIGD := &mockUPnPIGD{}
-
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{mockIGD}, nil
-		},
-		localIP: func() (string, error) {
-			return "", errors.New("no local ip")
-		},
-	}
-
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
-	assert.Error(t, err)
-}
-
-func TestUPnP_Forward_TCP(
-	t *testing.T,
-) {
-	mockIGD := &mockUPnPIGD{}
-
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{mockIGD}, nil
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
-	assert.NoError(t, err)
-	assert.Len(t, mockIGD.addPortMappingCalls, 1)
-	call := mockIGD.addPortMappingCalls[0]
-	assert.Equal(t, "TCP", call.protocol)
-	assert.Equal(t, uint16(8080), call.externalPort)
-	assert.Equal(t, uint16(8080), call.internalPort)
-	assert.Equal(t, "192.168.1.100", call.internalClient)
-	assert.Equal(t, uint32(3600), call.leaseDuration)
-	assert.Equal(t, true, call.enabled)
-}
-
-func TestUPnP_Forward_UDP(
-	t *testing.T,
-) {
-	mockIGD := &mockUPnPIGD{}
-
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{mockIGD}, nil
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	err := s.Forward(context.Background(), 9090, netbridge.ProtocolUDP, time.Hour)
-	assert.NoError(t, err)
-	assert.Len(t, mockIGD.addPortMappingCalls, 1)
-	assert.Equal(t, "UDP", mockIGD.addPortMappingCalls[0].protocol)
-	assert.Equal(t, uint16(9090), mockIGD.addPortMappingCalls[0].externalPort)
-}
-
-func TestUPnP_Forward_TCPUDP(
-	t *testing.T,
-) {
-	mockIGD := &mockUPnPIGD{}
-
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{mockIGD}, nil
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCPUDP, time.Hour)
-	assert.NoError(t, err)
-	assert.Len(t, mockIGD.addPortMappingCalls, 2)
-	assert.Equal(t, "TCP", mockIGD.addPortMappingCalls[0].protocol)
-	assert.Equal(t, "UDP", mockIGD.addPortMappingCalls[1].protocol)
-}
-
-func TestUPnP_Forward_ClientError(
-	t *testing.T,
-) {
-	mockIGD := &mockUPnPIGD{
-		addPortMappingErr: errors.New("port in use"),
-	}
-
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{mockIGD}, nil
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
-	assert.Error(t, err)
+func fault(
+	code int,
+) error {
+	refusal := &soap.SOAPFaultError{}
+	refusal.Detail.UPnPError.Errorcode = code
+	return refusal
 }
 
 func upnpThrough(
-	igd *mockUPnPIGD,
+	igds ...upnpIGD,
 ) *upnpStrategy {
 	return &upnpStrategy{
-		discover: func(context.Context) ([]upnpIGD, error) { return []upnpIGD{igd}, nil },
-		localIP:  func() (string, error) { return "192.168.1.100", nil },
+		discover: func(context.Context) ([]upnpIGD, error) { return igds, nil },
+		localIPs: func() ([]string, error) { return []string{ownIP, "10.0.0.4"}, nil },
 	}
 }
 
-func TestUPnP_Forward_Lease(
+var errNetwork = errors.New("network gone")
+
+func upnpWithoutNetwork() *upnpStrategy {
+	return &upnpStrategy{
+		discover: func(context.Context) ([]upnpIGD, error) { return nil, errNetwork },
+		localIPs: func() ([]string, error) { return nil, errNetwork },
+	}
+}
+
+func TestNewUPnP(
 	t *testing.T,
 ) {
-	testCases := []struct {
-		name  string
-		lease time.Duration
-		want  uint32
-	}{
-		{name: "in seconds", lease: 30 * time.Minute, want: 1800},
-		{name: "never the permanent lease that zero means", lease: time.Millisecond, want: 1},
-		{name: "at most the week a router accepts", lease: 1000 * time.Hour, want: 604800},
-	}
+	s, isUPnP := NewUPnP().(*upnpStrategy)
 
+	require.True(t, isUPnP)
+	assert.Equal(t, "UPnP", s.Name())
+	assert.NotNil(t, s.discover)
+	assert.NotNil(t, s.localIPs)
+}
+
+func TestUPnP_Available(
+	t *testing.T,
+) {
+	assert.True(t, upnpThrough(&mockUPnPIGD{}).Available(t.Context()))
+	assert.False(t, upnpThrough().Available(t.Context()))
+	assert.False(t, upnpWithoutNetwork().Available(t.Context()))
+}
+
+func TestUPnP_Forward(
+	t *testing.T,
+) {
+	add := func(protocol string, seconds uint32) upnpAsked {
+		return upnpAsked{"add", 8080, protocol, ownIP, "quiver", seconds}
+	}
+	conflict := fault(718)
+	testCases := []struct {
+		name     string
+		protocol netbridge.Protocol
+		lease    time.Duration
+		addErrs  []error
+		want     time.Duration
+		wantErrs []error
+		inDoubt  bool
+		asked    []upnpAsked
+	}{
+		{name: "tcp", protocol: netbridge.ProtocolTCP, lease: time.Hour, want: time.Hour, asked: []upnpAsked{add("TCP", 3600)}},
+		{name: "udp", protocol: netbridge.ProtocolUDP, lease: 30 * time.Minute, want: 30 * time.Minute, asked: []upnpAsked{add("UDP", 1800)}},
+		{name: "both", protocol: netbridge.ProtocolTCPUDP, lease: time.Hour, want: time.Hour, asked: []upnpAsked{add("TCP", 3600), add("UDP", 3600)}},
+		{name: "never the permanent lease that zero means", protocol: netbridge.ProtocolTCP, lease: time.Millisecond, want: time.Second, asked: []upnpAsked{add("TCP", 1)}},
+		{name: "at most the week a router accepts", protocol: netbridge.ProtocolTCP, lease: 1000 * time.Hour, want: 168 * time.Hour, asked: []upnpAsked{add("TCP", 604800)}},
+		{
+			name: "refused", protocol: netbridge.ProtocolTCP, lease: time.Hour, addErrs: []error{conflict},
+			wantErrs: []error{conflict}, asked: []upnpAsked{add("TCP", 3600)},
+		},
+		{
+			name: "a router that only opens for good", protocol: netbridge.ProtocolTCPUDP, lease: time.Hour, addErrs: []error{fault(725), fault(725)},
+			wantErrs: []error{ErrOnlyPermanent}, asked: []upnpAsked{add("TCP", 3600), add("UDP", 3600)},
+		},
+		{
+			name: "one of both", protocol: netbridge.ProtocolTCPUDP, lease: time.Hour, addErrs: []error{nil, conflict},
+			wantErrs: []error{conflict}, inDoubt: true, asked: []upnpAsked{add("TCP", 3600), add("UDP", 3600)},
+		},
+		{
+			name: "an answer that never came", protocol: netbridge.ProtocolTCP, lease: time.Hour, addErrs: []error{errNetwork},
+			wantErrs: []error{errNetwork}, inDoubt: true, asked: []upnpAsked{add("TCP", 3600)},
+		},
+	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			igd := &mockUPnPIGD{}
+			igd := &mockUPnPIGD{addErrs: tc.addErrs}
 
-			require.NoError(t, upnpThrough(igd).Forward(context.Background(), 8080, netbridge.ProtocolTCP, tc.lease))
+			granted, err := upnpThrough(igd).Forward(t.Context(), 8080, tc.protocol, tc.lease)
 
-			assert.Equal(t, []addPortMappingCallUPnP{{
-				externalPort: 8080, protocol: "TCP", internalPort: 8080, internalClient: "192.168.1.100",
-				enabled: true, description: "quiver", leaseDuration: tc.want,
-			}}, igd.addPortMappingCalls)
+			assertRefusedFor(t, err, tc.wantErrs, tc.inDoubt)
+			assert.Equal(t, tc.want, granted)
+			assert.Equal(t, tc.asked, igd.asked)
+		})
+	}
+}
+
+func TestUPnP_Reverse_TakesBackOnlyWhatIsItsOwn(
+	t *testing.T,
+) {
+	deleted := []upnpAsked{{action: "delete", port: 8080, protocol: "TCP"}, {action: "delete", port: 8080, protocol: "UDP"}}
+	testCases := []struct {
+		name      string
+		entry     upnpEntry
+		deleteErr error
+		wantErr   error
+		asked     []upnpAsked
+	}{
+		{name: "its own", entry: upnpEntry{client: ownIP, description: "quiver"}, asked: deleted},
+		{name: "its own, from another address of this computer", entry: upnpEntry{client: "10.0.0.4", description: "Quiver (TCP)"}, asked: deleted},
+		{name: "another device's", entry: upnpEntry{client: "192.168.1.7", description: "quiver"}},
+		{name: "another program's on this computer", entry: upnpEntry{client: ownIP, description: "Skype"}},
+		{name: "nobody's", entry: upnpEntry{err: fault(714)}},
+		{name: "a router that doesn't say whose", entry: upnpEntry{err: errNetwork}, wantErr: errNetwork},
+		{name: "gone meanwhile", entry: upnpEntry{client: ownIP, description: "quiver"}, deleteErr: fault(714), asked: deleted},
+		{name: "refused", entry: upnpEntry{client: ownIP, description: "quiver"}, deleteErr: errNetwork, wantErr: errNetwork, asked: deleted},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			igd := &mockUPnPIGD{entry: tc.entry, deleteErr: tc.deleteErr}
+
+			err := upnpThrough(igd).Reverse(t.Context(), 8080, netbridge.ProtocolTCPUDP)
+
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.asked, igd.asked)
+		})
+	}
+}
+
+func TestUPnP_WhatCannotBeAsked(
+	t *testing.T,
+) {
+	igd := &mockUPnPIGD{entry: upnpEntry{client: ownIP, description: "quiver"}}
+	addressless := upnpThrough(igd)
+	addressless.localIPs = upnpWithoutNetwork().localIPs
+	testCases := []struct {
+		name string
+		s    *upnpStrategy
+		port int
+		want error
+	}{
+		{name: "no network", s: upnpWithoutNetwork(), port: 8080, want: errNetwork},
+		{name: "no gateway", s: upnpThrough(), port: 8080, want: ErrNoIGD},
+		{name: "no address of its own", s: addressless, port: 8080, want: errNetwork},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := tc.s.Forward(t.Context(), tc.port, netbridge.ProtocolTCP, time.Hour)
+
+			assertRefusedFor(t, err, []error{tc.want}, false)
+			require.ErrorIs(t, tc.s.Reverse(t.Context(), tc.port, netbridge.ProtocolTCP), tc.want)
+			assert.Empty(t, igd.asked)
 		})
 	}
 }
@@ -258,289 +238,35 @@ func TestUPnP_PortOutOfRange(
 	igd := &mockUPnPIGD{}
 	s := upnpThrough(igd)
 
-	require.Error(t, s.Forward(context.Background(), 70000, netbridge.ProtocolTCP, time.Hour))
-	require.Error(t, s.Reverse(context.Background(), 0, netbridge.ProtocolTCP))
+	_, err := s.Forward(t.Context(), 70000, netbridge.ProtocolTCP, time.Hour)
 
-	assert.Equal(t, &mockUPnPIGD{}, igd)
+	require.Error(t, err)
+	require.Error(t, s.Reverse(t.Context(), 0, netbridge.ProtocolTCP))
+	assert.Empty(t, igd.asked)
 }
 
-func TestUPnP_Reverse_DiscoverError(
+func TestUPnPProtocols_Unknown(
 	t *testing.T,
 ) {
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return nil, errors.New("discover failed")
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	err := s.Reverse(context.Background(), 8080, netbridge.ProtocolTCP)
-	assert.Error(t, err)
+	assert.Empty(t, upnpProtocols("unknown"))
 }
 
-func TestUPnP_Reverse_NoIGDs(
+func TestDiscoverIGDs_EndsWithItsContext(
 	t *testing.T,
 ) {
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{}, nil
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
 
-	err := s.Reverse(context.Background(), 8080, netbridge.ProtocolTCP)
-	assert.Error(t, err)
-	assert.Equal(t, ErrNoIGD, err)
+	found, _ := discoverIGDs(over)
+
+	assert.Empty(t, found)
 }
 
-func TestUPnP_Reverse_TCP(
+func TestGetLocalIPs_LeavesLoopbackOut(
 	t *testing.T,
 ) {
-	mockIGD := &mockUPnPIGD{}
+	ips, err := getLocalIPs()
 
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{mockIGD}, nil
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	err := s.Reverse(context.Background(), 8080, netbridge.ProtocolTCP)
-	assert.NoError(t, err)
-	assert.Len(t, mockIGD.deletePortMappingCalls, 1)
-	call := mockIGD.deletePortMappingCalls[0]
-	assert.Equal(t, "TCP", call.protocol)
-	assert.Equal(t, uint16(8080), call.externalPort)
-}
-
-func TestUPnP_Reverse_UDP(
-	t *testing.T,
-) {
-	mockIGD := &mockUPnPIGD{}
-
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{mockIGD}, nil
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	err := s.Reverse(context.Background(), 9090, netbridge.ProtocolUDP)
-	assert.NoError(t, err)
-	assert.Len(t, mockIGD.deletePortMappingCalls, 1)
-	assert.Equal(t, "UDP", mockIGD.deletePortMappingCalls[0].protocol)
-	assert.Equal(t, uint16(9090), mockIGD.deletePortMappingCalls[0].externalPort)
-}
-
-func TestUPnP_Reverse_TCPUDP(
-	t *testing.T,
-) {
-	mockIGD := &mockUPnPIGD{}
-
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{mockIGD}, nil
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	err := s.Reverse(context.Background(), 8080, netbridge.ProtocolTCPUDP)
-	assert.NoError(t, err)
-	assert.Len(t, mockIGD.deletePortMappingCalls, 2)
-	assert.Equal(t, "TCP", mockIGD.deletePortMappingCalls[0].protocol)
-	assert.Equal(t, "UDP", mockIGD.deletePortMappingCalls[1].protocol)
-}
-
-func TestUPnP_Reverse_ClientError(
-	t *testing.T,
-) {
-	mockIGD := &mockUPnPIGD{
-		deletePortMappingErr: errors.New("delete failed"),
-	}
-
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{mockIGD}, nil
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	err := s.Reverse(context.Background(), 8080, netbridge.ProtocolTCP)
-	assert.Error(t, err)
-}
-
-func TestUPnP_Protocols_TCP(
-	t *testing.T,
-) {
-	result := upnpProtocols(netbridge.ProtocolTCP)
-	assert.Equal(t, []string{"TCP"}, result)
-}
-
-func TestUPnP_Protocols_UDP(
-	t *testing.T,
-) {
-	result := upnpProtocols(netbridge.ProtocolUDP)
-	assert.Equal(t, []string{"UDP"}, result)
-}
-
-func TestUPnP_Protocols_TCPUDP(
-	t *testing.T,
-) {
-	result := upnpProtocols(netbridge.ProtocolTCPUDP)
-	assert.Equal(t, []string{"TCP", "UDP"}, result)
-}
-
-func TestUPnP_Protocols_Unknown(
-	t *testing.T,
-) {
-	result := upnpProtocols(netbridge.Protocol("unknown"))
-	assert.Equal(t, []string{}, result)
-}
-
-func TestUPnP_DiscoverIGDs_ReturnsSliceOrError(
-	t *testing.T,
-) {
-	// Use a short timeout to avoid blocking for several seconds
-	// when no UPnP devices are available (common in CI environments).
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	result, err := discoverIGDs(ctx)
-	// Either err is nil and result is a valid slice, or discovery fails (no UPnP on system)
-	if err == nil && len(result) > 0 {
-		assert.IsType(t, []upnpIGD{}, result)
-	}
-}
-
-func TestUPnP_GetLocalIP_ReturnsIPOrError(
-	t *testing.T,
-) {
-	ip, err := getLocalIP()
-	// Either we get a valid IP or an error (no non-loopback interface available)
-	if err == nil {
-		assert.NotEmpty(t, ip)
-	}
-}
-
-func TestUPnP_Forward_WithLocalIPFunction(
-	t *testing.T,
-) {
-	mockIGD := &mockUPnPIGD{}
-	called := false
-
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			return []upnpIGD{mockIGD}, nil
-		},
-		localIP: func() (string, error) {
-			called = true
-			return "192.168.1.100", nil
-		},
-	}
-
-	err := s.Forward(context.Background(), 8080, netbridge.ProtocolTCP, time.Hour)
-	assert.NoError(t, err)
-	assert.True(t, called)
-}
-
-func TestUPnP_DiscoverIGDs_ErrorCase(
-	t *testing.T,
-) {
-	s := &upnpStrategy{
-		discover: func(ctx context.Context) ([]upnpIGD, error) {
-			// Simulate discovery with some errors but also some clients
-			// In reality, discoverIGDs returns successful clients even if there are discovery errors
-			return []upnpIGD{&mockUPnPIGD{}}, nil
-		},
-		localIP: func() (string, error) {
-			return "192.168.1.100", nil
-		},
-	}
-
-	result, err := s.discover(context.Background())
-	assert.NoError(t, err)
-	assert.Len(t, result, 1)
-}
-
-type addPortMappingCallUPnP struct {
-	remoteHost     string
-	externalPort   uint16
-	protocol       string
-	internalPort   uint16
-	internalClient string
-	enabled        bool
-	description    string
-	leaseDuration  uint32
-}
-
-type deletePortMappingCall struct {
-	remoteHost   string
-	externalPort uint16
-	protocol     string
-}
-
-type mockUPnPIGD struct {
-	addPortMappingErr      error
-	deletePortMappingErr   error
-	addPortMappingCalls    []addPortMappingCallUPnP
-	deletePortMappingCalls []deletePortMappingCall
-}
-
-func (m *mockUPnPIGD) AddPortMappingCtx(
-	_ context.Context,
-	remoteHost string,
-	externalPort uint16,
-	protocol string,
-	internalPort uint16,
-	internalClient string,
-	enabled bool,
-	description string,
-	leaseDuration uint32,
-) error {
-	if m.addPortMappingErr != nil {
-		return m.addPortMappingErr
-	}
-
-	m.addPortMappingCalls = append(m.addPortMappingCalls, addPortMappingCallUPnP{
-		remoteHost:     remoteHost,
-		externalPort:   externalPort,
-		protocol:       protocol,
-		internalPort:   internalPort,
-		internalClient: internalClient,
-		enabled:        enabled,
-		description:    description,
-		leaseDuration:  leaseDuration,
-	})
-
-	return nil
-}
-
-func (m *mockUPnPIGD) DeletePortMappingCtx(
-	_ context.Context,
-	remoteHost string,
-	externalPort uint16,
-	protocol string,
-) error {
-	if m.deletePortMappingErr != nil {
-		return m.deletePortMappingErr
-	}
-
-	m.deletePortMappingCalls = append(m.deletePortMappingCalls, deletePortMappingCall{
-		remoteHost:   remoteHost,
-		externalPort: externalPort,
-		protocol:     protocol,
-	})
-
-	return nil
+	assert.Equal(t, err == nil, len(ips) > 0)
+	assert.NotContains(t, ips, "127.0.0.1")
 }

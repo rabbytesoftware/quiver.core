@@ -21,7 +21,7 @@ func (c AllocatePort) AggregateID() string {
 }
 
 func (c AllocatePort) EventName() string {
-	return "port.Allocated"
+	return ports.EventAllocated
 }
 
 func (c AllocatePort) ShouldSnapshot() bool {

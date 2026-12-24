@@ -18,7 +18,7 @@ func TestReassignPort(
 	want.Name = "SERVER_PORT"
 
 	assert.Equal(t, "8080", cmd.AggregateID())
-	assert.Equal(t, "port.Reassigned", cmd.EventName())
+	assert.Equal(t, ports.EventReassigned, cmd.EventName())
 	assert.True(t, cmd.ShouldSnapshot())
 	assert.ErrorIs(t, cmd.Validate(nil), asynxModels.ErrValidation)
 	assert.ErrorIs(t, cmd.Validate(&ports.PortAllocation{}), asynxModels.ErrValidation)

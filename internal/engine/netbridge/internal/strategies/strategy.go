@@ -17,7 +17,7 @@ type Strategy interface {
 		port int,
 		protocol netbridge.Protocol,
 		lease time.Duration,
-	) error
+	) (granted time.Duration, err error)
 	Reverse(
 		ctx context.Context,
 		port int,

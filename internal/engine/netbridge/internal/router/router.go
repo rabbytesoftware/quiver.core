@@ -3,16 +3,13 @@ package router
 import (
 	"context"
 	"errors"
-	"slices"
+	"fmt"
 	"sync"
 	"time"
 
-	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/strategies"
 )
-
-var ErrRefused = errors.New("netbridge: no router did what was asked")
 
 const exchangeTimeout = 20 * time.Second
 
@@ -27,36 +24,38 @@ type Router interface {
 		port int,
 		protocol netbridge.Protocol,
 	) error
+	Clear(
+		port int,
+	)
 	IsOpen(
 		port int,
 	) bool
-	Stop(
-		ctx context.Context,
-	) error
+	MayBeOpen(
+		port int,
+	) bool
+	IsDue(
+		port int,
+	) bool
 }
 
 type router struct {
-	discover  func(ctx context.Context) []strategies.Strategy
-	lease     time.Duration
-	now       func() time.Time
-	turn      sync.Mutex
-	found     []strategies.Strategy
-	asking    shutdown.Group
-	mu        sync.Mutex
-	openUntil map[int]time.Time
+	finder *finder
+	asked  time.Duration
+	now    func() time.Time
+	mu     sync.Mutex
+	leases map[int]lease
 }
 
 func New(
 	discover func(ctx context.Context) []strategies.Strategy,
-	lease time.Duration,
+	asked time.Duration,
 	now func() time.Time,
 ) Router {
 	return &router{
-		discover:  discover,
-		lease:     lease,
-		now:       now,
-		asking:    shutdown.NewGroup(),
-		openUntil: make(map[int]time.Time),
+		finder: newFinder(discover),
+		asked:  asked,
+		now:    now,
+		leases: make(map[int]lease),
 	}
 }
 
@@ -65,15 +64,26 @@ func (r *router) Open(
 	port int,
 	protocol netbridge.Protocol,
 ) error {
-	asked := r.wallClock()
-	err := r.ask(ctx, func(ctx context.Context) error { return r.forward(ctx, port, protocol) })
+	began := r.wallClock()
+	var granted time.Duration
+	err := r.ask(ctx, func(known []strategies.Strategy) (err error) {
+		granted, err = open(ctx, known, port, protocol, r.asked)
+		return err
+	})
 	if err != nil {
+		r.keepRefusal(port, began, err)
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.openUntil[port] = asked.Add(r.lease)
+	r.change(port, func(l lease) lease { return l.granted(began, granted) })
 	return nil
+}
+
+func (r *router) keepRefusal(
+	port int,
+	began time.Time,
+	refusal error,
+) {
+	r.change(port, func(l lease) lease { return l.refused(began, r.asked, refusal) })
 }
 
 func (r *router) Close(
@@ -81,73 +91,97 @@ func (r *router) Close(
 	port int,
 	protocol netbridge.Protocol,
 ) error {
-	r.forget(port)
-	return r.ask(ctx, func(ctx context.Context) error { return r.reverse(ctx, port, protocol) })
+	r.change(port, func(l lease) lease { return l.closing(r.wallClock(), r.asked) })
+	err := r.ask(ctx, func(known []strategies.Strategy) error { return reverse(ctx, known, port, protocol) })
+	if err != nil {
+		return err
+	}
+	r.Clear(port)
+	return nil
 }
 
 func (r *router) ask(
 	ctx context.Context,
-	exchange func(ctx context.Context) error,
+	exchange func(known []strategies.Strategy) error,
 ) error {
-	ctx, cancel := context.WithTimeout(ctx, exchangeTimeout)
-	defer cancel()
-	answer := make(chan error, 1)
-	if !r.asking.Go(ctx, func(ctx context.Context) { answer <- r.inTurn(ctx, exchange) }) {
-		return ErrRefused
-	}
-	select {
-	case err := <-answer:
-		return err
-	case <-ctx.Done():
-		return errors.Join(ErrRefused, ctx.Err())
-	}
-}
-
-func (r *router) inTurn(
-	ctx context.Context,
-	exchange func(ctx context.Context) error,
-) error {
-	r.turn.Lock()
-	defer r.turn.Unlock()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return exchange(ctx)
+	seen := r.finder.known()
+	err := exchange(seen.strategies)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("%w: %w", ErrRefused, errors.Join(err, ctx.Err()))
+	}
+	again := exchange(r.finder.again(ctx, seen).strategies)
+	if again == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", ErrRefused, errors.Join(err, again))
 }
 
-func (r *router) forward(
+func open(
 	ctx context.Context,
+	known []strategies.Strategy,
+	port int,
+	protocol netbridge.Protocol,
+	asked time.Duration,
+) (time.Duration, error) {
+	ctx, cancel := context.WithTimeout(ctx, exchangeTimeout)
+	defer cancel()
+	if len(known) == 0 {
+		return 0, errNoneFound
+	}
+	var refused []error
+	for _, s := range known {
+		granted, err := s.Forward(ctx, port, protocol, asked)
+		if err == nil {
+			return granted, nil
+		}
+		refused = append(refused, err)
+	}
+	return 0, errors.Join(refused...)
+}
+
+func reverse(
+	ctx context.Context,
+	known []strategies.Strategy,
 	port int,
 	protocol netbridge.Protocol,
 ) error {
-	refused := ErrRefused
-	opened := slices.ContainsFunc(r.known(ctx), func(s strategies.Strategy) bool {
-		err := s.Forward(ctx, port, protocol, r.lease)
-		refused = errors.Join(refused, err)
-		return err == nil
-	})
-	if !opened {
-		return refused
+	ctx, cancel := context.WithTimeout(ctx, exchangeTimeout)
+	defer cancel()
+	if len(known) == 0 {
+		return errNoneFound
 	}
-	return nil
+	var refused []error
+	for _, s := range known {
+		refused = append(refused, s.Reverse(ctx, port, protocol))
+	}
+	return errors.Join(refused...)
 }
 
-func (r *router) reverse(
-	ctx context.Context,
+func (r *router) Clear(
 	port int,
-	protocol netbridge.Protocol,
-) error {
-	refused := ErrRefused
-	closed := false
-	for _, s := range r.known(ctx) {
-		err := s.Reverse(ctx, port, protocol)
-		refused = errors.Join(refused, err)
-		closed = closed || err == nil
+) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.leases[port] = lease{}
+}
+
+func (r *router) change(
+	port int,
+	next func(l lease) lease,
+) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	current, known := r.leases[port]
+	if !known {
+		current = leftBehind(r.wallClock(), r.asked)
 	}
-	if !closed {
-		return refused
-	}
-	return nil
+	r.leases[port] = next(current)
 }
 
 func (r *router) IsOpen(
@@ -155,34 +189,24 @@ func (r *router) IsOpen(
 ) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.wallClock().Before(r.openUntil[port])
+	return r.wallClock().Before(r.leases[port].openUntil)
 }
 
-func (r *router) Stop(
-	ctx context.Context,
-) error {
-	return r.asking.Stop(ctx)
-}
-
-func (r *router) forget(
+func (r *router) MayBeOpen(
 	port int,
-) {
+) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.openUntil, port)
+	current, known := r.leases[port]
+	return !known || r.wallClock().Before(current.goneBy)
 }
 
-func (r *router) known(
-	ctx context.Context,
-) []strategies.Strategy {
-	if len(r.found) > 0 {
-		return r.found
-	}
-	found := r.discover(ctx)
-	if ctx.Err() == nil {
-		r.found = found
-	}
-	return found
+func (r *router) IsDue(
+	port int,
+) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.wallClock().Before(r.leases[port].askAgainAt)
 }
 
 func (r *router) wallClock() time.Time {

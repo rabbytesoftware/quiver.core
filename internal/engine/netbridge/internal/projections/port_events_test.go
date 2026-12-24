@@ -1,8 +1,10 @@
 package projections
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
@@ -25,11 +27,11 @@ func TestHandlePortEvent(
 		event string
 		want  *ports.PortAllocation
 	}{
-		{event: "port.Allocated", want: &after},
-		{event: "port.Reassigned", want: &after},
-		{event: "port.Opened", want: &after},
-		{event: "port.Closed", want: &after},
-		{event: "port.Deallocated"},
+		{event: ports.EventAllocated, want: &after},
+		{event: ports.EventReassigned, want: &after},
+		{event: ports.EventOpened, want: &after},
+		{event: ports.EventClosed, want: &after},
+		{event: ports.EventDeallocated},
 		{event: "port.UnknownEvent", want: &before},
 	}
 
@@ -80,13 +82,13 @@ func TestSyncPortEvent(
 		wantDeleted int
 		wantErr     error
 	}{
-		{name: "allocated saves", event: "port.Allocated", wantSaved: 1},
-		{name: "reassigned saves", event: "port.Reassigned", wantSaved: 1},
-		{name: "opened saves", event: "port.Opened", wantSaved: 1},
-		{name: "closed saves", event: "port.Closed", wantSaved: 1},
-		{name: "deallocated deletes the previous port", event: "port.Deallocated", wantDeleted: 1},
+		{name: "allocated saves", event: ports.EventAllocated, wantSaved: 1},
+		{name: "reassigned saves", event: ports.EventReassigned, wantSaved: 1},
+		{name: "opened saves", event: ports.EventOpened, wantSaved: 1},
+		{name: "closed saves", event: ports.EventClosed, wantSaved: 1},
+		{name: "deallocated deletes the previous port", event: ports.EventDeallocated, wantDeleted: 1},
 		{name: "other event ignored", event: "port.Other"},
-		{name: "store error aborts", event: "port.Allocated", storeErr: boom, wantSaved: 1, wantErr: boom},
+		{name: "store error aborts", event: ports.EventAllocated, storeErr: boom, wantSaved: 1, wantErr: boom},
 	}
 
 	for _, tc := range testCases {
@@ -101,5 +103,25 @@ func TestSyncPortEvent(
 			assert.Len(t, st.saved, tc.wantSaved)
 			assert.Len(t, st.deleted, tc.wantDeleted)
 		})
+	}
+}
+
+func TestHandlePortEvent_AFailedWriteIsLogged(
+	t *testing.T,
+) {
+	var logged bytes.Buffer
+	earlier := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(earlier)
+	boom := errors.New("disk gone")
+	broken := &mocks.BrokenReadModel{Err: boom}
+
+	for _, event := range []string{ports.EventAllocated, ports.EventDeallocated} {
+		logged.Reset()
+
+		HandlePortEvent(broken)(t.Context(), asynxModels.Event[ports.PortAllocation]{AggregateID: "8080", EventName: event})
+
+		assert.Contains(t, logged.String(), event)
+		assert.Contains(t, logged.String(), boom.Error())
 	}
 }

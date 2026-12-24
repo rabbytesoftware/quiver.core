@@ -13,9 +13,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
-var ErrOtherPort = errors.New("nat-pmp: the router opened another port")
+const (
+	natpmpTimeout  = 3 * time.Second
+	maxNATPMPLease = 24 * time.Hour
+)
 
-// natpmpClient defines the interface for NAT-PMP client operations.
 type natpmpClient interface {
 	GetExternalAddress() (*natpmp.GetExternalAddressResult, error)
 	AddPortMapping(
@@ -31,7 +33,6 @@ type natpmpStrategy struct {
 	newClient func(net.IP) natpmpClient
 }
 
-// NewNATPMP returns a NAT-PMP port-forwarding strategy.
 func NewNATPMP() Strategy {
 	return &natpmpStrategy{
 		gateway:   gateway.DiscoverGateway,
@@ -39,12 +40,9 @@ func NewNATPMP() Strategy {
 	}
 }
 
-// natpmpTimeout bounds every exchange with the gateway. go-nat-pmp's default
-// retries for about two minutes, which a gateway that does not speak NAT-PMP
-// (most of them) turns into a two-minute stall of whoever asked.
-const natpmpTimeout = 3 * time.Second
-
-func natpmpNewClient(gw net.IP) natpmpClient {
+func natpmpNewClient(
+	gw net.IP,
+) natpmpClient {
 	return natpmp.NewClientWithTimeout(gw, natpmpTimeout)
 }
 
@@ -70,16 +68,24 @@ func (s *natpmpStrategy) Forward(
 	port int,
 	protocol netbridge.Protocol,
 	lease time.Duration,
-) error {
+) (time.Duration, error) {
 	gw, err := s.gateway()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	client := s.newClient(gw)
+	granted := maxNATPMPLease
+	opened := false
 	for _, proto := range natpmpProtocols(protocol) {
-		err = errors.Join(err, mapPort(ctx, client, proto, port, lease))
+		mapped, refused := mapPort(ctx, client, proto, port, lease)
+		err = errors.Join(err, refused)
+		opened = opened || refused == nil
+		granted = min(granted, mapped)
 	}
-	return err
+	if err != nil && opened {
+		return 0, fmt.Errorf("%w: %w", ErrInDoubt, err)
+	}
+	return granted, err
 }
 
 func mapPort(
@@ -88,19 +94,36 @@ func mapPort(
 	proto string,
 	port int,
 	lease time.Duration,
-) error {
+) (time.Duration, error) {
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return 0, ctx.Err()
 	}
 	mapped, err := client.AddPortMapping(proto, port, port, int(max(lease, time.Second)/time.Second))
 	if err != nil {
-		return err
+		return 0, fmt.Errorf("%w: %w", ErrInDoubt, err)
 	}
-	if int(mapped.MappedExternalPort) == port {
-		return nil
+	if int(mapped.MappedExternalPort) != port {
+		return 0, errors.Join(
+			fmt.Errorf("%w: asked for %d, got %d", ErrOtherPort, port, mapped.MappedExternalPort),
+			giveBack(client, proto, port),
+		)
 	}
-	_, err = client.AddPortMapping(proto, port, 0, 0)
-	return errors.Join(fmt.Errorf("%w: asked for %d, got %d", ErrOtherPort, port, mapped.MappedExternalPort), err)
+	if mapped.PortMappingLifetimeInSeconds == 0 {
+		return 0, ErrNoTime
+	}
+	return time.Duration(mapped.PortMappingLifetimeInSeconds) * time.Second, nil
+}
+
+func giveBack(
+	client natpmpClient,
+	proto string,
+	port int,
+) error {
+	_, err := client.AddPortMapping(proto, port, 0, 0)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInDoubt, err)
+	}
+	return nil
 }
 
 func (s *natpmpStrategy) Reverse(
@@ -132,7 +155,9 @@ func unmapPort(
 	return err
 }
 
-func natpmpProtocols(p netbridge.Protocol) []string {
+func natpmpProtocols(
+	p netbridge.Protocol,
+) []string {
 	switch p {
 	case netbridge.ProtocolTCP:
 		return []string{"tcp"}

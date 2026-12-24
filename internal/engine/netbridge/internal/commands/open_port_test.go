@@ -26,7 +26,7 @@ func TestOpenPort(
 	cmd := OpenPort{Port: 8080}
 
 	assert.Equal(t, "8080", cmd.AggregateID())
-	assert.Equal(t, "port.Opened", cmd.EventName())
+	assert.Equal(t, ports.EventOpened, cmd.EventName())
 	assert.True(t, cmd.ShouldSnapshot())
 	assert.ErrorIs(t, cmd.Validate(nil), asynxModels.ErrValidation)
 	assert.ErrorIs(t, cmd.Validate(&ports.PortAllocation{}), asynxModels.ErrValidation)

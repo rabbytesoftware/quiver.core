@@ -2,6 +2,7 @@ package projections
 
 import (
 	"context"
+	"log/slog"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
@@ -16,19 +17,31 @@ func HandlePortEvent(
 		ctx context.Context,
 		evt asynxModels.Event[ports.PortAllocation],
 	) {
-		applyPortEvent(ctx, rm, evt)
+		logUnprojected(ctx, evt, applyPortEvent(ctx, rm, evt))
 	}
+}
+
+func logUnprojected(
+	ctx context.Context,
+	evt asynxModels.Event[ports.PortAllocation],
+	err error,
+) {
+	if err == nil {
+		return
+	}
+	slog.ErrorContext(ctx, "netbridge: port event not projected", "event", evt.EventName, "port", evt.AggregateID, "err", err)
 }
 
 func applyPortEvent(
 	ctx context.Context,
 	rm store.PortStore,
 	evt asynxModels.Event[ports.PortAllocation],
-) {
+) error {
 	switch evt.EventName {
-	case "port.Allocated", "port.Reassigned", "port.Opened", "port.Closed":
-		_ = rm.Save(ctx, evt.Aggregate)
-	case "port.Deallocated":
-		_ = rm.Delete(ctx, evt.PreviousAggregate.Port)
+	case ports.EventAllocated, ports.EventReassigned, ports.EventOpened, ports.EventClosed:
+		return rm.Save(ctx, evt.Aggregate)
+	case ports.EventDeallocated:
+		return rm.Delete(ctx, evt.PreviousAggregate.Port)
 	}
+	return nil
 }

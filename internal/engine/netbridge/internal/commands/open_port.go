@@ -17,7 +17,7 @@ func (c OpenPort) AggregateID() string {
 }
 
 func (c OpenPort) EventName() string {
-	return "port.Opened"
+	return ports.EventOpened
 }
 
 func (c OpenPort) ShouldSnapshot() bool {
