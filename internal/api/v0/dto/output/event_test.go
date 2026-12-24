@@ -9,13 +9,13 @@ import (
 
 func TestEventDTO_Text_MatchesContract(t *testing.T) {
 	contractexample.ContractExample(t, "../testdata/contract/output_text.json", output.EventDTO{
-		Event: output.EventText, Method: "execute", ExecutionID: "9c1e4b7a-d206-4f58-8e3d-75a1f0c62b94",
+		Event: "output", Method: "execute", ExecutionID: "9c1e4b7a-d206-4f58-8e3d-75a1f0c62b94",
 		Text: new("Listening on 8080\n"),
 	})
 }
 
 func TestEventDTO_Ended_MatchesContract(t *testing.T) {
 	contractexample.ContractExample(t, "../testdata/contract/output_ended.json", output.EventDTO{
-		Event: output.EventEnded, Method: "execute", ExecutionID: "9c1e4b7a-d206-4f58-8e3d-75a1f0c62b94",
+		Event: "ended", Method: "execute", ExecutionID: "9c1e4b7a-d206-4f58-8e3d-75a1f0c62b94",
 	})
 }

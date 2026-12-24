@@ -1,7 +1,5 @@
 package download
 
-const ProgressEvent = "progress"
-
 type ProgressDTO struct {
 	Event      string `json:"event" yaml:"event" enums:"progress"`
 	JobID      string `json:"job_id" yaml:"job_id"`

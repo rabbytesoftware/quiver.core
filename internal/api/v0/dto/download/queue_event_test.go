@@ -9,14 +9,14 @@ import (
 
 func TestQueueEventDTO_LiveMessage_MatchesContract(t *testing.T) {
 	contractexample.ContractExample(t, "../testdata/contract/download_queue.json", download.QueueEventDTO{
-		Event:    download.QueueEvent,
+		Event:    "queue",
 		QueueDTO: activeQueue(),
 	})
 }
 
 func TestQueueEventDTO_EmptyQueue_MatchesContract(t *testing.T) {
 	contractexample.ContractExample(t, "../testdata/contract/download_queue_empty.json", download.QueueEventDTO{
-		Event:    download.QueueEvent,
+		Event:    "queue",
 		QueueDTO: download.QueueDTO{Paused: false, Jobs: []download.JobDTO{}},
 	})
 }
