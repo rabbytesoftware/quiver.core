@@ -15,11 +15,15 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/measuring"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/starcheck"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/validation"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/watch"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
@@ -49,9 +53,6 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
-	// ResolveCatalogued maps a namespace as the caller typed it onto the one
-	// the catalog holds it under, so a refless namespace reaches the runtime
-	// verbs as the ref they were catalogued with.
 	ResolveCatalogued(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -69,28 +70,20 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// Advance moves ns's row in place to target, refreshing its cached
-	// manifest to the one at target's commit.
 	Advance(
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
 	) error
-	// CheckAvailable re-resolves ns against a live snapshot, records what is
-	// ahead of it as its Available (nil when current) and returns it.
 	CheckAvailable(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Available, error)
-	// TargetUnmoved reports whether target's ref still stands at target's
-	// commit on the remote right now.
 	TargetUnmoved(
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
 	) (bool, error)
-	// RefreshToTarget stages the manifest at target's commit on ns's row,
-	// leaving what is installed untouched, and returns it.
 	RefreshToTarget(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -101,15 +94,10 @@ type Arrow interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) (*domain.Arrow, error)
-	// AddDependency catalogues the row a dependency declaration installs, if
-	// it is not catalogued yet, and returns its identity.
 	AddDependency(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.Namespace, error)
-	// Adopt registers already-installed state for ns from manifest bytes the
-	// caller holds, named filename, creating the row or advancing it, without
-	// any network.
 	Adopt(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -118,10 +106,6 @@ type Arrow interface {
 		manifest []byte,
 		filename string,
 	) error
-	// AdoptInstalled registers resolvedRef, settled against the live remote,
-	// as what ns's identity already has installed, and adopts it: ns names
-	// the identity exactly as it does for Add, and a ref the selector could
-	// never resolve to is refused.
 	AdoptInstalled(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -131,62 +115,50 @@ type Arrow interface {
 		ctx context.Context,
 		data []byte,
 	) (*models.ValidationResult, error)
-	// MarkInstalled records when the arrow's ref was installed.
 	MarkInstalled(
 		ctx context.Context,
 		ns domain.Namespace,
 		at time.Time,
 	) error
-	// MarkUninstalled clears the stamp MarkInstalled recorded.
 	MarkUninstalled(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// MarkUserInstalled records that the user asked for ns themselves, so the
-	// orphan clean-up of a parent's uninstall leaves it alone. A no-op when it
-	// already is.
 	MarkUserInstalled(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// MarkLastUsed records when the arrow's ref last completed an _execute run.
 	MarkLastUsed(
 		ctx context.Context,
 		ns domain.Namespace,
 		at time.Time,
 	) error
+	MeasureUsage(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (diskusage.Usage, error)
+	RecordUsage(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	CheckVersionNow(
 		ctx context.Context,
 		ns domain.Namespace,
 	)
-	// HoldBadgeWhile registers when a version check must leave ns's runtime
-	// badge alone: while an update of ns settles, the row still names the
-	// target it is about to stamp, and the update re-derives the badge
-	// itself once its commit landed.
 	HoldBadgeWhile(
 		settling func(ns domain.Namespace) bool,
 	)
-	// CheckInstalledVersions runs the passive version check of every
-	// installed row, one at a time and under the same TTL claim a detail
-	// read takes, so a row checked recently is skipped. It returns when all
-	// were checked or ctx is done.
 	CheckInstalledVersions(
 		ctx context.Context,
 	)
-	// WatchVersions runs CheckInstalledVersions soon after it is called and
-	// then every arrows.version_check_interval, until StopWatchingVersions
-	// or ctx ends.
 	WatchVersions(
 		ctx context.Context,
 	)
-	// StopWatchingVersions ends the watch and waits for a check in progress,
-	// so no check writes to a store a shutdown is about to close.
 	StopWatchingVersions()
 	Forget(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// ListChannels reports every channel ns's repository publishes.
 	ListChannels(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -194,8 +166,6 @@ type Arrow interface {
 	Shutdown(
 		ctx context.Context,
 	) error
-
-	// OnArrowUpdated carries the full *domain.Arrow so graph.SyncDependencies can be called directly without re-fetching.
 	OnArrowAdded(fn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -217,6 +187,8 @@ type arrowService struct {
 	cataloguing.Cataloguing
 	versioncheck.VersionCheck
 	versioncheck.Badge
+	starcheck.StarCheck
+	measuring.Measuring
 	arrowinternal.Hooks
 
 	store        arrowstore.Store
@@ -234,29 +206,21 @@ func New(
 	hub apphub.WebSocketHub,
 	opts ...Option,
 ) (Arrow, error) {
-	r, err := arrowstore.New(db, v, m, arrowstore.WithRefreshed(broadcastRefreshed(hub)))
+	var s *arrowService
+	r, err := arrowstore.New(db, v, m, arrowstore.WithRefreshed(func(arrow domain.Arrow) {
+		s.announceRefreshed(hub, arrow)
+	}))
 	if err != nil {
 		return nil, fmt.Errorf("catalog: store: %w", err)
 	}
 
-	s := newService(r, axArrow, v, m, resolveOptions(opts))
+	s = newService(r, axArrow, v, m, resolveOptions(opts))
 	s.Hooks, err = arrowinternal.RegisterReactions(axArrow, r, v, hub)
 	if err != nil {
 		return nil, err
 	}
 
 	return s, nil
-}
-
-func broadcastRefreshed(
-	hub apphub.WebSocketHub,
-) func(arrow domain.Arrow) {
-	if hub == nil {
-		return func(domain.Arrow) {}
-	}
-	return func(arrow domain.Arrow) {
-		hub.BroadcastArrow(apphub.ArrowEvent{Kind: apphub.CatalogUpserted, Arrow: arrow})
-	}
 }
 
 func newService(
@@ -275,7 +239,9 @@ func newService(
 	s.Badge = versioncheck.NewBadge(axArrow, o.versionOutdatedSync)
 	s.Advancer = advance.New(r, axArrow, v, m, s.Sync)
 	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge)
-	s.Cataloguing = cataloguing.New(r, axArrow, s.markIfPreinstalled)
+	s.StarCheck = starcheck.New(r, axArrow, v, m, time.Now)
+	s.Measuring = measuring.New(r, axArrow, v)
+	s.Cataloguing = cataloguing.New(r, axArrow, s.markIfPreinstalled, s.KnownStars)
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s
 }
@@ -286,6 +252,17 @@ func WithVersionCheckInterval(
 	d time.Duration,
 ) Option {
 	return func(o *options) { o.versionCheckInterval = &d }
+}
+
+func (s *arrowService) announceRefreshed(
+	hub apphub.WebSocketHub,
+	arrow domain.Arrow,
+) {
+	if hub == nil {
+		return
+	}
+	arrow.Stars, _ = s.KnownStars(context.Background(), arrow.Namespace)
+	hub.BroadcastArrow(apphub.ArrowEvent{Kind: apphub.CatalogUpserted, Arrow: arrow})
 }
 
 func (s *arrowService) List(
@@ -319,8 +296,19 @@ func (s *arrowService) GetDetail(
 	}
 	if view != nil {
 		s.CheckStale(ctx, view.Metadata, view.LastVersionCheckAt)
+		s.showStars(ctx, &view.Metadata)
 	}
 	return view, nil
+}
+
+func (s *arrowService) showStars(
+	ctx context.Context,
+	arrow *domain.Arrow,
+) {
+	s.CheckStars(ctx, *arrow)
+	if arrow.Stars == nil {
+		arrow.Stars, _ = s.KnownStars(ctx, arrow.Namespace)
+	}
 }
 
 func (s *arrowService) WatchVersions(
@@ -418,9 +406,21 @@ func (s *arrowService) Forget(
 	return apperrors.FromForget(s.axArrow.Forget(ctx, ns.String()))
 }
 
-func (s *arrowService) Shutdown(ctx context.Context) error {
+func (s *arrowService) Shutdown(
+	ctx context.Context,
+) error {
+	s.stopChecks(ctx)
 	s.store.Stop()
 	return s.axArrow.Shutdown(ctx)
+}
+
+func (s *arrowService) stopChecks(
+	ctx context.Context,
+) {
+	half, cancel := shutdown.Share(ctx, 2)
+	defer cancel()
+	s.StopCheckingStars(half)
+	s.StopMeasuring(half)
 }
 
 func (s *arrowService) ListChannels(

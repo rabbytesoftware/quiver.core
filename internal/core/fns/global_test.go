@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/config"
 )
 
@@ -981,4 +984,17 @@ func TestResumeAndSize_ReachTheServer(
 	if err != nil || string(got) != "content" {
 		t.Fatalf("Expected the served content, got %q, %v", got, err)
 	}
+}
+
+func TestGlobal_Footprint(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "app"), []byte("12345"), 0o600))
+
+	bytes, files, err := Footprint(context.Background(), root)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), bytes)
+	assert.Equal(t, 1, files)
 }

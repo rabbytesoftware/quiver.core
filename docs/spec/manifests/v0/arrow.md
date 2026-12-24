@@ -148,6 +148,8 @@ metadata:                    # required (name is mandatory)
     name: string             # required within generator — heuristics id, e.g. fletcher/1
     confidence: string       # required within generator — high | medium | low
     warnings: [string]       # optional
+    platforms:               # optional — os/arch: {confidence, warnings}
+    general_warnings: [string] # optional
 
 variables:                   # optional — manifest-level user-configurable parameters
   - name: string             # required — identifier used in ${VAR} interpolation
@@ -309,6 +311,11 @@ manifest re-parsed from the vault cache keeps its origin and confidence.
 | `name` | yes | Heuristics identifier that produced the manifest (`fletcher/1`). |
 | `confidence` | yes | `high`, `medium` or `low` (schema enum). Fletcher refuses a `low` build instead of emitting it. |
 | `warnings` | no | Why confidence is not `high`: `assumed_arch`, `emulated`, `windows_exe_unverified`, `name_mismatch`, `unpinned_rolling_tag`. |
+| `platforms` | no | For each platform, by its `os/arch` name: its own `confidence` (required, same enum) and its own `warnings` (`assumed_arch`, `emulated`, `windows_exe_unverified`). |
+| `general_warnings` | no | The warnings that belong to the whole arrow: `name_mismatch`, `unpinned_rolling_tag`. |
+
+`confidence` and `warnings` cover every platform together. A manifest made before `platforms`
+and `general_warnings` existed has only those two and stays valid.
 
 An Arrow's **origin** is derived from it: `inferred` when `generator.name` is non-empty,
 `declared` otherwise. Hand-written manifests should omit `generator:`; the API reports any

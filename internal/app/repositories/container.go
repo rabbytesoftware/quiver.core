@@ -18,6 +18,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepusage"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/manifestrefresh"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/preinstalled"
@@ -55,6 +56,7 @@ type Container struct {
 	PairingCode    pairingcode.PairingCode
 	Device         device.Device
 	Downloads      downloadqueue.DownloadQueue
+	usage          keepusage.KeepUsage
 }
 
 func New(
@@ -278,6 +280,7 @@ func (c *Container) Shutdown(
 		{Name: "cascade shutdown", Run: c.Cascade.Shutdown},
 		{Name: "runtime shutdown", Run: c.Runtime.Shutdown},
 		{Name: "downloads shutdown", Run: c.Downloads.Shutdown},
+		{Name: "usage shutdown", Run: c.shutdownUsage},
 		{Name: "collection shutdown", Run: c.Collection.Shutdown},
 		{Name: "arrow shutdown", Run: c.Arrow.Shutdown},
 		{Name: "pairingcode shutdown", Run: c.PairingCode.Shutdown},
@@ -319,13 +322,6 @@ func (c *Container) RecoverForgetCascade(ctx context.Context) {
 	}
 }
 
-func (c *Container) wire() error {
-	if err := c.wireCallbacks(); err != nil {
-		return err
-	}
-	return c.wireLifecycle()
-}
-
 // wireCallbacks runs before any other registration, so the dependency graph is
 // the first reaction to every arrow event. The arrow repository invokes
 // callbacks in registration order and only makes the arrow readable afterwards,
@@ -365,6 +361,33 @@ func (c *Container) wireLifecycle() error {
 	}
 
 	return nil
+}
+
+func (c *Container) wire() error {
+	if err := c.wireCallbacks(); err != nil {
+		return err
+	}
+	if err := c.wireLifecycle(); err != nil {
+		return err
+	}
+	return c.wireUsage()
+}
+
+func (c *Container) wireUsage() error {
+	c.usage = keepusage.New(c.Arrow)
+	if err := c.Runtime.OnRuntimeEnded(c.usage.AfterRun); err != nil {
+		return fmt.Errorf("repositories: wire usage: %w", err)
+	}
+	return nil
+}
+
+func (c *Container) shutdownUsage(
+	ctx context.Context,
+) error {
+	if c.usage == nil {
+		return nil
+	}
+	return c.usage.Shutdown(ctx)
 }
 
 func (c *Container) RegisterHubProjections(

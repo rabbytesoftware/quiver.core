@@ -10,6 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/mappers"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -131,4 +132,28 @@ func TestArrowDetailDTOFrom_LegacyZeroRow_HasNoVersioning(t *testing.T) {
 	assert.Equal(t, domain.SelectorPin, result.SelectorKind)
 	assert.Empty(t, result.Resolved.Ref)
 	assert.Nil(t, result.Available)
+}
+
+func TestArrowDetailDTOFrom_Stars(
+	t *testing.T,
+) {
+	result := mappers.ArrowDetailDTOFrom(&models.ArrowDetailView{
+		Metadata: domain.Arrow{Namespace: "github.com/org/repo@stable", Stars: new(1240)},
+	})
+
+	assert.Equal(t, &models.ArrowDetailDTO{
+		Namespace: "github.com/org/repo@stable",
+		Origin:    domain.ArrowOriginDeclared,
+		Stars:     new(1240),
+	}, result)
+}
+
+func TestArrowDetailDTOFrom_Usage(
+	t *testing.T,
+) {
+	usage := &diskusage.Usage{Bytes: 412345678, Files: 1204}
+
+	result := mappers.ArrowDetailDTOFrom(&models.ArrowDetailView{Metadata: domain.Arrow{Usage: usage}})
+
+	assert.Equal(t, usage, result.Usage)
 }

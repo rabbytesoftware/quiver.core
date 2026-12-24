@@ -16,15 +16,16 @@ The `Manifold` interface is the only surface the app layer imports.
 
 | Method | Inputs | Outputs |
 |---|---|---|
-| `ResolveArrow` | `ctx`, `namespace` | `*domain.Arrow`, raw `[]byte`, resolved filename, `error` |
+| `ResolveArrow` | `ctx`, `namespace` | `*domain.Arrow`, raw `[]byte`, resolved filename, `error`. The arrow has no `Namespace`, except when Fletcher drafted it from another ref than the one asked for (a branch whose release assets are under a tag): then it is the bare namespace at that ref. |
 | `ResolveCollection` | `ctx`, `namespace` | `*domain.Collection`, `error` |
 | `ParseArrow` | raw `[]byte` | `*domain.Arrow`, `error` |
 | `ParseCollection` | raw `[]byte`, `domain.Namespace` (collection ns) | `*domain.Collection`, `error` |
-| `ResolveArrowAt` | `ctx`, `namespace`, `path` | as `ResolveArrow`, at an explicit path inside the repository |
+| `ResolveArrowAt` | `ctx`, `namespace`, `path` | as `ResolveArrow`, at an explicit path inside the repository. For a caller that already knows where the file is, such as following a collection, so the collection isn't resolved again for each of its arrows. |
 | `ResolveArrowAtCommit` | `ctx`, `namespace`, `ref`, `commit` | as `ResolveArrow`, fetched at `commit` (falling back to `ref`) and stamped with `namespace` |
 | `ListChannels` | `ctx`, `namespace` | `[]ChannelInfo`, `error` |
 | `Snapshot` | `ctx`, `namespace` | `domain.RefSnapshot` (cached), `error` |
 | `FreshSnapshot` | `ctx`, `namespace` | `domain.RefSnapshot` (read live, refreshes the cache), `error` |
+| `RepoMetadata` | `ctx`, `namespace` | `domain.RepoMetadata`: what the namespace's host says about the repository (description, owner avatar, stars), `error` |
 
 `ResolveArrow` returns the raw bytes alongside the parsed aggregate so the app layer (Vault, primarily) can persist exactly what was fetched without re-serializing. The filename is whichever of `ARROW.md` / `arrow.yaml` / `<auid>.md` / `<auid>.yaml` was actually picked up.
 
@@ -33,6 +34,8 @@ The `Manifold` interface is the only surface the app layer imports.
 The parsing itself is `internal/parser`: translate, the rules before compiling, compile, the rules after. Every error `ParseArrow` returns wraps `ErrInvalidManifest`, so a caller can tell bad content from a failed fetch without reading the text. `ResolveArrow` and `ResolveCollection` hand it what they fetched.
 
 `ResolveArrowAtCommit` is how every install, adoption and advance reads a manifest: at the commit the selector points at (`namespace.WithRef(commit)`), which raw-file hosts serve as a ref. `ref` is the ref that commit was resolved from (`Resolved.Ref`, the update's target ref, or the admitted ref of an adoption). When the fetch at the commit fails for any reason other than an invalid manifest — the clone path only checks out tags and branches, so a self-hosted git server never serves a SHA — it falls back to `namespace.WithRef(ref)`: the resolved ref, never the namespace's own selector, which for a channel or constraint (`stable`, `v1.*`) names no git ref at all. No fallback runs when `ref` is empty or is the commit itself. The ref may have moved since it was resolved. Only the update bracket verifies the commit afterwards (its snapshot re-check before it stamps anything); an add or an adoption on such a host records the snapshot's commit, so a tag that moved in between is simply offered as an update by the next check.
+
+`RepoMetadata` asks the host of the namespace and is `ErrNoHost` when none serves it. `Stars` is nil when the host doesn't say, which is not the same as 0. Only GitHub answers: its repository API, one metered request per repository, whose answer the provider keeps for one hour and whose failure for ten minutes. A repository that moved is followed by its redirect. Every other host is `ErrNoRepoMetadata`. The only caller is the arrow repository's star check ([subscriptions.md](./subscriptions.md)); Fletcher never asks it (§4.1).
 
 ### 2.1 Ref snapshots, selectors and drift
 
@@ -398,6 +401,15 @@ platform is **dropped** from the manifest and raises `name_mismatch`; a consiste
 merely is not named after the repo (`zen` in repo `desktop`) also raises `name_mismatch` (medium).
 `low` is reached only when no platform survives.
 
+**Platforms apart.** `warnings` is the one list of everything raised. The same block also says whose each warning is, so that a client can show the ones for its own machine:
+
+| Warning | Belongs to | Where |
+|---|---|---|
+| `assumed_arch`, `emulated`, `windows_exe_unverified` | A platform | `platforms.<os/arch>.warnings` |
+| `name_mismatch`, `unpinned_rolling_tag` | The whole arrow | `general_warnings` |
+
+A platform is `medium` when it has a warning of its own or the whole arrow has one, and `high` otherwise. Only the platforms that stay in the manifest are listed. A manifest made before this has neither part, and shows only the one list until it is made again.
+
 **Rolling tags.** A ref with no version core (`tip`, `nightly`; see `resolvers.ParseTag`) names
 assets replaced on every build, so a pinned `sha256` would fail later installs. Fletcher then
 omits the `fetch` checksum from every target, tolerates assets that carry no digest, and raises
@@ -405,7 +417,7 @@ omits the `fetch` checksum from every target, tolerates assets that carry no dig
 
 A `low` build is refused: `Recover` returns `NotFletchableError{Reason: low_confidence}` instead
 of a manifest, so every synthesized manifest is `high` or `medium`. The generator block is data
-exposed for debugging; nothing outside Fletcher branches on it.
+for clients to show; nothing outside Fletcher branches on it.
 
 **`NotFletchableError` reasons.** `fletcher.NotFletchableError{Reason}` wraps
 `fletcher.ErrNotFletchable`, and `ResolveArrow` wraps it in `resolver.ErrManifestNotFound`: to
@@ -609,6 +621,7 @@ After all compiled rules run, the manifold ruleset adds one more check: `len(man
 | Validation | `aerrors.ErrInvalidManifest` (via `RuleError.Unwrap`); also `aerrors.ErrNoSupportedPlatform` | Ruleset |
 | Assembly/compile | Wrapped errors from selector (`AmbiguousTargetError`, `ErrNoTargetForOS`) and base-chain walk | Compiler / selector |
 | Selector | `manifold.ErrUnknownSelector` — a selector that names no channel, ref, glob or commit, a constraint no tag matches, or a target absent from the snapshot; transport failures while listing refs are wrapped | `versioning/internal/{selector,drift,admit}`, ref lister |
+| Repository facts | `manifold.ErrNoHost`; the host's own errors as they are | `RepoMetadata` |
 | Synthesis | `fletcher.NotFletchableError` wrapped in `resolver.ErrManifestNotFound` (§4.1); transient failures as `resolver.ErrFetchFailed` | Fletcher |
 
 Callers use `errors.Is` for the sentinels and `errors.As` for `RuleErrors` / `AmbiguousTargetError` to extract structured detail.

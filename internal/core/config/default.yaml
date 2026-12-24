@@ -44,6 +44,7 @@ config:
     # ? without anyone opening it. An arrow checked within version_check_ttl is
     # ? skipped. 0s turns it off.
     version_check_interval: 6h
+    star_ttl: 24h
     # ? self_update_channel is the release channel quiver.core registers its
     # ? own catalog row as tracking (quiver.core@<channel>), and always wins
     # ? when set. Empty means no explicit preference: the channel the build

@@ -222,6 +222,8 @@ For the REST endpoint catalog see [http-api.md](http-api.md). For WebSocket fram
 | Aggregates | `Arrow` (with `ArrowMeta`, `ArrowState`, transitions), `Collection`, `CollectionArrow`, `CollectionArrowEntry` |
 | Manifest fragments | `Variable`, `VariableType`, `Requirement`, `Target`, `TargetLifecycle` |
 | Runtime sub-tree | `domain/runtime`: `ArrowRuntime`, `Execution`, `ExecutionOutcome`, `StepProgress` and the typed `step/` hierarchy (`Step`, `RunStep`, `FetchStep`, `ExtractStep`, `PortableStep`, `SignalStep`, `DependenciesStep`, and the `UIOptions` value a `RunStep` may carry) |
+| Disk usage | `domain/diskusage` — `Usage`, the bytes and files of an arrow's folder and when they were counted |
+| Auto-made arrows | `domain/assessment` — `Assessment`, the level and warnings of one platform |
 | Networking | `domain/netbridge` — `Protocol`, `PortDef` |
 | Misc | `OS`, `Credit`, `DependencyEdge` |
 
@@ -241,6 +243,7 @@ For the full type catalog see [domain.md](domain.md). For namespaces and `namesp
 | `core/metadata` | Embedded `metadata.yaml` with version, paths template (`{{home}}/state/events`, etc.), and platform table for resolving raw URLs (GitHub, GitLab, Bitbucket). |
 | `core/paths` | Concrete on-disk path resolution with per-path mutex on `MkdirAll`. Bridges metadata templates to absolute paths (`Events()`, `Store()`, `Namespaces()`, `Logs()`, plus `*At(homeDir)` variants for tests). |
 | `core/logger` | `slog` initialization. Stderr-only when disabled; rotating file under `logs/Quiver.log` plus stdout when enabled. |
+| `core/shutdown` | Bounded release of what a process holds: `Sequence` and `Split` run ordered phases, `Share` is a part of the time a context has left, and `Group` owns background work, so a stop refuses more of it, cancels what runs and waits for it. |
 | `core/fns` | FetchNShare — strategy-dispatched filesystem and HTTP I/O (`Read`, `Write`, `Download`, `Fetch`, `Copy`, etc.). Local strategy for paths, remote strategy for `http://` and `https://` URLs. |
 
 `core.Core` (in `core.go`) is a thin façade combining metadata and config; it is not the DI container — `internal.Container` is.

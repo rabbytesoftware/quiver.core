@@ -38,7 +38,9 @@ func homeEntry(
 	return recommendation.Entry{Namespace: domain.Namespace(ns), Stars: 42, Source: "github.com", Rows: rows, InCatalog: inCatalog}
 }
 
-func TestHomeUsecase_Home_MapsShelvesAndTheRefreshingFlag(t *testing.T) {
+func TestHomeUsecase_Home_MapsShelvesAndTheRefreshingFlag(
+	t *testing.T,
+) {
 	at := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
 	rec := &ucmocks.MockRecommendation{
 		RefreshingFlag: true,
@@ -65,7 +67,7 @@ func TestHomeUsecase_Home_MapsShelvesAndTheRefreshingFlag(t *testing.T) {
 	assert.Equal(t, "Name github.com/a/one", arrow.Name)
 	assert.Equal(t, []string{"v1", "v2"}, arrow.Versions)
 	assert.Equal(t, []domain.OS{domain.OSLinuxAMD64}, arrow.CompatibleOS)
-	assert.Equal(t, 42, arrow.Stars, "the snapshot's stars win over the index row's")
+	assert.Equal(t, new(42), arrow.Stars, "the snapshot's stars win over the index row's")
 	assert.Equal(t, "github.com", arrow.Source)
 	assert.Equal(t, models.ProvenanceSeen, arrow.Provenance)
 	assert.True(t, arrow.Known)

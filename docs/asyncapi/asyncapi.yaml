@@ -323,7 +323,7 @@ components:
             - removed
           description: >
             Discriminant for the catalog operation.
-            "upserted" — arrow was added, advanced, had its manifest refreshed, was marked installed or uninstalled, or had a version check recorded.
+            "upserted" — arrow was added, advanced, had its manifest refreshed, was marked installed or uninstalled, had a version check recorded, learned another number of stars, or had its folder measured.
             "removed"  — arrow was deleted; only namespace is meaningful.
         namespace:
           type: string
@@ -359,6 +359,9 @@ components:
           allOf:
             - $ref: '#/components/schemas/Inference'
           description: Present only when origin is "inferred".
+        stars:
+          type: integer
+          description: Stars of the repository on its host; omitted while unknown, never 0 in its place.
 
     Inference:
       type: object
@@ -368,6 +371,33 @@ components:
       properties:
         generator:
           type: string
+        confidence:
+          type: string
+          enum:
+            - high
+            - medium
+            - low
+        warnings:
+          type: array
+          items:
+            type: string
+        platforms:
+          type: object
+          description: By os/arch, the level and the warnings of that platform alone; omitted on a manifest made before platforms were kept apart.
+          additionalProperties:
+            $ref: '#/components/schemas/PlatformInference'
+        general_warnings:
+          type: array
+          description: Warnings that belong to the whole arrow; omitted when empty.
+          items:
+            type: string
+
+    PlatformInference:
+      type: object
+      required:
+        - confidence
+        - warnings
+      properties:
         confidence:
           type: string
           enum:

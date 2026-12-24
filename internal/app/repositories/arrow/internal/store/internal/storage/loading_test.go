@@ -160,3 +160,38 @@ func TestLastUsedStamp_NeverRunRoundTripsAsZero(
 	require.Len(t, found.Versions, 1)
 	assert.True(t, found.Versions[0].Metadata.LastUsedAt.IsZero())
 }
+
+func TestFindRepository_FindsEveryArrowOfItAndNoOther(
+	t *testing.T,
+) {
+	s := newTestStore(t)
+	for _, ns := range []domain.Namespace{
+		"github.com/u/r@stable", "github.com/u/r@nightly", "github.com/u/r/tool@v1",
+		"github.com/u/r-extra@v1", "github.com/u/r.io@v1", "github.com/u/r0@v1", "github.com/u/r_@v1", "github.com/u/rr/tool@v1",
+	} {
+		require.NoError(t, s.SaveVersion(context.Background(), ns, domain.Arrow{Namespace: ns}))
+	}
+
+	got, err := s.FindRepository(context.Background(), "github.com/u/r")
+	none, noneErr := s.FindRepository(context.Background(), "github.com/u/unknown")
+
+	require.NoError(t, err)
+	assert.Equal(t, []domain.Arrow{
+		{Namespace: "github.com/u/r@nightly"}, {Namespace: "github.com/u/r@stable"}, {Namespace: "github.com/u/r/tool@v1"},
+	}, got)
+	require.NoError(t, noneErr)
+	assert.Empty(t, none)
+}
+
+func TestFindRepository_CorruptData_Error(
+	t *testing.T,
+) {
+	db, s := newTestStoreWithDB(t)
+	ns := domain.Namespace("github.com/user/corrupt3@v1.0.0")
+	require.NoError(t, s.Save(context.Background(), testViewModel(ns)))
+	corruptManifest(t, db, ns)
+
+	_, err := s.FindRepository(context.Background(), ns.GetQUID())
+
+	require.ErrorContains(t, err, "unmarshal")
+}

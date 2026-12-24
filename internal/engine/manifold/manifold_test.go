@@ -611,9 +611,10 @@ func (s *stubConstraintResolver) Refs(_ context.Context, _ domain.Namespace) (do
 	return snap, nil
 }
 
-// stubHost is a git host as manifold sees one. The resolver is injected
-// whole, so nothing in these tests reaches a raw file URL.
-type stubHost struct{}
+type stubHost struct {
+	metadata    domain.RepoMetadata
+	metadataErr error
+}
 
 func (s *stubHost) RawFileURL(
 	_ domain.Namespace,
@@ -647,7 +648,7 @@ func (s *stubHost) RepoMetadata(
 	_ context.Context,
 	_ domain.Namespace,
 ) (domain.RepoMetadata, error) {
-	return domain.RepoMetadata{}, nil
+	return s.metadata, s.metadataErr
 }
 
 func (s *stubHost) ReleaseAssets(
@@ -664,6 +665,44 @@ func (s *stubHost) DefaultBranches() []string { return nil }
 // host it knows looks like.
 func hostedBy(h *stubHost) HostLookup {
 	return func(_ domain.Namespace) (Host, bool) { return h, true }
+}
+
+func TestRepoMetadata(
+	t *testing.T,
+) {
+	hostErr := errors.New("host refused")
+	testCases := []struct {
+		name    string
+		hosts   HostLookup
+		want    domain.RepoMetadata
+		wantErr error
+	}{
+		{
+			name:  "answered by the host of the namespace",
+			hosts: hostedBy(&stubHost{metadata: domain.RepoMetadata{Stars: new(7)}}),
+			want:  domain.RepoMetadata{Stars: new(7)},
+		},
+		{
+			name:    "the host's failure is handed on",
+			hosts:   hostedBy(&stubHost{metadataErr: hostErr}),
+			wantErr: hostErr,
+		},
+		{
+			name:    "no host serves it",
+			hosts:   func(domain.Namespace) (Host, bool) { return nil, false },
+			wantErr: ErrNoHost,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := New(time.Second, tc.hosts, time.Hour)
+
+			got, err := m.RepoMetadata(context.Background(), "github.com/user/repo")
+
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }
 
 func TestNewWithResolvers_ReturnsManifoldInterface(t *testing.T) {

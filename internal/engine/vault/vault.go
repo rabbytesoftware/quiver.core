@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 )
 
 const quiverFilename = "collection.json"
@@ -28,6 +29,11 @@ type Vault interface {
 		ns domain.Namespace,
 	) (string, error)
 
+	Usage(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (diskusage.Usage, error)
+
 	PutArrow(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -46,7 +52,9 @@ type Vault interface {
 		quiver *domain.Collection,
 	) (string, error)
 
-	ListCachedCollections(ctx context.Context) ([]domain.Namespace, error)
+	ListCachedCollections(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
 
 	DeleteArrow(
 		ctx context.Context,
@@ -73,12 +81,19 @@ type Vault interface {
 		q IndexQuery,
 	) ([]IndexRow, error)
 
+	FindStars(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*int, error)
+
 	ForgetArrow(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
 
-	Start(ctx context.Context)
+	Start(
+		ctx context.Context,
+	)
 
 	Close() error
 }

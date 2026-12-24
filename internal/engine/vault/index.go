@@ -73,9 +73,6 @@ func (i *index) close() error {
 	return sqlDB.Close()
 }
 
-// upsert writes one namespace@ref, replacing whatever was there. Both now and
-// ttl are supplied by the caller so the index holds no clock of its own; ttl
-// slides row_expire_at forward on every re-save.
 func (i *index) upsert(
 	ns domain.Namespace,
 	file ManifestFile,
@@ -83,34 +80,88 @@ func (i *index) upsert(
 	now time.Time,
 	ttl time.Duration,
 ) error {
-	bare := ns.BareNamespace().String()
-	ref := ns.Ref()
+	row := arrowIndexRow{
+		Namespace:   ns.BareNamespace().String(),
+		Ref:         ns.Ref(),
+		ArrowMeta:   meta.Arrow,
+		Stars:       meta.Stars,
+		Source:      meta.Source,
+		Filename:    file.Filename,
+		Branch:      meta.Branch,
+		SeenAt:      now.Unix(),
+		RowExpireAt: now.Add(ttl).Unix(),
+	}
+	row.setGenerator(meta.Arrow.Generator)
 
 	return i.db.Transaction(func(tx *gorm.DB) error {
-		row := arrowIndexRow{
-			Namespace:   bare,
-			Ref:         ref,
-			ArrowMeta:   meta.Arrow,
-			Stars:       meta.Stars,
-			Source:      meta.Source,
-			Filename:    file.Filename,
-			Branch:      meta.Branch,
-			SeenAt:      now.Unix(),
-			RowExpireAt: now.Add(ttl).Unix(),
-		}
-		row.setGenerator(meta.Arrow.Generator)
-		if err := tx.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "namespace"}, {Name: "ref"}},
-			UpdateAll: true,
-		}).Create(&row).Error; err != nil {
-			return fmt.Errorf("vault index: upsert row: %w", err)
-		}
-
-		if err := replaceChildRows(tx, bare, ref, meta); err != nil {
-			return err
-		}
-		return replaceFTS(tx, bare, ref, meta)
+		return replaceRow(tx, row, meta, now)
 	})
+}
+
+func replaceRow(
+	tx *gorm.DB,
+	row arrowIndexRow,
+	meta IndexMeta,
+	now time.Time,
+) error {
+	if err := keepLearnedStars(tx, &row, now); err != nil {
+		return err
+	}
+	if err := tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "namespace"}, {Name: "ref"}},
+		UpdateAll: true,
+	}).Create(&row).Error; err != nil {
+		return fmt.Errorf("vault index: upsert row: %w", err)
+	}
+
+	if err := replaceChildRows(tx, row.Namespace, row.Ref, meta); err != nil {
+		return err
+	}
+	return replaceFTS(tx, row.Namespace, row.Ref, meta)
+}
+
+func keepLearnedStars(
+	tx *gorm.DB,
+	row *arrowIndexRow,
+	now time.Time,
+) error {
+	if row.Stars > 0 {
+		return nil
+	}
+	learned, err := latestStars(tx, row.Namespace, now)
+	if err != nil {
+		return err
+	}
+	row.Stars = learned
+	return nil
+}
+
+func latestStars(
+	db *gorm.DB,
+	bare string,
+	now time.Time,
+) (stars int, err error) {
+	err = db.Model(&arrowIndexRow{}).
+		Select("stars").
+		Where("namespace = ? AND stars > 0 AND row_expire_at > ?", bare, now.Unix()).
+		Order("seen_at DESC, ref").
+		Limit(1).
+		Scan(&stars).Error
+	if err != nil {
+		return 0, fmt.Errorf("vault index: latest stars: %w", err)
+	}
+	return stars, nil
+}
+
+func (i *index) findStars(
+	ns domain.Namespace,
+	now time.Time,
+) (*int, error) {
+	stars, err := latestStars(i.db, ns.GetQUID(), now)
+	if err != nil || stars == 0 {
+		return nil, err
+	}
+	return &stars, nil
 }
 
 func replaceChildRows(

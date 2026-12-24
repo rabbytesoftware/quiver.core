@@ -42,6 +42,10 @@ type Store interface {
 	FindAll(
 		ctx context.Context,
 	) ([]ViewModel, error)
+	FindRepository(
+		ctx context.Context,
+		repository string,
+	) ([]domain.Arrow, error)
 	Search(
 		ctx context.Context,
 		q Query,
@@ -146,6 +150,13 @@ func (s *storageService) FindAll(
 	}
 
 	return assemble(parents, versions), nil
+}
+
+func (s *storageService) FindRepository(
+	ctx context.Context,
+	repository string,
+) ([]domain.Arrow, error) {
+	return loadRepository(s.db.WithContext(ctx), repository)
 }
 
 func (s *storageService) Search(

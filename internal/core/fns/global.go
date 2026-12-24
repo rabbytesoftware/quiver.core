@@ -253,3 +253,10 @@ func Validate(
 ) error {
 	return getStrategy(path, opts...).Validate(ctx, path)
 }
+
+func Footprint(
+	ctx context.Context,
+	path string,
+) (bytes int64, files int, err error) {
+	return strategies.Footprint(ctx, path)
+}
