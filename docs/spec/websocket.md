@@ -234,6 +234,7 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 | Field | JSON | Type | Notes |
 |---|---|---|---|
 | ExecutionID | `execution_id` | `string` | `omitempty` — the run this return ended. Two returns of one method are the same run exactly when their IDs match; empty for a return recorded before returns carried one. A client waiting for the run it just started compares against the return it read before starting it. |
+| JobID | `job_id` | `string` | `omitempty` — the download job the run belonged to ([http-api.md §6.8](http-api.md)), also on a dependency that job installed. A run without a job has none, so after another run ended it is gone. |
 | Method | `method` | `string` | Method that completed. |
 | Outcome | `outcome` | `string` | `success`, `failed`, `cancelled`, or `unknown` for a process Core couldn't see the end of. |
 | Variables | `variables` | `map[string]string` | `omitempty`. |

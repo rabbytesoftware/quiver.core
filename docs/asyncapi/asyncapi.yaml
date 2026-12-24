@@ -535,6 +535,9 @@ components:
         execution_id:
           type: string
           description: The run this return ended; omitted for a return recorded before returns carried one.
+        job_id:
+          type: string
+          description: The download job the run belonged to; omitted for a run without a job.
         method:
           type: string
         outcome:

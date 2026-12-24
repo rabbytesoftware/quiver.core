@@ -4134,6 +4134,9 @@ const docTemplate = `{
                 "execution_id": {
                     "type": "string"
                 },
+                "job_id": {
+                    "type": "string"
+                },
                 "method": {
                     "type": "string"
                 },
