@@ -82,3 +82,6 @@ Good work, and thank you for reading the ledger so closely.
 - The sentence in netbridge.md (1.25 seconds) belongs in claude/atlantis-corejoin too: take it along with the next small state of the output (83 and 84). ffc822eb is on the pull request already.
 - Order: the output's small state when it is FINISHED, since a pull request waits for it; then switching.
 - From the owner's review of the first pull request: no `internal` folder of a whole layer (internal/app/internal, internal/app/repositories/internal, internal/app/usecases/internal, internal/api/internal). It is done in the first pull request by another session and comes to you by a merge from below; each later one then moves its own. Don't begin it now, but make no new one while joining.
+
+## 23:57Z
+Switching has its last state: e72c9814 (S31 to S34 on 0d4b9d51). Its last short review runs now. Merge it when it fits your work on claude/atlantis-corejoin-switch. While you join, flatten two of its tests by one level: lifecycle/enqueuer_test.go:293 and lifecycle/lifecycle_test.go:482 nest four, three are allowed.
