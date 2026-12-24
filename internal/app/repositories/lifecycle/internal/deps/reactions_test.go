@@ -233,6 +233,89 @@ func TestOnRuntimeEnded_WhatAnArrowNeeded_IsOffItsRowOnceItIsTakenAway(
 	}
 }
 
+func TestOnRuntimeEnded_WhatIsNotAwayYet_StaysOnTheRow(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		state   domain.ArrowState
+		refusal error
+		stopped []domain.Namespace
+		isTaken bool
+	}{
+		"its uninstall began":      {domain.ArrowStateReady, nil, nil, true},
+		"its uninstall is refused": {domain.ArrowStateReady, assert.AnError, nil, false},
+		"it runs, so it stops":     {domain.ArrowStateRunning, nil, []domain.Namespace{neededNoMore}, false},
+		"it is stopping already":   {domain.ArrowStateStopping, nil, nil, false},
+		"it is gone already":       {domain.ArrowStateAbsent, nil, nil, true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			var begun, stopped, taken []domain.Namespace
+			uc := unneededDependency(&begun, unneededCase{refusal: tc.refusal})
+			rt := uc.deps.runtime.(*mocks.MockRuntime)
+			rt.GetStateFn = always(tc.state)
+			rt.BeginStopFn = listing(&stopped)
+			rt.TakeNeedsFn = listing(&taken)
+
+			uc.onUninstallEnded(t.Context(), uninstallEnded(domainRuntime.ExecutionOutcomeSuccess))
+
+			assert.Equal(t, tc.stopped, stopped)
+			assert.Equal(t, tc.isTaken, len(taken) == 1)
+		})
+	}
+}
+
+func always(
+	state domain.ArrowState,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (domain.ArrowState, error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (domain.ArrowState, error) {
+		return state, nil
+	}
+}
+
+func TestRetireNeedsOf_WhatCannotBeRead_IsAnError(
+	t *testing.T,
+) {
+	tests := map[string]func(
+		uc *harness,
+	){
+		"its row in the catalog": func(uc *harness) {
+			uc.arrow.(*mocks.MockArrow).ResolveCataloguedFn = failing[domain.Namespace]
+		},
+		"its state":        func(uc *harness) { uc.deps.runtime.(*mocks.MockRuntime).GetStateFn = failing[domain.ArrowState] },
+		"who needs it":     func(uc *harness) { uc.deps.graph.(*mocks.MockGraph).GetDependentsFn = failing[[]domain.Namespace] },
+		"who asked for it": func(uc *harness) { uc.arrow.(*mocks.MockArrow).GetFn = failing[*domain.Arrow] },
+	}
+	for name, hurt := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			var begun []domain.Namespace
+			uc := unneededDependency(&begun, unneededCase{})
+			hurt(uc)
+
+			require.ErrorIs(t, uc.deps.RetireNeedsOf(t.Context(), "test/app@v1"), assert.AnError)
+
+			assert.Empty(t, begun)
+		})
+	}
+}
+
+func failing[T any](
+	context.Context,
+	domain.Namespace,
+) (none T, err error) {
+	return none, assert.AnError
+}
+
 func listing(
 	seen *[]domain.Namespace,
 ) func(

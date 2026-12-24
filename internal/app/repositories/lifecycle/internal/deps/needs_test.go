@@ -38,6 +38,18 @@ func TestNeeds_AreTheRowsAnArrowNeeds(
 	}
 }
 
+func TestNeeds_ACatalogThatCannotBeRead_IsAnError(
+	t *testing.T,
+) {
+	graph := &mocks.MockGraph{ResolveFn: planning(models.Plan{{Namespace: "a/library"}}, nil)}
+	arrow := &mocks.MockArrow{ResolveCataloguedFn: failing[domain.Namespace]}
+
+	needs, err := newUC(arrow, &mocks.MockRuntime{}, graph).deps.Needs(t.Context(), "a/app@v1")
+
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Empty(t, needs)
+}
+
 func catalogued(
 	_ context.Context,
 	declared domain.Namespace,

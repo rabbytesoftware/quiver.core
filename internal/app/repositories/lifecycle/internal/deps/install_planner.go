@@ -67,11 +67,22 @@ func (p *installPlanner) endedPlan(
 		return nil, fmt.Errorf("resolve deps: %w", err)
 	}
 	for _, need := range plan {
-		if err := p.runtime.RequireEnded(ctx, p.cataloguedOr(ctx, need.Namespace)); err != nil {
+		if err := p.requireEnded(ctx, need.Namespace); err != nil {
 			return nil, err
 		}
 	}
 	return plan, nil
+}
+
+func (p *installPlanner) requireEnded(
+	ctx context.Context,
+	declared domain.Namespace,
+) error {
+	needed, err := p.cataloguedOr(ctx, declared)
+	if err != nil {
+		return err
+	}
+	return p.runtime.RequireEnded(ctx, needed)
 }
 
 func (p *installPlanner) advancedNeedsInstall(

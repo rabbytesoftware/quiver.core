@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -109,7 +110,9 @@ func (d *deps) retireRemovedDep(
 	if stateErr != nil {
 		return
 	}
-	d.retire(ctx, depNs, depState)
+	if err := d.retire(ctx, depNs, depState); err != nil {
+		slog.InfoContext(ctx, "retire a dependency its parent gave up", "ns", depNs, "err", err)
+	}
 }
 
 func edgesToNs(edges []domain.DependencyEdge) []domain.Namespace {
