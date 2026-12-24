@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -25,17 +26,11 @@ func newDaemonCmd() *cobra.Command {
 				return err
 			}
 
-			// Before anything can write a log line: whoever is reading this
-			// daemon's stdout may exit at any moment, and on unix that would
-			// otherwise kill it. See surviveBrokenLogPipe.
 			defer surviveBrokenLogPipe()()
 
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
-			// Bound before internal.New, not after: see PrepareGateway's own
-			// doc for why a daemon that loses this race must be stopped here,
-			// before New's construction ever reaches the sqlite migration.
 			listener, scheme, err := internal.PrepareGateway(host)
 			if err != nil {
 				return err
@@ -52,7 +47,7 @@ func newDaemonCmd() *cobra.Command {
 			)
 			if err != nil {
 				_ = listener.Close()
-				return err
+				return unlessStopped(ctx, err)
 			}
 
 			slog.Info("starting quiver daemon", "version", version, "build", buildID)
@@ -68,6 +63,16 @@ func newDaemonCmd() *cobra.Command {
   tcp://0.0.0.0:40257               TCP socket (remote mode)`)
 
 	return cmd
+}
+
+func unlessStopped(
+	ctx context.Context,
+	err error,
+) error {
+	if ctx.Err() != nil && errors.Is(err, internal.ErrHomeInUse) {
+		return nil
+	}
+	return err
 }
 
 // scopeDevHome points QUIVER_HOME at a .quiver directory inside the current

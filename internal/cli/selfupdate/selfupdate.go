@@ -14,10 +14,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
@@ -29,13 +27,11 @@ import (
 const (
 	// stopTimeout covers the daemon's shutdown phases, whose budgets add up to
 	// about 54s.
-	stopTimeout   = 90 * time.Second
-	healthTimeout = 30 * time.Second
-	// killTimeout is how long a killed daemon gets to disappear before its
-	// binary is replaced. A zombie still counts as alive until its parent, this
-	// process, exits, so it is not waited on for long.
-	killTimeout  = 5 * time.Second
-	pollInterval = 200 * time.Millisecond
+	stopTimeout     = 90 * time.Second
+	healthTimeout   = 30 * time.Second
+	startingTimeout = 60 * time.Second
+	killTimeout     = 5 * time.Second
+	pollInterval    = 200 * time.Millisecond
 )
 
 // Updater holds what a swap needs from the machine, so a test can replace the
@@ -49,20 +45,17 @@ type Updater struct {
 	Alive func(pid int) bool
 	// Listening reports whether anything accepts connections on the socket.
 	Listening func(ctx context.Context) bool
-	// Healthy reports whether the daemon answers its health check.
-	Healthy func(ctx context.Context) bool
-	// Start launches a detached daemon and returns its pid.
-	Start func(exe string, args []string) (int, error)
-	// Kill ends a process this updater started.
-	Kill func(pid int)
+	Health    func(ctx context.Context) error
+	Start     func(exe string, args []string) (Daemon, error)
 	// Started, when set, is told the pid of every daemon left running.
 	Started func(pid int)
 	// Socket names the socket Shutdown talks to, for error messages.
 	Socket string
 
-	StopTimeout   time.Duration
-	HealthTimeout time.Duration
-	Poll          time.Duration
+	StopTimeout     time.Duration
+	HealthTimeout   time.Duration
+	StartingTimeout time.Duration
+	Poll            time.Duration
 }
 
 // New builds an Updater for the daemon listening on socket and started from
@@ -89,56 +82,13 @@ func New(
 			_ = conn.Close()
 			return true
 		},
-		Healthy: func(ctx context.Context) bool { return c.Health(ctx) == nil },
-		Start:   startDetached,
-		Kill: func(pid int) {
-			if proc, err := os.FindProcess(pid); err == nil {
-				_ = proc.Kill()
-			}
-		},
-		StopTimeout:   stopTimeout,
-		HealthTimeout: healthTimeout,
-		Poll:          pollInterval,
+		Health:          c.Health,
+		Start:           startDetached,
+		StopTimeout:     stopTimeout,
+		HealthTimeout:   healthTimeout,
+		StartingTimeout: startingTimeout,
+		Poll:            pollInterval,
 	}, nil
-}
-
-// Detach starts the update as a process of its own, with no stdio so the
-// caller's run step sees both pipes close and ends, and returns at once.
-func Detach(
-	exe string,
-	args ...string,
-) error {
-	_, err := launch(exe, args, detachAttempts())
-	return err
-}
-
-func startDetached(
-	exe string,
-	args []string,
-) (int, error) {
-	return launch(exe, args, detachAttempts())
-}
-
-// launch starts exe with the first attributes that let it start: a detach
-// that asks for more (leaving a job on Windows) may be refused where a plainer
-// one is not.
-func launch(
-	exe string,
-	args []string,
-	attempts []*syscall.SysProcAttr,
-) (int, error) {
-	var errs []error
-	for _, attrs := range attempts {
-		cmd := exec.Command(exe, args...) // #nosec G204 G702 -- this binary's own path, or the daemon's own recorded command line
-		cmd.SysProcAttr = attrs
-		if err := cmd.Start(); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		pid := cmd.Process.Pid
-		return pid, cmd.Process.Release()
-	}
-	return 0, fmt.Errorf("selfupdate: start %s: %w", exe, errors.Join(errs...))
 }
 
 // Run replaces the daemon's binary with newBin. The new binary is opened
@@ -197,17 +147,36 @@ func (u *Updater) startAndCheck(
 	ctx context.Context,
 	args []string,
 ) error {
-	pid, err := u.Start(u.Self, args)
+	started, err := u.Start(u.Self, args)
 	if err != nil {
 		return err
 	}
-	if !u.poll(ctx, u.HealthTimeout, func() bool { return u.Healthy(ctx) }) {
-		u.Kill(pid)
-		u.poll(ctx, killTimeout, func() bool { return !u.Alive(pid) })
-		return fmt.Errorf("selfupdate: new daemon %d not healthy after %s", pid, u.HealthTimeout)
+	if err := u.awaitHealth(ctx); err != nil {
+		started.End(killTimeout)
+		return fmt.Errorf("selfupdate: new daemon %d not healthy: %w", started.PID(), err)
 	}
-	u.recorded(pid)
+	u.recorded(started)
 	return nil
+}
+
+func (u *Updater) awaitHealth(
+	ctx context.Context,
+) error {
+	latest := time.Now().Add(u.StartingTimeout)
+	deadline := time.Now().Add(u.HealthTimeout)
+	for {
+		err := u.Health(ctx)
+		if err == nil {
+			return nil
+		}
+		if client.IsStarting(err) && time.Now().Before(latest) {
+			deadline = time.Now().Add(u.HealthTimeout)
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return err
+		}
+		time.Sleep(u.Poll)
+	}
 }
 
 // poll reports whether cond became true before timeout.
@@ -311,18 +280,18 @@ func (u *Updater) rollback(
 func (u *Updater) restart(
 	proc dto.ShutdownDTO,
 ) error {
-	pid, err := u.Start(proc.Exe, proc.Args)
+	started, err := u.Start(proc.Exe, proc.Args)
 	if err != nil {
 		return err
 	}
-	u.recorded(pid)
+	u.recorded(started)
 	return nil
 }
 
 func (u *Updater) recorded(
-	pid int,
+	started Daemon,
 ) {
 	if u.Started != nil {
-		u.Started(pid)
+		u.Started(started.PID())
 	}
 }

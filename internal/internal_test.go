@@ -14,6 +14,8 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 )
 
 func newTestContainer(t *testing.T) *Container {
@@ -214,9 +216,10 @@ func TestWithGateway_SetsOption(t *testing.T) {
 	defer ln.Close()
 
 	cfg := internalOpts{}
-	WithGateway(ln, "tcp")(&cfg)
+	lender := gateway.NewLender(ln)
+	WithGateway(lender, "tcp")(&cfg)
 
-	assert.Same(t, ln, cfg.listener)
+	assert.Same(t, lender, cfg.listener)
 	assert.Equal(t, "tcp", cfg.scheme)
 }
 

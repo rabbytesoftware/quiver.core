@@ -84,14 +84,14 @@ func TestNew_TalksToTheDaemonOnTheSocket(t *testing.T) {
 	assert.Equal(t, "/q/quiver", proc.Exe)
 	assert.Equal(t, []string{"daemon"}, proc.Args)
 	assert.True(t, u.Listening(ctx))
-	assert.True(t, u.Healthy(ctx))
+	assert.NoError(t, u.Health(ctx))
 	assert.Equal(t, "/q/quiver", u.Self)
 }
 
 func TestNew_UnhealthyDaemonIsNotHealthy(t *testing.T) {
 	u := newUpdater(t, daemonOnSocket(t, false))
 
-	assert.False(t, u.Healthy(context.Background()))
+	assert.Error(t, u.Health(context.Background()))
 }
 
 // New must accept the endpoint the platform's default local daemon uses (a
@@ -125,7 +125,7 @@ func TestNew_NothingOnTheSocket(t *testing.T) {
 
 	require.Error(t, err)
 	assert.False(t, u.Listening(ctx))
-	assert.False(t, u.Healthy(ctx))
+	assert.Error(t, u.Health(ctx))
 }
 
 func TestNew_AliveSeesTheLiveAndTheDead(t *testing.T) {
@@ -139,25 +139,29 @@ func TestNew_AliveSeesTheLiveAndTheDead(t *testing.T) {
 	assert.False(t, u.Alive(cmd.Process.Pid))
 }
 
-func TestNew_KillEndsTheProcess(t *testing.T) {
+func TestNew_WhatItStartedIsEndedAndGone(
+	t *testing.T,
+) {
 	t.Setenv(helperEnv, "sleep")
-	cmd := exec.Command(os.Args[0], helperArgs...) // #nosec G204 -- the test binary itself
-	require.NoError(t, cmd.Start())
 	u := newUpdater(t, "unused")
+	started, err := u.Start(os.Args[0], helperArgs)
+	require.NoError(t, err)
+	require.True(t, u.Alive(started.PID()))
 
-	u.Kill(cmd.Process.Pid)
+	started.End(time.Minute)
 
-	assert.Error(t, cmd.Wait(), "the process was killed, not allowed to finish")
+	assert.False(t, u.Alive(started.PID()))
 }
 
 func TestNew_StartLaunchesADetachedProcess(t *testing.T) {
 	t.Setenv(helperEnv, "exit")
 	u := newUpdater(t, "unused")
 
-	pid, err := u.Start(os.Args[0], helperArgs)
+	started, err := u.Start(os.Args[0], helperArgs)
 
 	require.NoError(t, err)
-	assert.Positive(t, pid)
+	assert.Positive(t, started.PID())
+	started.End(time.Minute)
 }
 
 func TestNew_StartReportsAMissingExecutable(t *testing.T) {

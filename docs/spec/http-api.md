@@ -71,7 +71,7 @@ Error (any verb):
 
 Two endpoints break the envelope by design and are noted inline in the catalog:
 
-- `GET /health` returns `{"status":"ok"}` with no envelope.
+- `GET /health` returns `{"status":"ok"}`, or `{"status":"starting"}` with its reason, with no envelope.
 - `GET /collection/{ns}/manifest` returns the raw cached manifest bytes with `Content-Type: application/json`.
 
 ---
@@ -458,6 +458,9 @@ A single liveness probe with no envelope. Used by container orchestrators and th
 | Method | Path | Response |
 |---|---|---|
 | GET | `/health` | **200 OK** with `{"status":"ok"}` (no envelope) |
+| GET | `/health`, while Core waits for its folder | **503** with `{"status":"starting","reason":"another Core still uses this folder"}` (no envelope) |
+
+A Core that finds its folder in use already listens, so it answers instead of letting a client hang ([subscriptions.md § One Core for a folder](subscriptions.md#one-core-for-a-folder)). Until it has the folder every other path answers **503** too, with the usual envelope and no `code`. The one exception is `POST /system/shutdown` over the local socket, which ends the wait. Over `tcp://` it is refused like the rest, because nobody can be paired yet. A client that reads `starting` asks again.
 
 ### 6.6 System
 
@@ -493,7 +496,7 @@ Errors: 500.
 
 #### POST /system/shutdown: graceful shutdown
 
-Asks the daemon to leave through the same graceful sequence a SIGTERM takes it through. Returns **200 OK** with a `ShutdownDTO` (`pid`, `exe`, `args`) naming the process that is going away, so the caller can wait for that pid and the socket to disappear and then start the same command again. It is what `quiver self-update` uses to replace the daemon's binary. Over `tcp://` it needs a bearer token like every other route.
+Asks the daemon to leave through the same graceful sequence a SIGTERM takes it through. Returns **200 OK** with a `ShutdownDTO` (`pid`, `exe`, `args`) naming the process that is going away, so the caller can wait for that pid and the socket to disappear and then start the same command again. It is what `quiver self-update` uses to replace the daemon's binary, and what the CLI uses to end an idle Core it started. Over `tcp://` it needs a bearer token like every other route.
 
 Errors: 422 (the daemon was built without a way to stop itself), 500.
 
@@ -537,7 +540,7 @@ Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and 
 | `GET /v0/runtime/{ns}` | Sync (or WS) | 200 |
 | `GET /v0/runtime/{ns}/output` | Sync (or WS) | 200 |
 | `ANY /v0/ui/{ns}/*path` | Proxy | the arrow's own status; 404 / 502 / 503 as in §6.3.1 |
-| `GET /v0/health` | Sync | 200 |
+| `GET /v0/health` | Sync | 200, or 503 while Core is starting |
 | `GET /v0/system/path` | Sync | 200 |
 | `POST /v0/system/path` | Sync | 200 |
 | `POST /v0/system/shutdown` | Sync | 200 |

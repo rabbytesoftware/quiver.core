@@ -47,15 +47,7 @@ type Container struct {
 	// reaches routes built before the flip.
 	authGate *middleware.AuthGate
 
-	// listener is set only via WithGateway -- PrepareGateway's caller already
-	// paid for the bind before New ever touched the adapter layer, so Start
-	// must reuse it rather than asking gateway.New for a second one (which,
-	// dialing this same process's own listener, would misreport it as
-	// ErrDaemonRunning). Nil for every caller that has not adopted
-	// PrepareGateway, which is every existing test: Start falls back to
-	// resolving and binding from its own host argument for those exactly as
-	// it always has.
-	listener net.Listener
+	listener *gateway.Lender
 
 	// recommendations is set only via WithRecommendations: Start then launches
 	// the home refresh loop, which searches real git hosts. It is opt-in so a
@@ -110,21 +102,9 @@ func (c *Container) closeLogger(_ context.Context) error {
 	return c.loggerShutdown()
 }
 
-// PrepareGateway resolves host (falling back to config exactly as Start does)
-// and binds the gateway listener, before internal.New is ever called.
-//
-// cmd/quiver calls this ahead of New on purpose: New's construction reaches
-// adapter.New, which runs the sqlite event stores' migration unconditionally,
-// long before Start would otherwise have taken this same bind-first-and-fail
-// path. Two daemons racing to start on the same machine (a first boot's wider
-// window -- see app.Container.Start's own doc comment on the one-time binary
-// promotion -- makes this far likelier than it sounds) both used to reach that
-// migration regardless of which of them could ever have bound the socket, and
-// the loser crashed racing the winner to CREATE TABLE the same schema instead
-// of retiring before it touched anything. Binding here, before New, means the
-// loser's gateway.New returns ErrDaemonRunning before New -- and so
-// adapter.New -- is ever called at all.
-func PrepareGateway(host string) (net.Listener, string, error) {
+func PrepareGateway(
+	host string,
+) (*gateway.Lender, string, error) {
 	cfg := config.GetAPI()
 	if host != "" {
 		cfg.Host = host
@@ -140,30 +120,16 @@ func PrepareGateway(host string) (net.Listener, string, error) {
 		return nil, "", fmt.Errorf("internal: gateway: %w", err)
 	}
 
-	return listener, scheme, nil
+	return gateway.NewLender(listener), scheme, nil
 }
 
-// Start wires engines, app, and API together and blocks until ctx is
-// cancelled. host is an optional URI override (e.g. "unix:///custom.sock" or
-// "tcp://0.0.0.0:9000"); an empty host uses the value from config.
-//
-// A Container built with WithGateway already holds the listener PrepareGateway
-// bound for it -- see that function's doc for why binding has to happen before
-// New, not here. Start reuses it as-is. Every other Container (every existing
-// caller, since WithGateway is new) falls back to resolving and binding its
-// own listener exactly as this always has, from host/config rather than a
-// pre-bound listener.
 func (c *Container) Start(
 	ctx context.Context,
 	host string,
 ) error {
-	listener := c.listener
-	if listener == nil {
-		bound, err := c.bindGateway(host)
-		if err != nil {
-			return err
-		}
-		listener = bound
+	listener, err := c.gatewayFor(host)
+	if err != nil {
+		return err
 	}
 
 	c.Engines.Start(ctx)
@@ -188,6 +154,15 @@ func (c *Container) Start(
 	}
 
 	return errors.Join(errs...)
+}
+
+func (c *Container) gatewayFor(
+	host string,
+) (net.Listener, error) {
+	if c.listener != nil {
+		return c.listener, nil
+	}
+	return c.bindGateway(host)
 }
 
 // bindGateway is Start's fallback for a Container that was never given a
@@ -220,7 +195,7 @@ type internalOpts struct {
 	builtAt         string
 	channel         string
 	stop            func()
-	listener        net.Listener
+	listener        *gateway.Lender
 	scheme          string
 	recommendations bool
 }
@@ -269,14 +244,13 @@ func WithStop(stop func()) Option {
 	return func(o *internalOpts) { o.stop = stop }
 }
 
-// WithGateway hands New a listener PrepareGateway already bound, and the
-// scheme it was resolved from. Start then uses it as-is instead of binding
-// its own -- see PrepareGateway's own doc for why cmd/quiver must call it
-// before New, not the other way around. Tests that call New without this
-// option are unaffected: Start falls back to resolving and binding from its
-// own host argument exactly as it always has.
-func WithGateway(listener net.Listener, scheme string) Option {
-	return func(o *internalOpts) {
+func WithGateway(
+	listener *gateway.Lender,
+	scheme string,
+) Option {
+	return func(
+		o *internalOpts,
+	) {
 		o.listener = listener
 		o.scheme = scheme
 	}
@@ -307,7 +281,7 @@ func New(
 		processCore, loggerShutdown = core.New()
 	}
 
-	home, err := holdHome(ctx, cfg.homeDir)
+	home, err := holdHome(ctx, cfg)
 	if err != nil {
 		_ = loggerShutdown()
 		return nil, err

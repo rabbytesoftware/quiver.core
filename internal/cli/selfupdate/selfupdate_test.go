@@ -9,18 +9,37 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/selfupdate"
 )
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	os.Exit(m.Run())
+}
+
+var errNoAnswer = errors.New("no answer")
+
+type fakeDaemon struct {
+	pid   int
+	world *world
+}
+
+func (d fakeDaemon) PID() int {
+	return d.pid
+}
+
+func (d fakeDaemon) End(
+	_ time.Duration,
+) {
+	d.world.killed = append(d.world.killed, d.pid)
 }
 
 type start struct {
@@ -59,18 +78,22 @@ func newWorld(t *testing.T) *world {
 		},
 		Alive:     func(pid int) bool { return pid == 100 && !w.stopped },
 		Listening: func(context.Context) bool { return false },
-		Healthy:   func(context.Context) bool { return w.healthy(len(w.starts)) },
-		Start: func(exe string, args []string) (int, error) {
+		Health: func(context.Context) error {
+			if !w.healthy(len(w.starts)) {
+				return errNoAnswer
+			}
+			return nil
+		},
+		Start: func(exe string, args []string) (selfupdate.Daemon, error) {
 			content, _ := os.ReadFile(exe) // #nosec G304 -- a temp file this test owns
 			w.starts = append(w.starts, start{exe: exe, content: string(content), args: args})
 			if w.startFn != nil {
 				if err := w.startFn(len(w.starts)); err != nil {
-					return 0, err
+					return nil, err
 				}
 			}
-			return 200 + len(w.starts), nil
+			return fakeDaemon{pid: 200 + len(w.starts), world: w}, nil
 		},
-		Kill:          func(pid int) { w.killed = append(w.killed, pid) },
 		StopTimeout:   200 * time.Millisecond,
 		HealthTimeout: 200 * time.Millisecond,
 		Poll:          time.Millisecond,
@@ -295,10 +318,10 @@ func TestUpdater_Run_UnreadableNewBinaryRestartsTheOldDaemon(t *testing.T) {
 func TestUpdater_Run_AsideStaysUntilTheNewDaemonIsHealthy(t *testing.T) {
 	w := newWorld(t)
 	var asideDuringHealth bool
-	w.updater.Healthy = func(context.Context) bool {
+	w.updater.Health = func(context.Context) error {
 		matches, _ := filepath.Glob(filepath.Join(w.dir, "quiver.old-*"))
 		asideDuringHealth = len(matches) == 1
-		return false
+		return errNoAnswer
 	}
 
 	err := w.updater.Run(context.Background(), w.newBin)
@@ -338,4 +361,56 @@ func TestUpdater_Run_ReportsEveryDaemonItStarts(t *testing.T) {
 
 	require.Error(t, w.updater.Run(context.Background(), w.newBin))
 	assert.Equal(t, []int{202}, recorded, "the killed daemon is not recorded; the restored one is")
+}
+
+func newStartingWorld(
+	t *testing.T,
+	saysStarting time.Duration,
+) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.updater.HealthTimeout = 30 * time.Second
+	w.updater.StartingTimeout = time.Minute
+	w.updater.Poll = time.Second
+	begin := time.Now()
+	w.updater.Health = func(
+		context.Context,
+	) error {
+		if time.Since(begin) < saysStarting {
+			return &client.StartingError{Reason: "the home is held"}
+		}
+		return nil
+	}
+	return w
+}
+
+func TestUpdater_Run_WaitsForADaemonThatSaysItIsStarting(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		w := newStartingWorld(t, 54*time.Second)
+
+		require.NoError(t, w.updater.Run(t.Context(), w.newBin))
+
+		assert.Equal(t, "new", w.content())
+		assert.Empty(t, w.killed)
+	})
+}
+
+func TestUpdater_Run_ADaemonThatOnlyEverStartsIsRolledBack(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		w := newStartingWorld(t, time.Hour)
+
+		err := w.updater.Run(t.Context(), w.newBin)
+
+		require.ErrorContains(t, err, "the home is held")
+		assert.Equal(t, "old", w.content())
+		assert.Equal(t, []int{201}, w.killed)
+	})
 }
