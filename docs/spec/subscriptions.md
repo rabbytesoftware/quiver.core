@@ -141,7 +141,7 @@ The repository container's `wireCallbacks()` registers cross-repository handlers
 | `Arrow.OnArrowUpdated` | `Graph.SyncDependencies(ctx, ns, arrow)` |
 | `Arrow.OnArrowRemoved` | `Graph.RemoveDependencies(ctx, ns)` then `Runtime.Forget(ctx, ns)` |
 
-The lifecycle repository (`app/repositories/lifecycle`) registers two further callbacks when the repositories container wires it (`wireLifecycle` → `lifecycle.Start`); no use case subscribes to anything:
+The lifecycle repository (`app/repositories/lifecycle`) registers three further callbacks when the repositories container wires it (`wireLifecycle` → `lifecycle.Start`); no use case subscribes to anything:
 
 | Source callback | Reaction |
 |---|---|
@@ -155,7 +155,7 @@ The end of **any** run stops the services that Quiver started and that no runnin
 It then dispatches on `rt.LastReturn.Method`:
 
 - **`MethodStop`** → uninstalls the arrow that has just stopped if it was only a dependency and nothing installed needs it any more.
-- **`MethodUninstall`** → `onUninstallEnded` walks the dep plan and stops/uninstalls each non-user-installed dep with no other live parents.
+- **`MethodUninstall`** → when it succeeded, `onUninstallEnded` walks the dep plan and stops/uninstalls each non-user-installed dep with no other live parents.
 - **`MethodUpdate`** → the settling (`lifecycle/internal/settle`, `OnUpdateEnded`) closes the update bracket: it releases the row's remembered target and, on success, re-resolves the target and advances the row only if the target ref still stands at the target commit (`arrow.Advance`, then `runtime.ReconcileVersionBadge`), detached from the handler. quiver.core's own row settles the same way (its update steps end by handing over to `quiver self-update`, and a rolled-back swap is corrected by the old build adopting itself at boot). See [manifests/v0/versioning.md §8](manifests/v0/versioning.md).
 - Other methods do nothing more.
 

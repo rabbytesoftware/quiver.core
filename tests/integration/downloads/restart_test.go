@@ -95,6 +95,7 @@ func (s *DownloadsSuite) TestRestart_KilledWhileInstallingADependency_ItsStepIsE
 	jobID := kit.Begin(s.T(), daemon.Client, appNS, "install")
 	kit.WaitForJob(s.T(), daemon.Client, jobID, kit.InStage("installing"))
 	kit.WaitForStep(s.T(), daemon.Client, libraryNS)
+	files.WaitHeld()
 
 	daemon.Kill()
 	restarted := kit.StartDaemon(s.T(), home, arrows)

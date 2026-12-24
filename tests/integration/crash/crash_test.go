@@ -42,11 +42,12 @@ func (s *CrashSuite) manifestFolder(
 
 func (s *CrashSuite) heldIn(
 	fixture string,
-) (manifest string, release func()) {
-	url, release := kit.NewFileServer(s.T()).ServeHalf("held", []byte("held until the test lets it go"))
+) (manifest string, files *kit.FileServer, release func()) {
+	files = kit.NewFileServer(s.T())
+	url, release := files.ServeHalf("held", []byte("held until the test lets it go"))
 	manifest = string(kit.ReadFixture(s.T(), filepath.Join(fixture, "arrow.yaml")))
 	held := strings.NewReplacer("sleep 1 ", `curl -sf -o held "`+url+`" `, "timeout: 10s", "timeout: 120s")
-	return held.Replace(manifest), release
+	return held.Replace(manifest), files, release
 }
 
 func (s *CrashSuite) requireInterrupted(
@@ -75,22 +76,24 @@ func (s *CrashSuite) requireInstalled(
 }
 
 func (s *CrashSuite) TestCrash_MidInstall_Recovery() {
-	manifest, release := s.heldIn("tool-a-slow")
+	manifest, files, release := s.heldIn("tool-a-slow")
 	defer release()
 	home, arrows := s.T().TempDir(), s.manifestFolder("slow", manifest)
 	ns := kit.NSFor("quiver-test/slow", "v1")
 	daemon := kit.StartDaemon(s.T(), home, arrows)
 	s.Require().NoError(daemon.AddArrow(s.T().Context(), ns))
 	jobID := kit.Begin(s.T(), daemon.Client, ns, "install")
-	kit.WaitForArrowState(s.T(), daemon.Client, ns, domain.ArrowStateInstalling)
+	kit.WaitForStep(s.T(), daemon.Client, ns)
+	files.WaitHeld()
 
 	daemon.Kill()
 
 	s.requireInterrupted(kit.StartDaemon(s.T(), home, arrows), ns, jobID, domain.ArrowStateAbsent)
+	files.WaitDropped()
 }
 
 func (s *CrashSuite) TestCrash_MidUninstall_Recovery() {
-	manifest, release := s.heldIn("tool-a-slow")
+	manifest, files, release := s.heldIn("tool-a-slow")
 	defer release()
 	quickly := strings.Replace(manifest, "curl", "true || curl", 1)
 	s.Require().NotEqual(manifest, quickly)
@@ -101,15 +104,17 @@ func (s *CrashSuite) TestCrash_MidUninstall_Recovery() {
 	kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, ns, "install"), kit.Finished)
 	_, _, err := daemon.ExecuteMethod(s.T().Context(), ns, "uninstall", nil)
 	s.Require().NoError(err)
-	kit.WaitForArrowState(s.T(), daemon.Client, ns, domain.ArrowStateUninstalling)
+	kit.WaitForStep(s.T(), daemon.Client, ns)
+	files.WaitHeld()
 
 	daemon.Kill()
 
 	kit.WaitForArrowState(s.T(), kit.StartDaemon(s.T(), home, arrows).Client, ns, domain.ArrowStateReady)
+	files.WaitDropped()
 }
 
 func (s *CrashSuite) TestCrash_MidUpdate_Recovery() {
-	manifest, release := s.heldIn("tool-with-update")
+	manifest, _, release := s.heldIn("tool-with-update")
 	defer release()
 	before, after := s.manifestFolder("updating", manifest), s.manifestFolder("updating", manifest+"\n")
 	installedCommit, targetCommit := kit.SteadyCommit(s.T(), manifest), kit.SteadyCommit(s.T(), manifest+"\n")
