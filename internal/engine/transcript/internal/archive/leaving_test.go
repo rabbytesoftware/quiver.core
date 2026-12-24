@@ -140,6 +140,10 @@ func TestRename_CoreEndedBetweenTheFilesOfOneMethod_LosesNothing(
 			before: map[string]string{"one.log": "new", "one.old": "older ", "latest.json": latest},
 			after:  map[string]string{"latest.json": latest},
 		},
+		"the older half was copied only": {
+			before: map[string]string{"one.log": "new", "one.old": "older ", "latest.json": latest},
+			after:  map[string]string{"one.old": "older ", "latest.json": latest},
+		},
 		"one file is there too": {
 			before: map[string]string{"one.log": "new", "one.old": "older ", "latest.json": latest},
 			after:  map[string]string{"one.log": "new", "latest.json": latest},

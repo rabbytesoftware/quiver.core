@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 )
 
 func noFile(
@@ -81,5 +82,25 @@ func copyEnd(
 	defer func() { err = errors.Join(err, dst.Close()) }()
 
 	_, err = io.Copy(dst, io.NewSectionReader(src, size-length, length))
+	return err
+}
+
+func copyFile(
+	from string,
+	to string,
+) (err error) {
+	src, err := os.Open(filepath.Clean(from))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+
+	dst, err := os.OpenFile(filepath.Clean(to), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, dst.Close()) }()
+
+	_, err = io.Copy(dst, src)
 	return err
 }

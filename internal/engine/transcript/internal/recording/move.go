@@ -26,7 +26,7 @@ func (r *recording) moveTo(
 	folder string,
 ) error {
 	suffixes := []string{currentSuffix, olderSuffix, labelSuffix}
-	linked, err := r.each(suffixes, os.Link, r.folder, folder)
+	linked, err := r.each(suffixes, r.link, r.folder, folder)
 	if err == nil {
 		r.leaveNames(suffixes)
 		return nil
@@ -35,7 +35,28 @@ func (r *recording) moveTo(
 	if !cannotLink(err) {
 		return err
 	}
-	return r.rename(suffixes, folder)
+	return r.copyAndRename(folder)
+}
+
+func (r *recording) copyAndRename(
+	folder string,
+) error {
+	beside := []string{olderSuffix, labelSuffix}
+	copied, err := r.each(beside, copyFile, r.folder, folder)
+	if err == nil {
+		err = r.rename(r.pathIn(r.folder), r.pathIn(folder))
+	}
+	if err != nil {
+		return errors.Join(err, r.unlink(copied, folder))
+	}
+	r.leaveNames(beside)
+	return nil
+}
+
+func (r *recording) pathIn(
+	folder string,
+) string {
+	return filepath.Join(folder, r.name+currentSuffix)
 }
 
 func (r *recording) leaveNames(
@@ -44,18 +65,6 @@ func (r *recording) leaveNames(
 	if err := r.unlink(suffixes, r.folder); err != nil {
 		slog.Warn("recording: moved, but its files are still under the old name too", "run", r.name, "err", err)
 	}
-}
-
-func (r *recording) rename(
-	suffixes []string,
-	folder string,
-) error {
-	moved, err := r.each(suffixes, os.Rename, r.folder, folder)
-	if err == nil {
-		return nil
-	}
-	_, backErr := r.each(moved, os.Rename, folder, r.folder)
-	return errors.Join(err, backErr)
 }
 
 func cannotLink(
