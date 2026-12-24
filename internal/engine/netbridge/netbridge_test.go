@@ -561,23 +561,69 @@ func endsInParts(
 	close(silent.answered)
 }
 
+type interruptingRouter struct {
+	mocks.Router
+	interrupt context.CancelFunc
+}
+
+func (r *interruptingRouter) Forward(
+	ctx context.Context,
+	port int,
+	protocol domainNetbridge.Protocol,
+	lease time.Duration,
+) error {
+	defer r.interrupt()
+	return r.Router.Forward(ctx, port, protocol, lease)
+}
+
+func (r *interruptingRouter) Reverse(
+	ctx context.Context,
+	port int,
+	protocol domainNetbridge.Protocol,
+) error {
+	defer r.interrupt()
+	return r.Router.Reverse(ctx, port, protocol)
+}
+
 func TestExpose_InterruptedWhileClosing_StaysRecordedAsOpen(
 	t *testing.T,
 ) {
 	dir := t.TempDir()
 	free := netbridge.FreePorts(t, 1)
-	before := newFixture(t, onDisk(t, dir))
+	closing, interrupt := context.WithCancel(context.Background())
+	router := &interruptingRouter{interrupt: func() {}}
+	before := newFixture(t, onDisk(t, dir), func(b *netbridge.Builder) { b.WithStrategies([]strategies.Strategy{router}) })
 	before.reserve(t, game, tcp("GAME_PORT", free[0]))
 	before.expose(t, game, "GAME_PORT")
-	over, cancel := context.WithCancel(context.Background())
-	cancel()
-	require.ErrorIs(t, before.Expose(over, game, nil), context.Canceled)
+	router.interrupt = interrupt
+
+	require.ErrorIs(t, before.Expose(closing, game, nil), context.Canceled)
 	require.NoError(t, before.Shutdown(context.Background()))
 
+	assert.Equal(t, []string{asksOpen(free[0]), asksClose(free[0])}, router.Asked())
 	after := newFixture(t, onDisk(t, dir))
 	after.expose(t, game)
+	assert.Equal(t, []string{asksClose(free[0])}, after.router.Asked(), "it is closed again at the next start")
+}
 
-	assert.Equal(t, []string{asksClose(free[0])}, after.router.Asked())
+func TestRenewal_InterruptedInARound_AsksNothingMore(
+	t *testing.T,
+) {
+	free := netbridge.FreePorts(t, 2)
+	renewing, interrupt := context.WithCancel(context.Background())
+	router := &interruptingRouter{interrupt: func() {}}
+	f := newFixture(t, func(b *netbridge.Builder) { b.WithStrategies([]strategies.Strategy{router}) })
+	f.reserve(t, game, tcp("GAME_PORT", free[0]), tcp("ADMIN_PORT", free[1]))
+	f.expose(t, game, "GAME_PORT", "ADMIN_PORT")
+	router.Asked()
+	router.interrupt = interrupt
+
+	f.StartRenewal(renewing)
+	<-renewing.Done()
+	require.NoError(t, f.StopRenewal(context.Background()))
+	require.NoError(t, f.Shutdown(context.Background()))
+
+	assert.Len(t, router.Asked(), 1)
 }
 
 func onDisk(

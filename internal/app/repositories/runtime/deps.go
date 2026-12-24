@@ -5,20 +5,8 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
-
-type Ports interface {
-	assembler.Ports
-	exposure.Ports
-	Release(
-		ctx context.Context,
-		owner string,
-	) error
-	Forwards() bool
-}
 
 type GetArrowFn func(
 	ctx context.Context,
