@@ -222,3 +222,10 @@ Mend: right before the emptying copy again what came since, pass by pass, until 
 The instant between the last read and the emptying stays: write it in docs/spec where the trimming is told, in one sentence. If your 200 runs under load still show it, say how often.
 output_test.go:150 throws away what the first follower hears: it is checked as 73 says.
 74. recording/older.go:30: which older half is the newest goes by the times of the files, wrong after a clock set back. Go by the number in the name.
+
+## 22:25Z
+The review of the code agrees with 61 to 72 at 566e28a3. Small ones to go with 73 and 74, then it is over (T = internal/engine/transcript/internal/recording):
+75. T/trim.go:63-67: `hasFailed` outlives a tick that returns early, so much later one failure drops the text at once. Clear it when the file is at or below half.
+76. proclist/linux.go:122: with /proc/1/stat unreadable (`hidepid`) the guard of 62 is off. Use the start of the machine from /proc/stat then, or take nothing up.
+77. 71 has no case for a finished run read up to its own end (`{0,16}`).
+78. `var` in bodies where named returns do: T/copied.go:36-37, T/older.go:115. The tests of trim.go sit in copied_test.go:44-137: into trim_test.go. wizard/wizard_unix_test.go:39 is four deep.
