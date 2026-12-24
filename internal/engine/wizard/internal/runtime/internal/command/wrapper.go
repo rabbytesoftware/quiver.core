@@ -20,6 +20,8 @@ type wrapper struct {
 	asks     []string
 	between  int
 	hasTitle bool
+
+	ignoresCase bool
 }
 
 func wrappers() map[string]wrapper {
@@ -40,8 +42,8 @@ func wrappers() map[string]wrapper {
 		"xvfb-run":      {sign: "-", valued: []string{"-n", "--server-num", "-s", "--server-args", "-e", "--error-file"}},
 		"flatpak":       {sign: "-", verb: "run"},
 		"snap":          {sign: "-", verb: "run"},
-		"start-process": {sign: "-", valued: []string{"-ArgumentList", "-WorkingDirectory", "-WindowStyle", "-Verb"}},
-		"start":         {sign: "/", valued: []string{"/d", "/node", "/affinity"}, hasTitle: true},
+		"start-process": {sign: "-", valued: []string{"-ArgumentList", "-WorkingDirectory", "-WindowStyle", "-Verb"}, ignoresCase: true},
+		"start":         {sign: "/", valued: []string{"/d", "/node", "/affinity"}, hasTitle: true, ignoresCase: true},
 	}
 }
 
@@ -84,25 +86,30 @@ func (w wrapper) afterVerb(
 func (w wrapper) lengthOf(
 	option string,
 ) int {
-	if slices.ContainsFunc(w.valued, isValued(option)) {
+	isCluster := w.sign == "-" && len(option) > shortOption && !strings.HasPrefix(option, endOfOptions)
+	if w.isValued(option) || (isCluster && w.endsWithValued(option)) {
 		return withValue
 	}
 	return alone
 }
 
-func isValued(
+func (w wrapper) isValued(
 	option string,
-) func(
-	valued string,
 ) bool {
-	return func(
+	return slices.ContainsFunc(w.valued, func(
 		valued string,
 	) bool {
-		isOfWindows := strings.HasPrefix(valued, "/") || len(valued) > shortOption && !strings.HasPrefix(valued, endOfOptions)
-		if isOfWindows {
-			return strings.EqualFold(valued, option)
-		}
-		isJoined := len(valued) == shortOption && !strings.HasPrefix(option, endOfOptions) && strings.HasSuffix(option, valued[1:])
-		return option == valued || isJoined
-	}
+		return option == valued || (w.ignoresCase && strings.EqualFold(option, valued))
+	})
+}
+
+func (w wrapper) endsWithValued(
+	cluster string,
+) bool {
+	at := strings.IndexFunc(cluster[1:], func(
+		letter rune,
+	) bool {
+		return slices.Contains(w.valued, "-"+string(letter))
+	})
+	return at == len(cluster)-shortOption
 }

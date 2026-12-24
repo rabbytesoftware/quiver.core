@@ -28,11 +28,21 @@ func lineFor(
 	case windowsShell:
 		return joined(afterOption(rest, "/", isForCmd))
 	case powerShell, "pwsh":
-		own := wrapper{sign: "-", valued: []string{"-ExecutionPolicy", "-WindowStyle", "-Version"}}
-		return joined(own.launched(rest))
+		return joined(ownOfPowerShell().launched(rest))
 	default:
 		after := afterOption(rest, "-", isForShell)
 		return joined(after[:min(1, len(after))])
+	}
+}
+
+func ownOfPowerShell() wrapper {
+	return wrapper{
+		sign:        "-",
+		ignoresCase: true,
+		valued: []string{
+			"-ExecutionPolicy", "-Exec", "-ex", "-ep", "-WindowStyle", "-w", "-Version", "-v",
+			"-InputFormat", "-if", "-OutputFormat", "-of", "-ConfigurationName", "-WorkingDirectory", "-wd",
+		},
 	}
 }
 
