@@ -79,7 +79,8 @@ type advancer struct {
 	axArrow  asynx.Asynx[domain.Arrow]
 	vault    vault.Vault
 	manifold manifold.Manifold
-	// syncBadge pushes the row's Available onto the runtime badge.
+	known    *knownManifests
+
 	syncBadge func(ctx context.Context, ns domain.Namespace)
 }
 
@@ -95,6 +96,7 @@ func New(
 		axArrow:   axArrow,
 		vault:     v,
 		manifold:  m,
+		known:     &knownManifests{byRow: map[domain.Namespace][]manifest.Fetched{}},
 		syncBadge: syncBadge,
 	}
 }
@@ -106,10 +108,6 @@ func (a *advancer) identityExists(
 	return a.axArrow.Exists(ctx, identity.String())
 }
 
-// Advance fetches the manifest at target's commit, replaces the cached one —
-// the cache is keyed by the row's identity, which a rolling selector keeps
-// across commits — and moves the row to target. A git-only advance has no
-// asset checksum, so its fingerprint is the commit.
 func (a *advancer) Advance(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -136,11 +134,16 @@ func (a *advancer) Advance(
 		return fmt.Errorf("advance %s: %w", ns, err)
 	}
 
-	return a.sendAdvance(ctx, ns, m, domain.Resolved{
+	err = a.sendAdvance(ctx, ns, m, domain.Resolved{
 		Ref:         target.Ref,
 		Commit:      target.Commit,
 		Fingerprint: target.Commit,
 	}, true)
+	if err != nil {
+		return err
+	}
+	a.known.forget(ns)
+	return nil
 }
 
 func (a *advancer) Adopt(

@@ -189,7 +189,7 @@ func TestJudge_IsTheTargetStillTheOne(
 		{name: "a newer one", available: &newer, want: newer, wantMoved: true},
 		{name: "moved and back", available: &target, want: target},
 		{name: "nothing ahead any more", wantErr: apperrors.ErrReleaseMoved},
-		{name: "cannot be read", unmovedErr: assert.AnError, wantErr: assert.AnError},
+		{name: "cannot be read", unmovedErr: assert.AnError, want: target},
 		{name: "what is there now cannot be read", checkErr: assert.AnError, wantErr: assert.AnError},
 	}
 	for _, tc := range testCases {

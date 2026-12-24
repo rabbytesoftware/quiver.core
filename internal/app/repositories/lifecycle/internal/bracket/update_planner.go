@@ -104,7 +104,9 @@ func (p *updatePlanner) Judge(
 ) (target domain.Available, moved bool, err error) {
 	unmoved, err := p.arrow.TargetUnmoved(ctx, job.Namespace, job.Target)
 	if err != nil {
-		return domain.Available{}, false, fmt.Errorf("update: is %s still the same: %w", job.Target.Ref, err)
+		slog.WarnContext(ctx, "update: is the version still the same, taking the one that was downloaded",
+			"ns", job.Namespace, "ref", job.Target.Ref, "err", err)
+		return job.Target, false, nil
 	}
 	if unmoved {
 		return job.Target, false, nil

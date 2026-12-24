@@ -53,3 +53,28 @@ func (s *DownloadsSuite) TestUpdate_TheAppRunsWhileItsUpdateDownloads() {
 	s.Equal(kit.DigestOf(content), kit.DigestOf(updated))
 	s.waitMeasured(env, ns, len(content), 1)
 }
+
+func (s *DownloadsSuite) TestUpdate_AGitHostThatStopsAnswering_FailsNoDownloadedUpdate() {
+	files, host := kit.NewFileServer(s.T()), &quietHost{}
+	content := contentOf("quiet")
+	url, release := files.ServeHalf("quiet.bin", content)
+	env := s.NewEnv(kit.WithManifoldWrapper(host.wrap))
+	quiver := env.CLIClient(s.T())
+	ns := s.addArrow(env, "quiet", updating(fetchStep(url, "quiet.bin")))
+	installed := kit.Begin(s.T(), quiver, ns, "install")
+	s.Require().Equal("done", kit.WaitForJob(s.T(), quiver, installed, kit.Finished).Stage)
+	storer, _ := s.Repos.Get("quiver-test/quiet")
+	s.Repos.Mutate(func() { kit.MoveTagToNewCommit(s.T(), storer, "v1") })
+	jobID := kit.Begin(s.T(), quiver, ns, "update")
+	kit.WaitReceived(s.T(), quiver, jobID, int64(len(content)/2))
+
+	host.quiet.Store(true)
+	release()
+
+	job := kit.WaitForJob(s.T(), quiver, jobID, kit.Finished)
+	s.Equal("done", job.Stage, "%+v", job.Failure)
+	detail, status := env.TypedClient(s.T()).GetDetail(ns)
+	s.Equal(http.StatusOK, status)
+	s.Nil(detail.Available)
+	s.False(detail.Outdated)
+}

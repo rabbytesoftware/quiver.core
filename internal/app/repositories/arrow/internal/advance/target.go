@@ -101,12 +101,7 @@ func (a *advancer) FetchTarget(
 	if !exists {
 		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, apperrors.ErrNotFound)
 	}
-	m, raw, filename, err := a.manifestAt(ctx, ns, target, false)
-	if err != nil {
-		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, MapResolveErr(err))
-	}
-	m.Namespace = ns
-	return manifest.Fetched{Arrow: m, Raw: raw, Filename: filename, Release: target}, nil
+	return a.readTarget(ctx, ns, target)
 }
 
 func (a *advancer) StageTarget(
@@ -114,6 +109,7 @@ func (a *advancer) StageTarget(
 	ns domain.Namespace,
 	target manifest.Fetched,
 ) (*domain.Arrow, error) {
+	a.keepInstalled(ctx, ns)
 	m := target.Arrow
 	err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, target.Raw, target.Filename, target.Release))
 	if err != nil {
