@@ -522,16 +522,51 @@ func (s *AdvanceSuite) TestAdvance_RunningArrowIsStoppedBeforeAdvance() {
 	s.Equal([]string{"nightly"}, s.updateRuns(env, ns))
 }
 
-func (s *AdvanceSuite) TestAdvance_ANumberInUseLeavesTheRunningArrowAlone() {
-	manifest := []byte(string(s.stableManifest()) + "netbridge:\n  - name: SERVE_PORT\n    protocol: tcp\n")
+func (s *AdvanceSuite) runningStable(
+	manifest []byte,
+) (*kit.Env, *kit.TypedClient, fixture) {
 	f := s.newFixture("stable-tool", "v1.2.0", manifest)
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
+	s.install(env, tc, f.ns("stable"))
+	s.Require().Equal(http.StatusAccepted, tc.Execute(f.ns("stable"), domain.MethodExecute, nil))
+	env.WaitForState(s.T(), f.ns("stable"), domain.ArrowStateRunning, wait)
+	return env, tc, f
+}
+
+func (s *AdvanceSuite) TestAdvance_ANumberInUseForAPortOfTheTargetLeavesTheRunningArrowAlone() {
+	env, tc, f := s.runningStable(s.stableManifest())
 	ns := f.ns("stable")
-	s.install(env, tc, ns)
+	v130 := s.publish(f, "v1.3.0", []byte(string(s.stableManifest())+"netbridge:\n  - name: QUERY_PORT\n    protocol: tcp\n"))
+	other, err := net.Listen("tcp4", "0.0.0.0:0")
+	s.Require().NoError(err)
+	taken := map[string]string{"QUERY_PORT": strconv.Itoa(other.Addr().(*net.TCPAddr).Port)}
+
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, taken))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+	s.Require().NoError(other.Close())
+	s.Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, taken))
+	s.waitAdvanced(tc, ns, v130)
+}
+
+func (s *AdvanceSuite) TestAdvance_AReleaseWithoutAManifestLeavesTheRunningArrowAlone() {
+	env, tc, f := s.runningStable(s.stableManifest())
+	ns := f.ns("stable")
+	s.Repos.Mutate(func() { kit.AddManifestlessReleaseToRepo(s.T(), f.storer, "v1.3.0") })
+
+	s.Equal(http.StatusNotFound, tc.Execute(ns, domain.MethodUpdate, nil))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+}
+
+func (s *AdvanceSuite) TestAdvance_ANumberInUseLeavesTheRunningArrowAlone() {
+	manifest := []byte(string(s.stableManifest()) + "netbridge:\n  - name: SERVE_PORT\n    protocol: tcp\n")
+	env, tc, f := s.runningStable(manifest)
+	ns := f.ns("stable")
 	v130 := s.publish(f, "v1.3.0", manifest)
-	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodExecute, nil))
-	env.WaitForState(s.T(), ns, domain.ArrowStateRunning, wait)
 	other, err := net.Listen("tcp4", "0.0.0.0:0")
 	s.Require().NoError(err)
 	taken := strconv.Itoa(other.Addr().(*net.TCPAddr).Port)

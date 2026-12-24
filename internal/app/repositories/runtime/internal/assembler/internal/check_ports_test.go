@@ -37,7 +37,7 @@ func TestVariables_CheckPorts(
 			arrow := serverArrow()
 			variables := assemblerinternal.NewVariables(testGetArrow(arrow), newTestAsynxRuntimeForVars(t), nil, tc.nb, nil, domain.OSDarwinARM64)
 
-			err := variables.CheckPorts(t.Context(), arrow.Namespace, arrow, tc.user)
+			err := variables.CheckPorts(t.Context(), arrow, tc.user)
 
 			require.ErrorIs(t, err, tc.want)
 			assert.Equal(t, tc.checked, tc.nb.Checked())

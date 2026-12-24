@@ -30,7 +30,7 @@ func (m *MockRuntime) CheckExecution(
 
 func (m *MockRuntime) CheckPorts(
 	_ context.Context,
-	_ domain.Namespace,
+	_ *domain.Arrow,
 	_ map[string]string,
 ) error {
 	return nil

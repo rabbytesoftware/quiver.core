@@ -33,7 +33,6 @@ type Variables interface {
 	) (map[string]string, error)
 	CheckPorts(
 		ctx context.Context,
-		ns domain.Namespace,
 		arrow *domain.Arrow,
 		userVars map[string]string,
 	) error

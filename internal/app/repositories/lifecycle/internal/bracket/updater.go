@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
@@ -149,7 +151,12 @@ func (u *updater) executeUpdate(
 		return false, nil
 	}
 
-	err = u.runtime.CheckPorts(ctx, ns, vars)
+	target, err := u.arrow.FetchTarget(ctx, ns, *available)
+	if err != nil {
+		u.rejudge(ctx, ns)
+		return false, fmt.Errorf("update: %w", err)
+	}
+	err = u.runtime.CheckPorts(ctx, target.Arrow, vars)
 	if err != nil {
 		return false, fmt.Errorf("update: %w", err)
 	}
@@ -157,49 +164,46 @@ func (u *updater) executeUpdate(
 	if err != nil {
 		return false, fmt.Errorf("update: stop: %w", err)
 	}
-	err = u.stageAndBegin(ctx, ns, current, *available, vars)
-	if err != nil {
-		return false, err
-	}
-	return true, nil
+	err = u.stageAndBegin(ctx, ns, current, target, vars)
+	return err == nil, err
 }
 
-// stageAndBegin stages the target's manifest, syncs the dependencies it
-// changes and begins its update. Anything that fails once the target is
-// staged restores the installed release's manifest before returning: no run
-// began, so nothing would ever end to restore it, and the next install would
-// run the target's recipe for the installed ${REF}.
 func (u *updater) stageAndBegin(
 	ctx context.Context,
 	ns domain.Namespace,
 	current *domain.Arrow,
-	available domain.Available,
+	target manifest.Fetched,
 	vars map[string]string,
-) (err error) {
-	target, err := u.arrow.RefreshToTarget(ctx, ns, available)
+) error {
+	staged, err := u.arrow.StageTarget(ctx, ns, target)
 	if err != nil {
-		u.rejudge(ctx, ns)
 		return fmt.Errorf("update: %w", err)
 	}
-	began := false
-	defer func() {
-		if err == nil || began {
-			return
-		}
+	err = u.deps.SyncTargetDeps(ctx, ns, current, staged)
+	if err != nil {
 		u.settler.RestoreAbandoned(ctx, ns)
-	}()
-
-	if err := u.deps.SyncTargetDeps(ctx, ns, current, target); err != nil {
 		return fmt.Errorf("update: %w", err)
 	}
-	undo := u.targets.Put(ns, available)
-	if err := u.runtime.BeginUpdate(ctx, ns, vars, available.Ref); err != nil {
-		if began = ctx.Err() != nil && u.updateBegan(ctx, ns); !began {
-			undo()
-		}
+	return u.begin(ctx, ns, target.Release, vars)
+}
+
+func (u *updater) begin(
+	ctx context.Context,
+	ns domain.Namespace,
+	release domain.Available,
+	vars map[string]string,
+) error {
+	undo := u.targets.Put(ns, release)
+	err := u.runtime.BeginUpdate(ctx, ns, vars, release.Ref)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil && u.updateBegan(ctx, ns) {
 		return err
 	}
-	return nil
+	undo()
+	u.settler.RestoreAbandoned(ctx, ns)
+	return err
 }
 
 // rejudge checks ns again after its target could not be staged: a target the

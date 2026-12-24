@@ -25,7 +25,7 @@ type Assembler interface {
 	) (ResolvedExecution, error)
 	CheckPorts(
 		ctx context.Context,
-		ns domain.Namespace,
+		arrow *domain.Arrow,
 		userVars map[string]string,
 	) error
 }
@@ -61,7 +61,10 @@ func (a *assemblerService) Assemble(
 	userVars map[string]string,
 	opts ...AssembleOption,
 ) (ResolvedExecution, error) {
-	arrow, err := a.find(ctx, ns)
+	arrow, err := a.getArrow(ctx, ns)
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return ResolvedExecution{}, fmt.Errorf("assemble: %w", apperrors.ErrNotFound)
+	}
 	if err != nil {
 		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
@@ -94,23 +97,8 @@ func (a *assemblerService) Assemble(
 
 func (a *assemblerService) CheckPorts(
 	ctx context.Context,
-	ns domain.Namespace,
+	arrow *domain.Arrow,
 	userVars map[string]string,
 ) error {
-	arrow, err := a.find(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("check ports: %w", err)
-	}
-	return a.variables.CheckPorts(ctx, ns, arrow, userVars)
-}
-
-func (a *assemblerService) find(
-	ctx context.Context,
-	ns domain.Namespace,
-) (*domain.Arrow, error) {
-	arrow, err := a.getArrow(ctx, ns)
-	if errors.Is(err, asynxModels.ErrNotFound) {
-		return nil, apperrors.ErrNotFound
-	}
-	return arrow, err
+	return a.variables.CheckPorts(ctx, arrow, userVars)
 }

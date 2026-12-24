@@ -217,18 +217,18 @@ type MockAssembler struct {
 	) (assembler.ResolvedExecution, error)
 	CheckPortsFn func(
 		ctx context.Context,
-		ns domain.Namespace,
+		arrow *domain.Arrow,
 		userVars map[string]string,
 	) error
 }
 
 func (m *MockAssembler) CheckPorts(
 	ctx context.Context,
-	ns domain.Namespace,
+	arrow *domain.Arrow,
 	userVars map[string]string,
 ) error {
 	if m.CheckPortsFn != nil {
-		return m.CheckPortsFn(ctx, ns, userVars)
+		return m.CheckPortsFn(ctx, arrow, userVars)
 	}
 	return nil
 }

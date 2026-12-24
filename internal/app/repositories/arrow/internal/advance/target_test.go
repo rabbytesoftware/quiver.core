@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -352,6 +354,29 @@ func TestRefreshToTarget_AsynxFailures(t *testing.T) {
 			require.ErrorIs(t, err, tc.wantErr)
 		})
 	}
+}
+
+func TestFetchTarget_StagesNothing(
+	t *testing.T,
+) {
+	axArrow := newTestAsynxArrow(t)
+	seedSelectorRow(t, axArrow, rollingNs(), domain.SelectorChannel, domain.Resolved{Ref: "nightly-latest", Commit: "c1"})
+	target := domain.Available{Ref: "nightly-latest", Commit: "c2"}
+	cached := &mocks.Vault{PutArrowErr: errors.New("nothing is cached before the stop")}
+	cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, cached, targetManifold())
+
+	fetched, err := cat.FetchTarget(t.Context(), rollingNs(), target)
+
+	require.NoError(t, err)
+	assert.Equal(t, manifest.Fetched{
+		Arrow:    &domain.Arrow{Namespace: rollingNs(), ArrowMeta: domain.ArrowMeta{Name: "Target"}},
+		Raw:      []byte("raw"),
+		Filename: "arrow.yaml",
+		Release:  target,
+	}, fetched)
+	row, err := axArrow.Get(t.Context(), rollingNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, "Old", row.Name)
 }
 
 func TestAddDependency_AddsTheIdentityTheSelectorResolvesTo(t *testing.T) {

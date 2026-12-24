@@ -172,9 +172,6 @@ func TestAssemble_NilVault_NoWorkDir(
 	assert.NotEmpty(t, result.Steps)
 }
 
-// A workdir the vault cannot give is fatal to every method: steps would
-// otherwise run in the daemon's own working directory. A workdir another
-// identity owns is a conflict (409), never a server error.
 var errDiskGone = errors.New("disk gone")
 
 func TestAssemble_VaultWorkDirError_IsFatal(
@@ -274,7 +271,6 @@ func TestAssemble_RefVariable(
 		ns       domain.Namespace
 		resolved domain.Resolved
 		userVars map[string]string
-		opts     []assembler.AssembleOption
 		wantRef  string
 	}{
 		{
@@ -284,21 +280,8 @@ func TestAssemble_RefVariable(
 			wantRef:  "v1.2.0",
 		},
 		{
-			name:     "target ref wins during an update",
-			ns:       "github.com/user/crowbar@stable",
-			resolved: domain.Resolved{Ref: "v1.2.0", Commit: "abc"},
-			opts:     []assembler.AssembleOption{assembler.WithTargetRef("v1.3.0")},
-			wantRef:  "v1.3.0",
-		},
-		{
 			name:    "row with no resolved state falls back to the identity ref",
 			ns:      "github.com/user/crowbar@v1.0.0",
-			wantRef: "v1.0.0",
-		},
-		{
-			name:    "empty target ref is no override",
-			ns:      "github.com/user/crowbar@v1.0.0",
-			opts:    []assembler.AssembleOption{assembler.WithTargetRef("")},
 			wantRef: "v1.0.0",
 		},
 		{
@@ -316,39 +299,21 @@ func TestAssemble_RefVariable(
 			arrow.Namespace = tc.ns
 			arrow.Resolved = tc.resolved
 			asm := assembler.New(finding(arrow), finding(arrow), newTestAsynxRuntime(t), nil, &mocks.Netbridge{}, nil, testOs())
-			result, err := asm.Assemble(context.Background(), tc.ns, domain.MethodInstall, tc.userVars, tc.opts...)
+			result, err := asm.Assemble(context.Background(), tc.ns, domain.MethodInstall, tc.userVars)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantRef, result.Variables[domain.VarRef])
 		})
 	}
 }
 
-func failing(
-	err error,
-) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
-	return func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, err }
-}
-
-func TestCheckPorts(
+func TestCheckPorts_OfTheArrowItIsGiven(
 	t *testing.T,
 ) {
-	unreadable := errors.New("disk gone")
-	server := testArrowWithInstall()
-	server.Netbridge = []netbridge.PortDef{{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP}}
-	testCases := []struct {
-		name     string
-		getArrow assembler.GetArrowFn
-		want     error
-	}{
-		{name: "its number is taken", getArrow: finding(server), want: apperrors.ErrPortTaken},
-		{name: "an arrow that isn't there", getArrow: failing(asynxModels.ErrNotFound), want: apperrors.ErrNotFound},
-		{name: "an arrow that can't be read", getArrow: failing(unreadable), want: unreadable},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			asm := assembler.New(tc.getArrow, tc.getArrow, newTestAsynxRuntime(t), nil, &mocks.Netbridge{Taken: []int{25565}}, nil, testOs())
+	next := testArrowWithInstall()
+	next.Netbridge = []netbridge.PortDef{{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP}}
+	unread := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, errors.New("read the row") }
+	asm := assembler.New(unread, unread, newTestAsynxRuntime(t), nil, &mocks.Netbridge{Taken: []int{25565}}, nil, testOs())
 
-			require.ErrorIs(t, asm.CheckPorts(t.Context(), testNs(), map[string]string{"GAME_PORT": "25565"}), tc.want)
-		})
-	}
+	require.NoError(t, asm.CheckPorts(t.Context(), next, map[string]string{"GAME_PORT": "25566"}))
+	require.ErrorIs(t, asm.CheckPorts(t.Context(), next, map[string]string{"GAME_PORT": "25565"}), apperrors.ErrPortTaken)
 }

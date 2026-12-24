@@ -50,7 +50,7 @@ func (t *turn[K]) join(
 	defer t.mu.Unlock()
 	joined, exists := t.lines[key]
 	if !exists {
-		joined = newLine()
+		joined = &line{first: make(chan struct{}, 1)}
 		t.lines[key] = joined
 	}
 	joined.length++

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -73,34 +75,51 @@ func (a *advancer) TargetUnmoved(
 	return ok && commit == target.Commit, nil
 }
 
-// RefreshToTarget stages target's manifest on ns's row, so an update runs the
-// target's own update steps. Resolved and Available are left for the advance
-// that commits the update.
 func (a *advancer) RefreshToTarget(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
 ) (*domain.Arrow, error) {
-	if target.Commit == "" {
-		return nil, fmt.Errorf("refresh to target %s: target has no commit: %w", ns, apperrors.ErrInvalidNamespace)
+	fetched, err := a.FetchTarget(ctx, ns, target)
+	if err != nil {
+		return nil, fmt.Errorf("refresh to target: %w", err)
 	}
+	return a.StageTarget(ctx, ns, fetched)
+}
 
+func (a *advancer) FetchTarget(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+) (manifest.Fetched, error) {
+	if target.Commit == "" {
+		return manifest.Fetched{}, fmt.Errorf("fetch target %s: target has no commit: %w", ns, apperrors.ErrInvalidNamespace)
+	}
 	exists, err := a.axArrow.Exists(ctx, ns.String())
 	if err != nil {
-		return nil, fmt.Errorf("refresh to target %s: %w", ns, err)
+		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, err)
 	}
 	if !exists {
-		return nil, fmt.Errorf("refresh to target %s: %w", ns, apperrors.ErrNotFound)
+		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, apperrors.ErrNotFound)
 	}
-
 	m, raw, filename, err := a.manifestAt(ctx, ns, target, false)
 	if err != nil {
-		return nil, fmt.Errorf("refresh to target %s: %w", ns, MapResolveErr(err))
+		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, MapResolveErr(err))
 	}
-	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, raw, filename, target)); err != nil {
-		return nil, fmt.Errorf("refresh to target %s: %w", ns, err)
-	}
+	m.Namespace = ns
+	return manifest.Fetched{Arrow: m, Raw: raw, Filename: filename, Release: target}, nil
+}
 
+func (a *advancer) StageTarget(
+	ctx context.Context,
+	ns domain.Namespace,
+	target manifest.Fetched,
+) (*domain.Arrow, error) {
+	m := target.Arrow
+	err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, target.Raw, target.Filename, target.Release))
+	if err != nil {
+		return nil, fmt.Errorf("stage target %s: %w", ns, err)
+	}
 	err = a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
 		Namespace: ns,
 		ArrowMeta: m.ArrowMeta,
@@ -110,10 +129,8 @@ func (a *advancer) RefreshToTarget(
 		Readme:    m.Readme,
 	})
 	if err != nil {
-		return nil, mapSendErr("refresh to target", ns, err)
+		return nil, mapSendErr("stage target", ns, err)
 	}
-
-	m.Namespace = ns
 	return m, nil
 }
 

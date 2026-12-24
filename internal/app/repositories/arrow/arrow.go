@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+
 	"github.com/char2cs/asynx"
 	gormdb "gorm.io/gorm"
 
@@ -89,6 +91,16 @@ type Arrow interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) (*domain.Arrow, error)
+	FetchTarget(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+	) (manifest.Fetched, error)
+	StageTarget(
+		ctx context.Context,
+		ns domain.Namespace,
+		target manifest.Fetched,
+	) (*domain.Arrow, error)
 	AddDependency(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -161,20 +173,26 @@ type Arrow interface {
 	Shutdown(
 		ctx context.Context,
 	) error
-	OnArrowAdded(fn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		arrow domain.Arrow,
-	) error) error
-	OnArrowUpdated(fn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		arrow *domain.Arrow,
-	) error) error
-	OnArrowRemoved(fn func(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error) error
+	OnArrowAdded(
+		fn func(
+			ctx context.Context,
+			ns domain.Namespace,
+			arrow domain.Arrow,
+		) error,
+	) error
+	OnArrowUpdated(
+		fn func(
+			ctx context.Context,
+			ns domain.Namespace,
+			arrow *domain.Arrow,
+		) error,
+	) error
+	OnArrowRemoved(
+		fn func(
+			ctx context.Context,
+			ns domain.Namespace,
+		) error,
+	) error
 }
 
 type arrowService struct {

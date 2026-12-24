@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
@@ -110,6 +112,16 @@ type MockArrow struct {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+	) (*domain.Arrow, error)
+	FetchTargetFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+	) (manifest.Fetched, error)
+	StageTargetFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		target manifest.Fetched,
 	) (*domain.Arrow, error)
 	AddDependencyFn func(
 		ctx context.Context,
@@ -403,6 +415,28 @@ func (m *MockArrow) RefreshToTarget(
 		return m.RefreshToTargetFn(ctx, ns, target)
 	}
 	return &domain.Arrow{Namespace: ns}, nil
+}
+
+func (m *MockArrow) FetchTarget(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+) (manifest.Fetched, error) {
+	if m.FetchTargetFn != nil {
+		return m.FetchTargetFn(ctx, ns, target)
+	}
+	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}, Release: target}, nil
+}
+
+func (m *MockArrow) StageTarget(
+	ctx context.Context,
+	ns domain.Namespace,
+	target manifest.Fetched,
+) (*domain.Arrow, error) {
+	if m.StageTargetFn != nil {
+		return m.StageTargetFn(ctx, ns, target)
+	}
+	return m.RefreshToTarget(ctx, ns, target.Release)
 }
 
 func (m *MockArrow) AddDependency(

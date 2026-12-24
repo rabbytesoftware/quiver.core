@@ -19,7 +19,7 @@ type Runtime interface {
 	) error
 	CheckPorts(
 		ctx context.Context,
-		ns domain.Namespace,
+		arrow *domain.Arrow,
 		vars map[string]string,
 	) error
 	BeginUpdate(

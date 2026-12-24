@@ -13,7 +13,6 @@ import (
 
 func (v *variables) CheckPorts(
 	ctx context.Context,
-	ns domain.Namespace,
 	arrow *domain.Arrow,
 	userVars map[string]string,
 ) error {
@@ -24,7 +23,7 @@ func (v *variables) CheckPorts(
 	if err != nil || len(requests) == 0 {
 		return err
 	}
-	err = v.nb.CheckNumbers(ctx, ns.String(), requests)
+	err = v.nb.CheckNumbers(ctx, arrow.Namespace.String(), requests)
 	taken, isTaken := errors.AsType[*netbridge.PortTakenError](err)
 	if isTaken {
 		return fmt.Errorf("check ports: %w", apperrors.NewPortTaken(taken.Name, taken.Number))

@@ -42,7 +42,7 @@ type Launch interface {
 	) error
 	CheckPorts(
 		ctx context.Context,
-		ns domain.Namespace,
+		arrow *domain.Arrow,
 		vars map[string]string,
 	) error
 	BeginService(
@@ -175,10 +175,10 @@ func (l *launch) checkExecution(
 
 func (l *launch) CheckPorts(
 	ctx context.Context,
-	ns domain.Namespace,
+	arrow *domain.Arrow,
 	vars map[string]string,
 ) error {
-	return l.inTurn(ctx, ns, "check ports", func() error { return l.assembler.CheckPorts(ctx, ns, vars) })
+	return l.inTurn(ctx, arrow.Namespace, "check ports", func() error { return l.assembler.CheckPorts(ctx, arrow, vars) })
 }
 
 func (l *launch) BeginService(

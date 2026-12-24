@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -256,14 +259,30 @@ func TestRuntimeExecute_Update_Retry_SyncsWhatIsStillPending(t *testing.T) {
 	assert.Equal(t, []string{"check available", "refresh to c2", "begin update"}, f.log.all())
 }
 
-func TestRuntimeExecute_Update_Failures(t *testing.T) {
+func failingAfter[T any](
+	good int,
+	answer T,
+	failure error,
+) func() (T, error) {
+	return func() (T, error) {
+		good--
+		if good < 0 {
+			var none T
+			return none, failure
+		}
+		return answer, nil
+	}
+}
+
+func TestRuntimeExecute_Update_Failures(
+	t *testing.T,
+) {
 	boom := errors.New("boom")
 
 	testCases := []struct {
-		name     string
-		arrange  func(f *bracketFixture)
-		wantLog  []string
-		wantKept bool
+		name    string
+		arrange func(f *bracketFixture)
+		wantLog []string
 	}{
 		{
 			name: "current row cannot be read",
@@ -288,35 +307,39 @@ func TestRuntimeExecute_Update_Failures(t *testing.T) {
 			wantLog: []string{"check available"},
 		},
 		{
-			name: "target manifest cannot be staged",
+			name: "target manifest cannot be fetched",
 			arrange: func(f *bracketFixture) {
-				f.arrow.RefreshToTargetFn = func(context.Context, domain.Namespace, domain.Available) (*domain.Arrow, error) {
-					f.log.add("refresh")
-					return nil, boom
+				f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+					f.log.add("fetch")
+					return manifest.Fetched{}, boom
 				}
 			},
-			// The target is judged again: one no fetch can stage stops being
-			// offered once the fetch recorded it empty.
-			wantLog: []string{"check available", "refresh", "check available"},
+			wantLog: []string{"check available", "fetch", "check available"},
 		},
 		{
-			name: "target cannot be staged nor judged again",
+			name: "target cannot be fetched nor judged again",
 			arrange: func(f *bracketFixture) {
-				checks := 0
+				check := failingAfter(1, f.available, boom)
 				f.arrow.CheckAvailableFn = func(context.Context, domain.Namespace) (*domain.Available, error) {
 					f.log.add("check available")
-					checks++
-					if checks > 1 {
-						return nil, boom
-					}
-					return f.available, nil
+					return check()
 				}
-				f.arrow.RefreshToTargetFn = func(context.Context, domain.Namespace, domain.Available) (*domain.Arrow, error) {
-					f.log.add("refresh")
+				f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+					f.log.add("fetch")
+					return manifest.Fetched{}, boom
+				}
+			},
+			wantLog: []string{"check available", "fetch", "check available"},
+		},
+		{
+			name: "target manifest cannot be staged",
+			arrange: func(f *bracketFixture) {
+				f.arrow.StageTargetFn = func(context.Context, domain.Namespace, manifest.Fetched) (*domain.Arrow, error) {
+					f.log.add("stage")
 					return nil, boom
 				}
 			},
-			wantLog: []string{"check available", "refresh", "check available"},
+			wantLog: []string{"check available", "stage"},
 		},
 		{
 			name: "dependency change cannot be recorded",
@@ -333,14 +356,8 @@ func TestRuntimeExecute_Update_Failures(t *testing.T) {
 		{
 			name: "state after staging cannot be read",
 			arrange: func(f *bracketFixture) {
-				calls := 0
-				f.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) {
-					calls++
-					if calls > 2 {
-						return "", boom
-					}
-					return domain.ArrowStateReady, nil
-				}
+				state := failingAfter(2, domain.ArrowStateReady, boom)
+				f.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return state() }
 			},
 			wantLog: []string{"check available", "refresh to c2"},
 		},
@@ -376,11 +393,7 @@ func TestRuntimeExecute_Update_Failures(t *testing.T) {
 			err := uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, nil)
 
 			require.ErrorIs(t, err, boom)
-			if tc.wantLog == nil {
-				assert.NotContains(t, f.log.all(), "begin update")
-			} else {
-				assert.Equal(t, tc.wantLog, f.log.all())
-			}
+			assert.Equal(t, tc.wantLog, f.log.all())
 			_, kept := uc.targets.Take(rollingRow)
 			assert.False(t, kept, "an update that never began leaves no target behind")
 		})
@@ -1084,9 +1097,14 @@ func TestUpdater_Update_ANumberThatCannotBeHad_LeavesTheRunningArrowAlone(
 ) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateRunning, &target)
-	var checked map[string]string
-	f.runtime.CheckPortsFn = func(_ context.Context, _ domain.Namespace, vars map[string]string) error {
-		checked = vars
+	next := &domain.Arrow{Namespace: rollingRow, Netbridge: []netbridge.PortDef{{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP}}}
+	f.arrow.FetchTargetFn = func(_ context.Context, _ domain.Namespace, release domain.Available) (manifest.Fetched, error) {
+		return manifest.Fetched{Arrow: next, Release: release}, nil
+	}
+	var checked *domain.Arrow
+	var numbers map[string]string
+	f.runtime.CheckPortsFn = func(_ context.Context, arrow *domain.Arrow, vars map[string]string) error {
+		checked, numbers = arrow, vars
 		return apperrors.NewPortTaken("GAME_PORT", 25565)
 	}
 	chosen := map[string]string{"GAME_PORT": "25565"}
@@ -1095,7 +1113,48 @@ func TestUpdater_Update_ANumberThatCannotBeHad_LeavesTheRunningArrowAlone(
 
 	require.ErrorIs(t, err, apperrors.ErrPortTaken)
 	assert.False(t, started)
-	assert.Equal(t, chosen, checked)
+	assert.Equal(t, next, checked)
+	assert.Equal(t, chosen, numbers)
 	assert.Equal(t, []string{"check available"}, f.log.all())
 	assert.Equal(t, domain.ArrowStateRunning, f.currentState())
+}
+
+func TestUpdater_Update_ATargetThatCannotBeFetched_LeavesTheRunningArrowAlone(
+	t *testing.T,
+) {
+	target := rollingTarget()
+	f := newBracketFixture(domain.ArrowStateRunning, &target)
+	f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+		return manifest.Fetched{}, apperrors.ErrFetchFailed
+	}
+
+	started, err := f.usecase().Update(t.Context(), rollingRow, nil)
+
+	require.ErrorIs(t, err, apperrors.ErrFetchFailed)
+	assert.False(t, started)
+	assert.Equal(t, []string{"check available", "check available"}, f.log.all())
+	assert.Equal(t, domain.ArrowStateRunning, f.currentState())
+}
+
+func TestUpdater_Update_StagesWhatItFetched(
+	t *testing.T,
+) {
+	target := rollingTarget()
+	f := newBracketFixture(domain.ArrowStateRunning, &target)
+	fetched := manifest.Fetched{Arrow: &domain.Arrow{Namespace: rollingRow}, Raw: []byte("raw"), Filename: "arrow.yaml", Release: target}
+	f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+		return fetched, nil
+	}
+	var staged manifest.Fetched
+	f.arrow.StageTargetFn = func(_ context.Context, _ domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
+		staged = target
+		return target.Arrow, nil
+	}
+
+	started, err := f.usecase().Update(t.Context(), rollingRow, nil)
+
+	require.NoError(t, err)
+	assert.True(t, started)
+	assert.Equal(t, fetched, staged)
+	assert.Equal(t, []string{"check available", "stop", "begin update"}, f.log.all())
 }
