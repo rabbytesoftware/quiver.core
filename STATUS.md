@@ -1,4 +1,4 @@
-WORKING ports of launch and prefetch
-2026-12-24T16:45:04Z
+WORKING test of both parts together
+2026-12-24T16:47:16Z
 
 Open question, not blocking: internal/app/repositories/runtime/internal/recovery_row.go, (r *recovery) lifecycle. A step of an install or an update that has no interface and outlived Core is not ended: its row leaves `updating` at once, while the program can still write into the arrow's folder. tests/integration/killed/killed_test.go, TestUninstall_IsEndedOnlyWithAWindow, holds that on purpose for an uninstall. So a job is concluded, and the installed manifest is put back, once the row has left `updating`, which for a step with an interface is after its end, but for one without is at once. I'd end the process of an install's or an update's step in both cases, in the background as for an interface, and leave an uninstall as it is: nobody follows such a step any more, and the person can start the old version at once. I leave it as it is until you say so.
