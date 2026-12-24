@@ -18,12 +18,12 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-// streamRun drives one method to completion and renders its progress.
-//
-// The subscription opens before the method is fired so no step event can be
-// missed in the gap between the two. The arrow's last return is read in that
-// same gap: the stream may replay it, and it is not this run's end.
-func (c *commands) streamRun(cmd *cobra.Command, ns, op string, vars map[string]string) error {
+func (c *commands) streamRun(
+	cmd *cobra.Command,
+	ns string,
+	op string,
+	vars map[string]string,
+) error {
 	r, err := c.rb.Build(cmd, c.sess.IsTTY())
 	if err != nil {
 		return err
@@ -42,7 +42,7 @@ func (c *commands) streamRun(cmd *cobra.Command, ns, op string, vars map[string]
 		return err
 	}
 
-	previous := lastReturn(ctx, cli, ns)
+	previous := before(ctx, cli, ns)
 
 	started, err := cli.ExecuteMethod(ctx, ns, apiMethod(op), vars)
 	if err != nil {
@@ -50,8 +50,6 @@ func (c *commands) streamRun(cmd *cobra.Command, ns, op string, vars map[string]
 	}
 
 	if !started {
-		// The daemon completed the request as an idempotent no-op. No runtime
-		// events will arrive, so waiting for one would hang forever.
 		cancel()
 
 		return c.renderNoOp(cmd, ns, op)
@@ -68,78 +66,28 @@ func (c *commands) streamRun(cmd *cobra.Command, ns, op string, vars map[string]
 	return r.Run(ctx, model)
 }
 
-// translateRun converts the daemon's runtime events into the flow's events.
-//
-// The client speaks in ArrowRuntimeDTO snapshots — each one carries the whole
-// step list — while the flow wants one event per transition. Holding the last
-// seen status per step index is what turns the former into the latter.
 func translateRun(
 	ctx context.Context,
 	events <-chan apidto.ArrowRuntimeDTO,
-	ns, op string,
-	previous *apidto.ReturnDTO,
+	ns string,
+	op string,
+	previous apidto.ArrowRuntimeDTO,
 ) <-chan flow.Event[output.Run] {
-	out := make(chan flow.Event[output.Run])
-
-	go func() {
-		defer close(out)
-
-		seen := map[int]string{}
-
-		res, err := lifecycle.Wait(ctx, events, op, previous, func(evt apidto.ArrowRuntimeDTO) {
-			if evt.ActiveRun == nil {
-				return
-			}
-
-			for _, s := range evt.ActiveRun.Steps {
-				if seen[s.Index] == s.Status {
-					continue
-				}
-
-				seen[s.Index] = s.Status
-
-				select {
-				case out <- flow.Event[output.Run]{
-					Kind:  flow.EventStep,
-					Name:  lifecycle.StepTitle(s),
-					State: stepState(s.Status),
-				}:
-				case <-ctx.Done():
-					return
-				}
-			}
-		})
-		if err != nil {
-			out <- flow.Event[output.Run]{Kind: flow.EventFailed, Err: err}
-
-			return
-		}
-
-		run := runFrom(res, ns, op)
-		if !run.OK() {
-			out <- flow.Event[output.Run]{
-				Kind: flow.EventFailed,
-				Err:  runError{run: run},
-			}
-
-			return
-		}
-
-		out <- flow.Event[output.Run]{Kind: flow.EventDone, Final: &run}
-	}()
-
-	return out
+	t := &translation{out: make(chan flow.Event[output.Run]), op: op, seen: map[int]string{}}
+	go t.run(ctx, events, ns, previous)
+	return t.out
 }
 
-// lastReturn reads ns's last return, nil when it has none. A read that fails
-// is nil too: the run then waits for any return of its method, as it would
-// on a first run.
-func lastReturn(ctx context.Context, cli *client.Client, ns string) *apidto.ReturnDTO {
+func before(
+	ctx context.Context,
+	cli *client.Client,
+	ns string,
+) apidto.ArrowRuntimeDTO {
 	rt, err := cli.GetRuntime(ctx, ns)
 	if err != nil {
-		return nil
+		return apidto.ArrowRuntimeDTO{}
 	}
-	return rt.LastReturn
+	return rt
 }
 
 func runFrom(res lifecycle.Result, ns, op string) output.Run {

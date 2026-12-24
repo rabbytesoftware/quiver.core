@@ -2,6 +2,7 @@ package lifecycle_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,19 +48,23 @@ func TestMatchesMethod_CustomExact(t *testing.T) {
 
 // ─── Wait ────────────────────────────────────────────────────────────────────
 
-func TestWait_ResolvesOnMatchingReturn(t *testing.T) {
+func TestWait_ResolvesOnMatchingReturn(
+	t *testing.T,
+) {
 	events := feed(
 		rt("installing", &apidto.RunRecordDTO{Method: "_install"}, nil),
 		rt("ready", nil, &apidto.ReturnDTO{Method: "_install", Outcome: "success"}),
 	)
 
-	res, err := lifecycle.Wait(context.Background(), events, "install", nil, nil)
+	res, err := lifecycle.Wait(context.Background(), events, "install", apidto.ArrowRuntimeDTO{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "success", res.Outcome)
 	assert.Equal(t, "ready", res.State)
 }
 
-func TestWait_FailedOutcome(t *testing.T) {
+func TestWait_FailedOutcome(
+	t *testing.T,
+) {
 	failMsg := "fetch: 404"
 	events := feed(
 		rt("installing", &apidto.RunRecordDTO{Method: "_install"}, nil),
@@ -70,48 +75,60 @@ func TestWait_FailedOutcome(t *testing.T) {
 		}),
 	)
 
-	res, err := lifecycle.Wait(context.Background(), events, "install", nil, nil)
+	res, err := lifecycle.Wait(context.Background(), events, "install", apidto.ArrowRuntimeDTO{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "failed", res.Outcome)
 	require.NotNil(t, res.FailedStep)
 	assert.Equal(t, "fetch: 404", *res.FailedStep.Error)
 }
 
-func TestWait_IgnoresUnrelatedReturns(t *testing.T) {
+func TestWait_IgnoresUnrelatedReturns(
+	t *testing.T,
+) {
 	events := feed(
-		rt("running", nil, &apidto.ReturnDTO{Method: "_install", Outcome: "success"}), // stale install return
+		rt("running", nil, &apidto.ReturnDTO{Method: "_install", Outcome: "success"}),
 		rt("ready", nil, &apidto.ReturnDTO{Method: "_stop", Outcome: "success"}),
 	)
 
-	res, err := lifecycle.Wait(context.Background(), events, "stop", nil, nil)
+	res, err := lifecycle.Wait(context.Background(), events, "stop", apidto.ArrowRuntimeDTO{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "success", res.Outcome)
 }
 
-func TestWait_CallsObserverPerEvent(t *testing.T) {
+func TestWait_CallsObserverPerEvent(
+	t *testing.T,
+) {
 	events := feed(
 		rt("installing", &apidto.RunRecordDTO{Method: "_install"}, nil),
 		rt("ready", nil, &apidto.ReturnDTO{Method: "_install", Outcome: "success"}),
 	)
 	seen := 0
-	_, err := lifecycle.Wait(context.Background(), events, "install", nil, func(apidto.ArrowRuntimeDTO) { seen++ })
+	_, err := lifecycle.Wait(context.Background(), events, "install", apidto.ArrowRuntimeDTO{}, func(
+		apidto.ArrowRuntimeDTO,
+	) {
+		seen++
+	})
 	require.NoError(t, err)
 	assert.Equal(t, 2, seen)
 }
 
-func TestWait_ChannelClosedWithoutTerminalErrors(t *testing.T) {
+func TestWait_ChannelClosedWithoutTerminalErrors(
+	t *testing.T,
+) {
 	events := feed(rt("installing", &apidto.RunRecordDTO{Method: "_install"}, nil))
 
-	_, err := lifecycle.Wait(context.Background(), events, "install", nil, nil)
+	_, err := lifecycle.Wait(context.Background(), events, "install", apidto.ArrowRuntimeDTO{}, nil)
 	assert.Error(t, err)
 }
 
-func TestWait_ContextTimeout(t *testing.T) {
-	ch := make(chan apidto.ArrowRuntimeDTO) // never delivers
+func TestWait_ContextTimeout(
+	t *testing.T,
+) {
+	ch := make(chan apidto.ArrowRuntimeDTO)
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
-	_, err := lifecycle.Wait(ctx, ch, "install", nil, nil)
+	_, err := lifecycle.Wait(ctx, ch, "install", apidto.ArrowRuntimeDTO{}, nil)
 	assert.Error(t, err)
 }
 
@@ -124,7 +141,9 @@ func updateReturn(id, title string) *apidto.ReturnDTO {
 	}
 }
 
-func TestWait_PreviousRunsReturn_IsNotThisRunsEnd(t *testing.T) {
+func TestWait_PreviousRunsReturn_IsNotThisRunsEnd(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name      string
 		previous  *apidto.ReturnDTO
@@ -199,19 +218,56 @@ func TestWait_PreviousRunsReturn_IsNotThisRunsEnd(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			res, err := lifecycle.Wait(context.Background(), feed(tc.events...), "update", tc.previous, nil)
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			res, err := lifecycle.Wait(context.Background(), feed(tc.events...), "update", apidto.ArrowRuntimeDTO{LastReturn: tc.previous}, nil)
 
-			if tc.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
+			assert.Equal(t, tc.wantErr, err != nil)
 			assert.Equal(t, tc.wantState, res.State)
-			require.Len(t, res.Steps, 1)
-			assert.Equal(t, tc.wantTitle, res.Steps[0].Title)
+			assert.Equal(t, tc.wantTitle, titlesOf(res.Steps))
 		})
 	}
 }
 
-// ─── PlainPrinter ────────────────────────────────────────────────────────────
+func titlesOf(
+	steps []apidto.StepProgressDTO,
+) string {
+	titles := make([]string, len(steps))
+	for i, step := range steps {
+		titles[i] = step.Title
+	}
+	return strings.Join(titles, ", ")
+}
+
+func TestWait_MethodRunsBesideTheArrow_EndsWithItsOwnReturn(
+	t *testing.T,
+) {
+	arrow := &apidto.RunRecordDTO{Method: "_execute"}
+	older := &apidto.ReturnDTO{ExecutionID: "side-0", Method: "backup", Outcome: "success"}
+	steps := []apidto.StepProgressDTO{{Status: "completed"}, {Index: 1, Status: "failed"}}
+	events := feed(
+		apidto.ArrowRuntimeDTO{State: "running", ActiveRun: arrow, LastSideReturn: older},
+		apidto.ArrowRuntimeDTO{State: "running", ActiveRun: arrow, SideRun: &apidto.RunRecordDTO{Method: "backup"}, LastSideReturn: older},
+		apidto.ArrowRuntimeDTO{State: "running", ActiveRun: arrow, LastSideReturn: &apidto.ReturnDTO{
+			ExecutionID: "side-1", Method: "backup", Outcome: "failed", Steps: steps,
+		}},
+	)
+
+	res, err := lifecycle.Wait(t.Context(), events, "backup", apidto.ArrowRuntimeDTO{LastSideReturn: older}, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, lifecycle.Result{Outcome: "failed", State: "running", Steps: steps, FailedStep: &steps[1]}, res)
+}
+
+func TestRunOf_FindsTheRunOfTheMethod(
+	t *testing.T,
+) {
+	arrow := &apidto.RunRecordDTO{Method: "_execute"}
+	side := &apidto.RunRecordDTO{Method: "backup"}
+	evt := apidto.ArrowRuntimeDTO{ActiveRun: arrow, SideRun: side}
+
+	assert.Same(t, arrow, lifecycle.RunOf(evt, "run"))
+	assert.Same(t, side, lifecycle.RunOf(evt, "backup"))
+	assert.Nil(t, lifecycle.RunOf(evt, "stop"))
+}

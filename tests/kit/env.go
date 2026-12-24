@@ -279,8 +279,6 @@ func stubEngines(
 	engines.Providers = cfg.providers
 }
 
-// BuildEnv wires a full test server using the given homeDir for path isolation.
-// It registers e.Close via t.Cleanup so explicit Close calls are optional.
 func BuildEnv(
 	t *testing.T,
 	arrowRepos *FixtureRepos,
@@ -290,7 +288,7 @@ func BuildEnv(
 ) *Env {
 	t.Helper()
 
-	ctx, cancel := context.WithCancel(context.Background()) // #nosec G118 -- cancel is called inside closeFn, which is invoked by e.Close()
+	ctx, cancel := context.WithCancel(context.Background())
 
 	cfg := envConfig{}
 	for _, opt := range opts {
@@ -301,7 +299,6 @@ func BuildEnv(
 	require.NoError(t, err)
 	stubEngines(engines, arrowRepos, collectionRepos, cfg)
 
-	// Wraps engines.Wizard before app.New sees it; see pidCapturingWizard.
 	pids := newPIDRegistry()
 	engines.Wizard = newPIDCapturingWizard(engines.Wizard, pids)
 
@@ -335,7 +332,6 @@ func BuildEnv(
 	apiContainer, err := api.New(appContainer.Hub, api.BuildInfo{}, v0Container)
 	require.NoError(t, err)
 
-	// Short path required: macOS enforces UNIX_PATH_MAX = 104 chars.
 	f, err := os.CreateTemp("", "qv-test-*.sock")
 	require.NoError(t, err)
 	socketPath := f.Name()
@@ -350,7 +346,7 @@ func BuildEnv(
 	runDone := make(chan struct{})
 	go func() {
 		defer close(runDone)
-		apiContainer.Run(ln) //nolint:errcheck
+		apiContainer.Run(ln)
 	}()
 
 	states := newStateWatcher(t, baseURL, socketPath)
@@ -359,11 +355,9 @@ func BuildEnv(
 	collections := newCollectionWatcher(t, baseURL, socketPath)
 	appContainer.Start(ctx)
 	closeHTTP := func() {
-		// Shutdown MUST run before closing watchers — it terminates the WebSocket
-		// connections that the watcher readLoops are blocked on.
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer shutdownCancel()
-		apiContainer.Shutdown(shutdownCtx) //nolint:errcheck
+		apiContainer.Shutdown(shutdownCtx)
 		<-runDone
 		states.close()
 		arrows.close()
@@ -381,12 +375,7 @@ func BuildEnv(
 		arrows:      arrows,
 		catalog:     catalog,
 		collections: collections,
-		// Graceful shutdown, in the same order as internal.Container.Shutdown:
-		// cancel processes, drain every aggregate, then release the handles.
 		closeFn: func() {
-			// Runs before appContainer.Shutdown: wizard.Shutdown doesn't cancel
-			// a surviving _execute/custom-method process, and killing it here,
-			// while drainExecution is still reading, avoids racing shutdown.
 			killSurvivingProcesses(states, pids, engines.Wizard)
 			closeHTTP()
 			cancel()
@@ -396,12 +385,9 @@ func BuildEnv(
 			_ = engines.Shutdown(shutdownCtx)
 			_ = adapters.Close()
 		},
-		// Simulate alive-PID crash: skip cancel and Shutdown so OS processes survive.
 		closeWithoutKillingFn: func() {
 			closeHTTP()
 		},
-		// Simulate dead-PID crash: kill OS processes but skip graceful Shutdown,
-		// leaving the event store in a mid-flight transient state for recovery tests.
 		closeCrashingFn: func() {
 			closeHTTP()
 			cancel()
