@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -99,7 +100,11 @@ func (d *deps) retireRemovedDep(
 		return
 	}
 	arrow, getErr := d.arrow.Get(ctx, depNs)
-	if getErr != nil || arrow == nil || d.isWanted(ctx, depNs, *arrow) {
+	if getErr != nil || arrow == nil {
+		return
+	}
+	wanted, wantedErr := d.isWanted(ctx, depNs, *arrow)
+	if wantedErr != nil || wanted {
 		return
 	}
 	hasDeps, depsErr := d.needs.HasDependents(ctx, depNs, "")
@@ -110,7 +115,9 @@ func (d *deps) retireRemovedDep(
 	if stateErr != nil {
 		return
 	}
-	d.retire(ctx, depNs, ns, depState)
+	if err := d.retire(ctx, depNs, ns, depState); err != nil {
+		slog.InfoContext(ctx, "retire a dependency its parent gave up", "ns", depNs, "err", err)
+	}
 }
 
 func edgesToNs(

@@ -68,6 +68,7 @@ type MockArrow struct {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
 	) error
 }
 
@@ -202,15 +203,18 @@ func (m *MockArrow) Advance(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
+	known *manifest.Fetched,
 ) error {
 	if m.AdvanceFn != nil {
-		return m.AdvanceFn(ctx, ns, target)
+		return m.AdvanceFn(ctx, ns, target, known)
 	}
 	return nil
 }
 
 type MockRuntime struct {
 	MockRuntimeUninstalls
+	MockRemnant
+	MockResumed
 
 	PrepareFn        func(ctx context.Context, order domainRuntime.RunOrder) error
 	BeginInstallFn   func(ctx context.Context, order domainRuntime.RunOrder) error
@@ -238,6 +242,9 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.ArrowState, error)
+	LookForAppsFn func(
+		ctx context.Context,
+	)
 	GetRuntimeFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -260,11 +267,15 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	AwaitStoppedFn      func(ctx context.Context, ns domain.Namespace) error
-	SettlePortsFn       func(ctx context.Context, ns domain.Namespace) error
-	CheckExecutionFn    func(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error
-	BeginServiceFn      func(ctx context.Context, ns domain.Namespace) error
-	ServiceRunsFn       func(ctx context.Context) ([]domain.Namespace, error)
+	AwaitStoppedFn   func(ctx context.Context, ns domain.Namespace) error
+	SettlePortsFn    func(ctx context.Context, ns domain.Namespace) error
+	CheckExecutionFn func(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error
+	BeginServiceFn   func(ctx context.Context, ns domain.Namespace) error
+	ServiceRunsFn    func(ctx context.Context) ([]domain.Namespace, error)
+	JobRunsFn        func(
+		ctx context.Context,
+		jobID string,
+	) (living, unread []domain.Namespace, err error)
 	MethodsFn           func(arrow domain.Arrow) []domain.MethodEntry
 	ForgottenNamespaces []domain.Namespace
 	ForgetErr           error
@@ -341,15 +352,6 @@ func (m *MockRuntime) BeginUpdate(
 	return nil
 }
 
-func (m *MockRuntime) OnRuntimeEnded(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
-) error {
-	if m.OnRuntimeEndedFn != nil {
-		return m.OnRuntimeEndedFn(fn)
-	}
-	return nil
-}
-
 func (m *MockRuntime) GetState(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -358,6 +360,14 @@ func (m *MockRuntime) GetState(
 		return m.GetStateFn(ctx, ns)
 	}
 	return domain.ArrowStateAbsent, nil
+}
+
+func (m *MockRuntime) LookForApps(
+	ctx context.Context,
+) {
+	if m.LookForAppsFn != nil {
+		m.LookForAppsFn(ctx)
+	}
 }
 
 func (m *MockRuntime) GetRuntime(

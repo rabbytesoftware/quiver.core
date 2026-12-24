@@ -261,7 +261,7 @@ a higher-level API to the use cases. Forward queries flow through DepTree:
 | `HasDependents(ctx, ns, excludeNs) (bool, error)` | Reads the `dep_edges` table directly via `edgeStore.HasAnyDependents` | No — pure DB query |
 | `GetDependents(ctx, ns) ([]Namespace, error)` | Reads `dep_edges` via `edgeStore.EdgesToBare` and reconstructs versioned namespaces | No — pure DB query |
 | `SyncDependencies(ctx, ns, arrow)` | Persists the per-arrow direct-dep edges to the `dep_edges` SQLite table when manifests are added/updated | No — DB write |
-| `RemoveDependencies(ctx, ns)` | Deletes both outgoing and incoming edges for a namespace | No — DB write |
+| `RemoveDependencies(ctx, ns)` | Deletes what the namespace needs. Who needs it stays, so an arrow that is taken out although others need it is still needed when it is back | No — DB write |
 | `LinkExtension(ctx, extension, parent)` | Records in the `graph_extension_links` table which row an extension is installed in; linking again moves it | No — DB write |
 | `UnlinkExtension(ctx, extension)` | Deletes that record | No — DB write |
 | `ExtensionsOf(ctx, parent)`, `ParentOf(ctx, extension)` | Read that table from either side. An extension is never a dependent | No — pure DB query |

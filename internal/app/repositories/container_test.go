@@ -157,6 +157,7 @@ func newTestContainer(
 		nil,
 		nil,
 		&mocks.Netbridge{},
+		&mocks.Transcript{},
 		domain.OSDarwinARM64,
 		nil,
 		nil,
@@ -205,6 +206,7 @@ func newTestContainerWithVaultAndManifold(
 		nil,
 		nil,
 		&mocks.Netbridge{},
+		&mocks.Transcript{},
 		domain.OSDarwinARM64,
 		nil,
 		nil,
@@ -262,7 +264,8 @@ func TestNew_RuntimeWiringFails_ReleasesCollectionStore(
 	_, err = repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
+		&mocks.Netbridge{},
+		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 		newTestAsynxDownload(t), t.TempDir(),
 	)
@@ -314,6 +317,7 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(
 		nil,
 		nil,
 		&mocks.Netbridge{},
+		&mocks.Transcript{},
 		domain.OSDarwinARM64,
 		nil,
 		nil,
@@ -342,7 +346,11 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(
 
 	var syncCalled atomic.Bool
 
-	require.NoError(t, c.Arrow.OnArrowAdded(func(_ context.Context, _ domain.Namespace, _ domain.Arrow) error {
+	require.NoError(t, c.Arrow.OnArrowAdded(func(
+		_ context.Context,
+		_ domain.Namespace,
+		_ domain.Arrow,
+	) error {
 		syncCalled.Store(true)
 		return nil
 	}))
@@ -634,6 +642,7 @@ func newDiscoverableContainer(
 		nil,
 		nil,
 		&mocks.Netbridge{},
+		&mocks.Transcript{},
 		domain.OSDarwinARM64,
 		nil,
 		providers,
@@ -1065,8 +1074,17 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(
 ) {
 	boom := errors.New("register failed")
 
-	runtimeHook := func(name string) *ucmocks.MockRuntime {
-		fail := func(_ func(context.Context, domainRuntime.ArrowRuntime)) error { return boom }
+	runtimeHook := func(
+		name string,
+	) *ucmocks.MockRuntime {
+		fail := func(
+			_ func(
+				context.Context,
+				domainRuntime.ArrowRuntime,
+			),
+		) error {
+			return boom
+		}
 		m := &ucmocks.MockRuntime{}
 		switch name {
 		case "begun":
@@ -1089,6 +1107,8 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(
 			m.OnRuntimeStepAdvancedFn = fail
 		case "preinstalled":
 			m.OnRuntimePreinstalledFn = fail
+		case "side changed":
+			m.OnSideChangedFn = fail
 		}
 		return m
 	}
@@ -1108,6 +1128,7 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(
 		{name: "outdated cleared"},
 		{name: "step advanced"},
 		{name: "preinstalled"},
+		{name: "side changed"},
 		{
 			name: "downloads changed",
 			downloads: ucmocks.MockDownloadQueue{
@@ -1123,7 +1144,12 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(
 		{
 			name: "collection followed",
 			collection: ucmocks.MockCollection{
-				OnCollectionFollowedFn: func(_ func(context.Context, domain.Collection)) error {
+				OnCollectionFollowedFn: func(
+					_ func(
+						context.Context,
+						domain.Collection,
+					),
+				) error {
 					return boom
 				},
 			},
@@ -1131,14 +1157,21 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(
 		{
 			name: "collection unfollowed",
 			collection: ucmocks.MockCollection{
-				OnCollectionUnfollowedFn: func(_ func(context.Context, domain.Namespace)) error {
+				OnCollectionUnfollowedFn: func(
+					_ func(
+						context.Context,
+						domain.Namespace,
+					),
+				) error {
 					return boom
 				},
 			},
 		},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			c := &repositories.Container{
 				Runtime:    runtimeHook(tc.name),
 				Downloads:  &tc.downloads,
@@ -1162,7 +1195,12 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(
 		unfollowedHook func(context.Context, domain.Namespace)
 	)
 
-	captureRuntime := func(fn func(context.Context, domainRuntime.ArrowRuntime)) error {
+	captureRuntime := func(
+		fn func(
+			context.Context,
+			domainRuntime.ArrowRuntime,
+		),
+	) error {
 		runtimeHooks = append(runtimeHooks, fn)
 		return nil
 	}
@@ -1178,13 +1216,24 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(
 		OnRuntimeOutdatedClearedFn: captureRuntime,
 		OnRuntimeStepAdvancedFn:    captureRuntime,
 		OnRuntimePreinstalledFn:    captureRuntime,
+		MockRunning:                ucmocks.MockRunning{OnSideChangedFn: captureRuntime},
 	}
 	collectionMock := &ucmocks.MockCollection{
-		OnCollectionFollowedFn: func(fn func(context.Context, domain.Collection)) error {
+		OnCollectionFollowedFn: func(
+			fn func(
+				context.Context,
+				domain.Collection,
+			),
+		) error {
 			followedHook = fn
 			return nil
 		},
-		OnCollectionUnfollowedFn: func(fn func(context.Context, domain.Namespace)) error {
+		OnCollectionUnfollowedFn: func(
+			fn func(
+				context.Context,
+				domain.Namespace,
+			),
+		) error {
 			unfollowedHook = fn
 			return nil
 		},
@@ -1194,11 +1243,11 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(
 	hub := &stubHub{}
 	require.NoError(t, c.RegisterHubProjections(hub))
 
-	require.Len(t, runtimeHooks, 10)
+	require.Len(t, runtimeHooks, 11)
 	for _, fn := range runtimeHooks {
 		fn(context.Background(), domainRuntime.ArrowRuntime{})
 	}
-	assert.Equal(t, int32(10), hub.runtimeBroadcasts.Load())
+	assert.Equal(t, int32(11), hub.runtimeBroadcasts.Load())
 
 	require.NotNil(t, followedHook)
 	require.NotNil(t, unfollowedHook)
@@ -1228,7 +1277,8 @@ func TestNew_GraphFails_ReturnsError(
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
+		&mocks.Netbridge{},
+		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 		newTestAsynxDownload(t), t.TempDir(),
 	)
@@ -1263,7 +1313,8 @@ func TestNew_ArrowFails_ReturnsError(
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
+		&mocks.Netbridge{},
+		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 		newTestAsynxDownload(t), t.TempDir(),
 	)
@@ -1290,7 +1341,8 @@ func TestNew_CollectionFails_ReturnsError(
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, t.TempDir(),
 		nil, nil, nil, nil,
-		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
+		&mocks.Netbridge{},
+		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 		newTestAsynxDownload(t), t.TempDir(),
 	)
@@ -1316,7 +1368,8 @@ func TestNew_PairingCodeFails_ReturnsError(
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
+		&mocks.Netbridge{},
+		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, newTestAsynxDevice(t), db,
 		newTestAsynxDownload(t), t.TempDir(),
 	)
@@ -1342,7 +1395,8 @@ func TestNew_DeviceFails_ReturnsError(
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
+		&mocks.Netbridge{},
+		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
 		nil, newTestAsynxPairingCode(t), nil, db,
 		newTestAsynxDownload(t), t.TempDir(),
 	)
@@ -1451,4 +1505,69 @@ func TestWireUsage_PropagatesRegistrationErrors(
 	}
 
 	require.ErrorIs(t, c.WireUsage(), boom)
+}
+
+func TestWireLifecycle_ARemovedArrowIsForgottenWithItsKeptManifest(
+	t *testing.T,
+) {
+	const ns = domain.Namespace("github.com/user/pkg@v1.0.0")
+	testCases := []struct {
+		name      string
+		refused   error
+		forgotten []domain.Namespace
+	}{
+		{"wired", nil, []domain.Namespace{ns}},
+		{"refused", assert.AnError, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			removed, forgotten := removedNothing, []domain.Namespace(nil)
+			lc := &ucmocks.MockLifecycle{}
+			lc.ForgetInstalledFn = noting(&forgotten)
+			arrow := &ucmocks.MockArrow{OnArrowRemovedFn: registering(&removed, tc.refused)}
+
+			err := (&repositories.Container{Arrow: arrow, Lifecycle: lc}).WireLifecycle()
+
+			require.ErrorIs(t, err, tc.refused)
+			require.NoError(t, removed(t.Context(), ns))
+			assert.Equal(t, tc.forgotten, forgotten)
+		})
+	}
+}
+
+func removedNothing(
+	context.Context,
+	domain.Namespace,
+) error {
+	return nil
+}
+
+func noting(
+	noted *[]domain.Namespace,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) {
+		*noted = append(*noted, ns)
+	}
+}
+
+func registering(
+	registered *func(context.Context, domain.Namespace) error,
+	refused error,
+) func(
+	fn func(context.Context, domain.Namespace) error,
+) error {
+	return func(
+		fn func(context.Context, domain.Namespace) error,
+	) error {
+		if refused == nil {
+			*registered = fn
+		}
+		return refused
+	}
 }

@@ -122,9 +122,16 @@ func TestRuntimeOnUpdateEnded_CommitsTheTargetTheUpdateRan(t *testing.T) {
 	assert.Equal(t, []string{"re-resolve c2", "advance c2", "reconcile badge"}, log.all())
 }
 
-func TestRuntimeOnUpdateEnded_AdvanceFails_BadgeStays(t *testing.T) {
+func TestRuntimeOnUpdateEnded_AdvanceFails_BadgeStays(
+	t *testing.T,
+) {
 	a, rt, log := commitFixture(true, nil)
-	a.AdvanceFn = func(context.Context, domain.Namespace, domain.Available) error {
+	a.AdvanceFn = func(
+		context.Context,
+		domain.Namespace,
+		domain.Available,
+		*manifest.Fetched,
+	) error {
 		log.add("advance failed")
 		return errors.New("fetch failed")
 	}
@@ -252,7 +259,12 @@ func TestRuntimeOnUpdateEnded_CommitHasADeadline(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		a, rt, log := commitFixture(true, nil)
-		a.AdvanceFn = func(ctx context.Context, _ domain.Namespace, _ domain.Available) error {
+		a.AdvanceFn = func(
+			ctx context.Context,
+			_ domain.Namespace,
+			_ domain.Available,
+			_ *manifest.Fetched,
+		) error {
 			<-ctx.Done()
 			return ctx.Err()
 		}
@@ -485,7 +497,12 @@ func TestRuntimeDrain_Abort_CancelsARestoreAfterACommitTimeout(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		a, rt, _ := commitFixture(true, nil)
-		a.AdvanceFn = func(ctx context.Context, _ domain.Namespace, _ domain.Available) error {
+		a.AdvanceFn = func(
+			ctx context.Context,
+			_ domain.Namespace,
+			_ domain.Available,
+			_ *manifest.Fetched,
+		) error {
 			<-ctx.Done()
 			return ctx.Err()
 		}
@@ -669,7 +686,12 @@ func checkRecord(
 	a.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 		return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: tc.commit}}, tc.getErr
 	}
-	a.AdvanceFn = func(_ context.Context, _ domain.Namespace, target domain.Available) error {
+	a.AdvanceFn = func(
+		_ context.Context,
+		_ domain.Namespace,
+		target domain.Available,
+		_ *manifest.Fetched,
+	) error {
 		log.add("advance " + target.Commit)
 		return tc.advance
 	}
@@ -682,6 +704,112 @@ func checkRecord(
 
 	require.ErrorIs(t, err, tc.failsFor)
 	assert.Equal(t, tc.want, log.all())
+}
+
+func TestRecordAndTheSettling_AdvanceWithTheKeptManifest(
+	t *testing.T,
+) {
+	kept := &manifest.Fetched{Filename: "kept", Release: rollingTarget()}
+	for name, act := range map[string]func(
+		uc *harness,
+	){
+		"after a restart": func(
+			uc *harness,
+		) {
+			assert.NoError(t, uc.settler.Record(t.Context(), rollingRow, rollingTarget()))
+		},
+		"after its steps": func(
+			uc *harness,
+		) {
+			uc.targets.Put(rollingRow, rollingTarget())
+			uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
+		},
+	} {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			assert.Equal(t, []*manifest.Fetched{kept}, advancedWith(t, kept, act))
+		})
+	}
+}
+
+func advancedWith(
+	t *testing.T,
+	kept *manifest.Fetched,
+	act func(
+		uc *harness,
+	),
+) (got []*manifest.Fetched) {
+	t.Helper()
+	a, rt, _ := commitFixture(true, nil)
+	a.AdvanceFn = func(
+		_ context.Context,
+		_ domain.Namespace,
+		_ domain.Available,
+		known *manifest.Fetched,
+	) error {
+		got = append(got, known)
+		return nil
+	}
+	uc := newUC(a, rt, &mocks.MockGraph{})
+	uc.kept.TargetFn = func(
+		ns domain.Namespace,
+		release domain.Available,
+	) *manifest.Fetched {
+		assert.Equal(t, rollingRow, ns)
+		assert.Equal(t, rollingTarget(), release)
+		return kept
+	}
+	act(uc)
+	return got
+}
+
+func TestRecord_ARowThatWasAdopted_SaysWhatRuns(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		commit string
+		badge  error
+		want   error
+	}{
+		"the build before the update runs": {"c1", nil, apperrors.ErrInterrupted},
+		"the target runs":                  {"c2", nil, nil},
+		"its badge can't be written yet":   {"c1", assert.AnError, assert.AnError},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			a, rt, log := commitFixture(true, nil)
+			a.GetFn = installedAt(tc.commit)
+			rt.ReconcileVersionBadgeFn = adding(log, "reconcile badge", tc.badge)
+			uc := newUC(a, rt, &mocks.MockGraph{})
+			uc.settler.Adopted(rollingRow.BareNamespace())
+
+			require.ErrorIs(t, uc.settler.Record(t.Context(), rollingRow, rollingTarget()), tc.want)
+
+			assert.Equal(t, []string{"reconcile badge"}, log.all(), "nothing is recorded over what was adopted")
+		})
+	}
+}
+
+func installedAt(
+	commit string,
+) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	return func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "v1", Commit: commit}}, nil
+	}
+}
+
+func adding(
+	log interface{ add(string) },
+	entry string,
+	err error,
+) func(context.Context, domain.Namespace) error {
+	return func(context.Context, domain.Namespace) error {
+		log.add(entry)
+		return err
+	}
 }
 
 type interruptedCase struct {
@@ -727,4 +855,65 @@ func checkInterrupted(
 
 	require.ErrorIs(t, err, tc.want)
 	assert.Equal(t, tc.wantLog, log.all())
+}
+
+func TestSettler_WhatWasKeptGoesOnceItIsNoLongerNeeded(
+	t *testing.T,
+) {
+	record := func(uc *harness) error { return uc.settler.Record(t.Context(), rollingRow, rollingTarget()) }
+	restore := func(uc *harness) error { return uc.settler.RestoreInterrupted(t.Context(), rollingRow) }
+	end := func(outcome domainRuntime.ExecutionOutcome) func(uc *harness) error {
+		return func(uc *harness) error {
+			uc.targets.Put(rollingRow, rollingTarget())
+			uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, outcome))
+			return nil
+		}
+	}
+	unwritable := func(a *mocks.MockArrow) {
+		a.StageTargetFn = func(context.Context, domain.Namespace, manifest.Fetched) (*domain.Arrow, error) {
+			return nil, assert.AnError
+		}
+	}
+	gone := func(a *mocks.MockArrow) {
+		a.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, apperrors.ErrNotFound }
+	}
+	asItIs := func(*mocks.MockArrow) {}
+	testCases := []struct {
+		name  string
+		hurt  func(a *mocks.MockArrow)
+		do    func(uc *harness) error
+		fails error
+		goes  int
+	}{
+		{"the update is done", asItIs, end(domainRuntime.ExecutionOutcomeSuccess), nil, 1},
+		{"the update failed and is restored", asItIs, end(domainRuntime.ExecutionOutcomeFailed), nil, 1},
+		{"the update failed and cannot be restored", unwritable, end(domainRuntime.ExecutionOutcomeFailed), nil, 0},
+		{"a finished update is recorded", asItIs, record, nil, 1},
+		{"a cut-off update is restored", asItIs, restore, nil, 1},
+		{"a cut-off update cannot be restored", unwritable, restore, assert.AnError, 0},
+		{"the arrow is gone", gone, restore, apperrors.ErrNotFound, 1},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, rt, _ := commitFixture(true, nil)
+			tc.hurt(a)
+			uc := newUC(a, rt, &mocks.MockGraph{})
+			forgotten := countForgotten(uc.kept)
+
+			require.ErrorIs(t, tc.do(uc), tc.fails)
+
+			assert.Equal(t, tc.goes, *forgotten)
+		})
+	}
+}
+
+func countForgotten(
+	kept *mocks.Manifests,
+) *int {
+	forgotten := new(int)
+	kept.ForgetInstalledFn = func(domain.Namespace) error {
+		*forgotten++
+		return assert.AnError
+	}
+	return forgotten
 }

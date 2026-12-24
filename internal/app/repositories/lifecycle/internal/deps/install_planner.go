@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -83,8 +84,8 @@ func (p *installPlanner) settle(
 	if extended != "" && waits {
 		return p.place(ctx, ns, vars)
 	}
-	if _, err := p.plans.Resolve(ctx, ns); err != nil {
-		return fmt.Errorf("resolve deps: %w", err)
+	if _, err := p.endedPlan(ctx, ns); err != nil {
+		return err
 	}
 	if err := p.runtime.Prepare(ctx, orderFor(downloadjob.Job{}, ns, vars)); err != nil {
 		return err
@@ -93,6 +94,33 @@ func (p *installPlanner) settle(
 		return nil
 	}
 	return p.family.Joining.Leave(context.WithoutCancel(ctx), ns)
+}
+
+func (p *installPlanner) endedPlan(
+	ctx context.Context,
+	ns domain.Namespace,
+) (models.Plan, error) {
+	plan, err := p.plans.Resolve(ctx, ns)
+	if err != nil {
+		return nil, fmt.Errorf("resolve deps: %w", err)
+	}
+	for _, need := range plan {
+		if err := p.requireEnded(ctx, need.Namespace); err != nil {
+			return nil, err
+		}
+	}
+	return plan, nil
+}
+
+func (p *installPlanner) requireEnded(
+	ctx context.Context,
+	declared domain.Namespace,
+) error {
+	needed, err := p.cataloguedOr(ctx, declared)
+	if err != nil {
+		return err
+	}
+	return p.runtime.RequireEnded(ctx, needed)
 }
 
 func (p *installPlanner) freshNeedsInstall(
@@ -117,9 +145,9 @@ func (p *installPlanner) planMissing(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (target domain.Available, needed bool, err error) {
-	plan, err := p.plans.Resolve(ctx, ns)
+	plan, err := p.endedPlan(ctx, ns)
 	if err != nil {
-		return domain.Available{}, false, fmt.Errorf("install: resolve deps: %w", err)
+		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
 	missing, err := p.ordersOfThose(ctx, downloadjob.Job{}, namespacesOf(plan), needsInstall)
 	if err != nil {
@@ -176,7 +204,7 @@ func (p *installPlanner) advanceToAvailable(
 		return nil
 	}
 
-	err = p.arrow.Advance(ctx, ns, *target)
+	err = p.arrow.Advance(ctx, ns, *target, nil)
 	if err == nil {
 		return nil
 	}
@@ -247,7 +275,7 @@ func (p *installPlanner) Refresh(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	orders, err := p.Orders(ctx, job)
+	orders, err := p.PrepareOrders(ctx, job)
 	if err != nil {
 		return err
 	}

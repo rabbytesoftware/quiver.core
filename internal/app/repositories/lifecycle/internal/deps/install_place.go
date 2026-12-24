@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
@@ -55,14 +56,10 @@ func (p *installPlanner) place(
 	if err != nil || !waits {
 		return err
 	}
-	release, parent, err := p.family.Choosing.Choose(ctx, ns)
-	if err != nil {
-		return err
+	release, undo, err := p.join(ctx, ns)
+	for isParentLeaving(err) {
+		release, undo, err = p.join(ctx, ns)
 	}
-	if err := p.requireResolvable(ctx, ns, release); err != nil {
-		return err
-	}
-	undo, err := p.family.Joining.Join(context.WithoutCancel(ctx), ns, parent)
 	if err != nil {
 		return err
 	}
@@ -72,15 +69,43 @@ func (p *installPlanner) place(
 	return nil
 }
 
+func (p *installPlanner) join(
+	ctx context.Context,
+	ns domain.Namespace,
+) (release domain.Arrow, undo func(
+	ctx context.Context,
+) error, err error,
+) {
+	release, parent, err := p.family.Choosing.Choose(ctx, ns)
+	if err != nil {
+		return domain.Arrow{}, nil, err
+	}
+	if err := p.requireResolvable(ctx, ns, release); err != nil {
+		return domain.Arrow{}, nil, err
+	}
+	undo, err = p.family.Joining.Join(context.WithoutCancel(ctx), ns, parent)
+	return release, undo, err
+}
+
+func isParentLeaving(
+	err error,
+) bool {
+	busy, isBusy := errors.AsType[*apperrors.FamilyBusyError](err)
+	return isBusy && busy.IsLeaving()
+}
+
 func (p *installPlanner) requireResolvable(
 	ctx context.Context,
 	ns domain.Namespace,
 	release domain.Arrow,
 ) error {
 	for _, edge := range p.plans.DiffDeps(&domain.Arrow{}, &release).Added {
-		plan, err := p.plans.Resolve(ctx, edge.Identity())
+		plan, err := p.endedPlan(ctx, edge.Identity())
 		if err != nil {
-			return fmt.Errorf("resolve deps: %w", err)
+			return err
+		}
+		if err := p.requireEnded(ctx, edge.Identity()); err != nil {
+			return err
 		}
 		if slices.Contains(namespacesOf(plan), ns) {
 			return fmt.Errorf("resolve deps: %s needs %s: %w", edge.Identity(), ns, deptree.ErrCyclicDependency)
@@ -116,7 +141,7 @@ func (p *installPlanner) moveTo(
 	if chosen == recorded {
 		return nil
 	}
-	if err := p.arrow.Advance(ctx, ns, chosen); err != nil {
+	if err := p.arrow.Advance(ctx, ns, chosen, nil); err != nil {
 		return fmt.Errorf("advance to %s: %w", chosen.Ref, err)
 	}
 	return nil

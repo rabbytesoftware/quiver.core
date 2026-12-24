@@ -31,15 +31,12 @@ type Holding interface {
 
 type holding struct {
 	*manifests
-
-	root string
 }
 
 func New(
 	root string,
 ) Holding {
-	folderOf := func(ns domain.Namespace) string { return filepath.Join(root, vault.FolderName(ns)) }
-	return &holding{manifests: &manifests{folderOf: folderOf}, root: root}
+	return &holding{manifests: &manifests{root: root}}
 }
 
 func (h *holding) Folder(
@@ -57,7 +54,7 @@ func (h *holding) Claim(
 func (h *holding) Drop(
 	ns domain.Namespace,
 ) error {
-	return clearFolder(h.Folder(ns))
+	return clearDownloaded(h.Folder(ns))
 }
 
 func (h *holding) Sweep(
@@ -104,13 +101,13 @@ func sweepFolder(
 		return nil
 	}
 	if stage == downloadjob.StageFailed {
-		return clearManifests(folder)
+		return cleared(folder, targetFile)
 	}
-	return clearFolder(folder)
+	return clearDownloaded(folder)
 }
 
-func clearFolder(
+func clearDownloaded(
 	folder string,
 ) error {
-	return errors.Join(clearManifests(folder), wizard.ClearHolding(folder))
+	return errors.Join(cleared(folder, targetFile), wizard.ClearHolding(folder))
 }

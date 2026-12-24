@@ -18,7 +18,7 @@ type installOrders struct {
 	plans   kin.Plans
 }
 
-func (o *installOrders) Orders(
+func (o *installOrders) PrepareOrders(
 	ctx context.Context,
 	job downloadjob.Job,
 ) ([]domainRuntime.RunOrder, error) {

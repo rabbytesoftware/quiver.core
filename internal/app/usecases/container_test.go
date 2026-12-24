@@ -18,7 +18,7 @@ func TestContainerNew_ExposesConfigUsecase(
 		Lifecycle:  &ucmocks.MockLifecycle{},
 	}
 
-	container, err := New(repos, nil, nil, nil, nil)
+	container, err := New(repos, nil, nil, nil, NewSystemUsecase(nil, ""))
 	if err != nil {
 		t.Fatalf("New() failed: %v", err)
 	}

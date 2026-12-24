@@ -13,6 +13,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/allowance"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -88,7 +89,7 @@ func TestExtensionRun_WhatIsFilledIn(
 			h.released(tc.ref)
 			h.exports(tc.tool)
 
-			got, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
+			got, err := h.assembler().Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: domain.MethodExecute})
 
 			assert.Equal(t, tc.want, got.Variables[tc.variable])
 			assert.Equal(t, tc.refusal == nil, err == nil)
@@ -107,12 +108,12 @@ func TestExtensionRun_APortWithoutANumber(
 	full := &mocks.Netbridge{ReserveErr: assert.AnError}
 	built := New(h.getArrow, h.getArrow, h, h.vault, full, nil, platform, h.parentOf)
 
-	_, err := built.Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
-	left, leavingErr := built.Assemble(t.Context(), mapsRow, domain.MethodUninstall, nil)
+	_, err := built.Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: domain.MethodExecute})
+	left, leavingErr := built.Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: domain.MethodUninstall})
 
 	assert.Equal(t, detailOf(refusedAt("${GAME_PORT}", "execute", 0)), detailOf(err))
 	require.NoError(t, leavingErr)
-	assert.Equal(t, []UnfilledStep{{Title: "add", Names: []string{"GAME_PORT"}}}, left.Unfilled)
+	assert.Equal(t, []domainRuntime.UnfilledStep{{Title: "add", Names: []string{"GAME_PORT"}}}, left.Unfilled)
 }
 
 const oddHome = "/Users/Ada Lovelace/github.com/acme/server@v1;x/namespaces/"
@@ -173,8 +174,8 @@ func assertFolder(
 	h.exports("./bin/tool")
 	built := New(h.getArrow, h.getArrow, h, &homeVault{Vault: h.vault, folder: folder}, &mocks.Netbridge{}, nil, platform, h.parentOf)
 
-	_, err := built.Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
-	left, leavingErr := built.Assemble(t.Context(), mapsRow, domain.MethodUninstall, nil)
+	_, err := built.Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: domain.MethodExecute})
+	left, leavingErr := built.Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: domain.MethodUninstall})
 
 	require.NoError(t, leavingErr, command)
 	assert.Equal(t, isPlain, err == nil, command)
@@ -206,9 +207,9 @@ func TestExtensionRun_EveryMethod(
 			orphan.parent = ""
 			stranded.rows[serverRow].Extensions = nil
 
-			_, tagErr := withTag.assembler().Assemble(t.Context(), mapsRow, tc.method, nil)
-			_, orphanErr := orphan.assembler().Assemble(t.Context(), mapsRow, tc.method, nil)
-			_, strandedErr := stranded.assembler().Assemble(t.Context(), mapsRow, tc.method, nil)
+			_, tagErr := withTag.assembler().Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: tc.method})
+			_, orphanErr := orphan.assembler().Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: tc.method})
+			_, strandedErr := stranded.assembler().Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: tc.method})
 
 			require.ErrorIs(t, tagErr, tc.wantTag)
 			assert.ErrorIs(t, orphanErr, tc.wantOrphan)
@@ -241,7 +242,7 @@ func TestExtensionRun_ANamespaceThatIsNotPlain(
 			h := newHousehold()
 			h.rows[tc.row] = mapsWith(tc.command)
 
-			_, err := h.assembler().Assemble(t.Context(), tc.row, domain.MethodInstall, nil)
+			_, err := h.assembler().Assemble(t.Context(), domainRuntime.RunOrder{Namespace: tc.row, Method: domain.MethodInstall})
 
 			assert.Equal(t, tc.want == nil, err == nil)
 			assert.Equal(t, detailOf(tc.want), detailOf(err))
@@ -275,23 +276,23 @@ func TestExtensionRun_OneThatLeavesKeepsTheNameOfAValueTheShellReads(
 		ref  string
 		tool string
 		want []domainStep.Step
-		left []UnfilledStep
+		left []domainRuntime.UnfilledStep
 	}{
 		{"every value is plain", "v1", "./tool", steps, nil},
 		{
 			"the version isn't", "v1;reboot", "./tool",
 			[]domainStep.Step{asWritten(steps[0], "REF"), steps[1], asWritten(steps[2], "REF"), steps[3], steps[4]},
-			[]UnfilledStep{{Title: "version", Names: []string{"REF"}}, {Title: "both", Names: []string{"REF"}}},
+			[]domainRuntime.UnfilledStep{{Title: "version", Names: []string{"REF"}}, {Title: "both", Names: []string{"REF"}}},
 		},
 		{
 			"the tool isn't", "v1", "--force",
 			[]domainStep.Step{steps[0], steps[1], asWritten(steps[2], libraryTool), steps[3], steps[4]},
-			[]UnfilledStep{{Title: "both", Names: []string{libraryTool}}},
+			[]domainRuntime.UnfilledStep{{Title: "both", Names: []string{libraryTool}}},
 		},
 		{
 			"neither is", "v1;reboot", "--force",
 			[]domainStep.Step{asWritten(steps[0], "REF"), steps[1], asWritten(steps[2], "REF", libraryTool), steps[3], steps[4]},
-			[]UnfilledStep{{Title: "version", Names: []string{"REF"}}, {Title: "both", Names: []string{"REF", libraryTool}}},
+			[]domainRuntime.UnfilledStep{{Title: "version", Names: []string{"REF"}}, {Title: "both", Names: []string{"REF", libraryTool}}},
 		},
 	}
 	for _, tc := range testCases {
@@ -303,8 +304,8 @@ func TestExtensionRun_OneThatLeavesKeepsTheNameOfAValueTheShellReads(
 			h.released(tc.ref)
 			h.exports(tc.tool)
 
-			stop, stopErr := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodStop, nil)
-			uninstall, uninstallErr := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodUninstall, nil)
+			stop, stopErr := h.assembler().Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: domain.MethodStop})
+			uninstall, uninstallErr := h.assembler().Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: domain.MethodUninstall})
 
 			require.NoError(t, stopErr)
 			require.NoError(t, uninstallErr)
@@ -323,11 +324,11 @@ func TestExtensionRun_OneThatLeavesWithoutAParentKeepsTheNameOfItsFolder(
 	h.parent = ""
 	h.rows[mapsRow] = mapsWith("rm ${PARENT_PATH}/maps")
 
-	got, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodUninstall, nil)
+	got, err := h.assembler().Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: domain.MethodUninstall})
 
 	require.NoError(t, err)
 	assert.Equal(t, []domainStep.Step{asWritten(domainStep.NewRunStep("add", "rm ${PARENT_PATH}/maps", false, "", true), "PARENT_PATH")}, got.Steps)
-	assert.Equal(t, []UnfilledStep{{Title: "add", Names: []string{"PARENT_PATH"}}}, got.Unfilled)
+	assert.Equal(t, []domainRuntime.UnfilledStep{{Title: "add", Names: []string{"PARENT_PATH"}}}, got.Unfilled)
 }
 
 func TestExtensionRun_AnUpdateIsJudgedByItsNewManifest(
@@ -346,9 +347,9 @@ func TestExtensionRun_AnUpdateIsJudgedByItsNewManifest(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := newHousehold().assembler().Assemble(
-				t.Context(), mapsRow, domain.MethodUpdate, nil, WithManifest(tc.target), WithTargetRef(tc.ref),
-			)
+			_, err := newHousehold().assembler().Assemble(t.Context(), domainRuntime.RunOrder{
+				Namespace: mapsRow, Method: domain.MethodUpdate, Manifest: tc.target, TargetRef: tc.ref,
+			})
 
 			assert.ErrorIs(t, err, tc.want)
 			assert.Equal(t, tc.want == nil, err == nil)
@@ -367,9 +368,9 @@ func TestExtensionRun_AnOrdinaryArrowIsBuiltAsBefore(
 	h.released("v1;reboot")
 	h.exports("--force")
 
-	installed, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodExecute, nil)
+	installed, err := h.assembler().Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: domain.MethodExecute})
 	require.NoError(t, err)
-	updated, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodUpdate, nil, WithManifest(ordinary))
+	updated, err := h.assembler().Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: domain.MethodUpdate, Manifest: ordinary})
 	require.NoError(t, err)
 
 	want := map[string]string{
@@ -385,12 +386,12 @@ func TestExtensionRun_WhatCannotBeReadIsNoRun(
 	t *testing.T,
 ) {
 	testCases := []struct {
-		name   string
-		method string
-		change func(h *household)
-		opts   []AssembleOption
+		name     string
+		method   string
+		change   func(h *household)
+		manifest *domain.Arrow
 	}{
-		{"the row of an update", domain.MethodUpdate, func(h *household) { h.rowErr = errDisk }, []AssembleOption{WithManifest(&domain.Arrow{Targets: mapsWith("x").Targets})}},
+		{"the row of an update", domain.MethodUpdate, func(h *household) { h.rowErr = errDisk }, &domain.Arrow{Targets: mapsWith("x").Targets}},
 		{"the link of one that stops", domain.MethodStop, func(h *household) { h.parentErr = errDisk }, nil},
 		{"the folder of one that starts", domain.MethodExecute, func(h *household) { h.vault.WorkDirErr = errDisk }, nil},
 	}
@@ -399,7 +400,7 @@ func TestExtensionRun_WhatCannotBeReadIsNoRun(
 			h := newHousehold()
 			tc.change(h)
 
-			_, err := h.assembler().Assemble(t.Context(), mapsRow, tc.method, nil, tc.opts...)
+			_, err := h.assembler().Assemble(t.Context(), domainRuntime.RunOrder{Namespace: mapsRow, Method: tc.method, Manifest: tc.manifest})
 
 			assert.ErrorIs(t, err, errDisk)
 		})

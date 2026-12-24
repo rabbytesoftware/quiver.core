@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"slices"
 
@@ -16,19 +19,45 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
-// newCLIDeps wires the command tree to the real process environment.
+const clearLine = "\r\033[K"
+
 func newCLIDeps() commands.Deps {
 	return commands.Deps{
 		Version: version,
 		IsTTY:   stdoutIsTTY,
-		EnsureDaemon: func(ctx context.Context) error {
+		EnsureDaemon: func(
+			ctx context.Context,
+		) error {
 			mgr, err := daemon.NewManager()
 			if err != nil {
 				return err
 			}
+			mgr.Say = sayTo(os.Stderr, lineStartOf(os.Stderr))
 			return mgr.Ensure(ctx)
 		},
 	}
+}
+
+func sayTo(
+	stderr io.Writer,
+	lineStart string,
+) func(
+	line string,
+) {
+	return func(
+		line string,
+	) {
+		_, _ = fmt.Fprintln(stderr, lineStart+"quiver:", line)
+	}
+}
+
+func lineStartOf(
+	stderr *os.File,
+) string {
+	if !fileIsTTY(stderr) {
+		return ""
+	}
+	return clearLine
 }
 
 func stdoutIsTTY() bool {
@@ -58,25 +87,38 @@ func shouldManageDaemon(args []string) bool {
 	return true
 }
 
-func stopIdleDaemon(
+func tidyDaemon(
 	ctx context.Context,
-	mgr *daemon.Manager,
+	stderr io.Writer,
 ) {
-	if _, err := mgr.ReadPID(); err != nil {
-		return
-	}
-	if !mgr.IsLive() {
-		return
-	}
-	cli, err := client.New(gateway.LocalURI(mgr.Socket))
+	mgr, err := daemon.NewManager()
 	if err != nil {
 		return
 	}
-	idle, err := isIdle(ctx, cli)
-	if err != nil || !idle {
-		return
+	if err := stopIdleDaemon(ctx, mgr); err != nil {
+		_, _ = fmt.Fprintln(stderr, "quiver:", err)
 	}
-	_ = mgr.Stop()
+}
+
+func stopIdleDaemon(
+	ctx context.Context,
+	mgr *daemon.Manager,
+) error {
+	if !mgr.HasStarted() {
+		return nil
+	}
+	core, err := client.New(gateway.LocalURI(mgr.Socket))
+	if err != nil {
+		return err
+	}
+	idle, err := isIdle(ctx, core)
+	if _, isSilent := errors.AsType[*client.ConnError](err); isSilent {
+		return mgr.ForgetUnlessHeld()
+	}
+	if err != nil || !idle {
+		return nil
+	}
+	return mgr.Stop(ctx)
 }
 
 func isIdle(

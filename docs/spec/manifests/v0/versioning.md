@@ -665,11 +665,15 @@ sequenceDiagram
    same restore follows a commit that stamps nothing because the target moved (step 7). The
    host has no part in it, so it also works when the host doesn't answer. When Core ends in
    the middle of an update, the next start does the same before the job ends with
-   `interrupted`: the arrow is `ready`, or `outdated` by its badge, on the version it had,
+   `interrupted`, but only once the step that ran has ended ([runtime.md](../../runtime.md#after-a-restart)): the arrow is `ready`, or `outdated` by its badge, on the version it had,
    and Start, Stop and Uninstall run that version's steps. A kept manifest counts only for
    the version the row says is installed, so a row that moved on meanwhile (§10.2) is left
-   alone. It goes when the job is over. The badge is then re-derived from the row, as in
-   step 7. A bracket that fails from step 4 on but before its update began (staging replaced
+   alone. The kept manifest goes only when the update is recorded, when the installed manifest
+   is back on the row, or when the arrow is uninstalled or gone (an uninstall that fails keeps it). A restore that fails leaves it in the
+   job's folder, whatever becomes of the job, and the next start tries once more. It isn't
+   tried again in the same run, because a later try could overwrite the target a new update
+   has staged by then; only a job that is still `installing` is. The badge is then re-derived
+   from the row, as in step 7. A bracket that fails from step 4 on but before its update began (staging replaced
    the cache and then failed, a dependency the target gained fails to sync, `BeginUpdate` is
    refused, the caller gives up) restores the installed manifest the same way before it
    answers, inside the bracket and under a context of its own: no run began, so nothing
@@ -701,6 +705,9 @@ manifest back (step 8), and the next update runs the update steps again. That is
 quiver.core's own row is not special: its update run ends before the daemon is replaced
 (§10.3), so step 7 commits the target as for any row. If the swap then rolls back, the old
 build's boot adopts its own state (§10.2), which moves the row back onto what is running.
+When Core ended before the commit, the job is still `installing` at the next start. The row the start adopted is the
+fact then: nothing is recorded over it. The job is done when the row has the target's commit, and `interrupted` when it
+hasn't. The container says which row that is (`Lifecycle.StartJobs`); the lifecycle knows only that it was adopted.
 
 ---
 
@@ -821,12 +828,13 @@ The detached copy does the swap, the same on every OS:
 3. Moves the binary at the self path aside as `quiver.old-<n>` in the same directory, then
    puts the new one in its place.
 4. Starts the new daemon, detached, with the recorded arguments and its own environment, and
-   waits up to 30 s for `GET /v0/health`.
+   waits up to 30 s for `GET /v0/health`. A new daemon that answers `starting`, because the old
+   one hasn't let go of the folder yet, gets up to 60 s for that first, and its 30 s after it.
 5. If any step after the shutdown fails, puts the previous binary back and starts it again.
    The row is left outdated, which is correct: the update did not take.
 
-Processes the old daemon supervised are not its children, so they survive and are found
-detached by the new daemon (the same recovery as any restart). The aside is removed only once
+Processes the old daemon supervised are not its children, so they survive and are followed
+again by the new daemon (the same recovery as any restart). The aside is removed only once
 the new daemon is healthy, since it is the rollback; a crash in between leaves it for the next
 swap to clear. Steps are logged to `logs/self-update.log`.
 

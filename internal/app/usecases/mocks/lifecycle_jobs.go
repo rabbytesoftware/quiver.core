@@ -22,6 +22,14 @@ type MockLifecycleJobs struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	CancelJobFn func(
+		ctx context.Context,
+		id string,
+	) error
+	ForgetInstalledFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
 }
 
 func (m *MockLifecycleJobs) Install(
@@ -56,16 +64,19 @@ func (m *MockLifecycleJobs) Withdraw(
 	return nil
 }
 
-func (m *MockLifecycleJobs) MoveJob(
-	context.Context,
-	string,
-	int,
+func (m *MockLifecycleJobs) CancelJob(
+	ctx context.Context,
+	id string,
 ) error {
+	if m.CancelJobFn != nil {
+		return m.CancelJobFn(ctx, id)
+	}
 	return nil
 }
 
 func (m *MockLifecycleJobs) StartJobs(
 	context.Context,
+	domain.Namespace,
 ) {
 }
 
@@ -73,4 +84,13 @@ func (m *MockLifecycleJobs) StopJobs(
 	context.Context,
 ) error {
 	return nil
+}
+
+func (m *MockLifecycleJobs) ForgetInstalled(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if m.ForgetInstalledFn != nil {
+		m.ForgetInstalledFn(ctx, ns)
+	}
 }

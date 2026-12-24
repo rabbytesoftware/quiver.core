@@ -33,7 +33,7 @@ func TestReturnDTO_FailedStep_MatchesContract(
 	t *testing.T,
 ) {
 	contractexample.ContractExample(t, "testdata/contract/return_failed_step.json", dto.ReturnDTO{
-		ExecutionID: "41aa6d0e-58c3-4b92-a7f1-0c9e2d84b635", Method: "_install", Outcome: "failed",
+		ExecutionID: "41aa6d0e-58c3-4b92-a7f1-0c9e2d84b635", JobID: "5b0f8c1e-7d2a-4c36-9a51-e4d7b3f06a28", Method: "_install", Outcome: "failed",
 		Steps: []dto.StepProgressDTO{
 			{Index: 0, Status: "completed", Title: "Downloading", Type: "fetch"},
 			{
@@ -42,4 +42,29 @@ func TestReturnDTO_FailedStep_MatchesContract(
 			},
 		},
 	})
+}
+
+func TestReturnDTO_NamesTheJobItBelongsTo(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		jobID string
+		want  string
+	}{
+		"the run of a job":  {"job-1", `{"job_id":"job-1","method":"_install","outcome":"failed","steps":[]}`},
+		"a run without one": {"", `{"method":"_install","outcome":"failed","steps":[]}`},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			last := &domainRuntime.Return{Method: domain.MethodInstall, Outcome: domainRuntime.ExecutionOutcomeFailed, JobID: tc.jobID}
+			got := dto.ArrowRuntimeDTOFrom(domainRuntime.ArrowRuntime{LastReturn: last, LastSideReturn: last})
+
+			raw, err := json.Marshal([]*dto.ReturnDTO{got.LastReturn, got.LastSideReturn})
+
+			require.NoError(t, err)
+			assert.JSONEq(t, "["+tc.want+","+tc.want+"]", string(raw))
+		})
+	}
 }

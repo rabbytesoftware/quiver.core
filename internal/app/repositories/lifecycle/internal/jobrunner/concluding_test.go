@@ -49,7 +49,7 @@ func finishingHarness(
 	for _, err := range errs {
 		core.errs <- err
 	}
-	h.runner = jobrunner.New(h.queue, h.core, map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: core}, h.held, h.turns)
+	h.runner = jobrunner.New(h.queue, h.core, map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: core}, h.held, h.turns, h.core.Lives, h.core.SettleRows)
 	h.enqueue("a")
 	return h, core
 }

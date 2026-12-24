@@ -4,14 +4,15 @@ package crash_test
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/go-git/go-git/v5/storage/memory"
 	"github.com/stretchr/testify/suite"
 
-	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
@@ -24,146 +25,121 @@ func TestCrashIntegration(t *testing.T) {
 	suite.Run(t, new(CrashSuite))
 }
 
-const staysLong = `variables:
-  - name: SECONDS
-    type: string
-    default: "3600"
-targets:`
+func TestDaemon(
+	t *testing.T,
+) {
+	kit.RunDaemon(t)
+}
 
-func (s *CrashSuite) repoWhereItStays(
+func (s *CrashSuite) manifestFolder(
+	name string,
+	manifest string,
+) string {
+	folder := s.T().TempDir()
+	s.Require().NoError(os.WriteFile(filepath.Join(folder, name+".yaml"), []byte(manifest), 0o600))
+	return folder
+}
+
+func (s *CrashSuite) heldIn(
 	fixture string,
-	step string,
-) (ns string, storer *memory.Storage) {
-	content := string(kit.ReadFixture(s.T(), fixture+"/arrow.yaml"))
-	s.Require().Contains(content, step)
-	content = strings.NewReplacer(
-		step, "sleep ${SECONDS}",
-		"timeout: 10s", "timeout: 3700s",
-		"targets:", staysLong,
-	).Replace(content)
-	key := "quiver-test/" + fixture + "-crash"
-	storer = kit.BuildUpgradeRepo(s.T(), []byte(content))
-	s.Repos.Set(key, storer)
-	s.T().Cleanup(func() { s.Repos.Delete(key) })
-	return kit.NSFor(key, "v1"), storer
+) (manifest string, files *kit.FileServer, release func()) {
+	files = kit.NewFileServer(s.T())
+	url, release := files.ServeHalf("held", []byte("held until the test lets it go"))
+	manifest = string(kit.ReadFixture(s.T(), filepath.Join(fixture, "arrow.yaml")))
+	held := strings.NewReplacer("sleep 1 ", `curl -sf -o held "`+url+`" `, "timeout: 10s", "timeout: 120s")
+	return held.Replace(manifest), files, release
+}
+
+func (s *CrashSuite) requireInterrupted(
+	daemon *kit.Daemon,
+	ns string,
+	jobID string,
+	want domain.ArrowState,
+) {
+	job := kit.WaitForJob(s.T(), daemon.Client, jobID, kit.Finished)
+	s.Require().NotNil(job.Failure)
+	s.Equal("interrupted", job.Failure.Code)
+	runtime, err := daemon.GetRuntime(s.T().Context(), ns)
+	s.Require().NoError(err)
+	s.Equal(string(want), runtime.State)
+}
+
+func (s *CrashSuite) requireInstalled(
+	daemon *kit.Daemon,
+	ns string,
+	commit string,
+) dto.ArrowDetailDTO {
+	arrow, err := daemon.GetArrow(s.T().Context(), ns)
+	s.Require().NoError(err)
+	s.Require().Equal(commit, arrow.InstalledCommit)
+	return arrow
 }
 
 func (s *CrashSuite) TestCrash_MidInstall_Recovery() {
-	ns, _ := s.repoWhereItStays("tool-a-slow", "sleep 1 && echo installed-tool-a-slow")
-	home := s.T().TempDir()
+	manifest, files, release := s.heldIn("tool-a-slow")
+	defer release()
+	home, arrows := s.T().TempDir(), s.manifestFolder("slow", manifest)
+	ns := kit.NSFor("quiver-test/slow", "v1")
+	daemon := kit.StartDaemon(s.T(), home, arrows)
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), ns))
+	jobID := kit.Begin(s.T(), daemon.Client, ns, "install")
+	kit.WaitForStep(s.T(), daemon.Client, ns)
+	files.WaitHeld()
 
-	env1 := s.NewEnvWithHome(home)
-	tc1 := env1.TypedClient(s.T())
-	s.Equal(http.StatusCreated, tc1.Add(ns))
-	env1.WaitForListLen(s.T(), 1, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Install(ns, nil))
-	env1.WaitForState(s.T(), ns, domain.ArrowStateInstalling, 120*time.Second)
-	env1.CloseCrashing()
+	daemon.Kill()
 
-	env2 := s.NewEnvWithHome(home)
-	env2.WaitForState(s.T(), ns, domain.ArrowStateAbsent, 120*time.Second)
-	env2.Close()
+	s.requireInterrupted(kit.StartDaemon(s.T(), home, arrows), ns, jobID, domain.ArrowStateAbsent)
+	files.WaitDropped()
 }
 
 func (s *CrashSuite) TestCrash_MidUninstall_Recovery() {
-	ns, _ := s.repoWhereItStays("tool-a-slow", "sleep 1 && echo uninstalled-tool-a-slow")
-	home := s.T().TempDir()
+	manifest, files, release := s.heldIn("tool-a-slow")
+	defer release()
+	quickly := strings.Replace(manifest, "curl", "true || curl", 1)
+	s.Require().NotEqual(manifest, quickly)
+	home, arrows := s.T().TempDir(), s.manifestFolder("slow", quickly)
+	ns := kit.NSFor("quiver-test/slow", "v1")
+	daemon := kit.StartDaemon(s.T(), home, arrows)
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), ns))
+	kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, ns, "install"), kit.Finished)
+	_, _, err := daemon.ExecuteMethod(s.T().Context(), ns, "uninstall", nil)
+	s.Require().NoError(err)
+	kit.WaitForStep(s.T(), daemon.Client, ns)
+	files.WaitHeld()
 
-	env1 := s.NewEnvWithHome(home)
-	tc1 := env1.TypedClient(s.T())
-	s.Equal(http.StatusCreated, tc1.Add(ns))
-	env1.WaitForListLen(s.T(), 1, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Install(ns, nil))
-	env1.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
-	env1.WaitForIdleQueue(s.T())
-	s.Equal(http.StatusAccepted, tc1.Uninstall(ns, nil))
-	env1.WaitForState(s.T(), ns, domain.ArrowStateUninstalling, 120*time.Second)
-	env1.CloseCrashing()
+	daemon.Kill()
 
-	env2 := s.NewEnvWithHome(home)
-	env2.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
-	env2.Close()
+	kit.WaitForArrowState(s.T(), kit.StartDaemon(s.T(), home, arrows).Client, ns, domain.ArrowStateReady)
+	files.WaitDropped()
 }
 
 func (s *CrashSuite) TestCrash_MidUpdate_Recovery() {
-	home := s.T().TempDir()
-	ns, storer := s.repoWhereItStays("tool-with-update", "sleep 1 && echo updated")
+	manifest, _, release := s.heldIn("tool-with-update")
+	defer release()
+	before, after := s.manifestFolder("updating", manifest), s.manifestFolder("updating", manifest+"\n")
+	installedCommit, targetCommit := kit.SteadyCommit(s.T(), manifest), kit.SteadyCommit(s.T(), manifest+"\n")
+	s.Require().NotEqual(installedCommit, targetCommit)
+	home, ns := s.T().TempDir(), kit.NSFor("quiver-test/updating", "v1")
+	daemon := kit.StartDaemon(s.T(), home, before)
+	s.Require().NoError(daemon.AddArrow(s.T().Context(), ns))
+	kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, ns, "install"), kit.Finished)
+	s.requireInstalled(daemon, ns, installedCommit)
+	daemon.Kill()
+	daemon = kit.StartDaemon(s.T(), home, after)
+	jobID := kit.Begin(s.T(), daemon.Client, ns, "update")
+	kit.WaitForArrowState(s.T(), daemon.Client, ns, domain.ArrowStateUpdating)
 
-	env1 := s.NewEnvWithHome(home)
-	tc1 := env1.TypedClient(s.T())
-	s.Equal(http.StatusCreated, tc1.Add(ns))
-	env1.WaitForListLen(s.T(), 1, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Install(ns, nil))
-	env1.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
+	daemon.Kill()
+	daemon = kit.StartDaemon(s.T(), home, after)
 
-	var moved string
-	s.Repos.Mutate(func() { moved = kit.MoveTagToNewCommit(s.T(), storer, "v1") })
-	s.Equal(http.StatusAccepted, tc1.Execute(ns, "_update", nil))
-	env1.WaitForState(s.T(), ns, domain.ArrowStateUpdating, 120*time.Second)
-	env1.CloseCrashing()
-
-	env2 := s.NewEnvWithHome(home)
-	tc2 := env2.TypedClient(s.T())
-	env2.WaitForState(s.T(), ns, domain.ArrowStateOutdated, 120*time.Second)
-
-	env2.WaitForIdleQueue(s.T())
-	s.Equal(http.StatusAccepted, tc2.Execute(ns, "_update", map[string]string{"SECONDS": "0"}))
-	kit.WaitForDetail(s.T(), tc2, ns, "the next update installed the moved commit", 120*time.Second,
-		func(d dto.ArrowDetailDTO, status int) bool {
-			return status == http.StatusOK &&
-				d.InstalledCommit == moved &&
-				d.Available == nil &&
-				d.State == string(domain.ArrowStateReady)
-		},
-	)
-	env2.Close()
-}
-
-// TestCrash_Running_AlivePID_Recovery: env closes while service-running is in running state
-// but WITHOUT killing the OS process (CloseWithoutKilling).
-// env2 opens with the same home — recoverTransients detects the PID is alive → detached.
-func (s *CrashSuite) TestCrash_Running_AlivePID_Recovery() {
-	home := s.T().TempDir()
-
-	env1 := s.NewEnvWithHome(home)
-	tc1 := env1.TypedClient(s.T())
-	s.Equal(http.StatusCreated, tc1.Add(kit.NSFor("quiver-test/service-running", "v1")))
-	env1.WaitForListLen(s.T(), 1, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Install(kit.NSFor("quiver-test/service-running", "v1"), nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateReady, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Execute(kit.NSFor("quiver-test/service-running", "v1"), "start", nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateRunning, 120*time.Second)
-	env1.WaitForActivePID(s.T(), kit.NSFor("quiver-test/service-running", "v1"), 120*time.Second)
-	env1.CloseWithoutKilling()
-
-	env2 := s.NewEnvWithHome(home)
-	env2.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateDetached, 120*time.Second)
-	env2.Close()
-}
-
-// TestCrash_Detached_StopTerminatesProcess: env closes without killing a running process (detached).
-// env2 opens, finds the process detached, then calls Stop → process is killed → ready.
-func (s *CrashSuite) TestCrash_Detached_StopTerminatesProcess() {
-	home := s.T().TempDir()
-
-	env1 := s.NewEnvWithHome(home)
-	tc1 := env1.TypedClient(s.T())
-	s.Equal(http.StatusCreated, tc1.Add(kit.NSFor("quiver-test/service-running", "v1")))
-	env1.WaitForListLen(s.T(), 1, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Install(kit.NSFor("quiver-test/service-running", "v1"), nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateReady, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Execute(kit.NSFor("quiver-test/service-running", "v1"), "start", nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateRunning, 120*time.Second)
-	env1.WaitForActivePID(s.T(), kit.NSFor("quiver-test/service-running", "v1"), 120*time.Second)
-	env1.CloseWithoutKilling()
-
-	env2 := s.NewEnvWithHome(home)
-	tc2 := env2.TypedClient(s.T())
-	env2.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateDetached, 120*time.Second)
-
-	s.Equal(http.StatusAccepted, tc2.Stop(kit.NSFor("quiver-test/service-running", "v1")))
-	env2.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateReady, 120*time.Second)
-	env2.Close()
+	s.requireInterrupted(daemon, ns, jobID, domain.ArrowStateOutdated)
+	s.requireInstalled(daemon, ns, installedCommit)
+	release()
+	again := kit.WaitForJob(s.T(), daemon.Client, kit.Begin(s.T(), daemon.Client, ns, "update"), kit.Finished)
+	s.Equal("done", again.Stage, "%+v", again.Failure)
+	updated := s.requireInstalled(daemon, ns, targetCommit)
+	s.Nil(updated.Available)
+	s.Equal(string(domain.ArrowStateReady), updated.State)
 }
 
 // TestCrash_SIGTERMDuringInstall: graceful shutdown (SIGTERM equivalent) while
@@ -186,26 +162,5 @@ func (s *CrashSuite) TestCrash_SIGTERMDuringInstall() {
 	s.Equal(http.StatusOK, status)
 	s.NotEqual(string(domain.ArrowStateInstalling), detail.State,
 		"arrow must not be stuck in installing after graceful shutdown, got: %s", detail.State)
-	env2.Close()
-}
-
-func (s *CrashSuite) TestCrash_MidStop_Recovery() {
-	ns, _ := s.repoWhereItStays("service-stopping-slow", "sleep 1")
-	home := s.T().TempDir()
-
-	env1 := s.NewEnvWithHome(home)
-	tc1 := env1.TypedClient(s.T())
-	s.Equal(http.StatusCreated, tc1.Add(ns))
-	env1.WaitForListLen(s.T(), 1, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Install(ns, nil))
-	env1.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Execute(ns, "execute", nil))
-	env1.WaitForState(s.T(), ns, domain.ArrowStateRunning, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Stop(ns))
-	env1.WaitForState(s.T(), ns, domain.ArrowStateStopping, 120*time.Second)
-	env1.CloseCrashing()
-
-	env2 := s.NewEnvWithHome(home)
-	env2.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
 	env2.Close()
 }

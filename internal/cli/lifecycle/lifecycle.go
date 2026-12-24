@@ -35,34 +35,21 @@ func MatchesMethod(recorded, invoked string) bool {
 	return strings.EqualFold(r, i)
 }
 
-// Wait consumes runtime events until the invoked method completes. previous
-// is the arrow's last return read before the method was invoked, nil when it
-// had none or it could not be read: a return that is still that one belongs
-// to an earlier run, even of the same method, and is never this run's end.
-// onEvent, when non-nil, observes every event (for rendering). It errors when
-// the stream ends without a terminal event or ctx expires.
 func Wait(
 	ctx context.Context,
 	events <-chan apidto.ArrowRuntimeDTO,
 	method string,
-	previous *apidto.ReturnDTO,
+	previous apidto.ArrowRuntimeDTO,
 	onEvent func(apidto.ArrowRuntimeDTO),
 ) (Result, error) {
-	w := waiter{method: method, previous: previous}
+	w := waiter{method: method, previous: previous, onEvent: onEvent}
 	for {
-		select {
-		case <-ctx.Done():
-			return Result{}, fmt.Errorf("lifecycle: waiting for %s: %w", method, ctx.Err())
-		case evt, open := <-events:
-			if !open {
-				return Result{}, fmt.Errorf("lifecycle: event stream closed before %s completed", method)
-			}
-			if onEvent != nil {
-				onEvent(evt)
-			}
-			if res, done := w.terminal(evt); done {
-				return res, nil
-			}
+		evt, err := w.next(ctx, events)
+		if err != nil {
+			return Result{}, err
+		}
+		if res, done := w.terminal(evt); done {
+			return res, nil
 		}
 	}
 }
@@ -70,62 +57,103 @@ func Wait(
 func ResultOf(
 	runtime apidto.ArrowRuntimeDTO,
 	method string,
-	previous *apidto.ReturnDTO,
+	previous apidto.ArrowRuntimeDTO,
 ) (res Result, ran bool) {
-	return (&waiter{method: method, previous: previous}).resultOf(runtime)
+	return (&waiter{method: method, previous: previous}).terminal(runtime)
 }
 
 type waiter struct {
 	method   string
-	previous *apidto.ReturnDTO
-	began    bool
+	previous apidto.ArrowRuntimeDTO
+	onEvent  func(
+		apidto.ArrowRuntimeDTO,
+	)
+	began bool
+}
+
+func (w *waiter) next(
+	ctx context.Context,
+	events <-chan apidto.ArrowRuntimeDTO,
+) (apidto.ArrowRuntimeDTO, error) {
+	select {
+	case <-ctx.Done():
+		return apidto.ArrowRuntimeDTO{}, fmt.Errorf("lifecycle: waiting for %s: %w", w.method, ctx.Err())
+	case evt, open := <-events:
+		return w.received(evt, open)
+	}
+}
+
+func (w *waiter) received(
+	evt apidto.ArrowRuntimeDTO,
+	open bool,
+) (apidto.ArrowRuntimeDTO, error) {
+	if !open {
+		return evt, fmt.Errorf("lifecycle: event stream closed before %s completed", w.method)
+	}
+	w.began = w.began || RunOf(evt, w.method) != nil
+	if w.onEvent != nil {
+		w.onEvent(evt)
+	}
+	return evt, nil
 }
 
 func (w *waiter) terminal(
-	event apidto.ArrowRuntimeDTO,
+	evt apidto.ArrowRuntimeDTO,
 ) (Result, bool) {
-	if event.ActiveRun != nil {
-		w.began = w.began || MatchesMethod(event.ActiveRun.Method, w.method)
-		return Result{}, false
+	if w.isEnd(evt.LastSideReturn, w.previous.LastSideReturn) {
+		return resultOf(evt.State, evt.LastSideReturn), true
 	}
-	return w.resultOf(event)
+	if !w.isGoing(evt.ActiveRun) && w.isEnd(evt.LastReturn, w.previous.LastReturn) {
+		return resultOf(evt.State, evt.LastReturn), true
+	}
+	return Result{}, false
 }
 
-func (w *waiter) resultOf(
-	event apidto.ArrowRuntimeDTO,
-) (Result, bool) {
-	ended := event.LastReturn
-	if ended == nil || !MatchesMethod(ended.Method, w.method) || !w.isNew(ended) {
-		return Result{}, false
-	}
-	return Result{
-		Outcome:    ended.Outcome,
-		State:      event.State,
-		Steps:      ended.Steps,
-		FailedStep: failedStepOf(ended.Steps),
-	}, true
-}
-
-func failedStepOf(
-	steps []apidto.StepProgressDTO,
-) *apidto.StepProgressDTO {
-	failed := slices.IndexFunc(steps, func(step apidto.StepProgressDTO) bool { return step.Status == "failed" })
-	if failed < 0 {
-		return nil
-	}
-	return &steps[failed]
-}
-
-func (w *waiter) isNew(
-	ret *apidto.ReturnDTO,
+func (w *waiter) isGoing(
+	run *apidto.RunRecordDTO,
 ) bool {
-	if w.previous == nil {
-		return true
+	return run != nil && MatchesMethod(run.Method, w.method)
+}
+
+func (w *waiter) isEnd(
+	ret *apidto.ReturnDTO,
+	previous *apidto.ReturnDTO,
+) bool {
+	if ret == nil || !MatchesMethod(ret.Method, w.method) {
+		return false
 	}
-	if ret.ExecutionID != w.previous.ExecutionID {
+	if previous == nil || ret.ExecutionID != previous.ExecutionID {
 		return true
 	}
 	return ret.ExecutionID == "" && w.began
+}
+
+func RunOf(
+	evt apidto.ArrowRuntimeDTO,
+	method string,
+) *apidto.RunRecordDTO {
+	for _, run := range []*apidto.RunRecordDTO{evt.SideRun, evt.ActiveRun} {
+		if run != nil && MatchesMethod(run.Method, method) {
+			return run
+		}
+	}
+	return nil
+}
+
+func resultOf(
+	state string,
+	ret *apidto.ReturnDTO,
+) Result {
+	res := Result{Outcome: ret.Outcome, State: state, Steps: ret.Steps}
+	failed := slices.IndexFunc(ret.Steps, func(
+		step apidto.StepProgressDTO,
+	) bool {
+		return step.Status == "failed"
+	})
+	if failed >= 0 {
+		res.FailedStep = &ret.Steps[failed]
+	}
+	return res
 }
 
 // UntitledStep is rendered when a manifest step has no title.

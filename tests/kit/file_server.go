@@ -11,18 +11,13 @@ import (
 	"testing"
 )
 
-type servedFile struct {
-	content []byte
-	mark    string
-	open    chan struct{}
-}
-
 type FileServer struct {
 	mu      sync.Mutex
 	url     string
 	ranges  bool
 	files   map[string]servedFile
 	asked   map[string][]string
+	held    chan struct{}
 	dropped chan struct{}
 	stopped chan struct{}
 }
@@ -33,7 +28,7 @@ func NewFileServer(
 	t.Helper()
 	server := &FileServer{
 		ranges: true, files: map[string]servedFile{}, asked: map[string][]string{},
-		dropped: make(chan struct{}, 1), stopped: make(chan struct{}),
+		held: make(chan struct{}, 1), dropped: make(chan struct{}, 1), stopped: make(chan struct{}),
 	}
 	listening := httptest.NewServer(server)
 	server.url = listening.URL
@@ -76,11 +71,17 @@ func (f *FileServer) put(
 	return f.url + "/" + name
 }
 
-func (f *FileServer) drop() {
+func signal(
+	told chan<- struct{},
+) {
 	select {
-	case f.dropped <- struct{}{}:
+	case told <- struct{}{}:
 	default:
 	}
+}
+
+func (f *FileServer) WaitHeld() {
+	<-f.held
 }
 
 func (f *FileServer) WaitDropped() {
@@ -142,11 +143,12 @@ func (f *FileServer) send(
 	half := max(from, len(file.content)/2)
 	_, _ = w.Write(file.content[from:half])
 	_ = http.NewResponseController(w).Flush()
+	signal(f.held)
 	select {
 	case <-file.open:
 		_, _ = w.Write(file.content[half:])
 	case <-r.Context().Done():
-		f.drop()
+		signal(f.dropped)
 	case <-f.stopped:
 	}
 }

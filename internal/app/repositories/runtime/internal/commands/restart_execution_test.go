@@ -41,7 +41,7 @@ func TestRestartExecution_CurrentExecution_ResetsStepsKeepsRun(
 		Error:       new(string),
 	})
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "exec-1", PID: 42})
+	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "exec-1", Process: started(42)})
 	require.NoError(t, err)
 
 	fresh := []domainStep.Step{domainStep.NewFetchStep("new", "https://x/a", "a", "sha256:bb", "1m", true)}
@@ -106,4 +106,12 @@ func TestRestartExecution_KeepsThePortsAndWhoStartedIt(
 
 	run.Steps = []domainRuntime.StepProgress{}
 	assert.Equal(t, domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateRunning, Execution: &run}, got)
+}
+
+func TestRestartExecution_WithARunBeside_CarriesItAndTheProcess(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateInstalling, domain.MethodInstall)
+
+	assertCarriesTheRunBeside(t, row, commands.RestartExecution{Namespace: testNs(), ExecutionID: "main"}, heldProcess())
 }

@@ -71,7 +71,8 @@ func (l *library) removal() rowremoval.RowRemoval {
 			return l.extensions, l.errorIf("extensions")
 		},
 	}}
-	return rowremoval.New(arrow, graph, runtime, lifecycle.New(arrow, runtime, graph, &l.queue, ""))
+	lc, _ := lifecycle.New(arrow, runtime, graph, &l.queue, "")
+	return rowremoval.New(arrow, graph, runtime, lc)
 }
 
 func lastRun(

@@ -66,10 +66,9 @@ func (r *Removal) takeFrom(
 	if err != nil {
 		return nil, fmt.Errorf("remove the extensions of %s: %w", parent, err)
 	}
-	if err := r.cancelFamily(ctx, parent, linked, holder); err != nil {
-		return nil, err
-	}
-	return r.turns.AwaitToUninstall(ctx, parent, linked)
+	return r.turns.AwaitToUninstall(ctx, parent, linked, func(ctx context.Context) error {
+		return r.cancelFamily(ctx, parent, linked, holder)
+	})
 }
 
 func (r *Removal) cancelFamily(

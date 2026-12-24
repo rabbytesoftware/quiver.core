@@ -130,7 +130,7 @@ var transitions = map[ArrowState][]ArrowState{
 	ArrowStateAbsent:       {ArrowStateReady},
 	ArrowStateReady:        {ArrowStateRunning, ArrowStateInstalling, ArrowStateUninstalling, ArrowStateUpdating, ArrowStateOutdated},
 	ArrowStateRunning:      {ArrowStateStopping, ArrowStateDetached},
-	ArrowStateStopping:     {ArrowStateReady, ArrowStateDraining},
+	ArrowStateStopping:     {ArrowStateReady, ArrowStateDraining, ArrowStateDetached},
 	ArrowStateDraining:     {ArrowStateReady},
 	ArrowStateDetached:     {ArrowStateReady, ArrowStateStopping, ArrowStateRunning},
 	ArrowStateInstalling:   {ArrowStateReady, ArrowStateAbsent},

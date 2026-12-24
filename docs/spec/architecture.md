@@ -18,7 +18,7 @@ flowchart TD
     internal["internal/internal.go<br/>DI container"]
     api["api/<br/>HTTP + WebSocket delivery"]
     app["app/<br/>orchestration: usecases + repositories + hub"]
-    engine["engine/<br/>business engines: manifold, vault, wizard, deptree, netbridge, requirements"]
+    engine["engine/<br/>business engines: manifold, vault, wizard, transcript, deptree, netbridge, requirements"]
     adapter["adapter/<br/>event store + read-model store backends"]
     core["core/<br/>config, paths, metadata, logger, fns"]
     domain["domain/<br/>pure types and state machines"]
@@ -62,13 +62,43 @@ Engines are independent business components. The `engine.Container` holds one in
 | `manifold` | Resolves remote namespaces — fetches raw manifests, translates, compiles per-OS targets, validates against the ruleset. | [manifold.md](manifold.md) |
 | `vault` | Per-namespace workdir allocation and TTL-bounded manifest cache on disk. Sweeps stale entries. | [vault.md](vault.md) |
 | `wizard` | Sequential step execution (run, fetch, extract, portable, signal, dependencies) with event emission and graceful shutdown; places and removes an arrow's `expose` entries on the OS as the `expose`/`unexpose` steps of its runs, and reports/sets up `PATH`. | [wizard.md](wizard.md), [runtime.md](runtime.md) |
+| `transcript` | Keeps what each method of an arrow prints: its newest run, no bigger than `output.max_bytes`, and reads, follows, renames and removes it. Knows nothing about arrow states. | [below](#where-output-lives) |
 | `deptree` | DFS topological sort over a transitive dependency graph with cycle detection. | [deptree.md](deptree.md) |
 | `netbridge` | Asynx-backed dynamic port allocation with best-effort UPnP/NAT-PMP forwarding. | [netbridge.md](netbridge.md) |
 | `requirements` | OS, CPU, memory, and disk validation against an arrow's declared requirement block. **TODO — package exists but is not wired into the engine container or any usecase yet.** | — |
 
-Engines that need event sourcing (`netbridge`) hold their own private Asynx aggregate inside their `internal/` subtree. The other engines are stateless, save for the on-disk cache in `vault`.
+Engines that need event sourcing (`netbridge`) hold their own private Asynx aggregate inside their `internal/` subtree. The other engines are stateless, save for what `vault` and `transcript` keep on disk.
 
-`manifold` decomposes internally into resolver (remote fetch), translator (YAML/markdown → typed model), compiler (OS target compilation), ruleset (validation), the ref lister behind ref snapshots, and two subengines with a thin public root each: `versioning` (the ref-snapshot cache and pure selector / channel / drift / admission functions over a snapshot) and `fletcher` (manifests synthesized from release assets). `wizard` decomposes into a runtime layer (process spawn, signal, alive checks), per-step-type handlers, and the shelf (OS entry placement and `PATH`), reached only through its `expose`/`unexpose` steps and `PathStatus`/`SetupPath`.
+### Where output lives
+
+`~/.quiver/output/<encoded namespace>/<method>/`, one folder for each method. The files in it are named by the run they belong to:
+
+| File | What it is |
+|------|------------|
+| `latest.json` | Which run is the newest one. It is written aside and renamed over the old one, so it is always whole |
+| `<run>.log` | What the run printed last. The program itself writes to it, opened for appending |
+| `<run>.old` | The older half. It is there, if empty, as soon as text was removed, so that alone says that the output is cut |
+| `<run>.old-<n>` | The end of `<run>.log` from its byte `<n>` on, copied before the file is emptied |
+| `<run>.tmp` | The beginning of such a copy |
+| `<run>.json` | Who may still print into the run: the processes of its program, by number and birth |
+
+When `<run>.log` holds half of `output.max_bytes` (10 MB by default), a new half begins, in one order: the end of it is copied to `<run>.tmp`, that is renamed to `<run>.old-<n>`, what was printed meanwhile is added, the file is emptied, because the program goes on writing to the same one, and `<run>.old-<n>` is renamed to `<run>.old`. What is printed while the end is copied comes on top of the limit until the next half begins. Reading joins the older half and the file. Those who read wait only from the adding on.
+
+The names tell a start how far Core came. A `<run>.tmp` is removed. When `<run>.log` ends before the end of a `<run>.old-<n>`, it was emptied, and that becomes the older half. When it doesn't, nobody can tell whether it was emptied and filled again since, so the file stays as it is and an empty older half says that the output is cut. That is so on the next tick at the latest, because such a file is always over its half.
+
+When the end can't be copied, on a full disk for example, an empty `<run>.old-<n>` takes its place, so that the limit holds and the output says that it is cut. When not even that can be made, or the file can't be emptied, all of it stays and the next tick tries again: text is never removed without a sign of it, but for what is printed in the instant below.
+
+What fails on a tick is tried again on the next, and logged once until a trim or a note has worked in between.
+
+**A run owns its files.** A new run of the method gets files of its own and becomes the newest one. The files of the run before it are removed when its last reader is done, so somebody who still reads it reads it to its end, and Windows, which refuses to remove a file that is open, has nothing to refuse. What couldn't be removed is tried again with every tick, and a start of a method removes every run that `latest.json` doesn't name.
+
+**A run whose program still prints stays until it stops.** A program that a step left behind, or a browser that is left alone, goes on writing to the file of its run. Unlinking that file wouldn't stop it, and on macOS and Linux it would fill the disk where nobody sees it. So the runtime repository notes the processes of a run with the engine as they become known (`NoteWriters`), and a run that was replaced or whose arrow was removed is only leaving while one of them still runs: every tick keeps it to `output.max_bytes`, and it is deleted once its last reader is done and its last writer has ended. The note is in the run's own `<run>.json`, so this goes on after a restart of Core too. It holds for a process that Core has noted: one that Core never saw, because whoever started it had ended before Core looked, for example, is in no note, and the files of the run then go as if nobody printed into them.
+
+A line written in the instant between the copy and the emptying can be lost. Only a program that prints more than half the limit in one run can meet this. While Core is away nothing keeps the limit; it is kept again from the moment the run is followed.
+
+`transcript.go` holds the interface, `internal/archive/` which run is the newest one and when a run's files go, `internal/recording/` the two halves of one run, `internal/reading/` following it, and `internal/note/` the small files beside them. Only the runtime repository holds the engine.
+
+`manifold` decomposes internally into resolver (remote fetch), translator (YAML/markdown → typed model), compiler (OS target compilation), ruleset (validation), the ref lister behind ref snapshots, and two subengines with a thin public root each: `versioning` (the ref-snapshot cache and pure selector / channel / drift / admission functions over a snapshot) and `fletcher` (manifests synthesized from release assets). `wizard` decomposes into a runtime layer (starting processes, naming them, ending them), per-step-type handlers, and the shelf (OS entry placement and `PATH`), reached only through its `expose`/`unexpose` steps and `PathStatus`/`SetupPath`.
 
 ---
 
@@ -243,7 +273,10 @@ For the full type catalog see [domain.md](domain.md). For namespaces and `namesp
 | `core/metadata` | Embedded `metadata.yaml` with version, paths template (`{{home}}/state/events`, etc.), and platform table for resolving raw URLs (GitHub, GitLab, Bitbucket). |
 | `core/paths` | Concrete on-disk path resolution with per-path mutex on `MkdirAll`. Bridges metadata templates to absolute paths (`Events()`, `Store()`, `Namespaces()`, `Logs()`, plus `*At(homeDir)` variants for tests). |
 | `core/logger` | `slog` initialization. Stderr-only when disabled; rotating file under `logs/Quiver.log` plus stdout when enabled. |
-| `core/shutdown` | Bounded release of what a process holds: `Sequence` and `Split` run ordered phases, `Share` is a part of the time a context has left, and `Group` owns background work, so a stop refuses more of it, cancels what runs and waits for it. Its `Wait` refuses more too, but lets what runs finish. |
+| `core/shutdown` | Bounded release of what a process holds: `Sequence` and `Split` run ordered phases, `Share` is a part of the time a context has left, and `Group` owns background work, so a stop refuses more of it, cancels what runs and waits for it. Work started with `Linger` gets half of the time a stop has before it is cancelled. `Wait` refuses more too, but lets what runs finish. |
+| `core/starter` | Who started this Core: reads the id out of `QUIVER_STARTED_BY`, takes the variable out of the environment at once, and makes the environment that hands it on to the Core an update starts. |
+| `core/tick` | Waiting for the next tick or for a length of time, until a context ends. |
+| `core/filelock` | An exclusive lock on a file that the system lets go of when its process ends. The file names who held it last. |
 | `core/turn` | `Turn[K]` lets work on one key wait for the work before it on the same key, for as long as its context allows. Work on two keys never waits for each other. |
 | `core/fns` | FetchNShare — strategy-dispatched filesystem and HTTP I/O (`Read`, `Write`, `Download`, `Fetch`, `Copy`, etc.). Local strategy for paths, remote strategy for `http://` and `https://` URLs. |
 
@@ -301,7 +334,7 @@ The binary is a single Cobra command tree. `quiver daemon` is the only subcomman
 Configuration sources are layered:
 
 1. `internal/core/metadata/metadata.yaml` is embedded at compile time. It declares paths templates (`{{home}}/state/events`, `{{home}}/vault`, etc.), platform raw-URL templates, and product identity. The `home` field has an OS-aware default (`~/.quiver` on Unix, `{{PROFILE}}\Documents\.quiver` on Windows).
-2. `internal/core/config/default.yaml` is also embedded — it provides defaults for `api.host`, `api.port`, `manifold.fetch_timeout`, `vault.sweep_interval`, `vault.ttl`, `netbridge`, `logger`, and `arrows.auto_retry`.
+2. `internal/core/config/default.yaml` is also embedded — it provides defaults for `api.host`, `api.port`, `manifold.fetch_timeout`, `vault.sweep_interval`, `vault.ttl`, `netbridge`, `logger`, `arrows.auto_retry`, `arrows.app_watch_interval` (how often Core looks for apps opened outside Quiver; `5s`, and `0s` turns it off) and `output.max_bytes` (the most Core keeps of what one method prints; `10485760`).
 3. At process start, `config.Get()` overlays any present fields from `~/.quiver/config.yaml` (resolved via `metadata.GetConfigPath()`) onto the embedded defaults. Missing fields keep their embedded values.
 
 Path resolution is centralized in `core/paths`. Every component asks `paths.Events()`, `paths.Store()`, `paths.Namespaces()`, etc. — never `os.MkdirAll` or string concatenation. Per-path mutexes serialize concurrent first-time creation across goroutines.

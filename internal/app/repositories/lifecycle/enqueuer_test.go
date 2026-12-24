@@ -263,7 +263,7 @@ func TestEnqueue_AQueueThatCannotBeWritten(
 	t *testing.T,
 ) {
 	rt := runtimeIn(&arrowState{state: domain.ArrowStateAbsent})
-	lc := lifecycle.New(cataloguedArrow(), rt, &mocks.MockGraph{}, brokenQueue{jobQueue: openQueue(t)}, t.TempDir())
+	lc, _ := lifecycle.New(cataloguedArrow(), rt, &mocks.MockGraph{}, brokenQueue{jobQueue: openQueue(t)}, t.TempDir())
 
 	job, queued, err := lc.Install(t.Context(), row, nil)
 
@@ -314,14 +314,20 @@ func TestInstall_AClientThatLeavesWhileAJobIsOpenIsMarkedAllTheSame(
 ) {
 	arrow, marked := cataloguedArrow(), make(chan error, 2)
 	h := newLifecycle(t, arrow, runtimeIn(&arrowState{state: domain.ArrowStateAbsent}), &mocks.MockGraph{})
-	arrow.MarkUserInstalledFn = func(ctx context.Context, _ domain.Namespace) error {
+	arrow.MarkUserInstalledFn = func(
+		ctx context.Context,
+		_ domain.Namespace,
+	) error {
 		marked <- ctx.Err()
 		return nil
 	}
 	_, _, err := h.lc.Install(t.Context(), row, nil)
 	require.NoError(t, err)
 	client, leave := context.WithCancel(t.Context())
-	arrow.ExistsFn = func(context.Context, domain.Namespace) (bool, error) {
+	arrow.ExistsFn = func(
+		context.Context,
+		domain.Namespace,
+	) (bool, error) {
 		leave()
 		return true, nil
 	}

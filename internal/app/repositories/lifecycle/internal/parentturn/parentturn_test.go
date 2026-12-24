@@ -164,9 +164,9 @@ func TestAwaitToUninstall(
 	giveUp()
 	taken := make(chan func(), 1)
 
-	_, waited := turns.AwaitToUninstall(gone, server, nil)
+	_, waited := turns.AwaitToUninstall(gone, server, nil, atOnce)
 	go func() {
-		done, err := turns.AwaitToUninstall(t.Context(), server, nil)
+		done, err := turns.AwaitToUninstall(t.Context(), server, nil, atOnce)
 		assert.NoError(t, err)
 		taken <- done
 	}()
@@ -226,7 +226,7 @@ func TestAwaitToUninstall_GoesBeforeTheJobsOfItsFamily(
 		leave, _, err := turns.Enter(t.Context(), jobOf(maps, downloadjob.VerbInstall))
 		require.NoError(t, err)
 		go func() {
-			done, _ := turns.AwaitToUninstall(t.Context(), server, []domain.Namespace{maps, skins})
+			done, _ := turns.AwaitToUninstall(t.Context(), server, []domain.Namespace{maps, skins}, atOnce)
 			taken <- done
 		}()
 		synctest.Wait()
@@ -250,4 +250,116 @@ func TestEnter_ALinkThatCannotBeRead(
 
 	require.ErrorIs(t, err, assert.AnError)
 	assert.False(t, entered)
+}
+
+func atOnce(
+	context.Context,
+) error {
+	return nil
+}
+
+func installingMaps(
+	t *testing.T,
+	turns *parentturn.ParentTurn,
+) (leave func()) {
+	t.Helper()
+	leave, entered, err := turns.Enter(t.Context(), jobOf(maps, downloadjob.VerbInstall))
+	require.NoError(t, err)
+	require.True(t, entered)
+	return leave
+}
+
+func TestAwaitToUninstall_AnotherUninstallIsRefusedWhileOneWaits(
+	t *testing.T,
+) {
+	turns := turnsOf()
+	defer installingMaps(t, turns)()
+	busy := apperrors.NewFamilyBusy("uninstall", server, domain.ArrowStateUninstalling)
+
+	_, err := turns.AwaitToUninstall(t.Context(), server, nil, func(ctx context.Context) error {
+		_, _, taken := turns.TakeToUninstall(server, nil)
+		_, awaited := turns.AwaitToUninstall(ctx, server, nil, atOnce)
+		assert.Equal(t, []error{busy, busy}, []error{taken, awaited})
+		assert.True(t, turns.IsLeaving(server))
+		return assert.AnError
+	})
+
+	require.ErrorIs(t, err, assert.AnError)
+	assert.False(t, turns.IsLeaving(server))
+}
+
+func TestAwaitToUninstall_HasItsPlaceBeforeItPrepares(
+	t *testing.T,
+) {
+	turns := turnsOf()
+	leave := installingMaps(t, turns)
+
+	done, err := turns.AwaitToUninstall(t.Context(), server, nil, func(ctx context.Context) error {
+		leave()
+		free, err := turns.IsFree(ctx, jobOf(skins, downloadjob.VerbInstall))
+		assert.False(t, free)
+		return err
+	})
+
+	require.NoError(t, err)
+	done()
+}
+
+func TestJoin_TheJobBelongsToItsNewParent(
+	t *testing.T,
+) {
+	turns, linked := turnsOf(), []domain.Namespace{}
+	defer installingMaps(t, turns)()
+	link := func() error {
+		linked = append(linked, olderServer)
+		return nil
+	}
+
+	require.NoError(t, turns.Join(maps, olderServer, link))
+
+	assert.Equal(t, []domain.Namespace{olderServer}, linked)
+	_, holder, busy := turns.TakeToUninstall(olderServer, nil)
+	assert.Equal(t, maps, holder)
+	require.ErrorIs(t, busy, apperrors.ErrStateViolation)
+	_, _, err := turns.TakeToUninstall(server, nil)
+	require.NoError(t, err)
+}
+
+func TestJoin_AnUninstallOfTheFormerParentGoesOn(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		turns, taken := turnsOf(), make(chan func(), 1)
+		defer installingMaps(t, turns)()
+		go func() {
+			done, _ := turns.AwaitToUninstall(t.Context(), server, []domain.Namespace{maps}, atOnce)
+			taken <- done
+		}()
+		synctest.Wait()
+		require.Empty(t, taken)
+
+		require.NoError(t, turns.Join(maps, olderServer, func() error { return nil }))
+
+		(<-taken)()
+	})
+}
+
+func TestJoin_AParentThatLeaves(
+	t *testing.T,
+) {
+	turns := turnsOf()
+	leave := installingMaps(t, turns)
+	defer leave()
+	done, _, err := turns.TakeToUninstall(olderServer, nil)
+	require.NoError(t, err)
+	neverLinked := func() error { return assert.AnError }
+
+	refused := turns.Join(maps, olderServer, neverLinked)
+	unwritten := turns.Return(maps, olderServer, neverLinked)
+	done()
+	afterwards := turns.Join(maps, olderServer, func() error { return nil })
+
+	assert.Equal(t, apperrors.NewFamilyBusy("install", olderServer, domain.ArrowStateUninstalling), refused)
+	require.ErrorIs(t, unwritten, assert.AnError)
+	require.NoError(t, afterwards)
 }

@@ -302,7 +302,8 @@ func TestRetireUnneeded(
 		family := newFamily()
 		removing := family.removal()
 
-		removing.RetireUnneeded(t.Context(), server, func(context.Context) bool { return isUnneeded }, family.leave)
+		look := func(context.Context) (bool, error) { return isUnneeded, nil }
+		require.NoError(t, removing.RetireUnneeded(t.Context(), server, look, family.leave))
 
 		require.NoError(t, removing.Drain(t.Context()))
 		assert.Equal(t, isUnneeded, len(family.recorded()) == 1)
@@ -317,12 +318,12 @@ func TestRetireUnneeded_WaitsForTheTurnAndLooksThen(
 	done, _, err := turns.TakeToUninstall(server, nil)
 	require.NoError(t, err)
 	looked := make(chan struct{})
-	isUnneeded := func(context.Context) bool {
+	isUnneeded := func(context.Context) (bool, error) {
 		close(looked)
-		return true
+		return true, nil
 	}
 
-	removing.RetireUnneeded(t.Context(), server, isUnneeded, family.leave)
+	require.ErrorIs(t, removing.RetireUnneeded(t.Context(), server, isUnneeded, family.leave), apperrors.ErrStateViolation)
 	assert.Empty(t, looked)
 	assert.Empty(t, family.recorded())
 	done()
@@ -340,13 +341,13 @@ func TestRetireUnneeded_AShutdownComesFirst(
 	done, _, err := turns.TakeToUninstall(server, nil)
 	require.NoError(t, err)
 	defer done()
-	needed := func(context.Context) bool { return true }
-	removing.RetireUnneeded(t.Context(), server, needed, family.leave)
+	needed := func(context.Context) (bool, error) { return true, nil }
+	require.ErrorIs(t, removing.RetireUnneeded(t.Context(), server, needed, family.leave), apperrors.ErrStateViolation)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	require.Error(t, removing.Drain(ctx))
-	removing.RetireUnneeded(t.Context(), server, needed, family.leave)
+	require.ErrorIs(t, removing.RetireUnneeded(t.Context(), server, needed, family.leave), apperrors.ErrInterrupted)
 
 	assert.Empty(t, family.recorded())
 }

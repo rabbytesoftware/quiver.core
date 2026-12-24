@@ -65,7 +65,23 @@ func TestInstallAwaited_AnotherJobInstallsIt(
 	}{
 		{"its run ends well", []*domainRuntime.ArrowRuntime{installingFor("job-2")}, []domainRuntime.ArrowRuntime{ready}, nil},
 		{"its run fails", []*domainRuntime.ArrowRuntime{installingFor("job-2")}, []domainRuntime.ArrowRuntime{failed}, apperrors.ErrStepFailed},
+		{
+			"what the last Core left of it has ended, and it is installed meanwhile",
+			[]*domainRuntime.ArrowRuntime{installingFor("job-0"), &ready},
+			[]domainRuntime.ArrowRuntime{{Ref: knownDep, State: domain.ArrowStateAbsent}},
+			nil,
+		},
+		{
+			"its run had failed before it was read",
+			[]*domainRuntime.ArrowRuntime{{Ref: knownDep, State: domain.ArrowStateAbsent, LastReturn: failed.LastReturn}},
+			nil, apperrors.ErrStepFailed,
+		},
 		{"it was installed meanwhile", []*domainRuntime.ArrowRuntime{&ready}, nil, nil},
+		{
+			"what was left of it ended before it was read, and it is installed meanwhile",
+			[]*domainRuntime.ArrowRuntime{{Ref: knownDep, State: domain.ArrowStateAbsent}, &ready},
+			nil, nil,
+		},
 		{"nothing installs it", []*domainRuntime.ArrowRuntime{nil}, nil, apperrors.ErrStateViolation},
 		{
 			"the end of an older run comes first",
@@ -81,9 +97,9 @@ func TestInstallAwaited_AnotherJobInstallsIt(
 		},
 		{
 			"it was removed while an older end was read",
-			[]*domainRuntime.ArrowRuntime{installingFor("job-2"), nil},
+			[]*domainRuntime.ArrowRuntime{installingFor("job-2"), nil, nil},
 			[]domainRuntime.ArrowRuntime{installEnded("job-0", domainRuntime.ExecutionOutcomeSuccess)},
-			apperrors.ErrInterrupted,
+			apperrors.ErrStateViolation,
 		},
 	}
 	for _, tc := range testCases {
@@ -138,4 +154,63 @@ func (l *library) awaitDependency(
 ) error {
 	d := l.deps()
 	return d.installAwaited(ctx, orderFor(installJob(), knownDep, nil), d.openDependency)
+}
+
+func TestInstallAwaited_WhatTheLastCoreLeftHasEnded_InstallsItAnew(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.reading(installingFor("job-0"))
+	l.ending(
+		domainRuntime.ArrowRuntime{Ref: knownDep, State: domain.ArrowStateAbsent},
+		installEnded(installJob().ID, domainRuntime.ExecutionOutcomeSuccess),
+	)
+	refusals, begun := []error{apperrors.ErrStateViolation, nil}, []domain.Namespace{}
+	l.runtime.BeginInstallFn = func(
+		_ context.Context,
+		order domainRuntime.RunOrder,
+	) error {
+		refused := refusals[0]
+		refusals, begun = refusals[1:], append(begun, order.Namespace)
+		return refused
+	}
+
+	require.NoError(t, l.awaitDependency(t.Context()))
+
+	assert.Equal(t, []domain.Namespace{knownDep, knownDep}, begun)
+}
+
+func TestInstallFailure_OnlyThatInstallsRunSaysThatItFailed(
+	t *testing.T,
+) {
+	last := func(
+		method string,
+		jobID string,
+		outcome domainRuntime.ExecutionOutcome,
+	) *domainRuntime.Return {
+		return &domainRuntime.Return{Method: method, JobID: jobID, Outcome: outcome}
+	}
+	failed, succeeded := domainRuntime.ExecutionOutcomeFailed, domainRuntime.ExecutionOutcomeSuccess
+	tests := map[string]struct {
+		state domain.ArrowState
+		last  *domainRuntime.Return
+		want  error
+	}{
+		"its own install failed":              {domain.ArrowStateAbsent, last(domain.MethodInstall, "job-1", failed), apperrors.ErrStepFailed},
+		"its own install succeeded":           {domain.ArrowStateReady, last(domain.MethodInstall, "job-1", succeeded), nil},
+		"a custom method failed later":        {domain.ArrowStateReady, last("backup", "", failed), nil},
+		"an update of the same job failed":    {domain.ArrowStateReady, last(domain.MethodUpdate, "job-1", failed), nil},
+		"an older job had failed, installed":  {domain.ArrowStateReady, last(domain.MethodInstall, "job-0", failed), nil},
+		"an older job had failed, not there":  {domain.ArrowStateAbsent, last(domain.MethodInstall, "job-0", failed), apperrors.ErrInterrupted},
+		"it was cut off before it had an end": {domain.ArrowStateAbsent, nil, apperrors.ErrInterrupted},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			err := installFailure(domainRuntime.ArrowRuntime{Ref: knownDep, State: tc.state, LastReturn: tc.last}, "job-1")
+
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
 }

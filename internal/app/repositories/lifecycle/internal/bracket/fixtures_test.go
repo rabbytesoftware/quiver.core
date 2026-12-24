@@ -142,7 +142,12 @@ func commitFixture(
 			log.add("re-resolve " + target.Commit)
 			return unmoved, unmovedErr
 		},
-		AdvanceFn: func(_ context.Context, _ domain.Namespace, target domain.Available) error {
+		AdvanceFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			target domain.Available,
+			_ *manifest.Fetched,
+		) error {
 			log.add("advance " + target.Commit)
 			return nil
 		},

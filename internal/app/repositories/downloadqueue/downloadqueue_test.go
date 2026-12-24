@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
@@ -30,7 +31,7 @@ func openAsynx(
 	require.NoError(t, err)
 	snapshots, err := eventstoreSqlite.NewSnapshotStore(filepath.Join(folder, "downloads_snapshots.db"))
 	require.NoError(t, err)
-	ax, err := bind.Build(asynx.New[downloadjob.Queue]().WithEventStore(events).WithSnapshotStore(snapshots), events)
+	ax, err := bind.Build(asynx.New[downloadjob.Queue]().WithEventStore(events).WithSnapshotStore(snapshots), events, snapshots)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		ax.Ready()
@@ -270,6 +271,59 @@ func TestDownloadQueue_TellsProgressOnlyWhileItDownloads(
 	assert.Equal(t, []int64{2, 4}, told)
 }
 
+type handClock struct {
+	at   time.Time
+	ring func()
+}
+
+func (c *handClock) now() time.Time {
+	return c.at
+}
+
+func (c *handClock) alarm(
+	_ time.Duration,
+	ring func(),
+) (cancel func() bool) {
+	c.ring = ring
+	return func() bool { return true }
+}
+
+func TestDownloadQueue_ADownloadThatStalls_HasNoSpeedAndNoTimeLeft(
+	t *testing.T,
+) {
+	clock := &handClock{at: time.Date(2026, 12, 24, 17, 45, 0, 0, time.UTC)}
+	ax := openAsynx(t, t.TempDir())
+	queue, err := downloadqueue.New(ax, downloadqueue.WithClock(clock.now, clock.alarm))
+	require.NoError(t, err)
+	ax.Ready()
+	told := []downloadjob.Progress{}
+	require.NoError(t, queue.OnProgress(func(
+		_ context.Context,
+		_ string,
+		progress downloadjob.Progress,
+	) {
+		told = append(told, progress)
+	}))
+	enqueue(t, queue, "a")
+	require.NoError(t, queue.Advance(t.Context(), "a", downloadjob.StageDownloading))
+	total := int64(1000)
+	queue.Report(t.Context(), "a", downloadjob.Progress{Files: 1, Received: 100, Total: &total})
+	clock.at = clock.at.Add(time.Second)
+	queue.Report(t.Context(), "a", downloadjob.Progress{Files: 1, Received: 200, Total: &total})
+
+	clock.ring()
+	require.Len(t, told, 1, "bytes came just now")
+	clock.at = clock.at.Add(3 * time.Second)
+	clock.ring()
+	clock.ring()
+
+	assert.Equal(t, []downloadjob.Progress{
+		{Files: 1, Received: 200, Total: &total, Rate: 100, ETASeconds: new(int64(8))},
+		{Files: 1, Received: 200, Total: &total},
+	}, told)
+	require.NoError(t, queue.Shutdown(t.Context()))
+}
+
 func TestDownloadQueue_OpenedAgain_KeepsTheLine(
 	t *testing.T,
 ) {
@@ -359,4 +413,38 @@ func TestDownloadQueue_UnreadableQueue(
 	require.ErrorIs(t, queue.Finish(t.Context(), "a", downloadjob.Ending{}), assert.AnError)
 	require.ErrorIs(t, queue.Cancel(t.Context(), "a"), assert.AnError)
 	queue.Report(t.Context(), "a", downloadjob.Progress{Files: 1})
+}
+
+func TestDownloadQueue_AReportThatComesAfterTheEnd_IsNotTaken(
+	t *testing.T,
+) {
+	clock := &handClock{at: time.Date(2026, 12, 24, 19, 0, 0, 0, time.UTC)}
+	ax := openAsynx(t, t.TempDir())
+	queue, err := downloadqueue.New(ax, downloadqueue.WithClock(clock.now, clock.alarm))
+	require.NoError(t, err)
+	ax.Ready()
+	told := []string{}
+	require.NoError(t, queue.OnProgress(func(
+		_ context.Context,
+		id string,
+		_ downloadjob.Progress,
+	) {
+		told = append(told, id)
+	}))
+	enqueue(t, queue, "a")
+	require.NoError(t, queue.Advance(t.Context(), "a", downloadjob.StageDownloading))
+	queue.Report(t.Context(), "a", downloadjob.Progress{Files: 1, Received: 100})
+	require.NoError(t, queue.Cancel(t.Context(), "a"))
+
+	for _, id := range []string{"a", "never there"} {
+		queue.Report(t.Context(), id, downloadjob.Progress{Files: 1, Received: 200})
+		clock.at = clock.at.Add(time.Second)
+		queue.Report(t.Context(), id, downloadjob.Progress{Files: 1, Received: 300})
+	}
+	clock.at = clock.at.Add(time.Minute)
+	clock.ring()
+
+	assert.Empty(t, told)
+	require.NoError(t, queue.Shutdown(t.Context()))
+	queue.Report(t.Context(), "a", downloadjob.Progress{Files: 1, Received: 400})
 }

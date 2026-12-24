@@ -43,20 +43,36 @@ type plannedAssembler struct {
 
 func (a plannedAssembler) Assemble(
 	ctx context.Context,
-	ns domain.Namespace,
-	method string,
-	userVars map[string]string,
-	opts ...AssembleOption,
-) (ResolvedExecution, error) {
-	resolved, err := a.Assembler.Assemble(ctx, ns, method, userVars, opts...)
+	order domainRuntime.RunOrder,
+) (domainRuntime.ResolvedExecution, error) {
+	resolved, err := a.Assembler.Assemble(ctx, order)
 	if err != nil {
 		return resolved, err
 	}
-	arrow, err := assembleOptionsOf(opts).arrowOf(ctx, ns, a.getArrow)
+	return a.planned(ctx, order, resolved)
+}
+
+func (a plannedAssembler) Preview(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) (domainRuntime.ResolvedExecution, error) {
+	resolved, err := a.Assembler.Preview(ctx, order)
 	if err != nil {
-		return ResolvedExecution{}, fmt.Errorf("plan: %w", err)
+		return resolved, err
 	}
-	resolved.Opens = a.opens(*arrow, arrow.Targets[a.os], method)
-	resolved.Steps = wizardPkg.Plan(method, arrow, a.os, resolved.Steps)
+	return a.planned(ctx, order, resolved)
+}
+
+func (a plannedAssembler) planned(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+	resolved domainRuntime.ResolvedExecution,
+) (domainRuntime.ResolvedExecution, error) {
+	arrow, err := a.getArrow.ManifestOf(ctx, order)
+	if err != nil {
+		return domainRuntime.ResolvedExecution{}, fmt.Errorf("plan: %w", err)
+	}
+	resolved.Opens = a.opens(*arrow, arrow.Targets[a.os], order.Method)
+	resolved.Steps = wizardPkg.Plan(order.Method, arrow, a.os, resolved.Steps)
 	return resolved, nil
 }

@@ -292,3 +292,55 @@ func TestJoinAndLeave_AnError(
 	require.ErrorIs(t, notLinked, assert.AnError)
 	assert.ErrorIs(t, unwritten.admission().Leave(t.Context(), maps), assert.AnError)
 }
+
+func (f *family) uninstalling(
+	t *testing.T,
+	parents []domain.Namespace,
+) {
+	t.Helper()
+	for _, parent := range parents {
+		_, _, err := f.turns.TakeToUninstall(parent, nil)
+		require.NoError(t, err)
+	}
+}
+
+func TestChoose_AParentThatIsLeavingIsLeftOut(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		leaving []domain.Namespace
+		want    domain.Namespace
+		wantErr error
+	}{
+		{"none leaves", nil, olderServer, nil},
+		{"the one used last leaves", []domain.Namespace{olderServer}, server, nil},
+		{"both leave", []domain.Namespace{olderServer, server}, "", apperrors.ErrExtensionParentMissing},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			family := newAdmissionFamily()
+			family.states[olderServer] = domain.ArrowStateReady
+			family.uninstalling(t, tc.leaving)
+
+			_, parent, err := family.admission().Choose(t.Context(), maps)
+
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.want, parent)
+		})
+	}
+}
+
+func TestJoin_AParentThatIsLeavingIsNotJoined(
+	t *testing.T,
+) {
+	family := newAdmissionFamily()
+	family.parents = map[domain.Namespace]domain.Namespace{maps: olderServer}
+	_, _, err := family.turns.TakeToUninstall(server, nil)
+	require.NoError(t, err)
+
+	_, err = family.admission().Join(t.Context(), maps, server)
+
+	assert.Equal(t, apperrors.NewFamilyBusy("install", server, domain.ArrowStateUninstalling), err)
+	assert.Empty(t, family.calls)
+}

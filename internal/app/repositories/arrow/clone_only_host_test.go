@@ -73,13 +73,15 @@ func newCloneOnlyCatalog(
 	}
 }
 
-func TestAdvance_CloneOnlyHost_FetchesTheTargetRef(t *testing.T) {
+func TestAdvance_CloneOnlyHost_FetchesTheTargetRef(
+	t *testing.T,
+) {
 	for _, tc := range cloneOnlySelectors() {
 		t.Run(tc.name, func(t *testing.T) {
 			host, installed, target := cloneOnlyTarget("v1.2.0")
 			cat, row := newCloneOnlyCatalog(t, host, tc.ns, tc.kind, installed)
 
-			require.NoError(t, cat.Advance(context.Background(), tc.ns, target))
+			require.NoError(t, cat.Advance(context.Background(), tc.ns, target, nil))
 
 			got := row()
 			assert.Equal(t, tc.ns, got.Namespace)

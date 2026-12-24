@@ -9,7 +9,7 @@ import (
 )
 
 type Performer interface {
-	Orders(
+	PrepareOrders(
 		ctx context.Context,
 		job downloadjob.Job,
 	) ([]domainRuntime.RunOrder, error)

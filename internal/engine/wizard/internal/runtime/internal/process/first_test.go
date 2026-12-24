@@ -1,0 +1,133 @@
+package process
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+)
+
+func numbered(
+	t *testing.T,
+	pid int,
+) *os.Process {
+	t.Helper()
+	process, err := os.FindProcess(pid)
+	if err != nil {
+		return &os.Process{Pid: pid}
+	}
+	return process
+}
+
+func startOver(
+	t *testing.T,
+) int {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Wait() })
+	require.NoError(t, awaitFirst(cmd.Process.Pid))
+	return cmd.Process.Pid
+}
+
+func startEcho(
+	t *testing.T,
+) int {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestEcho$")
+	cmd.Env = append(os.Environ(), echoEnv+"=1")
+	_, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = errors.Join(cmd.Process.Kill(), cmd.Wait()) })
+	return cmd.Process.Pid
+}
+
+func TestEndsByItself_NotWhenWeEndedIt(
+	t *testing.T,
+) {
+	running, over, goesOn := startEcho(t), startOver(t), startEcho(t)
+	require.NoError(t, endAlone(numbered(t, running)))
+	if err := endAlone(numbered(t, over)); err != nil {
+		require.True(t, hasEnded(over), "Windows ends nobody who has ended")
+	}
+	tests := map[string]struct {
+		pid      int
+		patience time.Duration
+		want     bool
+	}{
+		"we ended it":                 {running, testGrace, false},
+		"it had ended before":         {over, testGrace, true},
+		"it goes on":                  {goesOn, 0, false},
+		"it is nobody we can ask for": {-1, testGrace, false},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			assert.Equal(t, tc.want, endsByItself(tc.pid, tc.patience))
+		})
+	}
+}
+
+func TestEndFirstAlone_ItEndedByItselfBeforeTheSignal_TheOthersGoOn(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		pid  int
+		want bool
+	}{
+		"it ended by itself":  {startOver(t), false},
+		"our signal ended it": {startEcho(t), true},
+		"nobody can say":      {1 << 30, true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			process := &baseProcess{grace: testGrace, cmd: &exec.Cmd{Process: numbered(t, tc.pid)}}
+			process.started.PID = tc.pid
+			process.isKilled.Store(true)
+
+			process.endFirstAlone(t.Context())
+
+			assert.Equal(t, tc.want, process.isKilled.Load())
+		})
+	}
+}
+
+func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
+	t *testing.T,
+) {
+	over, running := startOver(t), startEcho(t)
+	tests := map[string]struct {
+		pid         int
+		isFirstOver bool
+		want        bool
+	}{
+		"the first one runs":                {running, false, true},
+		"the first one is over":             {running, true, false},
+		"nobody has noticed yet that it is": {over, false, false},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			process := &baseProcess{patience: time.Minute, grace: testGrace, isFirstOver: tc.isFirstOver}
+			process.cmd = &exec.Cmd{Process: numbered(t, tc.pid)}
+			process.started.PID = tc.pid
+
+			process.noteKilled(endingWith(t, shutdown.ErrEnding))
+
+			assert.Equal(t, tc.want, process.isKilled.Load())
+		})
+	}
+}

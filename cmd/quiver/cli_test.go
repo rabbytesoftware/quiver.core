@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/cli/daemon"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/testutil"
+	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
 )
 
 func TestNewCLIDeps_Populated(t *testing.T) {
@@ -111,33 +115,63 @@ func sleepProcess(t *testing.T) int {
 	return cmd.Process.Pid
 }
 
-func newTestManager(t *testing.T) *daemon.Manager {
+func isAlive(
+	t *testing.T,
+	pid int,
+) bool {
+	t.Helper()
+	process, err := os.FindProcess(pid)
+	require.NoError(t, err)
+	return runtime.GOOS == "windows" || process.Signal(syscall.Signal(0)) == nil
+}
+
+func newTestManager(
+	t *testing.T,
+) *daemon.Manager {
 	t.Helper()
 	dir := testutil.SocketDir(t)
 	return &daemon.Manager{
 		Socket:      filepath.Join(dir, "quiver.sock"),
+		Home:        dir,
 		PIDFile:     filepath.Join(dir, "quiver.pid"),
+		HomeLock:    filepath.Join(dir, "core.lock"),
 		BootTimeout: time.Second,
 	}
 }
 
-func TestStopIdleDaemon_NoPIDFileIsNoop(t *testing.T) {
+func TestStopIdleDaemon_NoPIDFileIsNoop(
+	t *testing.T,
+) {
 	mgr := newTestManager(t)
-	stopIdleDaemon(context.Background(), mgr)
+	require.NoError(t, stopIdleDaemon(context.Background(), mgr))
 }
 
-func TestStopIdleDaemon_DeadSocketIsNoop(t *testing.T) {
+func TestStopIdleDaemon_NothingRuns_RemovesTheLeftOver(
+	t *testing.T,
+) {
 	mgr := newTestManager(t)
-	pid := sleepProcess(t)
-	require.NoError(t, os.WriteFile(mgr.PIDFile, []byte(strconv.Itoa(pid)), 0o600))
+	stranger := sleepProcess(t)
+	require.NoError(t, mgr.RecordPID(stranger))
 
-	stopIdleDaemon(context.Background(), mgr)
+	require.NoError(t, stopIdleDaemon(t.Context(), mgr))
 
-	_, err := os.Stat(mgr.PIDFile)
-	assert.NoError(t, err, "pid file must survive when the socket is dead")
+	assert.False(t, mgr.HasStarted())
+	assert.True(t, isAlive(t, stranger))
 }
 
-func TestStopIdleDaemon_ProbeFailureKeepsDaemon(t *testing.T) {
+func TestStopIdleDaemon_CoreDoesNotAnswer_SaysSo(
+	t *testing.T,
+) {
+	mgr := startedManager(t)
+
+	require.ErrorIs(t, stopIdleDaemon(t.Context(), mgr), daemon.ErrNotAnswering)
+
+	assert.True(t, mgr.HasStarted())
+}
+
+func TestStopIdleDaemon_ProbeFailureKeepsDaemon(
+	t *testing.T,
+) {
 	mgr := newTestManager(t)
 	pid := sleepProcess(t)
 	require.NoError(t, os.WriteFile(mgr.PIDFile, []byte(strconv.Itoa(pid)), 0o600))
@@ -153,10 +187,22 @@ func TestStopIdleDaemon_ProbeFailureKeepsDaemon(t *testing.T) {
 	go func() { _ = srv.Serve(listener) }()
 	t.Cleanup(func() { _ = srv.Close() })
 
-	stopIdleDaemon(context.Background(), mgr)
+	require.NoError(t, stopIdleDaemon(context.Background(), mgr))
 
 	_, statErr := os.Stat(mgr.PIDFile)
 	assert.NoError(t, statErr, "unprobeable daemon must be left alone")
+}
+
+func startedManager(
+	t *testing.T,
+) *daemon.Manager {
+	t.Helper()
+	mgr := newTestManager(t)
+	held, err := filelock.TryHold(mgr.HomeLock)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = held.Close() })
+	require.NoError(t, mgr.RecordPID(os.Getpid()))
+	return mgr
 }
 
 func serveDaemon(
@@ -200,14 +246,14 @@ func TestStopIdleDaemon_OnlyWhenNothingGoesOn(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			mgr := newTestManager(t)
-			require.NoError(t, os.WriteFile(mgr.PIDFile, []byte(strconv.Itoa(sleepProcess(t))), 0o600))
-			serveDaemon(t, mgr.Socket, map[string]string{"/v0/runtime": tc.runtimes, "/v0/download": tc.downloads})
+			mgr := startedManager(t)
+			serveDaemon(t, mgr.Socket, map[string]string{
+				"/v0/runtime": tc.runtimes, "/v0/download": tc.downloads, "/v0/system/shutdown": "{}",
+			})
 
-			stopIdleDaemon(t.Context(), mgr)
+			require.NoError(t, stopIdleDaemon(t.Context(), mgr))
 
-			_, err := os.Stat(mgr.PIDFile)
-			assert.Equal(t, tc.stopped, os.IsNotExist(err))
+			assert.Equal(t, tc.stopped, !mgr.HasStarted())
 		})
 	}
 }
@@ -226,4 +272,37 @@ func TestRootCommand_HasCLICommands(t *testing.T) {
 		require.NoError(t, err, "command %q", name)
 		assert.Equal(t, name, cmd.Name())
 	}
+}
+
+func TestSayTo_WritesALineOfItsOwn(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		lineStart string
+		want      string
+	}{
+		"into a file":            {want: "quiver: Core is still starting: wait\n"},
+		"over the spinner's one": {lineStart: clearLine, want: "\r\033[Kquiver: Core is still starting: wait\n"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			printed := &bytes.Buffer{}
+
+			sayTo(printed, tc.lineStart)("Core is still starting: wait")
+
+			assert.Equal(t, tc.want, printed.String())
+		})
+	}
+}
+
+func TestLineStartOf_NoTerminal_ClearsNothing(
+	t *testing.T,
+) {
+	file, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+
+	assert.Empty(t, lineStartOf(file))
 }

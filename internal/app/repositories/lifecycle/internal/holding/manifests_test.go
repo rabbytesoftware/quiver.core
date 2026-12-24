@@ -1,6 +1,7 @@
 package holding_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -87,9 +88,10 @@ func TestManifests_GoWhenTheirJobIsOver(
 		{"its job is downloading", sweepingAt(downloadjob.StageDownloading), kept},
 		{"its job is installing", sweepingAt(downloadjob.StageInstalling), kept},
 		{"its job is one of a later version", sweepingAt("verifying"), kept},
-		{"its job failed", sweepingAt(downloadjob.StageFailed), []string{"owner"}},
-		{"its job is done", sweepingAt(downloadjob.StageDone), nil},
-		{"its arrow is removed", func(held holding.Holding, _ string) error { return held.Drop(app) }, nil},
+		{"its job failed, and what is installed isn't restored", sweepingAt(downloadjob.StageFailed), []string{"installed.json", "owner"}},
+		{"its job failed", restoredAndSweepingAt(downloadjob.StageFailed), []string{"owner"}},
+		{"its job is done", restoredAndSweepingAt(downloadjob.StageDone), nil},
+		{"its job is withdrawn", func(held holding.Holding, _ string) error { return held.Drop(app) }, []string{"installed.json", "owner"}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -114,6 +116,14 @@ func sweepingAt(
 	}
 }
 
+func restoredAndSweepingAt(
+	stage downloadjob.Stage,
+) func(held holding.Holding, folder string) error {
+	return func(held holding.Holding, folder string) error {
+		return errors.Join(held.ForgetInstalled(app), sweepingAt(stage)(held, folder))
+	}
+}
+
 func leftIn(
 	t *testing.T,
 	folder string,
@@ -123,4 +133,33 @@ func leftIn(
 		return nil
 	}
 	return namesIn(t, folder)
+}
+
+func TestManifests_WhatIsInstalledStaysUntilItIsRestored(
+	t *testing.T,
+) {
+	held := holding.New(t.TempDir())
+	first, second := manifestAt("c1"), manifestAt("c1")
+	second.Arrow.Name = "left by an update that failed"
+	require.NoError(t, held.KeepInstalled(app, first))
+
+	require.NoError(t, held.KeepInstalled(app, second))
+
+	assert.Equal(t, &first, held.Installed(app, releaseAt("c1")), "the first of a version is the one that ran")
+	assert.Equal(t, []domain.Namespace{app}, held.Unrestored())
+	require.NoError(t, held.KeepInstalled(app, manifestAt("c2")))
+	assert.NotNil(t, held.Installed(app, releaseAt("c2")), "another version takes its place")
+	require.NoError(t, held.ForgetInstalled(app))
+	assert.Empty(t, held.Unrestored())
+}
+
+func TestUnrestored_LeavesOutWhatIsNotItsOwn(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	held := holding.New(root)
+	require.NoError(t, held.KeepInstalled(app, manifestAt("c1")))
+	require.NoError(t, held.KeepInstalled(other, manifestAt("c1")))
+
+	assert.Equal(t, []domain.Namespace{app}, held.Unrestored(), "a folder with another arrow's manifest is left alone")
 }

@@ -42,7 +42,9 @@ func TestAdapted_Execute(
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			handler := &recordingHandler{}
 
 			err := adapted[domainstep.RunStep]{handler: handler}.execute(context.Background(), wizstep.Request{}, tc.step)

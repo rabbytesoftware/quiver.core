@@ -39,7 +39,9 @@ func TestArrowState_IsActive_DetachedReturnsFalse(t *testing.T) {
 	assert.False(t, ArrowStateDetached.IsActive())
 }
 
-func TestArrowState_CanTransitionTo_ValidTransitions(t *testing.T) {
+func TestArrowState_CanTransitionTo_ValidTransitions(
+	t *testing.T,
+) {
 	valid := []struct {
 		from ArrowState
 		to   ArrowState
@@ -52,6 +54,7 @@ func TestArrowState_CanTransitionTo_ValidTransitions(t *testing.T) {
 		{ArrowStateRunning, ArrowStateStopping},
 		{ArrowStateRunning, ArrowStateDetached},
 		{ArrowStateStopping, ArrowStateReady},
+		{ArrowStateStopping, ArrowStateDetached},
 		{ArrowStateDetached, ArrowStateReady},
 		{ArrowStateDetached, ArrowStateRunning},
 		{ArrowStateInstalling, ArrowStateReady},

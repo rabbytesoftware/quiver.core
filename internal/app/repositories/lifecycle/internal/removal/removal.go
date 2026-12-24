@@ -56,23 +56,7 @@ func (r *Removal) RemoveWithParent(
 	if err := r.mayWait(ctx, parent); err != nil {
 		return fmt.Errorf("uninstall: %w", err)
 	}
-	take, err := r.turnOf(ctx, parent)
-	if err != nil {
-		return fmt.Errorf("uninstall: %w", err)
-	}
-	outcome := make(chan error, 1)
-	isAdmitted := r.running.Go(context.WithoutCancel(ctx), func(ctx context.Context) {
-		outcome <- r.removeInTurn(ctx, parent, take, mayGo, leave)
-	})
-	if !isAdmitted {
-		return fmt.Errorf("remove %s with its extensions: %w", parent, apperrors.ErrInterrupted)
-	}
-	select {
-	case err := <-outcome:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return r.finish(ctx, parent, func(ctx context.Context) error { return r.removeInTurn(ctx, parent, mayGo, leave) })
 }
 
 func (r *Removal) RetireUnneeded(
@@ -80,45 +64,107 @@ func (r *Removal) RetireUnneeded(
 	ns domain.Namespace,
 	isUnneeded func(
 		ctx context.Context,
-	) bool,
+	) (bool, error),
+	leave func(
+		ctx context.Context,
+	) error,
+) error {
+	linked, err := r.kinship.ExtensionsOf(ctx, ns)
+	if err != nil {
+		return err
+	}
+	err = r.finish(ctx, ns, func(ctx context.Context) error { return r.retireNow(ctx, ns, linked, isUnneeded, leave) })
+	if _, isBusy := errors.AsType[*apperrors.FamilyBusyError](err); !isBusy {
+		return err
+	}
+	isAdmitted := r.running.Go(context.WithoutCancel(ctx), func(ctx context.Context) {
+		r.retireLater(ctx, ns, linked, isUnneeded, leave)
+	})
+	if !isAdmitted {
+		return fmt.Errorf("retire %s: %w", ns, apperrors.ErrInterrupted)
+	}
+	return fmt.Errorf("%s goes once its family is free: %w", ns, err)
+}
+
+func (r *Removal) retireNow(
+	ctx context.Context,
+	ns domain.Namespace,
+	linked []domain.Namespace,
+	isUnneeded func(
+		ctx context.Context,
+	) (bool, error),
+	leave func(
+		ctx context.Context,
+	) error,
+) error {
+	done, _, err := r.turns.TakeToUninstall(ns, linked)
+	if err != nil {
+		return err
+	}
+	return retireInTurn(ctx, done, isUnneeded, leave)
+}
+
+func (r *Removal) retireLater(
+	ctx context.Context,
+	ns domain.Namespace,
+	linked []domain.Namespace,
+	isUnneeded func(
+		ctx context.Context,
+	) (bool, error),
 	leave func(
 		ctx context.Context,
 	) error,
 ) {
-	isAdmitted := r.running.Go(context.WithoutCancel(ctx), func(ctx context.Context) {
-		r.retireInTurn(ctx, ns, isUnneeded, leave)
-	})
-	if !isAdmitted {
-		slog.InfoContext(ctx, "retire a dependency: the shutdown came first", "ns", ns)
+	done, err := r.turns.AwaitToUninstall(ctx, ns, linked, waitOnly)
+	if err == nil {
+		err = retireInTurn(ctx, done, isUnneeded, leave)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "retire a dependency: it stays", "ns", ns, "err", err)
 	}
 }
 
-func (r *Removal) retireInTurn(
+func waitOnly(
+	context.Context,
+) error {
+	return nil
+}
+
+func retireInTurn(
 	ctx context.Context,
-	ns domain.Namespace,
+	done func(),
 	isUnneeded func(
 		ctx context.Context,
-	) bool,
+	) (bool, error),
 	leave func(
 		ctx context.Context,
 	) error,
-) {
-	linked, err := r.kinship.ExtensionsOf(ctx, ns)
-	if err != nil {
-		slog.WarnContext(ctx, "retire a dependency: it stays", "ns", ns, "err", err)
-		return
-	}
-	done, err := r.turns.AwaitToUninstall(ctx, ns, linked)
-	if err != nil {
-		slog.WarnContext(ctx, "retire a dependency: it stays", "ns", ns, "err", err)
-		return
-	}
+) error {
 	defer done()
-	if !isUnneeded(ctx) {
-		return
+	unneeded, err := isUnneeded(ctx)
+	if err != nil || !unneeded {
+		return err
 	}
-	if err := leave(ctx); err != nil {
-		slog.WarnContext(ctx, "retire a dependency: uninstall", "ns", ns, "err", err)
+	return leave(ctx)
+}
+
+func (r *Removal) finish(
+	ctx context.Context,
+	ns domain.Namespace,
+	work func(
+		ctx context.Context,
+	) error,
+) error {
+	outcome := make(chan error, 1)
+	isAdmitted := r.running.Go(context.WithoutCancel(ctx), func(ctx context.Context) { outcome <- work(ctx) })
+	if !isAdmitted {
+		return fmt.Errorf("remove %s: %w", ns, apperrors.ErrInterrupted)
+	}
+	select {
+	case err := <-outcome:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -140,7 +186,6 @@ func (r *Removal) Drain(
 func (r *Removal) removeInTurn(
 	ctx context.Context,
 	parent domain.Namespace,
-	take TakeFn,
 	mayGo func(
 		ctx context.Context,
 	) error,
@@ -148,6 +193,10 @@ func (r *Removal) removeInTurn(
 		ctx context.Context,
 	) error,
 ) error {
+	take, err := r.turnOf(ctx, parent)
+	if err != nil {
+		return fmt.Errorf("uninstall: %w", err)
+	}
 	done, err := take(ctx, parent)
 	if err != nil {
 		return err

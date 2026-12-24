@@ -137,6 +137,7 @@ type MockArrow struct {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
 	) error
 	AdoptFn func(
 		ctx context.Context,
@@ -470,9 +471,10 @@ func (m *MockArrow) Advance(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
+	known *manifest.Fetched,
 ) error {
 	if m.AdvanceFn != nil {
-		return m.AdvanceFn(ctx, ns, target)
+		return m.AdvanceFn(ctx, ns, target, known)
 	}
 	return nil
 }
@@ -526,8 +528,12 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
+	MockRemnant
+	MockResumed
+
 	MockRuntimeOrders
 	MockRuntimeUninstalls
+	MockRunning
 
 	BeginExecutionFn func(
 		ctx context.Context,
@@ -548,7 +554,16 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (bool, error)
-	StartFn          func(ctx context.Context)
+	StartFn func(
+		ctx context.Context,
+		endedLate func(
+			ctx context.Context,
+		),
+		takenAway func(
+			ctx context.Context,
+			ns domain.Namespace,
+		) error,
+	)
 	ShutdownFn       func(ctx context.Context) error
 	OnRuntimeEndedFn func(fn func(
 		ctx context.Context,
@@ -681,9 +696,18 @@ func (m *MockRuntime) RuntimeExists(
 	return false, nil
 }
 
-func (m *MockRuntime) Start(ctx context.Context) {
+func (m *MockRuntime) Start(
+	ctx context.Context,
+	endedLate func(
+		ctx context.Context,
+	),
+	takenAway func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error,
+) {
 	if m.StartFn != nil {
-		m.StartFn(ctx)
+		m.StartFn(ctx, endedLate, takenAway)
 	}
 }
 
@@ -1325,6 +1349,7 @@ func (m *MockRecommendation) OnHomeRefreshed(
 
 type MockLifecycle struct {
 	MockLifecycleJobs
+	MockLifecycleLateEnds
 
 	UninstallFn func(
 		ctx context.Context,

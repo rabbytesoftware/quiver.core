@@ -134,7 +134,7 @@ func TestFamilies_ThePausedOneStaysAtTheFrontOverARestart(
 	require.NoError(t, b.runner.Stop(t.Context()))
 
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: b.core, downloadjob.VerbUpdate: b.core}
-	b.runner = jobrunner.New(b.queue, b.core, performers, b.held, b.turns)
+	b.runner = jobrunner.New(b.queue, b.core, performers, b.held, b.turns, b.core.Lives, b.core.SettleRows)
 	b.start()
 	b.reach("other", downloadjob.StageQueued)
 	assert.Equal(t, []string{"other", "maps", "skins"}, b.order())
@@ -220,7 +220,7 @@ func TestFamilies_ADownloadThatEndsWhileTheRunnerDecidesIsNotFetchedAgain(
 	core := &watchedCore{fakeCore: h.core, fetches: make(chan context.Context, 10)}
 	held := &watchedHolding{Holding: h.held, atNextSweep: make(chan func(), 1)}
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
-	h.runner = jobrunner.New(h.queue, core, performers, held, h.turns)
+	h.runner = jobrunner.New(h.queue, core, performers, held, h.turns, h.core.Lives, h.core.SettleRows)
 	h.enqueue("maps")
 	h.start()
 	fetching, ended := h.next("fetch v1", "maps"), (<-core.fetches).Done()
@@ -244,7 +244,7 @@ func TestFamilies_ADownloadThatFailsWhileTheRunnerReadsTheQueueIsNotFetchedAgain
 	core := &watchedCore{fakeCore: h.core, fetches: make(chan context.Context, 10)}
 	queue := &watchedQueue{brittleQueue: h.queue, afterNextRead: make(chan func(), 1)}
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
-	h.runner = jobrunner.New(queue, core, performers, h.held, h.turns)
+	h.runner = jobrunner.New(queue, core, performers, h.held, h.turns, h.core.Lives, h.core.SettleRows)
 	h.enqueue("maps")
 	h.start()
 	fetching, ended := h.next("fetch v1", "maps"), (<-core.fetches).Done()
@@ -429,7 +429,7 @@ func TestFamilies_AFamilyThatCannotBeReadFailsTheJob(
 	t *testing.T,
 ) {
 	h := newHarness(t)
-	h.runner = jobrunner.New(h.queue, h.core, map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}, h.held, unreadable{})
+	h.runner = jobrunner.New(h.queue, h.core, map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}, h.held, unreadable{}, h.core.Lives, h.core.SettleRows)
 	h.enqueue("maps")
 
 	h.start()

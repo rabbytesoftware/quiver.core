@@ -44,5 +44,6 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
 	) error
 }

@@ -4,6 +4,7 @@ import "time"
 
 type repoOpts struct {
 	versionCheckInterval *time.Duration
+	appWatchInterval     *time.Duration
 }
 
 func resolveOpts(

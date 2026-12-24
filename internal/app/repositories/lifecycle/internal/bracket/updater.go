@@ -25,7 +25,7 @@ type Updater interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) (target domain.Available, ahead bool, err error)
-	Orders(
+	PrepareOrders(
 		ctx context.Context,
 		job downloadjob.Job,
 	) ([]domainRuntime.RunOrder, error)
@@ -99,6 +99,15 @@ func (u *updater) Reset(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
+	if err := u.runtime.Settle(ctx, ns); err != nil {
+		return fmt.Errorf("reset: %w", err)
+	}
+	if err := u.requireNothingBeside(ctx, ns); err != nil {
+		return fmt.Errorf("reset: %w", err)
+	}
+	if err := u.runtime.RequireEnded(ctx, ns); err != nil {
+		return fmt.Errorf("reset: %w", err)
+	}
 	if err := u.runtime.Forget(ctx, ns); err != nil {
 		return fmt.Errorf("reset: %w", err)
 	}
@@ -147,6 +156,7 @@ func (u *updater) begin(
 		return fmt.Errorf("update: %w", err)
 	}
 	defer closeBracket()
+	u.runtime.LookForApps(ctx)
 	if err := u.requireUpdatable(ctx, job.Namespace); err != nil {
 		return err
 	}
@@ -161,14 +171,7 @@ func (u *updater) begin(
 	if err := u.keepInstalled(ctx, job.Namespace); err != nil {
 		return err
 	}
-
-	if err := u.deps.StopIfRunning(ctx, job.Namespace); err != nil {
-		return fmt.Errorf("update: stop: %w", err)
-	}
-	if err := u.runtime.SettlePorts(ctx, job.Namespace); err != nil {
-		return fmt.Errorf("update: close the ports: %w", err)
-	}
-	began, err := u.stageAndBegin(ctx, job, current, target)
+	began, err := u.stopAndBegin(ctx, job, current, target)
 	if err != nil && !began {
 		u.settler.RestoreAbandoned(ctx, job.Namespace)
 	}
@@ -187,6 +190,21 @@ func (u *updater) keepInstalled(
 		return fmt.Errorf("update: %w", err)
 	}
 	return nil
+}
+
+func (u *updater) stopAndBegin(
+	ctx context.Context,
+	job downloadjob.Job,
+	current *domain.Arrow,
+	target manifest.Fetched,
+) (began bool, err error) {
+	if err := u.deps.StopIfRunning(ctx, job.Namespace); err != nil {
+		return false, fmt.Errorf("update: stop: %w", err)
+	}
+	if err := u.runtime.SettlePorts(ctx, job.Namespace); err != nil {
+		return false, fmt.Errorf("update: close the ports: %w", err)
+	}
+	return u.stageAndBegin(ctx, job, current, target)
 }
 
 func (u *updater) stageAndBegin(

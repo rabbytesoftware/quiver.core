@@ -10,4 +10,11 @@ type Manifests interface {
 		ns domain.Namespace,
 		release domain.Available,
 	) *manifest.Fetched
+	Target(
+		ns domain.Namespace,
+		release domain.Available,
+	) *manifest.Fetched
+	ForgetInstalled(
+		ns domain.Namespace,
+	) error
 }

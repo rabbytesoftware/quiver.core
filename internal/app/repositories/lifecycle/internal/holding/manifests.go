@@ -12,6 +12,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
 const (
@@ -31,6 +32,10 @@ type Manifests interface {
 		ns domain.Namespace,
 		release domain.Available,
 	) *manifest.Fetched
+	ForgetInstalled(
+		ns domain.Namespace,
+	) error
+	Unrestored() []domain.Namespace
 	KeepTarget(
 		ns domain.Namespace,
 		target manifest.Fetched,
@@ -42,13 +47,22 @@ type Manifests interface {
 }
 
 type manifests struct {
-	folderOf func(ns domain.Namespace) string
+	root string
+}
+
+func (m *manifests) folderOf(
+	ns domain.Namespace,
+) string {
+	return filepath.Join(m.root, vault.FolderName(ns))
 }
 
 func (m *manifests) KeepInstalled(
 	ns domain.Namespace,
 	installed manifest.Fetched,
 ) error {
+	if m.Installed(ns, installed.Release) != nil {
+		return nil
+	}
 	return keep(m.folderOf(ns), installedFile, installed)
 }
 
@@ -57,6 +71,29 @@ func (m *manifests) Installed(
 	release domain.Available,
 ) *manifest.Fetched {
 	return keptAt(filepath.Join(m.folderOf(ns), installedFile), release)
+}
+
+func (m *manifests) ForgetInstalled(
+	ns domain.Namespace,
+) error {
+	return cleared(m.folderOf(ns), installedFile)
+}
+
+func (m *manifests) Unrestored() []domain.Namespace {
+	paths, err := filepath.Glob(filepath.Join(m.root, "*", installedFile))
+	if err != nil {
+		slog.Warn("download folder: the kept manifests cannot be listed", "root", m.root, "err", err)
+		return nil
+	}
+	unrestored := make([]domain.Namespace, 0, len(paths))
+	for _, path := range paths {
+		kept := readAt(path)
+		if kept == nil || m.folderOf(kept.Arrow.Namespace) != filepath.Dir(path) {
+			continue
+		}
+		unrestored = append(unrestored, kept.Arrow.Namespace)
+	}
+	return unrestored
 }
 
 func (m *manifests) KeepTarget(
@@ -100,11 +137,21 @@ func keptAt(
 	path string,
 	release domain.Available,
 ) *manifest.Fetched {
+	kept := readAt(path)
+	if kept == nil || kept.Release != release {
+		return nil
+	}
+	return kept
+}
+
+func readAt(
+	path string,
+) *manifest.Fetched {
 	content, err := os.ReadFile(filepath.Clean(path))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	var kept manifest.Fetched
+	kept := manifest.Fetched{}
 	if err == nil {
 		err = json.Unmarshal(content, &kept)
 	}
@@ -112,14 +159,15 @@ func keptAt(
 		slog.Warn("download folder: a kept manifest cannot be read", "path", path, "err", err)
 		return nil
 	}
-	if kept.Arrow == nil || kept.Release != release {
+	if kept.Arrow == nil {
 		return nil
 	}
 	return &kept
 }
 
-func clearManifests(
+func cleared(
 	folder string,
+	name string,
 ) error {
 	info, err := os.Lstat(folder)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -132,10 +180,8 @@ func clearManifests(
 		return nil
 	}
 	return errors.Join(
-		removed(filepath.Join(folder, installedFile)),
-		removed(filepath.Join(folder, installedFile+unfinished)),
-		removed(filepath.Join(folder, targetFile)),
-		removed(filepath.Join(folder, targetFile+unfinished)),
+		removed(filepath.Join(folder, name)),
+		removed(filepath.Join(folder, name+unfinished)),
 	)
 }
 

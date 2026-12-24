@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/char2cs/asynx"
@@ -13,15 +14,16 @@ import (
 	"github.com/google/uuid"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-const stopAttempts = 5
+const sendAttempts = 5
 
 type Launch interface {
 	Prepare(
@@ -71,17 +73,23 @@ type Launch interface {
 
 type launch struct {
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
-	assembler assembler.Assembler
-	state     func(ctx context.Context, ns domain.Namespace) (domain.ArrowState, error)
-	turns     turn.Turn[domain.Namespace]
+	assembler Assembler
+	runtimeOf func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error)
+	turns turn.Turn[domain.Namespace]
 }
 
 func New(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	asm assembler.Assembler,
-	state func(ctx context.Context, ns domain.Namespace) (domain.ArrowState, error),
+	asm Assembler,
+	runtimeOf func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error),
 ) Launch {
-	return &launch{axRuntime: axRuntime, assembler: asm, state: state, turns: turn.New[domain.Namespace]()}
+	return &launch{axRuntime: axRuntime, assembler: asm, runtimeOf: runtimeOf, turns: turn.New[domain.Namespace]()}
 }
 
 func (l *launch) inTurn(
@@ -110,26 +118,29 @@ func (l *launch) prepare(
 	order domainRuntime.RunOrder,
 ) error {
 	op := methodOp(order.Method)
-	state, err := l.state(ctx, order.Namespace)
+	rt, err := l.runtimeOf(ctx, order.Namespace)
 	if err != nil {
 		return fmt.Errorf("prepare %s: %w", op, err)
 	}
-	if !state.CanBegin(order.Method) {
+	if rt != nil && rt.SideRun != nil {
+		return fmt.Errorf("prepare %s: %w", op, apperrors.NewMethodRunning(rt.SideRun.Method))
+	}
+	if state := stateOf(rt); !state.CanBegin(order.Method) {
 		return apperrors.NewStateViolation(op, string(state))
 	}
-	if _, err := l.assemble(ctx, order, assembler.ClaimingNothing()); err != nil {
+	if _, err := l.assembler.Preview(ctx, order); err != nil {
 		return fmt.Errorf("prepare %s: %w", op, err)
 	}
 	return nil
 }
 
-func (l *launch) assemble(
-	ctx context.Context,
-	order domainRuntime.RunOrder,
-	opts ...assembler.AssembleOption,
-) (assembler.ResolvedExecution, error) {
-	opts = append(opts, assembler.WithManifest(order.Manifest), assembler.WithTargetRef(order.TargetRef))
-	return l.assembler.Assemble(ctx, order.Namespace, order.Method, order.Variables, opts...)
+func stateOf(
+	rt *domainRuntime.ArrowRuntime,
+) domain.ArrowState {
+	if rt == nil {
+		return domain.ArrowStateAbsent
+	}
+	return rt.State
 }
 
 func (l *launch) BeginInstall(
@@ -143,7 +154,7 @@ func (l *launch) install(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) error {
-	resolved, err := l.assemble(ctx, order)
+	resolved, err := l.assembler.Assemble(ctx, order)
 	if err != nil {
 		return fmt.Errorf("begin install: %w", err)
 	}
@@ -178,8 +189,39 @@ func (l *launch) execute(
 	if err != nil {
 		return fmt.Errorf("begin execution: %w", err)
 	}
+	if l.goesBeside(ctx, ns, run.AvailableIn) {
+		return l.beginSide(ctx, run)
+	}
 	_, err = l.axRuntime.Send(ctx, run)
 	return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
+}
+
+func (l *launch) goesBeside(
+	ctx context.Context,
+	ns domain.Namespace,
+	availableIn []domain.ArrowState,
+) bool {
+	if !slices.Contains(availableIn, domain.ArrowStateRunning) {
+		return false
+	}
+	rt, err := l.runtimeOf(ctx, ns)
+	return err == nil && rt != nil && rt.State == domain.ArrowStateRunning
+}
+
+func (l *launch) beginSide(
+	ctx context.Context,
+	run runtimecmds.BeginExecution,
+) error {
+	err := l.sendAgain(ctx, side.Begin{
+		Namespace:   run.Namespace,
+		ExecutionID: run.ExecutionID,
+		Method:      run.Method,
+		Steps:       run.Steps,
+		Variables:   run.Variables,
+		WorkDir:     run.WorkDir,
+		Ports:       run.Ports,
+	})
+	return l.answerSendError(ctx, run.Namespace, "begin side", methodOp(run.Method), err)
 }
 
 func (l *launch) CheckExecution(
@@ -197,7 +239,7 @@ func (l *launch) checkExecution(
 	method string,
 	vars map[string]string,
 ) error {
-	_, err := l.assembler.Assemble(ctx, ns, method, vars)
+	_, err := l.assembler.Assemble(ctx, domainRuntime.RunOrder{Namespace: ns, Method: method, Variables: vars})
 	if err != nil {
 		return fmt.Errorf("check execution: %w", err)
 	}
@@ -230,7 +272,7 @@ func (l *launch) execution(
 	method string,
 	vars map[string]string,
 ) (runtimecmds.BeginExecution, error) {
-	resolved, err := l.assembler.Assemble(ctx, ns, method, vars)
+	resolved, err := l.assembler.Assemble(ctx, domainRuntime.RunOrder{Namespace: ns, Method: method, Variables: vars})
 	if err != nil {
 		return runtimecmds.BeginExecution{}, err
 	}
@@ -257,14 +299,14 @@ func (l *launch) stop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodStop, nil)
+	resolved, err := l.assembler.Assemble(ctx, domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodStop})
 	if errors.Is(err, apperrors.ErrMethodNotFound) {
-		resolved, err = assembler.ResolvedExecution{}, nil
+		resolved, err = domainRuntime.ResolvedExecution{}, nil
 	}
 	if err != nil {
 		return fmt.Errorf("begin stop: %w", err)
 	}
-	err = l.sendStop(ctx, runtimecmds.BeginStop{
+	err = l.sendAgain(ctx, stop.Begin{
 		Namespace:   ns,
 		ExecutionID: uuid.NewString(),
 		Steps:       resolved.Steps,
@@ -288,21 +330,24 @@ func warnOfUnfilled(
 	ctx context.Context,
 	ns domain.Namespace,
 	method string,
-	unfilled []assembler.UnfilledStep,
+	unfilled []domainRuntime.UnfilledStep,
 ) {
 	for _, step := range unfilled {
 		slog.WarnContext(ctx, "runtime: a name in the command of a step stays as it is written", "ns", ns, "method", methodOp(method), "step", step.Title, "names", step.Names)
 	}
 }
 
-func (l *launch) sendStop(
+func (l *launch) sendAgain(
 	ctx context.Context,
-	cmd runtimecmds.BeginStop,
+	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
 ) error {
-	_, err := l.axRuntime.Send(ctx, cmd)
-	for retry := 1; retry < stopAttempts && isContention(err); retry++ {
-		_, err = l.axRuntime.Send(ctx, cmd)
+	for range sendAttempts - 1 {
+		_, err := l.axRuntime.Send(ctx, cmd)
+		if !isContention(err) {
+			return err
+		}
 	}
+	_, err := l.axRuntime.Send(ctx, cmd)
 	return err
 }
 
@@ -325,7 +370,7 @@ func (l *launch) uninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUninstall, vars)
+	resolved, err := l.assembler.Assemble(ctx, domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodUninstall, Variables: vars})
 	if err != nil {
 		return fmt.Errorf("begin uninstall: %w", err)
 	}
@@ -354,7 +399,7 @@ func (l *launch) update(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) error {
-	resolved, err := l.assemble(ctx, order)
+	resolved, err := l.assembler.Assemble(ctx, order)
 	if err != nil {
 		return fmt.Errorf("begin update: %w", err)
 	}
@@ -376,11 +421,11 @@ func (l *launch) Reassemble(
 	method string,
 	vars map[string]string,
 ) ([]domainStep.Step, error) {
-	var opts []assembler.AssembleOption
+	order := domainRuntime.RunOrder{Namespace: ns, Method: method, Variables: answersOf(vars)}
 	if method == domain.MethodUpdate {
-		opts = append(opts, assembler.WithTargetRef(vars[domain.VarRef]))
+		order.TargetRef = vars[domain.VarRef]
 	}
-	resolved, err := l.assembler.Assemble(ctx, ns, method, answersOf(vars), opts...)
+	resolved, err := l.assembler.Assemble(ctx, order)
 	if err != nil {
 		return nil, fmt.Errorf("reassemble %s: %w", method, err)
 	}
@@ -408,6 +453,9 @@ func (l *launch) answerSendError(
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, apperrors.ErrMethodRunning) {
+		return fmt.Errorf("%s: %w", stage, err)
+	}
 	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
 		return l.stateViolation(ctx, op, ns)
 	}
@@ -419,8 +467,8 @@ func (l *launch) stateViolation(
 	op string,
 	ns domain.Namespace,
 ) error {
-	state, _ := l.state(ctx, ns)
-	return apperrors.NewStateViolation(op, string(state))
+	rt, _ := l.runtimeOf(ctx, ns)
+	return apperrors.NewStateViolation(op, string(stateOf(rt)))
 }
 
 func methodOp(

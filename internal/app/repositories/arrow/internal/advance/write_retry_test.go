@@ -14,10 +14,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-// A final write that loses a race to another append of the row is sent
-// again: the vault cache was already swapped, and leaving the row behind it
-// would make the two disagree.
-func TestWrites_VersionConflict_AreSentAgain(t *testing.T) {
+func TestWrites_VersionConflict_AreSentAgain(
+	t *testing.T,
+) {
 	installed := domain.Resolved{Ref: "nightly-latest", Commit: "c1", Fingerprint: "c1"}
 	target := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 
@@ -33,7 +32,7 @@ func TestWrites_VersionConflict_AreSentAgain(t *testing.T) {
 			name:      "advance: a conflict the retry wins",
 			conflicts: 1,
 			write: func(ctx context.Context, cat advance.Advancer, ns domain.Namespace) error {
-				return cat.Advance(ctx, ns, target)
+				return cat.Advance(ctx, ns, target, nil)
 			},
 			wantSends: 2,
 			want: func(t *testing.T, row domain.Arrow) {
@@ -45,7 +44,7 @@ func TestWrites_VersionConflict_AreSentAgain(t *testing.T) {
 			name:      "advance: conflicts that never stop",
 			conflicts: 99,
 			write: func(ctx context.Context, cat advance.Advancer, ns domain.Namespace) error {
-				return cat.Advance(ctx, ns, target)
+				return cat.Advance(ctx, ns, target, nil)
 			},
 			wantSends: 3,
 			wantErr:   apperrors.ErrStateViolation,
@@ -94,11 +93,7 @@ func TestWrites_VersionConflict_AreSentAgain(t *testing.T) {
 			err := tc.write(ctx, cat, ns)
 
 			assert.Equal(t, tc.wantSends, ax.sends.Load())
-			if tc.wantErr != nil {
-				require.ErrorIs(t, err, tc.wantErr)
-			} else {
-				require.NoError(t, err)
-			}
+			require.ErrorIs(t, err, tc.wantErr)
 			row, getErr := real.Get(ctx, ns.String())
 			require.NoError(t, getErr)
 			tc.want(t, row)

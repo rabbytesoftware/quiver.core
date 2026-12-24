@@ -22,7 +22,8 @@ func newUC(
 	rt *ucmocks.MockRuntime,
 	g *ucmocks.MockGraph,
 ) RuntimeUsecase {
-	return NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, ""))
+	lc, _ := lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, "")
+	return NewRuntimeUsecase(a, rt, lc)
 }
 
 func TestRuntimeNewUsecase_DoesNotPanic(t *testing.T) {
@@ -48,16 +49,40 @@ func TestRuntimeRuntimeExists_DelegatesToRuntime(t *testing.T) {
 	}
 }
 
-func TestRuntimeStart_StopsUnneededServicesOnceRowsAreRecovered(
+func TestRuntimeStart_TellsTheLifecycleOfTheRowsAndOfEachLateEnd(
 	t *testing.T,
 ) {
 	var calls []string
-	rt := &ucmocks.MockRuntime{StartFn: func(context.Context) { calls = append(calls, "recover") }}
-	lc := &ucmocks.MockLifecycle{StopUnneededFn: func(context.Context) { calls = append(calls, "stop unneeded services") }}
+	rt := &ucmocks.MockRuntime{StartFn: func(
+		ctx context.Context,
+		endedLate func(
+			ctx context.Context,
+		),
+		takenAway func(
+			ctx context.Context,
+			ns domain.Namespace,
+		) error,
+	) {
+		calls = append(calls, "recover")
+		require.NoError(t, takenAway(ctx, "github.com/user/dep@v1"))
+		endedLate(ctx)
+	}}
+	lc := &ucmocks.MockLifecycle{
+		StopUnneededFn: func(context.Context) { calls = append(calls, "stop unneeded services") },
+		MockLifecycleLateEnds: ucmocks.MockLifecycleLateEnds{OnEndedLateFn: func(context.Context) {
+			calls = append(calls, "ended late")
+		}, OnTakenAwayFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) error {
+			calls = append(calls, "taken away "+ns.String())
+			return nil
+		}},
+	}
 
 	NewRuntimeUsecase(&ucmocks.MockArrow{}, rt, lc).Start(t.Context())
 
-	assert.Equal(t, []string{"recover", "stop unneeded services"}, calls)
+	assert.Equal(t, []string{"recover", "taken away github.com/user/dep@v1", "ended late", "stop unneeded services"}, calls)
 }
 
 func TestRuntimeUsecase_ReservedVariable_RejectedOnEveryEntryPoint(

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -23,6 +24,7 @@ type family struct {
 	parents  map[domain.Namespace]domain.Namespace
 	errors   map[string]error
 	calls    []string
+	turns    *parentturn.ParentTurn
 }
 
 func newFamily() *family {
@@ -36,6 +38,7 @@ func newFamily() *family {
 		linked: []domain.Namespace{idle, maps, skins},
 		errors: map[string]error{},
 		rows:   map[domain.Namespace]domain.Arrow{},
+		turns:  parentturn.New(nil, nil),
 	}
 }
 
@@ -126,5 +129,5 @@ func (f *family) record(
 }
 
 func (f *family) admission() *Admission {
-	return New(f, f, f, domain.OSLinuxAMD64)
+	return New(f, f, f, f.turns, domain.OSLinuxAMD64)
 }

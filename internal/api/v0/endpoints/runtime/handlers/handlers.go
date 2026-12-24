@@ -9,6 +9,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
+	outputdto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -17,11 +18,15 @@ import (
 )
 
 type Handlers struct {
-	svc usecases.RuntimeUsecase
+	svc    usecases.RuntimeUsecase
+	output usecases.OutputUsecase
 }
 
-func New(svc usecases.RuntimeUsecase) *Handlers {
-	return &Handlers{svc: svc}
+func New(
+	svc usecases.RuntimeUsecase,
+	output usecases.OutputUsecase,
+) *Handlers {
+	return &Handlers{svc: svc, output: output}
 }
 
 // @Summary      Execute method
@@ -159,6 +164,31 @@ func (h *Handlers) List(
 		dtos = append(dtos, h.runtimeDTO(rt))
 	}
 	libs.WriteQueryOK(c, dtos)
+}
+
+// @Summary      Read output
+// @Description  Returns what the last run of a method printed, normal and error output together, in the order it was written. Without method, the last run of execute. Use the WebSocket upgrade on the same route to follow a run while it prints.
+// @Tags         runtime
+// @Produce      json
+// @Param        ns      path   string  true   "Arrow namespace"
+// @Param        method  query  string  false  "Method name (default execute)"
+// @Param        tail    query  int     false  "How many of the last lines (default 200, at most 5000)"
+// @Success      200     {object}  libs.QueryResponse{data=outputdto.DTO}
+// @Failure      404     {object}  libs.ErrResponse  "Arrow not found, or the method never ran (output_not_found)"
+// @Failure      500     {object}  libs.ErrResponse  "Internal error"
+// @Router       /runtime/{ns}/output [get]
+func (h *Handlers) Output(
+	c *gin.Context,
+) {
+	ns := domain.Namespace(c.Param("ns"))
+	asked := outputdto.RequestFrom(c.Query("method"), c.Query("tail"))
+
+	read, err := h.output.Read(c.Request.Context(), ns, asked.Method, asked.Lines)
+	if err != nil {
+		libs.WriteFailure(c, err, string(ns))
+		return
+	}
+	libs.WriteQueryOK(c, outputdto.DTOFrom(read))
 }
 
 func (h *Handlers) runtimeDTO(rt domainRuntime.ArrowRuntime) apidto.ArrowRuntimeDTO {

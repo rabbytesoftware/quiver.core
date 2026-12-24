@@ -4,12 +4,15 @@ package kit
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -111,23 +114,71 @@ func InStage(
 	return func(job download.JobDTO) bool { return job.Stage == stage }
 }
 
-func WaitForRuntime(
+func WaitForArrowState(
 	t *testing.T,
 	connected *client.Client,
 	ns string,
 	want domain.ArrowState,
 ) {
 	t.Helper()
+	waitForRow(t, connected, ns, string(want), func(
+		row dto.ArrowRuntimeDTO,
+	) bool {
+		return row.State == string(want)
+	})
+}
+
+func WaitForStep(
+	t *testing.T,
+	connected *client.Client,
+	ns string,
+) {
+	t.Helper()
+	waitForRow(t, connected, ns, "a step with its process on record", func(
+		row dto.ArrowRuntimeDTO,
+	) bool {
+		return row.ActiveRun != nil && row.ActiveRun.PID > 0
+	})
+}
+
+func waitForRow(
+	t *testing.T,
+	connected *client.Client,
+	ns string,
+	want string,
+	accept func(
+		row dto.ArrowRuntimeDTO,
+	) bool,
+) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), jobDeadline)
 	defer cancel()
 	events, err := connected.SubscribeRuntime(ctx, ns)
 	require.NoError(t, err)
+	if accept(rowNow(t, connected, ns)) {
+		return
+	}
 	for event := range events {
-		if event.State == string(want) {
+		if accept(event) {
 			return
 		}
 	}
 	require.FailNow(t, "the arrow never came where it was expected", "%s", want)
+}
+
+func rowNow(
+	t *testing.T,
+	connected *client.Client,
+	ns string,
+) dto.ArrowRuntimeDTO {
+	t.Helper()
+	row, err := connected.GetRuntime(t.Context(), ns)
+	refused := &client.APIError{}
+	if errors.As(err, &refused) && refused.Status == http.StatusNotFound {
+		return dto.ArrowRuntimeDTO{}
+	}
+	require.NoError(t, err)
+	return row
 }
 
 func WaitReceived(

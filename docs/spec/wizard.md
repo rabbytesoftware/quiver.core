@@ -10,19 +10,23 @@ The package layout under `internal/engine/wizard/`:
 
 | Path | Role |
 |------|------|
-| `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Probe`, `Shutdown`, `ProcessAlive`, `PathStatus`, `SetupPath`, and the `Plan` function |
+| `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Attach`, `Recognise`, `Detect`, `EndProcess`, `Probe`, `Shutdown`, `IsTaken`, `IsSameProcess`, `PathStatus`, `SetupPath`, and the `Plan` function |
 | `internal/runner/` | The run itself: the dispatch table, running a request's steps in order, one step by itself, and a run's `expose` steps in one pass |
 | `internal/probe/` | Steps run as a yes or no question: what a probe must have to be answerable, its scratch directory and its time limit |
-| `internal/models/` | `RunRequest`, `Event`, `EventKind`, `Execution`, `ExecutionImpl` |
+| `internal/models/` | `RunRequest`, `Output`, `Passage`, `Target`, `Event`, `EventKind`, `Execution`, `ExecutionImpl` |
 | `internal/step/` | `Handler[S]` generic interface, `Request` carrier |
 | `internal/step/run/` | `RunStep` handler — spawns OS processes |
 | `internal/step/download/` | `FetchStep` handler — HTTP download via `internal/core/fns`, or the file a download job already holds; the same package fetches (`fetch_ahead.go`) and sizes (`size_ahead.go`) every file of a request before its steps run |
-| `internal/step/signal/` | `SignalStep` handler — sends OS signals to a PID |
+| `internal/step/signal/` | `SignalStep` handler — signals the target of its run |
 | `internal/step/dependencies/` | `DependenciesStep` handler — calls an injected `Executor` |
 | `internal/step/extract/` | `ExtractStep` handler — unpacks an archive into a directory |
 | `internal/step/portable/` | `PortableStep` handler — materializes an AppImage, `.dmg`, archive or bare executable as a Quiver-owned app; its `internal/install` places the files, writes `${WORKDIR}/.quiver-apps.json` and anchors paths to the workdir |
 | `internal/step/expose/` | `Plan` (the synthetic `expose`/`unexpose` steps of a run) and the `ExposeStep`/`UnexposeStep` bridge to `internal/shelf`: applies a run's expose steps in one shelf pass and reports each entry's outcome; removes the entries owned by the run's workdir |
 | `internal/shelf/` | Places and removes an arrow's `expose` entries on the host (CLI commands, desktop entries) and reports/sets up `PATH`. `shelf.go` only orchestrates; `internal/platform.ForOS` composes, once, the OS's strategies from `internal/{cli,desktop/bundle,desktop/xdg,desktop/lnk,pathenv}` over `internal/{host,discover,ownership,fsguard,userpath,models}` (host layout, `auto` resolution, entry ownership, path guards, the Windows user `Path`, shared types); `mocks/` holds the test doubles |
+| `internal/stopping/` | A `_stop` run: its signal steps wait for the program to end, and it fails when the program goes on. See [Stopping an arrow](#stopping-an-arrow) |
+| `internal/reach/` | The target of a method that runs beside the arrow: its signal steps reach the arrow's program and don't wait for its end |
+| `internal/sighting/` | Finds the running program of each arrow in one list of what runs |
+| `internal/attachment/` | Follows a process this wizard didn't start, on a ticker |
 | `internal/unpack/` | Archive, AppImage and DMG extraction behind a safety `Guard` (path-escape, symlink, size and entry-count limits); shared by `extract` and `portable`. Its `internal/{archive,appimage,dmg,guard,models}` hold the formats and the guard, `mocks/` the fixture builders. Unpacked folders and AppImage launchers are 0755, because the user's programs enter and run them; the Makefile excludes gosec's permission checks for those two files |
 | `internal/workfs/` | Path containment (`Inside`), relocation and the rename-aside `Swap` shared by `portable`, `unpack` and the shelf |
 | `internal/runtime/` | Process spawn/signal sub-engine (see `runtime.md`) |
@@ -34,22 +38,21 @@ The `runtime/` subdirectory has its own spec at `runtime.md`; this document desc
 
 ## Stateless Architecture
 
-The Wizard holds no per-namespace state. Concretely, the `wizard` struct contains only:
+The Wizard keeps no state of an arrow. The `wizard` struct holds:
 
 | Field | Purpose |
 |-------|---------|
 | `runner` | Runs the steps of a request. Holds a read-only `StepType → handler` table, filled when it is built |
 | `runtime` | The shared process sub-engine |
-| `shutdownCtx` / `cancel` | A single root context cancelled by `Shutdown` to abort every active run |
-| `wg` | Tracks the one-shot runs, the runs that hold a surface and the probes, so `Shutdown` can wait for them |
-| `done` | Closed once `wg` drains, signaling `Shutdown` completion |
-| `mu` / `shutting` / `shutdownOnce` | Guards re-entrant or post-shutdown `Start` calls |
+| `work` | A `shutdown.Group`: admits every run, follower and probe until `Shutdown`. It cancels and waits for the one-shot runs, the runs that hold a surface, the runs beside an arrow, the followers of attached processes and the probes |
+| `running` | The runs in flight by the id of their run, so a `_stop` can take over the run it stops. An entry lives as long as its run |
+| `stopping` | Runs a `_stop` |
 
-There is no map of `namespace → cancel`, no map of `namespace → process`, and no `Cancel(namespace)` method. Every `Start` call is independent — the wizard does not even check for duplicate namespaces.
+There is no map from a namespace to a run or a process, and no `Cancel(namespace)`. `Start` doesn't check whether another run of the same namespace is going on; the aggregate does.
 
 ### Why this matters
 
-Crash recovery and concurrency become trivial. The wizard never has to reconcile in-memory state with persisted state, because there is no in-memory state to reconcile. After a crash and restart, the wizard begins life empty; the app layer is responsible for re-driving any executions that were transient at the time of the crash, and for detaching any process that survived the crash via PID lookup.
+Crash recovery and concurrency become trivial. The wizard never has to reconcile in-memory state with persisted state, because there is no in-memory state to reconcile. After a crash and restart, the wizard begins life empty; the app layer is responsible for re-driving any executions that were transient at the time of the crash, and for handing a process that survived to `Attach`.
 
 ### Cancel semantics under the stateless model
 
@@ -58,9 +61,9 @@ The wizard exposes no cancel verb. Cancellation is delivered through one of two 
 | Source | Effect |
 |--------|--------|
 | `ctx` passed to `Start(ctx, req)` | When the caller cancels its context, `Start` derives a `runCtx` from it; cancellation propagates through every step handler (timeouts, `proc.Wait`, HTTP download, signal dispatch) |
-| `Shutdown(ctx)` | Cancels the wizard-level `shutdownCtx`; via `context.AfterFunc` this also cancels every active `runCtx`, abandoning all in-flight executions |
+| `Shutdown(ctx)` | Cancels every run the wizard waits for, and admits no new one |
 
-To stop a running `_execute`, the app layer cancels the per-execution context (or invokes `Shutdown` for a wholesale teardown). The actual graceful-stop semantics — sending `SIGTERM`/`SIGKILL` in a sequence — live in the arrow's `_stop` lifecycle steps, which the app layer dispatches as a separate `Start` call with its own `RunRequest` containing `SignalStep`s targeting the previously recorded PID.
+Stopping an arrow isn't a cancellation. It is a `_stop` run of its own. See [Stopping an arrow](#stopping-an-arrow).
 
 ---
 
@@ -73,12 +76,18 @@ To stop a running `_execute`, the app layer cancels the per-execution context (o
 | `Start(ctx, req) Execution` | Launches a goroutine to execute `req.Steps` sequentially; returns the `Execution` handle immediately |
 | `Fetch(ctx, req, report) error` | Downloads every file `req.Steps` will fetch into `req.Holding`, on the calling goroutine, and reports files, bytes, speed and the time left |
 | `FetchSize(ctx, req) (Size, error)` | Asks the servers how big those files are and downloads nothing |
-| `Shutdown(ctx) error` | Cancels every active execution's root context, waits (bounded by `ctx`) for goroutines to drain, returns `nil` on success or `ctx.Err()` on timeout |
-| `ProcessAlive(pid) bool` | Reports whether the OS process with the given PID is currently running; delegated to the runtime sub-engine. Used by app-layer crash recovery to decide between "detach to running process" and "recover interrupted state" |
+| `Shutdown(ctx) error` | Cancels every run that ends with the daemon, waits (bounded by `ctx`) for them, returns `nil` on success or `ctx.Err()` on timeout |
+| `IsSameProcess(ProcessID) bool` | Whether that very process runs, by its number and its birth ([runtime.md](runtime.md#who-a-process-is)). What recovery and the app watcher trust, never a number alone |
+| `Living(Process) *Process` | The program as it is now, held by one of its processes that lives, or nil when none does. The first process may be gone: what recovery and the refusal of orders ask |
+| `Attach(ctx, ProcessID) Execution` | Follows a process this wizard didn't start, on a ticker, and ends the execution as `unknown` when the process is gone. Awaited by `Shutdown`, which releases it without an outcome |
+| `Recognise(ctx, request) (Process, Recognition)` | Whose a number is that an older version saved: `arrow` when it began before the number was saved and its folder or one of its programs is the arrow's own, `nobody` when the number is free or was given to another program since, `stranger` when nobody can tell |
+| `Detect(ctx, requests) ([]Detection, error)` | Which of the given arrows have their desktop app running, from one list of programs. See [Finding an app opened outside Quiver](#finding-an-app-opened-outside-quiver) |
+| `EndProcess(ctx, Process) error` | Asks a program that was left behind to quit, waits, then ends what is left of it ([runtime.md](runtime.md#ending-a-program)) |
+| `IsTaken(pid) bool` | Whether the number is in use, by whomever. Recovery uses it only for rows an older version saved without a birth |
 | `PathStatus(ctx) (PathStatus, error)` | Reports whether `~/.quiver/bin` is on `PATH` and which shell files configure it; backs `GET /v0/system/path` |
 | `SetupPath(ctx) (PathStatus, error)` | Appends `~/.quiver/bin` to the user's `PATH` (shell rc files, or the user `Path` on Windows, then broadcasts `WM_SETTINGCHANGE` so Explorer and new terminals see it); runs only on explicit user action (`POST /v0/system/path`), never on its own |
 
-`Shutdown` is idempotent (`sync.Once`). After `Shutdown` is invoked, any further `Start` call returns an `Execution` that is immediately finished with `ExecutionOutcomeCancelled`.
+`Shutdown` can be called again: it waits for the same runs. After `Shutdown` is invoked, any further `Start` call returns an `Execution` that is immediately finished with `ExecutionOutcomeCancelled`.
 
 ### Constructor
 
@@ -90,7 +99,7 @@ The first argument is the dependency-step executor function. Passing `nil` makes
 
 `Probe(ctx, req)` runs `req.Steps` on the calling goroutine and answers with its error: `nil` only when every step succeeded, and the first step that fails is the answer, whatever its `ExitOnFailure`. There is no `Execution` and nobody to hear events, so the steps run with a nil `Emit`.
 
-- **It can't say yes to nothing.** Success means the software is already installed and its install is skipped. A request with no steps, or with a `run` step whose command is empty on this OS (`sh -c ""` exits 0), is refused with `ErrVacuousProbe` before anything runs. A fetch without a URL and a signal without a PID fail by themselves.
+- **It can't say yes to nothing.** Success means the software is already installed and its install is skipped. A request with no steps, or with a `run` step whose command is empty on this OS (`sh -c ""` exits 0), is refused with `ErrVacuousProbe` before anything runs. A fetch without a URL and a signal without a target fail by themselves.
 - **It ends.** A probe runs inside the request that adds an arrow (`POST /v0/arrow/:ns`), so `probe.MaxDuration` (30 seconds) bounds the whole of it, whatever timeouts the manifest declares.
 - **It has its own directory.** Before an arrow is added it has no workdir, so a request without one gets a temporary directory, removed afterwards. It never runs in the daemon's working directory.
 - **It ends with the daemon.** `Shutdown` cancels it and waits for it like a one-shot method; one that arrives later is refused with `ErrShuttingDown`.
@@ -112,55 +121,61 @@ The first argument is the dependency-step executor function. Passing `nil` makes
 
 | Field | Meaning |
 |-------|---------|
+| `ID` | The run's id, the one its row carries |
 | `Namespace` | Arrow namespace (used as the `NSKey` in step requests) |
 | `Method` | Lifecycle method name (carried through but not interpreted) |
 | `Variables` | Fully resolved environment variables; passed verbatim to handlers |
 | `Steps` | Resolved domain steps (see `manifests/v0/arrow.md`) |
 | `WorkDir` | Absolute working directory for processes and relative `FetchStep` destinations; allocated by `vault` |
-| `PID` | Pre-existing OS PID. Non-zero only during crash recovery, when a detached process survived a restart and `SignalStep`s in `_stop` need to target it directly |
+| `Process` | The arrow's process, for a `SignalStep` in `_stop` or in a method that runs beside the arrow |
+| `Stops` | The id of the run a `_stop` ends |
+| `Beside` | The run stands beside a running arrow. It ends with the daemon, because a second run can't be taken back |
+| `Output` | The file every `run` step of the request prints into, and where printing stands in it. Without a file what they print is dropped |
 | `Holding` | Folder with the files a download job fetched for this run. Empty when there was no job |
 
 The wizard does not look up `WorkDir` or resolve variables — both arrive ready to use. Variable resolution layering happens in the app layer (`internal/app/repositories/runtime/internal/assembler`), not here.
 
 ### Execution
 
-The handle returned from `Start` exposes three accessors.
+The handle returned from `Start` and `Attach`.
 
 | Accessor | Description |
 |----------|-------------|
-| `Events() <-chan Event` | Buffered channel (capacity 16); all step events arrive here, terminated by an `EventKindEnded` event followed by channel close. `Emit` is non-blocking — events dropped on a full buffer are silently lost |
-| `Done() <-chan struct{}` | Closed when the execution finishes. `Outcome()` is valid after this fires |
-| `Outcome() ExecutionOutcome` | Final outcome (`success`, `failed`, `cancelled`); set under a mutex before the channels close |
-
-Because `Emit` is non-blocking, `EventKindEnded` may be dropped if the consumer falls behind. `Outcome()` is the authoritative completion signal.
+| `Events() <-chan Event` | Everything that happens, in order. The last one is `ended`, and then the channel closes. The channel holds all a run can say, so nothing is dropped and a run never waits for its reader |
+| `Done() <-chan struct{}` | Closed when the execution has finished. `Outcome()` is valid after this |
+| `Outcome() ExecutionOutcome` | `success`, `failed`, `cancelled`, or `unknown` for an attached process. A run that Core cuts short is `cancelled` even when its last step has completed, because what follows a run isn't known to have happened. Empty when an attached process was released because the daemon stops |
+| `Left() *Process` | What still runs of the arrow's program after a `_stop`; nil when it has ended |
 
 ---
 
 ## Events
 
-Seven event kinds, all carried in a single `Event` struct.
+Eight event kinds, all carried in a single `Event` struct.
 
 | Kind | Fields populated | When emitted |
 |------|------------------|--------------|
 | `step.started` | `StepIndex` | Before each step's handler runs |
 | `step.completed` | `StepIndex` | After a step's handler returns `nil` |
-| `step.failed` | `StepIndex`, `Err` | After a step's handler returns a non-nil error and the context is not yet cancelled |
-| `pid` | `PID` | Emitted by the run handler immediately after `runtime.Start` returns a process; carries the OS PID |
+| `step.failed` | `StepIndex`, `Err`, `Printed` | After a step's handler returns a non-nil error and the context is not yet cancelled. `Printed` is the part of the output this step wrote |
+| `pid` | `Process` | Emitted by the run handler immediately after `runtime.Start` returns a process; carries its number and birth |
+| `left` | `Left` | Emitted by the `run` handler, and by the follower of an attached process, when a program is over and some of its processes go on: the ones a step left behind and the ones that never counted. `Event.Writers()` is everybody known to print into the run's file |
+| `unended` | `Process` | Emitted by the `run` handler when a step was killed, by its timeout or a cancel, and a process of its program lives all the same. The row remembers it, and nothing begins on the arrow until it is gone |
 | `surface` | `Surface` | Emitted by the `run` handler before it starts a process whose step has a `ui` node, with the interface it opens (`title`, `mode`, `path`, and `dir` for static) |
-| `surface.closed` | none | Emitted by the same `run` handler when that process ends, whatever the outcome (exit code, signal, failure to start, timeout, cancel). Best-effort like every event: a full channel drops it, and the end of the execution then releases the socket |
-| `ended` | `Outcome` | Best-effort terminal event emitted by `Finish` before channels close |
+| `surface.closed` | none | Emitted by the same `run` handler when that process ends, whatever the outcome (exit code, signal, failure to start, timeout, cancel). The socket is released then |
+| `ended` | `Outcome` | The last event, before the channel closes |
 
-The app layer subscribes to these via `drainExecution` in `internal/app/repositories/runtime/internal/hooks.go`, translating each into an asynx command:
+The app layer subscribes to these via `drain` in `internal/app/repositories/runtime/internal/drain.go`, translating each into an asynx command:
 
 | Wizard event | Asynx command |
 |--------------|---------------|
 | `step.started` | `AdvanceStep{ToStatus: running}` |
 | `step.completed` | `AdvanceStep{ToStatus: completed}` |
-| `step.failed` | `AdvanceStep{ToStatus: failed, Error: …}` |
-| `pid` | `RecordPID{PID: …}` |
+| `step.failed` | `AdvanceStep{ToStatus: failed, Error: …, Output: …}`, with the last lines of what that step printed |
+| `pid` | `RecordPID{Process: …}`, and the transcript notes who prints |
+| `left` | None. The transcript notes who still prints ([architecture.md](architecture.md#where-output-lives)) |
 | `surface` | `SetSurface{Namespace, ExecutionID, Surface}`, then a readiness probe records `ready` (see [surface.md](surface.md)) |
 | `surface.closed` | `ClearSurface{Namespace, ExecutionID}`, then `CloseSurface` releases the socket. Dropped, with nothing released, when the execution has been superseded; sent through the same version-conflict retry as the other commands |
-| `ended` | (loop exits; `EndExecution{Outcome: exec.Outcome()}` follows) |
+| `ended` | (loop exits; `EndExecution{Outcome, Left}` follows, or `stop.EndRun` when a `_stop` has taken the row over by then) |
 
 The Wizard does not call asynx, never knows about step indexing offsets, and never edits aggregate state — the hook layer owns that translation.
 
@@ -174,9 +189,9 @@ The dispatch table is fixed at construction time. Eight step types map to eight 
 
 | Step type | Handler | Description |
 |-----------|---------|-------------|
-| `run` | `internal/step/run` | Spawns a shell-wrapped command; emits `EventKindPID` after start; blocks on `Wait`; non-zero exit returns `ErrNonZeroExit`. When the step has a `ui` node, the handler validates it and emits `EventKindSurface` before starting the process, and defers `EventKindSurfaceClosed` so every way out closes it; it serves nothing. A listening ui requires `ARROW_UI_LISTEN` in `req.Vars` (else `run.ErrNoSocket`, and nothing starts); a `static` ui resolves its directory inside the workdir with symlinks followed, refusing an escape or a non-directory (`run.ErrBadStaticDir`), and is reported ready |
+| `run` | `internal/step/run` | Spawns a shell-wrapped command; emits `EventKindPID` after start, and again when another process of the program has to be named; blocks on `Wait` until the program is over, which in `_execute` is when nobody of it is left, and in every other method 30 seconds after its first process has ended at the latest (`stepPatience` in `wizard.go`, handed to the runner) ([runtime.md § Process](runtime.md#process)); non-zero exit returns `ErrNonZeroExit`. When the step has a `ui` node, the handler validates it and emits `EventKindSurface` before starting the process, and defers `EventKindSurfaceClosed` so every way out closes it; it serves nothing. A listening ui requires `ARROW_UI_LISTEN` in `req.Vars` (else `run.ErrNoSocket`, and nothing starts); a `static` ui resolves its directory inside the workdir with symlinks followed, refusing an escape or a non-directory (`run.ErrBadStaticDir`), and is reported ready |
 | `fetch` | `internal/step/download` | Takes the held file, or downloads URL → `WorkDir`-relative or absolute destination via `internal/core/fns`; expands `${VAR}` references using `req.Vars` |
-| `signal` | `internal/step/signal` | Sends a `SignalKind` (graceful/kill/interrupt) directly to `req.PID`; returns `ErrNoProcess` if `PID <= 0` |
+| `signal` | `internal/step/signal` | Signals the target of the run with a `SignalKind` (graceful/kill/interrupt). In a `_stop` it then waits for the program to end, for its `timeout` at most. Without a target it returns `ErrNoProcess` |
 | `dependencies` | `internal/step/dependencies` | Calls the `Executor` injected at `New`; if `nil`, a no-op |
 | `extract` | `internal/step/extract` | Unpacks a tar (plain or `.gz`/`.xz`/`.bz2`/`.zst`), zip or single compressed file into a `WorkDir`-anchored directory through `internal/unpack`; refuses an AppImage or `.dmg` with `ErrPortableFormat`, pointing at `portable` |
 | `portable` | `internal/step/portable` | Installs an AppImage, `.dmg`, archive or bare executable as a Quiver-owned app (staging directory, ownership marker, swap with rollback), records the apps it produced in `${WORKDIR}/.quiver-apps.json`, then removes the source when it lies inside the workdir |
@@ -213,12 +228,15 @@ Every handler receives a `step.Request` derived from the `RunRequest` plus per-e
 | `WorkDir` | `req.WorkDir` |
 | `Vars` | `req.Variables` |
 | `OSArch` | `runtime.GOOS + "/" + runtime.GOARCH`, computed per call; used to resolve `Overrideable[T]` step fields to their platform-specific value |
-| `PID` | `req.PID` (pre-existing PID for recovery) |
+| `Target` | What a signal step acts on: the arrow's program, or nil |
+| `Own` | The arrow's folder and the app it placed elsewhere (`shelf.Own`) |
+| `Placed` | Asked only when a step left something behind: the arrow's apps that are on the machine by then (`shelf.Expected`) |
+| `Patience` | How long the step waits for what it left behind. Zero, without an end, in `_execute` |
 | `Emit` | The `Execution.Emit` function — handlers use it to push events mid-step (currently only the run handler emits `pid`) |
 
 ### Per-step timeouts
 
-`RunStep`, `FetchStep`, `SignalStep`, `ExtractStep`, and `PortableStep` each carry an `Overrideable[string]` `Timeout` field. When non-empty, the handler resolves it for the current OS, parses it as a Go `time.Duration`, and derives a `context.WithTimeout` from the parent context. The fetch handler additionally disables the underlying HTTP client's default timeout (`config.WithTimeout(0)`) so the wrapping context deadline becomes the sole authority — preventing the 30s default from firing before a longer step timeout takes effect.
+`RunStep`, `FetchStep`, `SignalStep`, `ExtractStep`, and `PortableStep` each carry an `Overrideable[string]` `Timeout` field. When non-empty, the handler resolves it for the current OS, parses it as a Go `time.Duration`, and derives a `context.WithTimeout` from the parent context. A `SignalStep` uses it as the time it waits for the program to end. The fetch handler additionally disables the underlying HTTP client's default timeout (`config.WithTimeout(0)`) so the wrapping context deadline becomes the sole authority — preventing the 30s default from firing before a longer step timeout takes effect.
 
 ### Step type / handler dispatch
 
@@ -232,7 +250,7 @@ flowchart LR
   E --> F{dispatch table}
   F -->|run| RUN[runtime.Start + Wait + ExitCode]
   F -->|fetch| FET[fns.Download]
-  F -->|signal| SIG[runtime.SignalPID]
+  F -->|signal| SIG[Target.Signal]
   F -->|dependencies| DEP[Executor func]
   F -->|extract| EXT[unpack archive via Guard]
   F -->|portable| POR[install + record apps]
@@ -287,7 +305,7 @@ sequenceDiagram
 
   App->>Wiz: Start(ctx, req)
   Wiz->>Exec: NewExecution()
-  Wiz->>Wiz: spawn goroutine (runCtx tied to ctx + shutdownCtx)
+  Wiz->>Wiz: spawn goroutine (runCtx tied to ctx, and to Shutdown when the run ends with the daemon)
   Wiz-->>App: Execution
 
   loop for each step in req.Steps
@@ -321,7 +339,7 @@ sequenceDiagram
 
 ## Cancel / Stop Flow
 
-The wizard has no API for surgical cancellation. Two cancellation paths exist, both tied to contexts.
+A run is cancelled through its context, by its caller or by `Shutdown`. An arrow is stopped by a `_stop` run.
 
 ### Per-execution cancel via caller's context
 
@@ -334,7 +352,7 @@ sequenceDiagram
 
   App->>Wiz: Start(ctx, req)
   Wiz-->>App: Execution
-  Note over Wiz: runCtx = WithCancel(ctx) + AfterFunc(shutdownCtx)
+  Note over Wiz: runCtx = WithCancel(ctx), also cancelled by Shutdown when the run ends with the daemon
   par step is running
     Wiz->>H: handler(runCtx, ...)
   and external cancel
@@ -350,80 +368,64 @@ sequenceDiagram
 
 The `runner.Run` loop checks `ctx.Err()` both before each iteration (skipping unstarted steps) and after each handler returns (suppressing a stale `step.failed` event in favor of the cancel outcome). The final `runner.Run` return also re-checks `ctx.Err()` to convert a "success" path into `Cancelled` if the cancel landed mid-final-step.
 
-### Graceful stop of a running arrow
+### Stopping an arrow
 
-For a managed arrow, "stop" is not a wizard concern — it is a separate `Start` call from the app layer with `_stop` lifecycle steps:
+`Start` with the method `_stop` names the run it ends in `Stops` and the arrow's process in `Process`.
 
 ```mermaid
 sequenceDiagram
-  participant User
   participant App as App layer
-  participant WizExec as Wizard (_execute run)
-  participant WizStop as Wizard (_stop run)
-  participant Proc as OS process
+  participant Stop as _stop run
+  participant Run as the run it stops
+  participant Prog as the arrow's program
 
-  User->>App: stop(namespace)
-  App->>App: cancel _execute context
-  WizExec->>Proc: runCtx cancelled, runtime kills process
-  WizExec-->>App: Execution drains, outcome=Cancelled
-  App->>App: send EndExecution{Cancelled}
-  App->>App: assemble _stop steps (SignalSteps + cleanup)
-  App->>WizStop: Start(ctx, RunRequest{Method:"_stop", PID: lastPID, Steps:[...]})
-  WizStop->>Proc: SignalStep → SignalPID(SIGTERM/SIGKILL/SIGINT)
-  WizStop-->>App: Execution drains, outcome=Success
+  App->>Stop: Start(ctx, RunRequest{Method: "_stop", Stops, Process, Steps})
+  Stop->>Run: Halt: start no further step
+  Run-->>Stop: the process of the step that runs now
+  loop each signal step
+    Stop->>Prog: Signal
+    Stop->>Prog: wait for its end, up to the step's timeout
+  end
+  alt nothing of the program is left
+    Stop-->>App: success, Left() is nil
+  else it goes on
+    Stop-->>App: failed, Left() is what still runs
+  end
 ```
 
-`SignalStep` does not consult any registry — it operates on `req.PID`, which the app layer carries forward from the previous `_execute`'s `RecordPID` event. This is what makes the wizard truly stateless across executions.
+- **The run that is stopped starts nothing more.** `Halt` says so, and answers with the process of the step that is running. If that step hasn't said yet which process it started, `Halt` waits for it, so a stop that comes early reaches the program too.
+- **A signal step waits.** Its `timeout` is how long it gives the program to end, 30 seconds when the manifest names none. If the program goes on, the step has failed, and the next step runs unless `exit_on_failure` says otherwise. That is how an author asks with `graceful` and insists with `kill`.
+- **A stop without a signal step waits too.** Steps that ask the program to quit in another way, with a command of its own for example, get the same 30 seconds after the last one.
+- **Core doesn't end the program by force.** If it goes on, the stop has failed: `Left()` says what still runs, the row is `running` again with it, and `last_return` says that the stop failed and why. A program that ignores a stop may be saving something, and only its author or the person can decide that it must go.
+- **A program nobody runs is a stopped one.** A signal step that finds nothing left has done its work.
+- **Core stops while a stop runs.** The stop is cancelled and the arrow's program goes on. The next start of Core takes it back. A program that started after its stop is ended, because no row will ever name it.
 
-### Process registry — none
-
-There is no `processKeys` or `executions` map. The runtime sub-engine's `SignalPID` is a pass-through to OS-level `kill(pid, sig)`. The "process registry" of the original PR #114 spec was removed by PR #155.
+A method that runs beside the arrow can have signal steps as well, to have the arrow read its settings again for example. They reach the same program and don't wait.
 
 ---
 
 ## Crash Recovery
 
-The wizard contributes two primitives to crash recovery; the app layer drives the actual reconciliation.
+The wizard contributes these primitives to crash recovery; the app layer drives the actual reconciliation.
 
 ### Wizard primitives
 
 | Primitive | Behavior |
 |-----------|----------|
-| `Wizard.ProcessAlive(pid)` | Forwards to `runtime.IsAlive(pid)`. On Unix this performs a `kill(pid, 0)` probe. On Windows it returns `false` (safe default — assume dead, force interrupted recovery) |
-| `RunRequest.PID` | Optional pre-existing PID. Non-zero values flow through to handlers (notably `SignalStep`) so a freshly constructed wizard can act on a process that survived a crash without ever having spawned it |
+| `Wizard.IsSameProcess(process)` | Compares number and birth on every system |
+| `Wizard.Living(process)` | Looks at the whole program: a process of it that lives, or nil |
+| `Wizard.Attach(ctx, process)` | Follows the process until it ends |
+| `Wizard.EndProcess(ctx, process)` | Ends what nothing can take back: a process with an interface, a method that ran beside its arrow, or a step of an install, an update or an uninstall |
 
-### App-layer flow on startup
+The wizard itself starts empty. `RecoverTransients` (`internal/app/repositories/runtime/internal/recoverer.go`, the rows of the table in `recoverer_row.go`) walks the persisted aggregates and decides. The table is in [runtime.md § After a restart](runtime.md#after-a-restart).
 
-```mermaid
-flowchart TD
-  S[runtime repo Start] --> L[listArrows]
-  L --> P[for each persisted namespace<br/>preload aggregate]
-  P --> ST{aggregate.State}
-  ST -->|Running| RA[recoverRunning]
-  ST -->|Installing<br/>Uninstalling<br/>Updating<br/>Stopping<br/>Draining| RI[RecoverInterrupted command]
-  ST -->|Absent/Ready/Detached/Removed/Outdated| OK[no action]
-  RA --> CHK{Execution.PID > 0<br/>and<br/>wizard.ProcessAlive PID?}
-  CHK -->|yes| DET[RecordDetached command<br/>→ state=Detached]
-  CHK -->|no| RI
-  RI --> RST[transient state reset<br/>→ Absent after an install, else Ready]
-```
+### Finding an app opened outside Quiver
 
-The wizard itself starts empty; `RecoverTransients` (in `internal/app/repositories/runtime/internal/recovery.go`) walks the persisted aggregates and either:
+`Detect` takes the arrows with a desktop app (`DetectRequest`: namespace, folder, desktop entries) and answers with the process of each one that runs.
 
-- **Detaches** — if `Execution.PID > 0` and the OS still has that process, the aggregate is marked `Detached` (the process keeps running unmanaged; the wizard remains uninvolved).
-- **Recovers interrupted** — for any namespace stuck in a transient state (`Installing`/`Uninstalling`/`Updating`/`Stopping`/`Draining`, or `Running` without a live PID), an `RecoverInterrupted` command resets the aggregate back to a stable state, leaving no in-flight execution for the wizard to reconcile.
-
-The PID is persisted through the `RecordPID` asynx command (sent by `drainExecution` when the wizard emits `EventKindPID`). On the next boot, that field is the only bridge from the previous wizard generation to the new one.
-
-### Wizard stateless refactor consequences
-
-| Before PR #155 | After PR #155 |
-|----------------|---------------|
-| Wizard held `executions map[ns]CancelFunc` | No map; cancel via caller's `ctx` |
-| Wizard held `processKeys map[ns]string` | No map; `SignalStep` reads `req.PID` |
-| `Cancel(namespace)` method on Wizard | Removed; no method |
-| Recovery had to reconcile in-memory wizard state with persisted state | Wizard starts empty; recovery only touches persisted aggregates |
-| `SignalStep` looked up a `Process` handle by key | `SignalPID` is a stateless OS-level call |
+- `shelf.Programs` says which programs those entries put on this machine: the executable of the app in Applications on macOS, the program in the arrow's folder elsewhere, or what the entry names with `process`.
+- `internal/sighting` compares them with one list of what runs. The path must lead to the same file. A program of the same name in another folder is never taken for the app.
+- Of several that match, the oldest is the app.
 
 ---
 
@@ -439,15 +441,15 @@ sequenceDiagram
   participant Exec2 as Active Execution B
 
   App->>Wiz: Shutdown(ctx)
-  Wiz->>Wiz: shutdownOnce: shutting=true; cancel(shutdownCtx)
-  par AfterFunc on Exec A
+  Wiz->>Wiz: work.Stop: admit nothing new, cancel what it holds
+  par Exec A
     Wiz->>Exec1: cancel runCtx
     Exec1-->>Exec1: handlers unwind, Finish(Cancelled)
-  and AfterFunc on Exec B
+  and Exec B
     Wiz->>Exec2: cancel runCtx
     Exec2-->>Exec2: handlers unwind, Finish(Cancelled)
   end
-  Wiz->>Wiz: wg.Wait → close(done)
+  Wiz->>Wiz: wait for all of them
   alt ctx not expired
     Wiz-->>App: nil
   else ctx expired first
@@ -456,9 +458,9 @@ sequenceDiagram
   end
 ```
 
-Not every run ends with it. The four one-shot methods (`_install`, `_uninstall`, `_update`, `_stop`) are cancelled and waited for. Every other method, `_execute` and the custom ones, runs a supervised process that must outlive the daemon: crash recovery (`RecoverTransients`, `RecordDetached`) only makes sense when such a process can already be alive when the daemon comes back. Those runs are in neither `wg` nor the reach of `shutdownCtx`. The exception is a run that holds a ui surface. Its interface is reached only through this daemon's proxy, and recovery can't hand the surface to the next daemon, so it ends like a one-shot method.
+Not every run ends with it. The four one-shot methods (`_install`, `_uninstall`, `_update`, `_stop`) are cancelled and waited for. Every other method, `_execute` and the custom ones, runs a supervised process that outlives the daemon and is followed again by the next one. The group admits those runs and then lets go of them. Two kinds of run end like a one-shot method although their method isn't one: a run that holds a ui surface, because its interface is reached only through this daemon's proxy, and a run beside a running arrow (`Beside`), because only the arrow's own run can be taken back. A follower of an attached process is waited for too, and ends without touching the process.
 
-After the first `Shutdown`, the `shutting` flag short-circuits new `Start` calls — they receive an `Execution` already finished with `Cancelled`, no goroutine is spawned, and no handler runs.
+After the first `Shutdown`, the group admits no new `Start` call: the caller receives an `Execution` already finished with `Cancelled`, no goroutine is spawned, and no handler runs.
 
 ---
 

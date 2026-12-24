@@ -9,6 +9,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -17,7 +18,7 @@ func succeeded(
 	jobID string,
 ) *domainRuntime.ArrowRuntime {
 	return &domainRuntime.ArrowRuntime{
-		LastReturn: &domainRuntime.Return{JobID: jobID, Outcome: domainRuntime.ExecutionOutcomeSuccess},
+		LastJobReturn: &domainRuntime.Return{JobID: jobID, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	}
 }
 
@@ -44,7 +45,7 @@ func TestRecovery_AnInstallIsJudgedByTheArrowsLastRun(
 	}
 	done := &downloadjob.Ending{Outcome: downloadjob.StageDone}
 	ended := func(jobID string, outcome domainRuntime.ExecutionOutcome) *domainRuntime.ArrowRuntime {
-		return &domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: jobID, Outcome: outcome}}
+		return &domainRuntime.ArrowRuntime{LastJobReturn: &domainRuntime.Return{JobID: jobID, Outcome: outcome}}
 	}
 	testCases := []struct {
 		name string
@@ -81,6 +82,11 @@ func TestRecovery_WhatCannotBeJudgedYet_DoesNotKeepTheRestWaiting(
 		hurt func(h *harness)
 		want downloadjob.Stage
 	}{
+		{"the runs cannot be listed", func(
+			h *harness,
+		) {
+			h.core.listErr = assert.AnError
+		}, downloadjob.StageDone},
 		{"the runtime cannot be read", func(h *harness) { h.core.readErr = assert.AnError }, downloadjob.StageDone},
 		{"the row cannot be written", func(h *harness) { h.core.recErr = assert.AnError }, downloadjob.StageDone},
 	}
@@ -115,7 +121,7 @@ func TestRecovery_ARunThatWasCutOff_IsRestoredBeforeItsJobIsOver(
 			h.start()
 
 			assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
-			assert.Equal(t, []string{"a"}, h.core.restored)
+			assert.Equal(t, []domain.Namespace{nsOf("a")}, h.core.restored)
 		})
 	}
 }
@@ -134,6 +140,26 @@ func TestRecovery_WhatCannotBeRestoredYet_IsRestoredLater(
 	h.runner.Wake()
 
 	assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
+}
+
+func TestRecovery_WhatAnEarlierJobCouldNotRestore_IsTriedAtTheNextStart(
+	t *testing.T,
+) {
+	for name, restErr := range map[string]error{"restored": nil, "still not": assert.AnError} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.core.restErr = restErr
+			h.keepInstalled("gone", "a", "b")
+			h.enqueue("a", "b")
+			require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+			h.core.runtimes[nsOf("a")] = succeeded("a")
+
+			h.start()
+
+			h.next("fetch v1", "b")
+			assert.ElementsMatch(t, []domain.Namespace{nsOf("gone"), nsOf("b")}, h.core.restored)
+		})
+	}
 }
 
 func TestRecovery_AnEndThatCannotBeWritten_IsWrittenLater(
@@ -202,7 +228,7 @@ func TestRecovery_AJobOfALaterVersion_FailsAloneAndQuietly(
 ) {
 	h := newHarness(t)
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
-	h.runner = jobrunner.New(laterVersionQueue{jobQueue: h.queue}, h.core, performers, h.held, h.turns)
+	h.runner = jobrunner.New(laterVersionQueue{jobQueue: h.queue}, h.core, performers, h.held, h.turns, h.core.Lives, h.core.SettleRows)
 	h.enqueue("stage", "known")
 	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "verb", Namespace: nsOf("verb"), Verb: "teleport"}))
 
@@ -224,7 +250,7 @@ func TestRecovery_AVerbWithNothingToRecord_IsDoneWithItsRun(
 	h := newHarness(t)
 	h.core.runtimes[nsOf("a")] = succeeded("a")
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: plainPerformer{Performer: h.core}}
-	h.runner = jobrunner.New(h.queue, h.core, performers, h.held, h.turns)
+	h.runner = jobrunner.New(h.queue, h.core, performers, h.held, h.turns, h.core.Lives, h.core.SettleRows)
 	h.enqueue("a")
 	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
 
@@ -232,4 +258,209 @@ func TestRecovery_AVerbWithNothingToRecord_IsDoneWithItsRun(
 
 	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, h.reach("a", downloadjob.StageDone).Ending)
 	assert.Empty(t, h.core.recorded)
+}
+
+func stillUpdatingFor(
+	jobID string,
+) *domainRuntime.ArrowRuntime {
+	return &domainRuntime.ArrowRuntime{State: domain.ArrowStateUpdating, Execution: &domainRuntime.Execution{JobID: jobID}}
+}
+
+func TestRecovery_AStepThatStillLives_KeepsItsJobUntilItHasEnded(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		after *domainRuntime.ArrowRuntime
+		wakes func(h *harness)
+	}{
+		{"it was ended", &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}, func(h *harness) { h.runner.Wake() }},
+		{"its arrow was reset", nil, func(h *harness) { h.runner.Abandon(nsOf("a")) }},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.core.becomes(nsOf("a"), stillUpdatingFor("a"))
+			h.enqueue("a", "b")
+			require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+			h.start()
+			h.next("fetch v1", "b")
+			assert.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
+			assert.Empty(t, h.core.restoredOnes())
+			h.core.becomes(nsOf("a"), tc.after)
+			tc.wakes(h)
+
+			assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
+			assert.Equal(t, []domain.Namespace{nsOf("a")}, h.core.restoredOnes())
+		})
+	}
+}
+
+func TestRecovery_AStepOfADependencyStillLives_KeepsTheJobUntilItHasEnded(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.becomes(nsOf("library"), &domainRuntime.ArrowRuntime{
+		State: domain.ArrowStateInstalling, Execution: &domainRuntime.Execution{JobID: "a"},
+	})
+	h.enqueue("a", "b")
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+	h.start()
+	h.next("fetch v1", "b")
+	assert.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
+	assert.Empty(t, h.core.restoredOnes())
+	h.core.becomes(nsOf("library"), &domainRuntime.ArrowRuntime{State: domain.ArrowStateAbsent})
+	h.runner.Wake()
+
+	assert.Equal(t, "interrupted", h.reach("a", downloadjob.StageFailed).Ending.Code)
+	assert.Equal(t, []domain.Namespace{nsOf("a")}, h.core.restoredOnes())
+}
+
+func TestRecovery_WhatIsLeftToRestore_WaitsUntilNoStepChangesItsArrow(
+	t *testing.T,
+) {
+	for _, state := range []domain.ArrowState{domain.ArrowStateUpdating, domain.ArrowStateUninstalling} {
+		t.Run(string(state), func(
+			t *testing.T,
+		) {
+			h := newHarness(t)
+			h.core.holdSize = true
+			h.keepInstalled("gone")
+			h.core.becomes(nsOf("gone"), &domainRuntime.ArrowRuntime{
+				State: state, Execution: &domainRuntime.Execution{JobID: "an earlier job"},
+			})
+
+			h.start()
+			h.enqueue("a")
+			h.next("size", "a")
+			require.Empty(t, h.core.restoredOnes())
+			h.core.becomes(nsOf("gone"), &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady})
+			h.enqueue("b")
+			h.next("size", "b")
+
+			assert.Equal(t, []domain.Namespace{nsOf("gone")}, h.core.restoredOnes())
+		})
+	}
+}
+
+func TestRecovery_AStateNobodyCanRead_EndsTheJobAndRestoresAnyway(
+	t *testing.T,
+) {
+	for name, restErr := range map[string]error{"restored": nil, "its badge can't be written": assert.AnError} {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			h := newHarness(t)
+			h.core.listErr = apperrors.NewAffectedArrows(apperrors.ErrStateUnreadable, []domain.Namespace{nsOf("a")})
+			h.core.restErr = restErr
+			h.enqueue("a")
+			require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+			h.start()
+
+			assert.Equal(t, &downloadjob.Ending{
+				Outcome: downloadjob.StageFailed,
+				Code:    apperrors.CodeStateUnreadable,
+				Message: apperrors.ErrStateUnreadable.Error(),
+				Detail:  map[string]any{"namespaces": []any{nsOf("a").String()}},
+			}, h.reach("a", downloadjob.StageFailed).Ending)
+			assert.Equal(t, []domain.Namespace{nsOf("a")}, h.core.restoredOnes())
+		})
+	}
+}
+
+func TestRecovery_WhatIsLeftToRestore_IsRestoredThoughItsStateCannotBeRead(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.keepInstalled("gone")
+	h.core.readErr = apperrors.ErrStateUnreadable
+
+	h.start()
+
+	assert.Equal(t, []domain.Namespace{nsOf("gone")}, h.core.restoredOnes())
+}
+
+func TestRecovery_RowsThatAreNotSettledYet_AreLookedAtAtEachWakeAndHoldNoOther(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.rowErr = assert.AnError
+	h.core.becomes(nsOf("a"), stillUpdatingFor("a"))
+	h.enqueue("a", "b")
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+	h.start()
+	h.next("fetch v1", "b")
+	h.core.heal()
+	h.core.becomes(nsOf("a"), succeeded("a"))
+	h.runner.Wake()
+
+	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
+	assert.Positive(t, h.core.settledTimes())
+}
+
+func TestRecovery_ARunThatWentThrough_IsDoneWhateverElseCannotBeRead(
+	t *testing.T,
+) {
+	unreadable := func(ns string) error {
+		return apperrors.NewAffectedArrows(apperrors.ErrStateUnreadable, []domain.Namespace{nsOf(ns)})
+	}
+	startedSince, stillRunning := succeeded("a"), succeeded("a")
+	startedSince.Execution = &domainRuntime.Execution{ID: "start"}
+	stoppedSince := succeeded("a")
+	stoppedSince.LastReturn = &domainRuntime.Return{Method: domain.MethodExecute, Outcome: domainRuntime.ExecutionOutcomeFailed}
+	stillRunning.Execution = &domainRuntime.Execution{ID: "next", JobID: "a"}
+	tests := map[string]struct {
+		verb     downloadjob.Verb
+		row      *domainRuntime.ArrowRuntime
+		beside   error
+		want     downloadjob.Stage
+		restored int
+	}{
+		"an install, a need can't be read":     {downloadjob.VerbInstall, succeeded("a"), unreadable("library"), downloadjob.StageDone, 0},
+		"an install, a stranger can't be read": {downloadjob.VerbInstall, succeeded("a"), unreadable("stranger"), downloadjob.StageDone, 0},
+		"an update, a need can't be read":      {downloadjob.VerbUpdate, succeeded("a"), unreadable("library"), downloadjob.StageDone, 0},
+		"an update, a stranger can't be read":  {downloadjob.VerbUpdate, succeeded("a"), unreadable("stranger"), downloadjob.StageDone, 0},
+		"an update that was another job's":     {downloadjob.VerbUpdate, succeeded("z"), unreadable("library"), downloadjob.StageFailed, 1},
+		"an update that was started since":     {downloadjob.VerbUpdate, startedSince, unreadable("library"), downloadjob.StageDone, 0},
+		"an update that ran and ended since":   {downloadjob.VerbUpdate, stoppedSince, nil, downloadjob.StageDone, 0},
+		"an update while a run is on its row":  {downloadjob.VerbUpdate, stillRunning, unreadable("library"), downloadjob.StageFailed, 1},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			h := newHarness(t)
+			h.core.runtimes[nsOf("a")] = tc.row
+			h.core.listErr = tc.beside
+			require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: nsOf("a"), Verb: tc.verb}))
+			require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+			h.start()
+
+			assert.Equal(t, tc.want, h.reach("a", tc.want).Stage)
+			assert.Len(t, h.core.restoredOnes(), tc.restored)
+		})
+	}
+}
+
+func TestRecovery_HowTheOwnRunEndedCannotBeReadYet_IsAskedAgain(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.core.runtimes[nsOf("a")] = succeeded("a")
+	h.core.readErr = assert.AnError
+	h.core.listErr = apperrors.NewAffectedArrows(apperrors.ErrStateUnreadable, []domain.Namespace{nsOf("library")})
+	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: nsOf("a"), Verb: downloadjob.VerbUpdate}))
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+	h.start()
+	assert.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
+	h.core.ownRowCanBeRead()
+
+	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
+	assert.Empty(t, h.core.restoredOnes())
 }

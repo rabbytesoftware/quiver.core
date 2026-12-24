@@ -2,13 +2,20 @@ package jobrunner
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/gate"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type writes struct {
@@ -79,28 +86,87 @@ func TestLedger_StartsOverWhenNothingIsLeft(
 	})
 }
 
+func TestLedger_AnUnrelatedWake_LeavesAnEntryItsOwnTime(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		wakes := make(chan struct{}, 1)
+		book := newLedger(nil, func() { wakes <- struct{}{} })
+		defer book.close()
+		first := &writes{began: time.Now(), fails: 2, reason: assert.AnError}
+		second := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
+		waiting := &writes{began: time.Now()}
+		book.write(t.Context(), "a", first.entry)
+		book.retry(t.Context())
+		<-wakes
+		book.retry(t.Context())
+		book.write(t.Context(), "b", second.entry)
+		book.await("c", waiting.entry)
+		book.call()
+
+		keepTrying(t.Context(), book, wakes, "a")
+
+		assert.Equal(t, []time.Duration{0, 1 * time.Second, 3 * time.Second}, first.at)
+		assert.Equal(t, []time.Duration{1 * time.Second, 2 * time.Second}, second.at)
+		assert.Equal(t, []time.Duration{2 * time.Second}, waiting.at, "what waits for a step is asked when somebody calls")
+	})
+}
+
+func TestLedger_WritesOfOneJobAtOnce_LeaveNoTimeWithoutAnEntry(
+	t *testing.T,
+) {
+	book := newLedger(nil, func() {})
+	defer book.close()
+	var writers sync.WaitGroup
+	for i := range 64 {
+		entry := &writes{fails: i % 2, reason: assert.AnError}
+		writers.Go(func() { book.write(t.Context(), "a", entry.entry) })
+	}
+
+	writers.Wait()
+
+	assert.Equal(t, len(book.open), len(book.due))
+}
+
+func TestLedger_AFailedQueue_IsTriedOnceForEachPause(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		began, wakes := time.Now(), make(chan struct{}, 1)
+		book := newLedger(nil, func() { wakes <- struct{}{} })
+		defer book.close()
+		woken := []time.Duration{}
+
+		for range 3 {
+			book.later()
+			<-wakes
+			woken = append(woken, time.Since(began))
+			book.retry(t.Context())
+		}
+		book.settled()
+		synctest.Wait()
+
+		assert.Equal(t, []time.Duration{1 * time.Second, 3 * time.Second, 7 * time.Second}, woken)
+		assert.Empty(t, wakes)
+	})
+}
+
 func TestLedger_AWriteThatFailsWhileAnotherIsTriedAgain_IsKept(
 	t *testing.T,
 ) {
 	synctest.Test(t, func(t *testing.T) {
-		book := newLedger(nil, func() {})
+		wakes := make(chan struct{}, 1)
+		book := newLedger(nil, func() { wakes <- struct{}{} })
 		defer book.close()
 		ending := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
 		stage := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
-		beginSteps := func(ctx context.Context) error {
-			if err := stage.entry(ctx); err != nil {
-				return err
-			}
-			book.write(ctx, "a", ending.entry)
-			return nil
-		}
-		book.write(t.Context(), "a", beginSteps)
+		book.write(t.Context(), "a", stage.followedBy(book, ending))
 
-		book.hurry()
+		<-wakes
 		book.retry(t.Context())
 		assert.True(t, book.holds("a"), "the ending is still to be written")
 
-		book.hurry()
+		<-wakes
 		book.retry(t.Context())
 		assert.False(t, book.holds("a"))
 		assert.Equal(t, []int{2, 2}, []int{len(stage.at), len(ending.at)})
@@ -119,6 +185,19 @@ func TestLedger_ARefusalIsNotTriedAgain(
 	}
 }
 
+func (w *writes) followedBy(
+	book *ledger,
+	next *writes,
+) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if err := w.entry(ctx); err != nil {
+			return err
+		}
+		book.write(ctx, "a", next.entry)
+		return nil
+	}
+}
+
 func checkRefusal(
 	t *testing.T,
 	reason error,
@@ -127,7 +206,7 @@ func checkRefusal(
 	refused := &writes{began: time.Now(), fails: 1, reason: reason}
 
 	book.write(t.Context(), "a", refused.entry)
-	book.hurry()
+	book.call()
 	book.retry(t.Context())
 
 	assert.False(t, book.holds("a"))
@@ -138,18 +217,118 @@ func TestLedger_AnEntryHasItsOwnTime(
 	t *testing.T,
 ) {
 	synctest.Test(t, func(t *testing.T) {
-		book := newLedger(nil, func() {})
+		wakes := make(chan struct{}, 1)
+		book := newLedger(nil, func() { wakes <- struct{}{} })
 		defer book.close()
 		full := &writes{began: time.Now(), fails: 9, reason: assert.AnError}
 		book.write(t.Context(), "a", full.entry)
 
 		for range 5 {
+			book.call()
 			book.retry(t.Context())
 		}
 		assert.Len(t, full.at, 1)
 
-		book.hurry()
+		<-wakes
 		book.retry(t.Context())
 		assert.Len(t, full.at, 2)
 	})
+}
+
+type unusedQueue = Queue
+
+type leftStep struct {
+	Runtime
+	unusedQueue
+
+	asked    int
+	isOver   bool
+	finished []downloadjob.Ending
+}
+
+func (s *leftStep) GetRuntime(
+	context.Context,
+	domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	return nil, nil
+}
+
+func (s *leftStep) Finish(
+	_ context.Context,
+	_ string,
+	ending downloadjob.Ending,
+) error {
+	s.finished = append(s.finished, ending)
+	return nil
+}
+
+func (s *leftStep) lives(
+	context.Context,
+	downloadjob.Job,
+) (bool, error) {
+	s.asked++
+	return !s.isOver, nil
+}
+
+type extendingRows struct{}
+
+func (extendingRows) Get(
+	context.Context,
+	domain.Namespace,
+) (*domain.Arrow, error) {
+	return &domain.Arrow{Extends: &domain.Extends{Arrow: "github.com/acme/server"}}, nil
+}
+
+func (extendingRows) ParentOf(
+	context.Context,
+	domain.Namespace,
+) (parent domain.Namespace, linked bool, err error) {
+	return "github.com/acme/server@v1", true, nil
+}
+
+func TestLedger_AStepThatLives_IsAskedAboutOnceForEachCall(
+	t *testing.T,
+) {
+	const longEnoughToSpin = 20
+	step, crew := &leftStep{}, newCrew()
+	book := newLedger(step, crew.wake)
+	defer book.close()
+	turns := parentturn.New(extendingRows{}, extendingRows{})
+	turns.OnFree(crew.wake)
+	left := newRecovery(book, step, step, nil, nil, gate.New(turns), nil, step.lives)
+	maps := downloadjob.Job{ID: "maps", Namespace: "github.com/acme/maps@v1", Stage: downloadjob.StageInstalling}
+	skins := downloadjob.Job{ID: "skins", Namespace: "github.com/acme/skins@v1"}
+	workOff := func() {
+		for woken := 0; len(crew.signal) > 0 && woken < longEnoughToSpin; woken++ {
+			<-crew.signal
+			book.retry(t.Context())
+			left.goOn(t.Context())
+		}
+	}
+	call := func() {
+		book.call()
+		crew.wake()
+		workOff()
+	}
+
+	left.write(t.Context(), maps, left.concludeInTurn)
+	workOff()
+	assert.Equal(t, 1, step.asked)
+	call()
+	assert.Equal(t, 2, step.asked)
+	crew.wake()
+	workOff()
+	assert.Equal(t, 2, step.asked, "nobody called")
+	free, err := turns.IsFree(t.Context(), skins)
+	require.NoError(t, err)
+	assert.False(t, free, "its family waits for the step")
+
+	step.isOver = true
+	call()
+
+	assert.Equal(t, 3, step.asked)
+	assert.Equal(t, []downloadjob.Ending{failureOf(apperrors.ErrInterrupted)}, step.finished)
+	free, err = turns.IsFree(t.Context(), skins)
+	require.NoError(t, err)
+	assert.True(t, free)
 }

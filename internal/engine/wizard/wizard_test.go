@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,91 +15,23 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/mocks"
 )
 
-// testRecord holds events collected from an Execution for assertions.
-type testRecord struct {
-	Started   []int
-	Completed []int
-	Failed    []int
-	PIDs      []int
-	Surfaces  []*domainRuntime.Surface
-	// SurfacesClosed counts EventKindSurfaceClosed events.
-	SurfacesClosed int
-	Notes          map[int]string
-	Outcome        domainRuntime.ExecutionOutcome
-}
-
-func collectEvents(
-	exec Execution,
-) testRecord {
-	var rec testRecord
-	for e := range exec.Events() {
-		switch e.Kind {
-		case EventKindStepStarted:
-			rec.Started = append(rec.Started, e.StepIndex)
-		case EventKindStepCompleted:
-			rec.Completed = append(rec.Completed, e.StepIndex)
-			if e.Note != "" {
-				if rec.Notes == nil {
-					rec.Notes = map[int]string{}
-				}
-				rec.Notes[e.StepIndex] = e.Note
-			}
-		case EventKindStepFailed:
-			rec.Failed = append(rec.Failed, e.StepIndex)
-		case EventKindPID:
-			rec.PIDs = append(rec.PIDs, e.PID)
-		case EventKindSurface:
-			rec.Surfaces = append(rec.Surfaces, e.Surface)
-		case EventKindSurfaceClosed:
-			rec.SurfacesClosed++
-		case EventKindEnded:
-		}
-	}
-	rec.Outcome = exec.Outcome()
-	return rec
-}
-
-func runSync(
-	ctx context.Context,
-	w Wizard,
-	req RunRequest,
-) testRecord {
-	return collectEvents(w.Start(ctx, req))
-}
-
-const testExtractMaxBytes = int64(1 << 20)
-
-func newTestWizard(t *testing.T) Wizard {
-	t.Helper()
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-	return w
-}
-
-func newTestReq(steps ...domainstep.Step) RunRequest {
-	return RunRequest{
-		Namespace: "test/user/repo/arrow",
-		Method:    "_install",
-		Variables: map[string]string{},
-		Steps:     steps,
-		WorkDir:   os.TempDir(),
-	}
-}
-
-func TestNew(t *testing.T) {
+func TestNew(
+	t *testing.T,
+) {
 	w, err := New(nil, testExtractMaxBytes)
 	require.NoError(t, err)
 	require.NotNil(t, w)
 	assert.Implements(t, (*Wizard)(nil), w)
 }
 
-func TestStart_EmptySteps(t *testing.T) {
+func TestStart_EmptySteps(
+	t *testing.T,
+) {
 	w := newTestWizard(t)
 	rec := runSync(context.Background(), w, newTestReq())
 
@@ -110,7 +41,9 @@ func TestStart_EmptySteps(t *testing.T) {
 	assert.Empty(t, rec.Failed)
 }
 
-func TestStart_SingleRunStep(t *testing.T) {
+func TestStart_SingleRunStep(
+	t *testing.T,
+) {
 	w := newTestWizard(t)
 	s := domainstep.NewRunStep("echo", "echo hello", false, "5s", true)
 
@@ -122,166 +55,18 @@ func TestStart_SingleRunStep(t *testing.T) {
 	assert.Empty(t, rec.Failed)
 }
 
-func TestWizard_Shutdown_Empty(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
+func TestWizard_IsTaken_AnyProgramThatHasTheNumber(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
 
-	err = w.Shutdown(context.Background())
-	require.NoError(t, err)
+	assert.True(t, w.IsTaken(os.Getpid()))
+	assert.False(t, w.IsTaken(0))
 }
 
-func TestWizard_Shutdown_CancelledContext(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_ = w.Shutdown(ctx)
-}
-
-func TestWizard_Shutdown_CancelsActiveExecution(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	long := domainstep.NewRunStep("sleep", "sleep 10", false, "30s", true)
-	exec := w.Start(context.Background(), newTestReq(long))
-
-	// Consume events until the PID fires (process has started), then shut down.
-	// Remaining events drain naturally as the execution is cancelled.
-	for ev := range exec.Events() {
-		if ev.Kind == EventKindPID {
-			go w.Shutdown(context.Background())
-		}
-	}
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, exec.Outcome())
-}
-
-func TestWizard_Shutdown_DoesNotCancelExecuteMethodExecution(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	long := domainstep.NewRunStep("sleep", "sleep 2", false, "30s", true)
-	req := RunRequest{
-		Namespace: "test/user/repo/arrow",
-		Method:    domain.MethodExecute,
-		Variables: map[string]string{},
-		Steps:     []domainstep.Step{long},
-		WorkDir:   os.TempDir(),
-	}
-	exec := w.Start(context.Background(), req)
-
-	// Wait for the process to actually start, then shut the wizard down.
-	// _execute survives shutdown, so Shutdown returns immediately without
-	// waiting for this execution — the loop keeps draining below (rather
-	// than breaking here) so the assertion below only runs once Finish has
-	// actually closed the events channel, regardless of how fast Shutdown
-	// itself returns.
-	for ev := range exec.Events() {
-		if ev.Kind == EventKindPID {
-			require.NoError(t, w.Shutdown(context.Background()))
-		}
-	}
-
-	// The sleep must complete naturally (outcome Success), not be cancelled
-	// by the Shutdown call above — proving it genuinely outlived the wizard's
-	// own shutdown signal rather than merely racing it.
-	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, exec.Outcome())
-}
-
-func TestWizard_Shutdown_CancelsAnExecutionThatHoldsASurface(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	long := domainstep.NewRunStep("sleep", "sleep 30", false, "60s", true).
-		WithUI(domainstep.UIOptions{Static: "."})
-	req := RunRequest{
-		Namespace: "test/user/repo/arrow",
-		Method:    domain.MethodExecute,
-		Variables: map[string]string{},
-		Steps:     []domainstep.Step{long},
-		WorkDir:   os.TempDir(),
-	}
-	exec := w.Start(context.Background(), req)
-
-	for ev := range exec.Events() {
-		if ev.Kind == EventKindPID {
-			require.NoError(t, w.Shutdown(context.Background()))
-		}
-	}
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, exec.Outcome())
-}
-
-func TestWizard_Shutdown_DoesNotCancelCustomMethodExecution(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	long := domainstep.NewRunStep("sleep", "sleep 2", false, "30s", true)
-	req := RunRequest{
-		Namespace: "test/user/repo/arrow",
-		Method:    "start", // a manifest-defined custom method (see methods.start), not one of the four one-shot lifecycle methods
-		Variables: map[string]string{},
-		Steps:     []domainstep.Step{long},
-		WorkDir:   os.TempDir(),
-	}
-	exec := w.Start(context.Background(), req)
-
-	// Mirrors TestWizard_Shutdown_DoesNotCancelExecuteMethodExecution: the
-	// cancel-on-shutdown set is a finite whitelist of the four one-shot
-	// lifecycle methods, not everything-but-_execute — a custom method (as
-	// used by the service-running integration fixture's methods.start) must
-	// survive shutdown exactly like _execute does.
-	for ev := range exec.Events() {
-		if ev.Kind == EventKindPID {
-			require.NoError(t, w.Shutdown(context.Background()))
-		}
-	}
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, exec.Outcome())
-}
-
-func TestWizard_Shutdown_DoesNotWaitForSurvivingExecution(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	long := domainstep.NewRunStep("sleep", "sleep 2", false, "30s", true)
-	req := RunRequest{
-		Namespace: "test/user/repo/arrow",
-		Method:    domain.MethodExecute,
-		Variables: map[string]string{},
-		Steps:     []domainstep.Step{long},
-		WorkDir:   os.TempDir(),
-	}
-	exec := w.Start(context.Background(), req)
-
-	for ev := range exec.Events() {
-		if ev.Kind == EventKindPID {
-			break
-		}
-	}
-
-	// A surviving _execute must not be waited on: bound Shutdown far below
-	// the still-running sleep 2 and require it to return nil, not
-	// DeadlineExceeded. Before splitting w.wg to exclude survivors, Shutdown
-	// blocked on every active execution regardless of method, so this would
-	// have timed out here.
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	require.NoError(t, w.Shutdown(ctx))
-}
-
-func TestWizard_ProcessAlive_ZeroPID(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	// PID 0 is never a valid process; ProcessAlive should return false.
-	if w.ProcessAlive(0) {
-		t.Error("ProcessAlive(0) should return false")
-	}
-}
-
-func TestWizard_New_CreatesNonNilWizard(t *testing.T) {
+func TestWizard_New_CreatesNonNilWizard(
+	t *testing.T,
+) {
 	w, err := New(nil, testExtractMaxBytes)
 	require.NoError(t, err)
 	require.NotNil(t, w)
@@ -315,28 +100,38 @@ func TestProbe_EmptyCommandAfterGoodStep_IsRejectedBeforeAnyStepRuns(
 	assert.NoFileExists(t, marker, "the empty step is rejected before any step runs")
 }
 
-func TestProbe_AllStepsSucceed_Detects(t *testing.T) {
+func TestProbe_AllStepsSucceed_Detects(
+	t *testing.T,
+) {
 	w := newTestWizard(t)
 	req := newTestReq(
-		domainstep.NewRunStep("first", "true", false, "5s", true),
+		domainstep.NewRunStep("first", "exit 0", false, "5s", true),
 		domainstep.NewRunStep("second", "echo found", false, "5s", true),
 	)
 
 	assert.NoError(t, w.Probe(context.Background(), req))
 }
 
-func TestProbe_ExpandsVariables(t *testing.T) {
+func TestProbe_ExpandsVariables(
+	t *testing.T,
+) {
 	w := newTestWizard(t)
 	marker := filepath.Join(t.TempDir(), "marker")
 	require.NoError(t, os.WriteFile(marker, []byte("x"), 0o600))
 
-	req := newTestReq(domainstep.NewRunStep("detect", "test -f ${MARKER}", false, "5s", true))
+	command := "test -f ${MARKER}"
+	if goruntime.GOOS == "windows" {
+		command = "type ${MARKER}"
+	}
+	req := newTestReq(domainstep.NewRunStep("detect", command, false, "5s", true))
 	req.Variables = map[string]string{"MARKER": marker}
 
 	assert.NoError(t, w.Probe(context.Background(), req))
 }
 
-func TestProbe_UnknownStepType_DoesNotDetect(t *testing.T) {
+func TestProbe_UnknownStepType_DoesNotDetect(
+	t *testing.T,
+) {
 	w := newTestWizard(t)
 
 	err := w.Probe(context.Background(), newTestReq(mocks.Step{TypeVal: "unknown"}))
@@ -345,46 +140,18 @@ func TestProbe_UnknownStepType_DoesNotDetect(t *testing.T) {
 	assert.ErrorIs(t, err, ErrUnknownStepType)
 }
 
-// TestProbe_AfterShutdown_Refused is why Probe exists rather than a call to
-// Start with a made-up method name: IsOneShotMethod would classify a probe as a
-// supervised process, and the wizard would neither refuse it here nor cancel it
-// once it had begun.
-func TestProbe_AfterShutdown_Refused(t *testing.T) {
+func TestProbe_ShutdownCancelsInFlight(
+	t *testing.T,
+) {
 	w := newTestWizard(t)
-	require.NoError(t, w.Shutdown(context.Background()))
-
-	err := w.Probe(context.Background(), newTestReq(
-		domainstep.NewRunStep("detect", "true", false, "5s", true),
-	))
-
-	require.ErrorIs(t, err, ErrShuttingDown)
-}
-
-// TestProbe_ShutdownCancelsInFlight: a probe already running when Shutdown
-// starts is cancelled and waited for, exactly as a one-shot lifecycle method
-// would be.
-func TestProbe_ShutdownCancelsInFlight(t *testing.T) {
-	w := newTestWizard(t)
+	long := newAwaiting(t)
 	errs := make(chan error, 1)
-	go func() {
-		errs <- w.Probe(context.Background(),
-			newTestReq(domainstep.NewRunStep("sleep", "sleep 30", false, "60s", true)))
-	}()
+	go func() { errs <- w.Probe(context.Background(), newTestReq(long.step)) }()
+	long.started(t)
 
-	// Give the step time to actually spawn before shutting down, so this
-	// exercises cancellation rather than the refusal path above.
-	time.Sleep(200 * time.Millisecond)
+	require.NoError(t, w.Shutdown(context.Background()), "Shutdown must wait for the in-flight probe")
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	require.NoError(t, w.Shutdown(shutdownCtx), "Shutdown must wait for the in-flight probe")
-
-	select {
-	case err := <-errs:
-		require.Error(t, err, "a cancelled probe never detects")
-	case <-time.After(5 * time.Second):
-		t.Fatal("probe did not return after shutdown")
-	}
+	require.Error(t, <-errs, "a cancelled probe never detects")
 }
 
 func TestPlan_ExposesTheTargetOfTheGivenOS(
@@ -419,6 +186,7 @@ func TestStart_FetchChecksumMismatch_FailedEventCarriesSentinel(
 	var failure error
 	exec := newTestWizard(t).Start(context.Background(), req)
 	for e := range exec.Events() {
+		e.Answer(nil)
 		if e.Kind == EventKindStepFailed {
 			failure = e.Err
 		}
@@ -457,42 +225,263 @@ func TestWizard_PathStatus_StaysInTheSandbox(
 	}
 }
 
-func TestWizard_FetchedAhead_TheRunAsksTheServerForNothing(
+func TestWizard_EndProcess_EndsIt(
 	t *testing.T,
 ) {
-	asked := atomic.Int64{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		asked.Add(1)
-		_, _ = w.Write([]byte("tool"))
-	}))
-	defer server.Close()
-	w, err := New(nil, testExtractMaxBytes)
+	w := newTestWizard(t)
+	req := newTestReq(newAwaiting(t).step)
+	req.Method = domain.MethodExecute
+	run := w.Start(t.Context(), req)
+
+	process := awaitProgram(run, 1)
+	assert.True(t, w.IsSameProcess(process.ProcessID))
+	require.NoError(t, w.EndProcess(context.Background(), process))
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, collectEvents(run).Outcome)
+}
+
+func TestWizard_Start_EveryRunStepPrintsToTheFile(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "printed.log")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	require.NoError(t, err)
-	workDir := t.TempDir()
-	req := RunRequest{
-		Namespace: "github.com/acme/tool@v1",
-		Method:    domain.MethodInstall,
-		Steps:     []domainstep.Step{domainstep.NewFetchStep("fetch", server.URL+"/${REF}", "tool", "", "", true)},
-		Variables: map[string]string{"REF": "v1"},
-		WorkDir:   workDir,
-		Holding:   filepath.Join(t.TempDir(), "held"),
+	req := newTestReq(
+		domainstep.NewRunStep("one", "echo one", false, "5s", true),
+		domainstep.NewRunStep("two", "echo two", false, "5s", true),
+	)
+	req.Output = Output{File: file}
+
+	rec := runSync(t.Context(), newTestWizard(t), req)
+
+	require.NoError(t, file.Close())
+	require.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
+	printed, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Regexp(t, `^one\r?\ntwo\r?\n$`, string(printed))
+}
+
+func TestWizard_Detect_FindsTheAppQuiverPlaced(
+	t *testing.T,
+) {
+	home := t.TempDir()
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(home))
+	require.NoError(t, err)
+	const opened, closed domain.Namespace = "github.com/acme/opened@v1", "github.com/acme/closed@v1"
+	openedDir, openedProgram := installApp(t, w, home, opened, "Opened")
+	closedDir, _ := installApp(t, w, home, closed, "Closed")
+	child := startWaiter(t, openedProgram)
+	desktop := []domain.ExposeEntry{{Name: "App", Path: "auto"}}
+
+	found, err := w.Detect(t.Context(), []DetectRequest{
+		{Namespace: closed, WorkDir: closedDir, Desktop: desktop},
+		{Namespace: opened, WorkDir: openedDir, Desktop: desktop},
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, []Detection{{Namespace: opened, Process: domainRuntime.Process{
+		Family: domainRuntime.Family{ProcessID: child.process, Own: w.(*wizard).shelf.Own(t.Context(), openedDir)},
+	}}}, found)
+
+	child.quit()
+	found, err = w.Detect(t.Context(), []DetectRequest{{Namespace: opened, WorkDir: openedDir, Desktop: desktop}})
+	require.NoError(t, err)
+	assert.Empty(t, found)
+
+	found, err = w.Detect(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Empty(t, found)
+}
+
+func TestStop_BeforeTheNumberIsRecorded_EndsThatProgram(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	req := waitingRequest()
+	run := w.Start(t.Context(), req)
+
+	rec := runSync(t.Context(), w, stopRequest(req))
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
+	assert.NotEqual(t, domainRuntime.ExecutionOutcomeSuccess, collectEvents(run).Outcome)
+}
+
+func TestStop_RunHasMoreSteps_NoneOfThemBegins(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	req := waitingRequest()
+	req.Steps = []domainstep.Step{
+		domainstep.NewRunStep("wait", req.Steps[0].(domainstep.RunStep).Command.Resolve(""), false, "", false),
+		domainstep.NewRunStep("never", "exit 0", false, "", true),
 	}
-	whole := int64(len("tool"))
+	run := w.Start(t.Context(), req)
+	first := awaitProgram(run, 1)
 
-	size, err := w.FetchSize(t.Context(), req)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, runSync(t.Context(), w, stopRequest(req)).Outcome)
+
+	for ev := range run.Events() {
+		ev.Answer(nil)
+		assert.NotEqual(t, EventKindStepStarted, ev.Kind)
+		if ev.Kind != EventKindPID {
+			continue
+		}
+		assert.Equal(t, first.FirstOne(), ev.Process.FirstOne(), "only another process of the same program is told")
+	}
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, run.Outcome())
+}
+
+func TestStop_WizardWasShutDown_IsCancelled(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	require.NoError(t, w.Shutdown(t.Context()))
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, runSync(t.Context(), w, stopRequest(RunRequest{})).Outcome)
+}
+
+func TestStart_StepOfAMethodBesideTheArrow_SignalsItsProgram(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	program := startWaiter(t, os.Args[0])
+	req := newTestReq(domainstep.NewSignalStep("kill", domainstep.SignalKindKill, "", true))
+	req.Method, req.Beside = "restart_hard", true
+	req.Process = domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program.process}}
+
+	require.Equal(t, domainRuntime.ExecutionOutcomeSuccess, runSync(t.Context(), w, req).Outcome)
+
+	program.quit()
+	assert.False(t, w.IsSameProcess(program.process))
+}
+
+func TestWizard_Attach_ProcessEnds_OutcomeIsUnknown(
+	t *testing.T,
+) {
+	ticker := newPushedTicker()
+	w, err := New(nil, testExtractMaxBytes, ticker.set)
 	require.NoError(t, err)
-	assert.Equal(t, downloadjob.Size{Files: 1, Total: &whole}, size)
+	child := startWaiter(t, os.Args[0])
+	require.True(t, w.IsSameProcess(child.process))
 
-	var last downloadjob.Progress
-	require.NoError(t, w.Fetch(t.Context(), req, func(progress downloadjob.Progress) { last = progress }))
-	assert.Equal(t, downloadjob.Progress{Files: 1, Received: whole, Total: &whole}, last)
+	attached := w.Attach(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: child.process}})
+	ticker.ticks <- time.Time{}
+	child.quit()
+	close(ticker.ticks)
 
-	server.Close()
-	before := asked.Load()
-	record := collectEvents(w.Start(t.Context(), req))
-	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, record.Outcome)
-	assert.Equal(t, before, asked.Load())
-	got, err := os.ReadFile(filepath.Join(workDir, "tool"))
+	<-attached.Done()
+	assert.Equal(t, testRecord{Outcome: domainRuntime.ExecutionOutcomeUnknown}, collectEvents(attached))
+	assert.False(t, w.IsSameProcess(child.process))
+}
+
+func TestWizard_Attach_ProgramEnds_NamesTheBrowserThatIsLeft(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	child, browser := startWaiter(t, os.Args[0]), startWaiter(t, os.Args[0])
+	spared := []domainRuntime.ProcessID{browser.process}
+
+	attached := w.Attach(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: child.process, Spared: spared}})
+	child.quit()
+
+	assert.Equal(t, testRecord{Left: spared, Outcome: domainRuntime.ExecutionOutcomeUnknown}, collectEvents(attached))
+}
+
+func TestWizard_Attach_AnotherProcessHasTheNumber_EndsAtOnce(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	child := startWaiter(t, os.Args[0])
+
+	attached := w.Attach(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: child.process.PID, Birth: "another"}}})
+
+	<-attached.Done()
+	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, attached.Outcome())
+	assert.True(t, w.IsSameProcess(child.process))
+}
+
+func TestWizard_Shutdown_StopsFollowingWithoutSayingItEnded(
+	t *testing.T,
+) {
+	ticker := newPushedTicker()
+	w, err := New(nil, testExtractMaxBytes, ticker.set)
 	require.NoError(t, err)
-	assert.Equal(t, "tool", string(got))
+	child := startWaiter(t, os.Args[0])
+	attached := w.Attach(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: child.process}})
+	ticker.ticks <- time.Time{}
+
+	require.NoError(t, w.Shutdown(t.Context()))
+
+	<-ticker.stopped
+	<-attached.Done()
+	_, more := <-attached.Events()
+	assert.False(t, more)
+	assert.Empty(t, attached.Outcome())
+	late := w.Attach(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: child.process}})
+	<-late.Done()
+	assert.Empty(t, late.Outcome())
+	assert.True(t, w.IsSameProcess(child.process))
+}
+
+func TestWizard_Recognise_AnothersIsFreedOnlyWhenTheNumberWasTakenAfterItWasSaved(
+	t *testing.T,
+) {
+	child := startWaiter(t, os.Args[0])
+	saved := time.Unix(1_000_000, 0)
+	before, later := saved.Add(-time.Hour), saved.Add(time.Hour)
+	tests := map[string]struct {
+		began time.Time
+		since time.Time
+		want  Recognition
+	}{
+		"nothing happened":                      {before, before, RecognitionStranger},
+		"the clock was set forward":             {later, before, RecognitionStranger},
+		"the machine was restarted":             {later, later, RecognitionNobody},
+		"it was restarted and the clock is set": {later.Add(time.Hour), later.Add(time.Hour), RecognitionNobody},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			w := newTestWizard(t).(*wizard)
+			w.runtime = mocks.Clocked{Runtime: w.runtime, Began: tc.began, Since: tc.since}
+
+			_, got := w.Recognise(t.Context(), RecogniseRequest{PID: child.process.PID, WorkDir: t.TempDir(), Before: saved})
+
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestWizard_Recognise_ByWhenItBeganAndWhatIsItsOwn(
+	t *testing.T,
+) {
+	w := newTestWizard(t)
+	child := startWaiter(t, os.Args[0])
+	pid := child.process.PID
+	own, other, now := filepath.Dir(os.Args[0]), t.TempDir(), time.Now()
+	earlier := now.Add(-time.Hour)
+	tests := map[string]struct {
+		request RecogniseRequest
+		want    Recognition
+	}{
+		"the arrow's, from before":        {RecogniseRequest{PID: pid, WorkDir: own, Before: now}, RecognitionArrow},
+		"the arrow's, but it began later": {RecogniseRequest{PID: pid, WorkDir: own, Before: earlier}, RecognitionStranger},
+		"another's, from before":          {RecogniseRequest{PID: pid, WorkDir: other, Before: now}, RecognitionStranger},
+		"nobody knows when it was saved":  {RecogniseRequest{PID: pid, WorkDir: own}, RecognitionStranger},
+		"nobody knows the folder":         {RecogniseRequest{PID: pid, Before: now}, RecognitionStranger},
+		"nobody has the number":           {RecogniseRequest{WorkDir: own, Before: now}, RecognitionNobody},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			process, got := w.Recognise(t.Context(), tc.request)
+
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.want == RecognitionArrow, process.ProcessID == child.process)
+		})
+	}
 }

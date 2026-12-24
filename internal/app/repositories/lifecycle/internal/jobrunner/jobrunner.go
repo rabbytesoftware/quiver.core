@@ -2,6 +2,7 @@ package jobrunner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -37,6 +38,10 @@ type jobRunner struct {
 	fetcher  *fetcher
 	carrier  *carrier
 	gate     *gate.Gate
+
+	settleRows func(
+		ctx context.Context,
+	) error
 }
 
 func New(
@@ -45,6 +50,13 @@ func New(
 	performers map[downloadjob.Verb]Performer,
 	holding Holding,
 	families gate.Families,
+	lives func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) (bool, error),
+	settleRows func(
+		ctx context.Context,
+	) error,
 ) JobRunner {
 	crew := newCrew()
 	ledger := newLedger(queue, crew.wake)
@@ -58,11 +70,13 @@ func New(
 		holding:  holding,
 		crew:     crew,
 		ledger:   ledger,
-		recovery: newRecovery(ledger, queue, runtime, performers, conclude, entrance),
+		recovery: newRecovery(ledger, queue, runtime, performers, conclude, entrance, holding, lives),
 		sizer:    sizer,
 		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier),
 		carrier:  carrier,
 		gate:     entrance,
+
+		settleRows: settleRows,
 	}
 }
 
@@ -103,7 +117,7 @@ func (r *jobRunner) Stop(
 }
 
 func (r *jobRunner) Wake() {
-	r.ledger.hurry()
+	r.ledger.call()
 	r.crew.wake()
 }
 
@@ -111,6 +125,7 @@ func (r *jobRunner) Abandon(
 	ns domain.Namespace,
 ) {
 	r.carrier.abandon(ns)
+	r.Wake()
 }
 
 func (r *jobRunner) run(
@@ -128,8 +143,13 @@ func (r *jobRunner) run(
 func (r *jobRunner) goOn(
 	ctx context.Context,
 ) {
+	unsettled := r.settleRows(ctx)
 	err := r.step(ctx)
-	if err == nil || isRefusal(err) {
+	if isRefusal(err) {
+		err = nil
+	}
+	err = errors.Join(unsettled, err)
+	if err == nil {
 		r.ledger.settled()
 		return
 	}
@@ -141,6 +161,7 @@ func (r *jobRunner) step(
 	ctx context.Context,
 ) error {
 	r.ledger.retry(ctx)
+	r.recovery.restoreWaiting(ctx)
 	running := r.fetcher.running()
 	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
 	if err != nil {
@@ -148,7 +169,7 @@ func (r *jobRunner) step(
 	}
 	if !r.recovery.done {
 		r.recovery.recover(ctx, queue)
-		r.Wake()
+		r.crew.wake()
 		return nil
 	}
 	r.recovery.goOn(ctx)

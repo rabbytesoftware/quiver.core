@@ -1,6 +1,7 @@
 package deps
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
@@ -26,10 +27,13 @@ func (a *installAwaiter) awaitOther(
 	if rt != nil && rt.Execution != nil {
 		return a.awaitEnd(ctx, ns, rt.Execution.JobID, ended)
 	}
-	if rt == nil || needsInstall(rt.State) {
+	if rt == nil {
 		return refused
 	}
-	return nil
+	if !needsInstall(rt.State) {
+		return nil
+	}
+	return installFailure(*rt, cmp.Or(rt.LastReturn, &domainRuntime.Return{}).JobID)
 }
 
 func (a *installAwaiter) awaitEnd(
@@ -42,8 +46,8 @@ func (a *installAwaiter) awaitEnd(
 	if err != nil {
 		return err
 	}
-	if isInstallOf(rt, jobID) {
-		return installFailure(rt)
+	if rt.LastReturn == nil || isInstallOf(rt, jobID) {
+		return installFailure(rt, jobID)
 	}
 	return a.awaitNextEnd(ctx, ns, jobID)
 }
@@ -78,7 +82,7 @@ func (a *installAwaiter) awaitNextEnd(
 		return fmt.Errorf("install of %s: %w", ns, apperrors.ErrInterrupted)
 	}
 	if rt.Execution == nil {
-		return installFailure(*rt)
+		return installFailure(*rt, jobID)
 	}
 	return a.awaitEnd(ctx, ns, jobID, ended)
 }
@@ -87,14 +91,22 @@ func isInstallOf(
 	rt domainRuntime.ArrowRuntime,
 	jobID string,
 ) bool {
-	return rt.LastReturn == nil || rt.LastReturn.JobID == jobID
+	last := rt.LastReturn
+	return last != nil && last.Method == domain.MethodInstall && last.JobID == jobID
 }
 
 func installFailure(
 	rt domainRuntime.ArrowRuntime,
+	jobID string,
 ) error {
-	if rt.LastReturn == nil || rt.LastReturn.Succeeded() {
+	if isInstallOf(rt, jobID) && rt.LastReturn.Succeeded() {
 		return nil
 	}
-	return fmt.Errorf("install of %s: %w", rt.Ref, apperrors.ErrStepFailed)
+	if isInstallOf(rt, jobID) {
+		return fmt.Errorf("install of %s: %w", rt.Ref, apperrors.ErrStepFailed)
+	}
+	if rt.State == domain.ArrowStateAbsent {
+		return fmt.Errorf("install of %s: %w", rt.Ref, apperrors.ErrInterrupted)
+	}
+	return nil
 }

@@ -35,6 +35,7 @@ func (b *beginning) BeginUpdate(
 type harness struct {
 	targets bracket.Targets
 	commits *mocks.Commits
+	kept    *mocks.Manifests
 	settler Settler
 	deps    deps.Deps
 	updater bracket.Updater
@@ -51,10 +52,12 @@ func newDetachedUC(
 	h := &harness{
 		targets: bracket.NewTargets(),
 		commits: mocks.NewCommits(),
+		kept:    &mocks.Manifests{},
 		runtime: &beginning{MockRuntime: rt, begun: make(chan struct{}, 1)},
 	}
-	h.settler = New(a, rt, h.targets, h.commits, &mocks.Manifests{})
-	accepting := admission.New(a, rt, g, domain.CurrentOS())
+	h.settler = New(a, rt, h.targets, h.commits, h.kept)
+	turns := parentturn.New(a, g)
+	accepting := admission.New(a, rt, g, turns, domain.CurrentOS())
 	h.deps = deps.New(a, rt, service.New(a, rt, g), deps.Family{
 		Brackets: h.targets,
 		Plans:    g,
@@ -62,10 +65,10 @@ func newDetachedUC(
 		Choosing: accepting,
 		Joining:  accepting,
 		Keeping:  keeping.New(a, rt, g, noJob),
-		Removal:  removal.New(rt, rt, rt, g, parentturn.New(a, g), withdrawNothing, withdrawNothing),
+		Removal:  removal.New(rt, rt, rt, g, turns, withdrawNothing, withdrawNothing),
 	}, withdrawNothing, h.onUpdateEnded)
 	stranding := admission.NewStranding(a, rt, g, domain.CurrentOS())
-	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, stranding, &mocks.Manifests{})
+	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, stranding, h.kept)
 	return h
 }
 

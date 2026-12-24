@@ -1,0 +1,89 @@
+package program_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
+)
+
+func TestLook_OnceSpared_StaysSoWhateverThePersonChoosesNext(
+	t *testing.T,
+) {
+	f := startFamily(t)
+	theirs := &standIn{process: f.child}
+	running := program.New(f.list, theirs, patiently, f.started())
+	assert.Equal(t, []domainRuntime.ProcessID{f.child}, left(running).Spared)
+
+	theirs.process = domainRuntime.ProcessID{}
+	fromItsRow := program.New(f.list, nobodys{}, patiently, *left(running))
+
+	for _, going := range []program.Program{running, fromItsRow} {
+		assert.Equal(t, []domainRuntime.ProcessID{f.child}, left(going).Spared)
+	}
+	require.NoError(t, fromItsRow.Signal(t.Context(), domainstep.SignalKindKill))
+	require.NoError(t, fromItsRow.AwaitEnd(t.Context(), patience))
+	assert.False(t, f.list.IsRunning(f.parent))
+	assert.True(t, f.list.IsRunning(f.child))
+}
+
+func TestLook_CountedForAMinute_CountsWhateverThePersonChoosesNext(
+	t *testing.T,
+) {
+	f := startFamily(t)
+	theirs := &standIn{}
+	running := program.New(f.list, theirs, patiently, f.started())
+	for range 60 {
+		running.Look()
+	}
+
+	theirs.process = f.child
+
+	assert.Empty(t, left(running).Spared)
+	assert.Len(t, running.Rest(), 2)
+}
+
+type described struct {
+	proclist.Proclist
+	times map[domainRuntime.ProcessID]int
+}
+
+func (d described) Describe(
+	processes []domainRuntime.ProcessID,
+) []proclist.Entry {
+	for _, process := range processes {
+		d.times[process]++
+	}
+	return d.Proclist.Describe(processes)
+}
+
+func TestLook_OneThatIsSpared_IsDescribedOnce(
+	t *testing.T,
+) {
+	f := startFamily(t)
+	list := described{Proclist: f.list, times: map[domainRuntime.ProcessID]int{}}
+	running := program.New(list, &standIn{process: f.child}, patiently, f.started())
+
+	for range 100 {
+		running.Look()
+	}
+
+	assert.Equal(t, 1, list.times[f.child])
+	assert.LessOrEqual(t, list.times[f.parent], 60)
+}
+
+func TestLeft_TheBrowserIsTheArrowItself_AllCount(
+	t *testing.T,
+) {
+	f := startFamily(t)
+	itself := program.New(f.list, standIn{process: f.parent}, patiently, f.started())
+
+	require.NotNil(t, left(itself))
+	assert.True(t, left(itself).IsBrowser)
+	assert.Len(t, itself.Rest(), 2)
+}

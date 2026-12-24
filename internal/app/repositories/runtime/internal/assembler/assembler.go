@@ -19,11 +19,12 @@ import (
 type Assembler interface {
 	Assemble(
 		ctx context.Context,
-		ns domain.Namespace,
-		method string,
-		userVars map[string]string,
-		opts ...AssembleOption,
-	) (ResolvedExecution, error)
+		order domainRuntime.RunOrder,
+	) (domainRuntime.ResolvedExecution, error)
+	Preview(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) (domainRuntime.ResolvedExecution, error)
 }
 
 type assemblerService struct {
@@ -58,33 +59,44 @@ func New(
 
 func (a *assemblerService) Assemble(
 	ctx context.Context,
-	ns domain.Namespace,
-	method string,
-	userVars map[string]string,
-	opts ...AssembleOption,
-) (ResolvedExecution, error) {
-	options := assembleOptionsOf(opts)
-	arrow, err := options.arrowOf(ctx, ns, a.getArrow)
+	order domainRuntime.RunOrder,
+) (domainRuntime.ResolvedExecution, error) {
+	return a.resolved(ctx, order, a.variables.Resolve)
+}
+
+func (a *assemblerService) Preview(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) (domainRuntime.ResolvedExecution, error) {
+	return a.resolved(ctx, order, a.variables.Preview)
+}
+
+func (a *assemblerService) resolved(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+	resolve resolveFn,
+) (domainRuntime.ResolvedExecution, error) {
+	arrow, err := a.getArrow.ManifestOf(ctx, order)
 	if errors.Is(err, asynxModels.ErrNotFound) {
-		return ResolvedExecution{}, fmt.Errorf("assemble: %w", apperrors.ErrNotFound)
+		return domainRuntime.ResolvedExecution{}, fmt.Errorf("assemble: %w", apperrors.ErrNotFound)
 	}
 	if err != nil {
-		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
+		return domainRuntime.ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
 	target, err := assemblerinternal.ResolveTarget(arrow, a.os)
 	if err != nil {
-		return ResolvedExecution{}, err
+		return domainRuntime.ResolvedExecution{}, err
 	}
-	steps, availableIn, err := assemblerinternal.StepsForMethod(target, method)
+	steps, availableIn, err := assemblerinternal.StepsForMethod(target, order.Method)
 	if err != nil {
-		return ResolvedExecution{}, err
+		return domainRuntime.ResolvedExecution{}, err
 	}
 	requested := run{
-		ns: ns, arrow: arrow, target: target, method: method, steps: steps, isPlanned: options.manifest != nil,
+		ns: order.Namespace, arrow: arrow, target: target, method: order.Method, steps: steps, isPlanned: order.Manifest != nil,
 	}
-	filled, err := a.fillIn(ctx, requested, userVars, options)
+	filled, err := a.fillIn(ctx, requested, order, resolve)
 	if err != nil {
-		return ResolvedExecution{}, err
+		return domainRuntime.ResolvedExecution{}, err
 	}
 	filled.AvailableIn = availableIn
 	filled.WorkDir = filled.Variables[domain.VarWorkdir]
@@ -94,54 +106,53 @@ func (a *assemblerService) Assemble(
 func (a *assemblerService) fillIn(
 	ctx context.Context,
 	requested run,
-	userVars map[string]string,
-	options assembleOptions,
-) (ResolvedExecution, error) {
+	order domainRuntime.RunOrder,
+	resolve resolveFn,
+) (domainRuntime.ResolvedExecution, error) {
 	isExtension, err := a.extension.is(ctx, requested)
 	if err != nil {
-		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
+		return domainRuntime.ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
 	if isExtension {
-		return a.fillInExtension(ctx, requested, userVars, options)
+		return a.fillInExtension(ctx, requested, order, resolve)
 	}
-	vars, err := a.resolve(ctx, requested, userVars, options)
+	vars, err := variablesOf(ctx, requested, order, resolve)
 	if err != nil {
-		return ResolvedExecution{}, err
+		return domainRuntime.ResolvedExecution{}, err
 	}
-	return ResolvedExecution{Steps: requested.steps, Variables: vars}, nil
+	return domainRuntime.ResolvedExecution{Steps: requested.steps, Variables: vars}, nil
 }
 
 func (a *assemblerService) fillInExtension(
 	ctx context.Context,
 	requested run,
-	userVars map[string]string,
-	options assembleOptions,
-) (ResolvedExecution, error) {
+	order domainRuntime.RunOrder,
+	resolve resolveFn,
+) (domainRuntime.ResolvedExecution, error) {
 	if err := a.extension.requireAccepted(ctx, requested); err != nil {
-		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
+		return domainRuntime.ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
-	vars, err := a.resolve(ctx, requested, userVars, options)
+	vars, err := variablesOf(ctx, requested, order, resolve)
 	if err != nil {
-		return ResolvedExecution{}, err
+		return domainRuntime.ResolvedExecution{}, err
 	}
 	filled, err := a.extension.filledIn(ctx, requested, vars)
 	if err != nil {
-		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
+		return domainRuntime.ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
 	return filled, nil
 }
 
-func (a *assemblerService) resolve(
+func variablesOf(
 	ctx context.Context,
 	requested run,
-	userVars map[string]string,
-	options assembleOptions,
+	order domainRuntime.RunOrder,
+	resolve resolveFn,
 ) (map[string]string, error) {
-	resolve := options.resolverOf(a.variables)
-	vars, err := resolve(ctx, requested.ns, requested.arrow, requested.method, requested.steps, userVars)
+	vars, err := resolve(ctx, order.Namespace, requested.arrow, order.Method, requested.steps, order.Variables)
 	if err != nil {
 		return nil, err
 	}
-	vars[domain.VarRef] = cmp.Or(options.targetRef, vars[domain.VarRef])
+	vars[domain.VarRef] = cmp.Or(order.TargetRef, vars[domain.VarRef])
 	return vars, nil
 }

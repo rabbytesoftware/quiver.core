@@ -8,6 +8,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/gate"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -22,8 +23,15 @@ type recovery struct {
 		job downloadjob.Job,
 	) error
 	gate    *gate.Gate
-	waiting map[string]downloadjob.Job
-	done    bool
+	holding Holding
+	lives   func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) (bool, error)
+	waiting    map[string]downloadjob.Job
+	turns      map[string]func()
+	unrestored []domain.Namespace
+	done       bool
 }
 
 func newRecovery(
@@ -36,10 +44,15 @@ func newRecovery(
 		job downloadjob.Job,
 	) error,
 	entrance *gate.Gate,
+	holding Holding,
+	lives func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) (bool, error),
 ) *recovery {
 	return &recovery{
 		ledger: ledger, queue: queue, runtime: runtime, performers: performers, finishWell: finishWell, gate: entrance,
-		waiting: map[string]downloadjob.Job{},
+		holding: holding, lives: lives, waiting: map[string]downloadjob.Job{}, turns: map[string]func(){},
 	}
 }
 
@@ -48,11 +61,53 @@ func (r *recovery) recover(
 	queue downloadjob.Queue,
 ) {
 	r.done = true
+	r.restoreLeft(ctx, queue)
 	for _, job := range queue.Jobs {
 		if job.Stage.Finished() {
 			continue
 		}
 		r.recoverJob(ctx, job)
+	}
+}
+
+func (r *recovery) restoreLeft(
+	ctx context.Context,
+	queue downloadjob.Queue,
+) {
+	for _, ns := range r.holding.Unrestored() {
+		job, found := queue.Unfinished(ns)
+		if found && job.Stage == downloadjob.StageInstalling {
+			continue
+		}
+		r.restoreOnce(ctx, ns)
+	}
+}
+
+func (r *recovery) restoreOnce(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	rt, err := r.runtime.GetRuntime(ctx, ns)
+	if err == nil && isBeingChanged(rt) {
+		r.unrestored = append(r.unrestored, ns)
+		return
+	}
+	if err == nil || errors.Is(err, apperrors.ErrStateUnreadable) {
+		err = r.restore(ctx, downloadjob.Job{Namespace: ns, Verb: downloadjob.VerbUpdate})
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "job runner: what was installed could not be restored, trying again at the next start",
+			"ns", ns, "err", err)
+	}
+}
+
+func (r *recovery) restoreWaiting(
+	ctx context.Context,
+) {
+	unrestored := r.unrestored
+	r.unrestored = nil
+	for _, ns := range unrestored {
+		r.restoreOnce(ctx, ns)
 	}
 }
 
@@ -107,7 +162,7 @@ func (r *recovery) concludeInTurn(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	leave, entered, err := r.gate.Enter(ctx, job)
+	leave, entered, err := r.enter(ctx, job)
 	if err != nil {
 		return err
 	}
@@ -115,8 +170,25 @@ func (r *recovery) concludeInTurn(
 		r.waiting[job.ID] = job
 		return nil
 	}
-	defer leave()
-	return r.conclude(ctx, job)
+	err = r.conclude(ctx, job)
+	if err == nil && r.ledger.holds(job.ID) {
+		r.turns[job.ID] = leave
+		return nil
+	}
+	leave()
+	return err
+}
+
+func (r *recovery) enter(
+	ctx context.Context,
+	job downloadjob.Job,
+) (leave func(), entered bool, err error) {
+	leave, isKept := r.turns[job.ID]
+	if !isKept {
+		return r.gate.Enter(ctx, job)
+	}
+	delete(r.turns, job.ID)
+	return leave, true, nil
 }
 
 func (r *recovery) conclude(
@@ -124,13 +196,38 @@ func (r *recovery) conclude(
 	job downloadjob.Job,
 ) error {
 	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
+	if err != nil && !errors.Is(err, apperrors.ErrStateUnreadable) {
+		return fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
+	}
+	if err == nil && ranThrough(rt, job.ID) {
+		return r.recordDone(ctx, job)
+	}
+	lives, err := r.lives(ctx, job)
+	if errors.Is(err, apperrors.ErrStateUnreadable) {
+		return r.giveUp(ctx, job, err)
+	}
+	if err != nil {
+		return err
+	}
+	if lives {
+		r.ledger.await(job.ID, r.concluding(job))
+		return nil
+	}
+	rt, err = r.runtime.GetRuntime(ctx, job.Namespace)
 	if err != nil {
 		return fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
 	}
-	if !endedWell(rt, job.ID) {
-		return r.interrupt(ctx, job)
+	if ranThrough(rt, job.ID) {
+		return r.recordDone(ctx, job)
 	}
-	err = r.record(ctx, job)
+	return r.interrupt(ctx, job)
+}
+
+func (r *recovery) recordDone(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	err := r.record(ctx, job)
 	if err != nil && !isLasting(err) {
 		return err
 	}
@@ -139,6 +236,12 @@ func (r *recovery) conclude(
 		return r.finish(ctx, job, failureOf(err))
 	}
 	return r.finishWell(ctx, job)
+}
+
+func (r *recovery) concluding(
+	job downloadjob.Job,
+) func(ctx context.Context) error {
+	return func(ctx context.Context) error { return r.concludeInTurn(ctx, job) }
 }
 
 func (r *recovery) interrupt(
@@ -153,6 +256,19 @@ func (r *recovery) interrupt(
 		slog.WarnContext(ctx, "job runner: what was installed could not be restored", "job", job.ID, "ns", job.Namespace, "err", err)
 	}
 	return r.finish(ctx, job, failureOf(apperrors.ErrInterrupted))
+}
+
+func (r *recovery) giveUp(
+	ctx context.Context,
+	job downloadjob.Job,
+	reason error,
+) error {
+	slog.ErrorContext(ctx, "job runner: how a job went can't be read", "job", job.ID, "ns", job.Namespace, "err", reason)
+	if err := r.restore(ctx, job); err != nil {
+		slog.WarnContext(ctx, "job runner: what was installed is restored without its badge, or at the next start",
+			"job", job.ID, "ns", job.Namespace, "err", err)
+	}
+	return r.finish(ctx, job, failureOf(reason))
 }
 
 func (r *recovery) restore(
@@ -189,14 +305,24 @@ func isLasting(
 	err error,
 ) bool {
 	return errors.Is(err, apperrors.ErrNotFound) ||
+		errors.Is(err, apperrors.ErrInterrupted) ||
 		errors.Is(err, apperrors.ErrFetchFailed) ||
 		errors.Is(err, apperrors.ErrInvalidManifest) ||
 		errors.Is(err, apperrors.ErrStateViolation)
 }
 
-func endedWell(
+func isBeingChanged(
+	rt *domainRuntime.ArrowRuntime,
+) bool {
+	return rt != nil && (rt.State == domain.ArrowStateUpdating || rt.State == domain.ArrowStateUninstalling)
+}
+
+func ranThrough(
 	rt *domainRuntime.ArrowRuntime,
 	jobID string,
 ) bool {
-	return rt != nil && rt.LastReturn.Succeeded() && rt.LastReturn.JobID == jobID
+	if rt == nil || rt.Execution != nil && rt.Execution.JobID == jobID {
+		return false
+	}
+	return rt.LastJobReturn.Succeeded() && rt.LastJobReturn.JobID == jobID
 }

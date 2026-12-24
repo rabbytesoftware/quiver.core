@@ -30,6 +30,7 @@ func namedErrors() []namedError {
 	return []namedError{
 		{ErrServiceFailed, CodeServiceFailed, nil},
 		{ErrExtensionRemovalFailed, CodeExtensionRemovalFailed, nil},
+		{ErrProgramLeft, CodeProgramLeft, programLeftSentence},
 		{ErrDependencyFailed, CodeDependencyFailed, nil},
 		{ErrExtensionParentMissing, CodeExtensionParentMissing, nil},
 		{ErrExtensionNotAccepted, CodeExtensionNotAccepted, nil},
@@ -44,9 +45,10 @@ func namedErrors() []namedError {
 		{ErrDownloadFailed, CodeDownloadFailed, downloadFailedSentence},
 		{ErrChecksumMismatch, CodeChecksumMismatch, nil},
 		{ErrReleaseMoved, CodeReleaseMoved, nil},
+		{ErrStateUnreadable, CodeStateUnreadable, nil},
 		{ErrStepFailed, CodeStepFailed, nil},
 		{ErrInterrupted, CodeInterrupted, nil},
-		{ErrOutputNotFound, CodeOutputNotFound, nil},
+		{ErrOutputNotFound, CodeOutputNotFound, outputNotFoundSentence},
 		{ErrSearchWordsRequired, CodeSearchWordsRequired, nil},
 		{ErrNotFound, CodeNotFound, nil},
 		{ErrAlreadyExists, CodeAlreadyExists, nil},
@@ -127,9 +129,30 @@ func arrowInstalledSentence(
 	return ErrArrowInstalled.Error()
 }
 
+func programLeftSentence(
+	err error,
+) string {
+	if left, ok := errors.AsType[*ProgramLeftError](err); ok {
+		return left.Error()
+	}
+	return ErrProgramLeft.Error()
+}
+
+func outputNotFoundSentence(
+	err error,
+) string {
+	if lost, ok := errors.AsType[*OutputLostError](err); ok {
+		return lost.Error()
+	}
+	return ErrOutputNotFound.Error()
+}
+
 func detailOf(
 	err error,
 ) map[string]any {
+	if left, ok := errors.AsType[*ProgramLeftError](err); ok {
+		return left.Detail()
+	}
 	if detailed, ok := errors.AsType[detailedError](err); ok {
 		return detailed.Detail()
 	}

@@ -15,6 +15,7 @@ type Admission struct {
 	rows     Rows
 	states   States
 	links    Links
+	turns    Turns
 	platform domain.OS
 }
 
@@ -22,9 +23,10 @@ func New(
 	rows Rows,
 	states States,
 	links Links,
+	turns Turns,
 	platform domain.OS,
 ) *Admission {
-	return &Admission{rows: rows, states: states, links: links, platform: platform}
+	return &Admission{rows: rows, states: states, links: links, turns: turns, platform: platform}
 }
 
 func (a *Admission) Choose(
@@ -90,7 +92,8 @@ func (a *Admission) Join(
 		return nil, err
 	}
 	undo = func(ctx context.Context) error { return a.relink(ctx, ns, before, wasLinked) }
-	return undo, a.links.LinkExtension(ctx, ns, parent)
+	link := func() error { return a.links.LinkExtension(ctx, ns, parent) }
+	return undo, a.turns.Join(ns, parent, link)
 }
 
 func (a *Admission) relink(
@@ -102,7 +105,8 @@ func (a *Admission) relink(
 	if !wasLinked {
 		return a.links.UnlinkExtension(ctx, ns)
 	}
-	return a.links.LinkExtension(ctx, ns, before)
+	link := func() error { return a.links.LinkExtension(ctx, ns, before) }
+	return a.turns.Return(ns, before, link)
 }
 
 func (a *Admission) Leave(
@@ -157,7 +161,8 @@ func (a *Admission) installedParents(
 		if err != nil {
 			return nil, fmt.Errorf("get state of %s: %w", version.Namespace, err)
 		}
-		if !state.IsInstalled() || state == domain.ArrowStateUninstalling {
+		isGoing := state == domain.ArrowStateUninstalling || a.turns.IsLeaving(version.Namespace)
+		if !state.IsInstalled() || isGoing {
 			continue
 		}
 		parents = append(parents, version)

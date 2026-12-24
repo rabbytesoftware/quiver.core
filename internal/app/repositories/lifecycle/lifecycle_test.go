@@ -3,12 +3,17 @@ package lifecycle_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	queuemocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
@@ -16,6 +21,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
 const row = domain.Namespace("github.com/user/app@stable")
@@ -47,7 +53,7 @@ func newLifecycle(
 	t.Helper()
 	queue := openQueue(t)
 	h := &harness{queue: queue, root: t.TempDir(), changes: make(chan downloadjob.Queue, 100), ready: queue.Ready}
-	h.lc = lifecycle.New(a, rt, g, queue, h.root)
+	h.lc, _ = lifecycle.New(a, rt, g, queue, h.root)
 	return h
 }
 
@@ -56,10 +62,22 @@ func (h *harness) start(
 ) {
 	t.Helper()
 	require.NoError(t, h.lc.Start())
-	require.NoError(t, h.queue.OnChanged(func(_ context.Context, queue downloadjob.Queue) { h.changes <- queue }))
-	h.ready()
-	h.lc.StartJobs(context.Background())
+	h.follow(t)
+	h.lc.StartJobs(context.Background(), "quiver/core")
 	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
+}
+
+func (h *harness) follow(
+	t *testing.T,
+) {
+	t.Helper()
+	require.NoError(t, h.queue.OnChanged(func(
+		_ context.Context,
+		queue downloadjob.Queue,
+	) {
+		h.changes <- queue
+	}))
+	h.ready()
 }
 
 func (h *harness) ending(
@@ -119,6 +137,75 @@ func TestLifecycle_Start_AnyEndStopsUnneededServices(
 	assert.Equal(t, []domain.Namespace{service}, stopped)
 }
 
+func TestLifecycle_WhatWasInstalledIsKeptUntilItIsUninstalled(
+	t *testing.T,
+) {
+	reaction := func(context.Context, domainRuntime.ArrowRuntime) {}
+	rt := &mocks.MockRuntime{OnRuntimeEndedFn: func(fn func(context.Context, domainRuntime.ArrowRuntime)) error {
+		reaction = fn
+		return nil
+	}}
+	h := newLifecycle(t, &mocks.MockArrow{}, rt, &mocks.MockGraph{})
+	require.NoError(t, h.lc.Start())
+	kept := filepath.Join(h.root, vault.FolderName(row), "installed.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(kept), 0o750))
+	require.NoError(t, os.WriteFile(kept, []byte("{}"), 0o600))
+	uninstalled := func(outcome domainRuntime.ExecutionOutcome) domainRuntime.ArrowRuntime {
+		return domainRuntime.ArrowRuntime{Ref: row, LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: outcome}}
+	}
+
+	require.NoError(t, h.lc.Withdraw(t.Context(), row))
+	reaction(t.Context(), uninstalled(domainRuntime.ExecutionOutcomeFailed))
+	assert.FileExists(t, kept)
+
+	reaction(t.Context(), uninstalled(domainRuntime.ExecutionOutcomeSuccess))
+	assert.NoFileExists(t, kept)
+}
+
+func TestLifecycle_ADependencyWhoseUninstallWasCutOff_TakesItsNeedsWithIt(
+	t *testing.T,
+) {
+	needed := domain.Namespace("github.com/user/needed@v1")
+	var uninstalled []domain.Namespace
+	rt := &mocks.MockRuntime{
+		GetStateFn: func(
+			context.Context,
+			domain.Namespace,
+		) (domain.ArrowState, error) {
+			return domain.ArrowStateReady, nil
+		},
+		BeginUninstallFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+			_ map[string]string,
+		) error {
+			uninstalled = append(uninstalled, ns)
+			return nil
+		},
+	}
+	arrow := &mocks.MockArrow{GetFn: func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, error) {
+		return &domain.Arrow{}, nil
+	}}
+	graph := &mocks.MockGraph{ResolveFn: func(
+		context.Context,
+		domain.Namespace,
+	) (models.Plan, error) {
+		return models.Plan{{Namespace: needed, Type: domain.ToolDep}}, nil
+	}}
+	h := newLifecycle(t, arrow, rt, graph)
+	kept := filepath.Join(h.root, vault.FolderName(row), "installed.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(kept), 0o750))
+	require.NoError(t, os.WriteFile(kept, []byte("{}"), 0o600))
+
+	require.NoError(t, h.lc.OnTakenAway(t.Context(), row))
+
+	assert.NoFileExists(t, kept)
+	assert.Equal(t, []domain.Namespace{needed}, uninstalled)
+}
+
 func TestLifecycle_StopUnneededServices(
 	t *testing.T,
 ) {
@@ -126,6 +213,34 @@ func TestLifecycle_StopUnneededServices(
 
 	newLifecycle(t, &mocks.MockArrow{}, runningService(&stopped), &mocks.MockGraph{}).lc.StopUnneededServices(t.Context())
 
+	assert.Equal(t, []domain.Namespace{service}, stopped)
+}
+
+func TestLifecycle_AProcessThatEndedLate_StopsUnneededServicesAndWakesTheJobs(
+	t *testing.T,
+) {
+	var stopped []domain.Namespace
+	var current atomic.Pointer[domainRuntime.ArrowRuntime]
+	current.Store(&domainRuntime.ArrowRuntime{Ref: row, Execution: &domainRuntime.Execution{JobID: "a"}})
+	rt := runningService(&stopped)
+	rt.GetRuntimeFn = func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return current.Load(), nil
+	}
+	h := newLifecycle(t, &mocks.MockArrow{}, rt, &mocks.MockGraph{})
+	h.follow(t)
+	job := downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbUpdate, Stage: downloadjob.StageQueued}
+	require.NoError(t, h.queue.Enqueue(t.Context(), job))
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+	h.lc.StartJobs(context.Background(), "quiver/core")
+	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
+	current.Store(&domainRuntime.ArrowRuntime{Ref: row})
+
+	h.lc.OnEndedLate(t.Context())
+
+	assert.Equal(t, "interrupted", h.ending("a").Code)
 	assert.Equal(t, []domain.Namespace{service}, stopped)
 }
 
@@ -204,7 +319,12 @@ func TestLifecycle_Recheck_AdvancesARowNothingIsInstalledFrom(
 			return &domain.Arrow{Namespace: ns}, nil
 		},
 		CheckAvailableFn: func(context.Context, domain.Namespace) (*domain.Available, error) { return &target, nil },
-		AdvanceFn: func(_ context.Context, _ domain.Namespace, got domain.Available) error {
+		AdvanceFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			got domain.Available,
+			_ *manifest.Fetched,
+		) error {
 			advanced = append(advanced, got)
 			return nil
 		},
@@ -263,6 +383,59 @@ func TestLifecycle_AResetThatFailsLeavesTheJobAlone(
 	h := newLifecycle(t, &mocks.MockArrow{}, rt, &mocks.MockGraph{})
 
 	assert.ErrorIs(t, h.lc.Reset(t.Context(), row), assert.AnError)
+}
+
+func TestLifecycle_LooksForAppsFirst(
+	t *testing.T,
+) {
+	calls := []string{}
+	note := func(call string) { calls = append(calls, call) }
+	arrow := &mocks.MockArrow{
+		CheckAvailableFn: func(
+			context.Context,
+			domain.Namespace,
+		) (*domain.Available, error) {
+			note(domain.MethodUpdate)
+			return nil, nil
+		},
+	}
+	rt := &mocks.MockRuntime{
+		LookForAppsFn: func(
+			context.Context,
+		) {
+			note("look")
+		},
+		GetStateFn: func(
+			context.Context,
+			domain.Namespace,
+		) (domain.ArrowState, error) {
+			return domain.ArrowStateRunning, nil
+		},
+		BeginUninstallFn: func(
+			context.Context,
+			domain.Namespace,
+			map[string]string,
+		) error {
+			note("uninstall")
+			return nil
+		},
+		BeginExecutionFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			method string,
+			_ map[string]string,
+		) error {
+			note(method)
+			return nil
+		},
+	}
+	h := newLifecycle(t, arrow, rt, &mocks.MockGraph{})
+
+	require.NoError(t, h.lc.Execute(t.Context(), row, domain.MethodExecute, nil))
+	require.NoError(t, h.lc.Execute(t.Context(), row, domain.MethodUpdate, nil))
+	require.NoError(t, h.lc.Uninstall(t.Context(), row, nil))
+
+	assert.Equal(t, []string{"look", domain.MethodExecute, "look", domain.MethodUpdate, "look", "uninstall"}, calls)
 }
 
 func TestLifecycle_Update_WaitsUntilTheRouterClosedThePorts(

@@ -3,7 +3,9 @@ package assembler_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -74,7 +76,7 @@ func TestAssemble_Success(
 	axRuntime := newTestAsynxRuntime(t)
 
 	asm := assembler.New(getArrow, getArrow, axRuntime, vault, &mocks.Netbridge{}, nil, testOs(), withoutParent)
-	result, err := asm.Assemble(context.Background(), ns, domain.MethodInstall, nil)
+	result, err := asm.Assemble(context.Background(), domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodInstall})
 	require.NoError(t, err)
 	assert.NotEmpty(t, result.Steps)
 	assert.Equal(t, "/tmp/workdir", result.WorkDir)
@@ -89,7 +91,7 @@ func TestAssemble_ArrowNotFound(
 	axRuntime := newTestAsynxRuntime(t)
 
 	asm := assembler.New(getArrow, getArrow, axRuntime, nil, &mocks.Netbridge{}, nil, testOs(), withoutParent)
-	_, err := asm.Assemble(context.Background(), testNs(), domain.MethodInstall, nil)
+	_, err := asm.Assemble(context.Background(), domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodInstall})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrNotFound)
 }
@@ -103,7 +105,7 @@ func TestAssemble_GetArrowError(
 	axRuntime := newTestAsynxRuntime(t)
 
 	asm := assembler.New(getArrow, getArrow, axRuntime, nil, &mocks.Netbridge{}, nil, testOs(), withoutParent)
-	_, err := asm.Assemble(context.Background(), testNs(), domain.MethodInstall, nil)
+	_, err := asm.Assemble(context.Background(), domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodInstall})
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, apperrors.ErrNotFound)
 }
@@ -129,7 +131,7 @@ func TestAssemble_PlatformNotSupported(
 	axRuntime := newTestAsynxRuntime(t)
 
 	asm := assembler.New(getArrow, getArrow, axRuntime, nil, &mocks.Netbridge{}, nil, domain.OSDarwinARM64, withoutParent)
-	_, err := asm.Assemble(context.Background(), testNs(), domain.MethodInstall, nil)
+	_, err := asm.Assemble(context.Background(), domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodInstall})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrPlatformNotSupported)
 }
@@ -149,7 +151,7 @@ func TestAssemble_MethodNotFound(
 	axRuntime := newTestAsynxRuntime(t)
 
 	asm := assembler.New(getArrow, getArrow, axRuntime, nil, &mocks.Netbridge{}, nil, testOs(), withoutParent)
-	_, err := asm.Assemble(context.Background(), testNs(), domain.MethodExecute, nil)
+	_, err := asm.Assemble(context.Background(), domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodExecute})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrMethodNotFound)
 }
@@ -166,7 +168,7 @@ func TestAssemble_NilVault_NoWorkDir(
 	axRuntime := newTestAsynxRuntime(t)
 
 	asm := assembler.New(getArrow, getArrow, axRuntime, nil, &mocks.Netbridge{}, nil, testOs(), withoutParent)
-	result, err := asm.Assemble(context.Background(), ns, domain.MethodInstall, nil)
+	result, err := asm.Assemble(context.Background(), domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodInstall})
 	require.NoError(t, err)
 	assert.Empty(t, result.WorkDir)
 	assert.NotEmpty(t, result.Steps)
@@ -212,7 +214,7 @@ func refusesWithoutWorkDir(
 		arrow.Targets[testOs()] = domain.Target{Lifecycle: lifecycle}
 		asm := assembler.New(finding(arrow), finding(arrow), newTestAsynxRuntime(t), &mocks.Vault{WorkDirErr: cause}, &mocks.Netbridge{}, nil, testOs(), withoutParent)
 
-		_, err := asm.Assemble(context.Background(), testNs(), method, nil)
+		_, err := asm.Assemble(context.Background(), domainRuntime.RunOrder{Namespace: testNs(), Method: method})
 
 		require.ErrorIs(t, err, cause)
 		require.ErrorIs(t, err, want)
@@ -231,7 +233,7 @@ func TestAssemble_WithUserVars(
 	axRuntime := newTestAsynxRuntime(t)
 
 	asm := assembler.New(getArrow, getArrow, axRuntime, nil, &mocks.Netbridge{}, nil, testOs(), withoutParent)
-	result, err := asm.Assemble(context.Background(), ns, domain.MethodInstall, map[string]string{"MY_VAR": "hello"})
+	result, err := asm.Assemble(context.Background(), domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodInstall, Variables: map[string]string{"MY_VAR": "hello"}})
 	require.NoError(t, err)
 	assert.Equal(t, "hello", result.Variables["MY_VAR"])
 }
@@ -258,7 +260,7 @@ func TestAssemble_Uninstall_AvailableInIsNil(
 	axRuntime := newTestAsynxRuntime(t)
 
 	asm := assembler.New(getArrow, getArrow, axRuntime, nil, &mocks.Netbridge{}, nil, testOs(), withoutParent)
-	result, err := asm.Assemble(context.Background(), ns, domain.MethodUninstall, nil)
+	result, err := asm.Assemble(context.Background(), domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodUninstall})
 	require.NoError(t, err)
 	assert.Nil(t, result.AvailableIn)
 }
@@ -299,14 +301,14 @@ func TestAssemble_RefVariable(
 			arrow.Namespace = tc.ns
 			arrow.Resolved = tc.resolved
 			asm := assembler.New(finding(arrow), finding(arrow), newTestAsynxRuntime(t), nil, &mocks.Netbridge{}, nil, testOs(), withoutParent)
-			result, err := asm.Assemble(context.Background(), tc.ns, domain.MethodInstall, tc.userVars)
+			result, err := asm.Assemble(context.Background(), domainRuntime.RunOrder{Namespace: tc.ns, Method: domain.MethodInstall, Variables: tc.userVars})
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantRef, result.Variables[domain.VarRef])
 		})
 	}
 }
 
-func TestAssemble_ClaimingNothing_OfTheArrowItIsGiven(
+func TestPreview_OfTheManifestOfTheOrder(
 	t *testing.T,
 ) {
 	unread := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, errors.New("read the row") }
@@ -328,7 +330,7 @@ func TestAssemble_ClaimingNothing_OfTheArrowItIsGiven(
 			nb := &mocks.Netbridge{Taken: []int{25565}}
 			asm := assembler.New(unread, unread, newTestAsynxRuntime(t), nil, nb, nil, testOs(), withoutParent)
 
-			_, err := asm.Assemble(t.Context(), testNs(), domain.MethodUpdate, tc.user, assembler.WithManifest(tc.next), assembler.ClaimingNothing())
+			_, err := asm.Preview(t.Context(), domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodUpdate, Variables: tc.user, Manifest: tc.next})
 
 			require.ErrorIs(t, err, tc.want)
 			assert.Empty(t, nb.Requests(), "nothing is reserved")
@@ -351,4 +353,106 @@ func withoutParent(
 	domain.Namespace,
 ) (parent domain.Namespace, linked bool, err error) {
 	return "", false, nil
+}
+
+func servingArrow(
+	command string,
+) *domain.Arrow {
+	arrow := testArrowWithInstall()
+	arrow.Netbridge = []netbridge.PortDef{{Name: "PORT", Protocol: netbridge.ProtocolTCP, Required: true}}
+	arrow.Targets[testOs()] = domain.Target{Lifecycle: domain.TargetLifecycle{
+		Install: domainStep.StepList{domainStep.NewRunStep("install", command, false, "", true)},
+	}}
+	return arrow
+}
+
+func TestPreview_TakesNoPortAndMakesNoFolder(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	v, err := vault.New(filepath.Join(root, "vault"), filepath.Join(root, "namespaces"), time.Hour)
+	require.NoError(t, err)
+	ports := &mocks.Netbridge{HandOut: map[string]int{"PORT": 4000}}
+	arrow := servingArrow("echo ${PORT}")
+	asm := assembler.New(finding(arrow), finding(arrow), newTestAsynxRuntime(t), v, ports, nil, testOs(), withoutParent)
+
+	preview, err := asm.Preview(t.Context(), domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodInstall})
+
+	require.NoError(t, err)
+	assert.Empty(t, ports.Requests())
+	assert.NoDirExists(t, preview.WorkDir)
+
+	run, err := asm.Assemble(t.Context(), domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodInstall})
+	require.NoError(t, err)
+	assert.Len(t, ports.Requests(), 1)
+	assert.DirExists(t, run.WorkDir)
+	assert.Equal(t, preview.WorkDir, run.WorkDir)
+	assert.Equal(t, preview.Steps, run.Steps)
+	preview.Variables["PORT"] = "4000"
+	assert.Equal(t, run.Variables, preview.Variables)
+}
+
+func TestPreview_WithoutAVault(
+	t *testing.T,
+) {
+	arrow := testArrowWithInstall()
+	asm := assembler.New(finding(arrow), finding(arrow), newTestAsynxRuntime(t), nil, nil, nil, testOs(), withoutParent)
+
+	preview, err := asm.Preview(t.Context(), domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodInstall})
+
+	require.NoError(t, err)
+	assert.Empty(t, preview.WorkDir)
+}
+
+func TestAssemble_AnOrderWithAManifest_ReadsItInsteadOfTheRow(
+	t *testing.T,
+) {
+	installed, target := testArrowWithInstall(), servingArrow("echo target")
+	target.Resolved = domain.Resolved{Ref: "v2.0.0"}
+	base := assembler.New(finding(installed), finding(installed), newTestAsynxRuntime(t), nil, &mocks.Netbridge{}, nil, testOs(), withoutParent)
+	asm := assembler.NewPlanned(base, finding(nil), opensGamePort, testOs())
+
+	got, err := asm.Assemble(t.Context(), domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodInstall, Manifest: target})
+
+	require.NoError(t, err)
+	want := target.Targets[testOs()].Lifecycle.Install
+	assert.Equal(t, []domainStep.Step(want), got.Steps[len(got.Steps)-len(want):])
+	assert.Equal(t, "v2.0.0", got.Variables[domain.VarRef])
+}
+
+func TestAssemble_WorkDirCollision_IsReportedByAPreviewToo(
+	t *testing.T,
+) {
+	arrow := testArrowWithInstall()
+	asm := assembler.New(finding(arrow), finding(arrow), newTestAsynxRuntime(t), &mocks.Vault{WorkDirErr: vault.ErrWorkDirCollision}, nil, nil, testOs(), withoutParent)
+
+	_, err := asm.Preview(t.Context(), domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodInstall})
+
+	require.ErrorIs(t, err, apperrors.ErrAlreadyExists)
+}
+
+func TestAssemble_TheTargetOfTheOrderIsItsVersion(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		ref  string
+		want string
+	}{
+		{name: "the target of an update", ref: "v1.3.0", want: "v1.3.0"},
+		{name: "none", want: "v1.2.0"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			arrow := testArrowWithInstall()
+			arrow.Resolved = domain.Resolved{Ref: "v1.2.0", Commit: "abc"}
+			arrow.Available = &domain.Available{Ref: "v1.4.0", Commit: "newer than the target"}
+			asm := assembler.New(finding(arrow), finding(arrow), newTestAsynxRuntime(t), nil, &mocks.Netbridge{}, nil, testOs(), withoutParent)
+
+			resolved, err := asm.Assemble(t.Context(), domainRuntime.RunOrder{Namespace: arrow.Namespace, Method: domain.MethodInstall, TargetRef: tc.ref})
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, resolved.Variables[domain.VarRef])
+		})
+	}
 }

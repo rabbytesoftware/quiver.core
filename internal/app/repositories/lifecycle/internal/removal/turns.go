@@ -15,5 +15,8 @@ type Turns interface {
 		ctx context.Context,
 		parent domain.Namespace,
 		extensions []domain.Namespace,
+		prepare func(
+			ctx context.Context,
+		) error,
 	) (done func(), err error)
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/selfarrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -37,6 +38,7 @@ type Container struct {
 	Arrow      usecases.ArrowUsecase
 	Runtime    usecases.RuntimeUsecase
 	Download   usecases.DownloadUsecase
+	Output     usecases.OutputUsecase
 	Surface    usecases.SurfaceUsecase
 	Collection usecases.CollectionUsecase
 	Search     usecases.SearchUsecase
@@ -67,8 +69,10 @@ func (c *Container) Start(
 	if err := selfarrow.EnsureRegistered(ctx, c.repos.Arrow, c.repos.Runtime, c.version, c.commit, channel); err != nil {
 		slog.WarnContext(ctx, "app: self-registration failed", "err", err)
 	}
-	c.repos.Lifecycle.StartJobs(ctx)
+	self, _ := metadata.GetSelfNamespaces()
+	c.repos.Lifecycle.StartJobs(ctx, self)
 	c.repos.Arrow.WatchVersions(ctx)
+	c.repos.Runtime.WatchApps(ctx)
 }
 
 // StartRecommendation launches the home refresh loop: it refreshes once at once
@@ -96,7 +100,8 @@ func (c *Container) Shutdown(
 ) error {
 	var errs []error
 
-	if err := c.stopBackgroundWork(ctx); err != nil {
+	c.stopWatching(ctx)
+	if err := c.stopRenewal(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("app container: renewal of ports: %w", err))
 	}
 
@@ -119,16 +124,27 @@ func (c *Container) Shutdown(
 	return errors.Join(errs...)
 }
 
-func (c *Container) stopBackgroundWork(
+func (c *Container) stopRenewal(
 	ctx context.Context,
 ) error {
 	if c.repos == nil {
 		return nil
 	}
-	c.repos.Arrow.StopWatchingVersions()
 	part, release := shutdown.Share(ctx, stoppingParts)
 	defer release()
 	return c.repos.Runtime.StopRenewal(part)
+}
+
+func (c *Container) stopWatching(
+	ctx context.Context,
+) {
+	if c.repos == nil {
+		return
+	}
+	part, release := shutdown.Share(ctx, stoppingParts)
+	defer release()
+	c.repos.Runtime.StopWatchingApps(part)
+	c.repos.Arrow.StopWatchingVersions()
 }
 
 func (c *Container) DrainUpdates(
@@ -232,6 +248,7 @@ func New(
 		engines.Wizard,
 		engines.Surface,
 		engines.Netbridge,
+		engines.Transcript,
 		os,
 		h,
 		engines.Providers,
@@ -256,7 +273,7 @@ func New(
 		return nil, fmt.Errorf("app container: hub projections: %w", err)
 	}
 
-	uc, err := usecases.New(repos, engines.Manifold, engines.Vault, engines.Wizard, cfg.stop)
+	uc, err := usecases.New(repos, engines.Manifold, engines.Vault, engines.Wizard, usecases.NewSystemUsecase(cfg.stop, cfg.startedBy))
 	if err != nil {
 		discardRepos(repos, db, deviceDB)
 		return nil, fmt.Errorf("app container: usecases: %w", err)
@@ -286,6 +303,7 @@ func assemble(
 		Arrow:      uc.Arrow,
 		Runtime:    uc.Runtime,
 		Download:   uc.Download,
+		Output:     uc.Output,
 		Collection: uc.Collection,
 		Search:     uc.Search,
 		Discovery:  uc.Discovery,
@@ -388,5 +406,5 @@ func newAsynx[T any](
 		WithPublishErrorHandler(func(ctx context.Context, evt asynxModels.Event[T], err error) {
 			slog.ErrorContext(ctx, "asynx publish failed; event is durable but was not delivered",
 				"aggregate", evt.AggregateID, "event", evt.EventName, "version", evt.Version, "err", err)
-		}), s.Events)
+		}), s.Events, s.Snapshots)
 }

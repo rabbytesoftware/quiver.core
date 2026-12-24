@@ -13,12 +13,14 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/keeping"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/leftover"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/removal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Lifecycle interface {
@@ -35,6 +37,10 @@ type Lifecycle interface {
 	Withdraw(
 		ctx context.Context,
 		ns domain.Namespace,
+	) error
+	CancelJob(
+		ctx context.Context,
+		id string,
 	) error
 	Uninstall(
 		ctx context.Context,
@@ -72,13 +78,9 @@ type Lifecycle interface {
 		ctx context.Context,
 	) error
 	Start() error
-	MoveJob(
-		ctx context.Context,
-		id string,
-		position int,
-	) error
 	StartJobs(
 		ctx context.Context,
+		adopted domain.Namespace,
 	)
 	StopJobs(
 		ctx context.Context,
@@ -90,12 +92,22 @@ type Lifecycle interface {
 	StopUnneededServices(
 		ctx context.Context,
 	)
+	OnEndedLate(
+		ctx context.Context,
+	)
+	OnTakenAway(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	ForgetInstalled(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
 }
 
 type lifecycle struct {
 	*enqueuer
 	*withdrawer
-	*mover
 
 	runtime  Runtime
 	queue    Queue
@@ -115,17 +127,18 @@ func New(
 	graph Graph,
 	queue Queue,
 	downloadsRoot string,
-) Lifecycle {
+) (repository Lifecycle, isFree IsFreeFn) {
+	turned := &turnedRuntime{Runtime: runtime}
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
 	held := holding.New(downloadsRoot)
 	settler := settle.New(arrow, runtime, targets, inFlight, held)
-	withdrawing := &withdrawer{queue: queue, holding: held}
+	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, restore: settler.RestoreInterrupted, whileNothingBegins: turned.whileNothingBegins}
 	services := service.New(arrow, runtime, graph)
 	turns := parentturn.New(arrow, graph)
-	accepting := admission.New(arrow, runtime, graph, domain.CurrentOS())
+	accepting := admission.New(arrow, runtime, graph, turns, domain.CurrentOS())
 	leaving := removal.New(runtime, runtime, runtime, graph, turns, withdrawing.Withdraw, withdrawing.requireNotInstalling)
-	dependencies := deps.New(arrow, runtime, services, deps.Family{
+	dependencies := deps.New(arrow, turned, services, deps.Family{
 		Plans:    graph,
 		Needs:    graph,
 		Brackets: targets,
@@ -135,17 +148,20 @@ func New(
 		Removal:  leaving,
 	}, withdrawing.Withdraw, settler.OnUpdateEnded)
 	stranding := admission.NewStranding(arrow, runtime, graph, domain.CurrentOS())
-	updater := bracket.NewUpdater(arrow, runtime, graph, targets, settler, dependencies, services, stranding, held)
+	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, stranding, held)
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,
 	}
-	jobs := jobrunner.New(queue, runtime, performers, held, turns)
+	left := leftover.New(runtime, dependencies)
+	jobs := jobrunner.New(queue, runtime, performers, held, turns, left.Lives, runtime.ResumeRecovery)
+	withdrawing.abandon, withdrawing.running = jobs.Abandon, left.Running
 	open := &openJobs{queue: queue, runtime: runtime}
 	return &lifecycle{
-		enqueuer:   &enqueuer{arrow: arrow, queue: queue, open: open, holding: held, deps: dependencies, updater: updater},
+		enqueuer: &enqueuer{
+			arrow: arrow, runtime: runtime, queue: queue, open: open, holding: held, deps: dependencies, updater: updater,
+		},
 		withdrawer: withdrawing,
-		mover:      &mover{queue: queue, isFree: turns.IsFree},
 		runtime:    runtime,
 		queue:      queue,
 		removal:    leaving,
@@ -156,7 +172,7 @@ func New(
 		updater:    updater,
 		advancer:   bracket.NewAdvancer(arrow, runtime, graph, targets),
 		jobs:       jobs,
-	}
+	}, turns.IsFree
 }
 
 func (l *lifecycle) Uninstall(
@@ -164,6 +180,7 @@ func (l *lifecycle) Uninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
+	l.runtime.LookForApps(ctx)
 	return l.deps.Uninstall(ctx, ns, vars)
 }
 
@@ -173,11 +190,12 @@ func (l *lifecycle) Execute(
 	method string,
 	vars map[string]string,
 ) error {
-	if method != domain.MethodUpdate {
-		return l.updater.Execute(ctx, ns, method, vars)
+	if method == domain.MethodUpdate {
+		_, _, err := l.Update(ctx, ns, vars)
+		return err
 	}
-	_, _, err := l.Update(ctx, ns, vars)
-	return err
+	l.runtime.LookForApps(ctx)
+	return l.updater.Execute(ctx, ns, method, vars)
 }
 
 func (l *lifecycle) Stop(
@@ -242,8 +260,23 @@ func (l *lifecycle) StopUnneededServices(
 	l.deps.StopUnneeded(ctx)
 }
 
+func (l *lifecycle) OnEndedLate(
+	ctx context.Context,
+) {
+	l.jobs.Wake()
+	l.StopUnneededServices(ctx)
+}
+
+func (l *lifecycle) OnTakenAway(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	l.ForgetInstalled(ctx, ns)
+	return l.deps.RetireNeedsOf(ctx, ns)
+}
+
 func (l *lifecycle) Start() error {
-	if err := l.runtime.OnRuntimeEnded(l.deps.OnRuntimeEnded); err != nil {
+	if err := l.runtime.OnRuntimeEnded(l.onRuntimeEnded); err != nil {
 		return fmt.Errorf("lifecycle: subscribe runtime ended: %w", err)
 	}
 	wake := func(context.Context, downloadjob.Queue) { l.jobs.Wake() }
@@ -253,9 +286,27 @@ func (l *lifecycle) Start() error {
 	return nil
 }
 
+func (l *lifecycle) onRuntimeEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
+	if isUninstalled(rt) {
+		l.ForgetInstalled(ctx, rt.Ref)
+	}
+	l.deps.OnRuntimeEnded(ctx, rt)
+}
+
+func isUninstalled(
+	rt domainRuntime.ArrowRuntime,
+) bool {
+	return rt.LastReturn != nil && rt.LastReturn.Method == domain.MethodUninstall && rt.LastReturn.Succeeded()
+}
+
 func (l *lifecycle) StartJobs(
 	ctx context.Context,
+	adopted domain.Namespace,
 ) {
+	l.settler.Adopted(adopted)
 	l.jobs.Start(ctx)
 }
 

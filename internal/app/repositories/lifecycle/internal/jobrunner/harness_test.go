@@ -3,6 +3,7 @@ package jobrunner_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	queuemocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
@@ -37,12 +39,15 @@ type fakeCore struct {
 	sizeErr  map[domain.Namespace]error
 	orderErr error
 	needs    map[domain.Namespace][]domain.Namespace
-	restored []string
+	restored []domain.Namespace
 	restErr  error
 	lisErr   error
 	listened chan domain.Namespace
 	ended    chan domainRuntime.ArrowRuntime
 	readErr  error
+	listErr  error
+	rowErr   error
+	settled  int
 	verdicts []verdict
 	refresh  []string
 	works    chan work
@@ -57,7 +62,7 @@ type verdict struct {
 	err    error
 }
 
-func (f *fakeCore) Orders(
+func (f *fakeCore) PrepareOrders(
 	_ context.Context,
 	job downloadjob.Job,
 ) ([]domainRuntime.RunOrder, error) {
@@ -108,7 +113,7 @@ func (f *fakeCore) Restore(
 ) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.restored = append(f.restored, job.ID)
+	f.restored = append(f.restored, job.Namespace)
 	return f.restErr
 }
 
@@ -167,10 +172,60 @@ func (f *fakeCore) GetRuntime(
 	return f.runtimes[ns], f.readErr
 }
 
+func (f *fakeCore) Lives(
+	_ context.Context,
+	job downloadjob.Job,
+) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, rt := range f.runtimes {
+		if rt != nil && rt.Execution != nil && rt.Execution.JobID == job.ID {
+			return true, f.listErr
+		}
+	}
+	return false, f.listErr
+}
+
+func (f *fakeCore) ownRowCanBeRead() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.readErr = nil
+}
+
+func (f *fakeCore) settledTimes() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.settled
+}
+
+func (f *fakeCore) SettleRows(
+	context.Context,
+) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.settled++
+	return f.rowErr
+}
+
+func (f *fakeCore) becomes(
+	ns domain.Namespace,
+	runtime *domainRuntime.ArrowRuntime,
+) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runtimes[ns] = runtime
+}
+
+func (f *fakeCore) restoredOnes() []domain.Namespace {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.restored)
+}
+
 func (f *fakeCore) heal() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.readErr, f.recErr, f.restErr = nil, nil, nil
+	f.readErr, f.listErr, f.rowErr, f.recErr, f.restErr = nil, nil, nil, nil, nil
 }
 
 func (f *fakeCore) await(
@@ -317,7 +372,7 @@ func newHarness(
 	}
 	h.turns = parentturn.New(h.extends, h.extends)
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core}
-	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.turns)
+	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.turns, h.core.Lives, h.core.SettleRows)
 	require.NoError(t, queue.OnChanged(h.changed))
 	stored.Ready()
 	t.Cleanup(func() { require.NoError(t, h.runner.Stop(context.Background())) })
@@ -351,6 +406,16 @@ func (h *harness) enqueue(
 			ID: id, Namespace: nsOf(id), Verb: downloadjob.VerbInstall,
 			Target: domain.Available{Ref: "v1", Commit: "c1"}, Holding: h.held.Folder(nsOf(id)),
 		}))
+	}
+}
+
+func (h *harness) keepInstalled(
+	ids ...string,
+) {
+	h.t.Helper()
+	for _, id := range ids {
+		installed := manifest.Fetched{Arrow: &domain.Arrow{Namespace: nsOf(id)}}
+		require.NoError(h.t, h.held.KeepInstalled(nsOf(id), installed))
 	}
 }
 

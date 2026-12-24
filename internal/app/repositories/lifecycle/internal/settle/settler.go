@@ -2,6 +2,7 @@ package settle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -43,6 +44,9 @@ type Settler interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) error
+	Adopted(
+		arrow domain.Namespace,
+	)
 }
 
 type settler struct {
@@ -54,6 +58,7 @@ type settler struct {
 	results *outcomes
 
 	manifests Manifests
+	adopted   domain.Namespace
 }
 
 func New(
@@ -190,6 +195,7 @@ func (s *settler) settleUpdate(
 		failure = s.commitUpdate(ctx, rt.Ref, target)
 	}
 	if failure == nil {
+		s.forgetInstalled(ctx, rt.Ref)
 		return nil
 	}
 	restoreCtx, cancel, ok := s.afterSettle(ctx)
@@ -243,7 +249,7 @@ func (s *settler) commitUpdate(
 		return fmt.Errorf("update of %s to %s: %w", ns, target.Ref, apperrors.ErrReleaseMoved)
 	}
 
-	if err := s.arrow.Advance(ctx, ns, target); err != nil {
+	if err := s.arrow.Advance(ctx, ns, target, s.manifests.Target(ns, target)); err != nil {
 		slog.ErrorContext(ctx, "update: advance", "ns", ns, "err", err)
 		return fmt.Errorf("update: advance %s: %w", ns, err)
 	}
@@ -273,13 +279,33 @@ func (s *settler) Record(
 	if err != nil {
 		return fmt.Errorf("update: read %s to record its version: %w", ns, err)
 	}
-	if row.Resolved.Commit != target.Commit {
-		err = s.arrow.Advance(ctx, ns, target)
+	isThere := row.Resolved.Commit == target.Commit
+	if !isThere && !s.isAdopted(ns) {
+		err = s.arrow.Advance(ctx, ns, target, s.manifests.Target(ns, target))
 	}
 	if err != nil {
 		return fmt.Errorf("update: advance %s: %w", ns, err)
 	}
-	return s.reconciled(ctx, ns)
+	s.forgetInstalled(ctx, ns)
+	if err := s.reconciled(ctx, ns); err != nil {
+		return err
+	}
+	if !isThere && s.isAdopted(ns) {
+		return fmt.Errorf("update of %s: it runs %s and not %s: %w", ns, row.Resolved.Ref, target.Ref, apperrors.ErrInterrupted)
+	}
+	return nil
+}
+
+func (s *settler) Adopted(
+	arrow domain.Namespace,
+) {
+	s.adopted = arrow.BareNamespace()
+}
+
+func (s *settler) isAdopted(
+	ns domain.Namespace,
+) bool {
+	return ns.BareNamespace() == s.adopted
 }
 
 func (s *settler) reconciled(
@@ -324,6 +350,9 @@ func (s *settler) stageInstalled(
 	ns domain.Namespace,
 ) error {
 	row, err := s.arrow.Get(ctx, ns)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		s.forgetInstalled(ctx, ns)
+	}
 	if err != nil {
 		return fmt.Errorf("read %s to restore its installed manifest: %w", ns, err)
 	}
@@ -334,5 +363,15 @@ func (s *settler) stageInstalled(
 	if _, err := s.arrow.StageTarget(ctx, ns, *installed); err != nil {
 		return fmt.Errorf("restore the installed manifest of %s: %w", ns, err)
 	}
+	s.forgetInstalled(ctx, ns)
 	return nil
+}
+
+func (s *settler) forgetInstalled(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if err := s.manifests.ForgetInstalled(ns); err != nil {
+		slog.WarnContext(ctx, "update: delete the manifest kept for a restore", "ns", ns, "err", err)
+	}
 }

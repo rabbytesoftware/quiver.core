@@ -14,13 +14,14 @@ import (
 
 // ─── system ──────────────────────────────────────────────────────────────────
 
-// Health pings /v0/health. A nil return means the daemon answered ok.
-func (c *Client) Health(ctx context.Context) error {
+func (c *Client) Health(
+	ctx context.Context,
+) error {
 	var out struct {
 		Status string `json:"status"`
 	}
 	if err := c.doRaw(ctx, "/v0/health", &out); err != nil {
-		return err
+		return startingOr(err)
 	}
 	if out.Status != "ok" {
 		return fmt.Errorf("client: daemon unhealthy: status %q", out.Status)

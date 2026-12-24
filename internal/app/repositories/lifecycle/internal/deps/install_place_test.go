@@ -2,13 +2,17 @@ package deps
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
@@ -19,7 +23,12 @@ func (l *library) extending(
 ) *domain.Arrow {
 	row := extending(rollingRow)
 	l.arrow.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return row, nil }
-	l.arrow.AdvanceFn = func(_ context.Context, _ domain.Namespace, target domain.Available) error {
+	l.arrow.AdvanceFn = func(
+		_ context.Context,
+		_ domain.Namespace,
+		target domain.Available,
+		_ *manifest.Fetched,
+	) error {
 		record.calls = append(record.calls, "advance to "+target.Ref)
 		row.Resolved = domain.Resolved{Ref: target.Ref, Commit: target.Commit}
 		return nil
@@ -71,7 +80,14 @@ func TestPlanInstall_AReleaseThatCannotBeTakenLeavesTheOldLink(
 	release.Resolved = domain.Resolved{Ref: "v2", Commit: "c2"}
 	l, record := newLibrary(), &kinRecord{release: release}
 	l.extending(record)
-	l.arrow.AdvanceFn = func(context.Context, domain.Namespace, domain.Available) error { return assert.AnError }
+	l.arrow.AdvanceFn = func(
+		context.Context,
+		domain.Namespace,
+		domain.Available,
+		*manifest.Fetched,
+	) error {
+		return assert.AnError
+	}
 
 	_, _, err := l.depsWith(record).PlanInstall(t.Context(), rollingRow, nil)
 
@@ -201,7 +217,10 @@ func TestPlanInstall_ADefaultVersionNobodyInstallsIsNotAskedAbout(
 	l, record := newLibrary(), &kinRecord{release: *extending(rollingRow)}
 	l.extending(record)
 	l.graph.DiffDepsFn = gainingATool
-	l.graph.ResolveFn = func(_ context.Context, ns domain.Namespace) (models.Plan, error) {
+	l.graph.ResolveFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (models.Plan, error) {
 		if ns == "github.com/acme/tool" {
 			return nil, assert.AnError
 		}
@@ -214,11 +233,17 @@ func TestPlanInstall_ADefaultVersionNobodyInstallsIsNotAskedAbout(
 	assert.True(t, needed)
 }
 
-func planning(
+func planningOfTheTool(
 	plan models.Plan,
 	err error,
-) func(context.Context, domain.Namespace) (models.Plan, error) {
-	return func(_ context.Context, ns domain.Namespace) (models.Plan, error) {
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (models.Plan, error) {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (models.Plan, error) {
 		if ns != "github.com/acme/tool@v2.*" {
 			return nil, nil
 		}
@@ -243,12 +268,142 @@ func TestPlanInstall_ADependencyThatCannotBeResolvedChangesNothing(
 			l, record := newLibrary(), &kinRecord{release: *extending(rollingRow)}
 			l.extending(record)
 			l.graph.DiffDepsFn = gainingATool
-			l.graph.ResolveFn = planning(tc.plan, tc.err)
+			l.graph.ResolveFn = planningOfTheTool(tc.plan, tc.err)
 
 			_, _, err := l.depsWith(record).PlanInstall(t.Context(), rollingRow, nil)
 
 			require.ErrorIs(t, err, tc.want)
 			assert.Equal(t, []string{"choose"}, record.calls)
+		})
+	}
+}
+
+const (
+	newestServer = domain.Namespace("github.com/acme/server@v2.*")
+	olderServer  = domain.Namespace("github.com/acme/server@v1.*")
+)
+
+type twoServers struct {
+	*library
+	h      *harness
+	linked domain.Namespace
+}
+
+func (s *twoServers) versions(
+	context.Context,
+	domain.Namespace,
+) ([]domain.Arrow, error) {
+	accepts := []domain.ExtensionType{{Key: "map"}}
+	used := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	return []domain.Arrow{
+		{Namespace: olderServer, Extensions: accepts, LastUsedAt: used},
+		{Namespace: newestServer, Extensions: accepts, LastUsedAt: used.Add(time.Hour)},
+	}, nil
+}
+
+func (s *twoServers) link(
+	_ context.Context,
+	_ domain.Namespace,
+	parent domain.Namespace,
+) error {
+	s.linked = parent
+	return nil
+}
+
+func (s *twoServers) parentOf(
+	context.Context,
+	domain.Namespace,
+) (parent domain.Namespace, linked bool, err error) {
+	return s.linked, true, nil
+}
+
+func newTwoServers() *twoServers {
+	s := &twoServers{library: newLibrary(), linked: olderServer}
+	s.extending(&kinRecord{})
+	s.states[olderServer], s.states[newestServer] = domain.ArrowStateReady, domain.ArrowStateReady
+	s.arrow.TargetUnmovedFn = answeringUnmoved(true)
+	s.arrow.ParentVersionsFn = s.versions
+	s.graph.LinkExtensionFn, s.graph.ParentOfFn = s.link, s.parentOf
+	s.graph.ResolveFn = nil
+	s.h = newUC(s.arrow, s.runtime, s.graph)
+	return s
+}
+
+func (s *twoServers) uninstallNewest(
+	t *testing.T,
+) error {
+	t.Helper()
+	extensions := []domain.Namespace{}
+	if s.linked == newestServer {
+		extensions = append(extensions, rollingRow)
+	}
+	_, _, err := s.h.turns.TakeToUninstall(newestServer, extensions)
+	return err
+}
+
+func (s *twoServers) judge(
+	t *testing.T,
+) error {
+	t.Helper()
+	_, _, err := s.h.deps.Judge(t.Context(), installJob())
+	return err
+}
+
+func (s *twoServers) leaveThenJudge(
+	t *testing.T,
+) error {
+	t.Helper()
+	return errors.Join(s.uninstallNewest(t), s.judge(t))
+}
+
+func (s *twoServers) leaveWhileJudging(
+	t *testing.T,
+) error {
+	t.Helper()
+	var refused error
+	leave := sync.OnceFunc(func() { refused = s.uninstallNewest(t) })
+	s.graph.DiffDepsFn = func(
+		*domain.Arrow,
+		*domain.Arrow,
+	) models.DepDiff {
+		leave()
+		return models.DepDiff{}
+	}
+	return errors.Join(s.judge(t), refused)
+}
+
+func (s *twoServers) judgeThenLeave(
+	t *testing.T,
+) error {
+	t.Helper()
+	return errors.Join(s.judge(t), s.uninstallNewest(t))
+}
+
+func TestJudge_TheUninstallOfTheParentItWouldMoveTo(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name       string
+		act        func(s *twoServers, t *testing.T) error
+		wantParent domain.Namespace
+		wantBusy   error
+	}{
+		{"before the choice", (*twoServers).leaveThenJudge, olderServer, nil},
+		{"between the choice and the link", (*twoServers).leaveWhileJudging, olderServer, nil},
+		{"after the link", (*twoServers).judgeThenLeave, newestServer, apperrors.ErrStateViolation},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTwoServers()
+			done, entered, err := s.h.turns.Enter(t.Context(), installJob())
+			require.NoError(t, err)
+			require.True(t, entered)
+			defer done()
+
+			err = tc.act(s, t)
+
+			require.ErrorIs(t, err, tc.wantBusy)
+			assert.Equal(t, tc.wantParent, s.linked)
 		})
 	}
 }

@@ -18,6 +18,7 @@ import (
 
 type enqueuer struct {
 	arrow   Arrow
+	runtime Runtime
 	queue   Queue
 	open    *openJobs
 	holding holding.Holding
@@ -74,6 +75,7 @@ func (e *enqueuer) Update(
 	if queued {
 		return job, true, nil
 	}
+	e.runtime.LookForApps(ctx)
 	return e.enqueue(ctx, downloadjob.Job{
 		Namespace: ns, Verb: downloadjob.VerbUpdate, Variables: vars,
 	}, e.updater.PlanUpdate)

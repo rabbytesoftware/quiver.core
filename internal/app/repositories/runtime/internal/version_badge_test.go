@@ -12,6 +12,7 @@ import (
 	repoRuntime "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -169,18 +170,14 @@ func TestDrainExecution_UninstallSuccess_DriftedCatalog_StaysAbsent(t *testing.T
 	assert.Equal(t, domain.ArrowStateAbsent, got.State)
 }
 
-// A superseded end describes a run nobody is waiting on — the aggregate has
-// already moved to another execution. Reconciling the badge off the back of it
-// would read a state that belongs to the takeover, so the reconcile must not
-// run at all.
-func TestDrainExecution_SupersededEnd_DoesNotReconcileBadge(t *testing.T) {
+func TestDrainExecution_SupersededEnd_DoesNotReconcileBadge(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/superseded@v1.0.0")
 	axRuntime := newTestAsynxRuntimeForHooks(t)
 	seedDriftedRunningRuntime(t, axRuntime, ns)
 
-	// A stop takes the arrow over mid-run; the drained execution's end is no
-	// longer the aggregate's current one.
-	_, err := axRuntime.Send(context.Background(), commands.BeginStop{
+	_, err := axRuntime.Send(context.Background(), stop.Begin{
 		Namespace:   ns,
 		ExecutionID: "exec-2",
 		Steps:       domainStep.StepList{testStep()},

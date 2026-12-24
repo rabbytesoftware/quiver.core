@@ -10,6 +10,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -366,7 +367,9 @@ func TestRuntimeOnEnded_MethodInstall_NoOp(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_DepAbsent_NoAction(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepAbsent_NoAction(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	stopCalled := false
 
@@ -390,14 +393,16 @@ func TestRuntimeOnUninstallEnded_DepAbsent_NoAction(t *testing.T) {
 	uc := newUC(&mocks.MockArrow{}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if stopCalled {
 		t.Fatal("expected no Stop for absent dep")
 	}
 }
 
-func TestRuntimeOnUninstallEnded_DepRunning_Stops(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepRunning_Stops(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	stopCalled := false
 
@@ -430,14 +435,16 @@ func TestRuntimeOnUninstallEnded_DepRunning_Stops(t *testing.T) {
 	}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if !stopCalled {
 		t.Fatal("expected Stop to be called for running dep")
 	}
 }
 
-func TestRuntimeOnUninstallEnded_DepReady_Uninstalls(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepReady_Uninstalls(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	beginCalled := false
 
@@ -470,20 +477,16 @@ func TestRuntimeOnUninstallEnded_DepReady_Uninstalls(t *testing.T) {
 	}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if !beginCalled {
 		t.Fatal("expected BeginUninstall for ready dep")
 	}
 }
 
-// An orphaned dependency stuck at Outdated (a version-drift badge, not a
-// dependency-sync one) must still get uninstalled — this is the sibling of
-// runtimeUsecase.syncDeps's own dependency-removal switch, which already
-// merges ArrowStateReady and ArrowStateOutdated into the same case.
-// onUninstallEnded's switch previously left ArrowStateOutdated in its
-// explicit no-op list, silently leaking an orphaned, outdated dependency.
-func TestRuntimeOnUninstallEnded_DepOutdated_Uninstalls(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepOutdated_Uninstalls(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	beginCalled := false
 
@@ -516,14 +519,16 @@ func TestRuntimeOnUninstallEnded_DepOutdated_Uninstalls(t *testing.T) {
 	}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if !beginCalled {
 		t.Fatal("expected BeginUninstall for outdated dep")
 	}
 }
 
-func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(t *testing.T) {
+func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	otherParent := domain.Namespace("test/other@v1")
 	stopCalled := false
@@ -542,7 +547,7 @@ func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(t *testing.T)
 			case depNs:
 				return domain.ArrowStateRunning, nil
 			case otherParent:
-				return domain.ArrowStateRunning, nil // still running
+				return domain.ArrowStateRunning, nil
 			}
 			return domain.ArrowStateAbsent, nil
 		},
@@ -554,7 +559,7 @@ func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(t *testing.T)
 	uc := newUC(&mocks.MockArrow{}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if stopCalled {
 		t.Fatal("expected no Stop when dep still has other running parents")
@@ -791,13 +796,12 @@ func checkIdentity(
 	assert.Equal(t, tc.wantAddedFor, addedFor)
 }
 
-// endedWith answers ListenEnded with one finished execution of outcome.
 func endedWith(
 	outcome domainRuntime.ExecutionOutcome,
 ) func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
 	return func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
 		ch := make(chan domainRuntime.ArrowRuntime, 1)
-		ch <- domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Outcome: outcome}}
+		ch <- domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Method: domain.MethodInstall, Outcome: outcome}}
 		return ch, func() {}, nil
 	}
 }
@@ -856,7 +860,9 @@ func TestRuntimeSyncDeps_GetRuntimeError_ReturnsError(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(t *testing.T) {
+func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	stopCalled := false
 
@@ -883,7 +889,7 @@ func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(t *testing.T) {
 	uc := newUC(&mocks.MockArrow{}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if stopCalled {
 		t.Fatal("expected no Stop when GetDependents fails")
@@ -1342,7 +1348,9 @@ func TestMaybeAutoUninstallStopped_GetDependentsError_NoOp(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_GraphResolveError_NoOp(t *testing.T) {
+func TestRuntimeOnUninstallEnded_GraphResolveError_NoOp(
+	t *testing.T,
+) {
 	stopCalled := false
 	g := &mocks.MockGraph{
 		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
@@ -1355,14 +1363,16 @@ func TestRuntimeOnUninstallEnded_GraphResolveError_NoOp(t *testing.T) {
 	uc := newUC(&mocks.MockArrow{}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if stopCalled {
 		t.Fatal("expected no Stop when Resolve fails")
 	}
 }
 
-func TestRuntimeOnUninstallEnded_GetStateError_Skips(t *testing.T) {
+func TestRuntimeOnUninstallEnded_GetStateError_Skips(
+	t *testing.T,
+) {
 	depNs := domain.Namespace("test/dep@v1")
 	stopCalled := false
 	g := &mocks.MockGraph{
@@ -1380,7 +1390,7 @@ func TestRuntimeOnUninstallEnded_GetStateError_Skips(t *testing.T) {
 	uc := newUC(&mocks.MockArrow{}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if stopCalled {
 		t.Fatal("expected no Stop when GetState fails")
@@ -1401,7 +1411,12 @@ func TestRuntimeInstall_OutdatedRow_InstallsItsOwnIdentity(
 			return &domain.Arrow{Namespace: ns, Available: ahead}, nil
 		},
 		CheckAvailableFn: func(context.Context, domain.Namespace) (*domain.Available, error) { return ahead, nil },
-		AdvanceFn: func(_ context.Context, advanced domain.Namespace, target domain.Available) error {
+		AdvanceFn: func(
+			_ context.Context,
+			advanced domain.Namespace,
+			target domain.Available,
+			_ *manifest.Fetched,
+		) error {
 			assert.Equal(t, ns, advanced)
 			advancedTo = append(advancedTo, target)
 			return nil
@@ -1550,6 +1565,54 @@ func TestStopIfRunning(t *testing.T) {
 				require.NoError(t, err)
 			}
 			assert.Equal(t, tc.wantStop, stopped)
+		})
+	}
+}
+
+func stopEndingAs(
+	before domain.ArrowState,
+	after domain.ArrowState,
+) *mocks.MockRuntime {
+	told := make(chan domainRuntime.ArrowRuntime, 1)
+	told <- domainRuntime.ArrowRuntime{State: after}
+	return &mocks.MockRuntime{
+		GetStateFn: func(
+			context.Context,
+			domain.Namespace,
+		) (domain.ArrowState, error) {
+			return before, nil
+		},
+		ListenEndedFn: func(
+			context.Context,
+			domain.Namespace,
+		) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+			return told, func() {}, nil
+		},
+	}
+}
+
+func TestStopIfRunning_SaysWhetherTheProgramGoesOn(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		before domain.ArrowState
+		after  domain.ArrowState
+		want   error
+	}{
+		"it is stopped":                 {domain.ArrowStateRunning, domain.ArrowStateReady, nil},
+		"it goes on":                    {domain.ArrowStateRunning, domain.ArrowStateRunning, apperrors.ErrStateViolation},
+		"nobody knows whose it is":      {domain.ArrowStateRunning, domain.ArrowStateDetached, apperrors.ErrStateViolation},
+		"it was detached and is still":  {domain.ArrowStateDetached, domain.ArrowStateDetached, apperrors.ErrStateViolation},
+		"it was detached and has ended": {domain.ArrowStateDetached, domain.ArrowStateReady, nil},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			err := newUC(&mocks.MockArrow{}, stopEndingAs(tc.before, tc.after), &mocks.MockGraph{}).deps.StopIfRunning(t.Context(), rollingRow)
+
+			assert.ErrorIs(t, err, tc.want)
 		})
 	}
 }

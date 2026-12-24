@@ -1,6 +1,9 @@
 package jobrunner
 
-import "github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+import (
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+)
 
 type Holding interface {
 	Claim(
@@ -9,4 +12,5 @@ type Holding interface {
 	Sweep(
 		queue downloadjob.Queue,
 	) error
+	Unrestored() []domain.Namespace
 }

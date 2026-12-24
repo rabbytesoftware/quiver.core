@@ -27,8 +27,8 @@ func TestReading_With_CountsFromTheFirstReport(
 	first := reading{}.with(got(1, 40, nil), started())
 	next := first.with(got(1, 90, nil), started().Add(time.Second))
 
-	assert.Equal(t, reading{progress: got(1, 40, nil), since: started(), base: 40}, first)
-	assert.Equal(t, reading{progress: got(1, 90, nil), since: started(), base: 40}, next)
+	assert.Equal(t, reading{progress: got(1, 40, nil), since: started(), grown: started(), base: 40}, first)
+	assert.Equal(t, reading{progress: got(1, 90, nil), since: started(), grown: started().Add(time.Second), base: 40}, next)
 }
 
 func TestReading_SizedAs(
@@ -97,6 +97,30 @@ func TestReading_ProgressWithRate(
 			want.Rate, want.ETASeconds = tc.rate, tc.eta
 
 			assert.Equal(t, want, tc.now.progressWithRate())
+		})
+	}
+}
+
+func TestReading_Stalled_AfterAWhileWithoutBytes(
+	t *testing.T,
+) {
+	moving := reading{}.with(got(1, 40, nil), started())
+	repeated := moving.with(got(1, 40, nil), started().Add(stallLength))
+	grown := moving.with(got(1, 41, nil), started().Add(stallLength))
+	testCases := []struct {
+		name string
+		now  reading
+		want bool
+	}{
+		{"no byte came since", moving, true},
+		{"the same count was told again", repeated, true},
+		{"bytes came just now", grown, false},
+		{"it rests already", moving.atRest(), false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.now.stalled(started().Add(stallLength)))
+			assert.False(t, tc.now.stalled(started().Add(stallLength-1)))
 		})
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -60,10 +61,41 @@ func TestUninstallUnneeded_WithdrawsTheJobFirst(
 			var begun []domain.Namespace
 			uc := unneededDependency(&begun, tc)
 
-			uc.onUninstallEnded(t.Context(), domainRuntime.ArrowRuntime{Ref: "test/app@v1"})
+			uc.onUninstallEnded(t.Context(), uninstallEnded(domainRuntime.ExecutionOutcomeSuccess))
 
 			assert.Equal(t, []domain.Namespace{neededNoMore}, uc.withdrawn)
 			assert.Equal(t, tc.want, begun)
+		})
+	}
+}
+
+func uninstallEnded(
+	outcome domainRuntime.ExecutionOutcome,
+) domainRuntime.ArrowRuntime {
+	return domainRuntime.ArrowRuntime{
+		Ref:        "test/app@v1",
+		State:      domain.ArrowStateReady,
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: outcome},
+	}
+}
+
+func TestOnRuntimeEnded_AnUninstallThatFailed_KeepsWhatTheArrowNeeds(
+	t *testing.T,
+) {
+	for _, outcome := range []domainRuntime.ExecutionOutcome{
+		domainRuntime.ExecutionOutcomeFailed,
+		domainRuntime.ExecutionOutcomeCancelled,
+	} {
+		t.Run(string(outcome), func(
+			t *testing.T,
+		) {
+			var begun []domain.Namespace
+			uc := unneededDependency(&begun, unneededCase{})
+
+			uc.onRuntimeEnded(t.Context(), uninstallEnded(outcome))
+
+			assert.Empty(t, uc.withdrawn)
+			assert.Empty(t, begun)
 		})
 	}
 }
@@ -146,11 +178,180 @@ func TestIsWanted(
 		{"the person asked for it", domain.Arrow{UserInstalled: true}, &kinRecord{}, true},
 		{"an extension needs it", domain.Arrow{}, &kinRecord{needed: true}, true},
 		{"nobody does", domain.Arrow{}, &kinRecord{}, false},
-		{"that cannot be read", domain.Arrow{}, &kinRecord{refusal: assert.AnError}, true},
+		{"that cannot be read", domain.Arrow{}, &kinRecord{refusal: assert.AnError}, false},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, newLibrary().depsWith(tc.record).isWanted(t.Context(), knownDep, tc.arrow))
+			wanted, err := newLibrary().depsWith(tc.record).isWanted(t.Context(), knownDep, tc.arrow)
+
+			require.ErrorIs(t, err, tc.record.refusal)
+			assert.Equal(t, tc.want, wanted)
 		})
+	}
+}
+
+func TestOnRuntimeEnded_AStopThatFailedIsNotAskedAgain(
+	t *testing.T,
+) {
+	stopped := []domain.Namespace{}
+	rt := &mocks.MockRuntime{
+		ServiceRunsFn: func(context.Context) ([]domain.Namespace, error) { return []domain.Namespace{neededNoMore}, nil },
+		BeginStopFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) error {
+			stopped = append(stopped, ns)
+			return nil
+		},
+	}
+
+	newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).onRuntimeEnded(t.Context(), domainRuntime.ArrowRuntime{
+		Ref: neededNoMore, State: domain.ArrowStateRunning,
+		LastReturn: &domainRuntime.Return{Method: domain.MethodStop, Outcome: domainRuntime.ExecutionOutcomeFailed},
+	})
+
+	assert.Empty(t, stopped)
+}
+
+func TestOnRuntimeEnded_AParentWhoseStateCannotBeRead_StillNeedsItsDependency(
+	t *testing.T,
+) {
+	var begun []domain.Namespace
+	uc := unneededDependency(&begun, unneededCase{})
+	uc.deps.needs.(*mocks.MockGraph).GetDependentsFn = func(
+		context.Context,
+		domain.Namespace,
+	) ([]domain.Namespace, error) {
+		return []domain.Namespace{"test/app@v1", "test/unreadable@v1"}, nil
+	}
+	uc.deps.runtime.(*mocks.MockRuntime).GetStateFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (domain.ArrowState, error) {
+		if ns == "test/unreadable@v1" {
+			return "", apperrors.ErrStateUnreadable
+		}
+		return domain.ArrowStateReady, nil
+	}
+
+	uc.onRuntimeEnded(t.Context(), uninstallEnded(domainRuntime.ExecutionOutcomeSuccess))
+
+	assert.Empty(t, begun)
+}
+
+func TestOnRuntimeEnded_WhatAnArrowNeeded_IsOffItsRowOnceItIsTakenAway(
+	t *testing.T,
+) {
+	for name, planErr := range map[string]error{"taken away": nil, "not known yet": assert.AnError} {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			taken := []domain.Namespace{}
+			rt := &mocks.MockRuntime{MockResumed: mocks.MockResumed{TakeNeedsFn: listing(&taken)}}
+
+			newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{ResolveFn: planning(nil, planErr)}).
+				onRuntimeEnded(t.Context(), uninstallEnded(domainRuntime.ExecutionOutcomeSuccess))
+
+			assert.Equal(t, planErr == nil, len(taken) == 1)
+		})
+	}
+}
+
+func TestOnRuntimeEnded_WhatIsNotAwayYet_StaysOnTheRow(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		state   domain.ArrowState
+		refusal error
+		stopped []domain.Namespace
+		isTaken bool
+	}{
+		"its uninstall began":      {domain.ArrowStateReady, nil, nil, true},
+		"its uninstall is refused": {domain.ArrowStateReady, assert.AnError, nil, false},
+		"it runs, so it stops":     {domain.ArrowStateRunning, nil, []domain.Namespace{neededNoMore}, false},
+		"it is stopping already":   {domain.ArrowStateStopping, nil, nil, false},
+		"it is going already":      {domain.ArrowStateUninstalling, nil, nil, true},
+		"it is gone already":       {domain.ArrowStateAbsent, nil, nil, true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			var begun, stopped, taken []domain.Namespace
+			uc := unneededDependency(&begun, unneededCase{refusal: tc.refusal})
+			rt := uc.deps.runtime.(*mocks.MockRuntime)
+			rt.GetStateFn = always(tc.state)
+			rt.BeginStopFn = listing(&stopped)
+			rt.TakeNeedsFn = listing(&taken)
+
+			uc.onUninstallEnded(t.Context(), uninstallEnded(domainRuntime.ExecutionOutcomeSuccess))
+
+			assert.Equal(t, tc.stopped, stopped)
+			assert.Equal(t, tc.isTaken, len(taken) == 1)
+		})
+	}
+}
+
+func always(
+	state domain.ArrowState,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (domain.ArrowState, error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (domain.ArrowState, error) {
+		return state, nil
+	}
+}
+
+func TestRetireNeedsOf_WhatCannotBeRead_IsAnError(
+	t *testing.T,
+) {
+	tests := map[string]func(
+		uc *harness,
+	){
+		"its row in the catalog": func(uc *harness) {
+			uc.arrow.(*mocks.MockArrow).ResolveCataloguedFn = failing[domain.Namespace]
+		},
+		"its state":        func(uc *harness) { uc.deps.runtime.(*mocks.MockRuntime).GetStateFn = failing[domain.ArrowState] },
+		"who needs it":     func(uc *harness) { uc.deps.needs.(*mocks.MockGraph).GetDependentsFn = failing[[]domain.Namespace] },
+		"who asked for it": func(uc *harness) { uc.arrow.(*mocks.MockArrow).GetFn = failing[*domain.Arrow] },
+	}
+	for name, hurt := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			var begun []domain.Namespace
+			uc := unneededDependency(&begun, unneededCase{})
+			hurt(uc)
+
+			require.ErrorIs(t, uc.deps.RetireNeedsOf(t.Context(), "test/app@v1"), assert.AnError)
+
+			assert.Empty(t, begun)
+		})
+	}
+}
+
+func failing[T any](
+	context.Context,
+	domain.Namespace,
+) (none T, err error) {
+	return none, assert.AnError
+}
+
+func listing(
+	seen *[]domain.Namespace,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		*seen = append(*seen, ns)
+		return assert.AnError
 	}
 }

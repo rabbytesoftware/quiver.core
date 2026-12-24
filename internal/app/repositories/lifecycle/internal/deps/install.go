@@ -109,6 +109,18 @@ func (d *deps) installAwaited(
 	order domainRuntime.RunOrder,
 	open kin.OpenFn,
 ) error {
+	err := d.installOnce(ctx, order, open)
+	if errors.Is(err, apperrors.ErrInterrupted) {
+		return d.installOnce(ctx, order, open)
+	}
+	return err
+}
+
+func (d *deps) installOnce(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+	open kin.OpenFn,
+) error {
 	ended, stop, err := d.runtime.ListenEnded(ctx, order.Namespace)
 	if err != nil {
 		return fmt.Errorf("listen to %s: %w", order.Namespace, err)

@@ -10,6 +10,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -211,7 +212,12 @@ func checkFreshTarget(
 			calls = append(calls, "check available")
 			return tc.fresh, tc.checkErr
 		},
-		AdvanceFn: func(_ context.Context, _ domain.Namespace, target domain.Available) error {
+		AdvanceFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			target domain.Available,
+			_ *manifest.Fetched,
+		) error {
 			calls = append(calls, "advance to "+target.Ref)
 			return tc.advanceErr
 		},
@@ -288,4 +294,23 @@ func TestFinish_MarksTheParent(
 		require.ErrorIs(t, err, markErr)
 		assert.Equal(t, []domain.Namespace{rollingRow}, record.marked)
 	}
+}
+
+func TestCarryOut_AQueuedJobNeedsAnArrowWhoseLastRunStillLives_SaysWhichProgram(
+	t *testing.T,
+) {
+	l := needingWhatStillRuns(domain.ArrowStateAbsent)
+	l.runtime.BeginInstallFn = func(
+		_ context.Context,
+		order domainRuntime.RunOrder,
+	) error {
+		return apperrors.NewProgramLeft(order.Namespace, 5000)
+	}
+
+	err := l.deps().CarryOut(t.Context(), installJob())
+
+	code, sentence, detail := apperrors.Describe(err)
+	assert.Equal(t, apperrors.CodeProgramLeft, code)
+	assert.Contains(t, sentence, "process 5000")
+	assert.Equal(t, map[string]any{"namespace": knownDep.String(), "pid": 5000}, detail)
 }

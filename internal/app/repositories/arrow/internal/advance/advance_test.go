@@ -22,11 +22,13 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-func TestAdvance_MissingRow_ReturnsNotFound(t *testing.T) {
+func TestAdvance_MissingRow_ReturnsNotFound(
+	t *testing.T,
+) {
 	m := failOnNetworkManifold(t, nil)
 	cat := newTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), &mocks.Vault{}, m)
 
-	err := cat.Advance(context.Background(), rollingNs(), domain.Available{Ref: "nightly-latest", Commit: "c1"})
+	err := cat.Advance(context.Background(), rollingNs(), domain.Available{Ref: "nightly-latest", Commit: "c1"}, nil)
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrNotFound)
@@ -78,7 +80,7 @@ func TestAdvance_FetchOrCacheFailure_LeavesTheRowUnchanged(
 			}
 			cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, tc.vault, m)
 
-			err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "new222"})
+			err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "new222"}, nil)
 
 			require.ErrorIs(t, err, tc.wantErrIs)
 			got, err := axArrow.Get(context.Background(), ns.String())
@@ -88,14 +90,16 @@ func TestAdvance_FetchOrCacheFailure_LeavesTheRowUnchanged(
 	}
 }
 
-func TestAdvance_EmptyCommit_IsRejectedBeforeAnyFetch(t *testing.T) {
+func TestAdvance_EmptyCommit_IsRejectedBeforeAnyFetch(
+	t *testing.T,
+) {
 	ns := rollingNs()
 	axArrow := newTestAsynxArrow(t)
 	seedSelectorRow(t, axArrow, ns, domain.SelectorPin, domain.Resolved{Ref: "nightly-latest", Commit: "old111"})
 	v := &mocks.Vault{}
 	cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, v, failOnNetworkManifold(t, nil))
 
-	err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest"})
+	err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest"}, nil)
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrInvalidNamespace)
@@ -113,8 +117,9 @@ func TestAdvance_AsynxFailures_AreMapped(
 		{
 			name: "existence check fails",
 			ax: &arrowMocks.AsynxArrow{
-				ExistsFn: func(_ context.Context, _ string) (bool, error) { return false, errors.New("db down") },
+				ExistsFn: func(_ context.Context, _ string) (bool, error) { return false, assert.AnError },
 			},
+			wantErrIs: assert.AnError,
 		},
 		{
 			name: "the advance is rejected",
@@ -133,9 +138,10 @@ func TestAdvance_AsynxFailures_AreMapped(
 				ExistsFn: func(_ context.Context, _ string) (bool, error) { return true, nil },
 				GetFn:    rowSequence(domain.Arrow{Namespace: rollingNs()}),
 				SendWaitFn: func(_ context.Context, _ asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
-					return asynxModels.Event[domain.Arrow]{}, errors.New("closed")
+					return asynxModels.Event[domain.Arrow]{}, assert.AnError
 				},
 			},
+			wantErrIs: assert.AnError,
 		},
 	}
 
@@ -145,13 +151,9 @@ func TestAdvance_AsynxFailures_AreMapped(
 			m := &mocks.Manifold{ResolveArrowAtCommitResult: &domain.Arrow{Namespace: ns}}
 			cat := newTestable(&arrowStoreMocks.MockCQRS{}, tc.ax, &mocks.Vault{}, m)
 
-			err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "c1"})
+			err := cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "c1"}, nil)
 
-			require.Error(t, err)
-			if tc.wantErrIs == nil {
-				return
-			}
-			assert.ErrorIs(t, err, tc.wantErrIs)
+			require.ErrorIs(t, err, tc.wantErrIs)
 		})
 	}
 }

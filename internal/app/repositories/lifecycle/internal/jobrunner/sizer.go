@@ -126,7 +126,7 @@ func (s *sizer) sizesOf(
 	if err != nil {
 		return nil, nil, err
 	}
-	orders, err = s.performers[job.Verb].Orders(ctx, job)
+	orders, err = s.performers[job.Verb].PrepareOrders(ctx, job)
 	if err != nil {
 		return nil, nil, err
 	}

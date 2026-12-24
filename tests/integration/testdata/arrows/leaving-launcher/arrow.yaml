@@ -1,0 +1,29 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.leaving-launcher
+  description: Arrow whose commands end at once and leave another program behind
+variables:
+  - name: GATES
+    description: Folder with the pipes the programs left behind wait at
+    type: string
+    default: "."
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          command: cat "${GATES}/installed" & echo "left $! of $$"
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+      execute:
+        - type: run
+          command: cat "${GATES}/leave" & echo "left $! of $$"
+          title: Launch
+      stop:
+        - type: signal
+          signal: graceful
+          timeout: 60s
+          title: Ask

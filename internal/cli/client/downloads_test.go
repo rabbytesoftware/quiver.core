@@ -89,5 +89,5 @@ func TestDownloads_AFailureThatIsNotAMissingQueue_StaysAFailure(
 	require.EqualError(t, err, "boom")
 
 	_, err = c.SubscribeDownloads(t.Context())
-	assert.Equal(t, client.ExitConnection, client.ExitCode(err))
+	require.EqualError(t, err, "boom")
 }

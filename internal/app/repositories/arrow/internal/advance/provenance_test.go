@@ -7,6 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
@@ -25,61 +27,90 @@ func cachedCopy(
 	}
 }
 
-// Advancing onto a commit the vault already holds a build of reads no host;
-// staging an update's target always does, since a retry after a checksum
-// mismatch exists to see what the host serves now.
-func TestManifestAtTarget_ReuseOnlyWhereTheHostNeedNotBeAsked(t *testing.T) {
-	target := domain.Available{Ref: "nightly-latest", Commit: "c2"}
-	testCases := []struct {
-		name string
-		act  func(a interface {
-			Advance(context.Context, domain.Namespace, domain.Available) error
-			RefreshToTarget(context.Context, domain.Namespace, domain.Available) (*domain.Arrow, error)
-		}) error
-		wantFetches int
-	}{
-		{
-			name: "advance reuses the cached build",
-			act: func(a interface {
-				Advance(context.Context, domain.Namespace, domain.Available) error
-				RefreshToTarget(context.Context, domain.Namespace, domain.Available) (*domain.Arrow, error)
-			},
-			) error {
-				return a.Advance(context.Background(), rollingNs(), target)
-			},
-		},
-		{
-			name: "staging a target reads the host",
-			act: func(a interface {
-				Advance(context.Context, domain.Namespace, domain.Available) error
-				RefreshToTarget(context.Context, domain.Namespace, domain.Available) (*domain.Arrow, error)
-			},
-			) error {
-				_, err := a.RefreshToTarget(context.Background(), rollingNs(), target)
-				return err
-			},
-			wantFetches: 1,
-		},
+type readingCase struct {
+	name   string
+	cached bool
+	kept   *manifest.Fetched
+	act    func(
+		ctx context.Context,
+		a advance.Advancer,
+		kept *manifest.Fetched,
+	) error
+	want string
+}
+
+func rollingRelease() domain.Available {
+	return domain.Available{Ref: "nightly-latest", Commit: "c2"}
+}
+
+func advancing(
+	ctx context.Context,
+	a advance.Advancer,
+	kept *manifest.Fetched,
+) error {
+	return a.Advance(ctx, rollingNs(), rollingRelease(), kept)
+}
+
+func refreshing(
+	ctx context.Context,
+	a advance.Advancer,
+	_ *manifest.Fetched,
+) error {
+	_, err := a.RefreshToTarget(ctx, rollingNs(), rollingRelease())
+	return err
+}
+
+func TestTheTargetsManifest_ComesFromTheHostOnlyWhenItMust(
+	t *testing.T,
+) {
+	kept := &manifest.Fetched{Arrow: adoptedManifest("Kept"), Raw: []byte("kept"), Filename: "ARROW.md", Release: rollingRelease()}
+	testCases := []readingCase{
+		{name: "an advance takes the cached one", cached: true, act: advancing, want: "Cached"},
+		{name: "the cached one is newer than the kept one", cached: true, kept: kept, act: advancing, want: "Cached"},
+		{name: "an advance takes the kept one", kept: kept, act: advancing, want: "Kept"},
+		{name: "nothing is here", act: advancing, want: "Fetched"},
+		{name: "a refresh always asks", cached: true, act: refreshing, want: "Fetched"},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			ax := newTestAsynxArrow(t)
-			seedSelectorRow(t, ax, rollingNs(), domain.SelectorChannel, domain.Resolved{Ref: "nightly-latest", Commit: "c1"})
-			fetches := 0
-			m := &mocks.Manifold{ResolveArrowAtCommitFn: func(context.Context, domain.Namespace, string, string) (*domain.Arrow, []byte, string, error) {
-				fetches++
-				return adoptedManifest("Fetched"), []byte("fetched"), "ARROW.md", nil
-			}}
-			v := &mocks.Vault{}
-			cat := newTestable(&arrowStoreMocks.MockCQRS{CachedAtCommitFn: cachedCopy(target)}, ax, v, m)
-
-			require.NoError(t, tc.act(cat))
-			assert.Equal(t, tc.wantFetches, fetches)
-			require.NotEmpty(t, v.PutArrowFiles)
-			last := v.PutArrowFiles[len(v.PutArrowFiles)-1]
-			assert.Equal(t, target, domain.Available{Ref: last.Ref, Commit: last.Commit}, "the cache records the release it holds")
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			checkReading(t, tc)
 		})
 	}
+}
+
+func checkReading(
+	t *testing.T,
+	tc readingCase,
+) {
+	ax := newTestAsynxArrow(t)
+	seedSelectorRow(t, ax, rollingNs(), domain.SelectorChannel, domain.Resolved{Ref: "nightly-latest", Commit: "c1"})
+	fetches := 0
+	m := &mocks.Manifold{ResolveArrowAtCommitFn: func(
+		context.Context,
+		domain.Namespace,
+		string,
+		string,
+	) (*domain.Arrow, []byte, string, error) {
+		fetches++
+		return adoptedManifest("Fetched"), []byte("fetched"), "ARROW.md", nil
+	}}
+	store := &arrowStoreMocks.MockCQRS{}
+	if tc.cached {
+		store.CachedAtCommitFn = cachedCopy(rollingRelease())
+	}
+	v := &mocks.Vault{}
+
+	require.NoError(t, tc.act(t.Context(), newTestable(store, ax, v, m), tc.kept))
+
+	row, err := ax.Get(t.Context(), rollingNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, tc.want, row.Name)
+	assert.Equal(t, tc.want == "Fetched", fetches == 1)
+	require.NotEmpty(t, v.PutArrowFiles)
+	last := v.PutArrowFiles[len(v.PutArrowFiles)-1]
+	assert.Equal(t, rollingRelease(), domain.Available{Ref: last.Ref, Commit: last.Commit}, "the cache records the release it holds")
 }
 
 func TestRefreshToTarget_AbsentTargetIsRecorded(t *testing.T) {

@@ -449,6 +449,30 @@ func (c *Client) DialConsoleLogs(
 	return conn, resp.Body.Close()
 }
 
+func (c *Client) Get(
+	path string,
+) *http.Response {
+	c.t.Helper()
+	resp, err := c.http.Get(c.url(path))
+	if err != nil {
+		c.t.Fatalf("Client.Get %s: %v", path, err)
+	}
+	return resp
+}
+
+func (c *Client) DialOutput(
+	ns string,
+	method string,
+) (*websocket.Conn, error) {
+	c.t.Helper()
+	path := "/v0/runtime/" + url.PathEscape(ns) + "/output?method=" + url.QueryEscape(method)
+	conn, resp, err := unixWSDialer(c.socketPath).Dial(strings.Replace(c.url(path), "http://", "ws://", 1), nil)
+	if err != nil {
+		return nil, err
+	}
+	return conn, resp.Body.Close()
+}
+
 func (c *Client) url(path string) string {
 	return c.baseURL + path
 }

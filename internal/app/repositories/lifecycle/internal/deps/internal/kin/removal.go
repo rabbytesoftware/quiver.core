@@ -22,9 +22,9 @@ type Removal interface {
 		ns domain.Namespace,
 		isUnneeded func(
 			ctx context.Context,
-		) bool,
+		) (bool, error),
 		leave func(
 			ctx context.Context,
 		) error,
-	)
+	) error
 }

@@ -75,7 +75,7 @@ func writesOf(
 	ahead := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 	return map[string]rowWrite{
 		"an advance": func(ctx context.Context, cat advance.Advancer) error {
-			return cat.Advance(ctx, rollingNs(), ahead)
+			return cat.Advance(ctx, rollingNs(), ahead, nil)
 		},
 		"a re-read": func(ctx context.Context, cat advance.Advancer) error {
 			_, err := cat.RefreshToTarget(ctx, rollingNs(), domain.Available{Ref: "nightly-latest", Commit: "c1"})
@@ -167,7 +167,7 @@ func TestExtensionRow_SameManifest_IsNotAskedAbout(
 	cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, &mocks.Vault{}, manifoldThatServes("Installed"), withFitCheck(refuseAll))
 	target := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 
-	require.NoError(t, cat.Advance(t.Context(), rollingNs(), target))
+	require.NoError(t, cat.Advance(t.Context(), rollingNs(), target, nil))
 
 	assert.Equal(t, "c2", rowOf(t, axArrow).Resolved.Commit)
 }

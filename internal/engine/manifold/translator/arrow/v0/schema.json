@@ -192,6 +192,7 @@
       "properties": {
         "name": { "type": "string" },
         "path": { "type": "string" },
+        "process": { "type": "string" },
         "icon": { "type": "string" },
         "categories": {
           "type": "array",

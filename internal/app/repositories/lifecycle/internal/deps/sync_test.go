@@ -38,7 +38,7 @@ func TestSyncTargetDeps_LandsTheDiffThenSyncsWhatIsPending(
 		{name: "no change on a ready row syncs nothing", state: domain.ArrowStateReady},
 		{
 			name:       "a changed target lands pending and syncs it",
-			diff:       models.DepDiff{Added: []domain.DependencyEdge{{Namespace: added}}, Removed: []domain.DependencyEdge{{Namespace: removed}}},
+			diff:       models.DepDiff{Added: []domain.DependencyEdge{{Namespace: added.WithRef("default"), Constraint: added.Ref()}}, Removed: []domain.DependencyEdge{{Namespace: removed.WithRef("default"), Constraint: removed.Ref()}}},
 			state:      domain.ArrowStateOutdated,
 			wantMarked: &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{added}, RemovedDeps: []domain.Namespace{removed}},
 			wantSynced: true,
@@ -46,7 +46,7 @@ func TestSyncTargetDeps_LandsTheDiffThenSyncsWhatIsPending(
 		{name: "an outdated row syncs what an earlier attempt left", state: domain.ArrowStateOutdated, wantSynced: true},
 		{
 			name:       "a change that cannot be recorded fails",
-			diff:       models.DepDiff{Added: []domain.DependencyEdge{{Namespace: added}}},
+			diff:       models.DepDiff{Added: []domain.DependencyEdge{{Namespace: added.WithRef("default"), Constraint: added.Ref()}}},
 			markErr:    boom,
 			wantMarked: &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{added}, RemovedDeps: []domain.Namespace{}},
 			wantErr:    boom,

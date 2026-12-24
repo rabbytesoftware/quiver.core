@@ -58,5 +58,5 @@ func hasRun(
 	rt *domainRuntime.ArrowRuntime,
 	job downloadjob.Job,
 ) bool {
-	return rt != nil && rt.LastReturn != nil && rt.LastReturn.JobID == job.ID
+	return rt != nil && rt.LastJobReturn != nil && rt.LastJobReturn.JobID == job.ID
 }

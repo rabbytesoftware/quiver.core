@@ -50,23 +50,27 @@ func (r *rowRemoval) Remove(
 	if err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
-	if err := r.requireRemovable(ctx, ns, extensions); err != nil {
+	gone := r.requireGone(ctx, ns)
+	if gone != nil && !errors.Is(gone, apperrors.ErrStateUnreadable) {
+		return fmt.Errorf("remove: %w", gone)
+	}
+	if err := r.requireExtensionsGone(ctx, extensions); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
+	if gone != nil {
+		return r.removeRows(ctx, ns, extensions)
+	}
+	if err := r.requireNoneNeeded(ctx, ns, extensions); err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
 	return r.removeRows(ctx, ns, extensions)
 }
 
-func (r *rowRemoval) requireRemovable(
+func (r *rowRemoval) requireNoneNeeded(
 	ctx context.Context,
 	ns domain.Namespace,
 	extensions []domain.Namespace,
 ) error {
-	if err := r.requireGone(ctx, ns); err != nil {
-		return err
-	}
-	if err := r.requireExtensionsGone(ctx, extensions); err != nil {
-		return err
-	}
 	family := append(slices.Clone(extensions), ns)
 	for _, row := range family {
 		if err := r.requireUnneeded(ctx, row, family); err != nil {
@@ -80,19 +84,37 @@ func (r *rowRemoval) requireGone(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
+	unsettled := r.runtime.Settle(ctx, ns)
 	state, err := r.runtime.GetState(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("get state: %w", err)
 	}
+	if unsettled != nil {
+		return fmt.Errorf("settle what its last run left: %w", unsettled)
+	}
 	if state.IsActive() {
 		return apperrors.ErrStateViolation
 	}
-	if !state.IsInstalled() {
-		return nil
-	}
 	rt, err := r.runtime.GetRuntime(ctx, ns)
 	if err != nil {
-		return fmt.Errorf("get last run: %w", err)
+		return fmt.Errorf("get runtime: %w", err)
+	}
+	if rt != nil && rt.SideRun != nil {
+		return apperrors.NewMethodRunning(rt.SideRun.Method)
+	}
+	if err := r.runtime.RequireEnded(ctx, ns); err != nil {
+		return err
+	}
+	return requireUninstalled(ns, state, rt)
+}
+
+func requireUninstalled(
+	ns domain.Namespace,
+	state domain.ArrowState,
+	rt *domainRuntime.ArrowRuntime,
+) error {
+	if !state.IsInstalled() {
+		return nil
 	}
 	if state.CanBegin(domain.MethodUninstall) && uninstallFailed(rt) {
 		return nil

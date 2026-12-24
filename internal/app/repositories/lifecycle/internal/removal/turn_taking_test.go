@@ -109,3 +109,23 @@ func TestRemoveWithParent_ASecondRequestIsRefused(
 	require.NoError(t, <-answer)
 	assert.Equal(t, fmt.Errorf("uninstall: %w", apperrors.NewFamilyBusy("uninstall", server, domain.ArrowStateUninstalling)), err)
 }
+
+func TestRemoveWithParent_AJobThatIsQueuedMeanwhileWaits(
+	t *testing.T,
+) {
+	family := newFamily()
+	turns := parentturn.New(family, family)
+	leave, _, err := turns.Enter(t.Context(), downloadjob.Job{ID: "u", Namespace: maps, Verb: downloadjob.VerbUpdate})
+	require.NoError(t, err)
+	var isFree bool
+	family.waiting = map[domain.Namespace]func(){maps: func() {
+		leave()
+		isFree, err = turns.IsFree(t.Context(), downloadjob.Job{ID: "i", Namespace: skins, Verb: downloadjob.VerbInstall})
+	}}
+
+	require.NoError(t, family.remove(t.Context(), family.removalInTurn(turns)))
+
+	require.NoError(t, err)
+	assert.False(t, isFree)
+	assert.Contains(t, family.recorded(), "leave")
+}

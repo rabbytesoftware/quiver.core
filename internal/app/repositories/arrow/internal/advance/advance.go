@@ -25,6 +25,7 @@ type Advancer interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
 	) error
 	NewestAccepted(
 		ctx context.Context,
@@ -134,6 +135,7 @@ func (a *advancer) Advance(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
+	known *manifest.Fetched,
 ) error {
 	if target.Commit == "" {
 		return fmt.Errorf("advance %s: target has no commit: %w", ns, apperrors.ErrInvalidNamespace)
@@ -147,19 +149,19 @@ func (a *advancer) Advance(
 		return fmt.Errorf("advance %s: %w", ns, apperrors.ErrNotFound)
 	}
 
-	m, raw, filename, err := a.heldOrServedAt(ctx, ns, target)
+	read, err := a.targetOnce(ctx, ns, target, known)
 	if err != nil {
-		return fmt.Errorf("advance %s: %w", ns, apperrors.FromResolve(err))
+		return fmt.Errorf("advance %s: %w", ns, err)
 	}
-	if err := a.checkBrought(ctx, ns, m); err != nil {
+	if err := a.checkBrought(ctx, ns, read.Arrow); err != nil {
 		return fmt.Errorf("advance: %w", err)
 	}
 
-	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, raw, filename, target)); err != nil {
+	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(read.Arrow, read.Raw, read.Filename, target)); err != nil {
 		return fmt.Errorf("advance %s: %w", ns, err)
 	}
 
-	command := advanceTo(ns, m, domain.Resolved{Ref: target.Ref, Commit: target.Commit, Fingerprint: target.Commit})
+	command := advanceTo(ns, read.Arrow, domain.Resolved{Ref: target.Ref, Commit: target.Commit, Fingerprint: target.Commit})
 	command.KeepNewerAvailable = true
 	return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
 }
@@ -408,19 +410,7 @@ func cacheableAt(
 	return file
 }
 
-func (a *advancer) heldOrServedAt(
-	ctx context.Context,
-	ns domain.Namespace,
-	target domain.Available,
-) (*domain.Arrow, []byte, string, error) {
-	m, file, held := a.manifests.CachedAtCommit(ctx, ns, target)
-	if held {
-		return m, file.Content, file.Filename, nil
-	}
-	return a.servedAt(ctx, ns, target)
-}
-
-func (a *advancer) servedAt(
+func (a *advancer) manifestAt(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,

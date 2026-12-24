@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler/internal/plainvalue"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/extensionfit"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/stepreferences"
 )
@@ -45,12 +46,12 @@ func (e *extensionRun) filledIn(
 	ctx context.Context,
 	requested run,
 	vars map[string]string,
-) (ResolvedExecution, error) {
+) (domainRuntime.ResolvedExecution, error) {
 	folder, err := e.family.parentFolder(ctx, requested.ns)
 	if err != nil {
-		return ResolvedExecution{}, err
+		return domainRuntime.ResolvedExecution{}, err
 	}
-	filled := ResolvedExecution{Steps: requested.steps, Variables: maps.Clone(vars)}
+	filled := domainRuntime.ResolvedExecution{Steps: requested.steps, Variables: maps.Clone(vars)}
 	if folder != "" {
 		filled.Variables[domain.VarParentPath] = folder
 	}
@@ -61,7 +62,7 @@ func (e *extensionRun) filledIn(
 	}
 	problems := e.problemsOf(requested, filled.Variables, folders)
 	if len(problems) > 0 {
-		return ResolvedExecution{}, apperrors.NewExtensionNotAccepted(requested.ns, problems)
+		return domainRuntime.ResolvedExecution{}, apperrors.NewExtensionNotAccepted(requested.ns, problems)
 	}
 	return filled, nil
 }
@@ -70,7 +71,7 @@ func (e *extensionRun) withNamesAsWritten(
 	requested run,
 	vars map[string]string,
 	folders []string,
-) (kept []domainStep.Step, unfilled []UnfilledStep) {
+) (kept []domainStep.Step, unfilled []domainRuntime.UnfilledStep) {
 	kept = slices.Clone(requested.steps)
 	for i, step := range requested.steps {
 		names := e.readByShell(requested, step, vars, folders)
@@ -79,7 +80,7 @@ func (e *extensionRun) withNamesAsWritten(
 			continue
 		}
 		kept[i] = run.LeavingAsWritten(names)
-		unfilled = append(unfilled, UnfilledStep{Title: step.Title(), Names: names})
+		unfilled = append(unfilled, domainRuntime.UnfilledStep{Title: step.Title(), Names: names})
 	}
 	return kept, unfilled
 }

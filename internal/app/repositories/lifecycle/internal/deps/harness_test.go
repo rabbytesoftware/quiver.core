@@ -21,6 +21,7 @@ type harness struct {
 	arrow        Arrow
 	deps         *deps
 	targets      bracket.Targets
+	turns        *parentturn.ParentTurn
 	updatesEnded []domainRuntime.ArrowRuntime
 	withdrawn    []domain.Namespace
 	withdrawErr  error
@@ -66,7 +67,8 @@ func (h *harness) family(
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) Family {
-	accepting := admission.New(a, rt, g, domain.CurrentOS())
+	h.turns = parentturn.New(a, g)
+	accepting := admission.New(a, rt, g, h.turns, domain.CurrentOS())
 	return Family{
 		Brackets: h.targets,
 		Plans:    g,
@@ -74,22 +76,7 @@ func (h *harness) family(
 		Choosing: accepting,
 		Joining:  accepting,
 		Keeping:  keeping.New(a, rt, g, noJob),
-		Removal:  atOnce{removal.New(rt, rt, rt, g, parentturn.New(a, g), h.withdraw, idle)},
-	}
-}
-
-type atOnce struct {
-	*removal.Removal
-}
-
-func (atOnce) RetireUnneeded(
-	ctx context.Context,
-	_ domain.Namespace,
-	isUnneeded func(ctx context.Context) bool,
-	leave func(ctx context.Context) error,
-) {
-	if isUnneeded(ctx) {
-		_ = leave(ctx)
+		Removal:  removal.New(rt, rt, rt, g, h.turns, h.withdraw, idle),
 	}
 }
 

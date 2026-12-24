@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimeMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/prefetch"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -32,11 +31,16 @@ func order() domainRuntime.RunOrder {
 }
 
 func resolvingTo(
-	resolved assembler.ResolvedExecution,
+	resolved domainRuntime.ResolvedExecution,
 	err error,
-) assembler.Assembler {
+) prefetch.Assembler {
 	return &runtimeMocks.MockAssembler{
-		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (assembler.ResolvedExecution, error) {
+		AssembleFn: func(
+			context.Context,
+			domain.Namespace,
+			string,
+			map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
 			return resolved, err
 		},
 	}
@@ -45,7 +49,7 @@ func resolvingTo(
 func TestPrefetch_AsksTheWizardForTheStepsOfTheOrder(
 	t *testing.T,
 ) {
-	resolved := assembler.ResolvedExecution{
+	resolved := domainRuntime.ResolvedExecution{
 		Steps:     []domainStep.Step{domainStep.NewFetchStep("fetch", fileURL, "tool.zip", "", "", true)},
 		Variables: map[string]string{"CHANNEL": "beta", "REF": "v1.0.0"},
 		WorkDir:   "/work",
@@ -83,7 +87,7 @@ func TestPrefetch_AsksTheWizardForTheStepsOfTheOrder(
 func TestPrefetch_StepsThatCannotBeAssembled(
 	t *testing.T,
 ) {
-	fetcher := prefetch.New(resolvingTo(assembler.ResolvedExecution{}, apperrors.ErrMethodNotFound), &mocks.Wizard{})
+	fetcher := prefetch.New(resolvingTo(domainRuntime.ResolvedExecution{}, apperrors.ErrMethodNotFound), &mocks.Wizard{})
 
 	require.ErrorIs(t, fetcher.Fetch(t.Context(), order(), nil), apperrors.ErrMethodNotFound)
 	_, err := fetcher.FetchSize(t.Context(), order())
@@ -120,7 +124,7 @@ func TestFetch_NamesWhatFailed(
 		t.Run(tc.name, func(t *testing.T) {
 			w := &mocks.Wizard{FetchFn: failingWith(tc.err)}
 
-			err := prefetch.New(resolvingTo(assembler.ResolvedExecution{}, nil), w).Fetch(t.Context(), order(), nil)
+			err := prefetch.New(resolvingTo(domainRuntime.ResolvedExecution{}, nil), w).Fetch(t.Context(), order(), nil)
 
 			assert.Equal(t, tc.want, err)
 		})

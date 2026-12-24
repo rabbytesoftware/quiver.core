@@ -26,7 +26,7 @@ type Deps interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) (target domain.Available, needed bool, err error)
-	Orders(
+	PrepareOrders(
 		ctx context.Context,
 		job downloadjob.Job,
 	) ([]domainRuntime.RunOrder, error)
@@ -82,6 +82,14 @@ type Deps interface {
 	StopUnneeded(
 		ctx context.Context,
 	)
+	Needs(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+	RetireNeedsOf(
+		ctx context.Context,
+		gone domain.Namespace,
+	) error
 }
 
 type deps struct {
@@ -204,7 +212,7 @@ func (d *deps) StopIfRunning(
 	if err != nil {
 		return fmt.Errorf("get state: %w", err)
 	}
-	if state != domain.ArrowStateRunning {
+	if !isGoingOn(state) {
 		return nil
 	}
 
@@ -219,9 +227,24 @@ func (d *deps) StopIfRunning(
 	}
 
 	select {
-	case <-ch:
-		return nil
+	case ended := <-ch:
+		return requireStopped(ended)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func requireStopped(
+	ended domainRuntime.ArrowRuntime,
+) error {
+	if isGoingOn(ended.State) {
+		return apperrors.NewStateViolation("stop", string(ended.State))
+	}
+	return nil
+}
+
+func isGoingOn(
+	state domain.ArrowState,
+) bool {
+	return state == domain.ArrowStateRunning || state == domain.ArrowStateDetached
 }

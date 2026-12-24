@@ -1336,7 +1336,9 @@ func failOnNetworkManifold(t *testing.T, parsed *domain.Arrow) *mocks.Manifold {
 	}
 }
 
-func TestAdvance_MovesTheSameRowToTheTarget(t *testing.T) {
+func TestAdvance_MovesTheSameRowToTheTarget(
+	t *testing.T,
+) {
 	ns := rollingNs()
 	axArrow := newTestAsynxArrow(t)
 	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
@@ -1383,7 +1385,7 @@ func TestAdvance_MovesTheSameRowToTheTarget(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "new222"}))
+	require.NoError(t, cat.Advance(context.Background(), ns, domain.Available{Ref: "nightly-latest", Commit: "new222"}, nil))
 
 	got, err := axArrow.Get(context.Background(), ns.String())
 	require.NoError(t, err)

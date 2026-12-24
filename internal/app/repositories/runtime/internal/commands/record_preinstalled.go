@@ -5,6 +5,7 @@ import (
 
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -46,17 +47,11 @@ func (c RecordPreinstalled) Validate(current *domainRuntime.ArrowRuntime) error 
 	return nil
 }
 
-func (c RecordPreinstalled) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	next := domainRuntime.ArrowRuntime{
-		Ref:   c.Namespace,
-		State: domain.ArrowStateReady,
-	}
-	if current == nil {
-		return next
-	}
-
-	next.LastReturn = current.LastReturn
-	next.PendingDepSync = current.PendingDepSync
-
+func (c RecordPreinstalled) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	next := row.Carried(current)
+	next.Ref = c.Namespace
+	next.State = domain.ArrowStateReady
 	return next
 }
