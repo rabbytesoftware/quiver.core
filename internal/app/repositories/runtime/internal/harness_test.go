@@ -1,6 +1,7 @@
 package runtimeinternal_test
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -68,20 +69,20 @@ func (c seededRow) EmitEvent(
 }
 
 type machine struct {
-	mu      sync.Mutex
-	alive   map[int]bool
-	stuck   bool
-	ended   []int
-	closed  []domain.Namespace
-	runs    map[int]*fakeExecution
-	drains  lingering
-	prints  *prints
-	ports   []domain.Namespace
-	asked   chan struct{}
-	closing bool
-	late    int
-	knows   bool
-	request wizard.RecogniseRequest
+	mu          sync.Mutex
+	alive       map[int]bool
+	stuck       bool
+	ended       []int
+	closed      []domain.Namespace
+	runs        map[int]*fakeExecution
+	drains      lingering
+	prints      *prints
+	ports       []domain.Namespace
+	asked       chan struct{}
+	closing     bool
+	late        int
+	recognition wizard.Recognition
+	request     wizard.RecogniseRequest
 }
 
 type lingering struct {
@@ -182,9 +183,9 @@ func (m *machine) wizard() *mocks.Wizard {
 		RecogniseFn: func(
 			_ context.Context,
 			request wizard.RecogniseRequest,
-		) (domainRuntime.Process, bool) {
+		) (domainRuntime.Process, wizard.Recognition) {
 			m.request = request
-			return started(request.PID), m.knows
+			return started(request.PID), cmp.Or(m.recognition, wizard.RecognitionStranger)
 		},
 		EndProcessFn: m.end,
 		AttachFn: func(

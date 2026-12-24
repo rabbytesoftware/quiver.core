@@ -200,7 +200,7 @@ Marks a row that an earlier version saved without births as `detached` when its 
 
 ### `RecoverInterrupted` (`runtime.recovered`)
 
-Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted); `running`/`stopping`/`draining` → `ready` (the process is gone or was ended; one that still runs is followed again). Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
+Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted); `running`/`stopping`/`draining` → `ready` (the process is gone or was ended; one that still runs is followed again). Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent; a `detached` row that still has a number without a birth is taken to `ready`, for when that number is free.
 
 ### `MarkOutdated` (`runtime.outdated`)
 

@@ -50,6 +50,9 @@ type Runtime interface {
 	Identify(
 		pid int,
 	) (domainRuntime.ProcessID, error)
+	BeganAt(
+		pid int,
+	) (time.Time, error)
 	FolderOf(
 		pid int,
 	) string
@@ -160,6 +163,20 @@ func (r *runtime) Identify(
 	pid int,
 ) (domainRuntime.ProcessID, error) {
 	return r.list.Identify(pid)
+}
+
+func (r *runtime) BeganAt(
+	pid int,
+) (time.Time, error) {
+	process, err := r.list.Identify(pid)
+	if err != nil {
+		return time.Time{}, err
+	}
+	entries := r.list.Describe([]domainRuntime.ProcessID{process})
+	if len(entries) == 0 {
+		return time.Time{}, ErrNobody
+	}
+	return proclist.BeganAt(entries[0])
 }
 
 func (r *runtime) FolderOf(

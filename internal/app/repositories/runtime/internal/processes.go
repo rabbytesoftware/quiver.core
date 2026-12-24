@@ -15,7 +15,7 @@ type processes interface {
 	Recognise(
 		ctx context.Context,
 		request wizardPkg.RecogniseRequest,
-	) (domainRuntime.Process, bool)
+	) (domainRuntime.Process, wizardPkg.Recognition)
 	IsSameProcess(
 		process domainRuntime.ProcessID,
 	) bool

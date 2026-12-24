@@ -3,6 +3,8 @@ package runtimeinternal
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -64,6 +66,7 @@ func onBegun(
 	}
 	if run.Method == domain.MethodStop {
 		request.Process, request.Stops = toStop(rt)
+		request.Recorded = recordedFor(ctx, axRuntime, rt.Ref, request.Process)
 	}
 	release := openPrintout(ctx, hooks, run.ID, &request)
 	exec := w.Start(ctx, request)
@@ -79,6 +82,22 @@ func onBegun(
 	if !hooks.Drains.Go(ctx, drainRun) && isOver(exec) {
 		release()
 	}
+}
+
+func recordedFor(
+	ctx context.Context,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	ns domain.Namespace,
+	process domainRuntime.Process,
+) time.Time {
+	if process.IsIdentified() || process.PID <= 0 {
+		return time.Time{}
+	}
+	at, err := recordedAt(ctx, axRuntime, ns, process.PID)
+	if err != nil {
+		slog.WarnContext(ctx, "runtime: when the number was saved isn't known", "ns", ns, "err", err)
+	}
+	return at
 }
 
 func toStop(

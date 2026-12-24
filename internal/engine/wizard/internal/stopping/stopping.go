@@ -22,15 +22,17 @@ type Stopping interface {
 }
 
 type stopping struct {
-	runner  runner.Runner
-	runtime runtime.Runtime
+	runner    runner.Runner
+	runtime   runtime.Runtime
+	recognise Recognise
 }
 
 func New(
 	steps runner.Runner,
 	programs runtime.Runtime,
+	recognise Recognise,
 ) Stopping {
-	return &stopping{runner: steps, runtime: programs}
+	return &stopping{runner: steps, runtime: programs, recognise: recognise}
 }
 
 func (s *stopping) Stop(
@@ -43,7 +45,15 @@ func (s *stopping) Stop(
 	if stopped == nil && !process.IsIdentified() {
 		return s.withoutIdentity(ctx, req, process, exec)
 	}
+	return s.identified(ctx, req, process, exec)
+}
 
+func (s *stopping) identified(
+	ctx context.Context,
+	req models.RunRequest,
+	process domainRuntime.Process,
+	exec *models.ExecutionImpl,
+) domainRuntime.ExecutionOutcome {
 	program := s.runtime.Program(process)
 	target := &target{program: program, patience: models.SignalPatience}
 	outcome := s.runner.Run(ctx, req, target, exec)
@@ -70,6 +80,23 @@ func (s *stopping) withoutIdentity(
 		return s.runner.Run(ctx, req, nil, exec)
 	}
 
+	found, recognition := s.recognise(ctx, models.RecogniseRequest{PID: process.PID, WorkDir: req.WorkDir, Before: req.Recorded})
+	switch recognition {
+	case models.RecognitionArrow:
+		return s.identified(ctx, req, found, exec)
+	case models.RecognitionNobody:
+		return s.runner.Run(ctx, req, nobody{}, exec)
+	case models.RecognitionStranger:
+	}
+	return s.besideAStranger(ctx, req, process, exec)
+}
+
+func (s *stopping) besideAStranger(
+	ctx context.Context,
+	req models.RunRequest,
+	process domainRuntime.Process,
+	exec *models.ExecutionImpl,
+) domainRuntime.ExecutionOutcome {
 	whose := strangerWith(s.runtime, process.PID)
 	outcome := s.runner.Run(ctx, req, whose, exec)
 	var err error

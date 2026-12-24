@@ -457,31 +457,35 @@ func TestWizard_Shutdown_StopsFollowingWithoutSayingItEnded(
 	assert.True(t, w.IsSameProcess(child.process))
 }
 
-func TestWizard_Recognise_OnlyTheArrowsOwnFromBeforeTheRow(
+func TestWizard_Recognise_ByWhenItBeganAndWhatIsItsOwn(
 	t *testing.T,
 ) {
 	w := newTestWizard(t)
 	child := startWaiter(t, os.Args[0])
-	own, now := filepath.Dir(os.Args[0]), time.Now().Add(time.Hour)
+	pid := child.process.PID
+	own, other, now := filepath.Dir(os.Args[0]), t.TempDir(), time.Now()
+	earlier := now.Add(-time.Hour)
 	tests := map[string]struct {
 		request RecogniseRequest
-		want    bool
+		want    Recognition
 	}{
-		"its program is the arrow's":    {RecogniseRequest{PID: child.process.PID, WorkDir: own, Before: now}, true},
-		"it began after the row":        {RecogniseRequest{PID: child.process.PID, WorkDir: own}, false},
-		"it is another's":               {RecogniseRequest{PID: child.process.PID, WorkDir: t.TempDir(), Before: now}, false},
-		"the arrow's folder is unknown": {RecogniseRequest{PID: child.process.PID, Before: now}, false},
-		"nobody has the number":         {RecogniseRequest{WorkDir: own, Before: now}, false},
+		"the arrow's, from before":        {RecogniseRequest{PID: pid, WorkDir: own, Before: now}, RecognitionArrow},
+		"the arrow's, but it began later": {RecogniseRequest{PID: pid, WorkDir: own, Before: earlier}, RecognitionStranger},
+		"another's, from before":          {RecogniseRequest{PID: pid, WorkDir: other, Before: now}, RecognitionStranger},
+		"another's that began later":      {RecogniseRequest{PID: pid, WorkDir: other, Before: earlier}, RecognitionNobody},
+		"nobody knows when it was saved":  {RecogniseRequest{PID: pid, WorkDir: own}, RecognitionStranger},
+		"nobody knows the folder":         {RecogniseRequest{PID: pid, Before: now}, RecognitionStranger},
+		"nobody has the number":           {RecogniseRequest{WorkDir: own, Before: now}, RecognitionNobody},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			process, isRecognised := w.Recognise(t.Context(), tc.request)
+			process, got := w.Recognise(t.Context(), tc.request)
 
-			require.Equal(t, tc.want, isRecognised)
-			assert.Equal(t, tc.want, isRecognised && process.ProcessID == child.process)
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.want == RecognitionArrow, process.ProcessID == child.process)
 		})
 	}
 }

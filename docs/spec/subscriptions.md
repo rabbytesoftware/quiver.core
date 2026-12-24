@@ -297,8 +297,9 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 | any state, with a method beside the arrow | ended | `side.End{cancelled}` → `runtime.side_ended.<ns>`, before the row itself is looked at |
 | `Running`, saved without a birth | its number is in use by a program that is recognised as the arrow's | `RecordPID` → `runtime.pid_recorded.<ns>`, then as above |
 | `Stopping`, saved without a birth | its number is in use by a program that is recognised as the arrow's | `stop.TakeBack` → `runtime.recovered.<ns>`, then as a running one |
-| `Running` or `Stopping`, saved without a birth | its number is in use by one that isn't recognised | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
-| `Ready` / `Absent` / `Detached` / `Removed` / `Outdated` | — | none |
+| `Running` or `Stopping`, saved without a birth | its number is in use, and nobody can tell by whom | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
+| `Running`, `Stopping` or `Detached`, saved without a birth | its number was given to another program since | `RecoverInterrupted` (state → Ready) |
+| `Ready` / `Absent` / `Detached` otherwise / `Removed` / `Outdated` | — | none |
 
 The hub broadcasts these events through the runtime callback wiring, so a client that is connected sees the corrected row at once. A running arrow that is followed again sends no event, because its row didn't change.
 

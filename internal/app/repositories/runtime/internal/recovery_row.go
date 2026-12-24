@@ -36,9 +36,10 @@ func (r *recovery) row(
 		domain.ArrowStateUpdating,
 		domain.ArrowStateDraining:
 		r.lifecycle(ctx, ns, rt)
+	case domain.ArrowStateDetached:
+		r.detached(ctx, ns, rt)
 	case domain.ArrowStateAbsent,
 		domain.ArrowStateReady,
-		domain.ArrowStateDetached,
 		domain.ArrowStateRemoved,
 		domain.ArrowStateOutdated:
 	}
@@ -98,15 +99,14 @@ func (r *recovery) stopping(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	process := rt.Process
-	if process != nil && r.isUnidentified(process) {
-		r.record(ctx, rt, runtimecmds.RecordDetached{Namespace: ns})
+	if process == nil {
+		process = processOf(rt.Execution)
+	}
+	if r.isUnidentified(process) {
+		r.recognise(ctx, ns, rt, process.PID)
 		return
 	}
-	if process == nil && r.isUnidentified(processOf(rt.Execution)) {
-		r.recognise(ctx, ns, rt, rt.Execution.PID)
-		return
-	}
-	if process == nil || !r.processes.IsSameProcess(process.ProcessID) {
+	if rt.Process == nil || !r.processes.IsSameProcess(process.ProcessID) {
 		r.interrupt(ctx, ns, rt)
 		return
 	}
