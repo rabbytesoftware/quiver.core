@@ -1,6 +1,7 @@
 package usecases
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 )
 
 type stubConfigRepo struct {
+	editing    sync.Mutex
 	running    repoconfig.Data
 	configured repoconfig.Data
 	saved      []repoconfig.Data
@@ -51,14 +53,19 @@ func (s *stubConfigRepo) Validate(data repoconfig.Data) []repoconfig.FieldError 
 	return coreconfig.Validate(data)
 }
 
-// Save behaves like the real store: what it persists is what the next
-// Configured returns, so a lost update is visible in the final state.
-func (s *stubConfigRepo) Save(data repoconfig.Data) error {
-	if s.saveErr != nil {
-		return s.saveErr
+func (s *stubConfigRepo) Edit(
+	change func(
+		configured repoconfig.Data,
+	) (next repoconfig.Data, isChanged bool),
+) error {
+	s.editing.Lock()
+	defer s.editing.Unlock()
+	next, isChanged := change(s.configured)
+	if err := cmp.Or(s.loadErr, s.saveErr); err != nil || !isChanged {
+		return err
 	}
-	s.saved = append(s.saved, data)
-	s.configured = data
+	s.saved = append(s.saved, next)
+	s.configured = next
 	return nil
 }
 

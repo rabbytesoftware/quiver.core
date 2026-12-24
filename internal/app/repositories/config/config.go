@@ -33,8 +33,11 @@ type Config interface {
 	// Validate reports every field the daemon cannot use.
 	Validate(data Data) []FieldError
 
-	// Save persists the configuration for the next start.
-	Save(data Data) error
+	Edit(
+		change func(
+			configured Data,
+		) (next Data, isChanged bool),
+	) error
 }
 
 // Differing lists the dotted keys on which two configurations disagree.
@@ -64,36 +67,4 @@ func SetField(
 	raw json.RawMessage,
 ) error {
 	return coreconfig.SetField(dst, def, key, raw)
-}
-
-type repository struct{}
-
-// New returns the Config repository backed by the real configuration file and
-// the running process singleton.
-func New() Config {
-	return repository{}
-}
-
-func (repository) Running() Data {
-	return coreconfig.Get().Config
-}
-
-func (repository) Configured() (Data, []FieldError, error) {
-	return coreconfig.Configured()
-}
-
-func (repository) Defaults() Data {
-	return coreconfig.Defaults()
-}
-
-func (repository) Validate(
-	data Data,
-) []FieldError {
-	return coreconfig.Validate(data)
-}
-
-func (repository) Save(
-	data Data,
-) error {
-	return coreconfig.Save(data)
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	repoconfig "github.com/rabbytesoftware/quiver.core/internal/app/repositories/config"
@@ -64,11 +63,6 @@ type ConfigUsecase interface {
 
 type configUsecase struct {
 	repo repoconfig.Config
-
-	// write serialises the read-modify-write in Patch. Gin serves requests
-	// concurrently, and without this two patches racing would each start from
-	// the same file and the later Save would drop the earlier one's settings.
-	write sync.Mutex
 }
 
 // NewConfigUsecase returns a ConfigUsecase backed by the given repository.
@@ -110,29 +104,26 @@ func (u *configUsecase) Patch(
 		return PatchResult{}, nil
 	}
 
-	u.write.Lock()
-	defer u.write.Unlock()
-
-	// Corrections are pre-existing damage in the file, not something this
-	// patch caused, so they are reported by Get rather than blamed here.
-	configured, _, err := u.repo.Configured()
+	result := PatchResult{}
+	err = u.repo.Edit(func(configured repoconfig.Data) (repoconfig.Data, bool) {
+		next, patched := u.patched(configured, settings)
+		result = patched
+		return next, len(result.Applied) > 0
+	})
 	if err != nil {
-		return PatchResult{}, fmt.Errorf("patch config: read configured: %w", err)
+		return PatchResult{}, fmt.Errorf("patch config: %w", err)
 	}
+	return result, nil
+}
 
-	next := configured
+func (u *configUsecase) patched(
+	configured repoconfig.Data,
+	settings map[string]json.RawMessage,
+) (next repoconfig.Data, result PatchResult) {
+	next = configured
 	applied, rejected := u.set(&next, settings)
 	applied, rejected = u.settle(&next, configured, applied, rejected)
-
-	if len(applied) == 0 {
-		return PatchResult{Rejected: rejected}, nil
-	}
-
-	if err := u.repo.Save(next); err != nil {
-		return PatchResult{}, fmt.Errorf("patch config: save: %w", err)
-	}
-
-	return PatchResult{Applied: applied, Rejected: rejected}, nil
+	return next, PatchResult{Applied: applied, Rejected: rejected}
 }
 
 // set writes every named setting it can decode, in key order so the report is
