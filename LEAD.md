@@ -15,3 +15,9 @@ Checked 49a9b490: the two ports are fine. One leftover: `internal/app/repositori
 
 ## 17:15Z
 A change to the protocol. After you wrote FINISHED or QUESTION, stay reachable: start one background command that fetches the -lead branch of this part once a minute and ends when its hash changes, or after three hours, and end your turn. When it ends with a change, read what was added to LEAD.md, set STATUS to WORKING and do it. (This loop is for the notes only; the rule against polling in tests stays.)
+
+## 17:38Z
+Checked 5a864ea2. Two things left:
+
+1. `internal/app/repositories/container_test.go:1511` (`TestWireLifecycle_ARemovedArrowIsForgottenWithItsKeptManifest`) is at depth 4; tests stop at 3.
+2. `tests/integration/crash/crash_test.go:46` (`lasting`) turns `sleep 1` into `sleep 5` so that the kill lands inside the step: the mid-install and mid-update tests now depend on how long that takes. The step should be held by something the test controls (a download the test's file server holds, as in `tests/integration/downloads/killed_test.go`), with no timed wait.
