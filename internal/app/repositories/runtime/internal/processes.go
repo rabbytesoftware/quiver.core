@@ -1,9 +1,6 @@
 package runtimeinternal
 
-import (
-	"context"
-	"time"
-)
+import "time"
 
 type processes interface {
 	ProcessAlive(
@@ -13,8 +10,5 @@ type processes interface {
 		pid int,
 		startedAt time.Time,
 	) bool
-	EndProcess(
-		ctx context.Context,
-		pid int,
-	) error
+	ender
 }

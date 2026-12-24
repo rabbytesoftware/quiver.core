@@ -18,6 +18,7 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 type fakeExecution struct {
@@ -717,4 +718,75 @@ func TestDrainExecution_ExecuteSuccess_MarkLastUsedError_NoopAndLogged(
 	got, err := axRuntime.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateReady, got.State)
+}
+
+func emitAll(
+	exec *fakeExecution,
+	events []wizard.Event,
+) {
+	for _, evt := range events {
+		exec.emit(evt)
+	}
+	exec.close()
+}
+
+func TestDrain_ProgramStartsAfterItsRunIsOver_IsEnded(
+	t *testing.T,
+) {
+	stopEnds := func(
+		ax asynx.Asynx[domainRuntime.ArrowRuntime],
+	) error {
+		_, err := ax.SendWait(t.Context(), commands.EndExecution{
+			Namespace: testNs(), ExecutionID: "stop", Outcome: domainRuntime.ExecutionOutcomeSuccess,
+		})
+		return err
+	}
+	tests := map[string]struct {
+		before func(ax asynx.Asynx[domainRuntime.ArrowRuntime]) error
+		events []wizard.Event
+		fails  error
+	}{
+		"while the stop goes on": {
+			before: func(asynx.Asynx[domainRuntime.ArrowRuntime]) error { return nil },
+			events: []wizard.Event{{Kind: wizard.EventKindPID, PID: 4821}},
+		},
+		"after the stop has ended": {before: stopEnds, events: []wizard.Event{{Kind: wizard.EventKindPID, PID: 4821}}},
+		"after the row was forgotten": {
+			before: func(ax asynx.Asynx[domainRuntime.ArrowRuntime]) error {
+				return ax.Forget(t.Context(), testNs().String())
+			},
+			events: []wizard.Event{{Kind: wizard.EventKindPID, PID: 4821}},
+		},
+		"in a later step": {before: stopEnds, events: []wizard.Event{
+			{Kind: wizard.EventKindStepStarted}, {Kind: wizard.EventKindPID, PID: 4821},
+		}},
+		"and it can't be ended": {before: stopEnds, events: []wizard.Event{{Kind: wizard.EventKindPID, PID: 4821}}, fails: assert.AnError},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			ax := newTestAsynxRuntime(t)
+			runID, _ := seedStoppedOverRun(t, ax, testNs())
+			require.NoError(t, tt.before(ax))
+			before, _ := ax.Get(t.Context(), testNs().String())
+			exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+			emitAll(exec, tt.events)
+			var ended []int
+			w := &mocks.Wizard{EndProcessFn: func(
+				_ context.Context,
+				pid int,
+			) error {
+				ended = append(ended, pid)
+				return tt.fails
+			}}
+
+			runtimeinternal.SuperviseExecution(t.Context(), exec,
+				wizard.RunRequest{Namespace: testNs(), Method: domain.MethodExecute}, runID, runtimeinternal.CatalogHooks{}, w, ax)
+
+			assert.Equal(t, []int{4821}, ended)
+			after, _ := ax.Get(t.Context(), testNs().String())
+			assert.Equal(t, before, after)
+		})
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
@@ -21,6 +22,7 @@ type drain struct {
 	ns          domain.Namespace
 	executionID string
 	method      string
+	processes   ender
 	report      drainReport
 }
 
@@ -56,7 +58,7 @@ func (d *drain) apply(
 	ctx context.Context,
 	evt wizardPkg.Event,
 ) {
-	if d.report.superseded {
+	if d.report.superseded && evt.Kind != wizardPkg.EventKindPID {
 		return
 	}
 	d.report.observe(evt)
@@ -114,12 +116,26 @@ func (d *drain) pid(
 	ctx context.Context,
 	evt wizardPkg.Event,
 ) {
-	d.dropped(ctx, "pid", SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordPID{
+	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordPID{
 		Namespace:   d.ns,
 		ExecutionID: d.executionID,
 		PID:         evt.PID,
 		StartedAt:   evt.StartedAt,
-	}))
+	})
+	d.dropped(ctx, "pid", err)
+	if errors.Is(err, asynxModels.ErrValidation) {
+		d.endLate(ctx, evt.PID)
+	}
+}
+
+func (d *drain) endLate(
+	ctx context.Context,
+	pid int,
+) {
+	slog.InfoContext(ctx, "runtime: ending a program that started after its run was over", "ns", d.ns, "pid", pid)
+	if err := d.processes.EndProcess(ctx, pid); err != nil {
+		slog.ErrorContext(ctx, "runtime: that program could not be ended", "ns", d.ns, "pid", pid, "err", err)
+	}
 }
 
 func (d *drain) openedSurface(

@@ -10,6 +10,8 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
+const quitTitle = "Quit"
+
 type BeginStop struct {
 	Namespace   domain.Namespace
 	ExecutionID string
@@ -22,19 +24,19 @@ func (c BeginStop) AggregateID() string  { return c.Namespace.String() }
 func (c BeginStop) EventName() string    { return "runtime.begun." + c.Namespace.String() }
 func (c BeginStop) ShouldSnapshot() bool { return true }
 
-func (c BeginStop) Validate(current *domainRuntime.ArrowRuntime) error {
+func (c BeginStop) Validate(
+	current *domainRuntime.ArrowRuntime,
+) error {
 	if current == nil || current.Ref == "" {
 		return fmt.Errorf("begin stop: %w", asynxModels.ErrValidation)
 	}
 	if current.Execution != nil && current.Execution.Method == domain.MethodStop {
 		return fmt.Errorf("begin stop: %w", asynxModels.ErrValidation)
 	}
-	switch current.State { //nolint:exhaustive
-	case domain.ArrowStateRunning, domain.ArrowStateDetached:
-		return nil
-	default:
+	if current.State != domain.ArrowStateRunning && current.State != domain.ArrowStateDetached {
+		return fmt.Errorf("begin stop: %w", asynxModels.ErrValidation)
 	}
-	return fmt.Errorf("begin stop: %w", asynxModels.ErrValidation)
+	return nil
 }
 
 func (c BeginStop) EmitEvent(
@@ -46,13 +48,22 @@ func (c BeginStop) EmitEvent(
 	next.Execution = &domainRuntime.Execution{
 		ID:        c.ExecutionID,
 		Method:    domain.MethodStop,
-		Steps:     initialSteps(c.Steps),
+		Steps:     initialSteps(c.stepsFor(current)),
 		Variables: c.Variables,
 		PID:       pidToStop(current),
 		WorkDir:   c.WorkDir,
 	}
 	next.PendingDepSync = nil
 	return next
+}
+
+func (c BeginStop) stepsFor(
+	current *domainRuntime.ArrowRuntime,
+) []domainStep.Step {
+	if len(c.Steps) > 0 || current == nil || current.Process == nil {
+		return c.Steps
+	}
+	return []domainStep.Step{domainStep.NewSignalStep(quitTitle, domainStep.SignalKindGraceful, "", true)}
 }
 
 func pidToStop(

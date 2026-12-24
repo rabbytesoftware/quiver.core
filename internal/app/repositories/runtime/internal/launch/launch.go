@@ -20,10 +20,7 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-const (
-	sendAttempts = 5
-	quitTitle    = "Quit"
-)
+const sendAttempts = 5
 
 type Launch interface {
 	BeginInstall(
@@ -158,14 +155,10 @@ func (l *launch) BeginStop(
 	if err != nil {
 		return fmt.Errorf("begin stop: %w", err)
 	}
-	steps, err := l.stopSteps(ctx, ns, resolved.Steps)
-	if err != nil {
-		return fmt.Errorf("begin stop: %w", err)
-	}
 	err = l.sendAgain(ctx, runtimecmds.BeginStop{
 		Namespace:   ns,
 		ExecutionID: uuid.NewString(),
-		Steps:       steps,
+		Steps:       resolved.Steps,
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
 	})
@@ -176,24 +169,6 @@ func (l *launch) BeginStop(
 		return apperrors.ErrStateViolation
 	}
 	return err
-}
-
-func (l *launch) stopSteps(
-	ctx context.Context,
-	ns domain.Namespace,
-	declared []domainStep.Step,
-) ([]domainStep.Step, error) {
-	if len(declared) > 0 {
-		return declared, nil
-	}
-	rt, err := l.runtimeOf(ctx, ns)
-	if err != nil {
-		return nil, fmt.Errorf("read the arrow's process: %w", err)
-	}
-	if rt == nil || rt.Process == nil {
-		return nil, nil
-	}
-	return []domainStep.Step{domainStep.NewSignalStep(quitTitle, domainStep.SignalKindGraceful, "", true)}, nil
 }
 
 func (l *launch) sendAgain(

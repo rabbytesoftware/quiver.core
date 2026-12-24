@@ -106,6 +106,7 @@ func follow(
 		ns:          rt.Ref,
 		executionID: rt.Execution.ID,
 		method:      rt.Execution.Method,
+		processes:   w,
 	}
 	hooks.Drains.Go(ctx, func(context.Context) { d.adopted(ctx, exec) })
 }

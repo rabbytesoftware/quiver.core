@@ -8,6 +8,7 @@ import (
 )
 
 type attacher interface {
+	ender
 	Attach(
 		ctx context.Context,
 		pid int,

@@ -154,7 +154,9 @@ Invoked from `Start(ctx)` (called by the container's `Start` hook). Walks every 
 
 `internal/appwatch` compares the programs that run with the ones installed arrows put on the machine (`wizard.Detect`). `WatchApps` does it at start, after recovery, and then every `arrows.app_watch_interval` (default 5 s; `0s` turns it off). `LookForApps` does it once, and the lifecycle calls it before Execute, Update and Uninstall, so an app that was opened a moment ago isn't started twice or removed while it runs. What it finds is recorded with `AdoptProcess`. Only arrows that are at rest and offer a desktop app are looked for.
 
-`Stop` for an arrow without stop steps and with a known process gets one step from Core, which asks the process to quit.
+`Stop` for an arrow without stop steps and with a known process gets one step from Core, which asks the process to quit. `BeginStop` itself adds it, so it goes by the process the row knows when the stop is recorded.
+
+A program can start after its run is over: a stop can arrive before the number of the process is recorded, or between two steps, and a reset can take the row away. `RecordPID` is then refused, and the drain ends that program with its group (`EndProcess`), so an arrow at rest never leaves one behind.
 
 #### Output
 

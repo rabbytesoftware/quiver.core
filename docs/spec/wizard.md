@@ -139,14 +139,14 @@ Seven event kinds, all carried in a single `Event` struct.
 | `surface.closed` | none | Emitted by the same `run` handler when that process ends, whatever the outcome (exit code, signal, failure to start, timeout, cancel). Best-effort like every event: a full channel drops it, and the end of the execution then releases the socket |
 | `ended` | `Outcome` | Best-effort terminal event emitted by `Finish` before channels close |
 
-The app layer subscribes to these via `drainExecution` in `internal/app/repositories/runtime/internal/hooks.go`, translating each into an asynx command:
+The app layer subscribes to these via `drain` in `internal/app/repositories/runtime/internal/drain.go`, translating each into an asynx command:
 
 | Wizard event | Asynx command |
 |--------------|---------------|
 | `step.started` | `AdvanceStep{ToStatus: running}` |
 | `step.completed` | `AdvanceStep{ToStatus: completed}` |
 | `step.failed` | `AdvanceStep{ToStatus: failed, Error: …}` |
-| `pid` | `RecordPID{PID: …}` |
+| `pid` | `RecordPID{PID: …}`. Refused when the run is over by then, and the program is ended with `EndProcess` |
 | `surface` | `SetSurface{Namespace, ExecutionID, Surface}`, then a readiness probe records `ready` (see [surface.md](surface.md)) |
 | `surface.closed` | `ClearSurface{Namespace, ExecutionID}`, then `CloseSurface` releases the socket. Dropped, with nothing released, when the execution has been superseded; sent through the same version-conflict retry as the other commands |
 | `ended` | (loop exits; `EndExecution{Outcome: exec.Outcome()}` follows) |

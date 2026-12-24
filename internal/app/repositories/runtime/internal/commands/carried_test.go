@@ -114,6 +114,32 @@ func TestRecordPID_WhileRunning_RemembersTheProcess(
 	assert.Equal(t, 4821, row.Execution.PID)
 }
 
+func TestBeginStop_WithoutSteps_AsksTheProcessTheRowKnowsByThen(
+	t *testing.T,
+) {
+	quit := domainStep.NewSignalStep("Quit", domainStep.SignalKindGraceful, "", true)
+	saves := domainStep.NewRunStep("Save", "save.sh", false, "", true)
+	known := domainRuntime.ArrowRuntime{Process: &domainRuntime.Process{PID: 4821}}
+	tests := map[string]struct {
+		row  domainRuntime.ArrowRuntime
+		cmd  commands.BeginStop
+		want []domainRuntime.StepProgress
+	}{
+		"a known process": {known, commands.BeginStop{}, []domainRuntime.StepProgress{{Step: quit, Status: domainRuntime.StepStatusPending}}},
+		"steps of its own": {known, commands.BeginStop{Steps: []domainStep.Step{saves}}, []domainRuntime.StepProgress{
+			{Step: saves, Status: domainRuntime.StepStatusPending},
+		}},
+		"no known process": {domainRuntime.ArrowRuntime{}, commands.BeginStop{}, []domainRuntime.StepProgress{}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			assert.Equal(t, tt.want, tt.cmd.EmitEvent(&tt.row).Execution.Steps)
+		})
+	}
+}
+
 func TestBeginStop_TakesTheNumberOfTheProcess(
 	t *testing.T,
 ) {

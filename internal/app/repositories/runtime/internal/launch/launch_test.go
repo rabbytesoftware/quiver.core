@@ -828,17 +828,3 @@ func TestBeginStop_WithoutSteps_AsksTheKnownProcessToQuit(
 		})
 	}
 }
-
-func TestBeginStop_RowCannotBeRead_Fails(
-	t *testing.T,
-) {
-	broken := func(
-		context.Context,
-		domain.Namespace,
-	) (*domainRuntime.ArrowRuntime, error) {
-		return nil, assert.AnError
-	}
-	repo := launch.New(newTestAsynxRuntime(t), assembles(assembler.ResolvedExecution{}), broken)
-
-	require.ErrorIs(t, repo.BeginStop(t.Context(), testNs()), assert.AnError)
-}

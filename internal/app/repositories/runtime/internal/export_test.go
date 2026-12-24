@@ -11,6 +11,15 @@ import (
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
+type noProcesses struct{}
+
+func (noProcesses) EndProcess(
+	context.Context,
+	int,
+) error {
+	return nil
+}
+
 func DrainExecution(
 	ctx context.Context,
 	exec wizardPkg.Execution,
@@ -32,7 +41,7 @@ func DrainExecution(
 		hooks.ReconcileVersionBadge = reconcileVersionBadge[0]
 	}
 
-	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method}
+	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method, processes: noProcesses{}}
 	d.execution(ctx, exec)
 }
 
@@ -58,7 +67,7 @@ func DrainExecutionWithHooks(
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) {
-	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method}
+	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method, processes: noProcesses{}}
 	d.execution(ctx, exec)
 }
 
@@ -70,7 +79,7 @@ func DrainEvents(
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) bool {
-	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID}
+	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, processes: noProcesses{}}
 	d.events(ctx, exec)
 	return d.report.superseded
 }
