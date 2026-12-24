@@ -152,3 +152,6 @@ To 29, a plain way for the leftover check: when the needs can't be known, every 
 35. runtime/internal/recovery.go:230-235: `Settle` always tells what was taken away, and every guarded order calls it, so an order from a redelivered `runtime.ended` can cut off the uninstalls that recovery has only just caused, while `Start` is still in RecoverTransients (container.go:281 in internal/app). Tell only once every row was looked at. Test with an order that comes in between.
 36. runtime/runtime.go:367 writes `s.recovery` in `Start`, runtime/resumed.go:25-38 reads it without a lock: a data race with the same handlers, and an order that skips the settling. Build the recovery in `New` and give it its two callbacks in `Start`, or whatever leaves no moment in which it is missing. Test with -race.
 37. runtime/internal/recovery.go declares three types (23, 27, 46): one a file.
+
+## 20:28Z
+bde86688: internal/app/repositories/lifecycle/internal/deps/needs.go:26, Needs nests three levels (a loop with a function inside it, not a loop guard); two is the limit. Move the adding of unseen needs to its own function.
