@@ -20,7 +20,7 @@ func FetchAhead(
 	req wizstep.Request,
 	steps []domainstep.Step,
 	report func(progress downloadjob.Progress),
-) (err error) {
+) error {
 	files := filesAhead(req, steps)
 	if len(files) == 0 {
 		return nil
@@ -29,10 +29,12 @@ func FetchAhead(
 		return fmt.Errorf("fetch ahead: holding folder: %w", err)
 	}
 	counted := newTally(files)
-	for i := 0; i < len(files) && err == nil; i++ {
-		err = files[i].fetch(ctx, counted.reporting(i, report))
+	for i, file := range files {
+		if err := file.fetch(ctx, counted.reporting(i, report)); err != nil {
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
 func (f aheadFile) fetch(
