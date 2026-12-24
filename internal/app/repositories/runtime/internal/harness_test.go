@@ -185,6 +185,9 @@ func (m *machine) wizard() *mocks.Wizard {
 			request wizard.RecogniseRequest,
 		) (domainRuntime.Process, wizard.Recognition) {
 			m.request = request
+			if request.Before.IsZero() {
+				return domainRuntime.Process{}, wizard.RecognitionStranger
+			}
 			return started(request.PID), cmp.Or(m.recognition, wizard.RecognitionStranger)
 		},
 		EndProcessFn: m.end,

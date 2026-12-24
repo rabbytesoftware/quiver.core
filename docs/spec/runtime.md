@@ -317,9 +317,9 @@ flowchart TD
 | Install, update or uninstall | Interrupted: the arrow is `absent`. If the step that ran had an interface, its process is ended too. |
 | A method beside the arrow | Recorded as cancelled, and its process is ended. |
 | The process is gone, or is another one | Interrupted. Nothing is ended. |
-| Saved by a version without births, and the number is in use by the arrow's program | It gets its birth and is treated like the others above. It is the arrow's when it started before the event that saved the number, and it works in the arrow's folder (asked on Linux only) or it, or one it started, is a program from that folder or the app placed elsewhere. |
+| Saved by a version without births, and the number is in use by the arrow's program | It gets its birth and is treated like the others above. It is the arrow's when it started before the event that saved the number, that event wasn't one of a stop step, and it works in the arrow's folder (asked on Linux only) or it, or one it started, is a program from that folder or the app placed elsewhere. |
 | Saved by a version without births, and whoever has the number began after it was saved and isn't the arrow's | The number is free: interrupted, like one whose process is gone. So is a `detached` row. |
-| Saved by a version without births, and nobody can tell, or a stop step may have written the number | Marked `detached`, with the number and the arrow's folder kept. |
+| Saved by a version without births, and nobody can tell, the system can't be read, or a stop step may have written the number | Marked `detached`, with the number and the arrow's folder kept. |
 
 A process that can't be ended is named in the log. A running or stopping arrow is then taken back, so Stop can be tried; any other row is recorded as interrupted.
 

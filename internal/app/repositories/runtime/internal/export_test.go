@@ -99,5 +99,3 @@ func ProbeSurface(
 
 // ConflictRetryAttempts exposes conflictRetryAttempts for tests.
 const ConflictRetryAttempts = conflictRetryAttempts
-
-var RecordedAt = recordedAt

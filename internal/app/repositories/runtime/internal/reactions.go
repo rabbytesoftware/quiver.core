@@ -9,6 +9,7 @@ import (
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/savednumber"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -93,7 +94,7 @@ func recordedFor(
 	if process.IsIdentified() || process.PID <= 0 {
 		return time.Time{}
 	}
-	at, err := recordedAt(ctx, axRuntime, ns, process.PID)
+	at, err := savednumber.SavedAt(ctx, axRuntime, ns, process.PID)
 	if err != nil {
 		slog.WarnContext(ctx, "runtime: when the number was saved isn't known", "ns", ns, "err", err)
 	}
