@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
@@ -46,15 +47,24 @@ func TestParentVersions(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := openHeld(t, holding(t, tc.held...), parsing(&mocks.Manifold{}))
-			for _, row := range tc.rows {
-				require.NoError(t, r.Project(t.Context(), row))
-			}
+			projectAll(t, r, tc.rows)
 
 			got, err := r.ParentVersions(t.Context(), parentBare)
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 		})
+	}
+}
+
+func projectAll(
+	t *testing.T,
+	r store.Store,
+	rows []domain.Arrow,
+) {
+	t.Helper()
+	for _, row := range rows {
+		require.NoError(t, r.Project(t.Context(), row))
 	}
 }
 

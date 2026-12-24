@@ -269,11 +269,16 @@ func TestStorage_Search_ExtensionsOfOneArrow(
 			found, err := s.Search(t.Context(), tc.query)
 			require.NoError(t, err)
 
-			var got []domain.Namespace
-			for _, vm := range found {
-				got = append(got, vm.Namespace)
-			}
-			assert.ElementsMatch(t, tc.want, got)
+			assert.ElementsMatch(t, tc.want, namespacesIn(found))
 		})
 	}
+}
+
+func namespacesIn(
+	found []storage.ViewModel,
+) (namespaces []domain.Namespace) {
+	for _, vm := range found {
+		namespaces = append(namespaces, vm.Namespace)
+	}
+	return namespaces
 }

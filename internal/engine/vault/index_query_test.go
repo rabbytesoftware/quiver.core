@@ -45,11 +45,16 @@ func TestIndex_Search_ExtensionsOfOneArrow(
 			rows, err := idx.search(tc.query, now)
 			require.NoError(t, err)
 
-			var got []domain.Namespace
-			for _, row := range rows {
-				got = append(got, row.Namespace)
-			}
-			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.want, namespacesIn(rows))
 		})
 	}
+}
+
+func namespacesIn(
+	rows []IndexRow,
+) (namespaces []domain.Namespace) {
+	for _, row := range rows {
+		namespaces = append(namespaces, row.Namespace)
+	}
+	return namespaces
 }

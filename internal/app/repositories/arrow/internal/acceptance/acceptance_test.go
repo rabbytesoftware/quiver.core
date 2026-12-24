@@ -133,13 +133,18 @@ func TestAcceptance_Check(
 		t.Run(tc.name, func(t *testing.T) {
 			err := acceptance.New(library{rows: tc.rows}, domain.OSLinuxAMD64).Check(t.Context(), jira, tc.current, tc.brought)
 
-			if tc.want == nil {
-				require.NoError(t, err)
-				return
-			}
-			assert.Equal(t, apperrors.NewExtensionNotAccepted(jira, tc.want), err)
+			assert.Equal(t, refusalOf(tc.want), err)
 		})
 	}
+}
+
+func refusalOf(
+	problems []extensionfit.Problem,
+) error {
+	if len(problems) == 0 {
+		return nil
+	}
+	return apperrors.NewExtensionNotAccepted(jira, problems)
 }
 
 func TestAcceptance_Check_LibraryNotRead(

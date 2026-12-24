@@ -147,9 +147,9 @@ func TestParents(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			cat := &ucmocks.MockArrow{ResolveManifestFn: func(context.Context, domain.Namespace) (*domain.Arrow, error) {
-				return &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Crowbar"}}, tc.resolveErr
-			}}
+			hosted := &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Crowbar"}}
+			cat := &ucmocks.MockArrow{}
+			cat.ResolveManifestFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return hosted, tc.resolveErr }
 			cat.ParentVersionsFn = func(context.Context, domain.Namespace) ([]domain.Arrow, error) { return tc.kept, tc.keptErr }
 
 			got, err := lookup.Parents(cat)(t.Context(), crowbar)

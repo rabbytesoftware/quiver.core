@@ -612,47 +612,60 @@ func TestAdd_Extension(
 	t *testing.T,
 ) {
 	refused := errors.New("not accepted")
+	brought := &domain.Arrow{
+		Extends:    &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"},
+		Extensions: []domain.ExtensionType{{Key: "skin"}},
+	}
+	inLibrary := domain.Arrow{Namespace: testNs(), UserInstalled: true, Extends: brought.Extends, Extensions: brought.Extensions}
+	r := &arrowStoreMocks.MockCQRS{ResolveInstallFn: func(context.Context, domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		return testNs(), brought, nil
+	}}
 	testCases := []struct {
 		name       string
 		fit        error
-		isInLib    bool
+		before     []arrowcmds.AddArrow
 		wantErr    error
 		wantProbed bool
+		want       domain.Arrow
 	}{
-		{name: "the parent accepts it", wantProbed: true},
+		{name: "the parent accepts it", wantProbed: true, want: inLibrary},
 		{name: "the parent does not accept it", fit: refused, wantErr: refused},
-		{name: "a row that is there brings no manifest", fit: refused, isInLib: true, wantProbed: true},
+		{
+			name:       "a row that is there brings no manifest",
+			fit:        refused,
+			before:     []arrowcmds.AddArrow{{Namespace: testNs(), Extends: brought.Extends, Extensions: brought.Extensions}},
+			wantProbed: true,
+			want:       inLibrary,
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ns, axArrow, probed := testNs(), newTestAsynxArrow(t), false
-			brought := &domain.Arrow{
-				Extends:    &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"},
-				Extensions: []domain.ExtensionType{{Key: "skin"}},
-			}
-			if tc.isInLib {
-				_, err := axArrow.SendWait(t.Context(), arrowcmds.AddArrow{Namespace: ns, Extends: brought.Extends, Extensions: brought.Extensions})
-				require.NoError(t, err)
-			}
-			r := &arrowStoreMocks.MockCQRS{ResolveInstallFn: func(context.Context, domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-				return ns, brought, nil
-			}}
+			axArrow, probed := newTestAsynxArrow(t), false
+			sendAll(t, axArrow, tc.before)
 			cat := cataloguing.New(r, axArrow,
 				func(context.Context, domain.Namespace, *domain.Arrow) error { probed = true; return nil },
 				func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
 				func(context.Context, domain.Namespace, *domain.Arrow, *domain.Arrow) error { return tc.fit },
 			)
 
-			require.ErrorIs(t, cat.Add(t.Context(), ns), tc.wantErr)
+			require.ErrorIs(t, cat.Add(t.Context(), testNs()), tc.wantErr)
 
 			assert.Equal(t, tc.wantProbed, probed)
-			row, err := axArrow.Get(t.Context(), ns.String())
-			if tc.wantErr != nil {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, domain.Arrow{Namespace: ns, UserInstalled: true, Extends: brought.Extends, Extensions: brought.Extensions}, row)
+			row, err := axArrow.Get(t.Context(), testNs().String())
+			assert.Equal(t, tc.wantErr != nil, err != nil)
+			assert.Equal(t, tc.want, row)
 		})
+	}
+}
+
+func sendAll(
+	t *testing.T,
+	axArrow asynx.Asynx[domain.Arrow],
+	added []arrowcmds.AddArrow,
+) {
+	t.Helper()
+	for _, command := range added {
+		_, err := axArrow.SendWait(t.Context(), command)
+		require.NoError(t, err)
 	}
 }
