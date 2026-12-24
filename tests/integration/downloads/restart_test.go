@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
 
@@ -89,6 +90,33 @@ func versioned(
 }
 
 func (s *DownloadsSuite) TestRestart_KilledWhileUpdating_TheInstalledVersionIsThereAsItWas() {
+	testCases := []struct {
+		name  string
+		vault func(home string, ns string)
+	}{
+		{"the vault has its manifest", func(string, string) {}},
+		{"the vault has lost its manifest", s.loseVaultFiles},
+	}
+	for _, tc := range testCases {
+		s.Run(tc.name, func() { s.checkKilledWhileUpdating(tc.vault) })
+	}
+}
+
+func (s *DownloadsSuite) loseVaultFiles(
+	home string,
+	ns string,
+) {
+	files, err := filepath.Glob(filepath.Join(home, "vault", vault.FolderName(domain.Namespace(ns))+".*"))
+	s.Require().NoError(err)
+	s.Require().NotEmpty(files)
+	for _, file := range files {
+		s.Require().NoError(os.Remove(file))
+	}
+}
+
+func (s *DownloadsSuite) checkKilledWhileUpdating(
+	whileDead func(home string, ns string),
+) {
 	files, host := kit.NewFileServer(s.T()), &quietHost{}
 	url, release := files.ServeHalf("held", contentOf("held"))
 	before := s.manifestFolder(map[string]string{
@@ -104,11 +132,13 @@ func (s *DownloadsSuite) TestRestart_KilledWhileUpdating_TheInstalledVersionIsTh
 	installed, err := daemon.GetArrow(s.T().Context(), ns)
 	s.Require().NoError(err)
 	daemon.Kill()
+	whileDead(home, ns)
 	daemon = kit.StartDaemon(s.T(), home, after)
 	jobID := kit.Begin(s.T(), daemon.Client, ns, "update")
 	kit.WaitForRuntime(s.T(), daemon.Client, ns, domain.ArrowStateUpdating)
 
 	daemon.Kill()
+	whileDead(home, ns)
 	release()
 	host.quiet.Store(true)
 	env := kit.BuildEnv(s.T(), s.Repos, s.CollectionRepos, home, kit.WithManifoldWrapper(host.wrap))
