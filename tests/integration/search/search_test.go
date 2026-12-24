@@ -101,7 +101,7 @@ func (s *SearchSuite) TestSearch_Query_VaultHitIsSeenNotInstalled() {
 	s.False(results[0].Installed, "a discovered arrow is not installed")
 	s.True(results[0].Known)
 	s.Equal(models.ProvenanceSeen, results[0].Provenance)
-	s.Equal(42, results[0].Stars)
+	s.Equal(new(42), results[0].Stars)
 	s.Equal(fixtureHost, results[0].Source)
 }
 
@@ -110,8 +110,6 @@ func (s *SearchSuite) TestSearch_Query_CatalogWinsTheCollision() {
 	env := s.NewEnv(kit.WithProviders(prov))
 	tc := env.TypedClient(s.T())
 
-	// The same namespace lands in both stores: discovery files it at the
-	// branch, the add files it at the tag.
 	s.runDiscovery(tc, "lumen", 1)
 	ns := kit.NSFor("quiver-test/search-lumen", "v1")
 	s.Require().Equal(http.StatusCreated, tc.Add(ns))
@@ -124,7 +122,7 @@ func (s *SearchSuite) TestSearch_Query_CatalogWinsTheCollision() {
 	s.Equal(fixtureNS("search-lumen"), results[0].Namespace)
 	s.True(results[0].Installed, "the catalog row wins the collision")
 	s.Equal(models.ProvenanceInstalled, results[0].Provenance)
-	s.Zero(results[0].Stars, "the vault row contributes nothing, not even its stars")
+	s.Equal(new(0), results[0].Stars, "the vault row contributes nothing, not even its stars")
 }
 
 func (s *SearchSuite) TestSearch_Query_RefsCollapseOntoOneResult() {

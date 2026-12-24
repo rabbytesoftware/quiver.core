@@ -145,6 +145,15 @@ definitions:
       ttl:
         type: string
     type: object
+  disk.UsageDTO:
+    properties:
+      bytes:
+        type: integer
+      files:
+        type: integer
+      measured_at:
+        type: string
+    type: object
   domain.ArrowGenerator:
     properties:
       confidence:
@@ -401,11 +410,19 @@ definitions:
     type: object
   dto.ArrowDetailDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.AcceptedTypeDTO'
+        type: array
       active_run:
         $ref: '#/definitions/dto.RunRecordDTO'
       available:
         $ref: '#/definitions/dto.AvailableDTO'
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
         type: string
       inference:
         $ref: '#/definitions/dto.InferenceDTO'
@@ -419,6 +436,10 @@ definitions:
         type: string
       license:
         type: string
+      methods:
+        items:
+          $ref: '#/definitions/method.DTO'
+        type: array
       name:
         type: string
       namespace:
@@ -426,32 +447,50 @@ definitions:
       origin:
         type: string
       outdated:
-        description: Outdated is true exactly when Available is set.
         type: boolean
+      parent:
+        type: string
       resolved_ref:
         type: string
       selector_kind:
-        description: SelectorKind is one of "pin", "channel", "constraint" or "commit".
         enum:
         - pin
         - channel
         - constraint
         - commit
         type: string
+      stars:
+        type: integer
       state:
         type: string
       tags:
         items:
           type: string
         type: array
+      usage:
+        $ref: '#/definitions/disk.UsageDTO'
       user_installed:
         type: boolean
     type: object
   dto.ArrowListItemDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.AcceptedTypeDTO'
+        type: array
+      compatible_os:
+        items:
+          type: string
+        type: array
       confidence:
         type: string
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
+        type: string
+      host_confidence:
         type: string
       media:
         $ref: '#/definitions/domain.ArrowMedia'
@@ -461,6 +500,10 @@ definitions:
         type: string
       origin:
         type: string
+      parent:
+        type: string
+      stars:
+        type: integer
       tags:
         items:
           type: string
@@ -506,14 +549,14 @@ definitions:
         $ref: '#/definitions/dto.RunRecordDTO'
       last_return:
         $ref: '#/definitions/dto.ReturnDTO'
+      last_side_return:
+        $ref: '#/definitions/dto.ReturnDTO'
       namespace:
         type: string
       settling:
-        description: |-
-          Settling is true while an update has not committed yet, including the
-          moment after its steps ended and before its row advanced. Only REST
-          reads set it; streamed runtime events omit it.
         type: boolean
+      side_run:
+        $ref: '#/definitions/dto.RunRecordDTO'
       state:
         type: string
     type: object
@@ -548,7 +591,15 @@ definitions:
     type: object
   dto.CollectionArrowDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.AcceptedTypeDTO'
+        type: array
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
         type: string
       media:
         $ref: '#/definitions/domain.ArrowMedia'
@@ -692,7 +743,11 @@ definitions:
     type: object
   dto.DiscoverRequestDTO:
     properties:
+      extends:
+        type: string
       q:
+        type: string
+      type:
         type: string
     type: object
   dto.DiscoveryJobDTO:
@@ -781,8 +836,16 @@ definitions:
     properties:
       confidence:
         type: string
+      general_warnings:
+        items:
+          type: string
+        type: array
       generator:
         type: string
+      platforms:
+        additionalProperties:
+          $ref: '#/definitions/platform.InferenceDTO'
+        type: object
       warnings:
         items:
           type: string
@@ -852,9 +915,6 @@ definitions:
   dto.ReturnDTO:
     properties:
       execution_id:
-        description: |-
-          ExecutionID names the run this return ended; two returns of the same
-          method are the same run exactly when their IDs match.
         type: string
       method:
         type: string
@@ -863,6 +923,7 @@ definitions:
         - success
         - failed
         - cancelled
+        - unknown
         type: string
       steps:
         items:
@@ -892,10 +953,11 @@ definitions:
     type: object
   dto.SearchResultDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.AcceptedTypeDTO'
+        type: array
       compatible_os:
-        description: |-
-          CompatibleOS is a denormalised projection of the last compile and is
-          advisory: install-time re-resolution is authoritative.
         items:
           type: string
         type: array
@@ -903,25 +965,18 @@ definitions:
         type: string
       description:
         type: string
+      extends:
+        type: string
+      extension_type:
+        type: string
+      host_confidence:
+        type: string
       installed:
-        description: |-
-          Installed says the catalog holds the arrow, which is the only thing that
-          separates what you have from what you could have. It is narrower than
-          Known and never follows from it: an arrow can be on this machine because
-          a search once cached its manifest, which installs nothing.
         type: boolean
       known:
-        description: |-
-          Known says the arrow is already on this machine by either route — the
-          catalog holds it, or the vault index cached its manifest. Every GET
-          /v0/search result is known by construction. A client merging streamed
-          results over an already-rendered list must keep its own row when this is
-          true, or it will overwrite a correct provenance with a less specific one.
         type: boolean
       media:
-        allOf:
-        - $ref: '#/definitions/domain.ArrowMedia'
-        description: Media is the icon/banner pair declared by the manifest.
+        $ref: '#/definitions/domain.ArrowMedia'
       name:
         type: string
       namespace:
@@ -929,10 +984,6 @@ definitions:
       origin:
         type: string
       provenance:
-        description: |-
-          Provenance is empty when the server cannot say: a streamed result the
-          catalog already holds is known to be yours, but discovery does not know
-          which provenance your catalog recorded for it.
         type: string
       source:
         type: string
@@ -943,8 +994,6 @@ definitions:
           type: string
         type: array
       versions:
-        description: Versions are the refs known locally, not every ref that exists
-          upstream.
         items:
           type: string
         type: array
@@ -972,6 +1021,8 @@ definitions:
       index:
         type: integer
       note:
+        type: string
+      output:
         type: string
       status:
         type: string
@@ -1059,8 +1110,22 @@ definitions:
       vault:
         $ref: '#/definitions/config.Vault'
     type: object
+  extension.AcceptedTypeDTO:
+    properties:
+      key:
+        type: string
+      label:
+        type: string
+      plural:
+        type: string
+    type: object
   libs.ErrResponse:
     properties:
+      code:
+        type: string
+      detail:
+        additionalProperties: {}
+        type: object
       error:
         type: string
       namespace:
@@ -1089,6 +1154,44 @@ definitions:
       success:
         type: boolean
     type: object
+  method.ConsentDTO:
+    properties:
+      permissions:
+        items:
+          $ref: '#/definitions/method.ConsentPermissionDTO'
+        type: array
+      required:
+        type: boolean
+    type: object
+  method.ConsentPermissionDTO:
+    properties:
+      arrow:
+        type: string
+      ports:
+        items:
+          type: string
+        type: array
+      type:
+        enum:
+        - internet
+        type: string
+    type: object
+  method.DTO:
+    properties:
+      available_in:
+        items:
+          type: string
+        type: array
+      consent:
+        $ref: '#/definitions/method.ConsentDTO'
+      kind:
+        enum:
+        - lifecycle
+        - custom
+        type: string
+      name:
+        type: string
+    type: object
   netbridge.PortDef:
     properties:
       default:
@@ -1110,6 +1213,15 @@ definitions:
     - ProtocolTCP
     - ProtocolUDP
     - ProtocolTCPUDP
+  platform.InferenceDTO:
+    properties:
+      confidence:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   usecases.Config:
     properties:
       api:

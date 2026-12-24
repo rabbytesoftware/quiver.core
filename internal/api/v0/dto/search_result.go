@@ -3,46 +3,31 @@ package dto
 import (
 	"slices"
 
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/extension"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-// SearchResultDTO is one arrow matched by a search. Lane B streams this exact
-// shape over the WebSocket, so every field has to make sense for an arrow that
-// is merely discoverable, not only for one already on this machine: anything
-// that can only be filled in for an installed arrow carries its zero value.
 type SearchResultDTO struct {
-	Namespace   string   `json:"namespace" yaml:"namespace"`
-	Name        string   `json:"name" yaml:"name"`
-	Description string   `json:"description" yaml:"description"`
-	Tags        []string `json:"tags" yaml:"tags"`
-	// Media is the icon/banner pair declared by the manifest.
-	Media domain.ArrowMedia `json:"media" yaml:"media"`
-	// Versions are the refs known locally, not every ref that exists upstream.
-	Versions []string `json:"versions" yaml:"versions"`
-	// CompatibleOS is a denormalised projection of the last compile and is
-	// advisory: install-time re-resolution is authoritative.
-	CompatibleOS []string `json:"compatible_os" yaml:"compatible_os"`
-	// Provenance is empty when the server cannot say: a streamed result the
-	// catalog already holds is known to be yours, but discovery does not know
-	// which provenance your catalog recorded for it.
-	Provenance string `json:"provenance,omitempty" yaml:"provenance,omitempty"`
-	// Installed says the catalog holds the arrow, which is the only thing that
-	// separates what you have from what you could have. It is narrower than
-	// Known and never follows from it: an arrow can be on this machine because
-	// a search once cached its manifest, which installs nothing.
-	Installed bool `json:"installed" yaml:"installed"`
-	// Known says the arrow is already on this machine by either route — the
-	// catalog holds it, or the vault index cached its manifest. Every GET
-	// /v0/search result is known by construction. A client merging streamed
-	// results over an already-rendered list must keep its own row when this is
-	// true, or it will overwrite a correct provenance with a less specific one.
-	Known      bool   `json:"known" yaml:"known"`
-	Stars      int    `json:"stars" yaml:"stars"`
-	Source     string `json:"source,omitempty" yaml:"source,omitempty"`
-	Origin     string `json:"origin,omitempty" yaml:"origin,omitempty"`
-	Confidence string `json:"confidence,omitempty" yaml:"confidence,omitempty"`
+	Namespace      string                      `json:"namespace" yaml:"namespace"`
+	Name           string                      `json:"name" yaml:"name"`
+	Description    string                      `json:"description" yaml:"description"`
+	Tags           []string                    `json:"tags" yaml:"tags"`
+	Media          domain.ArrowMedia           `json:"media" yaml:"media"`
+	Versions       []string                    `json:"versions" yaml:"versions"`
+	CompatibleOS   []string                    `json:"compatible_os" yaml:"compatible_os"`
+	Provenance     string                      `json:"provenance,omitempty" yaml:"provenance,omitempty"`
+	Installed      bool                        `json:"installed" yaml:"installed"`
+	Known          bool                        `json:"known" yaml:"known"`
+	Stars          *int                        `json:"stars,omitempty" yaml:"stars,omitempty"`
+	Source         string                      `json:"source,omitempty" yaml:"source,omitempty"`
+	Origin         string                      `json:"origin,omitempty" yaml:"origin,omitempty"`
+	Confidence     string                      `json:"confidence,omitempty" yaml:"confidence,omitempty"`
+	HostConfidence string                      `json:"host_confidence,omitempty" yaml:"host_confidence,omitempty"`
+	Extends        string                      `json:"extends,omitempty" yaml:"extends,omitempty"`
+	ExtensionType  string                      `json:"extension_type,omitempty" yaml:"extension_type,omitempty"`
+	Accepts        []extension.AcceptedTypeDTO `json:"accepts,omitempty" yaml:"accepts,omitempty"`
 }
 
 func SearchResultDTOFrom(
@@ -64,7 +49,7 @@ func SearchResultDTOFrom(
 		Provenance:   r.Provenance,
 		Installed:    r.Installed,
 		Known:        r.Known,
-		Stars:        r.Stars,
+		Stars:        &r.Stars,
 		Source:       r.Source,
 		Origin:       r.Origin,
 		Confidence:   r.Confidence,

@@ -1,0 +1,21 @@
+{
+  "execution_id": "41aa6d0e-58c3-4b92-a7f1-0c9e2d84b635",
+  "method": "_install",
+  "outcome": "failed",
+  "steps": [
+    {
+      "index": 0,
+      "status": "completed",
+      "title": "Downloading",
+      "type": "fetch"
+    },
+    {
+      "index": 1,
+      "status": "failed",
+      "title": "Unpacking",
+      "type": "run",
+      "error": "exit status 1",
+      "output": "Unpacking files\nNo space left on device\n"
+    }
+  ]
+}

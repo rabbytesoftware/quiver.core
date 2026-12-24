@@ -1,0 +1,9 @@
+{
+  "success": false,
+  "error": "another method is already running beside the arrow",
+  "code": "method_running",
+  "detail": {
+    "method": "backup"
+  },
+  "namespace": "github.com/acme/game@stable"
+}

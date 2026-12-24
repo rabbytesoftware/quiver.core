@@ -1,0 +1,8 @@
+{
+  "event": "progress",
+  "job_id": "77af2c19-e05b-4d86-8f3a-61b9c4d20e7f",
+  "received": 1048576,
+  "total": null,
+  "rate": 524288,
+  "eta_seconds": null
+}

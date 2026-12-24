@@ -27,17 +27,6 @@ var appSentinels = []error{
 	apperrors.ErrInvalidConfig,
 }
 
-// MapResolveErr classifies a manifest-resolution failure.
-//
-// manifold attaches no app sentinel to its own errors, so without this every
-// rejected manifest and every unreachable remote arrives at the API carrying
-// nothing errors.Is can match — and apierr.StatusAndMessage answers every one
-// of them with 500 "internal error", discarding the chain that said what was
-// actually wrong.
-//
-// The remaining default is deliberate: reaching a manifest is I/O against a
-// remote, so an unclassified failure there is a gateway problem rather than a
-// server fault.
 func MapResolveErr(err error) error {
 	if err == nil {
 		return nil

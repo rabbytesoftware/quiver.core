@@ -8,7 +8,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/disk"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/extension"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/method"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/platform"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -249,4 +254,70 @@ func TestArrowDetailDTO_WireShape_License(t *testing.T) {
 	})
 
 	assert.Equal(t, "MIT", got["license"])
+}
+
+func TestArrowDetailDTO_InstalledArrow_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/arrow_detail.json", dto.ArrowDetailDTO{
+		Namespace: "github.com/acme/game@stable", Name: "Game", Description: "A small multiplayer game", License: "MIT",
+		State: "ready", Tags: []string{"game"}, InstalledAt: "2026-12-20T10:00:00Z", LastUsedAt: "2026-12-22T21:15:00Z",
+		UserInstalled: true, SelectorKind: "channel", ResolvedRef: "v1.4.0", InstalledCommit: "4f0c2a9",
+		Available: &dto.AvailableDTO{Ref: "v1.5.0", Commit: "b81d37e"}, Outdated: true,
+		Origin: "inferred",
+		Inference: &dto.InferenceDTO{
+			Generator: "fletcher/1", Confidence: "medium", Warnings: []string{"emulated"},
+			Platforms: map[string]platform.InferenceDTO{
+				"darwin/arm64":  {Confidence: "high", Warnings: []string{}},
+				"windows/arm64": {Confidence: "medium", Warnings: []string{"emulated"}},
+			},
+		},
+		Stars: new(1240), Methods: gameMethods(),
+		Usage: &disk.UsageDTO{
+			Bytes: 412345678, Files: 1204, MeasuredAt: time.Date(2026, 12, 23, 14, 5, 0, 0, time.UTC),
+		},
+	})
+}
+
+func TestArrowDetailDTO_Parent_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/arrow_detail_parent.json", dto.ArrowDetailDTO{
+		Namespace: "github.com/char2cs/crowbar@stable", Name: "Crowbar", Description: "Many coding agents, one window", License: "MIT",
+		State: "absent", Tags: []string{"developer-tools"}, UserInstalled: false, SelectorKind: "channel", Origin: "declared",
+		Accepts: crowbarAccepts(),
+		Methods: []method.DTO{},
+	})
+}
+
+func TestArrowDetailDTO_Extension_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/arrow_detail_extension.json", dto.ArrowDetailDTO{
+		Namespace: "github.com/acme/crowbar-jira@stable", Name: "Jira", Description: "Jira issues beside every chat", License: "MIT",
+		State: "ready", Tags: []string{"quiver-ext-crowbar"}, InstalledAt: "2026-12-21T09:30:00Z", UserInstalled: true,
+		SelectorKind: "channel", ResolvedRef: "v0.3.0", InstalledCommit: "91ce55d", Origin: "declared",
+		Extends: "github.com/char2cs/crowbar", ExtensionType: "extension", Parent: "github.com/char2cs/crowbar@stable",
+		Methods: []method.DTO{
+			{Name: "install", Kind: "lifecycle", Consent: method.ConsentDTO{Required: false, Permissions: []method.ConsentPermissionDTO{}}},
+			{Name: "uninstall", Kind: "lifecycle", Consent: method.ConsentDTO{Required: false, Permissions: []method.ConsentPermissionDTO{}}},
+		},
+	})
+}
+
+func gameMethods() []method.DTO {
+	return []method.DTO{
+		{Name: "install", Kind: "lifecycle", Consent: method.ConsentDTO{Required: false, Permissions: []method.ConsentPermissionDTO{}}},
+		{Name: "execute", Kind: "lifecycle", Consent: method.ConsentDTO{Required: true, Permissions: []method.ConsentPermissionDTO{
+			{Type: "internet", Arrow: "github.com/acme/game@stable", Ports: []string{"GAME_PORT"}},
+		}}},
+		{Name: "backup", Kind: "custom", AvailableIn: []string{"running"}, Consent: method.ConsentDTO{Required: false, Permissions: []method.ConsentPermissionDTO{}}},
+	}
+}
+
+func crowbarAccepts() []extension.AcceptedTypeDTO {
+	return []extension.AcceptedTypeDTO{
+		{Key: "extension", Label: "Extension", Plural: "Extensions"},
+		{Key: "theme", Label: "Theme", Plural: "Themes"},
+	}
 }

@@ -7,13 +7,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestSearchResultDTOFrom(t *testing.T) {
+func TestSearchResultDTOFrom(
+	t *testing.T,
+) {
 	r := models.SearchResult{
 		Namespace:    domain.Namespace("github.com/user/repo"),
 		Name:         "My Arrow",
@@ -39,7 +42,7 @@ func TestSearchResultDTOFrom(t *testing.T) {
 	assert.Equal(t, []string{"linux/amd64", "darwin/arm64"}, d.CompatibleOS)
 	assert.Equal(t, "collection", d.Provenance)
 	assert.True(t, d.Installed)
-	assert.Equal(t, 7, d.Stars)
+	assert.Equal(t, new(7), d.Stars)
 	assert.Equal(t, "github", d.Source)
 }
 
@@ -91,7 +94,9 @@ func TestSearchResultDTOFrom_DiscoveredArrowKeepsListsEmptyNotNull(t *testing.T)
 	assert.NotContains(t, string(encoded), `"source"`)
 }
 
-func TestSearchResultDTOFromDiscovery(t *testing.T) {
+func TestSearchResultDTOFromDiscovery(
+	t *testing.T,
+) {
 	d := dto.SearchResultDTOFromDiscovery(discovery.Result{
 		Arrow: domain.Arrow{
 			Namespace: domain.Namespace("github.com/user/repo@v1.2.3"),
@@ -120,7 +125,7 @@ func TestSearchResultDTOFromDiscovery(t *testing.T) {
 	assert.Equal(t, []string{"darwin/arm64", "linux/amd64"}, d.CompatibleOS)
 	assert.Equal(t, models.ProvenanceSeen, d.Provenance)
 	assert.False(t, d.Installed)
-	assert.Equal(t, 7, d.Stars)
+	assert.Equal(t, new(7), d.Stars)
 	assert.Equal(t, "github.com", d.Source)
 }
 
@@ -270,4 +275,35 @@ func TestSearchResultDTOFromDiscovery_VaultOnlyMatchesLaneASeenRow(t *testing.T)
 	})
 
 	assert.Equal(t, laneA, streamed)
+}
+
+func searchResults() []dto.SearchResultDTO {
+	return []dto.SearchResultDTO{
+		{
+			Namespace: "github.com/char2cs/crowbar", Name: "Crowbar", Description: "Many coding agents, one window",
+			Tags: []string{"developer-tools"}, Media: domain.ArrowMedia{Icon: "https://example.com/crowbar.png", Banner: ""},
+			Versions: []string{"stable"}, CompatibleOS: []string{"darwin/arm64", "linux/amd64"},
+			Provenance: "installed", Installed: true, Known: true, Stars: new(1240), Origin: "declared",
+			Accepts: crowbarAccepts(),
+		},
+		{
+			Namespace: "github.com/acme/crowbar-jira", Name: "Jira", Description: "Jira issues beside every chat",
+			Tags: []string{"quiver-ext-crowbar"}, Media: domain.ArrowMedia{}, Versions: []string{"v0.3.0"},
+			CompatibleOS: []string{"darwin/arm64", "linux/amd64"}, Provenance: "seen", Installed: false, Known: true,
+			Stars: new(57), Source: "github", Origin: "declared",
+			Extends: "github.com/char2cs/crowbar", ExtensionType: "extension",
+		},
+		{
+			Namespace: "github.com/acme/blender", Name: "Blender", Description: "3D creation suite",
+			Tags: []string{"graphics"}, Media: domain.ArrowMedia{}, Versions: []string{"v5.1.0"},
+			CompatibleOS: []string{"darwin/arm64", "windows/arm64"}, Provenance: "seen", Installed: false, Known: true,
+			Source: "github", Origin: "inferred", Confidence: "medium", HostConfidence: "high",
+		},
+	}
+}
+
+func TestSearchResultDTO_Results_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/search_results.json", searchResults())
 }

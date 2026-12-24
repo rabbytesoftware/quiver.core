@@ -73,7 +73,9 @@ func TestSearchHandler_BlankQueryReturns400(t *testing.T) {
 	assert.Zero(t, svc.SearchCalls)
 }
 
-func TestSearchHandler_ReturnsResults(t *testing.T) {
+func TestSearchHandler_ReturnsResults(
+	t *testing.T,
+) {
 	svc := &mocks.SearchService{SearchResult: []models.SearchResult{{
 		Namespace:    domain.Namespace("github.com/user/repo"),
 		Name:         "repo",
@@ -101,7 +103,7 @@ func TestSearchHandler_ReturnsResults(t *testing.T) {
 	assert.Equal(t, []string{"linux/amd64"}, results[0].CompatibleOS)
 	assert.Equal(t, "installed", results[0].Provenance)
 	assert.True(t, results[0].Installed)
-	assert.Equal(t, 42, results[0].Stars)
+	assert.Equal(t, new(42), results[0].Stars)
 	assert.Equal(t, "repo", svc.SearchQuery.Text)
 }
 
