@@ -9,7 +9,6 @@ import (
 type EndRun struct {
 	Namespace   domain.Namespace
 	ExecutionID string
-	Unended     domainRuntime.Processes
 }
 
 func (c EndRun) AggregateID() string {
@@ -42,7 +41,5 @@ func (c EndRun) EmitEvent(
 	run := *current.Run(c.ExecutionID)
 	run.IsOver = true
 	run.Surface = nil
-	next := row.WithoutProgram(current, run)
-	next.Unended = current.Unended.With(c.Unended...)
-	return next
+	return row.WithoutProgram(current, run)
 }

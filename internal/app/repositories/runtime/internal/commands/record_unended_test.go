@@ -15,7 +15,7 @@ func TestRecordUnended_ChangesNothingElse(
 	t *testing.T,
 ) {
 	living := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "1"}}}
-	cmd := RecordUnended{Namespace: "a/app@v1", Unended: domainRuntime.Processes{living}}
+	cmd := RecordUnended{Namespace: "a/app@v1", Process: living}
 	row := domainRuntime.ArrowRuntime{Ref: "a/app@v1", State: domain.ArrowStateReady}
 	want := row
 	want.Unended = domainRuntime.Processes{living}

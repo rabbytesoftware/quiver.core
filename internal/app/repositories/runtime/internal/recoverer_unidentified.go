@@ -23,13 +23,13 @@ const (
 	theLast  = 0
 )
 
-func (r *recovery) isUnidentified(
+func (r *recoverer) isUnidentified(
 	process *domainRuntime.Process,
 ) bool {
 	return !process.IsIdentified() && process.PID > 0 && r.processes.IsTaken(process.PID)
 }
 
-func (r *recovery) recognise(
+func (r *recoverer) recognise(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
@@ -52,7 +52,7 @@ func (r *recovery) recognise(
 	r.running(ctx, ns, known)
 }
 
-func (r *recovery) recognised(
+func (r *recoverer) recognised(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
@@ -79,7 +79,7 @@ func isOfAStopStep(
 	})
 }
 
-func (r *recovery) writtenAt(
+func (r *recoverer) writtenAt(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (at time.Time, err error) {

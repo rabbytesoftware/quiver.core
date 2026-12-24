@@ -327,7 +327,7 @@ func recoverRow(
 		) ([]domain.Namespace, error) {
 			return []domain.Namespace{testNs()}, nil
 		},
-		ax, w, runtimeinternal.WithHooks(hooks), runtimeinternal.WithLateEnds(m.endedLate),
+		ax, w, withHooks(hooks), withLateEnds(m.endedLate),
 	)
 	if m.asked == nil {
 		m.drains.left.Wait()
@@ -532,19 +532,46 @@ func marking(
 	}
 }
 
+type recoverySetup struct {
+	hooks     runtimeinternal.CatalogHooks
+	endedLate func(ctx context.Context)
+	takenAway func(ctx context.Context, ns domain.Namespace) error
+}
+
+func withHooks(
+	hooks runtimeinternal.CatalogHooks,
+) func(*recoverySetup) {
+	return func(s *recoverySetup) { s.hooks = hooks }
+}
+
+func withLateEnds(
+	endedLate func(ctx context.Context),
+) func(*recoverySetup) {
+	return func(s *recoverySetup) { s.endedLate = endedLate }
+}
+
+func withTakenAway(
+	takenAway func(ctx context.Context, ns domain.Namespace) error,
+) func(*recoverySetup) {
+	return func(s *recoverySetup) { s.takenAway = takenAway }
+}
+
 func recoverTransients(
 	ctx context.Context,
-	listArrows func(
-		ctx context.Context,
-	) ([]models.ArrowView, error),
-	listRuntimeAggregates func(
-		ctx context.Context,
-	) ([]domain.Namespace, error),
+	listArrows func(ctx context.Context) ([]models.ArrowView, error),
+	listRuntimeAggregates func(ctx context.Context) ([]domain.Namespace, error),
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizard.Wizard,
-	opts ...runtimeinternal.RecoveryOption,
+	changes ...func(*recoverySetup),
 ) runtimeinternal.Recovery {
-	recovery := runtimeinternal.NewRecovery(axRuntime, w)
-	recovery.RecoverTransients(ctx, listArrows, listRuntimeAggregates, opts...)
+	setup := &recoverySetup{
+		endedLate: func(context.Context) {},
+		takenAway: func(context.Context, domain.Namespace) error { return nil },
+	}
+	for _, change := range changes {
+		change(setup)
+	}
+	recovery := runtimeinternal.NewRecovery(axRuntime, w, setup.hooks)
+	recovery.RecoverTransients(ctx, listArrows, listRuntimeAggregates, setup.endedLate, setup.takenAway)
 	return recovery
 }

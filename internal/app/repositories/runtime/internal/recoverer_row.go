@@ -18,7 +18,7 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func (r *recovery) row(
+func (r *recoverer) row(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {
@@ -47,7 +47,7 @@ func (r *recovery) row(
 	}
 }
 
-func (r *recovery) read(
+func (r *recoverer) read(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (rt domainRuntime.ArrowRuntime, isRead bool) {
@@ -65,7 +65,7 @@ func (r *recovery) read(
 	return rt, rt.Ref != ""
 }
 
-func (r *recovery) lookAgain(
+func (r *recoverer) lookAgain(
 	ctx context.Context,
 	ns domain.Namespace,
 	err error,
@@ -78,7 +78,7 @@ func (r *recovery) lookAgain(
 	r.unsettled.Add(ns, err, func(ctx context.Context) { r.row(ctx, ns) })
 }
 
-func (r *recovery) takeUp(
+func (r *recoverer) takeUp(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	if rt.NeedsLeft {
@@ -86,7 +86,7 @@ func (r *recovery) takeUp(
 	}
 }
 
-func (r *recovery) endBeside(
+func (r *recoverer) endBeside(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
@@ -106,7 +106,7 @@ func (r *recovery) endBeside(
 	})
 }
 
-func (r *recovery) cancelBeside(
+func (r *recoverer) cancelBeside(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
@@ -118,7 +118,7 @@ func (r *recovery) cancelBeside(
 	})
 }
 
-func (r *recovery) failBeside(
+func (r *recoverer) failBeside(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
@@ -132,15 +132,14 @@ func (r *recovery) failBeside(
 		StepIndex:   rt.SideRun.StepAtWork(),
 		ToStatus:    domainRuntime.StepStatusFailed,
 		Error:       &message,
-	}, side.End{
+	}, runtimecmds.RecordUnended{Namespace: ns, Process: *processOf(rt.SideRun)}, side.End{
 		Namespace:   ns,
 		ExecutionID: rt.SideRun.ID,
 		Outcome:     domainRuntime.ExecutionOutcomeFailed,
-		Unended:     domainRuntime.Processes{*processOf(rt.SideRun)},
 	})
 }
 
-func (r *recovery) running(
+func (r *recoverer) running(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
@@ -169,7 +168,7 @@ func (r *recovery) running(
 	})
 }
 
-func (r *recovery) stopping(
+func (r *recoverer) stopping(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
@@ -199,7 +198,7 @@ func (r *recovery) stopping(
 	})
 }
 
-func (r *recovery) takeBack(
+func (r *recoverer) takeBack(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
@@ -219,7 +218,7 @@ func (r *recovery) takeBack(
 	r.follow(ctx, taken, *taken.Process)
 }
 
-func (r *recovery) follow(
+func (r *recoverer) follow(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 	process domainRuntime.Process,
@@ -228,7 +227,7 @@ func (r *recovery) follow(
 	slog.InfoContext(ctx, "crash recovery: following the process again", "ns", rt.Ref, "pid", process.PID)
 }
 
-func (r *recovery) lifecycle(
+func (r *recoverer) lifecycle(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
@@ -258,7 +257,7 @@ func changesFiles(
 		state == domain.ArrowStateUninstalling
 }
 
-func (r *recovery) fail(
+func (r *recoverer) fail(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
@@ -273,18 +272,17 @@ func (r *recovery) fail(
 		StepIndex:   rt.Execution.StepAtWork(),
 		ToStatus:    domainRuntime.StepStatusFailed,
 		Error:       &message,
-	}, runtimecmds.EndExecution{
+	}, runtimecmds.RecordUnended{Namespace: ns, Process: *processOf(rt.Execution)}, runtimecmds.EndExecution{
 		Namespace:   ns,
 		ExecutionID: rt.Execution.ID,
 		Outcome:     domainRuntime.ExecutionOutcomeFailed,
-		Unended:     domainRuntime.Processes{*processOf(rt.Execution)},
 	})
 	if isRecorded {
 		r.closeSurface(ns, rt)
 	}
 }
 
-func (r *recovery) interruption(
+func (r *recoverer) interruption(
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
 ) func(ctx context.Context) {
@@ -295,7 +293,7 @@ func (r *recovery) interruption(
 	}
 }
 
-func (r *recovery) interrupt(
+func (r *recoverer) interrupt(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
@@ -315,7 +313,7 @@ func (r *recovery) interrupt(
 	}
 }
 
-func (r *recovery) closeSurface(
+func (r *recoverer) closeSurface(
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
 ) {
@@ -325,7 +323,7 @@ func (r *recovery) closeSurface(
 	r.hooks.CloseSurface(ns)
 }
 
-func (r *recovery) markUninstalled(
+func (r *recoverer) markUninstalled(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {
@@ -336,7 +334,7 @@ func (r *recovery) markUninstalled(
 	r.putOffUnlessRefused(ctx, ns, r.hooks.MarkUninstalled(ctx, ns), again)
 }
 
-func (r *recovery) end(
+func (r *recoverer) end(
 	ctx context.Context,
 	ns domain.Namespace,
 	process *domainRuntime.Process,
@@ -379,7 +377,7 @@ func conclude(
 	gone(ctx)
 }
 
-func (r *recovery) tellEnded(
+func (r *recoverer) tellEnded(
 	ctx context.Context,
 ) {
 	<-r.recovered
@@ -390,7 +388,7 @@ func (r *recovery) tellEnded(
 	r.endedLate(context.WithoutCancel(ctx))
 }
 
-func (r *recovery) endLeft(
+func (r *recoverer) endLeft(
 	ctx context.Context,
 	ns domain.Namespace,
 	process domainRuntime.Process,
@@ -404,7 +402,7 @@ func (r *recovery) endLeft(
 	return nil
 }
 
-func (r *recovery) detach(
+func (r *recoverer) detach(
 	ctx context.Context,
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
@@ -412,7 +410,7 @@ func (r *recovery) detach(
 	r.record(ctx, rt, func(ctx context.Context) { r.detach(ctx, ns, rt) }, runtimecmds.RecordDetached{Namespace: ns})
 }
 
-func (r *recovery) record(
+func (r *recoverer) record(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 	again func(
@@ -430,7 +428,7 @@ func (r *recovery) record(
 	return isRecorded
 }
 
-func (r *recovery) send(
+func (r *recoverer) send(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
@@ -442,7 +440,7 @@ func (r *recovery) send(
 	return nil
 }
 
-func (r *recovery) sent(
+func (r *recoverer) sent(
 	ctx context.Context,
 	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
 ) error {

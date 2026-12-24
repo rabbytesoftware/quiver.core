@@ -303,7 +303,6 @@ func New(
 			axRuntime, w, v, listArrows, os, appwatch.Every(appwatch.Interval(appWatchInterval)),
 		),
 	}
-	repo.recovery = runtimeinternal.NewRecovery(axRuntime, w)
 	repo.exposure = exposure.New(nb, repo.GetRuntime)
 	repo.RunList = runlist.New(listRuntimeAggregates, repo.GetRuntime)
 	repo.stopping = stopping.New(repo.GetState)
@@ -325,8 +324,9 @@ func New(
 		Drains:                repo.drains,
 		FollowPorts:           repo.exposure.Follow,
 		StateChanged:          repo.stopping.Changed,
-		PutOff:                repo.recovery.PutOff,
 	}
+	repo.recovery = runtimeinternal.NewRecovery(axRuntime, w, repo.reactions)
+	repo.reactions.PutOff = repo.recovery.PutOff
 
 	if err := repo.react(); err != nil {
 		return nil, fmt.Errorf("runtime: register reactions: %w", err)
@@ -366,8 +366,7 @@ func (s *runtimeRepository) Start(
 		ns domain.Namespace,
 	) error,
 ) {
-	s.recovery.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates,
-		runtimeinternal.WithHooks(s.reactions), runtimeinternal.WithLateEnds(endedLate), runtimeinternal.WithTakenAway(takenAway))
+	s.recovery.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, endedLate, takenAway)
 	s.exposure.StartRenewal(ctx)
 }
 

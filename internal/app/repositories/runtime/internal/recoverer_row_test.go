@@ -368,8 +368,8 @@ func TestRecover_ACutOffUninstall_GoesByWhoWantedTheArrow(
 			catalog := &mockCatalog{listResult: tc.catalogued}
 
 			recoverTransients(t.Context(), catalog.listFn(), onlyTestNs, ax, (&machine{}).wizard(),
-				runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{MarkUninstalled: marking(&marked)}),
-				runtimeinternal.WithTakenAway(noting(&takenAway, nil)))
+				withHooks(runtimeinternal.CatalogHooks{MarkUninstalled: marking(&marked)}),
+				withTakenAway(noting(&takenAway, nil)))
 
 			got, err := ax.Get(t.Context(), testNs().String())
 			require.NoError(t, err)

@@ -96,20 +96,20 @@ func (s *sideRun) run(
 	p.follow(ctx, exec)
 	_ = sheet.File.Close()
 	s.printout.Close(ctx, rt.Ref, run.Method, run.ID)
-	s.end(ctx, side.End{Namespace: rt.Ref, ExecutionID: run.ID, Outcome: exec.Outcome(), Unended: p.unended})
+	s.write(ctx, side.End{Namespace: rt.Ref, ExecutionID: run.ID, Outcome: exec.Outcome()})
 }
 
-func (s *sideRun) end(
+func (s *sideRun) write(
 	ctx context.Context,
-	cmd side.End,
+	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
 ) {
 	err := s.try(ctx, cmd)
 	s.tell(ctx, cmd, err)
 	if err == nil {
 		return
 	}
-	again := func(ctx context.Context) { s.end(ctx, cmd) }
-	s.putOff(ctx, cmd.Namespace, fmt.Errorf("end the run beside %s: %w", cmd.Namespace, err), again)
+	again := func(ctx context.Context) { s.write(ctx, cmd) }
+	s.putOff(ctx, domain.Namespace(cmd.AggregateID()), fmt.Errorf("write %s: %w", cmd.EventName(), err), again)
 }
 
 func (s *sideRun) send(

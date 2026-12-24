@@ -390,7 +390,7 @@ func recoverWithCloseSurface(
 		},
 		ax,
 		w,
-		runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{
+		withHooks(runtimeinternal.CatalogHooks{
 			CloseSurface: func(
 				ns domain.Namespace,
 			) {
@@ -467,7 +467,7 @@ func TestRecover_ARunWhoseStepsHadAllEnded_IsConcludedAsTheSuccessItWas(
 			stamps := &stamps{}
 
 			recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, ax, (&machine{}).wizard(),
-				runtimeinternal.WithHooks(stamps.hooks()))
+				withHooks(stamps.hooks()))
 
 			assert.Equal(t, domainRuntime.ArrowRuntime{
 				Ref:       testNs(),
@@ -571,7 +571,7 @@ func TestRecover_WhatCannotBeReadOrWrittenYet_IsSettledLater(
 			require.NoError(t, err)
 			tc.hurt(store, true)
 			recovery := recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, store, (&machine{}).wizard(),
-				runtimeinternal.WithHooks((&stamps{}).hooks()))
+				withHooks((&stamps{}).hooks()))
 			require.Error(t, recovery.Resume(t.Context()))
 			require.Error(t, recovery.Settle(t.Context(), testNs()))
 
@@ -612,7 +612,7 @@ func TestRecover_WhatWasStillToBeTakenAway_IsTakenAtTheNextStart(
 		outcome error,
 	) domainRuntime.ArrowRuntime {
 		recoverTransients(t.Context(), catalog.listFn(), onlyTestNs, ax, (&machine{}).wizard(),
-			runtimeinternal.WithTakenAway(noting(&taken, outcome)))
+			withTakenAway(noting(&taken, outcome)))
 		row, err := ax.Get(t.Context(), testNs().String())
 		require.NoError(t, err)
 		return row
@@ -648,7 +648,7 @@ func TestRecover_AWriteThatIsDoneAgain_DoesNotFollowTheProgramTwice(
 	drains := shutdown.NewGroup()
 	hurtWriting(store, true)
 	recovery := recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, store, w,
-		runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{Drains: drains}))
+		withHooks(runtimeinternal.CatalogHooks{Drains: drains}))
 	require.Error(t, recovery.Settle(t.Context(), testNs()))
 	hurtWriting(store, false)
 
@@ -682,7 +682,7 @@ func TestRecover_AFinishedRunTheCatalogCannotTake(
 			hooks := runtimeinternal.CatalogHooks{MarkInstalled: failingToStamp(tc.reason)}
 
 			recovery := recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, ax, (&machine{}).wizard(),
-				runtimeinternal.WithHooks(hooks))
+				withHooks(hooks))
 
 			got, err := ax.Get(t.Context(), testNs().String())
 			require.NoError(t, err)
@@ -727,7 +727,7 @@ func TestRecover_AWriteThatIsDoneAgain_DoesNotWaitForWhoHearsIt(
 	hurtWriting(store, true)
 	recovery := recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, store,
 		(&machine{alive: map[int]bool{stepPID: true}, stuck: true}).wizard(),
-		runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{Drains: drains}))
+		withHooks(runtimeinternal.CatalogHooks{Drains: drains}))
 	drains.left.Wait()
 	hurtWriting(store, false)
 
@@ -738,7 +738,7 @@ func TestRecover_AWriteThatIsDoneAgain_DoesNotWaitForWhoHearsIt(
 	got, err := store.Get(t.Context(), testNs().String())
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateAbsent, got.State)
-	assert.NotNil(t, got.Unended)
+	assert.Len(t, got.Unended, 1)
 }
 
 func TestPutOff_WakesWhoSettlesIt(
@@ -747,7 +747,7 @@ func TestPutOff_WakesWhoSettlesIt(
 	var recovery runtimeinternal.Recovery
 	ax, woken, failures := newTestAsynxRuntime(t), 0, 2
 	recovery = recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, ax, (&machine{}).wizard(),
-		runtimeinternal.WithLateEnds(func(context.Context) { woken++ }))
+		withLateEnds(func(context.Context) { woken++ }))
 	var write func(ctx context.Context)
 	write = func(
 		ctx context.Context,
@@ -772,10 +772,85 @@ func TestRecover_AFinishedRunThatLeftItsRow_StampsNothing(
 	_, err := store.SendWait(t.Context(), seededRow{row: finishedInstall()})
 	require.NoError(t, err)
 	recovery := recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, store, (&machine{}).wizard(),
-		runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{MarkInstalled: failingToStamp(assert.AnError)}))
+		withHooks(runtimeinternal.CatalogHooks{MarkInstalled: failingToStamp(assert.AnError)}))
 	require.Error(t, recovery.Resume(t.Context()))
 	_, err = store.SendWait(t.Context(), seededRow{row: domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateAbsent}})
 	require.NoError(t, err)
 
 	assert.NoError(t, recovery.Resume(t.Context()))
+}
+
+type slowRow struct {
+	asynx.Asynx[domainRuntime.ArrowRuntime]
+	id    string
+	asked chan struct{}
+	goOn  chan struct{}
+}
+
+func (s *slowRow) Preload(
+	ctx context.Context,
+	id string,
+) error {
+	if id == s.id {
+		close(s.asked)
+		<-s.goOn
+	}
+	return s.Asynx.Preload(ctx, id)
+}
+
+func TestRecover_AnOrderThatComesInBetween_TellsNothingBeforeEveryRowWasLookedAt(
+	t *testing.T,
+) {
+	store := &slowRow{Asynx: newTestAsynxRuntime(t), id: "z/last@v1", asked: make(chan struct{}), goOn: make(chan struct{})}
+	gone := domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateAbsent, NeedsLeft: true}
+	_, err := store.SendWait(t.Context(), seededRow{row: gone})
+	require.NoError(t, err)
+	taken := make(chan domain.Namespace, 1)
+	recovery := runtimeinternal.NewRecovery(store, (&machine{}).wizard(), runtimeinternal.CatalogHooks{})
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		recovery.RecoverTransients(t.Context(), (&mockCatalog{}).listFn(), testNsAnd("z/last@v1"),
+			func(context.Context) {},
+			func(_ context.Context, ns domain.Namespace) error {
+				taken <- ns
+				return nil
+			})
+	}()
+	<-store.asked
+
+	require.NoError(t, recovery.Settle(t.Context(), testNs()))
+	recovery.PutOff(t.Context(), "a/other@v1", assert.AnError, func(context.Context) {})
+	assert.Empty(t, taken)
+
+	close(store.goOn)
+	<-over
+	assert.Equal(t, testNs(), <-taken)
+}
+
+func testNsAnd(
+	other domain.Namespace,
+) func(context.Context) ([]domain.Namespace, error) {
+	return func(context.Context) ([]domain.Namespace, error) { return []domain.Namespace{testNs(), other}, nil }
+}
+
+func TestRecover_ProgramsThatOutlivedTheirSteps_AreKnownAlthoughTheRunHadNotEnded(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntimeForHooks(t)
+	seedInstallingRuntimeForHooks(t, ax, testNs())
+	killed, kill := context.WithCancel(t.Context())
+	kill()
+	exec := newFakeExecution("")
+	exec.emit(wizard.Event{Kind: wizard.EventKindUnended, Process: started(43)})
+	exec.emit(wizard.Event{Kind: wizard.EventKindUnended, Process: started(44)})
+	runtimeinternal.DrainExecution(killed, exec, testNs().String(), testExecutionID, domain.MethodInstall,
+		noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, ax)
+
+	recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, ax, (&machine{}).wizard())
+
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateAbsent, got.State)
+	assert.Equal(t, domainRuntime.Processes{started(43), started(44)}, got.Unended)
 }

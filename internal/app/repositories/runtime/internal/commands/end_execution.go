@@ -11,7 +11,6 @@ type EndExecution struct {
 	ExecutionID string
 	Outcome     domainRuntime.ExecutionOutcome
 	Left        *domainRuntime.Process
-	Unended     domainRuntime.Processes
 }
 
 func (c EndExecution) AggregateID() string {
@@ -44,7 +43,6 @@ func (c EndExecution) EmitEvent(
 		next = goingOn(current, *c.Left)
 	}
 	next.NeedsLeft = next.State == domain.ArrowStateAbsent && run.Method == domain.MethodUninstall
-	next.Unended = current.Unended.With(c.Unended...)
 	next.LastReturn = row.Return(run, c.Outcome)
 	return next
 }

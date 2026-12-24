@@ -3,6 +3,7 @@ package siderun
 import (
 	"context"
 
+	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -16,7 +17,6 @@ type progress struct {
 	run     domainRuntime.Execution
 	step    int
 	process domainRuntime.Process
-	unended domainRuntime.Processes
 }
 
 func (p *progress) follow(
@@ -52,7 +52,7 @@ func (p *progress) apply(
 		p.process = domainRuntime.Process{}
 		p.advance(ctx, evt, domainRuntime.StepStatusFailed)
 	case wizardPkg.EventKindUnended:
-		p.unended = p.unended.With(evt.Process)
+		p.owner.write(ctx, runtimecmds.RecordUnended{Namespace: p.ns, Process: evt.Process})
 	case wizardPkg.EventKindSurface, wizardPkg.EventKindSurfaceClosed, wizardPkg.EventKindLeft, wizardPkg.EventKindEnded:
 	}
 }
