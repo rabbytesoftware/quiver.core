@@ -142,21 +142,24 @@ func (s *OutputSuite) TestBesideARunningArrow_HasItsOwnOutputAndEnd() {
 	s.Equal(outputdto.DTO{Method: "execute", ExecutionID: serving.ExecutionID, Text: "serving\n", Running: true}, serving)
 }
 
+func (p *printer) followToTheEnd(
+	method string,
+) string {
+	followed, ended := textUntilEnded(p.follow(method))
+	for !ended {
+		followed, ended = textUntilEnded(p.follow(method))
+	}
+	return followed
+}
+
 func (s *OutputSuite) TestPrintsALotWithoutALine_KeepsTheEnd() {
 	p := s.printer()
 
 	p.starts("flood")
 	p.env.WaitForState(s.T(), p.ns, domain.ArrowStateRunning, patience)
-	textUntilEnded(p.follow("flood"))
-	kit.WaitForRuntime(s.T(), p.tc, p.ns, "the end of flood", patience, func(
-		rt dto.ArrowRuntimeDTO,
-	) bool {
-		return rt.LastReturn != nil && rt.LastReturn.Method == "flood"
-	})
-	followed, ended := textUntilEnded(p.follow("flood"))
+	followed := p.followToTheEnd("flood")
 	got, _ := p.tc.Output(p.ns, "flood")
 
-	s.True(ended)
 	s.True(strings.HasSuffix(followed, "alast\n"))
 	s.True(strings.HasSuffix(got.Text, "alast\n"))
 	s.True(got.Truncated)

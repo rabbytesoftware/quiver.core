@@ -123,6 +123,22 @@ func TestTick_AFailureThatPassesAtTheLimit_CostsNothingThen(
 	assert.Equal(t, recording.Kept{Text: []byte("abcdefghij"), Next: 20, Truncated: true}, last(t, rec, everything))
 }
 
+func TestTick_AFailureFromBeforeTheProgramEmptiedItsOutput_DoesNotCount(
+	t *testing.T,
+) {
+	rec, file := create(t, t.TempDir(), "one")
+	write(t, file, "0123456789ab")
+	mend := inTheWay(t, rec.Folder(), "one.tmp")
+	defer mend()
+	failTimes(t, rec, 1, recording.Kept{Text: []byte("0123456789ab"), Next: 12})
+	require.NoError(t, file.Truncate(0))
+	write(t, file, "new")
+	tick(t, rec)
+	write(t, file, "0123456789abcdefg")
+
+	failTimes(t, rec, 1, recording.Kept{Text: []byte("new0123456789abcdefg"), Next: 32, Truncated: true})
+}
+
 func TestTick_AStepCannotBeDone_LosesNothingWithoutSayingSo(
 	t *testing.T,
 ) {
@@ -277,6 +293,7 @@ func TestLast_PartsOfARunThatEmptiedItsOutput_ShowTheirOwnTextOnly(
 		"one that emptied it":          {13, everything.To, recording.Kept{Text: []byte("new"), Next: 19, Truncated: true}},
 		"one that began with the new":  {16, everything.To, recording.Kept{Text: []byte("new"), Next: 19, Truncated: true}},
 		"one that began after the new": {17, everything.To, recording.Kept{Text: []byte("ew"), Next: 19, Truncated: true}},
+		"the run up to its own end": {0, 16, recording.Kept{Text: []byte("23456789ab"), Next: 16, Truncated: true}},
 		"one that comes later":         {40, everything.To, recording.Kept{Next: 19, Truncated: true}},
 	}
 	rec, file := create(t, t.TempDir(), "one")

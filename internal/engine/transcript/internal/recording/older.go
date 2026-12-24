@@ -111,16 +111,15 @@ func (r *recording) settle(
 
 func (r *recording) removeStrays(
 	root *os.Root,
-) error {
-	var failed []error
+) (failed error) {
 	r.strays = slices.DeleteFunc(r.strays, func(
 		suffix string,
 	) bool {
 		err := removeIfPresent(root, r.name+suffix)
-		failed = append(failed, err)
+		failed = errors.Join(failed, err)
 		return err == nil
 	})
-	return errors.Join(failed...)
+	return failed
 }
 
 func (r *recording) suffixes() []string {

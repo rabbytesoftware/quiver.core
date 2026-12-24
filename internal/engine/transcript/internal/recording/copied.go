@@ -28,24 +28,22 @@ func copiedFrom(
 func copiesIn(
 	root *os.Root,
 	run string,
-) ([]copied, error) {
+) (found []copied, err error) {
 	entries, err := os.ReadDir(root.Name())
 	if err != nil {
 		return nil, fmt.Errorf("recording: folder: %w", err)
 	}
-	var found []copied
-	var failed []error
 	for _, entry := range entries {
 		at, isCopy := strings.CutPrefix(entry.Name(), run+copiedSuffix)
-		from, err := strconv.ParseInt(at, 10, 64)
-		if !isCopy || err != nil {
+		from, notANumber := strconv.ParseInt(at, 10, 64)
+		if !isCopy || notANumber != nil {
 			continue
 		}
-		one, err := copiedFrom(from).asIn(root, run)
-		found, failed = append(found, one), append(failed, err)
+		one, failure := copiedFrom(from).asIn(root, run)
+		found, err = append(found, one), errors.Join(err, failure)
 	}
 	slices.SortFunc(found, oldestFirst)
-	return found, errors.Join(failed...)
+	return found, err
 }
 
 func oldestFirst(
