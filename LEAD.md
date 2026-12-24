@@ -21,3 +21,9 @@ G6 A newer release of an extension that doesn't fit its parent (install_planner.
 G7 Two tests go four levels deep: deps_test.go:1670 and install_test.go:263.
 G8 A name in an extension's run step that has no value (a port that wasn't reserved, a name of a shell such as IFS or HOME) is left as written by Expand, and the shell then reads its own. In an extension it is treated as a value that isn't plain: install, update, start and custom methods are refused, and on stop and uninstall the step isn't run.
 G3 again: the other half gets a few more points (V1 to V8) after fd2a55d9. Merge fd2a55d9 now, and its final hash once its status says FINISHED with a new one.
+
+## 17:38Z
+Layout only, checked on afd9dfd2. Please tidy before the last commit:
+
+- Third level of nesting that is not a one-line guard, in `internal/engine/vault/pathsafe.go`: `:103` (`olderEncodeRefSegment`), `:160` (`escapeComponent`), `:242` (`earlierIdentityDirs`). Extract a function or use `slices`.
+- `internal/engine/vault/opened_folder_test.go`, `filesOf`: the function literal given to `filepath.WalkDir` needs one parameter per line.
