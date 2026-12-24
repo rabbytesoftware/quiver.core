@@ -1,7 +1,3 @@
-// Package daemon manages the local quiver.core process on behalf of the CLI:
-// it probes the Unix socket, boots the daemon by re-executing the current
-// binary when needed, and asks it over the socket to shut down when nothing is
-// active.
 package daemon
 
 import (
