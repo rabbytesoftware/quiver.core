@@ -213,6 +213,12 @@ func Resume(
 	return strategies.Resume(ctx, configured(unlimited), url, dst, report)
 }
 
+func DiscardPartial(
+	path string,
+) error {
+	return strategies.DiscardPartial(path)
+}
+
 func Size(
 	ctx context.Context,
 	url string,

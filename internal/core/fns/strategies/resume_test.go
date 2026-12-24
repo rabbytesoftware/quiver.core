@@ -2,6 +2,7 @@ package strategies_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"io"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -103,16 +105,6 @@ func (r *reports) add(
 ) {
 	r.received = append(r.received, received)
 	r.total = total
-}
-
-func silentAfter(
-	content []byte,
-) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(content)
-		_ = http.NewResponseController(w).Flush()
-		<-r.Context().Done()
-	})
 }
 
 func ignoreReport(
@@ -285,26 +277,180 @@ func TestResume_ConnectionCutShort_KeepsTheHalf(
 	assertHolds(t, dst, content[:halfway], `"1"`)
 }
 
+type trickle struct {
+	pause time.Duration
+	left  int
+}
+
+func (b *trickle) RoundTrip(
+	*http.Request,
+) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: -1, Body: b}, nil
+}
+
+func (b *trickle) Read(
+	chunk []byte,
+) (int, error) {
+	if b.left == 0 {
+		return 0, io.EOF
+	}
+	<-time.After(b.pause)
+	b.left--
+	return 1, nil
+}
+
+func (b *trickle) Close() error {
+	return nil
+}
+
+func fetchTrickle(
+	t *testing.T,
+	server *trickle,
+	cfg config.Config,
+) error {
+	t.Helper()
+	cfg.HTTPClient = &http.Client{Transport: server}
+	return strategies.Resume(t.Context(), cfg, "http://slow", filepath.Join(t.TempDir(), "f"), ignoreReport)
+}
+
+func TestResume_ServerTooSlow_EndsAfterTheLimit(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+
+		err := fetchTrickle(t, &trickle{pause: time.Second, left: 1000}, config.Default())
+
+		require.ErrorIs(t, err, strategies.ErrTooSlow)
+		assert.Equal(t, config.DefaultSlowLimit, time.Since(started))
+	})
+}
+
+func TestResume_ServerSlowOnlyForAMoment_IsWaitedFor(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		err := fetchTrickle(t, &trickle{pause: time.Second, left: 59}, config.Default())
+
+		require.NoError(t, err)
+	})
+}
+
+func silentTransport(
+	content []byte,
+) *http.Client {
+	return &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if len(content) == 0 {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: -1,
+			Body: io.NopCloser(io.MultiReader(bytes.NewReader(content), endOf(r.Context()))),
+		}, nil
+	})}
+}
+
+type roundTrip func(r *http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(
+	r *http.Request,
+) (*http.Response, error) {
+	return f(r)
+}
+
+type silence struct {
+	ended <-chan struct{}
+}
+
+func endOf(
+	ctx context.Context,
+) io.Reader {
+	return silence{ended: ctx.Done()}
+}
+
+func (s silence) Read(
+	[]byte,
+) (int, error) {
+	<-s.ended
+	return 0, context.Canceled
+}
+
 func TestResume_ServerStopsSending_Stalls(
 	t *testing.T,
 ) {
 	testCases := []struct {
-		name   string
-		server http.Handler
+		name string
+		sent []byte
 	}{
-		{"before answering", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })},
-		{"in the middle", silentAfter(contentOf('a')[:halfway])},
+		{"before answering", nil},
+		{"in the middle", contentOf('a')[:halfway]},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := config.Default()
-			config.WithIdleTimeout(50 * time.Millisecond)(&cfg)
+			synctest.Test(t, func(t *testing.T) {
+				cfg := config.Default()
+				cfg.HTTPClient = silentTransport(tc.sent)
+				started := time.Now()
 
-			err := strategies.Resume(t.Context(), cfg, served(t, tc.server), filepath.Join(t.TempDir(), "f"), ignoreReport)
+				err := strategies.Resume(t.Context(), cfg, "http://silent", filepath.Join(t.TempDir(), "f"), ignoreReport)
 
-			require.ErrorIs(t, err, strategies.ErrStalled)
+				require.ErrorIs(t, err, strategies.ErrStalled)
+				assert.Equal(t, config.DefaultIdleTimeout, time.Since(started))
+			})
 		})
 	}
+}
+
+func encodedServer(
+	encoding string,
+	content []byte,
+) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"1"`)
+		w.Header().Set("Content-Encoding", encoding)
+		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+		_, _ = w.Write(content)
+	})
+}
+
+func gzipped(
+	t *testing.T,
+	content []byte,
+) []byte {
+	t.Helper()
+	var packed bytes.Buffer
+	writer := gzip.NewWriter(&packed)
+	_, err := writer.Write(content)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	return packed.Bytes()
+}
+
+func TestResume_AnswerCompressedThoughNobodyAsked_KeepsTheFileItself(
+	t *testing.T,
+) {
+	content := contentOf('a')
+	told := &reports{}
+	dst := holdHalf(t, content, `"1"`)
+
+	err := strategies.Resume(t.Context(), config.Default(), served(t, encodedServer("gzip", gzipped(t, content))), dst, told.add)
+
+	require.NoError(t, err)
+	assertHolds(t, dst, content, "")
+	assert.Nil(t, told.total)
+}
+
+func TestResume_AnswerInAFormItCannotRead_IsRefused(
+	t *testing.T,
+) {
+	content := contentOf('a')
+	dst := holdHalf(t, content, `"1"`)
+
+	err := strategies.Resume(t.Context(), config.Default(), served(t, encodedServer("br", content)), dst, ignoreReport)
+
+	require.ErrorIs(t, err, strategies.ErrUnknownEncoding)
+	assertHolds(t, dst, content[:halfway], `"1"`)
 }
 
 func TestResume_Failures(

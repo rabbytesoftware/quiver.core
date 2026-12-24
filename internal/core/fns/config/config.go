@@ -1,7 +1,6 @@
 package config
 
 import (
-	"cmp"
 	"net/http"
 	"time"
 )
@@ -11,6 +10,8 @@ const (
 	DefaultBufferSize    = 32 * 1024
 	DefaultHTTPTimeout   = 30 * time.Second
 	DefaultIdleTimeout   = 30 * time.Second
+	DefaultLowestSpeed   = 1024
+	DefaultSlowLimit     = 60 * time.Second
 )
 
 type Config struct {
@@ -18,6 +19,8 @@ type Config struct {
 	HTTPClient    *http.Client
 	BufferSize    int
 	IdleTimeout   time.Duration
+	LowestSpeed   int64
+	SlowLimit     time.Duration
 }
 
 func Default() Config {
@@ -33,6 +36,8 @@ func Default() Config {
 		},
 		BufferSize:  DefaultBufferSize,
 		IdleTimeout: DefaultIdleTimeout,
+		LowestSpeed: DefaultLowestSpeed,
+		SlowLimit:   DefaultSlowLimit,
 	}
 }
 
@@ -64,12 +69,6 @@ func WithoutRedirects() Option {
 			return http.ErrUseLastResponse
 		}
 	}
-}
-
-func WithIdleTimeout(
-	d time.Duration,
-) Option {
-	return func(c *Config) { c.IdleTimeout = cmp.Or(max(d, 0), c.IdleTimeout) }
 }
 
 func WithMaxMemorySize(size int64) Option {

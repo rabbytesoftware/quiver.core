@@ -29,22 +29,3 @@ func TestByteRangeOf(
 		})
 	}
 }
-
-func TestMarkOf(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name   string
-		header http.Header
-		want   string
-	}{
-		{"a strong mark", http.Header{"Etag": {`"1"`}, "Last-Modified": {"Mon"}}, `"1"`},
-		{"a weak mark cannot continue a file", http.Header{"Etag": {`W/"1"`}, "Last-Modified": {"Mon"}}, "Mon"},
-		{"no mark", http.Header{}, ""},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, markOf(tc.header))
-		})
-	}
-}

@@ -36,6 +36,22 @@ func partialAt(
 	return partial{path: path, size: info.Size(), mark: string(mark)}
 }
 
+func DiscardPartial(
+	path string,
+) error {
+	return errors.Join(removeIfThere(path), removeIfThere(path+markSuffix))
+}
+
+func removeIfThere(
+	path string,
+) error {
+	err := os.Remove(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func (p partial) open(
 	offset int64,
 	mark string,
@@ -49,7 +65,7 @@ func (p partial) open(
 func (p partial) restart(
 	mark string,
 ) (*os.File, error) {
-	if err := os.Remove(p.path + markSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := removeIfThere(p.path + markSuffix); err != nil {
 		return nil, fmt.Errorf("forget the mark: %w", err)
 	}
 	file, err := os.Create(p.path)
@@ -63,6 +79,15 @@ func (p partial) restart(
 		return nil, errors.Join(fmt.Errorf("keep the mark: %w", err), file.Close())
 	}
 	return file, nil
+}
+
+func resumableMarkOf(
+	header http.Header,
+) string {
+	if encodingOf(header) != "" {
+		return ""
+	}
+	return markOf(header)
 }
 
 func markOf(

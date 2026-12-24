@@ -15,6 +15,7 @@ import (
 type resume struct {
 	client     *http.Client
 	bufferSize int
+	speed      *speedFloor
 }
 
 func Resume(
@@ -27,7 +28,11 @@ func Resume(
 	watched, watch := watchIdle(ctx, cfg.IdleTimeout)
 	defer watch.stop()
 
-	transfer := &resume{client: cfg.HTTPClient, bufferSize: cfg.BufferSize}
+	transfer := &resume{
+		client:     cfg.HTTPClient,
+		bufferSize: cfg.BufferSize,
+		speed:      newSpeedFloor(cfg.LowestSpeed, cfg.SlowLimit),
+	}
 	err := transfer.fetch(watched, url, partialAt(filepath.Clean(dst)), watch, report)
 	if err != nil && watched.Err() != nil {
 		err = context.Cause(watched)
@@ -49,14 +54,20 @@ func (r *resume) fetch(
 	defer func() { _ = resp.Body.Close() }()
 	watch.alive()
 
-	file, err := held.open(offset, markOf(resp.Header))
+	body, err := decoded(resp)
+	if err != nil {
+		return err
+	}
+	file, err := held.open(offset, resumableMarkOf(resp.Header))
 	if err != nil {
 		return err
 	}
 	total := wholeSize(resp)
 	report(offset, total)
-	written := &reportedFile{file: file, received: offset, total: total, watch: watch, report: report}
-	_, err = io.CopyBuffer(written, resp.Body, make([]byte, r.bufferSize))
+	written := &reportedFile{
+		file: file, received: offset, total: total, watch: watch, speed: r.speed, report: report,
+	}
+	_, err = io.CopyBuffer(written, body, make([]byte, r.bufferSize))
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
@@ -104,7 +115,7 @@ func (r *resume) ask(
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("Accept-Encoding", plainEncoding)
 	if held.size > 0 {
 		req.Header.Set("Range", "bytes="+strconv.FormatInt(held.size, 10)+"-")
 		req.Header.Set("If-Range", held.mark)
@@ -118,6 +129,7 @@ func continues(
 ) bool {
 	return held.size > 0 &&
 		resp.StatusCode == http.StatusPartialContent &&
+		encodingOf(resp.Header) == "" &&
 		byteRangeOf(resp.Header).start == held.size &&
 		markOf(resp.Header) == held.mark
 }
@@ -126,7 +138,8 @@ func holdsEverything(
 	resp *http.Response,
 	held partial,
 ) bool {
-	if held.size == 0 || resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+	refused := resp.StatusCode == http.StatusRequestedRangeNotSatisfiable
+	if held.size == 0 || !refused || encodingOf(resp.Header) != "" {
 		return false
 	}
 	mark := markOf(resp.Header)
@@ -144,6 +157,9 @@ func refusesRange(
 func wholeSize(
 	resp *http.Response,
 ) *int64 {
+	if encodingOf(resp.Header) != "" {
+		return nil
+	}
 	if resp.StatusCode == http.StatusOK {
 		return contentLengthOf(resp)
 	}

@@ -39,6 +39,7 @@ func TestSize(
 		{"answers only the whole file", withoutHead(&fileServer{content: content, ignoreRange: true}), &size},
 		{"gives no size", &fileServer{content: content, chunked: true}, nil},
 		{"has an empty file", &fileServer{content: []byte{}}, &none},
+		{"sends it compressed", encodedServer("gzip", content), nil},
 		{"does not have it", http.NotFoundHandler(), nil},
 	}
 	for _, tc := range testCases {

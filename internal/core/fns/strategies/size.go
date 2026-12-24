@@ -34,7 +34,7 @@ func askWith(
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("Accept-Encoding", plainEncoding)
 	if method == http.MethodGet {
 		req.Header.Set("Range", "bytes=0-0")
 	}
@@ -45,10 +45,8 @@ func askWith(
 	defer func() { _ = resp.Body.Close() }()
 
 	switch resp.StatusCode {
-	case http.StatusOK:
-		return contentLengthOf(resp), nil
-	case http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable:
-		return byteRangeOf(resp.Header).total, nil
+	case http.StatusOK, http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable:
+		return wholeSize(resp), nil
 	default:
 		return nil, nil
 	}

@@ -7,6 +7,7 @@ type reportedFile struct {
 	received int64
 	total    *int64
 	watch    *idleWatch
+	speed    *speedFloor
 	report   func(received int64, total *int64)
 }
 
@@ -17,5 +18,8 @@ func (f *reportedFile) Write(
 	written, err := f.file.Write(chunk)
 	f.received += int64(written)
 	f.report(f.received, f.total)
-	return written, err
+	if err != nil {
+		return written, err
+	}
+	return written, f.speed.count(written)
 }
