@@ -1,0 +1,271 @@
+package downloadqueue
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
+
+	downloadqueueinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/meter"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/writerace"
+	"github.com/rabbytesoftware/quiver.core/internal/core/config"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+)
+
+type DownloadQueue interface {
+	Enqueue(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error
+	Advance(
+		ctx context.Context,
+		id string,
+		stage downloadjob.Stage,
+	) error
+	Replan(
+		ctx context.Context,
+		id string,
+		target domain.Available,
+		retired []domain.Namespace,
+	) error
+	Finish(
+		ctx context.Context,
+		id string,
+		ending downloadjob.Ending,
+	) error
+	Pause(
+		ctx context.Context,
+		id string,
+	) error
+	Resume(
+		ctx context.Context,
+		id string,
+	) error
+	Move(
+		ctx context.Context,
+		id string,
+		position int,
+	) error
+	Cancel(
+		ctx context.Context,
+		id string,
+	) error
+	ClearFinished(
+		ctx context.Context,
+	) error
+	Report(
+		ctx context.Context,
+		id string,
+		progress downloadjob.Progress,
+	)
+	Find(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (downloadjob.Job, bool, error)
+	Queue(
+		ctx context.Context,
+	) (downloadjob.Queue, error)
+	OnChanged(
+		react func(ctx context.Context, queue downloadjob.Queue),
+	) error
+	OnProgress(
+		react func(ctx context.Context, id string, progress downloadjob.Progress),
+	) error
+	Shutdown(
+		ctx context.Context,
+	) error
+}
+
+type downloadQueue struct {
+	downloadqueueinternal.Hooks
+
+	ax      asynx.Asynx[downloadjob.Queue]
+	meter   meter.Meter
+	history int
+}
+
+func New(
+	ax asynx.Asynx[downloadjob.Queue],
+) (DownloadQueue, error) {
+	settings := config.GetDownloads()
+	interval, err := time.ParseDuration(settings.ProgressInterval)
+	if err != nil {
+		return nil, fmt.Errorf("download queue: progress interval: %w", err)
+	}
+	queue := &downloadQueue{ax: ax, meter: meter.New(interval, time.Now), history: settings.History}
+	queue.Hooks = downloadqueueinternal.NewHooks(ax, queue.Queue)
+	return queue, nil
+}
+
+func (d *downloadQueue) Enqueue(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	return d.send(ctx, "enqueue", commands.Enqueue{Job: job})
+}
+
+func (d *downloadQueue) Advance(
+	ctx context.Context,
+	id string,
+	stage downloadjob.Stage,
+) error {
+	progress, err := d.progressOf(ctx, id)
+	if err != nil {
+		return fmt.Errorf("advance: %w", err)
+	}
+	d.meter.Rest(id)
+	return d.send(ctx, "advance", commands.AdvanceStage{ID: id, Stage: stage, Progress: progress})
+}
+
+func (d *downloadQueue) Replan(
+	ctx context.Context,
+	id string,
+	target domain.Available,
+	retired []domain.Namespace,
+) error {
+	return d.send(ctx, "replan", commands.Replan{ID: id, Target: target, Retired: retired})
+}
+
+func (d *downloadQueue) Finish(
+	ctx context.Context,
+	id string,
+	ending downloadjob.Ending,
+) error {
+	progress, err := d.progressOf(ctx, id)
+	if err != nil {
+		return fmt.Errorf("finish: %w", err)
+	}
+	return d.send(ctx, "finish", commands.Finish{
+		ID: id, Ending: ending, Progress: progress, At: time.Now().UTC(), History: d.history,
+	})
+}
+
+func (d *downloadQueue) Pause(
+	ctx context.Context,
+	id string,
+) error {
+	return d.send(ctx, "pause", commands.Pause{ID: id})
+}
+
+func (d *downloadQueue) Resume(
+	ctx context.Context,
+	id string,
+) error {
+	d.meter.Rest(id)
+	return d.send(ctx, "resume", commands.Resume{ID: id})
+}
+
+func (d *downloadQueue) Move(
+	ctx context.Context,
+	id string,
+	position int,
+) error {
+	return d.send(ctx, "move", commands.Move{ID: id, Position: position})
+}
+
+func (d *downloadQueue) Cancel(
+	ctx context.Context,
+	id string,
+) error {
+	progress, err := d.progressOf(ctx, id)
+	if err != nil {
+		return fmt.Errorf("cancel: %w", err)
+	}
+	return d.send(ctx, "cancel", commands.Cancel{ID: id, Progress: progress, At: time.Now().UTC(), History: d.history})
+}
+
+func (d *downloadQueue) ClearFinished(
+	ctx context.Context,
+) error {
+	return d.send(ctx, "clear finished", commands.ClearFinished{})
+}
+
+func (d *downloadQueue) Report(
+	ctx context.Context,
+	id string,
+	progress downloadjob.Progress,
+) {
+	if d.meter.Record(id, progress) {
+		d.Resized(ctx)
+	}
+	if reading, due := d.meter.Due(id); due {
+		d.Progressed(ctx, id, reading)
+	}
+}
+
+func (d *downloadQueue) Find(
+	ctx context.Context,
+	ns domain.Namespace,
+) (downloadjob.Job, bool, error) {
+	queue, err := d.Queue(ctx)
+	if err != nil {
+		return downloadjob.Job{}, false, err
+	}
+	job, found := queue.Unfinished(ns)
+	return job, found, nil
+}
+
+func (d *downloadQueue) Queue(
+	ctx context.Context,
+) (downloadjob.Queue, error) {
+	queue, err := d.stored(ctx)
+	if err != nil {
+		return downloadjob.Queue{}, err
+	}
+	return d.meter.Overlay(queue), nil
+}
+
+func (d *downloadQueue) Shutdown(
+	ctx context.Context,
+) error {
+	return d.ax.Shutdown(ctx)
+}
+
+func (d *downloadQueue) stored(
+	ctx context.Context,
+) (downloadjob.Queue, error) {
+	queue, err := d.ax.Get(ctx, commands.LocalQueue)
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return downloadjob.Queue{}, nil
+	}
+	if err != nil {
+		return downloadjob.Queue{}, fmt.Errorf("read the download queue: %w", err)
+	}
+	return queue, nil
+}
+
+func (d *downloadQueue) progressOf(
+	ctx context.Context,
+	id string,
+) (downloadjob.Progress, error) {
+	queue, err := d.stored(ctx)
+	if err != nil {
+		return downloadjob.Progress{}, err
+	}
+	job, found := queue.Find(id)
+	if !found {
+		return downloadjob.Progress{}, nil
+	}
+	return d.meter.Of(job), nil
+}
+
+func (d *downloadQueue) send(
+	ctx context.Context,
+	op string,
+	cmd asynxModels.Command[downloadjob.Queue],
+) error {
+	_, err := d.ax.Send(ctx, cmd)
+	for writerace.Lost(err) && ctx.Err() == nil {
+		_, err = d.ax.Send(ctx, cmd)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	return nil
+}
