@@ -42,13 +42,7 @@ func (q Queue) Finished() []Job {
 func (q Queue) at(
 	matches func(Stage) bool,
 ) []Job {
-	jobs := make([]Job, 0, len(q.Jobs))
-	for _, job := range q.Jobs {
-		if matches(job.Stage) {
-			jobs = append(jobs, job)
-		}
-	}
-	return jobs
+	return slices.DeleteFunc(slices.Clone(q.Jobs), func(job Job) bool { return !matches(job.Stage) })
 }
 
 func (q Queue) Front() (Job, bool) {

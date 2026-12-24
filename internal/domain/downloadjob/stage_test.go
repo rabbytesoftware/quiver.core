@@ -1,6 +1,7 @@
 package downloadjob_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,12 +9,23 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
+func reachedFrom(
+	from downloadjob.Stage,
+	stages []downloadjob.Stage,
+) []downloadjob.Stage {
+	return slices.DeleteFunc(slices.Clone(stages), func(to downloadjob.Stage) bool { return !from.CanAdvanceTo(to) })
+}
+
 func TestStage_CanAdvanceTo(
 	t *testing.T,
 ) {
 	allowed := map[downloadjob.Stage][]downloadjob.Stage{
 		downloadjob.StageQueued:      {downloadjob.StageDownloading, downloadjob.StageInstalling},
 		downloadjob.StageDownloading: {downloadjob.StageQueued, downloadjob.StageInstalling},
+		downloadjob.StageInstalling:  {},
+		downloadjob.StageDone:        {},
+		downloadjob.StageFailed:      {},
+		downloadjob.StageCancelled:   {},
 	}
 	stages := []downloadjob.Stage{
 		downloadjob.StageQueued, downloadjob.StageDownloading, downloadjob.StageInstalling,
@@ -21,14 +33,7 @@ func TestStage_CanAdvanceTo(
 	}
 	for _, from := range stages {
 		t.Run(string(from), func(t *testing.T) {
-			var got []downloadjob.Stage
-			for _, to := range stages {
-				if from.CanAdvanceTo(to) {
-					got = append(got, to)
-				}
-			}
-
-			assert.Equal(t, allowed[from], got)
+			assert.Equal(t, allowed[from], reachedFrom(from, stages))
 		})
 	}
 }

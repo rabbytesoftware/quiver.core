@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"net/http"
 	"time"
 )
@@ -68,11 +69,7 @@ func WithoutRedirects() Option {
 func WithIdleTimeout(
 	d time.Duration,
 ) Option {
-	return func(c *Config) {
-		if d > 0 {
-			c.IdleTimeout = d
-		}
-	}
+	return func(c *Config) { c.IdleTimeout = cmp.Or(max(d, 0), c.IdleTimeout) }
 }
 
 func WithMaxMemorySize(size int64) Option {

@@ -92,6 +92,29 @@ func holdHalf(
 	return dst
 }
 
+type reports struct {
+	received []int64
+	total    *int64
+}
+
+func (r *reports) add(
+	received int64,
+	total *int64,
+) {
+	r.received = append(r.received, received)
+	r.total = total
+}
+
+func silentAfter(
+	content []byte,
+) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(content)
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	})
+}
+
 func ignoreReport(
 	int64,
 	*int64,
@@ -203,20 +226,15 @@ func TestResume_ReportsBytesFromWhereItContinues(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			var received []int64
-			var totals []*int64
+			told := &reports{}
 
-			err := strategies.Resume(t.Context(), config.Default(), served(t, tc.server), holdHalf(t, content, `"1"`),
-				func(got int64, total *int64) {
-					received = append(received, got)
-					totals = append(totals, total)
-				})
+			err := strategies.Resume(t.Context(), config.Default(), served(t, tc.server), holdHalf(t, content, `"1"`), told.add)
 
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantFirst, received[0])
-			assert.IsIncreasing(t, received)
-			assert.Equal(t, int64(contentSize), received[len(received)-1])
-			assert.Equal(t, tc.wantTotal, totals[len(totals)-1])
+			assert.Equal(t, tc.wantFirst, told.received[0])
+			assert.IsIncreasing(t, told.received)
+			assert.Equal(t, int64(contentSize), told.received[len(told.received)-1])
+			assert.Equal(t, tc.wantTotal, told.total)
 		})
 	}
 }
@@ -271,25 +289,18 @@ func TestResume_ServerStopsSending_Stalls(
 	t *testing.T,
 ) {
 	testCases := []struct {
-		name  string
-		ahead int
+		name   string
+		server http.Handler
 	}{
-		{"before answering", 0},
-		{"in the middle", halfway},
+		{"before answering", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })},
+		{"in the middle", silentAfter(contentOf('a')[:halfway])},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			silent := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if tc.ahead > 0 {
-					_, _ = w.Write(contentOf('a')[:tc.ahead])
-					_ = http.NewResponseController(w).Flush()
-				}
-				<-r.Context().Done()
-			})
 			cfg := config.Default()
 			config.WithIdleTimeout(50 * time.Millisecond)(&cfg)
 
-			err := strategies.Resume(t.Context(), cfg, served(t, silent), filepath.Join(t.TempDir(), "f"), ignoreReport)
+			err := strategies.Resume(t.Context(), cfg, served(t, tc.server), filepath.Join(t.TempDir(), "f"), ignoreReport)
 
 			require.ErrorIs(t, err, strategies.ErrStalled)
 		})
