@@ -7,8 +7,8 @@ import (
 )
 
 type Turns interface {
-	Take(
+	TakeFamily(
 		ctx context.Context,
-		parent domain.Namespace,
+		member domain.Namespace,
 	) (done func(), err error)
 }

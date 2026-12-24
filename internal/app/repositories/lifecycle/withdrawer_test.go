@@ -111,6 +111,7 @@ func TestWithdraw_AQueueThatCannotBeRead(
 	lc := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, queue, t.TempDir())
 
 	assert.ErrorIs(t, lc.Withdraw(t.Context(), row), assert.AnError)
+	assert.ErrorIs(t, lc.Uninstall(t.Context(), row, nil), assert.AnError)
 }
 
 func stoppingUnneeded(

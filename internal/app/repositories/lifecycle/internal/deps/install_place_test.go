@@ -203,3 +203,42 @@ func TestRecheck_AnExtensionThatStillStandsTakesNoTurn(
 	assert.False(t, moved)
 	assert.Empty(t, record.calls)
 }
+
+func TestCarryOut_AParentThatChangedMeanwhileIsChosenAgain(
+	t *testing.T,
+) {
+	notAccepted := apperrors.NewExtensionNotAccepted(rollingRow, nil)
+	testCases := []struct {
+		name    string
+		refused []error
+		refusal error
+		want    error
+	}{
+		{"another release fits", []error{notAccepted, assert.AnError}, nil, assert.AnError},
+		{"none fits", []error{notAccepted}, notAccepted, notAccepted},
+		{"it failed for another reason", []error{assert.AnError}, notAccepted, assert.AnError},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			l, record := newLibrary(), &kinRecord{release: *extending(rollingRow), refusal: tc.refusal}
+			l.extending(record)
+			l.graph.ResolveFn = nil
+			refusals := make(chan error, len(tc.refused))
+			for _, refused := range tc.refused {
+				refusals <- refused
+			}
+			l.runtime.BeginInstallFn = refusingInTurn(refusals)
+
+			err := l.depsWith(record).CarryOut(t.Context(), installJob())
+
+			require.ErrorIs(t, err, tc.want)
+			assert.Empty(t, refusals)
+		})
+	}
+}
+
+func refusingInTurn(
+	refusals <-chan error,
+) func(context.Context, domainRuntime.RunOrder) error {
+	return func(context.Context, domainRuntime.RunOrder) error { return <-refusals }
+}

@@ -45,6 +45,7 @@ type removal struct {
 	kinship  Kinship
 	turns    Turns
 	withdraw RowFn
+	mayWait  RowFn
 	running  shutdown.Group
 }
 
@@ -53,8 +54,9 @@ func New(
 	kinship Kinship,
 	turns Turns,
 	withdraw RowFn,
+	mayWait RowFn,
 ) Removal {
-	return &removal{runtime: runtime, kinship: kinship, turns: turns, withdraw: withdraw, running: shutdown.NewGroup()}
+	return &removal{runtime: runtime, kinship: kinship, turns: turns, withdraw: withdraw, mayWait: mayWait, running: shutdown.NewGroup()}
 }
 
 func (r *removal) RemoveWithParent(
@@ -69,6 +71,9 @@ func (r *removal) RemoveWithParent(
 ) error {
 	if err := mayGo(ctx); err != nil {
 		return err
+	}
+	if err := r.mayWait(ctx, parent); err != nil {
+		return fmt.Errorf("uninstall: %w", err)
 	}
 	outcome := make(chan error, 1)
 	isAdmitted := r.running.Go(context.WithoutCancel(ctx), func(ctx context.Context) {

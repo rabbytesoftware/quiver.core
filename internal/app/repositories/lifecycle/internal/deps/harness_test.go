@@ -34,6 +34,13 @@ func (h *harness) withdraw(
 	return h.withdrawErr
 }
 
+func idle(
+	context.Context,
+	domain.Namespace,
+) error {
+	return nil
+}
+
 func noJob(
 	context.Context,
 	domain.Namespace,
@@ -59,7 +66,7 @@ func (h *harness) family(
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) Family {
-	turns := parentturn.New()
+	turns := parentturn.New(a)
 	accepting := admission.New(a, rt, g, domain.CurrentOS())
 	return Family{
 		Brackets: h.targets,
@@ -67,7 +74,7 @@ func (h *harness) family(
 		Choosing: accepting,
 		Joining:  accepting,
 		Keeping:  keeping.New(a, rt, g, noJob),
-		Removal:  atOnce{removal.New(rt, g, turns, h.withdraw)},
+		Removal:  atOnce{removal.New(rt, g, turns, h.withdraw, idle)},
 	}
 }
 

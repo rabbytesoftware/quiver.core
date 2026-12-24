@@ -124,9 +124,9 @@ func New(
 	settler := settle.New(arrow, runtime, targets, inFlight, held)
 	withdrawing := &withdrawer{queue: queue, holding: held}
 	services := service.New(arrow, runtime, graph)
-	turns := parentturn.New()
+	turns := parentturn.New(arrow)
 	accepting := admission.New(arrow, runtime, graph, domain.CurrentOS())
-	leaving := removal.New(runtime, graph, turns, withdrawing.Withdraw)
+	leaving := removal.New(runtime, graph, turns, withdrawing.Withdraw, withdrawing.requireNotInstalling)
 	dependencies := deps.New(arrow, runtime, graph, services, deps.Family{
 		Brackets: targets,
 		Choosing: accepting,
@@ -237,7 +237,7 @@ func (l *lifecycle) ChangeParent(
 		ctx context.Context,
 	) error,
 ) error {
-	done, err := l.turns.Take(ctx, ns)
+	done, err := l.turns.TakeFamily(ctx, ns)
 	if err != nil {
 		return err
 	}

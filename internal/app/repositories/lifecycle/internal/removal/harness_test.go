@@ -51,7 +51,7 @@ func newFamily() *family {
 }
 
 func (f *family) removal() Removal {
-	return New(f, f, parentturn.New(), f.withdraw)
+	return New(f, f, parentturn.New(nil), f.withdraw, f.mayWait)
 }
 
 func (f *family) remove(
@@ -59,6 +59,13 @@ func (f *family) remove(
 	removal Removal,
 ) error {
 	return removal.RemoveWithParent(ctx, server, f.mayGo, f.leave)
+}
+
+func (f *family) mayWait(
+	context.Context,
+	domain.Namespace,
+) error {
+	return f.errors["may wait"]
 }
 
 func (f *family) mayGo(

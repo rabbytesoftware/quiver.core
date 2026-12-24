@@ -75,6 +75,11 @@ func TestRemoveWithParent_Order(
 			nil, apperrors.ErrDependentsExist,
 		},
 		{
+			"a parent whose job installs isn't waited for",
+			func(family *family) { family.errors["may wait"] = apperrors.ErrDownloadAlreadyInstalling },
+			nil, fmt.Errorf("uninstall: %w", apperrors.ErrDownloadAlreadyInstalling),
+		},
+		{
 			"a parent whose job already installs keeps every extension",
 			func(family *family) {
 				family.errors["withdraw "+server.String()] = apperrors.ErrDownloadAlreadyInstalling
@@ -320,8 +325,8 @@ func TestRetireUnneeded(
 func TestRetireUnneeded_WaitsForTheTurnAndLooksThen(
 	t *testing.T,
 ) {
-	family, turns := newFamily(), parentturn.New()
-	removing := New(family, family, turns, family.withdraw)
+	family, turns := newFamily(), parentturn.New(nil)
+	removing := New(family, family, turns, family.withdraw, family.mayWait)
 	done, err := turns.Take(t.Context(), server)
 	require.NoError(t, err)
 	looked := make(chan struct{})
@@ -343,8 +348,8 @@ func TestRetireUnneeded_WaitsForTheTurnAndLooksThen(
 func TestRetireUnneeded_AShutdownComesFirst(
 	t *testing.T,
 ) {
-	family, turns := newFamily(), parentturn.New()
-	removing := New(family, family, turns, family.withdraw)
+	family, turns := newFamily(), parentturn.New(nil)
+	removing := New(family, family, turns, family.withdraw, family.mayWait)
 	done, err := turns.Take(t.Context(), server)
 	require.NoError(t, err)
 	defer done()

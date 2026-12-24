@@ -24,10 +24,25 @@ func (d *deps) CarryOut(
 	if err := d.installPlan(ctx, job, plan); err != nil {
 		return fmt.Errorf("install: %w", err)
 	}
-	if err := d.installAwaited(ctx, orderFor(job, job.Namespace, job.Variables), d.openInTurn); err != nil {
+	if err := d.installOwn(ctx, job); err != nil {
 		return fmt.Errorf("install: %w", err)
 	}
 	return nil
+}
+
+func (d *deps) installOwn(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	order := orderFor(job, job.Namespace, job.Variables)
+	refused := d.installAwaited(ctx, order, d.openInTurn)
+	if !errors.Is(refused, apperrors.ErrExtensionNotAccepted) && !errors.Is(refused, apperrors.ErrExtensionParentMissing) {
+		return refused
+	}
+	if err := d.place(ctx, job.Namespace, job.Variables); err != nil {
+		return err
+	}
+	return d.installAwaited(ctx, order, d.openInTurn)
 }
 
 func (d *deps) installPlan(

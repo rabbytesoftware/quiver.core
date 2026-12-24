@@ -9,6 +9,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
 type withdrawer struct {
@@ -32,6 +33,20 @@ func (w *withdrawer) Withdraw(
 	}
 	if err := w.holding.Drop(ns); err != nil {
 		slog.WarnContext(ctx, "withdraw: delete the files an arrow kept", "ns", ns, "err", err)
+	}
+	return nil
+}
+
+func (w *withdrawer) requireNotInstalling(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	job, found, err := w.queue.Find(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("find the job of %s: %w", ns, err)
+	}
+	if found && job.Stage == downloadjob.StageInstalling {
+		return fmt.Errorf("job of %s: %w", ns, apperrors.ErrDownloadAlreadyInstalling)
 	}
 	return nil
 }
