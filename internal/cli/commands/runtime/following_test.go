@@ -198,6 +198,25 @@ func TestFollowing_TheListCloses_CoreIsAskedAgain(
 	}
 }
 
+func TestFollowing_ItsVersionCannotBeRead_IsSaidBesideTheSuccess(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		run := followingOf(download.JobDTO{}, returned("success"))
+		run.job.queues = queuesOf()
+		run.core = &fakeReturningCore{queues: listed(queuesOf(ended("done", nil))), versionErr: assert.AnError}
+		shown := []component.Step(nil)
+
+		_, err := run.result(t.Context(), recording(&shown))
+
+		require.NoError(t, err)
+		unread := component.Step{Name: "which version github.com/user/app is at: " + assert.AnError.Error(), State: component.StepFailed}
+		assert.Equal(t, unread, shown[len(shown)-1])
+	})
+}
+
 func lastAfterALoss(
 	t *testing.T,
 	core *fakeReturningCore,
