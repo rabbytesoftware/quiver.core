@@ -764,6 +764,54 @@ func advancedWith(
 	return got
 }
 
+func TestRecord_ARowThatWasAdopted_SaysWhatRuns(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		commit string
+		badge  error
+		want   error
+	}{
+		"the build before the update runs": {"c1", nil, apperrors.ErrInterrupted},
+		"the target runs":                  {"c2", nil, nil},
+		"its badge can't be written yet":   {"c1", assert.AnError, assert.AnError},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			a, rt, log := commitFixture(true, nil)
+			a.GetFn = installedAt(tc.commit)
+			rt.ReconcileVersionBadgeFn = adding(log, "reconcile badge", tc.badge)
+			uc := newUC(a, rt, &mocks.MockGraph{})
+			uc.settler.Adopted(rollingRow.BareNamespace())
+
+			require.ErrorIs(t, uc.settler.Record(t.Context(), rollingRow, rollingTarget()), tc.want)
+
+			assert.Equal(t, []string{"reconcile badge"}, log.all(), "nothing is recorded over what was adopted")
+		})
+	}
+}
+
+func installedAt(
+	commit string,
+) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	return func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "v1", Commit: commit}}, nil
+	}
+}
+
+func adding(
+	log interface{ add(string) },
+	entry string,
+	err error,
+) func(context.Context, domain.Namespace) error {
+	return func(context.Context, domain.Namespace) error {
+		log.add(entry)
+		return err
+	}
+}
+
 type interruptedCase struct {
 	name    string
 	getErr  error

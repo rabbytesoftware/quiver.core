@@ -63,7 +63,7 @@ func (h *harness) start(
 	t.Helper()
 	require.NoError(t, h.lc.Start())
 	h.follow(t)
-	h.lc.StartJobs(context.Background())
+	h.lc.StartJobs(context.Background(), "quiver/core")
 	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
 }
 
@@ -234,7 +234,7 @@ func TestLifecycle_AProcessThatEndedLate_StopsUnneededServicesAndWakesTheJobs(
 	job := downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbUpdate, Stage: downloadjob.StageQueued}
 	require.NoError(t, h.queue.Enqueue(t.Context(), job))
 	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
-	h.lc.StartJobs(context.Background())
+	h.lc.StartJobs(context.Background(), "quiver/core")
 	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
 	current.Store(&domainRuntime.ArrowRuntime{Ref: row})
 

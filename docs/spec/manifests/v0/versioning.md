@@ -705,6 +705,9 @@ manifest back (step 8), and the next update runs the update steps again. That is
 quiver.core's own row is not special: its update run ends before the daemon is replaced
 (§10.3), so step 7 commits the target as for any row. If the swap then rolls back, the old
 build's boot adopts its own state (§10.2), which moves the row back onto what is running.
+When Core ended before the commit, the job is still `installing` at the next start. The row the start adopted is the
+fact then: nothing is recorded over it. The job is done when the row has the target's commit, and `interrupted` when it
+hasn't. The container says which row that is (`Lifecycle.StartJobs`); the lifecycle knows only that it was adopted.
 
 ---
 

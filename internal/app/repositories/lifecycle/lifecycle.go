@@ -75,6 +75,7 @@ type Lifecycle interface {
 	Start() error
 	StartJobs(
 		ctx context.Context,
+		adopted domain.Namespace,
 	)
 	StopJobs(
 		ctx context.Context,
@@ -283,7 +284,9 @@ func isUninstalled(
 
 func (l *lifecycle) StartJobs(
 	ctx context.Context,
+	adopted domain.Namespace,
 ) {
+	l.settler.Adopted(adopted)
 	l.jobs.Start(ctx)
 }
 

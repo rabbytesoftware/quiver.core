@@ -44,6 +44,9 @@ type Settler interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) error
+	Adopted(
+		arrow domain.Namespace,
+	)
 }
 
 type settler struct {
@@ -55,6 +58,7 @@ type settler struct {
 	results *outcomes
 
 	manifests Manifests
+	adopted   domain.Namespace
 }
 
 func New(
@@ -275,14 +279,33 @@ func (s *settler) Record(
 	if err != nil {
 		return fmt.Errorf("update: read %s to record its version: %w", ns, err)
 	}
-	if row.Resolved.Commit != target.Commit {
+	isThere := row.Resolved.Commit == target.Commit
+	if !isThere && !s.isAdopted(ns) {
 		err = s.arrow.Advance(ctx, ns, target, s.manifests.Target(ns, target))
 	}
 	if err != nil {
 		return fmt.Errorf("update: advance %s: %w", ns, err)
 	}
 	s.forgetInstalled(ctx, ns)
-	return s.reconciled(ctx, ns)
+	if err := s.reconciled(ctx, ns); err != nil {
+		return err
+	}
+	if !isThere && s.isAdopted(ns) {
+		return fmt.Errorf("update of %s: it runs %s and not %s: %w", ns, row.Resolved.Ref, target.Ref, apperrors.ErrInterrupted)
+	}
+	return nil
+}
+
+func (s *settler) Adopted(
+	arrow domain.Namespace,
+) {
+	s.adopted = arrow.BareNamespace()
+}
+
+func (s *settler) isAdopted(
+	ns domain.Namespace,
+) bool {
+	return ns.BareNamespace() == s.adopted
 }
 
 func (s *settler) reconciled(
