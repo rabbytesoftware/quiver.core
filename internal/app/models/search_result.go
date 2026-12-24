@@ -47,3 +47,12 @@ type SearchResult struct {
 	Confidence     string
 	HostConfidence string
 }
+
+func FoundStars(
+	count int,
+) *int {
+	if count <= 0 {
+		return nil
+	}
+	return &count
+}

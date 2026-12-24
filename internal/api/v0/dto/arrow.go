@@ -1,6 +1,8 @@
 package dto
 
 import (
+	"time"
+
 	"github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
@@ -54,4 +56,13 @@ func ArrowEventDTOFrom(
 		Event:    "upserted",
 		ArrowDTO: ArrowDTOFrom(evt.Arrow),
 	}
+}
+
+func timestampOf(
+	at time.Time,
+) string {
+	if at.IsZero() {
+		return ""
+	}
+	return at.Format(time.RFC3339)
 }
