@@ -117,11 +117,14 @@ func (l *launch) prepare(
 	order domainRuntime.RunOrder,
 ) error {
 	op := methodOp(order.Method)
-	state, err := l.state(ctx, order.Namespace)
+	rt, err := l.runtimeOf(ctx, order.Namespace)
 	if err != nil {
 		return fmt.Errorf("prepare %s: %w", op, err)
 	}
-	if !state.CanBegin(order.Method) {
+	if rt != nil && rt.SideRun != nil {
+		return fmt.Errorf("prepare %s: %w", op, apperrors.NewMethodRunning(rt.SideRun.Method))
+	}
+	if state := stateOf(rt); !state.CanBegin(order.Method) {
 		return apperrors.NewStateViolation(op, string(state))
 	}
 	if _, err := l.assembler.Preview(ctx, order); err != nil {
@@ -130,15 +133,13 @@ func (l *launch) prepare(
 	return nil
 }
 
-func (l *launch) state(
-	ctx context.Context,
-	ns domain.Namespace,
-) (domain.ArrowState, error) {
-	rt, err := l.runtimeOf(ctx, ns)
-	if err != nil || rt == nil {
-		return domain.ArrowStateAbsent, err
+func stateOf(
+	rt *domainRuntime.ArrowRuntime,
+) domain.ArrowState {
+	if rt == nil {
+		return domain.ArrowStateAbsent
 	}
-	return rt.State, nil
+	return rt.State
 }
 
 func (l *launch) BeginInstall(
@@ -446,8 +447,8 @@ func (l *launch) stateViolation(
 	op string,
 	ns domain.Namespace,
 ) error {
-	state, _ := l.state(ctx, ns)
-	return apperrors.NewStateViolation(op, string(state))
+	rt, _ := l.runtimeOf(ctx, ns)
+	return apperrors.NewStateViolation(op, string(stateOf(rt)))
 }
 
 func methodOp(

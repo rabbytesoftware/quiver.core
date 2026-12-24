@@ -125,7 +125,7 @@ Every Begin* method follows the same pattern: call `Assemble(ctx, order)` to pro
 
 All three take the `domainRuntime.RunOrder` that `BeginInstall` and `BeginUpdate` take, and build the same request.
 
-- **`Prepare`** answers whether the run could start (state, variables, platform). It changes nothing and reserves no port.
+- **`Prepare`** answers whether the run could start (state, a method that runs beside the arrow, variables, platform). It changes nothing and reserves no port.
 - **`Fetch`** hands the request to the wizard's `Fetch`, which downloads its files into the order's holding folder.
 - **`FetchSize`** asks how big those files are.
 

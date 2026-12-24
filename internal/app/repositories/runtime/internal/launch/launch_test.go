@@ -695,6 +695,24 @@ func always(
 	}
 }
 
+func TestPrepare_AMethodRunsBeside_IsRefused(
+	t *testing.T,
+) {
+	beside := func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return &domainRuntime.ArrowRuntime{
+			Ref: ns, State: domain.ArrowStateReady, SideRun: &domainRuntime.Execution{Method: "backup"},
+		}, nil
+	}
+	order := domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodUninstall}
+
+	err := launch.New(newTestAsynxRuntime(t), successAssembler(), beside).Prepare(t.Context(), order)
+
+	require.ErrorIs(t, err, apperrors.ErrMethodRunning)
+}
+
 func TestPrepare_Fails(
 	t *testing.T,
 ) {
