@@ -11,7 +11,9 @@ import (
 )
 
 type emitting interface {
-	EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime
+	EmitEvent(
+		current *domainRuntime.ArrowRuntime,
+	) domainRuntime.ArrowRuntime
 }
 
 func TestPendingDepSync_IsCarriedThroughEveryCommand(

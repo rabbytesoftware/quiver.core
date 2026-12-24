@@ -13,8 +13,10 @@ type Runtime interface {
 	bracket.Runtime
 	settle.Runtime
 	deps.Runtime
-	OnRuntimeEnded(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
+	OnRuntimeEnded(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
 }

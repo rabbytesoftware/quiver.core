@@ -171,20 +171,26 @@ type Arrow interface {
 	Shutdown(
 		ctx context.Context,
 	) error
-	OnArrowAdded(fn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		arrow domain.Arrow,
-	) error) error
-	OnArrowUpdated(fn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		arrow *domain.Arrow,
-	) error) error
-	OnArrowRemoved(fn func(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error) error
+	OnArrowAdded(
+		fn func(
+			ctx context.Context,
+			ns domain.Namespace,
+			arrow domain.Arrow,
+		) error,
+	) error
+	OnArrowUpdated(
+		fn func(
+			ctx context.Context,
+			ns domain.Namespace,
+			arrow *domain.Arrow,
+		) error,
+	) error
+	OnArrowRemoved(
+		fn func(
+			ctx context.Context,
+			ns domain.Namespace,
+		) error,
+	) error
 }
 
 type arrowService struct {

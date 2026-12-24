@@ -180,7 +180,11 @@ func (m *MockArrow) Shutdown(ctx context.Context) error {
 }
 
 func (m *MockArrow) OnArrowAdded(
-	fn func(ctx context.Context, ns domain.Namespace, arrow domain.Arrow) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow domain.Arrow,
+	) error,
 ) error {
 	if m.OnArrowAddedFn != nil {
 		return m.OnArrowAddedFn(fn)
@@ -189,7 +193,11 @@ func (m *MockArrow) OnArrowAdded(
 }
 
 func (m *MockArrow) OnArrowUpdated(
-	fn func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow *domain.Arrow,
+	) error,
 ) error {
 	if m.OnArrowUpdatedFn != nil {
 		return m.OnArrowUpdatedFn(fn)
@@ -198,7 +206,10 @@ func (m *MockArrow) OnArrowUpdated(
 }
 
 func (m *MockArrow) OnArrowRemoved(
-	fn func(ctx context.Context, ns domain.Namespace) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error,
 ) error {
 	if m.OnArrowRemovedFn != nil {
 		return m.OnArrowRemovedFn(fn)

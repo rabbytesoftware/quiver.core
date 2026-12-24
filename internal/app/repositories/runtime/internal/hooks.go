@@ -271,37 +271,70 @@ func stampCatalog(
 
 type Hooks interface {
 	OnRuntimeEnded(
-		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
 	) error
 	OnRuntimeEndedDurable(
-		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
 	) error
 	OnRuntimeBegun(
-		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
 	) error
 	OnRuntimeRecovered(
-		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
 	) error
 	OnRuntimeDetached(
-		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
 	) error
 	OnRuntimePIDRecorded(
-		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
 	) error
 	OnRuntimeSurfaceSet(
-		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
 	) error
 	OnRuntimeOutdated(
-		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
 	) error
 	OnRuntimeOutdatedCleared(
-		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
 	) error
 	OnRuntimeStepAdvanced(
-		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
 	) error
 	OnRuntimePreinstalled(
-		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
 	) error
 }
 
@@ -316,7 +349,10 @@ func NewHooks(
 }
 
 func (h *hooks) OnRuntimeEnded(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	_, err := h.axRuntime.Subscribe(asynx.Topic("runtime.ended.*"), func(
 		ctx context.Context,
@@ -328,68 +364,101 @@ func (h *hooks) OnRuntimeEnded(
 }
 
 func (h *hooks) OnRuntimeEndedDurable(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	return h.onDurable("runtime.ended.*", fn)
 }
 
 func (h *hooks) OnRuntimeBegun(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	return h.onDurable("runtime.begun.*", fn)
 }
 
 func (h *hooks) OnRuntimeRecovered(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	return h.onDurable("runtime.recovered.*", fn)
 }
 
 func (h *hooks) OnRuntimeDetached(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	return h.onDurable("runtime.detached.*", fn)
 }
 
 func (h *hooks) OnRuntimePIDRecorded(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	return h.onDurable("runtime.pid_recorded.*", fn)
 }
 
 func (h *hooks) OnRuntimeSurfaceSet(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	return h.onDurable("runtime.surface_set.*", fn)
 }
 
 func (h *hooks) OnRuntimeOutdated(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	return h.onDurable("runtime.outdated.*", fn)
 }
 
 func (h *hooks) OnRuntimeOutdatedCleared(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	return h.onDurable("runtime.outdated_cleared.*", fn)
 }
 
 func (h *hooks) OnRuntimeStepAdvanced(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	return h.onDurable("runtime.step_advanced.*", fn)
 }
 
 func (h *hooks) OnRuntimePreinstalled(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	return h.onDurable("runtime.preinstalled.*", fn)
 }
 
 func (h *hooks) onDurable(
 	topic string,
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	return bind.OnEvent(h.axRuntime, asynx.Topic(topic), func(
 		ctx context.Context,

@@ -8,9 +8,15 @@ import (
 )
 
 type Commits interface {
-	Begin(ns domain.Namespace) bool
-	Done(ns domain.Namespace)
-	InFlight(ns domain.Namespace) bool
+	Begin(
+		ns domain.Namespace,
+	) bool
+	Done(
+		ns domain.Namespace,
+	)
+	InFlight(
+		ns domain.Namespace,
+	) bool
 	IsDraining() bool
 	Bound(
 		parent context.Context,
