@@ -191,6 +191,28 @@ func TestFollow_TextWasRemovedBeforeItWasRead_EndsAndSaysSo(
 	}
 }
 
+func TestFollow_TheOutputWasEmptiedWithinALetter_GoesOnFromTheNewBeginning(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		src  *source
+		want []string
+	}{
+		"something new is printed": {&source{text: "a\xc3......new", oldest: 8, finished: true, end: 11}, []string{"a", "\xc3new"}},
+		"nothing more is printed":  {&source{text: "a\xc3......", oldest: 8, finished: true, end: 2}, []string{"a", "\xc3"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			parts, ended := followed(t.Context(), tc.src, []byte("a\xc3"), 8)
+
+			assert.Equal(t, tc.want, collect(parts))
+			assert.NoError(t, <-ended)
+		})
+	}
+}
+
 func TestFollow_ReadingFailsLater_Ends(
 	t *testing.T,
 ) {

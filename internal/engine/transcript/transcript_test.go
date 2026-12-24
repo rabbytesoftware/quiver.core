@@ -458,6 +458,7 @@ func TestLimit_OlderHalfCannotBeKept_StillHolds(
 	write(t, file, "0123456789abcdefghij")
 
 	b.tick()
+	b.tick()
 
 	assertTail(t, b, key, 1, transcript.Excerpt{Run: "run-1", Truncated: true, Running: true})
 }

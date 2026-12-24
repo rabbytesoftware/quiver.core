@@ -58,18 +58,19 @@ type recording struct {
 
 	work sync.Mutex
 
-	mu       sync.Mutex
-	folder   string
-	label    label
-	older    string
-	stray    string
-	oldest   int64
-	passed   int64
-	base     int64
-	seen     int64
-	changed  chan struct{}
-	finished bool
-	end      int64
+	mu        sync.Mutex
+	folder    string
+	label     label
+	older     string
+	strays    []string
+	oldest    int64
+	olderEnd  int64
+	base      int64
+	seen      int64
+	hasFailed bool
+	changed   chan struct{}
+	finished  bool
+	end       int64
 }
 
 func Create(
@@ -144,7 +145,7 @@ func (r *recording) position() int64 {
 	if err != nil {
 		return r.base
 	}
-	return v.end
+	return v.positionOf(v.end)
 }
 
 func (r *recording) Folder() string {
@@ -197,6 +198,9 @@ func (r *recording) currentSize() (int64, error) {
 	info, err := os.Stat(filepath.Join(r.folder, r.name+currentSuffix))
 	if err != nil {
 		return 0, noFile(err)
+	}
+	if !info.Mode().IsRegular() {
+		return 0, errNotAFile
 	}
 	return info.Size(), nil
 }

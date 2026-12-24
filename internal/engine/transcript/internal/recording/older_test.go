@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -102,8 +103,10 @@ func filled(
 ) string {
 	t.Helper()
 	folder := t.TempDir()
+	written := time.Unix(1000, 0)
 	for name, text := range files {
 		put(t, folder, name, text)
+		require.NoError(t, os.Chtimes(filepath.Join(folder, name), written, written))
 	}
 	return folder
 }
@@ -156,6 +159,34 @@ func TestLoad_ACopyNobodyNeedsCannotBeEmptied_TheRunIsReadAndSaidToBeCut(
 	assert.Equal(t, recording.Kept{Text: []byte("0123456789ab"), Next: 12, Truncated: true}, last(t, rec, everything))
 	tick(t, rec)
 	assert.Equal(t, map[string]string{"one.log": "", "one.old": "23456789ab"}, filesIn(t, folder))
+}
+
+func TestTick_ACopyThatNobodyNeedsStays_TheLimitIsKeptAllTheSame(
+	t *testing.T,
+) {
+	const stale = "one.old-2"
+	folder := filled(t, map[string]string{"one.log": "0123456789ab"})
+	mend := inTheWay(t, folder, stale)
+	earlier := time.Unix(1, 0)
+	require.NoError(t, os.Chtimes(filepath.Join(folder, stale), earlier, earlier))
+	put(t, folder, "one.old", "")
+	rec, err := recording.Load(folder, "one", half)
+	require.NoError(t, err)
+	put(t, folder, "one.log", "0123456789abc")
+
+	hasTrimmed, err := rec.Tick()
+
+	require.ErrorContains(t, err, "recording: remove")
+	assert.True(t, hasTrimmed)
+	want := recording.Kept{Text: []byte("3456789abc"), Next: 13, Truncated: true}
+	assert.Equal(t, want, last(t, rec, everything))
+	again, err := recording.Load(folder, "one", half)
+	require.NoError(t, err)
+	want.Next = 10
+	assert.Equal(t, want, last(t, again, everything), "the one that stays is older than the older half")
+	mend()
+	remove(t, rec)
+	assert.Empty(t, filesIn(t, folder))
 }
 
 func TestLoad_OlderHalfLeadsOutside_Fails(

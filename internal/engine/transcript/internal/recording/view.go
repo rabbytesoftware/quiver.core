@@ -15,17 +15,43 @@ const (
 )
 
 type view struct {
-	folder string
-	name   string
-	older  string
-	oldest int64
-	passed int64
-	base   int64
-	end    int64
+	folder   string
+	name     string
+	older    string
+	oldest   int64
+	olderEnd int64
+	base     int64
+	end      int64
+}
+
+func (v view) split() int64 {
+	return v.olderEnd - v.oldest
 }
 
 func (v view) size() int64 {
-	return v.end - v.base
+	return v.end - v.split()
+}
+
+func (v view) hasGap() bool {
+	return v.olderEnd < v.base
+}
+
+func (v view) placeAt(
+	position int64,
+) int64 {
+	if position >= v.base {
+		return v.split() + position - v.base
+	}
+	return max(min(position, v.olderEnd)-v.oldest, 0)
+}
+
+func (v view) positionOf(
+	place int64,
+) int64 {
+	if place < v.split() {
+		return v.oldest + place
+	}
+	return v.base + place - v.split()
 }
 
 func (v view) startOf(
@@ -36,17 +62,17 @@ func (v view) startOf(
 	if err != nil {
 		return 0, err
 	}
-	return v.lastLines(min(max(start, part.From), end), end, part.Lines)
+	return v.lastLines(min(max(start, v.placeAt(part.From)), end), end, part.Lines)
 }
 
 func (v view) readable(
 	at int64,
 	end int64,
 ) (int64, error) {
-	if at <= v.oldest {
-		return v.oldest, nil
+	if at <= 0 {
+		return 0, nil
 	}
-	from := max(at-lookback, v.oldest)
+	from := max(at-lookback, 0)
 	window, err := v.read(from, min(at+block, end)-from)
 	if err != nil {
 		return 0, err
@@ -109,11 +135,11 @@ func (v view) read(
 	from int64,
 	limit int64,
 ) ([]byte, error) {
-	older, err := v.readHalf(v.older, from-v.oldest, min(limit, v.base-from))
+	older, err := v.readHalf(v.older, from, min(limit, v.split()-from))
 	if err != nil {
 		return nil, err
 	}
-	current, err := v.readHalf(currentSuffix, max(from, v.base)-v.base, limit-int64(len(older)))
+	current, err := v.readHalf(currentSuffix, max(from-v.split(), 0), limit-int64(len(older)))
 	if err != nil {
 		return nil, err
 	}

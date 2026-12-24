@@ -10,7 +10,7 @@ func (r *recording) Last(
 	if err != nil {
 		return Kept{}, err
 	}
-	end := max(min(v.end, part.To), v.oldest)
+	end := min(v.end, v.placeAt(part.To))
 	start, err := v.startOf(part, end)
 	if err != nil {
 		return Kept{}, err
@@ -19,8 +19,8 @@ func (r *recording) Last(
 	if err != nil {
 		return Kept{}, err
 	}
-	isCut := v.older != "" || v.passed > 0 || start > v.oldest
-	return Kept{Text: text, Next: start + int64(len(text)), Truncated: isCut}, nil
+	isCut := v.older != "" || v.hasGap() || start > 0
+	return Kept{Text: text, Next: v.positionOf(start + int64(len(text))), Truncated: isCut}, nil
 }
 
 func (r *recording) Read(
@@ -34,9 +34,13 @@ func (r *recording) Read(
 	if err != nil {
 		return nil, 0, err
 	}
-	from = max(from, v.oldest, v.passed)
-	text, err := v.read(from, min(limit, v.end-from))
-	return text, from, err
+	start, end := v.placeAt(from), v.end
+	isBeforeAGap := v.hasGap() && start < v.split()
+	if isBeforeAGap {
+		end = v.split()
+	}
+	text, err := v.read(start, min(limit, end-start))
+	return text, v.positionOf(start), err
 }
 
 func (r *recording) look() (view, error) {
@@ -46,17 +50,10 @@ func (r *recording) look() (view, error) {
 	}
 	isShorter := size < r.seen
 	if isShorter {
-		r.oldest, r.base = r.oldest+r.seen, r.base+r.seen
-		r.passed = r.base
+		r.base += r.seen
 	}
 	r.seen = size
-	return view{
-		folder: r.folder,
-		name:   r.name,
-		older:  r.older,
-		oldest: r.oldest,
-		passed: r.passed,
-		base:   r.base,
-		end:    r.base + size,
-	}, nil
+	v := view{folder: r.folder, name: r.name, older: r.older, oldest: r.oldest, olderEnd: r.olderEnd, base: r.base}
+	v.end = v.split() + size
+	return v, nil
 }

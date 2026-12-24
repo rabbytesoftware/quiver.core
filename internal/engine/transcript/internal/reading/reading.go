@@ -2,6 +2,7 @@ package reading
 
 import (
 	"context"
+	"slices"
 	"unicode/utf8"
 )
 
@@ -10,6 +11,7 @@ const partBytes = 64 << 10
 type follower struct {
 	source   Source
 	position int64
+	rest     []byte
 	parts    chan<- string
 }
 
@@ -20,9 +22,8 @@ func Follow(
 	next int64,
 	parts chan<- string,
 ) error {
-	f := &follower{source: source, position: next, parts: parts}
 	whole := wholeRunes(kept)
-	f.position -= int64(len(kept) - whole)
+	f := &follower{source: source, position: next, rest: kept[whole:], parts: parts}
 
 	if err := f.send(ctx, kept[:whole]); err != nil {
 		return err
@@ -68,27 +69,36 @@ func (f *follower) next(
 	if finished {
 		limit = min(limit, end-f.position)
 	}
-	if limit <= 0 {
-		return nil, nil
-	}
-
-	text, at, err := f.source.Read(f.position, limit)
+	text, err := f.read(limit)
 	if err != nil {
 		return nil, err
 	}
 
+	isTheLastOfIt := finished && (len(text) == 0 || f.position >= end)
+	text = slices.Concat(f.rest, text)
+	whole := wholeRunes(text)
+	if isTheLastOfIt {
+		whole = len(text)
+	}
+	f.rest = text[whole:]
+	return text[:whole], nil
+}
+
+func (f *follower) read(
+	limit int64,
+) ([]byte, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	text, at, err := f.source.Read(f.position, limit)
+	if err != nil {
+		return nil, err
+	}
 	if at > f.position {
 		return nil, ErrPassed
 	}
-	if finished {
-		text = text[:min(int64(len(text)), max(end-at, 0))]
-	}
-	whole := wholeRunes(text)
-	if finished && whole == 0 {
-		whole = len(text)
-	}
-	f.position = at + int64(whole)
-	return text[:whole], nil
+	f.position += int64(len(text))
+	return text, nil
 }
 
 func (f *follower) send(

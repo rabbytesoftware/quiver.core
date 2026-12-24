@@ -15,7 +15,7 @@ func (r *recording) Tick() (hasTrimmed bool, err error) {
 	if err != nil {
 		return false, ignoreMissing(err)
 	}
-	isUnmarked := v.passed > 0 && v.older == ""
+	isUnmarked := v.hasGap() && v.older == ""
 	if v.size() <= r.half && !isUnmarked {
 		return false, nil
 	}
@@ -44,39 +44,45 @@ func (r *recording) markCut(
 	if err := create(root, r.name+olderSuffix); err != nil {
 		return false, err
 	}
-	r.older, r.oldest = olderSuffix, r.base
+	r.older = olderSuffix
 	return true, nil
 }
 
 func (r *recording) trim(
 	root *os.Root,
 ) (hasTrimmed bool, err error) {
-	v, err := r.settleLocked(root)
+	settleErr := r.settleLocked(root)
+	hasTrimmed, err = r.startAnew(root)
+	return hasTrimmed, errors.Join(settleErr, err)
+}
+
+func (r *recording) startAnew(
+	root *os.Root,
+) (hasTrimmed bool, err error) {
+	v, err := r.lookLocked()
 	if err != nil || v.size() <= r.half {
 		return false, err
 	}
 	half, err := r.copyEnd(root, v)
+	isToBeDropped := r.hasFailed && v.size() >= 2*r.half
+	r.hasFailed = err != nil && !isToBeDropped
 	if err == nil {
 		return r.beginAfter(root, v, half)
 	}
 	err = fmt.Errorf("recording: older half: %w", err)
-	isBelowTheLimit := v.size() < 2*r.half
-	if isBelowTheLimit {
+	if !isToBeDropped {
 		return false, err
 	}
-	hasTrimmed, dropErr := r.beginAfterNothing(root)
+	hasTrimmed, dropErr := r.beginAfterNothing(root, v)
 	return hasTrimmed, errors.Join(err, dropErr)
 }
 
 func (r *recording) settleLocked(
 	root *os.Root,
-) (view, error) {
+) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.settle(root); err != nil {
-		return view{}, err
-	}
-	return r.look()
+	return r.settle(root)
 }
 
 func (r *recording) copyEnd(
@@ -91,7 +97,10 @@ func (r *recording) copyEnd(
 		return copied{}, err
 	}
 
-	half := copiedFrom(start - v.base)
+	half := copiedFrom(start - v.split())
+	if half.suffix == v.older {
+		return copied{}, errNameTaken
+	}
 	half.to, err = appendTo(root, r.name+copySuffix, r.name+currentSuffix, half.from, v.size()-half.from)
 	if err == nil {
 		err = root.Rename(r.name+copySuffix, r.name+half.suffix)
@@ -110,7 +119,7 @@ func (r *recording) beginAfter(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	r.stray = half.suffix
+	r.strays = append(r.strays, half.suffix)
 	v, err := r.look()
 	isEmptiedMeanwhile := v.base != before.base
 	if err != nil || isEmptiedMeanwhile {
@@ -125,19 +134,21 @@ func (r *recording) beginAfter(
 
 func (r *recording) beginAfterNothing(
 	root *os.Root,
+	before view,
 ) (hasTrimmed bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	v, err := r.look()
-	if err != nil {
+	isEmptiedMeanwhile := v.base != before.base
+	if err != nil || isEmptiedMeanwhile {
 		return false, err
 	}
 	nothing := copiedFrom(v.size())
 	if err := create(root, r.name+nothing.suffix); err != nil {
 		return false, err
 	}
-	r.stray = nothing.suffix
+	r.strays = append(r.strays, nothing.suffix)
 	return r.begin(root, nothing)
 }
 
@@ -148,8 +159,8 @@ func (r *recording) begin(
 	if err := empty(root, r.name+currentSuffix); err != nil {
 		return false, errors.Join(err, r.settle(root))
 	}
-	r.oldest, r.base = r.base+half.from, r.base+half.to
-	r.older, r.stray = half.suffix, ""
+	r.replaceOlder(half.suffix)
+	r.oldest, r.olderEnd, r.base = r.base+half.from, r.base+half.to, r.base+half.to
 	r.seen = 0
 	return true, r.settle(root)
 }

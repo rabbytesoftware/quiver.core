@@ -3,38 +3,32 @@ package recording
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestCopiedIn_KnowsItsRunAndWhereItBegan(
+func TestCopiesIn_AreThoseOfTheRunAndTheNewestIsLast(
 	t *testing.T,
 ) {
-	tests := map[string]struct {
-		file    string
-		want    copied
-		isThere bool
-	}{
-		"a copy":                {"one.old-12", copied{suffix: ".old-12", from: 12, to: 16}, true},
-		"the older half itself": {"one.old", copied{}, false},
-		"no number":             {"one.old-x", copied{}, false},
-		"another run's":         {"two.old-12", copied{}, false},
+	root := rootWith(t, "text")
+	at := time.Unix(1000, 0)
+	for name, written := range map[string]time.Time{
+		"one.old": at, "one.old-x": at, "two.old-12": at, "one.old-12": at.Add(time.Hour), "one.old-40": at,
+	} {
+		require.NoError(t, root.WriteFile(name, []byte("kept"), 0o600))
+		require.NoError(t, root.Chtimes(name, written, written))
 	}
-	for name, tc := range tests {
-		t.Run(name, func(
-			t *testing.T,
-		) {
-			root := rootWith(t, "text")
-			require.NoError(t, root.WriteFile(tc.file, []byte("kept"), 0o600))
 
-			found, isThere, err := copiedIn(root, "one")
+	found, err := copiesIn(root, "one")
 
-			require.NoError(t, err)
-			assert.Equal(t, tc.isThere, isThere)
-			assert.Equal(t, tc.want, found)
-		})
+	require.NoError(t, err)
+	want := []copied{
+		{suffix: ".old-40", from: 40, to: 44, at: at},
+		{suffix: ".old-12", from: 12, to: 16, at: at.Add(time.Hour)},
 	}
+	assert.Equal(t, want, found)
 }
 
 func printed(
@@ -64,7 +58,7 @@ func TestBeginAfter_WhatWasPrintedMeanwhile_IsKeptToo(
 	kept, err := root.ReadFile("one.old")
 	require.NoError(t, err)
 	assert.Equal(t, "23456789abcd", string(kept))
-	assert.Equal(t, []int64{2, 14}, []int64{r.oldest, r.base})
+	assert.Equal(t, []int64{2, 14, 14}, []int64{r.oldest, r.olderEnd, r.base})
 }
 
 func TestBeginAfter_WhatWasPrintedMeanwhileCannotBeKept_NothingIsDropped(
@@ -80,7 +74,8 @@ func TestBeginAfter_WhatWasPrintedMeanwhileCannotBeKept_NothingIsDropped(
 	left, err := root.ReadFile("one.log")
 	require.NoError(t, err)
 	assert.Equal(t, "0123456789ab", string(left))
-	assert.Equal(t, []string{"", ""}, []string{r.older, r.stray})
+	assert.Empty(t, r.older)
+	assert.Empty(t, r.strays)
 }
 
 func TestBeginAfter_TheProgramEmptiedItsOutputMeanwhile_TheCopyIsLeftOut(
@@ -100,8 +95,9 @@ func TestBeginAfter_TheProgramEmptiedItsOutputMeanwhile_TheCopyIsLeftOut(
 	left, err := root.ReadFile("one.log")
 	require.NoError(t, err)
 	assert.Equal(t, "new", string(left))
-	assert.Equal(t, []int64{12, 12, 3}, []int64{r.base, r.passed, r.seen})
-	assert.Equal(t, []string{"", ""}, []string{r.older, r.stray})
+	assert.Equal(t, []int64{0, 12, 3}, []int64{r.olderEnd, r.base, r.seen})
+	assert.Empty(t, r.older)
+	assert.Empty(t, r.strays)
 }
 
 func TestTrim_TheProgramEmptiedItsOutputSinceTheLook_IsLeftAsItIs(
@@ -114,8 +110,26 @@ func TestTrim_TheProgramEmptiedItsOutputSinceTheLook_IsLeftAsItIs(
 
 	require.NoError(t, err)
 	assert.False(t, hasTrimmed)
-	assert.Equal(t, []int64{12, 12, 3}, []int64{r.base, r.passed, r.seen})
+	assert.Equal(t, []int64{0, 12, 3}, []int64{r.olderEnd, r.base, r.seen})
 	left, err := root.ReadFile("one.log")
 	require.NoError(t, err)
 	assert.Equal(t, "new", string(left))
+}
+
+func TestBeginAfterNothing_TheProgramEmptiedItsOutputMeanwhile_KeepsWhatIsNew(
+	t *testing.T,
+) {
+	r, root := printed(t, "0123456789abcdefghij")
+	v, err := r.look()
+	require.NoError(t, err)
+	require.NoError(t, root.WriteFile("one.log", []byte("new"), 0o600))
+
+	hasTrimmed, err := r.beginAfterNothing(root, v)
+
+	require.NoError(t, err)
+	assert.False(t, hasTrimmed)
+	left, err := root.ReadFile("one.log")
+	require.NoError(t, err)
+	assert.Equal(t, "new", string(left))
+	assert.Empty(t, r.strays)
 }
