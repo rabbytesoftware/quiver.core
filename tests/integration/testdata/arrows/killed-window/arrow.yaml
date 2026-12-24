@@ -23,7 +23,7 @@ targets:
             title: Window
       stop:
         - type: run
-          command: sleep 3600
+          command: echo saving; sleep 3600
           title: Save
     methods:
       backup:
