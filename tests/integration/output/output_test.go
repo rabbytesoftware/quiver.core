@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/suite"
 
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
@@ -69,18 +70,23 @@ func (p *printer) follow(
 	p.s.Require().NoError(conn.SetReadDeadline(time.Now().Add(patience)))
 
 	events := make(chan outputdto.EventDTO)
-	go func() {
-		defer close(events)
-		for {
-			_, message, err := conn.ReadMessage()
-			var event outputdto.EventDTO
-			if err != nil || json.Unmarshal(message, &event) != nil {
-				return
-			}
-			events <- event
-		}
-	}()
+	go passOn(conn, events)
 	return events
+}
+
+func passOn(
+	conn *websocket.Conn,
+	events chan<- outputdto.EventDTO,
+) {
+	defer close(events)
+	for {
+		_, message, err := conn.ReadMessage()
+		var event outputdto.EventDTO
+		if err != nil || json.Unmarshal(message, &event) != nil {
+			return
+		}
+		events <- event
+	}
 }
 
 func textOf(

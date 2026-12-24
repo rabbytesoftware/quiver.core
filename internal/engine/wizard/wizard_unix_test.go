@@ -38,6 +38,7 @@ func patienceIs(
 func tickerWithPatience(
 	isOver bool,
 ) wizrt.Ticker {
+	stop := func() {}
 	return func(
 		every time.Duration,
 	) (<-chan time.Time, func()) {
@@ -45,11 +46,11 @@ func tickerWithPatience(
 			return wizrt.NewTicker(every)
 		}
 		if !isOver {
-			return nil, func() {}
+			return nil, stop
 		}
 		expired := make(chan time.Time)
 		close(expired)
-		return expired, func() {}
+		return expired, stop
 	}
 }
 
