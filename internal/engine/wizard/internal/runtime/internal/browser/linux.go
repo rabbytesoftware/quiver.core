@@ -21,6 +21,8 @@ const (
 	replaced     = " (deleted)"
 )
 
+var ofTheSystem = []string{"/bin", "/usr/bin", "/usr/local/bin", "/usr/lib", "/usr/lib64", "/usr/libexec"}
+
 type installed struct {
 	launcher launcher
 	table    fs.FS
@@ -101,7 +103,7 @@ func programOf(
 }
 
 func sharedFolders() []string {
-	folders := append(filepath.SplitList(os.Getenv("PATH")), "/bin", "/usr/bin", "/usr/local/bin")
+	folders := append(filepath.SplitList(os.Getenv("PATH")), ofTheSystem...)
 	shared := make([]string, 0, len(folders))
 	for _, folder := range folders {
 		resolved, err := filepath.EvalSymlinks(folder)

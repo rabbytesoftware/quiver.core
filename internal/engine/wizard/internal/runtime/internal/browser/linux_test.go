@@ -112,6 +112,16 @@ func TestFindIn_AScriptOnThePath_GoesByItsWholeName(
 	assert.False(t, theirs.isIt(proclist.Entry{Path: filepath.Join(d.bin, "sleep")}), "a folder on the PATH is everybody's")
 }
 
+func TestIsItsProgram_AFolderOfTheSystem_IsEverybodys(
+	t *testing.T,
+) {
+	t.Setenv("PATH", "")
+	theirs := installed{launcher: launcher{program: "/usr/lib/browser"}, shared: sharedFolders()}
+
+	assert.True(t, theirs.isItsProgram("/usr/lib/browser"))
+	assert.False(t, theirs.isItsProgram("/usr/lib/other"))
+}
+
 func TestFindIn_StartedByTheDesktop_IsToldByItsSurroundings(
 	t *testing.T,
 ) {
