@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
 )
 
@@ -224,6 +226,25 @@ func (s *store) WorkDir(
 	return dir, nil
 }
 
+func (s *store) Usage(
+	ctx context.Context,
+	ns domain.Namespace,
+) (diskusage.Usage, error) {
+	if err := ns.Validate(); err != nil {
+		return diskusage.Usage{}, ErrInvalidNamespace
+	}
+	dir, err := s.namespacePath(ns)
+	if err != nil {
+		return diskusage.Usage{}, err
+	}
+	begun := s.clock().UTC()
+	bytes, files, err := fns.Footprint(ctx, dir)
+	if err != nil {
+		return diskusage.Usage{}, fmt.Errorf("workdir usage %s: %w", ns, err)
+	}
+	return diskusage.Usage{Bytes: bytes, Files: files, MeasuredAt: begun}, nil
+}
+
 func (s *store) GetArrow(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -366,6 +387,17 @@ func (s *store) SearchArrows(
 		return nil, err
 	}
 	return rows, nil
+}
+
+func (s *store) FindStars(
+	_ context.Context,
+	ns domain.Namespace,
+) (stars *int, err error) {
+	err = s.withIndex(func(i *index) error {
+		stars, err = i.findStars(ns, s.clock())
+		return err
+	})
+	return stars, err
 }
 
 func (s *store) ForgetArrow(

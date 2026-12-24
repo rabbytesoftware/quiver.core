@@ -56,6 +56,8 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 | `arrow.installed.*` | `projectInstallStamp` | — | Read-model write (stamps `InstalledAt`) + broadcast |
 | `arrow.uninstalled.*` | `projectInstallStamp` | — | Read-model write (clears `InstalledAt`) + broadcast |
 | `arrow.available_checked.*` | `projectVersionCheck` | — | Read-model write (`Available`) + broadcast |
+| `arrow.stars_checked.*` | `projectStars` | — | Read-model write (`Stars`, `StarsCheckedAt`) + broadcast |
+| `arrow.measured.*` | `projectMeasured` | — | Read-model write (`Usage`) + broadcast |
 | `arrow.user_installed.*` | `projectUsage` | — | Read-model write (`UserInstalled`) + broadcast |
 | `arrow.last_used.*` | `projectUsage` | — | Read-model write (`LastUsedAt`) + broadcast |
 | `OnForget` | `projectForgotten` | — | Read-model delete, then `OnArrowRemoved` callbacks, vault `DeleteWorkDir`, broadcast (removed) |
@@ -64,6 +66,21 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 - **A forgotten arrow** goes the other way round. Its row goes first, because an arrow may be readable only while its dependency edges exist, and the edges go once nothing can read it. If the row can't be deleted, nothing after it runs. The removal is announced last.
 - **`Add` and `Remove`** return after these steps and not only after the write. The caller's next move is to install the arrow, and that reads the edges the event produced: returning earlier would let an arrow be removed while another still needs it.
 - **`MarkInstalled`, `MarkUninstalled` and `MarkLastUsed`** don't wait. They are sent while a run ends, and waiting there could close a circle between the two aggregates' workers.
+
+**Measuring** (`arrow/internal/measuring`) counts what an arrow's own folder takes. `MeasureUsage` only reads, and `RecordUsage` is what sends `arrow.measured`:
+
+- One walk of the folder serves everybody who asks for the same arrow while it runs. Somebody who leaves doesn't stop it for the others, and the last one to leave does.
+- `RecordUsage` never joins a walk that already runs. A client may have begun that one while the arrow was still being updated, and its count would then be of a half-updated folder.
+- `Shutdown` cancels every walk and starts no other. The wait for them shares the half of the time that is left with the star check below. A number lost that way comes back after the next install or update, and `GET /v0/arrow/{ns}/usage` measures again whenever it is asked.
+
+**The star check** (`arrow/internal/starcheck`) is what sends `arrow.stars_checked`:
+
+- Opening the page of an arrow in the library (`GetDetail`) starts one in the background when the row's number is older than `arrows.star_ttl` (default `24h`). The page doesn't wait for it. A list never starts one, and an arrow that isn't in the library asks nothing.
+- One request serves every row of the repository, and pages opened at the same time share it. A row added later takes the number the others have. A fork is a repository of its own.
+- A repository is asked at most once per `arrows.star_ttl`, whether it answers or not.
+- An arrow without a number of its own shows what the repository's other rows have, or else what a search found (`vault.FindStars`). When neither knows, there is no number: never 0.
+- The rows of one repository are read by themselves (`store.ListRepository`), so an arrow without a number doesn't cost a read of the whole catalog.
+- `Shutdown` starts no new check and ends the running ones, which then record nothing: the arrow is asked for again the next time its page is opened. It waits for them for at most half of the time it was given, so the event store always has the other half to drain. A host that doesn't answer can't hold it, because a request for a repository's metadata lets its caller leave while the answer is still on its way to the provider's cache.
 
 The graph repository has no subscription of its own: its edges are written by the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks the repositories container wires (see [Use-Case Wiring](#use-case-wiring)).
 
@@ -113,6 +130,7 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 | Source callback | Reaction |
 |---|---|
 | `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — cascades stops/uninstalls of orphaned dependencies (see [usecases.md § Stop Cascade](usecases.md)) and hands an update's end to the settling |
+| `Runtime.OnRuntimeEnded` | `keepusage` (`container.go::wireUsage`) — after an `_install` or `_update` that succeeded, has the arrow's folder measured and recorded (`Arrow.RecordUsage`). It runs in the background: a walk of a big folder inside the subscriber would hold every later event of that runtime, and waiting there for the arrow aggregate could close a circle between the two aggregates' workers. The container's shutdown ends and waits for it after the runtime drained and before the arrow store closes |
 
 `OnRuntimeEnded` is the linchpin of the stop and uninstall cascades. It dispatches on `rt.LastReturn.Method`:
 

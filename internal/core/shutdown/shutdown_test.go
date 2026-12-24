@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -311,4 +312,34 @@ func TestCloseAll_NoClosers_DoesNothing(t *testing.T) {
 
 func TestDiscardTimeout_IsPositive(t *testing.T) {
 	assert.Positive(t, shutdown.DiscardTimeout)
+}
+
+func TestShare_IsAPartOfWhatIsLeft(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		half, end := shutdown.Share(ctx, 2)
+		defer end()
+
+		deadline, ok := half.Deadline()
+		assert.True(t, ok)
+		assert.Equal(t, 5*time.Second, time.Until(deadline))
+	})
+}
+
+func TestShare_WithoutADeadlineEndsWithItsParent(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(context.Background())
+	share, end := shutdown.Share(ctx, 2)
+	defer end()
+	_, bounded := share.Deadline()
+
+	cancel()
+
+	assert.False(t, bounded)
+	assert.ErrorIs(t, share.Err(), context.Canceled)
 }

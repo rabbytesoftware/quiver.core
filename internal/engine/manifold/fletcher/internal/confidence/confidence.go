@@ -29,21 +29,15 @@ func Assess(
 	rolling bool,
 ) Assessment {
 	kept, dropped := consistent(picks)
-	var raised []string
-	for platform, pick := range kept {
-		raised = append(raised, pickWarnings(platform, pick)...)
-	}
-	if dropped {
-		raised = append(raised, WarningNameMismatch)
-	}
-	if rolling {
-		raised = append(raised, WarningUnpinnedRollingTag)
-	}
-	warnings := ordered(raised)
+	general := generalWarnings(kept, dropped, rolling)
+	platforms := assessPlatforms(kept, general)
+	warnings := ordered(slices.Concat(platformWarnings(platforms), general))
 	return Assessment{
-		Level:    levelOf(len(kept), warnings),
-		Warnings: warnings,
-		Picks:    kept,
+		Level:           levelOf(len(kept), warnings),
+		Warnings:        warnings,
+		Platforms:       platforms,
+		GeneralWarnings: general,
+		Picks:           kept,
 	}
 }
 
@@ -88,9 +82,6 @@ func pickWarnings(
 	}
 	if isUnverifiedWindowsExe(platform, pick) {
 		warnings = append(warnings, WarningWindowsExeUnverified)
-	}
-	if !pick.NameMatch {
-		warnings = append(warnings, WarningNameMismatch)
 	}
 	return warnings
 }

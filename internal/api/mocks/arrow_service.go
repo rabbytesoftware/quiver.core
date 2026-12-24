@@ -5,6 +5,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 )
 
 type ArrowService struct {
@@ -35,14 +36,10 @@ type ArrowService struct {
 	ValidateManifestErr    error
 	ListChannelsResult     []models.ChannelInfo
 	ListChannelsErr        error
-
-	// AddCalls records the namespace each Add was called with.
-	AddCalls []domain.Namespace
-	// UpdateCalls records the namespace each Update was called with.
-	UpdateCalls []domain.Namespace
-	// AdoptInstalledCalls records the arguments each AdoptInstalled was
-	// called with.
-	AdoptInstalledCalls []AdoptInstalledCall
+	MeasureUsageFn         func(ctx context.Context, ns domain.Namespace) (diskusage.Usage, error)
+	AddCalls               []domain.Namespace
+	UpdateCalls            []domain.Namespace
+	AdoptInstalledCalls    []AdoptInstalledCall
 }
 
 // AdoptInstalledCall is one recorded AdoptInstalled call.
@@ -161,4 +158,11 @@ func (m *ArrowService) ListChannels(
 	_ domain.Namespace,
 ) ([]models.ChannelInfo, error) {
 	return m.ListChannelsResult, m.ListChannelsErr
+}
+
+func (m *ArrowService) MeasureUsage(
+	ctx context.Context,
+	ns domain.Namespace,
+) (diskusage.Usage, error) {
+	return m.MeasureUsageFn(ctx, ns)
 }

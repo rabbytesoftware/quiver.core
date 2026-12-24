@@ -784,6 +784,71 @@
                 }
             }
         },
+        "/arrow/{ns}/usage": {
+            "get": {
+                "description": "Counts the bytes and files of the arrow's own folder now and answers with the result. Nothing is stored: the usage on the arrow detail changes after an install, an update or a switch.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "arrows"
+                ],
+                "summary": "Measure an arrow's folder",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.QueryResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/disk.UsageDTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "The arrow is not installed",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/auth/devices": {
             "get": {
                 "description": "Reachable only from the daemon's own host, and only when the daemon is bound to tcp://.",
@@ -2057,6 +2122,44 @@
                 }
             }
         },
+        "/system/platform": {
+            "get": {
+                "description": "Names the machine this daemon runs on as os/architecture, the same names a manifest's targets and compatible_os use.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Read the daemon's platform",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.QueryResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/platform.DTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/system/shutdown": {
             "post": {
                 "description": "Asks the daemon to leave through its graceful shutdown sequence, the same one a SIGTERM takes it through, and answers before it is gone with the process to wait for: its pid, executable and arguments. A caller that wants to replace the daemon waits for that pid and the socket to disappear, then starts the same command again.\n\nMeant for a local caller (quiver self-update). Over tcp:// it needs a bearer token like every other route.",
@@ -2157,6 +2260,20 @@
         }
     },
     "definitions": {
+        "assessment.Assessment": {
+            "type": "object",
+            "properties": {
+                "confidence": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "config.API": {
             "type": "object",
             "properties": {
@@ -2188,6 +2305,9 @@
                     "minimum": 1
                 },
                 "self_update_channel": {
+                    "type": "string"
+                },
+                "star_ttl": {
                     "type": "string"
                 },
                 "version_check_interval": {
@@ -2392,8 +2512,20 @@
                 "confidence": {
                     "type": "string"
                 },
+                "general_warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "name": {
                     "type": "string"
+                },
+                "platforms": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/assessment.Assessment"
+                    }
                 },
                 "warnings": {
                     "type": "array",
@@ -3966,6 +4098,14 @@
                 "ProtocolUDP",
                 "ProtocolTCPUDP"
             ]
+        },
+        "platform.DTO": {
+            "type": "object",
+            "properties": {
+                "platform": {
+                    "type": "string"
+                }
+            }
         },
         "platform.InferenceDTO": {
             "type": "object",

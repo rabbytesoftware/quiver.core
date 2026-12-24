@@ -160,6 +160,13 @@ func (m *countingManifold) ResolveArrowAtCommit(
 	return arrow, raw, filename, nil
 }
 
+func (m *countingManifold) RepoMetadata(
+	_ context.Context,
+	ns domain.Namespace,
+) (domain.RepoMetadata, error) {
+	return domain.RepoMetadata{}, fmt.Errorf("manifold: no repo metadata of %s", ns)
+}
+
 func (m *countingManifold) counts() (resolves, parses int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

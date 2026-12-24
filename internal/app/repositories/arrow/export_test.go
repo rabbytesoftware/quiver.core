@@ -9,6 +9,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 func NewTestable(
@@ -18,7 +19,7 @@ func NewTestable(
 	m manifold.Manifold,
 	opts ...Option,
 ) Arrow {
-	return newService(r, axArrow, v, m, resolveOptions(opts))
+	return newService(r, axArrow, orEmpty(v), m, resolveOptions(opts))
 }
 
 func NewTestableProjecting(
@@ -29,7 +30,7 @@ func NewTestableProjecting(
 	hub apphub.WebSocketHub,
 	opts ...Option,
 ) (Arrow, error) {
-	s := newService(r, axArrow, v, m, resolveOptions(opts))
+	s := newService(r, axArrow, orEmpty(v), m, resolveOptions(opts))
 
 	hooks, err := arrowinternal.RegisterReactions(axArrow, r, v, hub)
 	if err != nil {
@@ -38,4 +39,13 @@ func NewTestableProjecting(
 	s.Hooks = hooks
 
 	return s, nil
+}
+
+func orEmpty(
+	v vault.Vault,
+) vault.Vault {
+	if v == nil {
+		return &mocks.Vault{}
+	}
+	return v
 }

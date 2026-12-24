@@ -63,12 +63,14 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 | `MarkUninstalled` | `arrow.uninstalled.<ns>` | yes | `current != nil` | namespace |
 | `MarkLastUsed` | `arrow.last_used.<ns>` | yes | `current != nil` | namespace |
 | `RecordAvailable` | `arrow.available_checked.<ns>` | yes | `current != nil` and `current.Resolved` equals the `Resolved` the answer was judged against | namespace |
+| `RecordStars` | `arrow.stars_checked.<ns>` | yes | `current != nil` and its last star check is not later than this one | namespace |
+| `RecordUsage` | `arrow.measured.<ns>` | yes | `current != nil`, installed, with another number of bytes or files than this one, not measured later than this | namespace |
 | `RefreshManifest` | `arrow.manifest_refreshed.<ns>` | yes | `current != nil` | namespace |
 | `AdvanceArrow` | `arrow.advanced.<ns>` | yes | `current != nil` | namespace |
 
 ### `AddArrow` (`arrow.added`)
 
-Triggered when the app layer has resolved the selector against the remote, fetched the manifest at the target commit, and parsed it into the domain model — or, for an adoption, parsed manifest bytes it already holds. The command writes a fresh `Arrow` aggregate carrying meta, variables, netbridge port definitions, the per-OS targets map, the readme, the user-install flag, the `SelectorKind` and the initial `Resolved`. It rejects re-adding an existing aggregate; if the aggregate already exists the repository instead emits `SetUserInstalled` so a transitive dependency that the user later requests directly is promoted in place.
+Triggered when the app layer has resolved the selector against the remote, fetched the manifest at the target commit, and parsed it into the domain model — or, for an adoption, parsed manifest bytes it already holds. The command writes a fresh `Arrow` aggregate carrying meta, variables, netbridge port definitions, the per-OS targets map, the readme, the user-install flag, the `SelectorKind`, the initial `Resolved`, and the stars already known with the time they were checked (another row of the repository has them, or a search found them). It rejects re-adding an existing aggregate; if the aggregate already exists the repository instead emits `SetUserInstalled` so a transitive dependency that the user later requests directly is promoted in place.
 
 ### `Retarget` (`arrow.retargeted`)
 
@@ -80,7 +82,9 @@ Writes the row of another version of an arrow that is already in the library. `A
 | `Resolved` | `target` |
 | `SelectorKind` | The new selector, classified against a ref snapshot |
 | `UserInstalled`, `InstalledAt`, `LastUsedAt` | The old row |
+| `Stars`, `StarsCheckedAt` | The old row: both versions are of one repository |
 | `Available` | Nil: nothing newer was looked for |
+| `Usage` | Nil: the folder is measured again once the new version is in it |
 | `SwitchedFrom` | The old row's namespace |
 
 Asking again for a switch that already wrote its row changes nothing and succeeds, also once the old row is gone: `SwitchedFrom` and `Resolved` say it is the same one. Any other row under the new name is `ErrAlreadyExists`. A target without a commit, the same version, or another repository is `ErrInvalidNamespace`; an old row that isn't there is `ErrNotFound`. A new field of `domain.Arrow` has to be given a row in this table, and a test fails until it is.
@@ -91,7 +95,7 @@ Promotes an existing arrow to user-installed status without mutating any other f
 
 ### `MarkInstalled` / `MarkUninstalled` (`arrow.installed` / `arrow.uninstalled`)
 
-Stamp and clear `InstalledAt`. Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering.
+Stamp and clear `InstalledAt`. Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. An uninstall also forgets `Usage`, since there is nothing left to measure. It leaves everything else: `UserInstalled` records the wish to keep the arrow in the catalog, which an uninstall doesn't take back.
 
 ### `MarkLastUsed` (`arrow.last_used`)
 
@@ -100,6 +104,20 @@ Stamps `LastUsedAt` after an `_execute` run completes successfully.
 ### `RecordAvailable` (`arrow.available_checked`)
 
 Records what a version check found ahead of the row (`Available`), or clears it (nil) when the row is current. The command carries the `Resolved` the check judged against, and validation refuses it when the row has moved since — an update committed between the check and the write — so an answer about a version the row has already left is never recorded. The repository re-reads and re-judges a refused write a bounded number of times, and never sends one when the answer is unchanged.
+
+### `RecordStars` (`arrow.stars_checked`)
+
+Records what a star check learned (`Stars`) and when (`StarsCheckedAt`). One is sent for each row of the repository, so every version shows the same number. A check that got no answer sends the old number with its own time, which is what keeps a host that refuses from being asked again the same day. Validation refuses an answer older than the one the row has.
+
+### `RecordUsage` (`arrow.measured`)
+
+Records how much space the arrow's own folder takes (`Usage`: bytes, files, and when they were counted). Sent after an install or an update that ended well. Validation refuses three things, and a refusal is not an error for the sender:
+
+- A number that didn't change. Measuring the same folder twice is one event.
+- A number whose count began before the one the row has.
+- A number for a row that isn't installed: the arrow may have been uninstalled while its folder was being counted.
+
+Every other command keeps the number, except `MarkUninstalled`.
 
 ### `RefreshManifest` (`arrow.manifest_refreshed`)
 

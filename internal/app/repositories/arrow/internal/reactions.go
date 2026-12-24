@@ -40,6 +40,8 @@ func RegisterReactions(
 		{"arrow.installed.*", r.projectInstallStamp},
 		{"arrow.uninstalled.*", r.projectInstallStamp},
 		{"arrow.available_checked.*", r.projectVersionCheck},
+		{"arrow.stars_checked.*", r.projectStars},
+		{"arrow.measured.*", r.projectMeasured},
 		{"arrow.user_installed.*", r.projectUsage},
 		{"arrow.last_used.*", r.projectUsage},
 	}
@@ -135,6 +137,20 @@ func (r *reactions) projectVersionCheck(
 }
 
 func (r *reactions) projectUsage(
+	ctx context.Context,
+	evt asynxModels.Event[domain.Arrow],
+) error {
+	return r.project(ctx, evt.Aggregate, nil)
+}
+
+func (r *reactions) projectStars(
+	ctx context.Context,
+	evt asynxModels.Event[domain.Arrow],
+) error {
+	return r.project(ctx, evt.Aggregate, nil)
+}
+
+func (r *reactions) projectMeasured(
 	ctx context.Context,
 	evt asynxModels.Event[domain.Arrow],
 ) error {

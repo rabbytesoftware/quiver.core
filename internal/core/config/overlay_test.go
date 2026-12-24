@@ -134,7 +134,9 @@ func TestSaveAt_OverwritesPreviousOverlay(t *testing.T) {
 	assert.Equal(t, "48h", got.Vault.TTL)
 }
 
-func TestSaveAt_EveryFieldRoundTrips(t *testing.T) {
+func TestSaveAt_EveryFieldRoundTrips(
+	t *testing.T,
+) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 
 	want := ConfigData{
@@ -150,6 +152,7 @@ func TestSaveAt_EveryFieldRoundTrips(t *testing.T) {
 			AutoRetry:            ArrowAutoRetry{Enabled: false, Retries: 7},
 			VersionCheckTTL:      "2h",
 			VersionCheckInterval: "3h",
+			StarTTL:              "12h",
 			ExtractMaxBytes:      1073741824,
 		},
 		Search: Search{

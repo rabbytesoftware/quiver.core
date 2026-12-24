@@ -122,7 +122,26 @@ func (s *SearchSuite) TestSearch_Query_CatalogWinsTheCollision() {
 	s.Equal(fixtureNS("search-lumen"), results[0].Namespace)
 	s.True(results[0].Installed, "the catalog row wins the collision")
 	s.Equal(models.ProvenanceInstalled, results[0].Provenance)
-	s.Equal(new(0), results[0].Stars, "the vault row contributes nothing, not even its stars")
+	s.Equal(new(99), results[0].Stars, "the row learned the search's number when it was added")
+
+	library, listStatus := tc.List()
+	s.Equal(http.StatusOK, listStatus)
+	s.Require().Len(library, 1)
+	s.Equal(new(99), library[0].Stars)
+}
+
+func (s *SearchSuite) TestSearch_Query_UnknownStarsAreLeftOut() {
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	ns := kit.NSFor("quiver-test/search-lumen", "v1")
+	s.Require().Equal(http.StatusCreated, tc.Add(ns))
+	env.WaitForArrow(s.T(), ns, catalogWait)
+
+	results, status := tc.Search("lumen", kit.SearchParams{})
+
+	s.Equal(http.StatusOK, status)
+	s.Require().Len(results, 1)
+	s.Nil(results[0].Stars)
 }
 
 func (s *SearchSuite) TestSearch_Query_RefsCollapseOntoOneResult() {

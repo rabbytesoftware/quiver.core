@@ -10,24 +10,28 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
 func stableArrow() domain.Arrow {
 	return domain.Arrow{
-		Namespace:     "github.com/u/r@stable",
-		ArrowMeta:     domain.ArrowMeta{Name: "Stable"},
-		Variables:     []domain.Variable{{Name: "OLD"}},
-		Netbridge:     []netbridge.PortDef{{Name: "old"}},
-		Targets:       map[domain.OS]domain.Target{domain.OSLinuxAMD64: {}},
-		Readme:        "the old one",
-		InstalledAt:   time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC),
-		UserInstalled: true,
-		LastUsedAt:    time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC),
-		SelectorKind:  domain.SelectorChannel,
-		Resolved:      domain.Resolved{Ref: "v1", Commit: "c1", Fingerprint: "c1"},
-		Available:     &domain.Available{Ref: "v2", Commit: "c2"},
-		SwitchedFrom:  "github.com/u/r@beta",
+		Namespace:      "github.com/u/r@stable",
+		ArrowMeta:      domain.ArrowMeta{Name: "Stable"},
+		Variables:      []domain.Variable{{Name: "OLD"}},
+		Netbridge:      []netbridge.PortDef{{Name: "old"}},
+		Targets:        map[domain.OS]domain.Target{domain.OSLinuxAMD64: {}},
+		Readme:         "the old one",
+		InstalledAt:    time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC),
+		UserInstalled:  true,
+		LastUsedAt:     time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC),
+		SelectorKind:   domain.SelectorChannel,
+		Resolved:       domain.Resolved{Ref: "v1", Commit: "c1", Fingerprint: "c1"},
+		Available:      &domain.Available{Ref: "v2", Commit: "c2"},
+		Stars:          new(120),
+		StarsCheckedAt: time.Date(2026, 5, 6, 0, 0, 0, 0, time.UTC),
+		Usage:          &diskusage.Usage{Bytes: 7, Files: 1},
+		SwitchedFrom:   "github.com/u/r@beta",
 	}
 }
 
@@ -51,9 +55,13 @@ func TestRetarget_EmitEvent(
 	want.InstalledAt = stableArrow().InstalledAt
 	want.UserInstalled = true
 	want.LastUsedAt = stableArrow().LastUsedAt
+	want.Stars = new(120)
+	want.StarsCheckedAt = stableArrow().StarsCheckedAt
 	want.SwitchedFrom = "github.com/u/r@stable"
 	next := nightlyArrow()
 	next.Available = &domain.Available{Ref: "nightly", Commit: "c10"}
+	next.Stars = new(3)
+	next.Usage = &diskusage.Usage{Bytes: 9, Files: 2}
 	command := commands.Retarget{Previous: stableArrow(), Next: next}
 
 	assert.Equal(t, want, command.EmitEvent(nil))
@@ -66,19 +74,22 @@ func TestRetarget_DecidesEveryFieldOfARow(
 	t *testing.T,
 ) {
 	decided := map[string]string{
-		"Namespace":     "new version",
-		"ArrowMeta":     "new version",
-		"Variables":     "new version",
-		"Netbridge":     "new version",
-		"Targets":       "new version",
-		"Readme":        "new version",
-		"SelectorKind":  "new version",
-		"Resolved":      "new version",
-		"InstalledAt":   "carried over",
-		"UserInstalled": "carried over",
-		"LastUsedAt":    "carried over",
-		"Available":     "none",
-		"SwitchedFrom":  "the old row",
+		"Namespace":      "new version",
+		"ArrowMeta":      "new version",
+		"Variables":      "new version",
+		"Netbridge":      "new version",
+		"Targets":        "new version",
+		"Readme":         "new version",
+		"SelectorKind":   "new version",
+		"Resolved":       "new version",
+		"InstalledAt":    "carried over",
+		"UserInstalled":  "carried over",
+		"LastUsedAt":     "carried over",
+		"Stars":          "carried over",
+		"StarsCheckedAt": "carried over",
+		"Available":      "none",
+		"Usage":          "none",
+		"SwitchedFrom":   "the old row",
 	}
 	row := reflect.TypeFor[domain.Arrow]()
 	fields := make([]string, 0, row.NumField())

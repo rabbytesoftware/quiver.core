@@ -15,11 +15,15 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/measuring"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/starcheck"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/validation"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/watch"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
@@ -130,6 +134,14 @@ type Arrow interface {
 		ns domain.Namespace,
 		at time.Time,
 	) error
+	MeasureUsage(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (diskusage.Usage, error)
+	RecordUsage(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	CheckVersionNow(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -155,7 +167,6 @@ type Arrow interface {
 	Shutdown(
 		ctx context.Context,
 	) error
-
 	OnArrowAdded(fn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -177,6 +188,8 @@ type arrowService struct {
 	cataloguing.Cataloguing
 	versioncheck.VersionCheck
 	versioncheck.Badge
+	starcheck.StarCheck
+	measuring.Measuring
 	arrowinternal.Hooks
 
 	store        arrowstore.Store
@@ -194,29 +207,21 @@ func New(
 	hub apphub.WebSocketHub,
 	opts ...Option,
 ) (Arrow, error) {
-	r, err := arrowstore.New(db, v, m, arrowstore.WithRefreshed(broadcastRefreshed(hub)))
+	var s *arrowService
+	r, err := arrowstore.New(db, v, m, arrowstore.WithRefreshed(func(arrow domain.Arrow) {
+		s.announceRefreshed(hub, arrow)
+	}))
 	if err != nil {
 		return nil, fmt.Errorf("catalog: store: %w", err)
 	}
 
-	s := newService(r, axArrow, v, m, resolveOptions(opts))
+	s = newService(r, axArrow, v, m, resolveOptions(opts))
 	s.Hooks, err = arrowinternal.RegisterReactions(axArrow, r, v, hub)
 	if err != nil {
 		return nil, err
 	}
 
 	return s, nil
-}
-
-func broadcastRefreshed(
-	hub apphub.WebSocketHub,
-) func(arrow domain.Arrow) {
-	if hub == nil {
-		return func(domain.Arrow) {}
-	}
-	return func(arrow domain.Arrow) {
-		hub.BroadcastArrow(apphub.ArrowEvent{Kind: apphub.CatalogUpserted, Arrow: arrow})
-	}
 }
 
 func newService(
@@ -235,7 +240,9 @@ func newService(
 	s.Badge = versioncheck.NewBadge(axArrow, o.versionOutdatedSync)
 	s.Advancer = advance.New(r, axArrow, v, m, s.Sync)
 	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge)
-	s.Cataloguing = cataloguing.New(r, axArrow, s.markIfPreinstalled)
+	s.StarCheck = starcheck.New(r, axArrow, v, m, time.Now)
+	s.Measuring = measuring.New(r, axArrow, v)
+	s.Cataloguing = cataloguing.New(r, axArrow, s.markIfPreinstalled, s.KnownStars)
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s
 }
@@ -246,6 +253,17 @@ func WithVersionCheckInterval(
 	d time.Duration,
 ) Option {
 	return func(o *options) { o.versionCheckInterval = &d }
+}
+
+func (s *arrowService) announceRefreshed(
+	hub apphub.WebSocketHub,
+	arrow domain.Arrow,
+) {
+	if hub == nil {
+		return
+	}
+	arrow.Stars, _ = s.KnownStars(context.Background(), arrow.Namespace)
+	hub.BroadcastArrow(apphub.ArrowEvent{Kind: apphub.CatalogUpserted, Arrow: arrow})
 }
 
 func (s *arrowService) List(
@@ -279,8 +297,19 @@ func (s *arrowService) GetDetail(
 	}
 	if view != nil {
 		s.CheckStale(ctx, view.Metadata, view.LastVersionCheckAt)
+		s.showStars(ctx, &view.Metadata)
 	}
 	return view, nil
+}
+
+func (s *arrowService) showStars(
+	ctx context.Context,
+	arrow *domain.Arrow,
+) {
+	s.CheckStars(ctx, *arrow)
+	if arrow.Stars == nil {
+		arrow.Stars, _ = s.KnownStars(ctx, arrow.Namespace)
+	}
 }
 
 func (s *arrowService) WatchVersions(
@@ -378,9 +407,21 @@ func (s *arrowService) Forget(
 	return apperrors.FromForget(s.axArrow.Forget(ctx, ns.String()))
 }
 
-func (s *arrowService) Shutdown(ctx context.Context) error {
+func (s *arrowService) Shutdown(
+	ctx context.Context,
+) error {
+	s.stopChecks(ctx)
 	s.store.Stop()
 	return s.axArrow.Shutdown(ctx)
+}
+
+func (s *arrowService) stopChecks(
+	ctx context.Context,
+) {
+	half, cancel := shutdown.Share(ctx, 2)
+	defer cancel()
+	s.StopCheckingStars(half)
+	s.StopMeasuring(half)
 }
 
 func (s *arrowService) ListChannels(

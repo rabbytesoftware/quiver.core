@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/char2cs/asynx"
@@ -1795,4 +1796,146 @@ func TestRetarget_LiveMessages(
 		{fmt.Sprint(apphub.CatalogUpserted), switchTo.String(), switchFrom.String()},
 		{fmt.Sprint(apphub.CatalogRemoved), switchFrom.String(), ""},
 	}, got)
+}
+
+type announcements chan apphub.ArrowEvent
+
+func (a announcements) BroadcastArrow(
+	event apphub.ArrowEvent,
+) {
+	a <- event
+}
+
+func (a announcements) BroadcastArrowRuntime(
+	_ domainRuntime.ArrowRuntime,
+) {
+}
+
+func (a announcements) BroadcastCollection(
+	_ apphub.CollectionEvent,
+) {
+}
+
+func TestNew_ARefreshedManifestIsAnnouncedWithItsStars(
+	t *testing.T,
+) {
+	db, err := adapterSQLite.OpenDB(":memory:")
+	require.NoError(t, err)
+	hub := make(announcements, 1)
+	cat, err := arrowRepo.New(db, newTestAsynxArrow(t), &mocks.Vault{
+		GetArrowErr:     vault.ErrStale,
+		GetArrowFile:    vault.ManifestFile{Content: []byte("stale")},
+		FindStarsResult: new(42),
+	}, &mocks.Manifold{
+		ParseArrowResult:   &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Stale"}},
+		ResolveArrowResult: &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Fresh"}},
+	}, hub)
+	require.NoError(t, err)
+
+	_, err = cat.ResolveManifest(context.Background(), testNs())
+
+	require.NoError(t, err)
+	assert.Equal(t, apphub.ArrowEvent{
+		Kind:  apphub.CatalogUpserted,
+		Arrow: domain.Arrow{Namespace: testNs(), ArrowMeta: domain.ArrowMeta{Name: "Fresh"}, Stars: new(42)},
+	}, <-hub)
+}
+
+func holdingDetail(
+	arrow domain.Arrow,
+) *arrowStoreMocks.MockCQRS {
+	return &arrowStoreMocks.MockCQRS{
+		GetDetailFn: func(context.Context, domain.Namespace) (*models.ArrowDetailView, error) {
+			return &models.ArrowDetailView{Metadata: arrow}, nil
+		},
+	}
+}
+
+func TestGetDetail_ShowsStars(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		row  *int
+		want *int
+	}{
+		{name: "the row's own", row: new(120), want: new(120)},
+		{name: "what a search found when the row has none", want: new(42)},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			row := domain.Arrow{Namespace: testNs(), Stars: tc.row}
+			cat := arrowRepo.NewTestable(holdingDetail(row), newTestAsynxArrow(t), &mocks.Vault{FindStarsResult: new(42)}, nil)
+
+			view, err := cat.GetDetail(context.Background(), testNs())
+
+			require.NoError(t, err)
+			assert.Equal(t, &models.ArrowDetailView{Metadata: domain.Arrow{Namespace: testNs(), Stars: tc.want}}, view)
+		})
+	}
+}
+
+func TestGetDetail_ChecksTheStarsOfACataloguedArrow(
+	t *testing.T,
+) {
+	ns := testNs()
+	axArrow := newTestAsynxArrow(t)
+	_, err := axArrow.SendWait(context.Background(), arrowcmds.AddArrow{Namespace: ns})
+	require.NoError(t, err)
+	projected := make(chan domain.Arrow, 1)
+	r := holdingDetail(domain.Arrow{Namespace: ns})
+	r.ListRepositoryFn = func(context.Context, domain.Namespace) ([]domain.Arrow, error) {
+		return []domain.Arrow{{Namespace: ns}}, nil
+	}
+	r.ProjectFn = func(_ context.Context, arrow domain.Arrow) error {
+		projected <- arrow
+		return nil
+	}
+	hub := &recordingHub{}
+	m := &mocks.Manifold{RepoMetadataResult: domain.RepoMetadata{Stars: new(120)}}
+	cat, err := arrowRepo.NewTestableProjecting(r, axArrow, &mocks.Vault{}, m, hub)
+	require.NoError(t, err)
+	before := time.Now()
+
+	_, err = cat.GetDetail(context.Background(), ns)
+	require.NoError(t, err)
+	got := <-projected
+	require.NoError(t, cat.Shutdown(context.Background()))
+
+	assert.Equal(t, new(120), got.Stars)
+	assert.False(t, got.StarsCheckedAt.Before(before))
+	assert.Equal(t, []apphub.ArrowEvent{{Kind: apphub.CatalogUpserted, Arrow: got}}, hub.events)
+}
+
+func TestShutdown_AStarCheckThatDoesNotEndLeavesHalfTheTimeToDrain(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		answer := make(chan struct{})
+		drained := make(chan time.Duration, 1)
+		axArrow := &arrowMocks.AsynxArrow{
+			ExistsFn: func(context.Context, string) (bool, error) { return true, nil },
+			ShutdownFn: func(ctx context.Context) error {
+				deadline, _ := ctx.Deadline()
+				drained <- time.Until(deadline)
+				return ctx.Err()
+			},
+		}
+		r := holdingDetail(domain.Arrow{Namespace: testNs(), Stars: new(100)})
+		r.ListRepositoryFn = func(context.Context, domain.Namespace) ([]domain.Arrow, error) {
+			<-answer
+			return nil, nil
+		}
+		cat := arrowRepo.NewTestable(r, axArrow, nil, &mocks.Manifold{})
+		_, err := cat.GetDetail(context.Background(), testNs())
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+
+		err = cat.Shutdown(ctx)
+
+		require.NoError(t, err)
+		assert.Equal(t, time.Second, <-drained)
+		close(answer)
+	})
 }

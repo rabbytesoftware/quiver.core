@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"slices"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
@@ -20,17 +22,20 @@ const (
 type Arrow struct {
 	Namespace Namespace `json:"namespace"`
 	ArrowMeta
-	Variables     []Variable          `yaml:"variables"  json:"variables"`
-	Netbridge     []netbridge.PortDef `yaml:"netbridge"  json:"netbridge"`
-	Targets       map[OS]Target       `json:"targets"`
-	Readme        string              `yaml:"readme,omitempty" json:"readme,omitempty"`
-	InstalledAt   time.Time           `json:"installed_at"`
-	UserInstalled bool                `json:"user_installed"`
-	LastUsedAt    time.Time           `json:"last_used_at"`
-	SelectorKind  SelectorKind        `json:"selector_kind,omitempty" yaml:"selector_kind,omitempty"`
-	Resolved      Resolved            `json:"resolved" yaml:"resolved"`
-	Available     *Available          `json:"available,omitempty" yaml:"available,omitempty"`
-	SwitchedFrom  Namespace           `json:"switched_from,omitempty" yaml:"-"`
+	Variables      []Variable          `yaml:"variables"  json:"variables"`
+	Netbridge      []netbridge.PortDef `yaml:"netbridge"  json:"netbridge"`
+	Targets        map[OS]Target       `json:"targets"`
+	Readme         string              `yaml:"readme,omitempty" json:"readme,omitempty"`
+	InstalledAt    time.Time           `json:"installed_at"`
+	UserInstalled  bool                `json:"user_installed"`
+	LastUsedAt     time.Time           `json:"last_used_at"`
+	SelectorKind   SelectorKind        `json:"selector_kind,omitempty" yaml:"selector_kind,omitempty"`
+	Resolved       Resolved            `json:"resolved" yaml:"resolved"`
+	Available      *Available          `json:"available,omitempty" yaml:"available,omitempty"`
+	Stars          *int                `json:"stars,omitempty" yaml:"-"`
+	StarsCheckedAt time.Time           `json:"stars_checked_at" yaml:"-"`
+	Usage          *diskusage.Usage    `json:"usage,omitempty" yaml:"-"`
+	SwitchedFrom   Namespace           `json:"switched_from,omitempty" yaml:"-"`
 }
 
 // ArrowMeta carries gorm tags so read models can embed it instead of restating
@@ -53,6 +58,15 @@ type ArrowMeta struct {
 	Generator   *ArrowGenerator `yaml:"generator,omitempty" json:"generator,omitempty" gorm:"-"`
 }
 
+func (a Arrow) CompatibleOS() []OS {
+	oses := make([]OS, 0, len(a.Targets))
+	for os := range a.Targets {
+		oses = append(oses, os)
+	}
+	slices.Sort(oses)
+	return oses
+}
+
 func (a Arrow) Origin() string {
 	if a.Generator == nil || a.Generator.Name == "" {
 		return ArrowOriginDeclared
@@ -65,6 +79,15 @@ func (a Arrow) Confidence() string {
 		return ""
 	}
 	return a.Generator.Confidence
+}
+
+func (a Arrow) HostConfidence(
+	host OS,
+) string {
+	if a.Origin() == ArrowOriginDeclared {
+		return ""
+	}
+	return a.Generator.Platforms[host].Confidence
 }
 
 type ArrowMedia struct {

@@ -41,7 +41,10 @@ func (c Retarget) EmitEvent(
 	next.InstalledAt = c.Previous.InstalledAt
 	next.UserInstalled = c.Previous.UserInstalled
 	next.LastUsedAt = c.Previous.LastUsedAt
+	next.Stars = c.Previous.Stars
+	next.StarsCheckedAt = c.Previous.StarsCheckedAt
 	next.Available = nil
+	next.Usage = nil
 	next.SwitchedFrom = c.Previous.Namespace
 	return next
 }

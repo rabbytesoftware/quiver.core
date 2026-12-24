@@ -12,6 +12,7 @@ import (
 
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 )
 
 const testIndexTTL = 720 * time.Hour
@@ -66,12 +67,9 @@ func TestOpenIndex_IsIdempotent(t *testing.T) {
 	require.NoError(t, second.close())
 }
 
-// TestOpenIndex_ColumnsAreStable pins every column name and its position.
-// AutoMigrate only ever adds columns, so a renamed one becomes a second, empty
-// column and orphans the cached rows without raising an error. Refactors that
-// move fields between row structs and embedded domain types have to leave this
-// list untouched; only a deliberate schema change may edit it.
-func TestOpenIndex_ColumnsAreStable(t *testing.T) {
+func TestOpenIndex_ColumnsAreStable(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name    string
 		table   string
@@ -84,6 +82,7 @@ func TestOpenIndex_ColumnsAreStable(t *testing.T) {
 				"namespace", "ref", "name", "description", "license", "url",
 				"icon", "banner", "stars", "source", "filename", "branch",
 				"seen_at", "row_expire_at", "generator", "confidence",
+				"host_confidence",
 			},
 		},
 		{
@@ -774,4 +773,132 @@ func TestIndex_Upsert_DuplicateTagInManifest(t *testing.T) {
 	require.Len(t, rows, 1)
 	require.Equal(t, []string{"browser", "web"}, rows[0].Meta.Arrow.Tags,
 		"a repeated tag must be stored once, not fail the write")
+}
+
+type starFind struct {
+	ns    domain.Namespace
+	stars int
+	at    time.Time
+}
+
+func indexWith(
+	t *testing.T,
+	finds []starFind,
+) *index {
+	t.Helper()
+	idx := newTestIndex(t)
+	for _, find := range finds {
+		meta := testMeta()
+		meta.Stars = find.stars
+		require.NoError(t, idx.upsert(find.ns, ManifestFile{Filename: "ARROW.md"}, meta, find.at, testIndexTTL))
+	}
+	return idx
+}
+
+func TestIndex_FindStars(
+	t *testing.T,
+) {
+	now := time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC)
+	testCases := []struct {
+		name  string
+		found []starFind
+		ask   domain.Namespace
+		want  *int
+	}{
+		{name: "never seen", ask: "github.com/u/r"},
+		{
+			name:  "never learned",
+			found: []starFind{{ns: "github.com/u/r@v1", at: now}},
+			ask:   "github.com/u/r",
+		},
+		{
+			name:  "any version answers for the repository",
+			found: []starFind{{ns: "github.com/u/r@v1", stars: 42, at: now}},
+			ask:   "github.com/u/r@v2",
+			want:  new(42),
+		},
+		{
+			name:  "an arrow of a collection reads its repository",
+			found: []starFind{{ns: "github.com/u/r@v1", stars: 42, at: now}},
+			ask:   "github.com/u/r/tool@v1",
+			want:  new(42),
+		},
+		{
+			name: "the newest find wins",
+			found: []starFind{
+				{ns: "github.com/u/r@v2", stars: 50, at: now},
+				{ns: "github.com/u/r@v1", stars: 42, at: now.Add(-time.Hour)},
+			},
+			ask:  "github.com/u/r",
+			want: new(50),
+		},
+		{
+			name:  "a fork is a repository of its own",
+			found: []starFind{{ns: "github.com/u/r@v1", stars: 42, at: now}},
+			ask:   "github.com/fork/r",
+		},
+		{
+			name:  "expired",
+			found: []starFind{{ns: "github.com/u/r@v1", stars: 42, at: now.Add(-testIndexTTL)}},
+			ask:   "github.com/u/r",
+		},
+		{
+			name: "a later write without a number keeps the one learned",
+			found: []starFind{
+				{ns: "github.com/u/r@v1", stars: 42, at: now.Add(-time.Hour)},
+				{ns: "github.com/u/r@v1", at: now},
+			},
+			ask:  "github.com/u/r",
+			want: new(42),
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			idx := indexWith(t, tc.found)
+
+			got, err := idx.findStars(tc.ask, now)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestIndex_FindStars_QueryError(
+	t *testing.T,
+) {
+	idx := newTestIndex(t)
+	require.NoError(t, idx.db.Exec(`DROP TABLE vault_arrows`).Error)
+
+	got, err := idx.findStars("github.com/u/r", time.Unix(0, 0))
+
+	require.Error(t, err)
+	assert.Nil(t, got)
+}
+
+func TestIndex_Search_KeepsTheConfidenceOnThisMachine(
+	t *testing.T,
+) {
+	idx := newTestIndex(t)
+	now := time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC)
+	meta := testMeta()
+	meta.Arrow.Generator = &domain.ArrowGenerator{
+		Name:       "fletcher/1",
+		Confidence: "medium",
+		Platforms: map[domain.OS]assessment.Assessment{
+			domain.CurrentOS(): {Confidence: "high"},
+			"another/machine":  {Confidence: "medium", Warnings: []string{"emulated"}},
+		},
+	}
+	require.NoError(t, idx.upsert("github.com/u/r@v1", ManifestFile{Filename: "ARROW.md"}, meta, now, testIndexTTL))
+
+	rows, err := idx.search(IndexQuery{Text: "chrom", Limit: 10}, now)
+
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, &domain.ArrowGenerator{
+		Name:       "fletcher/1",
+		Confidence: "medium",
+		Platforms:  map[domain.OS]assessment.Assessment{domain.CurrentOS(): {Confidence: "high"}},
+	}, rows[0].Meta.Arrow.Generator)
 }
