@@ -5,6 +5,7 @@ import (
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
+	"github.com/go-git/go-git/v5/plumbing/protocol/packp/capability"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,22 +26,30 @@ func TestCommitOf(
 	offer.Peeled = map[string]plumbing.Hash{"refs/tags/annotated": peeled}
 
 	testCases := []struct {
-		name string
-		ref  string
-		want plumbing.Hash
-		err  error
+		name   string
+		ref    string
+		serves bool
+		want   plumbing.Hash
+		err    error
 	}{
 		{name: "none is the head", want: head},
 		{name: "an annotated tag is its commit", ref: "annotated", want: peeled},
 		{name: "a light tag", ref: "light", want: tagged},
 		{name: "a tag before a branch", ref: "both", want: tagged},
 		{name: "a branch", ref: "main", want: branch},
-		{name: "a commit is neither", ref: branch.String(), err: ErrNoRef},
+		{name: "a commit the server serves", ref: branch.String(), serves: true, want: branch},
+		{name: "a commit it doesn't serve", ref: branch.String(), err: ErrNoRef},
+		{name: "half a commit", ref: branch.String()[:7], serves: true, err: ErrNoRef},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
+			offer.Capabilities = capability.NewList()
+			if tc.serves {
+				require.NoError(t, offer.Capabilities.Set(capability.AllowReachableSHA1InWant))
+			}
+
 			got, err := commitOf(offer, tc.ref)
 
 			require.ErrorIs(t, err, tc.err)

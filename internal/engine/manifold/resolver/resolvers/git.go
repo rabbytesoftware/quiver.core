@@ -39,11 +39,8 @@ func (g *gitFetcher) Fetch(
 	filePaths []string,
 	timeout time.Duration,
 ) ([]byte, string, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
 	url := namespace.BareNamespace().CloneURL()
-	content, path, err := g.files.Read(ctx, url, namespace.Ref(), filePaths)
+	content, path, err := g.files.Read(ctx, url, namespace.Ref(), filePaths, timeout)
 	if err != nil {
 		return nil, "", wrapFetchErr(err, url)
 	}
@@ -60,5 +57,5 @@ func wrapFetchErr(
 	if errors.Is(err, repofile.ErrTooLarge) {
 		return fmt.Errorf("%w: %s: %w", ErrRepositoryTooLarge, url, err)
 	}
-	return fmt.Errorf("%w: fetch %s: %w", ErrFetchFailed, url, err)
+	return fmt.Errorf("%w: fetch %s: %w", ErrFetchFailed, url, gitRefusal(err))
 }

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"time"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -20,6 +22,7 @@ type RepoFile interface {
 		url string,
 		ref string,
 		paths []string,
+		timeout time.Duration,
 	) (content []byte, path string, err error)
 }
 
@@ -42,6 +45,7 @@ func (r *repoFile) Read(
 	url string,
 	ref string,
 	paths []string,
+	timeout time.Duration,
 ) (content []byte, path string, err error) {
 	select {
 	case r.slots <- struct{}{}:
@@ -49,12 +53,14 @@ func (r *repoFile) Read(
 		return nil, "", fmt.Errorf("repofile: %w", ctx.Err())
 	}
 	defer func() { <-r.slots }()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
 	room, err := scratch.New(r.folder, r.limit, ctx.Err)
 	if err != nil {
 		return nil, "", fmt.Errorf("repofile: %w", err)
 	}
-	defer func() { err = errors.Join(err, room.Remove()) }()
+	defer remove(ctx, room)
 
 	content, path, err = readInto(ctx, room, &remote{url: url}, ref, paths)
 	if errors.Is(err, scratch.ErrFull) {
@@ -64,6 +70,15 @@ func (r *repoFile) Read(
 		return nil, "", fmt.Errorf("repofile: %w", err)
 	}
 	return content, path, nil
+}
+
+func remove(
+	ctx context.Context,
+	room *scratch.Scratch,
+) {
+	if err := room.Remove(); err != nil {
+		slog.WarnContext(ctx, "repofile: remove what was fetched", "err", err)
+	}
 }
 
 func readInto(

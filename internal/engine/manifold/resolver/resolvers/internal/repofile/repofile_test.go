@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
@@ -149,7 +150,7 @@ func TestRepoFile_Read(
 			folder := t.TempDir()
 
 			content, path, err := repofile.New(folder, tc.limit, 1).
-				Read(context.Background(), repository(t, tc.config), tc.ref, tc.paths)
+				Read(context.Background(), repository(t, tc.config), tc.ref, tc.paths, time.Hour)
 
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.want, string(content))
@@ -176,14 +177,14 @@ func TestRepoFile_Read_WhoComesWhileAllAreBusyWaits(
 	working, stop := context.WithCancel(context.Background())
 	first := make(chan error, 1)
 	go func() {
-		_, _, err := files.Read(working, server.URL, "", []string{"arrow.yaml"})
+		_, _, err := files.Read(working, server.URL, "", []string{"arrow.yaml"}, time.Hour)
 		first <- err
 	}()
 	<-asked
 
 	left, leave := context.WithCancel(context.Background())
 	leave()
-	_, _, err := files.Read(left, server.URL, "", []string{"arrow.yaml"})
+	_, _, err := files.Read(left, server.URL, "", []string{"arrow.yaml"}, time.Hour)
 
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Empty(t, asked, "the second never reached the host")
@@ -197,7 +198,26 @@ func TestRepoFile_Read_NoRoom(
 ) {
 	missing := filepath.Join(t.TempDir(), "gone")
 
-	_, _, err := repofile.New(missing, plenty, 1).Read(context.Background(), "http://127.0.0.1:1/r", "", nil)
+	_, _, err := repofile.New(missing, plenty, 1).Read(context.Background(), "http://127.0.0.1:1/r", "", nil, time.Hour)
 
 	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestRepoFile_Read_EndsWithItsTime(
+	t *testing.T,
+) {
+	server := httptest.NewServer(http.HandlerFunc(func(
+		_ http.ResponseWriter,
+		r *http.Request,
+	) {
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	folder := t.TempDir()
+
+	_, _, err := repofile.New(folder, plenty, 1).
+		Read(context.Background(), server.URL, "", []string{"arrow.yaml"}, time.Nanosecond)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assertEmpty(t, folder)
 }
