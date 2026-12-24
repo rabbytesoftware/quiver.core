@@ -498,6 +498,7 @@ func checkForgetFailsKeepsTheTarget(
 	assert.True(t, uc.Settling(rollingRow))
 	err := uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, nil)
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
+	uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeFailed))
 }
 
 func TestRuntimeDrain_Abort_CancelsARestoreAfterACommitTimeout(
@@ -801,20 +802,54 @@ func TestRecord_ARowThatWasAdopted_SaysWhatRuns(
 	}
 }
 
+func TestOnUpdateEnded_ARowThatIsAdopted_IsLeftToTheNextStart(
+	t *testing.T,
+) {
+	a, rt, log := commitFixture(true, nil)
+	rt.ReconcileVersionBadgeFn = adding(log, "reconcile badge", nil)
+	uc := newUC(a, rt, &mocks.MockGraph{})
+	uc.settler.Adopted(rollingRow)
+	uc.targets.Put(rollingRow, rollingTarget())
+	outcome, stop := uc.settler.Outcome(rollingRow)
+	defer stop()
+
+	uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
+
+	assert.Equal(t, []string{"reconcile badge"}, log.all())
+	assert.Empty(t, outcome, "the job waits for the build that runs next")
+	assert.False(t, uc.settler.Settling(rollingRow))
+}
+
 func installedAt(
 	commit string,
-) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
-	return func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error) {
 		return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "v1", Commit: commit}}, nil
 	}
 }
 
 func adding(
-	log interface{ add(string) },
+	log interface {
+		add(
+			entry string,
+		)
+	},
 	entry string,
 	err error,
-) func(context.Context, domain.Namespace) error {
-	return func(context.Context, domain.Namespace) error {
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) error {
 		log.add(entry)
 		return err
 	}

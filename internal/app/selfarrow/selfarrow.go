@@ -69,14 +69,6 @@ func Channel(
 	return built
 }
 
-// EnsureRegistered adopts the running build as quiver.core's own catalog row,
-// offline, from the embedded manifest: quiver.core@<channel> tracking that
-// channel, or quiver.core@<version> pinned to it when no channel is known (a
-// build that declares none). The identity survives updates, so the boot after
-// one only moves the row onto the new state. Rows earlier builds filed under
-// any other identity are removed, and the row's runtime is settled at ready:
-// reaching this function running is proof of that. A no-op for an unstamped
-// build (empty version, or "dev"), since neither is a resolvable ref.
 func EnsureRegistered(
 	ctx context.Context,
 	arrows arrowCatalog,
@@ -85,7 +77,7 @@ func EnsureRegistered(
 	commit string,
 	channel string,
 ) error {
-	if version == "" || version == "dev" {
+	if isUnstamped(version) {
 		return nil
 	}
 
@@ -104,6 +96,22 @@ func EnsureRegistered(
 	}
 	arrows.CheckVersionNow(ctx, ns)
 	return removeOtherSelfRows(ctx, arrows, self, ns)
+}
+
+func Adopted(
+	version string,
+) domain.Namespace {
+	if isUnstamped(version) {
+		return ""
+	}
+	self, _ := metadata.GetSelfNamespaces()
+	return self
+}
+
+func isUnstamped(
+	version string,
+) bool {
+	return version == "" || version == "dev"
 }
 
 // selfChannelKind names how the core's own channel row follows its channel,

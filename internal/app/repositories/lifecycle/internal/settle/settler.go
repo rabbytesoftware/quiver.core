@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -58,7 +59,7 @@ type settler struct {
 	results *outcomes
 
 	manifests Manifests
-	adopted   domain.Namespace
+	adopted   atomic.Pointer[domain.Namespace]
 }
 
 func New(
@@ -149,6 +150,11 @@ func (s *settler) settle(
 ) {
 	settleCtx, cancel := s.commits.Bound(ctx, commitTimeout)
 	defer cancel()
+	if s.isAdopted(rt.Ref) && rt.LastReturn.Succeeded() {
+		slog.InfoContext(ctx, "update: the build that runs next says whether it took", "ns", rt.Ref, "ref", target.Ref)
+		s.releaseSettled(settleCtx, rt.Ref)
+		return
+	}
 	outcome := s.settleUpdate(settleCtx, rt, target, recorded)
 	s.releaseSettled(settleCtx, rt.Ref)
 	s.results.publish(rt.Ref, outcome)
@@ -299,13 +305,15 @@ func (s *settler) Record(
 func (s *settler) Adopted(
 	arrow domain.Namespace,
 ) {
-	s.adopted = arrow.BareNamespace()
+	bare := arrow.BareNamespace()
+	s.adopted.Store(&bare)
 }
 
 func (s *settler) isAdopted(
 	ns domain.Namespace,
 ) bool {
-	return ns.BareNamespace() == s.adopted
+	adopted := s.adopted.Load()
+	return adopted != nil && ns.BareNamespace() == *adopted
 }
 
 func (s *settler) reconciled(

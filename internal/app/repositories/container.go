@@ -319,12 +319,9 @@ func (c *Container) StartRecommendation(
 	c.Recommendation.Start(ctx)
 }
 
-// RecoverForgetCascade finishes any forget cascade a prior crash left pending.
-// Call once at boot, before anything else touches the namespaces involved —
-// mirrors runtimeRepository.Start's use of RecoverTransients
-// (runtime/internal/recovery.go) for the same crash-recovery role on the other
-// side of an arrow removal.
-func (c *Container) RecoverForgetCascade(ctx context.Context) {
+func (c *Container) RecoverForgetCascade(
+	ctx context.Context,
+) {
 	if err := c.Cascade.Drain(ctx); err != nil {
 		slog.ErrorContext(ctx, "repositories: forget cascade recovery", "err", err)
 	}

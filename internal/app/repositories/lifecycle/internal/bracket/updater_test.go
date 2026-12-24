@@ -734,9 +734,6 @@ func checkPendingEndHandlerRejectsTheNextBracket(
 	assert.Equal(t, []string{"re-resolve c1", "advance c1", "reconcile badge"}, commits.all())
 }
 
-// The first update's steps ended and its detached commit is still landing
-// (the row reads settling). A second update must not begin: it would run the
-// update steps again toward the target the first one already installed.
 func TestRuntimeExecute_Update_CommitInFlightRejectsTheNextBracket(
 	t *testing.T,
 ) {
