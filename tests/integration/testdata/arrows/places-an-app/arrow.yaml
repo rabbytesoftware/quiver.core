@@ -1,0 +1,33 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.places-an-app
+  description: Arrow that is started through the app its install places
+targets:
+  "linux/*":
+    lifecycle:
+      install:
+        - type: run
+          command: printf '#!/bin/sh\necho opened\n' > app && chmod +x app
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+    expose:
+      desktop:
+        - name: Placed
+          path: "${INSTALL_PATH}/app"
+  "darwin/*":
+    lifecycle:
+      install:
+        - type: run
+          command: mkdir -p Placed.app/Contents/MacOS && printf '#!/bin/sh\necho opened\n' > Placed.app/Contents/MacOS/Placed && chmod +x Placed.app/Contents/MacOS/Placed
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+    expose:
+      desktop:
+        - name: Placed
+          path: "${INSTALL_PATH}/Placed.app"

@@ -435,6 +435,16 @@ func (c *Client) ConsoleExec(
 	return resp
 }
 
+func (c *Client) DialArrows() (*websocket.Conn, error) {
+	c.t.Helper()
+	wsURL := strings.Replace(c.baseURL, "http://", "ws://", 1) + "/v0/arrow"
+	conn, resp, err := unixWSDialer(c.socketPath).Dial(wsURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	return conn, resp.Body.Close()
+}
+
 // DialConsoleLogs opens the console log stream; query is appended verbatim,
 // for example "?level=debug".
 func (c *Client) DialConsoleLogs(
