@@ -537,8 +537,9 @@ func TestAdopt_AdvanceFailure_SkipsTheRepair(t *testing.T) {
 	assert.Equal(t, []string{"arrow.advanced." + ns.String()}, sent)
 }
 
-// A remote that cannot be read is a gateway failure, the same as for Add.
-func TestAdoptInstalled_UnclassifiedResolveFailure_IsAFetchFailure(t *testing.T) {
+func TestAdoptInstalled_UnclassifiedResolveFailure_IsAFetchFailure(
+	t *testing.T,
+) {
 	r := &arrowStoreMocks.MockCQRS{
 		ResolveAdoptionFn: func(context.Context, domain.Namespace, string) (manifest.Adoption, error) {
 			return manifest.Adoption{}, errors.New("connection reset")
@@ -551,7 +552,9 @@ func TestAdoptInstalled_UnclassifiedResolveFailure_IsAFetchFailure(t *testing.T)
 	require.ErrorIs(t, err, apperrors.ErrFetchFailed)
 }
 
-func TestAdoptInstalled_ManifestThatDoesNotParse_IsAnInvalidManifest(t *testing.T) {
+func TestAdoptInstalled_ManifestThatDoesNotParse_IsAnInvalidManifest(
+	t *testing.T,
+) {
 	r := &arrowStoreMocks.MockCQRS{
 		ResolveAdoptionFn: func(_ context.Context, ns domain.Namespace, ref string) (manifest.Adoption, error) {
 			return manifest.Adoption{

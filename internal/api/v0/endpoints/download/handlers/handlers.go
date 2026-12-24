@@ -56,7 +56,7 @@ func (h *Handlers) ClearFinished(
 }
 
 // @Summary      Pause the download queue
-// @Description  Stops the current download and keeps what it had. Only the job at the front of the queue can be paused.
+// @Description  Stops the current download and keeps what it had. Only the job at the front of the queue, or the one that downloads, can be paused.
 // @Tags         downloads
 // @Param        job  path  string  true  "Job id"
 // @Success      200  {object}  libs.MutationResponse
@@ -71,7 +71,7 @@ func (h *Handlers) Pause(
 }
 
 // @Summary      Resume the download queue
-// @Description  Lets a paused queue go on from where it was. Only the job at the front of the queue can be resumed.
+// @Description  Lets a paused queue go on from where it was. Only the job at the front of the queue, or the one that downloads, can be resumed.
 // @Tags         downloads
 // @Param        job  path  string  true  "Job id"
 // @Success      200  {object}  libs.MutationResponse

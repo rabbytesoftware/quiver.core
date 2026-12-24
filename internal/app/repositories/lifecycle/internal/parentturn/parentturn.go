@@ -52,11 +52,21 @@ func (p *ParentTurn) AwaitToUninstall(
 		if held == nil {
 			return done, nil
 		}
-		select {
-		case <-held.over:
-		case <-ctx.Done():
-			return nil, fmt.Errorf("wait for what changes %s: %w", parent, ctx.Err())
+		if err := awaitOver(ctx, held); err != nil {
+			return nil, fmt.Errorf("wait for what changes %s: %w", parent, err)
 		}
+	}
+}
+
+func awaitOver(
+	ctx context.Context,
+	held *hold,
+) error {
+	select {
+	case <-held.over:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -69,11 +79,13 @@ func (p *ParentTurn) Enter(
 		return nil, false, err
 	}
 	if !needsTurn {
-		return func() {}, true, nil
+		return leaveNothing, true, nil
 	}
 	done, held := p.take(parent, Holder{Arrow: job.Namespace, Doing: stateDuring(job.Verb), JobID: job.ID})
 	return done, held == nil, nil
 }
+
+func leaveNothing() {}
 
 func (p *ParentTurn) IsFree(
 	ctx context.Context,

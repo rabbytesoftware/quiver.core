@@ -146,7 +146,7 @@ func (a *advancer) Advance(
 		return fmt.Errorf("advance %s: %w", ns, apperrors.ErrNotFound)
 	}
 
-	m, raw, filename, err := a.manifestAt(ctx, ns, target, true)
+	m, raw, filename, err := a.heldOrServedAt(ctx, ns, target)
 	if err != nil {
 		return fmt.Errorf("advance %s: %w", ns, apperrors.FromResolve(err))
 	}
@@ -389,7 +389,6 @@ func mapSendErr(
 	return fmt.Errorf("%s %s: %w", op, ns, err)
 }
 
-// cacheableAt is the vault entry for m, read at release.
 func cacheableAt(
 	m *domain.Arrow,
 	raw []byte,
@@ -402,17 +401,23 @@ func cacheableAt(
 	return file
 }
 
-func (a *advancer) manifestAt(
+func (a *advancer) heldOrServedAt(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
-	reuse bool,
 ) (*domain.Arrow, []byte, string, error) {
-	if reuse {
-		if m, file, ok := a.manifests.CachedAtCommit(ctx, ns, target); ok {
-			return m, file.Content, file.Filename, nil
-		}
+	m, file, held := a.manifests.CachedAtCommit(ctx, ns, target)
+	if held {
+		return m, file.Content, file.Filename, nil
 	}
+	return a.servedAt(ctx, ns, target)
+}
+
+func (a *advancer) servedAt(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+) (*domain.Arrow, []byte, string, error) {
 	m, raw, filename, err := a.manifold.ResolveArrowAtCommit(ctx, ns, target.Ref, target.Commit)
 	if err == nil {
 		return m, raw, filename, nil

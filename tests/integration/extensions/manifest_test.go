@@ -194,3 +194,12 @@ func addOnWithTool(
 	manifest := addOn("v1.0.0", file)
 	return bytes.Replace(manifest, []byte("    lifecycle:"), []byte("    tools: [\""+tool+"\"]\n    lifecycle:"), 1)
 }
+
+func parentUpdatingOnce(
+	version string,
+	gate string,
+) []byte {
+	const uninstall = "      uninstall:"
+	update := "      update:\n        - {type: run, title: update, command: \"cat " + gate + "\", timeout: 3600s}\n"
+	return bytes.Replace(parent(version, takingAddOns), []byte(uninstall), []byte(update+uninstall), 1)
+}

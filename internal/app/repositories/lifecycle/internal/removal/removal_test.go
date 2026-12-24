@@ -371,24 +371,22 @@ func TestRemoveWithParent_AFamilyThatIsBusy(
 	testCases := []struct {
 		name       string
 		busy       domain.Namespace
-		installing bool
+		installing error
 		linked     []domain.Namespace
 		want       error
 		wantCalls  []string
 	}{
-		{"an extension that is updating", maps, true, []domain.Namespace{maps}, updating(maps), nil},
-		{"an extension whose job only waits", maps, false, []domain.Namespace{maps}, nil, []string{uninstallMaps, "leave"}},
-		{"another version of the parent", olderServer, true, []domain.Namespace{maps}, updating(olderServer), nil},
-		{"another version of an arrow without extensions", olderServer, true, nil, nil, []string{"leave"}},
-		{"an extension of another version", skins, false, []domain.Namespace{maps}, updating(skins), nil},
+		{"an extension that is updating", maps, apperrors.ErrDownloadAlreadyInstalling, []domain.Namespace{maps}, updating(maps), nil},
+		{"an extension whose job only waits", maps, nil, []domain.Namespace{maps}, nil, []string{uninstallMaps, "leave"}},
+		{"another version of the parent", olderServer, apperrors.ErrDownloadAlreadyInstalling, []domain.Namespace{maps}, updating(olderServer), nil},
+		{"another version of an arrow without extensions", olderServer, apperrors.ErrDownloadAlreadyInstalling, nil, nil, []string{"leave"}},
+		{"an extension of another version", skins, nil, []domain.Namespace{maps}, updating(skins), nil},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			family := newFamily()
 			family.linked = tc.linked
-			if tc.installing {
-				family.errors["may wait "+tc.busy.String()] = apperrors.ErrDownloadAlreadyInstalling
-			}
+			family.errors["may wait "+tc.busy.String()] = tc.installing
 			turns := parentturn.New(family)
 			leave, _, err := turns.Enter(t.Context(), downloadjob.Job{ID: "u", Namespace: tc.busy, Verb: downloadjob.VerbUpdate})
 			require.NoError(t, err)

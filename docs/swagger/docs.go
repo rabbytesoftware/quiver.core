@@ -1779,7 +1779,7 @@ const docTemplate = `{
         },
         "/download/{job}/pause": {
             "post": {
-                "description": "Stops the current download and keeps what it had. Only the job at the front of the queue can be paused.",
+                "description": "Stops the current download and keeps what it had. Only the job at the front of the queue, or the one that downloads, can be paused.",
                 "tags": [
                     "downloads"
                 ],
@@ -1823,7 +1823,7 @@ const docTemplate = `{
         },
         "/download/{job}/resume": {
             "post": {
-                "description": "Lets a paused queue go on from where it was. Only the job at the front of the queue can be resumed.",
+                "description": "Lets a paused queue go on from where it was. Only the job at the front of the queue, or the one that downloads, can be resumed.",
                 "tags": [
                     "downloads"
                 ],

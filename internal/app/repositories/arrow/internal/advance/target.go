@@ -32,14 +32,8 @@ func (a *advancer) CheckAvailable(
 	}
 
 	available, _, err := a.RecordAvailable(ctx, ns, func(current domain.Arrow) (*domain.Available, bool, error) {
-		target, outdated, err := manifold.Drift(current.SelectorKind, ns.Ref(), current.Resolved, snap)
-		if err != nil {
-			return nil, false, fmt.Errorf("%w: %w", apperrors.ErrNotFound, err)
-		}
-		if !outdated || current.Extends == nil && a.absences.KnownAbsent(ctx, ns, target) {
-			return nil, true, nil
-		}
-		return &target, true, nil
+		target, err := a.aheadOf(ctx, ns, current, snap)
+		return target, err == nil, err
 	})
 	if err != nil {
 		return nil, mapSendErr("check available", ns, err)
@@ -47,6 +41,22 @@ func (a *advancer) CheckAvailable(
 
 	a.syncBadge(ctx, ns)
 	return available, nil
+}
+
+func (a *advancer) aheadOf(
+	ctx context.Context,
+	ns domain.Namespace,
+	current domain.Arrow,
+	snap domain.RefSnapshot,
+) (*domain.Available, error) {
+	target, outdated, err := manifold.Drift(current.SelectorKind, ns.Ref(), current.Resolved, snap)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", apperrors.ErrNotFound, err)
+	}
+	if !outdated || current.Extends == nil && a.absences.KnownAbsent(ctx, ns, target) {
+		return nil, nil
+	}
+	return &target, nil
 }
 
 func (a *advancer) TargetUnmoved(

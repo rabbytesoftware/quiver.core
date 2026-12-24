@@ -62,8 +62,9 @@ func (c *carrier) proceed(
 		moved, err = c.replanMoved(ctx, doing, job)
 	}
 	mayInstall := err == nil && entered && !moved && doing.Err() == nil
+	install := func(ctx context.Context) error { return c.install(ctx, job, orders, leave) }
 	if mayInstall {
-		c.ledger.write(ctx, job.ID, func(ctx context.Context) error { return c.install(ctx, job, orders, leave) })
+		c.ledger.write(ctx, job.ID, install)
 		return false
 	}
 	if entered {

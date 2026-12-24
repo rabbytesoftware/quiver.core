@@ -158,10 +158,9 @@ func TestFamilies_AParentThatChangedIsAskedOnceMore(
 		verdicts []verdict
 		again    string
 		err      error
-		want     downloadjob.Stage
 	}{
-		{"another release fits", []verdict{{target: newer, moved: true}}, "fetch v2", nil, downloadjob.StageDone},
-		{"it goes on refusing", nil, "fetch v1", refusal, downloadjob.StageFailed},
+		{"another release fits, and its files are gone", []verdict{{target: newer, moved: true}}, "fetch v2", assert.AnError},
+		{"it goes on refusing", nil, "fetch v1", refusal},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -173,10 +172,7 @@ func TestFamilies_AParentThatChangedIsAskedOnceMore(
 			h.next("fetch v1", "maps").end <- refusal
 			h.next(tc.again, "maps").end <- tc.err
 
-			if tc.err == nil {
-				h.next("install", "maps").end <- nil
-			}
-			h.reach("maps", tc.want)
+			h.reach("maps", downloadjob.StageFailed)
 		})
 	}
 }

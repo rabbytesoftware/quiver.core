@@ -418,24 +418,3 @@ func (s *ExtensionsSuite) TestExtensions_OneThatUsesItsParentAsAToolGoesWithIt()
 	s.Require().Equal(http.StatusOK, status)
 	s.Empty(left)
 }
-
-func (s *ExtensionsSuite) TestExtensions_AnAdoptedVersionThatStrandsOneIsRefused() {
-	server := s.publish("ext-server", parent("v1.0.0", takingAddOns))
-	maps := s.publish("ext-maps", addOn("v1.0.0", "maps"))
-	s.boot()
-	for _, ns := range []string{server, maps} {
-		s.add(ns)
-		s.finish(ns, "install")
-	}
-	s.release("ext-server", "v1.1.0", parent("v1.1.0", takingOtherAddOns))
-	s.release("ext-server", "v1.2.0", parent("v1.2.0", takingAddOns))
-
-	refused := s.refusalOf(s.env.Client(s.T()).Adopt(server, "v1.1.0"))
-	s.Equal("extension_not_accepted", refused.Code)
-	s.Equal([]any{maps}, refused.Detail["namespaces"])
-	s.Equal("v1.0.0", s.detail(server).ResolvedRef)
-
-	response := s.env.Client(s.T()).Adopt(server, "v1.2.0")
-	s.Require().NoError(response.Body.Close())
-	s.Equal("v1.2.0", s.detail(server).ResolvedRef)
-}

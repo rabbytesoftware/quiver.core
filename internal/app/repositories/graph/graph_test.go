@@ -622,7 +622,9 @@ func TestDiffDeps_NilArrows(t *testing.T) {
 
 // ─── New ─────────────────────────────────────────────────────────────────────
 
-func TestNew_Success(t *testing.T) {
+func TestNew_Success(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -633,7 +635,9 @@ func TestNew_Success(t *testing.T) {
 	require.NotNil(t, g)
 }
 
-func TestNew_StoreError(t *testing.T) {
+func TestNew_StoreError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 	sqlDB, err := db.DB()

@@ -276,8 +276,6 @@ func stubEngines(
 	}
 }
 
-// BuildEnv wires a full test server using the given homeDir for path isolation.
-// It registers e.Close via t.Cleanup so explicit Close calls are optional.
 func BuildEnv(
 	t *testing.T,
 	arrowRepos *FixtureRepos,
@@ -298,7 +296,6 @@ func BuildEnv(
 	require.NoError(t, err)
 	stubEngines(engines, arrowRepos, collectionRepos, cfg)
 
-	// Wraps engines.Wizard before app.New sees it; see pidCapturingWizard.
 	pids := newPIDRegistry()
 	engines.Wizard = newPIDCapturingWizard(engines.Wizard, pids)
 
@@ -331,7 +328,6 @@ func BuildEnv(
 	apiContainer, err := api.New(appContainer.Hub, api.BuildInfo{}, v0Container)
 	require.NoError(t, err)
 
-	// Short path required: macOS enforces UNIX_PATH_MAX = 104 chars.
 	f, err := os.CreateTemp("", "qv-test-*.sock")
 	require.NoError(t, err)
 	socketPath := f.Name()
@@ -355,8 +351,6 @@ func BuildEnv(
 	collections := newCollectionWatcher(t, baseURL, socketPath)
 	appContainer.Start(ctx)
 	closeHTTP := func() {
-		// Shutdown MUST run before closing watchers — it terminates the WebSocket
-		// connections that the watcher readLoops are blocked on.
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer shutdownCancel()
 		apiContainer.Shutdown(shutdownCtx) //nolint:errcheck
@@ -373,6 +367,10 @@ func BuildEnv(
 		_ = engines.Shutdown(shutdownCtx)
 		_ = adapters.Close()
 	}
+	endCrashed := func() {
+		killRecorded(pids, engines.Wizard)
+		shutDown()
+	}
 	e := &Env{
 		URL:         baseURL,
 		Home:        home,
@@ -384,24 +382,17 @@ func BuildEnv(
 		arrows:      arrows,
 		catalog:     catalog,
 		collections: collections,
-		// Graceful shutdown, in the same order as internal.Container.Shutdown:
-		// cancel processes, drain every aggregate, then release the handles.
 		closeFn: func() {
-			// Runs before appContainer.Shutdown: wizard.Shutdown doesn't cancel
-			// a surviving _execute/custom-method process, and killing it here,
-			// while drainExecution is still reading, avoids racing shutdown.
 			killSurvivingProcesses(states, pids, engines.Wizard)
 			closeHTTP()
 			cancel()
 			shutDown()
 		},
-		// Simulate alive-PID crash: skip cancel and Shutdown so OS processes survive.
 		closeWithoutKillingFn: func() {
 			closeHTTP()
 		},
 		closeCrashingFn: func() {
-			t.Cleanup(shutDown)
-			t.Cleanup(func() { killRecorded(pids, engines.Wizard) })
+			t.Cleanup(endCrashed)
 			closeHTTP()
 			cancel()
 		},

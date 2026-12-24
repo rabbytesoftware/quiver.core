@@ -383,10 +383,6 @@ func (r *storeService) KnownAbsent(
 	return errors.Is(err, vault.ErrConfirmedAbsent) && file.Commit != "" && strings.EqualFold(file.Commit, target.Commit)
 }
 
-// fetchAtCommit caches the manifest under the identity, not under the
-// resolved ref, because the identity is what every later lookup of the row
-// asks the vault for. An installed identity keeps its cache: it belongs to
-// the commit the row records, which only an update moves.
 func (r *storeService) fetchAtCommit(
 	ctx context.Context,
 	identity domain.Namespace,
@@ -421,8 +417,6 @@ func (r *storeService) fetchAtCommit(
 	return arrow, nil
 }
 
-// ResolveAdoption reads the live remote rather than the snapshot cache: the
-// declared ref may have been published after the cache was filled.
 func (r *storeService) ResolveAdoption(
 	ctx context.Context,
 	ns domain.Namespace,

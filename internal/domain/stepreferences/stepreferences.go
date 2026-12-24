@@ -37,11 +37,12 @@ func namesOf(
 func textsOf(
 	steps []step.Step,
 ) (texts []string) {
+	fields := []step.Overrideable[string]{}
 	for _, s := range steps {
-		for _, field := range fieldsOf(s) {
-			texts = append(texts, field.Default)
-			texts = slices.AppendSeq(texts, maps.Values(field.OSArch))
-		}
+		fields = append(fields, fieldsOf(s)...)
+	}
+	for _, field := range fields {
+		texts = slices.AppendSeq(append(texts, field.Default), maps.Values(field.OSArch))
 	}
 	return texts
 }

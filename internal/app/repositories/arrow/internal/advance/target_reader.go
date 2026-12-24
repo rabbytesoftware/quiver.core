@@ -54,7 +54,7 @@ func (a *advancer) askTarget(
 	ns domain.Namespace,
 	target domain.Available,
 ) (manifest.Fetched, error) {
-	m, raw, filename, err := a.manifestAt(ctx, ns, target, false)
+	m, raw, filename, err := a.servedAt(ctx, ns, target)
 	if err != nil {
 		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, apperrors.FromResolve(err))
 	}

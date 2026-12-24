@@ -68,10 +68,6 @@ func Drift(
 	return target, true, nil
 }
 
-// isDowngrade reports a target the selector's own order ranks below the
-// installed tag: a channel compares tags of one channel, a constraint uses
-// the order it picks its target in. An installed tag the snapshot no longer
-// holds (a yanked release) is no rank at all, so the current head is offered.
 func isDowngrade(
 	kind domain.SelectorKind,
 	resolved domain.Resolved,

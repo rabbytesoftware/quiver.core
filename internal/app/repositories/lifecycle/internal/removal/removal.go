@@ -89,7 +89,7 @@ func (r *Removal) turnOf(
 	}
 	isOfAnotherVersion := holder != parent && holder.BareNamespace() == parent.BareNamespace()
 	if isOfAnotherVersion && len(linked) == 0 {
-		return handOver(func() {}), nil
+		return handOver(leaveNothing), nil
 	}
 	isOfFamily := holder == parent || slices.Contains(linked, holder)
 	if !isOfFamily || isLeaving(busy) || r.mayWait(ctx, holder) != nil {
@@ -97,6 +97,8 @@ func (r *Removal) turnOf(
 	}
 	return r.takeFromTheWaiting, nil
 }
+
+func leaveNothing() {}
 
 func handOver(
 	done func(),

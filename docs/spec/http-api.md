@@ -86,7 +86,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 |---|---|---|---|
 | `ErrNotFound` | 404 | `not_found` | `"not found"` |
 | `ErrAlreadyExists` | 409 | `already_exists` | `"already exists"` |
-| `ErrStateViolation` | 422 | `state_violation` | what was refused and the state, as `"cannot stop: arrow is ready"`, or `"state violation"` |
+| `ErrStateViolation` | 422 | `state_violation` | what was refused and the state, as `"cannot stop: arrow is ready"` or `"cannot uninstall: github.com/acme/maps@stable is updating"`, or `"state violation"` |
 | `ErrMethodNotFound` | 404 | `method_not_found` | `"method not found"` |
 | `ErrFetchFailed` | 502 | `fetch_failed` | `"fetch failed"` |
 | `ErrInvalidNamespace` | 400 | `invalid_namespace` | `"invalid namespace"` |
@@ -535,7 +535,7 @@ Every install and every update is a job in one queue. Its files are downloaded f
 |---|---|---|
 | GET | `/download` | The queue and the finished jobs. With an upgrade header, the live stream |
 | DELETE | `/download` | Clears the finished jobs |
-| POST | `/download/{job}/pause` | Pauses the queue. The job must be at the front |
+| POST | `/download/{job}/pause` | Pauses the queue. The job must be at the front, or be the one that downloads |
 | POST | `/download/{job}/resume` | Lets the queue go on. The same rule |
 | POST | `/download/{job}/move` | Body `{"position": 2}`. 0 is "Download now", and also ends a pause. A number past the end means last |
 | DELETE | `/download/{job}` | Cancels a job whose steps haven't started |
@@ -562,6 +562,8 @@ A job is `installing` from the moment its files are here until the arrow's row i
 | `download_already_installing` | The arrow is at rest, but its job isn't finished: it installs a dependency, stages the new version, or records the row |
 
 A job that is still `queued` or `downloading` refuses neither. It is cancelled.
+
+Uninstalling an arrow whose extension is updated or installed answers `state_violation` too, with `{"namespaces": [...]}`: the arrow of the family that is busy. A job of an extension stays `queued` while its parent, or another extension of it, is updated, installed or uninstalled, and the jobs behind it go on. So the job that downloads isn't always the one at position 0.
 
 Errors: 400 (no position, or a negative one), 404 (no such job), 422 (it isn't at the front, its steps started, or it is finished), 500.
 

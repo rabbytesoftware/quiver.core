@@ -8,8 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
 func (l *library) extending(
@@ -42,7 +44,7 @@ func TestPlanInstall_AnExtensionIsChosenBeforeAnythingChanges(
 		{"the release it has", &kinRecord{release: *extending(rollingRow)}, "", nil, nil, []string{"choose", "join"}},
 		{"a newer one", &kinRecord{release: newer}, "", nil, nil, []string{"choose", "join", "advance to v2"}},
 		{"none fits", &kinRecord{refusal: refusal}, "", nil, refusal, []string{"choose"}},
-		{"a value in it isn't plain", &kinRecord{release: newer}, "", refusal, refusal, []string{"choose"}},
+		{"a value in it isn't plain", &kinRecord{release: newer}, "", refusal, refusal, []string{"choose", "join", "undo"}},
 		{"the link cannot be written", &kinRecord{release: newer, joinErr: assert.AnError}, "", nil, assert.AnError, []string{"choose", "join"}},
 		{"another job installs it", &kinRecord{}, domain.ArrowStateInstalling, apperrors.ErrStateViolation, apperrors.ErrStateViolation, nil},
 	}
@@ -184,4 +186,45 @@ func refusingInTurn(
 	refusals <-chan error,
 ) func(context.Context, domainRuntime.RunOrder) error {
 	return func(context.Context, domainRuntime.RunOrder) error { return <-refusals }
+}
+
+func gainingATool(
+	_ *domain.Arrow,
+	_ *domain.Arrow,
+) models.DepDiff {
+	return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: "github.com/acme/tool@stable"}}}
+}
+
+func planning(
+	plan models.Plan,
+	err error,
+) func(context.Context, domain.Namespace) (models.Plan, error) {
+	return func(context.Context, domain.Namespace) (models.Plan, error) { return plan, err }
+}
+
+func TestPlanInstall_ADependencyThatCannotBeResolvedChangesNothing(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		plan models.Plan
+		err  error
+		want error
+	}{
+		{"it cannot be read", nil, assert.AnError, assert.AnError},
+		{"it needs the extension", models.Plan{{Namespace: rollingRow}}, nil, deptree.ErrCyclicDependency},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			l, record := newLibrary(), &kinRecord{release: *extending(rollingRow)}
+			l.extending(record)
+			l.graph.DiffDepsFn = gainingATool
+			l.graph.ResolveFn = planning(tc.plan, tc.err)
+
+			_, _, err := l.depsWith(record).PlanInstall(t.Context(), rollingRow, nil)
+
+			require.ErrorIs(t, err, tc.want)
+			assert.Equal(t, []string{"choose"}, record.calls)
+		})
+	}
 }

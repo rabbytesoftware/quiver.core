@@ -59,17 +59,23 @@ func (p *installPlanner) place(
 	if err != nil {
 		return err
 	}
-	if err := p.requirePrepared(ctx, ns, release, vars); err != nil {
+	if err := p.requireResolvable(ctx, ns, release); err != nil {
 		return err
 	}
-	return p.settleIn(context.WithoutCancel(ctx), ns, release, parent)
+	undo, err := p.family.Joining.Join(context.WithoutCancel(ctx), ns, parent)
+	if err != nil {
+		return err
+	}
+	if err := p.settleIn(ctx, ns, release, vars); err != nil {
+		return errors.Join(err, undo(context.WithoutCancel(ctx)))
+	}
+	return nil
 }
 
-func (p *installPlanner) requirePrepared(
+func (p *installPlanner) requireResolvable(
 	ctx context.Context,
 	ns domain.Namespace,
 	release domain.Arrow,
-	vars map[string]string,
 ) error {
 	for _, edge := range p.plans.DiffDeps(&domain.Arrow{}, &release).Added {
 		plan, err := p.plans.Resolve(ctx, edge.Namespace)
@@ -80,25 +86,21 @@ func (p *installPlanner) requirePrepared(
 			return fmt.Errorf("resolve deps: %s needs %s: %w", edge.Namespace, ns, deptree.ErrCyclicDependency)
 		}
 	}
-	order := orderFor(downloadjob.Job{}, ns, vars)
-	order.Manifest = &release
-	return p.runtime.Prepare(ctx, order)
+	return nil
 }
 
 func (p *installPlanner) settleIn(
 	ctx context.Context,
 	ns domain.Namespace,
 	release domain.Arrow,
-	parent domain.Namespace,
+	vars map[string]string,
 ) error {
-	undo, err := p.family.Joining.Join(ctx, ns, parent)
-	if err != nil {
+	order := orderFor(downloadjob.Job{}, ns, vars)
+	order.Manifest = &release
+	if err := p.runtime.Prepare(ctx, order); err != nil {
 		return err
 	}
-	if err := p.moveTo(ctx, ns, release); err != nil {
-		return errors.Join(err, undo(ctx))
-	}
-	return nil
+	return p.moveTo(context.WithoutCancel(ctx), ns, release)
 }
 
 func (p *installPlanner) moveTo(
