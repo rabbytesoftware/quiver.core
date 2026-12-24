@@ -655,6 +655,12 @@ func holdFirstBracket(
 func TestRuntimeExecute_Update_SecondBracketWaitsForTheFirst(
 	t *testing.T,
 ) {
+	synctest.Test(t, checkSecondBracketWaitsForTheFirst)
+}
+
+func checkSecondBracketWaitsForTheFirst(
+	t *testing.T,
+) {
 	first := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 	f := newBracketFixture(domain.ArrowStateReady, &first)
 	f.runtime.BeginUpdateFn = func(context.Context, domainRuntime.RunOrder) error {
@@ -701,6 +707,12 @@ func TestRuntimeExecute_Update_WaitingCallerCanGiveUp(
 func TestRuntimeExecute_Update_PendingEndHandlerRejectsTheNextBracket(
 	t *testing.T,
 ) {
+	synctest.Test(t, checkPendingEndHandlerRejectsTheNextBracket)
+}
+
+func checkPendingEndHandlerRejectsTheNextBracket(
+	t *testing.T,
+) {
 	first := domain.Available{Ref: "nightly-latest", Commit: "c1"}
 	moved := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 	f := newBracketFixture(domain.ArrowStateReady, &first)
@@ -725,7 +737,15 @@ func TestRuntimeExecute_Update_PendingEndHandlerRejectsTheNextBracket(
 // The first update's steps ended and its detached commit is still landing
 // (the row reads settling). A second update must not begin: it would run the
 // update steps again toward the target the first one already installed.
-func TestRuntimeExecute_Update_CommitInFlightRejectsTheNextBracket(t *testing.T) {
+func TestRuntimeExecute_Update_CommitInFlightRejectsTheNextBracket(
+	t *testing.T,
+) {
+	synctest.Test(t, checkCommitInFlightRejectsTheNextBracket)
+}
+
+func checkCommitInFlightRejectsTheNextBracket(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	uc := f.usecase()

@@ -478,7 +478,15 @@ func TestRuntimeReset_ReleasesTheRememberedTarget(t *testing.T) {
 		"the next update is admitted")
 }
 
-func TestRuntimeReset_ForgetFails_KeepsTheRememberedTarget(t *testing.T) {
+func TestRuntimeReset_ForgetFails_KeepsTheRememberedTarget(
+	t *testing.T,
+) {
+	synctest.Test(t, checkForgetFailsKeepsTheTarget)
+}
+
+func checkForgetFailsKeepsTheTarget(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	f.runtime.ForgetFn = func(context.Context, domain.Namespace) error { return errors.New("store down") }

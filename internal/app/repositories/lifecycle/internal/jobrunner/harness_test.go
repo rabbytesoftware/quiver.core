@@ -368,16 +368,18 @@ func (h *harness) refusal() string {
 }
 
 func (h *harness) endPauses() {
-	go func() {
-		for {
-			select {
-			case then := <-h.pauses:
-				then()
-			case <-h.t.Context().Done():
-				return
-			}
+	go h.endEachPause()
+}
+
+func (h *harness) endEachPause() {
+	for {
+		select {
+		case then := <-h.pauses:
+			then()
+		case <-h.t.Context().Done():
+			return
 		}
-	}()
+	}
 }
 
 func (h *harness) start() {
