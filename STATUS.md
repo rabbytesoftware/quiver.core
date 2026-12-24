@@ -1,26 +1,29 @@
-WORKING review of the releases
-2026-12-24T18:31:43Z
+FINISHED d520a99ac8f9b7d94c2e4373cf4369b67415627b
+2026-12-24T18:57:03Z
 
-Open questions: none. The report below is about 57b9ecf8 and is written again at the end.
+Open questions: none.
 
-Report, last commit 57b9ecf8dab144ee93d412ac90acc60df02401b6.
+Report, last commit d520a99ac8f9b7d94c2e4373cf4369b67415627b.
 
 Points:
-- G1 done. Names hold lower case letters, digits, `. _ - + @ =` and %XX; the mark of a cut name is `%7e`. A folder under an older spelling is renamed when it is first opened. Chosen: one whose old path holds nothing a shell reads stays where it is. Those are names with upper case letters, such as `github.com/Acme/tool@v1`, and branches in nested folders. Renaming them would break the links into folders of arrows that are installed.
-- G2 done. The step's command is emptied, it counts as completed, and the log has its title and the names.
-- G3 done. 54b909ca is merged. The result has both sides' changes; only the three files with a conflict have lines that were joined.
-- G4 done, except for question 2. An install now reads the parent's versions as the search does, and its refusal names the problems of the version that comes closest, as an add does. The walk through it all is TestExtensions_FromTheSearchToTheUninstallOfTheParent.
-- G5, G7, G8 and the layout notes up to 17:52Z done. G6 is question 1 and nothing of it is changed. `${ARROW_APP}` counts as a name without a value in an extension, because an extension can't have an app of its own.
+- G1 taken back. The vault, the shelf and their documents have no change of this branch left; names and folders are those of develop.
+- G2, G5, G8 done. A value that isn't plain, or a name without one, refuses install, update, start and custom methods when a run step of that method names it. On stop and uninstall that step isn't run, counts as completed, and the log has its title and the names. The folder of an arrow is such a value too; only its place below the vault's folder is looked at, so a home with a space is no reason to refuse. `%XX` and the digest of a cut name, which Core writes itself, count as plain, so a parent on `v1.*` or `feat/x` can have extensions. `${ARROW_APP}` has no value in an extension.
+- G3 done. 586b4c22 is merged, and the result has the changes of both sides.
+- G4 done. `match.extension` is left out. One test walks from the search to the uninstall of the parent.
+- G6 done. An add and an install take the newest of up to 10 releases of a channel or a constraint that extends the same arrow and is accepted. A release without a manifest or with one that can't be read is passed over. `available` names the newest, and a refusal has the problems of the newest.
+- G7 and the layout notes up to 18:31Z done.
+
+Faults found on the way, fixed with tests:
+- An extension that another arrow names as a tool or service was refused although its parent was installed. It joins its parent now.
+- A step with a parent's folder in it could run without a value when the extension had no recorded parent. It isn't run now.
+- A discovery pass could start one candidate too many. Both halves had found it; one fix is left.
 
 Checks on that commit:
-- gofmt, build, vet for linux, windows and darwin: clean. golangci-lint from 3313fd10: 0 findings. Swagger generated again without a difference, asyncapi valid (the two steps of `make build-docs`, run by hand).
-- go test ./...: 287 packages pass, one fails: engine/netbridge with TestIsListenedOn and TestIsAnswered, no IPv6 here.
-- go test -race on the changed packages: 59 pass. tests/integration with -race: all 21 pass.
-- Nothing was run on Windows or macOS, only vet.
-- Another reader went through the diff. Fixed after it: Windows refused to put a folder with `%XX` on the Path; a collection's file was hidden once an arrow inside it had a new folder; a name could find the folder of another identity.
+- gofmt, build, vet for linux, windows and darwin: clean. golangci-lint from 3313fd10: 0 findings. Swagger generated again without a difference and asyncapi valid (the two steps of `make build-docs`, run by hand).
+- go test ./...: 289 packages pass, one fails: engine/netbridge with TestIsListenedOn and TestIsAnswered, because this machine has no IPv6.
+- go test -race on the changed packages: 64 pass. tests/integration with -race: all 21 pass.
+- Two readers that wrote nothing went through the diff, the second one before 18:31Z. What they found is fixed. The commits after that were only read by me.
 
-Known and left:
-- A link to a folder that is renamed (`~/.quiver/bin`, a menu entry) points at nothing until the arrow is updated, or uninstalled and installed again. docs/spec/vault.md says so.
-- On Windows a folder that is in use can't be renamed, and then every method of that arrow answers with the error.
-- Upper case letters take three characters now. A repository name with about 21 of them can be cut before its `@`, and then its exposed entries aren't recognised as Quiver's.
-- A run step without a command starts no shell any more, for ordinary arrows too. It was an empty shell that ended at once.
+Not certain:
+- Nothing was run on Windows or macOS, only vet.
+- When a job is cancelled, the link of an extension, the mark that its parent is wanted and the row of a dependency stay. docs/spec/usecases.md says so.
