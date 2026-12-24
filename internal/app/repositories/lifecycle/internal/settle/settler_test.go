@@ -885,6 +885,7 @@ func (s settlingAdopted) check(
 	defer stop()
 
 	uc.onUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
+	synctest.Wait()
 
 	assert.Equal(t, s.want, log.all())
 	assert.False(t, uc.settler.Settling(rollingRow))

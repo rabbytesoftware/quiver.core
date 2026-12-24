@@ -40,6 +40,7 @@ type fakeCore struct {
 	orderErr error
 	needs    map[domain.Namespace][]domain.Namespace
 	restored []domain.Namespace
+	restores chan domain.Namespace
 	restErr  error
 	lisErr   error
 	listened chan domain.Namespace
@@ -129,6 +130,7 @@ func (f *fakeCore) Restore(
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.restored = append(f.restored, job.Namespace)
+	f.restores <- job.Namespace
 	return f.restErr
 }
 
@@ -346,6 +348,7 @@ func newHarness(
 			stopped:  make(chan string, 100),
 			listened: make(chan domain.Namespace, 100),
 			ended:    make(chan domainRuntime.ArrowRuntime, 1),
+			restores: make(chan domain.Namespace, 100),
 		},
 	}
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core}

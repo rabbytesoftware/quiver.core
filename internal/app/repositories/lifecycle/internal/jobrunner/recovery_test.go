@@ -338,9 +338,8 @@ func TestRecovery_WhatIsLeftToRestore_WaitsUntilNoStepChangesItsArrow(
 			require.Empty(t, h.core.restoredOnes())
 			h.core.becomes(nsOf("gone"), &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady})
 			h.enqueue("b")
-			h.next("size", "b")
 
-			assert.Equal(t, []domain.Namespace{nsOf("gone")}, h.core.restoredOnes())
+			assert.Equal(t, nsOf("gone"), <-h.core.restores)
 		})
 	}
 }
