@@ -23,4 +23,13 @@ type CatalogHooks struct {
 	) ([]domainStep.Step, error)
 	SurfaceReady func(ctx context.Context, ns domain.Namespace, s domainRuntime.Surface) bool
 	CloseSurface func(ns domain.Namespace)
+	Printout     Printout
+	Await        func() (func(), bool)
+}
+
+func (h CatalogHooks) await() (func(), bool) {
+	if h.Await == nil {
+		return func() {}, true
+	}
+	return h.Await()
 }

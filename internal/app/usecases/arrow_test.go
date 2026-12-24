@@ -766,3 +766,45 @@ func TestArrowRemove_DependentsUnreadable(
 	assert.ErrorIs(t, err, broken)
 	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
 }
+
+func TestArrowRemove_MethodRunsBeside_IsRefused(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		row  *domainRuntime.ArrowRuntime
+		fail error
+		want error
+	}{
+		"a method still runs": {
+			row:  &domainRuntime.ArrowRuntime{SideRun: &domainRuntime.Execution{Method: "backup"}},
+			want: apperrors.ErrMethodRunning,
+		},
+		"the runtime can't be read": {fail: errBeside, want: errBeside},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			rt := &ucmocks.MockRuntime{GetRuntimeFn: answers(tc.row, tc.fail)}
+
+			err := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, rt).Remove(t.Context(), "test/arrow@v1")
+
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func answers(
+	row *domainRuntime.ArrowRuntime,
+	err error,
+) func(ctx context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return row, err
+	}
+}
+
+var errBeside = errors.New("read failed")

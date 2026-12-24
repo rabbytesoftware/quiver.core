@@ -22,7 +22,7 @@ func RegisterReactions(
 		ctx context.Context,
 		evt asynxModels.Event[domainRuntime.ArrowRuntime],
 	) {
-		onBegun(ctx, evt, hooks, axRuntime, w, tryAddDrain)
+		onBegun(ctx, evt.Aggregate, hooks, axRuntime, w, tryAddDrain)
 	}); err != nil {
 		return fmt.Errorf("runtime: runtime.begun subscription: %w", err)
 	}
@@ -32,49 +32,87 @@ func RegisterReactions(
 
 func onBegun(
 	ctx context.Context,
-	evt asynxModels.Event[domainRuntime.ArrowRuntime],
+	rt domainRuntime.ArrowRuntime,
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
 	tryAddDrain func(method string) (func(), bool),
 ) {
-	rt := evt.Aggregate
-	if rt.Execution == nil {
+	if rt.Execution == nil || w == nil {
 		return
 	}
-	if w == nil {
+	ctx = context.WithoutCancel(ctx)
+	if !rt.Execution.StartedAt.IsZero() {
+		follow(ctx, rt, hooks, axRuntime, w)
 		return
 	}
 
+	run := *rt.Execution
 	request := wizardPkg.RunRequest{
 		Namespace: rt.Ref,
-		Method:    rt.Execution.Method,
-		Steps:     stepsFromProgress(rt.Execution.Steps),
-		Variables: rt.Execution.Variables,
-		WorkDir:   rt.Execution.WorkDir,
-		PID:       rt.Execution.PID,
+		Method:    run.Method,
+		Steps:     stepsFromProgress(run.Steps),
+		Variables: run.Variables,
+		WorkDir:   run.WorkDir,
+		PID:       run.PID,
 	}
-	exec := w.Start(context.WithoutCancel(ctx), request)
+	release := openPrintout(ctx, hooks, run.ID, &request)
+	exec := w.Start(ctx, request)
 
-	done, ok := tryAddDrain(rt.Execution.Method)
+	done, ok := tryAddDrain(run.Method)
 	if !ok {
+		release()
 		return
 	}
 	go func() {
 		defer done()
-		superviseExecution(
-			context.WithoutCancel(ctx),
-			exec,
-			request,
-			rt.Execution.ID,
-			hooks,
-			w,
-			axRuntime,
-		)
+		defer release()
+		superviseExecution(ctx, exec, request, run.ID, hooks, w, axRuntime)
 	}()
 }
 
-func stepsFromProgress(steps []domainRuntime.StepProgress) []domainStep.Step {
+func openPrintout(
+	ctx context.Context,
+	hooks CatalogHooks,
+	executionID string,
+	request *wizardPkg.RunRequest,
+) func() {
+	if hooks.Printout == nil {
+		return func() {}
+	}
+	file := hooks.Printout.Open(ctx, request.Namespace, request.Method, executionID)
+	request.Output = file
+	return func() {
+		_ = file.Close()
+		hooks.Printout.Close(ctx, request.Namespace, request.Method, executionID)
+	}
+}
+
+func follow(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+	hooks CatalogHooks,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	w attacher,
+) {
+	done, ok := hooks.await()
+	if !ok {
+		return
+	}
+	exec := w.Attach(ctx, rt.Execution.PID, rt.Execution.StartedAt)
+	d := drain{
+		axRuntime:   axRuntime,
+		hooks:       hooks,
+		ns:          rt.Ref,
+		executionID: rt.Execution.ID,
+		method:      rt.Execution.Method,
+	}
+	go d.adopted(ctx, exec, done)
+}
+
+func stepsFromProgress(
+	steps []domainRuntime.StepProgress,
+) []domainStep.Step {
 	result := make([]domainStep.Step, len(steps))
 	for i, sp := range steps {
 		result[i] = sp.Step

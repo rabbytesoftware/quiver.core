@@ -316,6 +316,7 @@ func BuildEnv(
 		app.WithCommit(cfg.build.commit),
 		app.WithChannel(cfg.build.channel),
 		app.WithVersionCheckInterval(0),
+		app.WithAppWatchInterval(0),
 	)
 	require.NoError(t, err)
 

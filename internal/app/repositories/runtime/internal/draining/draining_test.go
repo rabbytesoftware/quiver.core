@@ -56,3 +56,22 @@ func TestAdd_AfterWait_RefusesTheDrain(t *testing.T) {
 	assert.False(t, ok)
 	assert.Nil(t, done)
 }
+
+func TestAddAwaited_StillRunning_IsWaitedFor(
+	t *testing.T,
+) {
+	drains := draining.New()
+	done, ok := drains.AddAwaited()
+	require.True(t, ok)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.ErrorIs(t, drains.Wait(ctx), context.Canceled)
+	done()
+	require.NoError(t, drains.Wait(t.Context()))
+
+	_, ok = drains.AddAwaited()
+	assert.False(t, ok)
+	_, ok = drains.Add(domain.MethodExecute)
+	assert.False(t, ok)
+}

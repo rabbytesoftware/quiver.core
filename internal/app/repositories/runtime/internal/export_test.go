@@ -5,15 +5,12 @@ import (
 	"time"
 
 	"github.com/char2cs/asynx"
-	asynxModels "github.com/char2cs/asynx/models"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-// DrainExecution exposes drainExecution for tests. The badge reconcile is
-// variadic so the tests that predate it read the same as they always did.
 func DrainExecution(
 	ctx context.Context,
 	exec wizardPkg.Execution,
@@ -35,28 +32,8 @@ func DrainExecution(
 		hooks.ReconcileVersionBadge = reconcileVersionBadge[0]
 	}
 
-	drainExecution(ctx, exec, ns, executionID, method, hooks, axRuntime)
-}
-
-// SendRecoverInterrupted exposes sendRecoverInterrupted for tests.
-func SendRecoverInterrupted(
-	ctx context.Context,
-	ns domain.Namespace,
-	from domain.ArrowState,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-) {
-	sendRecoverInterrupted(ctx, ns, from, axRuntime)
-}
-
-// RecoverRunning exposes recoverRunning for tests.
-func RecoverRunning(
-	ctx context.Context,
-	ns domain.Namespace,
-	rt domainRuntime.ArrowRuntime,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	w wizardPkg.Wizard,
-) {
-	recoverRunning(ctx, ns, rt, axRuntime, w, nil)
+	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method}
+	d.execution(ctx, exec)
 }
 
 // SuperviseExecution exposes superviseExecution for tests.
@@ -72,7 +49,6 @@ func SuperviseExecution(
 	superviseExecution(ctx, exec, req, executionID, hooks, w, axRuntime)
 }
 
-// DrainExecutionWithHooks exposes drainExecution with a full set of hooks.
 func DrainExecutionWithHooks(
 	ctx context.Context,
 	exec wizardPkg.Execution,
@@ -82,11 +58,10 @@ func DrainExecutionWithHooks(
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) {
-	drainExecution(ctx, exec, ns, executionID, method, hooks, axRuntime)
+	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID, method: method}
+	d.execution(ctx, exec)
 }
 
-// DrainEvents exposes drainEvents for tests, reporting whether the run was
-// superseded.
 func DrainEvents(
 	ctx context.Context,
 	exec wizardPkg.Execution,
@@ -95,7 +70,9 @@ func DrainEvents(
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) bool {
-	return drainEvents(ctx, exec, ns, executionID, hooks, axRuntime).superseded
+	d := drain{axRuntime: axRuntime, hooks: hooks, ns: domain.Namespace(ns), executionID: executionID}
+	d.events(ctx, exec)
+	return d.report.superseded
 }
 
 // ProbeSurface exposes probeSurface for tests.
@@ -122,12 +99,3 @@ func NextProbeInterval(
 
 // ConflictRetryAttempts exposes conflictRetryAttempts for tests.
 const ConflictRetryAttempts = conflictRetryAttempts
-
-// SendRetryingConflicts exposes sendRetryingConflicts for tests.
-func SendRetryingConflicts(
-	ctx context.Context,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
-) error {
-	return sendRetryingConflicts(ctx, axRuntime, cmd)
-}

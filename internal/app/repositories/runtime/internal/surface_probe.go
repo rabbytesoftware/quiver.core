@@ -77,8 +77,6 @@ func surfaceOpen(
 	return open == s
 }
 
-// recordReady treats every rejection that means the execution is gone (ended,
-// replaced or the store shutting down) as routine.
 func recordReady(
 	ctx context.Context,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
@@ -86,7 +84,7 @@ func recordReady(
 	executionID string,
 	s domainRuntime.Surface,
 ) {
-	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.SetSurface{
+	err := SendRetryingConflicts(ctx, axRuntime, runtimecmds.SetSurface{
 		Namespace:   domain.Namespace(ns),
 		ExecutionID: executionID,
 		Surface:     s,
@@ -100,7 +98,6 @@ func recordReady(
 	}
 }
 
-// sendSurface reports whether the aggregate has moved on to another execution.
 func sendSurface(
 	ctx context.Context,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
@@ -108,7 +105,7 @@ func sendSurface(
 	executionID string,
 	s domainRuntime.Surface,
 ) bool {
-	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.SetSurface{
+	err := SendRetryingConflicts(ctx, axRuntime, runtimecmds.SetSurface{
 		Namespace:   domain.Namespace(ns),
 		ExecutionID: executionID,
 		Surface:     s,
@@ -124,9 +121,6 @@ func sendSurface(
 	return false
 }
 
-// closeSurface clears the surface of executionID and reports whether the
-// aggregate has moved on to another execution, in which case the surface
-// was never this drain's to clear nor its socket to release.
 func closeSurface(
 	ctx context.Context,
 	hooks CatalogHooks,
@@ -134,7 +128,7 @@ func closeSurface(
 	ns string,
 	executionID string,
 ) bool {
-	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.ClearSurface{
+	err := SendRetryingConflicts(ctx, axRuntime, runtimecmds.ClearSurface{
 		Namespace:   domain.Namespace(ns),
 		ExecutionID: executionID,
 	})

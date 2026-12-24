@@ -140,3 +140,41 @@ func TestLifecycle_NothingSettling_HoldsNoBadgeAndDrainsAtOnce(t *testing.T) {
 	assert.False(t, updating)
 	require.NoError(t, lc.Drain(context.Background()))
 }
+
+func TestLifecycle_LooksForAppsFirst(
+	t *testing.T,
+) {
+	var calls []string
+	rt := &mocks.MockRuntime{
+		LookForAppsFn: func(
+			context.Context,
+		) {
+			calls = append(calls, "look")
+		},
+		BeginUninstallFn: func(
+			context.Context,
+			domain.Namespace,
+			map[string]string,
+		) error {
+			calls = append(calls, "uninstall")
+			return nil
+		},
+		BeginExecutionFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			method string,
+			_ map[string]string,
+		) error {
+			calls = append(calls, method)
+			return nil
+		},
+	}
+	lc := lifecycle.New(&mocks.MockArrow{}, rt, &mocks.MockGraph{})
+
+	require.NoError(t, lc.Execute(t.Context(), row, domain.MethodExecute, nil))
+	_, err := lc.Update(t.Context(), row, nil)
+	require.NoError(t, err)
+	require.NoError(t, lc.Uninstall(t.Context(), row, nil))
+
+	assert.Equal(t, []string{"look", domain.MethodExecute, "look", domain.MethodUpdate, "look", "uninstall"}, calls)
+}

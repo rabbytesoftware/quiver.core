@@ -10,10 +10,12 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/draining"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 // Re-export for tests.
@@ -40,21 +42,21 @@ func NewTestable(
 		listRuntimeAggregates: listRuntimeAggregates,
 		draining:              draining.New(),
 	}
-	repo.Launch = launch.New(axRuntime, asm, repo.GetState)
+	repo.Launch = launch.New(axRuntime, asm, repo.GetRuntime)
+	repo.printout = printout.New(&mocks.Transcript{}, repo.GetRuntime)
+	repo.Output = repo.printout
 
-	hooks := runtimeinternal.CatalogHooks{
+	repo.reactions = runtimeinternal.CatalogHooks{
 		MarkInstalled:   markInstalled,
 		MarkUninstalled: markUninstalled,
 		MarkLastUsed:    markLastUsed,
 	}
 	if len(reconcileVersionBadge) > 0 {
-		hooks.ReconcileVersionBadge = reconcileVersionBadge[0]
+		repo.reactions.ReconcileVersionBadge = reconcileVersionBadge[0]
 		repo.reconcileBadge = reconcileVersionBadge[0]
 	}
 
-	if err := runtimeinternal.RegisterReactions(
-		axRuntime, hooks, w, repo.draining.Add,
-	); err != nil {
+	if err := repo.react(); err != nil {
 		return nil, fmt.Errorf("runtime: register reactions: %w", err)
 	}
 

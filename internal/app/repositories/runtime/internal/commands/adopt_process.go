@@ -11,10 +11,11 @@ import (
 )
 
 type AdoptProcess struct {
-	Namespace   domain.Namespace
-	ExecutionID string
-	PID         int
-	StartedAt   time.Time
+	Namespace    domain.Namespace
+	ExecutionID  string
+	PID          int
+	StartedAt    time.Time
+	HasInterface bool
 }
 
 func (c AdoptProcess) AggregateID() string {
@@ -53,6 +54,6 @@ func (c AdoptProcess) EmitEvent(
 		PID:       c.PID,
 		StartedAt: c.StartedAt,
 	}
-	next.Process = &domainRuntime.Process{PID: c.PID, StartedAt: c.StartedAt}
+	next.Process = &domainRuntime.Process{PID: c.PID, StartedAt: c.StartedAt, HasInterface: c.HasInterface}
 	return next
 }

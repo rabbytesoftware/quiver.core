@@ -17,32 +17,32 @@ const (
 	conflictRetryBackoff  = 10 * time.Millisecond
 )
 
-// sendRetryingConflicts resends cmd when it loses an optimistic-concurrency
-// race on the aggregate. The drain goroutine and the readiness probe both
-// write one execution's aggregate, so either can validate against a version
-// the other has just appended to. Only a version conflict is retried, because
-// it alone guarantees the append did not happen; any other error is returned
-// as is, since ErrPipelineFailed can also follow an append that committed
-// (a failed snapshot write). Each resend is revalidated, so a superseded
-// execution still stops on ErrValidation. Callers must still pass only
-// commands that are idempotent under their ExecutionID guard.
-func sendRetryingConflicts(
+func SendRetryingConflicts(
 	ctx context.Context,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
 ) error {
 	wait := conflictRetryBackoff
-	for attempt := 1; ; attempt++ {
+	for range conflictRetryAttempts - 1 {
 		_, err := axRuntime.Send(ctx, cmd)
-		if !lostWriteRace(err) || attempt == conflictRetryAttempts {
+		if !lostWriteRace(err) || !waited(ctx, wait) {
 			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(wait):
 		}
 		wait *= 2
+	}
+	_, err := axRuntime.Send(ctx, cmd)
+	return err
+}
+
+func waited(
+	ctx context.Context,
+	wait time.Duration,
+) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(wait):
+		return true
 	}
 }
 

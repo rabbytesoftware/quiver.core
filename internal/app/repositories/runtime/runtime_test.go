@@ -409,15 +409,24 @@ func TestShutdown_WizardAndDrainFail_ReturnsBothErrors(t *testing.T) {
 	assert.ErrorIs(t, err, drainErr)
 }
 
-func TestLifecycleNew_Success(t *testing.T) {
+func TestLifecycleNew_Success(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	getArrow := func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+	getArrow := func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error) {
 		return cat.Get(ctx, ns)
 	}
-	lc, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, nil, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
+	lc, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, nil, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(
+		context.Context,
+	) ([]domain.Namespace, error) {
+		return nil, nil
+	}, nil, &mocks.Transcript{}, nil)
 	require.NoError(t, err)
 	assert.NotNil(t, lc)
 }
@@ -442,18 +451,26 @@ func TestRuntimeExists_Error(t *testing.T) {
 
 // ─── New() failure path (RegisterReactions fails) ────────────────────────────
 
-func TestLifecycleNew_ShutdownAsynx_Error(t *testing.T) {
+func TestLifecycleNew_ShutdownAsynx_Error(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 
-	// Shut down runtime so RegisterReactions Subscribe fails.
 	_ = axRuntime.Shutdown(context.Background())
 
 	f := catToFuncs(cat)
-	getArrow := func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+	getArrow := func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error) {
 		return cat.Get(ctx, ns)
 	}
-	_, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, nil, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
+	_, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, nil, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(
+		context.Context,
+	) ([]domain.Namespace, error) {
+		return nil, nil
+	}, nil, &mocks.Transcript{}, nil)
 	require.Error(t, err)
 }
 
@@ -736,10 +753,17 @@ func newPlanningRuntime(
 ) runtime.Runtime {
 	t.Helper()
 	f := catToFuncs(&runtimeMocks.MockArrow{})
-	getDepArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	getDepArrow := func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, error) {
 		return nil, errors.New("no dependencies")
 	}
-	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
+	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(
+		context.Context,
+	) ([]domain.Namespace, error) {
+		return nil, nil
+	}, nil, &mocks.Transcript{}, nil)
 	require.NoError(t, err)
 	return lc
 }
@@ -1060,7 +1084,9 @@ func (e *scriptedExecution) Events() <-chan wizardPkg.Event          { return e.
 func (e *scriptedExecution) Done() <-chan struct{}                   { return e.done }
 func (e *scriptedExecution) Outcome() domainRuntime.ExecutionOutcome { return e.outcome }
 
-func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t *testing.T) {
+func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(
+	t *testing.T,
+) {
 	ns := testNs()
 	var mu sync.Mutex
 	arrow := &domain.Arrow{
@@ -1071,14 +1097,21 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t
 			}}},
 		},
 	}
-	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	getArrow := func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		copied := *arrow
 		return &copied, nil
 	}
 	refreshed := make(chan domain.Namespace, 2)
-	refresh := func(_ context.Context, refreshedNs domain.Namespace, _ string) error {
+	refresh := func(
+		_ context.Context,
+		refreshedNs domain.Namespace,
+		_ string,
+	) error {
 		mu.Lock()
 		defer mu.Unlock()
 		arrow.Targets = map[domain.OS]domain.Target{
@@ -1090,7 +1123,10 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t
 		return nil
 	}
 	runs := make(chan wizardPkg.RunRequest, 2)
-	w := &mocks.Wizard{StartFn: func(_ context.Context, req wizardPkg.RunRequest) wizardPkg.Execution {
+	w := &mocks.Wizard{StartFn: func(
+		_ context.Context,
+		req wizardPkg.RunRequest,
+	) wizardPkg.Execution {
 		runs <- req
 		if len(runs) == 1 {
 			return newScriptedExecution(
@@ -1101,10 +1137,17 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t
 		return mocks.NewDoneExecution(domainRuntime.ExecutionOutcomeSuccess)
 	}}
 	f := catToFuncs(&runtimeMocks.MockArrow{})
-	getDepArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	getDepArrow := func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, error) {
 		return nil, errors.New("no dependencies")
 	}
-	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, refresh)
+	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(
+		context.Context,
+	) ([]domain.Namespace, error) {
+		return nil, nil
+	}, refresh, &mocks.Transcript{}, nil)
 	require.NoError(t, err)
 	ended, unsub, err := lc.ListenEnded(context.Background(), ns)
 	require.NoError(t, err)
@@ -1126,10 +1169,15 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t
 	assert.Len(t, runs, 0)
 }
 
-func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutRetrying(t *testing.T) {
+func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutRetrying(
+	t *testing.T,
+) {
 	ns := testNs()
 	var refreshed atomic.Bool
-	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+	getArrow := func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, error) {
 		if refreshed.Load() {
 			return nil, apperrors.ErrNotFound
 		}
@@ -1143,7 +1191,10 @@ func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutR
 		}, nil
 	}
 	var starts atomic.Int32
-	w := &mocks.Wizard{StartFn: func(context.Context, wizardPkg.RunRequest) wizardPkg.Execution {
+	w := &mocks.Wizard{StartFn: func(
+		context.Context,
+		wizardPkg.RunRequest,
+	) wizardPkg.Execution {
 		starts.Add(1)
 		return newScriptedExecution(
 			domainRuntime.ExecutionOutcomeFailed,
@@ -1151,11 +1202,19 @@ func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutR
 		)
 	}}
 	f := catToFuncs(&runtimeMocks.MockArrow{})
-	refresh := func(context.Context, domain.Namespace, string) error {
+	refresh := func(
+		context.Context,
+		domain.Namespace,
+		string,
+	) error {
 		refreshed.Store(true)
 		return nil
 	}
-	lc, err := runtime.New(getArrow, getArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(context.Context) ([]domain.Namespace, error) { return nil, nil }, refresh)
+	lc, err := runtime.New(getArrow, getArrow, newTestAsynxRuntime(t), w, nil, nil, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.OSDarwinARM64, func(
+		context.Context,
+	) ([]domain.Namespace, error) {
+		return nil, nil
+	}, refresh, &mocks.Transcript{}, nil)
 	require.NoError(t, err)
 	ended, unsub, err := lc.ListenEnded(context.Background(), ns)
 	require.NoError(t, err)

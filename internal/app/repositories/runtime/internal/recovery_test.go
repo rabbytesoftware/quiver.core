@@ -291,77 +291,6 @@ func isNotFoundErr(err error) bool {
 		err.Error() == "asynx: aggregate not found")
 }
 
-// ─── sendRecoverInterrupted / recoverRunning direct tests ────────────────────
-
-func TestSendRecoverInterrupted_ShutdownAsynx_LogsAndReturns(t *testing.T) {
-	ns := testNs()
-	axRuntime := newTestAsynxRuntime(t)
-	// Seed installing runtime so SendWait would normally work.
-	seedInstallingRuntime(t, axRuntime, ns)
-	// Shut down asynx so SendWait returns an error.
-	_ = axRuntime.Shutdown(context.Background())
-
-	// Should not panic — error is logged.
-	runtimeinternal.SendRecoverInterrupted(
-		context.Background(),
-		ns,
-		domain.ArrowStateInstalling,
-		axRuntime,
-	)
-}
-
-func TestSendRecoverInterrupted_StableState_SendWaitError_LogsAndReturns(t *testing.T) {
-	ns := domain.Namespace("github.com/user/stable@v1.0.0")
-	axRuntime := newTestAsynxRuntime(t)
-	// Seed a ready runtime — RecoverInterrupted's Validate will reject it
-	// since Ready is a stable state → SendWait returns validation error.
-	seedRunningRuntime(t, axRuntime, ns, 0)
-	_, _ = axRuntime.Send(context.Background(), commands.EndExecution{
-		Namespace: ns,
-		Outcome:   domainRuntime.ExecutionOutcomeSuccess,
-	})
-
-	// Should not panic — validation error is logged.
-	runtimeinternal.SendRecoverInterrupted(
-		context.Background(),
-		ns,
-		domain.ArrowStateReady,
-		axRuntime,
-	)
-}
-
-func TestRecoverRunning_SendWaitDetachError_LogsAndReturns(t *testing.T) {
-	ns := domain.Namespace("github.com/user/detacherr@v1.0.0")
-	axRuntime := newTestAsynxRuntime(t)
-	seedRunningRuntime(t, axRuntime, ns, 42)
-
-	rt, err := axRuntime.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-
-	// Shut down so SendWait fails for RecordDetached.
-	_ = axRuntime.Shutdown(context.Background())
-
-	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return true },
-	}
-
-	// Should not panic — error is logged.
-	runtimeinternal.RecoverRunning(
-		context.Background(),
-		ns,
-		rt,
-		axRuntime,
-		w,
-	)
-}
-
-// ─── recoverRunning failure path ─────────────────────────────────────────────
-
-// TestRecoverTransients_RunningWithLivePID_SendWaitFails exercises the path
-// where recoverRunning is called and the RecordDetached SendWait succeeds.
-func TestRecoverTransients_RunningWithLivePID_Detach_Success(t *testing.T) {
-}
-
 func TestRecoverTransients_OrphanNotInCatalog_Recovers(t *testing.T) {
 	orphan := domain.Namespace("github.com/u/orphan@main")
 
@@ -435,14 +364,28 @@ func recoverWithCloseSurface(
 	t.Helper()
 	var closed []domain.Namespace
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
-	w := &mocks.Wizard{ProcessAliveFn: func(int) bool { return alive }}
+	w := &mocks.Wizard{ProcessAliveFn: func(
+		int,
+	) bool {
+		return alive
+	}}
 	runtimeinternal.RecoverTransients(
 		context.Background(),
 		cat.listFn(),
-		func(context.Context) ([]domain.Namespace, error) { return nil, nil },
+		func(
+			context.Context,
+		) ([]domain.Namespace, error) {
+			return nil, nil
+		},
 		ax,
 		w,
-		runtimeinternal.WithCloseSurface(func(ns domain.Namespace) { closed = append(closed, ns) }),
+		runtimeinternal.WithHooks(runtimeinternal.CatalogHooks{
+			CloseSurface: func(
+				ns domain.Namespace,
+			) {
+				closed = append(closed, ns)
+			},
+		}),
 	)
 	ax.WaitPublish()
 	return closed

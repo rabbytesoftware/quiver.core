@@ -11,6 +11,7 @@ type Draining interface {
 	Add(
 		method string,
 	) (func(), bool)
+	AddAwaited() (func(), bool)
 	Wait(
 		ctx context.Context,
 	) error
@@ -29,13 +30,19 @@ func New() Draining {
 func (d *draining) Add(
 	method string,
 ) (func(), bool) {
+	if wizardPkg.IsOneShotMethod(method) {
+		return d.AddAwaited()
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return func() {}, !d.closed
+}
+
+func (d *draining) AddAwaited() (func(), bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
 		return nil, false
-	}
-	if !wizardPkg.IsOneShotMethod(method) {
-		return func() {}, true
 	}
 	d.active.Add(1)
 	return d.active.Done, true

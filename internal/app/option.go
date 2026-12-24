@@ -39,3 +39,13 @@ func WithVersionCheckInterval(
 ) Option {
 	return func(o *appOpts) { o.versionCheckInterval = &d }
 }
+
+func WithAppWatchInterval(
+	d time.Duration,
+) Option {
+	return func(
+		o *appOpts,
+	) {
+		o.appWatchInterval = &d
+	}
+}

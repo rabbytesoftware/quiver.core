@@ -194,7 +194,9 @@ func TestSendEndExecution_SurvivesATransientVersionConflict(t *testing.T) {
 	assert.Equal(t, 3, ax.sendsOf("commands.EndExecution"))
 }
 
-func TestSendPID_PersistentVersionConflict_GivesUpBoundedAndLogsOnce(t *testing.T) {
+func TestSendPID_PersistentVersionConflict_GivesUpBoundedAndLogsOnce(
+	t *testing.T,
+) {
 	logs := captureLogs(t)
 	ax := withConflicts(newTestRuntime(t), map[string]int{"commands.RecordPID": persistentConflict})
 
@@ -204,7 +206,7 @@ func TestSendPID_PersistentVersionConflict_GivesUpBoundedAndLogsOnce(t *testing.
 	assert.False(t, superseded)
 	assert.Less(t, time.Since(start), 5*time.Second)
 	assert.Equal(t, runtimeinternal.ConflictRetryAttempts, ax.sendsOf("commands.RecordPID"))
-	assert.Equal(t, 1, logs.count("runtime: sendPID failed"))
+	assert.Equal(t, 1, logs.count("runtime: recording an event failed"))
 	rt, err := ax.Get(t.Context(), probeNs.String())
 	require.NoError(t, err)
 	assert.Zero(t, rt.Execution.PID)

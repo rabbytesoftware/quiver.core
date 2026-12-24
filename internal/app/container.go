@@ -37,17 +37,13 @@ type Container struct {
 	Surface    usecases.SurfaceUsecase
 	Collection usecases.CollectionUsecase
 	Search     usecases.SearchUsecase
-	// Discovery is nil when the container was built without a vault or a
-	// manifold: there is nothing for a discovery pass to parse with or write
-	// to, so the routes report it rather than half-running.
-	Discovery usecases.DiscoveryUsecase
-	Config    usecases.ConfigUsecase
-	Auth      usecases.AuthUsecase
-	Path      usecases.PathUsecase
-	System    usecases.SystemUsecase
-	// Home is nil when the container was built without discovery.
-	Home usecases.HomeUsecase
-	Hub  *hub.Hub
+	Discovery  usecases.DiscoveryUsecase
+	Config     usecases.ConfigUsecase
+	Auth       usecases.AuthUsecase
+	Path       usecases.PathUsecase
+	System     usecases.SystemUsecase
+	Home       usecases.HomeUsecase
+	Hub        *hub.Hub
 
 	repos    *repositories.Container
 	arrowsDB *gormdb.DB
@@ -56,19 +52,13 @@ type Container struct {
 	commit   string
 	channel  string
 	homeDir  string
+
+	stopOutput func(ctx context.Context) error
 }
 
-// Start recovers any in-flight forget cascade, starts the runtime usecase,
-// promotes the running binary to the stable self-install path, and only then
-// registers this build into its own arrow catalog. Promotion must precede
-// registration: after a self-update the process may be exec'd out of a
-// self-arrow row's vault workdir, and EnsureRegistered removes the rows
-// earlier builds filed under other identities along with their workdirs, so
-// registering first can leave promotion nothing to copy and revert the next
-// cold start to the previous version. Failures beyond the first two
-// steps are logged, not fatal — they must never block a self-update that
-// already succeeded.
-func (c *Container) Start(ctx context.Context) {
+func (c *Container) Start(
+	ctx context.Context,
+) {
 	c.repos.RecoverForgetCascade(ctx)
 	c.Runtime.Start(ctx)
 	c.promoteRunningBinary(ctx)
@@ -77,6 +67,7 @@ func (c *Container) Start(ctx context.Context) {
 		slog.WarnContext(ctx, "app: self-registration failed", "err", err)
 	}
 	c.repos.Arrow.WatchVersions(ctx)
+	c.repos.Runtime.WatchApps(ctx)
 }
 
 // StartRecommendation launches the home refresh loop: it refreshes once at once
@@ -104,7 +95,10 @@ func (c *Container) Shutdown(
 ) error {
 	var errs []error
 
-	c.stopWatchingVersions()
+	c.stopWatching()
+	if c.stopOutput != nil {
+		errs = append(errs, c.stopOutput(ctx))
+	}
 
 	if err := c.DrainUpdates(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("app container: %w", err))
@@ -125,12 +119,11 @@ func (c *Container) Shutdown(
 	return errors.Join(errs...)
 }
 
-// stopWatchingVersions ends the version check before anything drains: a
-// check writes to both aggregates.
-func (c *Container) stopWatchingVersions() {
+func (c *Container) stopWatching() {
 	if c.repos == nil {
 		return
 	}
+	c.repos.Runtime.StopWatchingApps()
 	c.repos.Arrow.StopWatchingVersions()
 }
 
@@ -224,6 +217,7 @@ func New(
 		engines.Wizard,
 		engines.Surface,
 		engines.Netbridge,
+		engines.Transcript,
 		os,
 		h,
 		engines.Providers,
@@ -259,6 +253,7 @@ func New(
 	axDevice.Ready()
 
 	container := assemble(cfg, uc, h, repos, db, deviceDB)
+	container.stopOutput = engines.StopOutput
 	container.Surface = usecases.NewSurfaceUsecase(uc.Runtime, engines.Surface)
 	return container, nil
 }
