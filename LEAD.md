@@ -41,3 +41,10 @@ Every fault that is found gets fixed, with a test, also a rare one. Nothing goes
 
 ## 18:46Z
 At b756daad: internal/app/repositories/internal/manifestrefresh/switches.go declares three types (refreshSwitch, Switches, switches). One type a file, each with its test beside it where the rule asks.
+
+## 19:41Z
+At a9381073:
+1. internal/app/repositories/lifecycle/internal/retarget/moving_test.go has no moving.go any more (the code went to internal/moving). Move its tests beside their sources.
+2. A move that fails for good after the steps ran: retarget.go Record -> undo -> takeBack removes what was installed only for the switch. The steps already ran, so the folder holds the new version's files, which the arrow keeps under its old name without those dependencies. Keep them in that case (they are still taken back when the steps failed or never ran), and test it.
+3. engine/transcript recording/move.go, the rename fallback (no hard links): if Core ends after the current file moved and before the older one, sweep of the old folder finds no current file and keepOnly deletes the older half. It must survive that too.
+4. app/repositories/config/config.go: Config is a changed interface; its old comments go and Validate takes one parameter a line.
