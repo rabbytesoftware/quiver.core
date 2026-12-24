@@ -35,12 +35,12 @@ func (a *archive) sweepSlot(
 		a.latest[slot] = last
 		kept = append(kept, last)
 	}
-	if err != nil {
-		warn(unnameLatest(folder))
-	}
 	if err != nil && !isGone {
 		warn(err)
 		return
+	}
+	if isGone {
+		warn(unnameLatest(folder))
 	}
 	warn(keepOnly(folder, kept))
 }

@@ -195,45 +195,75 @@ func TestFinish_OnlyTheRunThatIsMeant(
 	assert.ErrorIs(t, a.Resume(serve, "another"), archive.ErrNoRun)
 }
 
-func TestResume_CannotBeNamed_TriesAgain(
+func unnameable(
 	t *testing.T,
-) {
-	folder := t.TempDir()
+) (folder string, mend func()) {
+	t.Helper()
+	folder = t.TempDir()
+	begin(t, archive.New(folder, half, nobodyRuns), serve, "one", "0123456789ab")
 	place := filepath.Join(folder, owner, "_execute")
 	inTheWay := filepath.Join(place, "latest.json.new")
-	begin(t, archive.New(folder, half, nobodyRuns), serve, "one", "serving")
 	require.NoError(t, os.WriteFile(filepath.Join(place, "latest.json"), []byte("{"), 0o600))
-	a := archive.New(folder, half, nobodyRuns)
 	require.NoError(t, os.Mkdir(inTheWay, 0o700))
-
-	require.ErrorContains(t, a.Resume(serve, "one"), "note: write")
-	_, _, err := a.Hold(serve)
-	require.ErrorIs(t, err, archive.ErrNoRun)
-	require.NoError(t, os.Remove(inTheWay))
-	require.NoError(t, a.Resume(serve, "one"))
-
-	id, text := read(t, archive.New(folder, half, nobodyRuns), serve)
-	assert.Equal(t, []string{"one", "serving"}, []string{id, text})
+	return folder, func() { require.NoError(t, os.Remove(inTheWay)) }
 }
 
-func TestResume_CannotBeNamed_TheRunIsStillLost(
+func resumeOne(
+	a archive.Archive,
+) error {
+	return a.Resume(serve, "one")
+}
+
+func assertHeld(
+	t *testing.T,
+	a archive.Archive,
+	want string,
+) {
+	t.Helper()
+	id, text := read(t, a, serve)
+	assert.Equal(t, []string{"one", want}, []string{id, text})
+}
+
+func TestResume_CannotBeNamed_IsHeldAndNamedLater(
 	t *testing.T,
 ) {
-	folder := t.TempDir()
-	inTheWay := filepath.Join(folder, owner, "_execute", "latest.json.new")
-	a := archive.New(folder, half, nobodyRuns)
-	lose(t, folder, a)
-	require.NoError(t, os.Mkdir(inTheWay, 0o700))
+	tests := map[string]func(
+		a archive.Archive,
+	) error{
+		"on the next tick":     archive.Archive.Tick,
+		"on the next resuming": resumeOne,
+	}
 
-	require.ErrorContains(t, a.Resume(serve, "one"), "note: write")
+	for name, again := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			folder, mend := unnameable(t)
+			a := archive.New(folder, half, nobodyRuns)
 
-	_, _, err := a.Hold(serve)
-	_, isLost := errors.AsType[*archive.LostError](err)
-	assert.True(t, isLost)
-	require.NoError(t, os.Remove(inTheWay))
-	require.NoError(t, a.Resume(serve, "one"))
-	id, _ := read(t, a, serve)
-	assert.Equal(t, "one", id)
+			require.ErrorContains(t, a.Resume(serve, "one"), "note: write")
+			require.ErrorContains(t, a.Tick(), "note: write")
+			assertHeld(t, a, "23456789ab")
+			require.NoError(t, a.NoteWriters(serve, "one", nil))
+			mend()
+			require.NoError(t, again(a))
+
+			assertHeld(t, archive.New(folder, half, nobodyRuns), "23456789ab")
+		})
+	}
+}
+
+func TestResume_CoreEndsBeforeItCouldBeNamed_TheRunIsNotLost(
+	t *testing.T,
+) {
+	folder, mend := unnameable(t)
+	require.Error(t, archive.New(folder, half, nobodyRuns).Resume(serve, "one"))
+
+	after := archive.New(folder, half, nobodyRuns)
+	mend()
+	require.NoError(t, after.Resume(serve, "one"))
+
+	assertHeld(t, after, "0123456789ab")
 }
 
 func TestTick_LimitCannotBeKept_SaysSo(

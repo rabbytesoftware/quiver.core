@@ -54,3 +54,24 @@ func unnameLatest(
 	}
 	return nil
 }
+
+func (a *archive) nameAll() (err error) {
+	for slot, run := range a.latest {
+		err = errors.Join(err, a.name(slot, run))
+	}
+	return err
+}
+
+func (a *archive) name(
+	slot Slot,
+	run *held,
+) error {
+	if !run.isUnnamed {
+		return nil
+	}
+	if err := nameLatest(a.pathOf(slot), run.ID); err != nil {
+		return err
+	}
+	run.isUnnamed = false
+	return nil
+}

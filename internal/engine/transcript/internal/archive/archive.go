@@ -157,7 +157,7 @@ func (a *archive) Resume(
 		return ErrNoRun
 	}
 	found.Resume()
-	return nil
+	return a.name(slot, found)
 }
 
 func (a *archive) recover(
@@ -171,12 +171,10 @@ func (a *archive) recover(
 	if err != nil {
 		return err
 	}
-	if err := nameLatest(a.pathOf(slot), run); err != nil {
-		return err
-	}
+	found.isUnnamed = true
 	a.latest[slot] = found
 	delete(a.lost, slot)
-	return nil
+	return a.name(slot, found)
 }
 
 func (a *archive) Finish(
@@ -200,7 +198,7 @@ func (a *archive) Tick() (err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.discard()
-	return err
+	return errors.Join(err, a.nameAll())
 }
 
 func (a *archive) kept() []*held {

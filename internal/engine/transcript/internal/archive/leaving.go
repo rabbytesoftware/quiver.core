@@ -94,6 +94,7 @@ func (a *archive) move(
 	}
 	delete(a.latest, from)
 	a.latest[to] = run
+	run.isUnnamed = false
 	err := unnameLatest(old)
 	tidy(old)
 	return err
