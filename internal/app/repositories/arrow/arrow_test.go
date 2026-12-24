@@ -1661,7 +1661,12 @@ const (
 	switchTo   = domain.Namespace("github.com/u/r@nightly")
 )
 
-var switchTarget = domain.Available{Ref: "nightly", Commit: "c9"}
+var switchRelease = models.Release{
+	SelectorKind: domain.SelectorPointerChannel,
+	Target:       domain.Available{Ref: "nightly", Commit: "c9"},
+	Manifest:     []byte("nightly"),
+	Filename:     "ARROW.md",
+}
 
 type switchedCatalog struct {
 	arrowRepo.Arrow
@@ -1708,7 +1713,7 @@ func (c switchedCatalog) move(
 	t.Helper()
 	moves := []func(ctx context.Context) error{
 		func(ctx context.Context) error { return c.vault.Rehome(ctx, switchFrom, switchTo) },
-		func(ctx context.Context) error { return c.Retarget(ctx, switchFrom, switchTo, switchTarget) },
+		func(ctx context.Context) error { return c.Retarget(ctx, switchFrom, switchTo, switchRelease) },
 		func(ctx context.Context) error { return c.Remove(ctx, switchFrom) },
 	}
 	for _, move := range moves[:count] {
@@ -1753,7 +1758,7 @@ func TestRetarget_CoreStoppedAfterAnyMove_KeepsTheFiles(
 			catalog.move(t, done)
 
 			require.NoError(t, catalog.vault.Rehome(ctx, switchFrom, switchTo))
-			require.NoError(t, catalog.Retarget(ctx, switchFrom, switchTo, switchTarget))
+			require.NoError(t, catalog.Retarget(ctx, switchFrom, switchTo, switchRelease))
 			removeErr := catalog.Remove(ctx, switchFrom)
 
 			assert.Equal(t, done == 3, errors.Is(removeErr, apperrors.ErrNotFound))
@@ -1797,7 +1802,7 @@ func TestRetarget_LiveMessages(
 ) {
 	ctx := context.Background()
 	catalog := newSwitchedCatalog(t)
-	require.NoError(t, catalog.Retarget(ctx, switchFrom, switchTo, switchTarget))
+	require.NoError(t, catalog.Retarget(ctx, switchFrom, switchTo, switchRelease))
 	require.NoError(t, catalog.Remove(ctx, switchFrom))
 
 	catalog.hub.mu.Lock()

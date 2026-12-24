@@ -53,7 +53,7 @@ Each repository owns exactly one Asynx aggregate (or in `Graph`'s case, a derive
 
 ### 2.1 Arrow repository
 
-Public methods (selected): `Add`, `Retarget`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `MeasureUsage`, `RecordUsage`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
+Public methods (selected): `Add`, `Retarget`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveCatalogued`, `ListRepository`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `MeasureUsage`, `RecordUsage`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
 
 Commands sent (one file each in `internal/commands/`; see [commands.md](commands.md)):
 
@@ -83,7 +83,8 @@ What the arrow store (`internal/store/`) promises beyond its method names:
 | Method | Promise |
 |---|---|
 | `ResolveInstall` | A refless namespace follows its repository's default channel; any other keeps its ref as the selector. The manifest is cached only for an identity without a row. |
-| `ResolveAt` | The manifest of an identity at a release the caller names, not at the one its selector stands at. The identity has to be written as it is catalogued. |
+| `ResolveRelease` | The row of a release from bytes the caller holds. The bytes become the vault's copy. No request. |
+| `ListRepository` | Every row of the repository, of every arrow in it. |
 | `CachedAtCommit` | A copy the vault holds for that exact ref and commit, under the identity or under the ref. No request. |
 | `KnownAbsent`, `RecordAbsent` | Whether a fetch already found no manifest at that commit, and recording it, so a version check stops offering a release nothing can be installed from. |
 | Every method that caches | The manifest is filed under the row's identity, not the ref it resolved to, because every later lookup asks for the identity. The cache of an installed identity belongs to the commit its row records, and only an update moves it. |

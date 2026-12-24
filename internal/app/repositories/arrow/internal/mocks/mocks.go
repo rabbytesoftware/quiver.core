@@ -27,10 +27,10 @@ type MockCQRS struct {
 	ResolveInstallFn    func(ctx context.Context, ns domain.Namespace) (domain.Namespace, *domain.Arrow, error)
 	ResolveAdoptionFn   func(ctx context.Context, ns domain.Namespace, resolvedRef string) (arrowstore.Adoption, error)
 	CheckDriftFn        func(ctx context.Context, arrow domain.Arrow) (*domain.Available, bool)
-	ResolveAtFn         func(
+	ResolveReleaseFn    func(
 		ctx context.Context,
 		identity domain.Namespace,
-		target domain.Available,
+		release models.Release,
 	) (*domain.Arrow, error)
 	CachedAtCommitFn  func(ctx context.Context, identity domain.Namespace, target domain.Available) (*domain.Arrow, vault.ManifestFile, bool)
 	RecordAbsentCalls []domain.Available
@@ -194,14 +194,13 @@ func (m *MockCQRS) CheckDrift(
 	return nil, false
 }
 
-func (m *MockCQRS) ResolveAt(
+func (m *MockCQRS) ResolveRelease(
 	ctx context.Context,
 	identity domain.Namespace,
-	target domain.Available,
-	_ arrowstore.ExistsFunc,
+	release models.Release,
 ) (*domain.Arrow, error) {
-	if m.ResolveAtFn != nil {
-		return m.ResolveAtFn(ctx, identity, target)
+	if m.ResolveReleaseFn != nil {
+		return m.ResolveReleaseFn(ctx, identity, release)
 	}
 	return &domain.Arrow{Namespace: identity}, nil
 }

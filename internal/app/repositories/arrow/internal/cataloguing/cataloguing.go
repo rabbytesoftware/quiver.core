@@ -10,6 +10,7 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
@@ -29,7 +30,7 @@ type Cataloguing interface {
 		ctx context.Context,
 		from domain.Namespace,
 		to domain.Namespace,
-		target domain.Available,
+		release models.Release,
 	) error
 	MarkUserInstalled(
 		ctx context.Context,

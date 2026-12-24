@@ -12,11 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 )
 
 const (
@@ -26,11 +26,22 @@ const (
 
 var nightlyTarget = domain.Available{Ref: "nightly", Commit: "c9"}
 
+func releaseAt(
+	target domain.Available,
+) models.Release {
+	return models.Release{
+		SelectorKind: domain.SelectorPointerChannel,
+		Target:       target,
+		Manifest:     []byte("nightly"),
+		Filename:     "ARROW.md",
+	}
+}
+
 func storeFailing(
 	err error,
 ) *arrowStoreMocks.MockCQRS {
 	return &arrowStoreMocks.MockCQRS{
-		ResolveAtFn: func(context.Context, domain.Namespace, domain.Available) (*domain.Arrow, error) {
+		ResolveReleaseFn: func(context.Context, domain.Namespace, models.Release) (*domain.Arrow, error) {
 			return nil, err
 		},
 	}
@@ -38,11 +49,12 @@ func storeFailing(
 
 func storeWithNightly() *arrowStoreMocks.MockCQRS {
 	return &arrowStoreMocks.MockCQRS{
-		ResolveAtFn: func(_ context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error) {
+		ResolveReleaseFn: func(_ context.Context, ns domain.Namespace, release models.Release) (*domain.Arrow, error) {
+			target := release.Target
 			return &domain.Arrow{
 				Namespace:    ns,
 				ArrowMeta:    domain.ArrowMeta{Name: "Nightly"},
-				SelectorKind: domain.SelectorPointerChannel,
+				SelectorKind: release.SelectorKind,
 				Resolved:     domain.Resolved{Ref: target.Ref, Commit: target.Commit, Fingerprint: target.Commit},
 			}, nil
 		},
@@ -72,7 +84,7 @@ func TestRetarget_NewRow(
 	seedInstalled(t, rows, stableRow, at)
 	catalog := newCataloguing(storeWithNightly(), rows)
 
-	require.NoError(t, catalog.Retarget(ctx, stableRow, nightlyRow, nightlyTarget))
+	require.NoError(t, catalog.Retarget(ctx, stableRow, nightlyRow, releaseAt(nightlyTarget)))
 
 	got, err := rows.Get(ctx, nightlyRow.String())
 	require.NoError(t, err)
@@ -143,12 +155,12 @@ func TestRetarget_Again(
 			rows := newTestAsynxArrow(t)
 			seedInstalled(t, rows, stableRow, time.Now())
 			catalog := newCataloguing(storeWithNightly(), rows)
-			require.NoError(t, catalog.Retarget(ctx, stableRow, nightlyRow, nightlyTarget))
+			require.NoError(t, catalog.Retarget(ctx, stableRow, nightlyRow, releaseAt(nightlyTarget)))
 			require.NoError(t, tt.after(ctx, catalog))
 			before, err := rows.Get(ctx, nightlyRow.String())
 			require.NoError(t, err)
 
-			err = catalog.Retarget(ctx, tt.from, nightlyRow, tt.target)
+			err = catalog.Retarget(ctx, tt.from, nightlyRow, releaseAt(tt.target))
 
 			require.ErrorIs(t, err, tt.want)
 			after, err := rows.Get(ctx, nightlyRow.String())
@@ -161,7 +173,6 @@ func TestRetarget_Again(
 func TestRetarget_Refused(
 	t *testing.T,
 ) {
-	offline := errors.New("offline")
 	tests := []struct {
 		name   string
 		store  *arrowStoreMocks.MockCQRS
@@ -211,20 +222,12 @@ func TestRetarget_Refused(
 			want:   apperrors.ErrNotFound,
 		},
 		{
-			name:   "a release without a manifest",
-			store:  storeFailing(manifoldresolver.ErrNotFound),
+			name:   "a manifest that can't be read",
+			store:  storeFailing(apperrors.ErrInvalidManifest),
 			from:   stableRow,
 			to:     nightlyRow,
 			target: nightlyTarget,
-			want:   apperrors.ErrNotFound,
-		},
-		{
-			name:   "a host that doesn't answer",
-			store:  storeFailing(offline),
-			from:   stableRow,
-			to:     nightlyRow,
-			target: nightlyTarget,
-			want:   offline,
+			want:   apperrors.ErrInvalidManifest,
 		},
 	}
 	for _, tt := range tests {
@@ -235,7 +238,7 @@ func TestRetarget_Refused(
 			before, err := rows.Get(ctx, stableRow.String())
 			require.NoError(t, err)
 
-			err = newCataloguing(tt.store, rows).Retarget(ctx, tt.from, tt.to, tt.target)
+			err = newCataloguing(tt.store, rows).Retarget(ctx, tt.from, tt.to, releaseAt(tt.target))
 
 			require.ErrorIs(t, err, tt.want)
 			after, err := rows.Get(ctx, stableRow.String())
@@ -248,6 +251,19 @@ func TestRetarget_Refused(
 	}
 }
 
+func TestRetarget_CommitInCapitals_IsNoRowName(
+	t *testing.T,
+) {
+	rows := newTestAsynxArrow(t)
+	seedInstalled(t, rows, stableRow, time.Now())
+	release := releaseAt(domain.Available{Ref: "abcdef1", Commit: "abcdef1"})
+	release.SelectorKind = domain.SelectorCommit
+
+	err := newCataloguing(storeWithNightly(), rows).Retarget(context.Background(), stableRow, "github.com/u/r@ABCDEF1", release)
+
+	require.ErrorIs(t, err, apperrors.ErrInvalidNamespace)
+}
+
 func TestRetarget_ARowAppearsWhileTheManifestIsRead(
 	t *testing.T,
 ) {
@@ -255,13 +271,13 @@ func TestRetarget_ARowAppearsWhileTheManifestIsRead(
 	rows := newTestAsynxArrow(t)
 	seedInstalled(t, rows, stableRow, time.Now())
 	store := storeWithNightly()
-	resolve := store.ResolveAtFn
-	store.ResolveAtFn = func(ctx context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error) {
+	resolve := store.ResolveReleaseFn
+	store.ResolveReleaseFn = func(ctx context.Context, ns domain.Namespace, release models.Release) (*domain.Arrow, error) {
 		seedDependencyRow(t, rows, nightlyRow)
-		return resolve(ctx, ns, target)
+		return resolve(ctx, ns, release)
 	}
 
-	err := newCataloguing(store, rows).Retarget(ctx, stableRow, nightlyRow, nightlyTarget)
+	err := newCataloguing(store, rows).Retarget(ctx, stableRow, nightlyRow, releaseAt(nightlyTarget))
 
 	require.ErrorIs(t, err, apperrors.ErrAlreadyExists)
 }
@@ -306,7 +322,7 @@ func TestRetarget_EventStoreFailure_KeepsItsCause(
 			seedInstalled(t, tt.rows.Asynx, stableRow, time.Now())
 
 			err := newCataloguing(storeWithNightly(), &tt.rows).Retarget(
-				context.Background(), stableRow, nightlyRow, nightlyTarget,
+				context.Background(), stableRow, nightlyRow, releaseAt(nightlyTarget),
 			)
 
 			assert.ErrorIs(t, err, full)

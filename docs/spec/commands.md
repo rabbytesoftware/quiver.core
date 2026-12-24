@@ -74,13 +74,13 @@ Triggered when the app layer has resolved the selector against the remote, fetch
 
 ### `Retarget` (`arrow.retargeted`)
 
-Writes the row of another version of an arrow that is already in the library. `Arrow.Retarget(from, to, target)` sends it as the step of a switch that comes after the folder was given to the new name ([vault.md §7.2](vault.md)). The old row stays until the repository's `Remove`, so at every moment one of the two is there.
+Writes the row of another version of an arrow that is already in the library. `Arrow.Retarget(from, to, release)` sends it as the step of a switch that comes after the folder was given to the new name ([vault.md §7.2](vault.md)). The old row stays until the repository's `Remove`, so at every moment one of the two is there.
 
 | On the new row | From |
 |---|---|
-| Manifest fields | Read again at `target`, the release the switch was asked for, even when the selector stands at another one by now |
-| `Resolved` | `target` |
-| `SelectorKind` | The new selector, classified against a ref snapshot |
+| Manifest fields | `release.Manifest`, the bytes the switch was accepted with. They become the vault's copy too, under `release.Filename` |
+| `Resolved` | `release.Target`, the release the switch was asked for, even when the selector stands at another one by now |
+| `SelectorKind` | `release.SelectorKind`, classified when the switch was accepted |
 | `UserInstalled`, `InstalledAt`, `LastUsedAt` | The old row |
 | `Stars`, `StarsCheckedAt` | The old row: both versions are of one repository |
 | `Available` | Nil: nothing newer was looked for |

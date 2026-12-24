@@ -57,11 +57,10 @@ type Store interface {
 		ns domain.Namespace,
 		resolvedRef string,
 	) (Adoption, error)
-	ResolveAt(
+	ResolveRelease(
 		ctx context.Context,
 		identity domain.Namespace,
-		target domain.Available,
-		exists ExistsFunc,
+		release models.Release,
 	) (*domain.Arrow, error)
 	CachedAtCommit(
 		ctx context.Context,

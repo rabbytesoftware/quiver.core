@@ -78,7 +78,7 @@ type Arrow interface {
 		ctx context.Context,
 		from domain.Namespace,
 		to domain.Namespace,
-		target domain.Available,
+		release models.Release,
 	) error
 	Advance(
 		ctx context.Context,

@@ -111,6 +111,7 @@ manifold contexts) — in those uses the installation fields stay zero.
 | `Available`            | `*Available{Ref, Commit}`           | What the last version check found ahead of `Resolved`; `nil` when current. "Outdated" is derived from it. |
 | `Stars`                | `*int`                              | The repository's stars; `nil` when they were never learned, which is not 0. |
 | `StarsCheckedAt`       | `time.Time`                         | When the host was last asked for them, also when it didn't answer; zero if never. |
+| `SwitchedFrom`         | `Namespace`                         | The row this one took over from when the arrow was switched to another version; empty otherwise. It lets a repeated switch find that it is done. |
 
 `ArrowMeta` carries: `Name`, `Description`, `License`, `URL`,
 `Maintainers []Credit`, `Credits []Credit`, `Tags []string`, `Media`, and `Generator *ArrowGenerator`
