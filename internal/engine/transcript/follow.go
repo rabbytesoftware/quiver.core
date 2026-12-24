@@ -2,16 +2,8 @@ package transcript
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log/slog"
-	"math"
-	"time"
 
-	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
-	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/archive"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/reading"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"

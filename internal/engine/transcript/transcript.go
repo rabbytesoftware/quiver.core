@@ -13,7 +13,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/archive"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/reading"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/recording"
 )
 

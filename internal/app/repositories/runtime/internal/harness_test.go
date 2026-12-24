@@ -6,12 +6,15 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/char2cs/asynx"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -19,10 +22,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
-	"sync/atomic"
-	"time"
-	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 )
 
 func program(
@@ -320,13 +319,13 @@ func newFakeExecution(
 	}
 }
 
-func (e *fakeExecution) Events() <-chan wizard.Event             { return e.events }
+func (e *fakeExecution) Events() <-chan wizard.Event { return e.events }
 
-func (e *fakeExecution) Done() <-chan struct{}                   { return e.done }
+func (e *fakeExecution) Done() <-chan struct{} { return e.done }
 
 func (e *fakeExecution) Outcome() domainRuntime.ExecutionOutcome { return e.outcome }
 
-func (e *fakeExecution) Left() *domainRuntime.Process            { return e.left }
+func (e *fakeExecution) Left() *domainRuntime.Process { return e.left }
 
 func (e *fakeExecution) emit(
 	evt wizard.Event,
