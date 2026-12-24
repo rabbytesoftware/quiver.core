@@ -13,29 +13,29 @@ func takeAll(
 	for _, r := range line {
 		s.take(r)
 	}
-	s.end()
+	s.endCommand()
 }
 
 func TestSplitter_Take_JoinsWhatIsQuotedAndLeavesOutWhatIsEmpty(
 	t *testing.T,
 ) {
-	tests := map[string][]string{
-		"":                {},
-		" ; ":             {},
-		`one "two three"`: {"one", "two three"},
-		`o"n"e`:           {"one"},
-		"one&&two|three":  {"one", "two", "three"},
-		`a "" b`:          {"a", "b"},
+	tests := map[string][][]string{
+		"":                 nil,
+		" ; ":              nil,
+		`one "two three"`:  {{"one", "two three"}},
+		`o"n"e`:            {{"one"}},
+		"one&&two > three": {{"one"}, {"two", "three"}},
+		`a "" b`:           {{"a", "b"}},
 	}
 	for line, want := range tests {
 		t.Run(line, func(
 			t *testing.T,
 		) {
-			s := &splitter{words: []string{}}
+			s := &splitter{}
 
 			takeAll(s, line)
 
-			assert.Equal(t, want, s.words)
+			assert.Equal(t, want, s.commands)
 		})
 	}
 }
