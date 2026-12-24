@@ -129,7 +129,7 @@ func TestRename_ARowNothingIsInstalledFrom(
 	assert.True(t, w.names.areFree())
 }
 
-func TestRename_LeftHalfWay_IsFinishedWhenAskedAgain(
+func TestPlan_ANameThatWasSwitchedToBefore_IsTaken(
 	t *testing.T,
 ) {
 	w := newWorld()
@@ -137,17 +137,13 @@ func TestRename_LeftHalfWay_IsFinishedWhenAskedAgain(
 	r := w.retarget()
 	job, _, err := r.Plan(t.Context(), switchJob())
 	require.NoError(t, err)
-	w.failing["remove"] = assert.AnError
-	require.ErrorIs(t, r.Rename(t.Context(), job), assert.AnError)
-	w.failing = map[string]error{}
-
-	job, isInstalled, err := r.Plan(t.Context(), switchJob())
-	require.NoError(t, err)
-	require.False(t, isInstalled)
 	require.NoError(t, r.Rename(t.Context(), job))
+	w.rows[stable] = &domain.Arrow{Namespace: stable}
 
-	assert.Equal(t, afterTheSwitch().rows, w.rows)
-	assert.Equal(t, afterTheSwitch().folders, w.folders)
+	_, _, err = r.Plan(t.Context(), switchJob())
+
+	require.ErrorIs(t, err, apperrors.ErrAlreadyExists)
+	assert.NotNil(t, w.rows[stable])
 }
 
 func TestRename_ACallerThatLeaves_StopsNothingHalfWay(

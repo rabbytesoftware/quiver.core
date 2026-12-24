@@ -5,6 +5,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type enteredRuntime struct {
@@ -23,6 +24,18 @@ func (r *enteredRuntime) BeginService(
 	}
 	defer leave()
 	return r.Runtime.BeginService(ctx, ns)
+}
+
+func (r *enteredRuntime) BeginInstall(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	leave, err := r.names.Enter("install", order.Namespace)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	return r.Runtime.BeginInstall(ctx, order)
 }
 
 func (r *enteredRuntime) BeginStop(

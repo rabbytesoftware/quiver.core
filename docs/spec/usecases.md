@@ -639,7 +639,7 @@ An update never creates a new aggregate. `PATCH /v0/arrow/{ns}` (`ArrowUsecase.U
 
 **What runs.** The files are downloaded while the arrow stays as it is. Then the job:
 
-1. holds both names (`lifecycle/internal/hold`): it waits for the requests that are inside and refuses every later one for either name. That counts for Core's own steps too: a service isn't started or stopped, and a cascade takes nothing away under a held name (`entered_runtime.go`);
+1. holds both names (`lifecycle/internal/hold`): it waits for the requests that are inside and refuses every later one for either name. That counts for Core's own steps too: a service isn't started or stopped, an install of another arrow doesn't install one, and a cascade takes nothing away under a held name (`entered_runtime.go`). A dependency that a cascade had to leave for that reason stays installed;
 2. installs what the new version adds as dependencies, each with its own first. Until the steps ended these can't be uninstalled;
 3. runs the `update:` steps of the new version, or its `install:` steps when it has none, with the new release as `${REF}`, in the arrow's folder and still under the old name;
 4. reads the manifest of the new version, which the job kept, does the moves, and lets the names go. When it can't be read, nothing is moved yet.
@@ -669,7 +669,7 @@ A file whose checksum is wrong while it downloads is judged as for an update. On
 | After it began, before the steps ended well | The job failed with `interrupted`. No move was made, and what was installed only for it goes |
 | After the steps ended well, at any move | The moves are done again from the first, once the server listens |
 
-**Nothing is installed.** There is nothing to run, so there is no job. An uninstall keeps the files in the arrow's folder, so the folder goes to the new name first, and then the row is written under it and the old one is removed. When the row can't be written, the old name gets its folder back. A caller that leaves doesn't stop it half way. If Core ends in between, asking again does the rest: a row that was written from this one, at this release, doesn't count as a taken name.
+**Nothing is installed.** There is nothing to run, so there is no job. An uninstall keeps the files in the arrow's folder, so the folder goes to the new name first, and then the row is written under it and the old one is removed. When the row can't be written, the old name gets its folder back. A caller that leaves doesn't stop it half way. If Core ends after the folder went and before the new row is written, asking again does the rest. If it ends after that and before the old row is removed, both rows are in the library and asking again answers `already_exists`: nothing tells that new row from one that was switched long ago. The files are with the new row, and the old one can be removed.
 
 ---
 

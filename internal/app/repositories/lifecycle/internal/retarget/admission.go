@@ -36,7 +36,7 @@ func (a *admission) admit(
 	if err := a.refuseNeeded(ctx, job.Namespace); err != nil {
 		return plan{}, err
 	}
-	if err := a.refuseListed(ctx, job, rt); err != nil {
+	if err := a.refuseListed(ctx, job.SwitchTo); err != nil {
 		return plan{}, err
 	}
 	return a.plan(ctx, job, rt, target.Arrow)
@@ -98,22 +98,14 @@ func (a *admission) refuseNeeded(
 
 func (a *admission) refuseListed(
 	ctx context.Context,
-	job downloadjob.Job,
-	rt *domainRuntime.ArrowRuntime,
+	ns domain.Namespace,
 ) error {
-	isListed, err := a.arrow.Exists(ctx, job.SwitchTo)
+	isListed, err := a.arrow.Exists(ctx, ns)
 	if err != nil {
-		return fmt.Errorf("look for %s: %w", job.SwitchTo, err)
+		return fmt.Errorf("look for %s: %w", ns, err)
 	}
-	if !isListed {
-		return nil
-	}
-	row, err := a.arrow.Get(ctx, job.SwitchTo)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", job.SwitchTo, err)
-	}
-	if isInstalled(rt) || !isHalfRenamed(row, job) {
-		return fmt.Errorf("%s: %w", job.SwitchTo, apperrors.ErrAlreadyExists)
+	if isListed {
+		return fmt.Errorf("%s: %w", ns, apperrors.ErrAlreadyExists)
 	}
 	return nil
 }
@@ -122,14 +114,6 @@ func isInstalled(
 	rt *domainRuntime.ArrowRuntime,
 ) bool {
 	return rt != nil && rt.State.IsInstalled()
-}
-
-func isHalfRenamed(
-	row *domain.Arrow,
-	job downloadjob.Job,
-) bool {
-	isTheRelease := row.Resolved.Ref == job.Target.Ref && row.Resolved.Commit == job.Target.Commit
-	return row.SwitchedFrom == job.Namespace && isTheRelease
 }
 
 func (a *admission) plan(

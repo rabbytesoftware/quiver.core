@@ -10,6 +10,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type begunRuntime struct {
@@ -23,6 +24,14 @@ func (b *begunRuntime) BeginService(
 	domain.Namespace,
 ) error {
 	b.begun = append(b.begun, "service")
+	return nil
+}
+
+func (b *begunRuntime) BeginInstall(
+	context.Context,
+	domainRuntime.RunOrder,
+) error {
+	b.begun = append(b.begun, "install")
 	return nil
 }
 
@@ -54,6 +63,7 @@ func TestEnteredRuntime_AHeldNameIsLeftAlone(
 	begin := func(ns domain.Namespace) []error {
 		return []error{
 			entered.BeginService(t.Context(), ns),
+			entered.BeginInstall(t.Context(), domainRuntime.RunOrder{Namespace: ns}),
 			entered.BeginStop(t.Context(), ns),
 			entered.BeginUninstall(t.Context(), ns, nil),
 		}
@@ -62,9 +72,9 @@ func TestEnteredRuntime_AHeldNameIsLeftAlone(
 	for _, err := range begin(held) {
 		assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 	}
-	assert.Equal(t, []error{nil, nil, nil}, begin(free))
+	assert.Equal(t, []error{nil, nil, nil, nil}, begin(free))
 	letGo()
-	assert.Equal(t, []error{nil, nil, nil}, begin(held))
+	assert.Equal(t, []error{nil, nil, nil, nil}, begin(held))
 
-	assert.Equal(t, []string{"service", "stop", "uninstall", "service", "stop", "uninstall"}, runtime.begun)
+	assert.Equal(t, []string{"service", "install", "stop", "uninstall", "service", "install", "stop", "uninstall"}, runtime.begun)
 }
