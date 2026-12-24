@@ -6,45 +6,39 @@ import (
 	"log/slog"
 	"os"
 	"slices"
-	"time"
 )
 
 func (r *recording) findOlder(
 	root *os.Root,
 ) error {
-	named, err := r.takeNamed(root)
+	copies, err := copiesIn(root, r.name)
 	if err != nil {
 		return err
 	}
-	copies, err := copiesIn(root, r.name)
-	if err != nil || len(copies) == 0 {
-		return err
+	if len(copies) == 0 {
+		return r.takeNamed(root)
 	}
 	newest := len(copies) - 1
 	for _, earlier := range copies[:newest] {
 		r.strays = append(r.strays, earlier.suffix)
 	}
-	last := copies[newest]
-	if last.at.Before(named) {
-		r.strays = append(r.strays, last.suffix)
-		return nil
-	}
-	return r.takeCopy(root, last)
+	r.count = copies[newest].count
+	return r.takeCopy(root, copies[newest])
 }
 
 func (r *recording) takeNamed(
 	root *os.Root,
-) (at time.Time, err error) {
+) error {
 	info, err := root.Stat(r.name + olderSuffix)
 	if ignoreMissing(err) != nil {
-		return time.Time{}, fmt.Errorf("recording: size: %w", err)
+		return fmt.Errorf("recording: size: %w", err)
 	}
 	if err != nil || !info.Mode().IsRegular() {
-		return time.Time{}, nil
+		return nil
 	}
 	r.older = olderSuffix
 	r.keepOlder(info.Size())
-	return info.ModTime(), nil
+	return nil
 }
 
 func (r *recording) takeCopy(
@@ -99,14 +93,14 @@ func (r *recording) settle(
 	root *os.Root,
 ) error {
 	err := r.removeStrays(root)
-	if !r.isWaitingForItsName() {
+	if err != nil || !r.isWaitingForItsName() {
 		return err
 	}
-	if renameErr := root.Rename(r.name+r.older, r.name+olderSuffix); renameErr != nil {
-		return errors.Join(err, fmt.Errorf("recording: older half: %w", renameErr))
+	if err := root.Rename(r.name+r.older, r.name+olderSuffix); err != nil {
+		return fmt.Errorf("recording: older half: %w", err)
 	}
 	r.older = olderSuffix
-	return err
+	return nil
 }
 
 func (r *recording) removeStrays(

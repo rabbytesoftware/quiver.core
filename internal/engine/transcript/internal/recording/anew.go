@@ -41,10 +41,7 @@ func (r *recording) copyEnd(
 		return copied{}, err
 	}
 
-	half := copiedFrom(start - v.split())
-	if half.suffix == v.older {
-		return copied{}, errNameTaken
-	}
+	half := copiedFrom(r.count+1, start-v.split())
 	half.to, err = appendTo(root, r.name+copySuffix, r.name+currentSuffix, half.from, v.size()-half.from)
 	if err == nil {
 		err = root.Rename(r.name+copySuffix, r.name+half.suffix)
@@ -52,6 +49,7 @@ func (r *recording) copyEnd(
 	if err != nil {
 		return copied{}, errors.Join(err, removeIfPresent(root, r.name+copySuffix))
 	}
+	r.count = half.count
 	return half, nil
 }
 
@@ -110,10 +108,7 @@ func (r *recording) beginAfterNothing(
 	if err != nil || isEmptiedMeanwhile {
 		return false, err
 	}
-	nothing := copiedFrom(v.size())
-	if nothing.suffix == v.older {
-		return false, errNameTaken
-	}
+	nothing := copiedFrom(r.count+1, v.size())
 	current, err := openToEmpty(root, r.name+currentSuffix)
 	if err != nil {
 		return false, err
@@ -123,7 +118,7 @@ func (r *recording) beginAfterNothing(
 	if err := create(root, r.name+nothing.suffix); err != nil {
 		return false, err
 	}
-	r.strays = append(r.strays, nothing.suffix)
+	r.count, r.strays = nothing.count, append(r.strays, nothing.suffix)
 	return r.begin(root, current, v, nothing)
 }
 

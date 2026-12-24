@@ -157,7 +157,7 @@ func TestTick_AStepCannotBeDone_LosesNothingWithoutSayingSo(
 			map[string]string{"one.log": below},
 		},
 		"the copy can't be named": {
-			below, "one.old-2", 3, false,
+			below, "one.old-1-2", 3, false,
 			recording.Kept{Text: []byte(below), Next: 12},
 			map[string]string{"one.log": below},
 		},
@@ -167,14 +167,14 @@ func TestTick_AStepCannotBeDone_LosesNothingWithoutSayingSo(
 			map[string]string{"one.log": "", "one.old": ""},
 		},
 		"the copy can't be named and the limit is reached": {
-			atTheLimit, "one.old-10", 1, true,
+			atTheLimit, "one.old-1-10", 1, true,
 			recording.Kept{Next: 20, Truncated: true},
 			map[string]string{"one.log": "", "one.old": ""},
 		},
 		"the older half can't be replaced": {
 			below, "one.old", 0, true,
 			recording.Kept{Text: []byte("23456789ab"), Next: 12, Truncated: true},
-			map[string]string{"one.log": "", "one.old-2": "23456789ab"},
+			map[string]string{"one.log": "", "one.old-1-2": "23456789ab"},
 		},
 	}
 
@@ -293,7 +293,7 @@ func TestLast_PartsOfARunThatEmptiedItsOutput_ShowTheirOwnTextOnly(
 		"one that emptied it":          {13, everything.To, recording.Kept{Text: []byte("new"), Next: 19, Truncated: true}},
 		"one that began with the new":  {16, everything.To, recording.Kept{Text: []byte("new"), Next: 19, Truncated: true}},
 		"one that began after the new": {17, everything.To, recording.Kept{Text: []byte("ew"), Next: 19, Truncated: true}},
-		"the run up to its own end": {0, 16, recording.Kept{Text: []byte("23456789ab"), Next: 16, Truncated: true}},
+		"the run up to its own end":    {0, 16, recording.Kept{Text: []byte("23456789ab"), Next: 16, Truncated: true}},
 		"one that comes later":         {40, everything.To, recording.Kept{Next: 19, Truncated: true}},
 	}
 	rec, file := create(t, t.TempDir(), "one")
@@ -390,20 +390,15 @@ func TestTick_TheOlderHalfWaitsForItsName_TheLimitIsKeptAllTheSame(
 	_, err := rec.Tick()
 	require.Error(t, err)
 	write(t, file, "cdefghijklmn")
-	hasTrimmed, err := rec.Tick()
-	require.ErrorContains(t, err, "still has the name")
-	require.False(t, hasTrimmed)
-	require.Equal(t, recording.Kept{Text: []byte("456789abcdefghijklmn"), Next: 24, Truncated: true}, last(t, rec, everything))
-	write(t, file, "o")
 
-	hasTrimmed, err = rec.Tick()
+	hasTrimmed, err := rec.Tick()
 
 	mend()
 	require.ErrorContains(t, err, "recording: older half")
 	assert.True(t, hasTrimmed)
-	want := recording.Kept{Text: []byte("fghijklmno"), Next: 25, Truncated: true}
+	want := recording.Kept{Text: []byte("efghijklmn"), Next: 24, Truncated: true}
 	assert.Equal(t, want, last(t, rec, everything))
-	write(t, file, "pqrstuvwxyz")
+	write(t, file, "opqrstuvwxyz")
 	tick(t, rec)
 	assert.Equal(t, map[string]string{"one.log": "", "one.old": "qrstuvwxyz"}, filesIn(t, folder))
 }

@@ -1,28 +1,45 @@
 package recording
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 const copiedSuffix = olderSuffix + "-"
 
 type copied struct {
 	suffix string
+	count  int64
 	from   int64
 	to     int64
-	at     time.Time
 }
 
 func copiedFrom(
+	count int64,
 	from int64,
 ) copied {
-	return copied{suffix: copiedSuffix + strconv.FormatInt(from, 10), from: from, to: from}
+	suffix := fmt.Sprintf("%s%d-%d", copiedSuffix, count, from)
+	return copied{suffix: suffix, count: count, from: from, to: from}
+}
+
+func namedIn(
+	name string,
+	run string,
+) (found copied, isCopy bool) {
+	numbers, _ := strings.CutPrefix(name, run+copiedSuffix)
+	count, from, _ := strings.Cut(numbers, "-")
+	counted, countErr := strconv.ParseInt(count, 10, 64)
+	place, placeErr := strconv.ParseInt(from, 10, 64)
+	if errors.Join(countErr, placeErr) != nil {
+		return copied{}, false
+	}
+	found = copiedFrom(counted, place)
+	return found, run+found.suffix == name
 }
 
 func copiesIn(
@@ -34,12 +51,11 @@ func copiesIn(
 		return nil, fmt.Errorf("recording: folder: %w", err)
 	}
 	for _, entry := range entries {
-		at, isCopy := strings.CutPrefix(entry.Name(), run+copiedSuffix)
-		from, notANumber := strconv.ParseInt(at, 10, 64)
-		if !isCopy || notANumber != nil {
+		named, isCopy := namedIn(entry.Name(), run)
+		if !isCopy {
 			continue
 		}
-		one, failure := copiedFrom(from).asIn(root, run)
+		one, failure := named.asIn(root, run)
 		found, err = append(found, one), errors.Join(err, failure)
 	}
 	slices.SortFunc(found, oldestFirst)
@@ -50,7 +66,7 @@ func oldestFirst(
 	a copied,
 	b copied,
 ) int {
-	return a.at.Compare(b.at)
+	return cmp.Compare(a.count, b.count)
 }
 
 func (c copied) asIn(
@@ -61,6 +77,6 @@ func (c copied) asIn(
 	if err != nil {
 		return c, fmt.Errorf("recording: size: %w", err)
 	}
-	c.to, c.at = c.from+info.Size(), info.ModTime()
+	c.to = c.from + info.Size()
 	return c, nil
 }

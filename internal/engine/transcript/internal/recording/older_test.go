@@ -41,37 +41,37 @@ func TestLoad_CoreWasKilledAtAStepOfATrim_GivesEachLineOnce(
 			map[string]string{"one.old": beats, "one.log": log},
 		},
 		"when it was copied": {
-			map[string]string{"one.log": log + "beat\n", "one.old-15": beats},
+			map[string]string{"one.log": log + "beat\n", "one.old-1-15": beats},
 			kept(log + "beat\n"),
 			map[string]string{"one.old": "", "one.log": log + "beat\n"},
 		},
 		"when it was copied for the second time": {
-			map[string]string{"one.old": beats, "one.log": log, "one.old-15": beats},
+			map[string]string{"one.old": beats, "one.log": log, "one.old-1-15": beats},
 			kept(log),
 			map[string]string{"one.old": "", "one.log": log},
 		},
 		"when the file was emptied": {
-			map[string]string{"one.old": "earlier\n", "one.log": "", "one.old-15": beats},
+			map[string]string{"one.old": "earlier\n", "one.log": "", "one.old-1-15": beats},
 			kept(beats),
 			map[string]string{"one.old": beats, "one.log": ""},
 		},
 		"when it was emptied, and the same is printed again": {
-			map[string]string{"one.old": beats, "one.log": "new\n" + beats, "one.old-15": beats},
+			map[string]string{"one.old": beats, "one.log": "new\n" + beats, "one.old-1-15": beats},
 			kept(beats + "new\n" + beats),
 			map[string]string{"one.old": beats, "one.log": "new\n" + beats},
 		},
 		"when it was emptied, and more than there was is printed": {
-			map[string]string{"one.log": "one more\n" + beats + beats, "one.old-15": beats},
+			map[string]string{"one.log": "one more\n" + beats + beats, "one.old-1-15": beats},
 			kept("one more\n" + beats + beats),
 			map[string]string{"one.old": "", "one.log": "one more\n" + beats + beats},
 		},
 		"when it was emptied without a copy": {
-			map[string]string{"one.old": "earlier\n", "one.log": "beat\n", "one.old-25": ""},
+			map[string]string{"one.old": "earlier\n", "one.log": "beat\n", "one.old-1-25": ""},
 			kept("beat\n"),
 			map[string]string{"one.old": "", "one.log": "beat\n"},
 		},
 		"when it was emptied without a copy, and more is printed": {
-			map[string]string{"one.log": log, "one.old-15": ""},
+			map[string]string{"one.log": log, "one.old-1-15": ""},
 			kept(log),
 			map[string]string{"one.old": "", "one.log": log},
 		},
@@ -123,7 +123,7 @@ func TestLoad_WhatATrimLeftCannotBePutInOrder_IsReadAllTheSame(
 			map[string]string{"one.log": "0123"}, "one.tmp", recording.Kept{Text: []byte("0123"), Next: 4},
 		},
 		"the older half waits for its name": {
-			map[string]string{"one.log": "cd", "one.old-2": "23456789ab"},
+			map[string]string{"one.log": "cd", "one.old-1-2": "23456789ab"},
 			"one.old",
 			recording.Kept{Text: []byte("23456789abcd"), Next: 12, Truncated: true},
 		},
@@ -150,8 +150,8 @@ func TestLoad_ACopyNobodyNeedsCannotBeEmptied_TheRunIsReadAndSaidToBeCut(
 	if os.Geteuid() == 0 {
 		t.Skip("nothing is forbidden to root")
 	}
-	folder := filled(t, map[string]string{"one.log": "0123456789ab", "one.old-2": "23456789ab"})
-	require.NoError(t, os.Chmod(filepath.Join(folder, "one.old-2"), 0o400))
+	folder := filled(t, map[string]string{"one.log": "0123456789ab", "one.old-1-2": "23456789ab"})
+	require.NoError(t, os.Chmod(filepath.Join(folder, "one.old-1-2"), 0o400))
 
 	rec, err := recording.Load(folder, "one", half)
 
@@ -161,38 +161,74 @@ func TestLoad_ACopyNobodyNeedsCannotBeEmptied_TheRunIsReadAndSaidToBeCut(
 	assert.Equal(t, map[string]string{"one.log": "", "one.old": "23456789ab"}, filesIn(t, folder))
 }
 
-func TestTick_ACopyThatNobodyNeedsStays_TheLimitIsKeptAllTheSame(
+func TestLoad_AnOlderCopyCannotBeRemoved_TheNewestIsReadUnderItsOwnName(
 	t *testing.T,
 ) {
-	const stale = "one.old-2"
-	folder := filled(t, map[string]string{"one.log": "0123456789ab"})
-	mend := inTheWay(t, folder, stale)
-	earlier := time.Unix(1, 0)
-	require.NoError(t, os.Chtimes(filepath.Join(folder, stale), earlier, earlier))
-	put(t, folder, "one.old", "")
+	const stuck = "one.old-1-2"
+	folder := filled(t, map[string]string{"one.old": "earliest", "one.old-2-2": "23456789ab", "one.log": "c"})
+	mend := inTheWay(t, folder, stuck)
+	want := recording.Kept{Text: []byte("23456789abc"), Next: 11, Truncated: true}
+	for range 2 {
+		rec, err := recording.Load(folder, "one", half)
+		require.NoError(t, err)
+		require.Equal(t, want, last(t, rec, everything))
+		require.FileExists(t, filepath.Join(folder, "one.old-2-2"))
+	}
+	mend()
+
+	rec, err := recording.Load(folder, "one", half)
+
+	require.NoError(t, err)
+	assert.Equal(t, want, last(t, rec, everything))
+	assert.Equal(t, map[string]string{"one.old": "23456789ab", "one.log": "c"}, filesIn(t, folder))
+}
+
+func TestTick_AnOlderCopyCannotBeRemoved_TheLimitIsKeptAllTheSame(
+	t *testing.T,
+) {
+	const stuck = "one.old-1-2"
+	folder := filled(t, map[string]string{"one.old-2-2": "23456789ab", "one.log": "c"})
+	mend := inTheWay(t, folder, stuck)
 	rec, err := recording.Load(folder, "one", half)
 	require.NoError(t, err)
-	put(t, folder, "one.log", "0123456789abc")
+	put(t, folder, "one.log", "cdefghijklmn")
 
 	hasTrimmed, err := rec.Tick()
 
 	require.ErrorContains(t, err, "recording: remove")
 	assert.True(t, hasTrimmed)
-	want := recording.Kept{Text: []byte("3456789abc"), Next: 13, Truncated: true}
+	want := recording.Kept{Text: []byte("efghijklmn"), Next: 22, Truncated: true}
 	assert.Equal(t, want, last(t, rec, everything))
 	again, err := recording.Load(folder, "one", half)
 	require.NoError(t, err)
 	want.Next = 10
-	assert.Equal(t, want, last(t, again, everything), "the one that stays is older than the older half")
+	assert.Equal(t, want, last(t, again, everything))
 	mend()
+	assert.Equal(t, map[string]string{"one.old-3-2": "efghijklmn", "one.log": ""}, filesIn(t, folder))
 	remove(t, rec)
 	assert.Empty(t, filesIn(t, folder))
+}
+
+func TestLoad_TheClockWasSetBack_TheHighestCountIsTheNewest(
+	t *testing.T,
+) {
+	folder := filled(t, map[string]string{"one.log": "", "one.old": "earliest", "one.old-9-2": "earlier", "one.old-10-2": "newest"})
+	for name, written := range map[string]int64{"one.old": 3000, "one.old-9-2": 2000, "one.old-10-2": 1000} {
+		at := time.Unix(written, 0)
+		require.NoError(t, os.Chtimes(filepath.Join(folder, name), at, at))
+	}
+
+	rec, err := recording.Load(folder, "one", half)
+
+	require.NoError(t, err)
+	assert.Equal(t, recording.Kept{Text: []byte("newest"), Next: 6, Truncated: true}, last(t, rec, everything))
+	assert.Equal(t, map[string]string{"one.log": "", "one.old": "newest"}, filesIn(t, folder))
 }
 
 func TestLoad_OlderHalfLeadsOutside_Fails(
 	t *testing.T,
 ) {
-	for _, name := range []string{"one.old", "one.old-2"} {
+	for _, name := range []string{"one.old", "one.old-1-2"} {
 		folder := t.TempDir()
 		create(t, folder, "one")
 		if err := os.Symlink(os.TempDir(), filepath.Join(folder, name)); err != nil {

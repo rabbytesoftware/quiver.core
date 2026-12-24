@@ -21,14 +21,14 @@ func TestBeginAfter_TheLastLineComesWhileTheRestIsAdded_IsKeptToo(
 ) {
 	flood := strings.Repeat("a", 3*block)
 	r, root := printed(t, flood)
-	path := filepath.Join(root.Name(), "one.old-0")
+	path := filepath.Join(root.Name(), "one.old-1-0")
 	require.NoError(t, syscall.Mkfifo(path, 0o600))
 	pipe, err := os.OpenFile(path, os.O_RDWR, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pipe.Close() })
 	begun := make(chan error, 1)
 	go func() {
-		_, err := r.beginAfter(root, view{}, copiedFrom(0))
+		_, err := r.beginAfter(root, view{}, copiedFrom(1, 0))
 		_, _ = pipe.WriteString(over)
 		begun <- err
 	}()
