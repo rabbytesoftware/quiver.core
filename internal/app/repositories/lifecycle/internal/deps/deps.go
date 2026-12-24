@@ -179,7 +179,7 @@ func (d *deps) StopIfRunning(
 	if err != nil {
 		return fmt.Errorf("get state: %w", err)
 	}
-	if state != domain.ArrowStateRunning {
+	if !isGoingOn(state) {
 		return nil
 	}
 
@@ -204,9 +204,14 @@ func (d *deps) StopIfRunning(
 func requireStopped(
 	ended domainRuntime.ArrowRuntime,
 ) error {
-	isGoingOn := ended.State == domain.ArrowStateRunning || ended.State == domain.ArrowStateDetached
-	if isGoingOn {
+	if isGoingOn(ended.State) {
 		return apperrors.NewStateViolation("stop", string(ended.State))
 	}
 	return nil
+}
+
+func isGoingOn(
+	state domain.ArrowState,
+) bool {
+	return state == domain.ArrowStateRunning || state == domain.ArrowStateDetached
 }

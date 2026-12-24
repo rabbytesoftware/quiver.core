@@ -1587,16 +1587,17 @@ func TestStopIfRunning(t *testing.T) {
 }
 
 func stopEndingAs(
-	state domain.ArrowState,
+	before domain.ArrowState,
+	after domain.ArrowState,
 ) *mocks.MockRuntime {
 	told := make(chan domainRuntime.ArrowRuntime, 1)
-	told <- domainRuntime.ArrowRuntime{State: state}
+	told <- domainRuntime.ArrowRuntime{State: after}
 	return &mocks.MockRuntime{
 		GetStateFn: func(
 			context.Context,
 			domain.Namespace,
 		) (domain.ArrowState, error) {
-			return domain.ArrowStateRunning, nil
+			return before, nil
 		},
 		ListenEndedFn: func(
 			context.Context,
@@ -1607,16 +1608,28 @@ func stopEndingAs(
 	}
 }
 
-func TestStopIfRunning_TheProgramGoesOn_SaysSo(
+func TestStopIfRunning_SaysWhetherTheProgramGoesOn(
 	t *testing.T,
 ) {
-	for _, state := range []domain.ArrowState{domain.ArrowStateRunning, domain.ArrowStateDetached} {
-		t.Run(string(state), func(
+	tests := map[string]struct {
+		before domain.ArrowState
+		after  domain.ArrowState
+		want   error
+	}{
+		"it is stopped":                 {domain.ArrowStateRunning, domain.ArrowStateReady, nil},
+		"it goes on":                    {domain.ArrowStateRunning, domain.ArrowStateRunning, apperrors.ErrStateViolation},
+		"nobody knows whose it is":      {domain.ArrowStateRunning, domain.ArrowStateDetached, apperrors.ErrStateViolation},
+		"it was detached and is still":  {domain.ArrowStateDetached, domain.ArrowStateDetached, apperrors.ErrStateViolation},
+		"it was detached and has ended": {domain.ArrowStateDetached, domain.ArrowStateReady, nil},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
 			t *testing.T,
 		) {
-			err := newUC(&mocks.MockArrow{}, stopEndingAs(state), &mocks.MockGraph{}).deps.StopIfRunning(t.Context(), rollingRow)
+			err := newUC(&mocks.MockArrow{}, stopEndingAs(tc.before, tc.after), &mocks.MockGraph{}).deps.StopIfRunning(t.Context(), rollingRow)
 
-			assert.ErrorIs(t, err, apperrors.ErrStateViolation)
+			assert.ErrorIs(t, err, tc.want)
 		})
 	}
 }
