@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
@@ -76,6 +77,12 @@ func (f followedJob) lost(
 		return ctx.Err()
 	}
 	return jobError{subject: f.subject, message: listClosed}
+}
+
+func (f followedJob) hasLost(
+	err error,
+) bool {
+	return errors.Is(err, jobError{subject: f.subject, message: listClosed})
 }
 
 func (f followedJob) find(

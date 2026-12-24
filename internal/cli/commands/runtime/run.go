@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -42,7 +43,7 @@ func (c *commands) streamRun(
 		return err
 	}
 
-	run := following{ns: ns, op: op, events: events, previous: before(ctx, cli, ns), read: cli.GetRuntime}
+	run := following{ns: ns, op: op, events: events, previous: before(ctx, cli, ns), read: cli.GetRuntime, core: cli}
 
 	jobID, started, err := cli.ExecuteMethod(ctx, ns, apiMethod(op), vars)
 	if err != nil {
@@ -80,13 +81,18 @@ func before(
 	return rt
 }
 
-func runFrom(res lifecycle.Result, ns, op string) output.Run {
+func runFrom(
+	res lifecycle.Result,
+	ns string,
+	op string,
+) output.Run {
 	run := output.Run{
 		Subject: ns,
 		Method:  op,
 		Outcome: res.Outcome,
 		State:   res.State,
 		Steps:   res.Steps,
+		Version: res.Version,
 		At:      time.Now().UTC().Format(time.RFC3339),
 	}
 
@@ -114,11 +120,19 @@ func stepState(status string) component.StepState {
 	return component.StepPending
 }
 
-// viewRun renders the steps while the method runs and the outcome once it
-// finishes. The subject is carried in the closure because the steps arrive
-// before any payload does.
-func viewRun(ns, op string) func([]component.Step, *output.Run, theme.Theme) string {
-	return func(steps []component.Step, final *output.Run, t theme.Theme) string {
+func viewRun(
+	ns string,
+	op string,
+) func(
+	steps []component.Step,
+	final *output.Run,
+	t theme.Theme,
+) string {
+	return func(
+		steps []component.Step,
+		final *output.Run,
+		t theme.Theme,
+	) string {
 		if final == nil {
 			return component.Steps(steps, t)
 		}
@@ -126,7 +140,7 @@ func viewRun(ns, op string) func([]component.Step, *output.Run, theme.Theme) str
 		out := component.Steps(steps, t) + "\n" + component.Outcome(component.Result{
 			OK:      final.OK(),
 			Subject: op + " " + ns,
-			Message: t.State(domain.ArrowState(final.State)),
+			Message: strings.TrimSpace(t.State(domain.ArrowState(final.State)) + " " + final.Version),
 		}, t)
 
 		return out

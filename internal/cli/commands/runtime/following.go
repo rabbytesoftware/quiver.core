@@ -2,8 +2,7 @@ package runtime
 
 import (
 	"context"
-	"errors"
-	"time"
+	"sync"
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
@@ -12,14 +11,13 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
 )
 
-const coreLeavesWithin = 5 * time.Second
-
 type following struct {
 	ns       string
 	op       string
 	events   <-chan apidto.ArrowRuntimeDTO
 	previous apidto.ArrowRuntimeDTO
 	job      followedJob
+	core     returningCore
 	read     readRuntime
 }
 
@@ -59,10 +57,9 @@ func (f following) result(
 	if f.job.id == "" {
 		return f.runResult(ctx, steps, show)
 	}
-	ended, run, err := f.followJob(ctx, steps, show)
-	if f.wasHandedOver(run, err) {
-		steps.report(run.Steps, show)
-		return run, nil
+	ended, err := f.followJob(ctx, steps, show)
+	if f.job.hasLost(err) {
+		return f.resultOfReturned(ctx, steps, show)
 	}
 	if err != nil {
 		return lifecycle.Result{}, err
@@ -72,18 +69,23 @@ func (f following) result(
 	return res, err
 }
 
-func (f following) wasHandedOver(
-	run lifecycle.Result,
-	err error,
-) bool {
-	return f.hasListClosed(err) && run.Outcome == output.OutcomeSuccess
-}
-
-func (f following) hasListClosed(
-	err error,
-) bool {
-	lost, isLost := errors.AsType[jobError](err)
-	return isLost && lost.message == listClosed
+func (f following) resultOfReturned(
+	ctx context.Context,
+	steps stepChanges,
+	show show,
+) (lifecycle.Result, error) {
+	lost := returning{core: f.core, job: f.job, ns: f.ns}
+	ended, err := lost.untilItEnds(ctx, show)
+	if err != nil {
+		return lifecycle.Result{}, err
+	}
+	res, err := f.jobResult(ctx, ended)
+	steps.report(res.Steps, show)
+	if err != nil {
+		return lifecycle.Result{}, err
+	}
+	res.Version, err = lost.version(ctx)
+	return res, err
 }
 
 func (f following) runResult(
@@ -102,49 +104,26 @@ func (f following) followJob(
 	ctx context.Context,
 	steps stepChanges,
 	show show,
-) (job download.JobDTO, run lifecycle.Result, err error) {
+) (download.JobDTO, error) {
 	showing, stop := context.WithCancel(ctx)
+	shown := sync.WaitGroup{}
+	defer shown.Wait()
 	defer stop()
-	over := make(chan struct{})
-	go func() {
-		defer close(over)
-		run = f.showSteps(showing, steps, show)
-	}()
 
-	job, err = f.job.untilItEnds(ctx, show)
-	if f.hasListClosed(err) {
-		awaitWithin(over, coreLeavesWithin)
-	}
-	stop()
-	<-over
-	return job, run, err
-}
-
-func awaitWithin(
-	over <-chan struct{},
-	limit time.Duration,
-) {
-	select {
-	case <-over:
-	case <-time.After(limit):
-	}
+	shown.Go(func() { f.showSteps(showing, steps, show) })
+	return f.job.untilItEnds(ctx, show)
 }
 
 func (f following) showSteps(
 	ctx context.Context,
 	steps stepChanges,
 	show show,
-) (run lifecycle.Result) {
+) {
 	event, open := receive(ctx, f.events)
 	for open {
 		steps.reportRun(lifecycle.RunOf(event, f.op), show)
-		run, _ = lifecycle.ResultOf(event, f.op, f.previous)
 		event, open = receive(ctx, f.events)
 	}
-	if ctx.Err() != nil {
-		return lifecycle.Result{}
-	}
-	return run
 }
 
 func (f following) jobResult(
