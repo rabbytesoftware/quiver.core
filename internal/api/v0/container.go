@@ -29,18 +29,10 @@ type Container struct {
 	wsHandler     *wshandler.Handler
 	rateLimiter   *middleware.RateLimiter
 
-	// AuthGate is exported so internal.Container.Start can flip it once the
-	// daemon's listener scheme is resolved — see the type's own doc comment
-	// for why a later SetRequired call still reaches every route already
-	// built into the router.
 	AuthGate *middleware.AuthGate
 
-	// ConsoleLogs is the ring the console's log stream reads. The console
-	// routes are mounted only when it is set, which internal.New does before
-	// the router is built.
 	ConsoleLogs logring.Ring
 
-	// ConsoleVersion is what the console's CLI reports as its own version.
 	ConsoleVersion string
 }
 

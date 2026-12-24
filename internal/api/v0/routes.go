@@ -7,7 +7,7 @@ import (
 	authendpoint "github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/auth"
 	quivers "github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/collections"
 	consoleendpoint "github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/console"
-	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/downloads"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/download"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/health"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/home"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/runtime"
@@ -24,7 +24,7 @@ func (c *Container) Register(
 
 	arrows.Register(protected, c.arrowSvc, c.wsHandler.Arrow.Handle)
 	runtime.Register(protected, c.runtimeSvc, c.wsHandler.Runtime.Handle)
-	downloads.Register(protected, c.downloadSvc, c.wsHandler.Downloads.Handle)
+	download.Register(protected, c.downloadSvc, c.wsHandler.Downloads.Handle)
 	ui.Register(protected, c.surfaceSvc)
 	quivers.Register(protected, c.collectionSvc, c.wsHandler.Collection.Handle)
 	search.Register(protected, c.searchSvc, c.discoverySvc, c.wsHandler.Discovery.Handle)

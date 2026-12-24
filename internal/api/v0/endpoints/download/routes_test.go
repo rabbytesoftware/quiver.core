@@ -1,4 +1,4 @@
-package downloads_test
+package download_test
 
 import (
 	"net/http"
@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/mocks"
-	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/downloads"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/download"
 )
 
 func TestMain(
@@ -45,7 +45,7 @@ func TestRegister_EveryRouteOfTheQueue(
 		t.Run(tc.method+" "+tc.path+tc.upgrade, func(t *testing.T) {
 			svc := &mocks.DownloadService{}
 			router := gin.New()
-			downloads.Register(router.Group(""), svc, live)
+			download.Register(router.Group(""), svc, live)
 			request := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 			request.Header.Set("Upgrade", tc.upgrade)
 			answer := httptest.NewRecorder()

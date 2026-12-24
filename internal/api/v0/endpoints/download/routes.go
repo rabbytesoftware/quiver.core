@@ -1,11 +1,11 @@
-package downloads
+package download
 
 import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
-	downloadhandlers "github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/downloads/handlers"
+	downloadhandlers "github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/download/handlers"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 )
 

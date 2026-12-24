@@ -291,7 +291,7 @@ flowchart LR
 
 The binary is a single Cobra command tree. `quiver daemon` is the only subcommand; it builds the container, logs a startup line, and blocks on `Run(host, port)`. `version` (the release ref), `commit`, `channel` (the release channel the build is published under) and `buildID` are injected at build time via `-ldflags`; the daemon registers its own catalog row from them (see [manifests/v0/versioning.md §10.2](manifests/v0/versioning.md)). `swagger.go` carries top-level swag annotations consumed by the `swag` generator — the resulting `swagger.json`/`swagger.yaml` are written to `docs/swagger/` for distribution alongside the binary.
 
-`internal.New` is the wiring point — it returns a `Container` exposing each layer and a `Start(ctx, host, port)` method that brings up engines, runs app projections, and serves HTTP. Tests construct partial containers via the `WithHomeDir` option on `engine.New`, `adapter.New`, and `app.New` to isolate filesystem state.
+`internal.New` is the wiring point — it returns a `Container` exposing each layer and a `Start(ctx, host, port)` method that brings up engines, runs app projections, and serves HTTP. Two fields of the v0 container are set after it is built. `AuthGate` is flipped by `Start` once the scheme of the listener is known, and that still reaches every route already in the router. `ConsoleLogs` is the ring the log stream reads; `New` sets it before the router is built, since the console's routes are mounted only when it is there. Tests construct partial containers via the `WithHomeDir` option on `engine.New`, `adapter.New`, and `app.New` to isolate filesystem state.
 
 ---
 

@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/mocks"
-	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/downloads"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/download"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
@@ -30,7 +30,7 @@ func ask(
 	body string,
 ) *httptest.ResponseRecorder {
 	router := gin.New()
-	downloads.Register(router.Group(""), svc, nil)
+	download.Register(router.Group(""), svc, nil)
 	answer := httptest.NewRecorder()
 	router.ServeHTTP(answer, httptest.NewRequest(method, path, strings.NewReader(body)))
 	return answer
@@ -58,6 +58,34 @@ func TestMove_NeedsAPosition(
 
 			assert.Equal(t, http.StatusBadRequest, answer.Code)
 			assert.Empty(t, svc.Calls)
+		})
+	}
+}
+
+func TestHandlers_AnOrderReachesTheQueue(
+	t *testing.T,
+) {
+	testCases := []struct {
+		method string
+		path   string
+		body   string
+		call   string
+	}{
+		{http.MethodPost, "/download/a/pause", "", "pause a"},
+		{http.MethodPost, "/download/a/resume", "", "resume a"},
+		{http.MethodPost, "/download/a/move", `{"position":0}`, "move a 0"},
+		{http.MethodDelete, "/download/a", "", "cancel a"},
+		{http.MethodDelete, "/download", "", "clear finished"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.call, func(t *testing.T) {
+			svc := &mocks.DownloadService{}
+
+			answer := ask(svc, tc.method, tc.path, tc.body)
+
+			assert.Equal(t, http.StatusOK, answer.Code)
+			assert.JSONEq(t, `{"success":true,"error":null}`, answer.Body.String())
+			assert.Equal(t, []string{tc.call}, svc.Calls)
 		})
 	}
 }
