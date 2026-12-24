@@ -187,21 +187,22 @@ func TestAHostThatNeverAnswers_IsWaitedForTenSeconds(
 		}, apperrors.ErrFetchFailed},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) { waitsTenSeconds(t, tc.ask, tc.want) })
-		})
+		t.Run(tc.name, func(t *testing.T) { checkWaitsTenSeconds(t, tc.ask, tc.want) })
 	}
 }
 
-func waitsTenSeconds(
+func checkWaitsTenSeconds(
 	t *testing.T,
 	ask func(ctx context.Context, cat advance.Advancer) error,
 	want error,
 ) {
-	asked := time.Now()
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		asked := time.Now()
 
-	err := ask(t.Context(), silentHost(t))
+		err := ask(t.Context(), silentHost(t))
 
-	require.ErrorIs(t, err, want)
-	assert.Equal(t, 10*time.Second, time.Since(asked))
+		require.ErrorIs(t, err, want)
+		assert.Equal(t, 10*time.Second, time.Since(asked))
+	})
 }
