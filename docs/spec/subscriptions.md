@@ -56,6 +56,7 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 | `arrow.uninstalled.*` | `projectInstallStamp` | — | Read-model write (clears `InstalledAt`) + broadcast |
 | `arrow.available_checked.*` | `projectVersionCheck` | — | Read-model write (`Available`) + broadcast |
 | `arrow.stars_checked.*` | `projectStars` | — | Read-model write (`Stars`, `StarsCheckedAt`) + broadcast |
+| `arrow.measured.*` | `projectMeasured` | — | Read-model write (`Usage`) + broadcast |
 | `arrow.user_installed.*` | `projectUsage` | — | Read-model write (`UserInstalled`) + broadcast |
 | `arrow.last_used.*` | `projectUsage` | — | Read-model write (`LastUsedAt`) + broadcast |
 | `OnForget` | `projectForgotten` | — | Read-model delete, then `OnArrowRemoved` callbacks, vault `DeleteWorkDir`, broadcast (removed) |
@@ -64,6 +65,11 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 - **A forgotten arrow** goes the other way round. Its row goes first, because an arrow may be readable only while its dependency edges exist, and the edges go once nothing can read it. If the row can't be deleted, nothing after it runs. The removal is announced last.
 - **`Add` and `Remove`** return after these steps and not only after the write. The caller's next move is to install the arrow, and that reads the edges the event produced: returning earlier would let an arrow be removed while another still needs it.
 - **`MarkInstalled`, `MarkUninstalled` and `MarkLastUsed`** don't wait. They are sent while a run ends, and waiting there could close a circle between the two aggregates' workers.
+
+**Measuring** (`arrow/internal/measuring`) counts what an arrow's own folder takes. `MeasureUsage` only reads, and `RecordUsage` is what sends `arrow.measured`:
+
+- One walk of the folder serves everybody who asks for the same arrow while it runs. Somebody who leaves doesn't stop it for the others, and the last one to leave does.
+- `Shutdown` stops every walk, starts no other, and waits up to 5 seconds for them to end. A number lost that way comes back after the next install or update, and `GET /v0/arrow/{ns}/usage` measures again whenever it is asked.
 
 **The star check** (`arrow/internal/starcheck`) is what sends `arrow.stars_checked`:
 
@@ -121,6 +127,7 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 | Source callback | Reaction |
 |---|---|
 | `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — cascades stops/uninstalls of orphaned dependencies (see [usecases.md § Stop Cascade](usecases.md)) and hands an update's end to the settling |
+| `Runtime.OnRuntimeEnded` | `keepusage.KeepUsage` (`container.go::wireUsage`) — after an `_install` or `_update` that succeeded, measures the arrow's folder and records it (`MeasureUsage`, `RecordUsage`). It runs in the background: a walk of a big folder inside the subscriber would hold every later event of that runtime, and waiting there for the arrow aggregate could close a circle between the two aggregates' workers |
 
 `OnRuntimeEnded` is the linchpin of the stop and uninstall cascades. It dispatches on `rt.LastReturn.Method`:
 

@@ -27,7 +27,9 @@ func TestMain(m *testing.M) {
 
 const encodedNS = "/v0/arrow/github.com%2Fuser%2Frepo"
 
-func setup(svc *mocks.ArrowService) (*arrows.Handlers, *gin.Engine) {
+func setup(
+	svc *mocks.ArrowService,
+) (*arrows.Handlers, *gin.Engine) {
 	h := arrows.New(svc)
 	r := gin.New()
 	r.UseRawPath = true
@@ -42,6 +44,7 @@ func setup(svc *mocks.ArrowService) (*arrows.Handlers, *gin.Engine) {
 	r.GET("/v0/arrow/:ns/dependents", h.GetDependents)
 	r.GET("/v0/arrow/:ns/dependencies", h.GetDependencies)
 	r.GET("/v0/arrow/:ns/channels", h.ListChannels)
+	r.GET("/v0/arrow/:ns/usage", h.MeasureUsage)
 	r.POST("/v0/arrow/:ns/manifest", h.Seed)
 	r.POST("/v0/arrow/:ns/adopt", h.AdoptInstalled)
 	r.POST("/v0/arrow/:ns/manifest/validate", h.Validate)

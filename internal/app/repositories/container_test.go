@@ -23,6 +23,7 @@ import (
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
@@ -1295,4 +1296,58 @@ func TestDiscardCollection_LogsShutdownFailure(t *testing.T) {
 	})
 
 	assert.True(t, called)
+}
+
+type measuredCatalog struct {
+	ucmocks.MockArrow
+	recorded chan diskusage.Usage
+}
+
+func (c *measuredCatalog) RecordUsage(
+	_ context.Context,
+	_ domain.Namespace,
+	usage diskusage.Usage,
+) error {
+	c.recorded <- usage
+	return nil
+}
+
+func (c *measuredCatalog) MeasureUsage(
+	_ context.Context,
+	_ domain.Namespace,
+) (diskusage.Usage, error) {
+	return diskusage.Usage{Bytes: 10, Files: 1}, nil
+}
+
+func TestWireUsage_ARunThatEndedWellIsMeasured(
+	t *testing.T,
+) {
+	var ended func(context.Context, domainRuntime.ArrowRuntime)
+	rt := &ucmocks.MockRuntime{OnRuntimeEndedFn: func(fn func(context.Context, domainRuntime.ArrowRuntime)) error {
+		ended = fn
+		return nil
+	}}
+	cat := &measuredCatalog{recorded: make(chan diskusage.Usage)}
+	c := &repositories.Container{Arrow: cat, Runtime: rt}
+	require.NoError(t, c.WireUsage())
+
+	ended(context.Background(), domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{
+		Method: domain.MethodInstall, Outcome: domainRuntime.ExecutionOutcomeSuccess,
+	}})
+
+	assert.Equal(t, diskusage.Usage{Bytes: 10, Files: 1}, <-cat.recorded)
+}
+
+func TestWireUsage_PropagatesRegistrationErrors(
+	t *testing.T,
+) {
+	boom := errors.New("register failed")
+	c := &repositories.Container{
+		Arrow: &ucmocks.MockArrow{},
+		Runtime: &ucmocks.MockRuntime{OnRuntimeEndedFn: func(func(context.Context, domainRuntime.ArrowRuntime)) error {
+			return boom
+		}},
+	}
+
+	require.ErrorIs(t, c.WireUsage(), boom)
 }

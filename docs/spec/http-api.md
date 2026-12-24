@@ -175,6 +175,7 @@ The Arrow resource manages catalog entries: registration, version checks, manife
 | GET | `/arrow/{ns}/dependents` | List arrows that depend on this one | Sync |
 | GET | `/arrow/{ns}/dependencies` | Get the resolved dependency plan | Sync |
 | GET | `/arrow/{ns}/channels` | List the channels the repository publishes | Sync |
+| GET | `/arrow/{ns}/usage` | Measure the arrow's folder now | Sync |
 | POST | `/arrow/{ns}/manifest` | Adopt a raw manifest as a pin of `{ns}`'s own ref | Sync |
 | POST | `/arrow/{ns}/adopt` | Register `{ns}` as already installed at a declared ref | Sync |
 | POST | `/arrow/{ns}/manifest/validate` | Validate a raw YAML manifest without writing it | Sync |
@@ -226,11 +227,17 @@ Response shape (query envelope, `data` is a list):
 
 `ref` is the selector the row is filed under and is always set. `resolved_ref` is the ref the row resolved to — the version, since an arrow manifest declares none of its own — and is empty only for a row that never resolved one. Whether anything is on disk is `installed_at`'s to say: it is omitted until a successful `_install` stamps it, and again after an `_uninstall`. `last_used_at` is stamped when a successful `_execute` run completes, and is omitted while the row has never been run. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
 
+#### GET /arrow/{ns}/usage — Disk usage
+
+Counts the arrow's own folder now and answers with `{bytes, files, measured_at}`. Its dependencies and extensions have their own numbers, and what the app wrote elsewhere isn't counted. A link counts as itself. On macOS an arrow that offers a desktop app has it moved to Applications, so its folder is nearly empty and the number is small.
+
+Asking stores nothing. `usage` on the detail changes after an install or an update that ended well, and a client shows it until this answer arrives. Two requests for the same arrow at once share one walk of the folder, and the walk stops when the last client that waits for it leaves. Errors: 400 (invalid namespace), 404 (not in the library), 422 (`state_violation`: nothing is installed), 500.
+
 #### GET /arrow/{ns} — Detail
 
 Returns full detail for a single arrow including current state, the active run (if any), and the most recent completed return. Supports WS upgrade — same dispatch as `GET /arrow`.
 
-The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `active_run` (nullable), `last_return` (nullable). `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended; `active_run` carries a `pid` for service-style executions.
+The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `stars` (omitted while unknown), `usage` (`{bytes, files, measured_at}`, omitted until it is measured once and while nothing is installed), `active_run` (nullable), `last_return` (nullable). `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended; `active_run` carries a `pid` for service-style executions.
 
 **Origin and inference.** `origin` is `declared` (the repository ships an `ARROW.md` / `arrow.yaml`) or `inferred` (Fletcher synthesized the manifest). An inferred arrow also carries `inference`:
 
@@ -487,6 +494,7 @@ Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and 
 | `GET /v0/arrow/{ns}/dependents` | Sync | 200 |
 | `GET /v0/arrow/{ns}/dependencies` | Sync | 200 |
 | `GET /v0/arrow/{ns}/channels` | Sync | 200 |
+| `GET /v0/arrow/{ns}/usage` | Sync | 200 |
 | `POST /v0/arrow/{ns}/manifest` | Sync | 201 |
 | `POST /v0/arrow/{ns}/adopt` | Sync | 201 |
 | `POST /v0/arrow/{ns}/manifest/validate` | Sync | 200 (valid) / 422 (invalid) |

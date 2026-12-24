@@ -77,7 +77,7 @@ The platform records each execution as it runs: the method name, the work direct
 
 An installed Arrow's identity has two parts. The **namespace** identifies what is followed (which package, at which `@selector` — a channel, a constraint, a pinned ref, or a commit). The **runtime** identifies the running record (state, current execution, last return). They are kept separate so that the catalog can talk about Arrows the user has merely added (manifest known, no runtime yet), the runtime can talk about Arrows that exist as records (e.g. `absent` after a failed install) but are not functional, and dependency-resolution can talk about Arrows that exist as transitive dependencies installed implicitly by another Arrow's install.
 
-Several facts about an Arrow are recorded on the catalog aggregate alongside its manifest: `UserInstalled` (true if a human asked for it directly, false if it was pulled in as a dependency); the **selector kind** (how the `@selector` in its namespace is followed, decided once when the record is created); **what is installed** (`Resolved`: the ref, its commit, and a fingerprint); and **what is ahead** (`Available`, empty when the Arrow is current). It also keeps how many **stars** its repository has and when that was last asked; the number is absent until it was learned. The selector never changes; an update moves `Resolved` forward on the same record.
+Several facts about an Arrow are recorded on the catalog aggregate alongside its manifest: `UserInstalled` (true if a human asked for it directly, false if it was pulled in as a dependency); the **selector kind** (how the `@selector` in its namespace is followed, decided once when the record is created); **what is installed** (`Resolved`: the ref, its commit, and a fingerprint); and **what is ahead** (`Available`, empty when the Arrow is current). It also keeps how many **stars** its repository has and when that was last asked; the number is absent until it was learned. For an installed Arrow it keeps how much **space** its own folder takes (bytes, files, and when they were counted), measured after an install or an update and gone again after an uninstall; what its dependencies take is on their own records. The selector never changes; an update moves `Resolved` forward on the same record.
 
 ---
 
@@ -182,6 +182,7 @@ classDiagram
       +Resolved resolved
       +Available? available
       +int? stars
+      +Usage? usage
     }
 
     class Resolved {

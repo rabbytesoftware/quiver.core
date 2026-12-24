@@ -58,5 +58,6 @@ func ArrowDetailDTOFrom(
 		Origin:          a.Origin,
 		Inference:       InferenceDTOFrom(a.Generator),
 		Stars:           a.Stars,
+		Usage:           disk.UsageDTOFrom(a.Usage),
 	}
 }

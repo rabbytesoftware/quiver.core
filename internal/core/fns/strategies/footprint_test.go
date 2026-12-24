@@ -106,14 +106,14 @@ func TestFootprint_ALinkCountsAsItself(
 ) {
 	testCases := []struct {
 		name   string
-		target func(root string, outside string) string
+		target func(root, outside string) string
 	}{
-		{name: "to a file beside it", target: func(root string, _ string) string { return filepath.Join(root, "app") }},
-		{name: "to a folder outside", target: func(_ string, outside string) string { return outside }},
-		{name: "to a file outside", target: func(_ string, outside string) string { return filepath.Join(outside, "big") }},
-		{name: "up to the folder it is in", target: func(root string, _ string) string { return root }},
+		{name: "to a file beside it", target: func(root, _ string) string { return filepath.Join(root, "app") }},
+		{name: "to a folder outside", target: func(_, outside string) string { return outside }},
+		{name: "to a file outside", target: func(_, outside string) string { return filepath.Join(outside, "big") }},
+		{name: "up to the folder it is in", target: func(root, _ string) string { return root }},
 		{name: "up and out", target: func(string, string) string { return filepath.Join("..", "..") }},
-		{name: "to nothing", target: func(root string, _ string) string { return filepath.Join(root, "gone") }},
+		{name: "to nothing", target: func(root, _ string) string { return filepath.Join(root, "gone") }},
 		{name: "to itself", target: func(string, string) string { return "link" }},
 	}
 	for _, tc := range testCases {

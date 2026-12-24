@@ -178,26 +178,41 @@ func TestProjectUninstalled_WritesReadModelAndAnnounces(t *testing.T) {
 	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, hub.kinds())
 }
 
-func TestProjectStarsChecked_WritesReadModelAndAnnounces(
+func projectingTo(
+	projected chan<- domain.Arrow,
+) *arrowStoreMocks.MockCQRS {
+	return &arrowStoreMocks.MockCQRS{ProjectFn: func(_ context.Context, arrow domain.Arrow) error {
+		projected <- arrow
+		return nil
+	}}
+}
+
+func shutDownAfter(
+	t *testing.T,
+	axArrow asynx.Asynx[domain.Arrow],
+) {
+	t.Helper()
+	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
+}
+
+func TestProject_WhatACheckLearnedIsWrittenAndAnnounced(
 	t *testing.T,
 ) {
-	ns := testNs()
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-	hub := &recordingHub{}
-	projected := make(chan domain.Arrow, 1)
-	r := &arrowStoreMocks.MockCQRS{
-		ProjectFn: func(_ context.Context, arrow domain.Arrow) error {
-			projected <- arrow
-			return nil
-		},
+	for _, topic := range []string{"arrow.stars_checked.", "arrow.measured."} {
+		t.Run(topic, func(t *testing.T) {
+			ns := testNs()
+			axArrow := newTestAsynxArrow(t)
+			shutDownAfter(t, axArrow)
+			hub := &recordingHub{}
+			projected := make(chan domain.Arrow, 1)
+			registerHooks(t, projectingTo(projected), axArrow, nil, hub)
+
+			_, err := axArrow.SendWait(context.Background(), emitArrowCmd{ns: ns, eventName: topic + ns.String()})
+			require.NoError(t, err)
+
+			assert.Equal(t, []apphub.ArrowEvent{{Kind: apphub.CatalogUpserted, Arrow: <-projected}}, hub.events)
+		})
 	}
-	registerHooks(t, r, axArrow, nil, hub)
-
-	_, err := axArrow.SendWait(context.Background(), emitArrowCmd{ns: ns, eventName: "arrow.stars_checked." + ns.String()})
-	require.NoError(t, err)
-
-	assert.Equal(t, []apphub.ArrowEvent{{Kind: apphub.CatalogUpserted, Arrow: <-projected}}, hub.events)
 }
 
 func TestProjectAvailableChecked_WritesReadModelAndAnnounces(t *testing.T) {

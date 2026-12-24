@@ -17,6 +17,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/device"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepusage"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/manifestrefresh"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/preinstalled"
@@ -144,12 +145,7 @@ func New(
 		Device:         dev,
 	}
 
-	if err := c.wireCallbacks(); err != nil {
-		discardCollection(coll)
-		return nil, err
-	}
-
-	if err := c.wireLifecycle(); err != nil {
+	if err := c.wire(); err != nil {
 		discardCollection(coll)
 		return nil, err
 	}
@@ -357,6 +353,23 @@ func (c *Container) wireLifecycle() error {
 		return fmt.Errorf("repositories: wire lifecycle: %w", err)
 	}
 
+	return nil
+}
+
+func (c *Container) wire() error {
+	if err := c.wireCallbacks(); err != nil {
+		return err
+	}
+	if err := c.wireLifecycle(); err != nil {
+		return err
+	}
+	return c.wireUsage()
+}
+
+func (c *Container) wireUsage() error {
+	if err := c.Runtime.OnRuntimeEnded(keepusage.KeepUsage(c.Arrow)); err != nil {
+		return fmt.Errorf("repositories: wire usage: %w", err)
+	}
 	return nil
 }
 

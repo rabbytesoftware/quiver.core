@@ -208,7 +208,7 @@ components:
             - removed
           description: >
             Discriminant for the catalog operation.
-            "upserted" — arrow was added, advanced, had its manifest refreshed, was marked installed or uninstalled, had a version check recorded, or learned another number of stars.
+            "upserted" — arrow was added, advanced, had its manifest refreshed, was marked installed or uninstalled, had a version check recorded, learned another number of stars, or had its folder measured.
             "removed"  — arrow was deleted; only namespace is meaningful.
         namespace:
           type: string
