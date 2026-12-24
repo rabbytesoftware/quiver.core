@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -187,6 +188,40 @@ func TestFollowing_CoreLeftBeforeTheJobWasConcluded_TheRunSaysHowItWent(
 			assert.Equal(t, tc.want, textOf(last.Err))
 		})
 	}
+}
+
+func TestFollowing_OnlyTheJobListClosed_TheRunSaysNothingAboutTheJob(
+	t *testing.T,
+) {
+	tests := map[string][]apidto.ArrowRuntimeDTO{
+		"nothing runs":                nil,
+		"the run runs":                {{State: "installing"}},
+		"the run ended, Core goes on": {returned("success")},
+	}
+	for name, runs := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			checkOnlyTheJobListClosed(t, runs)
+		})
+	}
+}
+
+func checkOnlyTheJobListClosed(
+	t *testing.T,
+	runs []apidto.ArrowRuntimeDTO,
+) {
+	t.Helper()
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		run := followingOf(download.JobDTO{ID: "a", Stage: "installing"})
+		run.events = eventsOf(runs...)
+
+		last := lastOf(run.stream(t.Context()))
+
+		assert.Equal(t, "install github.com/user/app: the download list closed", textOf(last.Err))
+	})
 }
 
 func closedAfter(

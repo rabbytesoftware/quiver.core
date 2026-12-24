@@ -3,7 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
-	"sync"
+	"time"
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
@@ -11,6 +11,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
 )
+
+const coreLeavesWithin = 5 * time.Second
 
 type following struct {
 	ns       string
@@ -103,31 +105,46 @@ func (f following) followJob(
 ) (job download.JobDTO, run lifecycle.Result, err error) {
 	showing, stop := context.WithCancel(ctx)
 	defer stop()
-	shown := sync.WaitGroup{}
-	shown.Go(func() { run = f.showSteps(showing, steps, show) })
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		run = f.showSteps(showing, steps, show)
+	}()
 
 	job, err = f.job.untilItEnds(ctx, show)
-	if !f.hasListClosed(err) {
-		stop()
+	if f.hasListClosed(err) {
+		awaitWithin(over, coreLeavesWithin)
 	}
-	shown.Wait()
+	stop()
+	<-over
 	return job, run, err
+}
+
+func awaitWithin(
+	over <-chan struct{},
+	limit time.Duration,
+) {
+	select {
+	case <-over:
+	case <-time.After(limit):
+	}
 }
 
 func (f following) showSteps(
 	ctx context.Context,
 	steps stepChanges,
 	show show,
-) lifecycle.Result {
+) (run lifecycle.Result) {
 	event, open := receive(ctx, f.events)
 	for open {
 		steps.reportRun(lifecycle.RunOf(event, f.op), show)
-		if res, ran := lifecycle.ResultOf(event, f.op, f.previous); ran {
-			return res
-		}
+		run, _ = lifecycle.ResultOf(event, f.op, f.previous)
 		event, open = receive(ctx, f.events)
 	}
-	return lifecycle.Result{}
+	if ctx.Err() != nil {
+		return lifecycle.Result{}
+	}
+	return run
 }
 
 func (f following) jobResult(
