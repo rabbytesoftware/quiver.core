@@ -21,7 +21,7 @@ func newUC(
 	rt *ucmocks.MockRuntime,
 	g *ucmocks.MockGraph,
 ) RuntimeUsecase {
-	return NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, ""))
+	return NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, g, nil, nil, &ucmocks.MockDownloadQueue{}, ""))
 }
 
 func TestRuntimeNewUsecase_DoesNotPanic(t *testing.T) {

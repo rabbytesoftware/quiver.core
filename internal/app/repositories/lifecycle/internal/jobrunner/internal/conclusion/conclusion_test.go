@@ -1,0 +1,125 @@
+package conclusion_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
+
+const (
+	stable  = domain.Namespace("github.com/acme/app@stable")
+	nightly = domain.Namespace("github.com/acme/app@nightly")
+)
+
+type core struct {
+	runtimes map[domain.Namespace]*domainRuntime.ArrowRuntime
+	readErr  error
+	workErr  error
+	calls    []string
+	ending   *downloadjob.Ending
+}
+
+func (c *core) GetRuntime(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	return c.runtimes[ns], c.readErr
+}
+
+func (c *core) Finish(
+	_ context.Context,
+	_ string,
+	ending downloadjob.Ending,
+) error {
+	c.ending = &ending
+	return nil
+}
+
+func (c *core) Record(
+	context.Context,
+	downloadjob.Job,
+) error {
+	c.calls = append(c.calls, "record")
+	return c.workErr
+}
+
+func (c *core) Restore(
+	context.Context,
+	downloadjob.Job,
+) error {
+	c.calls = append(c.calls, "restore")
+	return c.workErr
+}
+
+func endedWell() *domainRuntime.ArrowRuntime {
+	return &domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{JobID: "a", Outcome: domainRuntime.ExecutionOutcomeSuccess}}
+}
+
+func TestConclude(
+	t *testing.T,
+) {
+	update := downloadjob.Job{ID: "a", Namespace: stable, Verb: downloadjob.VerbUpdate}
+	switching := downloadjob.Job{ID: "a", Namespace: stable, SwitchTo: nightly, Verb: downloadjob.VerbSwitch}
+	install := downloadjob.Job{ID: "a", Namespace: stable, Verb: downloadjob.VerbInstall}
+	done := &downloadjob.Ending{Outcome: downloadjob.StageDone}
+	interrupted := &downloadjob.Ending{
+		Outcome: downloadjob.StageFailed, Code: "interrupted", Message: "quiver stopped while the steps ran",
+	}
+	refused := &downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: "state_violation", Message: "state violation"}
+	on := func(ns domain.Namespace) map[domain.Namespace]*domainRuntime.ArrowRuntime {
+		return map[domain.Namespace]*domainRuntime.ArrowRuntime{ns: endedWell()}
+	}
+	tests := []struct {
+		name    string
+		job     downloadjob.Job
+		core    core
+		calls   []string
+		ending  *downloadjob.Ending
+		isAgain bool
+	}{
+		{name: "an install that ended well", job: install, core: core{runtimes: on(stable)}, ending: done},
+		{name: "an install that was cut off", job: install, ending: interrupted},
+		{name: "an update that ended well", job: update, core: core{runtimes: on(stable)}, calls: []string{"record"}, ending: done},
+		{name: "an update that was cut off", job: update, calls: []string{"restore"}, ending: interrupted},
+		{
+			name: "an update that can't be recorded", job: update,
+			core: core{runtimes: on(stable), workErr: apperrors.ErrStateViolation}, calls: []string{"record"}, ending: refused,
+		},
+		{
+			name: "an update that can't be put back", job: update,
+			core: core{workErr: apperrors.ErrNotFound}, calls: []string{"restore"}, ending: interrupted,
+		},
+		{
+			name: "an update that can't be recorded yet", job: update,
+			core: core{runtimes: on(stable), workErr: assert.AnError}, calls: []string{"record"}, isAgain: true,
+		},
+		{name: "an update that can't be put back yet", job: update, core: core{workErr: assert.AnError}, calls: []string{"restore"}, isAgain: true},
+		{name: "a switch under its new name", job: switching, core: core{runtimes: on(nightly)}, calls: []string{"record"}, ending: done},
+		{
+			name: "a switch is never given up after its steps", job: switching,
+			core: core{runtimes: on(stable), workErr: apperrors.ErrStateViolation}, calls: []string{"record"}, isAgain: true,
+		},
+		{name: "the runtime can't be read", job: switching, core: core{readErr: assert.AnError}, isAgain: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &tt.core
+			concluders := map[downloadjob.Verb]conclusion.Concluder{downloadjob.VerbUpdate: c, downloadjob.VerbSwitch: c}
+
+			err := conclusion.New(c, c, concluders).Conclude(t.Context(), tt.job)
+
+			require.Equal(t, tt.isAgain, err != nil)
+			assert.NotErrorIs(t, err, apperrors.ErrStateViolation)
+			assert.Equal(t, tt.calls, c.calls)
+			assert.Equal(t, tt.ending, c.ending)
+		})
+	}
+}

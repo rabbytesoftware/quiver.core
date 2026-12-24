@@ -76,6 +76,12 @@ func (c *Container) Start(
 	c.repos.Runtime.WatchApps(ctx)
 }
 
+func (c *Container) GoOnWithJobs(
+	ctx context.Context,
+) {
+	c.repos.Lifecycle.GoOnWithJobs(ctx)
+}
+
 // StartRecommendation launches the home refresh loop: it refreshes once at once
 // if any shelf is missing or stale, then on its interval, until ctx is
 // cancelled. It is separate from Start because only the daemon wants a

@@ -132,3 +132,58 @@ func TestAwaitNextEnd_Unreadable(
 	}
 	require.ErrorIs(t, l.deps().awaitNextEnd(t.Context(), knownDep, "job-1"), assert.AnError)
 }
+
+func noting(
+	begun *[]domainRuntime.RunOrder,
+	err error,
+) func(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	return func(
+		_ context.Context,
+		order domainRuntime.RunOrder,
+	) error {
+		*begun = append(*begun, order)
+		return err
+	}
+}
+
+func TestRunAwaited(
+	t *testing.T,
+) {
+	order := orderFor(installJob(), knownDep, nil)
+	tests := []struct {
+		name     string
+		ended    domainRuntime.ArrowRuntime
+		beginErr error
+		want     error
+	}{
+		{name: "it ends well", ended: installEnded(order.JobID, domainRuntime.ExecutionOutcomeSuccess)},
+		{name: "a step fails", ended: installEnded(order.JobID, domainRuntime.ExecutionOutcomeFailed), want: apperrors.ErrStepFailed},
+		{name: "it can't begin", beginErr: assert.AnError, want: assert.AnError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := newLibrary()
+			l.ending(tt.ended)
+			begun := []domainRuntime.RunOrder{}
+
+			err := l.deps().RunAwaited(t.Context(), order, noting(&begun, tt.beginErr))
+
+			require.ErrorIs(t, err, tt.want)
+			assert.Equal(t, []domainRuntime.RunOrder{order}, begun)
+		})
+	}
+}
+
+func TestRunAwaited_ItsEndCannotBeHeard(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.runtime.ListenEndedFn = func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+		return nil, nil, assert.AnError
+	}
+
+	assert.ErrorIs(t, l.deps().RunAwaited(t.Context(), domainRuntime.RunOrder{}, nil), assert.AnError)
+}

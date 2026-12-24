@@ -1102,6 +1102,8 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(
 			m.OnRuntimeStepAdvancedFn = fail
 		case "preinstalled":
 			m.OnRuntimePreinstalledFn = fail
+		case "inherited":
+			m.OnRuntimeInheritedFn = fail
 		case "side changed":
 			m.OnSideChangedFn = fail
 		}
@@ -1123,6 +1125,7 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(
 		{name: "outdated cleared"},
 		{name: "step advanced"},
 		{name: "preinstalled"},
+		{name: "inherited"},
 		{name: "side changed"},
 		{
 			name: "downloads changed",
@@ -1226,6 +1229,7 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(
 		OnRuntimeOutdatedClearedFn: captureRuntime,
 		OnRuntimeStepAdvancedFn:    captureRuntime,
 		OnRuntimePreinstalledFn:    captureRuntime,
+		MockSwitchedRuntime:        ucmocks.MockSwitchedRuntime{OnRuntimeInheritedFn: captureRuntime},
 		MockRunning:                ucmocks.MockRunning{OnSideChangedFn: captureRuntime},
 	}
 	collectionMock := &ucmocks.MockCollection{
@@ -1253,11 +1257,11 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(
 	hub := &stubHub{}
 	require.NoError(t, c.RegisterHubProjections(hub))
 
-	require.Len(t, runtimeHooks, 11)
+	require.Len(t, runtimeHooks, 12)
 	for _, fn := range runtimeHooks {
 		fn(context.Background(), domainRuntime.ArrowRuntime{})
 	}
-	assert.Equal(t, int32(11), hub.runtimeBroadcasts.Load())
+	assert.Equal(t, int32(12), hub.runtimeBroadcasts.Load())
 
 	require.NotNil(t, followedHook)
 	require.NotNil(t, unfollowedHook)
@@ -1485,7 +1489,7 @@ func TestUpdate_ThatNeverBegins_PutsTheEdgesBackBeforeItRetires(
 	runtime := &refusingRuntime{graph: c.Graph, watched: javaOld, refusal: refusal}
 	ahead := &aheadArrow{Arrow: c.Arrow, available: domain.Available{Ref: "v1", Commit: "c2"}}
 
-	jobs := lifecycle.New(ahead, runtime, c.Graph, c.Downloads, t.TempDir())
+	jobs := lifecycle.New(ahead, runtime, c.Graph, nil, nil, c.Downloads, t.TempDir())
 	job, queued, err := jobs.Update(ctx, game, nil)
 	require.NoError(t, err)
 	require.True(t, queued)

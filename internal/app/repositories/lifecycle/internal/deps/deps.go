@@ -63,6 +63,23 @@ type Deps interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
+	VersionDependents(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+	InstallAdded(
+		ctx context.Context,
+		job downloadjob.Job,
+		added []domain.Namespace,
+	) error
+	RunAwaited(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+		begin func(
+			ctx context.Context,
+			order domainRuntime.RunOrder,
+		) error,
+	) error
 	SyncTargetDeps(
 		ctx context.Context,
 		job downloadjob.Job,

@@ -13,6 +13,25 @@ type installAwaiter struct {
 	runtime Runtime
 }
 
+func (a *installAwaiter) RunAwaited(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+	begin func(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error,
+) error {
+	ended, stop, err := a.runtime.ListenEnded(ctx, order.Namespace)
+	if err != nil {
+		return fmt.Errorf("listen to %s: %w", order.Namespace, err)
+	}
+	defer stop()
+	if err := begin(ctx, order); err != nil {
+		return err
+	}
+	return a.awaitEnd(ctx, order.Namespace, order.JobID, ended)
+}
+
 func (a *installAwaiter) awaitOther(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -75,7 +94,7 @@ func (a *installAwaiter) awaitNextEnd(
 		return fmt.Errorf("get runtime of %s: %w", ns, err)
 	}
 	if rt == nil {
-		return fmt.Errorf("install of %s: %w", ns, apperrors.ErrInterrupted)
+		return fmt.Errorf("run of %s: %w", ns, apperrors.ErrInterrupted)
 	}
 	if rt.Execution == nil {
 		return installFailure(*rt)
@@ -96,5 +115,5 @@ func installFailure(
 	if rt.LastReturn == nil || rt.LastReturn.Succeeded() {
 		return nil
 	}
-	return fmt.Errorf("install of %s: %w", rt.Ref, apperrors.ErrStepFailed)
+	return fmt.Errorf("run of %s: %w", rt.Ref, apperrors.ErrStepFailed)
 }

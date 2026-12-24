@@ -141,7 +141,7 @@ func New(
 		return nil, fmt.Errorf("repositories: %w", err)
 	}
 
-	lc := lifecycle.New(cat, rt, g, downloads, downloadsRoot)
+	lc := lifecycle.New(cat, rt, g, v, nb, downloads, downloadsRoot)
 	targets.Set(lc.UpdateTarget)
 
 	c := &Container{
@@ -378,10 +378,9 @@ func (c *Container) wireCallbacks() error {
 	return nil
 }
 
-// wireLifecycle lets a version check hold the badge of a row whose update is
-// settling, and subscribes the lifecycle's reactions to a runtime's end.
 func (c *Container) wireLifecycle() error {
 	c.Arrow.HoldBadgeWhile(c.Lifecycle.HoldBadge)
+	c.Arrow.GuardNames(c.Lifecycle.EnterName)
 
 	if err := c.Lifecycle.Start(); err != nil {
 		return fmt.Errorf("repositories: wire lifecycle: %w", err)
@@ -469,6 +468,10 @@ func (c *Container) RegisterHubProjections(
 
 	if err := c.Runtime.OnRuntimePreinstalled(broadcastRuntime); err != nil {
 		return fmt.Errorf("repositories: hub OnRuntimePreinstalled: %w", err)
+	}
+
+	if err := c.Runtime.OnRuntimeInherited(broadcastRuntime); err != nil {
+		return fmt.Errorf("repositories: hub OnRuntimeInherited: %w", err)
 	}
 
 	if err := c.Collection.OnCollectionFollowed(func(

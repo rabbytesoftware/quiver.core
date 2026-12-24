@@ -17,14 +17,36 @@ func (d *deps) Dependents(
 	if err != nil {
 		return nil, fmt.Errorf("other versions of %s: %w", ns, err)
 	}
-	needers, matches := d.graph.GetDependents, namesRow
 	if hasAnother {
-		needers, matches = d.graph.GetVersionDependents, namesVersion
+		return d.VersionDependents(ctx, ns)
 	}
-	dependents, err := needers(ctx, ns)
+	dependents, err := d.graph.GetDependents(ctx, ns)
 	if err != nil {
 		return nil, err
 	}
+	return d.withKeepers(ctx, ns, dependents, namesRow)
+}
+
+func (d *deps) VersionDependents(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	dependents, err := d.graph.GetVersionDependents(ctx, ns)
+	if err != nil {
+		return nil, err
+	}
+	return d.withKeepers(ctx, ns, dependents, namesVersion)
+}
+
+func (d *deps) withKeepers(
+	ctx context.Context,
+	ns domain.Namespace,
+	dependents []domain.Namespace,
+	matches func(
+		name domain.Namespace,
+		row domain.Namespace,
+	) bool,
+) ([]domain.Namespace, error) {
 	installed := &keepers{arrow: d.arrow, runtime: d.runtime}
 	keeping, err := installed.of(ctx, func(name domain.Namespace) bool { return matches(name, ns) })
 	if err != nil {

@@ -1,0 +1,132 @@
+package jobrunner_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
+
+func interruptedSwitch(
+	t *testing.T,
+) *harness {
+	t.Helper()
+	h := newHarness(t)
+	h.enqueueSwitch("a")
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+	return h
+}
+
+func TestSwitch_CutOff_GoesOnOnlyWhenCoreIsReady(
+	t *testing.T,
+) {
+	tests := []struct {
+		name     string
+		runtimes map[domain.Namespace]*domainRuntime.ArrowRuntime
+		want     downloadjob.Stage
+		recorded []string
+		restored []string
+	}{
+		{
+			name:     "its steps ended well, nothing was moved",
+			runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{nsOf("a"): succeeded("a")},
+			want:     downloadjob.StageDone, recorded: []string{"a"},
+		},
+		{
+			name:     "its steps ended well, the state was moved",
+			runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{nextOf("a"): succeeded("a")},
+			want:     downloadjob.StageDone, recorded: []string{"a"},
+		},
+		{name: "its steps were cut off", want: downloadjob.StageFailed, restored: []string{"a"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := interruptedSwitch(t)
+			h.core.runtimes = tt.runtimes
+
+			h.start()
+			assert.Equal(t, []string{"a"}, h.switches.held)
+			assert.Equal(t, map[string]downloadjob.Stage{"a": downloadjob.StageInstalling}, h.stages())
+
+			h.runner.GoOn(t.Context())
+			h.reach("a", tt.want)
+			assert.Equal(t, tt.recorded, h.core.recorded)
+			assert.Equal(t, tt.restored, h.core.restored)
+		})
+	}
+}
+
+func TestSwitch_TheQueueIsReadOnlyLater_StillGoesOn(
+	t *testing.T,
+) {
+	h := interruptedSwitch(t)
+	h.switches.holdErr = assert.AnError
+	h.queue.unreadable.Store(true)
+	h.start()
+	<-h.queue.refused
+	h.runner.GoOn(t.Context())
+	h.queue.heal()
+	h.runner.Wake()
+
+	job := h.reach("a", downloadjob.StageFailed)
+
+	assert.Equal(t, "interrupted", job.Ending.Code)
+}
+
+func TestSwitch_AMoveThatFails_IsTriedAgain(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.enqueueSwitch("a")
+	h.start()
+	h.next("fetch v2", "a").end <- nil
+	steps := h.next("install", "a")
+	h.core.mu.Lock()
+	h.core.runtimes[nsOf("a")] = succeeded("a")
+	h.core.recErr = apperrors.ErrStateViolation
+	h.core.mu.Unlock()
+
+	steps.end <- apperrors.ErrStateViolation
+	h.reach("a", downloadjob.StageInstalling)
+	h.core.heal()
+	h.runner.Wake()
+
+	h.reach("a", downloadjob.StageDone)
+}
+
+func TestSwitch_StepsThatFailed_FailTheJob(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	h.enqueueSwitch("a")
+	h.start()
+	h.next("fetch v2", "a").end <- nil
+
+	h.next("install", "a").end <- apperrors.ErrArrowRunning
+
+	assert.Equal(t, "arrow_running", h.reach("a", downloadjob.StageFailed).Ending.Code)
+}
+
+func TestSwitch_AReleaseThatMoved_IsPlannedWithWhatGoesThen(
+	t *testing.T,
+) {
+	redis := []domain.Namespace{"github.com/acme/redis@v7"}
+	h := newHarness(t)
+	h.switches.retired = redis
+	h.core.verdicts = []verdict{{target: domain.Available{Ref: "v2", Commit: "c3"}, moved: true}}
+	h.enqueueSwitch("a")
+	h.start()
+
+	h.next("fetch v2", "a").end <- nil
+
+	job := h.await(func(queue downloadjob.Queue) bool {
+		job, _ := queue.Find("a")
+		return job.Target.Commit == "c3"
+	}, "a")
+	assert.Equal(t, redis, job.Retired)
+}

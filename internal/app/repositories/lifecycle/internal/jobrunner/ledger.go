@@ -9,6 +9,7 @@ import (
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -141,12 +142,5 @@ func (l *ledger) fail(
 	reason error,
 ) {
 	slog.WarnContext(ctx, "job runner: a job failed", "job", job.ID, "ns", job.Namespace, "err", reason)
-	l.finish(ctx, job, failureOf(reason))
-}
-
-func failureOf(
-	reason error,
-) downloadjob.Ending {
-	code, sentence, detail := apperrors.Describe(reason)
-	return downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: code, Message: sentence, Detail: detail}
+	l.finish(ctx, job, conclusion.Failure(reason))
 }

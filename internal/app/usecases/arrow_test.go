@@ -25,7 +25,7 @@ func newArrowUC(
 	g *ucmocks.MockGraph,
 	rt *ucmocks.MockRuntime,
 ) ArrowUsecase {
-	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, ""))
+	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, nil, nil, &ucmocks.MockDownloadQueue{}, ""))
 }
 
 // --- tests ---
@@ -626,8 +626,8 @@ func TestArrowUsecase_Remove_BareNamespaceResolvesToCataloguedRef(
 
 	arrow := &ucmocks.MockArrow{
 		ResolveCataloguedFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, error) {
-			if ns != domain.Namespace("github.com/u/r") {
-				t.Errorf("expected github.com/u/r, got %q", ns)
+			if ns.BareNamespace() != domain.Namespace("github.com/u/r") {
+				t.Errorf("expected a version of github.com/u/r, got %q", ns)
 			}
 			return domain.Namespace("github.com/u/r@main"), nil
 		},
@@ -857,7 +857,7 @@ func checkRemoval(
 	}
 	g, rt := &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}
 
-	err := NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, queue, "")).Remove(t.Context(), ns)
+	err := NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, nil, nil, queue, "")).Remove(t.Context(), ns)
 
 	require.ErrorIs(t, err, tc.cancelled)
 	assert.Equal(t, []string{"cancel a"}, queue.Calls)

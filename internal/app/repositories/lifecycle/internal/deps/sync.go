@@ -23,29 +23,35 @@ func (d *deps) SyncTargetDeps(
 	if err != nil {
 		return fmt.Errorf("sync deps: %w", err)
 	}
-	change := d.changeOf(rt.PendingDeps(), current, target)
-	if len(change.Added) == 0 && len(change.Retired) == 0 {
+	added, dropped := changeOf(d.graph, rt.PendingDeps(), current, target)
+	if len(added) == 0 && len(dropped) == 0 {
 		return nil
 	}
-	if err := d.runtime.MarkOutdated(ctx, job.Namespace, change.Added, change.Retired); err != nil {
+	if err := d.runtime.MarkOutdated(ctx, job.Namespace, added, dropped); err != nil {
 		return fmt.Errorf("mark outdated: %w", err)
 	}
-	return d.installAdded(ctx, job, change.Added)
+	return d.installAdded(ctx, job, added)
 }
 
-func (d *deps) changeOf(
+func changeOf(
+	graph Graph,
 	pending domainRuntime.DepSyncInfo,
 	current *domain.Arrow,
 	target *domain.Arrow,
-) TargetChange {
-	diff := d.graph.DiffDeps(current, target)
-	declared := d.graph.Declared(target)
+) (added, dropped []domain.Namespace) {
+	diff := graph.DiffDeps(current, target)
+	declared := graph.Declared(target)
 	isDropped := func(name domain.Namespace) bool { return !slices.Contains(declared, name) }
+	added = slices.DeleteFunc(joined(pending.AddedDeps, diff.Added), isDropped)
+	return added, undeclared(joined(pending.AddedDeps, pending.RemovedDeps, pending.LeftDeps, diff.Removed), declared)
+}
+
+func undeclared(
+	names []domain.Namespace,
+	declared []domain.Namespace,
+) []domain.Namespace {
 	isDeclared := func(name domain.Namespace) bool { return slices.Contains(declared, name) }
-	return TargetChange{
-		Added:   slices.DeleteFunc(joined(pending.AddedDeps, diff.Added), isDropped),
-		Retired: slices.DeleteFunc(joined(pending.AddedDeps, pending.RemovedDeps, pending.LeftDeps, diff.Removed), isDeclared),
-	}
+	return slices.DeleteFunc(slices.Clone(names), isDeclared)
 }
 
 func joined(

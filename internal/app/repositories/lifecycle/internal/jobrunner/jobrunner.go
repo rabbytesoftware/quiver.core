@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -14,6 +15,9 @@ const stopShare = 2
 
 type JobRunner interface {
 	Start(
+		ctx context.Context,
+	)
+	GoOn(
 		ctx context.Context,
 	)
 	Stop(
@@ -44,18 +48,33 @@ func New(
 ) JobRunner {
 	crew := newCrew()
 	ledger := newLedger(queue, crew.wake)
-	carrier := newCarrier(crew, ledger, queue, runtime, performers)
+	ending := conclusion.New(queue, runtime, concludersOf(performers))
+	carrier := newCarrier(crew, ledger, queue, runtime, performers, ending)
 	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier)
 	return &jobRunner{
 		queue:    queue,
 		holding:  holding,
 		crew:     crew,
 		ledger:   ledger,
-		recovery: newRecovery(ledger, queue, runtime, performers),
+		recovery: newRecovery(ledger, queue, performers, ending),
 		sizer:    sizer,
 		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier),
 		carrier:  carrier,
 	}
+}
+
+func concludersOf(
+	performers map[downloadjob.Verb]Performer,
+) map[downloadjob.Verb]conclusion.Concluder {
+	concluders := make(map[downloadjob.Verb]conclusion.Concluder, len(performers))
+	for verb, performer := range performers {
+		concluder, concludes := performer.(conclusion.Concluder)
+		if !concludes {
+			continue
+		}
+		concluders[verb] = concluder
+	}
+	return concluders
 }
 
 func (r *jobRunner) Start(
@@ -66,6 +85,12 @@ func (r *jobRunner) Start(
 		r.recovery.recover(ctx, queue)
 	}
 	r.crew.running.Go(ctx, r.run)
+}
+
+func (r *jobRunner) GoOn(
+	ctx context.Context,
+) {
+	r.crew.running.Go(ctx, r.recovery.goOn)
 }
 
 func (r *jobRunner) Stop(

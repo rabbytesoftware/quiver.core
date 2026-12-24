@@ -9,13 +9,15 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type TargetDeps interface {
 	Compare(
+		pending domainRuntime.DepSyncInfo,
 		current *domain.Arrow,
 		target *domain.Arrow,
-	) (TargetChange, error)
+	) (added, retired []domain.Namespace, err error)
 	Retire(
 		ctx context.Context,
 		owner domain.Namespace,
@@ -41,16 +43,17 @@ func NewTargetDeps(
 }
 
 func (t *targetDeps) Compare(
+	pending domainRuntime.DepSyncInfo,
 	current *domain.Arrow,
 	target *domain.Arrow,
-) (TargetChange, error) {
+) (added, retired []domain.Namespace, err error) {
 	for _, dep := range t.graph.Declared(target) {
 		if namesRow(dep, current.Namespace) || namesRow(dep, target.Namespace) {
-			return TargetChange{}, fmt.Errorf("%s depends on itself: %w", target.Namespace, apperrors.ErrInvalidManifest)
+			return nil, nil, fmt.Errorf("%s depends on itself: %w", target.Namespace, apperrors.ErrInvalidManifest)
 		}
 	}
-	diff := t.graph.DiffDeps(current, target)
-	return TargetChange{Added: diff.Added, Retired: diff.Removed}, nil
+	added, dropped := changeOf(t.graph, pending, current, target)
+	return added, joined(dropped, undeclared(pending.KeptDeps, t.graph.Declared(target))), nil
 }
 
 func namesRow(

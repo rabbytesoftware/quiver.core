@@ -1,0 +1,26 @@
+package mocks
+
+import (
+	"context"
+
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+)
+
+func (m *MockArrow) FetchVersion(
+	_ context.Context,
+	ns domain.Namespace,
+) (manifest.Fetched, error) {
+	return manifest.Fetched{
+		Arrow:   &domain.Arrow{Namespace: ns},
+		Release: domain.Available{Ref: ns.Ref(), Commit: "c9"},
+	}, nil
+}
+
+func (m *MockArrow) GuardNames(
+	func(
+		op string,
+		ns domain.Namespace,
+	) (func(), error),
+) {
+}

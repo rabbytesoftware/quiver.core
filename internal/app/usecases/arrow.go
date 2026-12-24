@@ -13,6 +13,7 @@ import (
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
 type ArrowUsecase interface {
@@ -34,6 +35,12 @@ type ArrowUsecase interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.UpdateResult, error)
+	Switch(
+		ctx context.Context,
+		ns domain.Namespace,
+		selector string,
+		userVars map[string]string,
+	) (job downloadjob.Job, queued bool, err error)
 
 	List(
 		ctx context.Context,
@@ -142,6 +149,18 @@ func (u *arrowUsecase) Update(
 	ns domain.Namespace,
 ) (models.UpdateResult, error) {
 	return u.lifecycle.Recheck(ctx, ns)
+}
+
+func (u *arrowUsecase) Switch(
+	ctx context.Context,
+	ns domain.Namespace,
+	selector string,
+	userVars map[string]string,
+) (job downloadjob.Job, queued bool, err error) {
+	if err := rejectReservedVariables(userVars); err != nil {
+		return downloadjob.Job{}, false, fmt.Errorf("switch: %w", err)
+	}
+	return u.lifecycle.Switch(ctx, ns, selector, userVars)
 }
 
 func (u *arrowUsecase) List(

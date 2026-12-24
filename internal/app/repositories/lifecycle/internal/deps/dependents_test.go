@@ -202,3 +202,27 @@ func TestUninstall_KeptForTheFilesOfAnotherArrow_IsRefused(
 	assert.Equal(t, map[string]any{"namespaces": []string{stableRow.String()}}, affected.Detail())
 	assert.Empty(t, given.begun)
 }
+
+func TestVersionDependents_OnlyThoseThatNameIt(
+	t *testing.T,
+) {
+	kept := &domainRuntime.ArrowRuntime{
+		State:          domain.ArrowStateReady,
+		PendingDepSync: &domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{javaOld}},
+	}
+	given := needing{
+		rows:     []domain.Namespace{javaOld, nightlyRow, stableRow, redis},
+		any:      []domain.Namespace{nightlyRow, stableRow},
+		pinned:   []domain.Namespace{stableRow},
+		runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{redis: kept},
+	}
+
+	got, err := given.deps().VersionDependents(t.Context(), javaOld)
+
+	require.NoError(t, err)
+	assert.Equal(t, []domain.Namespace{stableRow, redis}, got)
+
+	given.neededErr = errors.New("disk full")
+	_, err = given.deps().VersionDependents(t.Context(), javaOld)
+	assert.ErrorIs(t, err, given.neededErr)
+}

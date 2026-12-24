@@ -143,6 +143,9 @@ func (c *Container) Start(
 
 	runErr := make(chan error, 1)
 	go func() { runErr <- c.API.Run(listener) }()
+	if ctx.Err() == nil {
+		c.App.GoOnWithJobs(ctx)
+	}
 
 	<-ctx.Done()
 

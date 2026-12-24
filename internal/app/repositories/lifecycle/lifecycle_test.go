@@ -16,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	enginemocks "github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 const row = domain.Namespace("github.com/user/app@stable")
@@ -47,7 +48,7 @@ func newLifecycle(
 	t.Helper()
 	queue := openQueue(t)
 	h := &harness{queue: queue, root: t.TempDir(), changes: make(chan downloadjob.Queue, 100), ready: queue.Ready}
-	h.lc = lifecycle.New(a, rt, g, queue, h.root)
+	h.lc = lifecycle.New(a, rt, g, &enginemocks.Vault{}, &enginemocks.Netbridge{}, queue, h.root)
 	return h
 }
 

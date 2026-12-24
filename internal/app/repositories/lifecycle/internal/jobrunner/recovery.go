@@ -2,30 +2,33 @@ package jobrunner
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type recovery struct {
 	ledger     *ledger
 	queue      Queue
-	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
+	conclusion conclusion.Conclusion
 	done       bool
+
+	mu        sync.Mutex
+	listens   bool
+	postponed []downloadjob.Job
 }
 
 func newRecovery(
 	ledger *ledger,
 	queue Queue,
-	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
+	ending conclusion.Conclusion,
 ) *recovery {
-	return &recovery{ledger: ledger, queue: queue, runtime: runtime, performers: performers}
+	return &recovery{ledger: ledger, queue: queue, performers: performers, conclusion: ending}
 }
 
 func (r *recovery) recover(
@@ -53,7 +56,7 @@ func (r *recovery) recoverJob(
 	case downloadjob.StageDownloading:
 		r.write(ctx, job, r.queueAgain)
 	case downloadjob.StageInstalling:
-		r.write(ctx, job, r.conclude)
+		r.concludeOrPostpone(ctx, job)
 	case downloadjob.StageQueued, downloadjob.StageDone, downloadjob.StageFailed, downloadjob.StageCancelled:
 	}
 }
@@ -61,7 +64,10 @@ func (r *recovery) recoverJob(
 func (r *recovery) write(
 	ctx context.Context,
 	job downloadjob.Job,
-	entry func(ctx context.Context, job downloadjob.Job) error,
+	entry func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error,
 ) {
 	r.ledger.write(ctx, job.ID, func(ctx context.Context) error { return entry(ctx, job) })
 }
@@ -73,84 +79,45 @@ func (r *recovery) queueAgain(
 	return r.queue.Advance(context.WithoutCancel(ctx), job.ID, downloadjob.StageQueued)
 }
 
-func (r *recovery) conclude(
+func (r *recovery) concludeOrPostpone(
 	ctx context.Context,
 	job downloadjob.Job,
-) error {
-	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
-	if err != nil {
-		return fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
+) {
+	switcher, waits := r.performers[job.Verb].(Switcher)
+	if !waits {
+		r.write(ctx, job, r.conclusion.Conclude)
+		return
 	}
-	if !endedWell(rt, job.ID) {
-		return r.interrupt(ctx, job)
+	if err := switcher.Hold(ctx, job); err != nil {
+		slog.WarnContext(ctx, "job runner: hold the names of a job", "job", job.ID, "ns", job.Namespace, "err", err)
 	}
-	err = r.record(ctx, job)
-	if err != nil && !isLasting(err) {
-		return err
+	if r.postpone(job) {
+		return
 	}
-	if err != nil {
-		slog.WarnContext(ctx, "job runner: a finished run could not be recorded", "job", job.ID, "ns", job.Namespace, "err", err)
-		return r.finish(ctx, job, failureOf(err))
-	}
-	return r.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
+	r.write(ctx, job, r.conclusion.Conclude)
 }
 
-func (r *recovery) interrupt(
-	ctx context.Context,
+func (r *recovery) postpone(
 	job downloadjob.Job,
-) error {
-	err := r.restore(ctx, job)
-	if err != nil && !isLasting(err) {
-		return err
+) (isPostponed bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.listens {
+		return false
 	}
-	if err != nil {
-		slog.WarnContext(ctx, "job runner: what was installed could not be restored", "job", job.ID, "ns", job.Namespace, "err", err)
-	}
-	return r.finish(ctx, job, failureOf(apperrors.ErrInterrupted))
+	r.postponed = append(r.postponed, job)
+	return true
 }
 
-func (r *recovery) restore(
+func (r *recovery) goOn(
 	ctx context.Context,
-	job downloadjob.Job,
-) error {
-	concluder, concludes := r.performers[job.Verb].(Concluder)
-	if !concludes {
-		return nil
+) {
+	r.mu.Lock()
+	r.listens = true
+	postponed := r.postponed
+	r.postponed = nil
+	r.mu.Unlock()
+	for _, job := range postponed {
+		r.write(ctx, job, r.conclusion.Conclude)
 	}
-	return concluder.Restore(ctx, job)
-}
-
-func (r *recovery) record(
-	ctx context.Context,
-	job downloadjob.Job,
-) error {
-	concluder, concludes := r.performers[job.Verb].(Concluder)
-	if !concludes {
-		return nil
-	}
-	return concluder.Record(ctx, job)
-}
-
-func (r *recovery) finish(
-	ctx context.Context,
-	job downloadjob.Job,
-	ending downloadjob.Ending,
-) error {
-	return r.queue.Finish(context.WithoutCancel(ctx), job.ID, ending)
-}
-
-func isLasting(
-	err error,
-) bool {
-	return errors.Is(err, apperrors.ErrNotFound) ||
-		errors.Is(err, apperrors.ErrFetchFailed) ||
-		errors.Is(err, apperrors.ErrInvalidManifest) ||
-		errors.Is(err, apperrors.ErrStateViolation)
-}
-
-func endedWell(
-	rt *domainRuntime.ArrowRuntime,
-	jobID string,
-) bool {
-	return rt != nil && rt.LastReturn.Succeeded() && rt.LastReturn.JobID == jobID
 }

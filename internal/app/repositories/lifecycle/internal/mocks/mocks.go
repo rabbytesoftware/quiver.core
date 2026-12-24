@@ -11,6 +11,8 @@ import (
 )
 
 type MockArrow struct {
+	MockSwitchedArrow
+
 	ListRowsFn func(
 		ctx context.Context,
 	) ([]domain.Namespace, error)
@@ -250,6 +252,8 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
+	MockSwitchedRuntime
+
 	PrepareFn        func(ctx context.Context, order domainRuntime.RunOrder) error
 	BeginInstallFn   func(ctx context.Context, order domainRuntime.RunOrder) error
 	BeginExecutionFn func(

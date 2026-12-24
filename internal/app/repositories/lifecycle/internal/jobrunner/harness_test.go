@@ -50,6 +50,30 @@ type fakeCore struct {
 	stuck    chan struct{}
 }
 
+type switchCore struct {
+	*fakeCore
+
+	held      []string
+	holdErr   error
+	retired   []domain.Namespace
+	retireErr error
+}
+
+func (s *switchCore) Hold(
+	_ context.Context,
+	job downloadjob.Job,
+) error {
+	s.held = append(s.held, job.ID)
+	return s.holdErr
+}
+
+func (s *switchCore) Retired(
+	context.Context,
+	downloadjob.Job,
+) ([]domain.Namespace, error) {
+	return s.retired, s.retireErr
+}
+
 type verdict struct {
 	target domain.Available
 	moved  bool
@@ -245,12 +269,13 @@ func openQueue(
 }
 
 type harness struct {
-	t       *testing.T
-	core    *fakeCore
-	queue   *brittleQueue
-	runner  jobrunner.JobRunner
-	held    holding.Holding
-	changes chan downloadjob.Queue
+	t        *testing.T
+	core     *fakeCore
+	switches *switchCore
+	queue    *brittleQueue
+	runner   jobrunner.JobRunner
+	held     holding.Holding
+	changes  chan downloadjob.Queue
 }
 
 func newHarness(
@@ -275,7 +300,10 @@ func newHarness(
 			ended:    make(chan domainRuntime.ArrowRuntime, 1),
 		},
 	}
-	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
+	h.switches = &switchCore{fakeCore: h.core}
+	performers := map[downloadjob.Verb]jobrunner.Performer{
+		downloadjob.VerbInstall: h.core, downloadjob.VerbSwitch: h.switches,
+	}
 	h.runner = jobrunner.New(queue, h.core, performers, h.held)
 	require.NoError(t, queue.OnChanged(h.changed))
 	stored.Ready()
@@ -311,6 +339,22 @@ func (h *harness) enqueue(
 			Target: domain.Available{Ref: "v1", Commit: "c1"}, Holding: h.held.Folder(nsOf(id)),
 		}))
 	}
+}
+
+func (h *harness) enqueueSwitch(
+	id string,
+) {
+	h.t.Helper()
+	require.NoError(h.t, h.queue.Enqueue(h.t.Context(), downloadjob.Job{
+		ID: id, Namespace: nsOf(id), SwitchTo: nextOf(id), Verb: downloadjob.VerbSwitch,
+		Target: domain.Available{Ref: "v2", Commit: "c2"}, Holding: h.held.Folder(nsOf(id)),
+	}))
+}
+
+func nextOf(
+	id string,
+) domain.Namespace {
+	return nsOf(id).WithRef("v2")
 }
 
 func (h *harness) next(

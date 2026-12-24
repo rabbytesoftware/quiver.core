@@ -539,6 +539,7 @@ func (m *MockArrow) OnArrowRemoved(
 type MockRuntime struct {
 	MockRunning
 	MockRuntimeOrders
+	MockSwitchedRuntime
 
 	BeginExecutionFn func(
 		ctx context.Context,
@@ -1349,6 +1350,7 @@ type MockLifecycle struct {
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
 	MockLifecycleJobs
+	MockLifecycleSwitch
 
 	UninstallFn func(
 		ctx context.Context,

@@ -14,6 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 const (
@@ -30,22 +31,33 @@ func TestTargetDeps_Compare(
 ) {
 	tests := []struct {
 		name    string
+		pending domainRuntime.DepSyncInfo
 		current []domain.Namespace
 		target  []domain.Namespace
-		want    TargetChange
+		added   []domain.Namespace
+		retired []domain.Namespace
 		wantErr error
 	}{
 		{
 			name:    "what the graph says changed",
 			current: []domain.Namespace{javaOld},
 			target:  []domain.Namespace{javaNew},
-			want:    TargetChange{Added: []domain.Namespace{javaNew}, Retired: []domain.Namespace{javaOld}},
+			added:   []domain.Namespace{javaNew},
+			retired: []domain.Namespace{javaOld},
 		},
 		{
-			name:    "another version of the arrow itself",
-			current: []domain.Namespace{},
-			target:  []domain.Namespace{"github.com/u/r@v1"},
-			want:    TargetChange{Added: []domain.Namespace{"github.com/u/r@v1"}, Retired: []domain.Namespace{}},
+			name:   "another version of the arrow itself",
+			target: []domain.Namespace{"github.com/u/r@v1"},
+			added:  []domain.Namespace{"github.com/u/r@v1"},
+		},
+		{
+			name: "what an earlier update left behind",
+			pending: domainRuntime.DepSyncInfo{
+				AddedDeps: []domain.Namespace{javaNew}, LeftDeps: []domain.Namespace{javaOld}, KeptDeps: []domain.Namespace{redis, javaNew},
+			},
+			target:  []domain.Namespace{javaNew},
+			added:   []domain.Namespace{javaNew},
+			retired: []domain.Namespace{javaOld, redis},
 		},
 		{name: "the new version itself", target: []domain.Namespace{nightlyRow}, wantErr: apperrors.ErrInvalidManifest},
 		{name: "the version that goes away", target: []domain.Namespace{stableRow}, wantErr: apperrors.ErrInvalidManifest},
@@ -55,13 +67,15 @@ func TestTargetDeps_Compare(
 		t.Run(tt.name, func(t *testing.T) {
 			declared := map[domain.Namespace][]domain.Namespace{stableRow: tt.current, nightlyRow: tt.target}
 
-			got, err := NewTargetDeps(&mocks.MockArrow{}, &mocks.MockRuntime{}, graphOf(declared), withdrawNothing).Compare(
+			added, retired, err := NewTargetDeps(&mocks.MockArrow{}, &mocks.MockRuntime{}, graphOf(declared), withdrawNothing).Compare(
+				tt.pending,
 				&domain.Arrow{Namespace: stableRow},
 				&domain.Arrow{Namespace: nightlyRow},
 			)
 
 			require.ErrorIs(t, err, tt.wantErr)
-			assert.Equal(t, tt.want, got)
+			assert.ElementsMatch(t, tt.added, added)
+			assert.ElementsMatch(t, tt.retired, retired)
 		})
 	}
 }

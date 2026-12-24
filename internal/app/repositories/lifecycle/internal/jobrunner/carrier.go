@@ -3,11 +3,13 @@ package jobrunner
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -19,6 +21,7 @@ type carrier struct {
 	queue      Queue
 	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
+	conclusion conclusion.Conclusion
 
 	mu        sync.Mutex
 	carried   map[string]*task
@@ -31,6 +34,7 @@ func newCarrier(
 	queue Queue,
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
+	ending conclusion.Conclusion,
 ) *carrier {
 	return &carrier{
 		crew:       crew,
@@ -38,6 +42,7 @@ func newCarrier(
 		queue:      queue,
 		runtime:    runtime,
 		performers: performers,
+		conclusion: ending,
 		carried:    map[string]*task{},
 		replanned:  map[string]bool{},
 	}
@@ -90,13 +95,29 @@ func (c *carrier) replan(
 	job downloadjob.Job,
 	target domain.Available,
 ) error {
-	if err := c.queue.Replan(context.WithoutCancel(ctx), job.ID, target, job.Retired); err != nil {
+	job.Target = target
+	retired, err := c.retiredBy(ctx, job)
+	if err != nil {
+		return err
+	}
+	if err := c.queue.Replan(context.WithoutCancel(ctx), job.ID, target, retired); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.replanned[job.ID] = true
 	return nil
+}
+
+func (c *carrier) retiredBy(
+	ctx context.Context,
+	job downloadjob.Job,
+) ([]domain.Namespace, error) {
+	switcher, switches := c.performers[job.Verb].(Switcher)
+	if !switches {
+		return job.Retired, nil
+	}
+	return switcher.Retired(ctx, job)
 }
 
 func (c *carrier) install(
@@ -174,7 +195,31 @@ func (c *carrier) carryOut(
 	if carrying.Err() != nil {
 		err = context.Cause(carrying)
 	}
+	if c.goesOn(ctx, job) {
+		c.goOnWith(ctx, job, err)
+		return
+	}
 	c.ledger.fail(ctx, job, err)
+}
+
+func (c *carrier) goOnWith(
+	ctx context.Context,
+	job downloadjob.Job,
+	reason error,
+) {
+	slog.WarnContext(ctx, "job runner: a job isn't finished, going on with it", "job", job.ID, "ns", job.Namespace, "err", reason)
+	c.ledger.write(ctx, job.ID, func(ctx context.Context) error { return c.conclusion.Conclude(ctx, job) })
+}
+
+func (c *carrier) goesOn(
+	ctx context.Context,
+	job downloadjob.Job,
+) bool {
+	if job.SwitchTo == "" {
+		return false
+	}
+	isOver, err := c.conclusion.EndedWell(ctx, job)
+	return isOver && err == nil
 }
 
 func (c *carrier) awaitOthers(
