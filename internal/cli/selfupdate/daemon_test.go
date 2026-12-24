@@ -26,7 +26,7 @@ func TestDaemon_EndEndsTheProgramItStarted(
 	assert.Equal(t, cmd.Process.Pid, d.PID())
 	d.End(time.Minute)
 
-	assert.ErrorIs(t, cmd.Process.Signal(os.Kill), os.ErrProcessDone)
+	assert.False(t, alive(d.PID()))
 }
 
 func TestDaemon_WaitsToBeEnded(
