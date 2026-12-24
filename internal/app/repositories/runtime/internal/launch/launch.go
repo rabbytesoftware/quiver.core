@@ -119,7 +119,7 @@ func (l *launch) BeginStop(
 	resolved, err := l.assembleStop(ctx, ns)
 	stepsSkipped := errors.Is(err, apperrors.ErrWorkDirUnavailable)
 	if stepsSkipped {
-		slog.WarnContext(ctx, "begin stop: ending the process without its stop steps", "ns", ns, "err", err)
+		slog.WarnContext(ctx, "begin stop: the stop steps can't run, so nothing is signalled and the program may go on running", "ns", ns, "err", err)
 	}
 	if stepsSkipped || errors.Is(err, apperrors.ErrMethodNotFound) {
 		resolved, err = assembler.ResolvedExecution{}, nil

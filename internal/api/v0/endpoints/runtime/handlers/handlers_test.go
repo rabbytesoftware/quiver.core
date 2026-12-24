@@ -152,7 +152,7 @@ func TestStop_Accepted_SaysWhetherStepsWereSkipped(
 			want:    `{"success": true, "error": null, "namespace": "github.com/user/repo", "data": {"steps_skipped": false}}`,
 		},
 		{
-			name:    "it ended without them",
+			name:    "its steps were skipped",
 			service: mocks.RuntimeService{GetRuntimeResult: &stopped},
 			want:    `{"success": true, "error": null, "namespace": "github.com/user/repo", "data": {"steps_skipped": true}}`,
 		},

@@ -127,7 +127,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 
 "In the job" means the code is in a download job's `failure` and not in an answer. They have no HTTP status of their own, so they would be 500.
 
-`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one. `folders_unreadable` has `{"path": …, "backup": …}`, the list that can't be read and its copy: one of them has to be put back, and neither may be deleted ([vault.md](vault.md) §7.2). Stop is the one action that still works then.
+`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one ([usecases.md §2.4](usecases.md)). `folders_unreadable` has `{"path": …, "backup": …}`, the list that can't be read and its copy: one of them has to be put back, and neither may be deleted ([vault.md](vault.md) §7.2). Stop is the one action that still works then.
 
 A 5xx is logged with its whole chain, because the answer holds only a constant sentence. `no_surface` is a 503 but its chain isn't logged: an arrow without an open window is an expected state. The request log (§5) still has its line for every request. A 4xx already tells the caller what was wrong and isn't logged.
 
@@ -346,7 +346,7 @@ Triggers a lifecycle method. The optional JSON body is `{"variables": {"KEY": "v
 | `install` | `Install(ns, vars)` — full dependency-resolved install |
 | `uninstall` | `Uninstall(ns, vars)` — reverse-deps check + cascade cleanup |
 | `execute` | `Execute(ns, MethodExecute, vars)` — run the manifest's `_execute` |
-| `stop` | `Stop(ns)` — stop a running execution; ignores body variables. `data` is `{"steps_skipped": bool}`: true when the arrow has stop steps and they couldn't be run, because its folder can't be used and nothing about it was recorded, so the process is ended without them ([vault.md §7](vault.md)). `data` is `null` when the runtime can't be read back; the stop was accepted all the same |
+| `stop` | `Stop(ns)` — stop a running execution; ignores body variables. `data` is `{"steps_skipped": bool}`: true when the arrow has stop steps and they couldn't be run, because its folder can't be used and nothing about it was recorded, so nothing told the program to end and it may go on running, though the arrow reads `ready` ([vault.md §7](vault.md)). `data` is `null` when the runtime can't be read back; the stop was accepted all the same |
 | `update` / `_update` | `Update(ns, vars)` — the update bracket: re-resolve the selector, stop if running, stage the target manifest, sync dependency changes, run the target's `update` steps, and advance the row in place only if the target is unmoved when they succeed. A row with nothing ahead begins nothing and the response is **200** (idempotent no-op; no runtime event follows). A row whose previous update has not settled — still updating, or its steps ended and its commit has not landed (`settling: true`) — is refused with **422** (state violation) and runs nothing. The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
 | anything else | `Execute(ns, method, vars)` — custom user-defined method |
 
