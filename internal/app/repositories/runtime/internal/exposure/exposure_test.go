@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log"
 	"log/slog"
 	"strings"
 	"testing"
@@ -226,13 +227,24 @@ func TestStop_EndsWhatStillWaitedForItsTurn(
 	})
 }
 
+func captureLog(
+	t *testing.T,
+) *bytes.Buffer {
+	t.Helper()
+	logged, earlier, writer, flags := &bytes.Buffer{}, slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(earlier)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+	})
+	return logged
+}
+
 func TestSettle_SaysThatItsTurnDidNotCome(
 	t *testing.T,
 ) {
-	var logged bytes.Buffer
-	earlier := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
-	defer slog.SetDefault(earlier)
+	logged := captureLog(t)
 	synctest.Test(t, func(t *testing.T) {
 		stubborn := &stubbornRouter{letGo: make(chan struct{})}
 		e := exposure.New(stubborn, noRun)

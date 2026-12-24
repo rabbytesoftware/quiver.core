@@ -1,10 +1,8 @@
 package netbridge_test
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -155,10 +153,7 @@ func TestExpose_ForwardingOff_AsksNoRouter(
 func TestExpose_ARouterThatOnlyOpensForGood_IsExplainedOnce(
 	t *testing.T,
 ) {
-	var logged bytes.Buffer
-	earlier := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
-	defer slog.SetDefault(earlier)
+	logged := captureLog(t)
 	f, free := newFixture(t), freePorts(t, 2)
 	f.reserve(t, game, tcp("GAME_PORT", free[0]), tcp("ADMIN_PORT", free[1]))
 	f.router.Refuse(strategies.ErrOnlyPermanent)
@@ -262,10 +257,7 @@ func closesWhatTheRouterRefusedToClose(
 func warnsOnceThatAPortIsNotClosed(
 	t *testing.T,
 ) {
-	var logged bytes.Buffer
-	earlier := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
-	defer slog.SetDefault(earlier)
+	logged := captureLog(t)
 	f, free := newFixture(t), freePorts(t, 1)
 	f.reserve(t, game, tcp("GAME_PORT", free[0]))
 	f.expose(t, game, "GAME_PORT")
