@@ -8,6 +8,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/strategies"
 )
 
+const wholeNetwork = "network"
+
 type finder struct {
 	discover  func(ctx context.Context) []strategies.Strategy
 	searching turn.Turn[string]
@@ -31,7 +33,7 @@ func (f *finder) again(
 	ctx context.Context,
 	seen found,
 ) found {
-	done, err := f.searching.Take(ctx, "network")
+	done, err := f.searching.Take(ctx, wholeNetwork)
 	if err != nil {
 		return found{}
 	}

@@ -161,7 +161,9 @@ func (n *netbridgeService) close(
 	ctx context.Context,
 	port ports.PortAllocation,
 ) error {
-	if !n.askToClose(ctx, port) {
+	err := n.askToClose(ctx, port)
+	if err != nil {
+		slog.WarnContext(ctx, "netbridge: port not closed yet", "port", port.Port, "owner", port.OwnerKey, "err", err)
 		return ctx.Err()
 	}
 	return n.recordClosed(ctx, port.Port)
@@ -170,16 +172,11 @@ func (n *netbridgeService) close(
 func (n *netbridgeService) askToClose(
 	ctx context.Context,
 	port ports.PortAllocation,
-) bool {
+) error {
 	if !n.forwards || !n.router.MayBeOpen(port.Port) {
-		return true
+		return nil
 	}
-	err := n.router.Close(ctx, port.Port, port.Protocol)
-	if err != nil {
-		slog.WarnContext(ctx, "netbridge: port not closed yet", "port", port.Port, "owner", port.OwnerKey, "err", err)
-		return false
-	}
-	return true
+	return n.router.Close(ctx, port.Port, port.Protocol)
 }
 
 func (n *netbridgeService) recordClosed(
