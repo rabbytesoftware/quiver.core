@@ -155,11 +155,6 @@ func (e *Env) CloseWithoutKilling() {
 	e.closeOnce.Do(e.closeWithoutKillingFn)
 }
 
-// CloseCrashing simulates a dead-PID crash: OS processes are killed via context
-// cancellation, but appContainer.Shutdown is never called. The event store is
-// left in whatever mid-flight transient state the execution was in — useful for
-// testing crash recovery of Installing, Uninstalling, Updating, etc.
-// It is safe to call multiple times (shares the same once guard as Close).
 func (e *Env) CloseCrashing() {
 	e.closeOnce.Do(e.closeCrashingFn)
 }
@@ -371,6 +366,13 @@ func BuildEnv(
 		catalog.close()
 		collections.close()
 	}
+	shutDown := func() {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer shutdownCancel()
+		_ = appContainer.Shutdown(shutdownCtx)
+		_ = engines.Shutdown(shutdownCtx)
+		_ = adapters.Close()
+	}
 	e := &Env{
 		URL:         baseURL,
 		Home:        home,
@@ -391,19 +393,15 @@ func BuildEnv(
 			killSurvivingProcesses(states, pids, engines.Wizard)
 			closeHTTP()
 			cancel()
-			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer shutdownCancel()
-			_ = appContainer.Shutdown(shutdownCtx)
-			_ = engines.Shutdown(shutdownCtx)
-			_ = adapters.Close()
+			shutDown()
 		},
 		// Simulate alive-PID crash: skip cancel and Shutdown so OS processes survive.
 		closeWithoutKillingFn: func() {
 			closeHTTP()
 		},
-		// Simulate dead-PID crash: kill OS processes but skip graceful Shutdown,
-		// leaving the event store in a mid-flight transient state for recovery tests.
 		closeCrashingFn: func() {
+			t.Cleanup(shutDown)
+			t.Cleanup(func() { killRecorded(pids, engines.Wizard) })
 			closeHTTP()
 			cancel()
 		},
