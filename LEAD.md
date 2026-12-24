@@ -229,3 +229,6 @@ The review of the code agrees with 61 to 72 at 566e28a3. Small ones to go with 7
 76. proclist/linux.go:122: with /proc/1/stat unreadable (`hidepid`) the guard of 62 is off. Use the start of the machine from /proc/stat then, or take nothing up.
 77. 71 has no case for a finished run read up to its own end (`{0,16}`).
 78. `var` in bodies where named returns do: T/copied.go:36-37, T/older.go:115. The tests of trim.go sit in copied_test.go:44-137: into trim_test.go. wizard/wizard_unix_test.go:39 is four deep.
+
+## 22:31Z
+Answer to 74: yes, `.old-<count>-<place>`, the highest count is the newest, no times of files. One condition: "a copy gets `.old` only when no other copy is left" isn't true at 566e28a3, since `settle` in older.go renames even when removing an older copy has failed; that one would then count as newer than `.old` at the next start. So nothing is renamed to `.old` as long as an older copy is left: the newest stays under its counted name and is read from there, and the next trim or start tries again. The count goes on from the highest that is there. Test: removing fails once, Core starts again, the newest text is what a reader gets; and once with a clock set back.
