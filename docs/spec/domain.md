@@ -141,6 +141,11 @@ Switching what a row follows is uninstall + install.
 When a user runs `quiver remove`, only arrows with `UserInstalled = true` are
 candidates; dependency-only arrows are removed by orphan detection on uninstall.
 
+An extension is an Arrow of its own too: it has its own row, steps, state, version
+and folder. Which row it is installed in is no field of the Arrow. The graph
+repository keeps it beside the dependency edges, and an extension never counts as
+a dependency of its parent or the other way round.
+
 ### Manifest mode vs installed mode
 
 | Use site                      | `InstalledAt` | `UserInstalled`/`SelectorKind`/`Resolved`/`Available` | Notes                          |

@@ -2723,7 +2723,9 @@ paths:
         or an update becomes a job of the download queue: the 202 carries data.job_id,
         and asking again before that job ends answers with the same one. Returns 200
         when there was nothing to do (install of an installed arrow, update of an
-        arrow with nothing newer): no runtime event follows.'
+        arrow with nothing newer): no runtime event follows. An uninstall removes
+        the arrow''s extensions first and answers when the arrow itself begins to
+        uninstall.'
       parameters:
       - description: Arrow namespace
         in: path
@@ -2771,7 +2773,8 @@ paths:
         "422":
           description: 'State violation, a service of the arrow could not be started,
             a port number that was asked for is already in use, or download_already_installing:
-            an uninstall while a download job still installs or records the arrow'
+            an uninstall while a download job still installs or records the arrow.
+            For extensions extension_parent_missing, extension_not_accepted or extension_removal_failed'
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "500":

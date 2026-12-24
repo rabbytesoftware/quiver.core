@@ -304,7 +304,8 @@ Before `_uninstall` begins, the use case rejects with 422 if `HasDependents` ret
 (another installed arrow still depends on the target). On success, orphan cleanup uses the
 graph repository's `Orphans` method (which composes `Resolve` + `HasDependents`), then walks
 the orphans in **reverse topological order** (`Unplan` reverses `Resolve`) so leaves are
-uninstalled last. DepTree's role is the same DFS — orientation is flipped at the call site,
+uninstalled last. The arrow's extensions go before it, one after another: they aren't in the plan,
+because an extension is no dependency (see [usecases.md §9.1](usecases.md#91-an-arrow-with-extensions)). DepTree's role is the same DFS — orientation is flipped at the call site,
 not inside DepTree.
 
 ```mermaid

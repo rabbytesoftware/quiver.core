@@ -248,7 +248,7 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 |--------|------------------------|-----------|--------|
 | `Install(ctx, ns, userVars)` | `arrow.ResolveCatalogued`, `lifecycle.Install`, `downloadqueue.Enqueue` | Marks the arrow as wanted, plans the install and puts a job in the queue. Answers with the job. An arrow with an unfinished job gets that job again, and an installed one gets none. The carrying out is in §8. | `ErrNotFound`, `ErrFetchFailed`, `ErrStateViolation`, `ErrPortTaken`, `ErrMissingVariable`. A later failure is on the job. |
 | `Update(ctx, ns, userVars)` | `lifecycle.Update`, `arrow.CheckAvailable`, `arrow.FetchTarget`, `runtime.Prepare`, `downloadqueue.Enqueue` | The same for an update: re-resolve and record `Available`; nothing ahead means no job. The app keeps running until the job's steps start. | `ErrNotFound`, `ErrFetchFailed`, `ErrStateViolation`, `ErrPortTaken`, `ErrMissingVariable`, `ErrPlatformNotSupported`. |
-| `Uninstall(ctx, ns, userVars)` | `graph.HasDependents`, `runtime.BeginUninstall` | Refuses if any other installed arrow depends on `ns`. Cancels a job that is still waiting or downloading; one whose steps run refuses it. The `runtime.ended.<ns>` reaction (`onUninstallEnded`) handles cascading orphan cleanup of non-user-installed deps. | `ErrDependentsExist`, `ErrStateViolation`. |
+| `Uninstall(ctx, ns, userVars)` | `graph.HasDependents`, `runtime.Prepare`, `graph.ExtensionsOf`, `runtime.BeginUninstall` | Refuses if any other installed arrow depends on `ns`. Cancels a job that is still waiting or downloading; one whose steps run refuses it. Uninstalls the arrow's extensions first and answers when the arrow itself begins (see [§9.1](#91-an-arrow-with-extensions)). The `runtime.ended.<ns>` reaction (`onUninstallEnded`) handles cascading orphan cleanup of non-user-installed deps. | `ErrDependentsExist`, `ErrStateViolation`, `ErrExtensionRemovalFailed`. |
 | `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` | Runs `execute` or a custom method. `_update` goes to `Update`. `_execute` starts the arrow's services first (see [Services](#services)). | `ErrStateViolation`, `ErrServiceFailed`, `ErrPortTaken`, `ErrMissingVariable`. |
 | `Stop(ctx, ns)` | `arrow.ResolveCatalogued`, `runtime.BeginStop` | The wizard cancellation happens inside the runtime repository's drain machinery. | `ErrStateViolation`. |
 | `RuntimeExists(ctx, ns)` | `runtime.RuntimeExists` | — | — |
@@ -343,6 +343,23 @@ The assembler builds the variable map in six priority layers (later layers win):
 | 6 | Ports | `netbridge.Reserve` for the ports this method uses and for those the caller gave a number, then the number of every port the arrow holds, under its name. A required port without a number stops the assembly; an optional one is left out and logged. |
 
 After all layers merge, the assembler refuses an execution that misses a declared variable **its own steps use** (`ErrMissingVariable`). It asks only for those: demanding every variable of the arrow would block an uninstall for a value only the install reads.
+
+#### An extension's run
+
+An arrow whose manifest has `extends` is an extension, and `assembler/extension_run.go` treats its runs differently. An ordinary arrow never comes there.
+
+`${PARENT_PATH}` is the folder of the row it is installed in (`graph.ParentOf`). It is there for every method, also when that row is already gone.
+
+Before install, update, start or a custom method the assembler asks two things. Every way to begin a run goes through it, so nothing goes around them:
+
+| Question | Refusal |
+|---|---|
+| Is the recorded parent installed, and not on its way out? | `ErrExtensionParentMissing` |
+| Does that parent accept this manifest (`extensionfit.ExtensionFit`)? An update is asked with its new manifest | `ErrExtensionNotAccepted` |
+
+A command is a text for the shell, and a git tag may hold `;` or `$(`. So `${REF}`, `${ARROW_NAMESPACE}` and the values of dependencies are filled in only if they are plain: letters, digits and `. _ - + / @ : =`, without a hyphen in front (`plainvalue.PlainValue`). When one isn't, the same methods are refused with `ErrExtensionNotAccepted` and the rule `value_not_plain`. A dependency's value counts only when a `run` step names it; the version and the namespace always do. Folders come from Core and are filled in as they are. When a dependency's value is a path inside its own folder, the part below the folder is what has to be plain.
+
+Stop and uninstall are never refused: an extension can always go. A value that isn't plain stays in the command as it is written.
 
 Why some values of the previous execution aren't carried on:
 
@@ -521,6 +538,7 @@ sequenceDiagram
 
 - **Nothing to download:** the version is checked and the job goes straight to `installing`. It takes no turn, a pause doesn't hold it, and it doesn't wait while the sizes of other jobs are asked.
 - **When a job is done.** An update is done only when the arrow's row is recorded. Until then asking again answers with the same job, and uninstalling or removing the arrow is refused with `download_already_installing`.
+- **An extension needs its parent first.** Before the job is made, `lifecycle/internal/extension` looks for the installed versions of the arrow it extends. None: `extension_parent_missing`, and Quiver never installs one by itself. Several: the one that accepts the extension, and of two that do, the one used last. The link to it is written before the job is queued, so removing the parent finds a waiting job. The parent is marked as asked for by the user, which keeps the orphan clean-up away from it. Asking again for an installed extension never moves it.
 - **An uninstall withdraws the job.** Only once the uninstall can begin, so a refused one leaves the job where it is. The automatic uninstall of a dependency nobody needs does the same.
 - **The queue can't be written** (a full disk, for example): the runner keeps the change in memory and tries only the write again, after 1 second and then twice as long each time up to a minute, and whenever the queue changes. It never downloads or installs the job again meanwhile.
 - **One download at a time.** The next one starts while the previous job installs.
@@ -534,6 +552,8 @@ sequenceDiagram
 ### 8.1 Update flow
 
 An update never creates a new aggregate. `PATCH /v0/arrow/{ns}` (`ArrowUsecase.Update`) only re-resolves and records `Available`, advancing the row in place when nothing is installed from it. `POST /v0/runtime/{ns}/update` (`RuntimeUsecase.Update`, which answers with the job; `Execute` with `_update` reaches the same one) is the only path that runs update steps. The target's manifest is read without touching the row, its files are downloaded while the app keeps running, and then the job opens a per-row bracket, stops the app, stages the target manifest, runs its `update:` steps, and on success re-resolves the target once more before `arrow.Advance` stamps it. The full sequence, and why a target that moved mid-update is never stamped, is in [manifests/v0/versioning.md §8](manifests/v0/versioning.md).
+
+An arrow with extensions is asked about first: each installed one is checked against the target's manifest. If any would stop fitting, the update isn't started and `extension_not_accepted` names them all. It is asked again when the job begins, and then the job fails with that code. The extensions stay as they are and none of their steps run.
 
 ---
 
@@ -571,6 +591,18 @@ sequenceDiagram
 ```
 
 A dependency that was running is only stopped here. When its stop has ended, `maybeAutoUninstallStopped` uninstalls it if nothing installed needs it.
+
+### 9.1 An arrow with extensions
+
+One request uninstalls an arrow and its extensions. `lifecycle/internal/extension/removal.go` goes through these steps, and starts again at the first one after each extension:
+
+1. May the arrow go? If it runs or another arrow needs it, the request is refused and every extension stays.
+2. Cancel the waiting or downloading jobs of the arrow and of its extensions.
+3. Uninstall the first extension that is installed, and wait for its end.
+
+When none is left, the arrow's own uninstall begins and the request is answered. So the request stays open meanwhile, and its answer says whether the arrow began to uninstall. A client that goes away changes nothing: the work goes on, and a shutdown waits for it (`Drain`, half of the time it has) before it stops it. A second request for the same arrow waits for the first.
+
+An extension that can't be uninstalled ends it there: `extension_removal_failed` with that extension in `namespaces`, those that are gone in `removed`, and why in `message`. The arrow stays. An extension that is running isn't stopped, so it counts as one that can't be uninstalled.
 
 ---
 
