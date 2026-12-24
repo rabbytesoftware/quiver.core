@@ -327,7 +327,7 @@ func TestSweep_IndexEvictionError_DoesNotPanic(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = v.Close() })
 	s := v.(*store)
-	require.NoError(t, s.idx.db.Exec(`DROP TABLE vault_arrows`).Error)
+	dropTable(t, s, "vault_arrows")
 
 	assert.NotPanics(t, s.sweep)
 }

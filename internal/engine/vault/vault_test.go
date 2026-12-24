@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -619,7 +621,7 @@ func TestVault_PutArrow_IndexWriteError(t *testing.T) {
 	v, err := New(filepath.Join(dir, "vault"), filepath.Join(dir, "ns"), 24*time.Hour)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = v.Close() })
-	require.NoError(t, v.(*store).idx.db.Exec(`DROP TABLE vault_arrows`).Error)
+	dropTable(t, v.(*store), "vault_arrows")
 
 	meta := IndexMeta{Arrow: domain.ArrowMeta{Name: "Chromium"}}
 	err = v.PutArrow(context.Background(), "github.com/u/r@v1", ManifestFile{
@@ -702,9 +704,21 @@ func TestVault_ForgetArrow_InvalidNamespace(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidNamespace)
 }
 
+func dropTable(
+	t *testing.T,
+	s *store,
+	table string,
+) {
+	t.Helper()
+	db, err := adapterSQLite.OpenDB(filepath.Join(s.vaultPath, indexFilename))
+	require.NoError(t, err)
+	require.NoError(t, db.Migrator().DropTable(table))
+	require.NoError(t, adapterSQLite.CloseDB(db))
+}
+
 func TestVault_SearchArrows_Error(t *testing.T) {
 	v := newTestVault(t)
-	require.NoError(t, v.(*store).idx.db.Exec(`DROP TABLE vault_arrows_fts`).Error)
+	dropTable(t, v.(*store), "vault_arrows_fts")
 
 	got, err := v.SearchArrows(context.Background(), IndexQuery{Text: "chrom", Limit: 10})
 	require.Error(t, err)
@@ -713,21 +727,16 @@ func TestVault_SearchArrows_Error(t *testing.T) {
 
 // ─── Close ───────────────────────────────────────────────────────────────────
 
-// The index is a SQLite file the vault opened and nobody else owns. POSIX
-// unlinks an open file happily, so a handle left behind is invisible on macOS
-// and Linux and only fails on Windows, where the OS refuses to remove a file
-// still open. Asserting the handle itself is dead is what makes the ownership
-// verifiable on any platform.
-func TestVault_Close_ReleasesTheDatabaseHandle(t *testing.T) {
+func TestVault_Close_ReleasesTheIndex(
+	t *testing.T,
+) {
 	v := newTestVault(t)
 	s := v.(*store)
 
 	require.NoError(t, v.Close())
 
-	assert.Error(t, s.idx.db.Exec(`SELECT 1`).Error)
-	sqlDB, err := s.idx.db.DB()
-	require.NoError(t, err)
-	assert.Zero(t, sqlDB.Stats().OpenConnections)
+	_, err := s.idx.FindStars("github.com/user/repo", time.Now())
+	assert.Error(t, err)
 }
 
 func TestVault_Close_Twice_IsANoOp(t *testing.T) {

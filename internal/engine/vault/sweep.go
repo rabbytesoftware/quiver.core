@@ -7,13 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/index"
 )
 
 func (s *store) sweep() {
 	s.sweepArrows()
 	s.sweepCollections()
 
-	err := s.withIndex(func(i *index) error { return i.evictExpired(s.clock()) })
+	err := s.withIndex(func(i *index.Index) error { return i.EvictExpired(s.clock()) })
 	if err != nil && !errors.Is(err, ErrClosed) {
 		slog.WarnContext(context.Background(), "vault sweep: evict index rows", "err", err)
 	}

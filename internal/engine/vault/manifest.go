@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/index"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/pathsafe"
 )
 
@@ -143,8 +144,8 @@ func putArrow(
 	if file.Meta == nil {
 		return nil
 	}
-	return s.withIndex(func(i *index) error {
-		return i.upsert(ns, file, *file.Meta, s.clock(), s.indexTTL)
+	return s.withIndex(func(i *index.Index) error {
+		return i.Upsert(ns, file.Filename, *file.Meta, s.clock(), s.indexTTL)
 	})
 }
 

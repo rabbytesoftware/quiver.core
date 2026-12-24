@@ -1,4 +1,4 @@
-package vault
+package index
 
 import (
 	"strings"
@@ -66,9 +66,6 @@ const termMatchClause = `(
 	)
 )`
 
-// ftsRankQuery joins every token long enough for the trigram tokenizer as an
-// FTS5 OR of quoted phrases, so punctuation that is query syntax to FTS5
-// (-, ", *, OR) is matched literally. It is empty when no token qualifies.
 func ftsRankQuery(
 	tokens []string,
 ) string {
@@ -89,8 +86,6 @@ func likePattern(
 	return "%" + escaped + "%"
 }
 
-// firstNamespaces keeps every row of the first limit distinct bare namespaces,
-// in rank order, so the limit bounds arrows rather than refs.
 func firstNamespaces(
 	rows []arrowIndexRow,
 	limit int,

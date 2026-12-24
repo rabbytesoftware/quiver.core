@@ -32,6 +32,8 @@ Package: `internal/engine/vault`
 | `internal/nested/` | Recorded folders inside another: which there are, and whether there is anything else |
 | `manifest.go` | Arrow manifest read/write/delete, collection JSON envelope read/write/delete, list versions, atomic write helper, namespace path acquisition |
 | `vault_entry.go` | `ManifestFile`, `CollectionVaultEntry`, `VaultMetadata` |
+| `internal/index/` | The searchable index of every manifest that was cached: its tables, writing, searching and removing rows (§10) |
+| `index_model.go` | The index types callers use |
 | `sweep.go` | TTL sweep over arrow meta files and cached collections |
 | `cached_collection.go` | Which `collection.json` files are cached collections (§6.3) |
 | `errors.go` | `ErrNotCached`, `ErrStale`, `ErrInvalidNamespace`, `ErrClosed`, `ErrWorkDirCollision`, `ErrWorkDirTaken`, `ErrFoldersNotKept`, `ErrFoldersUnreadable`, `ErrConfirmedAbsent` |
@@ -563,7 +565,11 @@ Forget-as-a-Service (asynx v0.4.0) supplies the `OnForget` event that the arrow 
 
 **Columns of the index.** `AutoMigrate` only adds columns, so renaming one leaves the cached rows behind in the old name without an error. `TestOpenIndex_ColumnsAreStable` pins every column and its position, and only a deliberate change of the schema may edit its list.
 
-**Searching the index.** Every word of the query is tested as a substring of the arrow's identity and texts. The full-text table takes part only when a word is long enough for a trigram, and then only ranks: it never leaves a row out. Its subquery is `MATERIALIZED`, or SQLite would scan and score it again for every row.
+**Searching the index.** Every word of the query is tested as a substring of the arrow's identity and texts. The full-text table takes part only when a word is long enough for a trigram, and then only ranks: it never leaves a row out. Its subquery is `MATERIALIZED`, or SQLite would scan and score it again for every row. The limit counts arrows, not refs, so one cached under many refs takes one place. An expired row is left out even before the sweep removed it.
+
+**Tags in the index.** A tag written twice in a manifest is stored once: the three names of a tag row are its key, and a repeated one would fail the whole write.
+
+**Closing the index.** A schema that can't be made closes the database before `Open` answers, because Windows can't remove a file that is still open. Every use of the index runs under one lock with `Close`, so no query gets a handle that is gone, and a sweep that comes after `Close` leaves the index alone.
 
 **Stars in the index.** Only a search learns stars, and its row expires with the index TTL. Caching the same `namespace@ref` again without a number (a manifest read, an install) keeps the newest number any ref of that namespace has, so a later write never forgets what a search found.
 

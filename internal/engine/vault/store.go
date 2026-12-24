@@ -15,6 +15,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/index"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/pathsafe"
 )
 
@@ -31,7 +32,7 @@ type store struct {
 	indexTTL       time.Duration
 	sweepInterval  time.Duration
 	clock          func() time.Time
-	idx            *index
+	idx            *index.Index
 	idxMu          sync.Mutex
 	closed         bool
 	mu             sync.RWMutex
@@ -86,7 +87,7 @@ func newStore(
 		return nil, fmt.Errorf("vault: create dir: %w", err)
 	}
 
-	idx, err := openIndex(filepath.Join(vaultPath, indexFilename))
+	idx, err := index.Open(filepath.Join(vaultPath, indexFilename))
 	if err != nil {
 		return nil, fmt.Errorf("vault: %w", err)
 	}
@@ -128,13 +129,6 @@ func (s *store) Start(ctx context.Context) {
 	}()
 }
 
-// Close releases the index database. It is idempotent: the daemon closes the
-// vault once, but a constructor that failed downstream discards it too, and the
-// two must be able to overlap without double-closing a handle.
-//
-// The sweep goroutine is not stopped here — it exits with the context Start was
-// given, which the daemon cancels before shutting anything down. A sweep that
-// lands afterwards finds the index closed and leaves it alone.
 func (s *store) Close() error {
 	s.idxMu.Lock()
 	defer s.idxMu.Unlock()
@@ -143,14 +137,14 @@ func (s *store) Close() error {
 		return nil
 	}
 	s.closed = true
-	return s.idx.close()
+	return s.idx.Close()
 }
 
-// withIndex runs fn under the lifecycle lock, so Close can never land while a
-// connection is checked out and an in-flight query can never be handed a handle
-// that is already gone. A closed vault reports ErrClosed rather than driving a
-// dead database.
-func (s *store) withIndex(fn func(i *index) error) error {
+func (s *store) withIndex(
+	fn func(
+		i *index.Index,
+	) error,
+) error {
 	s.idxMu.Lock()
 	defer s.idxMu.Unlock()
 
@@ -374,9 +368,9 @@ func (s *store) SearchArrows(
 	q IndexQuery,
 ) ([]IndexRow, error) {
 	var rows []IndexRow
-	err := s.withIndex(func(i *index) error {
+	err := s.withIndex(func(i *index.Index) error {
 		var searchErr error
-		rows, searchErr = i.search(q, s.clock())
+		rows, searchErr = i.Search(q, s.clock())
 		return searchErr
 	})
 	if err != nil {
@@ -389,8 +383,8 @@ func (s *store) FindStars(
 	_ context.Context,
 	ns domain.Namespace,
 ) (stars *int, err error) {
-	err = s.withIndex(func(i *index) error {
-		stars, err = i.findStars(ns, s.clock())
+	err = s.withIndex(func(i *index.Index) error {
+		stars, err = i.FindStars(ns, s.clock())
 		return err
 	})
 	return stars, err
@@ -403,5 +397,5 @@ func (s *store) ForgetArrow(
 	if err := ns.Validate(); err != nil {
 		return ErrInvalidNamespace
 	}
-	return s.withIndex(func(i *index) error { return i.forget(ns) })
+	return s.withIndex(func(i *index.Index) error { return i.Forget(ns) })
 }
