@@ -154,3 +154,6 @@ Then the full checks, one reader who wrote nothing, and FINISHED with the hash.
 
 ## 20:49Z
 One thing for the checks before FINISHED: the job `test-coverage` in .github/workflows/ci.yml runs all tests in `golang:<version>-alpine`, as root and with BusyBox. A test that takes GNU's `ps`, `cat` or others for granted fails there, and process output's tests did. Run yours that way, in that image if you can have it or with BusyBox's applets first in PATH, and say so in STATUS.md. The three known ones (`wizard_linux_test.go` with its browser, and `TestNew_WhatTheProgramSees_IsAsIfNothingHadHeldIt`) are being mended in claude/atlantis-output.
+
+## 21:00Z
+G43. (G31) An adoption that records another commit or version than the row had stamps `InstalledAt`, on the row that is listed already too: what is on disk was put there now, and no job says so. Without it Desktop can't tell that a failed update from before is over when the app was replaced by hand. The same version announced again changes nothing. Test both, and say it in docs/spec/domain.md at `InstalledAt` and in versioning.md. See that the size is measured again too, as after an install.
