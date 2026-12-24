@@ -17,13 +17,10 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/theme"
 )
 
-const eventEnded = "ended"
-
 var errOutputCut = errors.New("the connection ended while the method was still running")
 
 func (c *commands) outputCmd() *cobra.Command {
-	var method string
-	var follow bool
+	var asked outputFlags
 	cmd := &cobra.Command{
 		Use:   "output <namespace>",
 		Short: "Print what the last run of a method printed",
@@ -32,19 +29,18 @@ func (c *commands) outputCmd() *cobra.Command {
 			cmd *cobra.Command,
 			args []string,
 		) error {
-			return c.showOutput(cmd, args[0], apiMethod(method), follow)
+			return c.showOutput(cmd, args[0], asked)
 		},
 	}
-	cmd.Flags().StringVar(&method, "method", "run", "method whose output is printed")
-	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing until the method ends")
+	cmd.Flags().StringVar(&asked.method, "method", "run", "method whose output is printed")
+	cmd.Flags().BoolVarP(&asked.follow, "follow", "f", false, "keep printing until the method ends")
 	return cmd
 }
 
 func (c *commands) showOutput(
 	cmd *cobra.Command,
 	ns string,
-	method string,
-	follow bool,
+	asked outputFlags,
 ) error {
 	if err := clierr.ValidNS(ns); err != nil {
 		return err
@@ -53,10 +49,20 @@ func (c *commands) showOutput(
 	if err != nil {
 		return err
 	}
-	if follow {
+	method := apiMethod(asked.method)
+	if asked.follow {
 		return c.followOutput(cmd, ns, method, r.Format())
 	}
-	if r.Format() == tui.FormatTable {
+	return c.readOutput(cmd, ns, method, r.Format())
+}
+
+func (c *commands) readOutput(
+	cmd *cobra.Command,
+	ns string,
+	method string,
+	format tui.Format,
+) error {
+	if format == tui.FormatTable {
 		return c.printOutput(cmd, ns, method)
 	}
 	return invoke.RunInstant(c.sess, c.rb, cmd, "", func(
@@ -115,7 +121,7 @@ func (c *commands) followOutput(
 		if err := write(event); err != nil {
 			return fmt.Errorf("print output: %w", err)
 		}
-		if event.Event == eventEnded {
+		if event.Event == outputdto.EventEnded {
 			return nil
 		}
 	}

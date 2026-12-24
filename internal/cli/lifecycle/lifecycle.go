@@ -95,10 +95,16 @@ func (w *waiter) terminal(
 	if w.isEnd(evt.LastSideReturn, w.previous.LastSideReturn) {
 		return resultOf(evt.State, evt.LastSideReturn), true
 	}
-	if evt.ActiveRun == nil && w.isEnd(evt.LastReturn, w.previous.LastReturn) {
+	if !w.isGoing(evt.ActiveRun) && w.isEnd(evt.LastReturn, w.previous.LastReturn) {
 		return resultOf(evt.State, evt.LastReturn), true
 	}
 	return Result{}, false
+}
+
+func (w *waiter) isGoing(
+	run *apidto.RunRecordDTO,
+) bool {
+	return run != nil && MatchesMethod(run.Method, w.method)
 }
 
 func (w *waiter) isEnd(

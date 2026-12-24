@@ -61,6 +61,18 @@ func TestFollowOutput_GivesEveryEventThenCloses(
 	assert.Equal(t, "/v0/runtime/github.com%2Fuser%2Fa/output", rec.path)
 }
 
+func TestOutput_OlderCore_SaysItCannotDoIt(
+	t *testing.T,
+) {
+	c := answering(t, http.StatusNotFound, "404 page not found")
+
+	_, read := c.ReadOutput(t.Context(), "github.com/user/a", "backup")
+	_, followed := c.FollowOutput(t.Context(), "github.com/user/a", "backup")
+
+	assert.Equal(t, client.ErrOutputUnsupported, read)
+	assert.Equal(t, client.ErrOutputUnsupported, followed)
+}
+
 func TestFollowOutput_Refused_SaysWhatTheDaemonSaid(
 	t *testing.T,
 ) {

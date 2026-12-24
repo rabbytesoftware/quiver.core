@@ -259,6 +259,25 @@ func TestWait_MethodRunsBesideTheArrow_EndsWithItsOwnReturn(
 	assert.Equal(t, lifecycle.Result{Outcome: "failed", State: "running", Steps: steps, FailedStep: &steps[1]}, res)
 }
 
+func TestWait_StopDidNotEndTheArrow_IsAFailedStop(
+	t *testing.T,
+) {
+	arrow := &apidto.RunRecordDTO{Method: "_execute"}
+	why := "the program is still running"
+	steps := []apidto.StepProgressDTO{{Status: "failed", Error: &why}}
+	events := feed(
+		apidto.ArrowRuntimeDTO{State: "stopping", ActiveRun: &apidto.RunRecordDTO{Method: "_stop"}},
+		apidto.ArrowRuntimeDTO{State: "running", ActiveRun: arrow, LastReturn: &apidto.ReturnDTO{
+			ExecutionID: "stop-1", Method: "_stop", Outcome: "failed", Steps: steps,
+		}},
+	)
+
+	res, err := lifecycle.Wait(t.Context(), events, "stop", apidto.ArrowRuntimeDTO{State: "running", ActiveRun: arrow}, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, lifecycle.Result{Outcome: "failed", State: "running", Steps: steps, FailedStep: &steps[0]}, res)
+}
+
 func TestRunOf_FindsTheRunOfTheMethod(
 	t *testing.T,
 ) {
