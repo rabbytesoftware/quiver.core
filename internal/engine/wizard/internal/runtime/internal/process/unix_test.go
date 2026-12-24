@@ -52,8 +52,8 @@ func TestWait_FirstOneLeavesAnother_IsOverWhenBothHaveEnded(
 
 	assert.Equal(t, 7, proc.ExitCode())
 	require.Len(t, after, 1)
-	assert.Equal(t, proc.Started().Group, after[0].Group)
-	assert.NotEqual(t, proc.Started().ProcessID, after[0].ProcessID)
+	assert.Equal(t, startedOf(proc).Group, after[0].Group)
+	assert.NotEqual(t, startedOf(proc).ProcessID, after[0].ProcessID)
 }
 
 func TestWait_CancelledWhileOnlyTheOtherOneRuns_EndsIt(

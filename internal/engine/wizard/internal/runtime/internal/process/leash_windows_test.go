@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 )
 
@@ -21,7 +22,7 @@ func leashed(
 ) *leash {
 	t.Helper()
 	cmd.SysProcAttr = &syscall.SysProcAttr{}
-	held, err := newLeash(cmd)
+	held, err := newLeash(cmd, &models.Config{})
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
 	found, err := proclist.New().Identify(cmd.Process.Pid)
@@ -56,4 +57,17 @@ func TestLeash_Released_EndsWithoutRunning(
 
 	_ = cmd.Wait()
 	assert.NoFileExists(t, mark)
+}
+
+func TestLeash_ItIsGoneAlready_IsNoFailure(
+	t *testing.T,
+) {
+	cmd := exec.CommandContext(t.Context(), "cmd.exe", "/C", "exit 0")
+	held := leashed(t, cmd)
+	defer held.release()
+	require.NoError(t, cmd.Process.Kill())
+	require.NoError(t, awaitFirst(cmd.Process.Pid))
+
+	assert.NoError(t, held.letRun(cmd.Process.Pid))
+	require.Error(t, cmd.Wait())
 }

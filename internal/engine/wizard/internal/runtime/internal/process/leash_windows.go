@@ -11,6 +11,7 @@ import (
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/job"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
 type leash struct {
@@ -19,6 +20,7 @@ type leash struct {
 
 func newLeash(
 	cmd *exec.Cmd,
+	_ *models.Config,
 ) (*leash, error) {
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	return &leash{}, nil
@@ -42,7 +44,7 @@ func (l *leash) letRun(
 	if l.job != nil {
 		err = errors.Join(err, l.job.LetOutlive())
 	}
-	if err != nil {
+	if err != nil && !hasEnded(pid) {
 		return fmt.Errorf("process: let %d run: %w", pid, err)
 	}
 	return nil

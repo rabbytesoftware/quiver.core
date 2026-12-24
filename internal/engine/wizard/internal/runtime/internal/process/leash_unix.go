@@ -7,14 +7,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"syscall"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
 const (
-	waitsForTheWord = `read -r QUIVER_GO <&3 || exit 1; exec 3<&-; exec "$@"`
+	waitsForTheWord = "(read -r go <&3) || exit 1; exec 3<&-\n"
 	theWord         = "go\n"
 )
 
@@ -25,36 +25,19 @@ type leash struct {
 
 func newLeash(
 	cmd *exec.Cmd,
+	config *models.Config,
 ) (*leash, error) {
-	if err := findable(cmd); err != nil {
-		return nil, err
-	}
-	shell, err := exec.LookPath("sh")
-	if err != nil {
-		return nil, err
+	if !config.ShellWrap {
+		return &leash{}, nil
 	}
 	hears, says, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	cmd.Path, cmd.Args = shell, append([]string{"sh", "-c", waitsForTheWord, "sh"}, cmd.Args...)
+	line := len(cmd.Args) - 1
+	cmd.Args[line] = waitsForTheWord + cmd.Args[line]
 	cmd.ExtraFiles = []*os.File{hears}
 	return &leash{hears: hears, says: says}, nil
-}
-
-func findable(
-	cmd *exec.Cmd,
-) error {
-	program := cmd.Path
-	if !filepath.IsAbs(program) {
-		program = filepath.Join(cmd.Dir, program)
-	}
-	program, err := filepath.Abs(program)
-	if err != nil {
-		return errors.Join(cmd.Err, err)
-	}
-	_, err = exec.LookPath(program)
-	return errors.Join(cmd.Err, err)
 }
 
 func (l *leash) hold(
@@ -66,6 +49,9 @@ func (l *leash) hold(
 func (l *leash) letRun(
 	pid int,
 ) error {
+	if l.says == nil {
+		return nil
+	}
 	_, err := l.says.WriteString(theWord)
 	if err != nil && !errors.Is(err, syscall.EPIPE) {
 		return fmt.Errorf("process: let %d run: %w", pid, err)

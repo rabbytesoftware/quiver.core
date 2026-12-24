@@ -25,14 +25,13 @@ func resumeAll(
 
 func threadsOf(
 	pid uint32,
-) ([]uint32, error) {
+) (found []uint32, err error) {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
 	if err != nil {
 		return nil, fmt.Errorf("threads: %w", err)
 	}
 	defer func() { _ = windows.CloseHandle(snapshot) }()
 
-	var found []uint32
 	row := windows.ThreadEntry32{Size: uint32(unsafe.Sizeof(windows.ThreadEntry32{}))}
 	for err = windows.Thread32First(snapshot, &row); err == nil; err = windows.Thread32Next(snapshot, &row) {
 		if row.OwnerProcessID != pid {

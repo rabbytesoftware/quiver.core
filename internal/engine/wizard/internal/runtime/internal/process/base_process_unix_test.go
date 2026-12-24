@@ -20,6 +20,7 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/browser"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
@@ -112,7 +113,7 @@ func nobodyIsLeft(
 	proc Process,
 ) {
 	t.Helper()
-	assert.NoError(t, open(proc.Started()).AwaitEnd(t.Context(), 0))
+	assert.NoError(t, open(startedOf(proc)).AwaitEnd(t.Context(), 0))
 }
 
 func TestWait_AStepsPatienceRunsOut_GoesOnAndLeavesTheOther(
@@ -210,6 +211,12 @@ func TestWait_CoreEndsBeforeTheFirstHasEnded_EndsAll(
 	require.ErrorIs(t, proc.Wait(ctx, unmoved(t)), context.Canceled)
 	assert.Empty(t, proc.Left())
 	nobodyIsLeft(t, proc)
+}
+
+func openSlowToDie(
+	process domainRuntime.Process,
+) program.Program {
+	return mocks.SlowToDie{Program: neverOutOfPatience(process), Process: process.ProcessID}
 }
 
 func TestWait_KilledButStillDying_IsNotLeft(

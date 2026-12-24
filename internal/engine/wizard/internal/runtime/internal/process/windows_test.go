@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
@@ -150,4 +151,20 @@ func TestWindowsShellCommandLine_GoEscapingWouldMangleTheProbe(t *testing.T) {
 	if got := windowsShellCommandLine([]string{desktopProbe}); strings.Contains(got, `\"`) {
 		t.Errorf("windowsShellCommandLine() = %s, want the command's own quotes left alone", got)
 	}
+}
+
+func TestNew_CannotBeHeld_NeverRan(
+	t *testing.T,
+) {
+	mark := filepath.Join(t.TempDir(), "mark")
+	impossible := func(
+		pid int,
+	) (domainRuntime.ProcessID, error) {
+		return domainRuntime.ProcessID{PID: pid, Birth: "\x00"}, nil
+	}
+
+	_, err := New(t.Context(), shell("echo ran > "+mark), domainRuntime.Family{}, impossible, open, testGrace)
+
+	require.ErrorContains(t, err, "process: hold")
+	require.NoFileExists(t, mark)
 }

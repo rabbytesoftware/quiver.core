@@ -7,7 +7,6 @@ import (
 )
 
 type Process interface {
-	Started() domainRuntime.Process
 	Done() <-chan struct{}
 	Wait(
 		ctx context.Context,

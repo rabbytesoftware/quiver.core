@@ -26,6 +26,7 @@ const (
 
 type baseProcess struct {
 	cmd      *exec.Cmd
+	config   *models.Config
 	open     Open
 	patience time.Duration
 	grace    time.Duration
@@ -77,6 +78,7 @@ func newBaseProcess(
 ) *baseProcess {
 	p := &baseProcess{
 		cmd:      commandOf(ctx, config),
+		config:   config,
 		open:     open,
 		patience: config.Patience,
 		grace:    grace,
@@ -113,7 +115,7 @@ func (p *baseProcess) start(
 	ctx context.Context,
 	identify Identify,
 ) error {
-	held, err := newLeash(p.cmd)
+	held, err := newLeash(p.cmd, p.config)
 	if err != nil {
 		return fmt.Errorf("process: start: %w", err)
 	}
@@ -123,8 +125,8 @@ func (p *baseProcess) start(
 	}
 	held.listened()
 
-	if err := p.meet(ctx, identify, held); err != nil {
-		held.release()
+	if err := p.meet(identify, held); err != nil {
+		defer held.release()
 		return p.giveUp(err)
 	}
 	close(p.known)
@@ -133,7 +135,6 @@ func (p *baseProcess) start(
 }
 
 func (p *baseProcess) meet(
-	ctx context.Context,
 	identify Identify,
 	held *leash,
 ) error {
@@ -144,7 +145,7 @@ func (p *baseProcess) meet(
 	p.started.ProcessID, p.started.Group = identity, identity.PID
 	p.current = p.started
 	if err := held.hold(p.started); err != nil {
-		slog.WarnContext(ctx, "wizard: what a program starts can be told only by who started it", "pid", identity.PID, "err", err)
+		return fmt.Errorf("process: hold %d: %w", identity.PID, err)
 	}
 	if err := p.record(p.started); err != nil {
 		return fmt.Errorf("process: record %d: %w", identity.PID, err)
@@ -226,10 +227,6 @@ func isToGoOnWithoutUs(
 	ctx context.Context,
 ) bool {
 	return errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(context.Cause(ctx), shutdown.ErrEnding)
-}
-
-func (p *baseProcess) Started() domainRuntime.Process {
-	return p.started
 }
 
 func (p *baseProcess) Left() []domainRuntime.ProcessID {

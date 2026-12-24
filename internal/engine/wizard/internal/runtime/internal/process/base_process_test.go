@@ -23,6 +23,7 @@ import (
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/browser"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
@@ -34,6 +35,12 @@ func start(
 	config *models.Config,
 ) (Process, error) {
 	return New(ctx, config, domainRuntime.Family{}, proclist.New().Identify, open, testGrace)
+}
+
+func startedOf(
+	proc Process,
+) domainRuntime.Process {
+	return proc.(*baseProcess).started
 }
 
 func open(
@@ -164,11 +171,11 @@ func TestIdentity_IsTheProcessThatWasStarted(
 	require.NoError(t, err)
 
 	assert.Equal(t, stillGoing, proc.ExitCode())
-	assert.True(t, proclist.New().IsRunning(proc.Started().ProcessID))
+	assert.True(t, proclist.New().IsRunning(startedOf(proc).ProcessID))
 
 	cancel()
 	<-proc.Done()
-	assert.False(t, proclist.New().IsRunning(proc.Started().ProcessID))
+	assert.False(t, proclist.New().IsRunning(startedOf(proc).ProcessID))
 }
 
 func TestWait_CancelledContextReturnsOnlyOnceTheProcessIsGone(
@@ -181,7 +188,7 @@ func TestWait_CancelledContextReturnsOnlyOnceTheProcessIsGone(
 	cancel()
 	require.ErrorIs(t, proc.Wait(ctx, unmoved(t)), context.Canceled)
 
-	assert.False(t, proclist.New().IsRunning(proc.Started().ProcessID))
+	assert.False(t, proclist.New().IsRunning(startedOf(proc).ProcessID))
 }
 
 func TestNew_WhatCannotStart_SaysSo(
@@ -250,6 +257,7 @@ func TestNew_NotKnownYet_NeverRan(
 			_, err := New(t.Context(), config, domainRuntime.Family{}, tc.identify, open, testGrace)
 
 			require.ErrorIs(t, err, tc.want)
+			assert.NotContains(t, err.Error(), "process: end")
 			assert.NoFileExists(t, mark)
 		})
 	}
@@ -332,7 +340,7 @@ func endingWith(
 	t.Helper()
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(cause)
-	return quietlyOver{Context: ctx}
+	return mocks.QuietlyOver{Context: ctx}
 }
 
 func overAlready() *baseProcess {
@@ -382,6 +390,12 @@ func TestLeft_ItCannotBeKilled_NamesIt(
 	assert.Equal(t, []domainRuntime.ProcessID{started.ProcessID}, stubborn.Left())
 }
 
+func openUndying(
+	process domainRuntime.Process,
+) program.Program {
+	return mocks.Undying{Program: open(process), Process: process.ProcessID}
+}
+
 func TestWait_OneCannotBeKilled_IsLeftInTheEnd(
 	t *testing.T,
 ) {
@@ -393,7 +407,7 @@ func TestWait_OneCannotBeKilled_IsLeftInTheEnd(
 	require.ErrorIs(t, proc.Wait(ctx, unmoved(t)), context.Canceled)
 
 	<-proc.Done()
-	assert.Equal(t, []domainRuntime.ProcessID{proc.Started().ProcessID}, proc.Left())
+	assert.Equal(t, []domainRuntime.ProcessID{startedOf(proc).ProcessID}, proc.Left())
 }
 
 func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
