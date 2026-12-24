@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -110,13 +111,7 @@ func TestGuarded_AProgramThatIsRecordedAfterTheCheck_IsKept(
 			ax := newTestAsynxRuntime(t)
 			_, err := ax.SendWait(t.Context(), setRuntimeStateCmd{ns: testNs(), state: tc.state})
 			require.NoError(t, err)
-			late := launch.Guarded(launch.New(ax, successAssembler(), absent), func(
-				ctx context.Context,
-				ns domain.Namespace,
-			) error {
-				_, err := ax.SendWait(ctx, commands.RecordUnended{Namespace: ns, Process: living})
-				return err
-			}, noError)
+			late := launch.Guarded(launch.New(ax, successAssembler(), absent), recordingUnended(ax, living), noError)
 
 			require.NoError(t, tc.begin(late))
 
@@ -125,5 +120,21 @@ func TestGuarded_AProgramThatIsRecordedAfterTheCheck_IsKept(
 			assert.NotNil(t, got.Execution)
 			assert.Equal(t, domainRuntime.Processes{living}, got.Unended)
 		})
+	}
+}
+
+func recordingUnended(
+	ax asynx.Asynx[domainRuntime.ArrowRuntime],
+	living domainRuntime.Process,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error {
+		_, err := ax.SendWait(ctx, commands.RecordUnended{Namespace: ns, Process: living})
+		return err
 	}
 }

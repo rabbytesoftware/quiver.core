@@ -34,7 +34,9 @@ func (m *mockCatalog) listFn() func(ctx context.Context) ([]models.ArrowView, er
 	}
 }
 
-func newTestAsynxRuntime(t *testing.T) asynx.Asynx[domainRuntime.ArrowRuntime] {
+func newTestAsynxRuntime(
+	t *testing.T,
+) asynx.Asynx[domainRuntime.ArrowRuntime] {
 	t.Helper()
 	es, err := sqlite.NewEventStore(":memory:")
 	require.NoError(t, err)
