@@ -3,6 +3,7 @@ package recording_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -71,8 +72,8 @@ func TestRemove_TakesEveryFile(
 func TestRemove_TheFileCannotGoYet_IsStillTrimmed(
 	t *testing.T,
 ) {
-	if os.Geteuid() == 0 {
-		t.Skip("nothing is forbidden to root")
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("a folder's rights forbid nothing here")
 	}
 	folder := t.TempDir()
 	rec, file := create(t, folder, "one")
