@@ -2,6 +2,8 @@
 
 package extensions_test
 
+import "bytes"
+
 const parentTargets = `targets:
   "*":
     lifecycle:
@@ -37,6 +39,8 @@ const takingMarkedAddOns = `extensions:
       run: ["rm ${PARENT_PATH}/*", "echo ${quiver.test/quiver-test/ext-library.MARK} > ${PARENT_PATH}/noted"]
     allow: [dependencies]
 `
+
+const takingAddOnsWithTools = takingAddOns + "    allow: [dependencies]\n"
 
 const takingRunningAddOns = `extensions:
   add-on:
@@ -181,4 +185,12 @@ targets:
       uninstall:
         - {type: run, title: uninstall, command: "echo gone"}
 `)
+}
+
+func addOnWithTool(
+	file string,
+	tool string,
+) []byte {
+	manifest := addOn("v1.0.0", file)
+	return bytes.Replace(manifest, []byte("    lifecycle:"), []byte("    tools: [\""+tool+"\"]\n    lifecycle:"), 1)
 }

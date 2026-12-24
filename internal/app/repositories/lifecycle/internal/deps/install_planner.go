@@ -72,22 +72,28 @@ func (p *installPlanner) settle(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	extended, err := extendedBy(ctx, p.arrow, ns)
-	if err != nil {
-		return err
-	}
-	if extended == "" {
-		err = p.family.Admission.Leave(ctx, ns)
-	} else {
-		err = p.place(ctx, ns, vars)
-	}
-	if err != nil {
+	if err := p.settleParent(ctx, ns, vars); err != nil {
 		return err
 	}
 	if _, err := p.graph.Resolve(ctx, ns); err != nil {
 		return fmt.Errorf("resolve deps: %w", err)
 	}
 	return p.runtime.Prepare(ctx, orderFor(downloadjob.Job{}, ns, vars))
+}
+
+func (p *installPlanner) settleParent(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
+	extended, err := extendedBy(ctx, p.arrow, ns)
+	if err != nil {
+		return err
+	}
+	if extended == "" {
+		return p.family.Admission.Leave(ctx, ns)
+	}
+	return p.place(ctx, ns, vars)
 }
 
 func (p *installPlanner) freshNeedsInstall(

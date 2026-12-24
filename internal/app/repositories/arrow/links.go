@@ -16,9 +16,3 @@ type Links interface {
 		parent domain.Namespace,
 	) ([]domain.Namespace, error)
 }
-
-func WithLinks(
-	links Links,
-) Option {
-	return func(o *options) { o.links = links }
-}

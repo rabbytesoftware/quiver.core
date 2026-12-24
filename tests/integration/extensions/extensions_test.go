@@ -360,15 +360,22 @@ func (s *ExtensionsSuite) TestExtensions_TheNewestReleaseThatFitsIsTaken() {
 	s.release("ext-maps", "v1.2.0", addOn("v1.2.0", "a b"))
 	s.add(maps)
 	installed, ahead := s.resolved(maps)
-	s.Equal([]string{"v1.1.0", "v1.2.0"}, []string{installed, ahead})
+	s.Equal([]string{"v1.1.0", ""}, []string{installed, ahead})
 
 	s.release("ext-skins", "v1.1.0", addOn("v1.1.0", "paint"))
 	s.release("ext-skins", "v1.2.0", addOn("v1.2.0", "a b"))
 	s.typed.CheckAvailable(skins)
 	s.finish(skins, "install")
 	installed, ahead = s.resolved(skins)
-	s.Equal([]string{"v1.1.0", "v1.2.0"}, []string{installed, ahead})
+	s.Equal([]string{"v1.1.0", ""}, []string{installed, ahead})
 	s.True(s.isThere(filepath.Join(s.detail(skins).LastReturn.Variables[domain.VarParentPath], "paint")))
+
+	s.release("ext-skins", "v1.3.0", addOn("v1.3.0", "brush"))
+	s.release("ext-skins", "v1.4.0", addOn("v1.4.0", "a b"))
+	s.finish(skins, "update")
+	installed, ahead = s.resolved(skins)
+	s.Equal([]string{"v1.3.0", ""}, []string{installed, ahead})
+	s.Equal(http.StatusOK, s.typed.Execute(skins, "update", nil))
 
 	s.publish("ext-odd", addOn("v1.0.0", "a b"))
 	refused := s.refusalOf(s.env.Client(s.T()).Add(kit.NSFor("quiver-test/ext-odd", "stable")))
@@ -391,4 +398,44 @@ func (s *ExtensionsSuite) TestExtensions_AFolderTheShellReadsIsNoPartOfACommand(
 	problem := refused.Detail["problems"].([]any)[0].(map[string]any)
 	s.Equal("value_not_plain", problem["rule"])
 	s.Equal(string(domain.ArrowStateAbsent), s.detail(maps).State)
+}
+
+func (s *ExtensionsSuite) TestExtensions_OneThatUsesItsParentAsAToolGoesWithIt() {
+	server := s.publish("ext-server", parent("v1.0.0", takingAddOnsWithTools))
+	bridge := s.publish("ext-bridge", addOnWithTool("bridge", kit.NSFor("quiver-test/ext-server", "stable")))
+	s.boot()
+	for _, ns := range []string{server, bridge} {
+		s.add(ns)
+		s.finish(ns, "install")
+	}
+
+	s.Require().Equal(http.StatusAccepted, s.typed.Uninstall(server, nil))
+	s.Equal(string(domain.ArrowStateAbsent), s.detail(bridge).State)
+	s.env.WaitForState(s.T(), server, domain.ArrowStateAbsent, stateDeadline)
+
+	s.Require().Equal(http.StatusOK, s.typed.Remove(server))
+	left, status := s.typed.List()
+	s.Require().Equal(http.StatusOK, status)
+	s.Empty(left)
+}
+
+func (s *ExtensionsSuite) TestExtensions_AnAdoptedVersionThatStrandsOneIsRefused() {
+	server := s.publish("ext-server", parent("v1.0.0", takingAddOns))
+	maps := s.publish("ext-maps", addOn("v1.0.0", "maps"))
+	s.boot()
+	for _, ns := range []string{server, maps} {
+		s.add(ns)
+		s.finish(ns, "install")
+	}
+	s.release("ext-server", "v1.1.0", parent("v1.1.0", takingOtherAddOns))
+	s.release("ext-server", "v1.2.0", parent("v1.2.0", takingAddOns))
+
+	refused := s.refusalOf(s.env.Client(s.T()).Adopt(server, "v1.1.0"))
+	s.Equal("extension_not_accepted", refused.Code)
+	s.Equal([]any{maps}, refused.Detail["namespaces"])
+	s.Equal("v1.0.0", s.detail(server).ResolvedRef)
+
+	response := s.env.Client(s.T()).Adopt(server, "v1.2.0")
+	s.Require().NoError(response.Body.Close())
+	s.Equal("v1.2.0", s.detail(server).ResolvedRef)
 }

@@ -80,6 +80,12 @@ func WithPreinstalledDetection(
 	}
 }
 
+func WithLinks(
+	links Links,
+) Option {
+	return func(o *options) { o.links = links }
+}
+
 func resolveOptions(
 	opts []Option,
 ) options {
