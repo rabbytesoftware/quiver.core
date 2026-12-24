@@ -86,13 +86,9 @@ func (a *assemblerService) Assemble(
 	if err != nil {
 		return ResolvedExecution{}, err
 	}
-	return ResolvedExecution{
-		Steps:       filled.steps,
-		Variables:   filled.vars,
-		AvailableIn: availableIn,
-		WorkDir:     filled.vars[domain.VarWorkdir],
-		LeftOut:     filled.leftOut,
-	}, nil
+	filled.AvailableIn = availableIn
+	filled.WorkDir = filled.Variables[domain.VarWorkdir]
+	return filled, nil
 }
 
 func (a *assemblerService) fillIn(
@@ -100,19 +96,19 @@ func (a *assemblerService) fillIn(
 	requested run,
 	userVars map[string]string,
 	options assembleOptions,
-) (filling, error) {
+) (ResolvedExecution, error) {
 	isExtension, err := a.extension.is(ctx, requested)
 	if err != nil {
-		return filling{}, fmt.Errorf("assemble: %w", err)
+		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
 	if isExtension {
 		return a.fillInExtension(ctx, requested, userVars, options)
 	}
 	vars, err := a.resolve(ctx, requested, userVars, options)
 	if err != nil {
-		return filling{}, err
+		return ResolvedExecution{}, err
 	}
-	return filling{steps: requested.steps, vars: vars}, nil
+	return ResolvedExecution{Steps: requested.steps, Variables: vars}, nil
 }
 
 func (a *assemblerService) fillInExtension(
@@ -120,17 +116,17 @@ func (a *assemblerService) fillInExtension(
 	requested run,
 	userVars map[string]string,
 	options assembleOptions,
-) (filling, error) {
+) (ResolvedExecution, error) {
 	if err := a.extension.requireAccepted(ctx, requested); err != nil {
-		return filling{}, fmt.Errorf("assemble: %w", err)
+		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
 	vars, err := a.resolve(ctx, requested, userVars, options)
 	if err != nil {
-		return filling{}, err
+		return ResolvedExecution{}, err
 	}
 	filled, err := a.extension.filledIn(ctx, requested, vars)
 	if err != nil {
-		return filling{}, fmt.Errorf("assemble: %w", err)
+		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
 	return filled, nil
 }

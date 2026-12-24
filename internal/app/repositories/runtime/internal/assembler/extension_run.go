@@ -45,32 +45,33 @@ func (e *extensionRun) filledIn(
 	ctx context.Context,
 	requested run,
 	vars map[string]string,
-) (filling, error) {
+) (ResolvedExecution, error) {
 	folder, err := e.family.parentFolder(ctx, requested.ns)
 	if err != nil {
-		return filling{}, err
+		return ResolvedExecution{}, err
 	}
-	filled := filling{steps: requested.steps, vars: maps.Clone(vars)}
-	maps.Copy(filled.vars, folder)
-	readByShell := e.valuesReadByShell(ctx, requested.target, vars)
+	filled := ResolvedExecution{Steps: requested.steps, Variables: maps.Clone(vars)}
+	maps.Copy(filled.Variables, folder)
+	folders := e.folders(ctx, requested.target)
 	if requested.leaves() {
-		filled.steps, filled.leftOut = e.withoutRunsNaming(requested.steps, readByShell)
+		filled.Steps, filled.LeftOut = e.withoutRunsReadByShell(requested.steps, filled.Variables, folders)
 		return filled, nil
 	}
-	problems := e.problemsOf(requested, readByShell)
+	problems := e.problemsOf(requested, filled.Variables, folders)
 	if len(problems) > 0 {
-		return filling{}, apperrors.NewExtensionNotAccepted(requested.ns, problems)
+		return ResolvedExecution{}, apperrors.NewExtensionNotAccepted(requested.ns, problems)
 	}
 	return filled, nil
 }
 
-func (e *extensionRun) withoutRunsNaming(
+func (e *extensionRun) withoutRunsReadByShell(
 	steps []domainStep.Step,
-	readByShell map[string]string,
+	vars map[string]string,
+	folders []string,
 ) (kept []domainStep.Step, leftOut []LeftOutStep) {
 	kept = slices.Clone(steps)
 	for i, step := range steps {
-		names := e.namesIn(step, readByShell)
+		names := e.readByShell(step, vars, folders)
 		if len(names) == 0 {
 			continue
 		}
@@ -80,37 +81,73 @@ func (e *extensionRun) withoutRunsNaming(
 	return kept, leftOut
 }
 
-func (e *extensionRun) namesIn(
-	step domainStep.Step,
-	readByShell map[string]string,
-) []string {
-	names := slices.Sorted(maps.Keys(readByShell))
-	return slices.DeleteFunc(names, func(name string) bool { return !e.isRunNaming(step, name) })
+func (e *extensionRun) problemsOf(
+	requested run,
+	vars map[string]string,
+	folders []string,
+) (problems []extensionfit.Problem) {
+	method := strings.TrimPrefix(requested.method, "_")
+	for i, step := range requested.written() {
+		names := e.readByShell(step, vars, folders)
+		problems = append(problems, notPlain(method, i, names, vars)...)
+	}
+	return problems
 }
 
-func (e *extensionRun) valuesReadByShell(
-	ctx context.Context,
-	target domain.Target,
+func notPlain(
+	method string,
+	step int,
+	names []string,
 	vars map[string]string,
-) map[string]string {
-	folders := e.folders(ctx, target)
-	values := maps.Clone(vars)
-	maps.DeleteFunc(values, func(name, value string) bool {
-		return !isWrittenByOthers(name) || plainvalue.PlainValue(authoredPart(value, folders))
-	})
-	return values
+) (problems []extensionfit.Problem) {
+	for _, name := range names {
+		problems = append(problems, extensionfit.Problem{
+			Rule: extensionfit.RuleValueNotPlain, Method: method, Step: &step, Text: textOf(name, vars),
+		})
+	}
+	return problems
+}
+
+func textOf(
+	name string,
+	vars map[string]string,
+) string {
+	value, isFilledIn := vars[name]
+	if !isFilledIn {
+		return "${" + name + "}"
+	}
+	return value
+}
+
+func (e *extensionRun) readByShell(
+	step domainStep.Step,
+	vars map[string]string,
+	folders []string,
+) []string {
+	if step.Type() != domainStep.StepTypeRun {
+		return nil
+	}
+	named := stepreferences.StepReferences([]domainStep.Step{step.Resolve(e.os.String())})
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(named)), func(name string) bool { return isPlain(name, vars, folders) })
+}
+
+func isPlain(
+	name string,
+	vars map[string]string,
+	folders []string,
+) bool {
+	value, isFilledIn := vars[name]
+	if !isFilledIn {
+		return false
+	}
+	return !isWrittenByOthers(name) || plainvalue.PlainValue(authoredPart(value, folders))
 }
 
 func isWrittenByOthers(
 	name string,
 ) bool {
-	return isOwnVersion(name) || strings.Contains(name, domain.NamespaceSeparator)
-}
-
-func isOwnVersion(
-	name string,
-) bool {
-	return name == domain.VarRef || name == domain.VarArrowNamespace
+	isOwnVersion := name == domain.VarRef || name == domain.VarArrowNamespace
+	return isOwnVersion || strings.Contains(name, domain.NamespaceSeparator)
 }
 
 func authoredPart(
@@ -124,56 +161,4 @@ func authoredPart(
 		}
 	}
 	return value
-}
-
-func (e *extensionRun) problemsOf(
-	requested run,
-	readByShell map[string]string,
-) (problems []extensionfit.Problem) {
-	method := strings.TrimPrefix(requested.method, "_")
-	for _, name := range slices.Sorted(maps.Keys(readByShell)) {
-		problems = append(problems, e.problemsWith(requested.written(), method, name, readByShell[name])...)
-	}
-	return problems
-}
-
-func (e *extensionRun) problemsWith(
-	steps []domainStep.Step,
-	method string,
-	name string,
-	value string,
-) []extensionfit.Problem {
-	found := e.problemsIn(steps, method, name, value)
-	if len(found) > 0 || !isOwnVersion(name) {
-		return found
-	}
-	return []extensionfit.Problem{{Rule: extensionfit.RuleValueNotPlain, Text: value}}
-}
-
-func (e *extensionRun) problemsIn(
-	steps []domainStep.Step,
-	method string,
-	name string,
-	value string,
-) (problems []extensionfit.Problem) {
-	for i, step := range steps {
-		if !e.isRunNaming(step, name) {
-			continue
-		}
-		problems = append(problems, extensionfit.Problem{
-			Rule: extensionfit.RuleValueNotPlain, Method: method, Step: &i, Text: value,
-		})
-	}
-	return problems
-}
-
-func (e *extensionRun) isRunNaming(
-	step domainStep.Step,
-	name string,
-) bool {
-	if step.Type() != domainStep.StepTypeRun {
-		return false
-	}
-	_, names := stepreferences.StepReferences([]domainStep.Step{step.Resolve(e.os.String())})[name]
-	return names
 }

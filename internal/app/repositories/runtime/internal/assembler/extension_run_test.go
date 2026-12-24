@@ -67,10 +67,11 @@ func TestExtensionRun_WhatIsFilledIn(
 		{"a second command in the version", "./add ${REF}", "v1;reboot", "", "REF", "", refusedAt("v1;reboot", "execute", 0)},
 		{"a command inside the version", "./add ${REF}", "v$(reboot)", "", "REF", "", refusedAt("v$(reboot)", "execute", 0)},
 		{"another command beside the version", "./add ${REF}", "v1&reboot", "", "REF", "", refusedAt("v1&reboot", "execute", 0)},
-		{
-			"a version nobody names", "./add x", "v1;reboot", "", "REF", "",
-			apperrors.NewExtensionNotAccepted(mapsRow, []extensionfit.Problem{{Rule: extensionfit.RuleValueNotPlain, Text: "v1;reboot"}}),
-		},
+		{"a version nobody names", "./add x", "v1;reboot", "", "REF", "v1;reboot", nil},
+		{"a name of the shell", "./add ${IFS}", "v1", "", "IFS", "", refusedAt("${IFS}", "execute", 0)},
+		{"a port that has no number", "./add ${GAME_PORT}", "v1", "", "GAME_PORT", "", refusedAt("${GAME_PORT}", "execute", 0)},
+		{"a name with a default for the shell", "./add ${REF:-x}", "v1", "", "REF", "", refusedAt("${REF:-x}", "execute", 0)},
+		{"the program of an app", "./add ${ARROW_APP}", "v1", "", "ARROW_APP", "", refusedAt("${ARROW_APP}", "execute", 0)},
 		{"a tool in its own folder", addTool, "v1", "./bin/tool", libraryTool, serverFolder + "/bin/tool", nil},
 		{"a tool that is a command", addTool, "v1", "./tool;reboot", libraryTool, "", refusedAt(serverFolder+"/tool;reboot", "execute", 0)},
 		{"a tool that is an option", addTool, "v1", "--force", libraryTool, "", refusedAt("--force", "execute", 0)},
@@ -142,6 +143,38 @@ func TestExtensionRun_EveryMethod(
 	}
 }
 
+func TestExtensionRun_ANamespaceThatIsNotPlain(
+	t *testing.T,
+) {
+	const starred = domain.Namespace("github.com/acme/maps@v1.*")
+	testCases := []struct {
+		name    string
+		row     domain.Namespace
+		command string
+		want    error
+	}{
+		{"named and plain", mapsRow, "./add ${ARROW_NAMESPACE}", nil},
+		{
+			"named and not plain", starred, "./add ${ARROW_NAMESPACE}",
+			apperrors.NewExtensionNotAccepted(starred, []extensionfit.Problem{
+				{Rule: extensionfit.RuleValueNotPlain, Method: "install", Step: new(0), Text: starred.String()},
+			}),
+		},
+		{"not named and not plain", starred, "./add x", nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHousehold()
+			h.rows[tc.row] = mapsWith(tc.command)
+
+			_, err := h.assembler().Assemble(t.Context(), tc.row, domain.MethodInstall, nil)
+
+			assert.Equal(t, tc.want == nil, err == nil)
+			assert.Equal(t, detailOf(tc.want), detailOf(err))
+		})
+	}
+}
+
 func leavingSteps() domainStep.StepList {
 	return domainStep.StepList{
 		domainStep.NewRunStep("version", "./remove ${REF}", true, "1m", true),
@@ -207,6 +240,20 @@ func TestExtensionRun_OneThatLeavesDoesNotRunAStepWithAValueTheShellReads(
 			assert.Equal(t, tc.ref, uninstall.Variables[domain.VarRef])
 		})
 	}
+}
+
+func TestExtensionRun_OneThatLeavesWithoutAParentDoesNotRunAStepWithItsFolder(
+	t *testing.T,
+) {
+	h := newHousehold()
+	h.parent = ""
+	h.rows[mapsRow] = mapsWith("rm ${PARENT_PATH}/maps")
+
+	got, err := h.assembler().Assemble(t.Context(), mapsRow, domain.MethodUninstall, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, []domainStep.Step{notRun("add", true)}, got.Steps)
+	assert.Equal(t, []LeftOutStep{{Title: "add", Names: []string{"PARENT_PATH"}}}, got.LeftOut)
 }
 
 func TestExtensionRun_AnUpdateIsJudgedByItsNewManifest(

@@ -466,7 +466,7 @@ once, with a fixed rule:
 | `outside_folder` | A path outside the extension's own folder |
 | `elevated_not_allowed`, `ui_not_allowed` | A key no step of an extension may have |
 | `step_not_allowed` | A type of step no manifest writes |
-| `value_not_plain` | A value Quiver fills in holds a character a shell reads. Only a run is refused with it, not the manifest ([usecases.md §4](../../usecases.md#an-extensions-run)) |
+| `value_not_plain` | A `run` step names a value that holds a character a shell reads, or a name that has no value. Only a run is refused with it, not the manifest ([usecases.md §4](../../usecases.md#an-extensions-run)) |
 
 A problem about a step also has `method`, `step` (its place in the method, from 0) and `text`
 (what was written). One about a method has only `method`.

@@ -53,7 +53,9 @@ func newHousehold() *household {
 }
 
 func acceptingServer() *domain.Arrow {
-	anything := domain.StepRule{Run: []string{addTool, "./add ${REF}", "./add ${ARROW_NAMESPACE}", "./add *"}}
+	anything := domain.StepRule{Run: []string{
+		addTool, "./add ${REF}", "./add ${ARROW_NAMESPACE}", "./add *", "./add ${IFS}", "./add ${GAME_PORT}", "./add ${REF:-x}",
+	}}
 	return &domain.Arrow{
 		Namespace: serverRow,
 		Extensions: []domain.ExtensionType{{

@@ -882,6 +882,17 @@ func logged(
 	return text
 }
 
+func endsOfLines(
+	text string,
+) []string {
+	ends := []string{}
+	for line := range strings.Lines(text) {
+		_, end, _ := strings.Cut(strings.TrimSpace(line), " method=")
+		ends = append(ends, end)
+	}
+	return ends
+}
+
 func TestBegin_TheLogNamesTheStepsLeftOut(
 	t *testing.T,
 ) {
@@ -896,8 +907,8 @@ func TestBegin_TheLogNamesTheStepsLeftOut(
 		isBegun bool
 		want    []string
 	}{
-		{"an uninstall", seedReadyRuntime, uninstall, two, true, []string{"method=uninstall step=remove names=[REF]", `method=uninstall step=tidy names="[REF TOOL]"`}},
-		{"a stop", seedRunningRuntime, stop, two[:1], true, []string{"method=stop step=remove names=[REF]"}},
+		{"an uninstall", seedReadyRuntime, uninstall, two, true, []string{"uninstall step=remove names=[REF]", `uninstall step=tidy names="[REF TOOL]"`}},
+		{"a stop", seedRunningRuntime, stop, two[:1], true, []string{"stop step=remove names=[REF]"}},
 		{"none left out", seedReadyRuntime, uninstall, nil, true, []string{}},
 		{"an uninstall that is refused", seedRunningRuntime, uninstall, two, false, []string{}},
 		{"a stop that is refused", seedReadyRuntime, stop, two, false, []string{}},
@@ -910,10 +921,7 @@ func TestBegin_TheLogNamesTheStepsLeftOut(
 			err := tc.begin(launch.New(axRuntime, leavingOut(tc.leftOut), absent))
 
 			assert.Equal(t, tc.isBegun, err == nil)
-			assert.Equal(t, len(tc.want), strings.Count(text.String(), "step not run"))
-			for _, line := range tc.want {
-				assert.Contains(t, text.String(), line)
-			}
+			assert.Equal(t, tc.want, endsOfLines(text.String()))
 		})
 	}
 }
