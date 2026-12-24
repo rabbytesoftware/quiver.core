@@ -1,0 +1,21 @@
+//go:build darwin || linux
+
+package command_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/command"
+)
+
+func TestWords_TheWayAUnixShellWritesThem(
+	t *testing.T,
+) {
+	t.Setenv("QUIVER_WORDS_BROWSER", "/opt/browser/browser")
+
+	assert.Equal(t, []string{"/opt/browser/browser", "x"}, command.Words("$QUIVER_WORDS_BROWSER 'x'"))
+	assert.Equal(t, []string{"/opt/browser/browser"}, command.Words(`"${QUIVER_WORDS_BROWSER}"`))
+	assert.Equal(t, []string{"/opt/a browser", "/opt/a", "browser"}, command.Words(`/opt/a\ browser`))
+}
