@@ -111,7 +111,7 @@ func InStage(
 	return func(job download.JobDTO) bool { return job.Stage == stage }
 }
 
-func WaitForRuntime(
+func WaitForState(
 	t *testing.T,
 	connected *client.Client,
 	ns string,

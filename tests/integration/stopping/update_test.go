@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
@@ -57,12 +56,6 @@ func (s *StoppingSuite) release(
 	}
 }
 
-func (sc *scene) updates() <-chan int {
-	answered := make(chan int, 1)
-	go func() { answered <- sc.client.Execute(sc.ns, domain.MethodUpdate, nil) }()
-	return answered
-}
-
 func (sc *scene) refAndState() [2]string {
 	detail, status := sc.client.GetDetail(sc.ns)
 	sc.s.Require().Equal(http.StatusOK, status)
@@ -91,7 +84,7 @@ func (s *StoppingSuite) TestUpdate_TheProgramIsGoneThenThePortsThenTheNewVersion
 	pid := sc.startsWith(map[string]string{"GATES": gates})
 	next()
 
-	answered := sc.updates()
+	jobID := kit.Begin(s.T(), sc.env.CLIClient(s.T()), sc.ns, "update")
 	_, err := os.ReadFile(filepath.Join(gates, "asked"))
 	s.Require().NoError(err)
 	s.Equal([2]string{"v1", "stopping"}, sc.refAndState())
@@ -107,10 +100,10 @@ func (s *StoppingSuite) TestUpdate_TheProgramIsGoneThenThePortsThenTheNewVersion
 		return rt.State == "outdated"
 	})
 	s.Equal([2]string{"v1", "outdated"}, sc.refAndState())
-	s.Empty(answered)
 
 	close(router.answer)
-	s.Equal(http.StatusAccepted, <-answered)
+	job := kit.WaitForJob(s.T(), sc.env.CLIClient(s.T()), jobID, kit.Finished)
+	s.Equal("done", job.Stage)
 	kit.WaitForDetail(s.T(), sc.client, sc.ns, "the new version", patience, func(
 		detail dto.ArrowDetailDTO,
 		_ int,

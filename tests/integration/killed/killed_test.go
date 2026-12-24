@@ -272,7 +272,7 @@ func (s *KilledSuite) TestUninstall_IsEndedOnlyWithAWindow() {
 
 			env, _ := sc.killed()
 
-			env.WaitForState(s.T(), sc.ns, domain.ArrowStateAbsent, patience)
+			env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
 			s.Equal(stays, env.ProcessAlive(pid))
 		})
 	}

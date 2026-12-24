@@ -106,7 +106,7 @@ func (s *DownloadsSuite) TestRestart_KilledWhileUpdating_TheInstalledVersionIsTh
 	daemon.Kill()
 	daemon = kit.StartDaemon(s.T(), home, after)
 	jobID := kit.Begin(s.T(), daemon.Client, ns, "update")
-	kit.WaitForRuntime(s.T(), daemon.Client, ns, domain.ArrowStateUpdating)
+	kit.WaitForState(s.T(), daemon.Client, ns, domain.ArrowStateUpdating)
 
 	daemon.Kill()
 	release()
