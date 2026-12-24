@@ -26,12 +26,7 @@ func TestNeeds_AreTheRowsAnArrowNeeds(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			graph := &mocks.MockGraph{ResolveFn: func(
-				context.Context,
-				domain.Namespace,
-			) (models.Plan, error) {
-				return models.Plan{{Namespace: "a/library"}, {Namespace: "a/new@v1"}}, tc.planErr
-			}}
+			graph := &mocks.MockGraph{ResolveFn: planning(models.Plan{{Namespace: "a/library"}, {Namespace: "a/new@v1"}}, tc.planErr)}
 			arrow := &mocks.MockArrow{ResolveCataloguedFn: catalogued}
 
 			assert.Equal(t, tc.want, newUC(arrow, &mocks.MockRuntime{}, graph).deps.Needs(t.Context(), "a/app@v1"))
@@ -47,4 +42,19 @@ func catalogued(
 		return "a/library@stable", nil
 	}
 	return "", apperrors.ErrNotFound
+}
+
+func planning(
+	plan models.Plan,
+	err error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (models.Plan, error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (models.Plan, error) {
+		return plan, err
+	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/prefetch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/remnant"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/runlist"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/siderun"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/stopping"
@@ -52,6 +53,7 @@ type Runtime interface {
 	appwatch.AppWatch
 	printout.Output
 	runlist.RunList
+	remnant.Remnant
 
 	BeginInstall(
 		ctx context.Context,
@@ -235,6 +237,7 @@ type runtimeRepository struct {
 	appwatch.AppWatch
 	printout.Output
 	runlist.RunList
+	remnant.Remnant
 
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
@@ -301,7 +304,8 @@ func New(
 	repo.exposure = exposure.New(nb, repo.GetRuntime)
 	repo.RunList = runlist.New(listRuntimeAggregates, repo.GetRuntime)
 	repo.stopping = stopping.New(repo.GetState)
-	repo.Launch = launch.New(axRuntime, planned, repo.GetRuntime)
+	repo.Remnant = remnant.New(repo.GetRuntime, w)
+	repo.Launch = launch.Guarded(launch.New(axRuntime, planned, repo.GetRuntime), repo.RequireEnded)
 	repo.Prefetch = prefetch.New(planned, w)
 	repo.printout = printout.New(transcript)
 	repo.Output = repo.printout
@@ -362,24 +366,6 @@ func (s *runtimeRepository) Start(
 		runtimeinternal.WithHooks(s.reactions), runtimeinternal.WithLateEnds(endedLate),
 		runtimeinternal.WithTakenAway(takenAway))
 	s.exposure.StartRenewal(ctx)
-}
-
-func (s *runtimeRepository) Shutdown(
-	ctx context.Context,
-) error {
-	return shutdown.Split(ctx, "runtime shutdown", []shutdown.Phase{
-		{Name: "wizard", Run: s.shutdownWizard},
-		{Name: "drain", Run: s.drains.Stop},
-		{Name: "ports", Run: s.exposure.Stop},
-		{Name: "aggregate", Run: s.axRuntime.Shutdown},
-	})
-}
-
-func (s *runtimeRepository) shutdownWizard(ctx context.Context) error {
-	if s.wizard == nil {
-		return nil
-	}
-	return s.wizard.Shutdown(ctx)
 }
 
 func (s *runtimeRepository) GetState(

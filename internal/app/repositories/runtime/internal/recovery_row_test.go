@@ -429,8 +429,9 @@ func TestRecover_AStepThatCannotBeEnded_FailsWithTheReason(
 			_, got := recoverRow(t, m, tc.row)
 
 			assert.Equal(t, domainRuntime.ArrowRuntime{
-				Ref:   testNs(),
-				State: tc.state,
+				Ref:     testNs(),
+				State:   tc.state,
+				Unended: &domainRuntime.Process{Family: tc.row.Execution.Family},
 				LastReturn: &domainRuntime.Return{
 					ExecutionID: "run-1",
 					Method:      tc.row.Execution.Method,
@@ -453,8 +454,9 @@ func TestRecover_AMethodBesideThatCannotBeEnded_FailsWithTheReason(
 	_, got := recoverRow(t, m, row)
 
 	assert.Equal(t, domainRuntime.ArrowRuntime{
-		Ref:   testNs(),
-		State: domain.ArrowStateReady,
+		Ref:     testNs(),
+		State:   domain.ArrowStateReady,
+		Unended: &domainRuntime.Process{Family: row.SideRun.Family},
 		LastSideReturn: &domainRuntime.Return{
 			ExecutionID: "side-1",
 			Method:      "backup",

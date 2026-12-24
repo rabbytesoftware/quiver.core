@@ -3,6 +3,7 @@ package runtimeinternal_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -427,4 +428,73 @@ func TestRecoverTransients_DeadRunWithoutSurface_ClosesNothing(t *testing.T) {
 	closed := recoverWithCloseSurface(t, axRuntime, ns, false)
 
 	assert.Empty(t, closed)
+}
+
+func TestRecover_ARunWhoseStepsHadAllEnded_IsConcludedAsTheSuccessItWas(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		state   domain.ArrowState
+		method  string
+		want    domain.ArrowState
+		stamped string
+	}{
+		"install":   {domain.ArrowStateInstalling, domain.MethodInstall, domain.ArrowStateReady, "installed"},
+		"update":    {domain.ArrowStateUpdating, domain.MethodUpdate, domain.ArrowStateReady, ""},
+		"uninstall": {domain.ArrowStateUninstalling, domain.MethodUninstall, domain.ArrowStateAbsent, "uninstalled"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			steps := plainSteps()
+			steps[0].Status = domainRuntime.StepStatusCompleted
+			row := rowOf(tc.state, tc.method, 0, steps)
+			row.Execution.JobID = "job-1"
+			ax := newTestAsynxRuntime(t)
+			_, err := ax.SendWait(t.Context(), seededRow{row: row})
+			require.NoError(t, err)
+			ended, stop, err := ax.Listen("runtime.ended."+testNs().String(), 1)
+			require.NoError(t, err)
+			defer stop()
+			stamps := &stamps{}
+
+			runtimeinternal.RecoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, ax, (&machine{}).wizard(),
+				runtimeinternal.WithHooks(stamps.hooks()))
+
+			assert.Equal(t, domainRuntime.ArrowRuntime{
+				Ref:   testNs(),
+				State: tc.want,
+				LastReturn: &domainRuntime.Return{
+					ExecutionID: "run-1", Method: tc.method, JobID: "job-1", Steps: steps,
+					Outcome: domainRuntime.ExecutionOutcomeSuccess,
+				},
+			}, (<-ended).Aggregate)
+			assert.Equal(t, tc.stamped, stamps.said)
+		})
+	}
+}
+
+type stamps struct {
+	said string
+}
+
+func (s *stamps) hooks() runtimeinternal.CatalogHooks {
+	return runtimeinternal.CatalogHooks{
+		MarkInstalled: func(
+			context.Context,
+			domain.Namespace,
+			time.Time,
+		) error {
+			s.said += "installed"
+			return nil
+		},
+		MarkUninstalled: func(
+			context.Context,
+			domain.Namespace,
+		) error {
+			s.said += "uninstalled"
+			return nil
+		},
+	}
 }

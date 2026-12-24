@@ -120,6 +120,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrReleaseMoved` | in the job | `release_moved` | `"the version changed while it was downloaded"` |
 | `ErrStepFailed` | in the job | `step_failed` | `"a step of the arrow failed"` |
 | `ErrInterrupted` | in the job | `interrupted` | `"quiver stopped while the steps ran"` |
+| `ErrProgramLeft` | 422, and in the job | `program_left` | names the arrow and the process, as `"a program that the last run of github.com/acme/site@stable left still runs and can't be ended: process 5000"`; `detail` holds `namespace` and `pid` |
 | `ErrStateUnreadable` | 500, and in the job | `state_unreadable` | `"the state of this arrow can't be read; remove the arrow and add it again"`; `detail.namespaces` names it |
 | `ErrOutputNotFound` | 404 | `output_not_found` | `"method has no output"`, or `"the output of the last run could not be kept: <reason>"` |
 | `ErrSearchWordsRequired` | 400 | `search_words_required` | `"searching inside an arrow needs words"` |
@@ -538,7 +539,7 @@ All of them answer **200**. `GET /download` answers `{"paused": bool, "jobs": [.
 | `queued_at`, `finished_at` | `finished_at` only on finished jobs |
 | `failure` | Only on `failed`: `code`, `message` and `detail`, as in §4 |
 
-The codes of a failed job are `download_failed`, `checksum_mismatch`, `release_moved`, `dependency_failed`, `step_failed`, `state_unreadable` and `interrupted`, or the code of the refusal that ended it. A job's variables are never in an answer.
+The codes of a failed job are `download_failed`, `checksum_mismatch`, `release_moved`, `dependency_failed`, `step_failed`, `program_left`, `state_unreadable` and `interrupted`, or the code of the refusal that ended it. A job's variables are never in an answer.
 
 A job is `installing` from the moment its files are here until the arrow's row is recorded, which can be a moment after its last step. Uninstalling or removing the arrow in that time answers 422, and the code depends on what the arrow is doing:
 

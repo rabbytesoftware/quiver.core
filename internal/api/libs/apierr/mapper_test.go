@@ -38,6 +38,7 @@ func TestFailureOf_Statuses(
 		{apperrors.ErrChecksumMismatch, http.StatusInternalServerError, "checksum_mismatch"},
 		{apperrors.ErrReleaseMoved, http.StatusInternalServerError, "release_moved"},
 		{apperrors.ErrStepFailed, http.StatusInternalServerError, "step_failed"},
+		{apperrors.ErrProgramLeft, http.StatusUnprocessableEntity, "program_left"},
 		{apperrors.ErrStateUnreadable, http.StatusInternalServerError, "state_unreadable"},
 		{apperrors.ErrInterrupted, http.StatusInternalServerError, "interrupted"},
 		{apperrors.ErrOutputNotFound, http.StatusNotFound, "output_not_found"},

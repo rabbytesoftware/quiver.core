@@ -53,5 +53,6 @@ func (c BeginUninstall) EmitEvent(
 	}
 	next.PendingDepSync = nil
 	next.Process = nil
+	next.Unended = nil
 	return next
 }

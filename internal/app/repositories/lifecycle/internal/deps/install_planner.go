@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -47,14 +48,30 @@ func (p *installPlanner) PlanInstall(
 	if !needed {
 		return p.planMissing(ctx, ns)
 	}
-	if _, err := p.graph.Resolve(ctx, ns); err != nil {
-		return domain.Available{}, false, fmt.Errorf("install: resolve deps: %w", err)
+	if _, err := p.endedPlan(ctx, ns); err != nil {
+		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
 	if err := p.runtime.Prepare(ctx, orderFor(downloadjob.Job{}, ns, vars)); err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
 	target, err = p.recordedTarget(ctx, ns)
 	return target, err == nil, err
+}
+
+func (p *installPlanner) endedPlan(
+	ctx context.Context,
+	ns domain.Namespace,
+) (models.Plan, error) {
+	plan, err := p.graph.Resolve(ctx, ns)
+	if err != nil {
+		return nil, fmt.Errorf("resolve deps: %w", err)
+	}
+	for _, need := range plan {
+		if err := p.runtime.RequireEnded(ctx, p.cataloguedOr(ctx, need.Namespace)); err != nil {
+			return nil, err
+		}
+	}
+	return plan, nil
 }
 
 func (p *installPlanner) advancedNeedsInstall(
@@ -75,9 +92,9 @@ func (p *installPlanner) planMissing(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (target domain.Available, needed bool, err error) {
-	plan, err := p.graph.Resolve(ctx, ns)
+	plan, err := p.endedPlan(ctx, ns)
 	if err != nil {
-		return domain.Available{}, false, fmt.Errorf("install: resolve deps: %w", err)
+		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
 	missing, err := p.ordersOfThose(ctx, downloadjob.Job{}, namespacesOf(plan), needsInstall)
 	if err != nil {

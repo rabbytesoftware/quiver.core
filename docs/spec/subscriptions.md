@@ -312,6 +312,7 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 | `Stopping` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
 | `Stopping` | gone | `RecoverInterrupted` (state → Ready) |
 | `Installing` / `Updating` / `Uninstalling` | the same one | the process is ended, then `RecoverInterrupted` (state → Absent for installing, Ready for updating, and for uninstalling Ready, or Absent when the person did not install the arrow) |
+| `Installing` / `Updating` / `Uninstalling` | every step had ended | the catalogue is stamped and `EndExecution` sent as a success, after every row was looked at |
 | `Installing` / `Updating` / `Uninstalling` | the same one, and it can't be ended | `AdvanceStep` with the reason and `EndExecution` as failed (state → Absent for installing, Ready otherwise) |
 | `Installing` / `Updating` / `Uninstalling` | gone, or another program | `RecoverInterrupted`, with the same states |
 | `Draining` | ended if its step had an interface | `RecoverInterrupted` (state → Ready) |

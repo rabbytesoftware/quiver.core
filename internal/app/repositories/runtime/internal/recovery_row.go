@@ -88,6 +88,7 @@ func (r *recovery) failBeside(
 		Namespace:   ns,
 		ExecutionID: rt.SideRun.ID,
 		Outcome:     domainRuntime.ExecutionOutcomeFailed,
+		Unended:     processOf(rt.SideRun),
 	})
 }
 
@@ -169,6 +170,10 @@ func (r *recovery) lifecycle(
 	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
 ) {
+	if changesFiles(rt.State) && rt.Execution != nil && rt.Execution.RanThrough() {
+		r.finished.Add(rt)
+		return
+	}
 	process := processOf(rt.Execution)
 	if !process.HasInterface && !changesFiles(rt.State) {
 		r.interrupt(ctx, ns, rt)
@@ -180,6 +185,18 @@ func (r *recovery) lifecycle(
 	) {
 		r.fail(ctx, ns, rt, reason)
 	})
+}
+
+func (r *recovery) concludeFinished(
+	ctx context.Context,
+) {
+	for _, rt := range r.finished.Take() {
+		slog.InfoContext(ctx, "crash recovery: every step of a run had ended", "ns", rt.Ref, "method", rt.Execution.Method)
+		ended := &drain{
+			axRuntime: r.axRuntime, hooks: r.hooks, ns: rt.Ref, executionID: rt.Execution.ID, method: rt.Execution.Method,
+		}
+		ended.conclude(ctx, domainRuntime.ExecutionOutcomeSuccess, nil)
+	}
 }
 
 func changesFiles(
@@ -196,6 +213,7 @@ func (r *recovery) fail(
 	rt domainRuntime.ArrowRuntime,
 	reason error,
 ) {
+	<-r.recovered
 	message := reason.Error()
 	r.record(ctx, rt, runtimecmds.AdvanceStep{
 		Namespace:   ns,
@@ -208,6 +226,7 @@ func (r *recovery) fail(
 		Namespace:   ns,
 		ExecutionID: rt.Execution.ID,
 		Outcome:     domainRuntime.ExecutionOutcomeFailed,
+		Unended:     processOf(rt.Execution),
 	})
 	if isRecorded {
 		r.closeSurface(ns, rt)

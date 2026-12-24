@@ -313,10 +313,11 @@ flowchart TD
 | Uninstall | The process of the step that ran is ended in the same way, and then it is interrupted. The arrow is `ready`, for the same reason. The exception is an arrow the person did not install (`UserInstalled` is false on its row), which is a dependency being taken away: it is `absent`, so the next arrow that needs it installs it anew. |
 | A method beside the arrow | Recorded as cancelled, and its process is ended. |
 | The process is gone, or is another one | Interrupted. Nothing is ended. |
+| An install, an update or an uninstall whose steps had all ended | Core was killed before it wrote the end. It is concluded as the success it was, once every row was looked at: the catalogue is stamped and `EndExecution` sent. |
 | The row can't be read | Logged and left as it is. A download job of that arrow says what to do ([usecases.md § Crash recovery](usecases.md#5-crash-recovery)). |
 | Saved by a version without births, and the number is in use | Marked `detached`, as that version did. Nothing new becomes detached. |
 
-A process that can't be ended is named in the log. A running or stopping arrow is then taken back, so Stop can be tried. An install, an update or an uninstall ends as `failed` instead of interrupted: its step holds the reason with the number of the process, in the row's last return, where the person sees why and can end that process and order it again. The state is the one a failed run leaves: `absent` after an install, `ready` otherwise, also for a dependency being taken away. A method beside the arrow fails in the same way.
+A process that can't be ended is named in the log. A running or stopping arrow is then taken back, so Stop can be tried. An install, an update or an uninstall ends as `failed` instead of interrupted: its step holds the reason with the number of the process, in the row's last return, where the person sees why and can end that process and order it again. Until that process is gone every order for the arrow is refused (`program_left`, from `internal/remnant`). The state is the one a failed run leaves: `absent` after an install, `ready` otherwise, also for a dependency being taken away. A method beside the arrow fails in the same way.
 
 A row that was running and is taken back doesn't change, so no event follows. Clients read it when they connect.
 

@@ -405,6 +405,7 @@ recovered on process restart.
 | `Execution`      | `*Execution`    | Non-nil only while a method is in flight.                       |
 | `LastReturn`     | `*Return`       | The most recent finished execution's outcome.                   |
 | `SideRun`        | `*Execution`    | The method that runs beside the running arrow, one at a time.   |
+| `Unended`        | `*Process`      | A program of an earlier run that could not be ended. Nothing begins while it lives. |
 | `LastSideReturn` | `*Return`       | How the last run beside the arrow ended.                        |
 | `Process`        | `*Process`      | The arrow's own process, kept until it has ended.               |
 | `PendingDepSync` | `*DepSyncInfo`  | Signals a post-update reconciliation owed by the runtime.       |

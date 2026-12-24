@@ -30,6 +30,7 @@ func namedErrors() []namedError {
 	return []namedError{
 		{ErrServiceFailed, CodeServiceFailed, nil},
 		{ErrExtensionRemovalFailed, CodeExtensionRemovalFailed, nil},
+		{ErrProgramLeft, CodeProgramLeft, programLeftSentence},
 		{ErrDependencyFailed, CodeDependencyFailed, nil},
 		{ErrExtensionParentMissing, CodeExtensionParentMissing, nil},
 		{ErrExtensionNotAccepted, CodeExtensionNotAccepted, nil},
@@ -115,6 +116,15 @@ func portTakenSentence(
 	return ErrPortTaken.Error()
 }
 
+func programLeftSentence(
+	err error,
+) string {
+	if left, ok := errors.AsType[*ProgramLeftError](err); ok {
+		return left.Error()
+	}
+	return ErrProgramLeft.Error()
+}
+
 func outputNotFoundSentence(
 	err error,
 ) string {
@@ -127,6 +137,9 @@ func outputNotFoundSentence(
 func detailOf(
 	err error,
 ) map[string]any {
+	if left, ok := errors.AsType[*ProgramLeftError](err); ok {
+		return left.Detail()
+	}
 	if detailed, ok := errors.AsType[detailedError](err); ok {
 		return detailed.Detail()
 	}

@@ -526,6 +526,8 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
+	MockRemnant
+
 	MockRuntimeOrders
 	MockRunning
 

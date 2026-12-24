@@ -40,6 +40,10 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (<-chan domainRuntime.ArrowRuntime, func(), error)
+	RequireEnded(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	MarkOutdated(
 		ctx context.Context,
 		ns domain.Namespace,

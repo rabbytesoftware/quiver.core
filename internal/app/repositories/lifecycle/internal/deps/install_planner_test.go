@@ -207,3 +207,39 @@ func TestRefresh_ARowThatCannotBeRead(
 
 	require.ErrorIs(t, l.deps().Refresh(t.Context(), installJob()), assert.AnError)
 }
+
+func TestPlanInstall_WhatADependencyLeftStillRuns_IsRefusedAtOnce(
+	t *testing.T,
+) {
+	for _, state := range []domain.ArrowState{domain.ArrowStateAbsent, domain.ArrowStateReady} {
+		t.Run(string(state), func(
+			t *testing.T,
+		) {
+			_, _, err := needingWhatStillRuns(state).deps().PlanInstall(t.Context(), "a/app@v1", nil)
+
+			_, _, detail := apperrors.Describe(err)
+			require.ErrorIs(t, err, apperrors.ErrProgramLeft)
+			assert.Equal(t, map[string]any{"namespace": knownDep.String(), "pid": 5000}, detail)
+		})
+	}
+}
+
+func needingWhatStillRuns(
+	state domain.ArrowState,
+) *library {
+	l := newLibrary()
+	l.runtime.GetStateFn = func(
+		context.Context,
+		domain.Namespace,
+	) (domain.ArrowState, error) {
+		return state, nil
+	}
+	l.graph.ResolveFn = planning(models.Plan{{Namespace: knownDep}}, nil)
+	l.runtime.RequireEndedFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		return apperrors.NewProgramLeft(ns, 5000)
+	}
+	return l
+}

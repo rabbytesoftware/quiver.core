@@ -286,6 +286,21 @@ func TestArrowRemove_AStateNobodyCanRead_DoesNotKeepTheArrow(
 	assert.Equal(t, []domain.Namespace{"test/arrow@v1"}, removed)
 }
 
+func TestArrowRemove_WhatItsLastRunLeftStillRuns_IsRefused(
+	t *testing.T,
+) {
+	rt := &ucmocks.MockRuntime{MockRemnant: ucmocks.MockRemnant{RequireEndedFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		return apperrors.NewProgramLeft(ns, 5000)
+	}}}
+
+	err := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, rt).Remove(t.Context(), "test/arrow@v1")
+
+	require.ErrorIs(t, err, apperrors.ErrProgramLeft)
+}
+
 func TestArrowRemove_GetStateError(t *testing.T) {
 	expected := errors.New("state error")
 	rt := &ucmocks.MockRuntime{

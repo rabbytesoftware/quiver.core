@@ -136,7 +136,7 @@ func TestAwaitNextEnd_Unreadable(
 		return nil, assert.AnError
 	}
 	require.ErrorIs(t, l.deps().awaitNextEnd(t.Context(), knownDep, "job-1"), assert.AnError)
-	require.ErrorIs(t, l.deps().awaitOther(t.Context(), knownDep, nil, nil), assert.AnError)
+	require.ErrorIs(t, l.deps().awaitOther(t.Context(), knownDep, "job-1", nil, nil), assert.AnError)
 
 	l.runtime.ListenEndedFn = func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
 		return nil, nil, assert.AnError
@@ -166,4 +166,39 @@ func TestInstallAwaited_WhatTheLastCoreLeftHasEnded_InstallsItAnew(
 	require.NoError(t, l.deps().installAwaited(t.Context(), orderFor(installJob(), knownDep, nil)))
 
 	assert.Equal(t, []domain.Namespace{knownDep, knownDep}, begun)
+}
+
+func TestInstallFailure_OnlyThatInstallsRunSaysThatItFailed(
+	t *testing.T,
+) {
+	last := func(
+		method string,
+		jobID string,
+		outcome domainRuntime.ExecutionOutcome,
+	) *domainRuntime.Return {
+		return &domainRuntime.Return{Method: method, JobID: jobID, Outcome: outcome}
+	}
+	failed, succeeded := domainRuntime.ExecutionOutcomeFailed, domainRuntime.ExecutionOutcomeSuccess
+	tests := map[string]struct {
+		state domain.ArrowState
+		last  *domainRuntime.Return
+		want  error
+	}{
+		"its own install failed":              {domain.ArrowStateAbsent, last(domain.MethodInstall, "job-1", failed), apperrors.ErrStepFailed},
+		"its own install succeeded":           {domain.ArrowStateReady, last(domain.MethodInstall, "job-1", succeeded), nil},
+		"a custom method failed later":        {domain.ArrowStateReady, last("backup", "", failed), nil},
+		"an update of the same job failed":    {domain.ArrowStateReady, last(domain.MethodUpdate, "job-1", failed), nil},
+		"an older job had failed, installed":  {domain.ArrowStateReady, last(domain.MethodInstall, "job-0", failed), nil},
+		"an older job had failed, not there":  {domain.ArrowStateAbsent, last(domain.MethodInstall, "job-0", failed), apperrors.ErrInterrupted},
+		"it was cut off before it had an end": {domain.ArrowStateAbsent, nil, apperrors.ErrInterrupted},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			err := installFailure(domainRuntime.ArrowRuntime{Ref: knownDep, State: tc.state, LastReturn: tc.last}, "job-1")
+
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
 }

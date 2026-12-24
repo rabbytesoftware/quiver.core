@@ -252,3 +252,22 @@ func checkFreshTarget(
 	assert.True(t, began)
 	assert.Equal(t, append(want, "resolve deps", "resolve deps", "begin install"), calls)
 }
+
+func TestCarryOut_AQueuedJobNeedsAnArrowWhoseLastRunStillLives_SaysWhichProgram(
+	t *testing.T,
+) {
+	l := needingWhatStillRuns(domain.ArrowStateAbsent)
+	l.runtime.BeginInstallFn = func(
+		_ context.Context,
+		order domainRuntime.RunOrder,
+	) error {
+		return apperrors.NewProgramLeft(order.Namespace, 5000)
+	}
+
+	err := l.deps().CarryOut(t.Context(), installJob())
+
+	code, sentence, detail := apperrors.Describe(err)
+	assert.Equal(t, apperrors.CodeProgramLeft, code)
+	assert.Contains(t, sentence, "process 5000")
+	assert.Equal(t, map[string]any{"namespace": knownDep.String(), "pid": 5000}, detail)
+}

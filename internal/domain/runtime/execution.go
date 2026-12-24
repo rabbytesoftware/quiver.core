@@ -54,3 +54,11 @@ func (e Execution) StepAtWork() int {
 		return progress.Status == StepStatusRunning
 	}))
 }
+
+func (e Execution) RanThrough() bool {
+	return len(e.Steps) > 0 && !slices.ContainsFunc(e.Steps, func(
+		progress StepProgress,
+	) bool {
+		return !progress.LetsTheRunGoOn()
+	})
+}

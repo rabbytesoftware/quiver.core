@@ -16,6 +16,7 @@ type installAwaiter struct {
 func (a *installAwaiter) awaitOther(
 	ctx context.Context,
 	ns domain.Namespace,
+	jobID string,
 	ended <-chan domainRuntime.ArrowRuntime,
 	refused error,
 ) error {
@@ -29,10 +30,7 @@ func (a *installAwaiter) awaitOther(
 	if rt == nil {
 		return refused
 	}
-	if needsInstall(rt.State) {
-		return installFailure(*rt)
-	}
-	return nil
+	return installFailure(*rt, jobID)
 }
 
 func (a *installAwaiter) awaitEnd(
@@ -45,8 +43,8 @@ func (a *installAwaiter) awaitEnd(
 	if err != nil {
 		return err
 	}
-	if isInstallOf(rt, jobID) {
-		return installFailure(rt)
+	if rt.LastReturn == nil || isInstallOf(rt, jobID) {
+		return installFailure(rt, jobID)
 	}
 	return a.awaitNextEnd(ctx, ns, jobID)
 }
@@ -81,7 +79,7 @@ func (a *installAwaiter) awaitNextEnd(
 		return fmt.Errorf("install of %s: %w", ns, apperrors.ErrInterrupted)
 	}
 	if rt.Execution == nil {
-		return installFailure(*rt)
+		return installFailure(*rt, jobID)
 	}
 	return a.awaitEnd(ctx, ns, jobID, ended)
 }
@@ -90,13 +88,18 @@ func isInstallOf(
 	rt domainRuntime.ArrowRuntime,
 	jobID string,
 ) bool {
-	return rt.LastReturn == nil || rt.LastReturn.JobID == jobID
+	last := rt.LastReturn
+	return last != nil && last.Method == domain.MethodInstall && last.JobID == jobID
 }
 
 func installFailure(
 	rt domainRuntime.ArrowRuntime,
+	jobID string,
 ) error {
-	if rt.LastReturn != nil && !rt.LastReturn.Succeeded() {
+	if isInstallOf(rt, jobID) && rt.LastReturn.Succeeded() {
+		return nil
+	}
+	if isInstallOf(rt, jobID) {
 		return fmt.Errorf("install of %s: %w", rt.Ref, apperrors.ErrStepFailed)
 	}
 	if rt.State == domain.ArrowStateAbsent {

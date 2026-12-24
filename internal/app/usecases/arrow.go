@@ -176,7 +176,10 @@ func (u *arrowUsecase) requireAtRest(
 	if state.IsActive() {
 		return apperrors.ErrStateViolation
 	}
-	return u.refuseBeside(ctx, ns)
+	if err := u.refuseBeside(ctx, ns); err != nil {
+		return err
+	}
+	return u.runtime.RequireEnded(ctx, ns)
 }
 
 func (u *arrowUsecase) refuseBeside(

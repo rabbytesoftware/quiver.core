@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/goodbye"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/later"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -34,7 +34,8 @@ type recovery struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	)
-	goodbyes     goodbye.List
+	goodbyes     later.List[domain.Namespace]
+	finished     later.List[domainRuntime.ArrowRuntime]
 	dependencies map[domain.Namespace]bool
 }
 
@@ -103,6 +104,7 @@ func RecoverTransients(
 	}
 	_ = rows.Wait()
 	close(r.recovered)
+	r.concludeFinished(ctx)
 	r.tellTakenAway(ctx)
 }
 

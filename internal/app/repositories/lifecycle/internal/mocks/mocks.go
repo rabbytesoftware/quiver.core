@@ -209,6 +209,8 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
+	MockRemnant
+
 	PrepareFn        func(ctx context.Context, order domainRuntime.RunOrder) error
 	BeginInstallFn   func(ctx context.Context, order domainRuntime.RunOrder) error
 	BeginExecutionFn func(

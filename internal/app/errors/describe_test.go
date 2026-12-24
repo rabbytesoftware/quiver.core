@@ -58,6 +58,7 @@ func TestDescribe_NamedErrors(
 		"ErrChecksumMismatch":          {apperrors.ErrChecksumMismatch, "checksum_mismatch", "a file is not the one the manifest names"},
 		"ErrReleaseMoved":              {apperrors.ErrReleaseMoved, "release_moved", "the version changed while it was downloaded"},
 		"ErrStepFailed":                {apperrors.ErrStepFailed, "step_failed", "a step of the arrow failed"},
+		"ErrProgramLeft":               {apperrors.ErrProgramLeft, "program_left", "a program of the last run still runs"},
 		"ErrStateUnreadable": {
 			apperrors.ErrStateUnreadable, "state_unreadable", "the state of this arrow can't be read; remove the arrow and add it again",
 		},

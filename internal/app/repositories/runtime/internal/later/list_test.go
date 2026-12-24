@@ -1,18 +1,18 @@
-package goodbye_test
+package later_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/goodbye"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/later"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 func TestList_AreTakenOnce(
 	t *testing.T,
 ) {
-	l := goodbye.List{}
+	l := later.List[domain.Namespace]{}
 	l.Add("a/one@v1")
 	l.Add("a/two@v1")
 

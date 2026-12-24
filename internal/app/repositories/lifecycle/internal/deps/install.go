@@ -105,7 +105,7 @@ func (d *deps) installOnce(
 
 	begun, err := d.beginInstall(ctx, order)
 	if errors.Is(err, apperrors.ErrStateViolation) {
-		return d.awaitOther(ctx, order.Namespace, ended, err)
+		return d.awaitOther(ctx, order.Namespace, order.JobID, ended, err)
 	}
 	if err != nil || !begun {
 		return err

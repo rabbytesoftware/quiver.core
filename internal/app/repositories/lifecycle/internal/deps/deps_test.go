@@ -796,13 +796,12 @@ func checkIdentity(
 	assert.Equal(t, tc.wantAddedFor, addedFor)
 }
 
-// endedWith answers ListenEnded with one finished execution of outcome.
 func endedWith(
 	outcome domainRuntime.ExecutionOutcome,
 ) func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
 	return func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
 		ch := make(chan domainRuntime.ArrowRuntime, 1)
-		ch <- domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Outcome: outcome}}
+		ch <- domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Method: domain.MethodInstall, Outcome: outcome}}
 		return ch, func() {}, nil
 	}
 }

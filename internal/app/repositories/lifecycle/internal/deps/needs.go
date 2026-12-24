@@ -23,11 +23,11 @@ func (d *deps) Needs(
 	return needs
 }
 
-func (d *deps) cataloguedOr(
+func (o *installOrders) cataloguedOr(
 	ctx context.Context,
 	declared domain.Namespace,
 ) domain.Namespace {
-	identity, err := d.arrow.ResolveCatalogued(ctx, declared)
+	identity, err := o.arrow.ResolveCatalogued(ctx, declared)
 	if err != nil {
 		return declared
 	}

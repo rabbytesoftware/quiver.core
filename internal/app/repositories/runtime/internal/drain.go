@@ -219,11 +219,18 @@ func (d *drain) finish(
 	if d.report.superseded {
 		return
 	}
+	d.conclude(ctx, outcome, exec.Left())
+}
+
+func (d *drain) conclude(
+	ctx context.Context,
+	outcome domainRuntime.ExecutionOutcome,
+	left *domainRuntime.Process,
+) {
 	if outcome == domainRuntime.ExecutionOutcomeSuccess {
 		d.stampCatalog(ctx)
 		d.removePrintout(ctx)
 	}
-	left := exec.Left()
 	if !d.end(ctx, outcome, left) {
 		return
 	}

@@ -43,6 +43,7 @@ var (
 	ErrMethodRunning             = errors.New("another method is already running beside the arrow")
 	ErrServiceFailed             = errors.New("a service of the arrow could not be started")
 	ErrOutputNotFound            = errors.New("method has no output")
+	ErrProgramLeft               = errors.New("a program of the last run still runs")
 	ErrStateUnreadable           = errors.New("the state of this arrow can't be read; remove the arrow and add it again")
 	ErrSearchWordsRequired       = errors.New("searching inside an arrow needs words")
 )
