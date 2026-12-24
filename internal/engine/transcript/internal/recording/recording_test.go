@@ -92,6 +92,21 @@ func TestCreate_NameIsTakenByAFolder_Fails(
 	}
 }
 
+func TestCreate_FolderCannotBeWritten_Fails(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	require.NoError(t, os.Chmod(folder, 0o500))
+	probe := os.WriteFile(filepath.Join(folder, "probe"), nil, 0o600)
+	if probe == nil {
+		t.Skip("this account writes wherever it wants")
+	}
+
+	_, _, err := recording.Create(folder, "_execute", "one", half)
+
+	assert.ErrorContains(t, err, "recording: label")
+}
+
 func TestTick_UnderHalfTheLimit_TouchesNothing(
 	t *testing.T,
 ) {

@@ -1,6 +1,7 @@
 package runtimeinternal_test
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"sync"
@@ -57,13 +58,48 @@ func (c seededRow) EmitEvent(
 }
 
 type machine struct {
-	mu     sync.Mutex
-	alive  map[int]bool
-	stuck  bool
-	ended  []int
-	closed []domain.Namespace
-	runs   map[int]*fakeExecution
-	let    chan struct{}
+	mu      sync.Mutex
+	alive   map[int]bool
+	stuck   bool
+	ended   []int
+	closed  []domain.Namespace
+	runs    map[int]*fakeExecution
+	let     chan struct{}
+	prints  *prints
+	resume  func(ctx context.Context, ns domain.Namespace, method, executionID string) string
+	closing bool
+}
+
+type prints struct {
+	calls chan string
+}
+
+func (p *prints) Open(
+	_ context.Context,
+	_ domain.Namespace,
+	method string,
+	executionID string,
+) *os.File {
+	p.calls <- "open " + method + " " + executionID
+	return nil
+}
+
+func (p *prints) LastLines(
+	_ context.Context,
+	_ domain.Namespace,
+	method string,
+	executionID string,
+) string {
+	return "last lines of " + method + " " + executionID
+}
+
+func (p *prints) Close(
+	_ context.Context,
+	_ domain.Namespace,
+	method string,
+	executionID string,
+) {
+	p.calls <- "close " + method + " " + executionID
 }
 
 func (m *machine) wizard() *mocks.Wizard {
@@ -159,7 +195,10 @@ func recoverRow(
 		) {
 			m.closed = append(m.closed, ns)
 		},
-		Await: func() (func(), bool) { return func() { close(m.let) }, true },
+		Await: func() (func(), bool) { return func() { close(m.let) }, !m.closing },
+	}
+	if m.prints != nil {
+		hooks.Printout = m.prints
 	}
 	require.NoError(t, runtimeinternal.RegisterReactions(ax, hooks, w, func(
 		string,
@@ -180,7 +219,7 @@ func recoverRow(
 		) ([]domain.Namespace, error) {
 			return []domain.Namespace{testNs()}, nil
 		},
-		ax, w, runtimeinternal.WithHooks(hooks),
+		ax, w, runtimeinternal.WithHooks(hooks), runtimeinternal.WithResume(m.resume),
 	)
 	ax.WaitPublish()
 	got, err := ax.Get(t.Context(), testNs().String())
@@ -388,4 +427,55 @@ func TestRecover_CoreStopsWhileFollowing_LeavesTheRowRunning(
 	after, err := ax.Get(t.Context(), testNs().String())
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
+}
+
+func TestRecover_CoreIsAlreadyStopping_FollowsNothing(
+	t *testing.T,
+) {
+	m := &machine{alive: map[int]bool{arrowPID: true}, closing: true}
+	row := withProcess(rowOf(domain.ArrowStateRunning, domain.MethodExecute, arrowPID, plainSteps()), false)
+
+	_, got := recoverRow(t, m, row)
+
+	assert.Equal(t, row, got)
+	assert.Empty(t, m.runs)
+}
+
+func TestRecover_TakenBack_KeepsItsOutput(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		state    domain.ArrowState
+		method   string
+		previous string
+		want     string
+	}{
+		"while it was running":  {domain.ArrowStateRunning, "start", "", "start run-1"},
+		"while it was stopping": {domain.ArrowStateStopping, domain.MethodStop, "run-0", "_execute "},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			var asked []string
+			m := &machine{alive: map[int]bool{arrowPID: true}, prints: &prints{calls: make(chan string, 1)}}
+			m.resume = func(
+				_ context.Context,
+				_ domain.Namespace,
+				method string,
+				executionID string,
+			) string {
+				asked = append(asked, method+" "+executionID)
+				return cmp.Or(executionID, tc.previous)
+			}
+
+			_, got := recoverRow(t, m, withProcess(rowOf(tc.state, tc.method, arrowPID, plainSteps()), false))
+			m.runs[arrowPID].close()
+
+			assert.Equal(t, []string{tc.want}, asked)
+			assert.Equal(t, cmp.Or(tc.previous, "run-1"), got.Execution.ID)
+			assert.Equal(t, "close "+got.Execution.Method+" "+got.Execution.ID, <-m.prints.calls)
+		})
+	}
 }
