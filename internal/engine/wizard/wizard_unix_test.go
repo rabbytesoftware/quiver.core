@@ -31,17 +31,26 @@ func patienceIs(
 ) Option {
 	return func(o *options) {
 		o.patience = watchedPatience
-		o.ticker = func(every time.Duration) (<-chan time.Time, func()) {
-			if every != watchedPatience {
-				return wizrt.NewTicker(every)
-			}
-			if !isOver {
-				return nil, func() {}
-			}
-			expired := make(chan time.Time)
-			close(expired)
-			return expired, func() {}
+		o.ticker = tickerWithPatience(isOver)
+	}
+}
+
+func tickerWithPatience(
+	isOver bool,
+) wizrt.Ticker {
+	stop := func() {}
+	return func(
+		every time.Duration,
+	) (<-chan time.Time, func()) {
+		if every != watchedPatience {
+			return wizrt.NewTicker(every)
 		}
+		if !isOver {
+			return nil, stop
+		}
+		expired := make(chan time.Time)
+		close(expired)
+		return expired, stop
 	}
 }
 
@@ -118,6 +127,15 @@ func readerAt(
 	return path
 }
 
+func greetingIn(
+	t *testing.T,
+) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "greeting")
+	require.NoError(t, os.WriteFile(path, []byte("it runs\n"), 0o600))
+	return path
+}
+
 func methodRequest(
 	t *testing.T,
 	method string,
@@ -189,10 +207,10 @@ func TestInstall_StartsTheAppItPutThere_IsNotHeldByIt(
 	require.NoError(t, err)
 	folder, _ := installApp(t, w, home, "github.com/acme/started@v1", "Started")
 	require.NoError(t, os.Remove(filepath.Join(folder, ".quiver-app")))
-	asked := newPipe(t)
+	asked, running := newPipe(t), newPipe(t)
 	program := readerAt(t, filepath.Join(folder, "bin", "app"))
 	req := methodRequest(t, domain.MethodInstall,
-		runStep("'"+program+"' '"+asked.path+"' & exit 0"),
+		runStep("'"+program+"' '"+greetingIn(t)+"' '"+asked.path+"' > '"+running.path+"' & exit 0"),
 		domainstep.NewExposeStep(string(domain.ExposeKindDesktop), "App", "${WORKDIR}/bin/app"))
 	req.WorkDir, req.Namespace = folder, "github.com/acme/started@v1"
 
@@ -200,7 +218,7 @@ func TestInstall_StartsTheAppItPutThere_IsNotHeldByIt(
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
 	require.NotEmpty(t, rec.PIDs)
-	assert.NotEmpty(t, rec.Left)
+	running.hear(t, endOf(t, rec.Left))
 	requireRunningFrom(t, w, program)
 }
 

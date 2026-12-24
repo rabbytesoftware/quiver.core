@@ -356,7 +356,7 @@ A phase that takes longer than its budget is left behind and not waited for. A w
 
 Before all of this `app.Container.Shutdown` stops the look for apps, the version check and the renewal of open ports, so none of them starts something new meanwhile.
 
-Every phase runs even when an earlier one fails, and each gets its own share of the context. A process that refuses to stop would otherwise spend the whole budget in the wizard, and the aggregate would drain on a dead context: it would return at once and leave its last writes to land on a store that is closing.
+Every phase runs even when an earlier one fails, and each gets its share of the time that is left when it begins. A process that refuses to stop would otherwise spend the whole budget in the wizard, and the aggregate would drain on a dead context: it would return at once and leave its last writes to land on a store that is closing.
 
 See [wizard.md § Shutdown](wizard.md#shutdown) and [runtime.md § Shutdown](runtime.md#shutdown) for the engine-side details.
 

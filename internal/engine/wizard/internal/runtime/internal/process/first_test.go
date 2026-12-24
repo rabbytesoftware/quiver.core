@@ -2,15 +2,18 @@ package process
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func numbered(
@@ -130,4 +133,88 @@ func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
 			assert.Equal(t, tc.want, process.isKilled.Load())
 		})
 	}
+}
+
+func TestWait_ItIsStillBeingKilled_IsNotThrough(
+	t *testing.T,
+) {
+	waits := map[string]func(
+		t *testing.T,
+		p *baseProcess,
+	){
+		"who waits for the program": func(
+			t *testing.T,
+			p *baseProcess,
+		) {
+			_ = p.Wait(endingWith(t, shutdown.ErrEnding), unmoved(t))
+		},
+		"who leaves the first process": func(
+			_ *testing.T,
+			p *baseProcess,
+		) {
+			over := make(chan error)
+			close(over)
+			p.leaveFirst(over)
+		},
+	}
+	for name, wait := range waits {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			synctest.Test(t, staysUntilKilled(wait))
+		})
+	}
+}
+
+func staysUntilKilled(
+	wait func(
+		t *testing.T,
+		p *baseProcess,
+	),
+) func(
+	t *testing.T,
+) {
+	return func(
+		t *testing.T,
+	) {
+		killed := make(chan struct{})
+		p := &baseProcess{cmd: exec.CommandContext(t.Context(), "app"), open: openUndying, ended: killed, done: killed, unwatch: isUnderWay}
+		through := make(chan struct{}, 1)
+		go func() {
+			wait(t, p)
+			through <- struct{}{}
+		}()
+		synctest.Wait()
+		require.Empty(t, through)
+
+		close(killed)
+
+		<-through
+	}
+}
+
+func TestCollectFirst_ItIsStillThere_HoldsNobodyUp(
+	t *testing.T,
+) {
+	first := domainRuntime.ProcessID{PID: 7, Birth: "born"}
+	reader, writer := io.Pipe()
+	unwatched := 0
+	p := &baseProcess{cmd: exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$"), exitCode: stillGoing, left: []domainRuntime.ProcessID{first}}
+	p.started.ProcessID = first
+	p.cmd.Stdin = reader
+	p.unwatch = func() bool {
+		unwatched++
+		return unwatched == 1
+	}
+	require.NoError(t, p.cmd.Start())
+
+	p.collectFirst()
+
+	assert.Equal(t, stillGoing, p.ExitCode())
+	assert.Equal(t, 1, unwatched)
+	require.NoError(t, writer.Close())
+}
+
+func isUnderWay() bool {
+	return false
 }
