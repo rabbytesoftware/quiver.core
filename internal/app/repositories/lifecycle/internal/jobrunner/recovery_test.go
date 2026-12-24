@@ -167,10 +167,10 @@ func TestRecovery_AJobOfALaterVersion_FailsAloneAndQuietly(
 	t *testing.T,
 ) {
 	h := newHarness(t)
-	h.enqueue("stage", "known")
-	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "verb", Namespace: nsOf("verb"), Verb: "teleport"}))
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
 	h.runner = jobrunner.New(laterVersionQueue{jobQueue: h.queue}, h.core, performers, h.held)
+	h.enqueue("stage", "known")
+	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "verb", Namespace: nsOf("verb"), Verb: "teleport"}))
 
 	h.start()
 
@@ -189,10 +189,10 @@ func TestRecovery_AVerbWithNothingToRecord_IsDoneWithItsRun(
 ) {
 	h := newHarness(t)
 	h.core.runtimes[nsOf("a")] = succeeded("a")
-	h.enqueue("a")
-	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: plainPerformer{Performer: h.core}}
 	h.runner = jobrunner.New(h.queue, h.core, performers, h.held)
+	h.enqueue("a")
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
 
 	h.start()
 
