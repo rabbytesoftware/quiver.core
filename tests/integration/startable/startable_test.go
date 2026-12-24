@@ -5,6 +5,8 @@ package startable_test
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
@@ -82,6 +85,32 @@ func (s *StartableSuite) TestStartable_InstallThatPlacesAnApp_Starts() {
 
 	s.Equal("success", s.awaitStartEnded(runs))
 	s.Equal([]bool{true, true}, s.listed(tc))
+}
+
+func (s *StartableSuite) TestStartable_StartThatFindsNoApp_IsNotOfferedAgain() {
+	if runtime.GOOS != "linux" {
+		s.T().Skip("the app stays in the arrow's folder on Linux only")
+	}
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	ns := kit.NSFor("quiver-test/places-an-app", "v1")
+	arrows := s.listen(env)
+	s.Require().Equal(http.StatusCreated, tc.Add(ns))
+	s.Require().Equal(http.StatusAccepted, tc.Install(ns, nil))
+	env.WaitForState(s.T(), ns, domain.ArrowStateReady, patience)
+	namespaces, err := paths.NamespacesAt(env.Home)
+	s.Require().NoError(err)
+	s.Require().NoError(os.Remove(filepath.Join(namespaces, filepath.FromSlash(ns), "app")))
+	runs, err := env.Client(s.T()).DialRuntime(ns)
+	s.Require().NoError(err)
+	defer runs.Close()
+
+	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, "execute", nil))
+
+	s.awaitStartable(arrows, ns, false)
+	s.Equal("failed", s.awaitStartEnded(runs))
+	s.Equal([]bool{false, false}, s.listed(tc))
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, "execute", nil))
 }
 
 func (s *StartableSuite) listen(
