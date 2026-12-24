@@ -23,6 +23,9 @@ The full package is `internal/app/`:
 | `errors/` | Shared sentinel errors (`ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrDependentsExist`, `ErrInvalidNamespace`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrMethodNotFound`, `ErrFetchFailed`). The HTTP layer maps these to status codes. |
 | `mocks/` | Cross-cutting test doubles (Asynx aggregates, hub). |
 | `container.go` | Top-level dependency-injection wiring (engines + adapters → repositories → use cases). |
+| `option.go` | The `With*` options `New` takes. |
+| `internal/readmodel/` | Closes the SQLite handles the container opened: on shutdown, and when `New` fails after opening them, so a half-built container leaves no file open. |
+| `internal/legacydevice/` | Opens the `device_store.db` older daemons wrote, when there is one, and closes it and sets it aside once its rows are taken over. |
 
 Inside each repository the layout is:
 
@@ -347,6 +350,8 @@ flowchart TB
     Repos --> DepTree
     Repos --> Netbridge
 ```
+
+`Container.Shutdown(ctx)` goes in one order, and before the event and snapshot stores close, since a write in flight would land on a closed database. Update commits drain first: they write to both aggregates, off either one's queue. Then the repositories shut down. `arrows.db` closes last, here and not in a repository, because the arrow and the graph read models share it and the arrow aggregate's projections feed both. A `New` that fails half way releases what it had opened: the repositories, with the collections database, and the arrows and device handles.
 
 The lifecycle hooks `Container.Start(ctx)` and `Container.Shutdown(ctx)` delegate to the runtime use case so the host process only owns one start / shutdown path.
 

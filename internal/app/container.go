@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -18,6 +17,8 @@ import (
 	adapterSqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
 	"github.com/rabbytesoftware/quiver.core/internal/app/hub"
+	"github.com/rabbytesoftware/quiver.core/internal/app/internal/legacydevice"
+	"github.com/rabbytesoftware/quiver.core/internal/app/internal/readmodel"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/selfarrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
@@ -98,16 +99,6 @@ func (c *Container) promoteRunningBinary(ctx context.Context) {
 	}
 }
 
-// Shutdown drains every aggregate the app layer owns, then closes the arrows
-// read model this container opened. It must run before the event and snapshot
-// stores are closed, otherwise in-flight writes land on a closed database.
-//
-// arrows.db backs both the arrow and the graph read models, so it closes here
-// rather than in either repository — and only once repos.Shutdown has drained
-// the arrow aggregate, since both read models are fed by its projections.
-//
-// Update commits drain first: they write to both aggregates, off either
-// one's own queue.
 func (c *Container) Shutdown(ctx context.Context) error {
 	var errs []error
 
@@ -121,11 +112,11 @@ func (c *Container) Shutdown(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 
-	if err := c.closeArrowsDB(); err != nil {
+	if err := readmodel.Close(c.arrowsDB); err != nil {
 		errs = append(errs, fmt.Errorf("app container: close arrows db: %w", err))
 	}
 
-	if err := c.closeDeviceDB(); err != nil {
+	if err := readmodel.Close(c.deviceDB); err != nil {
 		errs = append(errs, fmt.Errorf("app container: close device db: %w", err))
 	}
 
@@ -158,34 +149,6 @@ func (c *Container) shutdownRepos(ctx context.Context) error {
 	return c.repos.Shutdown(ctx)
 }
 
-func (c *Container) closeArrowsDB() error {
-	if c.arrowsDB == nil {
-		return nil
-	}
-	return adapterSqlite.CloseDB(c.arrowsDB)
-}
-
-func (c *Container) closeDeviceDB() error {
-	if c.deviceDB == nil {
-		return nil
-	}
-	return adapterSqlite.CloseDB(c.deviceDB)
-}
-
-// discardDB releases a read-model handle opened by a New that failed afterwards,
-// so a half-built container never leaves a SQLite file open with no owner.
-func discardDB(db *gormdb.DB) {
-	if db == nil {
-		return
-	}
-	if err := adapterSqlite.CloseDB(db); err != nil {
-		slog.Warn("app container: close db after failed construction", "err", err)
-	}
-}
-
-// discardRepos releases everything a successfully built repositories.Container
-// owns — including the collections database it opened — plus the arrows and
-// device handles this container opened itself.
 func discardRepos(repos *repositories.Container, arrowsDB, deviceDB *gormdb.DB) {
 	ctx, cancel := context.WithTimeout(context.Background(), shutdown.DiscardTimeout)
 	defer cancel()
@@ -193,63 +156,10 @@ func discardRepos(repos *repositories.Container, arrowsDB, deviceDB *gormdb.DB) 
 	if err := repos.Shutdown(ctx); err != nil {
 		slog.Warn("app container: release repositories after failed construction", "err", err)
 	}
-	discardDB(arrowsDB)
-	discardDB(deviceDB)
+	readmodel.Discard(arrowsDB)
+	readmodel.Discard(deviceDB)
 }
 
-type appOpts struct {
-	homeDir              string
-	version              string
-	commit               string
-	channel              string
-	stop                 func()
-	versionCheckInterval *time.Duration
-}
-
-type Option func(*appOpts)
-
-// WithHomeDir overrides the home directory used for path resolution.
-func WithHomeDir(dir string) Option {
-	return func(o *appOpts) { o.homeDir = dir }
-}
-
-// WithVersion sets the running build's own version, used to register this
-// daemon into its own arrow catalog on boot. See selfarrow.EnsureRegistered.
-func WithVersion(v string) Option {
-	return func(o *appOpts) { o.version = v }
-}
-
-// WithCommit sets the full hash of the commit the running build came from,
-// recorded against this daemon's own catalog row on boot.
-func WithCommit(c string) Option {
-	return func(o *appOpts) { o.commit = c }
-}
-
-// WithChannel sets the release channel the running build was published under.
-// An explicit self_update_channel config still wins. See selfarrow.Channel.
-func WithChannel(c string) Option {
-	return func(o *appOpts) { o.channel = c }
-}
-
-// WithStop hands the container the daemon's own cancellation, the one
-// POST /v0/system/shutdown triggers.
-func WithStop(stop func()) Option {
-	return func(o *appOpts) { o.stop = stop }
-}
-
-// WithVersionCheckInterval overrides arrows.version_check_interval, the
-// period of the installed rows' version check; zero turns it off.
-func WithVersionCheckInterval(d time.Duration) Option {
-	return func(o *appOpts) { o.versionCheckInterval = &d }
-}
-
-// New constructs Arrow, Runtime, and Quiver usecases wired to the provided engine
-// and adapter containers. Callers are responsible for opening and managing the event stores.
-//
-// This function sits close to golangci-lint's funlen limit (100 lines) after
-// listRuntimeAggregates was extracted out of it to fix a violation the
-// feature/cli merge introduced. The next addition here is likely to trip it
-// again — extract another helper rather than letting this grow further.
 func New(
 	engines *engine.Container,
 	adapters *adapter.Container,
@@ -289,7 +199,7 @@ func New(
 
 	axPairingCode, axDevice, deviceDB, err := newAuthStores(adapters, storePath)
 	if err != nil {
-		discardDB(db)
+		readmodel.Discard(db)
 		return nil, err
 	}
 
@@ -318,12 +228,12 @@ func New(
 		repoOptions(cfg)...,
 	)
 	if err != nil {
-		discardDB(db)
-		discardDB(deviceDB)
+		readmodel.Discard(db)
+		readmodel.Discard(deviceDB)
 		return nil, fmt.Errorf("app container: repositories: %w", err)
 	}
 
-	deviceDB = retireLegacyDeviceDB(deviceDB, storePath)
+	deviceDB = legacydevice.Retire(deviceDB, storePath)
 
 	if err := repos.RegisterHubProjections(h); err != nil {
 		discardRepos(repos, db, deviceDB)
@@ -377,16 +287,6 @@ func assemble(
 	}
 }
 
-func repoOptions(
-	cfg appOpts,
-) []repositories.Option {
-	var opts []repositories.Option
-	if cfg.versionCheckInterval != nil {
-		opts = append(opts, repositories.WithVersionCheckInterval(*cfg.versionCheckInterval))
-	}
-	return opts
-}
-
 // resolveStorePath mirrors every other homeDir/homeDirAt path pair in this
 // codebase: an empty homeDir means no override, so it resolves against the
 // process home instead of the empty string literally.
@@ -416,12 +316,6 @@ func listRuntimeAggregates(
 	}
 }
 
-// newAuthStores builds the pairing-code and device asynx instances plus the
-// device read-model's own db file (separate from arrows.db per CLAUDE.md
-// §4.6 — never point two asynx instances at the same store). The device
-// asynx instance succeeding but its db file failing to open would otherwise
-// leak that instance with nothing to release it; both are cheap to construct
-// so failing either one is reported as a single error rather than half-built.
 func newAuthStores(
 	adapters *adapter.Container,
 	storePath string,
@@ -436,7 +330,7 @@ func newAuthStores(
 		return nil, nil, nil, fmt.Errorf("app container: asynx device: %w", err)
 	}
 
-	deviceDB, err := openLegacyDeviceDB(storePath)
+	deviceDB, err := legacydevice.Open(storePath)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -498,40 +392,4 @@ func newAsynx[T any](
 			slog.ErrorContext(ctx, "asynx publish failed; event is durable but was not delivered",
 				"aggregate", evt.AggregateID, "event", evt.EventName, "version", evt.Version, "err", err)
 		}), s.Events)
-}
-
-const legacyDeviceDBFile = "device_store.db"
-
-func openLegacyDeviceDB(
-	storePath string,
-) (*gormdb.DB, error) {
-	path := filepath.Join(storePath, legacyDeviceDBFile)
-	_, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("app container: stat device db: %w", err)
-	}
-	db, err := adapterSqlite.OpenDB(path)
-	if err != nil {
-		return nil, fmt.Errorf("app container: open device db: %w", err)
-	}
-	return db, nil
-}
-
-func retireLegacyDeviceDB(
-	db *gormdb.DB,
-	storePath string,
-) *gormdb.DB {
-	if db == nil {
-		return nil
-	}
-	err := adapterSqlite.CloseDB(db)
-	if err != nil {
-		slog.WarnContext(context.Background(), "app container: close legacy device db", "err", err)
-		return nil
-	}
-	adapterSqlite.SetAsideLegacyFile(filepath.Join(storePath, legacyDeviceDBFile))
-	return nil
 }
