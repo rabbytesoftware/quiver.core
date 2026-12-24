@@ -1,10 +1,31 @@
 WORKING checks of ffc822eb (claude/atlantis-corejoin); preparing the switching
-2026-12-24T23:43:41Z
+2026-12-24T23:44:13Z
 
 Open question
 - On which branch does the switching go? I'd make claude/atlantis-corejoin-switch from claude/atlantis-corejoin-downloads, as the downloads got one of their own on top of the output, so that each is a pull request by itself. Until this is answered the join stays on this machine. A first try of 0d4b9d51 on 526aa11d has about 100 files in conflict, because the switching stands on the downloads of 3313fd10.
 
 Report, code only.
+
+Join: downloads, on claude/atlantis-corejoin-downloads
+432e2fdb merged on 2b022e23 as f3c684fc, 030ee638 as d0752e75, the output at 6ea4305c (ffc822eb) as 74f003c6; 526aa11d on top.
+
+Decided
+- Recovery asks `Living` first, whether anybody of a program lives, and `Successor` only when nobody does: who goes on in its place. `Living` answers only while somebody known is still in the group, `Successor` has the strict check.
+- What a run left of an arrow's app is recorded on each way a run can end now: when Core sees the end, and in recovery when it is concluded, failed or cut off; after the catalogue is stamped, before the row leaves its state.
+- An update or uninstall that was cut off leaves its arrow `ready` now, as a failed one does. So a missing app is recorded as missing, by the rule of a failed run. Before the join it became "not known", which would offer a start that can't work. `RunInterrupted` is gone; commands.md and runtime.md say the new rule.
+- The refusal of a start without an app is in the assembler as the downloads have it, with run orders.
+- Shares of a shutdown have one owner, core/shutdown: the runner and the containers only name their parts.
+- TestBegin_OneRunIsAssembledAndBegunBeforeTheNext, from the downloads, mixed up its two begins: 43 of 97 stress runs of 20 failed at 432e2fdb, 0 of 69 now.
+- No test of either side is lost; two were renamed or folded into tables. A second reader found no fault in the code; the documents it named are corrected.
+
+Checks on d0752e75
+- gofmt, build, vet for the three systems and the integration tag, golangci-lint from 62dbe360 (0 findings), build-docs (no difference): clean.
+- go test ./...: 306 packages passed, engine/netbridge failed for want of IPv6. go test -race on all 92 packages that changed, lifecycle, runtime and wizard among them: passed. tests/integration with -race: 24 passed, none from the cache.
+- test-coverage in golang:1.26-alpine as root: 306 packages passed, the same one failed; 97.1 % in all.
+- 526aa11d has only build, vet and the unit tests of app and core so far; its full checks follow those of ffc822eb.
+
+Not done or not certain
+- Files over 500 lines that came with the downloads (among them recoverer_test.go, drain_test.go, harness_test.go in runtime/internal) aren't split.
 
 Based on 1cb0fd57, the tip of claude/atlantis-startable: 5f628b8e plus one commit that changes two test files.
 
