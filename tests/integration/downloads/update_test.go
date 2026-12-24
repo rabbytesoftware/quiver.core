@@ -1,0 +1,40 @@
+//go:build integration
+
+package downloads_test
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/tests/kit"
+)
+
+const stateDeadline = 120 * time.Second
+
+func (s *DownloadsSuite) TestUpdate_TheAppRunsWhileItsUpdateDownloads() {
+	files := kit.NewFileServer(s.T())
+	content := contentOf("update")
+	url, release := files.ServeHalf("update.bin", content)
+	env := s.NewEnv()
+	quiver := env.CLIClient(s.T())
+	ns := s.addArrow(env, "running", updating(fetchStep(url, "update.bin")))
+	installed := kit.Begin(s.T(), quiver, ns, "install")
+	s.Require().Equal("done", kit.WaitForJob(s.T(), quiver, installed, kit.Finished).Stage)
+	s.Require().Equal(http.StatusAccepted, env.TypedClient(s.T()).Execute(ns, "execute", nil))
+	env.WaitForState(s.T(), ns, domain.ArrowStateRunning, stateDeadline)
+	storer, _ := s.Repos.Get("quiver-test/running")
+	s.Repos.Mutate(func() { kit.MoveTagToNewCommit(s.T(), storer, "v1") })
+
+	jobID := kit.Begin(s.T(), quiver, ns, "update")
+	kit.WaitReceived(s.T(), quiver, jobID, len(content)/2)
+
+	runtime, err := quiver.GetRuntime(s.T().Context(), ns)
+	s.Require().NoError(err)
+	s.Equal(string(domain.ArrowStateRunning), runtime.State)
+	release()
+	job := kit.WaitForJob(s.T(), quiver, jobID, kit.Finished)
+	s.Equal("done", job.Stage, "%+v", job.Failure)
+	updated, _ := s.installedFile(env.Home, "update.bin")
+	s.Equal(kit.DigestOf(content), kit.DigestOf(updated))
+}

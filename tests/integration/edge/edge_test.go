@@ -66,6 +66,7 @@ func (s *EdgeSuite) TestEdge_RemoveWhileInstalling() {
 	s.Equal(http.StatusCreated, tc.Add(ns))
 	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
 
+	env.WaitForState(s.T(), ns, domain.ArrowStateInstalling, 120*time.Second)
 	resp2 := c.Remove(ns)
 	defer resp2.Body.Close()
 	s.GreaterOrEqual(resp2.StatusCode, 400)

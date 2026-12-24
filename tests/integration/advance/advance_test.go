@@ -466,7 +466,7 @@ func (s *AdvanceSuite) TestAdvance_LegacyZeroKindRow_ActsAsPin() {
 	s.Empty(items)
 }
 
-func (s *AdvanceSuite) TestAdvance_SecondUpdateWhileFirstRuns_IsRejected() {
+func (s *AdvanceSuite) TestAdvance_SecondUpdateWhileFirstRuns_IsTheSameJob() {
 	f := s.rollingFixture()
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
@@ -476,11 +476,10 @@ func (s *AdvanceSuite) TestAdvance_SecondUpdateWhileFirstRuns_IsRejected() {
 	moved := s.moveTag(f, "nightly")
 
 	s.touchWorkFile(env, ns, holdFile)
-	s.update(tc, ns)
+	first := kit.Begin(s.T(), env.CLIClient(s.T()), ns, domain.MethodUpdate)
 	env.WaitForState(s.T(), ns, domain.ArrowStateUpdating, wait)
 
-	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, nil),
-		"one row runs one update bracket at a time")
+	s.Equal(first, kit.Begin(s.T(), env.CLIClient(s.T()), ns, domain.MethodUpdate))
 
 	s.touchWorkFile(env, ns, releaseFile)
 	s.waitAdvanced(tc, ns, moved)

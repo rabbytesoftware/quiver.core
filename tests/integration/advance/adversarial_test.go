@@ -141,9 +141,6 @@ func (s *AdvanceSuite) TestAdversarial_NewerReleaseRecordedDuringUpdate_StaysOff
 	s.Equal(string(domain.ArrowStateOutdated), after.State, "the runtime badge must show v1.4.0 is ahead")
 }
 
-// A branch pin written with the refs/heads/ escape (the documented way to
-// follow a branch that shares its name with a tag) must be able to commit
-// an update: the commit's re-check must read the branch, not the tag.
 func (s *AdvanceSuite) TestAdversarial_EscapedBranchPin_SameNameTag_UpdateCommits() {
 	manifest := s.stableManifest()
 	f := s.newFixture("stable-tool", "v1.0.0", manifest)
@@ -172,8 +169,8 @@ func (s *AdvanceSuite) TestAdversarial_EscapedBranchPin_SameNameTag_UpdateCommit
 	s.Require().NotNil(available, "the branch moved")
 	s.Require().Equal(moved, available.Commit)
 
-	s.update(tc, ns)
-	s.runtimeSettled(env, ns)
+	quiver := env.CLIClient(s.T())
+	kit.WaitForJob(s.T(), quiver, kit.Begin(s.T(), quiver, ns, domain.MethodUpdate), kit.Finished)
 	s.Equal([]string{"master"}, s.updateRuns(env, ns), "the update steps ran")
 
 	after := s.detail(tc, ns)
@@ -400,8 +397,6 @@ func (s *AdvanceSuite) TestAdversarial_TwoSelectorsUpdatedAtOnce() {
 	s.Equal([]string{"v1.3.0"}, s.updateRuns(env, constraintNS))
 }
 
-// Concurrent updates and checks of one row: exactly one update runs, the
-// others are refused or no-ops, and the row ends current.
 func (s *AdvanceSuite) TestAdversarial_ConcurrentUpdatesAndChecks_OneRuns() {
 	f := s.rollingFixture()
 	env := s.NewEnv()
@@ -414,28 +409,30 @@ func (s *AdvanceSuite) TestAdversarial_ConcurrentUpdatesAndChecks_OneRuns() {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	statuses := map[int]int{}
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			var status int
-			if i%2 == 0 {
-				status = tc.Execute(ns, domain.MethodUpdate, nil)
-			} else {
-				_, status = tc.CheckAvailable(ns)
-			}
-			mu.Lock()
-			statuses[status]++
-			mu.Unlock()
-		}()
+	count := func(status int) {
+		mu.Lock()
+		defer mu.Unlock()
+		statuses[status]++
+	}
+	for range 4 {
+		wg.Go(func() { count(tc.Execute(ns, domain.MethodUpdate, nil)) })
+		wg.Go(func() { count(checkStatus(tc, ns)) })
 	}
 	wg.Wait()
-	s.Equal(1, statuses[http.StatusAccepted], "exactly one update begins: %v", statuses)
+	s.Positive(statuses[http.StatusAccepted], "%v", statuses)
 	for status := range statuses {
 		s.Less(status, 500, "no concurrent call may fail with a server error: %v", statuses)
 	}
 	s.waitAdvanced(tc, ns, moved)
 	s.Equal([]string{"nightly"}, s.updateRuns(env, ns))
+}
+
+func checkStatus(
+	tc *kit.TypedClient,
+	ns string,
+) int {
+	_, status := tc.CheckAvailable(ns)
+	return status
 }
 
 // A second update requested after the first one's steps ended but before its

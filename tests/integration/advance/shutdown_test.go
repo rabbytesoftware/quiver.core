@@ -134,10 +134,6 @@ func (s *AdvanceSuite) TestAdvance_GracefulShutdownMidCommit_LandsBeforeCloseRet
 	s.Equal([]string{"nightly"}, s.updateRuns(restarted, ns), "no update step runs again")
 }
 
-// Nothing survives a daemon that dies mid-commit, so nothing can be waited
-// for. The row stays consistently outdated at what it had installed, and the
-// next update runs the update steps again and advances it: the documented
-// worst case is an extra update, never a missed one.
 func (s *AdvanceSuite) TestAdvance_DaemonDiesMidCommit_NextUpdateRunsAgain() {
 	f := s.rollingFixture()
 	installed := s.tagCommit(f, "nightly")
@@ -157,6 +153,12 @@ func (s *AdvanceSuite) TestAdvance_DaemonDiesMidCommit_NextUpdateRunsAgain() {
 	s.Require().NotNil(stale.Available, "the row stays outdated")
 	s.Equal(moved, stale.Available.Commit)
 	s.True(stale.Outdated)
+	queue, err := restarted.CLIClient(s.T()).Downloads(s.T().Context())
+	s.Require().NoError(err)
+	s.Require().NotEmpty(queue.Jobs)
+	for _, job := range queue.Jobs {
+		s.Equal("done", job.Stage, "%s: the run of the job ended well before the daemon died", job.Verb)
+	}
 
 	s.update(tc, ns)
 	s.waitAdvanced(tc, ns, moved)
