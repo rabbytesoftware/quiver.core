@@ -112,7 +112,7 @@ func TestStop_AsksOnlyTheCoreTheCLIStarted(
 		"started by the CLI":      {recorded: own, home: hold, status: http.StatusOK, body: accepted, asked: shutdown, says: "<nil>"},
 		"somebody else's":         {recorded: "1", home: hold, status: http.StatusOK, body: accepted, asked: []string{}, says: "<nil>"},
 		"no number":               {recorded: "what", home: hold, status: http.StatusOK, body: accepted, asked: []string{}, says: "<nil>"},
-		"an earlier version":      {recorded: "77", home: nobody, status: http.StatusOK, body: accepted, asked: []string{}, stays: true, says: "isn't stopped; end process 77"},
+		"an earlier version":      {recorded: "77", home: nobody, status: http.StatusOK, body: accepted, asked: []string{}, stays: true, says: "isn't stopped; if process 77 is Core, end it"},
 		"it held it once":         {recorded: "what", home: holdNoLonger, status: http.StatusOK, body: accepted, asked: []string{}, stays: true, says: daemon.ErrEarlierCore.Error()},
 		"another home's":          {recorded: own, home: holdAnotherHome, status: http.StatusOK, body: accepted, asked: []string{}, stays: true, says: "<nil>"},
 		"it refuses to shut down": {recorded: own, home: hold, status: http.StatusUnprocessableEntity, body: refused, asked: shutdown, stays: true, says: "no stop function"},

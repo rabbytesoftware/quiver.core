@@ -54,7 +54,7 @@ func (m *Manager) earlier() error {
 	if err != nil {
 		return ErrEarlierCore
 	}
-	return fmt.Errorf("%w; end process %d, and the next command starts this version", ErrEarlierCore, started)
+	return fmt.Errorf("%w; if process %d is Core, end it, and the next command starts this version", ErrEarlierCore, started)
 }
 
 func (m *Manager) holder() (int, error) {
