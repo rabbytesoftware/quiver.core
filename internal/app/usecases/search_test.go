@@ -465,6 +465,7 @@ func TestSearch_Extensions(
 	const crowbar = domain.Namespace("github.com/char2cs/crowbar")
 	jira := catalogHit("github.com/acme/jira", "jira", "v1")
 	jira.Metadata.Extends = &domain.Extends{Arrow: crowbar, Type: "theme"}
+	jira.Versions = []domain.Arrow{jira.Metadata}
 	arrows := &ucmocks.MockArrow{SearchFn: func(context.Context, models.SearchQuery) ([]models.CatalogHit, error) {
 		return []models.CatalogHit{jira}, nil
 	}}

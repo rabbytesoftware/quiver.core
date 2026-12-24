@@ -246,6 +246,8 @@ func TestStorage_Search_ExtensionsOfOneArrow(
 	seedSearchable(t, s, "github.com/user/theme@v1.0.0", extends(crowbar, "theme"))
 	seedSearchable(t, s, "github.com/user/plugin@v1.0.0", extends(crowbar, "extension"))
 	seedSearchable(t, s, "github.com/user/forked@v1.0.0", extends("github.com/fork/crowbar", "theme"))
+	seedSearchable(t, s, "github.com/user/mixed@v1.0.0", extends(crowbar, "theme"))
+	seedSearchable(t, s, "github.com/user/mixed@v2.0.0", nil)
 	testCases := []struct {
 		name  string
 		query storage.Query
@@ -254,14 +256,14 @@ func TestStorage_Search_ExtensionsOfOneArrow(
 		{
 			name:  "every arrow",
 			query: storage.Query{Text: "chromium"},
-			want:  []domain.Namespace{"github.com/user/forked", "github.com/user/plugin", "github.com/user/theme", "github.com/user/whole"},
+			want:  []domain.Namespace{"github.com/user/forked", "github.com/user/mixed", "github.com/user/plugin", "github.com/user/theme", "github.com/user/whole"},
 		},
 		{
 			name:  "of a parent",
 			query: storage.Query{Text: "chromium", Extends: crowbar},
-			want:  []domain.Namespace{"github.com/user/plugin", "github.com/user/theme"},
+			want:  []domain.Namespace{"github.com/user/mixed", "github.com/user/plugin", "github.com/user/theme"},
 		},
-		{name: "of a type", query: storage.Query{Text: "chromium", Extends: crowbar, ExtensionType: "theme"}, want: []domain.Namespace{"github.com/user/theme"}},
+		{name: "of a type", query: storage.Query{Text: "chromium", Extends: crowbar, ExtensionType: "theme"}, want: []domain.Namespace{"github.com/user/mixed", "github.com/user/theme"}},
 		{name: "of a parent without any", query: storage.Query{Text: "chromium", Extends: "github.com/user/whole"}},
 	}
 	for _, tc := range testCases {

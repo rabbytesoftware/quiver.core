@@ -7,6 +7,10 @@ import (
 )
 
 type MockArrowExtensions struct {
+	VersionsFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Arrow, error)
 	ParentVersionsFn func(
 		ctx context.Context,
 		parent domain.Namespace,
@@ -15,6 +19,16 @@ type MockArrowExtensions struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, bool)
+}
+
+func (m *MockArrowExtensions) Versions(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	if m.VersionsFn == nil {
+		return nil, nil
+	}
+	return m.VersionsFn(ctx, ns)
 }
 
 func (m *MockArrowExtensions) ParentVersions(
