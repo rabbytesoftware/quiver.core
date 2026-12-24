@@ -52,20 +52,17 @@ func TestRenewal_StopsWithItsContext(
 	require.NoError(t, r.Stop(context.Background()))
 }
 
-func TestRenewal_StartsAgainAfterStop(
+func TestRenewal_StoppedBeforeItStarted_NeverStarts(
 	t *testing.T,
 ) {
-	renewed := make(chan struct{})
 	r := renewal.New(
-		func(context.Context) { renewed <- struct{}{} },
+		func(context.Context) { t.Error("renewed after Stop") },
 		func() (<-chan time.Time, func()) { return nil, func() {} },
 	)
 
-	r.Start(context.Background())
-	<-renewed
 	require.NoError(t, r.Stop(context.Background()))
 	r.Start(context.Background())
-	<-renewed
+
 	require.NoError(t, r.Stop(context.Background()))
 }
 

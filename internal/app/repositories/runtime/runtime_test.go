@@ -1442,14 +1442,12 @@ func reserveOpen(
 	require.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
 }
 
-func TestStopRenewal_IsNotUndoneByAStartStillClosingPorts(
+func TestStopRenewal_IsToldToThePorts(
 	t *testing.T,
 ) {
-	h := hostServer(t, &mocks.Netbridge{})
+	h := hostServer(t, &mocks.Netbridge{StopRenewalErr: assert.AnError})
 
-	require.NoError(t, h.repo.StopRenewal(t.Context()))
-	h.repo.Start(t.Context())
-	require.NoError(t, h.repo.Shutdown(t.Context()))
+	require.ErrorIs(t, h.repo.StopRenewal(t.Context()), assert.AnError)
 
 	assert.Equal(t, []string{"stop renewal"}, h.ports.Calls())
 }

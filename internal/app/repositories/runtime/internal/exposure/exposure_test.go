@@ -163,9 +163,7 @@ func TestStopRenewal_SaysWhenItHasNotEnded(
 	e := exposure.New(ports, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) { return nil, nil })
 
 	require.ErrorIs(t, e.StopRenewal(t.Context()), context.DeadlineExceeded)
-	e.Recover(t.Context(), nil)
 
-	require.NoError(t, e.Stop(t.Context()))
 	assert.Equal(t, []string{"stop renewal"}, ports.Calls())
 }
 

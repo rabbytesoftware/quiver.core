@@ -41,9 +41,8 @@ type router struct {
 	now       func() time.Time
 	turn      sync.Mutex
 	found     []strategies.Strategy
-	asking    sync.WaitGroup
+	asking    shutdown.Group
 	mu        sync.Mutex
-	stopped   bool
 	openUntil map[int]time.Time
 }
 
@@ -56,6 +55,7 @@ func New(
 		discover:  discover,
 		lease:     lease,
 		now:       now,
+		asking:    shutdown.NewGroup(),
 		openUntil: make(map[int]time.Time),
 	}
 }
@@ -92,7 +92,7 @@ func (r *router) ask(
 	ctx, cancel := context.WithTimeout(ctx, exchangeTimeout)
 	defer cancel()
 	answer := make(chan error, 1)
-	if !r.begin(func() { answer <- r.inTurn(ctx, exchange) }) {
+	if !r.asking.Go(ctx, func(ctx context.Context) { answer <- r.inTurn(ctx, exchange) }) {
 		return ErrRefused
 	}
 	select {
@@ -101,18 +101,6 @@ func (r *router) ask(
 	case <-ctx.Done():
 		return errors.Join(ErrRefused, ctx.Err())
 	}
-}
-
-func (r *router) begin(
-	exchange func(),
-) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.stopped {
-		return false
-	}
-	r.asking.Go(exchange)
-	return true
 }
 
 func (r *router) inTurn(
@@ -173,14 +161,7 @@ func (r *router) IsOpen(
 func (r *router) Stop(
 	ctx context.Context,
 ) error {
-	r.refuse()
-	return shutdown.WaitFor(ctx, r.asking.Wait)
-}
-
-func (r *router) refuse() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.stopped = true
+	return r.asking.Stop(ctx)
 }
 
 func (r *router) forget(

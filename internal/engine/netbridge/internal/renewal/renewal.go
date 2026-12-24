@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 )
 
 type Renewal interface {
@@ -16,56 +18,34 @@ type Renewal interface {
 }
 
 type renewal struct {
-	renew  func(ctx context.Context)
-	ticker func() (ticks <-chan time.Time, stop func())
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	done   chan struct{}
+	renew    func(ctx context.Context)
+	ticker   func() (ticks <-chan time.Time, stop func())
+	starting sync.Once
+	rounds   shutdown.Group
 }
 
 func New(
 	renew func(ctx context.Context),
 	ticker func() (ticks <-chan time.Time, stop func()),
 ) Renewal {
-	return &renewal{renew: renew, ticker: ticker}
+	return &renewal{renew: renew, ticker: ticker, rounds: shutdown.NewGroup()}
 }
 
 func (r *renewal) Start(
 	ctx context.Context,
 ) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.cancel != nil {
-		return
-	}
-	ctx, r.cancel = context.WithCancel(ctx)
-	r.done = make(chan struct{})
-	go r.run(ctx, r.done)
+	r.starting.Do(func() { r.rounds.Go(ctx, r.run) })
 }
 
 func (r *renewal) Stop(
 	ctx context.Context,
 ) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.cancel == nil {
-		return nil
-	}
-	r.cancel()
-	select {
-	case <-r.done:
-		r.cancel = nil
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return r.rounds.Stop(ctx)
 }
 
 func (r *renewal) run(
 	ctx context.Context,
-	done chan<- struct{},
 ) {
-	defer close(done)
 	ticks, stop := r.ticker()
 	defer stop()
 	r.renew(ctx)

@@ -31,7 +31,7 @@ Defined in `netbridge.go`:
 | `Ports(ctx, owner) ([]ReservedPort, error)` | What the owner holds, by number. `Open` is true only while the router has said yes and the lease it granted hasn't run out. |
 | `Reassign(ctx, from, to) error` | Moves every port of one owner to another, with its number, its name and whether it is open. The router isn't asked: nothing changes for it. |
 | `Forwards() bool` | Whether this Quiver opens ports at all (`netbridge.enabled`). |
-| `StartRenewal(ctx)` / `StopRenewal(ctx) error` | Start and stop asking the router again for every open port. Starting twice is one renewal; stopping interrupts the round in progress and waits until it has ended, for as long as its context lasts. |
+| `StartRenewal(ctx)` / `StopRenewal(ctx) error` | Start and stop asking the router again for every open port. Starting twice is one renewal, and one that was stopped doesn't start again; stopping interrupts the round in progress and waits until it has ended, for as long as its context lasts. |
 | `Shutdown(ctx) error` | Stops the renewal, drains the aggregates and closes the read model it opened. Ports stay open on the router: an arrow outlives Core. |
 
 A router that refuses is never an error of `Expose` or `Release`: it is logged, and shows as `Open: false` in `Ports`. What they return is a failure to read or record.
