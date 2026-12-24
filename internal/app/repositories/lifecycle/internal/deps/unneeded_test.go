@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -36,9 +35,8 @@ type retiring struct {
 
 func (r *retiring) arrow() *mocks.MockArrow {
 	return &mocks.MockArrow{
-		ListFn: func(context.Context, *bool) ([]models.ArrowView, error) {
-			view := models.ArrowView{Versions: []models.VersionView{{Namespace: nightlyRow}}}
-			return []models.ArrowView{view}, r.catalogErr
+		ListRowsFn: func(context.Context) ([]domain.Namespace, error) {
+			return []domain.Namespace{nightlyRow}, r.catalogErr
 		},
 		ResolveCataloguedFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, error) {
 			return ns, r.nameErr

@@ -21,11 +21,16 @@ type refusedBrackets struct {
 	err error
 }
 
-func (b refusedBrackets) Open(context.Context, domain.Namespace) (func(), error) {
+func (b refusedBrackets) Open(
+	context.Context,
+	domain.Namespace,
+) (func(), error) {
 	return nil, b.err
 }
 
-func TestRuntimeInstall_BracketRefused_BeginsNothing(t *testing.T) {
+func TestRuntimeInstall_BracketRefused_BeginsNothing(
+	t *testing.T,
+) {
 	boom := errors.New("boom")
 	dep := domain.Namespace("github.com/user/dep@stable")
 
@@ -59,9 +64,9 @@ func TestRuntimeInstall_BracketRefused_BeginsNothing(t *testing.T) {
 	}
 }
 
-// A dependency read again under its bracket may already be installing, or
-// unreadable: either way nothing begins.
-func TestInstallOneDep_StateUnderTheBracket(t *testing.T) {
+func TestInstallOneDep_StateUnderTheBracket(
+	t *testing.T,
+) {
 	boom := errors.New("boom")
 
 	testCases := []struct {
@@ -109,7 +114,9 @@ func TestInstallOneDep_StateUnderTheBracket(t *testing.T) {
 	}
 }
 
-func TestRuntimeVerbs_UnresolvedNamespace_BeginNothing(t *testing.T) {
+func TestRuntimeVerbs_UnresolvedNamespace_BeginNothing(
+	t *testing.T,
+) {
 	a := &mocks.MockArrow{
 		ResolveCataloguedFn: func(context.Context, domain.Namespace) (domain.Namespace, error) {
 			return "", assert.AnError
@@ -133,7 +140,9 @@ func TestRuntimeVerbs_UnresolvedNamespace_BeginNothing(t *testing.T) {
 	assert.False(t, began)
 }
 
-func TestRuntimeOnEnded_Update_HandsOverToTheSettling(t *testing.T) {
+func TestRuntimeOnEnded_Update_HandsOverToTheSettling(
+	t *testing.T,
+) {
 	uc := newUC(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{})
 	ended := domainRuntime.ArrowRuntime{
 		Ref:        rollingRow,
@@ -145,13 +154,9 @@ func TestRuntimeOnEnded_Update_HandsOverToTheSettling(t *testing.T) {
 	assert.Equal(t, []domainRuntime.ArrowRuntime{ended}, uc.updatesEnded)
 }
 
-// An install acts on the freshest target of the row's selector: a row nothing
-// is installed from, with a release a check found ahead of it, is judged again
-// against the remote and advanced to what stands ahead now, so ${REF} and
-// Resolved name it. A re-check that cannot reach the remote falls back to the
-// recorded release, and a target that cannot be read never blocks the install
-// of what the row records.
-func TestRuntimeInstall_AbsentRowWithAvailable_InstallsTheTarget(t *testing.T) {
+func TestRuntimeInstall_AbsentRowWithAvailable_InstallsTheTarget(
+	t *testing.T,
+) {
 	recorded := &domain.Available{Ref: "v1.1.0", Commit: "c2"}
 	fresher := &domain.Available{Ref: "v1.2.0", Commit: "c3"}
 	boom := errors.New("boom")

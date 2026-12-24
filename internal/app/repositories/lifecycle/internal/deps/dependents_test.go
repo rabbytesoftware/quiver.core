@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -29,13 +28,7 @@ type needing struct {
 
 func (n *needing) deps() Deps {
 	arrow := &mocks.MockArrow{
-		ListFn: func(context.Context, *bool) ([]models.ArrowView, error) {
-			versions := make([]models.VersionView, len(n.rows))
-			for i, row := range n.rows {
-				versions[i] = models.VersionView{Namespace: row}
-			}
-			return []models.ArrowView{{Versions: versions}}, n.catalogErr
-		},
+		ListRowsFn: func(context.Context) ([]domain.Namespace, error) { return n.rows, n.catalogErr },
 		ListRepositoryFn: func(context.Context, domain.Namespace) ([]domain.Arrow, error) {
 			versions := make([]domain.Arrow, len(n.rows))
 			for i, row := range n.rows {

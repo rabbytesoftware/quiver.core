@@ -253,7 +253,10 @@ func TestTargetDeps_Retire_OwnerWithoutARow(
 func missingRow(
 	missing domain.Namespace,
 	failure error,
-) func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+) func(
+	context.Context,
+	domain.Namespace,
+) (*domain.Arrow, error) {
 	return func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 		if ns == missing {
 			return nil, failure

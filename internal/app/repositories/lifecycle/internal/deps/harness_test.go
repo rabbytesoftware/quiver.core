@@ -18,7 +18,11 @@ type harness struct {
 	updatesEnded []domainRuntime.ArrowRuntime
 }
 
-func newUC(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph) *harness {
+func newUC(
+	a *mocks.MockArrow,
+	rt *mocks.MockRuntime,
+	g *mocks.MockGraph,
+) *harness {
 	h := &harness{arrow: a}
 	h.deps = New(a, rt, g, bracket.NewTargets(), func(_ context.Context, rt domainRuntime.ArrowRuntime) {
 		h.updatesEnded = append(h.updatesEnded, rt)
@@ -26,30 +30,53 @@ func newUC(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph) *harne
 	return h
 }
 
-func (h *harness) Install(ctx context.Context, ns domain.Namespace, vars map[string]string) (bool, error) {
+func (h *harness) Install(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) (bool, error) {
 	return h.deps.Install(ctx, ns, vars)
 }
 
-func (h *harness) Uninstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {
+func (h *harness) Uninstall(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
 	return h.deps.Uninstall(ctx, ns, vars)
 }
 
-func (h *harness) Stop(ctx context.Context, ns domain.Namespace) error {
+func (h *harness) Stop(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	return h.deps.Stop(ctx, ns)
 }
 
-func (h *harness) onRuntimeEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+func (h *harness) onRuntimeEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
 	h.deps.OnRuntimeEnded(ctx, rt)
 }
 
-func (h *harness) onUninstallEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+func (h *harness) onUninstallEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
 	h.deps.onUninstallEnded(ctx, rt)
 }
 
-func (h *harness) installOneDep(ctx context.Context, ns domain.Namespace) error {
+func (h *harness) installOneDep(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	return h.deps.installOneDep(ctx, ns)
 }
 
-func (h *harness) startServiceDep(ctx context.Context, ns domain.Namespace) error {
+func (h *harness) startServiceDep(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	return h.deps.startServiceDep(ctx, ns)
 }

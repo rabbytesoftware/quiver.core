@@ -134,29 +134,7 @@ func (u *arrowUsecase) Remove(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	ns, err := u.arrow.ResolveCatalogued(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("remove: %w", err)
-	}
-
-	state, err := u.runtime.GetState(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("remove: get state: %w", err)
-	}
-
-	if state.IsActive() {
-		return fmt.Errorf("remove: %w", apperrors.ErrStateViolation)
-	}
-
-	dependents, err := u.lifecycle.Dependents(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("remove: read dependents: %w", err)
-	}
-	if len(dependents) > 0 {
-		return fmt.Errorf("remove: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
-	}
-
-	return u.arrow.Remove(ctx, ns)
+	return u.lifecycle.Remove(ctx, ns)
 }
 
 func (u *arrowUsecase) Update(
@@ -266,7 +244,11 @@ func (u *arrowUsecase) GetDependents(
 	ctx context.Context,
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
-	return u.graph.GetDependents(ctx, ns)
+	row, err := u.arrow.ResolveCatalogued(ctx, ns)
+	if err != nil {
+		return nil, fmt.Errorf("get dependents: %w", err)
+	}
+	return u.lifecycle.Dependents(ctx, row)
 }
 
 func (u *arrowUsecase) GetDependencies(

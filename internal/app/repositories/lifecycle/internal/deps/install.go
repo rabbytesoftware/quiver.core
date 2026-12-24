@@ -178,7 +178,10 @@ func (d *deps) ensureDependency(
 	return identity, nil
 }
 
-func (d *deps) installOneDep(ctx context.Context, depNs domain.Namespace) error {
+func (d *deps) installOneDep(
+	ctx context.Context,
+	depNs domain.Namespace,
+) error {
 	ch, unsub, err := d.runtime.ListenEnded(ctx, depNs)
 	if err != nil {
 		return fmt.Errorf("install dep %s: listen: %w", depNs, err)
@@ -205,7 +208,10 @@ func (d *deps) installOneDep(ctx context.Context, depNs domain.Namespace) error 
 	}
 }
 
-func (d *deps) startServiceDep(ctx context.Context, depNs domain.Namespace) error {
+func (d *deps) startServiceDep(
+	ctx context.Context,
+	depNs domain.Namespace,
+) error {
 	state, err := d.runtime.GetState(ctx, depNs)
 	if err != nil {
 		return fmt.Errorf("start service dep %s: get state: %w", depNs, err)

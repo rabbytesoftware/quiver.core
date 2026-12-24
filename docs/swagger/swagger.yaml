@@ -1591,8 +1591,9 @@ paths:
       - arrows
   /arrow/{ns}/dependents:
     get:
-      description: Returns the namespaces of arrows that declare a dependency on this
-        arrow, across all installed versions pointing at it.
+      description: Returns the arrows an uninstall or a removal of this version would
+        be refused for. An arrow that names it without a version is listed only while
+        no other version is installed.
       parameters:
       - description: Arrow namespace
         in: path

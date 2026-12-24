@@ -3,6 +3,7 @@ package deps
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -19,6 +20,10 @@ type Deps interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		vars map[string]string,
+	) error
+	Remove(
+		ctx context.Context,
+		ns domain.Namespace,
 	) error
 	Stop(
 		ctx context.Context,
@@ -49,7 +54,11 @@ type deps struct {
 	runtime     Runtime
 	graph       Graph
 	brackets    Brackets
-	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
+	updateEnded func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	)
+	leaving sync.Mutex
 }
 
 func New(
@@ -57,7 +66,10 @@ func New(
 	runtime Runtime,
 	graph Graph,
 	brackets Brackets,
-	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	updateEnded func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) Deps {
 	return &deps{
 		arrow:       arrow,
@@ -114,26 +126,6 @@ func (d *deps) Install(
 		return false, fmt.Errorf("install: %w", err)
 	}
 	return began, nil
-}
-
-func (d *deps) Uninstall(
-	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-) error {
-	ns, err := d.arrow.ResolveCatalogued(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("uninstall: %w", err)
-	}
-
-	dependents, err := d.Dependents(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("uninstall: read dependents: %w", err)
-	}
-	if len(dependents) > 0 {
-		return fmt.Errorf("uninstall: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
-	}
-	return d.runtime.BeginUninstall(ctx, ns, vars)
 }
 
 func (d *deps) Stop(

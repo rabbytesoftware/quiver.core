@@ -9,6 +9,9 @@ import (
 )
 
 type MockArrow struct {
+	ListRowsFn func(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
 	ListFn func(
 		ctx context.Context,
 		userInstalled *bool,
@@ -47,6 +50,10 @@ type MockArrow struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.Namespace, error)
+	RemoveFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	MarkUserInstalledFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -106,6 +113,16 @@ func (m *MockArrow) Exists(
 		return m.ExistsFn(ctx, ns)
 	}
 	return false, nil
+}
+
+func (m *MockArrow) Remove(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.RemoveFn != nil {
+		return m.RemoveFn(ctx, ns)
+	}
+	return nil
 }
 
 func (m *MockArrow) CheckAvailable(

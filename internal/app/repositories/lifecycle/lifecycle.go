@@ -23,6 +23,10 @@ type Lifecycle interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) error
+	Remove(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	Execute(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -113,6 +117,13 @@ func (l *lifecycle) Uninstall(
 	vars map[string]string,
 ) error {
 	return l.deps.Uninstall(ctx, ns, vars)
+}
+
+func (l *lifecycle) Remove(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return l.deps.Remove(ctx, ns)
 }
 
 func (l *lifecycle) Execute(

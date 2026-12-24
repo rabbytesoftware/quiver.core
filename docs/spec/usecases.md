@@ -223,9 +223,9 @@ The result is a `Plan = []PlanEntry{Namespace, Type}` in topological order with 
 | The cascades after a stop or an uninstall | Who names it, with or without a version, and is installed. Every version stays: an unused one costs space and no data. |
 | Taking away what an update or a switch dropped (`Retire`) | Who names it, with or without a version, and what the manifest and the `KeptDeps` of the arrow itself still name. |
 
-`GET /arrow/{ns}/dependents` answers `GetDependents`.
+`GET /arrow/{ns}/dependents` answers `lifecycle.Dependents` for the row `{ns}` names, so a client that asks first is told what an uninstall or a removal would answer.
 
-**What a cascade and `Retire` may take** is decided in one place for both, `unneeded.go` in `repositories/lifecycle/internal/deps`. They stop a dependency that nothing above needs and that isn't in the `KeptDeps` of another installed arrow. They uninstall it only when it also wasn't asked for by a person (`UserInstalled`), which doesn't count for stopping. `Retire` stops a running one first, and the end of that stop uninstalls it.
+**What a cascade and `Retire` may take** is decided in one place for both, `unneeded.go` in `repositories/lifecycle/internal/deps`. They take only a dependency that nothing above needs and that isn't in the `KeptDeps` of another installed arrow. After a stop, its services are stopped, also one a person asked for (`UserInstalled`). `Retire` and the cascade after an uninstall leave what a person asked for as it is, running or not. A running one they may take is stopped first, and the end of that stop uninstalls it.
 
 `DiffDeps` compares what two manifests declare by full name, so another version of the same dependency is one added and one removed.
 
@@ -257,7 +257,7 @@ Read/write surface over the catalog. Composes `arrow` + `graph` + `runtime` repo
 |--------|-------|-----------|--------|
 | `Add(ctx, ns)` | `arrow.Add` | Resolves the selector (a refless namespace gets the repository's default channel), fetches the manifest at the target commit, writes the row as `UserInstalled = true`. | `ErrInvalidNamespace`, `ErrNotFound`, `ErrAlreadyExists`, `ErrFetchFailed`. |
 | `AdoptInstalled(ctx, ns, resolvedRef)` | `arrow.AdoptInstalled` | Settles `ns`'s identity as `Add` does, admits `resolvedRef` against a fresh snapshot as a ref the selector could resolve to, fetches the manifest at its commit and hands it to `arrow.Adopt`: a new user-installed row, an in-place advance, or nothing. The runtime is not touched. | `ErrInvalidNamespace`, `ErrNotFound`, `ErrInvalidManifest`, `ErrFetchFailed`, `ErrStateViolation`. |
-| `Remove(ctx, ns)` | `runtime.GetState` → `lifecycle.Dependents` → `arrow.Remove` | Refuses if state is active (`ArrowState.IsActive()`) or any other arrow needs this version or keeps it for its files (§2.4). | `ErrStateViolation`, `ErrDependentsExist`, `ErrNotFound`. |
+| `Remove(ctx, ns)` | `lifecycle.Remove` → `runtime.GetState`, `lifecycle.Dependents`, `arrow.Remove` | Refuses if state is active (`ArrowState.IsActive()`), any other arrow needs this version or keeps it for its files (§2.4), or the removal of its folder can't be written down ([vault.md](vault.md) §7.4). | `ErrStateViolation`, `ErrDependentsExist`, `ErrNotFound`, `ErrWorkDirUnavailable`, `vault.ErrFoldersUnreadable`. |
 | `Update(ctx, ns)` | `lifecycle.Recheck` → `arrow.ResolveCatalogued`, `arrow.Get`, `arrow.CheckAvailable`, `runtime.GetState`, `arrow.Advance`, `graph.DiffDeps` | Re-resolves the selector and records `Available`. Nothing ahead: empty result. An installed row stays where it is and the result carries `Available` — only the runtime update runs update steps. A row nothing is installed from is advanced at once and the result is the dep diff `UpdateResult{AddedDeps, RemovedFromManifest, ConstrainedDeps}`. | `ErrNotFound`, `ErrFetchFailed`, `ErrStateViolation`. |
 | `List(ctx, userInstalled)` | `arrow.List` → `runtime.GetState` per version | Hydrates each version's `State` from the runtime aggregate. Each entry also says which platforms its targets cover, sorted, and the stars its row holds. | — |
 | `Get(ctx, ns)` | `arrow.Get` | Bare metadata fetch of the row `ns` names: exactly that identity when it carries a ref (another row of the same repository is never substituted), the preferred row when it has none. | `ErrNotFound`. |
@@ -288,7 +288,7 @@ What else the lifecycle answers:
 - **`Reset`** forgets the runtime aggregate, for one that is stuck in a transient state. The catalog row stays, so the arrow can be installed again.
 - **`HoldBadge`** tells a version check to leave the badge of a row alone while it settles, because the row still names the target that is about to be stamped. The check is remembered, and the settling derives the badge again for it.
 - **`UpdateTarget`** is the target the update in flight began toward: the release its run builds, whatever a check records since.
-- **`Dependents`** is who keeps a person from uninstalling or removing a version (§2.4).
+- **`Dependents`** is who keeps a person from uninstalling or removing a version (§2.4). `Uninstall` and `Remove` hold one lock from that question until the uninstall has begun or the row is gone, so of the last two versions one stays.
 - **`Recheck`** resolves again what is ahead of a row. One that isn't installed is advanced in the catalog. An installed one stays, since only an update runs the steps that move it.
 
 #### Reactive callbacks subscribed by the lifecycle

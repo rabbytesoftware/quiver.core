@@ -5,12 +5,13 @@ import (
 	"errors"
 	"testing"
 
+	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -18,8 +19,11 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// newArrowUC wires the usecase to a real lifecycle over the same mocks.
-func newArrowUC(a *ucmocks.MockArrow, g *ucmocks.MockGraph, rt *ucmocks.MockRuntime) ArrowUsecase {
+func newArrowUC(
+	a arrowrepo.Arrow,
+	g *ucmocks.MockGraph,
+	rt *ucmocks.MockRuntime,
+) ArrowUsecase {
 	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g))
 }
 
@@ -65,56 +69,108 @@ func TestArrowRemove_SuccessWhenAbsent(t *testing.T) {
 	}
 }
 
-func TestArrowGetDependents_DelegatesToGraph(t *testing.T) {
-	target := domain.Namespace("test/arrow@v1")
-	want := []domain.Namespace{"test/parent@v1"}
-	called := false
-
-	g := &ucmocks.MockGraph{
-		GetDependentsFn: func(_ context.Context, ns domain.Namespace) ([]domain.Namespace, error) {
-			called = true
-			if ns != target {
-				t.Errorf("got ns=%q, want %q", ns, target)
-			}
-			return want, nil
+func TestArrowGetDependents_AnswersWhatARemovalWouldBeRefusedFor(
+	t *testing.T,
+) {
+	broken := errors.New("disk full")
+	java, newer := domain.Namespace("github.com/acme/java@v17"), domain.Namespace("github.com/acme/java@v21")
+	shop, site := domain.Namespace("github.com/acme/shop@stable"), domain.Namespace("github.com/acme/site@stable")
+	naming := func(needers ...domain.Namespace) *ucmocks.MockGraph {
+		return &ucmocks.MockGraph{GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return needers, nil
+		}}
+	}
+	keeper := &domainRuntime.ArrowRuntime{
+		State:          domain.ArrowStateReady,
+		PendingDepSync: &domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{java}},
+	}
+	tests := []struct {
+		name       string
+		graph      *ucmocks.MockGraph
+		runtimes   map[domain.Namespace]*domainRuntime.ArrowRuntime
+		catalogErr error
+		want       []domain.Namespace
+	}{
+		{name: "nobody needs it", graph: naming(), want: []domain.Namespace{}},
+		{name: "an arrow that names it without a version", graph: naming(site), want: []domain.Namespace{site}},
+		{
+			name:     "an arrow that keeps it for its files",
+			graph:    naming(),
+			runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{shop: keeper},
+			want:     []domain.Namespace{shop},
 		},
+		{
+			name:     "another version satisfies who names none",
+			graph:    naming(site),
+			runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{newer: {State: domain.ArrowStateReady}},
+			want:     []domain.Namespace{},
+		},
+		{name: "a name that isn't in the catalog", graph: naming(site), catalogErr: apperrors.ErrNotFound},
+		{name: "a catalog that can't be read", graph: naming(site), catalogErr: broken},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			uc := newArrowUC(javaCatalog(tt.catalogErr, java, newer, shop, site), tt.graph, runtimesOf(tt.runtimes))
 
-	uc := newArrowUC(&ucmocks.MockArrow{}, g, &ucmocks.MockRuntime{})
-	got, err := uc.GetDependents(context.Background(), target)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(got) != 1 || got[0] != want[0] {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-	if !called {
-		t.Fatal("expected graph.GetDependents to be called")
+			got, err := uc.GetDependents(t.Context(), java.BareNamespace())
+			removeErr := uc.Remove(t.Context(), java.BareNamespace())
+
+			require.ErrorIs(t, err, tt.catalogErr)
+			assert.ElementsMatch(t, tt.want, got)
+			assert.Equal(t, len(tt.want) > 0, errors.Is(removeErr, apperrors.ErrDependentsExist))
+		})
 	}
 }
 
-func TestArrowGetDependents_PropagatesError(t *testing.T) {
-	wantErr := errors.New("edge store unavailable")
-	g := &ucmocks.MockGraph{
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
-			return nil, wantErr
-		},
-	}
+type versionedArrow struct {
+	ucmocks.MockArrow
+	versions []domain.Arrow
+}
 
-	uc := newArrowUC(&ucmocks.MockArrow{}, g, &ucmocks.MockRuntime{})
-	_, err := uc.GetDependents(context.Background(), "test/arrow@v1")
-	if !errors.Is(err, wantErr) {
-		t.Fatalf("expected %v, got %v", wantErr, err)
+func (v *versionedArrow) ListRepository(
+	_ context.Context,
+	_ domain.Namespace,
+) ([]domain.Arrow, error) {
+	return v.versions, nil
+}
+
+func javaCatalog(
+	err error,
+	first domain.Namespace,
+	second domain.Namespace,
+	others ...domain.Namespace,
+) *versionedArrow {
+	catalog := &versionedArrow{versions: []domain.Arrow{{Namespace: first}, {Namespace: second}}}
+	catalog.ResolveCataloguedFn = func(context.Context, domain.Namespace) (domain.Namespace, error) { return first, err }
+	catalog.ListRowsFn = func(context.Context) ([]domain.Namespace, error) {
+		return append([]domain.Namespace{first, second}, others...), nil
+	}
+	return catalog
+}
+
+func runtimesOf(
+	runtimes map[domain.Namespace]*domainRuntime.ArrowRuntime,
+) *ucmocks.MockRuntime {
+	return &ucmocks.MockRuntime{
+		GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+			return runtimes[ns], nil
+		},
+		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
+			if runtimes[ns] == nil {
+				return domain.ArrowStateAbsent, nil
+			}
+			return runtimes[ns].State, nil
+		},
 	}
 }
 
 func TestArrowGetDependencies_DelegatesToGraph(t *testing.T) {
 	target := domain.Namespace("test/arrow@v1")
-	want := graph.Plan{{Namespace: "test/dep@v1", Type: domain.ToolDep}}
+	want := models.Plan{{Namespace: "test/dep@v1", Type: domain.ToolDep}}
 	called := false
 
 	g := &ucmocks.MockGraph{
-		ResolveFn: func(_ context.Context, ns domain.Namespace) (graph.Plan, error) {
+		ResolveFn: func(_ context.Context, ns domain.Namespace) (models.Plan, error) {
 			called = true
 			if ns != target {
 				t.Errorf("got ns=%q, want %q", ns, target)
@@ -139,7 +195,7 @@ func TestArrowGetDependencies_DelegatesToGraph(t *testing.T) {
 func TestArrowGetDependencies_PropagatesError(t *testing.T) {
 	wantErr := errors.New("cycle detected")
 	g := &ucmocks.MockGraph{
-		ResolveFn: func(_ context.Context, _ domain.Namespace) (graph.Plan, error) {
+		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
 			return nil, wantErr
 		},
 	}
@@ -685,8 +741,8 @@ func TestArrowRemove_KeptForTheFilesOfAnotherArrow_IsRefused(
 	shop := domain.Namespace("github.com/acme/shop@stable")
 	removed := false
 	a := &ucmocks.MockArrow{
-		ListFn: func(context.Context, *bool) ([]models.ArrowView, error) {
-			return []models.ArrowView{{Versions: []models.VersionView{{Namespace: java}, {Namespace: shop}}}}, nil
+		ListRowsFn: func(context.Context) ([]domain.Namespace, error) {
+			return []domain.Namespace{java, shop}, nil
 		},
 		RemoveFn: func(context.Context, domain.Namespace) error {
 			removed = true

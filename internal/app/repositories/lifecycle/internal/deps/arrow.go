@@ -3,15 +3,13 @@ package deps
 import (
 	"context"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 type Arrow interface {
-	List(
+	ListRows(
 		ctx context.Context,
-		userInstalled *bool,
-	) ([]models.ArrowView, error)
+	) ([]domain.Namespace, error)
 	ResolveCatalogued(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -32,6 +30,10 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.Namespace, error)
+	Remove(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	MarkUserInstalled(
 		ctx context.Context,
 		ns domain.Namespace,

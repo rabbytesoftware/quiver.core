@@ -174,7 +174,7 @@ The Arrow resource manages catalog entries: registration, version checks, manife
 | GET | `/arrow/{ns}` | Get full detail for a single arrow (or upgrade to WS) | Sync |
 | GET | `/arrow/{ns}/manifest` | Get the manifest as its author wrote it | Sync |
 | GET | `/arrow/{ns}/readme` | Get the manifest's prose | Sync |
-| GET | `/arrow/{ns}/dependents` | List arrows that depend on this one | Sync |
+| GET | `/arrow/{ns}/dependents` | List the arrows an uninstall or a removal of this version would be refused for | Sync |
 | GET | `/arrow/{ns}/dependencies` | Get the resolved dependency plan | Sync |
 | GET | `/arrow/{ns}/channels` | List the channels the repository publishes | Sync |
 | GET | `/arrow/{ns}/usage` | Measure the arrow's folder now | Sync |
@@ -200,7 +200,11 @@ Returns **200 OK** with the mutation-result envelope (`UpdateResultDTO` under `d
 
 #### DELETE /arrow/{ns} — Remove
 
-Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. The use case layer rejects the call if the runtime is active or if another arrow needs this version of it. Returns **200 OK** on success. Errors: 404 (not found), 422 (state violation, dependents exist), 500.
+Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. The use case layer rejects the call if the runtime is active or if another arrow needs this version of it. Returns **200 OK** on success. Errors: 404 (not found), 422 (state violation, dependents exist), 500 (`folders_unreadable` or `work_dir_unavailable` when the removal of its folder can't be written down: the row stays).
+
+#### GET /arrow/{ns}/dependents — Who needs it
+
+The arrows an uninstall or a removal of this version would be refused for now, by the same rule as the refusal ([usecases.md §2.4](usecases.md)): who names this version, and who keeps it for its files. An arrow that names the repository without a version is listed only while no other version is installed. The list is empty when nothing keeps it. A bare `{ns}` reaches the preferred catalogued row. Errors: 404 (not in the catalog), 500.
 
 #### GET /arrow — List
 

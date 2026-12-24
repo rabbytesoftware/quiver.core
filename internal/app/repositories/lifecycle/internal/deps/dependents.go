@@ -17,16 +17,16 @@ func (d *deps) Dependents(
 	if err != nil {
 		return nil, fmt.Errorf("other versions of %s: %w", ns, err)
 	}
-	needers, isName := d.graph.GetDependents, namesRow
+	needers, matches := d.graph.GetDependents, namesRow
 	if hasAnother {
-		needers, isName = d.graph.GetVersionDependents, namesVersion
+		needers, matches = d.graph.GetVersionDependents, namesVersion
 	}
 	dependents, err := needers(ctx, ns)
 	if err != nil {
 		return nil, err
 	}
 	installed := &keepers{arrow: d.arrow, runtime: d.runtime}
-	keeping, err := installed.of(ctx, func(name domain.Namespace) bool { return isName(name, ns) })
+	keeping, err := installed.of(ctx, func(name domain.Namespace) bool { return matches(name, ns) })
 	if err != nil {
 		return nil, err
 	}

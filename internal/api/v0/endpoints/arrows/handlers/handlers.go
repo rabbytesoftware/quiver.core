@@ -272,7 +272,7 @@ func (h *Handlers) GetReadme(
 }
 
 // @Summary      Get arrow dependents
-// @Description  Returns the namespaces of arrows that declare a dependency on this arrow, across all installed versions pointing at it.
+// @Description  Returns the arrows an uninstall or a removal of this version would be refused for. An arrow that names it without a version is listed only while no other version is installed.
 // @Tags         arrows
 // @Produce      json
 // @Param        ns   path  string  true  "Arrow namespace"
