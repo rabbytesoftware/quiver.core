@@ -25,6 +25,21 @@ func (r ArrowRuntime) Run(
 	return nil
 }
 
+func (r ArrowRuntime) Runs() []Execution {
+	runs := []*Execution{r.Execution, r.SideRun}
+	if r.Execution != nil {
+		runs = append(runs, r.Execution.Stops)
+	}
+	found := make([]Execution, 0, len(runs))
+	for _, run := range runs {
+		if run == nil {
+			continue
+		}
+		found = append(found, *run)
+	}
+	return found
+}
+
 type DepSyncInfo struct {
 	AddedDeps   []domain.Namespace
 	RemovedDeps []domain.Namespace

@@ -12,60 +12,21 @@ func (d *deps) OnRuntimeEnded(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 ) {
-	if rt.LastReturn == nil || rt.State == domain.ArrowStateRunning {
+	if rt.State == domain.ArrowStateRunning {
 		return
 	}
-
+	d.StopUnneeded(ctx)
+	if rt.LastReturn == nil {
+		return
+	}
 	switch rt.LastReturn.Method {
 	case domain.MethodStop:
-		d.onStopEnded(ctx, rt)
+		d.maybeAutoUninstallStopped(ctx, rt.Ref)
 	case domain.MethodUninstall:
 		d.onUninstallEnded(ctx, rt)
 	case domain.MethodUpdate:
 		d.updateEnded(ctx, rt)
 	}
-}
-
-func (d *deps) onStopEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
-	plan, err := d.graph.Resolve(ctx, rt.Ref)
-	if err != nil {
-		return
-	}
-
-	for _, entry := range plan {
-		if entry.Type != domain.ServiceDep {
-			continue
-		}
-		depNs := entry.Namespace
-		state, stateErr := d.runtime.GetState(ctx, depNs)
-		if stateErr != nil {
-			continue
-		}
-		if state != domain.ArrowStateRunning && state != domain.ArrowStateStopping {
-			continue
-		}
-
-		parents, parentsErr := d.graph.GetDependents(ctx, depNs)
-		if parentsErr != nil {
-			slog.ErrorContext(ctx, "onStopEnded: GetDependents failed", "ns", depNs, "err", parentsErr)
-			continue
-		}
-
-		filteredParents := make([]domain.Namespace, 0, len(parents))
-		for _, p := range parents {
-			if p != rt.Ref {
-				filteredParents = append(filteredParents, p)
-			}
-		}
-
-		if countRunning(ctx, filteredParents, d.runtime.GetState) == 0 {
-			_ = d.runtime.BeginStop(ctx, depNs)
-		}
-	}
-
-	// After cascading stops, check if the arrow that just stopped is itself
-	// an orphaned non-user-installed dep that should be auto-uninstalled.
-	d.maybeAutoUninstallStopped(ctx, rt.Ref)
 }
 
 func (d *deps) maybeAutoUninstallStopped(ctx context.Context, ns domain.Namespace) {

@@ -77,3 +77,12 @@ func idOf(
 	}
 	return process.ProcessID
 }
+
+func executionOf(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.Execution {
+	if current == nil || current.Execution == nil {
+		return domainRuntime.Execution{}
+	}
+	return *current.Execution
+}

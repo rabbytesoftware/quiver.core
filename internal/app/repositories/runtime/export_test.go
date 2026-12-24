@@ -8,12 +8,14 @@ import (
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/stopping"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
@@ -42,7 +44,12 @@ func NewTestable(
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		drains:                shutdown.NewGroup(),
+		nb:                    &mocks.Netbridge{Closed: true},
+		opens:                 openport.NoPorts,
+		os:                    domain.CurrentOS(),
 	}
+	repo.exposure = exposure.New(repo.nb, repo.GetRuntime)
+	repo.stopping = stopping.New(repo.GetState)
 	repo.Launch = launch.New(axRuntime, asm, repo.GetRuntime)
 	repo.printout = printout.New(&mocks.Transcript{}, repo.GetRuntime)
 	repo.Output = repo.printout
@@ -52,6 +59,8 @@ func NewTestable(
 		MarkUninstalled: markUninstalled,
 		MarkLastUsed:    markLastUsed,
 		Drains:          repo.drains,
+		FollowPorts:     repo.exposure.Follow,
+		StateChanged:    repo.stopping.Changed,
 	}
 	if len(reconcileVersionBadge) > 0 {
 		repo.reactions.ReconcileVersionBadge = reconcileVersionBadge[0]
@@ -65,9 +74,11 @@ func NewTestable(
 	return repo, nil
 }
 
-// WithNetbridge hands a test repository the Netbridge New would have been given.
-func WithNetbridge(rt Runtime, nb netbridge.Netbridge) Runtime {
-	rt.(*runtimeRepository).netbridge = nb
+func WithPorts(
+	rt Runtime,
+	nb Ports,
+) Runtime {
+	rt.(*runtimeRepository).nb = nb
 	return rt
 }
 

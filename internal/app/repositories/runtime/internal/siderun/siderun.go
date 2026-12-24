@@ -12,15 +12,20 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
 type sideRun struct {
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
-	starter   starter
-	printout  runtimeinternal.Printout
-	drains    shutdown.Group
+	axRuntime   asynx.Asynx[domainRuntime.ArrowRuntime]
+	starter     starter
+	printout    runtimeinternal.Printout
+	drains      shutdown.Group
+	followPorts func(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
 }
 
 func SideRun(
@@ -28,8 +33,12 @@ func SideRun(
 	starter starter,
 	printout runtimeinternal.Printout,
 	drains shutdown.Group,
+	followPorts func(
+		ctx context.Context,
+		ns domain.Namespace,
+	),
 ) error {
-	s := &sideRun{axRuntime: axRuntime, starter: starter, printout: printout, drains: drains}
+	s := &sideRun{axRuntime: axRuntime, starter: starter, printout: printout, drains: drains, followPorts: followPorts}
 	if _, err := axRuntime.Subscribe(asynx.Topic("runtime.side_begun.*"), s.onBegun); err != nil {
 		return fmt.Errorf("side run: subscribe: %w", err)
 	}
@@ -49,6 +58,8 @@ func (s *sideRun) run(
 	rt domainRuntime.ArrowRuntime,
 ) {
 	run := *rt.SideRun
+	s.followPorts(ctx, rt.Ref)
+	defer s.followPorts(ctx, rt.Ref)
 	sheet := s.printout.Open(ctx, rt.Ref, run.Method, run.ID)
 	defer s.printout.Close(ctx, rt.Ref, run.Method, run.ID)
 	defer func() { _ = sheet.File.Close() }()

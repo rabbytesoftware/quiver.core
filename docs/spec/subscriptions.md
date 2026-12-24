@@ -87,9 +87,10 @@ The graph repository has no subscription of its own: its edges are written by th
 
 | Pattern | Where registered | Purpose |
 |---|---|---|
-| `runtime.begun.*` | `runtime/internal/reactions.go::RegisterReactions()` | Starts a `wizard.Start()` execution, or follows a process that was adopted with `wizard.Attach()`, and a goroutine that drains its events back into Asynx via `AdvanceStep`, `RecordPID`, and `EndExecution` commands |
-| `runtime.side_begun.*` | `runtime/internal/siderun/siderun.go::SideRun()` | Runs a method beside a running arrow and records it with `AdvanceSideStep` and `EndSide` |
+| `runtime.begun.*` | `runtime/internal/reactions.go::RegisterReactions()` | Starts a `wizard.Start()` execution, or follows a process that was adopted with `wizard.Attach()`, and a goroutine that drains its events back into Asynx via `AdvanceStep`, `RecordPID`, and `EndExecution` commands. Once the run has started or is followed, and again once it has ended, it settles the arrow's ports ([netbridge.md §9](netbridge.md)) |
+| `runtime.side_begun.*` | `runtime/internal/siderun/siderun.go::SideRun()` | Runs a method beside a running arrow and records it with `AdvanceSideStep` and `EndSide`. It settles the ports at its start and end too |
 | `runtime.side_*` | `runtime/internal/hooks.go::OnSideChanged()` (callback API) | The run beside the arrow began, moved on or ended — wired to hub and to nothing else |
+| `runtime.*` | `runtime/internal/reactions.go` | Tells `runtime/internal/stopping` that a runtime has changed, so a start that waits for a stopping service looks at its state again |
 | `runtime.begun.*` | `runtime/internal/hooks.go::OnRuntimeBegun()` (callback API) | Public registration shape — wired to hub |
 | `runtime.ended.*` | `runtime/internal/hooks.go::OnRuntimeEnded()` (callback API) | Public registration shape — wired to hub and to usecases (`onRuntimeEnded`) |
 | `runtime.stopped.*` | nobody | The run that a `_stop` ended is over. The end of the stop itself is what anyone wants to hear |
@@ -131,15 +132,19 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 
 | Source callback | Reaction |
 |---|---|
-| `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — cascades stops/uninstalls of orphaned dependencies (see [usecases.md § Stop Cascade](usecases.md)) and hands an update's end to the settling |
+| `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — stops the services that nothing needs any more, uninstalls orphaned dependencies, and hands an update's end to the settling (see [usecases.md § Services](usecases.md)) |
 | `Runtime.OnRuntimeEnded` | `keepusage` (`container.go::wireUsage`) — after an `_install` or `_update` that succeeded, has the arrow's folder measured and recorded (`Arrow.RecordUsage`). It runs in the background: a walk of a big folder inside the subscriber would hold every later event of that runtime, and waiting there for the arrow aggregate could close a circle between the two aggregates' workers. The container's shutdown ends and waits for it after the runtime drained and before the arrow store closes |
 
-`OnRuntimeEnded` is the linchpin of the stop and uninstall cascades. It dispatches on `rt.LastReturn.Method`:
+The end of **any** run stops the services that Quiver started and that no running arrow needs. The end is reported however the run ended, so a program that quits by itself, fails or is stopped all count. The end of a service's own run does the same, which is how the services of a service stop after it.
 
-- **`MethodStop`** → `onStopEnded` cascades stops to non-shared service deps and may auto-uninstall the just-stopped arrow if it was a non-user-installed dep with no remaining live parents.
+It then dispatches on `rt.LastReturn.Method`:
+
+- **`MethodStop`** → uninstalls the arrow that has just stopped if it was only a dependency and nothing installed needs it any more.
 - **`MethodUninstall`** → `onUninstallEnded` walks the dep plan and stops/uninstalls each non-user-installed dep with no other live parents.
 - **`MethodUpdate`** → the settling (`lifecycle/internal/settle`, `OnUpdateEnded`) closes the update bracket: it releases the row's remembered target and, on success, re-resolves the target and advances the row only if the target ref still stands at the target commit (`arrow.Advance`, then `runtime.ReconcileVersionBadge`), detached from the handler. quiver.core's own row settles the same way (its update steps end by handing over to `quiver self-update`, and a rolled-back swap is corrected by the old build adopting itself at boot). See [manifests/v0/versioning.md §8](manifests/v0/versioning.md).
-- All other methods fall through with no side effect.
+- Other methods do nothing more.
+
+These commands are sent with `Send`, never `SendWait`. The handler runs on the asynx worker of the arrow that ended, and one lock covers every decision to start or stop a service. Waiting there for another arrow's handlers would let two workers wait for each other.
 
 ---
 
@@ -258,7 +263,7 @@ sequenceDiagram
   Wiz-)Reac: events of the run
   Reac->>AX: EndExecution(Success)
   AX->>AX: emit runtime.ended.<ns>
-  AX-)UC: OnRuntimeEnded → onStopEnded (cascade dep stops)
+  AX-)UC: OnRuntimeEnded (stop services nothing needs)
 ```
 
 Two runs are drained during a stop:
@@ -267,6 +272,8 @@ Two runs are drained during a stop:
 2. The `_stop` run. It decides: its end is the only `runtime.ended.<ns>`.
 
 When the stop didn't end the program, `EndExecution` carries what still runs. The row is `running` again with the run that was being stopped, and `LastReturn` is the failed `_stop`. That event is broadcast like every other end, so a client that waits for the stop learns that it failed, and nothing has to ask. Nothing that reacts to a stopped arrow happens then: no dependency is stopped, nothing is uninstalled, and an update that needed the stop is refused with `ErrStateViolation`. If the program ends by itself later, the drain that follows it sends the usual end, and the row is `ready`.
+
+Both commands target the same aggregate, so Asynx runs them one after the other: one process never has two commands for an aggregate in flight. The use-case layer hears only the end of the stop, and then stops the services nothing needs any more.
 
 The retry loop in `runtime/internal/launch/launch.go::BeginStop` (5 attempts on `ErrPipelineFailed`) covers a conflict and every other pipeline failure. The only conflict comes from a second process that writes to the same store between the `Validate` and the append; `ErrPipelineFailed` also wraps store, projection and enqueue failures, and those are retried too. Inside one process Asynx runs the commands of an aggregate strictly one at a time, so the drain goroutine's `AdvanceStep` and `RecordPID` wait for the stop, or the stop for them, and never conflict with it. `ErrValidation` is never retried — it means the arrow is not in a stoppable state.
 
@@ -316,7 +323,10 @@ A phase that takes longer than its budget is left behind and not waited for. A w
 1. Calls `wizard.Shutdown(ctx)` — cancels the runs that end with the daemon and waits for them.
 2. Stops the group of drains (`drains.Stop`) so no further drain goroutines spawn from late-arriving `runtime.begun.*` events.
 3. Waits for the in-flight drain goroutines of runs that end with Core (`_install`, `_uninstall`, `_update`, `_stop`, and any run that holds a surface), of methods beside an arrow and of attached processes, for no longer than this phase's share of the context. The wizard can time out on one of them, and its drain would then never end. The drain of a plain `_execute` or custom method stops listening instead: that process is meant to outlive the daemon, so its events never close here, and the row stays `running` for the next Core to take back. Nothing is recorded after this phase.
-4. Calls `axRuntime.Shutdown(ctx)` to stop the Asynx instance.
+4. Waits for the ports of the runs that just ended to be closed on the router. After half of this phase's share what is left is interrupted, and closed at the next start ([netbridge.md § Shutdown](netbridge.md#shutdown)).
+5. Calls `axRuntime.Shutdown(ctx)` to stop the Asynx instance.
+
+Before all of this `app.Container.Shutdown` stops the look for apps, the version check and the renewal of open ports, so none of them starts something new meanwhile.
 
 Every phase runs even when an earlier one fails, and each gets its own share of the context. A process that refuses to stop would otherwise spend the whole budget in the wizard, and the aggregate would drain on a dead context: it would return at once and leave its last writes to land on a store that is closing.
 

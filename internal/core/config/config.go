@@ -21,9 +21,10 @@ var (
 )
 
 type Netbridge struct {
-	Enabled            bool `yaml:"enabled"              json:"enabled"`
-	EphemeralPortStart int  `yaml:"ephemeral_port_start" json:"ephemeral_port_start" validate:"min=1,max=65535"`
-	EphemeralPortEnd   int  `yaml:"ephemeral_port_end"   json:"ephemeral_port_end"   validate:"min=1,max=65535"`
+	Enabled            bool   `yaml:"enabled"              json:"enabled"`
+	EphemeralPortStart int    `yaml:"ephemeral_port_start" json:"ephemeral_port_start" validate:"min=1,max=65535"`
+	EphemeralPortEnd   int    `yaml:"ephemeral_port_end"   json:"ephemeral_port_end"   validate:"min=1,max=65535"`
+	Lease              string `yaml:"lease"                json:"lease"                validate:"duration"`
 }
 
 type API struct {

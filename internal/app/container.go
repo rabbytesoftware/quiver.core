@@ -31,7 +31,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 )
 
-const watchShare = 4
+const stoppingParts = 4
 
 type Container struct {
 	Arrow      usecases.ArrowUsecase
@@ -97,6 +97,10 @@ func (c *Container) Shutdown(
 	var errs []error
 
 	c.stopWatching(ctx)
+	if err := c.stopRenewal(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("app container: renewal of ports: %w", err))
+	}
+
 	if err := c.DrainUpdates(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("app container: %w", err))
 	}
@@ -116,14 +120,25 @@ func (c *Container) Shutdown(
 	return errors.Join(errs...)
 }
 
+func (c *Container) stopRenewal(
+	ctx context.Context,
+) error {
+	if c.repos == nil {
+		return nil
+	}
+	part, release := shutdown.Share(ctx, stoppingParts)
+	defer release()
+	return c.repos.Runtime.StopRenewal(part)
+}
+
 func (c *Container) stopWatching(
 	ctx context.Context,
 ) {
 	if c.repos == nil {
 		return
 	}
-	part, cancel := shutdown.Share(ctx, watchShare)
-	defer cancel()
+	part, release := shutdown.Share(ctx, stoppingParts)
+	defer release()
 	c.repos.Runtime.StopWatchingApps(part)
 	c.repos.Arrow.StopWatchingVersions()
 }

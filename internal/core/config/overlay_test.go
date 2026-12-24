@@ -140,7 +140,7 @@ func TestSaveAt_EveryFieldRoundTrips(
 	path := filepath.Join(t.TempDir(), "config.yaml")
 
 	want := ConfigData{
-		Netbridge: Netbridge{Enabled: false, EphemeralPortStart: 50000, EphemeralPortEnd: 50500},
+		Netbridge: Netbridge{Enabled: false, EphemeralPortStart: 50000, EphemeralPortEnd: 50500, Lease: "2h"},
 		API:       API{Host: "tcp://127.0.0.1:9000"},
 		Logger:    Logger{Enabled: false, Level: "debug"},
 		Manifold: Manifold{

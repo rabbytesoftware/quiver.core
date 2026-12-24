@@ -13,6 +13,9 @@ type MockRunning struct {
 	LookForAppsFn   func(
 		ctx context.Context,
 	)
+	StopWatchingAppsFn func(
+		ctx context.Context,
+	)
 	ReadOutputFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -50,8 +53,11 @@ func (m *MockRunning) WatchApps(
 }
 
 func (m *MockRunning) StopWatchingApps(
-	_ context.Context,
+	ctx context.Context,
 ) {
+	if m.StopWatchingAppsFn != nil {
+		m.StopWatchingAppsFn(ctx)
+	}
 }
 
 func (m *MockRunning) LookForApps(

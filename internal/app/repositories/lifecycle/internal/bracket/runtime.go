@@ -22,6 +22,15 @@ type Runtime interface {
 		method string,
 		vars map[string]string,
 	) error
+	CheckUpdate(
+		ctx context.Context,
+		arrow *domain.Arrow,
+		vars map[string]string,
+	) error
+	SettlePorts(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	BeginUpdate(
 		ctx context.Context,
 		ns domain.Namespace,

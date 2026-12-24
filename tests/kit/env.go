@@ -26,6 +26,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -58,6 +59,7 @@ type envConfig struct {
 	fletcher  hosts.Lookup
 	logs      logring.Ring
 	appWatch  time.Duration
+	netbridge netbridge.Netbridge
 }
 
 func WithAppWatch(
@@ -68,6 +70,12 @@ func WithAppWatch(
 	) {
 		c.appWatch = interval
 	}
+}
+
+func WithNetbridge(
+	nb netbridge.Netbridge,
+) EnvOption {
+	return func(c *envConfig) { c.netbridge = nb }
 }
 
 // WithLogRing sets the ring the console's log stream reads from, so a test can
@@ -244,17 +252,12 @@ func (e *Env) WaitForCollectionFollowed(t *testing.T, ns string, timeout time.Du
 	e.collections.WaitForFollowed(t, ns, timeout)
 }
 
-// stubEngines replaces every engine that would otherwise reach the network with
-// its fixture-backed counterpart, then applies the test's own overrides.
 func stubEngines(
 	engines *engine.Container,
 	arrowRepos *FixtureRepos,
 	collectionRepos *FixtureRepos,
 	cfg envConfig,
 ) {
-	// A fixture repo is bare git behind no host at all: nothing serves it raw
-	// files and nothing publishes a release for it, so the manifold is wired to
-	// no hosts and every question falls through to the fixture resolver.
 	rsv := newTestResolver(arrowRepos, collectionRepos)
 	rsv.cloneOnly = cfg.cloneOnly
 	withFletcher := manifold.WithFletcher(cfg.fletcher != nil)
@@ -267,9 +270,10 @@ func stubEngines(
 		engines.Manifold = cfg.manifold(engines.Manifold)
 	}
 
-	// engine.New builds providers from the real platform metadata. Keeping only
-	// what the test asked for is what stops a discovery pass reaching github.com.
 	engines.Providers = cfg.providers
+	if cfg.netbridge != nil {
+		engines.Netbridge = cfg.netbridge
+	}
 }
 
 func BuildEnv(

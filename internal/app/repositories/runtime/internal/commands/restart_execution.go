@@ -43,6 +43,8 @@ func (c RestartExecution) EmitEvent(
 		Steps:     progress.Initial(c.Steps),
 		Variables: current.Execution.Variables,
 		WorkDir:   current.Execution.WorkDir,
+		Ports:     current.Execution.Ports,
+		Service:   current.Execution.Service,
 	}
 	return next
 }

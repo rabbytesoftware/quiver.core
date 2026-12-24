@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,41 +15,39 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
-func TestRuntimeExecute_Update_OutdatedRow_RunsTheBracketInOrder(t *testing.T) {
+func TestRuntimeExecute_Update_OutdatedRow_RunsTheBracketInOrder(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name  string
 		state domain.ArrowState
 		want  []string
 	}{
-		{"ready", domain.ArrowStateReady, []string{"check available", "refresh to c2", "begin update"}},
-		{"outdated", domain.ArrowStateOutdated, []string{"check available", "refresh to c2", "begin update"}},
-		{"running is stopped first", domain.ArrowStateRunning, []string{"check available", "stop", "refresh to c2", "begin update"}},
+		{"ready", domain.ArrowStateReady, []string{"check available", "settle ports", "stage c2", "begin update"}},
+		{"outdated", domain.ArrowStateOutdated, []string{"check available", "settle ports", "stage c2", "begin update"}},
+		{"running is stopped first", domain.ArrowStateRunning, []string{"check available", "stop", "settle ports", "stage c2", "begin update"}},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			target := rollingTarget()
 			f := newBracketFixture(tc.state, &target)
-			var vars map[string]string
-			f.runtime.BeginUpdateFn = func(_ context.Context, _ domain.Namespace, got map[string]string, _ string) error {
-				f.log.add("begin update")
-				vars = got
-				return nil
-			}
 			uc := f.usecase()
 
 			err := uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, map[string]string{"TOKEN": "x"})
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, f.log.all())
-			assert.Equal(t, map[string]string{"TOKEN": "x"}, vars)
+			assert.Equal(t, map[string]string{"TOKEN": "x"}, f.begunWith)
 			recorded, ok := uc.targets.Take(rollingRow)
 			require.True(t, ok, "the update remembers the target it began toward")
 			assert.Equal(t, target, recorded)
@@ -56,20 +55,19 @@ func TestRuntimeExecute_Update_OutdatedRow_RunsTheBracketInOrder(t *testing.T) {
 	}
 }
 
-// A check that records a newer Available while the target is being staged
-// does not change what the update runs toward: ${REF} names the target the
-// bracket staged and remembered.
-func TestRuntimeExecute_Update_NewerAvailableDuringStaging_KeepsTheStagedTarget(t *testing.T) {
+func TestRuntimeExecute_Update_NewerAvailableDuringStaging_KeepsTheStagedTarget(
+	t *testing.T,
+) {
 	staged := rollingTarget()
 	newer := domain.Available{Ref: "nightly-latest", Commit: "c3"}
 	f := newBracketFixture(domain.ArrowStateReady, &staged)
-	refresh := f.arrow.RefreshToTargetFn
-	f.arrow.RefreshToTargetFn = func(ctx context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error) {
+	stage := f.arrow.StageTargetFn
+	f.arrow.StageTargetFn = func(ctx context.Context, ns domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
 		f.available = &newer
 		f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 			return &domain.Arrow{Namespace: ns, Available: &newer}, nil
 		}
-		return refresh(ctx, ns, target)
+		return stage(ctx, ns, target)
 	}
 	var targetRef string
 	f.runtime.BeginUpdateFn = func(_ context.Context, _ domain.Namespace, _ map[string]string, ref string) error {
@@ -179,10 +177,9 @@ func TestRuntimeUpdate_Failures_StartNothing(t *testing.T) {
 	}
 }
 
-// A target that gains a dependency lands the row outdated with the new
-// dependency pending, and the dependency is installed before the target's
-// update steps run.
-func TestRuntimeExecute_Update_TargetGainsADependency_InstallsItFirst(t *testing.T) {
+func TestRuntimeExecute_Update_TargetGainsADependency_InstallsItFirst(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	dep := domain.Namespace("github.com/user/tool@v1.*")
 	f := newBracketFixture(domain.ArrowStateReady, &target)
@@ -216,7 +213,8 @@ func TestRuntimeExecute_Update_TargetGainsADependency_InstallsItFirst(t *testing
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"check available",
-		"refresh to c2",
+		"settle ports",
+		"stage c2",
 		"mark outdated",
 		"install " + dep.String(),
 		"begin update",
@@ -225,9 +223,9 @@ func TestRuntimeExecute_Update_TargetGainsADependency_InstallsItFirst(t *testing
 	assert.Equal(t, []domain.Namespace{dep}, pending.AddedDeps)
 }
 
-// A retried update finds the target manifest already staged, so the diff is
-// empty; what the first attempt left pending is still synced.
-func TestRuntimeExecute_Update_Retry_SyncsWhatIsStillPending(t *testing.T) {
+func TestRuntimeExecute_Update_Retry_SyncsWhatIsStillPending(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	dep := domain.Namespace("github.com/user/tool@stable")
 	f := newBracketFixture(domain.ArrowStateOutdated, &target)
@@ -254,7 +252,22 @@ func TestRuntimeExecute_Update_Retry_SyncsWhatIsStillPending(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, []domain.Namespace{dep}, ensured)
-	assert.Equal(t, []string{"check available", "refresh to c2", "begin update"}, f.log.all())
+	assert.Equal(t, []string{"check available", "settle ports", "stage c2", "begin update"}, f.log.all())
+}
+
+func failingAfter[T any](
+	good int,
+	answer T,
+	failure error,
+) func() (T, error) {
+	return func() (T, error) {
+		good--
+		if good < 0 {
+			var none T
+			return none, failure
+		}
+		return answer, nil
+	}
 }
 
 func TestRuntimeExecute_Update_Failures(
@@ -263,170 +276,116 @@ func TestRuntimeExecute_Update_Failures(
 	boom := errors.New("boom")
 
 	testCases := []struct {
-		name     string
-		arrange  func(f *bracketFixture)
-		wantLog  []string
-		wantKept bool
+		name    string
+		arrange func(f *bracketFixture)
+		wantLog []string
 	}{
 		{
 			name: "current row cannot be read",
-			arrange: func(
-				f *bracketFixture,
-			) {
-				f.arrow.GetFn = func(
-					context.Context,
-					domain.Namespace,
-				) (*domain.Arrow, error) {
-					return nil, boom
-				}
+			arrange: func(f *bracketFixture) {
+				f.arrow.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, boom }
 			},
 		},
 		{
 			name: "re-resolve fails",
-			arrange: func(
-				f *bracketFixture,
-			) {
-				f.arrow.CheckAvailableFn = func(
-					context.Context,
-					domain.Namespace,
-				) (*domain.Available, error) {
+			arrange: func(f *bracketFixture) {
+				f.arrow.CheckAvailableFn = func(context.Context, domain.Namespace) (*domain.Available, error) {
 					return nil, boom
 				}
 			},
 		},
 		{
 			name: "stop fails",
-			arrange: func(
-				f *bracketFixture,
-			) {
+			arrange: func(f *bracketFixture) {
 				f.setState(domain.ArrowStateRunning)
-				f.runtime.BeginStopFn = func(
-					context.Context,
-					domain.Namespace,
-				) error {
-					return boom
-				}
+				f.runtime.BeginStopFn = func(context.Context, domain.Namespace) error { return boom }
 			},
 			wantLog: []string{"check available"},
 		},
 		{
-			name: "target manifest cannot be staged",
-			arrange: func(
-				f *bracketFixture,
-			) {
-				f.arrow.RefreshToTargetFn = func(
-					context.Context,
-					domain.Namespace,
-					domain.Available,
-				) (*domain.Arrow, error) {
-					f.log.add("refresh")
-					return nil, boom
-				}
+			name: "the caller gives up before the ports are closed",
+			arrange: func(f *bracketFixture) {
+				f.runtime.SettlePortsFn = func(context.Context, domain.Namespace) error { return boom }
 			},
-			wantLog: []string{"check available", "refresh", "check available"},
+			wantLog: []string{"check available"},
 		},
 		{
-			name: "target cannot be staged nor judged again",
-			arrange: func(
-				f *bracketFixture,
-			) {
-				checks := 0
-				f.arrow.CheckAvailableFn = func(
-					context.Context,
-					domain.Namespace,
-				) (*domain.Available, error) {
-					f.log.add("check available")
-					checks++
-					if checks > 1 {
-						return nil, boom
-					}
-					return f.available, nil
+			name: "target manifest cannot be fetched",
+			arrange: func(f *bracketFixture) {
+				f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+					f.log.add("fetch")
+					return manifest.Fetched{}, boom
 				}
-				f.arrow.RefreshToTargetFn = func(
-					context.Context,
-					domain.Namespace,
-					domain.Available,
-				) (*domain.Arrow, error) {
-					f.log.add("refresh")
+			},
+			wantLog: []string{"check available", "fetch", "check available"},
+		},
+		{
+			name: "target cannot be fetched nor judged again",
+			arrange: func(f *bracketFixture) {
+				check := failingAfter(1, f.available, boom)
+				f.arrow.CheckAvailableFn = func(context.Context, domain.Namespace) (*domain.Available, error) {
+					f.log.add("check available")
+					return check()
+				}
+				f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+					f.log.add("fetch")
+					return manifest.Fetched{}, boom
+				}
+			},
+			wantLog: []string{"check available", "fetch", "check available"},
+		},
+		{
+			name: "target manifest cannot be staged",
+			arrange: func(f *bracketFixture) {
+				f.arrow.StageTargetFn = func(context.Context, domain.Namespace, manifest.Fetched) (*domain.Arrow, error) {
+					f.log.add("stage")
 					return nil, boom
 				}
 			},
-			wantLog: []string{"check available", "refresh", "check available"},
+			wantLog: []string{"check available", "settle ports", "stage"},
 		},
 		{
 			name: "dependency change cannot be recorded",
-			arrange: func(
-				f *bracketFixture,
-			) {
-				f.graph.DiffDepsFn = func(
-					_ *domain.Arrow,
-					_ *domain.Arrow,
-				) models.DepDiff {
+			arrange: func(f *bracketFixture) {
+				f.graph.DiffDepsFn = func(_, _ *domain.Arrow) models.DepDiff {
 					return models.DepDiff{Removed: []domain.DependencyEdge{{Namespace: "github.com/user/old@v1"}}}
 				}
-				f.runtime.MarkOutdatedFn = func(
-					context.Context,
-					domain.Namespace,
-					[]domain.Namespace,
-					[]domain.Namespace,
-				) error {
+				f.runtime.MarkOutdatedFn = func(context.Context, domain.Namespace, []domain.Namespace, []domain.Namespace) error {
 					return boom
 				}
 			},
-			wantLog: []string{"check available", "refresh to c2"},
+			wantLog: []string{"check available", "settle ports", "stage c2"},
 		},
 		{
 			name: "state after staging cannot be read",
-			arrange: func(
-				f *bracketFixture,
-			) {
-				calls := 0
-				f.runtime.GetStateFn = func(
-					context.Context,
-					domain.Namespace,
-				) (domain.ArrowState, error) {
-					calls++
-					if calls > 2 {
-						return "", boom
-					}
-					return domain.ArrowStateReady, nil
-				}
+			arrange: func(f *bracketFixture) {
+				state := failingAfter(2, domain.ArrowStateReady, boom)
+				f.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return state() }
 			},
-			wantLog: []string{"check available", "refresh to c2"},
+			wantLog: []string{"check available", "settle ports", "stage c2"},
 		},
 		{
 			name: "pending dependencies cannot be synced",
-			arrange: func(
-				f *bracketFixture,
-			) {
+			arrange: func(f *bracketFixture) {
 				f.setState(domain.ArrowStateOutdated)
 				f.runtime.GetRuntimeFn = failsWhenReadAgain(boom)
 			},
-			wantLog: []string{"check available", "refresh to c2"},
+			wantLog: []string{"check available", "settle ports", "stage c2"},
 		},
 		{
 			name: "update cannot begin",
-			arrange: func(
-				f *bracketFixture,
-			) {
-				f.runtime.BeginUpdateFn = func(
-					context.Context,
-					domain.Namespace,
-					map[string]string,
-					string,
-				) error {
+			arrange: func(f *bracketFixture) {
+				f.runtime.BeginUpdateFn = func(context.Context, domain.Namespace, map[string]string, string) error {
 					f.log.add("begin update")
 					return boom
 				}
 			},
-			wantLog: []string{"check available", "refresh to c2", "begin update"},
+			wantLog: []string{"check available", "settle ports", "stage c2", "begin update"},
 		},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(
-			t *testing.T,
-		) {
+		t.Run(tc.name, func(t *testing.T) {
 			target := rollingTarget()
 			f := newBracketFixture(domain.ArrowStateReady, &target)
 			tc.arrange(f)
@@ -445,133 +404,82 @@ func TestRuntimeExecute_Update_Failures(
 func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 	t *testing.T,
 ) {
-	boom := errors.New("boom")
+	boom, underALiveContext := errors.New("boom"), []bool{true}
 
 	testCases := []struct {
-		name    string
-		arrange func(
-			f *bracketFixture,
-			cancel context.CancelFunc,
-		)
-		wantErr      error
-		wantRestored []bool
+		name     string
+		arrange  func(f *bracketFixture, cancel context.CancelFunc)
+		wantErr  error
+		restored []bool
 	}{
 		{
 			name: "stop fails before anything is staged",
-			arrange: func(
-				f *bracketFixture,
-				_ context.CancelFunc,
-			) {
+			arrange: func(f *bracketFixture, _ context.CancelFunc) {
 				f.setState(domain.ArrowStateRunning)
-				f.runtime.BeginStopFn = func(
-					context.Context,
-					domain.Namespace,
-				) error {
-					return boom
-				}
+				f.runtime.BeginStopFn = func(context.Context, domain.Namespace) error { return boom }
 			},
 			wantErr: boom,
 		},
 		{
 			name: "staging itself fails",
-			arrange: func(
-				f *bracketFixture,
-				_ context.CancelFunc,
-			) {
-				f.arrow.RefreshToTargetFn = func(
-					context.Context,
-					domain.Namespace,
-					domain.Available,
-				) (*domain.Arrow, error) {
+			arrange: func(f *bracketFixture, _ context.CancelFunc) {
+				f.arrow.StageTargetFn = func(context.Context, domain.Namespace, manifest.Fetched) (*domain.Arrow, error) {
 					return nil, boom
 				}
 			},
-			wantErr: boom,
+			wantErr:  boom,
+			restored: underALiveContext,
 		},
 		{
 			name: "a dependency change cannot be recorded",
-			arrange: func(
-				f *bracketFixture,
-				_ context.CancelFunc,
-			) {
-				f.graph.DiffDepsFn = func(
-					_ *domain.Arrow,
-					_ *domain.Arrow,
-				) models.DepDiff {
+			arrange: func(f *bracketFixture, _ context.CancelFunc) {
+				f.graph.DiffDepsFn = func(_, _ *domain.Arrow) models.DepDiff {
 					return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: "github.com/user/new@v1"}}}
 				}
-				f.runtime.MarkOutdatedFn = func(
-					context.Context,
-					domain.Namespace,
-					[]domain.Namespace,
-					[]domain.Namespace,
-				) error {
+				f.runtime.MarkOutdatedFn = func(context.Context, domain.Namespace, []domain.Namespace, []domain.Namespace) error {
 					return boom
 				}
 			},
-			wantErr:      boom,
-			wantRestored: []bool{true},
+			wantErr:  boom,
+			restored: underALiveContext,
 		},
 		{
 			name: "a gained dependency fails to sync",
-			arrange: func(
-				f *bracketFixture,
-				_ context.CancelFunc,
-			) {
+			arrange: func(f *bracketFixture, _ context.CancelFunc) {
 				f.setState(domain.ArrowStateOutdated)
 				f.runtime.GetRuntimeFn = failsWhenReadAgain(boom)
 			},
-			wantErr:      boom,
-			wantRestored: []bool{true},
+			wantErr:  boom,
+			restored: underALiveContext,
 		},
 		{
 			name: "the update cannot begin",
-			arrange: func(
-				f *bracketFixture,
-				_ context.CancelFunc,
-			) {
-				f.runtime.BeginUpdateFn = func(
-					context.Context,
-					domain.Namespace,
-					map[string]string,
-					string,
-				) error {
+			arrange: func(f *bracketFixture, _ context.CancelFunc) {
+				f.runtime.BeginUpdateFn = func(context.Context, domain.Namespace, map[string]string, string) error {
 					return boom
 				}
 			},
-			wantErr:      boom,
-			wantRestored: []bool{true},
+			wantErr:  boom,
+			restored: underALiveContext,
 		},
 		{
 			name: "the caller gives up after staging",
-			arrange: func(
-				f *bracketFixture,
-				cancel context.CancelFunc,
-			) {
-				f.runtime.BeginUpdateFn = func(
-					ctx context.Context,
-					_ domain.Namespace,
-					_ map[string]string,
-					_ string,
-				) error {
+			arrange: func(f *bracketFixture, cancel context.CancelFunc) {
+				f.runtime.BeginUpdateFn = func(ctx context.Context, _ domain.Namespace, _ map[string]string, _ string) error {
 					cancel()
 					return ctx.Err()
 				}
 			},
-			wantErr:      context.Canceled,
-			wantRestored: []bool{true},
+			wantErr:  context.Canceled,
+			restored: underALiveContext,
 		},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(
-			t *testing.T,
-		) {
+		t.Run(tc.name, func(t *testing.T) {
 			target := rollingTarget()
 			f := newBracketFixture(domain.ArrowStateReady, &target)
-			f.arrow.GetFn = installedFromC1
-			var restoredWithLiveCtx []bool
-			f.arrow.RefreshToTargetFn = notesRestores(f.arrow.RefreshToTargetFn, &restoredWithLiveCtx)
+			f.arrow.GetFn = installedAtC1
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			tc.arrange(f, cancel)
@@ -579,15 +487,15 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 			err := f.usecase().Execute(ctx, rollingRow, domain.MethodUpdate, nil)
 
 			require.ErrorIs(t, err, tc.wantErr)
-			assert.Equal(t, tc.wantRestored, restoredWithLiveCtx, "the installed manifest is restored once, under a context that still runs")
+			assert.Equal(t, tc.restored, f.restored)
+			assert.Equal(t, len(tc.restored) > 0, slices.Contains(f.log.all(), "restore c1"))
 		})
 	}
 }
 
-// The caller gave up while BeginUpdate was being accepted, but the run began:
-// restoring the installed manifest now would run the old recipe for the
-// target ${REF}. The run owns the outcome; its end settles the row.
-func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunBegan_RestoresNothing(t *testing.T) {
+func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunBegan_RestoresNothing(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -605,15 +513,15 @@ func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunBegan_RestoresNothing(t *
 	err := uc.Execute(ctx, rollingRow, domain.MethodUpdate, nil)
 
 	require.ErrorIs(t, err, context.Canceled)
-	assert.NotContains(t, f.log.all(), "refresh to c1", "the installed manifest must not replace the one the run is using")
+	assert.NotContains(t, f.log.all(), "restore c1", "the installed manifest must not replace the one the run is using")
 	remembered, ok := uc.targets.Take(rollingRow)
 	require.True(t, ok, "the run's end commits the target it began toward")
 	assert.Equal(t, target, remembered)
 }
 
-// The run began and already ended (its end took the target) before the
-// caller's BeginUpdate returned: the end settled the row, nothing is undone.
-func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunEnded_RestoresNothing(t *testing.T) {
+func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunEnded_RestoresNothing(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -631,12 +539,12 @@ func TestRuntimeExecute_Update_CallerGivesUpAfterTheRunEnded_RestoresNothing(t *
 	err := uc.Execute(ctx, rollingRow, domain.MethodUpdate, nil)
 
 	require.ErrorIs(t, err, context.Canceled)
-	assert.NotContains(t, f.log.all(), "refresh to c1")
+	assert.NotContains(t, f.log.all(), "restore c1")
 }
 
-// A self update the caller abandoned before it was accepted restores the
-// installed manifest like any other row's.
-func TestRuntimeExecute_Update_SelfRowAbandonedBeforeAcceptance_Restores(t *testing.T) {
+func TestRuntimeExecute_Update_SelfRowAbandonedBeforeAcceptance_Restores(
+	t *testing.T,
+) {
 	self, _ := metadata.GetSelfNamespaces()
 	selfRow := self.WithRef("stable")
 	target := rollingTarget()
@@ -654,7 +562,7 @@ func TestRuntimeExecute_Update_SelfRowAbandonedBeforeAcceptance_Restores(t *test
 	err := f.usecase().Execute(ctx, selfRow, domain.MethodUpdate, nil)
 
 	require.ErrorIs(t, err, context.Canceled)
-	assert.Contains(t, f.log.all(), "refresh to c1", "the staged target manifest is put back")
+	assert.Contains(t, f.log.all(), "restore c1", "the staged target manifest is put back")
 }
 
 // quiver.core's own update builds a release like any other, so a checksum
@@ -709,22 +617,24 @@ func TestRuntimeUpdate_SelfNamespace_CurrentRowRunsNoSteps(t *testing.T) {
 	assert.Equal(t, []string{"check available"}, f.log.all())
 }
 
-// holdFirstBracket starts an update that stays inside its bracket until the
-// returned release is called, and reports a second bracket waiting on it.
-func holdFirstBracket(t *testing.T, f *bracketFixture, uc *harness) (waiting <-chan struct{}, release func(), firstErr func() error) {
+func holdFirstBracket(
+	t *testing.T,
+	f *bracketFixture,
+	uc *harness,
+) (waiting <-chan struct{}, release func(), firstErr func() error) {
 	t.Helper()
 	entered := make(chan struct{})
 	unblock := make(chan struct{})
-	refresh := f.arrow.RefreshToTargetFn
+	stage := f.arrow.StageTargetFn
 	var once sync.Once
-	f.arrow.RefreshToTargetFn = func(ctx context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error) {
+	f.arrow.StageTargetFn = func(ctx context.Context, ns domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
 		first := false
 		once.Do(func() { first = true })
 		if first {
 			close(entered)
 			<-unblock
 		}
-		return refresh(ctx, ns, target)
+		return stage(ctx, ns, target)
 	}
 	waitingCh := make(chan struct{})
 	var waitOnce sync.Once
@@ -736,10 +646,9 @@ func holdFirstBracket(t *testing.T, f *bracketFixture, uc *harness) (waiting <-c
 	return waitingCh, func() { close(unblock) }, func() error { return <-done }
 }
 
-// A second update of the same identity waits on the first bracket, and by
-// the time it gets in, the first update is running: it is rejected without
-// re-resolving, staging a manifest or beginning anything.
-func TestRuntimeExecute_Update_SecondBracketWaitsForTheFirst(t *testing.T) {
+func TestRuntimeExecute_Update_SecondBracketWaitsForTheFirst(
+	t *testing.T,
+) {
 	first := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 	f := newBracketFixture(domain.ArrowStateReady, &first)
 	f.runtime.BeginUpdateFn = func(context.Context, domain.Namespace, map[string]string, string) error {
@@ -757,15 +666,15 @@ func TestRuntimeExecute_Update_SecondBracketWaitsForTheFirst(t *testing.T) {
 
 	require.NoError(t, firstErr())
 	require.ErrorIs(t, <-secondErr, apperrors.ErrStateViolation)
-	assert.Equal(t, []string{"check available", "refresh to c2", "begin update"}, f.log.all())
+	assert.Equal(t, []string{"check available", "settle ports", "stage c2", "begin update"}, f.log.all())
 	remembered, ok := uc.targets.Take(rollingRow)
 	require.True(t, ok)
 	assert.Equal(t, first, remembered)
 }
 
-// A caller that gives up while waiting for the row's bracket is not held for
-// the whole of the first update.
-func TestRuntimeExecute_Update_WaitingCallerCanGiveUp(t *testing.T) {
+func TestRuntimeExecute_Update_WaitingCallerCanGiveUp(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	uc := f.usecase()
@@ -780,14 +689,12 @@ func TestRuntimeExecute_Update_WaitingCallerCanGiveUp(t *testing.T) {
 	require.ErrorIs(t, <-secondErr, context.Canceled)
 	release()
 	require.NoError(t, firstErr())
-	assert.Equal(t, []string{"check available", "refresh to c2", "begin update"}, f.log.all())
+	assert.Equal(t, []string{"check available", "settle ports", "stage c2", "begin update"}, f.log.all())
 }
 
-// An update has ended (the row is Ready again) but its end handler has not
-// run yet. A new update must not start: it would replace the remembered
-// target the pending handler is about to commit. Once the handler runs, it
-// commits its own target.
-func TestRuntimeExecute_Update_PendingEndHandlerRejectsTheNextBracket(t *testing.T) {
+func TestRuntimeExecute_Update_PendingEndHandlerRejectsTheNextBracket(
+	t *testing.T,
+) {
 	first := domain.Available{Ref: "nightly-latest", Commit: "c1"}
 	moved := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 	f := newBracketFixture(domain.ArrowStateReady, &first)
@@ -802,7 +709,7 @@ func TestRuntimeExecute_Update_PendingEndHandlerRejectsTheNextBracket(t *testing
 	err := uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, nil)
 
 	require.ErrorIs(t, err, apperrors.ErrStateViolation)
-	assert.Equal(t, []string{"check available", "refresh to c1", "begin update"}, f.log.all())
+	assert.Equal(t, []string{"check available", "settle ports", "stage c1", "begin update"}, f.log.all())
 
 	uc.onUpdateEnded(context.Background(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess))
 
@@ -950,9 +857,10 @@ func (d *depRows) runtime() *mocks.MockRuntime {
 	}
 }
 
-// depArrows answers the catalog side of an update whose target adds the
-// dependency adds names for the row.
-func depArrows(adds map[domain.Namespace]domain.Namespace, staged func(domain.Namespace)) (*mocks.MockArrow, *mocks.MockGraph) {
+func depArrows(
+	adds map[domain.Namespace]domain.Namespace,
+	staged func(domain.Namespace),
+) (*mocks.MockArrow, *mocks.MockGraph) {
 	target := rollingTarget()
 	a := &mocks.MockArrow{
 		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -962,9 +870,9 @@ func depArrows(adds map[domain.Namespace]domain.Namespace, staged func(domain.Na
 		CheckAvailableFn: func(context.Context, domain.Namespace) (*domain.Available, error) {
 			return &target, nil
 		},
-		RefreshToTargetFn: func(_ context.Context, ns domain.Namespace, _ domain.Available) (*domain.Arrow, error) {
+		StageTargetFn: func(_ context.Context, ns domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
 			staged(ns)
-			return &domain.Arrow{Namespace: ns}, nil
+			return target.Arrow, nil
 		},
 		AddDependencyFn: func(_ context.Context, declared domain.Namespace) (domain.Namespace, error) {
 			return declared.WithRef("stable"), nil
@@ -1107,6 +1015,134 @@ func TestUpdater_AwaitSettled(t *testing.T) {
 	}
 }
 
+const (
+	consumer = domain.Namespace("github.com/acme/shop@stable")
+	service  = domain.Namespace("github.com/acme/database@v2")
+)
+
+func withService(
+	log *[]string,
+) *harness {
+	record := func(verb string, ns domain.Namespace) error {
+		*log = append(*log, verb+" "+ns.String())
+		return nil
+	}
+	rt := &mocks.MockRuntime{
+		GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+			return &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateReady}, nil
+		},
+		BeginServiceFn: func(_ context.Context, ns domain.Namespace) error { return record("service", ns) },
+		BeginExecutionFn: func(_ context.Context, ns domain.Namespace, method string, _ map[string]string) error {
+			return record(method, ns)
+		},
+		BeginStopFn:   func(_ context.Context, ns domain.Namespace) error { return record("stop", ns) },
+		ForgetFn:      func(_ context.Context, ns domain.Namespace) error { return record("forget", ns) },
+		ServiceRunsFn: func(context.Context) ([]domain.Namespace, error) { return []domain.Namespace{service}, nil },
+	}
+	g := &mocks.MockGraph{ServicesFn: func(_ context.Context, ns domain.Namespace) ([]domain.Namespace, error) {
+		return map[domain.Namespace][]domain.Namespace{consumer: {service}}[ns], nil
+	}}
+	return newUC(&mocks.MockArrow{}, rt, g)
+}
+
+func TestUpdater_Execute_OnlyAStartTakesItsServicesAlong(
+	t *testing.T,
+) {
+	testCases := []struct {
+		method string
+		want   []string
+	}{
+		{method: domain.MethodExecute, want: []string{"service " + service.String(), "_execute " + consumer.String(), "stop " + service.String()}},
+		{method: "backup", want: []string{"backup " + consumer.String()}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.method, func(t *testing.T) {
+			var log []string
+
+			require.NoError(t, withService(&log).Execute(t.Context(), consumer, tc.method, nil))
+
+			assert.Equal(t, tc.want, log)
+		})
+	}
+}
+
+func TestUpdater_Reset_StopsTheServicesOfTheRun(
+	t *testing.T,
+) {
+	var log []string
+
+	require.NoError(t, withService(&log).Reset(t.Context(), consumer))
+
+	assert.Equal(t, []string{"forget " + consumer.String(), "stop " + service.String()}, log)
+}
+
+func TestUpdater_Update_ANumberThatCannotBeHad_LeavesTheRunningArrowAlone(
+	t *testing.T,
+) {
+	target := rollingTarget()
+	f := newBracketFixture(domain.ArrowStateRunning, &target)
+	next := &domain.Arrow{Namespace: rollingRow, Netbridge: []netbridge.PortDef{{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP}}}
+	f.arrow.FetchTargetFn = func(_ context.Context, _ domain.Namespace, release domain.Available) (manifest.Fetched, error) {
+		return manifest.Fetched{Arrow: next, Release: release}, nil
+	}
+	var checked *domain.Arrow
+	var numbers map[string]string
+	f.runtime.CheckUpdateFn = func(_ context.Context, arrow *domain.Arrow, vars map[string]string) error {
+		checked, numbers = arrow, vars
+		return apperrors.NewPortTaken("GAME_PORT", 25565)
+	}
+	chosen := map[string]string{"GAME_PORT": "25565"}
+
+	started, err := f.usecase().Update(t.Context(), rollingRow, chosen)
+
+	require.ErrorIs(t, err, apperrors.ErrPortTaken)
+	assert.False(t, started)
+	assert.Equal(t, next, checked)
+	assert.Equal(t, chosen, numbers)
+	assert.Equal(t, []string{"check available"}, f.log.all())
+	assert.Equal(t, domain.ArrowStateRunning, f.currentState())
+}
+
+func TestUpdater_Update_ATargetThatCannotBeFetched_LeavesTheRunningArrowAlone(
+	t *testing.T,
+) {
+	target := rollingTarget()
+	f := newBracketFixture(domain.ArrowStateRunning, &target)
+	f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+		return manifest.Fetched{}, apperrors.ErrFetchFailed
+	}
+
+	started, err := f.usecase().Update(t.Context(), rollingRow, nil)
+
+	require.ErrorIs(t, err, apperrors.ErrFetchFailed)
+	assert.False(t, started)
+	assert.Equal(t, []string{"check available", "check available"}, f.log.all())
+	assert.Equal(t, domain.ArrowStateRunning, f.currentState())
+}
+
+func TestUpdater_Update_StagesWhatItFetched(
+	t *testing.T,
+) {
+	target := rollingTarget()
+	f := newBracketFixture(domain.ArrowStateRunning, &target)
+	fetched := manifest.Fetched{Arrow: &domain.Arrow{Namespace: rollingRow}, Raw: []byte("raw"), Filename: "arrow.yaml", Release: target}
+	f.arrow.FetchTargetFn = func(context.Context, domain.Namespace, domain.Available) (manifest.Fetched, error) {
+		return fetched, nil
+	}
+	var staged manifest.Fetched
+	f.arrow.StageTargetFn = func(_ context.Context, _ domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
+		staged = target
+		return target.Arrow, nil
+	}
+
+	started, err := f.usecase().Update(t.Context(), rollingRow, nil)
+
+	require.NoError(t, err)
+	assert.True(t, started)
+	assert.Equal(t, fetched, staged)
+	assert.Equal(t, []string{"check available", "stop", "settle ports", "begin update"}, f.log.all())
+}
+
 func failsWhenReadAgain(
 	err error,
 ) func(
@@ -1162,35 +1198,6 @@ func TestRuntimeUpdate_RuntimeCannotBeRead_StartsNothing(
 
 	assert.False(t, started)
 	require.ErrorIs(t, err, assert.AnError)
-}
-
-func installedFromC1(
-	_ context.Context,
-	ns domain.Namespace,
-) (*domain.Arrow, error) {
-	return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: "c1"}}, nil
-}
-
-type refreshes func(
-	ctx context.Context,
-	ns domain.Namespace,
-	target domain.Available,
-) (*domain.Arrow, error)
-
-func notesRestores(
-	refresh refreshes,
-	restoredWithLiveCtx *[]bool,
-) refreshes {
-	return func(
-		ctx context.Context,
-		ns domain.Namespace,
-		target domain.Available,
-	) (*domain.Arrow, error) {
-		if target.Commit == "c1" {
-			*restoredWithLiveCtx = append(*restoredWithLiveCtx, ctx.Err() == nil)
-		}
-		return refresh(ctx, ns, target)
-	}
 }
 
 func TestRuntimeReset_MethodRunsBeside_IsRefused(

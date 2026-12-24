@@ -34,7 +34,7 @@ func TestProgress_StepsOfTheMethod_AreRecordedToItsEnd(
 		)
 	}}
 	drains := newAnnounced()
-	require.NoError(t, siderun.SideRun(ax, w, &printed{}, drains))
+	require.NoError(t, siderun.SideRun(ax, w, &printed{}, drains, noPorts))
 	first := domainStep.NewRunStep("Look", "look.sh", false, "", true)
 	second := domainStep.NewRunStep("Copy", "copy.sh", false, "", true)
 
@@ -68,7 +68,7 @@ func TestProgress_RowIsGone_KeepsNothing(
 		return playing(domainRuntime.ExecutionOutcomeSuccess, wizard.Event{Kind: wizard.EventKindStepStarted})
 	}}
 	drains := newAnnounced()
-	require.NoError(t, siderun.SideRun(ax, w, &printed{}, drains))
+	require.NoError(t, siderun.SideRun(ax, w, &printed{}, drains, noPorts))
 	beginBackup(t, ax)
 	require.NoError(t, ax.Forget(t.Context(), ns.String()))
 

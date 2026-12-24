@@ -12,7 +12,7 @@ import (
 
 func changedConfig() ConfigData {
 	return ConfigData{
-		Netbridge: Netbridge{Enabled: false, EphemeralPortStart: 50000, EphemeralPortEnd: 60000},
+		Netbridge: Netbridge{Enabled: false, EphemeralPortStart: 50000, EphemeralPortEnd: 60000, Lease: "1s"},
 		API:       API{Host: "tcp://127.0.0.1:1"},
 		Logger:    Logger{Enabled: false, Level: "debug"},
 		Manifold: Manifold{
@@ -53,6 +53,7 @@ func TestKeys_CoverEveryDocumentedSetting(
 		"netbridge.enabled",
 		"netbridge.ephemeral_port_start",
 		"netbridge.ephemeral_port_end",
+		"netbridge.lease",
 		"api.host",
 		"logger.enabled",
 		"logger.level",
@@ -283,6 +284,11 @@ func TestValidate_ReportsOffendingKey(
 		) {
 			c.Netbridge.EphemeralPortEnd = 70000
 		}, "netbridge.ephemeral_port_end"},
+		{"lease", func(
+			c *ConfigData,
+		) {
+			c.Netbridge.Lease = "0s"
+		}, "netbridge.lease"},
 		{"host", func(
 			c *ConfigData,
 		) {

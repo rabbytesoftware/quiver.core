@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -34,6 +35,16 @@ type MockArrow struct {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+	) (*domain.Arrow, error)
+	FetchTargetFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+	) (manifest.Fetched, error)
+	StageTargetFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		target manifest.Fetched,
 	) (*domain.Arrow, error)
 	AddDependencyFn func(
 		ctx context.Context,
@@ -112,6 +123,28 @@ func (m *MockArrow) RefreshToTarget(
 		return m.RefreshToTargetFn(ctx, ns, target)
 	}
 	return &domain.Arrow{Namespace: ns}, nil
+}
+
+func (m *MockArrow) FetchTarget(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+) (manifest.Fetched, error) {
+	if m.FetchTargetFn != nil {
+		return m.FetchTargetFn(ctx, ns, target)
+	}
+	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}, Release: target}, nil
+}
+
+func (m *MockArrow) StageTarget(
+	ctx context.Context,
+	ns domain.Namespace,
+	target manifest.Fetched,
+) (*domain.Arrow, error) {
+	if m.StageTargetFn != nil {
+		return m.StageTargetFn(ctx, ns, target)
+	}
+	return target.Arrow, nil
 }
 
 func (m *MockArrow) AddDependency(
@@ -205,6 +238,13 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	AwaitStoppedFn      func(ctx context.Context, ns domain.Namespace) error
+	SettlePortsFn       func(ctx context.Context, ns domain.Namespace) error
+	CheckExecutionFn    func(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error
+	CheckUpdateFn       func(ctx context.Context, arrow *domain.Arrow, vars map[string]string) error
+	BeginServiceFn      func(ctx context.Context, ns domain.Namespace) error
+	ServiceRunsFn       func(ctx context.Context) ([]domain.Namespace, error)
+	MethodsFn           func(arrow domain.Arrow) []domain.MethodEntry
 	ForgottenNamespaces []domain.Namespace
 	ForgetErr           error
 }
@@ -341,7 +381,29 @@ type MockGraph struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
-	DiffDepsFn func(old, new *domain.Arrow) models.DepDiff
+	DiffDepsFn          func(old, new *domain.Arrow) models.DepDiff
+	ServicesFn          func(ctx context.Context, ns domain.Namespace) ([]domain.Namespace, error)
+	ServiceDependentsFn func(ctx context.Context, ns domain.Namespace) ([]domain.Namespace, error)
+}
+
+func (m *MockGraph) Services(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	if m.ServicesFn != nil {
+		return m.ServicesFn(ctx, ns)
+	}
+	return nil, nil
+}
+
+func (m *MockGraph) ServiceDependents(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	if m.ServiceDependentsFn != nil {
+		return m.ServiceDependentsFn(ctx, ns)
+	}
+	return nil, nil
 }
 
 func (m *MockGraph) Resolve(
@@ -376,7 +438,8 @@ func (m *MockGraph) GetDependents(
 }
 
 func (m *MockGraph) DiffDeps(
-	old, new *domain.Arrow,
+	old *domain.Arrow,
+	new *domain.Arrow,
 ) models.DepDiff {
 	if m.DiffDepsFn != nil {
 		return m.DiffDepsFn(old, new)

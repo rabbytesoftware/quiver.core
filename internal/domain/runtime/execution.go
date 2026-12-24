@@ -22,6 +22,8 @@ type Execution struct {
 	Variables map[string]string `json:"variables"`
 	WorkDir   string            `json:"workDir,omitempty"`
 	Surface   *Surface          `json:"surface,omitempty"`
+	Ports     []string          `json:"ports,omitempty"`
+	Service   bool              `json:"service,omitempty"`
 	Stops     *Execution        `json:"stops,omitempty"`
 	IsOver    bool              `json:"isOver,omitempty"`
 	ProcessID

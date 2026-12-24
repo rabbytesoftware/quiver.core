@@ -138,7 +138,7 @@ func newTestContainer(
 		nil,
 		nil,
 		nil,
-		nil,
+		&mocks.Netbridge{},
 		&mocks.Transcript{},
 		domain.OSDarwinARM64,
 		nil,
@@ -186,7 +186,7 @@ func newTestContainerWithVaultAndManifold(
 		m,
 		nil,
 		nil,
-		nil,
+		&mocks.Netbridge{},
 		&mocks.Transcript{},
 		domain.OSDarwinARM64,
 		nil,
@@ -244,7 +244,7 @@ func TestNew_RuntimeWiringFails_ReleasesCollectionStore(
 	_, err = repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil,
+		&mocks.Netbridge{},
 		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 	)
@@ -295,7 +295,7 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(
 		nil,
 		nil,
 		nil,
-		nil,
+		&mocks.Netbridge{},
 		&mocks.Transcript{},
 		domain.OSDarwinARM64,
 		nil,
@@ -604,7 +604,7 @@ func newDiscoverableContainer(
 		},
 		nil,
 		nil,
-		nil,
+		&mocks.Netbridge{},
 		&mocks.Transcript{},
 		domain.OSDarwinARM64,
 		nil,
@@ -1220,7 +1220,7 @@ func TestNew_GraphFails_ReturnsError(
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil,
+		&mocks.Netbridge{},
 		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 	)
@@ -1255,7 +1255,7 @@ func TestNew_ArrowFails_ReturnsError(
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil,
+		&mocks.Netbridge{},
 		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 	)
@@ -1282,7 +1282,7 @@ func TestNew_CollectionFails_ReturnsError(
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, t.TempDir(),
 		nil, nil, nil, nil,
-		nil,
+		&mocks.Netbridge{},
 		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 	)
@@ -1308,7 +1308,7 @@ func TestNew_PairingCodeFails_ReturnsError(
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil,
+		&mocks.Netbridge{},
 		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
 		nil, nil, newTestAsynxDevice(t), db,
 	)
@@ -1334,7 +1334,7 @@ func TestNew_DeviceFails_ReturnsError(
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil,
+		&mocks.Netbridge{},
 		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
 		nil, newTestAsynxPairingCode(t), nil, db,
 	)

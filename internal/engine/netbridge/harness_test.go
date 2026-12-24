@@ -1,0 +1,241 @@
+package netbridge_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net"
+	"path/filepath"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/char2cs/asynx"
+	"github.com/char2cs/asynx/models"
+	asynxstore "github.com/char2cs/asynx/store"
+	"github.com/stretchr/testify/require"
+
+	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
+	domainNetbridge "github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/strategies"
+)
+
+const (
+	game     = "github.com/acme/game@stable"
+	nightly  = "github.com/acme/game@nightly"
+	database = "github.com/acme/database@stable"
+)
+
+var errRouter = errors.New("the router said no")
+
+type fixture struct {
+	netbridge.Netbridge
+	router *mocks.Router
+	ticks  chan time.Time
+	now    *time.Time
+}
+
+func newFixture(
+	t *testing.T,
+	configure ...func(b *netbridge.Builder),
+) fixture {
+	t.Helper()
+	now := time.Date(2026, time.December, 23, 12, 0, 0, 0, time.UTC)
+	f := fixture{router: &mocks.Router{}, ticks: make(chan time.Time), now: &now}
+	builder := netbridge.New().
+		WithEventStore(asynxstore.New()).
+		WithSnapshotStore(asynxstore.NewSnapshots()).
+		WithStrategies([]strategies.Strategy{f.router}).
+		WithForwarding(true).
+		WithLease(time.Hour).
+		WithRenewalTicks(f.ticks).
+		WithClock(func() time.Time { return now })
+	for _, change := range configure {
+		change(builder)
+	}
+	built, err := builder.Build(context.Background())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = built.Shutdown(context.Background()) })
+	f.Netbridge = built
+	return f
+}
+
+func over(
+	events models.Store,
+	snapshots models.SnapshotStore,
+) func(b *netbridge.Builder) {
+	return func(b *netbridge.Builder) { b.WithEventStore(events).WithSnapshotStore(snapshots) }
+}
+
+func through(
+	router strategies.Strategy,
+) func(b *netbridge.Builder) {
+	return func(b *netbridge.Builder) { b.WithStrategies([]strategies.Strategy{router}) }
+}
+
+func onDisk(
+	t *testing.T,
+	dir string,
+) func(b *netbridge.Builder) {
+	t.Helper()
+	events, snapshots := storesIn(t, dir)
+	return func(b *netbridge.Builder) {
+		b.WithEventStore(events).WithSnapshotStore(snapshots).WithDatabasePath(filepath.Join(dir, "ports.db"))
+	}
+}
+
+func storesIn(
+	t *testing.T,
+	dir string,
+) (models.Store, models.SnapshotStore) {
+	t.Helper()
+	events, err := sqlite.NewEventStore(filepath.Join(dir, "events.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = events.Close() })
+	snapshots, err := sqlite.NewSnapshotStore(filepath.Join(dir, "snapshots.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = snapshots.Close() })
+	return events, snapshots
+}
+
+func allocateAsEarlier(
+	t *testing.T,
+	dir string,
+	number int,
+	owner string,
+) {
+	t.Helper()
+	events, snapshots := storesIn(t, dir)
+	ax, err := asynx.New[ports.PortAllocation]().WithEventStore(events).WithSnapshotStore(snapshots).Build()
+	require.NoError(t, err)
+	_, err = ax.Send(context.Background(), commands.AllocatePort{Port: number, Protocol: domainNetbridge.ProtocolTCP, OwnerKey: owner})
+	require.NoError(t, err)
+	require.NoError(t, ax.Shutdown(context.Background()))
+	rows := events.(sqlite.Hosted).DB()
+	require.NoError(t, rows.Exec("CREATE TABLE port_allocations (port integer PRIMARY KEY, protocol text, owner_key text, forwarded numeric)").Error)
+	require.NoError(t, rows.Exec("INSERT INTO port_allocations VALUES (?, 'tcp', ?, true)", number, owner).Error)
+}
+
+func freePorts(
+	t testing.TB,
+	n int,
+) []int {
+	t.Helper()
+	free := make([]int, 0, n)
+	for number := 20000 + rand.IntN(20000); len(free) < n; number++ {
+		if !netbridge.IsListenedOn(number, domainNetbridge.ProtocolTCPUDP) {
+			free = append(free, number)
+		}
+	}
+	return free
+}
+
+func listenOn(
+	t *testing.T,
+	number int,
+) {
+	t.Helper()
+	listener, err := net.Listen("tcp4", fmt.Sprintf("0.0.0.0:%d", number))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+}
+
+func takenIn(
+	t *testing.T,
+	err error,
+) *domainNetbridge.PortTakenError {
+	t.Helper()
+	taken, isTaken := errors.AsType[*domainNetbridge.PortTakenError](err)
+	require.True(t, isTaken, "%v", err)
+	return taken
+}
+
+func tcp(
+	name string,
+	preferred int,
+) domainNetbridge.PortRequest {
+	return domainNetbridge.PortRequest{Name: name, Protocol: domainNetbridge.ProtocolTCP, Preferred: preferred}
+}
+
+func chosen(
+	name string,
+	number int,
+) domainNetbridge.PortRequest {
+	return domainNetbridge.PortRequest{Name: name, Protocol: domainNetbridge.ProtocolTCP, Chosen: number}
+}
+
+func reserved(
+	name string,
+	number int,
+) domainNetbridge.ReservedPort {
+	return domainNetbridge.ReservedPort{Name: name, Protocol: domainNetbridge.ProtocolTCP, Number: number}
+}
+
+func open(
+	name string,
+	number int,
+) domainNetbridge.ReservedPort {
+	port := reserved(name, number)
+	port.Open = true
+	return port
+}
+
+func (f fixture) reserve(
+	t *testing.T,
+	owner string,
+	requests ...domainNetbridge.PortRequest,
+) {
+	t.Helper()
+	require.NoError(t, f.Reserve(context.Background(), owner, requests))
+}
+
+func (f fixture) expose(
+	t *testing.T,
+	owner string,
+	names ...string,
+) {
+	t.Helper()
+	require.NoError(t, f.Expose(context.Background(), owner, names))
+}
+
+func (f fixture) ports(
+	t *testing.T,
+	owner string,
+) []domainNetbridge.ReservedPort {
+	t.Helper()
+	ports, err := f.Ports(context.Background(), owner)
+	require.NoError(t, err)
+	return ports
+}
+
+func (f fixture) tickAfter(
+	d time.Duration,
+) {
+	synctest.Wait()
+	*f.now = f.now.Add(d)
+	f.ticks <- *f.now
+	synctest.Wait()
+}
+
+func inBubble(
+	run func(t *testing.T),
+) func(t *testing.T) {
+	return func(t *testing.T) { synctest.Test(t, run) }
+}
+
+func asksOpen(
+	number int,
+) string {
+	return fmt.Sprintf("open %d tcp for 1h0m0s", number)
+}
+
+func asksClose(
+	number int,
+) string {
+	return fmt.Sprintf("close %d tcp", number)
+}

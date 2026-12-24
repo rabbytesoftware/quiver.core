@@ -31,8 +31,7 @@ func (s *DepsSuite) TestDeps_TransitiveInstall() {
 	s.Equal(http.StatusAccepted, tc.Install(kit.NSFor("quiver-test/composed-c", "v1"), nil))
 
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a", "v1"), domain.ArrowStateReady, 120*time.Second)
-	// service-b is a long-running service; it transitions to running, not ready
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateRunning, 120*time.Second)
+	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateReady, 120*time.Second)
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateReady, 120*time.Second)
 }
 
@@ -95,11 +94,8 @@ func (s *DepsSuite) TestDeps_RemoveAfterDependentsGone() {
 	s.Equal(http.StatusCreated, tc.Add(kit.NSFor("quiver-test/composed-c", "v1")))
 	s.Equal(http.StatusAccepted, tc.Install(kit.NSFor("quiver-test/composed-c", "v1"), nil))
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a", "v1"), domain.ArrowStateReady, 120*time.Second)
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateRunning, 120*time.Second)
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateReady, 120*time.Second)
-
-	s.Equal(http.StatusAccepted, tc.Stop(kit.NSFor("quiver-test/service-b", "v1")))
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateReady, 120*time.Second)
+	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateReady, 120*time.Second)
 
 	s.Equal(http.StatusAccepted, tc.Uninstall(kit.NSFor("quiver-test/composed-c", "v1"), nil))
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateAbsent, 120*time.Second)
@@ -109,9 +105,6 @@ func (s *DepsSuite) TestDeps_RemoveAfterDependentsGone() {
 	s.Equal(http.StatusOK, tc.Remove(kit.NSFor("quiver-test/composed-c", "v1")))
 	s.Equal(http.StatusOK, tc.Remove(kit.NSFor("quiver-test/tool-a", "v1")))
 
-	// Removed from the catalog, but GetDetail resolves it live like an
-	// uncatalogued namespace — the fixture repository still resolves, so this
-	// reports state "absent" rather than 404ing.
 	detail, status := tc.GetDetail(kit.NSFor("quiver-test/tool-a", "v1"))
 	s.Equal(http.StatusOK, status)
 	s.Equal(string(domain.ArrowStateAbsent), detail.State)
@@ -124,7 +117,7 @@ func (s *DepsSuite) TestDeps_OrphanCleanup() {
 	s.Equal(http.StatusCreated, tc.Add(kit.NSFor("quiver-test/composed-c", "v1")))
 	s.Equal(http.StatusAccepted, tc.Install(kit.NSFor("quiver-test/composed-c", "v1"), nil))
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a", "v1"), domain.ArrowStateReady, 120*time.Second)
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateRunning, 120*time.Second)
+	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateReady, 120*time.Second)
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateReady, 120*time.Second)
 
 	s.Equal(http.StatusAccepted, tc.Uninstall(kit.NSFor("quiver-test/composed-c", "v1"), nil))
@@ -146,24 +139,6 @@ func (s *DepsSuite) TestDeps_ExportsInjectedToConsumer() {
 
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-exporter", "v1"), domain.ArrowStateReady, 120*time.Second)
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-consumer", "v1"), domain.ArrowStateReady, 120*time.Second)
-}
-
-func (s *DepsSuite) TestStop_CascadesOrphanedService() {
-	env := s.NewEnv()
-	tc := env.TypedClient(s.T())
-
-	s.Equal(http.StatusCreated, tc.Add(kit.NSFor("quiver-test/composed-c", "v1")))
-	s.Equal(http.StatusAccepted, tc.Install(kit.NSFor("quiver-test/composed-c", "v1"), nil))
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a", "v1"), domain.ArrowStateReady, 120*time.Second)
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateRunning, 120*time.Second)
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateReady, 120*time.Second)
-
-	s.Equal(http.StatusAccepted, tc.Execute(kit.NSFor("quiver-test/composed-c", "v1"), domain.MethodExecute, nil))
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateRunning, 120*time.Second)
-
-	s.Equal(http.StatusAccepted, tc.Stop(kit.NSFor("quiver-test/composed-c", "v1")))
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateReady, 120*time.Second)
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateReady, 120*time.Second)
 }
 
 // TestDeps_ThreeNodeCycle: A→B→C→A must be rejected (409 Conflict).

@@ -28,6 +28,7 @@ type ArrowDetailDTO struct {
 	LastReturn    *domainRuntime.Return       `json:"last_return,omitempty"`
 	Origin        string                      `json:"origin"`
 	Generator     *domain.ArrowGenerator      `json:"generator,omitempty"`
+	Methods       []domain.MethodEntry        `json:"methods"`
 	Stars         *int                        `json:"stars,omitempty"`
 	Usage         *diskusage.Usage            `json:"usage,omitempty"`
 }

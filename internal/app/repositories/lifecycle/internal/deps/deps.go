@@ -3,14 +3,13 @@ package deps
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// Deps runs the verbs that walk a row's dependencies and the cascades that
-// follow a runtime's end.
 type Deps interface {
 	Install(
 		ctx context.Context,
@@ -26,15 +25,10 @@ type Deps interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// StopIfRunning stops ns and waits for the stop to finish before
-	// returning, so an update never races a still-running execution. A no-op
-	// for any state other than Running.
 	StopIfRunning(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// SyncTargetDeps lands the dependencies the target manifest gained or
-	// lost as pending on the row, then syncs whatever is pending.
 	SyncTargetDeps(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -45,6 +39,18 @@ type Deps interface {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)
+	Methods(
+		ctx context.Context,
+		arrow domain.Arrow,
+	) ([]domain.MethodEntry, error)
+	RunWithServices(
+		ctx context.Context,
+		ns domain.Namespace,
+		vars map[string]string,
+	) error
+	StopUnneeded(
+		ctx context.Context,
+	)
 }
 
 type deps struct {
@@ -53,6 +59,8 @@ type deps struct {
 	graph       Graph
 	brackets    Brackets
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
+	deciding    sync.Mutex
+	held        map[domain.Namespace]int
 }
 
 func New(
@@ -68,6 +76,7 @@ func New(
 		graph:       graph,
 		brackets:    brackets,
 		updateEnded: updateEnded,
+		held:        make(map[domain.Namespace]int),
 	}
 }
 

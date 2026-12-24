@@ -20,6 +20,7 @@ type Begin struct {
 	Steps       []domainStep.Step
 	Variables   map[string]string
 	WorkDir     string
+	Ports       []string
 }
 
 func (c Begin) AggregateID() string {
@@ -56,6 +57,7 @@ func (c Begin) EmitEvent(
 		Steps:     progress.Initial(c.Steps),
 		Variables: c.Variables,
 		WorkDir:   c.WorkDir,
+		Ports:     c.Ports,
 	}
 	return next
 }

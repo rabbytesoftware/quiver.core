@@ -32,6 +32,12 @@ func program(
 	return domainRuntime.ProcessID{PID: pid, Birth: "1"}
 }
 
+func noPorts(
+	context.Context,
+	domain.Namespace,
+) {
+}
+
 type printed struct {
 	file   *os.File
 	closed []string
@@ -183,7 +189,7 @@ func TestSideRun_Begun_StartsTheMethodAndKeepsItsOutput(
 		return playing(domainRuntime.ExecutionOutcomeSuccess)
 	}}
 	drains := newAnnounced()
-	require.NoError(t, siderun.SideRun(ax, w, out, drains))
+	require.NoError(t, siderun.SideRun(ax, w, out, drains, noPorts))
 	step := domainStep.NewRunStep("Copy", "copy.sh", false, "", true)
 
 	beginBackup(t, ax, step)
@@ -212,7 +218,7 @@ func TestSideRun_CoreIsStopping_StartsNothing(
 	}}
 	drains := shutdown.NewGroup()
 	require.NoError(t, drains.Stop(t.Context()))
-	require.NoError(t, siderun.SideRun(ax, w, &printed{}, drains))
+	require.NoError(t, siderun.SideRun(ax, w, &printed{}, drains, noPorts))
 
 	beginBackup(t, ax)
 	ax.WaitPublish()
@@ -229,7 +235,7 @@ func TestSideRun_CannotListen_Fails(
 	ax := runningArrow(t)
 	require.NoError(t, ax.Shutdown(t.Context()))
 
-	err := siderun.SideRun(ax, &mocks.Wizard{}, &printed{}, nil)
+	err := siderun.SideRun(ax, &mocks.Wizard{}, &printed{}, nil, noPorts)
 
 	require.ErrorContains(t, err, "side run: subscribe")
 }
@@ -250,7 +256,7 @@ func TestSideRun_NothingCanBeRecorded_StillEnds(
 	}}
 	out := &printed{}
 	drains := newAnnounced()
-	require.NoError(t, siderun.SideRun(ax, w, out, drains))
+	require.NoError(t, siderun.SideRun(ax, w, out, drains, noPorts))
 
 	beginBackup(t, ax)
 	<-drains.ended

@@ -39,6 +39,7 @@ func (d *drain) adopted(
 	ctx context.Context,
 	exec wizardPkg.Execution,
 ) {
+	defer d.hooks.portsMayChange(ctx, d.ns)
 	d.execution(ctx, exec)
 	if d.hooks.Printout != nil {
 		d.hooks.Printout.Close(ctx, d.ns, d.method, d.executionID)

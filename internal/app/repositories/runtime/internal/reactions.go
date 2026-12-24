@@ -25,7 +25,15 @@ func RegisterReactions(
 	}); err != nil {
 		return fmt.Errorf("runtime: runtime.begun subscription: %w", err)
 	}
-
+	_, err := axRuntime.Subscribe(asynx.Topic("runtime.*"), func(
+		_ context.Context,
+		evt asynxModels.Event[domainRuntime.ArrowRuntime],
+	) {
+		hooks.stateChanged(domain.Namespace(evt.AggregateID))
+	})
+	if err != nil {
+		return fmt.Errorf("runtime: state subscription: %w", err)
+	}
 	return nil
 }
 
@@ -59,6 +67,7 @@ func onBegun(
 	}
 	release := openPrintout(ctx, hooks, run.ID, &request)
 	exec := w.Start(ctx, request)
+	hooks.portsMayChange(ctx, rt.Ref)
 
 	drainRun := func(ctx context.Context) {
 		supervise(ctx, exec, request, run.ID, hooks, w, axRuntime, release)
@@ -93,6 +102,7 @@ func supervise(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	release func(),
 ) {
+	defer hooks.portsMayChange(ctx, request.Namespace)
 	if !superviseExecution(ctx, exec, request, executionID, hooks, w, axRuntime) {
 		return
 	}
@@ -150,6 +160,7 @@ func follow(
 		hooks.Printout.Resume(ctx, rt.Ref, run.Method, run.ID)
 	}
 	exec := w.Attach(ctx, process)
+	hooks.portsMayChange(ctx, rt.Ref)
 	d := drain{
 		axRuntime:   axRuntime,
 		hooks:       hooks,

@@ -256,6 +256,15 @@ A process that can't be ended is named in the log. A running or stopping arrow i
 
 A row that was running and is taken back doesn't change, so no event follows. Clients read it when they connect.
 
+### Ports and services after a restart
+
+Recovering the rows comes first. Then two things follow:
+
+- **Ports.** A row that is taken back keeps the names of the ports its run opens, so following its process asks for them again and they stay open. The renewal of open ports starts after that, and its first round closes every port the last Core left open that no run of this process needs. It doesn't look at the rows, so a port whose arrow is unknown is closed too. It happens beside the start of Core, which never waits for a router.
+- **Services.** A row that is taken back is still known as a service. One that Quiver started for an arrow that has ended is stopped.
+
+`RecordDetached` clears the execution, and with it the names of the ports and whether the arrow was started as a service. Only a row whose process has no recorded birth ends there, and those were written before ports and services were recorded. So the ports of a detached arrow are closed although it still runs: Core can't tell when it ends, and an open port must never outlive the program behind it. A detached service is left for the person to stop.
+
 ### Following a process Core didn't start
 
 `wizard.Attach(ctx, process)` gives an `Execution` like `Start` does. It looks every second whether the process still runs and ends the run when it doesn't. How the process ended can only be read by the program that started it, so the outcome is `unknown`. If the person pressed Stop, the outcome is Stop's own. If the method had more steps, they aren't run.
