@@ -115,3 +115,11 @@ G25. Rules:
   - advance/accepted.go: `AdvanceToAccepted` (:68) and `NewestFitting` (:13) change something and answer something; separate the two.
   - cataloguing calls advance, and advance uses arrow/internal/store, all under one internal/: what they share goes to its owner above them, or comes in through an interface.
   - One parameter a line in the function types at extension.go:53 and removal.go:19 and :27.
+
+## 20:04Z
+1ad86591, rules only, from reading and the structure checker (nothing run). Paths under internal/.
+
+- Old comments stay on functions you changed: app/repositories/arrow/internal/advance/advance.go (AdoptInstalled ~226, manifestAt ~414), advance/target.go:18 (CheckAvailable), engine/wizard/internal/step/expand.go:9 (Expand) and its test expand_test.go:253. Remove them.
+- A third level of nesting: lifecycle/internal/jobrunner/carrier.go:170, lifecycle/internal/admission/admission.go:115, lifecycle/internal/removal/removal.go:100, :235, :264 (closures inside a block), engine/wizard/internal/step/expand.go:26.
+- A fourth level in tests: lifecycle/internal/bracket/turns_test.go:30, arrow/internal/advance/accepted_test.go:214, lifecycle/internal/deps/install_place_test.go:54 and :102, lifecycle/internal/jobrunner/conclusion_test.go:65.
+- A parameter not on its own line: lifecycle/internal/settle/harness_test.go:129, app/usecases/arrow_test.go:787, expand_test.go:256.
