@@ -1,0 +1,151 @@
+package vault
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+)
+
+func (s *store) installedIn(
+	t *testing.T,
+	rel string,
+) {
+	t.Helper()
+	dir := filepath.Join(s.namespacesPath, filepath.FromSlash(rel))
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tool"), []byte(rel), 0o600))
+}
+
+func (s *store) filesOf(
+	t *testing.T,
+) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	require.NoError(t, filepath.WalkDir(s.namespacesPath, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		rel, _ := filepath.Rel(s.namespacesPath, filepath.Dir(path))
+		files[filepath.ToSlash(rel)] = string(content)
+		return err
+	}))
+	return files
+}
+
+func TestOpenedFolder(
+	t *testing.T,
+) {
+	long := domain.Namespace("github.com/acme/tool@" + strings.Repeat("a", maxNameLen))
+	testCases := []struct {
+		name  string
+		ns    domain.Namespace
+		made  string
+		where string
+	}{
+		{"a plain name", "github.com/acme/tool@v1", "github.com/acme/tool@v1", "github.com/acme/tool@v1"},
+		{"an escaped star", "github.com/acme/tool@v1.*", "github.com/acme/tool@v1.%2A", "github.com/acme/tool@v1.%2A"},
+		{"an owner in upper case", "github.com/Acme/tool@v1", "github.com/Acme/tool@v1", "github.com/Acme/tool@v1"},
+		{"a tag in upper case", "github.com/acme/tool@Beta", "github.com/acme/tool@Beta", "github.com/acme/tool@Beta"},
+		{"a nested branch", "github.com/acme/tool@feat/x", "github.com/acme/tool@feat/x", "github.com/acme/tool@feat/x"},
+		{"a semicolon", "github.com/acme/tool@v1;x", "github.com/acme/tool@v1;x", "github.com/acme/tool@v1%3Bx"},
+		{"a nested branch with a dollar sign", "github.com/acme/tool@feat/$x", "github.com/acme/tool@feat/$x", "github.com/acme/tool@feat%2F%24x"},
+		{"an owner with a tilde", "git.sr.ht/~acme/tool@v1", "git.sr.ht/~acme/tool@v1", "git.sr.ht/%7Eacme/tool@v1"},
+		{"a name with a space", "github.com/acme/my tool", "github.com/acme/my tool", "github.com/acme/my%20tool"},
+		{"a long selector", long, olderIdentityDir(long), identityDir(long)},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestStore(t)
+			s.installedIn(t, tc.made)
+
+			first, err := s.openedFolder(tc.ns)
+			require.NoError(t, err)
+			again, err := s.openedFolder(tc.ns)
+			require.NoError(t, err)
+
+			assert.Equal(t, filepath.Join(s.namespacesPath, filepath.FromSlash(tc.where)), first)
+			assert.Equal(t, first, again)
+			assert.Equal(t, map[string]string{tc.where: tc.made}, s.filesOf(t))
+		})
+	}
+}
+
+func TestOpenedFolder_OneThatExistsIsNeverReplaced(
+	t *testing.T,
+) {
+	s := newTestStore(t)
+	s.installedIn(t, "github.com/acme/tool@v1;x")
+	s.installedIn(t, "github.com/acme/tool@v1%3Bx")
+	want := s.filesOf(t)
+
+	folder, err := s.openedFolder("github.com/acme/tool@v1;x")
+	require.NoError(t, err)
+
+	assert.Equal(t, "tool@v1%3Bx", filepath.Base(folder))
+	assert.Equal(t, want, s.filesOf(t))
+	_, err = s.renamed("github.com/acme/tool@v1;x", "github.com/acme/tool@v1%3Bx")
+	require.ErrorIs(t, err, ErrWorkDirCollision)
+	assert.Equal(t, want, s.filesOf(t))
+}
+
+func TestOpenedFolder_OneThatCannotBeRenamedIsNotHandedOut(
+	t *testing.T,
+) {
+	s := newTestStore(t)
+	s.installedIn(t, "git.sr.ht/~acme/tool@v1")
+	require.NoError(t, os.WriteFile(filepath.Join(s.namespacesPath, "git.sr.ht", "%7Eacme"), nil, 0o600))
+
+	folder, err := s.openedFolder("git.sr.ht/~acme/tool@v1")
+
+	require.Error(t, err)
+	assert.Empty(t, folder)
+}
+
+func TestRenamed_WhatCannotBeRenamed(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		rel     string
+		current string
+		want    error
+	}{
+		{"a folder that isn't there", "github.com/acme/a b", "github.com/acme/a%20b", fs.ErrNotExist},
+		{"a folder outside", "../a b", "github.com/acme/a%20b", ErrInvalidNamespace},
+		{"a name outside", "github.com/acme/a b", "../a%20b", ErrInvalidNamespace},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := newTestStore(t).renamed(tc.rel, tc.current)
+
+			assert.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func TestOpenedFolder_IsRenamedOnceForEverybody(
+	t *testing.T,
+) {
+	s := newTestStore(t)
+	s.installedIn(t, "github.com/acme/tool@v1;x")
+	opened := make(chan string, 8)
+	for range cap(opened) {
+		go func() {
+			folder, _ := s.openedFolder("github.com/acme/tool@v1;x")
+			opened <- folder
+		}()
+	}
+
+	for range cap(opened) {
+		assert.Equal(t, filepath.Join(s.namespacesPath, "github.com", "acme", "tool@v1%3Bx"), <-opened)
+	}
+	assert.Equal(t, map[string]string{"github.com/acme/tool@v1%3Bx": "github.com/acme/tool@v1;x"}, s.filesOf(t))
+}

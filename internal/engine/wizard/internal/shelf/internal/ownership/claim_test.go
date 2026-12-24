@@ -11,7 +11,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/mocks"
 )
 
-func TestWorkdirOwner(t *testing.T) {
+func TestWorkdirOwner(
+	t *testing.T,
+) {
 	nsDir := filepath.Join(t.TempDir(), "namespaces")
 
 	testCases := []struct {
@@ -38,6 +40,16 @@ func TestWorkdirOwner(t *testing.T) {
 			name:   "ref with slash",
 			target: filepath.Join(nsDir, "github.com", "u", "r@feature", "x", "rg"),
 			want:   "github.com/u/r",
+		},
+		{
+			name:   "an owner in upper case",
+			target: filepath.Join(nsDir, "github.com", "%41cme", "r@v1%2A", "rg"),
+			want:   "github.com/Acme/r",
+		},
+		{
+			name:   "a percent sign that escapes nothing",
+			target: filepath.Join(nsDir, "github.com", "50%", "r@v1", "rg"),
+			want:   "github.com/50%/r",
 		},
 		{
 			name:   "no ref",

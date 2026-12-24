@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,7 @@ type store struct {
 	idxMu          sync.Mutex
 	closed         bool
 	mu             sync.RWMutex
+	opening        sync.Mutex
 	locks          map[string]*sync.Mutex
 }
 
@@ -184,14 +186,17 @@ func (s *store) manifestFilePath(ns domain.Namespace, filename string) string {
 	return filepath.Join(s.vaultPath, encodeNS(ns)+filepath.Ext(filename))
 }
 
-// cacheNames lists the names ns's manifest cache has had, current first: an
-// entry an earlier layout wrote is still read, and deleted with the rest.
-func cacheNames(ns domain.Namespace) []string {
-	current, legacy := encodeNS(ns), legacyEncodeNS(ns)
-	if current == legacy || len(legacy+metaSuffix) > maxComponentLen {
-		return []string{current}
+func cacheNames(
+	ns domain.Namespace,
+) []string {
+	names := []string{encodeNS(ns)}
+	for _, earlier := range []string{olderEncodeNS(ns), legacyEncodeNS(ns)} {
+		if slices.Contains(names, earlier) || len(earlier+metaSuffix) > maxComponentLen {
+			continue
+		}
+		names = append(names, earlier)
 	}
-	return []string{current, legacy}
+	return names
 }
 
 // cachedNamespace reads the namespace a cache entry belongs to from its
@@ -212,7 +217,7 @@ func (s *store) WorkDirPath(
 	if err := ns.Validate(); err != nil {
 		return "", ErrInvalidNamespace
 	}
-	return s.namespacePath(ns)
+	return s.openedFolder(ns)
 }
 
 func (s *store) WorkDir(
@@ -236,7 +241,7 @@ func (s *store) Usage(
 	if err := ns.Validate(); err != nil {
 		return diskusage.Usage{}, ErrInvalidNamespace
 	}
-	dir, err := s.namespacePath(ns)
+	dir, err := s.openedFolder(ns)
 	if err != nil {
 		return diskusage.Usage{}, err
 	}
@@ -322,9 +327,9 @@ func (s *store) DeleteWorkDir(
 	if err := ns.Validate(); err != nil {
 		return ErrInvalidNamespace
 	}
-	dir, err := s.namespacePath(ns)
+	dir, err := s.openedFolder(ns)
 	if errors.Is(err, ErrWorkDirCollision) {
-		return nil // ns owns no directory; the one at its path is another identity's
+		return nil
 	}
 	if err != nil {
 		return err
@@ -332,9 +337,6 @@ func (s *store) DeleteWorkDir(
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("workdir delete %s: %w", ns, err)
 	}
-	// Prune empty parent directories up to (but not including) namespacesPath.
-	// macOS Finder metadata files (.DS_Store, ._*) are removed before the
-	// emptiness check so they don't block pruning on macOS.
 	for parent := filepath.Dir(dir); parent != s.namespacesPath; parent = filepath.Dir(parent) {
 		removeMacOSMetadata(parent)
 		entries, err := os.ReadDir(parent)

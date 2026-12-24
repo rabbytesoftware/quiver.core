@@ -1,6 +1,7 @@
 package ownership
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,7 +52,17 @@ func WorkdirOwner(
 		if !found {
 			continue
 		}
-		return domain.Namespace(strings.Join(append(parts[:i:i], bare), "/"))
+		return decoded(strings.Join(append(parts[:i:i], bare), "/"))
 	}
 	return ""
+}
+
+func decoded(
+	folder string,
+) domain.Namespace {
+	name, err := url.PathUnescape(folder)
+	if err != nil {
+		return domain.Namespace(folder)
+	}
+	return domain.Namespace(name)
 }

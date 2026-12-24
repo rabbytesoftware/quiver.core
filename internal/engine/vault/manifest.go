@@ -98,7 +98,11 @@ func putArrowNotFound(s *store, ns domain.Namespace, commit string) error {
 	return atomicWrite(s.metaFilePath(ns), metaData)
 }
 
-func putArrow(s *store, ns domain.Namespace, file ManifestFile) error {
+func putArrow(
+	s *store,
+	ns domain.Namespace,
+	file ManifestFile,
+) error {
 	mu := s.namespaceLock(string(ns))
 	mu.Lock()
 	defer mu.Unlock()
@@ -107,12 +111,11 @@ func putArrow(s *store, ns domain.Namespace, file ManifestFile) error {
 		return err
 	}
 
-	workdir, err := s.namespacePath(ns)
+	workdir, err := s.openedFolder(ns)
 	if err != nil {
 		return err
 	}
 
-	// Write raw manifest verbatim.
 	manifestPath := s.manifestFilePath(ns, file.Filename)
 	if err := atomicWrite(manifestPath, file.Content); err != nil {
 		return err
@@ -120,7 +123,6 @@ func putArrow(s *store, ns domain.Namespace, file ManifestFile) error {
 
 	file, defaultAt := keepPrevious(s, ns, file)
 
-	// Write meta sidecar.
 	metaData, err := json.Marshal(VaultMetadata{
 		CachedAt:  s.clock(),
 		Filename:  file.Filename,
@@ -146,7 +148,6 @@ func putArrow(s *store, ns domain.Namespace, file ManifestFile) error {
 		}
 	}
 
-	// Create namespace workdir as a side effect.
 	return os.MkdirAll(workdir, 0o700)
 }
 
@@ -275,8 +276,11 @@ func atomicWrite(path string, data []byte) error {
 	return nil
 }
 
-func acquireNamespace(s *store, ns domain.Namespace) (*sync.Mutex, string, error) {
-	resolved, err := s.namespacePath(ns)
+func acquireNamespace(
+	s *store,
+	ns domain.Namespace,
+) (*sync.Mutex, string, error) {
+	resolved, err := s.openedFolder(ns)
 	if err != nil {
 		return nil, "", err
 	}

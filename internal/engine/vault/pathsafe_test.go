@@ -2,10 +2,12 @@ package vault
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/url"
 	"os"
 	"path/filepath"
-	goruntime "runtime"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -204,21 +206,34 @@ func TestEncodeNS_PlainRefLayoutUnchanged(t *testing.T) {
 	}
 }
 
-func TestEncodeRefSegment(t *testing.T) {
+func TestEncodeRefSegment(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name string
 		ref  string
 		want string
 	}{
-		{name: "tag unchanged", ref: "v1.2.0", want: "v1.2.0"},
-		{name: "slash is one segment", ref: "release/1.0", want: "release%2F1.0"},
-		{name: "upper case is escaped", ref: "Nightly", want: "%4Eightly"},
-		{name: "non-ascii is escaped", ref: "caf\xc3\xa9", want: "caf%C3%A9"},
-		{name: "tilde is escaped", ref: "a~b", want: "a%7Eb"},
-		{name: "percent is escaped", ref: "50%", want: "50%25"},
-		{name: "trailing dot", ref: "v1.", want: "v1%2E"},
-		{name: "dot dot", ref: "..", want: ".%2E"},
-		{name: "wildcard", ref: "v1.*", want: "v1.%2A"},
+		{"nothing", "", ""},
+		{"a tag", "v1.2.0", "v1.2.0"},
+		{"every plain character", "a_b-c+d@e=f.0", "a_b-c+d@e=f.0"},
+		{"a slash", "release/1.0", "release%2F1.0"},
+		{"upper case", "Nightly", "%4Eightly"},
+		{"a letter of another script", "caf\xc3\xa9", "caf%C3%A9"},
+		{"a tilde", "a~b", "a%7Eb"},
+		{"a percent sign", "50%", "50%25"},
+		{"a dot at the end", "v1.", "v1%2E"},
+		{"dots only", "..", ".%2E"},
+		{"a star", "v1.*", "v1.%2A"},
+		{"a semicolon", "v1;x", "v1%3Bx"},
+		{"a dollar sign and brackets", "v$(x)", "v%24%28x%29"},
+		{"backticks", "`x`", "%60x%60"},
+		{"a space", "a b ", "a%20b%20"},
+		{"quotes", `a'b"c`, "a%27b%22c"},
+		{"what joins commands", "a&b|c", "a%26b%7Cc"},
+		{"a new line", "a\nb", "a%0Ab"},
+		{"braces and a comma", "{a,b}", "%7Ba%2Cb%7D"},
+		{"a hash, an exclamation mark and a caret", "a#b!c^d", "a%23b%21c%5Ed"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -226,6 +241,78 @@ func TestEncodeRefSegment(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 			assert.Equal(t, tc.ref, decodeNSDir("h/u/r@"+got).Ref())
 		})
+	}
+}
+
+func TestIdentityDir(
+	t *testing.T,
+) {
+	long := domain.Namespace("git.sr.ht/~acme/tool@" + strings.Repeat("a", maxNameLen))
+	testCases := []struct {
+		name string
+		ns   domain.Namespace
+		want string
+	}{
+		{"a release", "github.com/acme/tool@v1.2.0", "github.com/acme/tool@v1.2.0"},
+		{"no selector", "github.com/acme/tool", "github.com/acme/tool"},
+		{"an arrow of a collection", "github.com/acme/tools/one@v1", "github.com/acme/tools/one@v1"},
+		{"a host with a port", "git.acme.io:8443/acme/tool@v1", "git.acme.io%3A8443/acme/tool@v1"},
+		{"an owner with a tilde", "git.sr.ht/~acme/tool@v1", "git.sr.ht/%7Eacme/tool@v1"},
+		{"an owner in upper case", "github.com/Acme/tool@v1", "github.com/%41cme/tool@v1"},
+		{"a name with a space", "github.com/acme/my tool", "github.com/acme/my%20tool"},
+		{"a branch", "github.com/acme/tool@feat/$x", "github.com/acme/tool@feat%2F%24x"},
+		{"a long selector", long, "git.sr.ht/%7Eacme/tool@" + strings.Repeat("a", 56) + "%7e" + digestOf(long)},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, identityDir(tc.ns))
+		})
+	}
+}
+
+func digestOf(
+	ns domain.Namespace,
+) string {
+	sum := sha256.Sum256([]byte(ns))
+	return hex.EncodeToString(sum[:16])
+}
+
+func hostileNamespaces() []domain.Namespace {
+	const every = "\x00\x01\t\n\r\x7f !\"#$%&'()*,/:;<>?[\\]^`{|}~\u00e9"
+	namespaces := []domain.Namespace{
+		"github.com/acme/tool@v1;reboot",
+		"github.com/acme/tool@v$(reboot)",
+		"github.com/acme/tool@`reboot`",
+		"github.com/acme/tool@v1&&reboot",
+		"github.com/acme/tool@${REF}",
+		"github.com/acme/tool@a'b\"c",
+		"github.com/acme/tool@.",
+		"github.com/acme/tool@" + domain.Namespace(every),
+		"github.com/acme/tool@" + domain.Namespace(strings.Repeat(every, 8)),
+		"github.com/acme/$(reboot)@v1",
+		"github.com/a;b/tool@v1",
+		"git host/acme/tool@v1",
+		"git.sr.ht/~acme/tool",
+	}
+	for c := range 256 {
+		namespaces = append(namespaces, domain.Namespace("github.com/acme/tool@v1"+string([]byte{byte(c)})+"x"))
+	}
+	return namespaces
+}
+
+func TestNames_HoldPlainCharactersOnly(
+	t *testing.T,
+) {
+	plain := regexp.MustCompile(`^([a-z0-9._+@=/-]|%[0-9A-F]{2}|%7e)+$`)
+	seen := map[string]domain.Namespace{}
+	for _, ns := range hostileNamespaces() {
+		folder, name := identityDir(ns), FolderName(ns)
+
+		assert.Regexp(t, plain, folder)
+		assert.Regexp(t, plain, name)
+		assert.NotContains(t, name, "/")
+		assert.Empty(t, seen[folder], "%q has the folder of another one", ns)
+		seen[folder] = ns
 	}
 }
 
@@ -430,25 +517,6 @@ func TestVault_CaseFoldedLegacyDirectory_IsNeverShared(t *testing.T) {
 	require.NoError(t, v.DeleteWorkDir(context.Background(), "github.com/u/r@v1.0"),
 		"removing the identity that owns no directory must succeed")
 	assert.DirExists(t, legacy, "and must leave the other identity's files alone")
-}
-
-// A constraint identity catalogued before paths were escaped has its
-// workdir under the raw selector.
-func TestVault_RawLegacyWorkDir_StillUsed(t *testing.T) {
-	if goruntime.GOOS == "windows" {
-		t.Skip("windows could never hold the raw selector")
-	}
-	nsDir := t.TempDir()
-	v, err := New(t.TempDir(), nsDir, time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = v.Close() })
-	raw := filepath.Join(nsDir, "github.com", "u", "r@v1.*")
-	require.NoError(t, os.MkdirAll(raw, 0o700))
-
-	dir, err := v.WorkDir(context.Background(), "github.com/u/r@v1.*")
-
-	require.NoError(t, err)
-	assert.Equal(t, raw, dir)
 }
 
 // Every identity segment stays short enough that a workdir under a typical

@@ -7,7 +7,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-var cutFolderName = regexp.MustCompile(`^[^~]*%2F.*~[0-9a-f]{32}$`)
+var cutFolderName = regexp.MustCompile(`^[^~]*%2F[^~]*%7e[0-9a-f]{32}$`)
 
 func FolderName(
 	ns domain.Namespace,
