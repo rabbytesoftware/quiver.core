@@ -11,4 +11,8 @@ type Manifests interface {
 		ns domain.Namespace,
 		release domain.Available,
 	) *manifest.Fetched
+	Target(
+		ns domain.Namespace,
+		release domain.Available,
+	) *manifest.Fetched
 }

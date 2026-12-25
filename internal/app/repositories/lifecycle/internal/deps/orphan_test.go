@@ -147,3 +147,28 @@ func libraryOf(
 		return views, nil
 	}
 }
+
+func neededBy(
+	parent domain.Namespace,
+	dependency domain.Namespace,
+) mocks.MockLibrary {
+	needing := domain.Arrow{Targets: map[domain.OS]domain.Target{
+		domain.CurrentOS(): {Tools: []domain.DependencyEdge{{Namespace: dependency}}},
+	}}
+	return mocks.MockLibrary{ListFn: func(
+		context.Context,
+		*bool,
+	) ([]models.ArrowView, error) {
+		return []models.ArrowView{
+			{Versions: []models.VersionView{{Namespace: dependency}}},
+			{Versions: []models.VersionView{{Namespace: parent, Metadata: needing}}},
+		}, nil
+	}}
+}
+
+func unreadableLibrary(
+	context.Context,
+	*bool,
+) ([]models.ArrowView, error) {
+	return nil, assert.AnError
+}

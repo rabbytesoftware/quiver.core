@@ -10,7 +10,7 @@ type Dropping interface {
 	Mark(
 		ctx context.Context,
 		lost []domain.Namespace,
-		kept *domain.Arrow,
+		target domain.Arrow,
 	) (dropped []domain.Namespace, err error)
 	Arm()
 	HoldLook() (release func())

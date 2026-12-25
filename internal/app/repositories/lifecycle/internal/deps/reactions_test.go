@@ -41,7 +41,7 @@ func unneededDependency(
 		},
 	}
 	a := &mocks.MockArrow{
-		GetFn: func(context.Context, domain.Namespace) (*domain.Arrow, error) { return &domain.Arrow{}, nil },
+		GetFn: markedAs(false),
 	}
 	uc := newUC(a, rt, g)
 	uc.withdrawErr = tc.withdrawErr
@@ -194,12 +194,7 @@ func TestOnRuntimeEnded_AParentWhoseStateCannotBeRead_StillNeedsItsDependency(
 ) {
 	var begun []domain.Namespace
 	uc := unneededDependency(&begun, unneededCase{})
-	uc.deps.needs.(*mocks.MockGraph).GetDependentsFn = func(
-		context.Context,
-		domain.Namespace,
-	) ([]domain.Namespace, error) {
-		return []domain.Namespace{"test/app@v1", "test/unreadable@v1"}, nil
-	}
+	uc.arrow.(*mocks.MockArrow).MockLibrary = neededBy("test/unreadable@v1", neededNoMore)
 	uc.deps.runtime.(*mocks.MockRuntime).GetStateFn = func(
 		_ context.Context,
 		ns domain.Namespace,
@@ -292,7 +287,7 @@ func TestRetireNeedsOf_WhatCannotBeRead_IsAnError(
 			uc.arrow.(*mocks.MockArrow).ResolveCataloguedFn = failing[domain.Namespace]
 		},
 		"its state":        func(uc *harness) { uc.deps.runtime.(*mocks.MockRuntime).GetStateFn = failing[domain.ArrowState] },
-		"who needs it":     func(uc *harness) { uc.deps.needs.(*mocks.MockGraph).GetDependentsFn = failing[[]domain.Namespace] },
+		"who needs it":     func(uc *harness) { uc.arrow.(*mocks.MockArrow).ListFn = unreadableLibrary },
 		"who asked for it": func(uc *harness) { uc.arrow.(*mocks.MockArrow).GetFn = failing[*domain.Arrow] },
 	}
 	for name, hurt := range tests {
@@ -349,7 +344,7 @@ func (a *armedDropping) Arm() {
 func (a *armedDropping) Mark(
 	context.Context,
 	[]domain.Namespace,
-	*domain.Arrow,
+	domain.Arrow,
 ) ([]domain.Namespace, error) {
 	return nil, nil
 }

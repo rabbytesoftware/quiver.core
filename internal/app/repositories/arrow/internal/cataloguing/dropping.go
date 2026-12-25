@@ -95,14 +95,11 @@ func (d *Dropping) keepVersions(
 	if err != nil {
 		return fmt.Errorf("read the versions of %s: %w", named.Namespace, err)
 	}
-	failures := []error{}
-	for _, row := range rows {
-		if !row.Dropped || !named.Means(row.Namespace) {
-			continue
-		}
-		failures = append(failures, unlessGone(d.MarkNeeded(ctx, row.Namespace)))
+	ns, found := named.Meant(rows)
+	if !found {
+		return nil
 	}
-	return errors.Join(failures...)
+	return unlessGone(d.MarkNeeded(ctx, ns))
 }
 
 func unlessGone(

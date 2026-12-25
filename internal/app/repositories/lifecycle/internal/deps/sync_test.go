@@ -191,6 +191,7 @@ func TestSyncDeps_WhatAnUpdateBringsIsMarkedUntilItIsRecorded(
 ) {
 	const added, installed = domain.Namespace("github.com/acme/added@stable"), domain.Namespace("github.com/acme/installed@stable")
 	uc, _ := orphanFixture(rollingRow, &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{added, installed}})
+	uc.arrow.(*mocks.MockArrow).ListFn = libraryOf(added, installed)
 	log := []string{}
 	uc.arrow.(*mocks.MockArrow).MarkDroppedFn = func(
 		_ context.Context,
@@ -215,7 +216,7 @@ func TestSyncDeps_WhatAnUpdateBringsIsMarkedUntilItIsRecorded(
 	}
 
 	require.ErrorIs(t, uc.syncDeps(t.Context(), rollingRow), assert.AnError)
-	require.NoError(t, uc.deps.bring(t.Context(), downloadjob.Job{}, &domain.Arrow{}, installed))
+	require.NoError(t, uc.deps.bring(t.Context(), downloadjob.Job{}, installed))
 
 	assert.Equal(t, []string{"mark " + added.String(), "install " + added.String()}, log)
 }
@@ -234,11 +235,11 @@ func TestBring_WhatFailsInstallsNothing(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			a := &mocks.MockArrow{}
+			a := &mocks.MockArrow{MockLibrary: mocks.MockLibrary{ListFn: libraryOf(added)}}
 			a.MarkDroppedFn = answering(tc.markErr)
 			rt := &mocks.MockRuntime{GetStateFn: stateOrError(domain.ArrowStateAbsent, tc.stateErr)}
 
-			require.ErrorIs(t, newUC(a, rt, &mocks.MockGraph{}).deps.bring(t.Context(), downloadjob.Job{}, &domain.Arrow{}, added), assert.AnError)
+			require.ErrorIs(t, newUC(a, rt, &mocks.MockGraph{}).deps.bring(t.Context(), downloadjob.Job{}, added), assert.AnError)
 		})
 	}
 }

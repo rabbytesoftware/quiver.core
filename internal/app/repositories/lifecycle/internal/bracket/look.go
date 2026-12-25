@@ -6,10 +6,10 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type Exclusion interface {
+type Look interface {
 	HoldLook() (release func())
-	TakeTurns(
+	MeantBy(
 		ctx context.Context,
-		lost []domain.Namespace,
-	) (done func(), err error)
+		arrow domain.Arrow,
+	) ([]domain.Namespace, error)
 }

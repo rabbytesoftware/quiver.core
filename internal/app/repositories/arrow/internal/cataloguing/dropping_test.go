@@ -176,7 +176,7 @@ func TestKeepNamed(
 		err     error
 	}{
 		{"a tool, in the version it names", domain.Target{Tools: naming(library)}, domain.OSLinuxAMD64, nil, []domain.Namespace{older, server}, nil},
-		{"a tool, in any version", domain.Target{Tools: naming(library.BareNamespace())}, domain.OSLinuxAMD64, nil, []domain.Namespace{server}, nil},
+		{"a tool without a version, which means one row", domain.Target{Tools: naming(library.BareNamespace())}, domain.OSLinuxAMD64, nil, []domain.Namespace{older, server}, nil},
 		{"a service", domain.Target{Services: naming(server)}, domain.OSLinuxAMD64, nil, []domain.Namespace{library, older}, nil},
 		{"on another system", domain.Target{Tools: naming(library)}, domain.OSWindowsAMD64, nil, all, nil},
 		{"nothing", domain.Target{}, domain.OSLinuxAMD64, nil, all, nil},

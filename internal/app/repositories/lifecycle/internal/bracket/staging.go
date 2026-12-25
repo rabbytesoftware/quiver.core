@@ -13,7 +13,7 @@ func (u *updater) stage(
 	current *domain.Arrow,
 	target manifest.Fetched,
 ) (*domain.Arrow, error) {
-	dropped, err := u.drops.Mark(ctx, u.graph.DiffDeps(current, target.Arrow).Lost(), target.Arrow)
+	dropped, err := u.drops.Mark(ctx, u.graph.DiffDeps(current, target.Arrow).Lost(), *target.Arrow)
 	if err != nil {
 		return nil, err
 	}

@@ -194,9 +194,8 @@ func (y *Yielding) giveBack(
 	loc string,
 	takers map[string]string,
 ) error {
-	isFree, err := y.makeFree(l, loc, takers)
-	if err != nil || !isFree {
-		return err
+	if err := y.makeFree(l, loc, takers); err != nil {
+		return fmt.Errorf("give %s back: %w", loc, err)
 	}
 	if err := y.move(entry, loc); err != nil {
 		return fmt.Errorf("give %s back: %w", loc, err)
@@ -208,16 +207,16 @@ func (y *Yielding) makeFree(
 	l models.Layout,
 	loc string,
 	takers map[string]string,
-) (bool, error) {
+) error {
 	isHeld, err := exists(loc)
 	if err != nil || !isHeld {
-		return err == nil, err
+		return err
 	}
 	taker, isTaken := takers[loc]
 	if !isTaken {
-		return false, nil
+		return ErrTaken
 	}
-	return true, y.setAside(l, taker, loc)
+	return y.setAside(l, taker, loc)
 }
 
 func exists(

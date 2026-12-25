@@ -70,7 +70,9 @@ func (f *fixture) userPath() []string {
 	return strings.Split(f.UserPath.Value, userpath.Separator)
 }
 
-func TestNew_Defaults(t *testing.T) {
+func TestNew_Defaults(
+	t *testing.T,
+) {
 	s := New()
 
 	assert.Equal(t, runtime.GOARCH, s.host.GOARCH)

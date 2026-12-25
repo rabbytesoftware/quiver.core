@@ -58,7 +58,7 @@ func newDetachedUC(
 	}
 	turns := parentturn.New(a, g)
 	accepting := admission.New(a, rt, g, turns, domain.CurrentOS())
-	keeps := keeping.New(keeping.Sources{Marker: a, States: rt, Kinship: g, Needs: g, Library: a, HasJob: noJob}, domain.CurrentOS())
+	keeps := keeping.New(keeping.Sources{Marker: a, States: rt, Kinship: g, Library: a, HasJob: noJob}, domain.CurrentOS())
 	leaving := removal.New(rt, rt, rt, g, turns, withdrawNothing, withdrawNothing)
 	drops := dropping.New(dropping.Sources{Library: a, Rows: a, Runtime: rt, Names: &mocks.MockRuntimeNames{}, Keeping: keeps, Removal: leaving}, domain.CurrentOS())
 	h.settler = New(a, rt, h.targets, h.commits, h.kept, drops)

@@ -2,6 +2,7 @@ package settle
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,9 +26,9 @@ func (d *drops) Arm() {
 func (d *drops) Restore(
 	_ context.Context,
 	replaced domain.Arrow,
-	installed domain.Arrow,
+	needed []domain.Namespace,
 ) error {
-	d.log.add("give names back to what is needed by " + installed.Namespace.String() + ", from " + replaced.Namespace.String())
+	d.log.add("give names back to " + fmt.Sprint(needed) + ", from " + replaced.Namespace.String())
 	return d.refused
 }
 
@@ -47,7 +48,7 @@ func settlerWith(
 func TestOnUpdateEnded_OnlyAFailureGivesNamesBackAndBothLook(
 	t *testing.T,
 ) {
-	const givenBack = "give names back to what is needed by " + string(rollingRow) + ", from " + string(rollingRow)
+	const givenBack = "give names back to [lib], from " + string(rollingRow)
 	testCases := []struct {
 		name    string
 		outcome domainRuntime.ExecutionOutcome
@@ -89,7 +90,7 @@ func TestRestoreInterrupted_NamesThatCannotBeGivenBackDoNotHoldUpTheManifest(
 	require.NoError(t, settlerWith(log, arrow, runtime, &drops{refused: assert.AnError}, kept).RestoreInterrupted(t.Context(), rollingRow))
 
 	assert.Equal(t, 1, forgotten)
-	assert.Contains(t, log.all(), "give names back to what is needed by "+string(rollingRow)+", from "+string(rollingRow))
+	assert.Contains(t, log.all(), "give names back to [lib], from "+string(rollingRow))
 }
 
 func TestRecord_LooksAgain(

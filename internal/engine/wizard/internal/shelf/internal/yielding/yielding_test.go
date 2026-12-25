@@ -222,7 +222,7 @@ func TestGiveBack(
 			d.write(t, "taker")
 			require.NoError(t, os.WriteFile(filepath.Join(d.taker.Workdir, aside), nil, 0o600))
 		}, "taker", true},
-		{"somebody else holds it", func(d desk) { d.write(t, "stranger") }, "stranger", false},
+		{"somebody else holds it", func(d desk) { d.write(t, "stranger") }, "stranger", true},
 		{"who holds it can't be read", func(d desk) {
 			d.names.unread = assert.AnError
 			d.write(t, "stranger")

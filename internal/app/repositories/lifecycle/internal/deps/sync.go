@@ -36,13 +36,12 @@ func (d *deps) SyncTargetDeps(
 	if state != domain.ArrowStateOutdated {
 		return nil
 	}
-	return d.syncDeps(ctx, job, current, target)
+	return d.syncDeps(ctx, job, target)
 }
 
 func (d *deps) syncDeps(
 	ctx context.Context,
 	job downloadjob.Job,
-	current *domain.Arrow,
 	target *domain.Arrow,
 ) error {
 	rt, err := d.runtime.GetRuntime(ctx, job.Namespace)
@@ -55,7 +54,7 @@ func (d *deps) syncDeps(
 	if rt.PendingDepSync == nil {
 		return nil
 	}
-	if _, err := d.family.Dropping.Mark(ctx, rt.PendingDepSync.RemovedDeps, target); err != nil {
+	if _, err := d.family.Dropping.Mark(ctx, rt.PendingDepSync.RemovedDeps, *target); err != nil {
 		return fmt.Errorf("sync deps: %w", err)
 	}
 
@@ -70,7 +69,7 @@ func (d *deps) syncDeps(
 	}
 
 	for _, declared := range added {
-		if err := d.bring(ctx, job, current, identities[declared]); err != nil {
+		if err := d.bring(ctx, job, identities[declared]); err != nil {
 			return err
 		}
 	}
@@ -80,7 +79,6 @@ func (d *deps) syncDeps(
 func (d *deps) bring(
 	ctx context.Context,
 	job downloadjob.Job,
-	current *domain.Arrow,
 	ns domain.Namespace,
 ) error {
 	if err := d.awaitLeaving(ctx, ns); err != nil {
@@ -93,7 +91,7 @@ func (d *deps) bring(
 	if !isNew {
 		return d.installOneDep(ctx, job, ns)
 	}
-	if _, err := d.family.Dropping.Mark(ctx, []domain.Namespace{ns}, current); err != nil {
+	if _, err := d.family.Dropping.Mark(ctx, []domain.Namespace{ns}, domain.Arrow{}); err != nil {
 		return fmt.Errorf("sync deps: %w", err)
 	}
 	return d.installOneDep(ctx, job, ns)

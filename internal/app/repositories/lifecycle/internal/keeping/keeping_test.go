@@ -2,6 +2,7 @@ package keeping
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -96,12 +97,11 @@ func TestIsNeeded(
 		{"the person asked for it", domain.Arrow{UserInstalled: true}, failing("extensions"), "", true, nil},
 		{"an extension needs it", domain.Arrow{}, func(f *family) { f.linked = []domain.Namespace{maps} }, "", true, nil},
 		{"that can't be read", domain.Arrow{}, failing("extensions"), "", false, assert.AnError},
-		{"the table names an installed arrow", domain.Arrow{}, func(f *family) { f.needs = []domain.Namespace{idle, maps} }, "", true, nil},
-		{"the table names one that isn't installed", domain.Arrow{}, func(f *family) { f.needs = []domain.Namespace{idle} }, "", false, nil},
-		{"the table names the one that leaves", domain.Arrow{}, func(f *family) { f.needs = []domain.Namespace{maps} }, maps, false, nil},
-		{"the table can't be read", domain.Arrow{}, failing("needs"), "", false, assert.AnError},
-		{"the state of who needs it can't be read", domain.Arrow{}, func(f *family) {
-			f.needs, f.errors["state"] = []domain.Namespace{idle}, assert.AnError
+		{"one that names it is installed", domain.Arrow{}, namedBy(maps), "", true, nil},
+		{"only the one that leaves names it", domain.Arrow{}, namedBy(maps), maps, false, nil},
+		{"the state of who names it can't be read", domain.Arrow{}, func(f *family) {
+			namedBy(idle)(f)
+			f.errors["state"] = assert.AnError
 		}, "", true, nil},
 		{"the library can't be read", domain.Arrow{}, failing("library"), "", false, assert.AnError},
 	}
@@ -117,6 +117,28 @@ func TestIsNeeded(
 			assert.Equal(t, tc.want, needed)
 		})
 	}
+}
+
+func namedBy(
+	ns domain.Namespace,
+) func(
+	family *family,
+) {
+	return func(
+		family *family,
+	) {
+		family.rows = []domain.Arrow{{Namespace: server}, naming(ns, domain.OSLinuxAMD64, server)}
+	}
+}
+
+func naming(
+	by domain.Namespace,
+	platform domain.OS,
+	named domain.Namespace,
+) domain.Arrow {
+	return domain.Arrow{Namespace: by, Targets: map[domain.OS]domain.Target{
+		platform: {Tools: []domain.DependencyEdge{{Namespace: named}}},
+	}}
 }
 
 func failing(
@@ -154,9 +176,7 @@ func TestIsNeeded_WhoseManifestCounts(
 		t.Run(tc.name, func(t *testing.T) {
 			family := newFamily()
 			family.linked, family.states[maps] = nil, tc.state
-			family.rows = []domain.Arrow{{Namespace: maps, Targets: map[domain.OS]domain.Target{
-				tc.platform: {Tools: []domain.DependencyEdge{{Namespace: tc.names}}},
-			}}}
+			family.rows = []domain.Arrow{{Namespace: server}, naming(maps, tc.platform, tc.names)}
 
 			needed, err := family.keeping().IsNeeded(t.Context(), domain.Arrow{Namespace: server}, "")
 
@@ -164,4 +184,25 @@ func TestIsNeeded_WhoseManifestCounts(
 			assert.Equal(t, tc.want, needed)
 		})
 	}
+}
+
+func TestIsNeeded_ANameWithoutASelectorMeansOneRow(
+	t *testing.T,
+) {
+	newer := server.WithRef("v2.*")
+	family := newFamily()
+	family.linked = nil
+	family.rows = []domain.Arrow{
+		{Namespace: newer, InstalledAt: time.Unix(2, 0), Dropped: true},
+		{Namespace: server, InstalledAt: time.Unix(1, 0)},
+		naming(maps, domain.OSLinuxAMD64, server.BareNamespace()),
+	}
+
+	stands, err := family.keeping().IsNeeded(t.Context(), family.rows[1], "")
+	require.NoError(t, err)
+	goes, err := family.keeping().IsNeeded(t.Context(), family.rows[0], "")
+
+	require.NoError(t, err)
+	assert.True(t, stands)
+	assert.False(t, goes)
 }

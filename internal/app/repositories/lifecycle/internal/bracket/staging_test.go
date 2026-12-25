@@ -25,7 +25,7 @@ type drops struct {
 func (d drops) Mark(
 	_ context.Context,
 	lost []domain.Namespace,
-	_ *domain.Arrow,
+	_ domain.Arrow,
 ) ([]domain.Namespace, error) {
 	return lost, d.note("mark", lost)
 }
@@ -39,16 +39,16 @@ func (d drops) Yield(
 
 func (d drops) Return(
 	_ context.Context,
-	target *domain.Arrow,
+	target domain.Arrow,
 ) error {
 	return d.note("return", []domain.Namespace{target.Namespace})
 }
 
-func (d drops) TakeTurns(
+func (d drops) MeantBy(
 	_ context.Context,
-	lost []domain.Namespace,
-) (done func(), err error) {
-	return func() { d.log.add("others may drop it") }, d.note("take turns", lost)
+	arrow domain.Arrow,
+) ([]domain.Namespace, error) {
+	return []domain.Namespace{droppedLibrary}, d.note("what is meant", []domain.Namespace{arrow.Namespace})
 }
 
 func (d drops) HoldLook() (release func()) {
@@ -130,7 +130,7 @@ func TestCarryOut_TheLookWaitsUntilTheUpdateHasEnded(
 	f, log := availableFixture(domain.ArrowStateReady), &callLog{}
 	uc := f.usecase()
 	carrying := uc.updater.(*updater)
-	carrying.drops, carrying.exclusion = drops{log: log}, drops{log: log}
+	carrying.drops, carrying.look = drops{log: log}, drops{log: log}
 	f.runtime.BeginUpdateFn = func(
 		ctx context.Context,
 		order domainRuntime.RunOrder,
@@ -143,26 +143,26 @@ func TestCarryOut_TheLookWaitsUntilTheUpdateHasEnded(
 
 	require.NoError(t, carrying.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil)))
 
-	assert.Equal(t, []string{"hold the look", "take turns[]", "mark[]", "yield[]", "return[" + string(rollingRow) + "]", "begun", "others may drop it", "release the look"}, log.all())
+	assert.Equal(t, []string{"hold the look", "what is meant[" + string(rollingRow) + "]", "mark[]", "yield[]", "return[" + string(rollingRow) + "]", "begun", "release the look"}, log.all())
 }
 
-func TestCarryOut_TheTurnsAreGivenBackAlsoAfterAFailure(
+func TestCarryOut_TheLookGoesOnAfterAFailure(
 	t *testing.T,
 ) {
 	testCases := []struct {
 		refused string
 		want    []string
 	}{
-		{"take turns[]", []string{"hold the look", "take turns[]", "release the look"}},
+		{"what is meant[" + string(rollingRow) + "]", []string{"hold the look", "what is meant[" + string(rollingRow) + "]", "release the look"}},
 		{"return[" + string(rollingRow) + "]", []string{
-			"hold the look", "take turns[]", "mark[]", "yield[]", "return[" + string(rollingRow) + "]", "others may drop it", "release the look",
+			"hold the look", "what is meant[" + string(rollingRow) + "]", "mark[]", "yield[]", "return[" + string(rollingRow) + "]", "release the look",
 		}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.refused, func(t *testing.T) {
 			f, log := availableFixture(domain.ArrowStateReady), &callLog{}
 			carrying := f.usecase().updater.(*updater)
-			carrying.drops, carrying.exclusion = drops{log: log, refused: tc.refused}, drops{log: log, refused: tc.refused}
+			carrying.drops, carrying.look = drops{log: log, refused: tc.refused}, drops{log: log, refused: tc.refused}
 
 			require.ErrorIs(t, carrying.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil)), assert.AnError)
 

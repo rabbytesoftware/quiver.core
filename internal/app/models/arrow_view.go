@@ -9,10 +9,19 @@ type ArrowView struct {
 }
 
 func VersionsOf(
-	arrows []ArrowView,
-) (versions []VersionView) {
-	for _, arrow := range arrows {
-		versions = append(versions, arrow.Versions...)
+	views []ArrowView,
+) (versions []domain.Arrow) {
+	for _, view := range views {
+		versions = append(versions, view.versions()...)
+	}
+	return versions
+}
+
+func (v ArrowView) versions() []domain.Arrow {
+	versions := make([]domain.Arrow, len(v.Versions))
+	for i, version := range v.Versions {
+		versions[i] = version.Metadata
+		versions[i].Namespace = version.Namespace
 	}
 	return versions
 }

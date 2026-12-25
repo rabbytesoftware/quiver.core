@@ -377,9 +377,6 @@ func TestRuntimeOnUninstallEnded_DepAbsent_NoAction(
 		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
 			return models.Plan{{Namespace: depNs, Type: domain.ToolDep}}, nil
 		},
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
-			return nil, nil
-		},
 	}
 	rt := &mocks.MockRuntime{
 		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
@@ -409,9 +406,6 @@ func TestRuntimeOnUninstallEnded_DepRunning_Stops(
 	g := &mocks.MockGraph{
 		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
 			return models.Plan{{Namespace: depNs, Type: domain.ToolDep}}, nil
-		},
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
-			return nil, nil
 		},
 	}
 	rt := &mocks.MockRuntime{
@@ -452,9 +446,6 @@ func TestRuntimeOnUninstallEnded_DepReady_Uninstalls(
 		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
 			return models.Plan{{Namespace: depNs, Type: domain.ToolDep}}, nil
 		},
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
-			return nil, nil
-		},
 	}
 	rt := &mocks.MockRuntime{
 		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
@@ -493,9 +484,6 @@ func TestRuntimeOnUninstallEnded_DepOutdated_Uninstalls(
 	g := &mocks.MockGraph{
 		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
 			return models.Plan{{Namespace: depNs, Type: domain.ToolDep}}, nil
-		},
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
-			return nil, nil
 		},
 	}
 	rt := &mocks.MockRuntime{
@@ -537,9 +525,6 @@ func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(
 		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
 			return models.Plan{{Namespace: depNs, Type: domain.ServiceDep}}, nil
 		},
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
-			return []domain.Namespace{otherParent}, nil
-		},
 	}
 	rt := &mocks.MockRuntime{
 		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
@@ -556,7 +541,7 @@ func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(
 			return nil
 		},
 	}
-	uc := newUC(&mocks.MockArrow{}, rt, g)
+	uc := newUC(&mocks.MockArrow{MockLibrary: neededBy(otherParent, depNs)}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
 		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
@@ -602,20 +587,19 @@ func TestMaybeAutoUninstallStopped_GetArrowNil_NoOp(t *testing.T) {
 	}
 }
 
-func TestMaybeAutoUninstallStopped_ParentsStillRunning_NoOp(t *testing.T) {
+func TestMaybeAutoUninstallStopped_ParentsStillRunning_NoOp(
+	t *testing.T,
+) {
 	parentNs := domain.Namespace("test/parent@v1")
 	beginCalled := false
 
 	a := &mocks.MockArrow{
+		MockLibrary: neededBy(parentNs, "test/arrow@v1"),
 		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-			return &domain.Arrow{UserInstalled: false}, nil
+			return &domain.Arrow{Namespace: "test/arrow@v1"}, nil
 		},
 	}
-	g := &mocks.MockGraph{
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
-			return []domain.Namespace{parentNs}, nil
-		},
-	}
+	g := &mocks.MockGraph{}
 	rt := &mocks.MockRuntime{
 		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
 			if ns == parentNs {
@@ -634,18 +618,16 @@ func TestMaybeAutoUninstallStopped_ParentsStillRunning_NoOp(t *testing.T) {
 	}
 }
 
-func TestMaybeAutoUninstallStopped_NoRunningParents_Uninstalls(t *testing.T) {
+func TestMaybeAutoUninstallStopped_NoRunningParents_Uninstalls(
+	t *testing.T,
+) {
 	beginCalled := false
 	a := &mocks.MockArrow{
 		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
 			return &domain.Arrow{UserInstalled: false}, nil
 		},
 	}
-	g := &mocks.MockGraph{
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
-			return nil, nil
-		},
-	}
+	g := &mocks.MockGraph{}
 	rt := &mocks.MockRuntime{
 		BeginUninstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
 			beginCalled = true
@@ -860,7 +842,7 @@ func TestRuntimeSyncDeps_GetRuntimeError_ReturnsError(t *testing.T) {
 	}
 }
 
-func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(
+func TestRuntimeOnUninstallEnded_ALibraryThatCannotBeRead_Continues(
 	t *testing.T,
 ) {
 	depNs := domain.Namespace("test/dep@v1")
@@ -869,9 +851,6 @@ func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(
 	g := &mocks.MockGraph{
 		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
 			return models.Plan{{Namespace: depNs, Type: domain.ToolDep}}, nil
-		},
-		GetDependentsFn: func(_ context.Context, _ domain.Namespace) ([]domain.Namespace, error) {
-			return nil, errors.New("db error")
 		},
 	}
 	rt := &mocks.MockRuntime{
@@ -886,13 +865,13 @@ func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(
 			return nil
 		},
 	}
-	uc := newUC(&mocks.MockArrow{}, rt, g)
+	uc := newUC(&mocks.MockArrow{MockLibrary: mocks.MockLibrary{ListFn: unreadableLibrary}}, rt, g)
 	uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 		Ref:        "test/app@v1",
 		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
 	})
 	if stopCalled {
-		t.Fatal("expected no Stop when GetDependents fails")
+		t.Fatal("expected no Stop when the library can't be read")
 	}
 }
 

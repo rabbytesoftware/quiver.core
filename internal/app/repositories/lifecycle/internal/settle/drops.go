@@ -11,6 +11,6 @@ type Drops interface {
 	Restore(
 		ctx context.Context,
 		replaced domain.Arrow,
-		installed domain.Arrow,
+		needed []domain.Namespace,
 	) error
 }

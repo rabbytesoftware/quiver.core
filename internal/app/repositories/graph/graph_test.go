@@ -638,7 +638,9 @@ func TestUnplan_ResolveError(t *testing.T) {
 
 // ─── Orphans: HasDependents error ────────────────────────────────────────────
 
-func TestOrphans_HasDependentsError(t *testing.T) {
+func TestOrphans_HasDependentsError(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/pkg@v1")
 	depNs := domain.Namespace("github.com/user/dep@v1")
 

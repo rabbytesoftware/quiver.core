@@ -141,7 +141,7 @@ func New(
 	accepting := admission.New(arrow, runtime, graph, turns, domain.CurrentOS())
 	leaving := removal.New(runtime, runtime, runtime, graph, turns, withdrawing.Withdraw, withdrawing.requireNotInstalling)
 	keeps := keeping.New(keeping.Sources{
-		Marker: arrow, States: runtime, Kinship: graph, Needs: graph, Library: library, HasJob: withdrawing.hasJob,
+		Marker: arrow, States: runtime, Kinship: graph, Library: library, HasJob: withdrawing.hasJob,
 	}, domain.CurrentOS())
 	drops := dropping.New(dropping.Sources{
 		Library: library, Rows: arrow, Runtime: runtime, Names: names, Keeping: keeps, Removal: leaving, Queue: queue, Manifests: held,
@@ -174,6 +174,7 @@ func New(
 	withdrawing.abandon, withdrawing.running = jobs.Abandon, left.Running
 	drops.OnArmed(jobs.Wake)
 	turns.OnChange(drops.Rearm)
+	turns.DroppedBy(drops.DroppedBy)
 	open := &openJobs{queue: queue, runtime: runtime}
 	return &lifecycle{
 		enqueuer: &enqueuer{

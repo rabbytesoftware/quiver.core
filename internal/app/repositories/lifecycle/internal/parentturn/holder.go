@@ -1,6 +1,10 @@
 package parentturn
 
-import "github.com/rabbytesoftware/quiver.core/internal/domain"
+import (
+	"slices"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+)
 
 type Holder struct {
 	Arrow    domain.Namespace
@@ -8,6 +12,7 @@ type Holder struct {
 	JobID    string
 	Extended domain.Namespace
 	Parent   domain.Namespace
+	Dropping []domain.Namespace
 }
 
 func (h Holder) family() domain.Namespace {
@@ -39,4 +44,10 @@ func (h Holder) takesAlong(
 	job Holder,
 ) bool {
 	return job.Arrow == h.Arrow || job.Parent == h.Arrow
+}
+
+func (h Holder) dropsWith(
+	other Holder,
+) bool {
+	return slices.ContainsFunc(h.Dropping, func(ns domain.Namespace) bool { return slices.Contains(other.Dropping, ns) })
 }

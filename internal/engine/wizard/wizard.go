@@ -68,6 +68,7 @@ var (
 	// ErrChecksumMismatch is what a failed fetch step's event carries when the
 	// downloaded content did not match the checksum its manifest declares.
 	ErrChecksumMismatch = stepdownload.ErrChecksumMismatch
+	ErrNameTaken        = shelf.ErrNameTaken
 )
 
 const (

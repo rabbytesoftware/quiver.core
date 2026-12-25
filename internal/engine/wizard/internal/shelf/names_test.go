@@ -98,7 +98,7 @@ func checkTakenOver(
 	require.Empty(t, f.apply(t, mocks.NsB, tc).Refused)
 	assert.Equal(t, mocks.NsB.String(), contentOf(t, tc, tc.location(f)))
 
-	require.NoError(t, f.shelf.Regain(t.Context(), owner, nil))
+	require.ErrorIs(t, f.shelf.Regain(t.Context(), owner, nil), ErrNameTaken)
 	assert.Equal(t, mocks.NsB.String(), contentOf(t, tc, tc.location(f)))
 
 	require.NoError(t, f.shelf.Regain(t.Context(), owner, []string{taker}))

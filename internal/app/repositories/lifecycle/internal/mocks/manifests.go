@@ -7,6 +7,8 @@ import (
 
 const InstalledFilename = "installed"
 
+const NeededByInstalled = domain.Namespace("lib")
+
 type Manifests struct {
 	KeepInstalledFn func(
 		ns domain.Namespace,
@@ -42,7 +44,7 @@ func (m *Manifests) Installed(
 	if release.Commit == "" {
 		return nil
 	}
-	return &manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}, Filename: InstalledFilename, Release: release}
+	return &manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}, Filename: InstalledFilename, Release: release, Needs: []domain.Namespace{NeededByInstalled}}
 }
 
 func (m *Manifests) ForgetInstalled(

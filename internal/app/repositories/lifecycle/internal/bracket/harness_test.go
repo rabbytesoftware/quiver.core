@@ -34,7 +34,7 @@ func newUC(
 	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits(), kept: &mocks.Manifests{}}
 	turns := parentturn.New(a, g)
 	accepting := admission.New(a, rt, g, turns, domain.CurrentOS())
-	keeps := keeping.New(keeping.Sources{Marker: a, States: rt, Kinship: g, Needs: g, Library: a, HasJob: noJob}, domain.CurrentOS())
+	keeps := keeping.New(keeping.Sources{Marker: a, States: rt, Kinship: g, Library: a, HasJob: noJob}, domain.CurrentOS())
 	leaving := removal.New(rt, rt, rt, g, turns, withdrawNothing, withdrawNothing)
 	drops := dropping.New(dropping.Sources{Library: a, Rows: a, Runtime: rt, Names: &mocks.MockRuntimeNames{}, Keeping: keeps, Removal: leaving}, domain.CurrentOS())
 	h.settler = settle.New(a, rt, h.targets, h.commits, h.kept, drops)
@@ -110,9 +110,7 @@ func (h *harness) Update(
 	if err != nil || !ahead {
 		return false, err
 	}
-	done, err := h.updater.(*updater).begin(ctx, updateJob(ns, target, vars))
-	done()
-	if err != nil {
+	if err := h.updater.(*updater).begin(ctx, updateJob(ns, target, vars)); err != nil {
 		return false, err
 	}
 	return true, nil

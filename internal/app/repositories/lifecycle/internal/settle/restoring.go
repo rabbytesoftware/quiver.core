@@ -34,7 +34,7 @@ func (s *settler) stageInstalled(
 	if installed == nil {
 		return nil
 	}
-	if err := s.drops.Restore(ctx, *row, *installed.Arrow); err != nil {
+	if err := s.drops.Restore(ctx, *row, installed.Needs); err != nil {
 		slog.WarnContext(ctx, "update: give back what a dependency exposed", "ns", ns, "err", err)
 	}
 	if _, err := s.arrow.StageTarget(ctx, ns, *installed); err != nil {

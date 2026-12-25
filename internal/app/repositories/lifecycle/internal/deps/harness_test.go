@@ -77,7 +77,7 @@ func (h *harness) family(
 	h.turns = parentturn.New(a, g)
 	h.removal = removal.New(rt, rt, rt, g, h.turns, h.withdraw, idle)
 	accepting := admission.New(a, rt, g, h.turns, domain.CurrentOS())
-	keeps := keeping.New(keeping.Sources{Marker: a, States: rt, Kinship: g, Needs: g, Library: a, HasJob: noJob}, domain.CurrentOS())
+	keeps := keeping.New(keeping.Sources{Marker: a, States: rt, Kinship: g, Library: a, HasJob: noJob}, domain.CurrentOS())
 	return Family{
 		Brackets: h.targets,
 		Plans:    g,
@@ -150,7 +150,7 @@ func (h *harness) syncDeps(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	return h.deps.syncDeps(ctx, downloadjob.Job{Namespace: ns}, &domain.Arrow{}, &domain.Arrow{})
+	return h.deps.syncDeps(ctx, downloadjob.Job{Namespace: ns}, &domain.Arrow{})
 }
 
 func (h *harness) maybeAutoUninstallStopped(

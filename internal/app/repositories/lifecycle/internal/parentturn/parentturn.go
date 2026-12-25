@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -15,6 +16,8 @@ import (
 type ParentTurn struct {
 	rows  Rows
 	links Links
+
+	droppedBy DroppedByFn
 
 	mu       sync.Mutex
 	holds    map[domain.Namespace][]*hold
@@ -30,7 +33,16 @@ func New(
 	return &ParentTurn{
 		rows: rows, links: links, holds: map[domain.Namespace][]*hold{}, still: map[domain.Namespace]chan struct{}{},
 		onFree: func() {}, onChange: func() {},
+		droppedBy: droppingNothing,
 	}
+}
+
+func (p *ParentTurn) DroppedBy(
+	droppedBy DroppedByFn,
+) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.droppedBy = droppedBy
 }
 
 func (p *ParentTurn) OnFree(
@@ -332,7 +344,26 @@ func (p *ParentTurn) hindering(
 			return held
 		}
 	}
+	return p.droppingToo(by, own)
+}
+
+func (p *ParentTurn) droppingToo(
+	by Holder,
+	own *hold,
+) *hold {
+	for _, held := range slices.Concat(slices.Collect(maps.Values(p.holds))...) {
+		if held != own && by.dropsWith(held.by) {
+			return held
+		}
+	}
 	return nil
+}
+
+func droppingNothing(
+	context.Context,
+	downloadjob.Job,
+) ([]domain.Namespace, error) {
+	return nil, nil
 }
 
 func (p *ParentTurn) holdLocked(
@@ -372,6 +403,32 @@ func (p *ParentTurn) release(
 }
 
 func (p *ParentTurn) holderOf(
+	ctx context.Context,
+	job downloadjob.Job,
+) (by Holder, needsTurn bool, err error) {
+	by, needsTurn, err = p.memberOf(ctx, job)
+	if err != nil || !needsTurn {
+		return by, needsTurn, err
+	}
+	by.Dropping, err = p.dropping(ctx, job)
+	return by, true, err
+}
+
+func (p *ParentTurn) dropping(
+	ctx context.Context,
+	job downloadjob.Job,
+) ([]domain.Namespace, error) {
+	p.mu.Lock()
+	droppedBy := p.droppedBy
+	p.mu.Unlock()
+	dropped, err := droppedBy(ctx, job)
+	if err != nil {
+		return nil, fmt.Errorf("what the update of %s drops: %w", job.Namespace, err)
+	}
+	return dropped, nil
+}
+
+func (p *ParentTurn) memberOf(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (by Holder, needsTurn bool, err error) {
