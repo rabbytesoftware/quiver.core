@@ -3,6 +3,7 @@ package awaiting
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -83,7 +84,11 @@ func (a *awaiter) AwaitOther(
 	if rt.State.IsInstalled() {
 		return nil
 	}
-	return runFailure(*rt, installOf(ns, cmp.Or(rt.LastReturn, &domainRuntime.Return{}).JobID))
+	err = runFailure(*rt, installOf(ns, cmp.Or(rt.LastReturn, &domainRuntime.Return{}).JobID))
+	if errors.Is(err, apperrors.ErrInterrupted) {
+		return fmt.Errorf("%w: %w", err, refused)
+	}
+	return err
 }
 
 func (a *awaiter) AwaitEnd(

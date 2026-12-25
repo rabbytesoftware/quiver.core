@@ -98,6 +98,11 @@ func TestAwaitOther(
 			[]*domainRuntime.ArrowRuntime{{Ref: knownDep, State: domain.ArrowStateAbsent}},
 			nil, apperrors.ErrInterrupted,
 		},
+		{
+			"whoever refused it is named too",
+			[]*domainRuntime.ArrowRuntime{{Ref: knownDep, State: domain.ArrowStateAbsent}},
+			nil, apperrors.ErrStateViolation,
+		},
 		{"nothing installs it", []*domainRuntime.ArrowRuntime{nil}, nil, apperrors.ErrStateViolation},
 		{
 			"the end of an older run comes first",
