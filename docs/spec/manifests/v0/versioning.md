@@ -588,8 +588,9 @@ sequenceDiagram
     U->>A: StageTarget(ns, target manifest)
     A-->>U: target manifest staged (arrow.manifest_refreshed)
     U->>R: YieldNames(each of those that nothing else needs)
-    U->>R: RegainNames(each dependency of the target that is installed)
     U->>R: MarkOutdated + dep sync, if the target's deps differ
+    Note over U,A: what is installed anew is marked as well
+    U->>R: RegainNames(everything the target needs that is installed)
     U->>R: BeginUpdate (target's update: steps, ${REF} = target ref)
     R-->>U: runtime.ended (_update)
     U->>A: TargetUnmoved(ns, target)
@@ -598,8 +599,8 @@ sequenceDiagram
         U->>A: Advance(ns, target) (arrow.advanced)
         U->>U: look at what is marked, once no job installs
     else target moved during the update
-        U->>R: RegainNames(each marked dependency the installed manifest names)
-        U->>A: MarkNeeded(each of those)
+        U->>R: RegainNames(each dependency the installed manifest names)
+        U->>A: MarkNeeded(each of those that is marked)
         U->>A: StageTarget(ns, installed manifest) (from the job's folder)
     end
     U->>R: ReconcileVersionBadge (from the row as it stands)
@@ -644,9 +645,11 @@ sequenceDiagram
    (`Dropped`), before the target manifest is staged, and stays installed until step 7. So a
    failed update has lost nothing. A changed selector (`lib@v1.*` to `lib@v2.*`) is both: the
    row of the new one is installed and the old row is marked. When the same row answers to both
-   declarations, as for one without a selector, nothing changes. A declaration without a selector
-   that is lost marks every row it means but the one the target names. A row the user asked for
-   isn't marked. A marked dependency that nothing
+   declarations, as for one without a selector, nothing changes. A lost declaration
+   without a selector marks the one row it resolves to. A row the user asked for isn't marked.
+   Two updates that drop the same row go one after the other: the second waits, with its app still
+   running, until the first is recorded or undone. What is installed anew for the target is marked
+   too, until the target is recorded. A marked dependency that nothing
    else needs gives up its commands and app entries until the update is over
    ([wizard.md](../../wizard.md#exposure)), so the new version can take one over. A target that
    gains a dependency on the row itself, or whose dependencies form a cycle the graph sees, is
@@ -681,8 +684,8 @@ sequenceDiagram
    execution that follows runs the installed release's own steps for its own `${REF}`. The
    same restore follows a commit that stamps nothing because the target moved (step 7). It begins
    by giving the marked dependencies their names back and ending the marks of step 5; a name that
-   can't be moved is logged and doesn't keep the manifest from being put back. What the target gained stays
-   installed for the next try. The
+   can't be moved is logged and doesn't keep the manifest from being put back. What was installed for
+   the target alone goes again; what was there before, or what something else needs by then, stays. The
    host has no part in it, so it also works when the host doesn't answer. When Core ends in
    the middle of an update, the next start does the same before the job ends with
    `interrupted`, but only once the step that ran has ended ([runtime.md](../../runtime.md#after-a-restart)): the arrow is `ready`, or `outdated` by its badge, on the version it had,

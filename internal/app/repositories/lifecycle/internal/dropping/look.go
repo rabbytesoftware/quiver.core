@@ -2,12 +2,10 @@ package dropping
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -31,7 +29,7 @@ func (d *Dropping) Look(
 		return err
 	}
 	for _, row := range rows {
-		d.lookAt(ctx, row)
+		d.lookAt(ctx, row, rows)
 	}
 	return nil
 }
@@ -66,33 +64,49 @@ func (d *Dropping) isEveryManifestBack(
 func (d *Dropping) lookAt(
 	ctx context.Context,
 	row models.VersionView,
+	rows []models.VersionView,
 ) {
-	settle := d.keep
-	if row.Metadata.Dropped {
-		settle = d.letGo
-	}
-	err := settle(ctx, row.Namespace)
-	if _, isBusy := errors.AsType[*apperrors.FamilyBusyError](err); isBusy {
-		d.isArmed.Store(true)
-		return
-	}
-	if err != nil {
+	if err := d.settle(ctx, row, rows); err != nil {
 		slog.InfoContext(ctx, "let go of what an update dropped: looked at again later", "ns", row.Namespace, "err", err)
 	}
+}
+
+func (d *Dropping) settle(
+	ctx context.Context,
+	row models.VersionView,
+	rows []models.VersionView,
+) error {
+	isDropped := func(ctx context.Context) (bool, error) { return d.isDropped(ctx, row.Namespace) }
+	goes, err := isDropped(ctx)
+	if err != nil {
+		return err
+	}
+	if goes {
+		return d.letGo(ctx, row.Namespace, isDropped)
+	}
+	return d.takeBack(ctx, row, d.takersFrom(rows, row.Namespace))
+}
+
+func (d *Dropping) takersFrom(
+	rows []models.VersionView,
+	ns domain.Namespace,
+) (from []domain.Namespace) {
+	for _, row := range rows {
+		if row.Namespace == ns || !row.Metadata.Dropped && !row.Metadata.Targets[d.platform].Needs(ns) {
+			continue
+		}
+		from = append(from, row.Namespace)
+	}
+	return from
 }
 
 func (d *Dropping) letGo(
 	ctx context.Context,
 	ns domain.Namespace,
+	isDropped func(
+		ctx context.Context,
+	) (bool, error),
 ) error {
-	isDropped := func(ctx context.Context) (bool, error) { return d.isDropped(ctx, ns) }
-	dropped, err := isDropped(ctx)
-	if err != nil {
-		return err
-	}
-	if !dropped {
-		return errors.Join(d.Names.SettleNames(ctx, ns), d.Library.MarkNeeded(ctx, ns))
-	}
 	state, err := d.Runtime.GetState(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("state of %s: %w", ns, err)

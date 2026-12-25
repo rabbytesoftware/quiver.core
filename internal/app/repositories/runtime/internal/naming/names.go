@@ -8,7 +8,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
-	stepnaming "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step/naming"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
@@ -28,7 +27,7 @@ func (n *names) YieldNames(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	if err := n.run(ctx, ns, stepnaming.Yield{}); err != nil {
+	if err := n.run(ctx, ns, step.NewYieldStep()); err != nil {
 		return fmt.Errorf("set the names of %s aside: %w", ns, err)
 	}
 	return nil
@@ -41,20 +40,10 @@ func (n *names) RegainNames(
 ) error {
 	holders, err := n.foldersOf(from)
 	if err == nil {
-		err = n.run(ctx, ns, stepnaming.Regain{From: holders})
+		err = n.run(ctx, ns, step.NewRegainStep(holders))
 	}
 	if err != nil {
 		return fmt.Errorf("take the names of %s back: %w", ns, err)
-	}
-	return nil
-}
-
-func (n *names) SettleNames(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	if err := n.run(ctx, ns, stepnaming.Settle{}); err != nil {
-		return fmt.Errorf("settle the names of %s: %w", ns, err)
 	}
 	return nil
 }

@@ -53,7 +53,7 @@ func newLifecycle(
 	t.Helper()
 	queue := openQueue(t)
 	h := &harness{queue: queue, root: t.TempDir(), changes: make(chan downloadjob.Queue, 100), ready: queue.Ready}
-	h.lc, _ = lifecycle.New(a, rt, g, queue, a, h.root)
+	h.lc, _ = lifecycle.New(a, rt, g, queue, a, &mocks.MockRuntimeNames{}, h.root)
 	return h
 }
 

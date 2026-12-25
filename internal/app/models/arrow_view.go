@@ -7,3 +7,12 @@ type ArrowView struct {
 	Metadata  domain.Arrow
 	Versions  []VersionView
 }
+
+func VersionsOf(
+	arrows []ArrowView,
+) (versions []VersionView) {
+	for _, arrow := range arrows {
+		versions = append(versions, arrow.Versions...)
+	}
+	return versions
+}

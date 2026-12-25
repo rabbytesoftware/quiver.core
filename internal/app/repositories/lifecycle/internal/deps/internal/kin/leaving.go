@@ -1,4 +1,4 @@
-package dropping
+package kin
 
 import (
 	"context"
@@ -6,9 +6,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type Needs interface {
-	GetDependents(
+type Leaving interface {
+	AwaitUninstalled(
 		ctx context.Context,
 		ns domain.Namespace,
-	) ([]domain.Namespace, error)
+	) error
 }

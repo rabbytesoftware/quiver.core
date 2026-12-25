@@ -7,8 +7,9 @@ import (
 )
 
 type Keeping interface {
-	IsWanted(
+	IsNeeded(
 		ctx context.Context,
 		arrow domain.Arrow,
+		leaving domain.Namespace,
 	) (bool, error)
 }

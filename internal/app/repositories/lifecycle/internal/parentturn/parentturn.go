@@ -16,10 +16,11 @@ type ParentTurn struct {
 	rows  Rows
 	links Links
 
-	mu     sync.Mutex
-	holds  map[domain.Namespace][]*hold
-	still  map[domain.Namespace]chan struct{}
-	onFree func()
+	mu       sync.Mutex
+	holds    map[domain.Namespace][]*hold
+	still    map[domain.Namespace]chan struct{}
+	onFree   func()
+	onChange func()
 }
 
 func New(
@@ -28,7 +29,7 @@ func New(
 ) *ParentTurn {
 	return &ParentTurn{
 		rows: rows, links: links, holds: map[domain.Namespace][]*hold{}, still: map[domain.Namespace]chan struct{}{},
-		onFree: func() {},
+		onFree: func() {}, onChange: func() {},
 	}
 }
 
@@ -38,6 +39,14 @@ func (p *ParentTurn) OnFree(
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.onFree = react
+}
+
+func (p *ParentTurn) OnChange(
+	react func(),
+) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.onChange = react
 }
 
 func (p *ParentTurn) TakeToUninstall(
@@ -54,7 +63,7 @@ func (p *ParentTurn) TakeToUninstall(
 		return nil, held.by.Arrow, busyWith("uninstall", held.by)
 	}
 	taken := p.holdLocked(by)
-	return func() { p.free(taken) }, "", nil
+	return func() { p.release(taken)() }, "", nil
 }
 
 func (p *ParentTurn) AwaitToUninstall(
@@ -337,16 +346,29 @@ func (p *ParentTurn) holdLocked(
 func (p *ParentTurn) free(
 	taken *hold,
 ) {
+	wake := p.release(taken)
+	p.changed()()
+	wake()
+}
+
+func (p *ParentTurn) changed() (react func()) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.onChange
+}
+
+func (p *ParentTurn) release(
+	taken *hold,
+) (react func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	close(taken.over)
 	family := taken.by.family()
 	p.holds[family] = slices.DeleteFunc(p.holds[family], func(held *hold) bool { return held == taken })
 	if len(p.holds[family]) == 0 {
 		delete(p.holds, family)
 	}
-	react := p.onFree
-	p.mu.Unlock()
-	react()
+	return p.onFree
 }
 
 func (p *ParentTurn) holderOf(

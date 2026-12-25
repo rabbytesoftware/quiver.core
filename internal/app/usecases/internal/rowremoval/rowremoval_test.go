@@ -86,7 +86,7 @@ func (l *library) removal() rowremoval.RowRemoval {
 			return l.extensions, l.errorIf("extensions")
 		},
 	}}
-	lc, _ := lifecycle.New(arrow, runtime, graph, &l.queue, arrow, "")
+	lc, _ := lifecycle.New(arrow, runtime, graph, &l.queue, arrow, &ucmocks.MockRuntimeNames{}, "")
 	return rowremoval.New(arrow, graph, runtime, lc)
 }
 

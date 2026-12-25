@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -28,6 +27,7 @@ func (d *deps) OnRuntimeEnded(
 		d.maybeAutoUninstallStopped(ctx, rt.Ref)
 	case domain.MethodUninstall:
 		d.onUninstallEnded(ctx, rt)
+		d.lookAfterUninstall(ctx, rt)
 		return
 	case domain.MethodUpdate:
 		d.updateEnded(ctx, rt)
@@ -39,11 +39,26 @@ func (d *deps) lookAtDropped(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {
-	arrow, err := d.arrow.Get(ctx, ns)
-	if err != nil || arrow == nil || !arrow.Dropped {
-		return
+	if d.isMarked(ctx, ns) {
+		d.family.Dropping.Arm()
 	}
-	d.family.Dropping.Arm()
+}
+
+func (d *deps) lookAfterUninstall(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
+	if rt.LastReturn.Succeeded() || !d.isMarked(ctx, rt.Ref) {
+		d.family.Dropping.Arm()
+	}
+}
+
+func (d *deps) isMarked(
+	ctx context.Context,
+	ns domain.Namespace,
+) bool {
+	arrow, err := d.arrow.Get(ctx, ns)
+	return err == nil && arrow != nil && arrow.Dropped
 }
 
 func (d *deps) maybeAutoUninstallStopped(
@@ -127,14 +142,6 @@ func (d *deps) isUnneeded(
 	ns domain.Namespace,
 	gone domain.Namespace,
 ) (bool, error) {
-	parents, err := d.needs.GetDependents(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("who needs %s: %w", ns, err)
-	}
-	others := slices.DeleteFunc(slices.Clone(parents), func(parent domain.Namespace) bool { return parent == gone })
-	if countRunning(ctx, others, d.runtime.GetState) > 0 {
-		return false, nil
-	}
 	arrow, err := d.arrow.Get(ctx, ns)
 	if errors.Is(err, apperrors.ErrNotFound) || err == nil && arrow == nil {
 		return false, nil
@@ -145,25 +152,6 @@ func (d *deps) isUnneeded(
 	if arrow.Dropped {
 		return false, nil
 	}
-	wanted, err := d.family.Keeping.IsWanted(ctx, *arrow)
-	return err == nil && !wanted, err
-}
-
-func countRunning(
-	ctx context.Context,
-	nss []domain.Namespace,
-	getState func(
-		context.Context,
-		domain.Namespace,
-	) (domain.ArrowState, error),
-) int {
-	n := 0
-	for _, ns := range nss {
-		s, err := getState(ctx, ns)
-		if err == nil && needsFiles(s) {
-			continue
-		}
-		n++
-	}
-	return n
+	needed, err := d.family.Keeping.IsNeeded(ctx, *arrow, gone)
+	return err == nil && !needed, err
 }

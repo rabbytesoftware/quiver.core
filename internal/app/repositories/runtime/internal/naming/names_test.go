@@ -78,11 +78,6 @@ func TestNames_AreGivenUpAndTakenBack(
 	require.NoError(t, naming.RegainNames(t.Context(), library, []domain.Namespace{app}))
 
 	assert.Equal(t, library.String(), home.owner(t))
-	require.NoError(t, naming.SettleNames(t.Context(), app))
-	require.NoError(t, naming.YieldNames(t.Context(), library))
-	require.NoError(t, naming.RegainNames(t.Context(), app, nil))
-	require.NoError(t, naming.RegainNames(t.Context(), library, nil))
-	assert.Equal(t, library.String(), home.owner(t))
 }
 
 func TestNames_WhatFails(
@@ -94,7 +89,6 @@ func TestNames_WhatFails(
 
 	require.Error(t, elsewhere.YieldNames(t.Context(), library))
 	require.Error(t, elsewhere.RegainNames(t.Context(), library, nil))
-	require.Error(t, elsewhere.SettleNames(t.Context(), library))
 	require.ErrorIs(t, unknown.YieldNames(t.Context(), library), assert.AnError)
 	require.ErrorIs(t, unknown.RegainNames(t.Context(), library, []domain.Namespace{app}), assert.AnError)
 	require.NoError(t, w.Shutdown(t.Context()))

@@ -896,37 +896,6 @@ func TestRuntimeOnUninstallEnded_GetDependentsError_Continues(
 	}
 }
 
-func TestCountRunning_MixedStates(t *testing.T) {
-	rt := &mocks.MockRuntime{
-		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
-			switch ns {
-			case "ns/running@v1":
-				return domain.ArrowStateRunning, nil
-			case "ns/absent@v1":
-				return domain.ArrowStateAbsent, nil
-			case "ns/ready@v1":
-				return domain.ArrowStateReady, nil
-			case "ns/empty@v1":
-				return "", nil
-			}
-			return domain.ArrowStateAbsent, nil
-		},
-	}
-	nss := []domain.Namespace{"ns/running@v1", "ns/absent@v1", "ns/ready@v1", "ns/empty@v1"}
-	n := countRunning(context.Background(), nss, rt.GetState)
-	// running + ready count; absent + "" do not
-	if n != 2 {
-		t.Fatalf("expected 2 running, got %d", n)
-	}
-}
-
-func TestCountRunning_Empty_Zero(t *testing.T) {
-	n := countRunning(context.Background(), nil, (&mocks.MockRuntime{}).GetState)
-	if n != 0 {
-		t.Fatalf("expected 0, got %d", n)
-	}
-}
-
 func TestRuntimeSyncDeps_RuntimeNil_StateViolation(t *testing.T) {
 	rt := &mocks.MockRuntime{
 		GetRuntimeFn: func(_ context.Context, _ domain.Namespace) (*domainRuntime.ArrowRuntime, error) {

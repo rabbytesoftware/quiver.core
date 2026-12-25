@@ -185,3 +185,80 @@ func pendingFor(
 	_, err = uc.deps.OrdersOf(t.Context(), downloadjob.Job{}, models.DepDiff{Constrained: []models.ConstrainedDep{changed}})
 	return pending, err
 }
+
+func TestSyncDeps_WhatAnUpdateBringsIsMarkedUntilItIsRecorded(
+	t *testing.T,
+) {
+	const added, installed = domain.Namespace("github.com/acme/added@stable"), domain.Namespace("github.com/acme/installed@stable")
+	uc, _ := orphanFixture(rollingRow, &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{added, installed}})
+	log := []string{}
+	uc.arrow.(*mocks.MockArrow).MarkDroppedFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		log = append(log, "mark "+ns.String())
+		return nil
+	}
+	rt := uc.deps.runtime.(*mocks.MockRuntime)
+	rt.GetStateFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (domain.ArrowState, error) {
+		return map[domain.Namespace]domain.ArrowState{added: domain.ArrowStateAbsent, installed: domain.ArrowStateReady}[ns], nil
+	}
+	rt.BeginInstallFn = func(
+		_ context.Context,
+		order domainRuntime.RunOrder,
+	) error {
+		log = append(log, "install "+order.Namespace.String())
+		return assert.AnError
+	}
+
+	require.ErrorIs(t, uc.syncDeps(t.Context(), rollingRow), assert.AnError)
+	require.NoError(t, uc.deps.bring(t.Context(), downloadjob.Job{}, &domain.Arrow{}, installed))
+
+	assert.Equal(t, []string{"mark " + added.String(), "install " + added.String()}, log)
+}
+
+func TestBring_WhatFailsInstallsNothing(
+	t *testing.T,
+) {
+	const added = domain.Namespace("github.com/acme/added@stable")
+	testCases := []struct {
+		name   string
+		change func(a *mocks.MockArrow, rt *mocks.MockRuntime)
+	}{
+		{"its state can't be read", func(_ *mocks.MockArrow, rt *mocks.MockRuntime) { rt.GetStateFn = stateOrError("", assert.AnError) }},
+		{"it can't be marked", func(a *mocks.MockArrow, _ *mocks.MockRuntime) { a.MarkDroppedFn = refuseMark }},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, rt := &mocks.MockArrow{}, &mocks.MockRuntime{GetStateFn: stateOrError(domain.ArrowStateAbsent, nil)}
+			tc.change(a, rt)
+
+			require.ErrorIs(t, newUC(a, rt, &mocks.MockGraph{}).deps.bring(t.Context(), downloadjob.Job{}, &domain.Arrow{}, added), assert.AnError)
+		})
+	}
+}
+
+func stateOrError(
+	state domain.ArrowState,
+	err error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (domain.ArrowState, error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (domain.ArrowState, error) {
+		return state, err
+	}
+}
+
+func refuseMark(
+	context.Context,
+	domain.Namespace,
+) error {
+	return assert.AnError
+}

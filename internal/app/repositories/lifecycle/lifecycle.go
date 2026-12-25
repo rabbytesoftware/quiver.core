@@ -128,6 +128,7 @@ func New(
 	graph Graph,
 	queue Queue,
 	library Library,
+	names Names,
 	downloadsRoot string,
 ) (repository Lifecycle, isFree IsFreeFn) {
 	turned := &turnedRuntime{Runtime: runtime}
@@ -139,9 +140,11 @@ func New(
 	turns := parentturn.New(arrow, graph)
 	accepting := admission.New(arrow, runtime, graph, turns, domain.CurrentOS())
 	leaving := removal.New(runtime, runtime, runtime, graph, turns, withdrawing.Withdraw, withdrawing.requireNotInstalling)
-	keeps := keeping.New(arrow, runtime, graph, withdrawing.hasJob)
+	keeps := keeping.New(keeping.Sources{
+		Marker: arrow, States: runtime, Kinship: graph, Needs: graph, Library: library, HasJob: withdrawing.hasJob,
+	}, domain.CurrentOS())
 	drops := dropping.New(dropping.Sources{
-		Library: library, Rows: arrow, Runtime: runtime, Names: runtime, Needs: graph, Keeping: keeps, Removal: leaving, Queue: queue, Manifests: held,
+		Library: library, Rows: arrow, Runtime: runtime, Names: names, Keeping: keeps, Removal: leaving, Queue: queue, Manifests: held,
 	}, domain.CurrentOS())
 	settler := settle.New(arrow, runtime, targets, inFlight, held, drops)
 	withdrawing.restore = settler.RestoreInterrupted
@@ -153,10 +156,11 @@ func New(
 		Joining:  accepting,
 		Keeping:  keeps,
 		Removal:  leaving,
+		Leaving:  runtime,
 		Dropping: drops,
 	}, settler.OnUpdateEnded)
 	stranding := admission.NewStranding(arrow, runtime, graph, domain.CurrentOS())
-	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, stranding, held, drops)
+	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, stranding, held, drops, drops)
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,
@@ -169,6 +173,7 @@ func New(
 	jobs := jobrunner.New(queue, runtime, performers, held, turns, left.Lives, settleRows)
 	withdrawing.abandon, withdrawing.running = jobs.Abandon, left.Running
 	drops.OnArmed(jobs.Wake)
+	turns.OnChange(drops.Rearm)
 	open := &openJobs{queue: queue, runtime: runtime}
 	return &lifecycle{
 		enqueuer: &enqueuer{

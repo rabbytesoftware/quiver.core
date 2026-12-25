@@ -449,3 +449,22 @@ func checkWithdrawal(
 	assert.Equal(t, tc.want, cancelled)
 	assert.NoError(t, turns.Join(t.Context(), tc.extension, olderServer, func() error { return nil }))
 }
+
+func TestOnChange_AnUninstallThatIsOnlyTriedChangesNothing(
+	t *testing.T,
+) {
+	calls := []string{}
+	turns := turnsOf()
+	turns.OnFree(func() { calls = append(calls, "free") })
+	turns.OnChange(func() { calls = append(calls, "changed") })
+	tried, _, err := turns.TakeToUninstall(server)
+	require.NoError(t, err)
+	tried()
+	require.Equal(t, []string{"free"}, calls)
+
+	done, _, err := turns.Enter(t.Context(), jobOf(server, downloadjob.VerbUpdate))
+	require.NoError(t, err)
+	done()
+
+	assert.Equal(t, []string{"free", "changed", "free"}, calls)
+}

@@ -33,12 +33,22 @@ func (d drops) Mark(
 func (d drops) Yield(
 	_ context.Context,
 	dropped []domain.Namespace,
+) error {
+	return d.note("yield", dropped)
+}
+
+func (d drops) Return(
+	_ context.Context,
 	target *domain.Arrow,
 ) error {
-	if target.Namespace != rollingRow {
-		return assert.AnError
-	}
-	return d.note("yield", dropped)
+	return d.note("return", []domain.Namespace{target.Namespace})
+}
+
+func (d drops) TakeTurns(
+	_ context.Context,
+	lost []domain.Namespace,
+) (done func(), err error) {
+	return func() { d.log.add("others may drop it") }, d.note("take turns", lost)
 }
 
 func (d drops) HoldLook() (release func()) {
@@ -50,8 +60,9 @@ func (d drops) note(
 	call string,
 	rows []domain.Namespace,
 ) error {
-	d.log.add(fmt.Sprint(call, rows))
-	if call == d.refused {
+	noted := fmt.Sprint(call, rows)
+	d.log.add(noted)
+	if noted == d.refused {
 		return assert.AnError
 	}
 	return nil
@@ -71,8 +82,8 @@ func TestStage_WhatIsDroppedIsMarkedBeforeAndMakesWayAfter(
 		err     error
 	}{
 		{"all goes well", "", []string{marked, "stage c2", yielded}, nil},
-		{"a mark can't be written", "mark", []string{marked}, assert.AnError},
-		{"the names can't be moved", "yield", []string{marked, "stage c2", yielded}, assert.AnError},
+		{"a mark can't be written", marked, []string{marked}, assert.AnError},
+		{"the names can't be moved", yielded, []string{marked, "stage c2", yielded}, assert.AnError},
 		{"the manifest can't be written", "stage", []string{marked, "stage c2"}, assert.AnError},
 	}
 	for _, tc := range testCases {
@@ -119,7 +130,7 @@ func TestCarryOut_TheLookWaitsUntilTheUpdateHasEnded(
 	f, log := availableFixture(domain.ArrowStateReady), &callLog{}
 	uc := f.usecase()
 	carrying := uc.updater.(*updater)
-	carrying.drops = drops{log: log}
+	carrying.drops, carrying.exclusion = drops{log: log}, drops{log: log}
 	f.runtime.BeginUpdateFn = func(
 		ctx context.Context,
 		order domainRuntime.RunOrder,
@@ -132,5 +143,30 @@ func TestCarryOut_TheLookWaitsUntilTheUpdateHasEnded(
 
 	require.NoError(t, carrying.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil)))
 
-	assert.Equal(t, []string{"hold the look", "mark[]", "yield[]", "begun", "release the look"}, log.all())
+	assert.Equal(t, []string{"hold the look", "take turns[]", "mark[]", "yield[]", "return[" + string(rollingRow) + "]", "begun", "others may drop it", "release the look"}, log.all())
+}
+
+func TestCarryOut_TheTurnsAreGivenBackAlsoAfterAFailure(
+	t *testing.T,
+) {
+	testCases := []struct {
+		refused string
+		want    []string
+	}{
+		{"take turns[]", []string{"hold the look", "take turns[]", "release the look"}},
+		{"return[" + string(rollingRow) + "]", []string{
+			"hold the look", "take turns[]", "mark[]", "yield[]", "return[" + string(rollingRow) + "]", "others may drop it", "release the look",
+		}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.refused, func(t *testing.T) {
+			f, log := availableFixture(domain.ArrowStateReady), &callLog{}
+			carrying := f.usecase().updater.(*updater)
+			carrying.drops, carrying.exclusion = drops{log: log, refused: tc.refused}, drops{log: log, refused: tc.refused}
+
+			require.ErrorIs(t, carrying.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil)), assert.AnError)
+
+			assert.Equal(t, tc.want, log.all())
+		})
+	}
 }

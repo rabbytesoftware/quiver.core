@@ -3,6 +3,7 @@ package keeping
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -17,6 +18,8 @@ type family struct {
 	linked  []domain.Namespace
 	parents map[domain.Namespace]domain.Namespace
 	jobs    map[domain.Namespace]bool
+	needs   []domain.Namespace
+	rows    []domain.Arrow
 	errors  map[string]error
 	calls   []string
 }
@@ -77,5 +80,22 @@ func (f *family) record(
 }
 
 func (f *family) keeping() *Keeping {
-	return New(f, f, f, f.hasJob)
+	return New(Sources{Marker: f, States: f, Kinship: f, Needs: f, Library: f, HasJob: f.hasJob}, domain.OSLinuxAMD64)
+}
+
+func (f *family) GetDependents(
+	context.Context,
+	domain.Namespace,
+) ([]domain.Namespace, error) {
+	return f.needs, f.errors["needs"]
+}
+
+func (f *family) List(
+	context.Context,
+	*bool,
+) (views []models.ArrowView, err error) {
+	for _, row := range f.rows {
+		views = append(views, models.ArrowView{Versions: []models.VersionView{{Namespace: row.Namespace, Metadata: row}}})
+	}
+	return views, f.errors["library"]
 }

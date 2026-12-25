@@ -5,7 +5,6 @@ type Sources struct {
 	Rows      Rows
 	Runtime   Runtime
 	Names     Names
-	Needs     Needs
 	Keeping   Keeping
 	Removal   Removal
 	Queue     Queue

@@ -129,6 +129,7 @@ func (s *ExtensionsSuite) TestExtensions_AChangedSelectorReplacesTheLibrary() {
 
 	s.Equal("failed", s.updateSaying(r, fail))
 	s.checkKept(r)
+	s.env.WaitForState(s.T(), newer, domain.ArrowStateAbsent, stateDeadline)
 
 	s.Equal("done", s.updateSaying(r, goOn))
 	s.checkReplaced(r, "newer")
@@ -146,7 +147,7 @@ func (s *ExtensionsSuite) TestExtensions_WhatAnotherLibraryTookOverComesBackAfte
 	for range 2 {
 		s.Equal("failed", s.updateSaying(r, fail))
 		s.checkKept(r)
-		s.Equal(string(domain.ArrowStateReady), s.detail(added).State)
+		s.env.WaitForState(s.T(), added, domain.ArrowStateAbsent, stateDeadline)
 	}
 
 	s.Equal("done", s.updateSaying(r, goOn))

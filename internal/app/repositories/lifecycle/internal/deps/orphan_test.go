@@ -19,9 +19,10 @@ const (
 	cataloguedCommitDep = domain.Namespace("github.com/user/dep@abcdef1")
 )
 
-// orphanFixture catalogues a commit dependency in lower case while its
-// dependent declares it in upper case, and records every uninstall.
-func orphanFixture(parent domain.Namespace, pending *domainRuntime.DepSyncInfo) (*harness, *[]domain.Namespace) {
+func orphanFixture(
+	parent domain.Namespace,
+	pending *domainRuntime.DepSyncInfo,
+) (*harness, *[]domain.Namespace) {
 	var uninstalled []domain.Namespace
 	a := &mocks.MockArrow{
 		MockLibrary: mocks.MockLibrary{ListFn: libraryOf(cataloguedCommitDep)},

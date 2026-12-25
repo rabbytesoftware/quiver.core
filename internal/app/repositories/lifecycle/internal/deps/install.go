@@ -113,7 +113,7 @@ func (d *deps) awaitLeaving(
 	if state != domain.ArrowStateUninstalling {
 		return nil
 	}
-	return d.runtime.AwaitUninstalled(ctx, ns)
+	return d.family.Leaving.AwaitUninstalled(ctx, ns)
 }
 
 func isRefusedByParent(

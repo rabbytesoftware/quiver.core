@@ -24,9 +24,10 @@ func (d *drops) Arm() {
 
 func (d *drops) Restore(
 	_ context.Context,
-	installed *domain.Arrow,
+	replaced domain.Arrow,
+	installed domain.Arrow,
 ) error {
-	d.log.add("give names back to what is needed by " + installed.Namespace.String())
+	d.log.add("give names back to what is needed by " + installed.Namespace.String() + ", from " + replaced.Namespace.String())
 	return d.refused
 }
 
@@ -43,10 +44,10 @@ func settlerWith(
 	return New(arrow, runtime, targets, mocks.NewCommits(), kept, dropped)
 }
 
-func TestOnUpdateEnded_WhatWasDroppedGoesOnlyAfterASuccess(
+func TestOnUpdateEnded_OnlyAFailureGivesNamesBackAndBothLook(
 	t *testing.T,
 ) {
-	const givenBack = "give names back to what is needed by " + string(rollingRow)
+	const givenBack = "give names back to what is needed by " + string(rollingRow) + ", from " + string(rollingRow)
 	testCases := []struct {
 		name    string
 		outcome domainRuntime.ExecutionOutcome
@@ -55,8 +56,8 @@ func TestOnUpdateEnded_WhatWasDroppedGoesOnlyAfterASuccess(
 		not     string
 	}{
 		{"a success that is recorded", domainRuntime.ExecutionOutcomeSuccess, true, []string{"look again"}, givenBack},
-		{"a success that can't be recorded", domainRuntime.ExecutionOutcomeSuccess, false, []string{givenBack}, "look again"},
-		{"a failure", domainRuntime.ExecutionOutcomeFailed, true, []string{givenBack}, "look again"},
+		{"a success that can't be recorded", domainRuntime.ExecutionOutcomeSuccess, false, []string{givenBack, "restore c1", "look again"}, "advance c2"},
+		{"a failure", domainRuntime.ExecutionOutcomeFailed, true, []string{givenBack, "restore c1", "look again"}, "advance c2"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -88,7 +89,7 @@ func TestRestoreInterrupted_NamesThatCannotBeGivenBackDoNotHoldUpTheManifest(
 	require.NoError(t, settlerWith(log, arrow, runtime, &drops{refused: assert.AnError}, kept).RestoreInterrupted(t.Context(), rollingRow))
 
 	assert.Equal(t, 1, forgotten)
-	assert.Contains(t, log.all(), "give names back to what is needed by "+string(rollingRow))
+	assert.Contains(t, log.all(), "give names back to what is needed by "+string(rollingRow)+", from "+string(rollingRow))
 }
 
 func TestRecord_LooksAgain(

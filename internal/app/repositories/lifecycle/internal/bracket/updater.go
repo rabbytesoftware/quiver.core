@@ -54,9 +54,10 @@ type Updater interface {
 type updater struct {
 	*updatePlanner
 
-	targets  Targets
-	services Services
-	drops    Drops
+	targets   Targets
+	services  Services
+	drops     Drops
+	exclusion Exclusion
 }
 
 func NewUpdater(
@@ -70,15 +71,17 @@ func NewUpdater(
 	extensions Extensions,
 	manifests Manifests,
 	drops Drops,
+	exclusion Exclusion,
 ) Updater {
 	return &updater{
 		updatePlanner: &updatePlanner{
 			arrow: arrow, runtime: runtime, graph: graph, settler: settler, deps: deps,
 			extensions: extensions, manifests: manifests,
 		},
-		targets:  targets,
-		services: services,
-		drops:    drops,
+		targets:   targets,
+		services:  services,
+		drops:     drops,
+		exclusion: exclusion,
 	}
 }
 
@@ -123,10 +126,12 @@ func (u *updater) CarryOut(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	defer u.drops.HoldLook()()
+	defer u.exclusion.HoldLook()()
 	settled, stop := u.settler.Outcome(job.Namespace)
 	defer stop()
-	if err := u.begin(ctx, job); err != nil {
+	done, err := u.begin(ctx, job)
+	defer done()
+	if err != nil {
 		return err
 	}
 	select {
@@ -154,24 +159,39 @@ func (u *updater) Restore(
 func (u *updater) begin(
 	ctx context.Context,
 	job downloadjob.Job,
-) error {
+) (done func(), err error) {
 	closeBracket, err := u.targets.Open(ctx, job.Namespace)
 	if err != nil {
-		return fmt.Errorf("update: %w", err)
+		return holdNothing, fmt.Errorf("update: %w", err)
 	}
 	defer closeBracket()
 	u.runtime.LookForApps(ctx)
 	if err := u.requireUpdatable(ctx, job.Namespace); err != nil {
-		return err
+		return holdNothing, err
 	}
 	current, err := u.arrow.Get(ctx, job.Namespace)
 	if err != nil {
-		return fmt.Errorf("update: get current: %w", err)
+		return holdNothing, fmt.Errorf("update: get current: %w", err)
 	}
 	target, err := u.prepared(ctx, job)
 	if err != nil {
-		return err
+		return holdNothing, err
 	}
+	done, err = u.exclusion.TakeTurns(ctx, u.graph.DiffDeps(current, target.Arrow).Lost())
+	if err != nil {
+		return holdNothing, fmt.Errorf("update: %w", err)
+	}
+	return done, u.beginInTurn(ctx, job, current, target)
+}
+
+func holdNothing() {}
+
+func (u *updater) beginInTurn(
+	ctx context.Context,
+	job downloadjob.Job,
+	current *domain.Arrow,
+	target manifest.Fetched,
+) error {
 	if err := u.keepInstalled(ctx, job.Namespace); err != nil {
 		return err
 	}
@@ -222,6 +242,9 @@ func (u *updater) stageAndBegin(
 		return false, fmt.Errorf("update: %w", err)
 	}
 	if err := u.deps.SyncTargetDeps(ctx, job, current, staged); err != nil {
+		return false, fmt.Errorf("update: %w", err)
+	}
+	if err := u.drops.Return(ctx, staged); err != nil {
 		return false, fmt.Errorf("update: %w", err)
 	}
 	undo := u.targets.Put(job.Namespace, job.Target)

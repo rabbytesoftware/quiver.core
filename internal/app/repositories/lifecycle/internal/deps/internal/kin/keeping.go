@@ -11,8 +11,9 @@ type Keeping interface {
 		ctx context.Context,
 		extension domain.Namespace,
 	) error
-	IsWanted(
+	IsNeeded(
 		ctx context.Context,
 		arrow domain.Arrow,
+		leaving domain.Namespace,
 	) (bool, error)
 }

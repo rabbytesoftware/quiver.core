@@ -364,6 +364,7 @@ func TestOnRuntimeEnded_AMarkedDependencyIsLeftToTheLook(
 		armed  int
 		begun  []domain.Namespace
 	}{
+		{"an uninstall of another, which leaves its family free", domain.MethodUninstall, false, 1, nil},
 		{"a stop of a marked one", domain.MethodStop, true, 1, nil},
 		{"a stop of another", domain.MethodStop, false, 0, []domain.Namespace{neededNoMore}},
 		{"an update of a marked one", domain.MethodUpdate, true, 1, nil},

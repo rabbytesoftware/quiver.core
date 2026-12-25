@@ -7,8 +7,6 @@ import (
 )
 
 type MockResumed struct {
-	MockRuntimeNames
-
 	SettleFn func(
 		ctx context.Context,
 		ns domain.Namespace,

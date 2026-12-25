@@ -16,8 +16,4 @@ type Names interface {
 		ns domain.Namespace,
 		from []domain.Namespace,
 	) error
-	SettleNames(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
 }

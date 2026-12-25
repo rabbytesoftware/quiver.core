@@ -3,41 +3,96 @@ package keeping
 import (
 	"context"
 	"fmt"
+	"slices"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 type Keeping struct {
-	marker  Marker
-	states  States
-	kinship Kinship
-	hasJob  HasJobFn
+	Sources
+
+	platform domain.OS
 }
 
 func New(
-	marker Marker,
-	states States,
-	kinship Kinship,
-	hasJob HasJobFn,
+	sources Sources,
+	platform domain.OS,
 ) *Keeping {
-	return &Keeping{marker: marker, states: states, kinship: kinship, hasJob: hasJob}
+	return &Keeping{Sources: sources, platform: platform}
 }
 
 func (k *Keeping) MarkParent(
 	ctx context.Context,
 	extension domain.Namespace,
 ) error {
-	parent, linked, err := k.kinship.ParentOf(ctx, extension)
+	parent, linked, err := k.Kinship.ParentOf(ctx, extension)
 	if err != nil || !linked {
 		return err
 	}
-	if err := k.marker.MarkUserInstalled(ctx, parent); err != nil {
+	if err := k.Marker.MarkUserInstalled(ctx, parent); err != nil {
 		return fmt.Errorf("mark %s as wanted: %w", parent, err)
 	}
 	return nil
 }
 
-func (k *Keeping) IsWanted(
+func (k *Keeping) IsNeeded(
+	ctx context.Context,
+	arrow domain.Arrow,
+	leaving domain.Namespace,
+) (bool, error) {
+	dependents, err := k.Needs.GetDependents(ctx, arrow.Namespace)
+	if err != nil {
+		return false, fmt.Errorf("who needs %s: %w", arrow.Namespace, err)
+	}
+	if k.isAnyHere(ctx, dependents, leaving) {
+		return true, nil
+	}
+	naming, err := k.naming(ctx, arrow.Namespace)
+	if err != nil {
+		return false, err
+	}
+	if k.isAnyHere(ctx, naming, leaving) {
+		return true, nil
+	}
+	return k.isWanted(ctx, arrow)
+}
+
+func (k *Keeping) naming(
+	ctx context.Context,
+	ns domain.Namespace,
+) (naming []domain.Namespace, err error) {
+	arrows, err := k.Library.List(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("which arrows name %s: %w", ns, err)
+	}
+	for _, row := range models.VersionsOf(arrows) {
+		if !row.Metadata.Targets[k.platform].Needs(ns) {
+			continue
+		}
+		naming = append(naming, row.Namespace)
+	}
+	return naming, nil
+}
+
+func (k *Keeping) isAnyHere(
+	ctx context.Context,
+	arrows []domain.Namespace,
+	leaving domain.Namespace,
+) bool {
+	return slices.ContainsFunc(arrows, func(ns domain.Namespace) bool { return ns != leaving && k.isHere(ctx, ns) })
+}
+
+func (k *Keeping) isHere(
+	ctx context.Context,
+	ns domain.Namespace,
+) bool {
+	state, err := k.States.GetState(ctx, ns)
+	isGone := state == "" || state == domain.ArrowStateAbsent || state == domain.ArrowStateRemoved
+	return err != nil || !isGone
+}
+
+func (k *Keeping) isWanted(
 	ctx context.Context,
 	arrow domain.Arrow,
 ) (bool, error) {
@@ -55,7 +110,7 @@ func (k *Keeping) NeedsParent(
 	ctx context.Context,
 	parent domain.Namespace,
 ) (bool, error) {
-	linked, err := k.kinship.ExtensionsOf(ctx, parent)
+	linked, err := k.Kinship.ExtensionsOf(ctx, parent)
 	if err != nil {
 		return false, err
 	}
@@ -72,12 +127,12 @@ func (k *Keeping) isHereOrComing(
 	ctx context.Context,
 	extension domain.Namespace,
 ) (bool, error) {
-	state, err := k.states.GetState(ctx, extension)
+	state, err := k.States.GetState(ctx, extension)
 	if err != nil {
 		return false, fmt.Errorf("get state of %s: %w", extension, err)
 	}
 	if state.StaysInstalled() {
 		return true, nil
 	}
-	return k.hasJob(ctx, extension)
+	return k.HasJob(ctx, extension)
 }
