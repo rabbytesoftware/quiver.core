@@ -195,3 +195,13 @@ func TestBelongs_ThroughLinks_WhatIsNamedInsideOrIsInside(
 		})
 	}
 }
+
+func TestBelongs_ItsFolderWasSavedThroughALink(
+	t *testing.T,
+) {
+	folder := linked(t, map[string]string{"home": "arrow"})
+	server := runtime.Entry{Path: filepath.Join(folder, "arrow", "server.py")}
+
+	assert.True(t, sighting.Belongs([]runtime.Entry{server}, placesIn(nil), []string{filepath.Join(folder, "home")}))
+	assert.False(t, sighting.Belongs([]runtime.Entry{server}, placesIn(nil), []string{filepath.Join(folder, "elsewhere")}))
+}

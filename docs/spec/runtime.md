@@ -55,7 +55,7 @@ Only the Wizard imports it.
 | `Successors(Process) → ([]Entry, error)` | Who runs in the group of a process and began after the first one of its run. Nobody when that began before the machine started, on Linux before process 1 did, and nobody on Windows. On Linux it is an error, and nobody is taken up, when process 1 can't be read, as under `hidepid`. |
 | `PlacesOf(pid) → []string` | The absolute paths a process can be known by: those among the arguments of its command line, and the folder it works in, which Windows doesn't say. |
 | `IsTaken(pid) → bool` | Whether the number is in use, by whomever, also by one that can't be read. Only for rows an older version saved without a birth. |
-| `Running(ctx) → ([]Entry, error)` | One list of every program the user can see: identity, start time and path. |
+| `Running(ctx) → ([]Entry, error)` | One list of every program the user can see: identity, start time and path. The path is the real one, links resolved, however the program was started. On macOS a program whose file is gone has the path it was started with. |
 | `NewConfig([]string) → *Config` | A `Config` with its defaults. |
 
 There is no `Shutdown`. The Wizard owns it and ends work through contexts.
@@ -123,7 +123,7 @@ A program is a process and what it started. `Program` answers for all of it.
 - `Present()` is everybody who still runs, those that don't count too.
 - `Rest()` describes who is left, and `Without(isApart)` is the same program without those processes and what they started.
 
-The row keeps who the program is, not only which process runs (`domain/runtime.Family`): the group, the first process (`First`, set as soon as another one is named), what is the arrow's own (`Own`, its folder and the app it placed elsewhere), whether the arrow is the person's browser itself (`IsBrowser`) and which processes are left alone (`Spared`). A stop and a Core that was restarted open the program from the row, so they need all of it.
+The row keeps who the program is, not only which process runs (`domain/runtime.Family`): the group, the first process (`First`, set as soon as another one is named), what is the arrow's own (`Own`, its folder and the app it placed elsewhere, both compared with their links resolved), whether the arrow is the person's browser itself (`IsBrowser`) and which processes are left alone (`Spared`). A stop and a Core that was restarted open the program from the row, so they need all of it.
 
 ### macOS and Linux
 

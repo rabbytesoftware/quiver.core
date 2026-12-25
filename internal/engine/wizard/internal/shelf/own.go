@@ -2,32 +2,22 @@ package shelf
 
 import (
 	"context"
-	"path/filepath"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/discover"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 func (s *shelf) Own(
 	ctx context.Context,
 	workdir string,
 ) []string {
-	own := []string{resolved(workdir)}
+	own := []string{workfs.Resolved(workdir)}
 	app, err := s.AppEntry(ctx, workdir)
 	if err != nil {
 		return own
 	}
-	return append(own, resolved(app))
-}
-
-func resolved(
-	path string,
-) string {
-	found, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return filepath.Clean(path)
-	}
-	return found
+	return append(own, workfs.Resolved(app))
 }
 
 func (s *shelf) Expected(

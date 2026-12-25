@@ -229,3 +229,23 @@ func TestSignal_OpenedAnewFromTheOneThatIsLeft_ReachesItsSiblingsToo(
 		})
 	}
 }
+
+func TestNew_ItsOwnFolderWasSavedThroughALink_IsKnownByTheRealOne(
+	t *testing.T,
+) {
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(folder, link); err != nil {
+		t.Skipf("this system makes no links: %v", err)
+	}
+	itself, err := proclist.New().Identify(os.Getpid())
+	require.NoError(t, err)
+
+	found := left(program.New(proclist.New(), nobodys{}, patiently, domainRuntime.Process{
+		Family: domainRuntime.Family{ProcessID: itself, Own: []string{link}},
+	}))
+
+	require.NotNil(t, found)
+	assert.Equal(t, []string{folder}, found.Own)
+}

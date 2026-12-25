@@ -93,7 +93,7 @@ func Belongs(
 	return slices.ContainsFunc(own, func(
 		folder string,
 	) bool {
-		return isAnyInside(places, folder)
+		return isAnyInside(places, workfs.Resolved(folder))
 	})
 }
 
@@ -115,7 +115,7 @@ func straight(
 	if !goesUp {
 		return filepath.Clean(place)
 	}
-	parent := filepath.Dir(resolved(straight(before)))
+	parent := filepath.Dir(workfs.Resolved(straight(before)))
 	return straight(parent + "/" + rest)
 }
 
@@ -135,19 +135,9 @@ func isInside(
 	place string,
 	rest string,
 ) bool {
-	if workfs.Inside(folder, filepath.Join(resolved(place), rest)) {
+	if workfs.Inside(folder, filepath.Join(workfs.Resolved(place), rest)) {
 		return true
 	}
 	parent := filepath.Dir(place)
 	return parent != place && isInside(folder, parent, filepath.Join(filepath.Base(place), rest))
-}
-
-func resolved(
-	place string,
-) string {
-	found, err := filepath.EvalSymlinks(place)
-	if err != nil {
-		return place
-	}
-	return found
 }
