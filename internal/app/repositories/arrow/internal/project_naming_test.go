@@ -30,7 +30,7 @@ func TestProjectNaming_WhatAnArrowNamesIsKeptOnceItsRowIsWritten(
 	testCases := []naming{
 		{"an arrow that is added", "arrow.added.", nil, []string{"row", "names"}},
 		{"an arrow that advances", "arrow.advanced.", nil, []string{"row", "names"}},
-		{"a manifest that is staged", "arrow.manifest_refreshed.", nil, []string{"row", "names"}},
+		{"a manifest that is only staged", "arrow.manifest_refreshed.", nil, []string{"row"}},
 		{"a row that can't be written", "arrow.added.", assert.AnError, []string{"row"}},
 		{"an arrow that is installed", "arrow.installed.", nil, []string{"row", "names"}},
 		{"another change", "arrow.last_used.", nil, []string{"row"}},

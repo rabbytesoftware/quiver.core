@@ -75,7 +75,7 @@ Triggered when the app layer has resolved the selector against the remote, fetch
 
 ### `MarkDropped` / `MarkNeeded` (`arrow.dropped`, `arrow.needed`)
 
-Set and end `Dropped`, which says that an update dropped this dependency, or brought it and isn't recorded yet, and that it may go when nothing needs it ([usecases.md](usecases.md), "The turn of a parent"). The first is sent by the update, the second when something turns out to need the row, or when a row is written or stamped as installed whose arrow is installed and names it (`arrow/internal/cataloguing/dropping.go`). A row with `UserInstalled` is never marked, and `SetUserInstalled` and `MarkUninstalled` end the mark too.
+Set and end `Dropped`, which says that an update dropped this dependency, or brought it and isn't recorded yet, and that it may go when nothing needs it ([usecases.md](usecases.md), "The turn of a parent"). The first is sent by the update, the second when something turns out to need the row, or when an installed arrow that names it is added, advanced or stamped as installed (`arrow/internal/cataloguing/dropping.go`). A row with `UserInstalled` is never marked, and `SetUserInstalled` and `MarkUninstalled` end the mark too.
 
 ### `SetUserInstalled` (`arrow.user_installed`)
 

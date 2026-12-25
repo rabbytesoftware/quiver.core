@@ -17,7 +17,6 @@ import (
 
 const (
 	notesFile = "folders.json"
-	fileMode  = 0o600
 )
 
 func (y *Yielding) setFoldersAside(
@@ -71,7 +70,7 @@ func note(
 	if err := os.MkdirAll(filepath.Join(workdir, aside), folderMode); err != nil {
 		return fmt.Errorf("note the folders on the path: %w", err)
 	}
-	return os.WriteFile(filepath.Join(workdir, aside, notesFile), notes, fileMode)
+	return fsguard.SwapFile(filepath.Join(workdir, aside, notesFile), notes)
 }
 
 func (y *Yielding) putBack(

@@ -37,8 +37,8 @@ func RegisterReactions(
 		project asynxModels.DurableHandler[domain.Arrow]
 	}{
 		{"arrow.added.*", r.projectAdded},
-		{"arrow.advanced.*", r.projectUpdated},
-		{"arrow.manifest_refreshed.*", r.projectUpdated},
+		{"arrow.advanced.*", r.projectAdvanced},
+		{"arrow.manifest_refreshed.*", r.projectRefreshed},
 		{"arrow.installed.*", r.projectInstallStamp},
 		{"arrow.uninstalled.*", r.projectInstallStamp},
 		{"arrow.available_checked.*", r.projectVersionCheck},
@@ -100,11 +100,18 @@ func (r *reactions) projectAdded(
 	return r.projectNaming(ctx, evt.Aggregate, r.hooks.runAdded)
 }
 
-func (r *reactions) projectUpdated(
+func (r *reactions) projectAdvanced(
 	ctx context.Context,
 	evt asynxModels.Event[domain.Arrow],
 ) error {
 	return r.projectNaming(ctx, evt.Aggregate, r.hooks.runUpdated)
+}
+
+func (r *reactions) projectRefreshed(
+	ctx context.Context,
+	evt asynxModels.Event[domain.Arrow],
+) error {
+	return r.project(ctx, evt.Aggregate, r.hooks.runUpdated)
 }
 
 func (r *reactions) projectInstallStamp(

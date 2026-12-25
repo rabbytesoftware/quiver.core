@@ -45,20 +45,23 @@ func (s *ExtensionsSuite) TestExtensions_OnlyTheOneRowANameWithoutASelectorMeans
 }
 
 func (s *ExtensionsSuite) TestExtensions_TwoUpdatesThatDropTheSameLibraryGoOneAfterTheOther() {
-	r, gate := s.replaced(toolManifest{}), s.gate()
+	r := s.replaced(toolManifest{})
 	second := s.publish("ext-second", toolManifest{needs: []string{r.library}}.text())
 	s.add(second)
 	s.finish(second, "install")
-	s.release("ext-second", "v1.1.0", toolManifest{says: "second", updateGate: gate}.text())
+	s.release("ext-second", "v1.1.0", toolManifest{
+		says: "second", updateCheck: `test "$(` + s.tool(r.home) + `)" = library && `,
+	}.text())
 	first := kit.Begin(s.T(), s.quiver, r.app, "update")
 	s.env.WaitForState(s.T(), r.app, domain.ArrowStateUpdating, stateDeadline)
+	s.Equal(string(domain.ArrowStateReady), s.detail(r.library).State)
 	then := kit.Begin(s.T(), s.quiver, second, "update")
 	kit.WaitForJob(s.T(), s.quiver, then, kit.InStage("installing"))
+	s.finish(s.other(), "install")
 
 	s.NotContains(s.env.StateHistory(second), string(domain.ArrowStateUpdating))
 	s.answer(r.gate, fail)
 	s.Equal("failed", s.endOf(first))
-	s.answer(gate, goOn)
 	s.Equal("done", s.endOf(then))
 
 	s.checkKept(r)
