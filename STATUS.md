@@ -1,12 +1,11 @@
-WORKING last round of checks on e3cb3161 and ae58e14c
-2026-12-25T00:01:14Z
+WORKING points 28 to 32 are in; last round on 8da8872a and 97252950
+2026-12-25T00:43:58Z
 
-Hashes: claude/atlantis-pr-misc-runaway e3cb3161 (on 1414726d), merged back into claude/atlantis-runaway ae58e14c.
+Hashes: claude/atlantis-pr-misc-runaway 8da8872a (on 1414726d), merged back into claude/atlantis-runaway 97252950.
 
 ## Open questions
 
-1. `internal/core/config/default.yaml:34`, `arrows.auto_retry`: nothing reads this setting any more, since a member of a collection isn't asked again at once. It is part of the config that clients read and that people may have in their file, so I left it and said so in the spec. I'd remove it in a change of its own.
-2. Files over 500 lines that these changes touch: `resolver_test.go` 604 (it had 567), `http_test.go` over 500, `discovery_test.go` 1177. I'd split them in a commit of their own.
+1. Files over 500 lines that these changes touch: tests `resolver_test.go` 604 (it had 567), `http_test.go` 540, `discovery_test.go` 1177, `collection_test.go` 680, `manifold_test.go` 1452, `container_test.go` of the repositories. I'd split them in a commit of their own.
 
 ## Fault 1: neither Core leaves
 
@@ -33,6 +32,7 @@ Hashes: claude/atlantis-pr-misc-runaway e3cb3161 (on 1414726d), merged back into
   - What a person names keeps git, also when the raw host refuses. It asks for the commit, its folders and the one file, into a folder of its own with limits on size and time, and removes the folder after. A server that can't send one file sends the snapshot, within the same limits. A host that fails there is asked for nothing more. Folders left by a Core that was ended are removed at the next start.
   - 429 and 403 with a wait are obeyed (`core/throttle`), and a refresh that met a busy host waits at least a minute.
 - `Quiver.log` stopped with the reader of stdout; now the file is written first, and stdout through a buffer that drops lines when nobody reads.
+- A line logged after the logger was closed opened `Quiver.log` again, and nobody closed it any more. Such a line now goes nowhere.
 - Tests, each failing on the old code: discovery clones nothing (60 and 120 clones before), browse, refresher and scheduler on a busy host, the outlet of the logger, a server that refuses a single file, a delta whose file is larger than the limit.
 
 Not certain: whether the Cores seen before did exactly this. It fits (processors, 10 GB, a machine that started many Cores), and nothing else I tried spins, but I had no dump of one of them.
@@ -87,13 +87,34 @@ The cases: parent, reader of stdout, of stderr, folder, socket file, database fi
 - Release binary on a full disk (from the start, and later) and with its folder deleted: goes on, answers reads, answers a config change with 500 on a full disk, 0.03 to 1.5 s of processor in 30 s.
 - Folder or database gone: Core goes on and answers, with an error where it has to write a database. I left that as it is: it neither spins nor grows, a stop still works, and arrows that run keep their Core.
 
+## Where the layers' internal folders went
+
+| Was | Is | Why |
+|---|---|---|
+| `app/internal/readmodel` | `sqlite.CloseDB` takes nil; `discardDB` in `app/container.go` | the container is its only user |
+| `app/internal/legacydevice` | gone | the device store gets the path of `device_store.db` and calls `sqlite.ImportLegacyFile`, as the collections do |
+| `app/repositories/internal/lookup` | `repositories/lookup.go`, not exported | only wiring |
+| `app/repositories/internal/preinstalled` | `arrow/preinstalled_probe.go`; the options are in `repositories/arrow_options.go` | the probe serves `arrow`; the marks come from `runtime`, which `arrow` may not import |
+| `app/repositories/internal/manifestrefresh` | `runtime/manifest_refresh.go`, `manifest_catalog.go`, `update_targets.go` | it is the runtime's hook |
+| `app/repositories/internal/shelfconfig` | `recommendation/config_from.go` | it makes that package's config |
+| `app/repositories/internal/keepusage` (only on claude/atlantis-runaway) | `arrow/keep_usage.go`, `usage_catalog.go` | it measures an arrow's folder |
+| `api/internal/contractexample` | `tests/contractexample` | only tests use it. `tests/kit` can't hold it: it imports the API, whose tests need it |
+
+`importLegacyDB` and `setAsideLegacyFile` are no longer public. Tests: a device paired with an earlier release authenticates, from a file made with that release's table; a file that can't be renamed stays and is no error; a second start takes nothing over again; a file that is no database is an error.
+
+## Tests that failed now and then
+
+- `TestCrash_MidInstall`, `MidUninstall`, `MidUpdate`: their step took one second, which a busy machine doesn't see. With the crash 1.5 s later, MidInstall and MidUpdate fail on b988305b too. The step now says on a pipe of the test that it has begun and goes on when the test lets it. So do the steps behind MidStop, the shutdown during an install, `TestEdge_WhileInstalling` (three tests before) and `TestReliability_ServiceSelfTermination`, which stood on the same second or on less. The other sleeps in fixtures are programs that run until they are stopped, or the poll of the hold file in `rolling-tool` and `stable-tool`.
+- `TestNew_ConsoleLogs_ServeTheDaemonsOwnRecords`: Core's own end, not the test's. The record of the console's request is logged when its WebSocket ends, and that can be after the logger was closed; the file was opened again in a folder the test was removing. Before: 13 and 16 failures in two times 3,200 runs. After: 0 in 3,200 on each branch.
+- `arrows.auto_retry` is gone from the config, the documents and the generated specs. A file that still has it is read without an error (`TestConfiguredAt_ASettingThatIsGone_IsPassedOver`); setting it through the API is now an unknown setting.
+
 ## The same pattern elsewhere
 
 Looked at, none goes on at once after an error that stays: filelock `Hold`; gateway `Lender.receive`; the pumps in `api/ws/client.go`; console `log_session.go`; recommendation `scheduler.go`; arrow `watch.go`; `appwatch.go`; `surface_probe.go`; `stopping.go`; `drain.go`; lifecycle `settler.go` and `updater.go`; transcript `keepLimit` and `reading.go`; vault sweep; netbridge `renewal.go`; wizard `base_process.go`, `linux.go`, `execution_impl.go`; `fns/strategies/remote.go`; provider `transport.go`; asynx delivery and its shards. `withRetry` of the collections did, three times for each member; it is gone (below).
 
 ## Checks
 
-The round on the two hashes above is running; nothing is claimed for it yet.
+Lint, vet for three systems, docs and gosec are clean on both hashes above; the rest is running and nothing is claimed for it yet.
 
 ## Not done or not certain
 
@@ -105,4 +126,3 @@ The round on the two hashes above is running; nothing is claimed for it yet.
 - A Core killed between locking and making a clone's folder leaves an empty lock file. On a file system without locks, left clones aren't removed.
 - A manifest behind a linked folder with `..` in its path is resolved by the text of the path; a link into `.git` is a failed fetch.
 - Lines for stdout still in the buffer are lost when Core crashes; `Quiver.log` has them.
-- Three tests fail now and then with and without these changes: `TestNew_ConsoleLogs_ServeTheDaemonsOwnRecords` (its temporary folder isn't empty yet when it is removed; about 9 of 1,200 under load, 11 on the old code) and `TestCrash_MidInstall_Recovery` and `TestCrash_MidUpdate_Recovery` (their step of one second can end before the crash; with the crash 1.5 s later both fail on b988305b too).
