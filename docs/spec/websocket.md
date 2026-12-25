@@ -169,7 +169,7 @@ What one method of one arrow prints, from `?method=` (`execute` when it isn't gi
 - A connection that closes without `ended` was cut, for example because Core stopped. Connect again.
 - Each connection reads the file at its own speed, so this channel has no broadcaster, and a slow client never slows the program or another client. A client that takes nothing for 10 seconds while more waits for it is cut.
 - Core keeps the last `output.max_bytes` of a run. It removes half of that at a time, and what a program prints while it does so comes on top until the next time. When text was removed before a slow client got it, the connection closes without `ended`. Connect again: the new tail begins with the oldest text that is kept, and `GET` says that the output is `truncated`.
-- A program that empties its own output, as a script on Linux does that writes to `/dev/stderr`, is followed from the new beginning.
+- A program that empties its own output, as a script on Linux does that writes to `/dev/stderr`, is followed from the new beginning. On Windows a program can't empty the output it was given.
 
 ---
 

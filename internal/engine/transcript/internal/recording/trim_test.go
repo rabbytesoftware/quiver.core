@@ -131,7 +131,7 @@ func TestTick_AFailureFromBeforeTheProgramEmptiedItsOutput_DoesNotCount(
 	mend := inTheWay(t, rec.Folder(), "one.tmp")
 	defer mend()
 	failTimes(t, rec, 1, recording.Kept{Text: []byte("0123456789ab"), Next: 12})
-	require.NoError(t, file.Truncate(0))
+	emptyByPath(t, rec)
 	write(t, file, "new")
 	tick(t, rec)
 	write(t, file, "0123456789abcdefg")
@@ -226,7 +226,7 @@ func TestTick_TheProgramEmptiedItsOutput_SaysThatItIsCutAndGoesOn(
 			require.NoError(t, err)
 			require.Equal(t, tc.before, string(known))
 			tickTimes(t, rec, tc.looks)
-			require.NoError(t, file.Truncate(0))
+			emptyByPath(t, rec)
 			write(t, file, tc.after)
 
 			assert.Equal(t, tc.want, last(t, rec, everything), "before the next look")
@@ -259,7 +259,7 @@ func TestReads_TheProgramEmptiedItsOutputAndPrintsOn_ItIsNotForgottenBeforeTheNe
 	rec, file := create(t, t.TempDir(), "one")
 	write(t, file, "012345")
 	require.Equal(t, int64(6), rec.Position())
-	require.NoError(t, file.Truncate(0))
+	emptyByPath(t, rec)
 	write(t, file, "new")
 	require.Equal(t, int64(9), rec.Position())
 
@@ -302,7 +302,7 @@ func TestLast_PartsOfARunThatEmptiedItsOutput_ShowTheirOwnTextOnly(
 	write(t, file, "cdef")
 	tick(t, rec)
 	rec.Finish()
-	require.NoError(t, file.Truncate(0))
+	emptyByPath(t, rec)
 	write(t, file, "new")
 
 	for name, tc := range tests {
@@ -322,7 +322,7 @@ func TestTick_TheProgramEmptiedItsOutputAfterATrim_KeepsTheOlderHalf(
 	tick(t, rec)
 	write(t, file, "cde")
 	tick(t, rec)
-	require.NoError(t, file.Truncate(0))
+	emptyByPath(t, rec)
 	write(t, file, "f")
 	tick(t, rec)
 
