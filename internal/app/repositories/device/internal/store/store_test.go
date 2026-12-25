@@ -2,12 +2,14 @@ package store_test
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	devicestore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/device/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/auth"
@@ -120,6 +122,20 @@ func TestNew_NotAFile_ReturnsError(
 	_, err := devicestore.New(t.TempDir())
 
 	assert.Error(t, err)
+}
+
+func TestNew_MigrateFails_ReturnsError(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "device_store.db")
+	db, err := adapterSQLite.OpenDB(path)
+	require.NoError(t, err)
+	require.NoError(t, db.Exec("CREATE VIEW auth_devices AS SELECT 1 AS id").Error)
+	require.NoError(t, adapterSQLite.CloseDB(db))
+
+	_, err = devicestore.New(path)
+
+	assert.ErrorContains(t, err, "device store: migrate")
 }
 
 func closedStore(
