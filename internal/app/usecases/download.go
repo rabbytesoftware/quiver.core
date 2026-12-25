@@ -33,7 +33,6 @@ type DownloadUsecase interface {
 	ClearFinished(
 		ctx context.Context,
 	) error
-	Answered()
 }
 
 type downloadUsecase struct {
@@ -106,8 +105,4 @@ func (u *downloadUsecase) ClearFinished(
 		return fmt.Errorf("clear finished downloads: %w", err)
 	}
 	return nil
-}
-
-func (u *downloadUsecase) Answered() {
-	u.lifecycle.Answered()
 }

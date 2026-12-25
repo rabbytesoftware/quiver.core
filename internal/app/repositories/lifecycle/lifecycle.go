@@ -74,12 +74,12 @@ type Lifecycle interface {
 		ctx context.Context,
 	) error
 	Start() error
+	RecoverJobs(
+		ctx context.Context,
+	)
 	StartJobs(
 		ctx context.Context,
-		adopted domain.Namespace,
-		commit string,
 	)
-	Answered()
 	StopJobs(
 		ctx context.Context,
 	) error
@@ -285,24 +285,21 @@ func isUninstalled(
 	return rt.LastReturn != nil && rt.LastReturn.Method == domain.MethodUninstall && rt.LastReturn.Succeeded()
 }
 
-func (l *lifecycle) StartJobs(
+func (l *lifecycle) RecoverJobs(
 	ctx context.Context,
-	adopted domain.Namespace,
-	commit string,
 ) {
-	l.settler.Adopted(adopted, commit)
-	l.jobs.Start(ctx)
+	l.jobs.Recover(ctx)
 }
 
-func (l *lifecycle) Answered() {
-	l.settler.Answered()
-	l.jobs.Wake()
+func (l *lifecycle) StartJobs(
+	ctx context.Context,
+) {
+	l.jobs.Start(ctx)
 }
 
 func (l *lifecycle) StopJobs(
 	ctx context.Context,
 ) error {
-	l.settler.Leave()
 	return l.jobs.Stop(ctx)
 }
 

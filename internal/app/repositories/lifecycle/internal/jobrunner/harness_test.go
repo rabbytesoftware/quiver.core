@@ -58,9 +58,6 @@ type fakeCore struct {
 	stopped  chan string
 	holdSize bool
 	stuck    chan struct{}
-
-	isUndecided atomic.Bool
-	isAdopted   bool
 }
 
 type verdict struct {
@@ -105,18 +102,6 @@ func (f *fakeCore) Refresh(
 		return nil
 	}
 	return f.onRefresh(ctx)
-}
-
-func (f *fakeCore) IsAdopted(
-	downloadjob.Job,
-) bool {
-	return f.isAdopted
-}
-
-func (f *fakeCore) IsDecided(
-	downloadjob.Job,
-) bool {
-	return !f.isUndecided.Load()
 }
 
 func (f *fakeCore) Record(
@@ -433,6 +418,7 @@ func (h *harness) endEachPause() {
 }
 
 func (h *harness) start() {
+	h.runner.Recover(context.Background())
 	h.runner.Start(context.Background())
 }
 

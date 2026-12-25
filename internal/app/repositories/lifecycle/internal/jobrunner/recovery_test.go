@@ -464,36 +464,3 @@ func TestRecovery_HowTheOwnRunEndedCannotBeReadYet_IsAskedAgain(
 	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
 	assert.Empty(t, h.core.restoredOnes())
 }
-
-func TestRecovery_AnUpdateThatCanStillBeTakenBack_IsConcludedOnceItCant(
-	t *testing.T,
-) {
-	h := newHarness(t)
-	h.core.runtimes[nsOf("a")] = succeeded("a")
-	h.core.isUndecided.Store(true)
-	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: nsOf("a"), Verb: downloadjob.VerbUpdate}))
-	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
-
-	h.start()
-	assert.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
-	assert.Empty(t, h.core.recorded)
-	h.core.isUndecided.Store(false)
-	h.runner.Wake()
-
-	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
-}
-
-func TestRecovery_ARunWhoseEndNobodyWrote_IsToldByWhatRuns(
-	t *testing.T,
-) {
-	h := newHarness(t)
-	h.core.runtimes[nsOf("a")] = &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}
-	h.core.isAdopted = true
-	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: nsOf("a"), Verb: downloadjob.VerbUpdate}))
-	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
-
-	h.start()
-
-	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
-	assert.Equal(t, []string{"a"}, h.core.recorded)
-}

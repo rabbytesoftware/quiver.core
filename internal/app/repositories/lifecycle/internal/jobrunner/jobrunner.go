@@ -15,6 +15,9 @@ import (
 const stopShare = 2
 
 type JobRunner interface {
+	Recover(
+		ctx context.Context,
+	)
 	Start(
 		ctx context.Context,
 	)
@@ -77,13 +80,20 @@ func New(
 	}
 }
 
-func (r *jobRunner) Start(
+func (r *jobRunner) Recover(
 	ctx context.Context,
 ) {
 	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
-	if err == nil {
-		r.recovery.recover(ctx, queue)
+	if err != nil {
+		slog.ErrorContext(ctx, "job runner: the queue could not be read, its jobs are recovered later", "err", err)
+		return
 	}
+	r.recovery.recover(ctx, queue)
+}
+
+func (r *jobRunner) Start(
+	ctx context.Context,
+) {
 	r.crew.running.Go(ctx, r.run)
 }
 

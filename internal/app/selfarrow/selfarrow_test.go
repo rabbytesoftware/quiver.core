@@ -725,12 +725,3 @@ func TestBinaryPath_EmptyHomeDir_UsesProcessSelfPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "self", filepath.Base(filepath.Dir(got)))
 }
-
-func TestAdopted_OnlyABuildThatIsReleased(
-	t *testing.T,
-) {
-	self, _ := metadata.GetSelfNamespaces()
-	for version, want := range map[string]domain.Namespace{"": "", "dev": "", "stable-26.5.1": self} {
-		assert.Equal(t, want, selfarrow.Adopted(version), version)
-	}
-}

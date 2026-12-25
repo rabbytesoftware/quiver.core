@@ -26,7 +26,6 @@ type MockLifecycleJobs struct {
 		ctx context.Context,
 		id string,
 	) error
-	AnsweredFn        func()
 	ForgetInstalledFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -75,17 +74,14 @@ func (m *MockLifecycleJobs) CancelJob(
 	return nil
 }
 
-func (m *MockLifecycleJobs) StartJobs(
+func (m *MockLifecycleJobs) RecoverJobs(
 	context.Context,
-	domain.Namespace,
-	string,
 ) {
 }
 
-func (m *MockLifecycleJobs) Answered() {
-	if m.AnsweredFn != nil {
-		m.AnsweredFn()
-	}
+func (m *MockLifecycleJobs) StartJobs(
+	context.Context,
+) {
 }
 
 func (m *MockLifecycleJobs) StopJobs(
