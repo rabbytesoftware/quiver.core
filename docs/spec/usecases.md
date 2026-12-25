@@ -465,7 +465,7 @@ The download queue recovers after it (`lifecycle.RecoverJobs`, `jobrunner/recove
 |---|---|
 | `queued` | still queued, in the same place |
 | `downloading` | queued at the front, and continues from its partial file |
-| `installing` | If the arrow's `LastJobReturn` has the job's id and succeeded, an update first records the job's target on the row, with the manifest that was cached for it or kept in the job's folder, without asking the git host, and the job is `done`. Otherwise the manifest of the installed version, which an update keeps in its folder, is put back on the row without asking the git host, the badge is re-derived, and the job is `failed` with the reason written on it (`Reason`), or with `interrupted` when there is none. An update whose run didn't end well is judged only after the server listens (`GoOnWithJobs`), and by its row: when the row is at the very ref and commit the job was to bring, the job is `done`. An update that hands over to a new Core is cut off that way, and the new Core has adopted its own version by then. A row moves nowhere else without a run that ended well, so for any other arrow that was cut off nothing changes. |
+| `installing` | If the arrow's `LastJobReturn` has the job's id and succeeded, an update first records the job's target on the row, with the manifest that was cached for it or kept in the job's folder, without asking the git host, and the job is `done`. Otherwise the manifest of the installed version, which an update keeps in its folder, is put back on the row without asking the git host, the badge is re-derived, and the job is `failed` with the reason written on it (`Reason`), or with `interrupted` when there is none. The manifest is put back before the server listens, but how the job of an update that was cut off ended is written only after that (`GoOnWithJobs`), and its row decides: when the row is at the very ref and commit the job was to bring, the job is `done`. An update that hands over to a new Core is cut off that way, and the new Core has adopted its own version by then. A row moves nowhere else without a run that ended well, so the job of any other arrow that was cut off is `failed`. |
 | `installing`, of a switch | Both names are held at once, and that its steps ended well is written on the job (`Stepped`) if they did. The job goes on after the server listens (`GoOnWithJobs`), because a folder is never moved while Core starts, or when the same switch is asked again. Before that, renames of rows with nothing installed that were cut off are finished (§8.2). Steps that ended well: the moves of §8.2 are done again from the first. Any other end: what was installed only for the switch is taken away again, the names are let go, and the job is `failed` with its `Reason`, or with `interrupted`. No move had begun |
 | of a verb or a stage this version doesn't know | `failed` |
 
@@ -574,7 +574,7 @@ flowchart TB
 - **Collection** after usage and before arrow. It writes to neither of them.
 - **Pairing codes** and **devices** last.
 
-`Container.GoOnWithJobs(ctx)` is called once the server listens. It lets the job runner finish the switches an earlier run left (§5).
+`Container.GoOnWithJobs(ctx)` is called once the server listens. It lets the job runner finish the switches an earlier run left, and write how updates that were cut off ended (§5).
 
 The lifecycle hooks `Container.Start(ctx)` and `Container.Shutdown(ctx)` delegate to the runtime use case so the host process only owns one start / shutdown path.
 

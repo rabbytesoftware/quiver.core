@@ -231,8 +231,8 @@ func TestRecovery_ARunThatWasCutOff_IsJudgedByItsRowOnceCoreAnswers(
 		recorded   []string
 		restored   []domain.Namespace
 	}{
-		{name: "the row is at the target", hasArrived: true, want: downloadjob.StageDone, recorded: []string{"a"}},
-		{name: "the row is where it was", want: downloadjob.StageFailed, restored: []domain.Namespace{nsOf("a")}},
+		{name: "the row is at the target", hasArrived: true, want: downloadjob.StageDone, recorded: []string{"a"}, restored: []domain.Namespace{nsOf("a")}},
+		{name: "the row is where it was", want: downloadjob.StageFailed, restored: []domain.Namespace{nsOf("a"), nsOf("a")}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(
@@ -249,6 +249,7 @@ func TestRecovery_ARunThatWasCutOff_IsJudgedByItsRowOnceCoreAnswers(
 			h.start()
 			h.next("fetch v1", "b")
 			assert.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
+			assert.Equal(t, []domain.Namespace{nsOf("a")}, h.core.restoredOnes(), "what is installed is back before Core answers")
 			h.runner.GoOn()
 
 			assert.Equal(t, tc.want, h.reach("a", tc.want).Stage)

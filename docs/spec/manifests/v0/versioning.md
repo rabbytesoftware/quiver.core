@@ -748,7 +748,8 @@ that was still open when Core ended is concluded at the next start before the ru
 adopts itself (`Lifecycle.RecoverJobs`), so what runs has the last word on the row. One whose
 run was cut off by the shutdown the new binary asked for waits until the running build has adopted
 itself and answers: it is done when the row is at the job's target then, and `interrupted` when
-the swap was rolled back. When Core
+a new build that never answered was rolled back. One that answered and was rolled back afterwards leaves
+it done, as above. When Core
 ended between the steps and the record of its own update, the swap was rolled back, and the
 store fails at that start as well, the row names the new version until the next start.
 

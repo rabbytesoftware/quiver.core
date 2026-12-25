@@ -7,6 +7,8 @@ import (
 )
 
 type Arriving interface {
+	Concluder
+
 	HasArrived(
 		ctx context.Context,
 		job downloadjob.Job,
