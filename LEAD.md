@@ -179,3 +179,15 @@ W0, first of all, one line: on claude/atlantis-up-internet (dc76b3e9) TestAdvanc
 2. Then the big one: a new branch claude/atlantis-corejoin-ext from the new top, merge origin/claude/atlantis-ext-lifecycle at 0bde1c23 into it (base 432e2fdb, about 65 files changed on both sides). Its rules: what the lower levels decided stays (stars and version check in one, no star-check package, no cataloguing package, no case for Core's own row, switch and its two names, turns, the fold of `naming` into step); what extensions add goes on top of it. A row that is switched to another name keeps its extensions: their links follow the new name, as `Relink` does for an advance; test it with a whole Core. A dropped name (`Mark`, yield and regain) and a switch meet at the same turn: the one that came first goes on. In every conflict read both sides' tests and keep both; when two rules contradict each other, ask here with file and line instead of choosing.
    Commits that still come on ext-lifecycle are merged after it.
 3. Files that then hold more than the rules allow (500 lines, 15 files a folder, one type a file) are split in this branch.
+
+## 03:45Z
+Your three questions on the extensions.
+Q1. The mark on the dependency's own row is the one owner, for updates and for switches. `Retire`, `RetireLeft` and settle/retire*.go go. `KeptDeps` stays and is asked by the one `IsNeeded`. A row that is only in the library needs nothing. `Retired` on a job stays: it is the list a switch marks from, and the rows it names are marked before the target is staged. `LeftDeps` was never on develop and never released: it goes without being read, no conversion.
+Q2. As you'd choose: what a person asks for follows the lower rule (with another version installed, only who names this very version keeps it; the last one stays needed); what goes by itself follows `IsNeeded` with `Meant`.
+Q3. One job for each arrow, the lower rule: asking again gives the same job, and the folder of downloads is one for each arrow. The case that brought the second job must stay mended without it:
+ - the job there is has the same verb, or the arrow isn't installed yet: it is the answer;
+ - its work is over and only its end is still to be recorded (`hasRun`): its end is recorded first, by the one place that does it, then the new job is made; an update asked for in that instant is never answered with an install that is over;
+ - it is an install that adds what an installed arrow misses, and an update is asked for: refused with state_violation and the words of `waitingFor`, as beside a switch;
+ - a switch stands alone, as today.
+`Queue.IsBehindAnother` and `Queue.Open` as a list go. The tests of both sides for that window stay and prove it with a whole Core.
+The extensions are at 9f0fc6f4 now (one more test than 0bde1c23). A few small commits follow there (G93 to G101); I name the hash, you merge them after yours.
