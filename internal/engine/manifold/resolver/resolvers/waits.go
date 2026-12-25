@@ -40,7 +40,10 @@ func (w *waits) note(
 	if w.until == nil {
 		w.until = map[string]time.Time{}
 	}
-	w.until[hostOf(address)] = now.Add(busy.RetryAfter)
+	host, end := hostOf(address), now.Add(busy.RetryAfter)
+	if end.After(w.until[host]) {
+		w.until[host] = end
+	}
 }
 
 func hostOf(

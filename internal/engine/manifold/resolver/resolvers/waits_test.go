@@ -42,6 +42,19 @@ func TestWaits_StillAsked(
 	}
 }
 
+func TestWaits_Note_TheLongestWaitCounts(
+	t *testing.T,
+) {
+	const address = "https://raw.example.org/a"
+	start := time.Unix(1_000_000, 0)
+	w := &waits{}
+	for _, wait := range []time.Duration{time.Second, time.Minute, 0} {
+		w.note(address, &HostBusyError{RetryAfter: wait}, start)
+	}
+
+	assert.Equal(t, time.Minute, leftOf(w.stillAsked(address, start)))
+}
+
 func leftOf(
 	answer error,
 ) time.Duration {
