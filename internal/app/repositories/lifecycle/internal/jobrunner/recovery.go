@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -23,6 +24,7 @@ type recovery struct {
 		job downloadjob.Job,
 	) (bool, error)
 	waiting []domain.Namespace
+	left    []string
 	done    bool
 }
 
@@ -52,8 +54,13 @@ func (r *recovery) recover(
 		if job.Stage.Finished() {
 			continue
 		}
+		r.left = append(r.left, job.ID)
 		r.recoverJob(ctx, job)
 	}
+}
+
+func (r *recovery) isPutOff() bool {
+	return !r.done || slices.ContainsFunc(r.left, r.ledger.holds)
 }
 
 func (r *recovery) restoreLeft(

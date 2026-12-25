@@ -138,7 +138,7 @@ func TestJobRunner_StopLeavesTimeForWhatStopsAfterIt(
 		) error {
 			return nil
 		}, nil)
-		runner.Start(t.Context())
+		runner.Start(t.Context(), func(context.Context) {})
 		synctest.Wait()
 		began := time.Now()
 		ctx, cancel := context.WithDeadline(t.Context(), began.Add(10*time.Second))

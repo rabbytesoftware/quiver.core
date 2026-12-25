@@ -65,11 +65,8 @@ func (c *Container) Start(
 	c.Runtime.Start(ctx)
 	c.repos.Lifecycle.RecoverJobs(ctx)
 	c.promoteRunningBinary(ctx)
-	channel := selfarrow.Channel(config.GetArrows().SelfUpdateChannel, c.channel)
-	if err := selfarrow.EnsureRegistered(ctx, c.repos.Arrow, c.repos.Runtime, c.version, c.commit, channel); err != nil {
-		slog.WarnContext(ctx, "app: self-registration failed", "err", err)
-	}
-	c.repos.Lifecycle.StartJobs(ctx)
+	c.adoptRunningBuild(ctx)
+	c.repos.Lifecycle.StartJobs(ctx, c.adoptRunningBuild)
 	c.repos.Arrow.WatchVersions(ctx)
 	c.repos.Runtime.WatchApps(ctx)
 }
@@ -81,6 +78,15 @@ func (c *Container) Start(
 // git host on its own.
 func (c *Container) StartRecommendation(ctx context.Context) {
 	c.repos.StartRecommendation(ctx)
+}
+
+func (c *Container) adoptRunningBuild(
+	ctx context.Context,
+) {
+	channel := selfarrow.Channel(config.GetArrows().SelfUpdateChannel, c.channel)
+	if err := selfarrow.EnsureRegistered(ctx, c.repos.Arrow, c.repos.Runtime, c.version, c.commit, channel); err != nil {
+		slog.WarnContext(ctx, "app: self-registration failed", "err", err)
+	}
 }
 
 func (c *Container) promoteRunningBinary(ctx context.Context) {

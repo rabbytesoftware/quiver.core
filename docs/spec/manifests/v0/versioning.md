@@ -707,7 +707,9 @@ quiver.core's own row is not special: its update run ends before the daemon is r
 rolls back, the old build's boot adopts its own state (§10.2), which moves the row back onto
 what is running, and the update is offered again. The job in the list stays done. A job
 that was still open when Core ended is concluded at the next start before the running build
-adopts itself (`Lifecycle.RecoverJobs`), so what runs has the last word on the row.
+adopts itself (`Lifecycle.RecoverJobs`). One that has to be put off (a store that doesn't
+answer yet) is concluded later, and the running build then adopts itself once more. So what
+runs has the last word on the row.
 
 ---
 

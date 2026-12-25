@@ -20,6 +20,9 @@ type JobRunner interface {
 	)
 	Start(
 		ctx context.Context,
+		concludedLate func(
+			ctx context.Context,
+		),
 	)
 	Stop(
 		ctx context.Context,
@@ -43,6 +46,9 @@ type jobRunner struct {
 	settleRows func(
 		ctx context.Context,
 	) error
+	concludedLate func(
+		ctx context.Context,
+	)
 }
 
 func New(
@@ -93,7 +99,13 @@ func (r *jobRunner) Recover(
 
 func (r *jobRunner) Start(
 	ctx context.Context,
+	concludedLate func(
+		ctx context.Context,
+	),
 ) {
+	if r.recovery.isPutOff() {
+		r.concludedLate = concludedLate
+	}
 	r.crew.running.Go(ctx, r.run)
 }
 
@@ -154,6 +166,7 @@ func (r *jobRunner) step(
 ) error {
 	r.ledger.retry(ctx)
 	r.recovery.restoreWaiting(ctx)
+	r.tellConcluded(ctx)
 	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
 	if err != nil {
 		return err
@@ -175,6 +188,16 @@ func (r *jobRunner) step(
 	}
 	r.sizer.start(ctx, queue)
 	return r.fetcher.start(ctx, queue)
+}
+
+func (r *jobRunner) tellConcluded(
+	ctx context.Context,
+) {
+	if r.concludedLate == nil || r.recovery.isPutOff() {
+		return
+	}
+	r.concludedLate(ctx)
+	r.concludedLate = nil
 }
 
 func (r *jobRunner) forgetGone(
