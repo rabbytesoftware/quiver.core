@@ -395,16 +395,17 @@ func (s *arrowService) Forget(
 func (s *arrowService) Shutdown(
 	ctx context.Context,
 ) error {
-	s.stopMeasuring(ctx)
+	s.stopChecks(ctx)
 	s.store.Stop()
 	return s.axArrow.Shutdown(ctx)
 }
 
-func (s *arrowService) stopMeasuring(
+func (s *arrowService) stopChecks(
 	ctx context.Context,
 ) {
 	half, cancel := shutdown.Share(ctx, 2)
 	defer cancel()
+	s.StopChecking(half)
 	s.StopMeasuring(half)
 }
 
