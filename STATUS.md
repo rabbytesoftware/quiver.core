@@ -1,18 +1,18 @@
-FINISHED ffc822eb
-2026-12-24T23:55:53Z
+WORKING switching joined 42d87223, its full checks run
+2026-12-25T00:26:28Z
 
 Report, code only.
 
-Join: output at 6ea4305c, ffc822eb, on claude/atlantis-corejoin
-Merged on 2b022e23 without a conflict; five files changed by both were read for sense, nothing changed by hand.
+Join: output at baaa8037, 54107521, on claude/atlantis-corejoin
+Merged on ffc822eb without a conflict; netbridge.md says 1.25 seconds. The output's next state (85, 86) comes on top before a hash is named for the pull request.
 
-Checks on ffc822eb
+Checks on 54107521
 - gofmt, build, vet for the three systems and the integration tag, golangci-lint from 62dbe360 (0 findings), build-docs (no difference): clean.
-- go test ./...: 286 packages passed, 1 failed, engine/netbridge with TestIsListenedOn and TestIsAnswered: no IPv6 here.
-- go test -race on the packages the merge changed: 7 passed. tests/integration with -race: 23 passed, none from the cache.
+- go test ./...: 286 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered: no IPv6 here.
+- go test -race on transcript, wizard and the runtime repository: 72 packages passed. tests/integration with -race: 23 passed.
+- The flood tests of the recording with -race, three at a time for 60 seconds: 172 runs, 0 failed.
 - test-coverage in golang:1.26-alpine itself, as root, with the flags of ci.yml, the packages split over two containers: 286 passed, the same one failed; 97.0 % in all.
 - Not run on macOS or Windows.
-- netbridge.md says a shutdown leaves the runtime repository at least about 1.4 seconds; with eight phases in 10 seconds it is 1.25. Corrected on the downloads' branch only, to leave this commit as it is.
 
 Join: downloads, on claude/atlantis-corejoin-downloads
 432e2fdb merged on 2b022e23 as f3c684fc, 030ee638 as d0752e75, the output at 6ea4305c (ffc822eb) as 74f003c6; 526aa11d on top.
@@ -30,7 +30,28 @@ Checks on d0752e75
 - gofmt, build, vet for the three systems and the integration tag, golangci-lint from 62dbe360 (0 findings), build-docs (no difference): clean.
 - go test ./...: 306 packages passed, engine/netbridge failed for want of IPv6. go test -race on all 92 packages that changed, lifecycle, runtime and wizard among them: passed. tests/integration with -race: 24 passed, none from the cache.
 - test-coverage in golang:1.26-alpine as root: 306 packages passed, the same one failed; 97.1 % in all.
-- 526aa11d has only build, vet and the unit tests of app and core so far; its full checks follow those of ffc822eb.
+
+Checks on 526aa11d
+- The same static checks: clean. go test ./...: 306 packages passed, engine/netbridge failed for want of IPv6. go test -race on 97 packages and tests/integration (24) passed. test-coverage as above: 97.1 %.
+
+Join: switching, on claude/atlantis-corejoin-switch
+0d4b9d51 merged on 526aa11d as 062a4f4a, 46968410 as 42d87223. No checked state yet; a second reader reads it now.
+
+Decided
+- One owner each: how a job whose steps ended is finished is the switching's `conclusion`; whether a step of the last Core still lives is asked before it by the downloads' `leftover`, for a switch under both its names. The question is asked by the runner's own loop and only the conclusion runs beside it, else a switch whose old step still lives would wake the runner again and again.
+- The ledger keeps a pause for each job that grows to a minute, also for what runs beside the loop: that such work was begun no longer counts as done.
+- The rule about one writer: while the loop owes something for a job, or a conclusion runs beside it, the job is `installing`, which sizer and fetcher never take; what runs beside the loop writes either the end or one postponed entry, and returns. A conclusion of a job that ended meanwhile, by a cancel, writes nothing.
+- How a job's run ended is read from `LastJobReturn` everywhere, so an app that was started since hides nothing; the switching read `LastReturn`.
+- A run is begun in the turn of its job, and the begin itself isn't cut off with its caller. A cancel that comes before the turn begins nothing.
+- A switch whose row nobody can decode is undone and ends as `state_unreadable`; a cancel lets its names go. Before, it would have been asked again for ever with both names held.
+- A switch moves nothing while a program that couldn't be ended still lives (`program_left`); it is tried again.
+- A removal goes through the switching's one rule about who needs a version, and keeps the downloads' exception for a row nobody can read. Asking who keeps a dependency reads every row, so while one can't be read an uninstall of another arrow is refused and names it; that one can be removed.
+- What an uninstalled arrow needed stays noted until it is really gone, also what an update had left.
+- An update keeps the installed manifest until the dependencies are settled too. A detached arrow keeps what an update touched.
+- `AppPlaced` goes to the new name with a switch.
+- Edges to an arrow that is removed stay, as the downloads have it: who needs it is still known when it is back.
+- Runtime repository and commands were over 15 files: `heritage`, `jobend`, `rest` and `commands/needs` are folders of their own. No new folder of a whole layer.
+- No test of either side is lost; some moved with their source or were folded into tables. The three tests that nested four levels are flat.
 
 The ledger, by the corrected note of 23:43Z, read at 526aa11d
 - The loop starts the sizer or the fetcher only for a job with nothing owed (`ledger.holds`) that nobody carries out; the fetcher only once the sizer is through; recovery writes before either begins. A writer whose entry was postponed returns without another write.
