@@ -1,12 +1,12 @@
-WORKING last runs on the final commits: coverage job, unit and integration tests, pairs
-2026-12-24T22:55:00Z
+WORKING last round of checks on e3cb3161 and ae58e14c
+2026-12-25T00:01:14Z
 
-Hashes: claude/atlantis-pr-misc-runaway 40c918ac (on 1414726d), merged back into claude/atlantis-runaway 4f2162a4.
+Hashes: claude/atlantis-pr-misc-runaway e3cb3161 (on 1414726d), merged back into claude/atlantis-runaway ae58e14c.
 
 ## Open questions
 
-1. `internal/app/usecases/collection.go`, `withRetry`: each member of a followed collection is asked up to three times, one right after the other, and members keep the way through git although nobody named them one by one. It ends, and git is bounded now, so I left it. I'd let members go through `ResolveFoundArrow` and drop the immediate retry.
-2. Files over 500 lines that these changes touch: `resolver_test.go` 604 (it had 567), `http_test.go` 535, `discovery_test.go` 1177. I'd split them in a commit of their own.
+1. `internal/core/config/default.yaml:34`, `arrows.auto_retry`: nothing reads this setting any more, since a member of a collection isn't asked again at once. It is part of the config that clients read and that people may have in their file, so I left it and said so in the spec. I'd remove it in a change of its own.
+2. Files over 500 lines that these changes touch: `resolver_test.go` 604 (it had 567), `http_test.go` over 500, `discovery_test.go` 1177. I'd split them in a commit of their own.
 
 ## Fault 1: neither Core leaves
 
@@ -37,9 +37,18 @@ Hashes: claude/atlantis-pr-misc-runaway 40c918ac (on 1414726d), merged back into
 
 Not certain: whether the Cores seen before did exactly this. It fits (processors, 10 GB, a machine that started many Cores), and nothing else I tried spins, but I had no dump of one of them.
 
+### Members of a collection
+
+- They are read with `ResolveFoundArrow`, each once, and one that fails leaves the rest: `Follow` records it and `GET` answers `resolved: false`. `GET` asks again for those that failed before; until now they stayed unread until the collection was followed anew.
+- A host that names a time to wait isn't asked again before it is over (`resolvers/waits.go`), by a collection, a search or the home refresh. Raw files and refs are counted apart.
+- Local members, files of the collection's own repository, keep git: that repository is the one the person named.
+- A member on a host without raw files stays unresolved in the collection until somebody opens or adds it.
+- A page of a collection with members that can't be reached now waits for them, eight at once, where it skipped them before.
+- Tests: the host is asked once for two members (fails without the wait), a broken member leaves the rest and is asked once, a member that failed before is asked again, nothing is cloned.
+
 ### After the mend
 
-| Release binary, 75 s, limit of 4 GB | processor, in all | memory |
+| Release binary at 40c918ac, 75 s, limit of 4 GB | processor, in all | memory |
 |---|---|---|
 | raw host answers 429, wait 30 s | 0.2 s | 107 MB; asked again after a minute |
 | raw host blocked | 4.7 s, nothing after the 9th second | 319 MB, flat |
@@ -58,7 +67,7 @@ Blocked, four shorter runs of the same code used 2.7 to 3.5 s and 253 to 257 MB;
 | inkscape (GitLab) | 0.9 s | 19 MB | not noted |
 | kubernetes, from a server that sends all | 9.4 s | 146 MB | 48 MB |
 
-Measured just before the last three fixes, which don't change what is asked of these hosts. GitHub and GitLab send the single file; Bitbucket isn't verified.
+Measured at a424c55b; the commits after it don't change what is asked of these hosts. GitHub and GitLab send the single file; Bitbucket isn't verified.
 
 ## What was taken away, one minute each
 
@@ -80,11 +89,11 @@ The cases: parent, reader of stdout, of stderr, folder, socket file, database fi
 
 ## The same pattern elsewhere
 
-Looked at, none goes on at once after an error that stays: filelock `Hold`; gateway `Lender.receive`; the pumps in `api/ws/client.go`; console `log_session.go`; recommendation `scheduler.go`; arrow `watch.go`; `appwatch.go`; `surface_probe.go`; `stopping.go`; `drain.go`; lifecycle `settler.go` and `updater.go`; transcript `keepLimit` and `reading.go`; vault sweep; netbridge `renewal.go`; wizard `base_process.go`, `linux.go`, `execution_impl.go`; `fns/strategies/remote.go`; provider `transport.go`; asynx delivery and its shards. `withRetry` of the collections retries at once, but three times only (open question 1).
+Looked at, none goes on at once after an error that stays: filelock `Hold`; gateway `Lender.receive`; the pumps in `api/ws/client.go`; console `log_session.go`; recommendation `scheduler.go`; arrow `watch.go`; `appwatch.go`; `surface_probe.go`; `stopping.go`; `drain.go`; lifecycle `settler.go` and `updater.go`; transcript `keepLimit` and `reading.go`; vault sweep; netbridge `renewal.go`; wizard `base_process.go`, `linux.go`, `execution_impl.go`; `fns/strategies/remote.go`; provider `transport.go`; asynx delivery and its shards. `withRetry` of the collections did, three times for each member; it is gone (below).
 
 ## Checks
 
-On both hashes so far: `go vet` for linux, windows and darwin, `gofmt`, `golangci-lint` 0 issues, `make build-docs` no difference; gosec 0 on the first. The rest is running, and nothing is claimed for it yet.
+The round on the two hashes above is running; nothing is claimed for it yet.
 
 ## Not done or not certain
 
@@ -96,4 +105,4 @@ On both hashes so far: `go vet` for linux, windows and darwin, `gofmt`, `golangc
 - A Core killed between locking and making a clone's folder leaves an empty lock file. On a file system without locks, left clones aren't removed.
 - A manifest behind a linked folder with `..` in its path is resolved by the text of the path; a link into `.git` is a failed fetch.
 - Lines for stdout still in the buffer are lost when Core crashes; `Quiver.log` has them.
-- Two tests fail now and then with and without these changes: `TestNew_ConsoleLogs_ServeTheDaemonsOwnRecords` (its temporary folder isn't empty yet when it is removed; about 9 of 1,200 under load, 11 on the old code) and `TestCrash_MidInstall_Recovery` (its install of one second can end before the crash).
+- Three tests fail now and then with and without these changes: `TestNew_ConsoleLogs_ServeTheDaemonsOwnRecords` (its temporary folder isn't empty yet when it is removed; about 9 of 1,200 under load, 11 on the old code) and `TestCrash_MidInstall_Recovery` and `TestCrash_MidUpdate_Recovery` (their step of one second can end before the crash; with the crash 1.5 s later both fail on b988305b too).
