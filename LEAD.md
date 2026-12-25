@@ -102,3 +102,6 @@ Order from here: 1. switching; 2. output's last state into claude/atlantis-corej
 
 ## 00:26Z
 Output is finished at a9099cb4 (85 and 86). It is merged without a conflict into claude/atlantis-corejoin (eaf96e86, two parents, nothing by hand) and on its pull request, whose checks are the test of it; step 2 of the order is only "up into the switching" now. The downloads are finished at dcc9cbb0 (58 to 65) and with their reviewers; you may take them into the switching now, a small state may follow.
+
+## 00:27Z
+Downloads: dcc9cbb0 can be joined, but the way Core's own update is concluded (settle/handover.go, first_answer.go, `Answered`, `IsAdopted`/`IsDecided`) may still go or change. When it conflicts with the switching, don't spend work on that part: take the downloads' side as it is and note the places.
