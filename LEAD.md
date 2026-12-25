@@ -88,3 +88,9 @@ STATUS says where each folder went and why.
 30. The tests of a crash are mended and not listed as failing now and then. TestCrash_MidInstall_Recovery, MidUpdate and also MidUninstall (that one failed in your run of 22:58Z, waiting 120 s for `uninstalling`) stand on a step of one second that is over before a busy machine sees it. No test waits on time: the step of the fixture (tool-a-slow, tool-with-update) goes on until the test lets it, by a file or a pipe in the test's own folder, and says that it has begun; the test crashes Core only after that. Look for other fixtures with a sleep in a step. Show it with the three tests side by side under load, a few hundred times; if MidUninstall still fails then, the cause is another one and is a fault of Core until shown otherwise.
 31. `TestNew_ConsoleLogs_ServeTheDaemonsOwnRecords` (9 of 1,200 under load): whatever still writes into its folder ends before the test does. That is the test's business, or Core's own end when a file is written after `Stop`; say which.
 32. `arrows.auto_retry`: nothing reads it any more, so it goes: config.go, default.yaml, the documents, the generated specs, the tests. A setting that does nothing misleads. A config file that still has it is read as before, without an error; a test for that.
+
+## 00:34Z
+At 8da8872a (same on 97252950):
+- Point 30 isn't complete: tests/integration/testdata/arrows/rolling-tool/arrow.yaml:16 and stable-tool/arrow.yaml:16 still poll for the test with `while [ ! -f release ]; do sleep 0.05; done`. Hold those steps the same way as the others.
+- internal/app/repositories/device/internal/store: TestNew_MigrateFails_ReturnsError went and nothing covers the failing migration of store.New now. Keep a test of it.
+- Old comments on types that changed: device/internal/store/store.go (the interface Store got Close), arrow/internal/mocks/mocks.go:15.
