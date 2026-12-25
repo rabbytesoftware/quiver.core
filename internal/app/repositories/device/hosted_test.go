@@ -142,3 +142,15 @@ func TestHostedDevice_ASecondStart_TakesNothingOverAgain(
 	require.NoError(t, err)
 	assert.Equal(t, "dev-old", got.ID)
 }
+
+func TestHostedDevice_AFileThatIsNoDatabase_IsAnError(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "device_store.db")
+	require.NoError(t, os.WriteFile(path, []byte("this is not a database, but it is long enough to be read"), 0o600))
+
+	_, err := device.NewFromDBPath(hostedDeviceAsynx(t), path)
+
+	require.ErrorContains(t, err, "import legacy rows")
+	assert.FileExists(t, path)
+}
