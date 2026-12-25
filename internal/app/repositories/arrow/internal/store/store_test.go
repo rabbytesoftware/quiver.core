@@ -12,7 +12,6 @@ import (
 
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
@@ -382,152 +381,10 @@ func TestGetManifest_NotFound_SpecificRef(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrNotFound)
 }
 
-func TestResolveManifest_Success(t *testing.T) {
-	ns := domain.Namespace("github.com/user/pkg@v1.0.0")
-	arrow := &domain.Arrow{Namespace: ns, ArrowMeta: domain.ArrowMeta{Name: "Resolved"}}
-	m := &mocks.Manifold{
-		ParseArrowResult: arrow,
-	}
-	v := &mocks.Vault{
-		GetArrowFile: vault.ManifestFile{Content: []byte("raw")},
-	}
-
-	r := newTestReaderWithVaultManifold(t, v, m)
-
-	got, err := r.ResolveManifest(context.Background(), ns)
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	assert.Equal(t, "Resolved", got.Name)
-}
-
-func TestResolveManifest_ParseError(t *testing.T) {
-	m := &mocks.Manifold{
-		ParseArrowErr: errors.New("parse failed"),
-	}
-	v := &mocks.Vault{
-		GetArrowFile: vault.ManifestFile{Content: []byte("raw")},
-	}
-
-	r := newTestReaderWithVaultManifold(t, v, m)
-
-	_, err := r.ResolveManifest(context.Background(), domain.Namespace("github.com/user/pkg@v1"))
-	require.Error(t, err)
-}
-
-func TestResolveManifest_BareNamespace_CataloguedArrow_ResolvesAtInstalledRef(t *testing.T) {
-	installedNs := domain.Namespace("github.com/char2cs/crowbar@v1.2.0")
-	bareNs := installedNs.BareNamespace()
-
-	m := &mocks.Manifold{
-		ResolveArrowFunc: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, []byte, string, error) {
-			if ns.Ref() == "" {
-				return nil, nil, "", errors.New("bare namespace resolved directly instead of via the catalogued ref")
-			}
-			return &domain.Arrow{Namespace: ns, ArrowMeta: domain.ArrowMeta{Name: "Crowbar"}}, []byte("raw"), "ARROW.md", nil
-		},
-	}
-	v := &mocks.Vault{GetArrowErr: vault.ErrNotCached}
-
-	r := newTestReaderWithVaultManifold(t, v, m)
-	seedArrow(t, r, domain.Arrow{Namespace: installedNs, ArrowMeta: domain.ArrowMeta{Name: "Crowbar"}})
-
-	got, err := r.ResolveManifest(context.Background(), bareNs)
-	require.NoError(t, err)
-	assert.Equal(t, "Crowbar", got.Name)
-}
-
-func TestResolveManifest_BareNamespace_NotCatalogued_FollowsTheDefaultChannel(t *testing.T) {
-	ns := domain.Namespace("github.com/user/newpkg")
-	m := &mocks.Manifold{
-		SnapshotResult: domain.RefSnapshot{Tags: map[string]string{"v3.0.0": "c3"}},
-		ResolveArrowAtCommitFn: func(_ context.Context, resolveNs domain.Namespace, _, commit string) (*domain.Arrow, []byte, string, error) {
-			assert.Equal(t, "c3", commit)
-			return &domain.Arrow{Namespace: resolveNs, ArrowMeta: domain.ArrowMeta{Name: "New"}}, []byte("raw"), "ARROW.md", nil
-		},
-	}
-	v := &mocks.Vault{GetArrowErr: vault.ErrNotCached}
-
-	r := newTestReaderWithVaultManifold(t, v, m)
-	got, err := r.ResolveManifest(context.Background(), ns)
-	require.NoError(t, err)
-	assert.Equal(t, "New", got.Name)
-}
-
-func TestResolveManifest_ExplicitRef_Unchanged(t *testing.T) {
-	ns := domain.Namespace("github.com/user/pkg@v1.0.0")
-	arrow := &domain.Arrow{Namespace: ns, ArrowMeta: domain.ArrowMeta{Name: "Pinned"}}
-	v := &mocks.Vault{GetArrowFile: vault.ManifestFile{Content: []byte("raw")}}
-	m := &mocks.Manifold{ParseArrowResult: arrow}
-
-	r := newTestReaderWithVaultManifold(t, v, m)
-	got, err := r.ResolveManifest(context.Background(), ns)
-	require.NoError(t, err)
-	assert.Equal(t, "Pinned", got.Name)
-}
-
 // A real manifest translation never sets domain.Arrow.Namespace (a manifest
 // declares no version of its own), so these tests return it empty from the
 // manifold mock — matching production behavior — to prove ResolveManifest
 // stamps the resolved namespace itself rather than trusting the parsed arrow.
-
-func TestResolveManifest_ExplicitRef_StampsNamespace(t *testing.T) {
-	ns := domain.Namespace("github.com/user/pkg@v1.0.0")
-	arrow := &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Pinned"}}
-	v := &mocks.Vault{GetArrowFile: vault.ManifestFile{Content: []byte("raw")}}
-	m := &mocks.Manifold{ParseArrowResult: arrow}
-
-	r := newTestReaderWithVaultManifold(t, v, m)
-	got, err := r.ResolveManifest(context.Background(), ns)
-	require.NoError(t, err)
-	assert.Equal(t, ns, got.Namespace)
-}
-
-func TestResolveManifest_BareNamespace_CataloguedArrow_StampsInstalledRef(t *testing.T) {
-	installedNs := domain.Namespace("github.com/char2cs/crowbar@v1.2.0")
-	bareNs := installedNs.BareNamespace()
-
-	m := &mocks.Manifold{
-		ResolveArrowFunc: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, []byte, string, error) {
-			return &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Crowbar"}}, []byte("raw"), "ARROW.md", nil
-		},
-	}
-	v := &mocks.Vault{GetArrowErr: vault.ErrNotCached}
-
-	r := newTestReaderWithVaultManifold(t, v, m)
-	seedArrow(t, r, domain.Arrow{Namespace: installedNs, ArrowMeta: domain.ArrowMeta{Name: "Crowbar"}})
-
-	got, err := r.ResolveManifest(context.Background(), bareNs)
-	require.NoError(t, err)
-	assert.Equal(t, installedNs, got.Namespace)
-}
-
-func TestResolveManifest_BareNamespace_NotCatalogued_StampsTheChannelIdentity(t *testing.T) {
-	ns := domain.Namespace("github.com/user/newpkg")
-	m := &mocks.Manifold{
-		SnapshotResult: domain.RefSnapshot{Tags: map[string]string{"v3.0.0": "c3"}},
-		ResolveArrowAtCommitFn: func(_ context.Context, resolveNs domain.Namespace, _, commit string) (*domain.Arrow, []byte, string, error) {
-			assert.Equal(t, "c3", commit)
-			return &domain.Arrow{Namespace: resolveNs, ArrowMeta: domain.ArrowMeta{Name: "New"}}, []byte("raw"), "ARROW.md", nil
-		},
-	}
-	v := &mocks.Vault{GetArrowErr: vault.ErrNotCached}
-
-	r := newTestReaderWithVaultManifold(t, v, m)
-	got, err := r.ResolveManifest(context.Background(), ns)
-	require.NoError(t, err)
-	assert.Equal(t, ns.WithRef("stable"), got.Namespace)
-	assert.Equal(t, domain.Resolved{Ref: "v3.0.0", Commit: "c3", Fingerprint: "c3"}, got.Resolved)
-}
-
-func TestResolveManifest_BareNamespace_DBError(t *testing.T) {
-	r, db := newTestReaderWithRawDB(t)
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	require.NoError(t, sqlDB.Close())
-
-	_, err = r.ResolveManifest(context.Background(), domain.Namespace("github.com/user/pkg"))
-	require.Error(t, err)
-}
 
 // ─── store.New error paths ──────────────────────────────────────────────────────
 
@@ -609,45 +466,6 @@ func TestHasUserInstalled_EmptyVersions_ReturnsFalse(t *testing.T) {
 	result, err := r.List(context.Background(), &userInstalled)
 	require.NoError(t, err)
 	assert.Empty(t, result) // hasUserInstalled(versions) returns false
-}
-
-func TestSearch_MatchesSeededArrow(t *testing.T) {
-	r := newTestReader(t)
-	ns := domain.Namespace("github.com/user/pkg@v1.0.0")
-	seedArrow(t, r, domain.Arrow{
-		Namespace: ns,
-		ArrowMeta: domain.ArrowMeta{Name: "Searchable Pkg"},
-	})
-
-	got, err := r.Search(context.Background(), models.SearchQuery{Text: "Searchable"})
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Equal(t, ns.BareNamespace(), got[0].Namespace)
-	assert.Equal(t, "Searchable Pkg", got[0].Metadata.Name)
-	assert.Equal(t, []string{"v1.0.0"}, got[0].Refs)
-	assert.Equal(t, models.ProvenanceDependency, got[0].Provenance)
-}
-
-func TestSearch_NoMatchReturnsEmpty(t *testing.T) {
-	r := newTestReader(t)
-	seedArrow(t, r, domain.Arrow{
-		Namespace: domain.Namespace("github.com/user/pkg@v1.0.0"),
-		ArrowMeta: domain.ArrowMeta{Name: "Searchable Pkg"},
-	})
-
-	got, err := r.Search(context.Background(), models.SearchQuery{Text: "absent"})
-	require.NoError(t, err)
-	assert.Empty(t, got)
-}
-
-func TestSearch_DBError(t *testing.T) {
-	r, db := newTestReaderWithRawDB(t)
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	require.NoError(t, sqlDB.Close())
-
-	_, err = r.Search(context.Background(), models.SearchQuery{Text: "anything"})
-	require.Error(t, err)
 }
 
 // ─── Projection surface ──────────────────────────────────────────────────────

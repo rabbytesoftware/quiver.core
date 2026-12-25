@@ -139,6 +139,6 @@ func TestGetDetail_ChecksTheStarsOfACataloguedArrow(
 
 	require.NoError(t, err)
 	got := <-hub
-	assert.Equal(t, new(120), got.Arrow.Stars)
-	assert.False(t, got.Arrow.StarsCheckedAt.Before(before))
+	assert.Equal(t, new(120), got.Stars)
+	assert.False(t, got.StarsCheckedAt.Before(before))
 }
