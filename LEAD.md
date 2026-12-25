@@ -91,3 +91,6 @@ Switching gets one more small state (S35 to S38; S38 are the two nested tests, s
 
 ## 00:05Z
 Output's small state is written and read: baaa8037 (83 and 84 on 6ea4305c); only its own last run is still going. Merge it into claude/atlantis-corejoin now, with the sentence of netbridge.md (1.25 seconds), run what it touches with -race, the flood test under load and the coverage job of CI once, and name the hash on STATUS line 1. Then it goes up into the downloads and the switching.
+
+## 00:08Z
+Output gets one more small state, tests only (85: five tests of the recording empty the file through a handle that may only append, which Windows refuses). Take it on top of baaa8037 before you name the hash for the pull request, so that Windows is asked once.
