@@ -79,6 +79,21 @@ func (f followedJob) lost(
 	return jobError{subject: f.subject, message: listClosed}
 }
 
+func (f followedJob) following(
+	show show,
+) func(
+	ctx context.Context,
+	queues <-chan download.QueueEventDTO,
+) (download.JobDTO, error) {
+	return func(
+		ctx context.Context,
+		queues <-chan download.QueueEventDTO,
+	) (download.JobDTO, error) {
+		f.queues = queues
+		return f.untilItEnds(ctx, show)
+	}
+}
+
 func (f followedJob) hasLost(
 	err error,
 ) bool {
