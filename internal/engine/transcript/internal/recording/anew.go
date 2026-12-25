@@ -87,13 +87,30 @@ func (r *recording) addRest(
 		if err != nil || hasNothingToAdd {
 			return now, half, err
 		}
-		half.to, err = appendTo(root, r.name+half.suffix, r.name+currentSuffix, half.to, r.half)
+		half, err = r.addPass(root, half)
 		if err != nil {
-			return now, half, fmt.Errorf("recording: older half: %w", err)
+			return now, half, err
 		}
 	}
 	now, err = r.look()
-	return now, half, err
+	isRestToBeCut := now.base != before.base || now.size()-half.to > r.half
+	if err != nil || isRestToBeCut {
+		return now, half, err
+	}
+	added, err = r.addPass(root, half)
+	return now, added, err
+}
+
+func (r *recording) addPass(
+	root *os.Root,
+	half copied,
+) (copied, error) {
+	end, err := appendTo(root, r.name+half.suffix, r.name+currentSuffix, half.to, r.half)
+	half.to = end
+	if err != nil {
+		return half, fmt.Errorf("recording: older half: %w", err)
+	}
+	return half, nil
 }
 
 func (r *recording) beginAfterNothing(

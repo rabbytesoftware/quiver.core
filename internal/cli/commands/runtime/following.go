@@ -3,18 +3,16 @@ package runtime
 import (
 	"cmp"
 	"context"
-	"errors"
-	"time"
+	"sync"
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runtime/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
 )
-
-const coreLeavesWithin = 5 * time.Second
 
 type following struct {
 	ns       string
@@ -23,7 +21,11 @@ type following struct {
 	events   <-chan apidto.ArrowRuntimeDTO
 	previous apidto.ArrowRuntimeDTO
 	job      followedJob
-	read     readRuntime
+	core     returningCore
+	read     func(
+		ctx context.Context,
+		ns string,
+	) (apidto.ArrowRuntimeDTO, error)
 }
 
 func (f following) stream(
@@ -62,10 +64,9 @@ func (f following) result(
 	if f.job.id == "" {
 		return f.runResult(ctx, steps, show)
 	}
-	ended, run, err := f.followJob(ctx, steps, show)
-	if f.wasHandedOver(run, err) {
-		steps.Report(run.Steps, show)
-		return run, nil
+	ended, err := f.followJob(ctx, steps, show)
+	if f.job.hasLost(err) {
+		return f.resultOfReturned(ctx, steps, show)
 	}
 	if err != nil {
 		return lifecycle.Result{}, err
@@ -75,18 +76,27 @@ func (f following) result(
 	return res, err
 }
 
-func (f following) wasHandedOver(
-	run lifecycle.Result,
-	err error,
-) bool {
-	return f.hasListClosed(err) && run.Outcome == output.OutcomeSuccess
-}
-
-func (f following) hasListClosed(
-	err error,
-) bool {
-	lost, isLost := errors.AsType[jobError](err)
-	return isLost && lost.message == listClosed
+func (f following) resultOfReturned(
+	ctx context.Context,
+	steps progress.StepChanges,
+	show progress.Show,
+) (lifecycle.Result, error) {
+	lost := returning{core: f.core, job: f.job, ns: f.ns}
+	ended, err := lost.untilItEnds(ctx, show)
+	if err != nil {
+		return lifecycle.Result{}, err
+	}
+	res, err := f.jobResult(ctx, ended)
+	steps.Report(res.Steps, show)
+	if err != nil {
+		return lifecycle.Result{}, err
+	}
+	lost.ns = f.nameAfter(ended)
+	res.Version, err = lost.version(ctx)
+	if err != nil {
+		show(err.Error(), component.StepFailed)
+	}
+	return res, nil
 }
 
 func (f following) runResult(
@@ -105,49 +115,26 @@ func (f following) followJob(
 	ctx context.Context,
 	steps progress.StepChanges,
 	show progress.Show,
-) (job download.JobDTO, run lifecycle.Result, err error) {
+) (download.JobDTO, error) {
 	showing, stop := context.WithCancel(ctx)
+	shown := sync.WaitGroup{}
+	defer shown.Wait()
 	defer stop()
-	over := make(chan struct{})
-	go func() {
-		defer close(over)
-		run = f.showSteps(showing, steps, show)
-	}()
 
-	job, err = f.job.untilItEnds(ctx, show)
-	if f.hasListClosed(err) {
-		awaitWithin(over, coreLeavesWithin)
-	}
-	stop()
-	<-over
-	return job, run, err
-}
-
-func awaitWithin(
-	over <-chan struct{},
-	limit time.Duration,
-) {
-	select {
-	case <-over:
-	case <-time.After(limit):
-	}
+	shown.Go(func() { f.showSteps(showing, steps, show) })
+	return f.job.untilItEnds(ctx, show)
 }
 
 func (f following) showSteps(
 	ctx context.Context,
 	steps progress.StepChanges,
 	show progress.Show,
-) (run lifecycle.Result) {
+) {
 	event, open := progress.Receive(ctx, f.events)
 	for open {
 		steps.ReportRun(lifecycle.RunOf(event, f.method), show)
-		run, _ = lifecycle.ResultOf(event, f.method, f.previous)
 		event, open = progress.Receive(ctx, f.events)
 	}
-	if ctx.Err() != nil {
-		return lifecycle.Result{}
-	}
-	return run
 }
 
 func (f following) nameAfter(

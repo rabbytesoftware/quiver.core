@@ -26,6 +26,7 @@ const (
 
 type baseProcess struct {
 	cmd      *exec.Cmd
+	await    func() error
 	config   *models.Config
 	held     *leash
 	open     Open
@@ -81,8 +82,10 @@ func newBaseProcess(
 	open Open,
 	grace time.Duration,
 ) *baseProcess {
+	cmd := commandOf(ctx, config)
 	return &baseProcess{
-		cmd:      commandOf(ctx, config),
+		cmd:      cmd,
+		await:    cmd.Wait,
 		config:   config,
 		open:     open,
 		patience: config.Patience,
@@ -192,7 +195,7 @@ func (p *baseProcess) collect() {
 }
 
 func (p *baseProcess) reap() {
-	_ = p.cmd.Wait()
+	_ = p.await()
 }
 
 func (p *baseProcess) awaitKill() {

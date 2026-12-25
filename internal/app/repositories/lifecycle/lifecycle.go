@@ -115,7 +115,7 @@ func New(
 	names, needs := hold.New(), hold.NewNeeds()
 	entered := entrance.New(names, graph)
 	guarded := &enteredRuntime{Runtime: turned, names: names}
-	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, needs: needs, inTurn: turned.inTurn}
+	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, needs: needs, inTurn: turned.turns.Take}
 	targetDeps := deps.NewTargetDeps(arrow, guarded, graph, withdrawing.Withdraw)
 	settler := settle.New(arrow, runtime, targets, inFlight, targetDeps, held)
 	withdrawing.restore = settler.RestoreInterrupted
@@ -437,8 +437,9 @@ func isUninstalled(
 func (l *lifecycle) StartJobs(
 	ctx context.Context,
 	adopted domain.Namespace,
+	commit string,
 ) {
-	l.settler.Adopted(adopted)
+	l.settler.Adopted(adopted, commit)
 	l.jobs.Start(ctx)
 }
 
@@ -458,6 +459,11 @@ func (l *lifecycle) finishRenames(
 		return
 	}
 	l.retarget.FinishRenames(ctx, queue.Jobs)
+}
+
+func (l *lifecycle) Answered() {
+	l.settler.Answered()
+	l.jobs.Wake()
 }
 
 func (l *lifecycle) StopJobs(

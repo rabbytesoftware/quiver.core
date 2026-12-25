@@ -3,9 +3,11 @@
 package selfupdate_test
 
 import (
+	"context"
 	"strings"
 
-	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
+	"github.com/stretchr/testify/assert"
+
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
 
@@ -15,55 +17,63 @@ const (
 	newBuild  = "stable-26.5.2"
 )
 
+type wayBack struct {
+	end    func(env *kit.Env)
+	health func(
+		ctx context.Context,
+		running *kit.Env,
+	) error
+	isUnregistered bool
+	build          string
+	stage          string
+	manifest       string
+}
+
 func updatingTo(
 	version string,
-	command string,
 ) []byte {
 	manifest := string(kit.BuildMinimalYAML("core-" + version))
-	update := "      update:\n        - type: run\n          command: " + command + "\n          title: Update\n      uninstall:\n"
+	update := "      update:\n        - type: run\n          command: echo updated\n          title: Update\n      uninstall:\n"
 	return []byte(strings.Replace(manifest, "      uninstall:\n", update, 1))
 }
 
-func (s *SelfUpdateSuite) TestSelfUpdate_CoreEndsBeforeItsUpdateIsRecorded_TheBuildThatRunsDecides() {
-	for name, runs := range map[string]struct {
-		version string
-		stage   string
-	}{
-		"the old build came back": {oldBuild, "failed"},
-		"the new build runs":      {newBuild, "done"},
+func (s *SelfUpdateSuite) TestSelfUpdate_TheJobTheRowAndTheFileSayWhichBuildRuns() {
+	left, crashed := (*kit.Env).CloseWithoutKilling, (*kit.Env).CloseCrashing
+	for name, tc := range map[string]wayBack{
+		"the new build is healthy":                  {left, s.healthy, false, newBuild, "done", "Quiver Core"},
+		"the new build is healthy after a crash":    {crashed, s.healthy, false, newBuild, "done", "Quiver Core"},
+		"the new build can't register itself":       {left, s.healthy, true, newBuild, "done", "core-2"},
+		"the new build ends before it answers":      {left, s.silent, false, oldBuild, "failed", "Quiver Core"},
+		"the way back after a crash of the old one": {crashed, s.silent, false, oldBuild, "failed", "Quiver Core"},
+		"the build that is back can't register":     {left, s.silent, true, oldBuild, "failed", "Quiver Core"},
 	} {
-		s.Run(name, func() { s.checkWhoRuns(runs.version, runs.stage) })
+		s.Run(name, func() { s.checkWayBack(tc) })
 	}
 }
 
-func (s *SelfUpdateSuite) checkWhoRuns(
-	version string,
-	stage string,
+func (s *SelfUpdateSuite) checkWayBack(
+	tc wayBack,
 ) {
-	files := kit.NewFileServer(s.T())
-	url, release := files.ServeHalf("held", []byte("the release"))
-	storer := kit.BuildTaggedRepo(s.T(), oldBuild, updatingTo("1", "echo updated"))
-	commits := map[string]string{oldBuild: kit.TagCommit(s.T(), storer, oldBuild)}
-	kit.AddTaggedCommitToRepo(s.T(), storer, newBuild, updatingTo("2", `curl -sf -o held "`+url+`"`))
-	commits[newBuild] = kit.TagCommit(s.T(), storer, newBuild)
-	s.Repos.Set(selfNamespace, storer)
+	core := s.updatedCore()
 	defer s.Repos.Delete(selfNamespace)
-	host := &heldHost{asked: make(chan struct{}, 8)}
-	home := s.T().TempDir()
-	before := kit.BuildEnv(s.T(), s.Repos, s.CollectionRepos, home,
-		kit.WithBuild(oldBuild, commits[oldBuild], "stable"), kit.WithManifoldWrapper(host.wrap))
-	jobID := kit.Begin(s.T(), before.CLIClient(s.T()), stableRow, "update")
-	kit.WaitForStep(s.T(), before.CLIClient(s.T()), stableRow)
-	host.isHeld.Store(true)
-	release()
-	<-host.asked
-	before.CloseCrashing()
+	core.isUnregistered = tc.isUnregistered
 
-	after := kit.BuildEnv(s.T(), s.Repos, s.CollectionRepos, home, kit.WithBuild(version, commits[version], "stable"),
-		kit.WithManifoldWrapper(func(inner manifold.Manifold) manifold.Manifold { return noVersionCheck{Manifold: inner} }))
+	swapped := core.swap(tc.end, tc.health)
 
-	job := kit.WaitForJob(s.T(), after.CLIClient(s.T()), jobID, kit.Finished)
-	s.Equal(stage, job.Stage, "%+v", job.Failure)
-	row := s.getDetail(after.TypedClient(s.T()), stableRow)
-	s.Equal(commits[version], row.InstalledCommit)
+	s.Equal(tc.build == newBuild, swapped == nil, "%v", swapped)
+	s.Equal([]string{tc.stage, core.commits[tc.build], tc.manifest, tc.build}, core.says())
+}
+
+func (s *SelfUpdateSuite) healthy(
+	ctx context.Context,
+	running *kit.Env,
+) error {
+	return running.CLIClient(s.T()).Health(ctx)
+}
+
+func (s *SelfUpdateSuite) silent(
+	context.Context,
+	*kit.Env,
+) error {
+	return assert.AnError
 }

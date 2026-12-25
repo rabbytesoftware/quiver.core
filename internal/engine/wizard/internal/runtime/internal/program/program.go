@@ -9,6 +9,7 @@ import (
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/browser"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 const (
@@ -77,7 +78,7 @@ func New(
 	) (<-chan time.Time, func()),
 	process domainRuntime.Process,
 ) Program {
-	process.Group = groupOf(process)
+	process.Group, process.Own = groupOf(process), workfs.AllResolved(process.Own)
 	return &program{
 		list:    list,
 		browser: theirs,

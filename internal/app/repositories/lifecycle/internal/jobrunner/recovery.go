@@ -237,20 +237,26 @@ func (r *recovery) conclude(
 	job downloadjob.Job,
 ) error {
 	mayConclude, err := r.isOver(ctx, job)
-	if errors.Is(err, apperrors.ErrStateUnreadable) {
-		return r.conclusion.GiveUp(ctx, job, err)
-	}
-	if err != nil {
+	isUnreadable := errors.Is(err, apperrors.ErrStateUnreadable)
+	if err != nil && !isUnreadable {
 		return err
 	}
-	if !mayConclude {
+	if !isUnreadable && !mayConclude {
 		r.ledger.await(job.ID, r.concluding(job))
 		return nil
 	}
 	if r.goesApart(job) {
 		return r.concludeApart(ctx, job)
 	}
-	return r.conclusion.Conclude(ctx, job, apperrors.ErrInterrupted)
+	if isUnreadable {
+		return r.conclusion.GiveUp(ctx, job, err)
+	}
+	err = r.conclusion.ConcludeLeft(ctx, job)
+	if errors.Is(err, conclusion.ErrUndecided) {
+		r.ledger.await(job.ID, r.concluding(job))
+		return nil
+	}
+	return err
 }
 
 func (r *recovery) isOver(

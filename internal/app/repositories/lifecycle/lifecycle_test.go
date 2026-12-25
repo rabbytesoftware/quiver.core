@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -66,7 +67,7 @@ func (h *harness) start(
 	t.Helper()
 	require.NoError(t, h.lc.Start())
 	h.follow(t)
-	h.lc.StartJobs(context.Background(), "quiver/core")
+	h.lc.StartJobs(context.Background(), "quiver/core", "c1")
 	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
 }
 
@@ -237,7 +238,7 @@ func TestLifecycle_AProcessThatEndedLate_StopsUnneededServicesAndWakesTheJobs(
 	job := downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbUpdate, Stage: downloadjob.StageQueued}
 	require.NoError(t, h.queue.Enqueue(t.Context(), job))
 	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
-	h.lc.StartJobs(context.Background(), "quiver/core")
+	h.lc.StartJobs(context.Background(), "quiver/core", "c1")
 	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
 	current.Store(&domainRuntime.ArrowRuntime{Ref: row})
 
@@ -463,51 +464,147 @@ func TestLifecycle_Update_WaitsUntilTheRouterClosedThePorts(
 	})
 }
 
-func TestLifecycle_CoreLeavesWhileItsOwnUpdateSettles_TheNextStartDecides(
+func TestLifecycle_CoreLeavesAfterItsOwnUpdateRan_TheNextStartSaysHowItWentOnceItAnswered(
 	t *testing.T,
 ) {
 	synctest.Test(t, func(
 		t *testing.T,
 	) {
-		router := newSlowRouter()
-		close(router.answers)
-		s := servingBehind(t, router)
-		advanced := atomic.Bool{}
-		asked, answered := s.holdSettling()
-		s.catalog.AdvanceFn = func(context.Context, domain.Namespace, domain.Available, *manifest.Fetched) error {
-			advanced.Store(true)
-			return nil
-		}
-		require.NoError(t, s.lc.Start())
-		s.follow(t)
-		s.lc.StartJobs(context.Background(), row.BareNamespace())
-		job, _, err := s.lc.Update(t.Context(), row, nil)
-		require.NoError(t, err)
-		<-asked
+		s := updatedCore(t)
+		assert.Equal(t, downloadjob.StageInstalling, s.lastStage(t))
 
 		require.NoError(t, s.lc.StopJobs(t.Context()))
-		close(answered)
 		require.NoError(t, s.lc.Drain(t.Context()))
+		assert.Equal(t, downloadjob.StageInstalling, s.lastStage(t))
 
-		assert.False(t, advanced.Load())
-		queue, err := s.queue.Queue(t.Context())
-		require.NoError(t, err)
-		left, _ := queue.Find(job.ID)
-		assert.Equal(t, downloadjob.StageInstalling, left.Stage)
+		next := lifecycle.New(s.catalog, s.runtime, &mocks.MockGraph{}, &enginemocks.Vault{}, &enginemocks.Netbridge{}, s.queue, s.root, s.own)
+		next.StartJobs(context.Background(), row.BareNamespace(), "c1")
+		synctest.Wait()
+		assert.Equal(t, downloadjob.StageInstalling, s.lastStage(t), "what started can still be taken back")
+		next.Answered()
+		synctest.Wait()
+		assert.Equal(t, downloadjob.StageFailed, s.lastStage(t), "the row has another commit")
+		require.NoError(t, next.StopJobs(t.Context()))
 	})
 }
 
-func (s *server) holdSettling() (asked <-chan struct{}, answered chan<- struct{}) {
-	asks, answers := make(chan struct{}), make(chan struct{})
-	s.catalog.TargetUnmovedFn = func(context.Context, domain.Namespace, domain.Available) (bool, error) {
-		if !s.isStaged() {
-			return true, nil
-		}
-		close(asks)
-		<-answers
-		return true, nil
+func TestLifecycle_NothingTakesOverFromCore_ItsUpdateFails(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		s := updatedCore(t)
+
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+
+		assert.Equal(t, downloadjob.StageFailed, s.lastStage(t))
+		require.NoError(t, s.lc.StopJobs(t.Context()))
+	})
+}
+
+func TestLifecycle_TheEndOfCoresUpdateWasNeverWritten_TheBuildThatRunsDecides(
+	t *testing.T,
+) {
+	for commit, want := range map[string]downloadjob.Stage{
+		"c1": downloadjob.StageFailed, "c2": downloadjob.StageDone, "": downloadjob.StageInstalling,
+	} {
+		t.Run("runs "+commit, func(
+			t *testing.T,
+		) {
+			checkWithoutAnEnd(t, commit, want)
+		})
 	}
-	return asks, answers
+}
+
+func checkWithoutAnEnd(
+	t *testing.T,
+	commit string,
+	want downloadjob.Stage,
+) {
+	t.Helper()
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		assert.Equal(t, want, stageWithoutAnEnd(t, commit))
+	})
+}
+
+func stageWithoutAnEnd(
+	t *testing.T,
+	commit string,
+) downloadjob.Stage {
+	t.Helper()
+	rt := &mocks.MockRuntime{GetRuntimeFn: func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return &domainRuntime.ArrowRuntime{Ref: row, State: domain.ArrowStateReady}, nil
+	}}
+	a := &mocks.MockArrow{GetFn: func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: row, Resolved: domain.Resolved{Commit: commit}}, nil
+	}}
+	h := newLifecycle(t, a, rt, &mocks.MockGraph{})
+	left := downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbUpdate, Target: domain.Available{Ref: "v2", Commit: "c2"}}
+	require.NoError(t, h.queue.Enqueue(t.Context(), left))
+	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+	h.lc.StartJobs(context.Background(), row.BareNamespace(), commit)
+	h.lc.Answered()
+	synctest.Wait()
+	require.NoError(t, h.lc.StopJobs(t.Context()))
+	return h.lastStage(t)
+}
+
+func TestLifecycle_ABuildThatDoesNotKnowItself_LeavesTheJobUntilItsRowIsReset(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		s := updatedCore(t)
+		require.NoError(t, s.lc.StopJobs(t.Context()))
+		next := lifecycle.New(s.catalog, s.runtime, &mocks.MockGraph{}, &enginemocks.Vault{}, &enginemocks.Netbridge{}, s.queue, s.root, s.own)
+		next.StartJobs(context.Background(), row.BareNamespace(), "")
+		next.Answered()
+		synctest.Wait()
+		assert.Equal(t, downloadjob.StageInstalling, s.lastStage(t))
+
+		require.NoError(t, next.Reset(t.Context(), row))
+		synctest.Wait()
+
+		assert.Equal(t, downloadjob.StageFailed, s.lastStage(t))
+		require.NoError(t, next.StopJobs(t.Context()))
+	})
+}
+
+func updatedCore(
+	t *testing.T,
+) *server {
+	t.Helper()
+	router := newSlowRouter()
+	close(router.answers)
+	s := servingBehind(t, router)
+	require.NoError(t, s.lc.Start())
+	s.follow(t)
+	s.lc.StartJobs(context.Background(), row.BareNamespace(), "c1")
+	_, _, err := s.lc.Update(t.Context(), row, nil)
+	require.NoError(t, err)
+	synctest.Wait()
+	assert.Equal(t, domain.MethodUpdate, s.lastMethod(t))
+	return s
+}
+
+func (h *harness) lastStage(
+	t *testing.T,
+) downloadjob.Stage {
+	t.Helper()
+	queue, err := h.queue.Queue(t.Context())
+	require.NoError(t, err)
+	return queue.Jobs[len(queue.Jobs)-1].Stage
 }
 
 func (s *server) lastMethod(

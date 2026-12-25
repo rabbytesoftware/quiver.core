@@ -10,7 +10,9 @@ type Working interface {
 	StartJobs(
 		ctx context.Context,
 		adopted domain.Namespace,
+		commit string,
 	)
+	Answered()
 	GoOnWithJobs(
 		ctx context.Context,
 	)

@@ -353,7 +353,7 @@ func checkCancelMeetsBegin(
 	h := newLifecycle(t, cataloguedArrow(), c.runtime(verb), &mocks.MockGraph{})
 	h.start(t)
 	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{
-		ID: "a", Namespace: row, Verb: verb, Target: newerTarget, Holding: t.TempDir(),
+		ID: "a", Namespace: row, Verb: verb, Target: newerTarget, Holding: holding.New(h.root).Folder(row),
 	}))
 	<-c.reached
 	c.isLost.Store(true)

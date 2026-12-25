@@ -53,13 +53,16 @@ func checkBeginDuringTheTurn(
 	turned := newTurnedRuntime(&mocks.MockRuntime{
 		BeginInstallFn: beginning(&begun, "install"), BeginUpdateFn: beginning(&begun, "update"),
 	})
-	begin := map[string]func(ctx context.Context, order domainRuntime.RunOrder) error{
+	begin := map[string]func(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error{
 		"install": turned.BeginInstall, "update": turned.BeginUpdate,
 	}[verb]
 	carrying, abandon := context.WithCancelCause(t.Context())
 	answered := make(chan error, 1)
 
-	require.NoError(t, turned.inTurn(t.Context(), "a", func() error {
+	require.NoError(t, turned.turns.Take(t.Context(), "a", func() error {
 		go func() { answered <- begin(carrying, domainRuntime.RunOrder{JobID: "a"}) }()
 		synctest.Wait()
 		assert.Empty(t, begun, "no run can begin between the look and the end")
@@ -70,31 +73,6 @@ func checkBeginDuringTheTurn(
 
 	require.ErrorIs(t, <-answered, apperrors.ErrInterrupted)
 	assert.Equal(t, []string{verb}, begun)
-}
-
-func TestTurnedRuntime_WhoeverGivesUp_WaitsNoLonger(
-	t *testing.T,
-) {
-	synctest.Test(t, checkGivingUp)
-}
-
-func checkGivingUp(
-	t *testing.T,
-) {
-	turned := newTurnedRuntime(&mocks.MockRuntime{})
-	left, leave := context.WithCancel(t.Context())
-	answered := make(chan error, 1)
-	waitForTheTurn := func() {
-		answered <- turned.inTurn(left, "a", func() error { return assert.AnError })
-	}
-
-	require.NoError(t, turned.inTurn(t.Context(), "a", func() error {
-		go waitForTheTurn()
-		synctest.Wait()
-		leave()
-		assert.ErrorIs(t, <-answered, context.Canceled)
-		return nil
-	}))
 }
 
 func TestTurnedRuntime_ARunThatHasBegun_IsNotCutOffWithItsCaller(

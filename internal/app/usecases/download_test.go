@@ -66,3 +66,14 @@ func TestDownloadUsecase_ARefusalSaysWhatWasTried(
 		})
 	}
 }
+
+func TestDownloadUsecase_Answered_TellsTheLifecycle(
+	t *testing.T,
+) {
+	told := 0
+	jobs := &ucmocks.MockLifecycle{MockLifecycleJobs: ucmocks.MockLifecycleJobs{AnsweredFn: func() { told++ }}}
+
+	NewDownloadUsecase(&ucmocks.MockDownloadQueue{}, jobs).Answered()
+
+	assert.Equal(t, 1, told)
+}

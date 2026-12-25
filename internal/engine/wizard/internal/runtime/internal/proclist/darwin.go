@@ -221,6 +221,9 @@ func startOf(
 func pathOf(
 	pid int,
 ) (string, error) {
+	if program := programOf(pid); program != "" {
+		return program, nil
+	}
 	raw, err := unix.SysctlRaw(processString, pid)
 	if err != nil || len(raw) < argcSize {
 		return "", fmt.Errorf("%w: %d", ErrNotRunning, pid)
