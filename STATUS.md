@@ -1,14 +1,21 @@
-WORKING S35 to S38
-2026-12-25T00:02:26Z
+FINISHED 469684109dd096b633f0f602c69bf7f4e19640db
+2026-12-25T00:14:08Z
 
-## Report, at e72c9814 (from fee94bc3)
+## Report, at 46968410 (from fee94bc3)
 
-Eleven commits. New since 0d4b9d51: 1 for S32, 1 for S31 and S34 (644edf93), 1 for S33 (e72c9814).
+Thirteen commits. New since e72c9814: d082001e (S35 to S38) and 46968410 (the order named at 00:07Z).
+
+### S35 to S38
+- S35: a missing row is no longer called superseded; that change of S32 is taken back, with its two tests. Instead the runtime asks, when an event is refused, whether the row is still there (`isRefusedByAGoneRow`, send_retry.go). Gone: the event is dropped without an ERROR and the surface is let go, by its closing event or at the end of the run when no such event came. Another run has the name: nothing is closed. It is asked anew with every event, so a name that was taken since then keeps its surface.
+- What else the early return left out for a row that is gone: with S32 also the note in the catalog when a run ended well (last used, installed, uninstalled) and the output that an uninstall takes away, as long as an earlier event had been refused before the end. Both happen again. If the arrow is gone from the catalog too, that is no ERROR. Nothing of a process that is left can be followed and no badge kept without a row, so those stay out.
+- S36: done, with `_stop`.
+- S37: something was left out, in fact all of it: `_stop` by that name was refused on an arrow that runs, and on one that is ready it ran the stop steps as if they were a method. It didn't end the program, look for the services, or hear who waits. It goes to `Stop` now, in the handler and in `Execute`. Tested in both and over a whole Core.
+- S38: both flat; the uninstall test stands in enqueuer_test.go beside the one for the install.
 
 ### S31 to S34
 - S31: `_uninstall` and `_install` go to the ordinary uninstall and install, in the handler and in `Execute`. An arrow that others need is refused with `dependents_exist`, by either name. Something was skipped for `_install` too: the dependencies, the question whether it is installed already, the download as a job, and the note that a person asked for it. By that name it only ran the install steps once more on an arrow that was installed, and was refused on one that wasn't. Now it answers like `install`, with a job or with 200 when nothing is to do. So nobody can run the steps of an installed arrow again by that name any more.
 - What `_uninstall` does otherwise: it was possible from ready and outdated and still is; it is possible now too for an arrow whose dependencies are outdated. While it runs, the state reads `uninstalling` and no longer `running`. A download job of the arrow that hasn't started its steps is cancelled first, as for any uninstall.
-- S32: a late event of a run is refused as superseded when the row is gone. That is what happened: the stop had ended the run, and its state had moved on. One existing test said the opposite (`TestEndExecution_NoRuntime_IsNotSuperseded`) and says this now. An event the store refuses still logs its ERROR; both are tested. The switching tests, which logged that ERROR before, log none.
+- S32: a late event of a run whose row is gone is no ERROR; how, see S35. An event the store refuses still logs its ERROR; both are tested. The switching tests, which logged that ERROR before, log none.
 - S33: the conclusion takes `waiting_for` from the stored job each time it is tried. Tested in the conclusion, in the runner and with a move that fails; without the change the first of them fails.
 - S34: `changesTheArrow` and the `TrimPrefix` are gone with S31.
 
@@ -62,7 +69,7 @@ Each has its code and a test, apart from what is listed here. fee94bc3 holds: wh
 - S22: `ListRows`, `FindRows` and `Edit` were still in long interfaces, now they stand in small ones.
 - `ending_test.go` had grown over 500 lines; the tests of `Record` are in `concluding_test.go`.
 
-### Checks at e72c9814
+### Checks at 46968410
 | Check | Result |
 |---|---|
 | `gofmt -l`, `go build ./...`, `go vet ./...`, also windows, darwin and the integration tag | clean |
@@ -73,10 +80,10 @@ Each has its code and a test, apart from what is listed here. fee94bc3 holds: wh
 | `go test -race -p 1 -parallel 1` over everything, as root, BusyBox first in PATH, on Ubuntu and not in the Alpine image | no data race; the two netbridge tests and the four known wizard tests fail |
 | `make build-docs` | no difference |
 
-One reader who wrote nothing went over the diff and S14 to S26 at 338dad7f. It found no lost data and no race. Its three points were fixed in 47b18695: 17 files in a folder, an interface of four methods, `waiting_for` that stayed for up to a minute after an error. No reader of mine has read the commits after it; those up to 0d4b9d51 went to your reviews.
+One reader who wrote nothing went over the diff and S14 to S26 at 338dad7f. It found no lost data and no race. Its three points were fixed in 47b18695: 17 files in a folder, an interface of four methods, `waiting_for` that stayed for up to a minute after an error. No reader of mine has read the commits after it; those up to d082001e went to your reviews.
 
 ### Not certain
-- `TestStop_TheAppAndTheBrowserItOpenedBothRun_OnlyTheAppEnds` in engine/wizard failed in two of six runs of `go test ./...` on this branch, and passed in the last one. The stop can come before the stand-in browser has started. The file belongs to the output part and is gone on its branch, so nothing was changed here.
+- `TestStop_TheAppAndTheBrowserItOpenedBothRun_OnlyTheAppEnds` in engine/wizard failed in two of eight runs of `go test ./...` on this branch, and passed in the last one. The stop can come before the stand-in browser has started. The file belongs to the output part and is gone on its branch, so nothing was changed here.
 - Windows: a file that a program holds open may keep its old name until the next start. Not tried on Windows.
 
 ### Chosen
