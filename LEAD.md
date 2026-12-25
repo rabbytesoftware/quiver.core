@@ -167,3 +167,9 @@ A test that doesn't depend on the kernel's timing: a list that still shows the f
 STOP. All work ends for tonight. This stands above every note before it.
 Start nothing new: no further point, no merge, no test round. End the runs that are going. Commit what is there and push it to your own branch as it is (unfinished work as a commit that says so in its subject), so that nothing is lost with the machine.
 Then write STATUS.md: line 1 `STOPPED <hash>`, below it what is done, what is half done and where, what is untested. Push it, stop waiting for notes, and end the session.
+
+## 22:34Z
+The stop note above is over: go on. A review of 6b7392ab..a29148cd agreed. Two small things to take along on the words branch before it is carried up:
+
+- **49.** `engine/wizard/internal/workfs/in_use_windows.go` counts every `ERROR_ACCESS_DENIED` as a file another program has open. A real refusal of rights looks the same, so the text says more than is known. Keep the sure wording for the sharing and lock violations; for access denied say that access was denied and another program may have the file open.
+- **50.** Tests sit beside the file they test: `unpack/internal/guard/guard_windows_test.go` has no `guard_windows.go`, and `workfs/in_use_windows_test.go` tests `Swap` from `workfs.go`. Name or move them accordingly, keeping the build tag.
