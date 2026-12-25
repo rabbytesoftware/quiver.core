@@ -1,5 +1,24 @@
-WORKING on the notes of 03:44Z
-2026-12-25T03:42:51Z
+STOPPED 2b1ac981dfe53eda3855d6373473d1b75d330fb5
+2026-12-25T03:53:30Z
+
+Everything is committed and pushed. Nothing is half done in the code.
+
+Done since 9f0fc6f4, in four small commits (851b7a8e, bd2ad3e1, a33ebeac, 2b1ac981):
+- G93 done. The three inner loops are functions of their own.
+- G94 done. What an update drops is worked out in one place (`droppedFor` in lifecycle/internal/dropping), from what was needed before, and both the mark and the queue use it. A row a person installed isn't in it. The dependency sync doesn't mark dropped rows a second time any more.
+- G95 done by names, with both readings kept on purpose: `StandsFor` is the one row a name without a selector stands for, `Allows` is every version it would accept. usecases.md says where each is used and why. "Is it still needed" and the end of a mark ask the careful one, so no app loses a library it may be using.
+- G96 done. `StandsFor` orders the rows itself.
+- G97 done. The name somebody else holds is logged.
+- G98 done. `MarkBrought` is a method of its own.
+- G99 done. `Look` only holds the look, `Library` answers about the library; `InstalledVersions`; `concerned` in the removal of a row.
+- G100 done. After a failure what only the new version needs makes way again first, then what the installed version needs gets its names, then the rest what is free. Tested with a whole Core with the steps of the note, and with Core stopped while the steps of that update run. A stop exactly between the failed step and the look has no test of its own.
+- G101 done. The mark of a row that was never installed ends when the update is put back. Tested in the units only.
+
+Checks on 2b1ac981: `make fmt`, build, vet for linux, windows and darwin, lint from 3313fd10 with 0 findings, swagger without a difference. The unit tests of the packages these commits touch, and the whole-Core tests of what an update drops and brings (with -race) passed on the same code.
+
+Not tested on 2b1ac981: the full round (all units, -race on all changed packages, all of tests/integration) ran last on 9f0fc6f4. No reader has read these four commits, nor the two before them (0bde1c23, 9f0fc6f4).
+
+What follows is the report on 9f0fc6f4. Where it differs from the points above, those above hold.
 
 Open questions: none that stop anything. What I'd like looked at is under "Choices" and "Not certain".
 
