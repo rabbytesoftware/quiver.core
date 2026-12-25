@@ -382,22 +382,54 @@ func TestWait_OneCannotBeKilled_IsLeftInTheEnd(
 	assert.Equal(t, []domainRuntime.ProcessID{startedOf(proc).ProcessID}, proc.Left())
 }
 
-func TestKill_CannotBeSignalled_SaysSo(
+func TestKill_ItGoesOnAllTheSame_SaysSo(
 	t *testing.T,
 ) {
-	refusing := &baseProcess{cmd: exec.CommandContext(t.Context(), "app"), open: func(
+	for want, running := range map[string]program.Program{
+		"permission denied":      refused{},
+		"program: still running": stays{},
+	} {
+		logged := killedAs7(t, running)
+
+		assert.Contains(t, logged, `pid=7 program=app err="process: end 7: `+want+`"`)
+	}
+}
+
+func killedAs7(
+	t *testing.T,
+	running program.Program,
+) string {
+	t.Helper()
+	killed := &baseProcess{cmd: exec.CommandContext(t.Context(), "app"), open: func(
 		domainRuntime.Process,
 	) program.Program {
-		return refused{}
+		return running
 	}}
-	refusing.current.PID = 7
+	killed.current.PID = 7
 	logged, before := &bytes.Buffer{}, slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
-	t.Cleanup(func() { slog.SetDefault(before) })
+	defer slog.SetDefault(before)
 
-	refusing.kill(t.Context())
+	killed.kill(t.Context())
+	return logged.String()
+}
 
-	assert.Contains(t, logged.String(), `pid=7 program=app err="process: end 7: permission denied"`)
+type stays struct {
+	program.Program
+}
+
+func (stays) Signal(
+	context.Context,
+	domainstep.SignalKind,
+) error {
+	return nil
+}
+
+func (stays) AwaitEnd(
+	context.Context,
+	time.Duration,
+) error {
+	return program.ErrStillRunning
 }
 
 type refused struct {

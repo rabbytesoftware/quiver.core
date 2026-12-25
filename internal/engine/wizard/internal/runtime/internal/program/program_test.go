@@ -230,6 +230,52 @@ func TestSignal_OpenedAnewFromTheOneThatIsLeft_ReachesItsSiblingsToo(
 	}
 }
 
+type joinedBy struct {
+	proclist.Proclist
+	late domainRuntime.ProcessID
+}
+
+func (j *joinedBy) Family(
+	process domainRuntime.Process,
+	known []domainRuntime.ProcessID,
+) ([]domainRuntime.ProcessID, error) {
+	family, err := j.Proclist.Family(process, known)
+	if !j.IsRunning(j.late) {
+		return family, err
+	}
+	return append(family, j.late), err
+}
+
+func TestSignal_OneAppearsAfterIt_GetsOnlyTheKillAgain(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name     string
+		kind     domainstep.SignalKind
+		isKilled bool
+	}{
+		{name: "asked to quit", kind: domainstep.SignalKindGraceful, isKilled: false},
+		{name: "killed", kind: domainstep.SignalKindKill, isKilled: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			f := startFamily(t)
+			list := &joinedBy{Proclist: f.list}
+			going := program.New(list, nobodys{}, impatiently, f.started())
+			require.NoError(t, going.Signal(t.Context(), tc.kind))
+			f.requireAllGone(t)
+			late, leave := startAlone(t)
+			list.late = late
+
+			going.Linger(t.Context(), time.Second, patience, tellNobody)
+
+			assert.Equal(t, tc.isKilled, leave() != nil)
+		})
+	}
+}
+
 func TestNew_ItsOwnFolderWasSavedThroughALink_IsKnownByTheRealOne(
 	t *testing.T,
 ) {

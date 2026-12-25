@@ -4,11 +4,13 @@ package program
 
 import (
 	"context"
+	"os/exec"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
@@ -87,4 +89,58 @@ func TestEnd_OnesThatAreGone_AreEachVisitedOnce(
 	require.Len(t, looked, 2)
 	assert.Equal(t, []domainRuntime.ProcessID{parent}, looked[0])
 	assert.ElementsMatch(t, []domainRuntime.ProcessID{parent, child}, looked[1])
+}
+
+type everybodyRuns struct {
+	nobodyRuns
+}
+
+func (everybodyRuns) IsRunning(
+	domainRuntime.ProcessID,
+) bool {
+	return true
+}
+
+func endsAndIsRefused(
+	process windows.Handle,
+	code uint32,
+) error {
+	if err := windows.TerminateProcess(process, code); err != nil {
+		return err
+	}
+	return windows.ERROR_ACCESS_DENIED
+}
+
+func isRefused(
+	windows.Handle,
+	uint32,
+) error {
+	return windows.ERROR_ACCESS_DENIED
+}
+
+func TestEndOne_TheSystemRefuses_OnlyOneThatIsStillThereIsAFailure(
+	t *testing.T,
+) {
+	assert.NoError(t, endOneWith(t, endsAndIsRefused, time.Minute), "it was on its way out")
+	assert.ErrorIs(t, endOneWith(t, isRefused, 0), windows.ERROR_ACCESS_DENIED, "it goes on")
+}
+
+func endOneWith(
+	t *testing.T,
+	terminate func(
+		process windows.Handle,
+		code uint32,
+	) error,
+	patience time.Duration,
+) error {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "ping", "-n", "300", "127.0.0.1")
+	require.NoError(t, cmd.Start())
+	defer func() { _, _ = cmd.Process.Kill(), cmd.Wait() }()
+	tr := newTree(everybodyRuns{}, nil, nil)
+	tr.terminate = terminate
+	defer tr.release()
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	defer cancel()
+	return tr.endOne(ctx, domainRuntime.ProcessID{PID: cmd.Process.Pid})
 }

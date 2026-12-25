@@ -43,13 +43,21 @@ func startEcho(
 	t *testing.T,
 ) int {
 	t.Helper()
+	pid, _ := startEchoUntil(t)
+	return pid
+}
+
+func startEchoUntil(
+	t *testing.T,
+) (pid int, leave func() error) {
+	t.Helper()
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestEcho$")
 	cmd.Env = append(os.Environ(), echoEnv+"=1")
-	_, err := cmd.StdinPipe()
+	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() { _ = errors.Join(cmd.Process.Kill(), cmd.Wait()) })
-	return cmd.Process.Pid
+	return cmd.Process.Pid, stdin.Close
 }
 
 func TestEndsByItself_NotWhenWeEndedIt(
@@ -95,7 +103,7 @@ func TestEndFirstAlone_ItEndedByItselfBeforeTheSignal_TheOthersGoOn(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			process := &baseProcess{grace: testGrace, cmd: &exec.Cmd{Process: numbered(t, tc.pid)}}
+			process := &baseProcess{grace: testGrace, endAlone: endAlone, cmd: &exec.Cmd{Process: numbered(t, tc.pid)}}
 			process.started.PID = tc.pid
 			process.isKilled.Store(true)
 
@@ -104,6 +112,36 @@ func TestEndFirstAlone_ItEndedByItselfBeforeTheSignal_TheOthersGoOn(
 			assert.Equal(t, tc.want, process.isKilled.Load())
 		})
 	}
+}
+
+func TestEndFirstAlone_TheSystemRefuses_OnlyOneThatGoesOnIsKilledWithTheRest(
+	t *testing.T,
+) {
+	leaving, leave := startEchoUntil(t)
+	stays := func() error { return nil }
+
+	assert.False(t, isKilledAfterRefusal(t, leaving, testGrace, leave), "it is on its way out")
+	assert.True(t, isKilledAfterRefusal(t, startEcho(t), 0, stays), "it goes on")
+}
+
+func isKilledAfterRefusal(
+	t *testing.T,
+	pid int,
+	grace time.Duration,
+	meanwhile func() error,
+) bool {
+	t.Helper()
+	process := &baseProcess{grace: grace, cmd: &exec.Cmd{Process: numbered(t, pid)}}
+	process.started.PID = pid
+	process.isKilled.Store(true)
+	process.endAlone = func(
+		*os.Process,
+	) error {
+		return errors.Join(os.ErrPermission, meanwhile())
+	}
+
+	process.endFirstAlone(t.Context())
+	return process.isKilled.Load()
 }
 
 func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
@@ -124,7 +162,7 @@ func TestNoteKilled_CoreEnds_LeavesAloneOnlyWhatOutlivedTheFirst(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			process := &baseProcess{patience: time.Minute, grace: testGrace, isFirstOver: tc.isFirstOver}
+			process := &baseProcess{patience: time.Minute, grace: testGrace, endAlone: endAlone, isFirstOver: tc.isFirstOver}
 			process.cmd = &exec.Cmd{Process: numbered(t, tc.pid)}
 			process.started.PID = tc.pid
 

@@ -87,3 +87,30 @@ func TestLeft_TheBrowserIsTheArrowItself_AllCount(
 	assert.True(t, left(itself).IsBrowser)
 	assert.Len(t, itself.Rest(), 2)
 }
+
+type readWhileItHandedOver struct {
+	proclist.Proclist
+	reads int
+}
+
+func (r *readWhileItHandedOver) Family(
+	process domainRuntime.Process,
+	known []domainRuntime.ProcessID,
+) ([]domainRuntime.ProcessID, error) {
+	r.reads++
+	if r.reads == 1 {
+		return nil, nil
+	}
+	return r.Proclist.Family(process, known)
+}
+
+func TestLook_ItHandsOverWhileItIsRead_IsNotOver(
+	t *testing.T,
+) {
+	f := startFamily(t)
+
+	found := left(program.New(&readWhileItHandedOver{Proclist: f.list}, nobodys{}, patiently, f.started()))
+
+	require.NotNil(t, found)
+	assert.Equal(t, f.parent, found.ProcessID)
+}

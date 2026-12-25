@@ -122,17 +122,24 @@ func (r *runtime) End(
 	process domainRuntime.Process,
 	patience time.Duration,
 ) error {
-	running := r.Program(process)
+	return end(ctx, r.Program(process), patience)
+}
+
+func end(
+	ctx context.Context,
+	running Program,
+	patience time.Duration,
+) error {
 	err := signalled(ctx, running, domainstep.SignalKindGraceful, patience)
 	running.Look()
 	if running.Left() == nil {
 		return nil
 	}
 	killErr := signalled(context.WithoutCancel(ctx), running, domainstep.SignalKindKill, killPatience)
-	if killErr != nil {
-		return errors.Join(err, killErr)
+	if killErr == nil || errors.Is(killErr, ErrNotRunning) {
+		return nil
 	}
-	return nil
+	return errors.Join(err, killErr)
 }
 
 func signalled(
