@@ -1,5 +1,5 @@
 WORKING W0 to W3 done and the chain is up: claude/atlantis-corejoin-switch 6b7392ab, claude/atlantis-up-internet 2083536b, claude/atlantis-corejoin 2acfde22; the full checks run
-2026-12-25T02:41:54Z
+2026-12-25T02:51:34Z
 
 Report, code only.
 
@@ -260,3 +260,12 @@ Checks
 - tests/integration with -race: advance and crash passed on 2c0c328d, edge on 6d3b2602.
 - Full checks of 6b7392ab: not run yet, they follow those of claude/atlantis-corejoin.
 - 0d8531c9: go test -race passed on every changed package that has files for this system; its integration and coverage runs go on.
+
+Full checks on claude/atlantis-corejoin 0d8531c9; 2acfde22 changes one integration test on top
+- make fmt (no difference), build, vet for the three systems and the integration tag, the whole lint (0), gosec (0), build-docs (no difference): clean.
+- go test ./...: 280 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered for want of IPv6.
+- go test -race on the changed packages: 125 passed; the job package of the wizard has only Windows files.
+- tests/integration with -race: 22 packages passed, advance failed with the one test W0 mends; on 2acfde22 advance passed.
+- test-coverage in golang:1.26-alpine as root: 280 packages passed, netbridge failed for want of IPv6; 96.9 % in all.
+- Not run on Windows or macOS.
+- The full checks of claude/atlantis-corejoin-switch 6b7392ab run now.
