@@ -1,4 +1,4 @@
-package retirement
+package arrowinternal
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type WithdrawFn func(
+type KeepNamedFn func(
 	ctx context.Context,
-	ns domain.Namespace,
+	arrow domain.Arrow,
 ) error

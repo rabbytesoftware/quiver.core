@@ -299,7 +299,8 @@ decision can never combine two inconsistent views of the remote. `Manifold.Snaps
 it per bare namespace for the manifold cache TTL (tied to `arrows.version_check_ttl`,
 default `1h`); `Manifold.FreshSnapshot` reads it live and refreshes the cache. A refless
 resolve (its channel is chosen from the refs), every version check and the update commit use `FreshSnapshot`;
-an install with a pinned selector uses `Snapshot`.
+an install with a selector uses `Snapshot`, and asks once more with `FreshSnapshot` when the
+selector names nothing in it, because the release may be newer than the cached list.
 
 ### 5.2 Target and drift
 
@@ -583,8 +584,10 @@ sequenceDiagram
     Note over U,R: refused up to here: nothing was stopped
     U->>R: stop and wait, if running
     U->>R: SettlePorts (the router closes what the arrow had open)
+    U->>A: MarkDropped(each dependency the target doesn't name)
     U->>A: StageTarget(ns, target manifest)
     A-->>U: target manifest staged (arrow.manifest_refreshed)
+    U->>R: YieldNames(each of those that nothing else needs)
     U->>R: MarkOutdated + dep sync, if the target's deps differ
     U->>R: BeginUpdate (target's update: steps, ${REF} = target ref)
     R-->>U: runtime.ended (_update)
@@ -592,8 +595,10 @@ sequenceDiagram
     A->>M: FreshSnapshot
     alt target ref still at target commit
         U->>A: Advance(ns, target) (arrow.advanced)
+        U->>U: look at what is marked, once no job installs
     else target moved during the update
         U->>A: StageTarget(ns, installed manifest) (from the job's folder)
+        U->>R: RegainNames(each dependency it names)
     end
     U->>R: ReconcileVersionBadge (from the row as it stands)
 ```
@@ -632,10 +637,16 @@ sequenceDiagram
    fetched while the arrow is down. It replaces the vault cache and sends `RefreshManifest`
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the
    row still says what is installed while the target's own `update:` steps are assembled.
-5. **Dependencies.** Dependencies the target gained or lost are marked on the runtime
-   (`MarkOutdated`) and synced before the update begins. A target that gains a dependency
-   on the row itself, or whose dependencies form a cycle the graph sees, is refused as an
-   invalid manifest (422) before anything is installed.
+5. **Dependencies.** What the target gained is installed before the update begins
+   (`MarkOutdated`, then the sync). What it lost is only marked, on the dependency's own row
+   (`Dropped`), before the target manifest is staged, and stays installed until step 7. So a
+   failed update has lost nothing. A changed selector (`lib@v1.*` to `lib@v2.*`) is both: the
+   row of the new one is installed and the old row is marked. When the same row answers to both
+   declarations, as for one without a selector, nothing changes. A marked dependency that nothing
+   else needs gives up its commands and app entries until the update is over
+   ([wizard.md](../../wizard.md#exposure)), so the new version can take one over. A target that
+   gains a dependency on the row itself, or whose dependencies form a cycle the graph sees, is
+   refused as an invalid manifest (422) before anything is installed.
 6. **Begin.** The target is remembered in memory for this row and `BeginUpdate` runs the
    target manifest's `update:` steps with `${REF}` set to that remembered target's ref
    (§7.1), never to an `Available` a check recorded while the bracket was staging.
@@ -658,11 +669,15 @@ sequenceDiagram
    The badge is re-derived here, once, and not when `_update` ends: until the commit lands
    the row still names the target as available, and reading it then made the runtime go
    `ready → outdated → ready` right after every update.
+   Once the row is recorded, the marked dependencies are let go, as soon as no job installs
+   (`lifecycle/internal/dropping`).
 8. **Failure** stamps nothing: `Resolved` and `Available` stay as they were, and the
    manifest of the installed release is staged on the row again (the one step 3 kept,
    replacing the target manifest step 4 staged), so an install or
    execution that follows runs the installed release's own steps for its own `${REF}`. The
-   same restore follows a commit that stamps nothing because the target moved (step 7). The
+   same restore follows a commit that stamps nothing because the target moved (step 7). It ends
+   the marks of step 5 and gives the dependencies their names back. What the target gained stays
+   installed for the next try. The
    host has no part in it, so it also works when the host doesn't answer. When Core ends in
    the middle of an update, the next start does the same before the job ends with
    `interrupted`, but only once the step that ran has ended ([runtime.md](../../runtime.md#after-a-restart)): the arrow is `ready`, or `outdated` by its badge, on the version it had,

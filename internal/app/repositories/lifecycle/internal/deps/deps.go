@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/kin"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -33,7 +34,7 @@ type Deps interface {
 	OrdersOf(
 		ctx context.Context,
 		job downloadjob.Job,
-		declared []domain.Namespace,
+		diff models.DepDiff,
 	) ([]domainRuntime.RunOrder, error)
 	Judge(
 		ctx context.Context,

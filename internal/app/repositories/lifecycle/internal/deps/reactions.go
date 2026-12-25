@@ -28,9 +28,22 @@ func (d *deps) OnRuntimeEnded(
 		d.maybeAutoUninstallStopped(ctx, rt.Ref)
 	case domain.MethodUninstall:
 		d.onUninstallEnded(ctx, rt)
+		return
 	case domain.MethodUpdate:
 		d.updateEnded(ctx, rt)
 	}
+	d.lookAtDropped(ctx, rt.Ref)
+}
+
+func (d *deps) lookAtDropped(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	arrow, err := d.arrow.Get(ctx, ns)
+	if err != nil || arrow == nil || !arrow.Dropped {
+		return
+	}
+	d.family.Dropping.Arm()
 }
 
 func (d *deps) maybeAutoUninstallStopped(
@@ -42,7 +55,7 @@ func (d *deps) maybeAutoUninstallStopped(
 		return
 	}
 	stillUnneeded := func(ctx context.Context) (bool, error) { return d.isUnneeded(ctx, ns, "") }
-	if err := d.family.Retiring.RetireOnceFree(ctx, ns, stillUnneeded); err != nil {
+	if err := d.family.Removal.RetireOnceFree(ctx, ns, stillUnneeded); err != nil {
 		slog.WarnContext(ctx, "retire a dependency that has stopped", "ns", ns, "err", err)
 	}
 }
@@ -102,7 +115,7 @@ func (d *deps) retireWithout(
 	if err != nil || !unneeded {
 		return err
 	}
-	return d.family.Retiring.Retire(ctx, depNs, state, isUnneeded)
+	return d.family.Removal.Retire(ctx, depNs, state, isUnneeded)
 }
 
 func (d *deps) isUnneeded(
@@ -125,7 +138,10 @@ func (d *deps) isUnneeded(
 	if err != nil {
 		return false, fmt.Errorf("read %s: %w", ns, err)
 	}
-	wanted, err := d.family.Retiring.IsWanted(ctx, *arrow)
+	if arrow.Dropped {
+		return false, nil
+	}
+	wanted, err := d.family.Keeping.IsWanted(ctx, *arrow)
 	return err == nil && !wanted, err
 }
 

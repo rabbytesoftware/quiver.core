@@ -37,6 +37,20 @@ func (k *Keeping) MarkParent(
 	return nil
 }
 
+func (k *Keeping) IsWanted(
+	ctx context.Context,
+	arrow domain.Arrow,
+) (bool, error) {
+	if arrow.UserInstalled {
+		return true, nil
+	}
+	needed, err := k.NeedsParent(ctx, arrow.Namespace)
+	if err != nil {
+		return false, fmt.Errorf("which extensions need %s: %w", arrow.Namespace, err)
+	}
+	return needed, nil
+}
+
 func (k *Keeping) NeedsParent(
 	ctx context.Context,
 	parent domain.Namespace,

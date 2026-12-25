@@ -7,8 +7,10 @@ import (
 )
 
 type Dropping interface {
-	Drop(
+	Mark(
 		ctx context.Context,
-		declared []domain.Namespace,
-	) error
+		lost []domain.Namespace,
+		target *domain.Arrow,
+	) (dropped []domain.Namespace, err error)
+	Arm()
 }

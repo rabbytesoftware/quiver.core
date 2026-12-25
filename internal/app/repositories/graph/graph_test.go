@@ -17,11 +17,9 @@ import (
 // ─── errStore: mock DepEdgeStore that returns errors ─────────────────────────
 
 type errStore struct {
-	saveErr             error
-	deleteFromErr       error
-	hasDependentsErr    error
-	edgesToBareErr      error
-	hasDependentsResult bool
+	saveErr        error
+	deleteFromErr  error
+	edgesToBareErr error
 }
 
 func (e *errStore) Save(_ context.Context, _, _ string, _ []store.DepEdgeRow) error {
@@ -46,10 +44,6 @@ func (e *errStore) ByDependency(
 
 func (e *errStore) EdgesToBare(_ context.Context, _ string) ([]store.DepEdgeRow, error) {
 	return nil, e.edgesToBareErr
-}
-
-func (e *errStore) HasAnyDependents(_ context.Context, _, _ string) (bool, error) {
-	return e.hasDependentsResult, e.hasDependentsErr
 }
 
 var testOS = domain.OSDarwinARM64
@@ -655,7 +649,7 @@ func TestOrphans_HasDependentsError(t *testing.T) {
 		return &domain.Arrow{Namespace: n}, nil
 	}
 
-	es := &errStore{hasDependentsErr: errors.New("db error")}
+	es := &errStore{edgesToBareErr: errors.New("db error")}
 	g := graph.NewTestable(testOS, es, resolveManifest)
 	_, err := g.Orphans(context.Background(), ns)
 	require.Error(t, err)
@@ -772,4 +766,37 @@ func TestServiceDependents_NamedByConstraint(
 
 	require.NoError(t, err)
 	assert.Equal(t, []domain.Namespace{"github.com/acme/shop@v1"}, got)
+}
+
+func TestDependents_AreAskedBySelector(
+	t *testing.T,
+) {
+	const library = domain.Namespace("github.com/acme/library")
+	edges := newTestStore(t)
+	for parent, selector := range map[string]string{"github.com/acme/one": "v1.*", "github.com/acme/two": "v2.*", "github.com/acme/any": ""} {
+		require.NoError(t, edges.Save(t.Context(), parent, "stable", []store.DepEdgeRow{{
+			FromNamespace: parent, FromVersion: "stable", ToNamespace: library.String(), ToVersion: selector, DepType: "tool",
+		}}))
+	}
+	g := newGraph(t, edges, nil)
+	testCases := []struct {
+		row  domain.Namespace
+		want []domain.Namespace
+	}{
+		{library + "@v1.*", []domain.Namespace{"github.com/acme/any@stable", "github.com/acme/one@stable"}},
+		{library + "@v2.*", []domain.Namespace{"github.com/acme/any@stable", "github.com/acme/two@stable"}},
+		{library + "@v3.*", []domain.Namespace{"github.com/acme/any@stable"}},
+		{library, []domain.Namespace{"github.com/acme/any@stable", "github.com/acme/one@stable", "github.com/acme/two@stable"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.row.String(), func(t *testing.T) {
+			dependents, err := g.GetDependents(t.Context(), tc.row)
+			require.NoError(t, err)
+			others, err := g.HasDependents(t.Context(), tc.row, "github.com/acme/any@stable")
+			require.NoError(t, err)
+
+			assert.ElementsMatch(t, tc.want, dependents)
+			assert.Equal(t, len(tc.want) > 1, others)
+		})
+	}
 }

@@ -122,3 +122,66 @@ func TestSyncDeps_WhatCannotBeMarkedAsDropped_StopsTheUpdate(
 
 	assert.Empty(t, *uninstalled)
 }
+
+func TestSyncTargetDeps_AChangedSelectorIsInstalledUnlessTheRowThatIsThereAnswers(
+	t *testing.T,
+) {
+	const library = domain.Namespace("github.com/acme/library")
+	testCases := []struct {
+		name       string
+		after      string
+		catalogued error
+		want       *domainRuntime.DepSyncInfo
+		err        error
+	}{
+		{"another selector", "v2.*", nil, &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{library + "@v2.*"}, RemovedDeps: []domain.Namespace{library + "@v1.*"}}, nil},
+		{"any version, and one is there", "", nil, &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{library + "@v1.*"}}, nil},
+		{"any version, and none is there", "", apperrors.ErrNotFound, &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{library}, RemovedDeps: []domain.Namespace{library + "@v1.*"}}, nil},
+		{"the library can't be read", "", assert.AnError, nil, assert.AnError},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := models.ConstrainedDep{Namespace: library, OldConstraint: "v1.*", NewConstraint: tc.after}
+			got, err := pendingFor(t, changed, tc.catalogued)
+
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func pendingFor(
+	t *testing.T,
+	changed models.ConstrainedDep,
+	catalogued error,
+) (pending *domainRuntime.DepSyncInfo, err error) {
+	t.Helper()
+	runtime := &mocks.MockRuntime{MarkOutdatedFn: func(
+		_ context.Context,
+		_ domain.Namespace,
+		added []domain.Namespace,
+		removed []domain.Namespace,
+	) error {
+		pending = &domainRuntime.DepSyncInfo{AddedDeps: added, RemovedDeps: removed}
+		return nil
+	}}
+	arrow := &mocks.MockArrow{ResolveCataloguedFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (domain.Namespace, error) {
+		return ns, catalogued
+	}}
+	graph := &mocks.MockGraph{DiffDepsFn: func(
+		*domain.Arrow,
+		*domain.Arrow,
+	) models.DepDiff {
+		return models.DepDiff{Constrained: []models.ConstrainedDep{changed}}
+	}}
+	uc := newUC(arrow, runtime, graph)
+	err = uc.deps.SyncTargetDeps(t.Context(), downloadjob.Job{Namespace: rollingRow}, &domain.Arrow{}, &domain.Arrow{})
+	if err != nil {
+		return pending, err
+	}
+	_, err = uc.deps.OrdersOf(t.Context(), downloadjob.Job{}, models.DepDiff{Constrained: []models.ConstrainedDep{changed}})
+	return pending, err
+}

@@ -2,7 +2,6 @@ package settle
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -58,6 +57,7 @@ type settler struct {
 	results *outcomes
 
 	manifests Manifests
+	drops     Drops
 	adopted   domain.Namespace
 }
 
@@ -67,6 +67,7 @@ func New(
 	targets Targets,
 	commits Commits,
 	manifests Manifests,
+	drops Drops,
 ) Settler {
 	return &settler{
 		arrow:   arrow,
@@ -77,6 +78,7 @@ func New(
 		results: &outcomes{listeners: map[domain.Namespace]chan error{}},
 
 		manifests: manifests,
+		drops:     drops,
 	}
 }
 
@@ -196,6 +198,7 @@ func (s *settler) settleUpdate(
 	}
 	if failure == nil {
 		s.forgetInstalled(ctx, rt.Ref)
+		s.drops.Arm()
 		return nil
 	}
 	restoreCtx, cancel, ok := s.afterSettle(ctx)
@@ -287,6 +290,7 @@ func (s *settler) Record(
 		return fmt.Errorf("update: advance %s: %w", ns, err)
 	}
 	s.forgetInstalled(ctx, ns)
+	s.drops.Arm()
 	if err := s.reconciled(ctx, ns); err != nil {
 		return err
 	}
@@ -333,45 +337,5 @@ func (s *settler) reconcileBadge(
 	defer cancel()
 	if err := s.runtime.ReconcileVersionBadge(ctx, ns); err != nil {
 		slog.ErrorContext(ctx, "update: reconcile version badge", "ns", ns, "err", err)
-	}
-}
-
-func (s *settler) restoreInstalled(
-	ctx context.Context,
-	ns domain.Namespace,
-) {
-	if err := s.stageInstalled(ctx, ns); err != nil {
-		slog.WarnContext(ctx, "update: restore the installed manifest", "ns", ns, "err", err)
-	}
-}
-
-func (s *settler) stageInstalled(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	row, err := s.arrow.Get(ctx, ns)
-	if errors.Is(err, apperrors.ErrNotFound) {
-		s.forgetInstalled(ctx, ns)
-	}
-	if err != nil {
-		return fmt.Errorf("read %s to restore its installed manifest: %w", ns, err)
-	}
-	installed := s.manifests.Installed(ns, domain.Available{Ref: row.Resolved.Ref, Commit: row.Resolved.Commit})
-	if installed == nil {
-		return nil
-	}
-	if _, err := s.arrow.StageTarget(ctx, ns, *installed); err != nil {
-		return fmt.Errorf("restore the installed manifest of %s: %w", ns, err)
-	}
-	s.forgetInstalled(ctx, ns)
-	return nil
-}
-
-func (s *settler) forgetInstalled(
-	ctx context.Context,
-	ns domain.Namespace,
-) {
-	if err := s.manifests.ForgetInstalled(ns); err != nil {
-		slog.WarnContext(ctx, "update: delete the manifest kept for a restore", "ns", ns, "err", err)
 	}
 }

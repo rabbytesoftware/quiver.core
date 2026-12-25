@@ -2,6 +2,7 @@ package arrow_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -30,9 +31,9 @@ func TestMarkDropped_TheMarkGoesWhenAnotherArrowNamesTheDependency(
 	require.NoError(t, cat.MarkDropped(t.Context(), library))
 	dropped, err := cat.Get(t.Context(), library)
 	require.NoError(t, err)
-	naming := domain.Target{Tools: []domain.DependencyEdge{{Namespace: "github.com/acme/library@v1.*"}}}
+	naming := domain.Target{Tools: []domain.DependencyEdge{{Namespace: library}}}
 	_, err = axArrow.SendWait(t.Context(), arrowcmds.AddArrow{
-		Namespace: app, Targets: map[domain.OS]domain.Target{domain.CurrentOS(): naming},
+		Namespace: app, InstalledAt: time.Unix(1, 0), Targets: map[domain.OS]domain.Target{domain.CurrentOS(): naming},
 	})
 	require.NoError(t, err)
 	axArrow.WaitPublish()

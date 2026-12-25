@@ -21,7 +21,7 @@ type reactions struct {
 	hub   apphub.WebSocketHub
 	hooks *hooks
 
-	keepNamed func(ctx context.Context, arrow domain.Arrow) error
+	keepNamed KeepNamedFn
 }
 
 func RegisterReactions(
@@ -29,7 +29,7 @@ func RegisterReactions(
 	store arrowstore.Store,
 	v vault.Vault,
 	hub apphub.WebSocketHub,
-	keepNamed func(ctx context.Context, arrow domain.Arrow) error,
+	keepNamed KeepNamedFn,
 ) (Hooks, error) {
 	r := &reactions{store: store, vault: v, hub: hub, hooks: &hooks{}, keepNamed: keepNamed}
 	topics := []struct {
@@ -111,7 +111,7 @@ func (r *reactions) projectInstallStamp(
 	ctx context.Context,
 	evt asynxModels.Event[domain.Arrow],
 ) error {
-	return r.project(ctx, evt.Aggregate, nil)
+	return r.projectNaming(ctx, evt.Aggregate, noReaction)
 }
 
 func (r *reactions) projectVersionCheck(

@@ -1,4 +1,4 @@
-package retirement
+package cataloguing
 
 import (
 	"context"
@@ -6,9 +6,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type Keeping interface {
-	NeedsParent(
+type Versions interface {
+	Versions(
 		ctx context.Context,
-		parent domain.Namespace,
-	) (bool, error)
+		ns domain.Namespace,
+	) ([]domain.Arrow, error)
 }

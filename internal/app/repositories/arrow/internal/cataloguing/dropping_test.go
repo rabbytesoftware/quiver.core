@@ -1,8 +1,9 @@
-package dropping
+package cataloguing
 
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -127,7 +128,7 @@ func TestMarkDropped(
 		t.Run(tc.name, func(t *testing.T) {
 			rows := newShelf(t)
 			rows.refused = tc.refused
-			marks := New(rows, rows, domain.OSLinuxAMD64)
+			marks := NewDropping(rows, rows, domain.OSLinuxAMD64)
 
 			require.ErrorIs(t, marks.MarkDropped(t.Context(), tc.ns), tc.err)
 
@@ -140,7 +141,7 @@ func TestMarkDropped_AMarkStaysUntilTheArrowIsNeeded(
 	t *testing.T,
 ) {
 	rows := newShelf(t)
-	marks := New(rows, rows, domain.OSLinuxAMD64)
+	marks := NewDropping(rows, rows, domain.OSLinuxAMD64)
 	require.NoError(t, marks.MarkDropped(t.Context(), library))
 	rows.refused = assert.AnError
 
@@ -174,7 +175,8 @@ func TestKeepNamed(
 		want    []domain.Namespace
 		err     error
 	}{
-		{"a tool, in every version", domain.Target{Tools: naming(library)}, domain.OSLinuxAMD64, nil, []domain.Namespace{server}, nil},
+		{"a tool, in the version it names", domain.Target{Tools: naming(library)}, domain.OSLinuxAMD64, nil, []domain.Namespace{older, server}, nil},
+		{"a tool, in any version", domain.Target{Tools: naming(library.BareNamespace())}, domain.OSLinuxAMD64, nil, []domain.Namespace{server}, nil},
 		{"a service", domain.Target{Services: naming(server)}, domain.OSLinuxAMD64, nil, []domain.Namespace{library, older}, nil},
 		{"on another system", domain.Target{Tools: naming(library)}, domain.OSWindowsAMD64, nil, all, nil},
 		{"nothing", domain.Target{}, domain.OSLinuxAMD64, nil, all, nil},
@@ -185,11 +187,11 @@ func TestKeepNamed(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			rows := newShelf(t)
-			marks := New(rows, rows, domain.OSLinuxAMD64)
+			marks := NewDropping(rows, rows, domain.OSLinuxAMD64)
 			markAll(t, marks, all)
 			rows.refused = tc.refused
 
-			err := marks.KeepNamed(t.Context(), domain.Arrow{Targets: map[domain.OS]domain.Target{tc.os: tc.target}})
+			err := marks.KeepNamed(t.Context(), domain.Arrow{InstalledAt: time.Unix(1, 0), Targets: map[domain.OS]domain.Target{tc.os: tc.target}})
 
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.want, rows.dropped(t))
@@ -206,4 +208,17 @@ func markAll(
 	for _, ns := range all {
 		require.NoError(t, marks.MarkDropped(t.Context(), ns))
 	}
+}
+
+func TestKeepNamed_AnArrowThatIsNotInstalledNeedsNothing(
+	t *testing.T,
+) {
+	rows := newShelf(t)
+	marks := NewDropping(rows, rows, domain.OSLinuxAMD64)
+	require.NoError(t, marks.MarkDropped(t.Context(), server))
+	naming := domain.Target{Tools: []domain.DependencyEdge{{Namespace: server}}}
+
+	require.NoError(t, marks.KeepNamed(t.Context(), domain.Arrow{Targets: map[domain.OS]domain.Target{domain.OSLinuxAMD64: naming}}))
+
+	assert.Equal(t, []domain.Namespace{server}, rows.dropped(t))
 }

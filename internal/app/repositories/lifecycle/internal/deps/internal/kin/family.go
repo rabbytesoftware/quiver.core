@@ -8,6 +8,5 @@ type Family struct {
 	Joining  Joining
 	Keeping  Keeping
 	Removal  Removal
-	Retiring Retiring
 	Dropping Dropping
 }

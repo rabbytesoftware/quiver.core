@@ -56,6 +56,7 @@ type updater struct {
 
 	targets  Targets
 	services Services
+	drops    Drops
 }
 
 func NewUpdater(
@@ -68,6 +69,7 @@ func NewUpdater(
 	services Services,
 	extensions Extensions,
 	manifests Manifests,
+	drops Drops,
 ) Updater {
 	return &updater{
 		updatePlanner: &updatePlanner{
@@ -76,6 +78,7 @@ func NewUpdater(
 		},
 		targets:  targets,
 		services: services,
+		drops:    drops,
 	}
 }
 
@@ -213,7 +216,7 @@ func (u *updater) stageAndBegin(
 	current *domain.Arrow,
 	target manifest.Fetched,
 ) (began bool, err error) {
-	staged, err := u.arrow.StageTarget(ctx, job.Namespace, target)
+	staged, err := u.stage(ctx, job.Namespace, current, target)
 	if err != nil {
 		return false, fmt.Errorf("update: %w", err)
 	}

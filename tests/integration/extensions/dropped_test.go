@@ -49,6 +49,7 @@ func (s *ExtensionsSuite) TestExtensions_WhatAnUpdateDroppedWhileItWasBusyGoesAt
 	s.release("ext-app", "v1.1.0", libraryOffering("v1.1.0", "mark"))
 	s.finish(app, "update")
 	s.add(another)
+	s.finish(another, "install")
 	s.add(wanted)
 	s.Equal(string(domain.ArrowStateUpdating), s.detail(dropped).State)
 

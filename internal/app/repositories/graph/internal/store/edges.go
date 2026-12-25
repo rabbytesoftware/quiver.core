@@ -39,11 +39,6 @@ type DepEdgeStore interface {
 		ctx context.Context,
 		toNs string,
 	) ([]DepEdgeRow, error)
-
-	HasAnyDependents(
-		ctx context.Context,
-		toNs, excludeFromNs string,
-	) (bool, error)
 }
 
 type depEdgeStore struct {
@@ -112,16 +107,4 @@ func (s *depEdgeStore) EdgesToBare(
 		Where("to_namespace = ?", toNs).
 		Find(&rows).Error
 	return rows, err
-}
-
-func (s *depEdgeStore) HasAnyDependents(
-	ctx context.Context,
-	toNs, excludeFromNs string,
-) (bool, error) {
-	var count int64
-	err := s.db.WithContext(ctx).Model(&DepEdgeRow{}).
-		Where("to_namespace = ? AND from_namespace != ?", toNs, excludeFromNs).
-		Limit(1).
-		Count(&count).Error
-	return count > 0, err
 }

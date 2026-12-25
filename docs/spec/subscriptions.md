@@ -52,7 +52,7 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 |---|---|---|---|
 | `arrow.added.*` | `projectAdded` | `OnArrowAdded` | Read-model write + `hub.BroadcastArrow` (upserted) |
 | `arrow.advanced.*` | `projectUpdated` | `OnArrowUpdated` | Read-model write + broadcast |
-| `arrow.manifest_refreshed.*` | `projectUpdated` | `OnArrowUpdated` | Read-model write + broadcast. This one, `arrow.added.*` and `arrow.advanced.*` then end the `Dropped` mark of what the manifest names |
+| `arrow.manifest_refreshed.*` | `projectUpdated` | `OnArrowUpdated` | Read-model write + broadcast. This one, `arrow.added.*`, `arrow.advanced.*` and `arrow.installed.*` then end the `Dropped` mark of what an installed arrow names |
 | `arrow.installed.*` | `projectInstallStamp` | — | Read-model write (stamps `InstalledAt`) + broadcast |
 | `arrow.uninstalled.*` | `projectInstallStamp` | — | Read-model write (clears `InstalledAt`) + broadcast |
 | `arrow.available_checked.*` | `projectVersionCheck` | — | Read-model write (`Available`) + broadcast |

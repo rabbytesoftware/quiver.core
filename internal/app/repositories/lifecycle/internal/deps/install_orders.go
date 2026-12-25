@@ -2,6 +2,7 @@ package deps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -26,7 +27,7 @@ func (o *installOrders) PrepareOrders(
 	if err != nil {
 		return nil, fmt.Errorf("install: resolve deps: %w", err)
 	}
-	orders, err := o.OrdersOf(ctx, job, namespacesOf(plan))
+	orders, err := o.ordersOfThose(ctx, job, namespacesOf(plan), needsFiles)
 	if err != nil {
 		return nil, fmt.Errorf("install: %w", err)
 	}
@@ -43,9 +44,47 @@ func (o *installOrders) PrepareOrders(
 func (o *installOrders) OrdersOf(
 	ctx context.Context,
 	job downloadjob.Job,
-	declared []domain.Namespace,
+	diff models.DepDiff,
 ) ([]domainRuntime.RunOrder, error) {
-	return o.ordersOfThose(ctx, job, declared, needsFiles)
+	gained, err := o.gainedBy(ctx, diff)
+	if err != nil {
+		return nil, err
+	}
+	return o.ordersOfThose(ctx, job, gained, needsFiles)
+}
+
+func (o *installOrders) gainedBy(
+	ctx context.Context,
+	diff models.DepDiff,
+) (gained []domain.Namespace, err error) {
+	for _, edge := range diff.Added {
+		gained = append(gained, edge.Identity())
+	}
+	for _, changed := range diff.Constrained {
+		isMet, err := o.isMet(ctx, changed.After())
+		if err != nil {
+			return nil, err
+		}
+		if isMet {
+			continue
+		}
+		gained = append(gained, changed.After())
+	}
+	return gained, nil
+}
+
+func (o *installOrders) isMet(
+	ctx context.Context,
+	declared domain.Namespace,
+) (bool, error) {
+	if declared.Ref() != "" {
+		return false, nil
+	}
+	_, err := o.arrow.ResolveCatalogued(ctx, declared)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (o *installOrders) ordersOfThose(

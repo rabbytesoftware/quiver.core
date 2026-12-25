@@ -1,4 +1,4 @@
-package arrow
+package settle
 
 import (
 	"context"
@@ -7,12 +7,10 @@ import (
 )
 
 type Drops interface {
-	MarkDropped(
+	Arm()
+	Restore(
 		ctx context.Context,
-		ns domain.Namespace,
-	) error
-	MarkNeeded(
-		ctx context.Context,
-		ns domain.Namespace,
+		parent domain.Namespace,
+		installed *domain.Arrow,
 	) error
 }

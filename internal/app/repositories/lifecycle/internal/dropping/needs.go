@@ -7,9 +7,8 @@ import (
 )
 
 type Needs interface {
-	HasDependents(
+	GetDependents(
 		ctx context.Context,
 		ns domain.Namespace,
-		excludeNs domain.Namespace,
-	) (bool, error)
+	) ([]domain.Namespace, error)
 }

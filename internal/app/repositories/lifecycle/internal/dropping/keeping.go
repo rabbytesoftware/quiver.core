@@ -6,9 +6,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type Versions interface {
-	Versions(
+type Keeping interface {
+	IsWanted(
 		ctx context.Context,
-		ns domain.Namespace,
-	) ([]domain.Arrow, error)
+		arrow domain.Arrow,
+	) (bool, error)
 }

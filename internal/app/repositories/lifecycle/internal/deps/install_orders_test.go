@@ -194,6 +194,13 @@ func (r *kinRecord) MarkParent(
 	return r.markErr
 }
 
+func (r *kinRecord) IsWanted(
+	_ context.Context,
+	arrow domain.Arrow,
+) (bool, error) {
+	return arrow.UserInstalled, r.refusal
+}
+
 func extending(
 	ns domain.Namespace,
 ) *domain.Arrow {

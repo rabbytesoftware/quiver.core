@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -57,89 +56,6 @@ func (r *Removal) RemoveWithParent(
 		return fmt.Errorf("uninstall: %w", err)
 	}
 	return r.finish(ctx, parent, func(ctx context.Context) error { return r.removeInTurn(ctx, parent, mayGo, leave) })
-}
-
-func (r *Removal) RetireUnneeded(
-	ctx context.Context,
-	ns domain.Namespace,
-	isUnneeded func(
-		ctx context.Context,
-	) (bool, error),
-	leave func(
-		ctx context.Context,
-	) error,
-) error {
-	err := r.finish(ctx, ns, func(ctx context.Context) error { return r.retireNow(ctx, ns, isUnneeded, leave) })
-	if _, isBusy := errors.AsType[*apperrors.FamilyBusyError](err); !isBusy {
-		return err
-	}
-	isAdmitted := r.running.Go(context.WithoutCancel(ctx), func(ctx context.Context) {
-		r.retireLater(ctx, ns, isUnneeded, leave)
-	})
-	if !isAdmitted {
-		return fmt.Errorf("retire %s: %w", ns, apperrors.ErrInterrupted)
-	}
-	return fmt.Errorf("%s goes once its family is free: %w", ns, err)
-}
-
-func (r *Removal) retireNow(
-	ctx context.Context,
-	ns domain.Namespace,
-	isUnneeded func(
-		ctx context.Context,
-	) (bool, error),
-	leave func(
-		ctx context.Context,
-	) error,
-) error {
-	done, _, err := r.turns.TakeToUninstall(ns)
-	if err != nil {
-		return err
-	}
-	return retireInTurn(ctx, done, isUnneeded, leave)
-}
-
-func (r *Removal) retireLater(
-	ctx context.Context,
-	ns domain.Namespace,
-	isUnneeded func(
-		ctx context.Context,
-	) (bool, error),
-	leave func(
-		ctx context.Context,
-	) error,
-) {
-	done, err := r.turns.AwaitToUninstall(ctx, ns, waitOnly)
-	if err == nil {
-		err = retireInTurn(ctx, done, isUnneeded, leave)
-	}
-	if err != nil {
-		slog.WarnContext(ctx, "retire a dependency: it stays", "ns", ns, "err", err)
-	}
-}
-
-func waitOnly(
-	context.Context,
-) error {
-	return nil
-}
-
-func retireInTurn(
-	ctx context.Context,
-	done func(),
-	isUnneeded func(
-		ctx context.Context,
-	) (bool, error),
-	leave func(
-		ctx context.Context,
-	) error,
-) error {
-	defer done()
-	unneeded, err := isUnneeded(ctx)
-	if err != nil || !unneeded {
-		return err
-	}
-	return leave(ctx)
 }
 
 func (r *Removal) finish(

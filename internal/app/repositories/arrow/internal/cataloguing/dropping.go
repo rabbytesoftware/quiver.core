@@ -1,4 +1,4 @@
-package dropping
+package cataloguing
 
 import (
 	"context"
@@ -20,7 +20,7 @@ type Dropping struct {
 	platform domain.OS
 }
 
-func New(
+func NewDropping(
 	versions Versions,
 	axArrow asynx.Asynx[domain.Arrow],
 	platform domain.OS,
@@ -76,25 +76,28 @@ func (d *Dropping) KeepNamed(
 	ctx context.Context,
 	arrow domain.Arrow,
 ) error {
+	if arrow.InstalledAt.IsZero() {
+		return nil
+	}
 	target := arrow.Targets[d.platform]
 	failures := []error{}
 	for _, edge := range slices.Concat(target.Tools, target.Services) {
-		failures = append(failures, d.keepVersions(ctx, edge.Namespace))
+		failures = append(failures, d.keepVersions(ctx, edge))
 	}
 	return errors.Join(failures...)
 }
 
 func (d *Dropping) keepVersions(
 	ctx context.Context,
-	named domain.Namespace,
+	named domain.DependencyEdge,
 ) error {
-	rows, err := d.versions.Versions(ctx, named.BareNamespace())
+	rows, err := d.versions.Versions(ctx, named.Namespace.BareNamespace())
 	if err != nil {
-		return fmt.Errorf("read the versions of %s: %w", named, err)
+		return fmt.Errorf("read the versions of %s: %w", named.Namespace, err)
 	}
 	failures := []error{}
 	for _, row := range rows {
-		if !row.Dropped {
+		if !row.Dropped || !named.Means(row.Namespace) {
 			continue
 		}
 		failures = append(failures, unlessGone(d.MarkNeeded(ctx, row.Namespace)))

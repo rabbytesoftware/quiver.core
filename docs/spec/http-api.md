@@ -176,7 +176,7 @@ The Arrow resource manages catalog entries: registration, version checks, manife
 | GET | `/arrow/{ns}` | Get full detail for a single arrow (or upgrade to WS) | Sync |
 | GET | `/arrow/{ns}/manifest` | Get the manifest as its author wrote it | Sync |
 | GET | `/arrow/{ns}/readme` | Get the manifest's prose | Sync |
-| GET | `/arrow/{ns}/dependents` | List arrows that depend on this one | Sync |
+| GET | `/arrow/{ns}/dependents` | List arrows that depend on this one: on this selector when `{ns}` has one, on any otherwise | Sync |
 | GET | `/arrow/{ns}/dependencies` | Get the resolved dependency plan | Sync |
 | GET | `/arrow/{ns}/channels` | List the channels the repository publishes | Sync |
 | GET | `/arrow/{ns}/usage` | Measure the arrow's folder now | Sync |

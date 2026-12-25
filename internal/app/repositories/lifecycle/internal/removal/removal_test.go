@@ -11,9 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -294,63 +292,4 @@ func TestDrain_ReportsARemovalThatDoesNotEnd(
 		close(deaf)
 		require.NoError(t, <-answer)
 	})
-}
-
-func TestRetireUnneeded(
-	t *testing.T,
-) {
-	for _, isUnneeded := range []bool{true, false} {
-		family := newFamily()
-		removing := family.removal()
-
-		look := func(context.Context) (bool, error) { return isUnneeded, nil }
-		require.NoError(t, removing.RetireUnneeded(t.Context(), server, look, family.leave))
-
-		require.NoError(t, removing.Drain(t.Context()))
-		assert.Equal(t, isUnneeded, len(family.recorded()) == 1)
-	}
-}
-
-func TestRetireUnneeded_WaitsForTheTurnAndLooksThen(
-	t *testing.T,
-) {
-	family := newFamily()
-	turns := parentturn.New(family, family)
-	removing := family.removalInTurn(turns)
-	done, _, err := turns.Enter(t.Context(), downloadjob.Job{ID: "u", Namespace: server, Verb: downloadjob.VerbUpdate})
-	require.NoError(t, err)
-	looked := make(chan struct{})
-	isUnneeded := func(context.Context) (bool, error) {
-		close(looked)
-		return true, nil
-	}
-
-	require.ErrorIs(t, removing.RetireUnneeded(t.Context(), server, isUnneeded, family.leave), apperrors.ErrStateViolation)
-	assert.Empty(t, looked)
-	assert.Empty(t, family.recorded())
-	done()
-
-	<-looked
-	require.NoError(t, removing.Drain(t.Context()))
-	assert.Equal(t, []string{"leave"}, family.recorded())
-}
-
-func TestRetireUnneeded_AShutdownComesFirst(
-	t *testing.T,
-) {
-	family := newFamily()
-	turns := parentturn.New(family, family)
-	removing := family.removalInTurn(turns)
-	done, _, err := turns.Enter(t.Context(), downloadjob.Job{ID: "u", Namespace: server, Verb: downloadjob.VerbUpdate})
-	require.NoError(t, err)
-	defer done()
-	needed := func(context.Context) (bool, error) { return true, nil }
-	require.ErrorIs(t, removing.RetireUnneeded(t.Context(), server, needed, family.leave), apperrors.ErrStateViolation)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	require.Error(t, removing.Drain(ctx))
-	require.ErrorIs(t, removing.RetireUnneeded(t.Context(), server, needed, family.leave), apperrors.ErrInterrupted)
-
-	assert.Empty(t, family.recorded())
 }

@@ -1,5 +1,7 @@
 package domain
 
+import "strings"
+
 type DepType string
 
 const (
@@ -27,4 +29,11 @@ func (e DependencyEdge) Selector() string {
 		return e.Constraint
 	}
 	return e.Namespace.Ref()
+}
+
+func (e DependencyEdge) Means(
+	ns Namespace,
+) bool {
+	selector := e.Selector()
+	return e.Namespace.BareNamespace() == ns.BareNamespace() && (selector == "" || strings.EqualFold(selector, ns.Ref()))
 }

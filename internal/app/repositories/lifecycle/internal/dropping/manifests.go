@@ -1,4 +1,4 @@
-package cleanup
+package dropping
 
 import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"

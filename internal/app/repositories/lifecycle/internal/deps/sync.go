@@ -18,10 +18,15 @@ func (d *deps) SyncTargetDeps(
 	target *domain.Arrow,
 ) error {
 	diff := d.plans.DiffDeps(current, target)
-	if len(diff.Added) > 0 || len(diff.Removed) > 0 {
-		if err := d.runtime.MarkOutdated(ctx, job.Namespace, edgesToNs(diff.Added), edgesToNs(diff.Removed)); err != nil {
-			return fmt.Errorf("mark outdated: %w", err)
-		}
+	gained, err := d.gainedBy(ctx, diff)
+	if err != nil {
+		return err
+	}
+	if len(gained)+len(diff.Lost()) > 0 {
+		err = d.runtime.MarkOutdated(ctx, job.Namespace, gained, diff.Lost())
+	}
+	if err != nil {
+		return fmt.Errorf("mark outdated: %w", err)
 	}
 
 	state, err := d.runtime.GetState(ctx, job.Namespace)
@@ -31,12 +36,13 @@ func (d *deps) SyncTargetDeps(
 	if state != domain.ArrowStateOutdated {
 		return nil
 	}
-	return d.syncDeps(ctx, job)
+	return d.syncDeps(ctx, job, target)
 }
 
 func (d *deps) syncDeps(
 	ctx context.Context,
 	job downloadjob.Job,
+	target *domain.Arrow,
 ) error {
 	rt, err := d.runtime.GetRuntime(ctx, job.Namespace)
 	if err != nil {
@@ -47,6 +53,9 @@ func (d *deps) syncDeps(
 	}
 	if rt.PendingDepSync == nil {
 		return nil
+	}
+	if _, err := d.family.Dropping.Mark(ctx, rt.PendingDepSync.RemovedDeps, target); err != nil {
+		return fmt.Errorf("sync deps: %w", err)
 	}
 
 	added := rt.PendingDepSync.AddedDeps
@@ -63,9 +72,6 @@ func (d *deps) syncDeps(
 		if err := d.installOneDep(ctx, job, identities[declared]); err != nil {
 			return err
 		}
-	}
-	if err := d.family.Dropping.Drop(ctx, rt.PendingDepSync.RemovedDeps); err != nil {
-		return fmt.Errorf("sync deps: %w", err)
 	}
 	return nil
 }
@@ -87,14 +93,4 @@ func (d *deps) ensureAddedDeps(
 		identities[depNs] = identity
 	}
 	return identities, nil
-}
-
-func edgesToNs(
-	edges []domain.DependencyEdge,
-) []domain.Namespace {
-	ns := make([]domain.Namespace, 0, len(edges))
-	for _, e := range edges {
-		ns = append(ns, e.Identity())
-	}
-	return ns
 }

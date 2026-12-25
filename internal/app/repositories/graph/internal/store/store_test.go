@@ -162,55 +162,6 @@ func TestEdgesToBare(t *testing.T) {
 	assert.Len(t, found, 2)
 }
 
-func TestHasAnyDependents_True(t *testing.T) {
-	s := newTestStore(t)
-	rows := []store.DepEdgeRow{
-		{
-			FromNamespace: "github.com/user/parent",
-			FromVersion:   "v1.0.0",
-			ToNamespace:   "github.com/user/dep",
-			ToVersion:     "v1.0.0",
-			Constraint:    "",
-			DepType:       "tool",
-		},
-	}
-	err := s.Save(context.Background(), "github.com/user/parent", "v1.0.0", rows)
-	require.NoError(t, err)
-
-	has, err := s.HasAnyDependents(context.Background(), "github.com/user/dep", "")
-	require.NoError(t, err)
-	assert.True(t, has)
-}
-
-func TestHasAnyDependents_False_WhenExcluded(t *testing.T) {
-	s := newTestStore(t)
-	rows := []store.DepEdgeRow{
-		{
-			FromNamespace: "github.com/user/parent",
-			FromVersion:   "v1.0.0",
-			ToNamespace:   "github.com/user/dep",
-			ToVersion:     "v1.0.0",
-			Constraint:    "",
-			DepType:       "tool",
-		},
-	}
-	err := s.Save(context.Background(), "github.com/user/parent", "v1.0.0", rows)
-	require.NoError(t, err)
-
-	// Exclude the only parent
-	has, err := s.HasAnyDependents(context.Background(), "github.com/user/dep", "github.com/user/parent")
-	require.NoError(t, err)
-	assert.False(t, has)
-}
-
-func TestHasAnyDependents_False_NoRows(t *testing.T) {
-	s := newTestStore(t)
-
-	has, err := s.HasAnyDependents(context.Background(), "github.com/user/nobody", "")
-	require.NoError(t, err)
-	assert.False(t, has)
-}
-
 func TestByDependency_NoRows(t *testing.T) {
 	s := newTestStore(t)
 

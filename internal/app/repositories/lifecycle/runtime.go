@@ -5,6 +5,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/dropping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/leftover"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/removal"
@@ -23,6 +24,7 @@ type Runtime interface {
 	service.Runtime
 	jobrunner.Runtime
 	leftover.Runtime
+	dropping.Runtime
 	ResumeRecovery(
 		ctx context.Context,
 	) (hasSettled bool, err error)

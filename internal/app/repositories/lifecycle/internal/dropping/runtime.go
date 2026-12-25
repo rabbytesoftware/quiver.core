@@ -1,4 +1,4 @@
-package retirement
+package dropping
 
 import (
 	"context"
@@ -6,14 +6,18 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type Runner interface {
-	BeginStop(
+type Runtime interface {
+	GetState(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (domain.ArrowState, error)
+	YieldNames(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	BeginUninstall(
+	RegainNames(
 		ctx context.Context,
 		ns domain.Namespace,
-		vars map[string]string,
+		from []domain.Namespace,
 	) error
 }

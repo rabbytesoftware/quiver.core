@@ -6,11 +6,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type Retiring interface {
-	IsWanted(
-		ctx context.Context,
-		arrow domain.Arrow,
-	) (bool, error)
+type Removal interface {
 	Retire(
 		ctx context.Context,
 		ns domain.Namespace,

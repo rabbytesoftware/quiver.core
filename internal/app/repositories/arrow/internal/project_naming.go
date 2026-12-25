@@ -10,7 +10,10 @@ import (
 func (r *reactions) projectNaming(
 	ctx context.Context,
 	arrow domain.Arrow,
-	react func(ctx context.Context, arrow domain.Arrow),
+	react func(
+		ctx context.Context,
+		arrow domain.Arrow,
+	),
 ) error {
 	if err := r.project(ctx, arrow, react); err != nil {
 		return err
@@ -19,4 +22,10 @@ func (r *reactions) projectNaming(
 		return fmt.Errorf("catalog projection: what %s names: %w", arrow.Namespace, err)
 	}
 	return nil
+}
+
+func noReaction(
+	context.Context,
+	domain.Arrow,
+) {
 }

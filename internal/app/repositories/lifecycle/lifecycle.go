@@ -8,7 +8,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/admission"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/cleanup"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/dropping"
@@ -18,7 +17,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/leftover"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/removal"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retirement"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -136,15 +134,17 @@ func New(
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
 	held := holding.New(downloadsRoot)
-	settler := settle.New(arrow, runtime, targets, inFlight, held)
-	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, restore: settler.RestoreInterrupted, whileNothingBegins: turned.whileNothingBegins}
+	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, whileNothingBegins: turned.whileNothingBegins}
 	services := service.New(arrow, runtime, graph)
 	turns := parentturn.New(arrow, graph)
 	accepting := admission.New(arrow, runtime, graph, turns, domain.CurrentOS())
 	leaving := removal.New(runtime, runtime, runtime, graph, turns, withdrawing.Withdraw, withdrawing.requireNotInstalling)
 	keeps := keeping.New(arrow, runtime, graph, withdrawing.hasJob)
-	retiring := retirement.New(turned, keeps, leaving, withdrawing.Withdraw)
-	drops := dropping.New(arrow, library, runtime, graph, retiring)
+	drops := dropping.New(dropping.Sources{
+		Library: library, Rows: arrow, Runtime: runtime, Needs: graph, Keeping: keeps, Removal: leaving, Queue: queue, Manifests: held,
+	}, domain.CurrentOS())
+	settler := settle.New(arrow, runtime, targets, inFlight, held, drops)
+	withdrawing.restore = settler.RestoreInterrupted
 	dependencies := deps.New(arrow, turned, services, deps.Family{
 		Plans:    graph,
 		Needs:    graph,
@@ -153,23 +153,22 @@ func New(
 		Joining:  accepting,
 		Keeping:  keeps,
 		Removal:  leaving,
-		Retiring: retiring,
 		Dropping: drops,
 	}, settler.OnUpdateEnded)
 	stranding := admission.NewStranding(arrow, runtime, graph, domain.CurrentOS())
-	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, stranding, held)
+	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, stranding, held, drops)
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,
 	}
 	left := leftover.New(runtime, dependencies)
-	dropped := cleanup.New(library, queue, held, drops.LetGo, domain.CurrentOS())
 	settleRows := func(ctx context.Context) (hasSettled bool, err error) {
 		hasSettled, err = runtime.ResumeRecovery(ctx)
-		return hasSettled, errors.Join(err, dropped.LookOnce(ctx))
+		return hasSettled, errors.Join(err, drops.Look(ctx))
 	}
 	jobs := jobrunner.New(queue, runtime, performers, held, turns, left.Lives, settleRows)
 	withdrawing.abandon, withdrawing.running = jobs.Abandon, left.Running
+	drops.OnArmed(jobs.Wake)
 	open := &openJobs{queue: queue, runtime: runtime}
 	return &lifecycle{
 		enqueuer: &enqueuer{

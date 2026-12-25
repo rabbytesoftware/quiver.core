@@ -331,3 +331,67 @@ func listing(
 		return assert.AnError
 	}
 }
+
+type armedDropping struct {
+	armed int
+}
+
+func (a *armedDropping) Arm() {
+	a.armed++
+}
+
+func (a *armedDropping) Mark(
+	context.Context,
+	[]domain.Namespace,
+	*domain.Arrow,
+) ([]domain.Namespace, error) {
+	return nil, nil
+}
+
+func TestOnRuntimeEnded_AMarkedDependencyIsLeftToTheLook(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		method string
+		marked bool
+		armed  int
+		begun  []domain.Namespace
+	}{
+		{"a stop of a marked one", domain.MethodStop, true, 1, nil},
+		{"a stop of another", domain.MethodStop, false, 0, []domain.Namespace{neededNoMore}},
+		{"an update of a marked one", domain.MethodUpdate, true, 1, nil},
+		{"an uninstall of a marked one", domain.MethodUninstall, true, 0, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var begun []domain.Namespace
+			looking := &armedDropping{}
+			uc := unneededDependency(&begun, unneededCase{})
+			uc.deps.family.Dropping = looking
+			uc.arrow.(*mocks.MockArrow).GetFn = markedAs(tc.marked)
+
+			uc.onRuntimeEnded(t.Context(), domainRuntime.ArrowRuntime{
+				Ref: neededNoMore, State: domain.ArrowStateReady,
+				LastReturn: &domainRuntime.Return{Method: tc.method, Outcome: domainRuntime.ExecutionOutcomeFailed},
+			})
+
+			assert.Equal(t, tc.armed, looking.armed)
+			assert.Equal(t, tc.begun, begun)
+		})
+	}
+}
+
+func markedAs(
+	dropped bool,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: ns, Dropped: dropped}, nil
+	}
+}

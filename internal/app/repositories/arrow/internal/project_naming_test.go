@@ -32,7 +32,8 @@ func TestProjectNaming_WhatAnArrowNamesIsKeptOnceItsRowIsWritten(
 		{"an arrow that advances", "arrow.advanced.", nil, []string{"row", "names"}},
 		{"a manifest that is staged", "arrow.manifest_refreshed.", nil, []string{"row", "names"}},
 		{"a row that can't be written", "arrow.added.", assert.AnError, []string{"row"}},
-		{"another change", "arrow.installed.", nil, []string{"row"}},
+		{"an arrow that is installed", "arrow.installed.", nil, []string{"row", "names"}},
+		{"another change", "arrow.last_used.", nil, []string{"row"}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, happenedOn(t, tc)) })
@@ -47,11 +48,17 @@ func happenedOn(
 	axArrow := newTestAsynxArrow(t)
 	t.Cleanup(func() { assert.NoError(t, axArrow.Shutdown(context.Background())) })
 	happened := make(chan string, 2)
-	store := &arrowStoreMocks.MockCQRS{ProjectFn: func(context.Context, domain.Arrow) error {
+	store := &arrowStoreMocks.MockCQRS{ProjectFn: func(
+		context.Context,
+		domain.Arrow,
+	) error {
 		happened <- "row"
 		return tc.write
 	}}
-	keep := func(context.Context, domain.Arrow) error {
+	keep := func(
+		context.Context,
+		domain.Arrow,
+	) error {
 		happened <- "names"
 		return nil
 	}
@@ -76,12 +83,22 @@ func TestProjectNaming_WhatCannotBeKeptIsTriedAgain(
 	snapshots, err := sqlite.NewSnapshotStore(":memory:")
 	require.NoError(t, err)
 	answers, failed, kept := []error{assert.AnError}, make(chan error, 1), make(chan domain.Namespace, 1)
-	onFailure := func(_ context.Context, _ asynxModels.Event[domain.Arrow], failure error, _ int) { failed <- failure }
+	onFailure := func(
+		_ context.Context,
+		_ asynxModels.Event[domain.Arrow],
+		failure error,
+		_ int,
+	) {
+		failed <- failure
+	}
 	axArrow, err := bind.Build(asynx.New[domain.Arrow]().
 		WithDeliveryErrorHandler(onFailure).WithEventStore(events).WithSnapshotStore(snapshots), events, snapshots)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, axArrow.Shutdown(context.Background())) })
-	keep := func(_ context.Context, arrow domain.Arrow) error {
+	keep := func(
+		_ context.Context,
+		arrow domain.Arrow,
+	) error {
 		if len(answers) == 0 {
 			kept <- arrow.Namespace
 			return nil

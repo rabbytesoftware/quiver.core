@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	"gorm.io/gorm"
 
@@ -211,11 +210,20 @@ func (g *graphService) HasDependents(
 	ns domain.Namespace,
 	excludeNs domain.Namespace,
 ) (bool, error) {
-	return g.edgeStore.HasAnyDependents(
-		ctx,
-		ns.BareNamespace().String(),
-		excludeNs.BareNamespace().String(),
-	)
+	rows, err := g.edgesTo(ctx, ns)
+	excluded := excludeNs.BareNamespace().String()
+	return slices.ContainsFunc(rows, func(row store.DepEdgeRow) bool { return row.FromNamespace != excluded }), err
+}
+
+func (g *graphService) edgesTo(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]store.DepEdgeRow, error) {
+	rows, err := g.edgeStore.EdgesToBare(ctx, ns.BareNamespace().String())
+	if err != nil {
+		return nil, fmt.Errorf("edges to %s: %w", ns, err)
+	}
+	return slices.DeleteFunc(rows, func(row store.DepEdgeRow) bool { return !namesVersion(row, ns) }), nil
 }
 
 func (g *graphService) Orphans(
@@ -246,17 +254,20 @@ func (g *graphService) GetDependents(
 	ctx context.Context,
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
-	rows, err := g.edgeStore.EdgesToBare(ctx, ns.BareNamespace().String())
+	rows, err := g.edgesTo(ctx, ns)
 	if err != nil {
 		return nil, err
 	}
+	return dependentsOf(rows), nil
+}
 
-	var dependents []domain.Namespace
+func dependentsOf(
+	rows []store.DepEdgeRow,
+) (dependents []domain.Namespace) {
 	for _, row := range rows {
 		dependents = append(dependents, domain.Namespace(row.FromNamespace).WithRef(row.FromVersion))
 	}
-
-	return dependents, nil
+	return dependents
 }
 
 func (g *graphService) Services(
@@ -278,25 +289,19 @@ func (g *graphService) ServiceDependents(
 	ctx context.Context,
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
-	rows, err := g.edgeStore.EdgesToBare(ctx, ns.BareNamespace().String())
+	rows, err := g.edgesTo(ctx, ns)
 	if err != nil {
 		return nil, fmt.Errorf("service dependents of %s: %w", ns, err)
 	}
-	rows = slices.DeleteFunc(rows, func(row store.DepEdgeRow) bool {
-		return row.DepType != string(domain.ServiceDep) || !namesVersion(row, ns.Ref())
-	})
-	dependents := make([]domain.Namespace, len(rows))
-	for i, row := range rows {
-		dependents[i] = domain.Namespace(row.FromNamespace).WithRef(row.FromVersion)
-	}
-	return dependents, nil
+	isTool := func(row store.DepEdgeRow) bool { return row.DepType != string(domain.ServiceDep) }
+	return dependentsOf(slices.DeleteFunc(rows, isTool)), nil
 }
 
 func namesVersion(
 	row store.DepEdgeRow,
-	ref string,
+	ns domain.Namespace,
 ) bool {
-	return row.ToVersion == "" || strings.EqualFold(row.ToVersion, ref)
+	return ns.Ref() == "" || domain.DependencyEdge{Namespace: ns.BareNamespace(), Constraint: row.ToVersion}.Means(ns)
 }
 
 func (g *graphService) SyncDependencies(
@@ -365,13 +370,13 @@ func (g *graphService) DiffDeps(
 		if !exists {
 			continue
 		}
-		if oldEdge.Constraint == newEdge.Constraint {
+		if oldEdge.Selector() == newEdge.Selector() {
 			continue
 		}
 		constrained = append(constrained, ConstrainedDep{
 			Namespace:     bare,
-			OldConstraint: oldEdge.Constraint,
-			NewConstraint: newEdge.Constraint,
+			OldConstraint: oldEdge.Selector(),
+			NewConstraint: newEdge.Selector(),
 		})
 	}
 

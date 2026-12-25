@@ -60,14 +60,23 @@ func orphanFixture(parent domain.Namespace, pending *domainRuntime.DepSyncInfo) 
 	return newUC(a, rt, g), &uninstalled
 }
 
-// A dependency a target dropped, declared with its commit in another case
-// than the catalog holds, is still uninstalled as an orphan.
-func TestRuntimeSyncDeps_RemovedCommitDepInAnotherCase_IsUninstalled(t *testing.T) {
+func TestRuntimeSyncDeps_RemovedCommitDepInAnotherCase_IsOnlyMarked(
+	t *testing.T,
+) {
 	uc, uninstalled := orphanFixture(rollingRow, &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{declaredCommitDep}})
+	marked := []domain.Namespace{}
+	uc.arrow.(*mocks.MockArrow).MarkDroppedFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		marked = append(marked, ns)
+		return nil
+	}
 
 	require.NoError(t, uc.syncDeps(context.Background(), rollingRow))
 
-	assert.Equal(t, []domain.Namespace{cataloguedCommitDep}, *uninstalled)
+	assert.Equal(t, []domain.Namespace{cataloguedCommitDep}, marked)
+	assert.Empty(t, *uninstalled)
 }
 
 func TestRuntimeOnUninstallEnded_CommitDepInAnotherCase_IsUninstalled(

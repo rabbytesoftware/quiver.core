@@ -80,3 +80,32 @@ func TestNeedsParent_WhatCannotBeReadIsAnError(
 		})
 	}
 }
+
+func TestIsWanted(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		arrow   domain.Arrow
+		linked  []domain.Namespace
+		failing string
+		want    bool
+		err     error
+	}{
+		{"the person asked for it", domain.Arrow{UserInstalled: true}, nil, "extensions", true, nil},
+		{"an extension needs it", domain.Arrow{Namespace: server}, []domain.Namespace{maps}, "", true, nil},
+		{"nobody does", domain.Arrow{Namespace: server}, nil, "", false, nil},
+		{"that cannot be read", domain.Arrow{Namespace: server}, nil, "extensions", false, assert.AnError},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			family := newFamily()
+			family.linked, family.errors[tc.failing] = tc.linked, assert.AnError
+
+			wanted, err := family.keeping().IsWanted(t.Context(), tc.arrow)
+
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, tc.want, wanted)
+		})
+	}
+}

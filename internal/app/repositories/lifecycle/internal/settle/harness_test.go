@@ -11,7 +11,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/removal"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retirement"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -57,12 +56,12 @@ func newDetachedUC(
 		kept:    &mocks.Manifests{},
 		runtime: &beginning{MockRuntime: rt, begun: make(chan struct{}, 1)},
 	}
-	h.settler = New(a, rt, h.targets, h.commits, h.kept)
 	turns := parentturn.New(a, g)
 	accepting := admission.New(a, rt, g, turns, domain.CurrentOS())
 	keeps := keeping.New(a, rt, g, noJob)
 	leaving := removal.New(rt, rt, rt, g, turns, withdrawNothing, withdrawNothing)
-	retiring := retirement.New(rt, keeps, leaving, withdrawNothing)
+	drops := dropping.New(dropping.Sources{Library: a, Rows: a, Runtime: rt, Needs: g, Keeping: keeps, Removal: leaving}, domain.CurrentOS())
+	h.settler = New(a, rt, h.targets, h.commits, h.kept, drops)
 	h.deps = deps.New(a, rt, service.New(a, rt, g), deps.Family{
 		Brackets: h.targets,
 		Plans:    g,
@@ -71,11 +70,10 @@ func newDetachedUC(
 		Joining:  accepting,
 		Keeping:  keeps,
 		Removal:  leaving,
-		Retiring: retiring,
-		Dropping: dropping.New(a, a, rt, g, retiring),
+		Dropping: drops,
 	}, h.onUpdateEnded)
 	stranding := admission.NewStranding(a, rt, g, domain.CurrentOS())
-	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, stranding, h.kept)
+	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, stranding, h.kept, drops)
 	return h
 }
 

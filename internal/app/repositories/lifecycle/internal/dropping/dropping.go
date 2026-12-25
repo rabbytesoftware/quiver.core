@@ -4,127 +4,187 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
+	"slices"
+	"sync/atomic"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 type Dropping struct {
-	rows     Rows
-	marker   Marker
-	states   States
-	needs    Needs
-	retiring Retiring
+	Sources
+
+	platform domain.OS
+	isArmed  atomic.Bool
+	onArmed  func()
 }
 
 func New(
-	rows Rows,
-	marker Marker,
-	states States,
-	needs Needs,
-	retiring Retiring,
+	sources Sources,
+	platform domain.OS,
 ) *Dropping {
-	return &Dropping{rows: rows, marker: marker, states: states, needs: needs, retiring: retiring}
+	d := &Dropping{Sources: sources, platform: platform, onArmed: func() {}}
+	d.isArmed.Store(true)
+	return d
 }
 
-func (d *Dropping) Drop(
+func (d *Dropping) OnArmed(
+	react func(),
+) {
+	d.onArmed = react
+}
+
+func (d *Dropping) Arm() {
+	d.isArmed.Store(true)
+	d.onArmed()
+}
+
+func (d *Dropping) Mark(
 	ctx context.Context,
-	declared []domain.Namespace,
-) error {
-	marked := make([]domain.Namespace, 0, len(declared))
-	for _, dependency := range declared {
-		ns, err := d.mark(ctx, dependency)
-		if errors.Is(err, apperrors.ErrNotFound) {
+	lost []domain.Namespace,
+	target *domain.Arrow,
+) (dropped []domain.Namespace, err error) {
+	for _, declared := range lost {
+		ns, isLost, err := d.mark(ctx, declared, target)
+		if err != nil {
+			return dropped, fmt.Errorf("drop %s: %w", declared, err)
+		}
+		if !isLost {
 			continue
 		}
-		if err != nil {
-			return fmt.Errorf("drop %s: %w", dependency, err)
-		}
-		marked = append(marked, ns)
+		dropped = append(dropped, ns)
 	}
-	for _, ns := range marked {
-		d.LetGo(ctx, ns, byNobodyElse)
-	}
-	return nil
+	return dropped, nil
 }
 
 func (d *Dropping) mark(
 	ctx context.Context,
 	declared domain.Namespace,
-) (domain.Namespace, error) {
-	ns, err := d.rows.ResolveCatalogued(ctx, declared)
-	if err != nil {
-		return "", err
+	target *domain.Arrow,
+) (ns domain.Namespace, isLost bool, err error) {
+	ns, err = d.Rows.ResolveCatalogued(ctx, declared)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return "", false, nil
 	}
-	return ns, d.marker.MarkDropped(ctx, ns)
-}
-
-func byNobodyElse(
-	context.Context,
-) (bool, error) {
-	return false, nil
-}
-
-func (d *Dropping) LetGo(
-	ctx context.Context,
-	ns domain.Namespace,
-	isNamed func(
-		ctx context.Context,
-	) (bool, error),
-) {
-	isDropped := func(ctx context.Context) (bool, error) { return d.isDropped(ctx, ns, isNamed) }
-	if err := d.letGo(ctx, ns, isDropped); err != nil {
-		slog.InfoContext(ctx, "let go of what an update dropped: looked at again at the next start", "ns", ns, "err", err)
+	if err != nil || target.Targets[d.platform].Needs(ns) {
+		return ns, false, err
 	}
+	return ns, true, d.Library.MarkDropped(ctx, ns)
 }
 
-func (d *Dropping) letGo(
+func (d *Dropping) Yield(
 	ctx context.Context,
-	ns domain.Namespace,
-	isDropped func(
-		ctx context.Context,
-	) (bool, error),
+	dropped []domain.Namespace,
 ) error {
-	dropped, err := isDropped(ctx)
+	for _, ns := range dropped {
+		if err := d.yield(ctx, ns); err != nil {
+			return fmt.Errorf("make way for what replaces %s: %w", ns, err)
+		}
+	}
+	return nil
+}
+
+func (d *Dropping) yield(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	isDropped, err := d.isDropped(ctx, ns)
+	if err != nil || !isDropped {
+		return err
+	}
+	return d.Runtime.YieldNames(ctx, ns)
+}
+
+func (d *Dropping) Restore(
+	ctx context.Context,
+	parent domain.Namespace,
+	installed *domain.Arrow,
+) error {
+	rows, err := d.rows(ctx)
 	if err != nil {
 		return err
 	}
-	if !dropped {
-		return d.marker.MarkNeeded(ctx, ns)
+	failures := []error{}
+	for _, row := range rows {
+		if !installed.Targets[d.platform].Needs(row.Namespace) {
+			continue
+		}
+		failures = append(failures, d.Runtime.RegainNames(ctx, row.Namespace, append(siblingsOf(rows, row.Namespace), parent)))
 	}
-	state, err := d.states.GetState(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("state of %s: %w", ns, err)
+	return errors.Join(failures...)
+}
+
+func siblingsOf(
+	rows []models.VersionView,
+	ns domain.Namespace,
+) (siblings []domain.Namespace) {
+	for _, row := range rows {
+		if row.Namespace == ns || row.Namespace.BareNamespace() != ns.BareNamespace() {
+			continue
+		}
+		siblings = append(siblings, row.Namespace)
 	}
-	if !state.IsInstalled() {
-		return nil
-	}
-	return d.retiring.Retire(ctx, ns, state, isDropped)
+	return siblings
 }
 
 func (d *Dropping) isDropped(
 	ctx context.Context,
 	ns domain.Namespace,
-	isNamed func(
-		ctx context.Context,
-	) (bool, error),
 ) (bool, error) {
-	arrow, err := d.rows.Get(ctx, ns)
+	arrow, err := d.Rows.Get(ctx, ns)
 	if err != nil {
 		return false, fmt.Errorf("read %s: %w", ns, err)
 	}
-	wanted, err := d.retiring.IsWanted(ctx, *arrow)
+	if !arrow.Dropped {
+		return false, nil
+	}
+	wanted, err := d.Keeping.IsWanted(ctx, *arrow)
 	if err != nil || wanted {
 		return false, err
 	}
-	named, err := d.needs.HasDependents(ctx, ns, "")
+	named, err := d.isNamed(ctx, ns)
+	return err == nil && !named, err
+}
+
+func (d *Dropping) isNamed(
+	ctx context.Context,
+	ns domain.Namespace,
+) (bool, error) {
+	dependents, err := d.Needs.GetDependents(ctx, ns)
 	if err != nil {
 		return false, fmt.Errorf("who needs %s: %w", ns, err)
 	}
-	if named {
-		return false, nil
+	rows, err := d.rows(ctx)
+	if err != nil {
+		return false, err
 	}
-	named, err = isNamed(ctx)
-	return err == nil && !named, err
+	for _, row := range rows {
+		if !row.Metadata.Targets[d.platform].Needs(ns) {
+			continue
+		}
+		dependents = append(dependents, row.Namespace)
+	}
+	return slices.ContainsFunc(dependents, func(dependent domain.Namespace) bool { return d.isHere(ctx, dependent) }), nil
+}
+
+func (d *Dropping) isHere(
+	ctx context.Context,
+	ns domain.Namespace,
+) bool {
+	state, err := d.Runtime.GetState(ctx, ns)
+	return err != nil || state.IsInstalled() || state == domain.ArrowStateInstalling
+}
+
+func (d *Dropping) rows(
+	ctx context.Context,
+) (rows []models.VersionView, err error) {
+	arrows, err := d.Library.List(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("look for what an update dropped: %w", err)
+	}
+	for _, arrow := range arrows {
+		rows = append(rows, arrow.Versions...)
+	}
+	return rows, nil
 }
