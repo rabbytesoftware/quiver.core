@@ -152,3 +152,6 @@ internal/app/repositories/arrow/arrow.go `Shutdown`, at 8dcc8f06 (claude/atlanti
 Wrong: star checks are no longer ended or waited for at shutdown. At 9dec152c and 62dbe360, `Shutdown` called `StopCheckingStars` with half of the time left: no new check started, running ones were ended and recorded nothing. The merge of the stars into `versioncheck` keeps none of it: `CheckStale` and `CheckVersionNow` start `go c.check(context.WithoutCancel(ctx), arrow)` that nothing tracks, and `checkStars` can ask the host and write rows after `Shutdown` returned. The tests of that behaviour are gone too (`TestShutdown_AStarCheckThatDoesNotEndLeavesHalfTheTimeToDrain`, `TestStopCheckingStars_EndsACheckTheHostHolds`).
 
 Right: `Shutdown` starts no other check, ends the running ones and waits for them within its share, as before, with a test for it; docs say so again.
+
+## 02:12Z
+109cbd34: internal/app/repositories/arrow/arrow_test.go:1829, `TestShutdown_WhatDoesNotEndLeavesHalfTheTimeToDrain` nests 4 levels (loop, t.Run closure, synctest closure); the limit in a test is 3. Move the body of the `t.Run` closure into a named helper. The shutdown fix itself reads right.
