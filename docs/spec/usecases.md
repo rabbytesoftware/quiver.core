@@ -90,6 +90,14 @@ Four methods watch the versions of installed rows:
 
 `MeasureUsage` counts an installed arrow's folder and stores nothing, and clients that ask at the same time share one count. `RecordUsage` counts by itself and stores the number when it changed. The container has it called after an `_install` or `_update` that succeeded (`arrow.KeepUsage`).
 
+**What the store answers about a host** (`internal/store`):
+
+- `CheckDrift` reads the refs live and not from the snapshot cache, since whoever calls it is already limited to one check per `arrows.version_check_ttl`. When the host can't answer it says so (`ok` is false), and nothing may be recorded then.
+- `NeedsVersionCheck` answers false, and no error, when the arrow has no row or was checked within that time.
+- `KnownAbsent` and `RecordAbsent` keep that a release has no manifest at a commit, so a version check stops offering it. `KnownAbsent` never asks the host.
+- `HeldChannels` and a view that answers from the vault ask the host behind the answer. `Stop` cancels those requests and waits for them, so none writes to the vault after a shutdown; `Wait` only waits.
+- `ResolveInstall` caches a manifest only when it is asked to (`CacheWhenAbsent`) and the identity has no row yet; `ResolveAdoption` caches nothing.
+
 ### 2.2 Runtime repository
 
 Public methods: `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `RuntimeExists`, `GetState`, `GetRuntime`, `ListenEnded`, `MarkOutdated`, `Forget`, `Start`, `Shutdown`, plus eight `OnRuntime*` callbacks (`Begun`, `Ended`, `Recovered`, `Detached`, `PIDRecorded`, `Outdated`, `OutdatedCleared`, `StepAdvanced`).

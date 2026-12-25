@@ -1825,9 +1825,18 @@ func TestShutdown_WhatDoesNotEndLeavesHalfTheTimeToDrain(
 		"a star check": holdAStarCheck,
 	}
 	for name, hold := range tests {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) { checkHalfTheTime(t, hold) })
-		})
+		t.Run(name, leavingHalfTheTime(hold))
+	}
+}
+
+func leavingHalfTheTime(
+	hold func(
+		folders *heldFolders,
+		axArrow *arrowMocks.AsynxArrow,
+	) arrowRepo.Arrow,
+) func(t *testing.T) {
+	return func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) { checkHalfTheTime(t, hold) })
 	}
 }
 
