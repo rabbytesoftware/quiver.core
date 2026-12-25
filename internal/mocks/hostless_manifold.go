@@ -27,3 +27,10 @@ func (*HostlessManifold) FreshSnapshot(
 ) (domain.RefSnapshot, error) {
 	return domain.RefSnapshot{}, ErrNoHost
 }
+
+func (*HostlessManifold) RepoMetadata(
+	_ context.Context,
+	_ domain.Namespace,
+) (domain.RepoMetadata, error) {
+	return domain.RepoMetadata{}, ErrNoHost
+}
