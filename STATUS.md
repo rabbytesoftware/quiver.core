@@ -1,5 +1,5 @@
-WORKING checked: ea90e808 claude/atlantis-corejoin-switch, downloads and switching complete; the checks of 8ace0a61 there run, the extensions are waited for
-2026-12-25T01:46:30Z
+WORKING PR5 ec65c96d claude/atlantis-corejoin-switch; the misc branch goes up, claude/atlantis-up-usage is at 390501a8 (8da8872a), ed8370c1 is next
+2026-12-25T01:58:05Z
 
 Report, code only.
 
@@ -95,6 +95,17 @@ A second reader read 42d87223..ea90e808: no serious fault, no behaviour lost. Af
 - The turn of a job uses internal/core/turn; the copy of it that came with the downloads is gone.
 - AGENTS.md names `RetireLeft`; versioning.md says that the CLI also waits when Core stops answering while it reads how the job ended.
 - For the downloads, not changed: with the special handling gone, an update of Core whose end was never written ends as `interrupted` at the next start, also when the new build runs. The adoption still sets the row right. By reading; not tried whether the end can be missed before `quiver self-update` shuts Core down.
+
+PR5: ec65c96d, on 8ace0a61
+- As ci.yml runs them: `make fmt` (gofumpt and goimports) leaves no diff; golangci-lint 2.12.1 `run ./...` over everything: 0 issues; gosec with the exclusions of the Makefile: 0 issues in 1496 files (7 excluded by path). Build, vet with and without the integration tag, and the tests of the touched packages (app, repositories, vault) pass.
+- `app.New` is split into the event stores (`openFacts`, facts.go) and the rest; `repositories.New` opens the catalog, the runtime, the search, the auth and the lifecycle each in a function of its own, one after the other (`inOrder`). A new part is one more of them.
+- The slips in the test files are mended, errStore of graph_test.go too, and the depth 4 of selector_test.go.
+- 8ace0a61, the commit before it: static checks clean, -race and tests/integration passed; its unit tests failed only for want of IPv6. Its test-coverage still runs.
+
+Misc up: claude/atlantis-up-usage 390501a8
+- 8da8872a merged on 9dec152c. The new search for what nobody named (`ResolveFoundManifest`, never clones) is built with the split store of this part: a second store over the same database with `manifold.Found`.
+- `keepusage` is `arrow.KeepUsage`, footprint.go reads with os.Lstat, its test has no case for Windows. No internal folder of a whole layer is left.
+- Build, vet, all unit tests and golangci-lint (new since 9dec152c): clean.
 
 The ledger, by the corrected note of 23:43Z, read at 526aa11d
 - The loop starts the sizer or the fetcher only for a job with nothing owed (`ledger.holds`) that nobody carries out; the fetcher only once the sizer is through; recovery writes before either begins. A writer whose entry was postponed returns without another write.
