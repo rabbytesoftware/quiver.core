@@ -1,10 +1,26 @@
-WORKING point 4, splitting by subject
-2026-12-25T23:22:44Z
+STOPPED 0b20e8b5e7b2051f7736b245ac65c0981613bc5a
+2026-12-25T23:23:13Z
 
 Report, code only. The merge of claude/atlantis-ext-lifecycle on claude/atlantis-corejoin-ext goes on from 86b5b249.
 
+Stopped at the note of 23:21Z. Everything is committed and pushed, the hash is 0b20e8b5e7b2051f7736b245ac65c0981613bc5a. It builds. Every program that was started is ended.
+
+Half done
+- Point 4: nothing of it is changed yet, only counted. Folders this merge took over 15 source files: `lifecycle/internal/bracket` 18, `lifecycle/internal/mocks` 20, `repositories/runtime` 16. Files it took over 500 lines: `arrow/internal/store/selector.go` 504; tests `parentturn_test.go` 505, `rowremoval_test.go` 515, `ledger_test.go` 524, `planner_extension_test.go` 607; `deps/reactions_test.go` 719 was over before and grew. For `bracket` I would move staging, what an update drops and what stood before it into `bracket/internal/staging`, which leaves 15.
+
+Not begun
+- Point 5: LEAD.md names no new hash of the lower level.
+- The separate review after point 3, and the full round of checks.
+
+Checks, and what they were run on
+- `go test ./...` in full before the tests were finished (7fbd5913): one failure in `repositories`, mended in 3d8e4df6, and TestIsListenedOn and TestIsAnswered, which need IPv6. Since then only the packages that changed were run, all passed. The last full run is therefore older than the last commits.
+- `golangci-lint run ./...` at 6ba6c118: 2 findings, both mended in d455ba7e; not run again since.
+- tests/integration with -race: begun at 3d8e4df6, ended by the stop, so NOT passed as a whole. Packages that had passed: advance, collections, concurrency, console, crash, deps, downloads, edge, extensions, failures, fletcher, guards, integrity, killed, lifecycle, oracle, output, preinstalled, reliability, search, selfupdate. The one that ran was `selfupdate`; what comes after it never ran. No failure was seen. The tests of `extensions` that are new since then passed without -race.
+- `go test -race -count 6` of parentturn, jobrunner and retarget passed once; a second round was ended by the stop.
+- Not run: `go vet` with GOOS=windows and GOOS=darwin, gosec, `make fmt` over everything, `make build-docs` as a whole (docs/swagger was generated with swag, the AsyncAPI check wasn't run).
+
 State
-- Point 1 is done: no file has conflict marks, `go build`, `go vet` (also with the integration tag) and `go test ./...` pass (only TestIsListenedOn and TestIsAnswered fail, no IPv6 here), golangci-lint has 0 findings, docs/swagger is generated anew. tests/integration with -race runs over it now.
+- Point 1 is done: no file has conflict marks, docs/swagger is generated anew. The checks are above.
 - Point 2 is done: 2b1ac981 is merged (8d775c10).
 - G102: the merge gives `DepSyncInfo.RemovedDeps` readers, so it stays: `deps/changes.go` (`changeOf`, what an earlier update that isn't settled touched), `deps/reactions.go` (`retireNeeds`, what an uninstall looks at), `runtime/internal/commands/internal/row/pending.go` (`TouchedByUpdate`) and `settle/restoring.go` (`Unkept`).
 - G103 is done: what both versions need, also through others, keeps its names; test with a library shared through another dependency.
@@ -17,7 +33,6 @@ State
   - The fit: `retarget/internal/admission` asks at the request and again at the job's turn whether the arrow an extension extends accepts the version (`arrow.RequireAccepted`, the check an update has), and whether an extension of the arrow would be stranded (`admission.Stranding`).
   - The turn: a switch has the turn of its family and shares the one of a dropped name; it keeps it until it is recorded, while it waits for an open app and after a restart too. So extensions of an arrow whose switch waits for its app wait in the queue as well.
   - What a switch retires is marked before anything is installed for it. A switch doesn't stage: the row gets the new manifest with `Retarget`.
-- Point 4 is under way: `bracket`, `lifecycle/internal/mocks`, `repositories/runtime`, `selector.go` and the tests over 500 lines.
 
 Not certain
 - A row that gets its names back may take them from the replaced version (G106, and what is needed before that). When the version before the update held such a name rightly already, from an earlier update, the failed update takes it from that one. Nothing records which names a version held before an update.
