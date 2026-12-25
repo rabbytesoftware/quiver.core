@@ -240,3 +240,6 @@ Tests with a whole Core: a failed update keeps the dependency installed and usab
 G75. A changed selector (`lib@v1.*` to `lib@v2.*`) installs nothing: `DiffDeps` (repositories/graph/graph.go:349-381) compares bare names and reports it as `Constrained`, `SyncTargetDeps` acts on added and removed only. So the parent runs without its library, and v1 stays for good. The update installs what the new selector names, and the old row is dropped like any other (G74), when no other arrow's selector still means it. For that `HasDependents` and `KeepNamed` have to ask by selector and not by bare name; look at everybody who calls them. When the row that is there fits the new selector too, nothing changes.
 G76. A row that is in the library but not installed doesn't need what it names: `isDropped` and `KeepNamed` count installed rows, as the way of the uninstall on develop does (it counts installed parents only). An install brings its dependencies anyway.
 Say in STATUS what each of these changes against develop, in one sentence a person understands.
+
+## 01:48Z
+- The formatting check of CI is `make fmt` (gofumpt, then goimports with -local), not gofmt, and it must leave no diff: run it before every hash you name.
