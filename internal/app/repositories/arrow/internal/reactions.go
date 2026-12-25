@@ -93,20 +93,6 @@ func (r *reactions) project(
 	return nil
 }
 
-func (r *reactions) projectNaming(
-	ctx context.Context,
-	arrow domain.Arrow,
-	react func(ctx context.Context, arrow domain.Arrow),
-) error {
-	if err := r.project(ctx, arrow, react); err != nil {
-		return err
-	}
-	if err := r.keepNamed(ctx, arrow); err != nil {
-		return fmt.Errorf("catalog projection: what %s names: %w", arrow.Namespace, err)
-	}
-	return nil
-}
-
 func (r *reactions) projectAdded(
 	ctx context.Context,
 	evt asynxModels.Event[domain.Arrow],

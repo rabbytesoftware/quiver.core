@@ -97,7 +97,16 @@ func (d *Dropping) keepVersions(
 		if !row.Dropped {
 			continue
 		}
-		failures = append(failures, d.MarkNeeded(ctx, row.Namespace))
+		failures = append(failures, unlessGone(d.MarkNeeded(ctx, row.Namespace)))
 	}
 	return errors.Join(failures...)
+}
+
+func unlessGone(
+	err error,
+) error {
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return nil
+	}
+	return err
 }

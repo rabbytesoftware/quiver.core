@@ -56,6 +56,9 @@ func (s *shelf) Versions(
 	if bare == unread.BareNamespace() {
 		return nil, assert.AnError
 	}
+	if bare == missing.BareNamespace() {
+		return []domain.Arrow{{Namespace: missing, Dropped: true}}, nil
+	}
 	for _, ns := range []domain.Namespace{library, older, server} {
 		if ns.BareNamespace() != bare {
 			continue
@@ -175,6 +178,7 @@ func TestKeepNamed(
 		{"a service", domain.Target{Services: naming(server)}, domain.OSLinuxAMD64, nil, []domain.Namespace{library, older}, nil},
 		{"on another system", domain.Target{Tools: naming(library)}, domain.OSWindowsAMD64, nil, all, nil},
 		{"nothing", domain.Target{}, domain.OSLinuxAMD64, nil, all, nil},
+		{"one that is gone but still listed", domain.Target{Tools: naming(missing)}, domain.OSLinuxAMD64, nil, all, nil},
 		{"one that can't be read, and one more", domain.Target{Tools: naming(unread, server)}, domain.OSLinuxAMD64, nil, []domain.Namespace{library, older}, assert.AnError},
 		{"a mark that can't be written", domain.Target{Tools: naming(server)}, domain.OSLinuxAMD64, assert.AnError, all, assert.AnError},
 	}
@@ -182,9 +186,7 @@ func TestKeepNamed(
 		t.Run(tc.name, func(t *testing.T) {
 			rows := newShelf(t)
 			marks := New(rows, rows, domain.OSLinuxAMD64)
-			for _, ns := range all {
-				require.NoError(t, marks.MarkDropped(t.Context(), ns))
-			}
+			markAll(t, marks, all)
 			rows.refused = tc.refused
 
 			err := marks.KeepNamed(t.Context(), domain.Arrow{Targets: map[domain.OS]domain.Target{tc.os: tc.target}})
@@ -192,5 +194,16 @@ func TestKeepNamed(
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.want, rows.dropped(t))
 		})
+	}
+}
+
+func markAll(
+	t *testing.T,
+	marks *Dropping,
+	all []domain.Namespace,
+) {
+	t.Helper()
+	for _, ns := range all {
+		require.NoError(t, marks.MarkDropped(t.Context(), ns))
 	}
 }
