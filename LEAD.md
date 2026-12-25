@@ -243,3 +243,10 @@ Say in STATUS what each of these changes against develop, in one sentence a pers
 
 ## 01:48Z
 - The formatting check of CI is `make fmt` (gofumpt, then goimports with -local), not gofmt, and it must leave no diff: run it before every hash you name.
+
+## 01:56Z
+7eb1d07a, the rules review. G73 is done. The review of the behaviour is still going, its points follow; begin with these:
+G77. One rule for "is this row still needed". dropping/dropping.go:155-201 (`isDropped`, `isNamed`, `isHere`) answers what deps/reactions.go:125-169 (`isUnneeded`, `countRunning`) answers, and deps steps aside for marked rows (:145-147). The rule goes to `keeping`, beside `IsWanted`; both call it. If the two answers must differ for a marked row, that is an input with a name, not a second rule. What was dropped gets no treatment of its own beyond the mark.
+G78. domain/runtime/step/naming (yield.go, regain.go, settle.go) folds into domain/runtime/step, where every other step type is.
+G79. Interfaces that grew again: runtime.go:58 embeds `naming.Naming`; lifecycle/runtime.go:27 embeds `dropping.Names` (hand it to `lifecycle.New` by itself, as `library` is); deps/runtime.go:39 `AwaitUninstalled`; shelf.go:33 embeds `Names`; userpath/editor.go:24 `Drop`. New needs get a small interface of their own at who uses them.
+G80. userpath/editor.go:11-13 and deps/orphan_test.go:22-23: old comments on changed code go (the first is wrong now as well). One parameter a line: orphan_test.go:24, dropping/look_test.go:174, yielding/moving_test.go:31, :35-37, noted_folders_test.go:68, :73-77, yielding_test.go:175, :209, :213-224. Four levels: yielding_test.go:192, shelf/names_test.go:187.
