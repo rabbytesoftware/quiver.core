@@ -998,3 +998,16 @@ func TestGlobal_Footprint(
 	assert.Equal(t, int64(5), bytes)
 	assert.Equal(t, 1, files)
 }
+
+func TestGlobal_Entries(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "app"), nil, 0o600))
+
+	entries, err := Entries(root)
+
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "app", entries[0].Name())
+}

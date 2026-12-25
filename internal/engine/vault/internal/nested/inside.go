@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 )
 
 type Inside []string
@@ -56,7 +58,7 @@ func (i Inside) HasOthers(
 	dir string,
 	isIgnored func(name string) bool,
 ) (bool, error) {
-	entries, err := os.ReadDir(dir)
+	entries, err := fns.Entries(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}

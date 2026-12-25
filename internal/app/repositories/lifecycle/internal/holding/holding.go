@@ -4,10 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"sync"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -84,7 +84,7 @@ func (h *holding) Sweep(
 func (h *holding) sweep(
 	queue downloadjob.Queue,
 ) error {
-	folders, err := os.ReadDir(h.root)
+	folders, err := fns.Entries(h.root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

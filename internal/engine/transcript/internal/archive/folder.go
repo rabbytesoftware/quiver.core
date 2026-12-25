@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript/internal/filename"
 )
 
@@ -39,7 +40,7 @@ func keepOnly(
 func foldersIn(
 	folder string,
 ) (names []string) {
-	entries, err := os.ReadDir(folder)
+	entries, err := fns.Entries(folder)
 	if !errors.Is(err, fs.ErrNotExist) {
 		warn(err)
 	}

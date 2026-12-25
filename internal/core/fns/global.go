@@ -3,6 +3,7 @@ package fns
 import (
 	"context"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -265,4 +266,10 @@ func Footprint(
 	path string,
 ) (bytes int64, files int, err error) {
 	return strategies.Footprint(ctx, path)
+}
+
+func Entries(
+	path string,
+) ([]fs.DirEntry, error) {
+	return strategies.Entries(path)
 }
