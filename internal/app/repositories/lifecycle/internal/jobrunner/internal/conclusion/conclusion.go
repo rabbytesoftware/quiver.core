@@ -66,6 +66,9 @@ func (c *conclusion) Conclude(
 	if errors.Is(err, apperrors.ErrStateUnreadable) {
 		return c.GiveUp(ctx, job, err)
 	}
+	if err == nil && !isOver {
+		isOver, err = c.hasArrived(ctx, job, reason)
+	}
 	if err != nil {
 		return err
 	}
@@ -87,6 +90,18 @@ func (c *conclusion) Conclude(
 		return c.finish(ctx, job, EndingOf(err))
 	}
 	return c.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
+}
+
+func (c *conclusion) hasArrived(
+	ctx context.Context,
+	job downloadjob.Job,
+	reason error,
+) (bool, error) {
+	arriving, arrives := c.concluders[job.Verb].(Arriving)
+	if !arrives || !errors.Is(reason, apperrors.ErrInterrupted) {
+		return false, nil
+	}
+	return arriving.HasArrived(ctx, job)
 }
 
 func (c *conclusion) GiveUp(

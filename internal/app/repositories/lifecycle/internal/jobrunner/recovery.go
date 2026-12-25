@@ -161,7 +161,7 @@ func (r *recovery) concludeOrPostpone(
 ) {
 	switcher, waits := r.performers[job.Verb].(Switcher)
 	if !waits {
-		r.write(ctx, job, r.conclude)
+		r.write(ctx, job, r.concludeOrAwaitArrival)
 		return
 	}
 	if err := switcher.Hold(ctx, job); err != nil {
@@ -172,6 +172,19 @@ func (r *recovery) concludeOrPostpone(
 		return
 	}
 	r.write(ctx, job, r.recordAndConclude)
+}
+
+func (r *recovery) concludeOrAwaitArrival(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	isOver, err := r.conclusion.EndedWell(ctx, job)
+	_, arrives := r.performers[job.Verb].(conclusion.Arriving)
+	mayArrive := err == nil && !isOver && arrives
+	if mayArrive && r.postpone(job) {
+		return nil
+	}
+	return r.conclude(ctx, job)
 }
 
 func (r *recovery) postpone(
@@ -215,6 +228,9 @@ func (r *recovery) recordAndConclude(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	if !r.goesApart(job) {
+		return r.conclude(ctx, job)
+	}
 	if err := r.recordSteps(ctx, job); err != nil && !errors.Is(err, apperrors.ErrStateUnreadable) {
 		return err
 	}

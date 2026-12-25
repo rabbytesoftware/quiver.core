@@ -209,6 +209,55 @@ func TestRecovery_ARunThatSucceeded_IsRecordedBeforeItsJobIsDone(
 	}
 }
 
+type arrivingCore struct {
+	*fakeCore
+	hasArrived bool
+}
+
+func (a arrivingCore) HasArrived(
+	context.Context,
+	downloadjob.Job,
+) (bool, error) {
+	return a.hasArrived, nil
+}
+
+func TestRecovery_ARunThatWasCutOff_IsJudgedByItsRowOnceCoreAnswers(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name       string
+		hasArrived bool
+		want       downloadjob.Stage
+		recorded   []string
+		restored   []domain.Namespace
+	}{
+		{name: "the row is at the target", hasArrived: true, want: downloadjob.StageDone, recorded: []string{"a"}},
+		{name: "the row is where it was", want: downloadjob.StageFailed, restored: []domain.Namespace{nsOf("a")}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			h := newHarness(t)
+			performers := map[downloadjob.Verb]jobrunner.Performer{
+				downloadjob.VerbInstall: arrivingCore{fakeCore: h.core, hasArrived: tc.hasArrived},
+			}
+			h.runner = jobrunner.New(h.queue, h.core, performers, h.held, h.core.Lives, h.core.SettleRows, h.after)
+			h.enqueue("a", "b")
+			require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+
+			h.start()
+			h.next("fetch v1", "b")
+			assert.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
+			h.runner.GoOn()
+
+			assert.Equal(t, tc.want, h.reach("a", tc.want).Stage)
+			assert.Equal(t, tc.recorded, h.core.recorded)
+			assert.Equal(t, tc.restored, h.core.restoredOnes())
+		})
+	}
+}
+
 type laterVersionQueue struct {
 	jobQueue
 }

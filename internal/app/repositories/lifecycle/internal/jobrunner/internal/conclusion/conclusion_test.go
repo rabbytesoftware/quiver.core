@@ -30,6 +30,9 @@ type core struct {
 	calls    []string
 	waited   []domain.Namespace
 	ending   *downloadjob.Ending
+
+	hasArrived bool
+	arriveErr  error
 }
 
 func (c *core) GetRuntime(
@@ -83,6 +86,13 @@ func (c *core) Restore(
 	return c.workErr
 }
 
+func (c *core) HasArrived(
+	context.Context,
+	downloadjob.Job,
+) (bool, error) {
+	return c.hasArrived, c.arriveErr
+}
+
 type hopelessError struct{}
 
 func (hopelessError) Error() string {
@@ -109,7 +119,9 @@ func TestConclude(
 	}
 	known := &downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: "dependency_failed"}
 	refused := &downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: "state_violation", Message: "state violation"}
-	on := func(ns domain.Namespace) map[domain.Namespace]*domainRuntime.ArrowRuntime {
+	on := func(
+		ns domain.Namespace,
+	) map[domain.Namespace]*domainRuntime.ArrowRuntime {
 		return map[domain.Namespace]*domainRuntime.ArrowRuntime{ns: endedWell()}
 	}
 	tests := []struct {
@@ -138,6 +150,16 @@ func TestConclude(
 			core: core{runtimes: on(stable), workErr: assert.AnError}, calls: []string{"record"}, isAgain: true,
 		},
 		{name: "an update that can't be put back yet", job: update, core: core{workErr: assert.AnError}, calls: []string{"restore"}, isAgain: true},
+		{
+			name: "an update that was cut off and is there all the same", job: update,
+			core: core{hasArrived: true}, calls: []string{"record"}, ending: done,
+		},
+		{name: "nobody can tell yet whether it is there", job: update, core: core{arriveErr: assert.AnError}, isAgain: true},
+		{
+			name: "an update that failed, of a version that is there", job: update, reason: apperrors.ErrStepFailed,
+			core: core{hasArrived: true}, calls: []string{"restore"},
+			ending: &downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: "step_failed", Message: apperrors.ErrStepFailed.Error()},
+		},
 		{name: "a switch under its new name", job: switching, core: core{runtimes: on(nightly)}, calls: []string{"steps", "record"}, ending: done},
 		{
 			name: "a switch is never given up after its steps", job: switching,
@@ -168,7 +190,9 @@ func TestConclude(
 		{name: "the runtime can't be read", job: switching, core: core{readErr: assert.AnError}, isAgain: true},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run(tt.name, func(
+			t *testing.T,
+		) {
 			c := &tt.core
 			concluders := map[downloadjob.Verb]conclusion.Concluder{downloadjob.VerbUpdate: c, downloadjob.VerbSwitch: c}
 

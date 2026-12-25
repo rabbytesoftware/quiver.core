@@ -2,10 +2,12 @@ package bracket
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -46,6 +48,10 @@ type Updater interface {
 		ctx context.Context,
 		job downloadjob.Job,
 	) error
+	HasArrived(
+		ctx context.Context,
+		job downloadjob.Job,
+	) (bool, error)
 	Reset(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -150,6 +156,21 @@ func (u *updater) Restore(
 	job downloadjob.Job,
 ) error {
 	return u.settler.RestoreInterrupted(ctx, job.Namespace)
+}
+
+func (u *updater) HasArrived(
+	ctx context.Context,
+	job downloadjob.Job,
+) (bool, error) {
+	row, err := u.arrow.Get(ctx, job.Namespace)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("update: which version %s is at: %w", job.Namespace, err)
+	}
+	at := domain.Available{Ref: row.Resolved.Ref, Commit: row.Resolved.Commit}
+	return at.Commit != "" && at == job.Target, nil
 }
 
 func (u *updater) begin(

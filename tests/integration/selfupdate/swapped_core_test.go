@@ -4,6 +4,7 @@ package selfupdate_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -25,12 +26,19 @@ type swappedCore struct {
 	release func()
 
 	cannotStart string
+	isSilent    bool
 }
 
 func (s *SelfUpdateSuite) newCore() *swappedCore {
+	return s.newCoreUpdatedBy(`curl -sf -o held "%s"`)
+}
+
+func (s *SelfUpdateSuite) newCoreUpdatedBy(
+	command string,
+) *swappedCore {
 	url, release := kit.NewFileServer(s.T()).ServeHalf("held", []byte("the release"))
 	storer := kit.BuildTaggedRepo(s.T(), oldBuild, updatingTo("1", "echo updated"))
-	kit.AddTaggedCommitToRepo(s.T(), storer, newBuild, updatingTo("2", `curl -sf -o held "`+url+`"`))
+	kit.AddTaggedCommitToRepo(s.T(), storer, newBuild, updatingTo("2", fmt.Sprintf(command, url)))
 	s.Repos.Set(selfNamespace, storer)
 	core := &swappedCore{
 		suite: s, home: s.T().TempDir(), self: filepath.Join(s.T().TempDir(), "quiver"), host: newHeldHost(), release: release,
@@ -72,6 +80,13 @@ func (c *swappedCore) killedBeforeItRecorded() (jobID string) {
 	return jobID
 }
 
+func (c *swappedCore) leaveWhileItsStepsRun() (jobID string) {
+	jobID = c.beginUpdate()
+	c.running.CloseWithoutKilling()
+	c.release()
+	return jobID
+}
+
 func (c *swappedCore) untilItRecords() (jobID string) {
 	jobID = c.beginUpdate()
 	c.host.isHeld.Store(true)
@@ -103,6 +118,10 @@ func (c *swappedCore) startsAll() {
 	c.cannotStart = ""
 }
 
+func (c *swappedCore) startsButNeverAnswers() {
+	c.isSilent = true
+}
+
 func (c *swappedCore) cannotStartTheNewBuild() {
 	c.cannotStart = newBuild
 }
@@ -131,8 +150,13 @@ func (c *swappedCore) start(
 		return nil, assert.AnError
 	}
 	c.host.isHeld.Store(false)
-	c.running = kit.BuildEnv(c.suite.T(), c.suite.Repos, c.suite.CollectionRepos, c.home,
-		kit.WithBuild(string(build), c.commits[string(build)], "stable"), kit.WithManifoldWrapper(c.host.wrap))
+	options := []kit.EnvOption{
+		kit.WithBuild(string(build), c.commits[string(build)], "stable"), kit.WithManifoldWrapper(c.host.wrap),
+	}
+	if c.isSilent && string(build) == newBuild {
+		options = append(options, kit.WithoutAnswers())
+	}
+	c.running = kit.BuildEnv(c.suite.T(), c.suite.Repos, c.suite.CollectionRepos, c.home, options...)
 	return startedCore{Env: c.running}, nil
 }
 
