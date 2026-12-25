@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -15,6 +14,8 @@ import (
 
 	ws "github.com/rabbytesoftware/quiver.core/internal/api/ws"
 )
+
+const moreThanIsQueued = 65
 
 type evt struct {
 	Key  string `json:"key"`
@@ -44,12 +45,10 @@ func (j *journal) replay(string) []evt {
 	return append([]evt(nil), j.items...)
 }
 
-func streamServer(
-	t *testing.T,
+func streamRouter(
 	j *journal,
 	policy ws.OverflowPolicy,
-) (*ws.Broadcaster[evt], *httptest.Server) {
-	t.Helper()
+) (*ws.Broadcaster[evt], *gin.Engine) {
 	b := ws.NewBroadcaster(ws.StreamDef[evt]{
 		KeyParam:  "job",
 		KeyMatch:  ws.ExactMatch,
@@ -65,6 +64,16 @@ func streamServer(
 	})
 	r := gin.New()
 	r.GET("/jobs/:job", b.Handle)
+	return b, r
+}
+
+func streamServer(
+	t *testing.T,
+	j *journal,
+	policy ws.OverflowPolicy,
+) (*ws.Broadcaster[evt], *httptest.Server) {
+	t.Helper()
+	b, r := streamRouter(j, policy)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return b, srv
@@ -77,7 +86,6 @@ func readSeqs(
 	t.Helper()
 	var seqs []uint64
 	for {
-		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 		_, msg, err := conn.ReadMessage()
 		if err != nil {
 			return seqs, err
@@ -166,18 +174,28 @@ func TestBroadcaster_Handle_LiveFramesFlushBeforeTerminalClose(t *testing.T) {
 	assert.True(t, websocket.IsCloseError(err, websocket.CloseNormalClosure))
 }
 
-func TestBroadcaster_Push_OverflowDisconnectClosesWithTryAgainLater(t *testing.T) {
-	j := newJournal()
-	b, srv := streamServer(t, j, ws.OverflowDisconnect)
-
+func TestBroadcaster_Push_OverflowDisconnectClosesWithTryAgainLater(
+	t *testing.T,
+) {
+	b, r := streamRouter(newJournal(), ws.OverflowDisconnect)
+	srv := httptest.NewUnstartedServer(r)
+	stalled := newStalledListener(srv.Listener)
+	srv.Listener = stalled
+	srv.Start()
+	t.Cleanup(srv.Close)
+	t.Cleanup(stalled.goOn)
 	conn := wsDial(t, srv, "/jobs/j1")
 	b.WaitRegistered()
-	heavy := strings.Repeat("x", 256*1024)
-	for i := uint64(1); i <= 400; i++ {
-		b.Push(evt{Key: "j1", Seq: i, Name: heavy})
-	}
+	b.Push(evt{Key: "j1", Seq: 1})
+	<-stalled.reached
 
-	_, err := readSeqs(t, conn)
+	for seq := range uint64(moreThanIsQueued) {
+		b.Push(evt{Key: "j1", Seq: seq + 2})
+	}
+	stalled.goOn()
+
+	seqs, err := readSeqs(t, conn)
+	assert.Equal(t, []uint64{1}, seqs, "nothing is written once it is to be closed")
 	assert.True(t, websocket.IsCloseError(err, websocket.CloseTryAgainLater), "got %v", err)
 }
 
