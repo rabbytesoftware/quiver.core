@@ -13,6 +13,8 @@ import (
 const (
 	aboutOneProcess = 2
 	itsFolders      = 9
+	itsProgram      = 11
+	programAnswer   = 4096
 	folderAnswer    = 2352
 	folderStart     = 152
 	folderEnd       = 1176
@@ -28,6 +30,18 @@ func folderOf(
 		return ""
 	}
 	return unix.ByteSliceToString(answer[folderStart:folderEnd])
+}
+
+func programOf(
+	pid int,
+) string {
+	var answer [programAnswer]byte
+	_, _, failed := unix.Syscall6(unix.SYS_PROC_INFO, aboutOneProcess, uintptr(pid), itsProgram, 0,
+		uintptr(unsafe.Pointer(&answer[0])), programAnswer)
+	if failed != 0 {
+		return ""
+	}
+	return unix.ByteSliceToString(answer[:])
 }
 
 func argumentsOf(
