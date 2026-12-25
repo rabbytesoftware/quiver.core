@@ -205,3 +205,16 @@ The stop note above is over: go on. A review of 0bde1c23..2b1ac981 (rules, names
 - **G104.** `bracket.Library` is implemented by `Dropping`, while a library elsewhere is the catalog of arrows. Name the interface for what it asks. A log text in `staging_test.go` still says "what is meant"; put it right.
 
 The review of the behaviour of the same range is still running; what it finds follows here.
+
+## 22:35Z
+The review of the behaviour of 0bde1c23..2b1ac981: G94 to G97, G100 and G101 hold. Two things are open. They go with G102 to G104, after 2b1ac981 is merged:
+
+- **G105, must be mended.** A failed update can take a command from the installed version for good (`lifecycle/internal/dropping/restoring.go`, `yieldAgain`):
+  1. P is installed and needs lib@v1, which owns the command `tool`.
+  2. P updates and now needs lib@v2, which exposes `tool` and `x`; the path of `x` is wrong.
+  3. v1 yields. The install of v2 places `tool`, `x` is refused, the step fails. v2 never counts as installed, and nothing takes its link away.
+  4. On the way back `yieldAgain` skips v2 because its `InstalledAt` is zero. v1 asks for `tool`, v2 holds it and isn't among those it may take from: refused. The mark of v2 is then cleared.
+  5. Every later look refuses as well: v1 is needed, `tool` stays with the failed v2.
+
+  A row that was never installed has to give up what it placed too. Check that giving up works when that row has no work folder, or only half of one. Test with the whole Core, exactly these steps; and once more where a person's own lib@v2 is there and P newly gains lib@v1, whose install fails half way.
+- **G106.** Same file: the rows set aside regain without anyone they may take from; before these commits the replaced version was one. If the failed update's own expose placed a command of such a row, the row never gets it back. Name the replaced version there as well, with a test.
