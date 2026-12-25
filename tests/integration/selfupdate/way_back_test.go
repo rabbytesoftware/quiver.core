@@ -58,17 +58,18 @@ func (s *SelfUpdateSuite) checkRolledBack(
 
 	s.Require().ErrorIs(core.swap(s.silent), assert.AnError)
 
-	s.checkOfferedAgain(core, jobID)
+	s.checkOfferedAgain(core, jobID, "done")
 }
 
 func (s *SelfUpdateSuite) checkOfferedAgain(
 	core *swappedCore,
 	jobID string,
+	stage string,
 ) {
 	connected := core.running.CLIClient(s.T())
 	s.Require().NoError(connected.RefreshArrow(s.T().Context(), stableRow))
 	s.Equal(state{
-		Job: "done", Commit: core.commits[oldBuild], Name: "Quiver Core", File: oldBuild, IsOutdated: true,
+		Job: stage, Commit: core.commits[oldBuild], Name: "Quiver Core", File: oldBuild, IsOutdated: true,
 	}, core.state(jobID))
 
 	again := kit.Begin(s.T(), connected, stableRow, "update")
@@ -119,4 +120,50 @@ func (s *SelfUpdateSuite) silent(
 	*kit.Env,
 ) error {
 	return assert.AnError
+}
+
+func (s *SelfUpdateSuite) updatesCutOff() map[string]string {
+	return map[string]string{
+		"its last step runs":           `curl -sf -o held "%s"`,
+		"its last step left a program": `curl -sf -o held "%s" &`,
+	}
+}
+
+func (s *SelfUpdateSuite) TestSelfUpdate_CoreIsToldToStopBeforeTheRunEnded_AGoodUpdateIsDone() {
+	for name, command := range s.updatesCutOff() {
+		s.Run(name, func() {
+			core := s.newCoreUpdatedBy(command)
+			defer s.Repos.Delete(selfNamespace)
+			jobID := core.leaveWhileItsStepsRun()
+
+			s.Require().NoError(core.swap(s.healthy))
+
+			s.Equal(state{Job: "done", Commit: core.commits[newBuild], Name: "Quiver Core", File: newBuild}, core.state(jobID))
+		})
+	}
+}
+
+func (s *SelfUpdateSuite) TestSelfUpdate_CoreIsToldToStopBeforeTheRunEnded_ASwapThatIsRolledBackIsNotDone() {
+	for name, command := range s.updatesCutOff() {
+		s.Run(name+", the new build never answers", func() {
+			s.checkCutOffAndRolledBack(command, (*swappedCore).startsButNeverAnswers)
+		})
+		s.Run(name+", the new build can't start", func() {
+			s.checkCutOffAndRolledBack(command, (*swappedCore).cannotStartTheNewBuild)
+		})
+	}
+}
+
+func (s *SelfUpdateSuite) checkCutOffAndRolledBack(
+	command string,
+	arrange func(core *swappedCore),
+) {
+	core := s.newCoreUpdatedBy(command)
+	defer s.Repos.Delete(selfNamespace)
+	arrange(core)
+	jobID := core.leaveWhileItsStepsRun()
+
+	s.Require().ErrorIs(core.swap(s.silent), assert.AnError)
+
+	s.checkOfferedAgain(core, jobID, "failed")
 }

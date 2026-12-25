@@ -745,7 +745,11 @@ quiver.core's own row is not special: its update run ends before the daemon is r
 rolls back, the old build's boot adopts its own state (§10.2), which moves the row back onto
 what is running, and the update is offered again. The job in the list stays done. A job
 that was still open when Core ended is concluded at the next start before the running build
-adopts itself (`Lifecycle.RecoverJobs`), so what runs has the last word on the row. When Core
+adopts itself (`Lifecycle.RecoverJobs`), so what runs has the last word on the row. One whose
+run was cut off by the shutdown the new binary asked for waits until the running build has adopted
+itself and answers: it is done when the row is at the job's target then, and `interrupted` when
+a new build that never answered was rolled back. One that answered and was rolled back afterwards leaves
+it done, as above. When Core
 ended between the steps and the record of its own update, the swap was rolled back, and the
 store fails at that start as well, the row names the new version until the next start.
 

@@ -238,6 +238,7 @@ func TestLifecycle_AProcessThatEndedLate_StopsUnneededServicesAndWakesTheJobs(
 	job := downloadjob.Job{ID: "a", Namespace: row, Verb: downloadjob.VerbUpdate, Stage: downloadjob.StageQueued}
 	require.NoError(t, h.queue.Enqueue(t.Context(), job))
 	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+	h.lc.GoOnWithJobs(context.Background())
 	h.lc.RecoverJobs(context.Background())
 	h.lc.StartJobs(context.Background())
 	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })

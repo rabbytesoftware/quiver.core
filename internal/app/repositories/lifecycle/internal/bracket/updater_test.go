@@ -1353,6 +1353,52 @@ func failsAfterReads(
 	}
 }
 
+func TestHasArrived_TheRowIsAtTheTargetOfTheJob(
+	t *testing.T,
+) {
+	target, unknown := rollingTarget(), domain.Available{Ref: "v2"}
+	for name, tc := range map[string]struct {
+		at      domain.Available
+		target  domain.Available
+		err     error
+		want    bool
+		wantErr error
+	}{
+		"it is":                          {at: target, target: target, want: true},
+		"the same release, moved since":  {at: domain.Available{Ref: target.Ref, Commit: "another"}, target: target},
+		"another name of the same state": {at: domain.Available{Ref: "another", Commit: target.Commit}, target: target},
+		"nobody knows the commit":        {at: unknown, target: unknown},
+		"it is gone":                     {target: target, err: apperrors.ErrNotFound},
+		"it can't be read":               {target: target, err: assert.AnError, wantErr: assert.AnError},
+	} {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			a := &mocks.MockArrow{GetFn: rowAt(tc.at, tc.err)}
+
+			got, err := newUC(a, &mocks.MockRuntime{}, &mocks.MockGraph{}).updater.HasArrived(t.Context(), updateJob(rollingRow, tc.target, nil))
+
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func rowAt(
+	at domain.Available,
+	err error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: at.Ref, Commit: at.Commit}}, err
+	}
+}
+
 func TestRuntimeUpdate_MethodRunsBeside_IsRefusedBeforeTheArrowIsStopped(
 	t *testing.T,
 ) {

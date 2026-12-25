@@ -161,7 +161,7 @@ func (r *recovery) concludeOrPostpone(
 ) {
 	switcher, waits := r.performers[job.Verb].(Switcher)
 	if !waits {
-		r.write(ctx, job, r.conclude)
+		r.write(ctx, job, r.concludeOrAwaitArrival)
 		return
 	}
 	if err := switcher.Hold(ctx, job); err != nil {
@@ -172,6 +172,33 @@ func (r *recovery) concludeOrPostpone(
 		return
 	}
 	r.write(ctx, job, r.recordAndConclude)
+}
+
+func (r *recovery) concludeOrAwaitArrival(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	arriving, arrives := r.performers[job.Verb].(conclusion.Arriving)
+	if !arrives || !r.isCutOff(ctx, job) {
+		return r.conclude(ctx, job)
+	}
+	err := arriving.Restore(ctx, job)
+	if err == nil && r.postpone(job) {
+		return nil
+	}
+	return r.conclude(ctx, job)
+}
+
+func (r *recovery) isCutOff(
+	ctx context.Context,
+	job downloadjob.Job,
+) bool {
+	endedWell, err := r.conclusion.EndedWell(ctx, job)
+	if err != nil || endedWell {
+		return false
+	}
+	lives, err := r.lives(ctx, job)
+	return err == nil && !lives
 }
 
 func (r *recovery) postpone(
@@ -215,6 +242,9 @@ func (r *recovery) recordAndConclude(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	if !r.goesApart(job) {
+		return r.conclude(ctx, job)
+	}
 	if err := r.recordSteps(ctx, job); err != nil && !errors.Is(err, apperrors.ErrStateUnreadable) {
 		return err
 	}

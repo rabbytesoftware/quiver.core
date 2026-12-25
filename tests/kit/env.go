@@ -59,6 +59,7 @@ type envConfig struct {
 	fletcher  hosts.Lookup
 	logs      logring.Ring
 	appWatch  time.Duration
+	isSilent  bool
 	netbridge netbridge.Netbridge
 }
 
@@ -106,6 +107,14 @@ type EnvOption func(*envConfig)
 // live git hosts, and an integration test must never reach one.
 func WithProviders(providers ...provider.Provider) EnvOption {
 	return func(c *envConfig) { c.providers = providers }
+}
+
+func WithoutAnswers() EnvOption {
+	return func(
+		c *envConfig,
+	) {
+		c.isSilent = true
+	}
 }
 
 // WithManifoldWrapper wraps the fixture-backed manifold, so a test can observe
@@ -352,7 +361,9 @@ func BuildEnv(
 	catalog := newCatalogWatcher(t, baseURL, socketPath)
 	collections := newCollectionWatcher(t, baseURL, socketPath)
 	appContainer.Start(ctx)
-	appContainer.GoOnWithJobs(ctx)
+	if !cfg.isSilent {
+		appContainer.GoOnWithJobs(ctx)
+	}
 	closeHTTP := func() {
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer shutdownCancel()
