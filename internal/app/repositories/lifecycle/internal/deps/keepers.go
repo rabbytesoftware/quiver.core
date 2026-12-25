@@ -2,9 +2,11 @@ package deps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -25,14 +27,31 @@ func (k *keepers) of(
 	}
 	keeping := []domain.Namespace{}
 	for _, row := range rows {
-		rt, err := k.runtime.GetRuntime(ctx, row)
+		doesKeep, err := k.doesKeep(ctx, row, isAsked)
 		if err != nil {
-			return nil, fmt.Errorf("get runtime of %s: %w", row, err)
+			return nil, err
 		}
-		if rt == nil || !isPresent(rt.State) || !slices.ContainsFunc(rt.PendingDeps().KeptDeps, isAsked) {
+		if !doesKeep {
 			continue
 		}
 		keeping = append(keeping, row)
 	}
 	return keeping, nil
+}
+
+func (k *keepers) doesKeep(
+	ctx context.Context,
+	row domain.Namespace,
+	isAsked func(
+		name domain.Namespace,
+	) bool,
+) (bool, error) {
+	rt, err := k.runtime.GetRuntime(ctx, row)
+	if errors.Is(err, apperrors.ErrStateUnreadable) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get runtime of %s: %w", row, err)
+	}
+	return rt != nil && isPresent(rt.State) && slices.ContainsFunc(rt.PendingDeps().KeptDeps, isAsked), nil
 }

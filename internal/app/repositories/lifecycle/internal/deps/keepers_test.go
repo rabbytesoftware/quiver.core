@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -38,6 +39,7 @@ func TestKeepers_Of(
 			want:  []domain.Namespace{},
 		},
 		{name: "a catalog that can't be read", given: retiring{catalogErr: broken}, wantErr: broken},
+		{name: "an arrow nobody can decode", given: retiring{keeperErr: apperrors.ErrStateUnreadable}, want: []domain.Namespace{}},
 		{name: "a runtime that can't be read", given: retiring{keeperErr: broken}, wantErr: broken},
 	}
 	for _, tt := range tests {
