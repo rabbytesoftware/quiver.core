@@ -62,25 +62,6 @@ func orphanFixture(
 	return newUC(a, rt, g), &uninstalled
 }
 
-func TestRuntimeSyncDeps_RemovedCommitDepInAnotherCase_IsOnlyMarked(
-	t *testing.T,
-) {
-	uc, uninstalled := orphanFixture(rollingRow, &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{declaredCommitDep}})
-	marked := []domain.Namespace{}
-	uc.arrow.(*mocks.MockArrow).MarkDroppedFn = func(
-		_ context.Context,
-		ns domain.Namespace,
-	) error {
-		marked = append(marked, ns)
-		return nil
-	}
-
-	require.NoError(t, uc.syncDeps(context.Background(), rollingRow))
-
-	assert.Equal(t, []domain.Namespace{cataloguedCommitDep}, marked)
-	assert.Empty(t, *uninstalled)
-}
-
 func TestRuntimeOnUninstallEnded_CommitDepInAnotherCase_IsUninstalled(
 	t *testing.T,
 ) {

@@ -58,34 +58,57 @@ func (d *Dropping) HoldLook() (release func()) {
 func (d *Dropping) DroppedBy(
 	ctx context.Context,
 	job downloadjob.Job,
-) (dropped []domain.Namespace, err error) {
+) ([]domain.Namespace, error) {
 	target := d.Manifests.Target(job.Namespace, job.Target)
 	if job.Verb != downloadjob.VerbUpdate || target == nil {
 		return nil, nil
 	}
-	dropped, err = d.neededBefore(ctx, job.Namespace)
+	return d.droppedFor(ctx, job.Namespace, *target.Arrow)
+}
+
+func (d *Dropping) droppedFor(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Arrow,
+) (dropped []domain.Namespace, err error) {
+	needed, err := d.NeededBefore(ctx, ns)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(slices.Clone(dropped), target.Arrow.Targets[d.platform].Needs), nil
+	rows, err := d.rows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		stays := row.UserInstalled || target.Targets[d.platform].Needs(row.Namespace)
+		if stays || !slices.Contains(needed, row.Namespace) {
+			continue
+		}
+		dropped = append(dropped, row.Namespace)
+	}
+	return dropped, nil
 }
 
-func (d *Dropping) neededBefore(
+func (d *Dropping) NeededBefore(
 	ctx context.Context,
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
-	row, err := d.Rows.Get(ctx, ns)
+	arrow, err := d.Rows.Get(ctx, ns)
 	if errors.Is(err, apperrors.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", ns, err)
 	}
-	kept := d.Manifests.Installed(ns, releaseOf(*row))
+	kept := d.Manifests.Installed(ns, releaseOf(*arrow))
 	if kept != nil {
 		return kept.Needs, nil
 	}
-	return d.MeantBy(ctx, *row)
+	rows, err := d.rows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return arrow.Targets[d.platform].Meant(rows), nil
 }
 
 func releaseOf(
@@ -94,37 +117,31 @@ func releaseOf(
 	return domain.Available{Ref: arrow.Resolved.Ref, Commit: arrow.Resolved.Commit}
 }
 
-func (d *Dropping) MeantBy(
-	ctx context.Context,
-	arrow domain.Arrow,
-) ([]domain.Namespace, error) {
-	rows, err := d.rows(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return arrow.Targets[d.platform].Meant(rows), nil
-}
-
 func (d *Dropping) Mark(
 	ctx context.Context,
-	lost []domain.Namespace,
+	ns domain.Namespace,
 	target domain.Arrow,
-) (dropped []domain.Namespace, err error) {
-	rows, err := d.rows(ctx)
+) ([]domain.Namespace, error) {
+	dropped, err := d.droppedFor(ctx, ns, target)
 	if err != nil {
 		return nil, err
 	}
-	for _, declared := range lost {
-		ns, found := domain.DependencyEdge{Namespace: declared}.Meant(rows)
-		if !found || target.Targets[d.platform].Needs(ns) || slices.Contains(dropped, ns) {
-			continue
+	for _, row := range dropped {
+		if err := d.Library.MarkDropped(ctx, row); err != nil {
+			return nil, fmt.Errorf("drop %s: %w", row, err)
 		}
-		if err := d.Library.MarkDropped(ctx, ns); err != nil {
-			return dropped, fmt.Errorf("drop %s: %w", ns, err)
-		}
-		dropped = append(dropped, ns)
 	}
 	return dropped, nil
+}
+
+func (d *Dropping) MarkBrought(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if err := d.Library.MarkDropped(ctx, ns); err != nil {
+		return fmt.Errorf("mark %s until the update is recorded: %w", ns, err)
+	}
+	return nil
 }
 
 func (d *Dropping) Yield(
@@ -137,7 +154,7 @@ func (d *Dropping) Yield(
 			return fmt.Errorf("make way for what replaces %s: %w", ns, err)
 		}
 	}
-	others, err := d.VersionsOf(ctx, gained)
+	others, err := d.InstalledVersions(ctx, gained)
 	if err != nil {
 		return err
 	}
@@ -149,7 +166,7 @@ func (d *Dropping) Yield(
 	return nil
 }
 
-func (d *Dropping) VersionsOf(
+func (d *Dropping) InstalledVersions(
 	ctx context.Context,
 	arrows []domain.Namespace,
 ) (installed []domain.Namespace, err error) {

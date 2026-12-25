@@ -341,12 +341,11 @@ func (a *armedDropping) Arm() {
 	a.armed++
 }
 
-func (a *armedDropping) Mark(
+func (a *armedDropping) MarkBrought(
 	context.Context,
-	[]domain.Namespace,
-	domain.Arrow,
-) ([]domain.Namespace, error) {
-	return nil, nil
+	domain.Namespace,
+) error {
+	return nil
 }
 
 func TestOnRuntimeEnded_AMarkedDependencyIsLeftToTheLook(

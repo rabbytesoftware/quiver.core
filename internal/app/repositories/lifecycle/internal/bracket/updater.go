@@ -58,6 +58,7 @@ type updater struct {
 	services Services
 	drops    Drops
 	look     Look
+	library  Library
 }
 
 func NewUpdater(
@@ -72,6 +73,7 @@ func NewUpdater(
 	manifests Manifests,
 	drops Drops,
 	look Look,
+	library Library,
 ) Updater {
 	return &updater{
 		updatePlanner: &updatePlanner{
@@ -82,6 +84,7 @@ func NewUpdater(
 		services: services,
 		drops:    drops,
 		look:     look,
+		library:  library,
 	}
 }
 
@@ -194,11 +197,11 @@ func (u *updater) keepInstalled(
 	if err != nil {
 		return fmt.Errorf("read what is installed: %w", err)
 	}
-	installed.Needs, err = u.look.MeantBy(ctx, *current)
+	installed.Needs, err = u.library.NeededBefore(ctx, current.Namespace)
 	if err != nil {
 		return fmt.Errorf("what is needed so far: %w", err)
 	}
-	installed.Aside, err = u.look.VersionsOf(ctx, u.graph.DiffDeps(current, target.Arrow).Gained())
+	installed.Aside, err = u.library.InstalledVersions(ctx, u.graph.DiffDeps(current, target.Arrow).Gained())
 	if err != nil {
 		return fmt.Errorf("which versions make way: %w", err)
 	}

@@ -150,7 +150,7 @@ func (h *harness) syncDeps(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	return h.deps.syncDeps(ctx, downloadjob.Job{Namespace: ns}, &domain.Arrow{})
+	return h.deps.syncDeps(ctx, downloadjob.Job{Namespace: ns})
 }
 
 func (h *harness) maybeAutoUninstallStopped(

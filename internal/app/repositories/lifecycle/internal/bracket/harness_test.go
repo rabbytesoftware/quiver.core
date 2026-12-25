@@ -36,7 +36,7 @@ func newUC(
 	accepting := admission.New(a, rt, g, turns, domain.CurrentOS())
 	keeps := keeping.New(keeping.Sources{Marker: a, States: rt, Kinship: g, Library: a, HasJob: noJob}, domain.CurrentOS())
 	leaving := removal.New(rt, rt, rt, g, turns, withdrawNothing, withdrawNothing)
-	drops := dropping.New(dropping.Sources{Library: a, Rows: a, Runtime: rt, Names: &mocks.MockRuntimeNames{}, Keeping: keeps, Removal: leaving}, domain.CurrentOS())
+	drops := dropping.New(dropping.Sources{Library: a, Rows: a, Runtime: rt, Names: &mocks.MockRuntimeNames{}, Keeping: keeps, Removal: leaving, Manifests: h.kept}, domain.CurrentOS())
 	h.settler = settle.New(a, rt, h.targets, h.commits, h.kept, drops)
 	h.deps = deps.New(a, rt, service.New(a, rt, g), deps.Family{
 		Brackets: h.targets,
@@ -50,7 +50,7 @@ func newUC(
 		Dropping: drops,
 	}, h.onUpdateEnded)
 	stranding := admission.NewStranding(a, rt, g, domain.CurrentOS())
-	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, stranding, h.kept, drops, drops)
+	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, stranding, h.kept, drops, drops, drops)
 	return h
 }
 

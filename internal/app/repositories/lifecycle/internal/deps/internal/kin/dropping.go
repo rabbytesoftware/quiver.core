@@ -7,11 +7,10 @@ import (
 )
 
 type Dropping interface {
-	Mark(
+	MarkBrought(
 		ctx context.Context,
-		lost []domain.Namespace,
-		target domain.Arrow,
-	) (dropped []domain.Namespace, err error)
+		ns domain.Namespace,
+	) error
 	Arm()
 	HoldLook() (release func())
 }

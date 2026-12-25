@@ -36,13 +36,12 @@ func (d *deps) SyncTargetDeps(
 	if state != domain.ArrowStateOutdated {
 		return nil
 	}
-	return d.syncDeps(ctx, job, target)
+	return d.syncDeps(ctx, job)
 }
 
 func (d *deps) syncDeps(
 	ctx context.Context,
 	job downloadjob.Job,
-	target *domain.Arrow,
 ) error {
 	rt, err := d.runtime.GetRuntime(ctx, job.Namespace)
 	if err != nil {
@@ -54,10 +53,6 @@ func (d *deps) syncDeps(
 	if rt.PendingDepSync == nil {
 		return nil
 	}
-	if _, err := d.family.Dropping.Mark(ctx, rt.PendingDepSync.RemovedDeps, *target); err != nil {
-		return fmt.Errorf("sync deps: %w", err)
-	}
-
 	added := rt.PendingDepSync.AddedDeps
 	identities, err := d.ensureAddedDeps(ctx, job.Namespace, added)
 	if err != nil {
@@ -91,7 +86,11 @@ func (d *deps) bring(
 	if !isNew {
 		return d.installOneDep(ctx, job, ns)
 	}
-	if _, err := d.family.Dropping.Mark(ctx, []domain.Namespace{ns}, domain.Arrow{}); err != nil {
+	row, err := d.arrow.ResolveCatalogued(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("sync deps: find %s in the catalog: %w", ns, err)
+	}
+	if err := d.family.Dropping.MarkBrought(ctx, row); err != nil {
 		return fmt.Errorf("sync deps: %w", err)
 	}
 	return d.installOneDep(ctx, job, ns)

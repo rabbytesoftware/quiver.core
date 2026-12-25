@@ -9,7 +9,7 @@ import (
 type Drops interface {
 	Mark(
 		ctx context.Context,
-		lost []domain.Namespace,
+		ns domain.Namespace,
 		target domain.Arrow,
 	) (dropped []domain.Namespace, err error)
 	Yield(

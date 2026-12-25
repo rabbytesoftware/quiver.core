@@ -107,22 +107,6 @@ func TestRuntimeSyncDeps_AddedDepIsItsOwnRow_IsRefused(t *testing.T) {
 	require.ErrorIs(t, err, apperrors.ErrInvalidManifest)
 }
 
-func TestSyncDeps_WhatCannotBeMarkedAsDropped_StopsTheUpdate(
-	t *testing.T,
-) {
-	uc, uninstalled := orphanFixture(rollingRow, &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{declaredCommitDep}})
-	uc.arrow.(*mocks.MockArrow).MarkDroppedFn = func(
-		context.Context,
-		domain.Namespace,
-	) error {
-		return assert.AnError
-	}
-
-	require.ErrorIs(t, uc.syncDeps(t.Context(), rollingRow), assert.AnError)
-
-	assert.Empty(t, *uninstalled)
-}
-
 func TestSyncTargetDeps_AChangedSelectorIsInstalledUnlessTheRowThatIsThereAnswers(
 	t *testing.T,
 ) {

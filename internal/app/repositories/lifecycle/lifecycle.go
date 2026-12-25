@@ -160,7 +160,7 @@ func New(
 		Dropping: drops,
 	}, settler.OnUpdateEnded)
 	stranding := admission.NewStranding(arrow, runtime, graph, domain.CurrentOS())
-	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, stranding, held, drops, drops)
+	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, stranding, held, drops, drops, drops)
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,
