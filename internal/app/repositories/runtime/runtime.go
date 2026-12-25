@@ -18,6 +18,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/methodlist"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/naming"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/prefetch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
@@ -54,6 +55,7 @@ type Runtime interface {
 	printout.Output
 	runlist.RunList
 	remnant.Remnant
+	naming.Naming
 	Resumed
 
 	BeginInstall(
@@ -243,6 +245,7 @@ type runtimeRepository struct {
 	printout.Output
 	runlist.RunList
 	remnant.Remnant
+	naming.Naming
 
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
@@ -307,6 +310,7 @@ func New(
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
 		drains:                shutdown.NewGroup(),
+		Naming:                naming.New(w, v),
 		AppWatch: appwatch.New(
 			axRuntime, w, v, listArrows, os, appwatch.Every(appwatch.Interval(appWatchInterval)),
 		),
