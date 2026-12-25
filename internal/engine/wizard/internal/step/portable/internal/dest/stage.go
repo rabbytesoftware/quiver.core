@@ -22,7 +22,7 @@ func stageOwned(
 	aside := sibling(to, workfs.AsideSuffix)
 	for _, leftover := range []string{staging, aside} {
 		if err := os.RemoveAll(leftover); err != nil {
-			return unpack.Result{}, fmt.Errorf("portable: remove leftover %s: %w", leftover, err)
+			return unpack.Result{}, fmt.Errorf("portable: remove leftover %s: %w", leftover, workfs.Explained(err))
 		}
 	}
 
@@ -53,7 +53,7 @@ func stageUnit(
 	}
 
 	if err := os.RemoveAll(staging); err != nil {
-		return unpack.Result{}, fmt.Errorf("portable: remove leftover %s: %w", staging, err)
+		return unpack.Result{}, fmt.Errorf("portable: remove leftover %s: %w", staging, workfs.Explained(err))
 	}
 
 	result, err := build(staging)
@@ -92,7 +92,7 @@ func replaceUnit(
 	}
 
 	if err := os.Rename(staging, final); err != nil {
-		return fmt.Errorf("portable: move %s into place: %w", final, err)
+		return fmt.Errorf("portable: move %s into place: %w", final, workfs.Explained(err))
 	}
 
 	return nil
@@ -115,7 +115,7 @@ func removeUnit(
 	}
 
 	if err := os.RemoveAll(final); err != nil {
-		return fmt.Errorf("portable: remove previous %s: %w", final, err)
+		return fmt.Errorf("portable: remove previous %s: %w", final, workfs.Explained(err))
 	}
 
 	return nil

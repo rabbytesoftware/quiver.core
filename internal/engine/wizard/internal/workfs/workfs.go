@@ -36,27 +36,28 @@ func Relocate(
 	return filepath.Join(to, rel)
 }
 
-// Swap moves staged into dest. A previous dest is only renamed to aside, never
-// deleted, so a failed move into place can put it back; the caller removes
-// aside once the swap succeeded.
 func Swap(
 	staged string,
 	dest string,
 	aside string,
-	rename func(string, string) error,
+	rename func(
+		from string,
+		to string,
+	) error,
 ) error {
 	err := rename(dest, aside)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("move %s aside: %w", dest, err)
+		return fmt.Errorf("move %s aside: %w", dest, Explained(err))
 	}
-	previous := err == nil
+	isAside := err == nil
 
-	if err := rename(staged, dest); err != nil {
-		moveErr := fmt.Errorf("move %s into place: %w", dest, err)
-		if previous {
-			return errors.Join(moveErr, rename(aside, dest))
-		}
-		return moveErr
+	err = rename(staged, dest)
+	if err == nil {
+		return nil
 	}
-	return nil
+	refusal := fmt.Errorf("move %s into place: %w", dest, Explained(err))
+	if !isAside {
+		return refusal
+	}
+	return errors.Join(refusal, rename(aside, dest))
 }

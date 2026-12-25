@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -490,4 +491,16 @@ func TestGuard_EntryLimitAppliesToEveryEntryKind(t *testing.T) {
 			assert.ErrorIs(t, tc.add(g), models.ErrTooMany)
 		})
 	}
+}
+
+func TestGuard_File_WhatIsThereCannotGo_TellsThatReason(
+	t *testing.T,
+) {
+	g, dest := openGuardWithFile(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(dest, "full", "child"), 0o755))
+
+	err := g.File(t.Context(), "full", 0o644, strings.NewReader("x"))
+
+	require.ErrorContains(t, err, "unpack: replace full: ")
+	assert.NotErrorIs(t, err, fs.ErrExist)
 }
