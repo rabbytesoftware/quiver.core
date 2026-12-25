@@ -259,6 +259,14 @@ func (f *fakeCore) nothingLeftToFetch(
 	f.sizes[nsOf(id)] = downloadjob.Size{Total: new(int64)}
 }
 
+func (f *fakeCore) grow(
+	id string,
+) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sizes[nsOf(id)] = downloadjob.Size{Files: 1, Total: new(2 * fileSize)}
+}
+
 func (f *fakeCore) heal() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -482,6 +490,15 @@ func (h *harness) reach(
 	return h.await(func(queue downloadjob.Queue) bool {
 		job, _ := queue.Find(id)
 		return job.Stage == stage
+	}, id)
+}
+
+func (h *harness) awaitTotal(
+	id string,
+) downloadjob.Job {
+	return h.await(func(queue downloadjob.Queue) bool {
+		job, _ := queue.Find(id)
+		return job.Total != nil && *job.Total > fileSize
 	}, id)
 }
 

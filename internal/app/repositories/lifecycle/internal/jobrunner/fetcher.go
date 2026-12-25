@@ -187,11 +187,12 @@ func (f *fetcher) planAgain(
 	if !moved {
 		err = f.refresh(fetching, job)
 	}
-	if err != nil {
+	isCutOff := fetching.Err() != nil
+	if err != nil && !isCutOff {
 		return err
 	}
 	f.sizer.askAgain(job.ID)
-	return nil
+	return err
 }
 
 func (f *fetcher) wasRefreshed(

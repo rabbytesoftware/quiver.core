@@ -272,10 +272,13 @@ func TestFetcher_ARefreshThatAPauseCutOff_IsMadeAgain(
 
 	h.next("fetch v1", "a").end <- apperrors.ErrChecksumMismatch
 	assert.Equal(t, "began", <-refreshes)
+	h.core.grow("a")
 	require.NoError(t, h.queue.Pause(t.Context(), "a"))
 	assert.Equal(t, "cut off", <-refreshes)
 	require.NoError(t, h.queue.Resume(t.Context(), "a"))
-	h.next("fetch v1", "a").end <- apperrors.ErrChecksumMismatch
+	again := h.next("fetch v1", "a")
+	assert.Equal(t, 2*fileSize, *h.awaitTotal("a").Total, "its sizes were asked again")
+	again.end <- apperrors.ErrChecksumMismatch
 	assert.Equal(t, "began", <-refreshes)
 	h.next("fetch v1", "a").end <- nil
 	h.next("install", "a").end <- nil
