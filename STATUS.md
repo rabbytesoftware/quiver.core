@@ -1,5 +1,5 @@
-WORKING 39 to 43 are pushed, their rounds are running. FINISHED before: 2dd27fb1, da23a83a
-2026-12-25T03:14:11Z
+WORKING the rounds of 50e8a28e, 4a5e20d3 and f45b543b are running. FINISHED before: 2dd27fb1, da23a83a
+2026-12-25T03:26:37Z
 
 Hashes: claude/atlantis-pr-misc-runaway 2dd27fb1 (on 1414726d), merged back into claude/atlantis-runaway da23a83a.
 
@@ -11,8 +11,8 @@ None.
 
 | Branch | Hash | State |
 |---|---|---|
-| claude/atlantis-ends (39, 40, 43) | 1f0eca50 | pushed, its round is running |
-| claude/atlantis-own-update (41) | f9cb52d4 | pushed, its round is running |
+| claude/atlantis-ends (39, 40, 43) | 50e8a28e | pushed, its round is running |
+| claude/atlantis-own-update (41) | 4a5e20d3 | pushed, its round is running |
 | claude/atlantis-misc (42) | f45b543b | pushed, its round comes after those two |
 
 ### 39. A program that ended before its kill
@@ -25,9 +25,9 @@ None.
 - What is certain: the test's ticker never ends the patience of the kill, and only `sleep 300` lasts that long. So a child of the shell outlived the SIGKILL to the group, and nobody killed it again. That a child being started misses the signal is how macOS behaves as far as I know; I have no Mac here, so I haven't seen it happen. On Linux a fork with a signal waiting is begun anew, so it can't happen there.
 - Mend, in `program.go`: a program that was killed is killed again at every look that still finds somebody, in `AwaitEnd`, `Follow` and `Linger`, on all systems. What the system refuses is in the answer of `AwaitEnd`. The kill of a step whose context ended (`base_process.go`, `end`) waits for the end too, within the patience it had, so it does the same.
 - Test: `TestSignal_OneAppearsAfterIt_GetsOnlyTheKillAgain`: somebody joins the program after the signal; killed when the signal was a kill, left alone when it was a request. Fails on the old code.
-- **Found on the way, a second hole, and on Linux:** `Look` says "nobody" when the program hands over while the list of the system is read: the new one isn't in the list yet, the old one has ended when it is looked at. In 247 of 400 runs in which a process started another one and ended while Core was looking (600 processes on the machine, 30 ms a read) the running program was taken for ended. Core then ends the run of an arrow that goes on, and `End` says a program is gone that isn't. `Look` reads once more when it found nobody: 0 of 400. A chain that hands over faster than two reads is still missed.
+- **Found on the way, a second hole, and on Linux:** `Look` says "nobody" when the program hands over while the list of the system is read: the new one isn't in the list yet, the old one has ended when it is looked at. In 247 of 400 runs in which a process started another one and ended while Core was looking (600 processes on the machine, 30 ms a read) the running program was taken for ended. Core then ends the run of an arrow that goes on, and `End` says a program is gone that isn't. `Look` reads once more when it found nobody: 0 of 400. Two limits are written down in runtime.md: a chain that hands over faster than Core looks, and a program whose earlier process was collected before the second look, as with one Core found after a restart; nothing then says that the one in the group belongs to it.
 - Test: `TestLook_ItHandsOverWhileItIsRead_IsNotOver`. Fails on the old code.
-- Under load, eight processes of each side by side, with -race: the three `TestEnd_` tests 4,000 times each and the three of `program` 2,000 times each, 0 failures, no program left. At 627f4735; the commits after it change Windows files and the document only.
+- Under load, eight processes of each side by side, with -race: the three `TestEnd_` tests 4,000 times each and the three of `program` 2,000 times each, 0 failures, no program left. At 627f4735; the commits after it change `endOne` on Windows, `endFirstAlone`, tests and the document.
 
 ### 41. Core's own update that ends as `interrupted`
 
@@ -35,21 +35,24 @@ None.
 - Shown on ec65c96d, each time: `TestSelfUpdate_CoreIsToldToStopBeforeTheRunEnded_AGoodUpdateIsDone`, for both orders: the row names the new build, the job is `failed`.
 - The rule is your second one: **an update found at the start whose row is at the very ref and commit it was to bring is done.** Not the first one: a run recorded as a success is written on the row at the next start whoever starts then, so a swap that was rolled back would have become `done`.
 - It is asked only after Core answers, where switches wait already (`GoOnWithJobs`): a build that adopts itself, never answers and is rolled back must not conclude the job. `TestSelfUpdate_CoreIsToldToStopBeforeTheRunEnded_ASwapThatIsRolledBackIsNotDone` has it with a build that can't start and one that never answers: the job is `failed`, and the update is offered and works again.
-- An ordinary arrow whose Core is stopped in the middle of an update: as before. Its row moves only after a run that ended well, so it is still at the old version, what was installed is put back and the job is `interrupted`. The only difference is that this is written when Core answers instead of a moment earlier. A row without a commit proves nothing and counts as not arrived.
+- An ordinary arrow whose Core is stopped in the middle of an update: as before. Its row moves only after a run that ended well, so it is still at the old version, what was installed is put back and the job is `interrupted`. The manifest is put back before Core answers, as before; only the end of the job is written a moment later, when it answers. A row without a commit proves nothing and counts as not arrived.
 - Where: `bracket/updater.go`, `HasArrived`; `jobrunner/internal/conclusion`; `jobrunner/recovery.go`. No name, no flag.
+- **What it can't tell:** a new build that answered, wrote `done` and was rolled back after that. That job stays done, as it does today for a run that was recorded in time; the update is offered again. No Core knows the verdict of the program that swaps it.
+- A reviewer found that at f9cb52d4 the manifest of an ordinary arrow was put back only after Core answered. 4a5e20d3 mends that.
 - Not changed: the log line "shutting down; the row stays outdated until its next update" is still written by the old Core. The run on the row reads `cancelled`.
 
 ### 42. An empty shelf
 
 - `recommendation.go`, `due`: a shelf without entries is due, whatever its age. `due` is asked once, when the daemon starts, so while it runs only the interval, a person or the end of a host's wait asks again.
 - Tests: a line in `TestDue` (fails on the old code), and `TestScheduler_ShelvesThatStayDue_AreAskedForAtTheStartAndThenOnlyAtTheInterval`. That the wait of a host is kept for shelves that are due is in `TestScheduler_HostThatAsksToWait_IsAskedAgainAfterThatTime` already.
+- One empty shelf brings a refresh of all shelves at each start, so a shelf whose sources never match costs a search at every start.
 - A wait isn't kept over a restart, as before: a daemon started again within it asks the host once more.
 
 ### 43. Windows refuses to end a program that is ending
 
 - `tree_windows.go`, `endOne`: after a refusal the handle is waited on within the same patience. Only one that is still there is a failure, with the refusal as its reason.
 - Test: `TestEndOne_TheSystemRefuses_OnlyOneThatIsStillThereIsAFailure`, with a real program and the refusal put in behind a field of `tree`, because it can't be brought about for certain. Compiled with `GOOS=windows go test -c`; it hasn't run on Windows yet.
-- Seen beside it, not changed: `process/base_process.go`, `endFirstAlone`, has the same trap. When Core ends while a step's first process is just ending, Windows may refuse, and Core then ends the programs that step left behind instead of leaving them alone. I'd wait for the first process there too, whatever the refusal said. Say if you want it.
+- `process/base_process.go`, `endFirstAlone`: the first process is waited for whatever the refusal said, and only when it goes on is the rest ended with it. `TestEndFirstAlone_TheSystemRefuses_OnlyOneThatGoesOnIsKilledWithTheRest` fails 20 of 20 times without it, on Linux, with the refusal put in.
 
 ## Fault 1: neither Core leaves
 
