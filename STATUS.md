@@ -1,5 +1,5 @@
-WORKING misc goes up: claude/atlantis-up-usage 109cbd34, claude/atlantis-up-internet 9a24cd7c, claude/atlantis-corejoin 453a0de3 (its full checks run); PR5 ec65c96d, the switching is merged now
-2026-12-25T02:11:29Z
+WORKING misc 2dd27fb1 is up: claude/atlantis-up-usage 1db3c48a, claude/atlantis-up-internet dc76b3e9, claude/atlantis-corejoin 0d8531c9 (full checks run); the switching is merged now; PR5 ec65c96d
+2026-12-25T02:21:16Z
 
 Report, code only.
 
@@ -108,6 +108,8 @@ Misc up, ed8370c1
 - `keepusage` is `arrow.KeepUsage`; footprint.go reads with os.Lstat, its test has no case for Windows.
 - Rows are written in `advance` (`add.go`), with `AppPlaced`; the stars are asked by the version check. `ListRepository` stays the query of the disk usage, not a read of the whole catalog.
 - 02:05Z was right: my merge had lost it. A shutdown starts no other version or star check, ends the running ones and waits for them and for the walks within half of its time. Tests on both levels; subscriptions.md says it.
+- 2dd27fb1 on top, with the shutdown test at three levels: the hashes of line 1. No behaviour changes. The tests misc put beside named.go and searching.go are in store_test.go, since this part has those questions in packages of their own, with tests of their own.
+- What ran on each of them: `make fmt` (gofumpt, goimports) without a change, vet with and without the integration tag, golangci-lint 2.12.1 `run ./...` 0 issues, gosec 0 issues, and the tests of internal/app (with core and netbridge for up-internet, and manifold for corejoin): passed, netbridge fails for want of IPv6.
 - crash_test.go: three tests that misc changed are gone in the output's part already, which kills Core in every state instead; they stay gone.
 
 The ledger, by the corrected note of 23:43Z, read at 526aa11d
