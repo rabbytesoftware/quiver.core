@@ -1,5 +1,5 @@
-WORKING checked: 42d87223 claude/atlantis-corejoin-switch; the checks of a37fccc7 there run
-2026-12-25T00:51:14Z
+WORKING switching with the downloads at a11de9f3 joined 5db35b19, claude/atlantis-corejoin-switch; its full checks run (checked: 42d87223)
+2026-12-25T01:09:18Z
 
 Report, code only.
 
@@ -65,11 +65,17 @@ A second reader read both merges; mended since
 - usecases.md named an option that is gone, and left out that a job ends with its written reason.
 - Not mended: a cancel of a switch looks only at its old name when it asks whether nobody can read the row. When only the new name can't be decoded it answers 422. The runner ends such a job by itself first.
 
-The downloads at dcc9cbb0 in the switching (c61d9cda)
-- They were in before the note of 00:40Z. Places that hold how Core's own update is concluded and go again with point 69: settle/handover.go, adoption.go and the parts of settler.go that ask it; `conclusion.ConcludeLeft`, `Adopter` and `ErrUndecided` (left.go, adopter.go) with their one use in jobrunner/recovery.go; `IsAdopted` and `IsDecided` in bracket/updater.go; `Answered` in verb/working.go. The switching needs none of them.
-- The CLI waits for Core with the downloads' `returning`, in the switching's `progress` package, and reads the version under the name the arrow has afterwards.
+Checks on a37fccc7
+- Static checks clean, golangci-lint 0 findings. go test ./...: 340 packages passed, engine/netbridge failed for want of IPv6. test-coverage: the same, 97.1 % in all.
+- tests/integration with -race: TestSwitch_CoresOwnRow_TheSettingAndTheNextStartAgree failed once after 61 seconds, `interrupted`. By reading, the settling waited its minute for a build that takes over, which a11de9f3 removes. -race on the packages didn't run there, by a mistake in my script; it runs on 5db35b19.
+
+The downloads at a11de9f3
+- Merged into claude/atlantis-corejoin-downloads as 15bccfc6 without a conflict (built, not checked in full), and that into the switching as 81b54b48.
+- Everything about the handover of Core's own update is gone: settle/handover.go, adoption.go, `Answered`, `IsAdopted`, `IsDecided`, and what the switching's `conclusion` had for them.
+- Start: the folders, the edges and `RetireLeft` of the switching, then `RecoverJobs`, the adoption, `StartJobs`. Only installs and updates count as put off for the second adoption; a switch can wait for an open app for days and never changes Core's own row.
+- The CLI's `reconnection` asks for the version under the name the arrow has after a switch.
 - A turn of a job is a package of its own, lifecycle/internal/turn: the folder had 16 files.
-- Full checks of a37fccc7 follow. 455d62ae on claude/atlantis-corejoin-downloads isn't checked: its next state replaces it.
+- The points of 00:52Z are done in 56261ffe, with the signatures of the other test functions the join changed.
 
 The ledger, by the corrected note of 23:43Z, read at 526aa11d
 - The loop starts the sizer or the fetcher only for a job with nothing owed (`ledger.holds`) that nobody carries out; the fetcher only once the sizer is through; recovery writes before either begins. A writer whose entry was postponed returns without another write.
