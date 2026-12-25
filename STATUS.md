@@ -1,5 +1,5 @@
-WORKING switching with the downloads at a11de9f3 joined 5db35b19, claude/atlantis-corejoin-switch; its full checks run (checked: 42d87223)
-2026-12-25T01:09:18Z
+WORKING switching with the downloads' final state 43d6819b joined ea90e808, claude/atlantis-corejoin-switch; its full checks run (checked: 42d87223)
+2026-12-25T01:26:38Z
 
 Report, code only.
 
@@ -72,10 +72,19 @@ Checks on a37fccc7
 The downloads at a11de9f3
 - Merged into claude/atlantis-corejoin-downloads as 15bccfc6 without a conflict (built, not checked in full), and that into the switching as 81b54b48.
 - Everything about the handover of Core's own update is gone: settle/handover.go, adoption.go, `Answered`, `IsAdopted`, `IsDecided`, and what the switching's `conclusion` had for them.
-- Start: the folders, the edges and `RetireLeft` of the switching, then `RecoverJobs`, the adoption, `StartJobs`. Only installs and updates count as put off for the second adoption; a switch can wait for an open app for days and never changes Core's own row.
+- Start: the folders, the edges and `RetireLeft` of the switching, then `RecoverJobs`, the adoption, `StartJobs`. 
 - The CLI's `reconnection` asks for the version under the name the arrow has after a switch.
 - A turn of a job is a package of its own, lifecycle/internal/turn: the folder had 16 files.
 - The points of 00:52Z are done in 56261ffe, with the signatures of the other test functions the join changed.
+
+Checks on 5db35b19
+- tests/integration selfupdate, switching and versioning with -race: passed, the switch of Core's own row among them. Static checks and lint clean. -race on 107 packages: passed.
+- go test ./...: besides the IPv6 one, jobrunner hung in TestSwitch_ARuntimeThatCannotBeRead_EndsNothing. The test's fault: when the first read failed before the test healed it, the next try waited for a pause that the test never ended. It and two like it wait for that pause now. The rest was stopped for the next state.
+
+The downloads at 43d6819b
+- Merged into claude/atlantis-corejoin-downloads as 37f971f6 without a conflict (not checked in full), and that into the switching as ea90e808.
+- Start: `RetireLeft`, `promoteRunningBinary`, `RecoverJobs`, one adoption, `StartJobs` without a callback.
+- The CLI compares the row with the job's target under the name the arrow has at the end: the new name of a switch that is done, else the name of the job. For Core's own switch that is the job's own name, which is the new one already. Four cases in following_test.go: done, failed, cancelled, Core's own.
 
 The ledger, by the corrected note of 23:43Z, read at 526aa11d
 - The loop starts the sizer or the fetcher only for a job with nothing owed (`ledger.holds`) that nobody carries out; the fetcher only once the sizer is through; recovery writes before either begins. A writer whose entry was postponed returns without another write.
