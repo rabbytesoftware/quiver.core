@@ -78,6 +78,14 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 
 Callers that ask for the same uncatalogued namespace at once share one resolution: a page opens its detail, manifest, readme and dependencies together. It keeps running when the caller that started it leaves, and each caller gets its own copy. `GetDetail` previews an uncatalogued namespace the same way and names the selector kind an add would record; when the remote's refs cannot be listed, the preview keeps the kind it was resolved with.
 
+**What the store answers about a host** (`internal/store`):
+
+- `CheckDrift` reads the refs live and not from the snapshot cache, since whoever calls it is already limited to one check per `arrows.version_check_ttl`. When the host can't answer it says so (`ok` is false), and nothing may be recorded then.
+- `NeedsVersionCheck` answers false, and no error, when the arrow has no row or was checked within that time.
+- `KnownAbsent` and `RecordAbsent` keep that a release has no manifest at a commit, so a version check stops offering it. `KnownAbsent` never asks the host.
+- `HeldChannels` and a view that answers from the vault ask the host behind the answer. `Stop` cancels those requests and waits for them, so none writes to the vault after a shutdown; `Wait` only waits.
+- `ResolveInstall` caches a manifest only when it is asked to (`CacheWhenAbsent`) and the identity has no row yet; `ResolveAdoption` caches nothing.
+
 **The catalog's read model** (`internal/store/internal/storage`). Each row of a repository is one version row, and the repository's own row (name, tags, provenance, search entry) is derived from its preferred version: user-installed first, then the most recently installed, then the highest ref, so a tie is stable. What a caller sets in those derived fields before a save is ignored. Writing one version rebuilds that row from SQL in the same transaction, so writers of two refs cannot lose each other's update. Its provenance is `installed` or `dependency`; `collection` needs the collection read model and is not written here. `last_version_check_at` is the throttle of the passive version check. Writing one version (`SaveVersion`, what every projected add, advance and stamp goes through) leaves it alone, since resetting it there would defeat it. Removing one of several versions does not: the projection saves the remaining ones again through `Save`, which clears the version rows and writes them without that column, so their check time starts over and each may be checked again at its next read. The TTL is checked against the row the caller just read before the database is asked, and the claim itself is one conditional update, so of two readers only one checks. The catalog's search takes the text as one literal phrase, whatever FTS5 would read into its punctuation.
 
 Four methods watch the versions of installed rows:
