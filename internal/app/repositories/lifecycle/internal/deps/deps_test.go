@@ -380,21 +380,60 @@ func TestRuntimeStop_ResolvesBareNamespace(
 	assert.Equal(t, versioned, stoppedOn)
 }
 
+type stopCase struct {
+	name      string
+	state     domain.ArrowState
+	stateErr  error
+	listenErr error
+	stopErr   error
+	cancel    bool
+	wantStop  bool
+	wantErr   error
+}
+
+func (c stopCase) runtime(
+	stop func(),
+) *mocks.MockRuntime {
+	ended := make(chan domainRuntime.ArrowRuntime, 1)
+	if !c.cancel {
+		ended <- domainRuntime.ArrowRuntime{}
+	}
+	return &mocks.MockRuntime{
+		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) { return c.state, c.stateErr },
+		ListenEndedFn: func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+			return ended, func() {}, c.listenErr
+		},
+		BeginStopFn: func(context.Context, domain.Namespace) error {
+			stop()
+			return c.stopErr
+		},
+	}
+}
+
+func (c stopCase) check(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stopped := false
+	stop := func() {
+		stopped = true
+		if c.cancel {
+			cancel()
+		}
+	}
+
+	err := newUC(&mocks.MockArrow{}, c.runtime(stop), &mocks.MockGraph{}).deps.StopIfRunning(ctx, rollingRow)
+
+	require.ErrorIs(t, err, c.wantErr)
+	assert.Equal(t, c.wantStop, stopped)
+}
+
 func TestStopIfRunning(
 	t *testing.T,
 ) {
 	boom := errors.New("boom")
-
-	testCases := []struct {
-		name      string
-		state     domain.ArrowState
-		stateErr  error
-		listenErr error
-		stopErr   error
-		cancel    bool
-		wantStop  bool
-		wantErr   error
-	}{
+	testCases := []stopCase{
 		{name: "idle is left alone", state: domain.ArrowStateReady},
 		{name: "running is stopped and awaited", state: domain.ArrowStateRunning, wantStop: true},
 		{name: "state cannot be read", stateErr: boom, wantErr: boom},
@@ -402,41 +441,8 @@ func TestStopIfRunning(
 		{name: "stop is rejected", state: domain.ArrowStateRunning, stopErr: boom, wantStop: true, wantErr: boom},
 		{name: "caller gives up", state: domain.ArrowStateRunning, cancel: true, wantStop: true, wantErr: context.Canceled},
 	}
-
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			stopped := false
-			rt := &mocks.MockRuntime{
-				GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
-					return tc.state, tc.stateErr
-				},
-				ListenEndedFn: func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-					ch := make(chan domainRuntime.ArrowRuntime, 1)
-					if !tc.cancel {
-						ch <- domainRuntime.ArrowRuntime{}
-					}
-					return ch, func() {}, tc.listenErr
-				},
-				BeginStopFn: func(context.Context, domain.Namespace) error {
-					stopped = true
-					if tc.cancel {
-						cancel()
-					}
-					return tc.stopErr
-				},
-			}
-
-			err := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).deps.StopIfRunning(ctx, rollingRow)
-
-			if tc.wantErr != nil {
-				require.ErrorIs(t, err, tc.wantErr)
-			} else {
-				require.NoError(t, err)
-			}
-			assert.Equal(t, tc.wantStop, stopped)
-		})
+		t.Run(tc.name, tc.check)
 	}
 }
 

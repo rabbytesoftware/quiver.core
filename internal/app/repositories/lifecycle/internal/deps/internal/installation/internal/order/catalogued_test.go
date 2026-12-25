@@ -39,6 +39,18 @@ func TestIsCatalogued(
 	}
 }
 
+func answering(
+	row domain.Namespace,
+	err error,
+) *mocks.MockArrow {
+	return &mocks.MockArrow{ResolveCataloguedFn: func(
+		context.Context,
+		domain.Namespace,
+	) (domain.Namespace, error) {
+		return row, err
+	}}
+}
+
 func TestCatalogued(
 	t *testing.T,
 ) {
@@ -56,14 +68,7 @@ func TestCatalogued(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			arrow := &mocks.MockArrow{ResolveCataloguedFn: func(
-				context.Context,
-				domain.Namespace,
-			) (domain.Namespace, error) {
-				return tc.row, tc.err
-			}}
-
-			got, err := Catalogued(t.Context(), arrow, "a/library")
+			got, err := Catalogued(t.Context(), answering(tc.row, tc.err), "a/library")
 
 			assert.ErrorIs(t, err, tc.fail)
 			assert.Equal(t, tc.want, got)

@@ -1,6 +1,7 @@
 package runtimeinternal_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -69,7 +70,9 @@ type retryFixture struct {
 	next      []wizard.Execution
 }
 
-func newRetryFixture(t *testing.T) *retryFixture {
+func newRetryFixture(
+	t *testing.T,
+) *retryFixture {
 	t.Helper()
 	f := &retryFixture{
 		ns: domain.Namespace("github.com/user/repo@v1.0.0"),
@@ -216,16 +219,58 @@ func TestSuperviseExecution_ChecksumMismatchTwice_FailsAfterExactlyOneRetry(t *t
 	require.NotNil(t, got.LastReturn.Steps[0].Error)
 }
 
-func TestSuperviseExecution_NoRetry(t *testing.T) {
+type unretried struct {
+	name   string
+	method string
+	first  func() *fakeExecution
+	ctx    context.Context
+	tweak  func(f *retryFixture)
+}
+
+func (u unretried) prepare(
+	f *retryFixture,
+) {
+	if u.tweak != nil {
+		u.tweak(f)
+	}
+}
+
+func cancelledExecution() *fakeExecution {
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeCancelled)
+	exec.emit(wizard.Event{Kind: wizard.EventKindStepFailed, Err: wizard.ErrChecksumMismatch})
+	exec.close()
+	return exec
+}
+
+func reassemblingTo(
+	steps []domainStep.Step,
+	err error,
+) func(f *retryFixture) {
+	return func(f *retryFixture) {
+		f.hooks.Reassemble = func(context.Context, domain.Namespace, string, map[string]string, *domain.Arrow) ([]domainStep.Step, error) {
+			return steps, err
+		}
+	}
+}
+
+func endingWhileItRefreshes(
+	f *retryFixture,
+) {
+	f.hooks.RefreshManifest = func(ctx context.Context, ns domain.Namespace, _ string) (*domain.Arrow, error) {
+		f.refreshes.Add(1)
+		_, err := f.ax.Send(ctx, commands.EndExecution{
+			Namespace: ns, ExecutionID: testExecutionID, Outcome: domainRuntime.ExecutionOutcomeCancelled,
+		})
+		return nil, err
+	}
+}
+
+func TestSuperviseExecution_NoRetry(
+	t *testing.T,
+) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	testCases := []struct {
-		name   string
-		method string
-		first  func() *fakeExecution
-		ctx    context.Context
-		tweak  func(f *retryFixture)
-	}{
+	testCases := []unretried{
 		{
 			name:   "non checksum failure",
 			method: domain.MethodInstall,
@@ -239,40 +284,25 @@ func TestSuperviseExecution_NoRetry(t *testing.T) {
 		{
 			name:   "cancelled outcome",
 			method: domain.MethodInstall,
-			first: func() *fakeExecution {
-				exec := newFakeExecution(domainRuntime.ExecutionOutcomeCancelled)
-				exec.emit(wizard.Event{Kind: wizard.EventKindStepFailed, Err: wizard.ErrChecksumMismatch})
-				exec.close()
-				return exec
-			},
+			first:  cancelledExecution,
 		},
 		{
 			name:   "identical manifest",
 			method: domain.MethodInstall,
 			first:  mismatchExecution,
-			tweak: func(f *retryFixture) {
-				f.hooks.Reassemble = func(context.Context, domain.Namespace, string, map[string]string, *domain.Arrow) ([]domainStep.Step, error) {
-					return []domainStep.Step{testStep()}, nil
-				}
-			},
+			tweak:  reassemblingTo([]domainStep.Step{testStep()}, nil),
 		},
 		{
 			name:   "refresh fails",
 			method: domain.MethodInstall,
 			first:  mismatchExecution,
-			tweak: func(f *retryFixture) {
-				f.hooks.RefreshManifest = f.refresh(errBoom)
-			},
+			tweak:  func(f *retryFixture) { f.hooks.RefreshManifest = f.refresh(errBoom) },
 		},
 		{
 			name:   "reassemble fails",
 			method: domain.MethodInstall,
 			first:  mismatchExecution,
-			tweak: func(f *retryFixture) {
-				f.hooks.Reassemble = func(context.Context, domain.Namespace, string, map[string]string, *domain.Arrow) ([]domainStep.Step, error) {
-					return nil, errBoom
-				}
-			},
+			tweak:  reassemblingTo(nil, errBoom),
 		},
 		{
 			name:   "no refresh hook",
@@ -296,30 +326,16 @@ func TestSuperviseExecution_NoRetry(t *testing.T) {
 			name:   "execution ended before the restart",
 			method: domain.MethodInstall,
 			first:  mismatchExecution,
-			tweak: func(f *retryFixture) {
-				f.hooks.RefreshManifest = func(ctx context.Context, ns domain.Namespace, _ string) (*domain.Arrow, error) {
-					f.refreshes.Add(1)
-					_, err := f.ax.Send(ctx, commands.EndExecution{
-						Namespace: ns, ExecutionID: testExecutionID, Outcome: domainRuntime.ExecutionOutcomeCancelled,
-					})
-					return nil, err
-				}
-			},
+			tweak:  endingWhileItRefreshes,
 		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRetryFixture(t)
 			seedInstallingRuntimeForHooks(t, f.ax, f.ns)
-			if tc.tweak != nil {
-				tc.tweak(f)
-			}
-			ctx := tc.ctx
-			if ctx == nil {
-				ctx = context.Background()
-			}
+			tc.prepare(f)
 
-			f.supervise(ctx, tc.first(), tc.method)
+			f.supervise(cmp.Or(tc.ctx, context.Background()), tc.first(), tc.method)
 
 			assert.Zero(t, f.starts.Load())
 			assert.Zero(t, f.installs.Load())

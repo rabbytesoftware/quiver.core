@@ -188,7 +188,9 @@ func TestChannel_ConfiguredOverridesTheBuild(t *testing.T) {
 	}
 }
 
-func TestEnsureRegistered_ConfiguredChannel_IsTheIdentity(t *testing.T) {
+func TestEnsureRegistered_ConfiguredChannel_IsTheIdentity(
+	t *testing.T,
+) {
 	m, adopted, _, _ := recordingCatalog()
 
 	channel := selfarrow.Channel("rc", "stable")

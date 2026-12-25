@@ -202,6 +202,12 @@ func cancelledAfter(
 	return run
 }
 
+func countingCloses(
+	closed *int,
+) runtimeinternal.CatalogHooks {
+	return runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup(), CloseSurface: func(domain.Namespace) { *closed++ }}
+}
+
 func TestDrain_ItsRowIsGone_LeavesNoSurfaceBehind(
 	t *testing.T,
 ) {
@@ -226,8 +232,10 @@ func TestDrain_ItsRowIsGone_LeavesNoSurfaceBehind(
 			logs, closed := captureLogs(t), 0
 			run := cancelledAfter(tt.events)
 
-			runtimeinternal.DrainExecutionWithHooks(t.Context(), run, probeNs.String(), testExecutionID, domain.MethodExecute,
-				runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup(), CloseSurface: func(domain.Namespace) { closed++ }}, tt.runtime(t))
+			hooks := countingCloses(&closed)
+			runtimeinternal.DrainExecutionWithHooks(
+				t.Context(), run, probeNs.String(), testExecutionID, domain.MethodExecute, hooks, tt.runtime(t),
+			)
 
 			assert.Equal(t, tt.closed, closed)
 			assert.Zero(t, logs.count("level=ERROR"))

@@ -34,7 +34,9 @@ func newTestRuntime(t *testing.T) asynx.Asynx[domainRuntime.ArrowRuntime] {
 
 var testSurface = domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen, Path: "/"}
 
-func newTestRuntimeWithSurface(t *testing.T) asynx.Asynx[domainRuntime.ArrowRuntime] {
+func newTestRuntimeWithSurface(
+	t *testing.T,
+) asynx.Asynx[domainRuntime.ArrowRuntime] {
 	t.Helper()
 	ax := newTestRuntime(t)
 	_, err := ax.Send(t.Context(), surfacecmds.Set{

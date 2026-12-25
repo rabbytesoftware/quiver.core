@@ -50,7 +50,9 @@ func nothingEnded(
 ) {
 }
 
-func catToFuncs(cat *runtimeMocks.MockArrow) catFuncs {
+func catToFuncs(
+	cat *runtimeMocks.MockArrow,
+) catFuncs {
 	return catFuncs{
 		markInstalled:   cat.MarkInstalled,
 		markUninstalled: cat.MarkUninstalled,

@@ -171,6 +171,29 @@ func TestListing_Missing_TheDependenciesCannotBeTold(
 	assert.ErrorIs(t, err, assert.AnError)
 }
 
+func libraryNeeding(
+	planErr error,
+	rowErr error,
+) *library {
+	l := newLibrary()
+	l.graph.ResolveFn = func(
+		context.Context,
+		domain.Namespace,
+	) (models.Plan, error) {
+		return models.Plan{{Namespace: "github.com/user/ready"}, {Namespace: unknownDep}}, planErr
+	}
+	l.arrow.ResolveCataloguedFn = func(
+		_ context.Context,
+		declared domain.Namespace,
+	) (domain.Namespace, error) {
+		if declared == "github.com/user/ready" {
+			return readyDep, nil
+		}
+		return "", rowErr
+	}
+	return l
+}
+
 func TestListing_Needs_AreTheRowsAnArrowNeeds(
 	t *testing.T,
 ) {
@@ -188,24 +211,7 @@ func TestListing_Needs_AreTheRowsAnArrowNeeds(
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			l := newLibrary()
-			l.graph.ResolveFn = func(
-				context.Context,
-				domain.Namespace,
-			) (models.Plan, error) {
-				return models.Plan{{Namespace: "github.com/user/ready"}, {Namespace: unknownDep}}, tc.planErr
-			}
-			l.arrow.ResolveCataloguedFn = func(
-				_ context.Context,
-				declared domain.Namespace,
-			) (domain.Namespace, error) {
-				if declared == "github.com/user/ready" {
-					return readyDep, nil
-				}
-				return "", tc.rowErr
-			}
-
-			needs, err := l.listing().Needs(t.Context(), rollingRow)
+			needs, err := libraryNeeding(tc.planErr, tc.rowErr).listing().Needs(t.Context(), rollingRow)
 
 			require.ErrorIs(t, err, tc.fail)
 			assert.Equal(t, tc.want, needs)

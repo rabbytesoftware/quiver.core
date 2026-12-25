@@ -228,57 +228,65 @@ func TestUninstall_DependentsUnreadable(
 	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
 }
 
+type unreadRemoval struct {
+	unsettled error
+	readErr   error
+	want      error
+	removed   []domain.Namespace
+}
+
+func (r unreadRemoval) runtime() *mocks.MockRuntime {
+	rt := &mocks.MockRuntime{GetRuntimeFn: func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return nil, r.readErr
+	}}
+	rt.SettleFn = func(
+		context.Context,
+		domain.Namespace,
+	) error {
+		return r.unsettled
+	}
+	return rt
+}
+
+func (r unreadRemoval) check(
+	t *testing.T,
+) {
+	removed := []domain.Namespace(nil)
+	arrow := &mocks.MockArrow{RemoveFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		removed = append(removed, ns)
+		return nil
+	}}
+	graph := &mocks.MockGraph{GetDependentsFn: func(
+		context.Context,
+		domain.Namespace,
+	) ([]domain.Namespace, error) {
+		return []domain.Namespace{stableRow}, nil
+	}}
+
+	err := newUC(arrow, r.runtime(), graph).deps.Remove(t.Context(), javaOld)
+
+	require.ErrorIs(t, err, r.want)
+	assert.Equal(t, r.removed, removed)
+}
+
 func TestRemove_AStateNobodyCanRead_DoesNotKeepTheArrow(
 	t *testing.T,
 ) {
 	unreadable := apperrors.NewAffectedArrows(apperrors.ErrStateUnreadable, []domain.Namespace{javaOld})
-	tests := map[string]struct {
-		unsettled error
-		readErr   error
-		want      error
-		removed   []domain.Namespace
-	}{
+	tests := map[string]unreadRemoval{
 		"it is needed and can't be read":         {nil, unreadable, nil, []domain.Namespace{javaOld}},
 		"it can't be settled or read":            {assert.AnError, unreadable, nil, []domain.Namespace{javaOld}},
 		"it can't be settled yet":                {assert.AnError, nil, assert.AnError, nil},
 		"it can be read, and something needs it": {nil, nil, apperrors.ErrDependentsExist, nil},
 	}
 	for name, tc := range tests {
-		t.Run(name, func(
-			t *testing.T,
-		) {
-			var removed []domain.Namespace
-			arrow := &mocks.MockArrow{RemoveFn: func(
-				_ context.Context,
-				ns domain.Namespace,
-			) error {
-				removed = append(removed, ns)
-				return nil
-			}}
-			rt := &mocks.MockRuntime{GetRuntimeFn: func(
-				context.Context,
-				domain.Namespace,
-			) (*domainRuntime.ArrowRuntime, error) {
-				return nil, tc.readErr
-			}}
-			rt.SettleFn = func(
-				context.Context,
-				domain.Namespace,
-			) error {
-				return tc.unsettled
-			}
-			graph := &mocks.MockGraph{GetDependentsFn: func(
-				context.Context,
-				domain.Namespace,
-			) ([]domain.Namespace, error) {
-				return []domain.Namespace{stableRow}, nil
-			}}
-
-			err := newUC(arrow, rt, graph).deps.Remove(t.Context(), javaOld)
-
-			require.ErrorIs(t, err, tc.want)
-			assert.Equal(t, tc.removed, removed)
-		})
+		t.Run(name, tc.check)
 	}
 }
 

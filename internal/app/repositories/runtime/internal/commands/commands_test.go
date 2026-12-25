@@ -1000,7 +1000,9 @@ func TestMarkOutdated_NonReady_Fails(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-func TestMarkOutdated_FromVersionOutdated_SetsPendingDepSync(t *testing.T) {
+func TestMarkOutdated_FromVersionOutdated_SetsPendingDepSync(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
@@ -1051,7 +1053,9 @@ func TestBeginUninstall_NotFromReady_Fails(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-func TestBeginUninstall_FromOutdated_SetsUninstalling(t *testing.T) {
+func TestBeginUninstall_FromOutdated_SetsUninstalling(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/uninstall-outdated@v1")
 	seedReadyRuntime(t, ax, ns)

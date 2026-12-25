@@ -3,6 +3,7 @@ package deps
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,10 +54,8 @@ func (s *syncing) deps() *deps {
 			return s.markErr
 		},
 		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
-			for _, installed := range s.installed {
-				if installed == ns {
-					return domain.ArrowStateReady, s.stateErr
-				}
+			if slices.Contains(s.installed, ns) {
+				return domain.ArrowStateReady, s.stateErr
 			}
 			return domain.ArrowStateAbsent, s.stateErr
 		},

@@ -432,9 +432,9 @@ func TestRuntimeInstall_WaitingForTheRow_CallerCanGiveUp(t *testing.T) {
 	assert.Empty(t, f.log.all())
 }
 
-// An install that waited on the row finds it installed meanwhile and begins
-// nothing.
-func TestRuntimeInstall_RowInstalledWhileWaiting_BeginsNothing(t *testing.T) {
+func TestRuntimeInstall_RowInstalledWhileWaiting_BeginsNothing(
+	t *testing.T,
+) {
 	f := newRaceFixture()
 	release, err := f.install.targets.Open(context.Background(), rollingRow)
 	require.NoError(t, err)

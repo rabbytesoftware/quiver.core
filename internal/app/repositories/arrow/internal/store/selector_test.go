@@ -284,7 +284,9 @@ func TestResolveInstall_Cache(t *testing.T) {
 	}
 }
 
-func TestResolveInstall_Errors(t *testing.T) {
+func TestResolveInstall_Errors(
+	t *testing.T,
+) {
 	fetchErr := errors.New("boom")
 
 	testCases := []struct {

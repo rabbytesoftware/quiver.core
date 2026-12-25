@@ -156,7 +156,9 @@ func TestSendStep_SurvivesATransientVersionConflict(t *testing.T) {
 	assert.Equal(t, 3, ax.sendsOf("commands.AdvanceStep"))
 }
 
-func TestSendSurface_SurvivesATransientVersionConflict(t *testing.T) {
+func TestSendSurface_SurvivesATransientVersionConflict(
+	t *testing.T,
+) {
 	ax := withConflicts(newTestRuntime(t), map[string]int{"surface.Set": 1})
 	s := domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen, Path: "/", Ready: true}
 
@@ -170,7 +172,9 @@ func TestSendSurface_SurvivesATransientVersionConflict(t *testing.T) {
 	assert.Equal(t, 2, ax.sendsOf("surface.Set"))
 }
 
-func TestCloseSurface_SurvivesATransientVersionConflict(t *testing.T) {
+func TestCloseSurface_SurvivesATransientVersionConflict(
+	t *testing.T,
+) {
 	ax := withConflicts(newTestRuntimeWithSurface(t), map[string]int{"surface.Clear": 2})
 
 	superseded := drainOnly(t, ax, wizard.Event{Kind: wizard.EventKindSurfaceClosed})

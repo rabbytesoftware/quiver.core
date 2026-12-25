@@ -159,7 +159,9 @@ func runtimesOf(
 	}
 }
 
-func TestArrowGetDependencies_DelegatesToGraph(t *testing.T) {
+func TestArrowGetDependencies_DelegatesToGraph(
+	t *testing.T,
+) {
 	target := domain.Namespace("test/arrow@v1")
 	want := models.Plan{{Namespace: "test/dep@v1", Type: domain.ToolDep}}
 	called := false
@@ -187,7 +189,9 @@ func TestArrowGetDependencies_DelegatesToGraph(t *testing.T) {
 	}
 }
 
-func TestArrowGetDependencies_PropagatesError(t *testing.T) {
+func TestArrowGetDependencies_PropagatesError(
+	t *testing.T,
+) {
 	wantErr := errors.New("cycle detected")
 	g := &ucmocks.MockGraph{
 		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
