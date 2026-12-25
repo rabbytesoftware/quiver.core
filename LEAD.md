@@ -173,3 +173,6 @@ The stop note above is over: go on. A review of 6b7392ab..a29148cd agreed. Two s
 
 - **49.** `engine/wizard/internal/workfs/in_use_windows.go` counts every `ERROR_ACCESS_DENIED` as a file another program has open. A real refusal of rights looks the same, so the text says more than is known. Keep the sure wording for the sharing and lock violations; for access denied say that access was denied and another program may have the file open.
 - **50.** Tests sit beside the file they test: `unpack/internal/guard/guard_windows_test.go` has no `guard_windows.go`, and `workfs/in_use_windows_test.go` tests `Swap` from `workfs.go`. Name or move them accordingly, keeping the build tag.
+
+## 23:21Z
+STOP. Everything pauses here, whatever the notes above ask for. Commit and push what you have to your own branch as it is (mark it wip if it isn't checked), write in STATUS.md the hash, what is done and what is half done, first line `STOPPED <hash>`, and end every program you started. Begin nothing new, merge nothing, and don't go on until a note here says so.
