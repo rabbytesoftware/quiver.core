@@ -1,5 +1,5 @@
-WORKING W0 done: claude/atlantis-up-internet 2083536b, claude/atlantis-corejoin 2acfde22; W1 to W3 are on their way on claude/atlantis-corejoin-switch
-2026-12-25T02:38:18Z
+WORKING W0 to W3 done and the chain is up: claude/atlantis-corejoin-switch 6b7392ab, claude/atlantis-up-internet 2083536b, claude/atlantis-corejoin 2acfde22; the full checks run
+2026-12-25T02:41:54Z
 
 Report, code only.
 
@@ -240,3 +240,23 @@ W0
 - da23a83a is on claude/atlantis-up-internet as 2083536b, merged into claude/atlantis-corejoin as 2acfde22; both pushed. Only tests/integration/advance/advance_test.go changes against dc76b3e9 and 0d8531c9.
 - tests/integration/advance with -race: passed on 2083536b (61 s) and on 2acfde22 (64 s).
 - go test ./... on 0d8531c9: only engine/netbridge failed, for want of IPv6. Its race and integration runs aren't finished.
+
+W1 to W3, on claude/atlantis-corejoin-switch 6b7392ab
+- W1: `fns.Entries` reads a folder and, when the system says "not there", looks what is there: a file in its place answers `ErrNotAFolder`, a missing folder still answers fs.ErrNotExist. holding, vault/internal/nested (and by it Rehome) use it, and the transcript's archive, where such a file was passed over without the warning it gets on other systems.
+- Read for the same: cachedCollections and the holding folder of the download step look first already; the places of the vault that also count ENOTDIR as "not there" answer the same on every system. Vault's listVersions has the reading from before the pull requests and is unchanged.
+- W2: the case is a test of its own that asks for fs.ErrNotExist. No other test that was added compares a text of the system.
+- W3: the vault can be closed; the test closes it and asks that this works.
+- The rule for Windows is tested on every system with the answer Windows gives; the five tests themselves weren't run on Windows here.
+- Ran: make fmt (no difference), the whole lint (0), gosec (0), vet for linux with and without the integration tag; vet with GOOS=windows of core/fns, vault, transcript and internal/app, and `GOOS=windows go test -c` of the six touched packages; tests of core, vault, transcript, lifecycle, assembler, the arrow repository and the wizard: passed.
+
+The chain on claude/atlantis-corejoin-switch: 0dfa94ec merges claude/atlantis-corejoin 0d8531c9, 2c0c328d brings W0
+Decided
+- Adding a row, its release name and going over to another selector lie together in arrow/internal/advance; a row enters the door before it is asked whether the arrow is installed already.
+- No folder internal/app/internal, app/repositories/internal, app/usecases/internal or api/internal is left. The rule of the arrows that are kept is in repositories/graph, the kept folders in repositories/arrow/keepfolder, the lost race of a write in adapter/eventstore/sqlite, the switching of the use cases in usecases/switching. The refresh of a manifest is repositories/runtime/refresh, because the runtime's own folder would have had 18 files.
+- tests/integration/edge: a second install while one runs was expected to be refused. With the download queue it answers 202 with the same job, as http-api.md says; a test of its own asks for that now.
+- No test of either side is lost but those the misc branch itself took away.
+Checks
+- On the merge: make fmt, vet, the whole lint, gosec: clean. go test of internal, cmd and tests/contractexample: 331 packages passed, engine/netbridge failed for want of IPv6.
+- tests/integration with -race: advance and crash passed on 2c0c328d, edge on 6d3b2602.
+- Full checks of 6b7392ab: not run yet, they follow those of claude/atlantis-corejoin.
+- 0d8531c9: go test -race passed on every changed package that has files for this system; its integration and coverage runs go on.
