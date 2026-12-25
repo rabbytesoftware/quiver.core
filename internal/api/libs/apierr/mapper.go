@@ -1,81 +1,60 @@
 package apierr
 
 import (
-	"errors"
 	"net/http"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
-// StatusAndMessage maps app-layer sentinel errors to an HTTP status code and
-// human-readable message. Supports wrapped errors via errors.Is.
-func StatusAndMessage(err error) (int, string) {
-	switch {
-	case errors.Is(err, apperrors.ErrNotFound):
-		return http.StatusNotFound, "not found"
-	case errors.Is(err, apperrors.ErrAlreadyExists):
-		return http.StatusConflict, "already exists"
-	case errors.Is(err, apperrors.ErrStateViolation):
-		var sv *apperrors.StateViolationError
-		if errors.As(err, &sv) {
-			return http.StatusUnprocessableEntity, sv.Error()
-		}
-		return http.StatusUnprocessableEntity, "state violation"
-	case errors.Is(err, apperrors.ErrMethodNotFound):
-		return http.StatusNotFound, "method not found"
-	case errors.Is(err, apperrors.ErrFetchFailed):
-		return http.StatusBadGateway, "fetch failed"
-	case errors.Is(err, apperrors.ErrInvalidNamespace):
-		return http.StatusBadRequest, "invalid namespace"
-	case errors.Is(err, apperrors.ErrDependentsExist):
-		return http.StatusUnprocessableEntity, "other arrows depend on this arrow"
-	case errors.Is(err, apperrors.ErrPlatformNotSupported):
-		return http.StatusUnprocessableEntity, "no target for the current platform"
-	case errors.Is(err, apperrors.ErrMissingVariable):
-		return http.StatusUnprocessableEntity, "required variable not provided"
-	// The next two forward the error text instead of a constant message: the
-	// name of the offending variable or field is the whole point of the
-	// rejection, and the caller cannot act on the error without it.
-	case errors.Is(err, apperrors.ErrReservedVariable):
-		return http.StatusBadRequest, err.Error()
-	case errors.Is(err, apperrors.ErrInvalidConfig):
-		return http.StatusUnprocessableEntity, err.Error()
-	default:
-		return manifestStatusAndMessage(err)
-	}
+func FailureOf(
+	err error,
+) (failure Failure) {
+	code, sentence, detail := apperrors.Describe(err)
+	return Failure{Status: statusOf(code), Code: code, Message: sentence, Detail: detail}
 }
 
-// manifestStatusAndMessage covers manifest, channel, and dependency-graph
-// sentinels. Split out of StatusAndMessage's switch to keep that function
-// under the cyclomatic complexity limit — every case here would otherwise
-// count against it.
-func manifestStatusAndMessage(err error) (int, string) {
-	switch {
-	case errors.Is(err, apperrors.ErrInvalidManifest):
-		return http.StatusUnprocessableEntity, "invalid manifest"
-	// The name of the offending channel or ref is the whole point of the
-	// rejection, so this forwards the error text instead of a constant
-	// message, the same reasoning ErrReservedVariable/ErrInvalidConfig use.
-	case errors.Is(err, apperrors.ErrChannelNotFound):
-		return http.StatusBadRequest, err.Error()
-	case errors.Is(err, deptree.ErrCyclicDependency):
-		return http.StatusConflict, "cyclic dependency"
-	default:
-		return authStatusAndMessage(err)
+func statusOf(
+	code string,
+) int {
+	status, ok := statuses()[code]
+	if !ok {
+		return http.StatusInternalServerError
 	}
+	return status
 }
 
-// authStatusAndMessage covers the device-pairing sentinels. Split out of
-// StatusAndMessage's switch to keep that function under the cyclomatic
-// complexity limit — every case here would otherwise count against it.
-func authStatusAndMessage(err error) (int, string) {
-	switch {
-	case errors.Is(err, apperrors.ErrInvalidPairingCode):
-		return http.StatusBadRequest, "invalid or expired pairing code"
-	case errors.Is(err, apperrors.ErrUnauthorized):
-		return http.StatusUnauthorized, "unauthorized"
-	default:
-		return http.StatusInternalServerError, "internal error"
+func statuses() map[string]int {
+	return map[string]int{
+		apperrors.CodeServiceFailed:             http.StatusUnprocessableEntity,
+		apperrors.CodeExtensionRemovalFailed:    http.StatusUnprocessableEntity,
+		apperrors.CodeExtensionParentMissing:    http.StatusUnprocessableEntity,
+		apperrors.CodeExtensionNotAccepted:      http.StatusUnprocessableEntity,
+		apperrors.CodeVersionNeeded:             http.StatusUnprocessableEntity,
+		apperrors.CodeArrowRunning:              http.StatusUnprocessableEntity,
+		apperrors.CodeMethodRunning:             http.StatusUnprocessableEntity,
+		apperrors.CodeDownloadNotFound:          http.StatusNotFound,
+		apperrors.CodeDownloadAlreadyInstalling: http.StatusUnprocessableEntity,
+		apperrors.CodeDownloadFinished:          http.StatusUnprocessableEntity,
+		apperrors.CodeDownloadNotFront:          http.StatusUnprocessableEntity,
+		apperrors.CodeOutputNotFound:            http.StatusNotFound,
+		apperrors.CodeSearchWordsRequired:       http.StatusBadRequest,
+		apperrors.CodeNotFound:                  http.StatusNotFound,
+		apperrors.CodeAlreadyExists:             http.StatusConflict,
+		apperrors.CodeStateViolation:            http.StatusUnprocessableEntity,
+		apperrors.CodeMethodNotFound:            http.StatusNotFound,
+		apperrors.CodeFetchFailed:               http.StatusBadGateway,
+		apperrors.CodeInvalidNamespace:          http.StatusBadRequest,
+		apperrors.CodeDependentsExist:           http.StatusUnprocessableEntity,
+		apperrors.CodePlatformNotSupported:      http.StatusUnprocessableEntity,
+		apperrors.CodeMissingVariable:           http.StatusUnprocessableEntity,
+		apperrors.CodeReservedVariable:          http.StatusBadRequest,
+		apperrors.CodePortTaken:                 http.StatusUnprocessableEntity,
+		apperrors.CodeInvalidConfig:             http.StatusUnprocessableEntity,
+		apperrors.CodeInvalidManifest:           http.StatusUnprocessableEntity,
+		apperrors.CodeChannelNotFound:           http.StatusBadRequest,
+		apperrors.CodeCyclicDependency:          http.StatusConflict,
+		apperrors.CodeInvalidPairingCode:        http.StatusBadRequest,
+		apperrors.CodeUnauthorized:              http.StatusUnauthorized,
+		apperrors.CodeNoSurface:                 http.StatusServiceUnavailable,
 	}
 }

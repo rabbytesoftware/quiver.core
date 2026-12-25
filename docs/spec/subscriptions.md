@@ -45,7 +45,7 @@ The table below enumerates every `Subscribe` and `OnForget` registration in the 
 
 ### Arrow Repository — `Asynx[domain.Arrow]`
 
-The arrow repository claims exactly one subscriber per arrow topic (`registerProjections` in `arrow/arrow.go`). Asynx runs concurrent subscribers of one topic in no particular order, so everything an arrow event has to do happens inside that one subscriber, in a fixed order: the `OnArrow*` callbacks first (dependency edges), then the read-model write, then the hub broadcast. A read model that could not be written is never announced.
+The arrow repository claims exactly one subscriber per arrow topic (`RegisterReactions` in `arrow/internal/reactions.go`; the callbacks are kept in `arrow/internal/hooks.go`). Asynx runs concurrent subscribers of one topic in no particular order, so everything an arrow event has to do happens inside that one subscriber, in a fixed order: the `OnArrow*` callbacks first (dependency edges), then the read-model write, then the hub broadcast. A read model that could not be written is never announced.
 
 | Pattern | Handler | Callbacks run first | Then |
 |---|---|---|---|
@@ -55,9 +55,31 @@ The arrow repository claims exactly one subscriber per arrow topic (`registerPro
 | `arrow.installed.*` | `projectInstallStamp` | — | Read-model write (stamps `InstalledAt`) + broadcast |
 | `arrow.uninstalled.*` | `projectInstallStamp` | — | Read-model write (clears `InstalledAt`) + broadcast |
 | `arrow.available_checked.*` | `projectVersionCheck` | — | Read-model write (`Available`) + broadcast |
+| `arrow.stars_checked.*` | `projectStars` | — | Read-model write (`Stars`, `StarsCheckedAt`) + broadcast |
+| `arrow.measured.*` | `projectMeasured` | — | Read-model write (`Usage`) + broadcast |
 | `arrow.user_installed.*` | `projectUsage` | — | Read-model write (`UserInstalled`) + broadcast |
 | `arrow.last_used.*` | `projectUsage` | — | Read-model write (`LastUsedAt`) + broadcast |
 | `OnForget` | `projectForgotten` | — | Read-model delete, then `OnArrowRemoved` callbacks, vault `DeleteWorkDir`, broadcast (removed) |
+
+- **A callback that fails** is logged and the arrow is still written. Nothing rebuilds the catalog from the event stream, so refusing the write would hide the arrow for good, with no way left to remove it. The next event of the same arrow runs the callback again.
+- **A forgotten arrow** goes the other way round. Its row goes first, because an arrow may be readable only while its dependency edges exist, and the edges go once nothing can read it. If the row can't be deleted, nothing after it runs. The removal is announced last.
+- **`Add` and `Remove`** return after these steps and not only after the write. The caller's next move is to install the arrow, and that reads the edges the event produced: returning earlier would let an arrow be removed while another still needs it.
+- **`MarkInstalled`, `MarkUninstalled` and `MarkLastUsed`** don't wait. They are sent while a run ends, and waiting there could close a circle between the two aggregates' workers.
+
+**Measuring** (`arrow/internal/measuring`) counts what an arrow's own folder takes. `MeasureUsage` only reads, and `RecordUsage` is what sends `arrow.measured`:
+
+- One walk of the folder serves everybody who asks for the same arrow while it runs. Somebody who leaves doesn't stop it for the others, and the last one to leave does.
+- `RecordUsage` never joins a walk that already runs. A client may have begun that one while the arrow was still being updated, and its count would then be of a half-updated folder.
+- `Shutdown` cancels every walk and starts no other. It waits for them, together with the checks below, for at most half of the time that is left, so the event store always has the other half to drain. A number lost that way comes back after the next install or update, and `GET /v0/arrow/{ns}/usage` measures again whenever it is asked.
+
+**The stars** are asked by the version check (`arrow/internal/versioncheck`), which is what sends `arrow.stars_checked`:
+
+- Every version check of a row also asks for the stars of its repository when the row's number is older than `arrows.star_ttl` (default `24h`). A check runs in the background when the page of an arrow in the library is opened (`GetDetail`), installed or not, at most once per `arrows.version_check_ttl`; every `arrows.version_check_interval` for the installed rows; and for Core's own row at boot. A page doesn't wait for it. A list never starts one, and an arrow that isn't in the library asks nothing.
+- One answer serves every row of the repository. Who asks at the same time shares the request, which the provider sees to ([manifold.md](./manifold.md)). A row added later, by a person, as a dependency or by an adoption, takes the number the others have. A fork is a repository of its own.
+- A repository is asked at most once per `arrows.star_ttl`, whether it answers or not, also over a restart, since the time is on the rows. Only a limit that names its time is different: nothing is recorded, nobody asks the host's API for any repository until the time is over, and the next version check after it asks again.
+- An arrow without a number of its own shows what the repository's other rows have, or else what a search found (`store.KnownStars`, over `vault.FindStars`). When neither knows, there is no number: never 0.
+- The rows of one repository are read by themselves (`store.ListRepository`), so an arrow without a number doesn't cost a read of the whole catalog.
+- `Shutdown` starts no other check and ends the running ones, for the version and the stars alike. One that is ended records no stars. It waits for them, together with the walks above, for at most half of the time that is left. A host that doesn't answer can't hold it, because a request for a repository's metadata lets its caller leave while the answer is still on its way to the provider's cache.
 
 The graph repository has no subscription of its own: its edges are written by the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks the repositories container wires (see [Use-Case Wiring](#use-case-wiring)).
 
@@ -65,15 +87,18 @@ The graph repository has no subscription of its own: its edges are written by th
 
 | Pattern | Where registered | Purpose |
 |---|---|---|
-| `runtime.begun.*` | `runtime/internal/reactions.go::RegisterReactions()` | Starts a `wizard.Start()` execution and a goroutine that drains its events back into Asynx via `AdvanceStep`, `RecordPID`, and `EndExecution` commands |
-| `runtime.begun.*` | `runtime/runtime.go::OnRuntimeBegun()` (callback API) | Public registration shape — wired to hub |
-| `runtime.ended.*` | `runtime/runtime.go::OnRuntimeEnded()` (callback API) | Public registration shape — wired to hub and to usecases (`onRuntimeEnded`) |
-| `runtime.recovered.*` | `runtime/runtime.go::OnRuntimeRecovered()` (callback API) | Public registration shape — wired to hub |
-| `runtime.detached.*` | `runtime/runtime.go::OnRuntimeDetached()` (callback API) | Public registration shape — wired to hub |
-| `runtime.pid_recorded.*` | `runtime/runtime.go::OnRuntimePIDRecorded()` (callback API) | Public registration shape — wired to hub |
-| `runtime.outdated.*` | `runtime/runtime.go::OnRuntimeOutdated()` (callback API) | Public registration shape — wired to hub |
-| `runtime.outdated_cleared.*` | `runtime/runtime.go::OnRuntimeOutdatedCleared()` (callback API) | Public registration shape — wired to hub |
-| `runtime.step_advanced.*` | `runtime/runtime.go::OnRuntimeStepAdvanced()` (callback API) | Public registration shape — wired to hub. This is the high-frequency feed — fires on every `AdvanceStep` |
+| `runtime.begun.*` | `runtime/internal/reactions.go::RegisterReactions()` | Starts a `wizard.Start()` execution and a goroutine that drains its events back into Asynx via `AdvanceStep`, `RecordPID`, and `EndExecution` commands. Once the run has started, and again once it has ended, it settles the arrow's ports ([netbridge.md §9](netbridge.md)) |
+| `runtime.*` | `runtime/internal/reactions.go` | Tells `runtime/internal/stopping` that a runtime has changed, so a start that waits for a stopping service looks at its state again |
+| `runtime.begun.*` | `runtime/internal/hooks.go::OnRuntimeBegun()` (callback API) | Public registration shape — wired to hub |
+| `runtime.ended.*` | `runtime/internal/hooks.go::OnRuntimeEnded()` (callback API) | Public registration shape — wired to hub and to usecases (`onRuntimeEnded`) |
+| `runtime.recovered.*` | `runtime/internal/hooks.go::OnRuntimeRecovered()` (callback API) | Public registration shape — wired to hub |
+| `runtime.detached.*` | `runtime/internal/hooks.go::OnRuntimeDetached()` (callback API) | Public registration shape — wired to hub |
+| `runtime.pid_recorded.*` | `runtime/internal/hooks.go::OnRuntimePIDRecorded()` (callback API) | Public registration shape — wired to hub |
+| `runtime.outdated.*` | `runtime/internal/hooks.go::OnRuntimeOutdated()` (callback API) | Public registration shape — wired to hub |
+| `runtime.outdated_cleared.*` | `runtime/internal/hooks.go::OnRuntimeOutdatedCleared()` (callback API) | Public registration shape — wired to hub |
+| `runtime.step_advanced.*` | `runtime/internal/hooks.go::OnRuntimeStepAdvanced()` (callback API) | Public registration shape — wired to hub. This is the high-frequency feed — fires on every `AdvanceStep` |
+
+Every callback of this repository is delivered durably, so a restart replays what was still unacknowledged, except `OnRuntimeEnded`. The update bracket reacts through that one, and settling an update twice is not harmless. `OnRuntimeEndedDurable` is the same event for observers that only project it outward, such as the hub.
 
 The runtime repository does not expose `OnForget(runtime)` as a public callback. `Runtime.Forget(ns)` is invoked from the arrow `OnArrowRemoved` callback (see use-case wiring) to drop the runtime aggregate when the arrow is forgotten.
 
@@ -104,14 +129,19 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 
 | Source callback | Reaction |
 |---|---|
-| `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — cascades stops/uninstalls of orphaned dependencies (see [usecases.md § Stop Cascade](usecases.md)) and hands an update's end to the settling |
+| `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — stops the services that nothing needs any more, uninstalls orphaned dependencies, and hands an update's end to the settling (see [usecases.md § Services](usecases.md)) |
+| `Runtime.OnRuntimeEnded` | `arrow.KeepUsage` (`container.go::wireUsage`) — after an `_install` or `_update` that succeeded, has the arrow's folder measured and recorded (`Arrow.RecordUsage`). It runs in the background: a walk of a big folder inside the subscriber would hold every later event of that runtime, and waiting there for the arrow aggregate could close a circle between the two aggregates' workers. The container's shutdown ends and waits for it after the runtime drained and before the arrow store closes |
 
-`OnRuntimeEnded` is the linchpin of the stop and uninstall cascades. It dispatches on `rt.LastReturn.Method`:
+The end of **any** run stops the services that Quiver started and that no running arrow needs. The end is reported however the run ended, so a program that quits by itself, fails or is stopped all count. The end of a service's own run does the same, which is how the services of a service stop after it.
 
-- **`MethodStop`** → `onStopEnded` cascades stops to non-shared service deps and may auto-uninstall the just-stopped arrow if it was a non-user-installed dep with no remaining live parents.
+It then dispatches on `rt.LastReturn.Method`:
+
+- **`MethodStop`** → uninstalls the arrow that has just stopped if it was only a dependency and nothing installed needs it any more.
 - **`MethodUninstall`** → `onUninstallEnded` walks the dep plan and stops/uninstalls each non-user-installed dep with no other live parents.
 - **`MethodUpdate`** → the settling (`lifecycle/internal/settle`, `OnUpdateEnded`) closes the update bracket: it releases the row's remembered target and, on success, re-resolves the target and advances the row only if the target ref still stands at the target commit (`arrow.Advance`, then `runtime.ReconcileVersionBadge`), detached from the handler. quiver.core's own row settles the same way (its update steps end by handing over to `quiver self-update`, and a rolled-back swap is corrected by the old build adopting itself at boot). See [manifests/v0/versioning.md §8](manifests/v0/versioning.md).
-- All other methods fall through with no side effect.
+- Other methods do nothing more.
+
+These commands are sent with `Send`, never `SendWait`. The handler runs on the asynx worker of the arrow that ended, and one lock covers every decision to start or stop a service. Waiting there for another arrow's handlers would let two workers wait for each other.
 
 ---
 
@@ -193,7 +223,9 @@ sequenceDiagram
 
 Every wizard event becomes another Asynx command on the same `ArrowRuntime` aggregate. Those commands emit further events (`runtime.step_advanced.*`, `runtime.pid_recorded.*`, `runtime.ended.*`) that the WebSocket hub picks up. This single subscription closes the loop: a `Begin*` command from the use-case layer eventually produces an `EndExecution` event that triggers the cascade callbacks in the use-case layer.
 
-The drain goroutine is registered with the repository's `drainWg` via `tryAddDrain()`. `Runtime.Shutdown` closes the gate (no new drains accepted) and waits for in-flight drains to finish before shutting down the wizard and the Asynx instance.
+The drain goroutine is registered through `runtime/internal/draining`. `Runtime.Shutdown` stops the wizard, closes the gate (no new drains accepted), waits for the drains of one-shot methods, and shuts down the Asynx instance last (see [Shutdown](#shutdown)).
+
+The catalog calls a run makes as it ends (`CatalogHooks`) are handed to the runtime repository as functions, because `runtime.New` is itself built with the arrow repository's functions and neither can be built first. They run on the drain goroutine, which belongs to no Asynx worker pool. That is what makes it safe for them to wait on the arrow aggregate.
 
 ---
 
@@ -215,7 +247,7 @@ sequenceDiagram
   UC->>Repo: BeginStop(ns)
   Repo->>Repo: assemble _stop steps from manifest
   Repo->>AX: Send(BeginStop)
-  Note over AX: precondition: state ∈ {Running, Detached}<br/>retries on ErrPipelineFailed<br/>(OCC conflict with concurrent AdvanceStep / RecordPID)
+  Note over AX: precondition: state ∈ {Running, Detached}<br/>retries on ErrPipelineFailed<br/>(a conflict with a second process, or any other pipeline failure)
   AX->>AX: emit runtime.begun.<ns> (state=Stopping, method=_stop, PID=carried-over)
   AX-)Reac: dispatch
   Reac->>Wiz: Start(ctx, RunRequest{Method:"_stop", PID:lastPID, Steps:[...]})
@@ -224,7 +256,7 @@ sequenceDiagram
   Wiz-)Reac: events drain via drainExecution
   Reac->>AX: EndExecution(Success)
   AX->>AX: emit runtime.ended.<ns>
-  AX-)UC: OnRuntimeEnded → onStopEnded (cascade dep stops)
+  AX-)UC: OnRuntimeEnded (stop services nothing needs)
 ```
 
 Two concurrent goroutines run during stop:
@@ -232,9 +264,9 @@ Two concurrent goroutines run during stop:
 1. The original `_execute` drain goroutine continues to drain wizard events for the long-lived `_execute` execution. Its `RunRequest.Method == MethodExecute`. When the OS process exits (because `_stop` killed it), the `_execute` wizard reports outcome `Success`/`Failed`, and the drain emits an `EndExecution` for the execute cycle.
 2. The new `_stop` execution starts in parallel via the `runtime.begun.*` reaction firing for the `BeginStop` event. It runs the manifest's stop steps (typically a `SignalStep` with `SIGTERM`/`SIGKILL`), and on completion emits its own `EndExecution`.
 
-Because both `EndExecution` commands target the same aggregate ID, OCC ordering is enforced by Asynx's per-aggregate sharding. The use-case layer's `onRuntimeEnded` reaction sees both — `MethodExecute`'s end is a no-op (no cascade match), and `MethodStop`'s end triggers `onStopEnded` to cascade dep stops.
+Because both `EndExecution` commands target the same aggregate ID, Asynx runs them one after the other: one process never has two commands for an aggregate in flight. The use-case layer's `onRuntimeEnded` reaction sees both — after each it stops the services nothing needs any more. The first one finds the arrow still stopping, which counts as needing them, so they go at the second.
 
-The retry loop in `runtime.go::BeginStop` (5 attempts on `ErrPipelineFailed`) handles the race where the drain goroutine concurrently sends an `AdvanceStep` or `RecordPID` between the `Validate` and the actual append, causing OCC to bump the version. `ErrValidation` is never retried — it means the arrow is not in a stoppable state.
+The retry loop in `runtime/internal/launch/launch.go::BeginStop` (5 attempts on `ErrPipelineFailed`) covers a conflict and every other pipeline failure. The only conflict comes from a second process that writes to the same store between the `Validate` and the append; `ErrPipelineFailed` also wraps store, projection and enqueue failures, and those are retried too. Inside one process Asynx runs the commands of an aggregate strictly one at a time, so the drain goroutine's `AdvanceStep` and `RecordPID` wait for the stop, or the stop for them, and never conflict with it. `ErrValidation` is never retried — it means the arrow is not in a stoppable state.
 
 See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizard-side perspective and the per-execution `runCtx` / `shutdownCtx` plumbing.
 
@@ -264,13 +296,26 @@ There is no SIGTERM/SIGINT signal handler in `cmd/quiver/daemon.go` today. `daem
 `App.Shutdown(ctx)` exists and delegates to `Runtime.Shutdown(ctx)`, which:
 
 1. Calls `wizard.Shutdown(ctx)` — cancels the wizard's `shutdownCtx` so all in-flight wizard goroutines exit, then waits for the wizard's own waitgroup.
-2. Closes the drain gate (`drainClosed = true`) so no further drain goroutines spawn from late-arriving `runtime.begun.*` events.
-3. Waits for any in-flight drain goroutines (`drainWg.Wait()`).
-4. Calls `axRuntime.Shutdown(ctx)` to stop the Asynx instance.
+2. Closes the drain gate (`draining.Wait`) so no further drain goroutines spawn from late-arriving `runtime.begun.*` events.
+3. Waits for the in-flight drain goroutines of one-shot methods (`_install`, `_uninstall`, `_update`, `_stop`), for no longer than this phase's share of the context. The wizard can time out on one of them, and its drain would then never end. The drain of `_execute` or of a custom method is not counted: that process is meant to outlive the daemon, so its events never close here.
+4. Waits for the ports of the runs that just ended to be closed on the router. After half of this phase's share what is left is interrupted, and closed at the next start ([netbridge.md § Shutdown](netbridge.md#shutdown)).
+5. Calls `axRuntime.Shutdown(ctx)` to stop the Asynx instance.
+
+Before all of this `app.Container.Shutdown` stops the version check and the renewal of open ports, so neither starts something new meanwhile.
+
+Every phase runs even when an earlier one fails, and each gets its own share of the context. A process that refuses to stop would otherwise spend the whole budget in the wizard, and the aggregate would drain on a dead context: it would return at once and leave its last writes to land on a store that is closing.
 
 Because nothing wires this to a process signal, in practice the daemon currently terminates abruptly. Subscriptions stop firing the moment the process dies; partial executions are surfaced on the next start by `RecoverTransients`.
 
 See [wizard.md § Shutdown](wizard.md#shutdown) and [runtime.md § Shutdown](runtime.md#shutdown) for the engine-side details.
+
+### One Core for a socket
+
+A Core binds its socket file a moment before it listens on it. A second Core that dials in between is refused exactly as it is by the file a crash left behind, so an unanswered file says nothing about its owner. Whoever listens on a socket therefore holds an exclusive lock on the file beside it, `quiver.sock.lock` for `quiver.sock` (`core/gateway/transports`, over `core/filelock`), from before it looks at the socket file until it has closed the listener. Who doesn't get the lock says that a daemon is already running and leaves at once. Only the holder may take a socket file for a leftover and remove it, and only when the connection is refused: on Linux a full backlog means that somebody listens, and any other failure to dial says nothing, so the file stays. macOS calls a full backlog refused too, which only matters beside a Core of an earlier version.
+
+Who closes lets go of the lock right after its file is gone. A successor can't lose in between: a self-update starts the new Core only when the old process has ended, and with it every lock it held, and whoever else sees that the socket is gone still has to start a process before that one asks for the lock.
+
+The file of the lock stays. A Core of an earlier version holds no such lock, so the holder still dials before it removes anything, and an earlier version started at the same instant can still take the socket file of a newer one. When it closes, it removes the socket file only if that is still the one it bound.
 
 ---
 

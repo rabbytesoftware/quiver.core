@@ -15,11 +15,13 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/adapter"
 	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	adapterSqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 // testAddArrowCmd is a minimal Command[domain.Arrow] used to drive newAsynx's
@@ -127,6 +129,22 @@ func TestContainer_Shutdown_NilRepositories_ReturnsNil(t *testing.T) {
 	require.NoError(t, c.Shutdown(context.Background()))
 }
 
+func TestContainer_StopBackgroundWork(
+	t *testing.T,
+) {
+	var stopped []string
+	c := &Container{repos: &repositories.Container{
+		Arrow: &ucmocks.MockArrow{StopWatchingVersionsFn: func() { stopped = append(stopped, "version checks") }},
+		Runtime: &ucmocks.MockRuntime{StopRenewalFn: func(context.Context) error {
+			stopped = append(stopped, "renewal of ports")
+			return assert.AnError
+		}},
+	}}
+
+	require.ErrorIs(t, c.stopBackgroundWork(t.Context()), assert.AnError)
+	assert.Equal(t, []string{"version checks", "renewal of ports"}, stopped)
+}
+
 func TestContainer_Shutdown_DelegatesToRepositories(t *testing.T) {
 	home := t.TempDir()
 
@@ -170,7 +188,9 @@ func TestContainer_Shutdown_ClosesArrowsReadModel(t *testing.T) {
 		"arrows.db must be closed once every aggregate has drained")
 }
 
-func TestDiscardRepos_ReleasesArrowsHandleAndRepositories(t *testing.T) {
+func TestDiscardRepos_ReleasesArrowsHandleAndRepositories(
+	t *testing.T,
+) {
 	home := t.TempDir()
 
 	engines, err := engine.New(context.Background(), engine.WithHomeDir(home))
@@ -188,7 +208,7 @@ func TestDiscardRepos_ReleasesArrowsHandleAndRepositories(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, sqlDB.PingContext(context.Background()))
 
-	discardRepos(c.repos, c.arrowsDB, c.deviceDB)
+	discardRepos(c.repos, c.arrowsDB)
 
 	assert.Error(t, sqlDB.PingContext(context.Background()),
 		"a failed construction must release the arrows handle")
@@ -196,12 +216,7 @@ func TestDiscardRepos_ReleasesArrowsHandleAndRepositories(t *testing.T) {
 		c.repos.Collection.Follow(context.Background(), "github.com/org/repo", &domain.Collection{}, nil),
 		"a failed construction must release the repositories it already built")
 
-	// Releasing what is already released reports rather than panics.
-	discardRepos(c.repos, c.arrowsDB, c.deviceDB)
-}
-
-func TestDiscardDB_UnusableHandle_DoesNotPanic(t *testing.T) {
-	assert.NotPanics(t, func() { discardDB(&gormdb.DB{Config: &gormdb.Config{}}) })
+	discardRepos(c.repos, c.arrowsDB)
 }
 
 func TestNew_CollectionStoreUnopenable_ReturnsError(t *testing.T) {
@@ -250,9 +265,9 @@ func release(
 	t.Cleanup(func() { _ = c.Shutdown(context.Background()) })
 }
 
-// newContainer wires the real thing on a temp home: the container's job is to
-// compose engines and adapters, and a stubbed engine would not exercise that.
-func newContainer(t *testing.T) *Container {
+func newContainer(
+	t *testing.T,
+) *Container {
 	t.Helper()
 
 	home := t.TempDir()
@@ -262,6 +277,7 @@ func newContainer(t *testing.T) *Container {
 	engines, err := engine.New(ctx, engine.WithHomeDir(home))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engines.Shutdown(context.Background()) })
+	engines.Manifold = &mocks.HostlessManifold{Manifold: engines.Manifold}
 
 	adapters, err := adapter.New(adapter.WithHomeDir(home))
 	require.NoError(t, err)
@@ -381,26 +397,14 @@ func TestContainer_PromoteRunningBinary_UnwritableHome_LogsAndContinues(t *testi
 	assert.NotPanics(t, func() { c.promoteRunningBinary(context.Background()) })
 }
 
-// TestContainer_Start_SelfRegistrationFails_LogsAndContinues forces
-// EnsureRegistered's own catalog calls to fail by closing the arrows
-// read-model database out from under it before Start runs, the same
-// real-failure technique (not a mock) TestContainer_Shutdown_ArrowsDBUnusable_ReturnsCloseError
-// and TestContainer_PromoteRunningBinary_UnwritableHome_LogsAndContinues both
-// use. A non-empty, non-"dev" version is required so EnsureRegistered does
-// not no-op before ever reaching a catalog call. Start must still complete
-// without panicking.
-func TestContainer_Start_SelfRegistrationFails_LogsAndContinues(t *testing.T) {
+func TestContainer_Start_SelfRegistrationFails_LogsAndContinues(
+	t *testing.T,
+) {
 	c := newContainer(t)
 	c.version = "stable-25.9.2-test"
-	require.NoError(t, c.closeArrowsDB())
+	require.NoError(t, adapterSqlite.CloseDB(c.arrowsDB))
 
 	assert.NotPanics(t, func() { c.Start(context.Background()) })
-}
-
-func TestWithChannel_SetsOption(t *testing.T) {
-	cfg := appOpts{}
-	WithChannel("beta")(&cfg)
-	assert.Equal(t, "beta", cfg.channel)
 }
 
 // drainProbe stands in for the runtime usecase and records, while Drain runs,
@@ -477,85 +481,4 @@ func TestContainer_DrainUpdates(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
-}
-
-func TestRepoOptions_CarryTheVersionCheckInterval(t *testing.T) {
-	assert.Empty(t, repoOptions(appOpts{}))
-
-	cfg := appOpts{}
-	WithVersionCheckInterval(0)(&cfg)
-
-	assert.Len(t, repoOptions(cfg), 1)
-}
-
-func TestWithVersionAndCommit_SetOptions(t *testing.T) {
-	cfg := appOpts{}
-	WithVersion("26.5.1")(&cfg)
-	WithCommit("abc123")(&cfg)
-
-	assert.Equal(t, "26.5.1", cfg.version)
-	assert.Equal(t, "abc123", cfg.commit)
-}
-
-func TestOpenLegacyDeviceDB_AbsentFile_ReturnsNil(t *testing.T) {
-	db, err := openLegacyDeviceDB(t.TempDir())
-	require.NoError(t, err)
-	assert.Nil(t, db)
-}
-
-func TestOpenLegacyDeviceDB_UnstatablePath_ReturnsError(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows reports a path under a file as not found")
-	}
-	blocker := filepath.Join(t.TempDir(), "file")
-	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
-
-	_, err := openLegacyDeviceDB(filepath.Join(blocker, "store"))
-	require.Error(t, err)
-}
-
-func TestRetireLegacyDeviceDB(t *testing.T) {
-	testCases := []struct {
-		name         string
-		withFile     bool
-		wantMigrated bool
-	}{
-		{name: "no legacy database is a no-op"},
-		{name: "legacy database is closed and set aside", withFile: true, wantMigrated: true},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			var db *gormdb.DB
-			if tc.withFile {
-				var err error
-				db, err = adapterSqlite.OpenDB(filepath.Join(dir, legacyDeviceDBFile))
-				require.NoError(t, err)
-				require.NoError(t, db.Exec("CREATE TABLE t (id INTEGER)").Error)
-			}
-
-			assert.Nil(t, retireLegacyDeviceDB(db, dir))
-
-			_, err := os.Stat(filepath.Join(dir, legacyDeviceDBFile+".migrated"))
-			assert.Equal(t, tc.wantMigrated, err == nil)
-		})
-	}
-}
-
-func TestRetireLegacyDeviceDB_FileGone_StillReleasesTheHandle(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows cannot delete a file that is still open")
-	}
-	dir := t.TempDir()
-	db, err := adapterSqlite.OpenDB(filepath.Join(dir, legacyDeviceDBFile))
-	require.NoError(t, err)
-	require.NoError(t, db.Exec("CREATE TABLE t (id INTEGER)").Error)
-	require.NoError(t, os.Remove(filepath.Join(dir, legacyDeviceDBFile)))
-
-	assert.Nil(t, retireLegacyDeviceDB(db, dir))
-}
-
-func TestDiscardDB_Nil_IsANoOp(t *testing.T) {
-	assert.NotPanics(t, func() { discardDB(nil) })
 }

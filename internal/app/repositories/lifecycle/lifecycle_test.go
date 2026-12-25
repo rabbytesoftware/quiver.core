@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -30,37 +30,58 @@ func TestContainerNew_OnRuntimeEndedError(t *testing.T) {
 	require.ErrorIs(t, err, expected)
 }
 
-func TestContainerNew_WiresOnRuntimeEnded(t *testing.T) {
+const service = domain.Namespace("github.com/user/svc@v1")
+
+func runningService(
+	stopped *[]domain.Namespace,
+) *mocks.MockRuntime {
+	return &mocks.MockRuntime{
+		ServiceRunsFn: func(context.Context) ([]domain.Namespace, error) { return []domain.Namespace{service}, nil },
+		BeginStopFn: func(_ context.Context, ns domain.Namespace) error {
+			*stopped = append(*stopped, ns)
+			return nil
+		},
+	}
+}
+
+func TestLifecycle_Start_AnyEndStopsUnneededServices(
+	t *testing.T,
+) {
 	var reaction func(context.Context, domainRuntime.ArrowRuntime)
-	stopped := false
-	rt := &mocks.MockRuntime{
-		OnRuntimeEndedFn: func(fn func(context.Context, domainRuntime.ArrowRuntime)) error {
-			reaction = fn
-			return nil
-		},
-		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateRunning, nil
-		},
-		BeginStopFn: func(context.Context, domain.Namespace) error {
-			stopped = true
-			return nil
-		},
+	var stopped []domain.Namespace
+	rt := runningService(&stopped)
+	rt.OnRuntimeEndedFn = func(fn func(context.Context, domainRuntime.ArrowRuntime)) error {
+		reaction = fn
+		return nil
 	}
-	g := &mocks.MockGraph{
-		ResolveFn: func(context.Context, domain.Namespace) (models.Plan, error) {
-			return models.Plan{{Namespace: "github.com/user/svc@v1", Type: domain.ServiceDep}}, nil
-		},
-	}
+	require.NoError(t, lifecycle.New(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).Start())
+	require.NotNil(t, reaction)
 
-	require.NoError(t, lifecycle.New(&mocks.MockArrow{}, rt, g).Start())
-	require.NotNil(t, reaction, "the reaction to a runtime's end is subscribed")
+	reaction(t.Context(), domainRuntime.ArrowRuntime{Ref: row})
 
-	reaction(context.Background(), domainRuntime.ArrowRuntime{
-		Ref:        row,
-		LastReturn: &domainRuntime.Return{Method: domain.MethodStop},
-	})
+	assert.Equal(t, []domain.Namespace{service}, stopped)
+}
 
-	assert.True(t, stopped, "a stop cascades to the service it no longer needs")
+func TestLifecycle_StopUnneededServices(
+	t *testing.T,
+) {
+	var stopped []domain.Namespace
+
+	lifecycle.New(&mocks.MockArrow{}, runningService(&stopped), &mocks.MockGraph{}).StopUnneededServices(t.Context())
+
+	assert.Equal(t, []domain.Namespace{service}, stopped)
+}
+
+func TestLifecycle_Methods(
+	t *testing.T,
+) {
+	entries := []domain.MethodEntry{{Name: "backup"}}
+	rt := &mocks.MockRuntime{MethodsFn: func(domain.Arrow) []domain.MethodEntry { return entries }}
+
+	got, err := lifecycle.New(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).Methods(t.Context(), domain.Arrow{Namespace: row})
+
+	require.NoError(t, err)
+	assert.Equal(t, entries, got)
 }
 
 func TestLifecycle_VerbsReachTheRuntime(t *testing.T) {
@@ -139,4 +160,26 @@ func TestLifecycle_NothingSettling_HoldsNoBadgeAndDrainsAtOnce(t *testing.T) {
 	_, updating := lc.UpdateTarget(row)
 	assert.False(t, updating)
 	require.NoError(t, lc.Drain(context.Background()))
+}
+
+func TestLifecycle_Update_WaitsUntilTheRouterClosedThePorts(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		router := newSlowRouter()
+		s := servingBehind(t, router)
+		synctest.Wait()
+		updated := make(chan error, 1)
+		go func() { updated <- s.Execute(t.Context(), row, domain.MethodUpdate, nil) }()
+		synctest.Wait()
+
+		assert.Empty(t, updated, "the router hasn't answered yet")
+		close(router.answers)
+
+		require.NoError(t, <-updated)
+		synctest.Wait()
+		run, err := s.runtime.GetRuntime(t.Context(), row)
+		require.NoError(t, err)
+		assert.Equal(t, domain.MethodUpdate, run.LastReturn.Method)
+	})
 }

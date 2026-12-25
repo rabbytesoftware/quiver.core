@@ -148,6 +148,8 @@ metadata:                    # required (name is mandatory)
     name: string             # required within generator — heuristics id, e.g. fletcher/1
     confidence: string       # required within generator — high | medium | low
     warnings: [string]       # optional
+    platforms:               # optional — os/arch: {confidence, warnings}
+    general_warnings: [string] # optional
 
 variables:                   # optional — manifest-level user-configurable parameters
   - name: string             # required — identifier used in ${VAR} interpolation
@@ -309,10 +311,40 @@ manifest re-parsed from the vault cache keeps its origin and confidence.
 | `name` | yes | Heuristics identifier that produced the manifest (`fletcher/1`). |
 | `confidence` | yes | `high`, `medium` or `low` (schema enum). Fletcher refuses a `low` build instead of emitting it. |
 | `warnings` | no | Why confidence is not `high`: `assumed_arch`, `emulated`, `windows_exe_unverified`, `name_mismatch`, `unpinned_rolling_tag`. |
+| `platforms` | no | For each platform, by its `os/arch` name: its own `confidence` (required, same enum) and its own `warnings` (`assumed_arch`, `emulated`, `windows_exe_unverified`). |
+| `general_warnings` | no | The warnings that belong to the whole arrow: `name_mismatch`, `unpinned_rolling_tag`. |
+
+`confidence` and `warnings` cover every platform together. A manifest made before `platforms`
+and `general_warnings` existed has only those two and stays valid.
 
 An Arrow's **origin** is derived from it: `inferred` when `generator.name` is non-empty,
 `declared` otherwise. Hand-written manifests should omit `generator:`; the API reports any
 manifest carrying it as inferred.
+
+### 3.3 `netbridge:` — ports
+
+| Field | Meaning |
+|-------|---------|
+| `name` | The variable steps and the program read the number from, as `${NAME}` |
+| `protocol` | `tcp`, `udp` or `tcp/udp` |
+| `default` | The number to prefer. Another one is given when it is taken, so a program must read the variable. A number the person gives when starting is the one that is used, or the run is refused |
+| `required` | Whether a run is refused when there is no number for it |
+
+A port has a number and, while something needs it, an opening to the internet. The number is
+reserved the first time a method uses the port, belongs to the Arrow under that name for as
+long as the Arrow is there, and is a variable of every method. Whether other computers on the
+internet can reach it depends on what runs:
+
+| Method | Opens |
+|--------|-------|
+| `execute` | Every declared port, except one that a custom method names and the steps of `install`, `update` and `execute` don't |
+| A custom method | The ports its steps name |
+| `install`, `update`, `stop`, `uninstall` | None. A step may still write a number into a file |
+
+A port is open from the moment the run has begun until it has ended, however it ended. A
+client asks the person before a method that opens one, and names the ports, so give them names
+a person can read. A router may refuse: the program then runs as always and can be reached
+from this computer and the local network.
 
 ---
 
@@ -449,7 +481,7 @@ targets:
 
 ### 5.2 Override rules
 
-The `base:` chain is walked in `selector.go::flattenBaseChain`. After flattening, child fields
+The `base:` chain is walked in `v0/internal/basechain` (`BaseChain`). After flattening, child fields
 override parent fields with these rules:
 
 | Field category | Behavior |
@@ -551,16 +583,16 @@ so a field that satisfies coverage through a glob resolves through that same glo
 ### 6.5 Resolution
 
 Every Overrideable field — `exports:` values and step fields alike — is resolved once, at
-**compile time**, by `selector.go::resolveOverrideable`: the moment a precompiled target is
+**compile time**, by `osmatch.Value` (`v0/internal/osmatch`): the moment a precompiled target is
 flattened into a `domain.Target` for one concrete `GOOS/GOARCH`. Nothing is resolved again at
 step-execution time; a resolved step carries the single chosen value and no key map at all.
 
 | Where | Resolver | Glob keys (`linux/*`, `*/arm64`, `*`) |
 |-------|----------|----------------------------------------|
-| `exports:` values | `selector.go::resolveOverrideable` | **Resolved** |
-| Step fields (`run`, `fetch`, `extract`, `portable`, `signal`) | `selector.go::resolveStepList` → `resolveOverrideable` | **Resolved** |
+| `exports:` values | `osmatch.Value` | **Resolved** |
+| Step fields (`run`, `fetch`, `extract`, `portable`, `signal`) | `steplist.StepList` (`v0/internal/steplist`) → `osmatch.Value` | **Resolved** |
 
-`resolveOverrideable` selects the best-matching key for the target OS using the same
+`osmatch.Value` selects the best-matching key for the target OS using the same
 specificity ranking as target selection (§4.4): exact key (rank 3) beats a glob containing
 `*` (rank 2), which beats the bare catch-all `*` (rank 1). Among the keys that match, the
 most specific wins. If no key matches, the `Default` value is returned — so `default:` is the
@@ -625,9 +657,16 @@ tools:
 
 ### 7.2 `services:` — runtime service dependencies
 
-`services:` lists service Arrows that must be running alongside this Arrow during execution.
-Declaring an Arrow in `services:` implies install-time installation as well. The same
-namespace must not appear in both `tools:` and `services:` within the same target —
+`services:` lists service Arrows that run alongside this Arrow during execution. They are
+installed with it and nothing more: installing, updating or switching starts none.
+
+Starting the Arrow starts its services first, in the order listed, each after its own. They
+stop when the Arrow has ended, however it ended, unless another running Arrow needs them or
+the person started them. A service that can't be started stops the start. Quiver knows that a
+service runs, not that it is ready to answer: an Arrow that needs an answer from it must wait
+for one itself.
+
+The same namespace must not appear in both `tools:` and `services:` within the same target —
 `ToolsServicesRule` raises `tools_services_overlap`.
 
 ```yaml
@@ -636,7 +675,7 @@ services:
 ```
 
 A target that declares any `services:` must also define both `execute:` and `stop:` —
-otherwise the consumer would have no way to bracket the service's lifetime. This is enforced
+the time between them is when its services run. This is enforced
 by `ServiceConsumerLifecycleRule`.
 
 ### 7.3 `exports:` — named values exposed to dependents
@@ -1202,6 +1241,9 @@ methods:
     steps: [steps]           # required
 ```
 
+Clients list custom methods in the order the manifest has them. In a target with a `base:`
+the base's come first, and then the ones the target adds.
+
 ### 9.2 Per-target autonomy
 
 Each target declares only the methods that are meaningful for it. There is no cross-target
@@ -1233,8 +1275,8 @@ ones.
 | 1 (lowest) | Built-in runtime variables | `${INSTALL_PATH}`, `${WORKDIR}`, `${ARROW_NAMESPACE}`, `${PLATFORM}`, `${REF}` |
 | 2 | Dependency exports + their built-ins | `${github.com/valve/steamcmd.steamcmd}` |
 | 3 | Manifest-level `variables:` defaults | `variables[].default` |
-| 4 | Netbridge port allocations | Port `name` → allocated port number as string |
-| 5 | Stored variables | Most recent completed execution — answers only: never a built-in such as `${REF}` or a dependency's value, which are computed for every run |
+| 4 | Stored variables | Most recent completed execution — answers only: never a built-in such as `${REF}` or a dependency's value, which are computed for every run |
+| 5 | Ports | Port `name` → its number as string, for every port the Arrow holds |
 | 6 (highest) | User-provided overrides | Key-value pairs from the request body |
 
 ### 10.1 Built-in variables

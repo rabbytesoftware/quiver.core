@@ -233,11 +233,10 @@ func parseManifest(
 	return parsed, nil
 }
 
-// wrapManifoldErr promotes a resolver/manifold-layer sentinel to its
-// app-layer equivalent so apierr.StatusAndMessage maps a real remote failure
-// or invalid manifest to 404/502/422 instead of falling through to a generic
-// 500. The original error stays wrapped underneath for logging.
-func wrapManifoldErr(op string, err error) error {
+func wrapManifoldErr(
+	op string,
+	err error,
+) error {
 	switch {
 	case errors.Is(err, manifoldresolver.ErrNotFound):
 		return fmt.Errorf("resolver: %s: %w: %w", op, apperrors.ErrNotFound, err)

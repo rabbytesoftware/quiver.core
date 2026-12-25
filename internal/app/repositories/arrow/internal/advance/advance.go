@@ -11,6 +11,7 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -19,56 +20,53 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
-// Advancer moves catalog rows: it records what is ahead of a row, stages a
-// target's manifest, advances a row in place and adopts installed state.
 type Advancer interface {
-	// Advance moves ns's row in place to target, refreshing its cached
-	// manifest to the one at target's commit.
+	Add(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	Advance(
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
 	) error
-	// Adopt registers already-installed state for ns from manifest bytes the
-	// caller holds, named filename, creating the row or advancing it, without
-	// any network.
 	Adopt(
 		ctx context.Context,
 		ns domain.Namespace,
 		kind domain.SelectorKind,
 		resolved domain.Resolved,
-		manifest []byte,
+		raw []byte,
 		filename string,
 	) error
-	// AdoptInstalled registers resolvedRef, settled against the live remote,
-	// as what ns's identity already has installed, and adopts it.
 	AdoptInstalled(
 		ctx context.Context,
 		ns domain.Namespace,
 		resolvedRef string,
 	) error
-	// CheckAvailable re-resolves ns against a live snapshot, records what is
-	// ahead of it as its Available (nil when current) and returns it.
 	CheckAvailable(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Available, error)
-	// TargetUnmoved reports whether target's ref still stands at target's
-	// commit on the remote right now.
 	TargetUnmoved(
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
 	) (bool, error)
-	// RefreshToTarget stages the manifest at target's commit on ns's row,
-	// leaving what is installed untouched, and returns it.
 	RefreshToTarget(
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
 	) (*domain.Arrow, error)
-	// AddDependency catalogues the row a dependency declaration installs, if
-	// it is not catalogued yet, and returns its identity.
+	FetchTarget(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+	) (manifest.Fetched, error)
+	StageTarget(
+		ctx context.Context,
+		ns domain.Namespace,
+		target manifest.Fetched,
+	) (*domain.Arrow, error)
 	AddDependency(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -81,12 +79,19 @@ type Advancer interface {
 }
 
 type advancer struct {
-	store    arrowstore.Store
-	axArrow  asynx.Asynx[domain.Arrow]
-	vault    vault.Vault
-	manifold manifold.Manifold
-	// syncBadge pushes the row's Available onto the runtime badge.
-	syncBadge func(ctx context.Context, ns domain.Namespace)
+	store              arrowstore.Store
+	axArrow            asynx.Asynx[domain.Arrow]
+	vault              vault.Vault
+	manifold           manifold.Manifold
+	markIfPreinstalled func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow *domain.Arrow,
+	) error
+	syncBadge func(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
 }
 
 func New(
@@ -94,22 +99,24 @@ func New(
 	axArrow asynx.Asynx[domain.Arrow],
 	v vault.Vault,
 	m manifold.Manifold,
-	syncBadge func(ctx context.Context, ns domain.Namespace),
+	markIfPreinstalled func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow *domain.Arrow,
+	) error,
+	syncBadge func(
+		ctx context.Context,
+		ns domain.Namespace,
+	),
 ) Advancer {
 	return &advancer{
-		store:     store,
-		axArrow:   axArrow,
-		vault:     v,
-		manifold:  m,
-		syncBadge: syncBadge,
+		store:              store,
+		axArrow:            axArrow,
+		vault:              v,
+		manifold:           m,
+		markIfPreinstalled: markIfPreinstalled,
+		syncBadge:          syncBadge,
 	}
-}
-
-func (a *advancer) identityExists(
-	ctx context.Context,
-	identity domain.Namespace,
-) (bool, error) {
-	return a.axArrow.Exists(ctx, identity.String())
 }
 
 // Advance fetches the manifest at target's commit, replaces the cached one —
@@ -149,19 +156,12 @@ func (a *advancer) Advance(
 	}, true)
 }
 
-// Adopt parses manifest locally and records it, with resolved, as what ns
-// has installed: a new user-installed row when ns is absent, an advance when
-// resolved moved, a manifest refresh when only the manifest changed, and
-// nothing at all when the row already holds both — Adopt runs on every core
-// boot. The cache is replaced, under filename, exactly when the row is
-// written, so the two never disagree. Whoever adopts a row installed it, so
-// an existing row without the user-installed flag gets it back.
 func (a *advancer) Adopt(
 	ctx context.Context,
 	ns domain.Namespace,
 	kind domain.SelectorKind,
 	resolved domain.Resolved,
-	manifest []byte,
+	raw []byte,
 	filename string,
 ) error {
 	if ns.Validate() != nil || ns.Ref() == "" || manifold.HasEmptyComponent(ns.Ref()) {
@@ -171,21 +171,19 @@ func (a *advancer) Adopt(
 		return fmt.Errorf("adopt %s: manifest has no filename: %w", ns, apperrors.ErrInvalidManifest)
 	}
 
-	m, err := a.manifold.ParseArrow(manifest)
+	m, err := a.manifold.ParseArrow(raw)
 	if err != nil {
 		return fmt.Errorf("adopt %s: %w: %w", ns, apperrors.ErrInvalidManifest, err)
 	}
-	cache := cacheableAt(m, manifest, filename, domain.Available{Ref: resolved.Ref, Commit: resolved.Commit})
+	cache := cacheableAt(m, raw, filename, domain.Available{Ref: resolved.Ref, Commit: resolved.Commit})
 
 	exists, err := a.axArrow.Exists(ctx, ns.String())
 	if err != nil {
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
 	if !exists {
-		if err := a.replaceCachedManifest(ctx, ns, cache); err != nil {
-			return fmt.Errorf("adopt %s: %w", ns, err)
-		}
-		return a.sendAdopted(ctx, ns, m, kind, resolved)
+		m.UserInstalled, m.SelectorKind, m.Resolved = true, kind, resolved
+		return a.adoptNew(ctx, ns, m, cache)
 	}
 
 	current, err := a.axArrow.Get(ctx, ns.String())
@@ -214,6 +212,18 @@ func (a *advancer) AdoptInstalled(
 		return fmt.Errorf("adopt installed: %w", MapResolveErr(err))
 	}
 	return a.Adopt(ctx, adoption.Identity, adoption.Kind, adoption.Resolved, adoption.Manifest, adoption.Filename)
+}
+
+func (a *advancer) adoptNew(
+	ctx context.Context,
+	ns domain.Namespace,
+	arrow *domain.Arrow,
+	cache vault.ManifestFile,
+) error {
+	if err := a.replaceCachedManifest(ctx, ns, cache); err != nil {
+		return fmt.Errorf("adopt %s: %w", ns, err)
+	}
+	return mapCreateErr("adopt", ns, a.create(ctx, ns, arrow))
 }
 
 // adoptOnto writes m and resolved onto the existing row current, replacing
@@ -332,30 +342,6 @@ func (a *advancer) sendRetryingConflicts(
 			return err
 		}
 	}
-}
-
-func (a *advancer) sendAdopted(
-	ctx context.Context,
-	ns domain.Namespace,
-	m *domain.Arrow,
-	kind domain.SelectorKind,
-	resolved domain.Resolved,
-) error {
-	_, err := a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
-		Namespace:     ns,
-		ArrowMeta:     m.ArrowMeta,
-		Variables:     m.Variables,
-		Netbridge:     m.Netbridge,
-		Targets:       m.Targets,
-		Readme:        m.Readme,
-		DirectInstall: true,
-		SelectorKind:  kind,
-		Resolved:      resolved,
-	})
-	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-		return fmt.Errorf("adopt %s: %w", ns, apperrors.ErrAlreadyExists)
-	}
-	return mapSendErr("adopt", ns, err)
 }
 
 func mapSendErr(

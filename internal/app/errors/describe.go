@@ -1,0 +1,127 @@
+package errors
+
+import (
+	"errors"
+	"slices"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
+)
+
+func Describe(
+	err error,
+) (code, sentence string, detail map[string]any) {
+	named := namedErrorOf(err)
+	return named.code, sentenceOf(named, err), detailOf(err)
+}
+
+func namedErrorOf(
+	err error,
+) namedError {
+	table := namedErrors()
+	position := slices.IndexFunc(table, func(named namedError) bool { return errors.Is(err, named.cause) })
+	if position < 0 {
+		return namedError{code: CodeInternal, sentence: constantSentence("internal error")}
+	}
+	return table[position]
+}
+
+func namedErrors() []namedError {
+	return []namedError{
+		{ErrServiceFailed, CodeServiceFailed, nil},
+		{ErrExtensionRemovalFailed, CodeExtensionRemovalFailed, nil},
+		{ErrDependencyFailed, CodeDependencyFailed, nil},
+		{ErrExtensionParentMissing, CodeExtensionParentMissing, nil},
+		{ErrExtensionNotAccepted, CodeExtensionNotAccepted, nil},
+		{ErrVersionNeeded, CodeVersionNeeded, nil},
+		{ErrArrowRunning, CodeArrowRunning, nil},
+		{ErrMethodRunning, CodeMethodRunning, nil},
+		{ErrDownloadNotFound, CodeDownloadNotFound, nil},
+		{ErrDownloadAlreadyInstalling, CodeDownloadAlreadyInstalling, nil},
+		{ErrDownloadFinished, CodeDownloadFinished, nil},
+		{ErrDownloadNotFront, CodeDownloadNotFront, nil},
+		{ErrDownloadFailed, CodeDownloadFailed, nil},
+		{ErrChecksumMismatch, CodeChecksumMismatch, nil},
+		{ErrReleaseMoved, CodeReleaseMoved, nil},
+		{ErrStepFailed, CodeStepFailed, nil},
+		{ErrInterrupted, CodeInterrupted, nil},
+		{ErrOutputNotFound, CodeOutputNotFound, nil},
+		{ErrSearchWordsRequired, CodeSearchWordsRequired, nil},
+		{ErrNotFound, CodeNotFound, nil},
+		{ErrAlreadyExists, CodeAlreadyExists, nil},
+		{ErrStateViolation, CodeStateViolation, stateViolationSentence},
+		{ErrMethodNotFound, CodeMethodNotFound, nil},
+		{ErrFetchFailed, CodeFetchFailed, fetchFailedSentence},
+		{ErrInvalidNamespace, CodeInvalidNamespace, nil},
+		{ErrDependentsExist, CodeDependentsExist, nil},
+		{ErrPlatformNotSupported, CodePlatformNotSupported, constantSentence("no target for the current platform")},
+		{ErrMissingVariable, CodeMissingVariable, nil},
+		{ErrReservedVariable, CodeReservedVariable, error.Error},
+		{ErrPortTaken, CodePortTaken, portTakenSentence},
+		{ErrInvalidConfig, CodeInvalidConfig, error.Error},
+		{ErrInvalidManifest, CodeInvalidManifest, nil},
+		{ErrChannelNotFound, CodeChannelNotFound, error.Error},
+		{deptree.ErrCyclicDependency, CodeCyclicDependency, constantSentence("cyclic dependency")},
+		{ErrInvalidPairingCode, CodeInvalidPairingCode, nil},
+		{ErrUnauthorized, CodeUnauthorized, nil},
+		{ErrNoSurface, CodeNoSurface, nil},
+		{ErrExecutionSuperseded, CodeExecutionSuperseded, constantSentence("internal error")},
+	}
+}
+
+func sentenceOf(
+	named namedError,
+	err error,
+) string {
+	if named.sentence == nil {
+		return named.cause.Error()
+	}
+	return named.sentence(err)
+}
+
+func constantSentence(
+	text string,
+) func(error) string {
+	return func(error) string {
+		return text
+	}
+}
+
+func fetchFailedSentence(
+	err error,
+) string {
+	if errors.Is(err, resolver.ErrRepositoryTooLarge) {
+		return "fetch failed: the repository is too large"
+	}
+	if errors.Is(err, resolver.ErrManifestTooLarge) {
+		return "fetch failed: the manifest is too large"
+	}
+	return ErrFetchFailed.Error()
+}
+
+func stateViolationSentence(
+	err error,
+) string {
+	if violation, ok := errors.AsType[*StateViolationError](err); ok {
+		return violation.Error()
+	}
+	return ErrStateViolation.Error()
+}
+
+func portTakenSentence(
+	err error,
+) string {
+	if taken, ok := errors.AsType[*PortTakenError](err); ok {
+		return taken.Error()
+	}
+	return ErrPortTaken.Error()
+}
+
+func detailOf(
+	err error,
+) map[string]any {
+	if detailed, ok := errors.AsType[detailedError](err); ok {
+		return detailed.Detail()
+	}
+	return nil
+}

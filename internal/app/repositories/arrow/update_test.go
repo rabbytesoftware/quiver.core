@@ -17,10 +17,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-func stableNs() domain.Namespace {
-	return domain.Namespace("github.com/user/repo@stable")
-}
-
 // ─── CheckAvailable ──────────────────────────────────────────────────────────
 
 // ─── TargetUnmoved ───────────────────────────────────────────────────────────

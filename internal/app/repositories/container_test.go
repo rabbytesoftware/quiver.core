@@ -17,7 +17,6 @@ import (
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	appmocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	repositories "github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
@@ -105,7 +104,9 @@ func newTestAsynxCollection(t *testing.T) asynx.Asynx[domain.Collection] {
 	return ax
 }
 
-func newTestContainer(t *testing.T) *repositories.Container {
+func newTestContainer(
+	t *testing.T,
+) *repositories.Container {
 	t.Helper()
 
 	db, err := adapterSQLite.OpenDB(":memory:")
@@ -135,22 +136,19 @@ func newTestContainer(t *testing.T) *repositories.Container {
 		nil,
 		nil,
 		nil,
-		nil,
+		&mocks.Netbridge{},
 		domain.OSDarwinARM64,
 		nil,
 		nil,
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 	)
 	require.NoError(t, err)
 	return c
 }
 
-// newTestContainerWithVaultAndManifold builds a container with a real vault
-// and an injected manifold, so tests can assert on the manifold call count a
-// resolution path actually produces.
 func newTestContainerWithVaultAndManifold(
 	t *testing.T,
 	v vault.Vault,
@@ -185,14 +183,14 @@ func newTestContainerWithVaultAndManifold(
 		m,
 		nil,
 		nil,
-		nil,
+		&mocks.Netbridge{},
 		domain.OSDarwinARM64,
 		nil,
 		nil,
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 	)
 	require.NoError(t, err)
 	return c
@@ -211,7 +209,9 @@ func (c testFollowCmd) EmitEvent(_ *domain.Collection) domain.Collection {
 	return domain.Collection{Namespace: c.ns}
 }
 
-func TestNew_RuntimeWiringFails_ReleasesCollectionStore(t *testing.T) {
+func TestNew_RuntimeWiringFails_ReleasesCollectionStore(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -240,8 +240,8 @@ func TestNew_RuntimeWiringFails_ReleasesCollectionStore(t *testing.T) {
 	_, err = repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
+		nil, nil, nil, "",
 	)
 	require.Error(t, err)
 
@@ -260,7 +260,9 @@ func TestNew_Success_ReturnsNonNilContainer(t *testing.T) {
 	assert.NotNil(t, c.Cascade)
 }
 
-func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
+func TestNew_OnArrowAdded_TriggersSyncDependencies(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -288,18 +290,17 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
 		nil,
 		nil,
 		nil,
-		nil,
+		&mocks.Netbridge{},
 		domain.OSDarwinARM64,
 		nil,
 		nil,
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 	)
 	require.NoError(t, err)
 
-	// Add an arrow with a dependency so SyncDependencies writes edges.
 	ns := domain.Namespace("github.com/user/myapp@v1.0.0")
 	depNs := domain.Namespace("github.com/user/dep@v0.1.0")
 
@@ -317,17 +318,18 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
 
 	var syncCalled atomic.Bool
 
-	// Wire a second callback to detect sync.
-	require.NoError(t, c.Arrow.OnArrowAdded(func(_ context.Context, _ domain.Namespace, _ domain.Arrow) error {
+	require.NoError(t, c.Arrow.OnArrowAdded(func(
+		_ context.Context,
+		_ domain.Namespace,
+		_ domain.Arrow,
+	) error {
 		syncCalled.Store(true)
 		return nil
 	}))
 
-	// Trigger SyncDependencies directly to verify graph accepts it.
 	err = c.Graph.SyncDependencies(context.Background(), ns, arrow)
 	require.NoError(t, err)
 
-	// Verify HasDependents reports the dep edge was written.
 	hasDeps, err := c.Graph.HasDependents(context.Background(), depNs, domain.Namespace(""))
 	require.NoError(t, err)
 	assert.True(t, hasDeps, "expected dep edge to exist after SyncDependencies")
@@ -596,14 +598,14 @@ func newDiscoverableContainer(
 		},
 		nil,
 		nil,
-		nil,
+		&mocks.Netbridge{},
 		domain.OSDarwinARM64,
 		nil,
 		providers,
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 	)
 	require.NoError(t, err)
 	return c, axArrow
@@ -638,18 +640,20 @@ func TestDiscovery_UnknownCandidateIsNotFlaggedKnown(t *testing.T) {
 	assert.Equal(t, 1, outcome.Skipped)
 }
 
-func TestDiscovery_CandidateInTheCatalogIsFlaggedKnown(t *testing.T) {
+func TestDiscovery_CandidateInTheCatalogIsFlaggedKnown(
+	t *testing.T,
+) {
 	c, axArrow := newDiscoverableContainer(t, nil)
 
 	ns := domain.Namespace("github.com/user/pkg@v1.0.0")
 	require.NoError(t, adoptPin(c, ns))
 	axArrow.WaitPublish()
 
-	known, err := repositories.CatalogHas(c.Arrow)(context.Background(), ns.BareNamespace())
+	known, err := repositories.KnownTo(c.Arrow)(context.Background(), ns.BareNamespace())
 	require.NoError(t, err)
 	assert.True(t, known)
 
-	missing, err := repositories.CatalogHas(c.Arrow)(
+	missing, err := repositories.KnownTo(c.Arrow)(
 		context.Background(),
 		domain.Namespace("github.com/user/absent"),
 	)
@@ -719,20 +723,6 @@ func (s *stubSearchProvider) ReleaseAssets(
 func (s *stubSearchProvider) DefaultBranches() []string { return nil }
 
 var errNotSearch = errors.New("stub provider: discovery never asks this")
-
-// A catalog that is broken rather than merely empty must surface the failure,
-// not silently answer "not known".
-func TestCatalogHas_LookupFailure_PropagatesTheError(t *testing.T) {
-	locked := errors.New("database is locked")
-	broken := &ucmocks.MockArrow{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-			return nil, locked
-		},
-	}
-
-	_, err := repositories.CatalogHas(broken)(context.Background(), domain.Namespace("github.com/u/r"))
-	require.ErrorIs(t, err, locked)
-}
 
 // ─── Dependency edges are in place before an arrow can be acted on ───────────
 
@@ -1166,13 +1156,11 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(t *testing.T) {
 
 // ─── New: construction failures ──────────────────────────────────────────────
 
-func TestNew_GraphFails_ReturnsError(t *testing.T) {
+func TestNew_GraphFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
-	// arrow is constructed before graph, so a globally broken db (e.g. closed)
-	// would surface as an arrow failure instead. A view squatting on graph's
-	// table name leaves arrow's own tables untouched and fails only graph's
-	// migration.
 	require.NoError(t, db.Exec("CREATE VIEW graph_dep_edges AS SELECT 1 as from_namespace").Error)
 
 	axArrow := newTestAsynxArrow(t)
@@ -1187,8 +1175,8 @@ func TestNew_GraphFails_ReturnsError(t *testing.T) {
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
+		nil, nil, nil, "",
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
@@ -1196,7 +1184,9 @@ func TestNew_GraphFails_ReturnsError(t *testing.T) {
 
 var errSubscribeBoom = errors.New("subscribe boom")
 
-func TestNew_ArrowFails_ReturnsError(t *testing.T) {
+func TestNew_ArrowFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1219,15 +1209,17 @@ func TestNew_ArrowFails_ReturnsError(t *testing.T) {
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
+		nil, nil, nil, "",
 	)
 	require.Error(t, err)
 	require.ErrorIs(t, err, errSubscribeBoom)
 	assert.Nil(t, c)
 }
 
-func TestNew_CollectionFails_ReturnsError(t *testing.T) {
+func TestNew_CollectionFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1240,18 +1232,19 @@ func TestNew_CollectionFails_ReturnsError(t *testing.T) {
 		_ = axCollection.Shutdown(context.Background())
 	})
 
-	// A directory is not a database file.
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, t.TempDir(),
 		nil, nil, nil, nil,
-		nil, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
+		nil, nil, nil, "",
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
 }
 
-func TestNew_PairingCodeFails_ReturnsError(t *testing.T) {
+func TestNew_PairingCodeFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1267,14 +1260,16 @@ func TestNew_PairingCodeFails_ReturnsError(t *testing.T) {
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil, domain.OSDarwinARM64, nil, nil,
-		nil, nil, newTestAsynxDevice(t), db,
+		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
+		nil, nil, newTestAsynxDevice(t), ":memory:",
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
 }
 
-func TestNew_DeviceFails_ReturnsError(t *testing.T) {
+func TestNew_DeviceFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1290,72 +1285,14 @@ func TestNew_DeviceFails_ReturnsError(t *testing.T) {
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
-		nil, domain.OSDarwinARM64, nil, nil,
-		nil, newTestAsynxPairingCode(t), nil, db,
+		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
+		nil, newTestAsynxPairingCode(t), nil, ":memory:",
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
 }
 
 // ─── Adapters handed to the runtime ──────────────────────────────────────────
-
-func TestArrowGetter_ReturnsAggregate(t *testing.T) {
-	ns := domain.Namespace("github.com/user/pkg@v1.0.0")
-	want := domain.Arrow{Namespace: ns, ArrowMeta: domain.ArrowMeta{Name: "pkg"}}
-
-	get := repositories.ArrowGetter(&appmocks.AsynxArrow{
-		GetFn: func(_ context.Context, _ string) (domain.Arrow, error) {
-			return want, nil
-		},
-	})
-
-	got, err := get(context.Background(), ns)
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	assert.Equal(t, want, *got)
-}
-
-func TestArrowGetter_PropagatesError(t *testing.T) {
-	boom := errors.New("not found")
-	get := repositories.ArrowGetter(&appmocks.AsynxArrow{
-		GetFn: func(_ context.Context, _ string) (domain.Arrow, error) {
-			return domain.Arrow{}, boom
-		},
-	})
-
-	_, err := get(context.Background(), domain.Namespace("github.com/user/pkg@v1.0.0"))
-	assert.ErrorIs(t, err, boom)
-}
-
-func TestDependentsChecker_ExcludesNobody(t *testing.T) {
-	var seenExclude domain.Namespace
-	check := repositories.DependentsChecker(&ucmocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, exclude domain.Namespace) (bool, error) {
-			seenExclude = exclude
-			return true, nil
-		},
-	})
-
-	has, err := check(context.Background(), domain.Namespace("github.com/user/pkg@v1.0.0"))
-	require.NoError(t, err)
-	assert.True(t, has)
-	assert.Equal(t, domain.Namespace(""), seenExclude)
-}
-
-func TestCatalogLister_ListsEveryArrow(t *testing.T) {
-	var seenFilter *bool
-	list := repositories.CatalogLister(&ucmocks.MockArrow{
-		ListFn: func(_ context.Context, userInstalled *bool) ([]models.ArrowView, error) {
-			seenFilter = userInstalled
-			return []models.ArrowView{{Namespace: "github.com/user/pkg"}}, nil
-		},
-	})
-
-	got, err := list(context.Background())
-	require.NoError(t, err)
-	assert.Len(t, got, 1)
-	assert.Nil(t, seenFilter, "the runtime wants the whole catalog, not just what a user asked for")
-}
 
 func TestDiscardCollection_LogsShutdownFailure(t *testing.T) {
 	called := false
@@ -1367,4 +1304,66 @@ func TestDiscardCollection_LogsShutdownFailure(t *testing.T) {
 	})
 
 	assert.True(t, called)
+}
+
+type measuredCatalog struct {
+	ucmocks.MockArrow
+	asked   chan domain.Namespace
+	history []string
+}
+
+func (c *measuredCatalog) RecordUsage(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	c.asked <- ns
+	<-ctx.Done()
+	c.history = append(c.history, "the usage ended")
+	return ctx.Err()
+}
+
+func (c *measuredCatalog) Shutdown(
+	context.Context,
+) error {
+	c.history = append(c.history, "the arrow store closed")
+	return nil
+}
+
+func TestWireUsage_ARunThatEndedWellIsMeasuredUntilTheStoreCloses(
+	t *testing.T,
+) {
+	var order []string
+	var ended func(context.Context, domainRuntime.ArrowRuntime)
+	cat := &measuredCatalog{asked: make(chan domain.Namespace)}
+	c := shutdownRecorder(&order, nil)
+	c.Arrow = cat
+	c.Runtime = &ucmocks.MockRuntime{OnRuntimeEndedFn: func(fn func(context.Context, domainRuntime.ArrowRuntime)) error {
+		ended = fn
+		return nil
+	}}
+	require.NoError(t, c.WireUsage())
+
+	ended(context.Background(), domainRuntime.ArrowRuntime{Ref: "github.com/u/r@stable", LastReturn: &domainRuntime.Return{
+		Method: domain.MethodInstall, Outcome: domainRuntime.ExecutionOutcomeSuccess,
+	}})
+	asked := <-cat.asked
+	err := c.Shutdown(context.Background())
+
+	require.NoError(t, err)
+	assert.Equal(t, domain.Namespace("github.com/u/r@stable"), asked)
+	assert.Equal(t, []string{"the usage ended", "the arrow store closed"}, cat.history)
+}
+
+func TestWireUsage_PropagatesRegistrationErrors(
+	t *testing.T,
+) {
+	boom := errors.New("register failed")
+	c := &repositories.Container{
+		Arrow: &ucmocks.MockArrow{},
+		Runtime: &ucmocks.MockRuntime{OnRuntimeEndedFn: func(func(context.Context, domainRuntime.ArrowRuntime)) error {
+			return boom
+		}},
+	}
+
+	require.ErrorIs(t, c.WireUsage(), boom)
 }

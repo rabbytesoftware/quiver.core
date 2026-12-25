@@ -2,14 +2,11 @@ package advance
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
-	asynxModels "github.com/char2cs/asynx/models"
-
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
-	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 )
@@ -73,34 +70,51 @@ func (a *advancer) TargetUnmoved(
 	return ok && commit == target.Commit, nil
 }
 
-// RefreshToTarget stages target's manifest on ns's row, so an update runs the
-// target's own update steps. Resolved and Available are left for the advance
-// that commits the update.
 func (a *advancer) RefreshToTarget(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
 ) (*domain.Arrow, error) {
-	if target.Commit == "" {
-		return nil, fmt.Errorf("refresh to target %s: target has no commit: %w", ns, apperrors.ErrInvalidNamespace)
+	fetched, err := a.FetchTarget(ctx, ns, target)
+	if err != nil {
+		return nil, fmt.Errorf("refresh to target: %w", err)
 	}
+	return a.StageTarget(ctx, ns, fetched)
+}
 
+func (a *advancer) FetchTarget(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+) (manifest.Fetched, error) {
+	if target.Commit == "" {
+		return manifest.Fetched{}, fmt.Errorf("fetch target %s: target has no commit: %w", ns, apperrors.ErrInvalidNamespace)
+	}
 	exists, err := a.axArrow.Exists(ctx, ns.String())
 	if err != nil {
-		return nil, fmt.Errorf("refresh to target %s: %w", ns, err)
+		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, err)
 	}
 	if !exists {
-		return nil, fmt.Errorf("refresh to target %s: %w", ns, apperrors.ErrNotFound)
+		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, apperrors.ErrNotFound)
 	}
-
 	m, raw, filename, err := a.manifestAt(ctx, ns, target, false)
 	if err != nil {
-		return nil, fmt.Errorf("refresh to target %s: %w", ns, MapResolveErr(err))
+		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, MapResolveErr(err))
 	}
-	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, raw, filename, target)); err != nil {
-		return nil, fmt.Errorf("refresh to target %s: %w", ns, err)
-	}
+	m.Namespace = ns
+	return manifest.Fetched{Arrow: m, Raw: raw, Filename: filename, Release: target}, nil
+}
 
+func (a *advancer) StageTarget(
+	ctx context.Context,
+	ns domain.Namespace,
+	target manifest.Fetched,
+) (*domain.Arrow, error) {
+	m := target.Arrow
+	err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, target.Raw, target.Filename, target.Release))
+	if err != nil {
+		return nil, fmt.Errorf("stage target %s: %w", ns, err)
+	}
 	err = a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
 		Namespace: ns,
 		ArrowMeta: m.ArrowMeta,
@@ -110,46 +124,7 @@ func (a *advancer) RefreshToTarget(
 		Readme:    m.Readme,
 	})
 	if err != nil {
-		return nil, mapSendErr("refresh to target", ns, err)
+		return nil, mapSendErr("stage target", ns, err)
 	}
-
-	m.Namespace = ns
 	return m, nil
-}
-
-// AddDependency catalogues the row a dependency declaration installs and
-// returns its identity. A declaration resolves the same way an install does,
-// so a bare one lands on its repository's default channel. A row that
-// already exists is left exactly as it is.
-func (a *advancer) AddDependency(
-	ctx context.Context,
-	ns domain.Namespace,
-) (domain.Namespace, error) {
-	identity, arrow, err := a.store.ResolveInstall(ctx, ns, arrowstore.CacheWhenAbsent(a.identityExists))
-	if err != nil {
-		return "", fmt.Errorf("add dependency %s: %w", ns, MapResolveErr(err))
-	}
-
-	exists, err := a.axArrow.Exists(ctx, identity.String())
-	if err != nil {
-		return "", fmt.Errorf("add dependency %s: %w", identity, err)
-	}
-	if exists {
-		return identity, nil
-	}
-
-	_, err = a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
-		Namespace:    identity,
-		ArrowMeta:    arrow.ArrowMeta,
-		Variables:    arrow.Variables,
-		Netbridge:    arrow.Netbridge,
-		Targets:      arrow.Targets,
-		Readme:       arrow.Readme,
-		SelectorKind: arrow.SelectorKind,
-		Resolved:     arrow.Resolved,
-	})
-	if err != nil && !errors.Is(err, asynxModels.ErrValidation) {
-		return "", mapSendErr("add dependency", identity, err)
-	}
-	return identity, nil
 }

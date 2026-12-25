@@ -63,8 +63,28 @@
             "warnings": {
               "type": "array",
               "items": { "type": "string" }
+            },
+            "platforms": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/Assessment" }
+            },
+            "general_warnings": {
+              "type": "array",
+              "items": { "type": "string" }
             }
           }
+        }
+      }
+    },
+    "Assessment": {
+      "type": "object",
+      "required": ["confidence"],
+      "additionalProperties": false,
+      "properties": {
+        "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+        "warnings": {
+          "type": "array",
+          "items": { "type": "string" }
         }
       }
     },

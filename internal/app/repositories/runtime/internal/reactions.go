@@ -7,6 +7,7 @@ import (
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -26,7 +27,15 @@ func RegisterReactions(
 	}); err != nil {
 		return fmt.Errorf("runtime: runtime.begun subscription: %w", err)
 	}
-
+	_, err := axRuntime.Subscribe(asynx.Topic("runtime.*"), func(
+		_ context.Context,
+		evt asynxModels.Event[domainRuntime.ArrowRuntime],
+	) {
+		hooks.StateChanged(domain.Namespace(evt.AggregateID))
+	})
+	if err != nil {
+		return fmt.Errorf("runtime: state subscription: %w", err)
+	}
 	return nil
 }
 
@@ -55,6 +64,7 @@ func onBegun(
 		PID:       rt.Execution.PID,
 	}
 	exec := w.Start(context.WithoutCancel(ctx), request)
+	hooks.FollowPorts(ctx, rt.Ref)
 
 	done, ok := tryAddDrain(rt.Execution.Method)
 	if !ok {
@@ -62,6 +72,7 @@ func onBegun(
 	}
 	go func() {
 		defer done()
+		defer hooks.FollowPorts(ctx, rt.Ref)
 		superviseExecution(
 			context.WithoutCancel(ctx),
 			exec,

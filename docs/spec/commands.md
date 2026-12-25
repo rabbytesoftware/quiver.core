@@ -62,12 +62,14 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 | `MarkUninstalled` | `arrow.uninstalled.<ns>` | yes | `current != nil` | namespace |
 | `MarkLastUsed` | `arrow.last_used.<ns>` | yes | `current != nil` | namespace |
 | `RecordAvailable` | `arrow.available_checked.<ns>` | yes | `current != nil` and `current.Resolved` equals the `Resolved` the answer was judged against | namespace |
+| `RecordStars` | `arrow.stars_checked.<ns>` | yes | `current != nil` and the stars were not asked for later than by this one | namespace |
+| `RecordUsage` | `arrow.measured.<ns>` | yes | `current != nil`, installed, with another number of bytes or files than this one, not measured later than this | namespace |
 | `RefreshManifest` | `arrow.manifest_refreshed.<ns>` | yes | `current != nil` | namespace |
 | `AdvanceArrow` | `arrow.advanced.<ns>` | yes | `current != nil` | namespace |
 
 ### `AddArrow` (`arrow.added`)
 
-Triggered when the app layer has resolved the selector against the remote, fetched the manifest at the target commit, and parsed it into the domain model — or, for an adoption, parsed manifest bytes it already holds. The command writes a fresh `Arrow` aggregate carrying meta, variables, netbridge port definitions, the per-OS targets map, the readme, the user-install flag, the `SelectorKind` and the initial `Resolved`. It rejects re-adding an existing aggregate; if the aggregate already exists the repository instead emits `SetUserInstalled` so a transitive dependency that the user later requests directly is promoted in place.
+Triggered when the app layer has resolved the selector against the remote, fetched the manifest at the target commit, and parsed it into the domain model — or, for an adoption, parsed manifest bytes it already holds. The command writes a fresh `Arrow` aggregate carrying meta, variables, netbridge port definitions, the per-OS targets map, the readme, the user-install flag, the `SelectorKind`, the initial `Resolved`, and the stars already known with the time they were checked (another row of the repository has them, or a search found them). It rejects re-adding an existing aggregate; if the aggregate already exists the repository instead emits `SetUserInstalled` so a transitive dependency that the user later requests directly is promoted in place.
 
 ### `SetUserInstalled` (`arrow.user_installed`)
 
@@ -75,7 +77,7 @@ Promotes an existing arrow to user-installed status without mutating any other f
 
 ### `MarkInstalled` / `MarkUninstalled` (`arrow.installed` / `arrow.uninstalled`)
 
-Stamp and clear `InstalledAt`. Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering.
+Stamp and clear `InstalledAt`. Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. An uninstall also forgets `Usage`, since there is nothing left to measure. It leaves everything else: `UserInstalled` records the wish to keep the arrow in the catalog, which an uninstall doesn't take back.
 
 ### `MarkLastUsed` (`arrow.last_used`)
 
@@ -84,6 +86,20 @@ Stamps `LastUsedAt` after an `_execute` run completes successfully.
 ### `RecordAvailable` (`arrow.available_checked`)
 
 Records what a version check found ahead of the row (`Available`), or clears it (nil) when the row is current. The command carries the `Resolved` the check judged against, and validation refuses it when the row has moved since — an update committed between the check and the write — so an answer about a version the row has already left is never recorded. The repository re-reads and re-judges a refused write a bounded number of times, and never sends one when the answer is unchanged.
+
+### `RecordStars` (`arrow.stars_checked`)
+
+Records what a version check learned of the stars (`Stars`) and when (`StarsCheckedAt`). One is sent for each row of the repository, so every version shows the same number. A check that got no answer sends the old number with its own time, which is what keeps a host that refuses from being asked again the same day. Validation refuses an answer older than the one the row has.
+
+### `RecordUsage` (`arrow.measured`)
+
+Records how much space the arrow's own folder takes (`Usage`: bytes, files, and when they were counted). Sent after an install or an update that ended well. Validation refuses three things, and a refusal is not an error for the sender:
+
+- A number that didn't change. Measuring the same folder twice is one event.
+- A number whose count began before the one the row has.
+- A number for a row that isn't installed: the arrow may have been uninstalled while its folder was being counted.
+
+Every other command keeps the number, except `MarkUninstalled`.
 
 ### `RefreshManifest` (`arrow.manifest_refreshed`)
 
@@ -128,9 +144,11 @@ Starts the uninstall lifecycle. Validation requires `State == ready` and no in-f
 
 Starts a custom or built-in `_execute`-style method from `ready` (or another whitelist supplied via the `AvailableIn` field). Validation rejects nil aggregates and any in-flight execution. When `AvailableIn` is empty the only allowed source state is `ready`; otherwise the current state must appear in the list — the use case layer populates `AvailableIn` from `method.AvailableIn` in the manifest. The emitted aggregate sets `State = running` and seeds `Execution` with the requested method.
 
+It also records `Ports`, the names of the ports this run opens, and `Service`, which is true only when Quiver started the arrow because another one needs it (`runtime.BeginService`). A stop replaces the execution but carries both along: its ports stay open until the arrow has stopped, and the stop of a service is still the stop of a service.
+
 ### `BeginStop` (`runtime.begun`)
 
-Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, replaces `Execution` with the `_stop` method block, and preserves the prior PID so the reaction can locate the process. If concurrent `AdvanceStep`/`RecordPID` writes from the running execution cause an OCC conflict, the repository retries the send up to five times before surfacing `ErrStateViolation`.
+Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, replaces `Execution` with the `_stop` method block, and preserves the prior PID so the reaction can locate the process. The repository tries the send up to five times on `ErrPipelineFailed`, then surfaces `ErrStateViolation`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. The running execution's own `AdvanceStep`/`RecordPID` never conflict with it, because Asynx runs the commands of an aggregate one at a time.
 
 ### `BeginUpdate` (`runtime.begun`)
 
@@ -146,7 +164,7 @@ Records that one step inside the active execution changed status (`pending → r
 
 ### `RestartExecution` (`runtime.step_advanced`)
 
-Replaces the active execution's steps with fresh ones, all `pending`, and clears its PID; the execution's id, method, variables and work directory, the state and `LastReturn` stay. Sent by the drain goroutine when an install or update failed on a checksum mismatch and the manifest, refreshed from its host, produced different steps (see [usecases.md](./usecases.md#drain-goroutine--wizard--asynx-bridge)). It carries the `runtime.step_advanced` event name so the step-progress subscribers, and through them the WebSocket hub, republish the reset snapshot. A stale execution id is rejected with `ErrExecutionSuperseded`, like every other progress command.
+Replaces the active execution's steps with fresh ones, all `pending`, and clears its PID; the execution's id, method, variables, work directory, `Ports` and `Service`, the state and `LastReturn` stay. Sent by the drain goroutine when an install or update failed on a checksum mismatch and the manifest, refreshed from its host, produced different steps (see [usecases.md](./usecases.md#drain-goroutine--wizard--asynx-bridge)). It carries the `runtime.step_advanced` event name so the step-progress subscribers, and through them the WebSocket hub, republish the reset snapshot. A stale execution id is rejected with `ErrExecutionSuperseded`, like every other progress command.
 
 ### `RecordPID` (`runtime.pid_recorded`)
 
@@ -182,20 +200,17 @@ Triggered when the user follows a collection through the API. The use case layer
 
 ## PortAllocation Commands
 
-`PortAllocation` is the netbridge engine's aggregate. Each port (TCP or UDP, specific number) is a distinct aggregate identified by the port string. The aggregate carries the port number, protocol, owner key (the consumer that holds the lease), and a flag indicating whether external port forwarding has been configured. Both commands snapshot, like every command (see Snapshot Policy).
+`PortAllocation` is the netbridge engine's aggregate. Each port number is one aggregate, identified by that number. It carries the protocol, the owner, the name the manifest gives the port, and whether it should be open on the router. Every command snapshots (see Snapshot Policy).
 
 | Command | Event Name | Snapshot | Validates |
 |---|---|---|---|
-| `AllocatePort` | `port.Allocated` | yes | `current == nil` or zero-valued (port currently unallocated) |
-| `DeallocatePort` | `port.Deallocated` | yes | `current != nil` (port currently allocated) |
+| `AllocatePort` | `port.Allocated` | yes | the number is not allocated |
+| `OpenPort` | `port.Opened` | yes | allocated, and closed |
+| `ClosePort` | `port.Closed` | yes | allocated, and open |
+| `ReassignPort` | `port.Reassigned` | yes | allocated |
+| `DeallocatePort` | `port.Deallocated` | yes | allocated |
 
-### `AllocatePort` (`port.Allocated`)
-
-Records that a caller leased a specific port. Validation rejects the command if a non-zero allocation already exists for that port. The emitted aggregate stores the port, protocol, owner key, and forwarding flag.
-
-### `DeallocatePort` (`port.Deallocated`)
-
-Releases a port. Validation requires an existing allocation. The emitted aggregate is the zero value of `PortAllocation`, which the kernel treats as "available" for the next `AllocatePort`.
+`AllocatePort` gives a number to an owner under a name, closed. `OpenPort` is recorded before the router is asked and `ClosePort` after it, so a port the router may have open is always recorded as open. `ReassignPort` changes the owner, gives a name to a port that has none, or takes the name off a number that was given up while the router may still have it open; whether it is open stays. `DeallocatePort` emits the zero value, which counts as free for the next `AllocatePort`. The rules around them are in [netbridge.md](netbridge.md).
 
 ---
 

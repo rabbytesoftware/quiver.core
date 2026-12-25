@@ -21,9 +21,10 @@ var (
 )
 
 type Netbridge struct {
-	Enabled            bool `yaml:"enabled"              json:"enabled"`
-	EphemeralPortStart int  `yaml:"ephemeral_port_start" json:"ephemeral_port_start" validate:"min=1,max=65535"`
-	EphemeralPortEnd   int  `yaml:"ephemeral_port_end"   json:"ephemeral_port_end"   validate:"min=1,max=65535"`
+	Enabled            bool   `yaml:"enabled"              json:"enabled"`
+	EphemeralPortStart int    `yaml:"ephemeral_port_start" json:"ephemeral_port_start" validate:"min=1,max=65535"`
+	EphemeralPortEnd   int    `yaml:"ephemeral_port_end"   json:"ephemeral_port_end"   validate:"min=1,max=65535"`
+	Lease              string `yaml:"lease"                json:"lease"                validate:"duration"`
 }
 
 type API struct {
@@ -95,17 +96,12 @@ type Recommendation struct {
 	Shelves         []RecommendationShelf `yaml:"shelves"          json:"shelves"`
 }
 
-type ArrowAutoRetry struct {
-	Enabled bool `yaml:"enabled" json:"enabled"`
-	Retries int  `yaml:"retries" json:"retries" validate:"min=0"`
-}
-
 type Arrows struct {
-	AutoRetry            ArrowAutoRetry `yaml:"auto_retry"             json:"auto_retry"`
-	VersionCheckTTL      string         `yaml:"version_check_ttl"      json:"version_check_ttl"      validate:"duration"`
-	VersionCheckInterval string         `yaml:"version_check_interval" json:"version_check_interval" validate:"durationoroff"`
-	SelfUpdateChannel    string         `yaml:"self_update_channel"    json:"self_update_channel"`
-	ExtractMaxBytes      int64          `yaml:"extract_max_bytes"      json:"extract_max_bytes"      validate:"min=1"`
+	VersionCheckTTL      string `yaml:"version_check_ttl"      json:"version_check_ttl"      validate:"duration"`
+	VersionCheckInterval string `yaml:"version_check_interval" json:"version_check_interval" validate:"durationoroff"`
+	StarTTL              string `yaml:"star_ttl"               json:"star_ttl"               validate:"duration"`
+	SelfUpdateChannel    string `yaml:"self_update_channel"    json:"self_update_channel"`
+	ExtractMaxBytes      int64  `yaml:"extract_max_bytes"      json:"extract_max_bytes"      validate:"min=1"`
 }
 
 // Auth configures the device-pairing flow used to authenticate quiver.desktop

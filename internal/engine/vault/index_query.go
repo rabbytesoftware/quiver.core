@@ -10,10 +10,6 @@ import (
 
 const trigramLength = 3
 
-// searchSQL builds the vault lane's query. Matching is a per-token substring
-// test across the arrow's identity and text fields; the FTS subquery, present
-// only when some token is long enough for a trigram, contributes a rank and
-// never a filter.
 func searchSQL(
 	tokens []string,
 	os domain.OS,
@@ -25,8 +21,6 @@ func searchSQL(
 	order := ` ORDER BY a.stars DESC, a.namespace, a.ref`
 	join := ""
 	if match := ftsRankQuery(tokens); match != "" {
-		// MATERIALIZED keeps SQLite from re-running the FTS scan and its bm25
-		// scoring for every outer row.
 		sql = `WITH f AS MATERIALIZED (
 			SELECT namespace, ref, bm25(vault_arrows_fts, 0.0, 0.0, 10.0, 2.0, 5.0) AS score
 			FROM vault_arrows_fts
@@ -39,7 +33,7 @@ func searchSQL(
 
 	sql += `SELECT a.namespace, a.ref, a.name, a.description, a.license, a.url,
 		       a.icon, a.banner, a.stars, a.source, a.branch, a.seen_at,
-		       a.generator, a.confidence
+		       a.generator, a.confidence, a.host_confidence
 		FROM vault_arrows a` + join
 
 	sql += ` WHERE a.row_expire_at > ?`

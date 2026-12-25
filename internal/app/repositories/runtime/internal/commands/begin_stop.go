@@ -37,11 +37,10 @@ func (c BeginStop) Validate(current *domainRuntime.ArrowRuntime) error {
 	return fmt.Errorf("begin stop: %w", asynxModels.ErrValidation)
 }
 
-func (c BeginStop) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	pid := 0
-	if current != nil && current.Execution != nil {
-		pid = current.Execution.PID
-	}
+func (c BeginStop) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	stopped := executionOf(current)
 	return domainRuntime.ArrowRuntime{
 		Ref:   c.Namespace,
 		State: domain.ArrowStateStopping,
@@ -50,9 +49,20 @@ func (c BeginStop) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.
 			Method:    domain.MethodStop,
 			Steps:     initialSteps(c.Steps),
 			Variables: c.Variables,
-			PID:       pid,
+			PID:       stopped.PID,
 			WorkDir:   c.WorkDir,
+			Ports:     stopped.Ports,
+			Service:   stopped.Service,
 		},
 		LastReturn: preserveLastReturn(current),
 	}
+}
+
+func executionOf(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.Execution {
+	if current == nil || current.Execution == nil {
+		return domainRuntime.Execution{}
+	}
+	return *current.Execution
 }

@@ -3,6 +3,7 @@ package recommendationinternal_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -261,4 +262,79 @@ func TestScheduler_Start_UsesARealTickerWhenNoneIsInjected(t *testing.T) {
 
 	require.NoError(t, s.Shutdown(context.Background()))
 	assert.Positive(t, runs.Load())
+}
+
+func TestScheduler_HostThatAsksToWait_IsAskedAgainAfterThatTime(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		asked time.Duration
+		want  time.Duration
+	}{
+		{name: "as long as it says", asked: time.Hour, want: time.Hour},
+		{name: "a minute at least", asked: time.Second, want: time.Minute},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			runs := make(chan struct{}, 2)
+			waits := make(chan time.Duration, 2)
+			over := make(chan time.Time)
+			s := recommendationinternal.NewScheduler(recommendationinternal.SchedulerConfig{
+				Run:      busyOnce(runs, tc.asked),
+				Due:      always,
+				Interval: time.Hour,
+				After:    notingWaits(waits, over),
+			})
+			s.Start(context.Background())
+			<-runs
+			require.Equal(t, tc.want, <-waits)
+			require.Empty(t, runs)
+
+			over <- time.Time{}
+
+			<-runs
+			require.NoError(t, s.Shutdown(context.Background()))
+			assert.Empty(t, waits)
+		})
+	}
+}
+
+func always(
+	_ context.Context,
+) bool {
+	return true
+}
+
+func busyOnce(
+	runs chan<- struct{},
+	asked time.Duration,
+) func(
+	context.Context,
+) error {
+	answers := []error{&recommendationinternal.HostsBusyError{RetryAfter: asked}, errors.New("something else")}
+	return func(
+		context.Context,
+	) error {
+		answer := answers[0]
+		answers = answers[1:]
+		runs <- struct{}{}
+		return fmt.Errorf("refresh: %w", answer)
+	}
+}
+
+func notingWaits(
+	waits chan<- time.Duration,
+	over <-chan time.Time,
+) func(
+	wait time.Duration,
+) <-chan time.Time {
+	return func(
+		wait time.Duration,
+	) <-chan time.Time {
+		waits <- wait
+		return over
+	}
 }
