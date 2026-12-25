@@ -2,14 +2,19 @@ package manifold_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 type rawFiles struct {
@@ -79,3 +84,58 @@ func TestFound(
 		})
 	}
 }
+
+type rawHost struct {
+	hosts.Host
+	url string
+}
+
+func (h rawHost) RawFileURL(
+	_ domain.Namespace,
+	ref string,
+	file string,
+) (string, error) {
+	return h.url + "/" + ref + "/" + file, nil
+}
+
+func TestResolveFoundArrow_AnArrowInsideACollection(
+	t *testing.T,
+) {
+	files := map[string]string{
+		"/v1/ARROW.md":       string(mocks.ReleaseManifest("the repository's own")),
+		"/v1/COLLECTION.md":  collectionWithOneTool,
+		"/v1/tools/inner.md": string(mocks.ReleaseManifest("the tool")),
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		content, isThere := files[r.URL.Path]
+		if !isThere {
+			w.WriteHeader(http.StatusNotFound)
+		}
+		_, _ = w.Write([]byte(content))
+	}))
+	t.Cleanup(server.Close)
+	lookup := func(
+		domain.Namespace,
+	) (hosts.Host, bool) {
+		return rawHost{url: server.URL}, true
+	}
+
+	arrow, _, filename, err := manifold.New(time.Minute, lookup, time.Hour).
+		ResolveFoundArrow(context.Background(), "github.com/u/tools/inner@v1")
+
+	require.NoError(t, err)
+	assert.Equal(t, "the tool", arrow.Name)
+	assert.Equal(t, "tools/inner.md", filename)
+}
+
+const collectionWithOneTool = `schema: "collection@v0"
+metadata:
+  name: "tools"
+  description: "one tool"
+  maintainers: ["test"]
+arrows:
+  - path: "tools/inner"
+`
