@@ -10,6 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 )
@@ -29,6 +30,9 @@ type VersionCheck interface {
 	CheckInstalledVersions(
 		ctx context.Context,
 	)
+	StopChecking(
+		ctx context.Context,
+	)
 }
 
 type versionCheck struct {
@@ -38,6 +42,7 @@ type versionCheck struct {
 	badge    Badge
 	manifold manifold.Manifold
 	clock    func() time.Time
+	running  shutdown.Group
 }
 
 func New(
@@ -55,6 +60,7 @@ func New(
 		badge:    badge,
 		manifold: m,
 		clock:    clock,
+		running:  shutdown.NewGroup(),
 	}
 }
 
@@ -108,8 +114,7 @@ func (c *versionCheck) CheckStale(
 	if err != nil || !needs {
 		return
 	}
-
-	go c.check(context.WithoutCancel(ctx), arrow)
+	c.begin(ctx, arrow)
 }
 
 func (c *versionCheck) CheckVersionNow(
@@ -120,8 +125,22 @@ func (c *versionCheck) CheckVersionNow(
 	if err != nil {
 		return
 	}
+	c.begin(ctx, arrow)
+}
 
-	go c.check(context.WithoutCancel(ctx), arrow)
+func (c *versionCheck) begin(
+	ctx context.Context,
+	arrow domain.Arrow,
+) {
+	c.running.Go(context.WithoutCancel(ctx), func(ctx context.Context) { c.check(ctx, arrow) })
+}
+
+func (c *versionCheck) StopChecking(
+	ctx context.Context,
+) {
+	if err := c.running.Stop(ctx); err != nil {
+		slog.WarnContext(ctx, "arrow version check: still running", "err", err)
+	}
 }
 
 func (c *versionCheck) CheckInstalledVersions(
