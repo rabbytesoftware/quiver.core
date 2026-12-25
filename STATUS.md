@@ -1,9 +1,9 @@
-WORKING unit tests pass, integration tests and documents are next
-2026-12-25T23:07:08Z
+WORKING integration tests of the merge
+2026-12-25T23:09:38Z
 
 Report, code only. The merge of claude/atlantis-ext-lifecycle 0bde1c23 on claude/atlantis-corejoin-ext goes on from 86b5b249.
 
-State: all sources are settled, `go build ./...` passes. `go vet ./...` and `go test ./...` pass (only TestIsListenedOn and TestIsAnswered fail, no IPv6 here). tests/integration runs next. docs/spec, AGENTS.md and docs/swagger have their conflicts still.
+State: all sources are settled, `go build ./...` passes. `go vet ./...` and `go test ./...` pass (only TestIsListenedOn and TestIsAnswered fail, no IPv6 here). No file has conflict marks any more. tests/integration with -race runs.
 
 Decided
 - Q1: the mark on the dependency's row is the one owner. `Retire`, `RetireLeft`, settle/retire*.go, `unneeded.go` and `LeftDeps` are gone. `KeptDeps` is asked by `keeping.IsNeeded`. A switch marks what is in `Retired` before its steps, and what gives way gives its names away as in an update; a switch that fails gives them back.
