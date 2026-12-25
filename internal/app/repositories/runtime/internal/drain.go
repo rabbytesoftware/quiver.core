@@ -203,6 +203,11 @@ func (d *drain) dropped(
 		slog.DebugContext(ctx, "runtime: event dropped, execution superseded", "ns", d.ns, "event", what)
 		return
 	}
+	d.report.isRowGone = isRefusedByAGoneRow(ctx, d.axRuntime, d.ns, err)
+	if d.report.isRowGone {
+		slog.DebugContext(ctx, "runtime: event dropped, its row is gone", "ns", d.ns, "event", what)
+		return
+	}
 	slog.ErrorContext(ctx, "runtime: recording an event failed", "ns", d.ns, "event", what, "err", err)
 }
 
@@ -225,19 +230,28 @@ func (d *drain) finish(
 		d.removePrintout(ctx)
 	}
 	left := exec.Left()
-	if !d.end(ctx, outcome, left) {
+	isRecorded := d.end(ctx, outcome, left)
+	if d.report.isRowGone {
+		d.releaseSurface()
+	}
+	if !isRecorded {
 		return
 	}
 	if left != nil {
 		d.followLeft(ctx)
 		return
 	}
-	if d.hooks.CloseSurface != nil && !d.report.surfaceReleased {
-		d.hooks.CloseSurface(d.ns)
-	}
+	d.releaseSurface()
 	if d.method != domain.MethodUpdate {
 		d.reconcileVersionBadge(ctx)
 	}
+}
+
+func (d *drain) releaseSurface() {
+	if d.hooks.CloseSurface == nil || d.report.surfaceReleased {
+		return
+	}
+	d.hooks.CloseSurface(d.ns)
 }
 
 func (d *drain) end(
@@ -282,9 +296,11 @@ func (d *drain) followLeft(
 func (d *drain) stampCatalog(
 	ctx context.Context,
 ) {
-	if err := d.stamp(ctx, time.Now().UTC()); err != nil {
-		slog.ErrorContext(ctx, "runtime: stamping the catalog failed", "ns", d.ns, "method", d.method, "err", err)
+	err := d.stamp(ctx, time.Now().UTC())
+	if err == nil || isRefusedByAGoneRow(ctx, d.axRuntime, d.ns, err) {
+		return
 	}
+	slog.ErrorContext(ctx, "runtime: stamping the catalog failed", "ns", d.ns, "method", d.method, "err", err)
 }
 
 func (d *drain) removePrintout(

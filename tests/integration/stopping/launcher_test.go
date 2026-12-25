@@ -24,7 +24,7 @@ func (s *StoppingSuite) TestLauncher_WhatItLeft_IsStopped() {
 
 	s.Equal([2]string{"v1", "running"}, sc.refAndState())
 	s.True(sc.env.ProcessAlive(left))
-	s.Equal(http.StatusAccepted, sc.client.Stop(sc.ns))
+	s.Equal(http.StatusAccepted, sc.client.Execute(sc.ns, "_stop", nil))
 
 	sc.env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
 	s.False(sc.env.ProcessAlive(left))

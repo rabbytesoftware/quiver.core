@@ -38,8 +38,10 @@ func RequireRun(
 	current *domainRuntime.ArrowRuntime,
 	executionID string,
 ) error {
-	isGone := current == nil || current.Ref == ""
-	if isGone || current.Run(executionID) == nil {
+	if current == nil || current.Ref == "" {
+		return fmt.Errorf("%s: %w", op, asynxModels.ErrValidation)
+	}
+	if current.Run(executionID) == nil {
 		return Superseded(op)
 	}
 	return nil

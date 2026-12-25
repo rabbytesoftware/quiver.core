@@ -11,6 +11,7 @@ type drainReport struct {
 	checksumMismatch bool
 	surfaceReleased  bool
 	goesOn           bool
+	isRowGone        bool
 }
 
 func (r *drainReport) observe(

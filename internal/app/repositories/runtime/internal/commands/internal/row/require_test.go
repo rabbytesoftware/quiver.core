@@ -39,7 +39,7 @@ func TestRequireRun_AndRequireCurrent(
 		"it runs":         {running, nil, nil},
 		"it is stopped":   {stopping, nil, apperrors.ErrExecutionSuperseded},
 		"nothing runs":    {&domainRuntime.ArrowRuntime{Ref: "github.com/u/r@v1"}, apperrors.ErrExecutionSuperseded, apperrors.ErrExecutionSuperseded},
-		"there is no row": {nil, apperrors.ErrExecutionSuperseded, apperrors.ErrExecutionSuperseded},
+		"there is no row": {nil, asynxModels.ErrValidation, asynxModels.ErrValidation},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(

@@ -11,6 +11,7 @@ import (
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -178,4 +179,51 @@ func TestDrainExecution_Superseded_TakeoverExecutionStillCompletes(t *testing.T)
 	require.Len(t, got.LastReturn.Steps, 1)
 	assert.Equal(t, domainRuntime.StepStatusCompleted, got.LastReturn.Steps[0].Status)
 	assert.Nil(t, got.LastReturn.Steps[0].Error, "the stop step must not inherit the superseded run's failure")
+}
+
+func usedAgain(
+	t *testing.T,
+) asynx.Asynx[domainRuntime.ArrowRuntime] {
+	t.Helper()
+	ax := goneRuntime(t)
+	_, err := ax.Send(t.Context(), commands.BeginInstall{Namespace: probeNs, ExecutionID: "another"})
+	require.NoError(t, err)
+	return ax
+}
+
+func TestDrain_ItsRowIsGone_LeavesNoSurfaceBehind(
+	t *testing.T,
+) {
+	closes := wizard.Event{Kind: wizard.EventKindSurfaceClosed}
+	opens := wizard.Event{Kind: wizard.EventKindSurface, Surface: &testSurface}
+	step := wizard.Event{Kind: wizard.EventKindStepStarted}
+	tests := map[string]struct {
+		runtime func(
+			t *testing.T,
+		) asynx.Asynx[domainRuntime.ArrowRuntime]
+		events []wizard.Event
+		closed int
+	}{
+		"the surface closes after it":            {goneRuntime, []wizard.Event{step, closes}, 1},
+		"nobody said that the surface closed":    {goneRuntime, nil, 1},
+		"the surface opened after it":            {goneRuntime, []wizard.Event{opens}, 1},
+		"another run has the name, it closes":    {usedAgain, []wizard.Event{closes}, 0},
+		"another run has the name, nothing said": {usedAgain, []wizard.Event{step}, 0},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			logs, closed := captureLogs(t), 0
+			run := newFakeExecution(domainRuntime.ExecutionOutcomeCancelled)
+			for _, event := range tt.events {
+				run.emit(event)
+			}
+			run.close()
+
+			runtimeinternal.DrainExecutionWithHooks(t.Context(), run, probeNs.String(), testExecutionID, domain.MethodExecute,
+				runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup(), CloseSurface: func(domain.Namespace) { closed++ }}, tt.runtime(t))
+
+			assert.Equal(t, tt.closed, closed)
+			assert.Zero(t, logs.count("level=ERROR"))
+		})
+	}
 }

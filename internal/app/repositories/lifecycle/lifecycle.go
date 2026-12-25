@@ -274,6 +274,8 @@ func (l *lifecycle) Execute(
 		return err
 	case domain.MethodUninstall:
 		return l.Uninstall(ctx, ns, vars)
+	case domain.MethodStop:
+		return l.Stop(ctx, ns)
 	}
 	row, leave, err := l.use(ctx, "execute", ns)
 	if err != nil {

@@ -32,7 +32,7 @@ func New(
 }
 
 // @Summary      Execute method
-// @Description  Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). _install, _update and _uninstall mean the same as without the underscore. Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. An install or an update becomes a job of the download queue: the 202 carries data.job_id, and asking again before that job ends answers with the same one. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.
+// @Description  Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). _install, _update, _stop and _uninstall mean the same as without the underscore. Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. An install or an update becomes a job of the download queue: the 202 carries data.job_id, and asking again before that job ends answers with the same one. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.
 // @Tags         runtime
 // @Accept       json
 // @Param        ns      path  string                          true   "Arrow namespace"
@@ -62,7 +62,7 @@ func (h *Handlers) Execute(
 		h.enqueue(c, ns, req.Variables, h.svc.Install)
 	case "_update", "update":
 		h.enqueue(c, ns, req.Variables, h.svc.Update)
-	case "stop":
+	case "_stop", "stop":
 		h.stop(c, ns)
 	default:
 		h.begin(c, ns, method, req.Variables)

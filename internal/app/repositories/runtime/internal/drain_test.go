@@ -830,29 +830,3 @@ func TestDrain_TheStopLeavesAProgramNobodyRuns_FollowsIt(
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, got.LastReturn.Outcome)
 }
-
-func TestDrain_ItsEndCannotBeRecorded_IsAnErrorOnlyWhenTheRowIsThere(
-	t *testing.T,
-) {
-	tests := map[string]struct {
-		runtime func() asynx.Asynx[domainRuntime.ArrowRuntime]
-		errors  int
-	}{
-		"its state went to another name": {func() asynx.Asynx[domainRuntime.ArrowRuntime] { return newTestAsynxRuntime(t) }, 0},
-		"the store refuses it": {func() asynx.Asynx[domainRuntime.ArrowRuntime] {
-			return withConflicts(newTestRuntime(t), map[string]int{"commands.EndExecution": persistentConflict})
-		}, 1},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			logs := captureLogs(t)
-			run := newFakeExecution(domainRuntime.ExecutionOutcomeCancelled)
-			run.close()
-
-			runtimeinternal.DrainExecutionWithHooks(t.Context(), run, probeNs.String(), testExecutionID, domain.MethodExecute,
-				runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup()}, tt.runtime())
-
-			assert.Equal(t, tt.errors, logs.count("runtime: recording an event failed"))
-		})
-	}
-}

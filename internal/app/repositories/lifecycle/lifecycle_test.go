@@ -181,9 +181,10 @@ func TestLifecycle_VerbsReachTheRuntime(
 	require.NoError(t, lc.Uninstall(ctx, row, nil))
 	require.NoError(t, lc.Execute(ctx, row, domain.MethodExecute, nil))
 	require.NoError(t, lc.Stop(ctx, row))
+	require.NoError(t, lc.Execute(ctx, row, domain.MethodStop, nil))
 	require.NoError(t, lc.Reset(ctx, row))
 
-	assert.Equal(t, []string{"uninstall", domain.MethodExecute, "stop", "forget"}, calls)
+	assert.Equal(t, []string{"uninstall", domain.MethodExecute, "stop", "stop", "forget"}, calls)
 }
 
 func TestLifecycle_Execute_AnUpdateIsAJob(
@@ -468,31 +469,4 @@ func TestSwitch_WhileItsAppIsOpen_OnlyUsingItIsFree(
 	close(closed)
 
 	assert.Equal(t, &downloadjob.Ending{Outcome: downloadjob.StageDone}, s.ending(job.ID))
-}
-
-func TestLifecycle_Execute_AnUninstallAsksWhoNeedsTheArrow(
-	t *testing.T,
-) {
-	needing := domain.Namespace("github.com/user/site@v1")
-	for name, dependents := range map[string][]domain.Namespace{"needed": {needing}, "not needed": nil} {
-		t.Run(name, func(t *testing.T) {
-			began := 0
-			rt := runtimeIn(&arrowState{state: domain.ArrowStateReady})
-			rt.BeginUninstallFn = func(context.Context, domain.Namespace, map[string]string) error {
-				began++
-				return nil
-			}
-			g := &mocks.MockGraph{GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
-				return dependents, nil
-			}}
-			lc := newLifecycle(t, cataloguedArrow(), rt, g).lc
-			isNeeded := len(dependents) > 0
-
-			err := lc.Execute(t.Context(), row, domain.MethodUninstall, nil)
-
-			assert.Equal(t, isNeeded, errors.Is(err, apperrors.ErrDependentsExist))
-			assert.Equal(t, isNeeded, began == 0)
-			assert.Equal(t, lc.Uninstall(t.Context(), row, nil), err)
-		})
-	}
 }

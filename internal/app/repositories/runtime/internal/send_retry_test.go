@@ -22,6 +22,7 @@ import (
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -399,4 +400,59 @@ func (p *pipelineFailingRuntime) Send(
 ) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
 	p.onSend()
 	return asynxModels.Event[domainRuntime.ArrowRuntime]{}, fmt.Errorf("%w: eventstore: append: disk I/O error", asynxModels.ErrPipelineFailed)
+}
+
+func goneRuntime(
+	t *testing.T,
+) asynx.Asynx[domainRuntime.ArrowRuntime] {
+	t.Helper()
+	ax := newTestRuntimeWithSurface(t)
+	require.NoError(t, ax.Forget(t.Context(), probeNs.String()))
+	return ax
+}
+
+func TestDrain_ItsStampIsRefused_IsAnErrorOnlyWhenTheRowIsThere(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		runtime func(
+			t *testing.T,
+		) asynx.Asynx[domainRuntime.ArrowRuntime]
+		errors int
+	}{
+		"the row is gone": {goneRuntime, 0},
+		"it is there":     {newTestRuntimeWithSurface, 1},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			logs, runtime := captureLogs(t), tt.runtime(t)
+			run := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+			run.close()
+
+			runtimeinternal.DrainExecutionWithHooks(t.Context(), run, probeNs.String(), testExecutionID, domain.MethodExecute,
+				runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup(), MarkLastUsed: func(
+					context.Context,
+					domain.Namespace,
+					time.Time,
+				) error {
+					return asynxModels.ErrValidation
+				}}, runtime)
+
+			assert.Equal(t, tt.errors, logs.count("level=ERROR"))
+		})
+	}
+}
+
+func TestDrain_TheStoreRefusesItsEnd_IsAnError(
+	t *testing.T,
+) {
+	logs := captureLogs(t)
+	ax := withConflicts(newTestRuntime(t), map[string]int{"commands.EndExecution": persistentConflict})
+	run := newFakeExecution(domainRuntime.ExecutionOutcomeCancelled)
+	run.close()
+
+	runtimeinternal.DrainExecutionWithHooks(t.Context(), run, probeNs.String(), testExecutionID, domain.MethodExecute,
+		runtimeinternal.CatalogHooks{}, ax)
+
+	assert.Equal(t, 1, logs.count("runtime: recording an event failed"))
 }

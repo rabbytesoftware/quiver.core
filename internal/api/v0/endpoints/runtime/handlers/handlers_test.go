@@ -206,12 +206,17 @@ func TestStop_Accepted_SaysWhetherStepsWereSkipped(
 	}
 }
 
-func TestStop_StateViolation(t *testing.T) {
-	rt := &mocks.RuntimeService{StopErr: apperrors.ErrStateViolation}
-	_, r := setup(rt)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, encodedNS+"/stop", nil))
-	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+func TestStop_StateViolation(
+	t *testing.T,
+) {
+	for _, method := range []string{"stop", "_stop"} {
+		_, r := setup(&mocks.RuntimeService{StopErr: apperrors.ErrStateViolation})
+		w := httptest.NewRecorder()
+
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, encodedNS+"/"+method, nil))
+
+		assert.Equal(t, http.StatusUnprocessableEntity, w.Code, method)
+	}
 }
 
 func TestExecute_MethodNotFound_Returns404(t *testing.T) {
