@@ -15,7 +15,10 @@ import (
 	ws "github.com/rabbytesoftware/quiver.core/internal/api/ws"
 )
 
-const moreThanIsQueued = 65
+const (
+	moreThanIsQueued        = 65
+	timesTheOrderIsByChance = 32
+)
 
 type evt struct {
 	Key  string `json:"key"`
@@ -177,6 +180,18 @@ func TestBroadcaster_Handle_LiveFramesFlushBeforeTerminalClose(t *testing.T) {
 func TestBroadcaster_Push_OverflowDisconnectClosesWithTryAgainLater(
 	t *testing.T,
 ) {
+	for range timesTheOrderIsByChance {
+		seqs, err := readAfterOverflow(t)
+
+		require.Equal(t, []uint64{1}, seqs, "nothing is written once it is to be closed")
+		require.True(t, websocket.IsCloseError(err, websocket.CloseTryAgainLater), "got %v", err)
+	}
+}
+
+func readAfterOverflow(
+	t *testing.T,
+) ([]uint64, error) {
+	t.Helper()
 	b, r := streamRouter(newJournal(), ws.OverflowDisconnect)
 	srv := httptest.NewUnstartedServer(r)
 	stalled := newStalledListener(srv.Listener)
@@ -193,10 +208,7 @@ func TestBroadcaster_Push_OverflowDisconnectClosesWithTryAgainLater(
 		b.Push(evt{Key: "j1", Seq: seq + 2})
 	}
 	stalled.goOn()
-
-	seqs, err := readSeqs(t, conn)
-	assert.Equal(t, []uint64{1}, seqs, "nothing is written once it is to be closed")
-	assert.True(t, websocket.IsCloseError(err, websocket.CloseTryAgainLater), "got %v", err)
+	return readSeqs(t, conn)
 }
 
 func TestBroadcaster_Push_OverflowDropKeepsConnectionOpen(t *testing.T) {
