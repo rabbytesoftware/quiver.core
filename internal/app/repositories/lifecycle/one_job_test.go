@@ -65,17 +65,17 @@ func TestUpdate_AskedForWhileAnInstallConcludes_GetsAJobOfItsOwn(
 ) {
 	c := installConcluding(t)
 	c.runEnds()
+	c.ended <- *c.state.runtime(row)
 
 	job, queued, err := c.lc.Update(t.Context(), row, nil)
 
 	require.NoError(t, err)
 	assert.True(t, queued)
 	assert.Equal(t, downloadjob.VerbUpdate, job.Verb)
-	c.ended <- *c.state.runtime(row)
 	assert.Equal(t, downloadjob.StageDone, c.ending(c.installed.ID).Outcome)
 }
 
-func TestUpdate_AskedForWhileTheMarkOfTheParentIsPutOff_WaitsBehindTheInstall(
+func TestUpdate_AskedForWhileTheMarkOfTheParentIsPutOff_IsRefused(
 	t *testing.T,
 ) {
 	arrow, tried := cataloguedArrow(), make(chan struct{}, 10)
@@ -95,14 +95,10 @@ func TestUpdate_AskedForWhileTheMarkOfTheParentIsPutOff_WaitsBehindTheInstall(
 	c.ended <- *c.state.runtime(row)
 	<-tried
 
-	job, queued, err := c.lc.Update(t.Context(), row, nil)
+	_, queued, err := c.lc.Update(t.Context(), row, nil)
 
-	require.NoError(t, err)
-	assert.True(t, queued)
-	assert.Equal(t, downloadjob.VerbUpdate, job.Verb)
-	queue, err := c.queue.Queue(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, []downloadjob.Stage{downloadjob.StageInstalling, downloadjob.StageQueued}, []downloadjob.Stage{queue.Jobs[0].Stage, queue.Jobs[1].Stage})
+	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+	assert.False(t, queued)
 }
 
 func TestUpdate_AskedForWhileAnInstallRuns_GetsTheJobOfTheInstall(
@@ -143,6 +139,6 @@ func TestUpdate_AskedForWhileAnInstallAddsWhatIsMissing_IsRefused(
 
 	_, queued, err := h.lc.Update(t.Context(), row, nil)
 
-	require.ErrorIs(t, err, apperrors.ErrDownloadAlreadyInstalling)
+	require.ErrorIs(t, err, apperrors.ErrStateViolation)
 	assert.False(t, queued)
 }

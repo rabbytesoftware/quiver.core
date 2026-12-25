@@ -469,7 +469,7 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 			name: "a gained dependency fails to sync",
 			arrange: func(f *bracketFixture, _ context.CancelFunc) {
 				f.setState(domain.ArrowStateOutdated)
-				f.runtime.GetRuntimeFn = failsAfterReads(readsBeforeTheSync, boom)
+				f.runtime.GetRuntimeFn = failsAfterReads(readsWithTheManifestKept, boom)
 			},
 			wantErr:  boom,
 			restored: underALiveContext,
@@ -1347,9 +1347,10 @@ func TestRestore_PutsBackWhatTheJobReplaced(
 }
 
 const (
-	readsBeforeAnyChange = 2
-	readsBeforeTheMark   = 3
-	readsBeforeTheSync   = 4
+	readsWithTheManifestKept = 2
+	readsBeforeAnyChange     = 2
+	readsBeforeTheMark       = 3
+	readsBeforeTheSync       = 4
 )
 
 func failsAfterReads(

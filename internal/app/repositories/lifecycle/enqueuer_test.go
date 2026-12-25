@@ -267,11 +267,10 @@ func TestEnqueue_AQueueThatCannotBeWritten(
 	t *testing.T,
 ) {
 	rt := runtimeIn(&arrowState{state: domain.ArrowStateAbsent})
-<<<<<<< HEAD
-	lc := lifecycle.New(cataloguedArrow(), rt, &mocks.MockGraph{}, nil, nil, brokenQueue{jobQueue: openQueue(t)}, t.TempDir(), &mocks.MockOwnRow{})
-=======
-	lc, _ := lifecycle.New(cataloguedArrow(), rt, &mocks.MockGraph{}, brokenQueue{jobQueue: openQueue(t)}, &mocks.MockLibrary{}, &mocks.MockRuntimeNames{}, t.TempDir())
->>>>>>> 0bde1c23
+	lc, _ := lifecycle.New(
+		cataloguedArrow(), rt, &mocks.MockGraph{}, nil, nil, brokenQueue{jobQueue: openQueue(t)},
+		&mocks.MockLibrary{}, &mocks.MockRuntimeNames{}, t.TempDir(), &mocks.MockOwnRow{},
+	)
 
 	job, queued, err := lc.Install(t.Context(), row, nil)
 
@@ -281,7 +280,6 @@ func TestEnqueue_AQueueThatCannotBeWritten(
 	require.ErrorIs(t, lc.Start(), assert.AnError)
 }
 
-<<<<<<< HEAD
 func verbsOf(
 	jobs []downloadjob.Job,
 ) []downloadjob.Verb {
@@ -364,7 +362,8 @@ func TestLifecycle_Execute_AnUninstallAsksWhoNeedsTheArrow(
 			assert.Equal(t, lc.Uninstall(t.Context(), bareRow, nil), err)
 		})
 	}
-=======
+}
+
 func TestInstall_IsMarkedAsWantedBeforeItIsQueued(
 	t *testing.T,
 ) {
@@ -429,5 +428,4 @@ func TestInstall_AClientThatLeavesWhileAJobIsOpenIsMarkedAllTheSame(
 	require.NoError(t, err)
 	assert.True(t, queued)
 	assert.Equal(t, []error{nil, nil}, []error{<-marked, <-marked})
->>>>>>> 0bde1c23
 }

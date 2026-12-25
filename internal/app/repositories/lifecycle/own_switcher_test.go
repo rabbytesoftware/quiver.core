@@ -201,7 +201,10 @@ func TestSwitch_CoresOwnRowAndAQueueThatCannotBeRead_IsRefused(
 	t *testing.T,
 ) {
 	own := &mocks.MockOwnRow{Own: bareRow}
-	lc := lifecycle.New(cataloguedArrow(), &mocks.MockRuntime{}, &mocks.MockGraph{}, nil, nil, unreadableQueue{jobQueue: openQueue(t)}, t.TempDir(), own)
+	lc, _ := lifecycle.New(
+		cataloguedArrow(), &mocks.MockRuntime{}, &mocks.MockGraph{}, nil, nil, unreadableQueue{jobQueue: openQueue(t)},
+		&mocks.MockLibrary{}, &mocks.MockRuntimeNames{}, t.TempDir(), own,
+	)
 
 	_, _, err := lc.Switch(t.Context(), row, "nightly", nil)
 

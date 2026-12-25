@@ -53,16 +53,12 @@ func newLifecycle(
 	g *mocks.MockGraph,
 ) *harness {
 	t.Helper()
-<<<<<<< HEAD
 	stored := openQueue(t)
 	queue := &unendingQueue{DownloadQueue: stored, refused: make(chan struct{}, 1)}
 	h := &harness{own: &mocks.MockOwnRow{}, queue: queue, root: t.TempDir(), changes: make(chan downloadjob.Queue, 100), ready: stored.Ready}
-	h.lc = lifecycle.New(a, rt, g, &enginemocks.Vault{}, &enginemocks.Netbridge{}, queue, h.root, h.own)
-=======
-	queue := openQueue(t)
-	h := &harness{queue: queue, root: t.TempDir(), changes: make(chan downloadjob.Queue, 100), ready: queue.Ready}
-	h.lc, _ = lifecycle.New(a, rt, g, queue, a, &mocks.MockRuntimeNames{}, h.root)
->>>>>>> 0bde1c23
+	h.lc, _ = lifecycle.New(
+		a, rt, g, &enginemocks.Vault{}, &enginemocks.Netbridge{}, queue, a, &mocks.MockRuntimeNames{}, h.root, h.own,
+	)
 	return h
 }
 

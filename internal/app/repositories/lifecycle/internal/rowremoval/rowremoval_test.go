@@ -9,11 +9,12 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
-	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/rowremoval"
-	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/entrance"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/keeping"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/rowremoval"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -35,12 +36,16 @@ type library struct {
 	unlinked   []domain.Namespace
 	listing    chan struct{}
 	needing    map[domain.Namespace][]domain.Namespace
-	queue      ucmocks.MockDownloadQueue
+	withdrawn  []domain.Namespace
+	names      hold.Hold
 	removed    []domain.Namespace
 	failing    string
 	gone       domain.Namespace
 	left       map[domain.Namespace]error
 	settled    []domain.Namespace
+	beside     string
+	unknown    bool
+	unread     bool
 }
 
 func (l *library) errorIf(
@@ -53,28 +58,31 @@ func (l *library) errorIf(
 }
 
 func (l *library) removal() rowremoval.RowRemoval {
-	arrow := &ucmocks.MockArrow{RemoveFn: func(_ context.Context, ns domain.Namespace) error {
+	arrow := &mocks.MockArrow{ResolveCataloguedFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (domain.Namespace, error) {
+		if l.unknown {
+			return "", apperrors.ErrNotFound
+		}
+		return ns, nil
+	}, RemoveFn: func(_ context.Context, ns domain.Namespace) error {
 		l.removed = append(l.removed, ns)
 		if ns == l.gone {
 			return apperrors.ErrNotFound
 		}
 		return l.errorIf("remove")
-	}, ListFn: func(
-		context.Context,
-		*bool,
-	) ([]models.ArrowView, error) {
-		if l.listing != nil {
-			<-l.listing
-		}
-		return l.views(), l.errorIf("list")
-	}}
-	runtime := &ucmocks.MockRuntime{
+	}, MockLibrary: mocks.MockLibrary{ListFn: l.list}}
+	runtime := &mocks.MockRuntime{
 		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
+			if l.unread {
+				return "", apperrors.ErrStateUnreadable
+			}
 			return l.rows[ns].state, l.errorIf("state of " + ns.String())
 		},
 		GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
 			row := l.rows[ns]
-			return &domainRuntime.ArrowRuntime{Ref: ns, State: row.state, LastReturn: row.last}, l.errorIf("runtime")
+			return &domainRuntime.ArrowRuntime{Ref: ns, State: row.state, LastReturn: row.last, SideRun: l.sideRun()}, l.errorIf("runtime")
 		},
 	}
 	runtime.SettleFn = func(
@@ -90,11 +98,9 @@ func (l *library) removal() rowremoval.RowRemoval {
 	) error {
 		return l.left[ns]
 	}
-	graph := &ucmocks.MockGraph{HasDependentsFn: func(_ context.Context, ns, _ domain.Namespace) (bool, error) {
-		return len(l.needing[ns]) > 0, l.errorIf("needed")
-	}, GetDependentsFn: func(_ context.Context, ns domain.Namespace) ([]domain.Namespace, error) {
+	graph := &mocks.MockGraph{GetDependentsFn: func(_ context.Context, ns domain.Namespace) ([]domain.Namespace, error) {
 		return l.needing[ns], l.errorIf("dependents")
-	}, MockGraphExtensions: ucmocks.MockGraphExtensions{
+	}, MockGraphExtensions: mocks.MockGraphExtensions{
 		ExtensionsOfFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
 			return l.extensions, l.errorIf("extensions")
 		},
@@ -106,8 +112,43 @@ func (l *library) removal() rowremoval.RowRemoval {
 			return l.errorIf("unlink")
 		},
 	}}
-	lc, _ := lifecycle.New(arrow, runtime, graph, &l.queue, arrow, &ucmocks.MockRuntimeNames{}, "")
-	return rowremoval.New(arrow, graph, runtime, lc)
+	keeps := keeping.New(keeping.Sources{
+		Marker: arrow, States: runtime, Kinship: graph, Library: arrow, Rows: arrow, Table: graph, HasJob: noJob,
+	}, domain.CurrentOS())
+	l.names = hold.New()
+	return rowremoval.New(arrow, graph, runtime, keeps, entrance.New(l.names, graph), l.withdraw)
+}
+
+func (l *library) list(
+	context.Context,
+	*bool,
+) ([]models.ArrowView, error) {
+	if l.listing != nil {
+		<-l.listing
+	}
+	return l.views(), l.errorIf("list")
+}
+
+func (l *library) withdraw(
+	_ context.Context,
+	ns domain.Namespace,
+) error {
+	l.withdrawn = append(l.withdrawn, ns)
+	return l.errorIf("withdraw")
+}
+
+func (l *library) sideRun() *domainRuntime.Execution {
+	if l.beside == "" {
+		return nil
+	}
+	return &domainRuntime.Execution{Method: l.beside}
+}
+
+func noJob(
+	context.Context,
+	domain.Namespace,
+) (bool, error) {
+	return false, nil
 }
 
 func (l *library) views() (views []models.ArrowView) {
@@ -204,16 +245,12 @@ func TestRowRemoval_TakesTheRowsOfItsExtensions(
 ) {
 	library := &library{
 		extensions: []domain.Namespace{mapsRow, skinsRow},
-		queue: ucmocks.MockDownloadQueue{Current: downloadjob.Queue{Jobs: []downloadjob.Job{
-			{ID: "a", Namespace: skinsRow, Stage: downloadjob.StageQueued},
-			{ID: "b", Namespace: serverRow, Stage: downloadjob.StageDownloading},
-		}}},
 	}
 
 	err := library.removal().Remove(t.Context(), serverRow)
 
 	assert.NoError(t, err)
-	assert.Equal(t, []string{"cancel a", "cancel b"}, library.queue.Calls)
+	assert.Equal(t, []domain.Namespace{mapsRow, skinsRow, serverRow}, library.withdrawn)
 	assert.Equal(t, []domain.Namespace{mapsRow, skinsRow, serverRow}, library.removed)
 }
 
@@ -413,4 +450,66 @@ func TestRowRemoval_WhoGivesUpWaitingRemovesNothing(
 	assert.ErrorIs(t, l.removal().Remove(gone, serverRow), context.Canceled)
 
 	assert.Empty(t, l.removed)
+}
+
+func TestRowRemoval_WhatIsRefusedBeforeAnythingIsRemoved(
+	t *testing.T,
+) {
+	const siteRow = domain.Namespace("github.com/acme/site@stable")
+	needed := map[domain.Namespace][]domain.Namespace{serverRow: {siteRow}}
+	testCases := map[string]struct {
+		given     *library
+		want      error
+		withdrawn []domain.Namespace
+	}{
+		"it is in no catalog":             {&library{unknown: true}, apperrors.ErrNotFound, nil},
+		"a method runs beside it":         {&library{beside: "backup"}, apperrors.ErrMethodRunning, nil},
+		"its last run can't be settled":   {&library{failing: "settle " + serverRow.String(), needing: needed}, assert.AnError, nil},
+		"nobody can say who needs it":     {&library{failing: "dependents"}, assert.AnError, nil},
+		"its job can't be taken back":     {&library{failing: "withdraw"}, assert.AnError, []domain.Namespace{serverRow}},
+		"it can be read and it is needed": {&library{needing: needed}, apperrors.ErrDependentsExist, nil},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			assert.ErrorIs(t, tc.given.removal().Remove(t.Context(), serverRow), tc.want)
+
+			assert.Empty(t, tc.given.removed)
+			assert.Equal(t, tc.withdrawn, tc.given.withdrawn)
+		})
+	}
+}
+
+func TestRowRemoval_AStateNobodyCanReadKeepsNoRow(
+	t *testing.T,
+) {
+	const siteRow = domain.Namespace("github.com/acme/site@stable")
+	testCases := map[string]string{
+		"it is only unreadable":       "",
+		"it can't be settled as well": "settle " + serverRow.String(),
+	}
+	for name, failing := range testCases {
+		t.Run(name, func(t *testing.T) {
+			l := &library{unread: true, failing: failing, needing: map[domain.Namespace][]domain.Namespace{serverRow: {siteRow}}}
+
+			assert.NoError(t, l.removal().Remove(t.Context(), serverRow))
+
+			assert.Equal(t, []domain.Namespace{serverRow}, l.removed)
+		})
+	}
+}
+
+func TestRowRemoval_AnExtensionASwitchHoldsKeepsTheWholeFamily(
+	t *testing.T,
+) {
+	l := &library{extensions: []domain.Namespace{mapsRow}}
+	removal := l.removal()
+	give, err := l.names.Take(t.Context(), mapsRow)
+	assert.NoError(t, err)
+
+	assert.ErrorIs(t, removal.Remove(t.Context(), serverRow), apperrors.ErrStateViolation)
+	assert.Empty(t, l.removed)
+
+	give()
+	assert.NoError(t, removal.Remove(t.Context(), serverRow))
+	assert.Equal(t, []domain.Namespace{mapsRow, serverRow}, l.removed)
 }

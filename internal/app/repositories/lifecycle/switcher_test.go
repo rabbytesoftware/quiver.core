@@ -444,7 +444,10 @@ func TestSwitch_AnotherJobWasFaster_IsRefusedLikeAnyOther(
 			s := switchingFrom(t, domain.ArrowStateReady)
 			require.NoError(t, s.queue.Enqueue(t.Context(), tc.first))
 			raced := &racedQueue{jobQueue: s.queue}
-			lc := lifecycle.New(s.arrow, s.runtime, s.graph, nil, nil, raced, t.TempDir(), &mocks.MockOwnRow{})
+			lc, _ := lifecycle.New(
+				s.arrow, s.runtime, s.graph, nil, nil, raced,
+				&mocks.MockLibrary{}, &mocks.MockRuntimeNames{}, t.TempDir(), &mocks.MockOwnRow{},
+			)
 
 			job, queued, err := lc.Switch(t.Context(), row, "nightly", nil)
 
