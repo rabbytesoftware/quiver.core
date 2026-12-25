@@ -1,5 +1,5 @@
 STOPPED 0b20e8b5e7b2051f7736b245ac65c0981613bc5a
-2026-12-25T23:23:13Z
+2026-12-25T23:23:21Z
 
 Report, code only. The merge of claude/atlantis-ext-lifecycle on claude/atlantis-corejoin-ext goes on from 86b5b249.
 
@@ -15,7 +15,7 @@ Not begun
 Checks, and what they were run on
 - `go test ./...` in full before the tests were finished (7fbd5913): one failure in `repositories`, mended in 3d8e4df6, and TestIsListenedOn and TestIsAnswered, which need IPv6. Since then only the packages that changed were run, all passed. The last full run is therefore older than the last commits.
 - `golangci-lint run ./...` at 6ba6c118: 2 findings, both mended in d455ba7e; not run again since.
-- tests/integration with -race: begun at 3d8e4df6, ended by the stop, so NOT passed as a whole. Packages that had passed: advance, collections, concurrency, console, crash, deps, downloads, edge, extensions, failures, fletcher, guards, integrity, killed, lifecycle, oracle, output, preinstalled, reliability, search, selfupdate. The one that ran was `selfupdate`; what comes after it never ran. No failure was seen. The tests of `extensions` that are new since then passed without -race.
+- tests/integration with -race: begun at 3d8e4df6, ended by the stop, so NOT passed as a whole. Packages that had passed: advance, collections, concurrency, console, crash, deps, downloads, edge, extensions, failures, fletcher, guards, integrity, killed, lifecycle, oracle, output, preinstalled, reliability, search, selfupdate. `startable`, `stopping`, `stress`, `switching` and `versioning` have no result. No failure was seen. The tests of `extensions` that are new since then passed without -race.
 - `go test -race -count 6` of parentturn, jobrunner and retarget passed once; a second round was ended by the stop.
 - Not run: `go vet` with GOOS=windows and GOOS=darwin, gosec, `make fmt` over everything, `make build-docs` as a whole (docs/swagger was generated with swag, the AsyncAPI check wasn't run).
 
