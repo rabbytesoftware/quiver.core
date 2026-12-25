@@ -1,13 +1,13 @@
-WORKING the round on level 1; all five levels are carried up
-2026-12-25T22:54:03Z
+WORKING the round on level 1; all five levels are carried up, the second reader is through
+2026-12-25T23:00:33Z
 
 | Level | Branch | Hash | State |
 |---|---|---|---|
-| 1 | claude/atlantis-misc | a0e6d733 | static checks clean but for gosec, which runs again; tests are running |
-| 2 | claude/atlantis-up-usage | 26da172a | merged, not checked |
-| 3 | claude/atlantis-up-internet | 5343500a | merged, not checked |
-| 4 | claude/atlantis-corejoin | 7ed689d9 | merged with claude/atlantis-ends e2df49c9, not checked |
-| 5 | claude/atlantis-corejoin-switch | 925624b8 | merged with claude/atlantis-words eff3b102 (4a5e20d3 was in it), not checked |
+| 1 | claude/atlantis-misc | ee20b205 | round is running |
+| 2 | claude/atlantis-up-usage | 84096541 | merged, not checked |
+| 3 | claude/atlantis-up-internet | 9e614983 | merged, not checked |
+| 4 | claude/atlantis-corejoin | e8fd3679 | merged with claude/atlantis-ends 847943a5, not checked |
+| 5 | claude/atlantis-corejoin-switch | 94a39b96 | merged with claude/atlantis-words c73dc341 (4a5e20d3 was in it), not checked |
 
 ## Open questions
 
@@ -15,9 +15,14 @@ None.
 
 ## This round
 
-A second reader is on the new commits.
+A second reader read the new commits and the merges: no fault in the code of Core, nothing of either parent lost. Mended after it, all in tests and the kit:
+- The push test caught the old code only every second time; it goes through the case 32 times now and failed 20 of 20 on the old code (ee20b205).
+- The kit missed a program that goes on without its first process; it ends the group now (dac7e7d7, from level 4 on, where such programs are recorded).
+- The end that is told between two looks has its test (847943a5), and the Windows tests check again what the refusal names (c73dc341).
 
-- **48** (e2df49c9 on claude/atlantis-ends). Your reading is right. `awaitFirst` answers with the kernel's note, `awaitRest` then asked the list again, and `collectFirst` took "still in the list" for "refuses to end". The end is noted at once when it is told now, and `Program.NoteFirstOver` takes the first one out of every look after that: it isn't among those left, the row names the one that goes on at the first look, and its exit code is collected. The same question was asked twice in `isFirstGone` and `leaveFirst` too (the look gives up at the moment the end is told) and in `Left()` while it runs. When waiting for the end fails, nothing is told, and only the list counts; before, that was noted as an end too, and a Core that stopped could then leave a first process running. The recovery after a restart has only the list, so nothing is asked twice there. Tests with a list that always shows the first one fail each time without the mend. Not run on macOS.
+Not changed: a frame can still go out when a client is marked at the very moment the next frame is taken. The close code comes after it as long as that one frame gets through.
+
+- **48** (e2df49c9 on claude/atlantis-ends). Your reading is right. `awaitFirst` answers with the kernel's note, `awaitRest` then asked the list again, and `collectFirst` took "still in the list" for "refuses to end". The end is noted at once when it is told now, and `Program.NoteFirstOver` takes the first one out of every look after that: it isn't among those left, the row names the one that goes on at the first look, and its exit code is collected. The same question was asked twice in `isFirstGone` and `leaveFirst` too (the look gives up at the moment the end is told) and in `Left()` while it runs. When waiting for the end fails, nothing is told, and only the list counts; before, that was noted as an end too, and a Core that stopped could then leave a first process running. The recovery after a restart has only the list, so nothing is asked twice there. Tests with a list that always shows the first one fail each time without the mend. On macOS `awaitFirst` also waits, after the note, until the ended process has its status (`waitid` with `WNOWAIT`, as `endsByItself` uses it), so others who read the list anew, `Living` on level 5 among them, find it ended too (847943a5). Compiled for macOS, not run there.
 - **The push test** (497abc9e on claude/atlantis-misc). Both. The test depended on time: the first write that blocks has 10 seconds, and the test began to read only after 400 pushes of 256 KB. With 11 seconds before the read it gives exactly the 1006 seen. It holds the connection on a signal now and has no limit of time. And the code could lose the close code: a client that is to be closed was still sent queued frames, by chance, and each of them could run out of its time first. Now nothing is written between the decision and the close; the new test failed 10 of 20 times on the old code.
 - **The sleeping fixtures** (a0e6d733 on claude/atlantis-misc). On level 1 they come from tests/integration/crash: `Running_AlivePID_Recovery`, `Detached_StopTerminatesProcess` and `MidStop_Recovery`, which close Core and leave its program on purpose. The kit ends what it recorded when the test ends. `selfupdate/swap_test.go` ended only the shell of its fixture, not the `sleep 300` in it; it ends the group now. Both packages leave nobody behind.
 - **49, 50** (eff3b102 on claude/atlantis-words). A sharing or lock violation says "another program has it open", a denied access "access was denied, another program may have it open". The tests stand in `guard_test.go` and `workfs_test.go` and run on every system; only the open handle is behind the build tag. Compiled for Windows, not run there.
