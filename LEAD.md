@@ -276,3 +276,10 @@ Test against a whole Core: bare to selector, the update's step fails: `tool` run
 G91. A second update that drops the same library waits for the first with its job already at `installing`: it can't be cancelled (ErrDownloadAlreadyInstalling) and its arrow can't be uninstalled, for as long as the steps of the first run. A job that has to wait for the rows it drops waits like one whose family is busy (G29): `queued`, keeps its place, can be cancelled, moved and paused, and the jobs behind it go on. Use that gate, no second one.
 Say in STATUS, one sentence each: a failed update uninstalls the dependencies it brought (develop keeps them); an update fails when a name can't be given back; what G86 found.
 With G87 to G89 these are the last points known. After them the whole round, then `CHECKED <hash>`.
+
+## 03:01Z
+G92. Which extensions go with a parent that is removed from the library (usecases/internal/rowremoval, ExtensionsOf by the kept link): an extension that was once installed goes, one that was only added stays, and a client can't tell them apart, because `parent` is sent only while installed. One rule that both sides can read from `extends`:
+- The last version of the parent in the library is removed: every row that extends it goes along, linked or not.
+- Another version of the parent stays in the library: no row that isn't installed goes; its link to the removed version goes.
+- Installed ones refuse the removal, as now.
+`parent` in the answers stays as it is. Say it in docs/spec where the removal stands. Tests: only added; installed once; two versions of the parent; an extension with two versions of its own; one that is needed by another arrow refuses, as now.
