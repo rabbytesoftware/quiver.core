@@ -16,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/theme"
+	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -43,7 +44,7 @@ func (c *commands) streamRun(
 		return err
 	}
 
-	run := following{ns: ns, op: op, events: events, previous: before(ctx, cli, ns), read: cli.GetRuntime, core: cli}
+	run := following{ns: ns, op: op, events: events, previous: before(ctx, cli, ns), read: cli.GetRuntime, core: cli, arrow: cli.GetArrow, pause: tick.Pause}
 
 	jobID, started, err := cli.ExecuteMethod(ctx, ns, apiMethod(op), vars)
 	if err != nil {
