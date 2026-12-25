@@ -260,3 +260,10 @@ G84. A failed update takes away what it installed only for itself: with a change
 G85. The look can spin: a busy family arms it again (look.go:76) while a second marked row whose uninstall keeps failing frees a turn on each pass (L/removal/retiring.go:179-184), which wakes the runner. A pass that changed nothing arms nothing; the next real change does.
 G86. A doubt to settle by looking: yielding/moving.go:19 copies only regular files when a rename crosses volumes. Where do the command links and macOS app bundles lie against Quiver's home, and can they be on two volumes? If they can, mend it; if not, one line in STATUS why.
 With G77 the marks and the rule get smaller; prefer taking code out over adding a case. FINISHED with the full tests on the last commit.
+
+## 02:30Z
+From the reading of b4e8effe and 0c75ca33: G77 to G80 are mended. Three small ones:
+G87. internal/app/repositories/lifecycle/ has 16 source files, 15 is the most. names.go holds only `type Names = dropping.Names`: delete it, `lifecycle.New` takes `names dropping.Names`; AGENTS.md:316 names the file too.
+G88. internal/domain/runtime/step/names.go holds two types and is named after neither: yield_step.go and regain_step.go.
+G89. internal/app/repositories/lifecycle/internal/deps/sync_test.go:229: `func(a *mocks.MockArrow, rt *mocks.MockRuntime)`: one parameter a line.
+The reading of G81 to G86 goes on; do these three without waiting, they touch no behaviour.
