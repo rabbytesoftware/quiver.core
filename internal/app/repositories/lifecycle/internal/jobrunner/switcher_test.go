@@ -270,6 +270,27 @@ func TestSwitch_GoesOnAfterARestart_UntilTheRunnerStops(
 	}
 }
 
+func TestSwitch_ThatNobodyCanRead_IsPutBackBesideTheLoop(
+	t *testing.T,
+) {
+	h := interruptedSwitch(t)
+	h.core.open = make(chan struct{})
+	h.core.readErr = apperrors.ErrStateUnreadable
+	h.start()
+	h.runner.GoOn()
+	<-h.core.waits
+	h.core.heal()
+	h.enqueue("b")
+	h.next("fetch v1", "b").end <- nil
+	h.next("install", "b").end <- nil
+	h.reach("b", downloadjob.StageDone)
+
+	close(h.core.open)
+
+	assert.Equal(t, "state_unreadable", h.reach("a", downloadjob.StageFailed).Ending.Code)
+	assert.Equal(t, []domain.Namespace{nsOf("a")}, h.core.restoredOnes())
+}
+
 func TestSwitch_CoreStopsWhileTheAppIsOpen_IsNoError(
 	t *testing.T,
 ) {
