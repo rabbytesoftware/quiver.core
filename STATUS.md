@@ -1,5 +1,5 @@
-WORKING switching with the downloads' final state 43d6819b joined ea90e808, claude/atlantis-corejoin-switch; its full checks run (checked: 42d87223)
-2026-12-25T01:26:38Z
+WORKING checked: ea90e808 claude/atlantis-corejoin-switch, downloads and switching complete; the extensions are waited for
+2026-12-25T01:43:44Z
 
 Report, code only.
 
@@ -85,6 +85,12 @@ The downloads at 43d6819b
 - Merged into claude/atlantis-corejoin-downloads as 37f971f6 without a conflict (not checked in full), and that into the switching as ea90e808.
 - Start: `RetireLeft`, `promoteRunningBinary`, `RecoverJobs`, one adoption, `StartJobs` without a callback.
 - The CLI compares the row with the job's target under the name the arrow has at the end: the new name of a switch that is done, else the name of the job. For Core's own switch that is the job's own name, which is the new one already. Four cases in following_test.go: done, failed, cancelled, Core's own.
+
+Checks on ea90e808
+- gofmt, build, vet for the three systems and the integration tag, golangci-lint from 62dbe360 (0 findings), build-docs (no difference): clean.
+- go test ./...: 341 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered: no IPv6 here. go test -race on the 109 packages that changed since 526aa11d: passed. tests/integration with -race: 25 passed.
+- test-coverage in golang:1.26-alpine as root: 341 packages passed, the same one failed; 97.1 % in all.
+- Not run on macOS or Windows.
 
 The ledger, by the corrected note of 23:43Z, read at 526aa11d
 - The loop starts the sizer or the fetcher only for a job with nothing owed (`ledger.holds`) that nobody carries out; the fetcher only once the sizer is through; recovery writes before either begins. A writer whose entry was postponed returns without another write.
